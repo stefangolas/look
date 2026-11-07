@@ -1,0 +1,81 @@
+{
+ "grade": "FloatDecided at best",
+ "outcome": "constructed",
+ "result": {
+  "bbox": [
+   [
+    -1980.0,
+    -396.30400345135536,
+    104.0
+   ],
+   [
+    700.0,
+    396.30400345135536,
+    697.912112695424
+   ]
+  ],
+  "degenerate_faces": 0,
+  "faces": 3570,
+  "faceted_volume": 607077601.6857116,
+  "triangles": 18038,
+  "vertices": 9021
+ },
+ "row": "f1/ladder/00_cut",
+ "schema": "sweep-row/1",
+ "stages": [
+  {
+   "outcome": "ok",
+   "stage": "R0-normalize",
+   "wall_ms": 2.4662
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 16.9173
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 5.0631
+  },
+  {
+   "outcome": "ok",
+   "stage": "R2-contact",
+   "wall_ms": 4212.2185
+  },
+  {
+   "outcome": "ok",
+   "stage": "R3-split",
+   "wall_ms": 2984.5095
+  },
+  {
+   "outcome": "ok",
+   "stage": "R4-classify",
+   "wall_ms": 11.0968
+  },
+  {
+   "outcome": "ok",
+   "stage": "R5-select",
+   "wall_ms": 0.0627
+  },
+  {
+   "outcome": "ok",
+   "stage": "R6-assemble",
+   "wall_ms": 2646.5809999999997
+  },
+  {
+   "outcome": "ok",
+   "stage": "R7-observe",
+   "wall_ms": 0.2913
+  },
+  {
+   "outcome": "ok",
+   "stage": "R8-tessellate",
+   "wall_ms": 0.0133
+  }
+ ],
+ "v6_check": null,
+ "wall_seconds": 9.8844378,
+ "witness": "G-WIT dcel.bridge_skipped=308 margin dcel.merge_margin=[11978,0,0,1396372] min_cliff=1.000000e0",
+ "process_wall_s": 10.1
+}

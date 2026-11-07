@@ -1,0 +1,44 @@
+{
+ "grade": "FloatDecided at best",
+ "outcome": "refused",
+ "refusal": {
+  "detail": "Refusal { stage: R3, node: NodeId([185, 87, 190, 196, 225, 2, 133, 41, 13, 170, 182, 163, 190, 57, 241, 16, 174, 84, 136, 101, 54, 249, 3, 169, 203, 96, 198, 30, 164, 32, 63, 51]), leaves: [(NodeId([222, 66, 178, 190, 29, 209, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(2132))), (NodeId([107, 86, 79, 156, 222, 48, 190, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(216))), (NodeId([107, 86, 79, 156, 222, 48, 190, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(217)))], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R3-split\"), ibox: None, predicate: Some(\"cover_complete\"), causes: [\"ClassificationParity (Inconclusive) <- excluded leaf=0 faces=2132:carrier-refused <- excluded leaf=1 faces=216:carrier-refused,217:carrier-refused <- exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=3 <- cover_tier=incomplete\", \"excluded leaf=0 faces=2132:carrier-refused\", \"excluded leaf=1 faces=216:carrier-refused,217:carrier-refused\", \"exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=3\", \"cover_tier=incomplete\"] }, partial: None }",
+  "kind": "ClassificationParity",
+  "stage": "R3-split"
+ },
+ "row": "f1/grown/headrest_shoulder_skin",
+ "schema": "sweep-row/1",
+ "stages": [
+  {
+   "outcome": "ok",
+   "stage": "R0-normalize",
+   "wall_ms": 1.8225
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 23.6667
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 1.8212
+  },
+  {
+   "outcome": "ok",
+   "stage": "R2-contact",
+   "wall_ms": 46417.972
+  },
+  {
+   "outcome": {
+    "refused": "classification_parity"
+   },
+   "stage": "R3-split",
+   "wall_ms": 35311.371399999996
+  }
+ ],
+ "v6_check": null,
+ "wall_seconds": 81.7639931,
+ "witness": "G-WIT cover.certified_fallback=2 cover.certified_fallback_arcs=4 cover.retrace_dropped=2 cover.slit_dropped=75 cover.vertex_second_identity=33 dcel.bridge_skipped=174 margin cover.retrace_dropped=[1,1,0,0] min_cliff=5.476963e-1 margin dcel.merge_margin=[7549,20,5,1156665] min_cliff=5.253567e-2",
+ "process_wall_s": 82.1
+}

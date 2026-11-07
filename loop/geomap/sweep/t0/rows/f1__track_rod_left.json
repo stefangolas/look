@@ -1,0 +1,89 @@
+{
+ "grade": "FloatDecided at best",
+ "outcome": "refused",
+ "refusal": {
+  "detail": "Refusal { stage: R3, node: NodeId([227, 234, 143, 112, 200, 53, 190, 212, 242, 77, 169, 65, 3, 56, 31, 241, 43, 8, 126, 202, 37, 204, 121, 135, 6, 135, 135, 151, 97, 40, 239, 219]), leaves: [(NodeId([25, 223, 81, 135, 58, 57, 65, 92, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(38)))], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R3-split\"), ibox: None, predicate: Some(\"cover_complete\"), causes: [\"ClassificationParity (Inconclusive) <- excluded leaf=0 faces=38:carrier-refused <- exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=1 <- cover_tier=incomplete\", \"excluded leaf=0 faces=38:carrier-refused\", \"exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=1\", \"cover_tier=incomplete\"] }, partial: None }",
+  "kind": "ClassificationParity",
+  "stage": "R3-split"
+ },
+ "row": "f1/track_rod_left",
+ "schema": "sweep-row/1",
+ "stages": [
+  {
+   "outcome": "ok",
+   "stage": "R0-normalize",
+   "wall_ms": 0.4965
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 2.2167
+  },
+  {
+   "outcome": "ok",
+   "stage": "R2-contact",
+   "wall_ms": 0.862
+  },
+  {
+   "outcome": "ok",
+   "stage": "R3-split",
+   "wall_ms": 0.7969
+  },
+  {
+   "outcome": "ok",
+   "stage": "R4-classify",
+   "wall_ms": 0.9944000000000001
+  },
+  {
+   "outcome": "ok",
+   "stage": "R5-select",
+   "wall_ms": 0.0042
+  },
+  {
+   "outcome": "ok",
+   "stage": "R6-assemble",
+   "wall_ms": 5.7491
+  },
+  {
+   "outcome": "ok",
+   "stage": "R7-observe",
+   "wall_ms": 0.023
+  },
+  {
+   "outcome": "ok",
+   "stage": "R8-tessellate",
+   "wall_ms": 0.0013
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.6496
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.4351
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.16990000000000002
+  },
+  {
+   "outcome": "ok",
+   "stage": "R2-contact",
+   "wall_ms": 2917.4721
+  },
+  {
+   "outcome": {
+    "refused": "classification_parity"
+   },
+   "stage": "R3-split",
+   "wall_ms": 11677.674700000001
+  }
+ ],
+ "v6_check": null,
+ "wall_seconds": 14.6084792,
+ "witness": "G-WIT cover.certified_fallback=6 cover.certified_fallback_arcs=6 cover.retrace_dropped=2 cover.slit_dropped=395 cover.vertex_second_identity=186 dcel.bridge_skipped=742 margin cover.retrace_dropped=[0,2,0,0] min_cliff=3.661393e-1 margin dcel.merge_margin=[4549,39,12,232889] min_cliff=2.168487e-1",
+ "process_wall_s": 14.9
+}

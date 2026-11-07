@@ -1,0 +1,64 @@
+{
+ "rows": 45,
+ "constructed": 18,
+ "machine_note": "tier 1: quick build, 2 jobs, 120 s; a worker and builds were active for part of it",
+ "groups": {
+  "timed_out": [
+   "f1/engine_cover_core",
+   "f1/engine_cover_sheets",
+   "f1/ladder/01_blister",
+   "f1/ladder/02_rim_bead",
+   "f1/ladder/03_headrest_shoulder",
+   "f1/ladder/04_headrest_shoulder_mirror",
+   "f1/ladder/05_wb_upper_fwd",
+   "f1/ladder/06_wb_upper_fwd_mirror",
+   "f1/ladder/07_wb_upper_aft",
+   "f1/ladder/08_wb_upper_aft_mirror",
+   "f1/ladder/09_wb_lower_fwd",
+   "f1/ladder/10_wb_lower_fwd_mirror",
+   "f1/ladder/11_wb_lower_aft",
+   "f1/ladder/12_wb_lower_aft_mirror",
+   "f1/ladder/13_rack",
+   "f1/ladder/14_rack_mirror",
+   "f1/ladder/15_hoop",
+   "f1/ladder/16_hoop_stay",
+   "f1/ladder/17_hoop_stay_mirror"
+  ],
+  "constructed": [
+   "f1/engine_cover_sill_trimmed",
+   "f1/ladder/00_cut",
+   "f1/mono_downstream/blister",
+   "f1/mono_downstream/headrest_shoulder",
+   "f1/mono_downstream/headrest_shoulder_mirror",
+   "f1/mono_downstream/hoop",
+   "f1/mono_downstream/hoop_stay",
+   "f1/mono_downstream/hoop_stay_mirror",
+   "f1/mono_downstream/rack",
+   "f1/mono_downstream/rack_mirror",
+   "f1/mono_downstream/rim_bead",
+   "f1/mono_downstream/wb_lower_aft",
+   "f1/mono_downstream/wb_lower_aft_mirror",
+   "f1/mono_downstream/wb_lower_fwd",
+   "f1/mono_downstream/wb_lower_fwd_mirror",
+   "f1/mono_downstream/wb_upper_fwd",
+   "f1/mono_downstream/wb_upper_fwd_mirror",
+   "f1/monocoque"
+  ],
+  "refused R3-split: ClassificationParity cover_complete \"ClassificationParity (Inconclusive) <- excluded leaf=N faces=N:carri": [
+   "f1/mono_downstream/wb_upper_aft",
+   "f1/mono_downstream/wb_upper_aft_mirror",
+   "f1/track_rod_left"
+  ],
+  "refused R4-classify: SeedUncertified fragment N: no fragment of leaf N component N has a face enclosure disjoint from leaf N's encl": [
+   "f1/grown/blister_skin",
+   "f1/grown/rim_bead_skin"
+  ],
+  "refused R3-split: ClassificationParity cover_complete \"ClassificationParity (Inconclusive) <- excluded leaf=N faces=N:car": [
+   "f1/grown/headrest_shoulder_mirror_skin",
+   "f1/grown/headrest_shoulder_skin"
+  ],
+  "refused R3-split: ClassificationParity cover_complete \"ClassificationParity (Inconclusive) <- excluded leaf=N faces=N:discon": [
+   "f1/loft_cut_pair"
+  ]
+ }
+}

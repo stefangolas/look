@@ -1,7 +1,9 @@
 # Autobuild loop - STATE
 
-Live state of the kernel program, rewritten 2026-10-28 (HEAD 0f9a726a). Read
-in this order: the ROW SCOREBOARD, the CURRENT LINE, NEXT, then
+Live state of the kernel program, rewritten 2026-10-28 (HEAD 0f9a726a); **handoff
+section and scoreboard rewritten 2026-11-06.** Read in this order: the ROW
+SCOREBOARD, HANDOFF 2026-11-06, then `loop/ORCHESTRATOR.md` and
+`python loop/slot_status.py`. Older NEXT and CURRENT LINE text is history.
 `loop/ORCHESTRATOR.md` and `python loop/slot_status.py`. The claim register
 comes first only because the claims tools parse it from the top.
 
@@ -314,16 +316,135 @@ lead with this table; update it at every landing. Stall tripwire: no row moves
 a stage in 4 landed packets or 3 days -> stall review for the owner before any
 further dispatch on the line.
 
-| row | first unpassed stage | stage last moved | note |
+Measured 2026-11-06 by `loop/geomap/sweep/t0` (SWEEP-1 tier 1: quick build, 120 s per row,
+integration eb2b7909 + the sweep test, V6 off). Wall times are not performance numbers. **Nothing
+here is certified:** a constructed row is FloatDecided at best. "Constructs alone" for one leaf
+means the leaf builds and passes through R6 with no Boolean in it.
+
+### Monocoque and its parts (fixtures exist; measured)
+
+| row | first refusing stage | blocker | next |
 |---|---|---|---|
-| f1/monocoque | skin - cavity **constructs** (all of R0-R6; realize_tree Ok, 270 s, EC-1 merge 8cef5a65). Correctness: **M3 bin C (28.96%) is NOT a correctness measure** (2026-11-05 audit: it compares 'inside the other operand' with 'inside OCC's cut' for a point ON our surface, sampled at a vertex centroid that sits off curved faces; CORR-1's bin-A control showed the same distances). The measure is now volume vs OCC (cut 608,993,433 mm^3) -> RENDER-1 follow-up; residual tie 14/14 stored vs corrected seed uv | 2026-11-05 (EC-1: R4 -> constructed) | First production-row advance since G-3C2. The slit was one seed split into two DCEL vertices (uv gap 1.09e-12 > POINT_TOL 1e-12), proved causal by EC-0 (loop/audits/2026-11-04_slit_causal_report.md). Next for the row: render it (FloatDecided), CORR-1, re-census the 4 grown bodies; 13 bodies still refuse alone at R2 not_built (G-6) |
-| f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
-| f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
-| hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
+| `f1/monocoque` whole row | **not attempted as a real row** | needs the ladder below | ladder |
+| cut (skin - cavity; `f1/ladder/00_cut`) | **constructs** | none. 3,570 faces, 18,038 triangles, volume 607,077,602 vs OCC 608,993,433 (-0.31%) | surface distance, SURFDIST-1 |
+| `f1/ladder/01..17` (cut + 1..17 bodies) | **timed out at 120 s, all 17** | stage unknown. Code read: `collect_uninterned` flattens to one leaf list, and `nclassify.rs` refuses `leaf_count > 2 && trace_edges > 0` ("T3 propagation for n>2 ... booked") | tier 2 at 20 min, then n>2 packet |
+| `f1/grown/blister_skin` | **R4** | `SeedUncertified` fragment 2856 (no box seed); SEEDFLOAT-1 addresses it, result unknown | re-run after SEEDFLOAT-1 |
+| `f1/grown/rim_bead_skin` | **R4** | `SeedUncertified` fragment 2866 on integration. With SEEDFLOAT-1: T3 parity conflict, fragments 4770/4651 on leaf 1 face 257, and forcing the other seed answer still conflicts (5391/5099). So the trace graph is inconsistent | RIMBEAD-2 |
+| `f1/grown/headrest_shoulder_skin`, `_mirror_skin` | **R3** | `no_arcs` on 3 cells: leaf 1 faces 216, 217 (fan caps), leaf 0 face 2132 (mirror 2151). Was 19 before HEADREST-1 | HEADREST-2 |
+| `f1/mono_downstream/wb_upper_aft`, `_mirror` | **R3, alone** | `carrier-refused` on faces 96-100, 108, 111-113, ... a single leaf refusing. **New in this sweep, undiagnosed**; both ran 0 s | read the refusal, small packet |
+| other 15 bodies alone (blister, rim_bead, 2 headrests, hoop, 2 stays, 2 racks, wb_lower x4, wb_upper_fwd x2) | **construct alone** | none alone; faces 143-1,228 | the ladder |
+
+### Other F1 rows with fixtures
+
+| row | first refusing stage | blocker | next |
+|---|---|---|---|
+| `f1/engine_cover_core` | timed out at 120 s (was R3 at about 50 min) | parity; 21,325 of 25,245 pairs fail R2's search budget | tier 2/3, R2T-1 |
+| `f1/engine_cover_sheets` | timed out at 120 s (R2, no return after 40 min on 11-05) | hang or slow unknown | R2T-1 |
+| `f1/engine_cover_sill_trimmed` | **constructs alone** | none alone | the composed row |
+| `f1/track_rod_left` | **R3** | `carrier-refused` on face 38, one cell | small packet |
+| `f1/loft_cut_pair` | **R3** | all faces `disconnected`: a designed refusal, operands don't touch. Containment needed; also check why 240 leaves appear | containment packet |
+
+### Rows from REC-1 (branch `packet/REC-1`, NOT merged; **legacy route, `LOOK_REALIZE=0`, so not trustworthy**)
+
+| rows | stops at | blocker |
+|---|---|---|
+| `f1/beam_wing` | passes R4 by dump; R5-R6 unmeasured | disjoint bodies, every pair float-decided; not a real Boolean |
+| `f1/diffuser` | R1 | authored leaf not closed: edge 2351 (1166-1277) used once |
+| `hypercar/wheels` | R1 | `RefinementImpossible`: loft station 0's runs don't chain into a ring |
+| `f1/drs_flap`, `f1/halo` | R2 | timed out at 300 s, possibly just short |
+| `f1/front_wing` | input layer | timed out at 300 s |
+| `f1/power_unit`, `f1/suspension_front` | recording | timed out |
+| 17 other F1 rows: airbox, cockpit, 4 corners, details, drivetrain, drs_actuator, floor, nose, rear_wing, 2 sidepods, steering_rack, suspension_rear, track_rod_right | authoring | `unsupported_envelope` or `uncertified_containment` |
+| 12 other hypercar rows: aero, body, brakes, chassis, details, glazing, hinge, interior, lighting, powertrain, 2 suspensions | authoring | same, plus `hypercar/interior` (`_BooleanResult` placement) and `hypercar/powertrain` (spline-profile revolve) door gaps |
+
+Row moves: cut constructs 11-05 (EC-1); rim bead skin R3 -> R4 11-06 (RIMBEAD-1). Tripwire: not tripped.
+HEADREST-1, V6OPT-1, RENDER-1 landed with no stage move since RIMBEAD-1 except as noted.
 
 Tripwire 2026-11-01: TRIPPED (GM-3, GM-3B, TH-1, G-8 landed; mono at R4
 since 10-31). Stall review loop/STALL_REVIEW_2026-11-01.md; no dispatch on
 the mono line until the owner answers.
+
+## HANDOFF 2026-11-06 (read this; it supersedes every older NEXT list)
+
+### What is running when this was written, all detached (a dead session doesn't stop them)
+
+- **SEEDFLOAT-1's full verify** in slot 10 (`loop/verify_queue.py`; base ab5be797; log
+  `loop/verify_queue.log`; output `loop/slots/10/verify_queue_SEEDFLOAT-1.log`; verdict
+  `loop/slots/10/VERDICT.json`).
+- **SWEEP-1 tier 2** starts automatically when that verify's queue process exits: 20 min per row,
+  2 jobs, rows that timed out only. Log `loop/geomap/sweep/t0_tier2.log`; results
+  `loop/geomap/sweep/t0/`. **Do not reset or clean slot 9 until tiers finish:** the test binary
+  `loop/slots/9/target/quick/deps/sweep_row-81e730a705f64599.exe` is there and reads fixtures from
+  slot 9's worktree. Run it with Python's and LLVM-MinGW's bin on PATH.
+
+### Do first, in order
+
+1. **SEEDFLOAT-1 verdict.** If ACCEPTED: merge. Outcome row was "parity contradiction after a float
+   seed", the packet's own STOP-and-report row, and the code reads right (box seed first, witnesses,
+   votes must agree on all three axes). OCC comparison didn't run because the row doesn't construct.
+   Then add `boolean/seed_float.rs` to repscan's scan list (`tools/repscan/src/main.rs` FILES and
+   `loop/registry/profile.toml`): it is NOT scanned now, a real gap. The repscan worker removed
+   `boundary_extent`'s tag rather than moving it; restore it there.
+2. **Read tier 2.** The ladder tells you whether fuses stop at R4 on n>2 or spend all their time
+   earlier. It decides between (a) n>2 propagation (trace 1-cells must name their partner leaf) and
+   (b) realizing one Boolean at a time, feeding each result in as a leaf. Compare both before writing
+   the packet. Leaning (a), without evidence.
+3. **Re-sweep tier 1 after any merge** (`--tag t1`, 120 s) to measure the row count each fix moved.
+4. **Fix the group key:** done in `sweep_rows.py`; refusals group on predicate and cause text.
+
+### Roadmap: state of each item
+
+| item | state |
+|---|---|
+| V6OPT-1, RENDER-1, CORR-1, RIMBEAD-1, HEADREST-1, EC-1, G-6, WIT-1, GM-2B | **merged** |
+| filter_continue rule in R2-silent-loss | **merged**, 19 sites baselined; a bool computed above the `if` (`float_trace.rs:1293 close_to_existing`) is still missed |
+| SEEDFLOAT-1 | worker done (3c657edc), verify running |
+| SWEEP-1 tool | **merged**; tier 1 done, tier 2 chained, tier 3 (1 h, overnight) not started |
+| REC-1 | done on `packet/REC-1` (slot 4), held on purpose: 75 MB of fixtures in git. Merge once, with REC-2 |
+| REC-2 | written, READY: re-record all 37 rows with `LOOK_REALIZE=1`, re-probe at 3600 s. Decides recorder work. Run from REC-1's branch after merging integration |
+| PERF-0 | written, READY; needs a quiet machine (use `loop/scripts/busy_check.py`). OCC script ready: `loop/scripts/occ_cut_timing.py` |
+| R2T-1 | written, not sent |
+| V6HOIST-1 | code done (slot 7, 2fec8002), bit-identical; speedup unproven (135-156 s base vs 147 s). Needs idle A/B; low value now V6 is opt-in |
+| STAGEPAR-1 (parallel R2/R3) | **to write**, from PERF-0; "PAR-1" name is taken |
+| RIMBEAD-2 | **to write**: T3 conflict on leaf 1 face 257, an R2/R3 trace-graph fault. Also: fix the march overshoot past `match_exit_seed`'s 1e-9 gate (`float_trace.rs:1557,:1600`) vs keeping the retrace filter |
+| HEADREST-2 | **to write**: `no_arcs` on 3 cells; and does a cap triangle with a spline ring edge other than b->c leave a chord gap? |
+| wb_upper_aft packet, track_rod_left packet | **to write**, after reading their refusals |
+| FUSE / n>2 | **to write**, after tier 2 |
+| SURFDIST-1 | **to write**: finer re-facet first (does -0.31% shrink?), then two-sided distance to OCC |
+| DIFFUSER-1, WHEELS-1, DOOR-1 | **to write**; REC-2 may change them |
+| Witnesses at the 8 R2-b sites plus `close_to_existing` | **to write** (small kernel packet), then join to sweep rows to rank the 490 linter sites by evidence. Owner approved 11-06 |
+| Containment for disconnected operands, recorder packets, R2 cost packet | depend on results above |
+| Backlog, parked until rows move | WIT-2/@witness rule, CheckerVerdict, Inversion{uv,residual}, GEO-004, R2 triage, census skips tests, R2-e witness loophole, cross-function R2-a (slit shape), TST-2, 46+ UNDECIDED contracts, REP-3 step 4 labels |
+
+### Owner decisions on record, 11-05/06
+
+- Re-pins approved for HEADREST-1 (crossed 176 -> 177, regular 3832 -> 3831, excluded 176 -> 177,
+  capped-leaf witnesses). Evidence: arcs byte-identical, all 4,008 faces keep fragments, areas, labels.
+- V6 is opt-in (`LOOK_V6_CHECK=1`). Sweep plan and witness join approved. REC-1 merges once.
+- `.vscode/settings.json` has `rust-analyzer.checkOnSave: false` (untracked), my change under "fix
+  whatever you can". Tell the owner if it should come back.
+
+### Traps found in these two days
+
+- **Editor fills the disk:** rust-analyzer's `cargo check --workspace --all-targets` ignores the target
+  dir setting and rebuilt target/debug; disk hit 0.0 GB mid-verify (os error 112). `target/debug` came back
+  after check-on-save was set off, so **ask the owner to reload the window**. Check for it first when disk falls.
+- **Machine sleeps on battery after 10 min;** AC sleep is off. It lost most of a night and two naps. Wall-clock
+  test timeouts near a sleep may be false.
+- Verify runs now use a private TEMP removed at exit (aca1ccc5): no shared-temp pile-up. Each run still
+  holds about 8 GB while it runs. `loop/verify_queue.py` runs verifies detached and waits for 15 GB. **Always
+  set a waiter on its log:** a 15:13 rejection sat unseen for 2 h.
+- `verify_queue.py` logs exit 1 as "REJECTED or harness stop": read the verdict before believing it. `--only`
+  gives PARTIAL; a landing on two runs must say so in the ledger.
+- **Test filters:** `the_recorded_mono_pair` also matches a known hang, and the queue re-runs after its 40 min
+  timeout. Name tests exactly, and search for every pin before re-pinning.
+- Test binaries need Python's and LLVM-MinGW's bin on PATH or they fail with no output.
+- geomap_rows regenerates tracked `loop/geomap/*` tables: `git checkout` them after a probe.
+- Workers' final code often fails V3 on clippy or rustfmt; those are mechanical amendments.
+- A merge in a slot with registry conflicts: regenerate with repscan, then `git add loop/registry` and
+  `git commit --no-edit`. A path-limited commit fails silently during a merge.
+- Read every worker's predicate: RIMBEAD-1's first drop rule never checked the retrace its name claimed.
+- REC-1's "recorder gap 29" is legacy-route only. The dump's "R4 passes" note was not reliable: blister_skin refuses R4.
 
 ## STANDING DIRECTION
 
@@ -334,9 +455,12 @@ the mono line until the owner answers.
 - Build first, certify as coverage (ORCHESTRATOR, top section; AGENTS.md short
   form). Certification packets are coverage work, at most 1 in 3 dispatches
   while any row does not construct.
-- Mono first. Other rows are parked until mono's cut renders.
+- Mono first. Mono's cut renders (2026-11-05), so other rows are unparked as far as the sweep
+  measures them. The full monocoque row is still the first goal.
 
 ## CURRENT LINE: the G packets (CSG spec §16.3)
+
+**History as of 2026-11-06; the HANDOFF section above supersedes it.**
 
 Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
 2 packets + 2 amendments (G-1; G-2 x3). Landed without a row move: G-4,
@@ -380,6 +504,8 @@ first action is `git cherry-pick <base>..wip/<id>`). Resuming a large session
 session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
 
 ## NEXT (in order)
+
+**History as of 2026-11-06. Never act on this list; the HANDOFF section above supersedes it.**
 
 -2. **2026-11-02 — queue now.**
    - **FV-1 DONE**, merge 77d6c3ab, orchestrator-adjudicated with owner
@@ -690,6 +816,14 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   lofts (G-0); do not route production through it.
 
 ## SESSION LOG (most recent first; one short entry per session)
+
+- **2026-11-05/06 (main):** Merged CORR-1 (694ee1dc, M3 not a correctness measure), V6OPT-1 (054eed06; cut
+  368 s -> 26 s, quick), RENDER-1 (b3ae9dbf, first render, -0.31% vs OCC), RIMBEAD-1 (cccd98f4, rim bead skin
+  R3 -> R4), HEADREST-1 (19 -> 3 refused cells, row stays R3), filter_continue rule (eb2b7909), SWEEP-1 tool
+  (ab5be797). Tier 1: 18 construct (cut, 15 bodies alone, sill_trimmed, row dup), 8 refuse, 19 time out at
+  120 s (all 17 ladder rungs and 2 engine-cover rows). Written: REC-2, PERF-0, SEEDFLOAT-1. Harness:
+  verify_queue.py, busy_check.py, private verify TEMP, lint MEASUREMENT_ROUTE and TIMING_QUIET. Outcome check:
+  one row moved a stage; full row not attempted to completion. Next: HANDOFF section.
 
 - **2026-11-04/05 (main, overnight):** REP-2 attempt 1 found the slit
   sites only through a hard-coded function-name anchor list (Review 1);

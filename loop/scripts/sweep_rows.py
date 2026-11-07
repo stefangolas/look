@@ -103,8 +103,15 @@ def group_key(record: dict) -> str:
     if record["outcome"] != "refused":
         return record["outcome"]
     refusal = record["refusal"]
-    detail = re.sub(r"[-+]?\d[\d.e+-]*", "N", refusal["kind"] + " " + refusal["detail"])
-    return f"refused {refusal['stage']}: {detail[:90]}"
+    predicate = re.search(r'predicate: Some\("(.*?)"\)', refusal["detail"])
+    cause = re.search(r'causes: \[(.*?)\]', refusal["detail"])
+    text = " ".join(
+        part for part in (
+            refusal["kind"], predicate.group(1) if predicate else "",
+            cause.group(1)[:70] if cause else "",
+        ) if part
+    )
+    return f"refused {refusal['stage']}: " + re.sub(r"[-+]?\d[\d.e+-]*", "N", text)[:110]
 
 
 def summarize(tag_dir: Path, machine_note: str) -> None:

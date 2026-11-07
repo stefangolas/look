@@ -1,0 +1,76 @@
+{
+ "grade": "FloatDecided at best",
+ "outcome": "constructed",
+ "result": {
+  "bbox": [
+   [
+    198.0,
+    160.0,
+    325.97978634377677
+   ],
+   [
+    334.0,
+    263.0,
+    378.0202136562232
+   ]
+  ],
+  "degenerate_faces": 0,
+  "faces": 143,
+  "faceted_volume": 328888.10206495965,
+  "triangles": 192,
+  "vertices": 98
+ },
+ "row": "f1/mono_downstream/wb_upper_fwd",
+ "schema": "sweep-row/1",
+ "stages": [
+  {
+   "outcome": "ok",
+   "stage": "R0-normalize",
+   "wall_ms": 0.11699999999999999
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.8401
+  },
+  {
+   "outcome": "ok",
+   "stage": "R2-contact",
+   "wall_ms": 0.39080000000000004
+  },
+  {
+   "outcome": "ok",
+   "stage": "R3-split",
+   "wall_ms": 0.4163
+  },
+  {
+   "outcome": "ok",
+   "stage": "R4-classify",
+   "wall_ms": 1.1476
+  },
+  {
+   "outcome": "ok",
+   "stage": "R5-select",
+   "wall_ms": 0.0017000000000000001
+  },
+  {
+   "outcome": "ok",
+   "stage": "R6-assemble",
+   "wall_ms": 2.4646
+  },
+  {
+   "outcome": "ok",
+   "stage": "R7-observe",
+   "wall_ms": 0.014199999999999999
+  },
+  {
+   "outcome": "ok",
+   "stage": "R8-tessellate",
+   "wall_ms": 0.0005
+  }
+ ],
+ "v6_check": null,
+ "wall_seconds": 0.0056542,
+ "witness": "G-WIT",
+ "process_wall_s": 0.3
+}

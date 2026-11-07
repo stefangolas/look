@@ -1,3 +1,4 @@
 # GM-2B (orchestrator, 2026-11-05): per-row tables over 5 MB stay out of git;
 # regenerate them from the dump with `python loop/geomap/gm2_tables.py`.
 f1__engine_cover_core/gm4.json
+sweep/*/rows/*.tmp

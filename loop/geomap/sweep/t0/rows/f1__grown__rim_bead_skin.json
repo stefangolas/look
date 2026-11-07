@@ -1,0 +1,49 @@
+{
+ "grade": "FloatDecided at best",
+ "outcome": "refused",
+ "refusal": {
+  "detail": "Refusal { stage: R4, node: NodeId([125, 111, 249, 133, 176, 238, 48, 124, 125, 91, 251, 143, 210, 115, 7, 225, 119, 90, 191, 173, 152, 252, 109, 61, 42, 116, 175, 146, 252, 124, 207, 233]), leaves: [], backing: Inconclusive, kind: SeedUncertified, property: P2, evidence: Evidence { residual: Some(\"R4-classify\"), ibox: None, predicate: Some(\"fragment 2866: no fragment of leaf 1 component 1 has a face enclosure disjoint from leaf 0's enclosure\"), causes: [\"SeedUncertified (Inconclusive)\"] }, partial: None }",
+  "kind": "SeedUncertified",
+  "stage": "R4-classify"
+ },
+ "row": "f1/grown/rim_bead_skin",
+ "schema": "sweep-row/1",
+ "stages": [
+  {
+   "outcome": "ok",
+   "stage": "R0-normalize",
+   "wall_ms": 2.9160000000000004
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 15.275
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 5.889
+  },
+  {
+   "outcome": "ok",
+   "stage": "R2-contact",
+   "wall_ms": 17856.991700000002
+  },
+  {
+   "outcome": "ok",
+   "stage": "R3-split",
+   "wall_ms": 83027.9984
+  },
+  {
+   "outcome": {
+    "refused": "seed_uncertified"
+   },
+   "stage": "R4-classify",
+   "wall_ms": 49.2682
+  }
+ ],
+ "v6_check": null,
+ "wall_seconds": 100.9776189,
+ "witness": "G-WIT cover.retrace_dropped=1 cover.slit_dropped=70 dcel.bridge_skipped=244 margin cover.retrace_dropped=[0,0,0,1] min_cliff=1.829059e3 margin dcel.merge_margin=[12644,0,0,3414643] min_cliff=1.000000e0",
+ "process_wall_s": 101.3
+}
