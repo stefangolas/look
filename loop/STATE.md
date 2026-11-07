@@ -328,8 +328,8 @@ means the leaf builds and passes through R6 with no Boolean in it.
 | `f1/monocoque` whole row | **not attempted as a real row** | needs the ladder below | ladder |
 | cut (skin - cavity; `f1/ladder/00_cut`) | **constructs** | none. 3,570 faces, 18,038 triangles, volume 607,077,602 vs OCC 608,993,433 (-0.31%) | surface distance, SURFDIST-1 |
 | `f1/ladder/01..17` (cut + 1..17 bodies) | measured at 20 min (tier 2) | **01: constructs** (TRACE-1, landed 11-07 `2347059f`) - invariant 1 only. **02:** R3 `r3_incidence`, 112 unpaired (TRACE-1 invariant 2). **03-17:** R3 `cover_complete` carrier-refused, additive per body: headrest 3 cells (03-06), wb_upper_aft 18 faces (07-08; the standalone row is the probe), lower-wishbone skin 344/403 + leaf 10/11 46/95 (09-14), hoop leaf 16 990-1000/1037-1047 (15). | COVER-1 / TRACE-1 |
-| `f1/grown/blister_skin` | **R4** | `SeedUncertified` fragment 2856 (no box seed); SEEDFLOAT-1 addresses it, result unknown | re-run after SEEDFLOAT-1 |
-| `f1/grown/rim_bead_skin` | **R4** | `SeedUncertified` fragment 2866 on integration. With SEEDFLOAT-1: T3 parity conflict, fragments 4770/4651 on leaf 1 face 257, and forcing the other seed answer still conflicts (5391/5099). So the trace graph is inconsistent | RIMBEAD-2 |
+| `f1/grown/blister_skin` | **R4** | `SeedUncertified` fragment 2856 (no box seed); SEEDFLOAT-1 landed and the census run reaches **R4 with no refusal** (R5/R6 not rerun) | FLOW-1 then re-run |
+| `f1/grown/rim_bead_skin` | **R4** | With SEEDFLOAT-1 the census reaches R4 and refuses on a T3 parity cycle at leaf 0 face **1526** (fragments 3735/3736), partner_has_crossing=false; the older face-257 note moved; the opposite-seed rerun is unmeasured | RIMBEAD-2 / FLOW-1 for the seed rerun |
 | `f1/grown/headrest_shoulder_skin`, `_mirror_skin` | **R3** | `no_arcs` on 3 cells: leaf 1 faces 216, 217 (fan caps), leaf 0 face 2132 (mirror 2151). Was 19 before HEADREST-1 | HEADREST-2 |
 | `f1/mono_downstream/wb_upper_aft`, `_mirror` | **R3, alone** | `carrier-refused` on faces 96-100, 108, 111-113, ... a single leaf refusing. **New in this sweep, undiagnosed**; both ran 0 s | read the refusal, small packet |
 | other 15 bodies alone (blister, rim_bead, 2 headrests, hoop, 2 stays, 2 racks, wb_lower x4, wb_upper_fwd x2) | **construct alone** | none alone; faces 143-1,228 | the ladder |
@@ -365,6 +365,8 @@ since 10-31). Stall review loop/STALL_REVIEW_2026-11-01.md; no dispatch on
 the mono line until the owner answers.
 
 ## HANDOFF 2026-11-07 10:20 (read this first; supersedes the 11-06 overnight block below, which is history)
+
+**2026-11-07 CENSUS-1 audit (load-bearing):** the filed disposition bins are advisory, not proofs. See `loop/audits/2026-11-07_census1_audit.md`; FLOW-1 (slot 0) is the positive-proof re-derivation.
 
 ### `[operator 2026-11-07T18:35Z]` measured state this cycle (supersedes stale running lines below)
 - **CENSUS-1 re-dispatched fresh**: slot 0, pid 25752, attempt `CENSUS-1/0001` at base `308caaf`; the
@@ -549,14 +551,31 @@ the mono line until the owner answers.
   packet text now carries the correct total-line bases (nary 4140 / nclassify 1871); G9 targets are
   total lines (`splitlines()`), never PowerShell's non-blank `Measure-Object -Line`.
 
-### CENSUS-1 and the held theory packets
-- COVER-1 and CONTACT-1 are authored, READY, `needs: [CENSUS-1]`, write sets disjoint. Dispatch both
-  when the census lands, then verify/land normally.
-- **COVER-1's predicate is strict:** whole-face `FloatDecided` only for a face with **proven no contact**
-  against every other leaf. The census's `cover_whole` bin is advisory; re-bin it at adjudication to
-  require `pair_contact_search_budget = 0`. A search-budget pair is a CONTACT-1 case, not a no-contact.
-- R2T-1 is SUPERSEDED by CONTACT-1. No new per-row cover packets (HEADREST-2/wb_upper_aft/track_rod/
-  hoop/wishbone are COVER-1 test cases; RIMBEAD-2's trace half is TRACE-1).
+### CENSUS-1 (landed 423f0689) - audited; the bins are advisory
+Full evidence: `loop/audits/2026-11-07_census1_audit.md`. Headline corrections:
+- **No verify gate ran** (operator hand-landing on a scoped `cargo check`; slot 0's VERDICT is stale
+  from CC-000). The counts are reproducible; the dispositions are not proofs.
+- `cover_whole` (360; 88 real) = no identity + no certified contact + no search-budget pair +
+  `has_arc==false` + unanimous **face-centroid** ray. `pair_no_contact=0` on all 360 and the trace was
+  **unmeasured** on those cover-completeness rows. COVER-1 still needs the face-level positive proof.
+- `need_arc` (155) is priority-ordered: **136 also carry search-budget pairs** -> 173 cells touch the
+  search-budget class, not 37. Sub-causes: no_arcs 80, off_intersection+unmatched_exit 33,
+  edge_side_gap+off_intersection+unmatched_exit 27, edge_side_gap 15.
+- **110 of the 112 unpaired 1-cells are `partner_has_crossing=false` AND
+  `on_shared_authored_edge=false`**; only 2 are shared-edge cases, at uv 0.4378 (not a 2.8e-8 sliver).
+  Do not scope TRACE-1 invariant 2 on "the sliver class" alone.
+- The rim_bead cycle is leaf 0 face **1526** (not 257), `partner_has_crossing=false`;
+  `seed_answer_independent=not_measured`.
+- **Provenance holes:** `TraceFailure {stage, detail}` is text-only (R3's `ExclusionClass::of_excluded`
+  and the census both parse prose); `ExcludedLeaf` carries **no cell/domain key**; absence from
+  `Contacts::pairs()` is a broadphase fact, not a no-contact proof (the enclosure test is); the
+  independent trace is per-face, so cell-level "arc touches" is unknown.
+- **FLOW-1** (slot 0, pid 26856, base `d27e317`) re-derives every disposition from positive proofs:
+  face-level pair closure with enclosure boxes, measured trace without the budget skip, identity/cycle
+  including the opposite-seed rerun, provenance ledger; it diffs CENSUS-1 explicitly. No production
+  change.
+- COVER-1's predicate stays strict (proven no contact against every other leaf) and it is held on
+  `needs: [CENSUS-1, RELWARN-1]`; CONTACT-1 is RUNNING; R2T-1 is SUPERSEDED by CONTACT-1.
 
 ### Overnight repairs (2026-11-06/07)
 - The operator ignored the holds and dispatched REC-2, PERF-0, RZ-42, GM-2B; REC-2 stalled with 10
