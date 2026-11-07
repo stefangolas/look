@@ -327,7 +327,7 @@ means the leaf builds and passes through R6 with no Boolean in it.
 |---|---|---|---|
 | `f1/monocoque` whole row | **not attempted as a real row** | needs the ladder below | ladder |
 | cut (skin - cavity; `f1/ladder/00_cut`) | **constructs** | none. 3,570 faces, 18,038 triangles, volume 607,077,602 vs OCC 608,993,433 (-0.31%) | surface distance, SURFDIST-1 |
-| `f1/ladder/01..17` (cut + 1..17 bodies) | measured at 20 min (tier 2) | **01:** R4 n>2 partner (TRACE-1). **02:** R3 `r3_incidence`, 112 unpaired (TRACE-1). **03-17:** R3 `cover_complete` carrier-refused, additive per body: headrest 3 cells (03-06), wb_upper_aft 18 faces (07-08; the standalone row is the probe), lower-wishbone skin 344/403 + leaf 10/11 46/95 (09-14), hoop leaf 16 990-1000/1037-1047 (15). | COVER-1 / TRACE-1 |
+| `f1/ladder/01..17` (cut + 1..17 bodies) | measured at 20 min (tier 2) | **01: constructs** on the TRACE-1 partial branch (`158d737a`, pending verify) - invariant 1 only. **02:** R3 `r3_incidence`, 112 unpaired (TRACE-1 invariant 2). **03-17:** R3 `cover_complete` carrier-refused, additive per body: headrest 3 cells (03-06), wb_upper_aft 18 faces (07-08; the standalone row is the probe), lower-wishbone skin 344/403 + leaf 10/11 46/95 (09-14), hoop leaf 16 990-1000/1037-1047 (15). | COVER-1 / TRACE-1 |
 | `f1/grown/blister_skin` | **R4** | `SeedUncertified` fragment 2856 (no box seed); SEEDFLOAT-1 addresses it, result unknown | re-run after SEEDFLOAT-1 |
 | `f1/grown/rim_bead_skin` | **R4** | `SeedUncertified` fragment 2866 on integration. With SEEDFLOAT-1: T3 parity conflict, fragments 4770/4651 on leaf 1 face 257, and forcing the other seed answer still conflicts (5391/5099). So the trace graph is inconsistent | RIMBEAD-2 |
 | `f1/grown/headrest_shoulder_skin`, `_mirror_skin` | **R3** | `no_arcs` on 3 cells: leaf 1 faces 216, 217 (fan caps), leaf 0 face 2132 (mirror 2151). Was 19 before HEADREST-1 | HEADREST-2 |
@@ -357,14 +357,77 @@ means the leaf builds and passes through R6 with no Boolean in it.
 | 17 other F1 rows: airbox, cockpit, 4 corners, details, drivetrain, drs_actuator, floor, nose, rear_wing, 2 sidepods, steering_rack, suspension_rear, track_rod_right | authoring | `unsupported_envelope` or `uncertified_containment` |
 | 12 other hypercar rows: aero, body, brakes, chassis, details, glazing, hinge, interior, lighting, powertrain, 2 suspensions | authoring | same, plus `hypercar/interior` (`_BooleanResult` placement) and `hypercar/powertrain` (spline-profile revolve) door gaps |
 
-Row moves: cut constructs 11-05 (EC-1); rim bead skin R3 -> R4 11-06 (RIMBEAD-1). Since then HEADREST-1 and SEEDFLOAT-1 landed with no move (2 of the tripwire's 4). Tripwire: not tripped.
+Row moves: cut constructs 11-05 (EC-1); rim bead skin R3 -> R4 11-06 (RIMBEAD-1). Since then HEADREST-1 and SEEDFLOAT-1 landed with no move (2 of the tripwire's 4). **Pending:** TRACE-1 partial (`158d737a`) makes `ladder/01_blister` R4 -> constructed; merge only after its verify. Tripwire: not tripped.
 SEEDFLOAT-1 landed c308fd24 (row delta: none; rim bead's next blocker is the face-257 parity, now TRACE-1). repscan follow-up 8991f65b (seed_float scanned; boundary_extent tag restored; failopen 166 = true count).
 
 Tripwire 2026-11-01: TRIPPED (GM-3, GM-3B, TH-1, G-8 landed; mono at R4
 since 10-31). Stall review loop/STALL_REVIEW_2026-11-01.md; no dispatch on
 the mono line until the owner answers.
 
-## HANDOFF 2026-11-06 (read this; it supersedes every older NEXT list)
+## HANDOFF 2026-11-07 10:20 (read this first; supersedes the 11-06 overnight block below, which is history)
+
+### What is running right now
+- **CENSUS-1** (slot 10, pid 32560): WAITING_CARGO, running `cargo test ... census1_cells the_ray_oracle`
+  through cargoq (ping ok, 2 queued, 1 running); events silent ~20 min under the 90-min watchdog
+  threshold, so it is not being reaped. Its test file is written (47 KB, 09:00). Let it finish; if it
+  is still silent >90 min, read the cargoq queue before resetting.
+- **TRACE-1** (slot 3, branch `packet/TRACE-1@158d737a`): worker done, **PARTIAL**. `verify_queue.log`
+  last line is a preflight refusal (1.9 GB commit headroom < 3 GB) after the mechanical fix, so there is
+  **no valid verdict for 158d737a**. Slot 3's `VERDICT.json` is **STALE** (REJECTED at `2ea477b3`) - do
+  not land against it.
+- **Operator runner** pid 10744 + **watchdog** pid 13916 (`LOOK_WATCHDOG_STAGNANT=5400`). Disk 22.0 GB;
+  free physical ~1.8 GB (this is why the verify refused).
+- Owner holds are mechanical: `loop/OPERATOR_HOLD`; `dispatch_ready.py` skips them on the inline,
+  dead-dispatch and honest-stop paths (`a4319c85`); the charter says never flip/land them.
+
+### TRACE-1 status (the important one)
+- **Implemented:** invariant 1 (cross-leaf partner carried through `CellSegment`/`FragmentGeometry`/
+  `GraphEdge`; propagators flip the named partner). Evidence in `loop/slots/3/wt/RESULT.json`:
+  **`f1/ladder/01_blister` passes R4 and constructs**, and the cut is bit-identical (3,570 faces).
+- **Not implemented:** invariant 2 (one crossing identity per authored edge, shared by both incident
+  authored faces) and invariant 3 (parity). `02_rim_bead`'s 112 unpaired cells and `rim_bead`'s
+  face-257 cycle remain; the worker's `next` names the exact approach.
+- **Mechanical amendment:** the first verify rejected only on clippy `expect_err` in two added tests;
+  fixed at `158d737a`. Not a geometry failure.
+- **To re-verify** (when commit headroom >3 GB):
+  `python loop/verify_queue.py 3:TRACE-1:8991f65b`
+  If ACCEPTED at `158d737a`: copy `loop/slots/3/wt/RESULT.json` to the repo root and run
+  `python loop/land_packet.py --slot 3 --packet loop/packets/TRACE-1.md`. The ledger note must state:
+  `row delta: f1/ladder/01_blister R4 -> constructed (invariant 1 only); 02_rim_bead and rim_bead
+  unchanged; invariants 2-3 booked`. Then rework invariants 2/3 on the same line (resume or fresh
+  packet; the RESULT's `next` is the spec).
+
+### CENSUS-1 and the held theory packets
+- COVER-1 and CONTACT-1 are authored, READY, `needs: [CENSUS-1]`, write sets disjoint. Dispatch both
+  when the census lands, then verify/land normally.
+- **COVER-1's predicate is strict:** whole-face `FloatDecided` only for a face with **proven no contact**
+  against every other leaf. The census's `cover_whole` bin is advisory; re-bin it at adjudication to
+  require `pair_contact_search_budget = 0`. A search-budget pair is a CONTACT-1 case, not a no-contact.
+- R2T-1 is SUPERSEDED by CONTACT-1. No new per-row cover packets (HEADREST-2/wb_upper_aft/track_rod/
+  hoop/wishbone are COVER-1 test cases; RIMBEAD-2's trace half is TRACE-1).
+
+### Overnight repairs (2026-11-06/07)
+- The operator ignored the holds and dispatched REC-2, PERF-0, RZ-42, GM-2B; REC-2 stalled with 10
+  changed files; disk hit 2.9 GB; nothing was merged.
+- Cleanup: stopped the runners/workers, killed orphan sweeps, archived REC-2's diff
+  (`loop/slots/6/abandoned-rec2-*.patch`), removed the worktrees/targets for slots
+  0,4,5,6,7,8,9 (new_slot recreates; slot 6's diff is archived), disk 22 GB. Restarted the operator and
+  watchdog with the 90-min stall threshold.
+
+### Linter / identity state
+- `repscan --check` green at `8991f65b`: `seed_float.rs` is scanned, `boundary_extent` is tagged,
+  fail-open is 166 = the true count (161 -> 166: the 5 newly-scanned defensive sites + the typed-refusal
+  let-else at `nclassify.rs:145`). TRACE-1's branch carries registry churn; on merge, resolve registry
+  conflicts by regenerating with repscan (the trap).
+- Identity is enforced by construction within R3/R4 (u64 ids, pairwise-distinct validation, incident
+  signature, adjacency keyed by ids). The 8 R2-b nearest-search sites remain the known exceptions and
+  are exactly the map for TRACE-1's invariant 2.
+
+### Tripwire
+Last landed row move RIMBEAD-1; HEADREST-1 and SEEDFLOAT-1 landed with no move. TRACE-1's partial is a
+pending row move (`01` R4 -> constructed). If it lands, update the row scoreboard and re-sweep tier 1.
+
+### 11-06 overnight history (do not act on the "running" lines below)
 
 ### OVERNIGHT 2026-11-06 23:45 (owner directive; supersedes the old "what is running" text)
 
