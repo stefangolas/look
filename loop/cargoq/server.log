@@ -4571,3 +4571,149 @@
 21:21:09 START [cwd=C:\Users\stefa\look] cargo test -p truck123d --locked --test lp_diag_4_membership_counters --test lp_l3_sign_test --test lp_e5_pair_census_par --test lp_l2_float_proposers --test lp_l1_tracer_exit --test lp_res_poly_seed --test lp_seed_leaf_accounting --test lp_seed_domain_wiring --test lp_diag_1_stage_counters --test lp_diag_3_newton_probe
 21:24:34 DONE exit=0 in 204s: cargo test -p truck123d --locked --test lp_diag_4_membership_counters --test lp_l3_sign_test --test lp_e5_pair_census_par --test lp_l2_float_proposers --test lp_l1_tracer_exit --test lp_res_poly_seed --test lp_seed_leaf_accounting --test lp_seed_domain_wiring --test lp_diag_1_stage_counters --test lp_diag_3_newton_probe
 21:24:34 START [cwd=C:\Users\stefa\look\loop\slots\1\wt] cargo check -p truck123d --lib --locked
+00:12:36 HOLD free RAM 2.76 GB, commit headroom 3.7%: holding 'cargo --help'
+00:35:17 RELEASE free RAM 3.37 GB, commit headroom 15.9%: starting 'cargo --help'
+00:35:17 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo --help
+00:35:17 DONE exit=0 in 0s: cargo --help
+00:35:17 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo check --profile quick --locked -p truck123d --test census1_cells
+00:38:30 DONE exit=0 in 193s: cargo check --profile quick --locked -p truck123d --test census1_cells
+00:38:44 HOLD free RAM 2.89 GB, commit headroom 14.0%: holding 'cargo test --profile quick --locked -p truck123d --test census1_cells the_independent_ray_oracle -- --nocapture'
+00:39:24 RELEASE free RAM 3.13 GB, commit headroom 14.5%: starting 'cargo test --profile quick --locked -p truck123d --test census1_cells the_independent_ray_oracle -- --nocapture'
+00:39:24 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick --locked -p truck123d --test census1_cells the_independent_ray_oracle -- --nocapture
+00:53:15 DONE exit=0 in 831s: cargo test --profile quick --locked -p truck123d --test census1_cells the_independent_ray_oracle -- --nocapture
+00:56:22 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick --locked -p truck123d --test census1_cells the_refusing_rows -- --ignored --nocapture
+01:12:54 DONE exit=0 in 992s: cargo test --profile quick --locked -p truck123d --test census1_cells the_refusing_rows -- --ignored --nocapture
+01:14:16 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick --locked -p truck123d --test census1_cells the_refusing_rows -- --ignored --nocapture
+01:16:48 DONE exit=0 in 152s: cargo test --profile quick --locked -p truck123d --test census1_cells the_refusing_rows -- --ignored --nocapture
+01:17:10 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick --locked -p truck123d --test census1_cells the_refusing_rows -- --ignored --nocapture
+01:40:34 DONE exit=101 in 1404s: cargo test --profile quick --locked -p truck123d --test census1_cells the_refusing_rows -- --ignored --nocapture
+01:41:06 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick --locked -p truck123d --test census1_cells the_refusing_rows -- --ignored --nocapture
+02:05:24 DONE exit=101 in 1458s: cargo test --profile quick --locked -p truck123d --test census1_cells the_refusing_rows -- --ignored --nocapture
+02:05:24 START [cwd=C:\Users\stefa\look\loop\slots\5\wt] cargo --version
+02:05:24 DONE exit=0 in 0s: cargo --version
+02:05:24 START [cwd=C:\Users\stefa\look\loop\slots\5\wt] cargo test --release --locked -p truck123d --test render1_mono_glb --no-run
+02:14:28 DONE exit=101 in 543s: cargo test --release --locked -p truck123d --test render1_mono_glb --no-run
+02:28:27 START [cwd=C:\Users\stefa\look\loop\slots\5\wt] cargo build --release --locked -p look
+02:47:28 DONE exit=0 in 1141s: cargo build --release --locked -p look
+02:47:28 START [cwd=C:\Users\stefa\look\loop\slots\2\wt] cargo --version
+02:47:28 DONE exit=0 in 0s: cargo --version
+02:58:31 START [cwd=C:\Users\stefa\look\loop\slots\6\wt] cargo build --profile quick -p truck123d --locked
+03:13:46 DONE exit=0 in 914s: cargo build --profile quick -p truck123d --locked
+03:30:00 HOLD free RAM 2.29 GB, commit headroom 3.4%: holding 'cargo check --profile quick -p truck123d --test census1_cells --locked'
+03:33:00 RELEASE free RAM 3.32 GB, commit headroom 11.1%: starting 'cargo check --profile quick -p truck123d --test census1_cells --locked'
+03:33:00 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo check --profile quick -p truck123d --test census1_cells --locked
+03:35:19 DONE exit=0 in 138s: cargo check --profile quick -p truck123d --test census1_cells --locked
+03:35:36 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells --no-run --locked
+03:40:42 DONE exit=0 in 306s: cargo test --profile quick -p truck123d --test census1_cells --no-run --locked
+03:40:59 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle_answers_inside_outside_and_boundary -- --nocapture
+03:41:00 DONE exit=0 in 0s: cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle_answers_inside_outside_and_boundary -- --nocapture
+03:41:59 START [cwd=C:\Users\stefa\look\loop\slots\5\wt] cargo test --release --locked -p truck123d --test render1_mono_glb --test sweep_row --no-run --message-format=json-render-diagnostics
+03:50:03 DONE exit=101 in 484s: cargo test --release --locked -p truck123d --test render1_mono_glb --test sweep_row --no-run --message-format=json-render-diagnostics
+03:53:55 HOLD free RAM 2.56 GB, commit headroom 9.3%: holding 'cargo rustc --release --locked -p truck-shapeops --lib -- --cap-lints allow'
+04:06:55 RELEASE free RAM 3.32 GB, commit headroom 13.7%: starting 'cargo rustc --release --locked -p truck-shapeops --lib -- --cap-lints allow'
+04:06:55 START [cwd=C:\Users\stefa\look\loop\slots\5\wt] cargo rustc --release --locked -p truck-shapeops --lib -- --cap-lints allow
+04:15:16 DONE exit=0 in 500s: cargo rustc --release --locked -p truck-shapeops --lib -- --cap-lints allow
+04:15:16 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells --no-run --locked
+04:15:21 DONE exit=0 in 4s: cargo test --profile quick -p truck123d --test census1_cells --no-run --locked
+04:15:49 START [cwd=C:\Users\stefa\look\loop\slots\5\wt] cargo test --release --locked -p truck123d --test render1_mono_glb --test sweep_row --no-run
+04:45:19 DONE exit=0 in 1769s: cargo test --release --locked -p truck123d --test render1_mono_glb --test sweep_row --no-run
+04:45:19 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells --no-run --locked
+04:45:21 DONE exit=101 in 1s: cargo test --profile quick -p truck123d --test census1_cells --no-run --locked
+04:58:17 START [cwd=C:\Users\stefa\look\loop\slots\5\wt] cargo test --release --locked -p truck123d --test sweep_row --no-run
+05:26:40 DONE exit=0 in 1703s: cargo test --release --locked -p truck123d --test sweep_row --no-run
+05:26:40 HOLD free RAM 2.86 GB, commit headroom 10.9%: holding 'cargo test --profile quick -p truck123d --test census1_cells --no-run --locked'
+05:33:00 RELEASE free RAM 3.23 GB, commit headroom 15.8%: starting 'cargo test --profile quick -p truck123d --test census1_cells --no-run --locked'
+05:33:00 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells --no-run --locked
+05:33:29 DONE exit=101 in 28s: cargo test --profile quick -p truck123d --test census1_cells --no-run --locked
+06:27:08 HOLD free RAM 2.65 GB, commit headroom 6.6%: holding 'cargo --version'
+06:44:28 RELEASE free RAM 3.10 GB, commit headroom 12.7%: starting 'cargo --version'
+06:44:28 START [cwd=C:\Users\stefa\look\loop\slots\5\wt] cargo --version
+06:44:28 DONE exit=0 in 0s: cargo --version
+07:16:48 HOLD free RAM 2.37 GB, commit headroom 11.8%: holding 'cargo test --profile quick --locked -p truck123d --test census1_cells --no-run'
+08:11:48 RELEASE free RAM 3.19 GB, commit headroom 20.5%: starting 'cargo test --profile quick --locked -p truck123d --test census1_cells --no-run'
+08:11:48 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick --locked -p truck123d --test census1_cells --no-run
+08:11:48 DONE exit=0 in 0s: cargo test --profile quick --locked -p truck123d --test census1_cells --no-run
+08:11:48 START [cwd=C:\Users\stefa\look\loop\slots\2\wt] cargo build --release --locked -p truck-shapeops --target-dir C:\Users\stefa\look\loop\target-shared
+08:22:30 DONE exit=0 in 641s: cargo build --release --locked -p truck-shapeops --target-dir C:\Users\stefa\look\loop\target-shared
+08:22:30 START [cwd=C:\Users\stefa\look\loop\slots\6\wt] cargo test --profile quick -p truck123d --test geomap_rows --no-run --locked
+08:39:39 DONE exit=0 in 1029s: cargo test --profile quick -p truck123d --test geomap_rows --no-run --locked
+08:44:17 HOLD free RAM 2.35 GB, commit headroom 12.1%: holding 'cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture'
+08:48:37 RELEASE free RAM 3.40 GB, commit headroom 19.7%: starting 'cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture'
+08:48:37 START [cwd=C:\Users\stefa\look\loop\slots\6\wt] cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+09:46:48 DONE exit=1 in 3490s: cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+09:46:48 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo check --profile quick -p truck123d --test census1_cells --locked
+09:47:53 DONE exit=0 in 65s: cargo check --profile quick -p truck123d --test census1_cells --locked
+09:47:53 HOLD free RAM 2.24 GB, commit headroom 12.7%: holding 'cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --exact --nocapture'
+09:53:53 RELEASE free RAM 3.15 GB, commit headroom 16.0%: starting 'cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --exact --nocapture'
+09:53:53 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --exact --nocapture
+09:59:16 DONE exit=0 in 323s: cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --exact --nocapture
+09:59:16 HOLD free RAM 2.38 GB, commit headroom 15.4%: holding 'cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --nocapture'
+10:24:16 RELEASE free RAM 3.46 GB, commit headroom 18.9%: starting 'cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --nocapture'
+10:24:16 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --nocapture
+10:24:52 DONE exit=0 in 35s: cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --nocapture
+10:24:52 START [cwd=C:\Users\stefa\look\loop\slots\6\wt] cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+10:39:57 DONE exit=101 in 904s: cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+10:39:57 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --nocapture
+10:40:22 DONE exit=0 in 25s: cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --nocapture
+10:40:22 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --nocapture
+10:40:22 DONE exit=0 in 0s: cargo test --profile quick -p truck123d --test census1_cells the_ray_oracle --locked -- --nocapture
+10:40:22 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo check --profile quick -p truck-shapeops --tests --locked
+10:41:03 DONE exit=0 in 40s: cargo check --profile quick -p truck-shapeops --tests --locked
+10:41:03 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells census1_measure --locked -- --exact --ignored --nocapture
+11:01:04 TIMEOUT after 1200s: cargo test --profile quick -p truck123d --test census1_cells census1_measure --locked -- --exact --ignored --nocapture
+11:01:04 START [cwd=C:\Users\stefa\look\loop\slots\6\wt] cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+11:01:04 DONE exit=101 in 0s: cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+11:01:04 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo test --profile quick -p truck-shapeops --lib boolean::nclassify --locked
+11:05:53 DONE exit=0 in 289s: cargo test --profile quick -p truck-shapeops --lib boolean::nclassify --locked
+11:05:53 START [cwd=C:\Users\stefa\look\loop\slots\6\wt] cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+11:05:54 DONE exit=101 in 0s: cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+11:05:54 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells census1_measure --locked -- --exact --ignored --nocapture
+11:28:02 DONE exit=4294967295 in 1328s: cargo test --profile quick -p truck123d --test census1_cells census1_measure --locked -- --exact --ignored --nocapture
+11:28:02 HOLD free RAM 2.75 GB, commit headroom 8.6%: holding 'cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture'
+11:29:02 RELEASE free RAM 3.25 GB, commit headroom 11.5%: starting 'cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture'
+11:29:02 START [cwd=C:\Users\stefa\look\loop\slots\6\wt] cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+11:29:03 DONE exit=101 in 0s: cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture
+11:29:03 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo build --profile quick -p repscan --locked
+11:30:23 DONE exit=0 in 80s: cargo build --profile quick -p repscan --locked
+11:30:23 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo build --profile quick -p repscan --locked
+11:31:53 DONE exit=0 in 90s: cargo build --profile quick -p repscan --locked
+11:31:53 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells --locked --no-run
+11:31:56 DONE exit=0 in 2s: cargo test --profile quick -p truck123d --test census1_cells --locked --no-run
+11:32:29 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo test --profile quick -p truck123d --test trace1 --no-run --locked
+11:40:59 DONE exit=0 in 509s: cargo test --profile quick -p truck123d --test trace1 --no-run --locked
+11:40:59 START [cwd=C:\Users\stefa\look\loop\slots\10\wt] cargo test --profile quick -p truck123d --test census1_cells --locked --no-run
+11:41:01 DONE exit=0 in 2s: cargo test --profile quick -p truck123d --test census1_cells --locked --no-run
+11:45:57 HOLD free RAM 3.30 GB, commit headroom 6.7%: holding 'cargo fmt --all -- --check'
+11:46:17 RELEASE free RAM 3.42 GB, commit headroom 7.2%: starting 'cargo fmt --all -- --check'
+11:46:17 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo fmt --all -- --check
+11:48:40 DONE exit=1 in 142s: cargo fmt --all -- --check
+11:48:58 HOLD free RAM 3.28 GB, commit headroom 6.9%: holding 'cargo clippy --profile quick -p truck-shapeops --lib --tests --locked -- -W clippy::indexing_slicing -W clippy::expect_used'
+11:49:38 RELEASE free RAM 3.32 GB, commit headroom 7.2%: starting 'cargo clippy --profile quick -p truck-shapeops --lib --tests --locked -- -W clippy::indexing_slicing -W clippy::expect_used'
+11:49:38 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo clippy --profile quick -p truck-shapeops --lib --tests --locked -- -W clippy::indexing_slicing -W clippy::expect_used
+11:51:26 DONE exit=101 in 108s: cargo clippy --profile quick -p truck-shapeops --lib --tests --locked -- -W clippy::indexing_slicing -W clippy::expect_used
+12:00:28 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo test --profile quick -p truck-shapeops --lib boolean::nclassify --locked
+12:00:37 DONE exit=0 in 8s: cargo test --profile quick -p truck-shapeops --lib boolean::nclassify --locked
+13:17:15 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo fmt --check -p truck-shapeops
+13:17:18 DONE exit=1 in 2s: cargo fmt --check -p truck-shapeops
+13:17:18 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo clippy -p truck-shapeops --all-targets --locked --no-deps --message-format=short
+13:20:20 DONE exit=101 in 181s: cargo clippy -p truck-shapeops --all-targets --locked --no-deps --message-format=short
+13:20:36 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo fmt --check -p truck-shapeops
+13:20:38 DONE exit=1 in 1s: cargo fmt --check -p truck-shapeops
+13:20:49 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo test --profile quick -p truck-shapeops --lib boolean::nclassify --locked
+13:22:42 DONE exit=0 in 112s: cargo test --profile quick -p truck-shapeops --lib boolean::nclassify --locked
+13:22:43 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo test --profile quick -p truck123d --test trace1 --locked
+13:24:00 DONE exit=0 in 77s: cargo test --profile quick -p truck123d --test trace1 --locked
+13:36:56 START [cwd=C:\Users\stefa\look\loop\slots\0\wt] cargo test --profile quick -p truck123d --test census1_cells --no-run
+13:51:01 DONE exit=0 in 845s: cargo test --profile quick -p truck123d --test census1_cells --no-run
+13:51:01 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo fmt --check -p truck-shapeops
+13:51:02 DONE exit=1 in 1s: cargo fmt --check -p truck-shapeops
+13:51:03 START [cwd=C:\Users\stefa\look\loop\slots\3\wt] cargo clippy -p truck-shapeops --all-targets --locked --no-deps --message-format=short
+13:51:58 DONE exit=101 in 54s: cargo clippy -p truck-shapeops --all-targets --locked --no-deps --message-format=short
+14:02:14 START [cwd=C:\Users\stefa\look\loop\slots\0\wt] cargo test --profile quick -p truck123d --test census1_cells --no-run
+14:02:18 DONE exit=0 in 3s: cargo test --profile quick -p truck123d --test census1_cells --no-run
+14:02:59 START [cwd=C:\Users\stefa\look\loop\slots\0\wt] cargo test --profile quick -p truck123d --test census1_cells --no-run
+14:03:01 DONE exit=0 in 2s: cargo test --profile quick -p truck123d --test census1_cells --no-run
+14:04:04 HOLD free RAM 2.45 GB, commit headroom 7.9%: holding 'cargo test --profile quick -p truck123d --test census1_cells --no-run'
+14:05:04 RELEASE free RAM 3.43 GB, commit headroom 12.5%: starting 'cargo test --profile quick -p truck123d --test census1_cells --no-run'
+14:05:04 START [cwd=C:\Users\stefa\look\loop\slots\0\wt] cargo test --profile quick -p truck123d --test census1_cells --no-run
+14:05:06 DONE exit=0 in 2s: cargo test --profile quick -p truck123d --test census1_cells --no-run

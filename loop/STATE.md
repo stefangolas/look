@@ -366,7 +366,72 @@ the mono line until the owner answers.
 
 ## HANDOFF 2026-11-07 10:20 (read this first; supersedes the 11-06 overnight block below, which is history)
 
-### What is running right now
+### `[operator 2026-11-07T18:35Z]` measured state this cycle (supersedes stale running lines below)
+- **CENSUS-1 re-dispatched fresh**: slot 0, pid 25752, attempt `CENSUS-1/0001` at base `308caaf`; the
+  slot-10 attempt stalled ~92 min with no events and its processes are gone (`dispatch_ready.py`
+  reset/detached it). Slot 10 is now IDLE; ignore its old events. COVER-1/CONTACT-1 stay blocked on it.
+- **TRACE-1**: slot 3 FINISHED at `e312e78a`, RESULT "REWORK COMPLETE". The verdict on record is still
+  **REJECTED** (at `308df5b7`); the `e312e78a` re-verify was refused at 13:26 on commit headroom
+  (3.0 GB < 3 GB). **Not landed.** RELWARN-1 (needs TRACE-1) then PERF-0 remain gated behind it.
+- **RZ-42**: slot 1 SPEC_GAP (`write_allow: []`, owner hold). **Not landed.**
+- 0 landings, 0 registry flips; 1 dispatch (CENSUS-1 fresh). Machine: disk 23.9 GB; RAM free 4.7 / 15.7 GB;
+  commit headroom 2.93 GB (< 3 GB - the verify gate); heartbeat exactly one (pid 11448); watchdog alive
+  (pid 13916); loop ping ok. Holds (`loop/OPERATOR_HOLD`) intact.
+
+### `[operator 2026-11-07T19:00Z]` measured state this cycle (supersedes the 18:35Z block above)
+- **CENSUS-1 live**: slot 0 RUNNING, pid 25752, attempt `CENSUS-1/0001` at base `308caaf`, events ~7 min old
+  (progressing; leave it). COVER-1/CONTACT-1 remain `needs: [CENSUS-1]`.
+- **TRACE-1 re-verify IN FLIGHT** (no longer headroom-blocked): `loop/verify.py --slot 3 --packet
+  loop/packets/TRACE-1.md` is running at head `51d99f84` (pid 17316, started 18:56Z). Gates so far: V0/V1/
+  G4/G7/**G9 PASS**/**V3 lint PASS**/V4 PASS; V5 tests executing (cargo/rustc live). The on-record REJECTED
+  verdict was for `308df5b7`; the earlier G9-ratchet and V3-lint failures are fixed at this head. RESULT
+  status is still "REWORK COMPLETE" (not DONE), so **not landed**; leave slot 3 and its worktree alone until
+  the verify exits. RELWARN-1 (needs TRACE-1) then PERF-0 stay gated.
+- **RZ-42**: slot 1 SPEC_GAP (`write_allow: []`, owner hold). **Not landed.**
+- 0 landings, 0 registry flips, 0 dispatches. `packet_lint` clean and `gen_packet --check` holds on all six
+  READY packets (CENSUS-1/TRACE-1/COVER-1/CONTACT-1/RELWARN-1/PERF-0; path-WARNs only). Machine at 19:00Z:
+  disk 16.5 GB (>15); RAM free 2.7 GB (< the 3.0 floor - CENSUS-1 + verify resident; nothing killed);
+  commit headroom 2.28 GB; heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok.
+  Holds (`loop/OPERATOR_HOLD`) intact.
+
+### `[operator 2026-11-07T19:28Z]` measured state this cycle (supersedes the 19:00Z block above)
+- **CENSUS-1 live, progressing**: slot 0 RUNNING, worker opencode pid 30676 (cmd 25752), attempt
+  `CENSUS-1/0001` at base `308caaf`. Its census measurement (pid 40412, launched 19:12Z) is actively
+  writing `...\Temp\opencode\census1-full.log` (mtime <1 min) — the events log is quiet only because a
+  long tool call is resident. **Leave it.** COVER-1/CONTACT-1 remain `needs: [CENSUS-1]`.
+- **TRACE-1 re-verify still IN FLIGHT**: `loop/verify.py --slot 3` pid 17316 (started 18:56Z). At 19:23Z
+  it entered the V5 cargo build (`cargo build --profile quick -p truck-shapeops -p truck123d --lib`);
+  V0/V1/G4/G7/**G9 PASS**/**V3 lint PASS**/V4 PASS so far. The only VERDICT on record is REJECTED
+  (`e312e78a`, 18:32Z for the prior attempt) and RESULT status is "REWORK COMPLETE" (not DONE), so
+  **not landed**; leave slot 3 and its worktree alone while pid 17316 lives. RELWARN-1 then PERF-0 gated.
+- **RZ-42** slot 1 SPEC_GAP (owner hold). **Not landed.**
+- 0 landings, 0 registry flips, 0 dispatches. Registry `check_registry` 802 good / 0 bad; `packet_lint`
+  clean and `gen_packet --check` holds on all six READY packets (path-WARNs only). Dispatch: COVER-1 and
+  CONTACT-1 blocked on CENSUS-1, RELWARN-1 on TRACE-1, PERF-0 on RELWARN-1 -> 0 dispatched, no warm-build
+  failures. Machine at 19:28Z: disk 15.6 GB (>15, close); RAM free 2.98 GB (just under the 3.0 floor,
+  CENSUS-1 + verify resident; nothing killed); heartbeat exactly one (pid 11448); watchdog alive
+  (pid 13916); loop ping ok (queued 0). Holds (`loop/OPERATOR_HOLD`) intact.
+
+### `[operator 2026-11-07T20:02Z]` measured state this cycle (supersedes the 19:28Z block above)
+- **CENSUS-1 live, progressing**: slot 0 (cmd pid 25752 / opencode 30676), attempt `CENSUS-1/0001` at base
+  `308caaf`. `slot_status` labels it STALLED (events ~50 min old) but the census measurement binary
+  (pid 40412, started 19:12Z) is CPU-active (2916 s and climbing) writing `...\Temp\opencode\census1-full.log`
+  (132 KB) - WAITING on the full census, not dead; **leave it**. COVER-1/CONTACT-1 stay `needs: [CENSUS-1]`.
+- **TRACE-1 re-verify IN FLIGHT**: `loop/verify.py --slot 3` pid 17316 (started 18:56Z; ~2 s CPU = waiting on
+  children). At 19:55Z: V0/V1/G4/G7/**G9 PASS**, **V3 lint PASS**, V4 PASS, **V5 tests PASS**, V6 PASS, V7 stub
+  PASS; now in V8 (`truck-stepio` nextest exit 100, baseline-ignored). The only VERDICT on record is still
+  REJECTED (`e312e78a`, 18:32Z) and RESULT status is "REWORK COMPLETE" (not DONE) -> **not landed**; leave slot 3
+  and its worktree alone while pid 17316 lives. RELWARN-1 then PERF-0 gated behind it.
+- **RZ-42**: slot 1 SPEC_GAP + owner hold -> **not landed**.
+- 0 landings, 0 registry flips, 0 dispatches. `check_registry` 802 good / 0 bad; `packet_lint` clean on all six
+  READY; `gen_packet --check` "all checked claims hold" (no runnable anchors; path-WARN only). Dispatch:
+  COVER-1/CONTACT-1 blocked on CENSUS-1, RELWARN-1 on TRACE-1, PERF-0 on RELWARN-1 -> 0 dispatched, no
+  warm-build failures, no slot reset. Owner holds intact.
+- Machine at 20:02Z: disk **7.8 GB free (BELOW the 15 GB floor - escalated)**, RAM 2.45 GB free (< 3.0 floor),
+  commit headroom 7.8 GB; heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok
+  (`queued 0, running false`).
+
+### What is running right now (as of 2026-11-07 10:20; CENSUS-1 line superseded above)
 - **CENSUS-1** (slot 10, pid 32560): WAITING_CARGO, running `cargo test ... census1_cells the_ray_oracle`
   through cargoq (ping ok, 2 queued, 1 running); events silent ~20 min under the 90-min watchdog
   threshold, so it is not being reaped. Its test file is written (47 KB, 09:00). Let it finish; if it
