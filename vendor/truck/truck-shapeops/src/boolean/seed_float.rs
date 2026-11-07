@@ -49,14 +49,14 @@ pub(crate) fn choose_seed(
     chosen: Option<usize>,
     component: &[usize],
     fragments: &Fragments,
-    other: &LeafSolid,
+    other: Option<&LeafSolid>,
     owner: usize,
     component_no: usize,
 ) -> Option<(usize, bool, bool)> {
     if let Some(fragment) = chosen {
         return Some((fragment, false, true));
     }
-    let seed = component_seed(component, fragments, other)?;
+    let seed = component_seed(component, fragments, other?)?;
     eprintln!(
         "G-3A R4 float_seed: leaf={owner} component={component_no} fragment={} sample={:?} answer={} attempts={} rejected={} grade=FloatDecided",
         seed.fragment, seed.sample, seed.inside, seed.attempts, seed.rejected
@@ -83,10 +83,11 @@ pub(crate) fn component_seed(
     }
     candidates.sort_by(|left, right| right.0.total_cmp(&left.0).then(left.1.cmp(&right.1)));
 
-    let mut attempts = 0usize;
-    let mut rejected = 0usize;
-    for (_, fragment, sample) in candidates.into_iter().take(MAX_FLOAT_SEED_TRIALS) {
-        attempts += 1;
+    for (rejected, (_, fragment, sample)) in candidates
+        .into_iter()
+        .take(MAX_FLOAT_SEED_TRIALS)
+        .enumerate()
+    {
         witness::event("r4.float_seed", "attempts"); // @witness(r4.float_seed)
         let (answer, rays) = point_in_solid(sample, other);
         let all_axes = rays.iter().all(Option::is_some);
@@ -98,11 +99,10 @@ pub(crate) fn component_seed(
                 fragment,
                 sample,
                 inside,
-                attempts,
+                attempts: rejected + 1,
                 rejected,
             });
         }
-        rejected += 1;
         witness::event_by("r4.float_seed", "votes_rejected", votes_rejected as u64);
         // @witness(r4.float_seed)
     }
@@ -169,8 +169,8 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
     let mut count = 0usize;
     for index in outer {
         let point = geometry.vertices().get(*index)?;
-        for axis in 0..3 {
-            sum[axis] += point[axis];
+        for (total, value) in sum.iter_mut().zip(point.iter()) {
+            *total += value;
         }
         count += 1;
     }

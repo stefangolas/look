@@ -146,7 +146,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 chosen,
                 component,
                 fragments,
-                &leaves[other],
+                leaves.get(other),
                 owner,
                 component_no,
             ) else {
@@ -222,7 +222,13 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let mut cross_checks = 0usize;
     for &(fragment, other, expected, _) in &seeds {
         cross_checks += 1;
-        if labels[fragment].get(other).copied().flatten() != Some(expected) {
+        if labels
+            .get(fragment)
+            .and_then(|bits| bits.get(other))
+            .copied()
+            .flatten()
+            != Some(expected)
+        {
             return Err(parity(
                 fragment,
                 fragment,
