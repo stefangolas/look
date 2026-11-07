@@ -722,79 +722,108 @@ reason = "literal_verdict"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 322
+line = 145
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 495
+line = 328
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 517
+line = 501
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 566
+line = 523
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 579
+line = 572
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 650
+line = 585
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 696
+line = 656
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 716
+line = 702
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 950
+line = 722
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 978
+line = 956
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1235
+line = 984
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1243
+line = 1241
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1248
+line = 1249
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1255
+line = 1254
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 253
+line = 1261
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 259
 reason = "literal_verdict"
 
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/seed_float.rs"
+line = 75
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/seed_float.rs"
+line = 138
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/seed_float.rs"
+line = 141
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/seed_float.rs"
+line = 145
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/seed_float.rs"
+line = 214
+reason = "silent_loss"
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
 line = 117

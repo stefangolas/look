@@ -295,6 +295,9 @@ path = "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs"
 path = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
 
 [[tag_file]]
+path = "vendor/truck/truck-shapeops/src/boolean/seed_float.rs"
+
+[[tag_file]]
 path = "vendor/truck/truck-epistemics/src/realize.rs"
 
 # The boolean pipeline we wrote (tag-free census scope).

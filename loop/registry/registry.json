@@ -1094,6 +1094,9 @@
       "boundary_distance": [
         "boolean/float_cover.rs::boundary_distance()"
       ],
+      "boundary_extent": [
+        "boolean/seed_float.rs::boundary_extent()"
+      ],
       "boundary_value": [
         "boolean/nary.rs::BoundaryEdge::boundary_value()"
       ],
@@ -1841,6 +1844,9 @@
       "seeds": [
         "boolean/float_trace.rs::TraceOutcome::seeds"
       ],
+      "stored": [
+        "boolean/seed_float.rs::FloatSeed::sample"
+      ],
       "tau": [
         "boolean/float_trace.rs::EdgeFaceSeed::tau"
       ],
@@ -1855,6 +1861,11 @@
       ],
       "uv_on": [
         "boolean/float_trace.rs::EdgeFaceSeed::uv_on()"
+      ],
+      "value": [
+        "boolean/seed_float.rs::component_seed()",
+        "boolean/seed_float.rs::fragment_sample_point()",
+        "boolean/seed_float.rs::fragment_inradius()"
       ]
     },
     "V": {
@@ -2499,63 +2510,87 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 253
+      "line": 145
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 322
+      "line": 259
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 495
+      "line": 328
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 517
+      "line": 501
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 566
+      "line": 523
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 579
+      "line": 572
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 650
+      "line": 585
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 696
+      "line": 656
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 716
+      "line": 702
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 950
+      "line": 722
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 978
+      "line": 956
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1235
+      "line": 984
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1243
+      "line": 1241
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1248
+      "line": 1249
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1255
+      "line": 1254
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+      "line": 1261
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
+      "line": 75
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
+      "line": 138
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
+      "line": 141
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
+      "line": 145
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
+      "line": 214
     }
   ],
   "files": [
@@ -2569,6 +2604,7 @@
     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
     "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
     "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+    "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
     "vendor/truck/truck-epistemics/src/realize.rs"
   ],
   "functions": [
@@ -6591,6 +6627,48 @@
       "path": "boolean/nclassify.rs::tests::fragment()",
       "tag": null,
       "type": "Fragment"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/seed_float.rs::choose_seed()",
+      "tag": null,
+      "type": "Option < (usize , bool , bool) >"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/seed_float.rs::component_seed()",
+      "tag": "@rep(entity=Seed, form=value, role=authoritative)",
+      "type": "Option < FloatSeed >"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/seed_float.rs::point_in_solid()",
+      "tag": null,
+      "type": "(Option < bool > , [Option < bool > ; 3])"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/seed_float.rs::ray_membership_axis()",
+      "tag": null,
+      "type": "Option < bool >"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/seed_float.rs::fragment_sample_point()",
+      "tag": "@rep(entity=Seed, form=value, role=authoritative)",
+      "type": "Option < Point >"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/seed_float.rs::fragment_inradius()",
+      "tag": "@rep(entity=Seed, form=value, role=authoritative)",
+      "type": "Option < f64 >"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/seed_float.rs::boundary_extent()",
+      "tag": "@rep(entity=Other, form=boundary_extent, role=authoritative)",
+      "type": "f64"
     },
     {
       "geometric": false,
@@ -12128,6 +12206,47 @@
       ],
       "name": "PendingConflict",
       "path": "boolean/nclassify.rs::PendingConflict"
+    },
+    {
+      "fields": [
+        {
+          "geometric": false,
+          "name": "fragment",
+          "path": "boolean/seed_float.rs::FloatSeed::fragment",
+          "tag": null,
+          "type": "usize"
+        },
+        {
+          "geometric": true,
+          "name": "sample",
+          "path": "boolean/seed_float.rs::FloatSeed::sample",
+          "tag": "@rep(entity=Seed, form=stored, role=authoritative)",
+          "type": "Point"
+        },
+        {
+          "geometric": false,
+          "name": "inside",
+          "path": "boolean/seed_float.rs::FloatSeed::inside",
+          "tag": null,
+          "type": "bool"
+        },
+        {
+          "geometric": false,
+          "name": "attempts",
+          "path": "boolean/seed_float.rs::FloatSeed::attempts",
+          "tag": null,
+          "type": "usize"
+        },
+        {
+          "geometric": false,
+          "name": "rejected",
+          "path": "boolean/seed_float.rs::FloatSeed::rejected",
+          "tag": null,
+          "type": "usize"
+        }
+      ],
+      "name": "FloatSeed",
+      "path": "boolean/seed_float.rs::FloatSeed"
     },
     {
       "fields": [

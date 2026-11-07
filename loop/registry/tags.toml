@@ -2165,6 +2165,26 @@ item = "boolean/nclassify.rs::tests::box_boundary()"
 rep = "@rep(entity=Other, form=box_boundary, role=authoritative)"
 
 [[tag]]
+item = "boolean/seed_float.rs::boundary_extent()"
+rep = "@rep(entity=Other, form=boundary_extent, role=authoritative)"
+
+[[tag]]
+item = "boolean/seed_float.rs::FloatSeed::sample"
+rep = "@rep(entity=Seed, form=stored, role=authoritative)"
+
+[[tag]]
+item = "boolean/seed_float.rs::component_seed()"
+rep = "@rep(entity=Seed, form=value, role=authoritative)"
+
+[[tag]]
+item = "boolean/seed_float.rs::fragment_inradius()"
+rep = "@rep(entity=Seed, form=value, role=authoritative)"
+
+[[tag]]
+item = "boolean/seed_float.rs::fragment_sample_point()"
+rep = "@rep(entity=Seed, form=value, role=authoritative)"
+
+[[tag]]
 item = "realize.rs::Evidence::ibox"
 rep = "@rep(entity=Other, form=ibox, role=authoritative)"
 

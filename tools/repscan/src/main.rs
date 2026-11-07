@@ -27,6 +27,7 @@ const FILES: &[&str] = &[
     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
     "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
     "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+    "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
     "vendor/truck/truck-epistemics/src/realize.rs",
 ];
 
