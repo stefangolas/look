@@ -1108,8 +1108,7 @@
       ],
       "box_boundary": [
         "boolean/nary.rs::seam_tests::box_boundary()",
-        "boolean/float_trace.rs::tests::box_boundary()",
-        "boolean/nclassify.rs::tests::box_boundary()"
+        "boolean/float_trace.rs::tests::box_boundary()"
       ],
       "build_dcel": [
         "boolean/face_arrangement.rs::build_dcel()"
@@ -2470,107 +2469,107 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 532
+      "line": 533
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 1455
+      "line": 1456
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 1926
+      "line": 1902
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 1929
+      "line": 1905
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2310
+      "line": 2247
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2313
+      "line": 2250
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2341
+      "line": 2278
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2344
+      "line": 2281
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 3019
+      "line": 2956
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 128
+      "line": 115
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 156
+      "line": 143
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 274
+      "line": 253
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 349
+      "line": 322
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 553
+      "line": 495
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 575
+      "line": 517
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 624
+      "line": 566
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 637
+      "line": 579
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 708
+      "line": 650
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 754
+      "line": 696
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 774
+      "line": 716
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1008
+      "line": 950
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1036
+      "line": 978
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1293
+      "line": 1235
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1301
+      "line": 1243
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1306
+      "line": 1248
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1313
+      "line": 1255
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
@@ -4608,12 +4607,6 @@
     },
     {
       "geometric": false,
-      "path": "boolean/nary.rs::FragmentGeometry::from_parts_with_sources()",
-      "tag": null,
-      "type": "Option < Self >"
-    },
-    {
-      "geometric": false,
       "path": "boolean/nary.rs::FragmentGeometry::from_parts_with_sources_and_partners()",
       "tag": null,
       "type": "Option < Self >"
@@ -4677,18 +4670,6 @@
       "path": "boolean/nary.rs::FragmentGeometry::edges()",
       "tag": null,
       "type": "Vec < (u64 , u64) >"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/nary.rs::loop_edge_count()",
-      "tag": null,
-      "type": "usize"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/nary.rs::well_formed_cell()",
-      "tag": null,
-      "type": "bool"
     },
     {
       "geometric": false,
@@ -6425,12 +6406,6 @@
       "type": "(Vec < Vec < GraphEdge > > , usize , usize , usize)"
     },
     {
-      "geometric": false,
-      "path": "boolean/nclassify.rs::partnerless_trace_cells()",
-      "tag": null,
-      "type": "(usize , Option < (u64 , u64) >)"
-    },
-    {
       "geometric": true,
       "path": "boolean/nclassify.rs::leaf_enclosure()",
       "tag": "@rep(entity=Leaf, form=leaf_enclosure, role=authoritative)",
@@ -6629,12 +6604,6 @@
       "type": "ConflictCensus"
     },
     {
-      "geometric": true,
-      "path": "boolean/nclassify.rs::tests::box_boundary()",
-      "tag": "@rep(entity=Other, form=box_boundary, role=authoritative)",
-      "type": "LeafBoundary"
-    },
-    {
       "geometric": false,
       "path": "boolean/nclassify.rs::tests::cell_sources()",
       "tag": null,
@@ -6655,12 +6624,6 @@
     {
       "geometric": false,
       "path": "boolean/nclassify.rs::tests::fragment()",
-      "tag": null,
-      "type": "Fragment"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/nclassify.rs::tests::fragment_with_partners()",
       "tag": null,
       "type": "Fragment"
     },

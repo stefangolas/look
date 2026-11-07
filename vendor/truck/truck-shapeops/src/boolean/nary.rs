@@ -51,6 +51,7 @@ use super::nassemble::nary_assemble;
 use super::nclassify::nary_classify;
 use super::nsplit::nary_split;
 use super::select::nary_select;
+use super::trace1_partner::{loop_edge_count, well_formed_cell};
 // INTEGRATION AMENDMENT (orchestrator, 2026-10-15, recorded in STATE): the
 // R5 seam types are RZ-23's real definitions in the select module; the
 // RZ-12 skeleton witnesses were duplicates and are deleted. Re-exported
@@ -1787,23 +1788,15 @@ pub struct FragmentGeometry {
     ids: Vec<u64>,
     /// The source of each flattened loop 1-cell, aligned with [`Self::edges`].
     sources: Vec<CellSegmentSource>,
-    /// The producing pair's other leaf of each flattened loop 1-cell, aligned
-    /// with [`Self::sources`] (TRACE-1). `None` is a bridge/relabel with no
-    /// producing pair.
+    /// The producing pair's other leaf per 1-cell (TRACE-1); aligned with `sources`.
     partners: Vec<Option<usize>>,
     /// The R2 producer's interior seed point, when the cell carries one.
     seed: Option<[f64; 3]>,
 }
 
 impl FragmentGeometry {
-    /// The producer-only constructor (R3 `nary_split`). Returns `None` unless
-    /// the parameterization axis is valid (`0..3`), the vertex coordinates are
-    /// finite, every loop has at least three in-range vertices, and the id list
-    /// aligns with the vertex list and is pairwise distinct.
-    ///
-    /// This form tags every 1-cell as an authored face boundary; the R3 stage
-    /// uses [`Self::from_parts_with_sources`] to carry the R2 `CellSegmentSource`
-    /// (authored `FaceBoundary` versus intersection-arc `Trace`) verbatim.
+    /// The producer-only whole-face constructor (R3). Tags every 1-cell as an
+    /// authored face boundary; see `from_parts_with_sources_and_partners`.
     pub(crate) fn from_parts(
         provenance: FaceRef,
         param: u8,
@@ -1812,22 +1805,6 @@ impl FragmentGeometry {
         ids: Vec<u64>,
     ) -> Option<Self> {
         let sources = vec![CellSegmentSource::FaceBoundary; loop_edge_count(&loops)];
-        Self::from_parts_with_sources(provenance, param, vertices, loops, ids, sources)
-    }
-
-    /// The producer-only constructor (R3 `nary_split`). Returns `None` unless
-    /// the parameterization axis is valid (`0..3`), the vertex coordinates are
-    /// finite, every loop has at least three in-range vertices, the id list
-    /// aligns with the vertex list and is pairwise distinct, and `sources`
-    /// aligns with the flattened loop 1-cell list.
-    pub(crate) fn from_parts_with_sources(
-        provenance: FaceRef,
-        param: u8,
-        vertices: Vec<[f64; 3]>,
-        loops: Vec<Vec<usize>>,
-        ids: Vec<u64>,
-        sources: Vec<CellSegmentSource>,
-    ) -> Option<Self> {
         let partners = vec![None; sources.len()];
         Self::from_parts_with_sources_and_partners(
             provenance, param, vertices, loops, ids, sources, partners,
@@ -1909,8 +1886,7 @@ impl FragmentGeometry {
         &self.sources
     }
 
-    /// The producing pair's other leaf of each flattened loop 1-cell, aligned
-    /// with [`Self::edge_sources`]. `None` is a bridge/relabel.
+    /// The producing pair's other leaf per 1-cell, aligned with `edge_sources`.
     pub fn edge_partners(&self) -> &[Option<usize>] {
         &self.partners
     }
@@ -1934,36 +1910,6 @@ impl FragmentGeometry {
         }
         edges
     }
-}
-
-/// The number of directed loop 1-cells in a loop list.
-fn loop_edge_count(loops: &[Vec<usize>]) -> usize {
-    loops.iter().map(Vec::len).sum()
-}
-
-/// The shared cell well-formedness audit (R3's fragment geometry and R2's
-/// regular-leaf cell geometry): finite coordinates, at least one loop of at
-/// least three in-range vertices, and a pairwise-distinct id list aligned with
-/// the vertex list.
-fn well_formed_cell(vertices: &[[f64; 3]], loops: &[Vec<usize>], ids: &[u64]) -> bool {
-    if vertices.is_empty() || loops.is_empty() || ids.len() != vertices.len() {
-        return false;
-    }
-    if !vertices
-        .iter()
-        .all(|vertex| vertex.iter().all(|c| c.is_finite()))
-    {
-        return false;
-    }
-    let mut sorted = ids.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    if sorted.len() != ids.len() {
-        return false;
-    }
-    loops
-        .iter()
-        .all(|loop_| loop_.len() >= 3 && loop_.iter().all(|&i| i < vertices.len()))
 }
 
 // ---------------------------------------------------------------------------
@@ -2012,28 +1958,19 @@ pub struct CellSegment {
     from: u64,
     to: u64,
     source: CellSegmentSource,
-    /// The other leaf of the producing pair, when a trace segment names one
-    /// (TRACE-1). `None` is a bridge/relabel with no producing pair: on a
-    /// two-leaf row it falls back to `1 - owner`; on a wider row it refuses.
+    /// The other leaf of the producing pair (TRACE-1); `None` is a bridge/relabel.
     partner: Option<usize>,
 }
 
 impl CellSegment {
-    /// The producer-only constructor (R2). `from`/`to` are the endpoint
-    /// identities in the cell's id list. A segment minted here carries no
-    /// partner; use [`Self::with_partner`] when the producing pair is known.
+    /// The producer-only constructor (R2). Carries no partner; use
+    /// [`Self::with_partner`] when the producing pair is known.
     #[doc(hidden)]
     pub const fn new(from: u64, to: u64, source: CellSegmentSource) -> Self {
-        Self {
-            from,
-            to,
-            source,
-            partner: None,
-        }
+        Self::with_partner(from, to, source, None)
     }
 
-    /// The producer-only constructor (R2) that also names the other leaf of the
-    /// producing pair.
+    /// The producer-only constructor (R2) that names the other leaf.
     #[doc(hidden)]
     pub const fn with_partner(
         from: u64,

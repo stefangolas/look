@@ -37,6 +37,9 @@ use super::nary::{
 };
 use super::seed_float::{self, boundary_extent};
 use super::select::{FragmentSignature, Signatures};
+use super::trace1_partner::{
+    merge_partners, partnerless_trace_refusal, push_bidirectional, trace_flip,
+};
 
 /// One point in the part-local frame.
 type Point = [f64; 3];
@@ -91,24 +94,8 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
 
     let (adjacency, authored_edges, trace_edges, unpaired_cells) = fragment_graph(fragments);
     if leaf_count > 2 {
-        let (partnerless, first) = partnerless_trace_cells(&adjacency);
-        if partnerless > 0 {
-            let first = first.unwrap_or((0, 0));
-            let fragment = adjacency
-                .iter()
-                .position(|edges| {
-                    edges
-                        .iter()
-                        .any(|&(_, kind, cell, _)| kind == EdgeKind::Trace && cell == first)
-                })
-                .unwrap_or(0);
-            return Err(seed_uncertified(
-                fragment,
-                &format!(
-                    "T3 propagation for n>2 needs the partner leaf on trace 1-cells: partnerless_edges={partnerless} first_cell=({}, {})",
-                    first.0, first.1
-                ),
-            ));
+        if let Some((fragment, detail)) = partnerless_trace_refusal(&adjacency) {
+            return Err(seed_uncertified(fragment, &detail));
         }
     }
 
@@ -186,16 +173,8 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     while let Some(fragment) = queue.pop_front() {
         let source = labels[fragment].clone();
         let owner = owners[fragment];
-        for &(neighbor, kind, cell, partner) in &adjacency[fragment] {
-            let flip = if kind == EdgeKind::Trace {
-                match partner {
-                    Some(partner) => Some(partner),
-                    None if leaf_count == 2 => Some(1 - owner),
-                    None => None,
-                }
-            } else {
-                None
-            };
+        for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
+            let flip = trace_flip(kind, partner, owner, leaf_count);
             let incoming: Vec<Option<bool>> = source
                 .iter()
                 .enumerate()
@@ -304,15 +283,11 @@ impl EdgeKind {
     }
 }
 
-/// One adjacency edge of a leaf's fragment graph. `partner` is the other leaf
-/// of the producing pair for a trace 1-cell (TRACE-1); `None` is a
-/// bridge/relabel with no producing pair.
+/// One adjacency edge `(neighbor, kind, cell, partner)`; `None` is a bridge.
 pub(crate) type GraphEdge = (usize, EdgeKind, (u64, u64), Option<usize>);
 
 /// Builds every leaf's fragment graph: one edge per undirected 1-cell used by
-/// exactly two fragments of that leaf, tagged authored or trace. Returns the
-/// per-fragment adjacency, the authored/trace edge counts, and the number of
-/// 1-cells used by one or more-than-two fragments.
+/// exactly two fragments of that leaf, plus the authored/trace/unpaired counts.
 pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
     let mut adjacency: Vec<Vec<GraphEdge>> = vec![Vec::new(); fragments.len()];
     let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, CellSegmentSource, Option<usize>)>> =
@@ -361,45 +336,14 @@ pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usi
         } else {
             EdgeKind::Authored
         };
-        let partner = match (left_partner, right_partner) {
-            (Some(a), Some(b)) if a == b => Some(a),
-            (Some(a), _) => Some(a),
-            (_, Some(b)) => Some(b),
-            _ => None,
-        };
+        let partner = merge_partners(left_partner, right_partner);
         match kind {
             EdgeKind::Authored => authored_edges += 1,
             EdgeKind::Trace => trace_edges += 1,
         }
-        adjacency[left].push((right, kind, (from, to), partner));
-        adjacency[right].push((left, kind, (from, to), partner));
+        push_bidirectional(&mut adjacency, left, right, kind, (from, to), partner);
     }
     (adjacency, authored_edges, trace_edges, unpaired_cells)
-}
-
-/// The trace 1-cells with no named partner: `(count, first cell)`, deduplicated
-/// over the two adjacency rows that carry each undirected cell.
-fn partnerless_trace_cells(adjacency: &[Vec<GraphEdge>]) -> (usize, Option<(u64, u64)>) {
-    let mut seen: std::collections::BTreeSet<(u64, u64)> = std::collections::BTreeSet::new();
-    let mut first = None;
-    let mut count = 0usize;
-    for edges in adjacency {
-        for &(_, kind, cell, partner) in edges {
-            if kind != EdgeKind::Trace || partner.is_some() {
-                continue;
-            }
-            let key = if cell.0 < cell.1 {
-                cell
-            } else {
-                (cell.1, cell.0)
-            };
-            if seen.insert(key) {
-                count += 1;
-                first.get_or_insert(key);
-            }
-        }
-    }
-    (count, first)
 }
 
 /// The union of every face enclosure of one leaf: a certified enclosure of the
@@ -449,7 +393,7 @@ pub(crate) fn fragment_components(
             queue.push_back(start);
             while let Some(fragment) = queue.pop_front() {
                 component.push(fragment);
-                for &(neighbor, _, _, _) in &adjacency[fragment] {
+                for &(neighbor, _, _, _) in adjacency.get(fragment).into_iter().flatten() {
                     if !visited[neighbor] {
                         visited[neighbor] = true;
                         queue.push_back(neighbor);
@@ -1341,15 +1285,7 @@ fn propagate_with_parents(
             if exclude == Some((owner, cell.0, cell.1)) {
                 continue;
             }
-            let flip = if kind == EdgeKind::Trace {
-                match partner {
-                    Some(partner) => Some(partner),
-                    None if leaf_count == 2 => Some(1 - owner),
-                    None => None,
-                }
-            } else {
-                None
-            };
+            let flip = trace_flip(kind, partner, owner, leaf_count);
             let incoming: Vec<Option<bool>> = source
                 .iter()
                 .enumerate()
@@ -1507,42 +1443,19 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
 }
 
 #[cfg(test)]
+mod trace1_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{leaf_membership, nary_classify, point_near_triangle, same_signature};
     use crate::boolean::boolfn::Signature;
     use crate::boolean::nary::{
-        tetra_boundary_for_tests, CellSegmentSource, FaceRef, FragmentGeometry, LeafBoundary,
-        LeafSolid,
+        tetra_boundary_for_tests, CellSegmentSource, FaceRef, FragmentGeometry, LeafSolid,
     };
     use crate::boolean::select::{Fragment, Fragments};
     use truck_epistemics::realize::{CauseInfo, RefusalKind};
 
-    fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
-        let template = tetra_boundary_for_tests();
-        let mut line = template.faces()[0].carriers().to_vec();
-        line.push(line[0]);
-        LeafBoundary::from_parts(
-            vec![
-                [lo[0], lo[1], lo[2]],
-                [hi[0], lo[1], lo[2]],
-                [hi[0], hi[1], lo[2]],
-                [lo[0], hi[1], lo[2]],
-                [lo[0], lo[1], hi[2]],
-                [hi[0], lo[1], hi[2]],
-                [hi[0], hi[1], hi[2]],
-                [lo[0], hi[1], hi[2]],
-            ],
-            vec![
-                (vec![0, 3, 2, 1], line.clone()),
-                (vec![4, 5, 6, 7], line.clone()),
-                (vec![0, 1, 5, 4], line.clone()),
-                (vec![1, 2, 6, 5], line.clone()),
-                (vec![2, 3, 7, 6], line.clone()),
-                (vec![3, 0, 4, 7], line),
-            ],
-        )
-        .expect("the box boundary is closed and oriented")
-    }
+    use super::trace1_tests::box_boundary;
 
     fn cell_sources(groups: &[(CellSegmentSource, usize)]) -> Vec<CellSegmentSource> {
         let mut sources = Vec::new();
@@ -1569,164 +1482,23 @@ mod tests {
         ids: &[u64],
         sources: &[CellSegmentSource],
     ) -> Fragment {
-        let geometry = FragmentGeometry::from_parts_with_sources(
+        let partners = vec![None; sources.len()];
+        let Some(geometry) = FragmentGeometry::from_parts_with_sources_and_partners(
             FaceRef::new(owner, face),
             0,
             coords.to_vec(),
             loops,
             ids.to_vec(),
             sources.to_vec(),
-        )
-        .expect("an audited cell geometry");
+            partners,
+        ) else {
+            panic!("an audited cell geometry");
+        };
         let mut bits = vec![false; leaves];
         if let Some(bit) = bits.get_mut(owner) {
             *bit = true;
         }
         Fragment::certified(Signature::from_bits(&bits), geometry)
-    }
-
-    fn fragment_with_partners(
-        owner: usize,
-        leaves: usize,
-        face: u32,
-        coords: &[[f64; 3]],
-        loops: Vec<Vec<usize>>,
-        ids: &[u64],
-        sources: &[CellSegmentSource],
-        partners: &[Option<usize>],
-    ) -> Fragment {
-        let geometry = FragmentGeometry::from_parts_with_sources_and_partners(
-            FaceRef::new(owner, face),
-            0,
-            coords.to_vec(),
-            loops,
-            ids.to_vec(),
-            sources.to_vec(),
-            partners.to_vec(),
-        )
-        .expect("an audited cell geometry with partners");
-        let mut bits = vec![false; leaves];
-        if let Some(bit) = bits.get_mut(owner) {
-            *bit = true;
-        }
-        Fragment::certified(Signature::from_bits(&bits), geometry)
-    }
-
-    #[test]
-    fn r4_flips_the_named_partner_bit_on_a_three_leaf_row() {
-        let leaves = vec![
-            LeafSolid::from_boundary(50, box_boundary([-1.0, -1.0, 0.0], [1.0, 1.0, 2.0])),
-            LeafSolid::from_boundary(51, box_boundary([10.0, 10.0, 10.0], [11.0, 11.0, 11.0])),
-            LeafSolid::from_boundary(52, box_boundary([20.0, 20.0, 20.0], [21.0, 21.0, 21.0])),
-        ];
-        let coords = [
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ];
-        let ids = [100, 101, 102, 103];
-        let first = fragment_with_partners(
-            0,
-            3,
-            0,
-            &coords,
-            vec![vec![0, 1, 2]],
-            &ids,
-            &[
-                CellSegmentSource::Trace,
-                CellSegmentSource::FaceBoundary,
-                CellSegmentSource::FaceBoundary,
-            ],
-            &[Some(2), None, None],
-        );
-        let second = fragment_with_partners(
-            0,
-            3,
-            0,
-            &coords,
-            vec![vec![1, 0, 3]],
-            &ids,
-            &[
-                CellSegmentSource::Trace,
-                CellSegmentSource::FaceBoundary,
-                CellSegmentSource::FaceBoundary,
-            ],
-            &[Some(2), None, None],
-        );
-        let fragments = Fragments::new(vec![first, second]);
-        let signatures = nary_classify(&fragments, &leaves).expect("the named partner classifies");
-        let left = signatures.get(0).expect("first signature");
-        let right = signatures.get(1).expect("second signature");
-        assert!(left.minus().bit(0) && right.minus().bit(0));
-        assert_eq!(
-            left.minus().bit(1),
-            right.minus().bit(1),
-            "leaf 1 is untouched by a leaf-2 trace"
-        );
-        assert_ne!(
-            left.minus().bit(2),
-            right.minus().bit(2),
-            "crossing the trace flips exactly the named partner leaf 2"
-        );
-    }
-
-    #[test]
-    fn r4_treats_an_explicit_two_leaf_partner_as_one_minus_owner() {
-        let leaves = vec![
-            LeafSolid::from_boundary(60, box_boundary([-1.0, -1.0, 0.0], [1.0, 1.0, 2.0])),
-            LeafSolid::from_boundary(61, box_boundary([0.8, 0.8, 1.5], [0.9, 0.9, 2.5])),
-        ];
-        let coords0 = [
-            [-1.0, -1.0, 0.0],
-            [1.0, -1.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [-1.0, 1.0, 0.0],
-        ];
-        let ids0 = [0, 1, 2, 3];
-        let far = fragment_with_partners(
-            0,
-            2,
-            0,
-            &coords0,
-            vec![vec![0, 1, 2, 3]],
-            &ids0,
-            &[
-                CellSegmentSource::FaceBoundary,
-                CellSegmentSource::Trace,
-                CellSegmentSource::FaceBoundary,
-                CellSegmentSource::FaceBoundary,
-            ],
-            &[None, Some(1), None, None],
-        );
-        let coords1 = [
-            [1.0, 1.0, 2.0],
-            [1.0, 2.0, 2.0],
-            [2.0, 2.0, 2.0],
-            [2.0, 1.0, 2.0],
-        ];
-        let ids1 = [2, 3, 4, 5];
-        let near = fragment_with_partners(
-            0,
-            2,
-            1,
-            &coords1,
-            vec![vec![0, 1, 2, 3]],
-            &ids1,
-            &[
-                CellSegmentSource::Trace,
-                CellSegmentSource::FaceBoundary,
-                CellSegmentSource::FaceBoundary,
-                CellSegmentSource::FaceBoundary,
-            ],
-            &[Some(1), None, None, None],
-        );
-        let fragments = Fragments::new(vec![far, near]);
-        let signatures = nary_classify(&fragments, &leaves).expect("the arc pair classifies");
-        let first = signatures.get(0).expect("first signature");
-        let second = signatures.get(1).expect("second signature");
-        assert!(first.minus().bit(0) && second.minus().bit(0));
-        assert!(!first.minus().bit(1) && second.minus().bit(1));
     }
 
     #[test]
@@ -1971,7 +1743,10 @@ mod tests {
             ]),
         );
         let fragments = Fragments::new(vec![first, second, third]);
-        let cause = match nary_classify(&fragments, &leaves) { Err(cause) => cause, Ok(_) => panic!("the cycle must conflict"), };
+        let cause = match nary_classify(&fragments, &leaves) {
+            Err(cause) => cause,
+            Ok(_) => panic!("the cycle must conflict"),
+        };
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
         let detail = cause.evidence().predicate.unwrap_or_default();
         assert!(detail.contains("T3 cycle conflict"), "{detail}");
@@ -2024,7 +1799,10 @@ mod tests {
             ]),
         );
         let fragments = Fragments::new(vec![far, near]);
-        let cause = match nary_classify(&fragments, &leaves) { Err(cause) => cause, Ok(_) => panic!("n>2 trace must refuse"), };
+        let cause = match nary_classify(&fragments, &leaves) {
+            Err(cause) => cause,
+            Ok(_) => panic!("n>2 trace must refuse"),
+        };
         assert_eq!(cause.kind(), RefusalKind::SeedUncertified);
         let detail = cause.evidence().predicate.unwrap_or_default();
         assert!(

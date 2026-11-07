@@ -1,4 +1,4 @@
-﻿# REP-1 fail-open audit tags (L0 ceiling). Each entry records a reviewed, expected site.
+# REP-1 fail-open audit tags (L0 ceiling). Each entry records a reviewed, expected site.
 
 [[failopen]]
 file = "truck123d/src/realize/mod.rs"
@@ -37,47 +37,47 @@ reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 532
+line = 533
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 1455
+line = 1456
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 1926
+line = 1902
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 1929
+line = 1905
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2310
+line = 2247
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2313
+line = 2250
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2341
+line = 2278
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2344
+line = 2281
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 3019
+line = 2956
 reason = "silent_loss"
 
 [[failopen]]
@@ -722,87 +722,87 @@ reason = "literal_verdict"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 128
+line = 115
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 156
+line = 143
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 349
+line = 322
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 553
+line = 495
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 575
+line = 517
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 624
+line = 566
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 637
+line = 579
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 708
+line = 650
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 754
+line = 696
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 774
+line = 716
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1008
+line = 950
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1036
+line = 978
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1293
+line = 1235
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1301
+line = 1243
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1306
+line = 1248
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1313
+line = 1255
 reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 274
+line = 253
 reason = "literal_verdict"
 
 [[failopen]]

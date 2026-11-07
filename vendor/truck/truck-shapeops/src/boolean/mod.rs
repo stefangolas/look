@@ -122,6 +122,10 @@ pub mod sliver_cell;
 /// measurable slice). Additive and diagnostic: it reads R2's landed
 /// `Contacts` and emits per-crossed-face records plus a deterministic
 /// aggregate; it never changes the pipeline.
+/// TRACE-1: the trace 1-cell partner helpers (partner selection, the trace
+/// flip, and the shared cell audit), split out of the over-cap nary/nclassify.
+mod trace1_partner;
+
 pub mod trace_census;
 /// WIT-1: process-wide runtime witnesses (counts and tolerance margins). A
 /// witness only records; it never changes a value, branch, grade or refusal.

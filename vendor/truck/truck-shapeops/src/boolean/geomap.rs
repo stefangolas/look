@@ -7387,15 +7387,20 @@ mod tests {
         ids: &[u64],
         sources: &[CellSegmentSource],
     ) -> super::super::select::Fragment {
-        let geometry = super::super::nary::FragmentGeometry::from_parts_with_sources(
-            FaceRef::new(owner, face),
-            0,
-            coords.to_vec(),
-            loops,
-            ids.to_vec(),
-            sources.to_vec(),
-        )
-        .expect("an audited cell geometry");
+        let partners = vec![None; sources.len()];
+        let Some(geometry) =
+            super::super::nary::FragmentGeometry::from_parts_with_sources_and_partners(
+                FaceRef::new(owner, face),
+                0,
+                coords.to_vec(),
+                loops,
+                ids.to_vec(),
+                sources.to_vec(),
+                partners,
+            )
+        else {
+            panic!("an audited cell geometry");
+        };
         let mut bits = vec![false; leaves];
         if let Some(bit) = bits.get_mut(owner) {
             *bit = true;
