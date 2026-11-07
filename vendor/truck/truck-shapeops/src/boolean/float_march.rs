@@ -321,7 +321,7 @@ where
     let mut steps = 0usize;
     let mut length = 0.0_f64;
     let mut step = H_INIT;
-    let mut stop;
+    let stop;
 
     loop {
         if steps >= MAX_STEPS {
