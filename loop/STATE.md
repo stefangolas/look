@@ -431,6 +431,42 @@ the mono line until the owner answers.
   commit headroom 7.8 GB; heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok
   (`queued 0, running false`).
 
+### `[operator 2026-11-07T20:28Z]` measured state this cycle (supersedes the 20:02Z block above)
+- **TRACE-1 LANDED before this cycle** (not by the operator): merge `2347059f`, verified **ACCEPTED** at
+  `51d99f84` (V0-V10 PASS), RESULT filed `loop/results/TRACE-1.json`, registry row DONE, ledger note
+  `ce0d33c2`. Row delta: `f1/ladder/01_blister` R4 -> constructed (invariant 1 only). Step 2 found nothing
+  left to land (no FINISHED slot has an unlanded DONE RESULT).
+- **CENSUS-1 ALIVE and progressing** (do not reset): slot 0, cmd pid 25752 / opencode 30676, attempt
+  `CENSUS-1/0001` at base `308caaf`. `slot_status` still prints `DEAD?`/events 72.7 min old, but the worker
+  recovered from its 14:12Z aborted measurement and is writing fresh events + edits at 20:26-20:31Z
+  (session `ses_e48b...`); the census measurement itself is no longer running (the 15:25Z log write was the
+  worker's last command). COVER-1/CONTACT-1 remain `needs: [CENSUS-1]`.
+- **RELWARN-1 RUNNING**: slot 10, attempt `RELWARN-1/0001` at base `ce0d33c2` (cmd pid 34200 / opencode
+  37844, started 20:20:56Z, active). PERF-0 stays `needs: [RELWARN-1]`.
+- **RZ-42**: slot 1 SPEC_GAP (`write_allow: []`, owner hold). **Not landed.**
+- 0 landings, 0 registry flips, 0 dispatches. `check_registry` 802 good / 0 bad; `packet_lint` clean on
+  CENSUS-1/COVER-1/CONTACT-1/RELWARN-1/PERF-0; `gen_packet --check` "all checked claims hold" (path-WARNs
+  only; RELWARN-1 has no runnable anchors -> unchecked). Dispatch: 2 running, COVER-1/CONTACT-1 blocked on
+  CENSUS-1, PERF-0 on RELWARN-1 -> 0 dispatched, no warm-build failures, no slot reset.
+- Machine at 20:28Z: disk 17.8 GB (>15); RAM free 2.5-2.8 GB (BELOW the 3.0 floor; nothing killed);
+  heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 0, running true`).
+  Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent.
+
+### `[operator 2026-11-07T21:38Z]` measured state this cycle (supersedes the 20:28Z block above)
+- **CENSUS-1 LANDED by the operator this cycle**: worker commit `f9e1b001`, merge `--no-ff` -> `423f0689`,
+  RESULT filed `loop/results/CENSUS-1.json`, registry row DONE, ledger row appended. Scoped check at merged
+  HEAD `cargo check --profile quick -p truck123d --all-targets` = **exit 0**. Measurement-only: no production
+  code changed (diff is `truck123d/tests/census1_cells.rs` + `loop/geomap/census1/{cells,unpaired,cycles}.csv`
+  + `summary.json`). Census: 552 cells, cover_whole 360 / need_arc 155 / contact_search 37 / refuse_unknown 0;
+  112 ladder/02 unpaired; 1 rim-bead cycle (leaf 0 face 1526). Row delta: `f1/grown/blister_skin` t0 R4
+  SeedUncertified -> R4 no refusal (attributable to SEEDFLOAT-1, recorded in the RESULT).
+- **COVER-1 + CONTACT-1 now unblocked** (`needs: [CENSUS-1]` satisfied); RELWARN-1 still **RUNNING** in slot 10
+  (do not touch); PERF-0 gated on RELWARN-1. RZ-42 stays SPEC_GAP + owner hold (not landed).
+- Machine at 21:38Z: disk **13.28 GiB free (BELOW the 15 GB floor)**, RAM 2.55/15.71 GB free (BELOW the 3.0
+  floor); heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 0, running
+  true`). No slot reset; nothing killed. Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS`
+  absent.
+
 ### What is running right now (as of 2026-11-07 10:20; CENSUS-1 line superseded above)
 - **CENSUS-1** (slot 0, pid 25752): the fresh attempt went silent again after its 14:05 `--no-run`
   build (events ~70 min old, no cargo job running, slot_status DEAD?); the 90-min watchdog will reap

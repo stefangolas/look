@@ -794,7 +794,7 @@
 {"id": "V6OPT-1", "kind": "mechanical", "title": "the V6 volume check becomes opt-in", "crates": ["truck123d"], "needs": [], "status": "DONE"}
 {"id": "RENDER-1", "kind": "measurement", "title": "first faceted render of the monocoque cut", "crates": ["truck123d"], "needs": [], "status": "DONE"}
 {"id": "SEEDFLOAT-1", "kind": "geometry", "title": "R4 seeds a component with a graded point test when no box test applies", "crates": ["truck-shapeops", "truck123d"], "needs": [], "status": "DONE"}
-{"id": "CENSUS-1", "kind": "measurement", "title": "per-cell contact / arc / point-test census over the refusing rows", "crates": ["truck123d"], "needs": [], "status": "READY"}
+{"id": "CENSUS-1", "kind": "measurement", "title": "per-cell contact / arc / point-test census over the refusing rows", "crates": ["truck123d"], "needs": [], "status": "DONE"}
 {"id": "TRACE-1", "kind": "geometry", "title": "trace 1-cell contract: partner, shared-side identity, parity", "crates": ["truck-shapeops", "truck123d"], "needs": ["SEEDFLOAT-1"], "status": "DONE"}
 {"id": "COVER-1", "kind": "geometry", "title": "cover termination: a proven non-contacting face is decided whole, never refused", "crates": ["truck-shapeops", "truck123d"], "needs": ["CENSUS-1"], "status": "READY"}
 {"id": "CONTACT-1", "kind": "geometry", "title": "a search-budget pair takes its grade; it never refuses the row", "crates": ["truck-shapeops", "truck123d"], "needs": ["CENSUS-1"], "status": "READY"}
