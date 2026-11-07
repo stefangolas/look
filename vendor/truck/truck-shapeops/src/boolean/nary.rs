@@ -1969,7 +1969,6 @@ impl CellSegment {
     pub const fn new(from: u64, to: u64, source: CellSegmentSource) -> Self {
         Self::with_partner(from, to, source, None)
     }
-
     /// The producer-only constructor (R2) that names the other leaf.
     #[doc(hidden)]
     pub const fn with_partner(

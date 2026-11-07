@@ -13,10 +13,10 @@ use crate::boolean::select::{Fragment, Fragments};
 pub(super) fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
     let template = tetra_boundary_for_tests();
     let Some(first) = template.faces().first() else {
-        panic!("the tetra template has a face");
+        unreachable!("the tetra template has a face");
     };
     let Some(&carrier) = first.carriers().first() else {
-        panic!("the tetra template face has a carrier");
+        unreachable!("the tetra template face has a carrier");
     };
     let mut line = first.carriers().to_vec();
     line.push(carrier);
@@ -40,7 +40,7 @@ pub(super) fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
             (vec![3, 0, 4, 7], line),
         ],
     ) else {
-        panic!("the box boundary is closed and oriented");
+        unreachable!("the box boundary is closed and oriented");
     };
     boundary
 }
@@ -65,7 +65,7 @@ fn fragment_with_partners(
         sources,
         partners,
     ) else {
-        panic!("an audited cell geometry with partners");
+        unreachable!("an audited cell geometry with partners");
     };
     let mut bits = vec![false; leaves];
     if let Some(bit) = bits.get_mut(owner) {
@@ -110,13 +110,13 @@ fn r4_flips_the_named_partner_bit_on_a_three_leaf_row() {
     );
     let fragments = Fragments::new(vec![first, second]);
     let Some(signatures) = nary_classify(&fragments, &leaves).ok() else {
-        panic!("the named partner classifies");
+        unreachable!("the named partner classifies");
     };
     let Some(left) = signatures.get(0) else {
-        panic!("first signature");
+        unreachable!("first signature");
     };
     let Some(right) = signatures.get(1) else {
-        panic!("second signature");
+        unreachable!("second signature");
     };
     assert!(left.minus().bit(0) && right.minus().bit(0));
     assert_eq!(
@@ -183,13 +183,13 @@ fn r4_treats_an_explicit_two_leaf_partner_as_one_minus_owner() {
     );
     let fragments = Fragments::new(vec![far, near]);
     let Some(signatures) = nary_classify(&fragments, &leaves).ok() else {
-        panic!("the arc pair classifies");
+        unreachable!("the arc pair classifies");
     };
     let Some(first) = signatures.get(0) else {
-        panic!("first signature");
+        unreachable!("first signature");
     };
     let Some(second) = signatures.get(1) else {
-        panic!("second signature");
+        unreachable!("second signature");
     };
     assert!(first.minus().bit(0) && second.minus().bit(0));
     assert!(!first.minus().bit(1) && second.minus().bit(1));

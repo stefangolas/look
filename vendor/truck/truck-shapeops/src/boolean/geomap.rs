@@ -7399,7 +7399,7 @@ mod tests {
                 partners,
             )
         else {
-            panic!("an audited cell geometry");
+            unreachable!("an audited cell geometry");
         };
         let mut bits = vec![false; leaves];
         if let Some(bit) = bits.get_mut(owner) {
