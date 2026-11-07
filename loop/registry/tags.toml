@@ -233,8 +233,8 @@ item = "realize/leaf/loft.rs::wrap_geom()"
 rep = "@rep(entity=Leaf, form=wrap_geom, role=authoritative)"
 
 [[tag]]
-item = "realize/leaf/loft.rs::triangle_net()"
-rep = "@rep(entity=Leaf, form=triangle_net, role=authoritative)"
+item = "realize/leaf/loft.rs::cap_edge()"
+rep = "@rep(entity=Leaf, form=cap_edge, role=authoritative)"
 
 [[tag]]
 item = "realize/leaf/loft.rs::reconciled_rings()"

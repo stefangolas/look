@@ -2033,7 +2033,71 @@ struct CensusVisitor<'a> {
     file: &'a str,
     profile: &'a Profile,
     function: String,
+    loops: Vec<(Vec<String>, String)>,
     out: Vec<Finding>,
+}
+
+/// What a pipeline loop iterates, by the words in its iterated expression and its
+/// bound names. An index loop over `0..n` names no entity and is not a filter site.
+const PIPELINE_ENTITIES: &[&str] =
+    &["arc", "cell", "seed", "fragment", "vert", "edge", "face", "pair", "segment", "trace"];
+
+/// The identifiers of a loop pattern (`(i, arc)` binds `i` and `arc`).
+fn pattern_idents(pat: &syn::Pat) -> Vec<String> {
+    #[derive(Default)]
+    struct Idents(Vec<String>);
+    impl<'ast> Visit<'ast> for Idents {
+        fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
+            self.0.push(node.ident.to_string());
+            visit::visit_pat_ident(self, node);
+        }
+    }
+    let mut idents = Idents::default();
+    idents.visit_pat(pat);
+    idents.0
+}
+
+/// True when the block is exactly `continue;`.
+fn is_bare_continue(block: &syn::Block) -> bool {
+    match block.stmts.as_slice() {
+        [syn::Stmt::Expr(Expr::Continue(_), _)] => true,
+        _ => false,
+    }
+}
+
+/// Whether a call in `cond` receives one of `bound` as an argument: the loop's
+/// element is handed to a predicate that decides it is dropped. A method on the
+/// element with no element argument (`arc.points.len()`) is not one.
+fn call_takes_bound(cond: &Expr, bound: &[String]) -> bool {
+    struct Calls<'a> {
+        bound: &'a [String],
+        found: bool,
+    }
+    impl Calls<'_> {
+        fn check(&mut self, args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>) {
+            for arg in args {
+                let text = expr_text(arg);
+                if text.split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| self.bound.iter().any(|name| name == word))
+                {
+                    self.found = true;
+                }
+            }
+        }
+    }
+    impl<'ast> Visit<'ast> for Calls<'_> {
+        fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+            self.check(&node.args);
+            visit::visit_expr_call(self, node);
+        }
+        fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+            self.check(&node.args);
+            visit::visit_expr_method_call(self, node);
+        }
+    }
+    let mut calls = Calls { bound, found: false };
+    calls.visit_expr(cond);
+    calls.found
 }
 
 impl CensusVisitor<'_> {
@@ -2103,6 +2167,32 @@ impl Visit<'_> for CensusVisitor<'_> {
             }
         }
         visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &syn::ExprForLoop) {
+        self.loops.push((pattern_idents(&node.pat), expr_text(&node.expr).to_ascii_lowercase()));
+        visit::visit_expr_for_loop(self, node);
+        self.loops.pop();
+    }
+
+    /// RIMBEAD-1 (2e2075c3): `if retraces(arc, &anchors) { continue; }` dropped a
+    /// trace arc, and the let-else rule below could not see it. A loop over pipeline
+    /// entities that hands its element to a predicate and skips it loses that entity
+    /// silently unless something records the drop.
+    fn visit_expr_if(&mut self, node: &syn::ExprIf) {
+        if node.else_branch.is_none() && is_bare_continue(&node.then_branch) {
+            if let Some((bound, over)) = self.loops.last() {
+                let entity = PIPELINE_ENTITIES.iter().any(|word| {
+                    over.contains(word)
+                        || bound.iter().any(|name| name.to_ascii_lowercase().contains(word))
+                });
+                if entity && call_takes_bound(&node.cond, bound) {
+                    let line = node.span().start().line;
+                    self.flag(line, "R2-silent-loss", "filter_continue");
+                }
+            }
+        }
+        visit::visit_expr_if(self, node);
     }
 
     fn visit_local(&mut self, node: &syn::Local) {
@@ -2207,6 +2297,7 @@ fn analyze_tag_free(parsed: &Parsed, profile: &Profile, out: &mut Vec<Finding>) 
         file: &parsed.rel,
         profile,
         function: String::new(),
+        loops: Vec::new(),
         out: Vec::new(),
     };
     visitor.visit_file(&parsed.file);
@@ -3141,6 +3232,64 @@ pub fn read_recovered(root: &Path, profile: &Profile) -> Result<String, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn filter_sites(source: &str) -> usize {
+        let parsed = parse_file("fixture.rs", source.to_string()).expect("fixture parses");
+        let mut findings = Vec::new();
+        analyze_tag_free(&parsed, &Profile::default(), &mut findings);
+        findings.iter().filter(|finding| finding.mechanism == "filter_continue").count()
+    }
+
+    #[test]
+    fn the_rimbead_drop_is_a_silent_loss_site() {
+        // The literal shape of 2e2075c3's float_cover.rs change.
+        let source = "fn trace_face_arcs(trace: T) {
+            let anchors = super::sliver_cell::seeded_anchors(&trace.arcs);
+            for (ordinal, arc) in trace.arcs.iter().enumerate() {
+                if arc.left_points.len() != arc.right_points.len() {
+                    continue;
+                }
+                if super::sliver_cell::retraces_an_anchored_arc(arc, &anchors) {
+                    continue;
+                }
+                use_arc(ordinal, arc);
+            }
+        }";
+        assert_eq!(filter_sites(source), 1, "the predicate drop, not the length check");
+    }
+
+    #[test]
+    fn method_predicates_and_set_membership_count_too() {
+        let source = "fn f(cells: V, seen: S) {
+            for cell in cells.iter() {
+                if seen.contains(&cell.id) { continue; }
+                keep(cell);
+            }
+        }";
+        assert_eq!(filter_sites(source), 1);
+    }
+
+    #[test]
+    fn non_drops_are_not_filter_sites() {
+        // No entity in the loop.
+        assert_eq!(filter_sites("fn f(n: N) { for i in 0..n { if skip(i) { continue; } g(i); } }"), 0);
+        // The branch does more than skip, so something can record the drop.
+        assert_eq!(
+            filter_sites(
+                "fn f(a: A) { for arc in a { if bad(arc) { count += 1; continue; } g(arc); } }"
+            ),
+            0
+        );
+        // An else means the element is handled either way.
+        assert_eq!(
+            filter_sites(
+                "fn f(a: A) { for arc in a { if bad(arc) { continue; } else { g(arc); } } }"
+            ),
+            0
+        );
+        // The element isn't an argument of the condition's call.
+        assert_eq!(filter_sites("fn f(a: A) { for arc in a { if off() { continue; } g(arc); } }"), 0);
+    }
 
     #[test]
     fn swapping_one_site_for_another_fails_the_site_ratchet() {
