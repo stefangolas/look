@@ -492,7 +492,6 @@
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/geomap.rs|l5_section|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/geomap.rs|r6_section|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/geomap.rs|ray_hits_face_fan|let_else_loss|": 1,
-  "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/geomap.rs|ray_membership_axis|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/geomap.rs|ray_surface_hits|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/geomap.rs|seed_inside_fragment|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/geomap.rs|surface_distance_within|let_else_loss|": 1,

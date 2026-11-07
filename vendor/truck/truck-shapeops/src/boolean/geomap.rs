@@ -37,12 +37,13 @@ use super::nclassify::{
     nary_conflict_census, ClassifierCensus, ConflictSite, EdgeKind, FragmentSeedCensus,
 };
 use super::nsplit::nary_split;
+use super::seed_float::{fragment_inradius, fragment_sample_point, point_in_solid};
 use super::select::Fragments;
 use crate::face_arrangement::POINT_TOL;
 
 /// The dimensionless boundary band nclassify uses for "the seed is on the
 /// boundary" (H-3: dimensionless times the leaf's own extent).
-const BOUNDARY_BAND: f64 = 1.0e-9;
+pub(crate) const BOUNDARY_BAND: f64 = 1.0e-9; // H-3
 
 /// The same fixed non-axis ray direction R1/R4 use.
 const RAY_DIRECTION: [f64; 3] = [1.0, 0.000_976_562_5, 0.000_244_140_625];
@@ -2420,7 +2421,7 @@ fn fan_distance(point: Point, leaf: &LeafSolid) -> Option<f64> {
     fan_distance_within(point, leaf, f64::INFINITY)
 }
 
-fn fan_distance_within(point: Point, leaf: &LeafSolid, cutoff: f64) -> Option<f64> {
+pub(crate) fn fan_distance_within(point: Point, leaf: &LeafSolid, cutoff: f64) -> Option<f64> {
     let boundary = leaf.boundary();
     let mut minimum = cutoff;
     let mut found = false;
@@ -2508,7 +2509,7 @@ fn point_triangle_distance(point: Point, a: Point, b: Point, c: Point) -> f64 {
     minimum
 }
 
-fn point_segment_distance(point: Point, a: Point, b: Point) -> f64 {
+pub(crate) fn point_segment_distance(point: Point, a: Point, b: Point) -> f64 {
     let ab = sub(b, a);
     let length2 = dot(ab, ab);
     if length2 <= 0.0 {
@@ -2724,7 +2725,13 @@ fn ray_hits_face_fan(
     hits
 }
 
-fn ray_hits_triangle(origin: Point, direction: Point, a: Point, b: Point, c: Point) -> bool {
+pub(crate) fn ray_hits_triangle(
+    origin: Point,
+    direction: Point,
+    a: Point,
+    b: Point,
+    c: Point,
+) -> bool {
     let edge1 = sub(b, a);
     let edge2 = sub(c, a);
     let h = cross(direction, edge2);
@@ -2775,7 +2782,7 @@ pub(crate) fn surface_normal(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> O
     (normal.magnitude().is_finite() && normal.magnitude() > 0.0).then_some(normal)
 }
 
-fn leaf_extent(leaves: &[LeafSolid]) -> f64 {
+pub(crate) fn leaf_extent(leaves: &[LeafSolid]) -> f64 {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for leaf in leaves {
@@ -7013,91 +7020,6 @@ fn l4_section(
         "marches": items,
         "note": "diagnostic only; never feeds the cover or any production structure",
     })
-}
-
-fn ray_membership_axis(point: Point, leaf: &LeafSolid, axis: usize) -> Option<bool> {
-    let boundary = leaf.boundary();
-    let band = BOUNDARY_BAND * leaf_extent(std::slice::from_ref(leaf));
-    if fan_distance_within(point, leaf, band).is_some() {
-        return None;
-    }
-    let mut direction = [0.0; 3];
-    *direction.get_mut(axis)? = 1.0;
-    let mut hits = 0usize;
-    for face in boundary.faces() {
-        let loop_ = face.loop_();
-        let Some(&first) = loop_.first() else {
-            continue;
-        };
-        let Some(&first) = boundary.vertices().get(first) else {
-            continue;
-        };
-        for index in 1..loop_.len().saturating_sub(1) {
-            let (Some(&second), Some(&third)) = (
-                loop_.get(index).and_then(|&i| boundary.vertices().get(i)),
-                loop_
-                    .get(index + 1)
-                    .and_then(|&i| boundary.vertices().get(i)),
-            ) else {
-                continue;
-            };
-            if ray_hits_triangle(point, direction, first, second, third) {
-                hits += 1;
-            }
-        }
-    }
-    Some(hits % 2 == 1)
-}
-
-fn point_in_solid(label: Point, leaf: &LeafSolid) -> (Option<bool>, [Option<bool>; 3]) {
-    let rays = [
-        ray_membership_axis(label, leaf, 0),
-        ray_membership_axis(label, leaf, 1),
-        ray_membership_axis(label, leaf, 2),
-    ];
-    let values: Vec<bool> = rays.iter().filter_map(|ray| *ray).collect();
-    let agree = values
-        .first()
-        .copied()
-        .filter(|first| values.iter().all(|value| value == first));
-    (agree, rays)
-}
-
-fn fragment_sample_point(geometry: &super::nary::FragmentGeometry) -> Option<Point> {
-    if let Some(seed) = geometry.seed() {
-        if point_in_fragment(seed, geometry.vertices(), geometry.loops()) {
-            return Some(seed);
-        }
-    }
-    let outer = geometry.loops().first()?;
-    let mut sum = [0.0; 3];
-    let mut count = 0usize;
-    for index in outer {
-        let point = geometry.vertices().get(*index)?;
-        for axis in 0..3 {
-            sum[axis] += point[axis];
-        }
-        count += 1;
-    }
-    if count == 0 {
-        return None;
-    }
-    let scale_ = count as f64;
-    let centroid = [sum[0] / scale_, sum[1] / scale_, sum[2] / scale_];
-    point_in_fragment(centroid, geometry.vertices(), geometry.loops()).then_some(centroid)
-}
-
-fn fragment_inradius(geometry: &super::nary::FragmentGeometry, point: Point) -> Option<f64> {
-    let outer = geometry.loops().first()?;
-    let mut best = f64::INFINITY;
-    for index in 0..outer.len() {
-        let a = *geometry.vertices().get(*outer.get(index)?)?;
-        let b = *geometry
-            .vertices()
-            .get(*outer.get((index + 1) % outer.len())?)?;
-        best = best.min(point_segment_distance(point, a, b));
-    }
-    best.is_finite().then_some(best)
 }
 
 fn parse_stl(data: &[u8]) -> Vec<[Point; 3]> {

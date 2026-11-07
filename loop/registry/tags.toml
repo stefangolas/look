@@ -2113,10 +2113,6 @@ item = "boolean/nclassify.rs::candidate_seeds()"
 rep = "@rep(entity=Seed, form=candidate_seeds, role=authoritative)"
 
 [[tag]]
-item = "boolean/nclassify.rs::boundary_extent()"
-rep = "@rep(entity=Other, form=boundary_extent, role=authoritative)"
-
-[[tag]]
 item = "boolean/nclassify.rs::face_points()"
 rep = "@rep(entity=V, form=face_points, role=authoritative)"
 

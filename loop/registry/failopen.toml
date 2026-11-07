@@ -181,91 +181,6 @@ line = 2955
 reason = "silent_loss"
 
 [[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 117
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 246
-reason = "literal_verdict"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 314
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 494
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 512
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 534
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 583
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 596
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 667
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 713
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 733
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 967
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 995
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1252
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1260
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1265
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
-line = 1272
-reason = "silent_loss"
-
-[[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
 line = 704
 reason = "silent_loss"
@@ -805,3 +720,82 @@ file = "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs"
 line = 1929
 reason = "literal_verdict"
 
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 322
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 495
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 517
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 566
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 579
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 650
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 696
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 716
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 950
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 978
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 1235
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 1243
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 1248
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 1255
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 253
+reason = "literal_verdict"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+line = 117
+reason = "silent_loss"

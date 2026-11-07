@@ -1094,9 +1094,6 @@
       "boundary_distance": [
         "boolean/float_cover.rs::boundary_distance()"
       ],
-      "boundary_extent": [
-        "boolean/nclassify.rs::boundary_extent()"
-      ],
       "boundary_value": [
         "boolean/nary.rs::BoundaryEdge::boundary_value()"
       ],
@@ -2502,67 +2499,63 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 246
+      "line": 253
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 314
+      "line": 322
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 494
+      "line": 495
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 512
+      "line": 517
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 534
+      "line": 566
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 583
+      "line": 579
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 596
+      "line": 650
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 667
+      "line": 696
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 713
+      "line": 716
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 733
+      "line": 950
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 967
+      "line": 978
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 995
+      "line": 1235
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1252
+      "line": 1243
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1260
+      "line": 1248
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1265
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1272
+      "line": 1255
     }
   ],
   "files": [
@@ -6406,12 +6399,6 @@
       "path": "boolean/nclassify.rs::leaf_membership()",
       "tag": null,
       "type": "Option < bool >"
-    },
-    {
-      "geometric": true,
-      "path": "boolean/nclassify.rs::boundary_extent()",
-      "tag": "@rep(entity=Other, form=boundary_extent, role=authoritative)",
-      "type": "f64"
     },
     {
       "geometric": false,
