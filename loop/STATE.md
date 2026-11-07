@@ -390,6 +390,20 @@ the mono line until the owner answers.
   lower-wishbone are COVER-1's test cases; RIMBEAD-2's trace half is TRACE-1; R2T-1's measurement is
   CONTACT-1's Stage 0.
 
+[operator 2026-11-07T14:51Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Running: slot 10 CENSUS-1 WAITING_CARGO (cargo test `census1_cells the_ray_oracle` alive; leave it).
+  Slot 3 TRACE-1 FINISHED but **verify REJECTED** at 14:49Z (G9 RATCHET: nary.rs 4204 / nclassify.rs 2068
+  > 1500; V3 LINT_FINDINGS_IN_DIFF: clippy indexing/expect) and its RESULT is PARTIAL (invariant 1 only;
+  2/3 not implemented) - **not landed, escalated**.
+- Held on CENSUS-1: COVER-1, CONTACT-1 (`blocked on ['CENSUS-1']`; dispatch ran, 0 dispatched).
+- Landed this cycle: none. Board: 11 slots, 1 live (slot 10), 10 terminal residues/owner-holds (0 BC-090,
+  1 RZ-42 SPEC_GAP, 2 PERF-0, 3 TRACE-1, 4 REC-1, 5 GM-2B, 6 REC-2, 7 V6HOIST-1, 8 RZ-44, 9 RENDER-1).
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk 22.0 GB free (>15),
+  RAM ~1.7-2.5 GB free (**below the 3 GB floor**), cargoq `{"ok":true,"queued":2,"running":true}`.
+- Registry: 801 good / 0 bad; READY=4 (CENSUS-1, TRACE-1, COVER-1, CONTACT-1); 24 BLOCKED left untouched
+  (documented OWNER_BLOCKED/BOOKED-BLOCKED/semantic, not needs-blocked).
+
 ### Roadmap: state of each item
 
 | item | state |
