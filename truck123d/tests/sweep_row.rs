@@ -1,0 +1,156 @@
+//! SWEEP-1: one row through `realize_tree`, as far as it goes, with one JSON record.
+//!
+//! `loop/scripts/sweep_rows.py` runs this binary once per row in a fresh process,
+//! so a slow row is stopped by a watchdog without touching the others. The GM-2B dump
+//! stops at R4; this goes through R6 and measures what was built. No value here is
+//! certified: a constructed row is graded FloatDecided at best.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use serde_json::{Value, json};
+use truck_epistemics::realize::stage_trace;
+use truck_shapeops::boolean::nary::LeafBoundary;
+use truck_shapeops::boolean::nassemble::triangulate_loop;
+use truck_shapeops::boolean::witness;
+use truck123d::realize::realize_tree;
+use truck123d::{BooleanNode, ModeValue, TreeNode};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn parse_fixture(path: &Path) -> Result<TreeNode, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// A tree spec is a fixture path, or `{mode, a, b}` over two specs, nested freely:
+/// the fuse ladder is a left-deep chain of these.
+fn tree_of(spec: &Value) -> Result<TreeNode, String> {
+    match spec {
+        Value::String(path) => parse_fixture(&root().join(path)),
+        Value::Object(node) => {
+            let mode = match node.get("mode").and_then(Value::as_str) {
+                Some("union") => ModeValue::Add,
+                Some("subtract") => ModeValue::Subtract,
+                Some("intersect") => ModeValue::Intersect,
+                other => return Err(format!("unknown boolean mode {other:?}")),
+            };
+            let child = |name: &str| -> Result<Box<TreeNode>, String> {
+                let spec = node
+                    .get(name)
+                    .ok_or_else(|| format!("a Boolean spec names no operand {name}"))?;
+                Ok(Box::new(tree_of(spec)?))
+            };
+            Ok(TreeNode::Boolean {
+                boolean: BooleanNode {
+                    mode,
+                    a: child("a")?,
+                    b: child("b")?,
+                },
+                placement: None,
+            })
+        }
+        other => Err(format!("unsupported tree spec: {other}")),
+    }
+}
+
+/// Faces, triangles, degenerate faces, faceted volume and bounding box of the result.
+fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
+    let vertices = boundary.vertices();
+    let mut triangles = 0usize;
+    let mut degenerate = 0usize;
+    let mut volume = 0.0_f64; // H-3: accumulator start
+    for face in boundary.faces() {
+        let mut points = Vec::with_capacity(face.loop_().len());
+        for index in face.loop_() {
+            let point = vertices
+                .get(*index)
+                .ok_or_else(|| format!("face vertex {index} is out of range"))?;
+            points.push(*point);
+        }
+        let face_triangles = triangulate_loop(&points);
+        degenerate += usize::from(face_triangles.is_empty());
+        triangles += face_triangles.len();
+        for [i, j, k] in face_triangles {
+            let (Some(a), Some(b), Some(c)) = (points.get(i), points.get(j), points.get(k)) else {
+                return Err("triangle index is out of range".to_string());
+            };
+            let cross = [
+                b[1] * c[2] - b[2] * c[1],
+                b[2] * c[0] - b[0] * c[2],
+                b[0] * c[1] - b[1] * c[0],
+            ];
+            volume += (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0; // H-3: tetrahedron volume
+        }
+    }
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for vertex in vertices {
+        for axis in 0..3 {
+            low[axis] = low[axis].min(vertex[axis]);
+            high[axis] = high[axis].max(vertex[axis]);
+        }
+    }
+    Ok(json!({
+        "faces": boundary.faces().len(),
+        "vertices": vertices.len(),
+        "triangles": triangles,
+        "degenerate_faces": degenerate,
+        "faceted_volume": volume,
+        "bbox": [low, high],
+    }))
+}
+
+#[test]
+#[ignore = "measurement tier: SWEEP-1 runs this per row through sweep_rows.py"]
+fn sweep_one_row() -> Result<(), String> {
+    let spec_path = std::env::var("SWEEP_ROW_SPEC").map_err(|_| "SWEEP_ROW_SPEC is unset")?;
+    let out_path = std::env::var("SWEEP_OUT").map_err(|_| "SWEEP_OUT is unset")?;
+    let text = std::fs::read_to_string(&spec_path).map_err(|error| error.to_string())?;
+    let spec: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    let row = spec.get("row").and_then(Value::as_str).unwrap_or("?");
+    let tree = spec
+        .get("tree")
+        .ok_or_else(|| format!("{row}: no tree"))
+        .and_then(tree_of)?;
+
+    let start = Instant::now();
+    let result = realize_tree(&tree);
+    let wall_seconds = start.elapsed().as_secs_f64();
+    let stages: Vec<Value> = stage_trace()
+        .iter()
+        .map(|entry| serde_json::to_value(entry).unwrap_or(Value::Null))
+        .collect();
+
+    let mut record = json!({
+        "schema": "sweep-row/1",
+        "row": row,
+        "grade": "FloatDecided at best",
+        "wall_seconds": wall_seconds,
+        "stages": stages,
+        "witness": witness::g_line(&witness::snapshot()),
+        "v6_check": std::env::var("LOOK_V6_CHECK").ok(),
+    });
+    match result {
+        Ok(set) => {
+            record["outcome"] = json!("constructed");
+            record["result"] = match set.assembled() {
+                Some(boundary) => measure(boundary)?,
+                None => json!({"assembled": false}),
+            };
+        }
+        Err(refusal) => {
+            record["outcome"] = json!("refused");
+            record["refusal"] = json!({
+                "stage": refusal.stage().id(),
+                "kind": format!("{:?}", refusal.kind()),
+                "detail": format!("{refusal:?}"),
+            });
+        }
+    }
+    let text = serde_json::to_string_pretty(&record).map_err(|error| error.to_string())?;
+    std::fs::write(&out_path, text).map_err(|error| format!("{out_path}: {error}"))
+}
