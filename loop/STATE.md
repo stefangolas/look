@@ -327,7 +327,7 @@ means the leaf builds and passes through R6 with no Boolean in it.
 |---|---|---|---|
 | `f1/monocoque` whole row | **not attempted as a real row** | needs the ladder below | ladder |
 | cut (skin - cavity; `f1/ladder/00_cut`) | **constructs** | none. 3,570 faces, 18,038 triangles, volume 607,077,602 vs OCC 608,993,433 (-0.31%) | surface distance, SURFDIST-1 |
-| `f1/ladder/01..17` (cut + 1..17 bodies) | **timed out at 120 s, all 17** | stage unknown. Code read: `collect_uninterned` flattens to one leaf list, and `nclassify.rs` refuses `leaf_count > 2 && trace_edges > 0` ("T3 propagation for n>2 ... booked") | tier 2 at 20 min, then n>2 packet |
+| `f1/ladder/01..17` (cut + 1..17 bodies) | measured at 20 min (tier 2) | **01:** R4 n>2 partner (TRACE-1). **02:** R3 `r3_incidence`, 112 unpaired (TRACE-1). **03-17:** R3 `cover_complete` carrier-refused, additive per body: headrest 3 cells (03-06), wb_upper_aft 18 faces (07-08; the standalone row is the probe), lower-wishbone skin 344/403 + leaf 10/11 46/95 (09-14), hoop leaf 16 990-1000/1037-1047 (15). | COVER-1 / TRACE-1 |
 | `f1/grown/blister_skin` | **R4** | `SeedUncertified` fragment 2856 (no box seed); SEEDFLOAT-1 addresses it, result unknown | re-run after SEEDFLOAT-1 |
 | `f1/grown/rim_bead_skin` | **R4** | `SeedUncertified` fragment 2866 on integration. With SEEDFLOAT-1: T3 parity conflict, fragments 4770/4651 on leaf 1 face 257, and forcing the other seed answer still conflicts (5391/5099). So the trace graph is inconsistent | RIMBEAD-2 |
 | `f1/grown/headrest_shoulder_skin`, `_mirror_skin` | **R3** | `no_arcs` on 3 cells: leaf 1 faces 216, 217 (fan caps), leaf 0 face 2132 (mirror 2151). Was 19 before HEADREST-1 | HEADREST-2 |
@@ -357,8 +357,8 @@ means the leaf builds and passes through R6 with no Boolean in it.
 | 17 other F1 rows: airbox, cockpit, 4 corners, details, drivetrain, drs_actuator, floor, nose, rear_wing, 2 sidepods, steering_rack, suspension_rear, track_rod_right | authoring | `unsupported_envelope` or `uncertified_containment` |
 | 12 other hypercar rows: aero, body, brakes, chassis, details, glazing, hinge, interior, lighting, powertrain, 2 suspensions | authoring | same, plus `hypercar/interior` (`_BooleanResult` placement) and `hypercar/powertrain` (spline-profile revolve) door gaps |
 
-Row moves: cut constructs 11-05 (EC-1); rim bead skin R3 -> R4 11-06 (RIMBEAD-1). Tripwire: not tripped.
-HEADREST-1, V6OPT-1, RENDER-1 landed with no stage move since RIMBEAD-1 except as noted.
+Row moves: cut constructs 11-05 (EC-1); rim bead skin R3 -> R4 11-06 (RIMBEAD-1). Since then HEADREST-1 and SEEDFLOAT-1 landed with no move (2 of the tripwire's 4). Tripwire: not tripped.
+SEEDFLOAT-1 landed c308fd24 (row delta: none; rim bead's next blocker is the face-257 parity, now TRACE-1). repscan follow-up 8991f65b (seed_float scanned; boundary_extent tag restored; failopen 166 = true count).
 
 Tripwire 2026-11-01: TRIPPED (GM-3, GM-3B, TH-1, G-8 landed; mono at R4
 since 10-31). Stall review loop/STALL_REVIEW_2026-11-01.md; no dispatch on
@@ -366,33 +366,29 @@ the mono line until the owner answers.
 
 ## HANDOFF 2026-11-06 (read this; it supersedes every older NEXT list)
 
-### What is running when this was written, all detached (a dead session doesn't stop them)
+### OVERNIGHT 2026-11-06 23:45 (owner directive; supersedes the old "what is running" text)
 
-- **SWEEP-1 tier 2** (pid 38424), started 20:44 on 11-06: 20 min per row, 2 jobs, the 19 rows that timed out.
-  Up to about 3 h. Log `loop/geomap/sweep/t0_tier2.log`; results `loop/geomap/sweep/t0/`. **Do not reset or
-  clean slot 9 until tiers finish:** the test binary
-  `loop/slots/9/target/quick/deps/sweep_row-81e730a705f64599.exe` is there and reads fixtures from slot 9's
-  worktree. Run it with Python's and LLVM-MinGW's bin on PATH.
-- **SEEDFLOAT-1's full verify** in slot 10 starts automatically when tier 2's process exits, so they don't
-  contend (`loop/verify_queue.py`; base ab5be797; head after two mechanical amendments; log
-  `loop/verify_queue.log`; output `loop/slots/10/verify_queue_SEEDFLOAT-1.log`; verdict
-  `loop/slots/10/VERDICT.json`). Earlier attempts failed only on rustfmt and clippy. Its tests have not
-  been re-run by a verify since those amendments.
-
-### Do first, in order
-
-1. **SEEDFLOAT-1 verdict.** If ACCEPTED: merge. Outcome row was "parity contradiction after a float
-   seed", the packet's own STOP-and-report row, and the code reads right (box seed first, witnesses,
-   votes must agree on all three axes). OCC comparison didn't run because the row doesn't construct.
-   Then add `boolean/seed_float.rs` to repscan's scan list (`tools/repscan/src/main.rs` FILES and
-   `loop/registry/profile.toml`): it is NOT scanned now, a real gap. The repscan worker removed
-   `boundary_extent`'s tag rather than moving it; restore it there.
-2. **Read tier 2.** The ladder tells you whether fuses stop at R4 on n>2 or spend all their time
-   earlier. It decides between (a) n>2 propagation (trace 1-cells must name their partner leaf) and
-   (b) realizing one Boolean at a time, feeding each result in as a leaf. Compare both before writing
-   the packet. Leaning (a), without evidence.
-3. **Re-sweep tier 1 after any merge** (`--tag t1`, 120 s) to measure the row count each fix moved.
-4. **Fix the group key:** done in `sweep_rows.py`; refusals group on predicate and cause text.
+- **Running:** CENSUS-1 (slot 10), TRACE-1 (slot 3). **Held on CENSUS-1:** COVER-1, CONTACT-1
+  (dispatch them when it lands). R2T-1 is SUPERSEDED by CONTACT-1.
+- **Owner holds (BLOCKED in PACKETS; do not flip READY, do not dispatch):** REC-2, PERF-0,
+  EVID-1-HASH-ID, EVID-2-ROUTE-SPEC, EVID-3-CONSERVE, EVID-4-ORACLES, RZ-42, BC-090.
+  GM-2B's stale READY row is DONE (merged 3b492643).
+- **Landing bar:** the packet's done-when scoped checks at merged HEAD (charter step 2). If a
+  `VERDICT.json` exists in the slot, read it; never merge a REJECTED verdict. A RESULT is a claim,
+  not a verdict.
+- **Identity provenance (audited 2026-11-06):** R3/R4 enforce identity by construction - u64 ids,
+  pairwise-distinct validation (`nary.rs:1819`), provenance-derived incident signatures checked
+  against the fragment (`nclassify.rs:81`), adjacency keyed by `(owner, from_id, to_id)`
+  (`nclassify.rs:299`); no coordinate matching creates or merges identities. The 8 R2-b
+  nearest-search sites are the known recovered-identity exceptions, enumerated in
+  `loop/registry/recovered_identities.json`. The trace 1-cell partner/shared-side gap is TRACE-1.
+  repscan is green at 8991f65b: seed_float.rs is scanned, `boundary_extent` is tagged, failopen 166
+  is the true count.
+- **Tripwire:** 2 of the 4 no-move landings since RIMBEAD-1. A third landing without a row move
+  requires the stall review before the next dispatch.
+- **Do not author new per-row cover packets:** HEADREST-2 / wb_upper_aft / track_rod_left / hoop /
+  lower-wishbone are COVER-1's test cases; RIMBEAD-2's trace half is TRACE-1; R2T-1's measurement is
+  CONTACT-1's Stage 0.
 
 ### Roadmap: state of each item
 
