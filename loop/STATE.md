@@ -327,7 +327,7 @@ means the leaf builds and passes through R6 with no Boolean in it.
 |---|---|---|---|
 | `f1/monocoque` whole row | **not attempted as a real row** | needs the ladder below | ladder |
 | cut (skin - cavity; `f1/ladder/00_cut`) | **constructs** | none. 3,570 faces, 18,038 triangles, volume 607,077,602 vs OCC 608,993,433 (-0.31%) | surface distance, SURFDIST-1 |
-| `f1/ladder/01..17` (cut + 1..17 bodies) | measured at 20 min (tier 2) | **01: constructs** on the TRACE-1 partial branch (`158d737a`, pending verify) - invariant 1 only. **02:** R3 `r3_incidence`, 112 unpaired (TRACE-1 invariant 2). **03-17:** R3 `cover_complete` carrier-refused, additive per body: headrest 3 cells (03-06), wb_upper_aft 18 faces (07-08; the standalone row is the probe), lower-wishbone skin 344/403 + leaf 10/11 46/95 (09-14), hoop leaf 16 990-1000/1037-1047 (15). | COVER-1 / TRACE-1 |
+| `f1/ladder/01..17` (cut + 1..17 bodies) | measured at 20 min (tier 2) | **01: constructs** (TRACE-1, landed 11-07 `2347059f`) - invariant 1 only. **02:** R3 `r3_incidence`, 112 unpaired (TRACE-1 invariant 2). **03-17:** R3 `cover_complete` carrier-refused, additive per body: headrest 3 cells (03-06), wb_upper_aft 18 faces (07-08; the standalone row is the probe), lower-wishbone skin 344/403 + leaf 10/11 46/95 (09-14), hoop leaf 16 990-1000/1037-1047 (15). | COVER-1 / TRACE-1 |
 | `f1/grown/blister_skin` | **R4** | `SeedUncertified` fragment 2856 (no box seed); SEEDFLOAT-1 addresses it, result unknown | re-run after SEEDFLOAT-1 |
 | `f1/grown/rim_bead_skin` | **R4** | `SeedUncertified` fragment 2866 on integration. With SEEDFLOAT-1: T3 parity conflict, fragments 4770/4651 on leaf 1 face 257, and forcing the other seed answer still conflicts (5391/5099). So the trace graph is inconsistent | RIMBEAD-2 |
 | `f1/grown/headrest_shoulder_skin`, `_mirror_skin` | **R3** | `no_arcs` on 3 cells: leaf 1 faces 216, 217 (fan caps), leaf 0 face 2132 (mirror 2151). Was 19 before HEADREST-1 | HEADREST-2 |
@@ -357,7 +357,7 @@ means the leaf builds and passes through R6 with no Boolean in it.
 | 17 other F1 rows: airbox, cockpit, 4 corners, details, drivetrain, drs_actuator, floor, nose, rear_wing, 2 sidepods, steering_rack, suspension_rear, track_rod_right | authoring | `unsupported_envelope` or `uncertified_containment` |
 | 12 other hypercar rows: aero, body, brakes, chassis, details, glazing, hinge, interior, lighting, powertrain, 2 suspensions | authoring | same, plus `hypercar/interior` (`_BooleanResult` placement) and `hypercar/powertrain` (spline-profile revolve) door gaps |
 
-Row moves: cut constructs 11-05 (EC-1); rim bead skin R3 -> R4 11-06 (RIMBEAD-1). Since then HEADREST-1 and SEEDFLOAT-1 landed with no move (2 of the tripwire's 4). **Pending:** TRACE-1 partial (`158d737a`) makes `ladder/01_blister` R4 -> constructed; merge only after its verify. Tripwire: not tripped.
+Row moves: cut constructs 11-05 (EC-1); rim bead skin R3 -> R4 11-06 (RIMBEAD-1); **ladder/01_blister R4 -> constructed 11-07 (TRACE-1, merge `2347059f`, verified at `51d99f84`)**. HEADREST-1 and SEEDFLOAT-1 were the two no-move landings before it; the no-move count resets. Re-sweep tier 1 pending; ladder 02-17 still carries the 11-06 tier-2 numbers. Tripwire: not tripped.
 SEEDFLOAT-1 landed c308fd24 (row delta: none; rim bead's next blocker is the face-257 parity, now TRACE-1). repscan follow-up 8991f65b (seed_float scanned; boundary_extent tag restored; failopen 166 = true count).
 
 Tripwire 2026-11-01: TRIPPED (GM-3, GM-3B, TH-1, G-8 landed; mono at R4
@@ -432,59 +432,40 @@ the mono line until the owner answers.
   (`queued 0, running false`).
 
 ### What is running right now (as of 2026-11-07 10:20; CENSUS-1 line superseded above)
-- **CENSUS-1** (slot 10, pid 32560): WAITING_CARGO, running `cargo test ... census1_cells the_ray_oracle`
-  through cargoq (ping ok, 2 queued, 1 running); events silent ~20 min under the 90-min watchdog
-  threshold, so it is not being reaped. Its test file is written (47 KB, 09:00). Let it finish; if it
-  is still silent >90 min, read the cargoq queue before resetting.
-- **TRACE-1 rework** (slot 3, branch `packet/TRACE-1@e312e78a`): worker finished at `308df5b7`
-  (RESULT "REWORK COMPLETE") and the auto-verify **REJECTED** it: G9 `nary.rs` 4141 > base 4140 (one
-  total line over; the packet's 3775 target was a non-blank count) and V3 `panic!` in the new test
-  helpers (boolean/mod.rs denies clippy panic/expect/unwrap/indexing). **Orchestrator amendment 2
-  `e312e78a`**: one blank line trimmed (nary 4140, nclassify 1846) and 11 `panic!` -> `unreachable!`
-  in `nclassify/trace1_tests.rs` + `geomap.rs`; scoped checks green at `e312e78a`. The packet text was
-  corrected to verify's total-line bases (4140/1871) and committed (`ee92329c`); its `3775/1785`
-  numbers came from a non-blank count - use `splitlines()` for G9 targets. Re-verify was queued at
-  13:26 and REFUSED by the preflight (3.0 GB commit headroom < 3 GB); re-queue
-  `python loop/verify_queue.py 3:TRACE-1:8991f65b` once headroom clears (or use the recorded
-  `VERIFY_SKIP_PREFLIGHT=1` override if it stays at 3.0). The old `VERDICT.json` is for `308df5b7`.
+- **CENSUS-1** (slot 0, pid 25752): the fresh attempt went silent again after its 14:05 `--no-run`
+  build (events ~70 min old, no cargo job running, slot_status DEAD?); the 90-min watchdog will reap
+  it. This is the second silent loss (the first was 92 min on slot 10). The dead-dispatch path should
+  re-dispatch it; if it dies a third time the test itself needs a rework, not another dispatch.
+- **TRACE-1: LANDED** (merge `2347059f`, verified ACCEPTED at `51d99f84`; filing `b03e4741`;
+  ledger note added). Row delta: `f1/ladder/01_blister` R4 -> constructed (invariant 1 only);
+  `02_rim_bead` and `rim_bead` unchanged; invariants 2-3 booked. The final verify passed V0-V10
+  (V5 head: 3342 tests, 3231 passed / 111 failed, all base-failing; V8/V9 pass). The cut is
+  bit-identical (3570 faces / 18038 triangles / 607077601.6857116). History: two mechanical rework
+  rounds (G9 total-line targets - the packet's 3775/1785 were non-blank counts; V3 `panic!` in test
+  helpers) plus three orchestrator amendments.
 - **PERF-0 / RELWARN-1** (owner un-held PERF-0, 2026-11-07 "do the PERF-0 stuff"): PERF-0's third
   stop (09:24) recorded **no timing** - the plain release artifact does not build at `c0866945`
   because `truck-shapeops/src/lib.rs:16` denies 36 release warnings, all dead G-2B march-cluster
-  code + trivial lints. **RELWARN-1** (mechanical, deletion only, no cap-lints/allow) is READY with
-  `needs: [TRACE-1]` (write-set overlap: nary/float_cover/geomap); PERF-0 now
-  `needs: [V6OPT-1, RELWARN-1]`. The stale duplicate PERF-0 registry row is removed and the slot-2
+  code + trivial lints. **RELWARN-1** (mechanical, deletion only, no cap-lints/allow) is **RUNNING**
+  in slot 10 (pid 34200, dispatched 15:21 after TRACE-1 landed; its first job is the plain release
+  build, which must exit 0); PERF-0 now `needs: [V6OPT-1, RELWARN-1]`. The stale duplicate PERF-0 registry row is removed and the slot-2
   stop RESULT is filed at `loop/results/PERF-0/0001.json` (commit 7fce56f2). After RELWARN-1 lands,
   run PERF-0 on a quiet machine (its `busy_check` at both ends is binding).
-- **Operator runner** pid 10744 + **watchdog** pid 13916 (`LOOK_WATCHDOG_STAGNANT=5400`). Disk 22.0 GB;
-  free physical ~1.8 GB (this is why the verify refused).
+- **Operator runner** pid 10744 + **watchdog** pid 13916 (`LOOK_WATCHDOG_STAGNANT=5400`). Disk ~24 GB;
+  free physical ~4 GB (the verify at `51d99f84` ran and passed).
 - Owner holds are mechanical: `loop/OPERATOR_HOLD`; `dispatch_ready.py` skips them on the inline,
   dead-dispatch and honest-stop paths (`a4319c85`); the charter says never flip/land them.
 
-### TRACE-1 status (the important one)
-- **Implemented:** invariant 1 (cross-leaf partner carried through `CellSegment`/`FragmentGeometry`/
-  `GraphEdge`; propagators flip the named partner). Evidence in `loop/slots/3/wt/RESULT.json`:
-  **`f1/ladder/01_blister` passes R4 and constructs**, and the cut is bit-identical (3,570 faces).
-- **Not implemented:** invariant 2 (one crossing identity per authored edge, shared by both incident
-  authored faces) and invariant 3 (parity). `02_rim_bead`'s 112 unpaired cells and `rim_bead`'s
-  face-257 cycle remain; the worker's `next` names the exact approach.
-- **Verdict at `2ea477b3` is REJECTED, and not only on tests:** read `loop/slots/3/VERDICT.json`.
-  - **G9 FAIL:** `nary.rs` 4204 > 1500; `nclassify.rs` 2068 > 1500. The packet's own G9 rule said
-    `nclassify.rs` may not grow; the worker added ~251 lines there and ~68 in `nary.rs`.
-  - **V3 FAIL:** five added-line clippy findings in `nclassify.rs` (189:50, 374:9, 375:9, 452:46
-    "indexing may panic"; 1598:24 `expect()` on an `Option`).
-  - The mechanical amendment `158d737a` fixed only two **test** `expect_err` sites; the five lib
-    findings and G9 remain. **Do not re-queue the verify at 158d737a** - it would fail again.
-- **The rework is now dispatched** (2026-11-07, slot 3 resumed): the packet's "REWORK 2026-11-07"
-  section is the spec (new modules, the 3775/1785 line budget, the five clippy sites). Do not re-queue
-  a verify at `158d737a` by hand; the detached waiter (`--after-pid 37736`) runs
-  `python loop/verify_queue.py 3:TRACE-1:8991f65b` when the worker exits (memory: >3 GB commit
-  headroom; the last queue attempt at 09:58 was refused on it).
-- The row move (`ladder/01` R4 -> constructed) is **real but unlanded**; it is pending this gate work.
-  Do not land on the PARTIAL RESULT alone. If a re-verified head is ACCEPTED: copy
-  `loop/slots/3/wt/RESULT.json` to the repo root and run
-  `python loop/land_packet.py --slot 3 --packet loop/packets/TRACE-1.md`; the ledger note must state
-  `row delta: f1/ladder/01_blister R4 -> constructed (invariant 1 only); 02_rim_bead and rim_bead
-  unchanged; invariants 2-3 booked`. Then rework invariants 2/3 (the RESULT's `next` is the spec).
+### TRACE-1 (landed; invariants 2-3 are the next packet)
+- **Invariant 1 landed** (merge `2347059f`, verified ACCEPTED at `51d99f84`, filing `b03e4741`):
+  the cross-leaf partner is carried through `CellSegment`/`FragmentGeometry`/`GraphEdge`; propagators
+  flip the named partner. Row: `f1/ladder/01_blister` R4 -> constructed; the cut is bit-identical.
+- **Not implemented (booked):** invariant 2 (one crossing identity per authored edge, shared by both
+  incident faces) and invariant 3 (parity). Their test rows are `02_rim_bead` (112 unpaired) and
+  `f1/grown/rim_bead_skin` (face-257 cycle); the worker RESULT's `next` is the spec.
+- **Do not re-verify or re-land `51d99f84`.** The ledger row + note record the accepted evidence. The
+  packet text now carries the correct total-line bases (nary 4140 / nclassify 1871); G9 targets are
+  total lines (`splitlines()`), never PowerShell's non-blank `Measure-Object -Line`.
 
 ### CENSUS-1 and the held theory packets
 - COVER-1 and CONTACT-1 are authored, READY, `needs: [CENSUS-1]`, write sets disjoint. Dispatch both
