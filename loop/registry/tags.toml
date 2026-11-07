@@ -2161,10 +2161,6 @@ item = "boolean/nclassify.rs::classify_census()"
 rep = "@rep(entity=Other, form=classify_census, role=authoritative)"
 
 [[tag]]
-item = "boolean/nclassify.rs::tests::box_boundary()"
-rep = "@rep(entity=Other, form=box_boundary, role=authoritative)"
-
-[[tag]]
 item = "boolean/seed_float.rs::boundary_extent()"
 rep = "@rep(entity=Other, form=boundary_extent, role=authoritative)"
 

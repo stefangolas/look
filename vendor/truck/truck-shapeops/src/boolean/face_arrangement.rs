@@ -874,18 +874,25 @@ pub fn lift_regular_leaves(
             .filter_map(|(position, entry)| {
                 let from = ids.get(position)?;
                 let to = ids.get((position + 1) % trim.len())?;
-                let source = certificate
+                let trace = certificate
                     .dcel
                     .edges
                     .get(entry.dcel_edge)
                     .is_some_and(|edge| edge.arc.is_some());
-                Some(CellSegment::new(
+                // TRACE-1: a trace 1-cell names the other leaf of the
+                // producing pair; this cell belongs to the pair's left leaf.
+                Some(CellSegment::with_partner(
                     *from,
                     *to,
-                    if source {
+                    if trace {
                         CellSegmentSource::Trace
                     } else {
                         CellSegmentSource::FaceBoundary
+                    },
+                    if trace {
+                        Some(pair.right().leaf())
+                    } else {
+                        None
                     },
                 ))
             })
@@ -1052,18 +1059,31 @@ pub fn lift_float_leaves(
             .filter_map(|(position, entry)| {
                 let from = ids.get(position)?;
                 let to = ids.get((position + 1) % trim.len())?;
-                let source = certificate
+                let trace = certificate
                     .dcel
                     .edges
                     .get(entry.dcel_edge)
                     .is_some_and(|edge| edge.arc.is_some());
-                Some(CellSegment::new(
+                // TRACE-1: a trace 1-cell names the other leaf of the
+                // producing pair, when the certificate records the pair.
+                Some(CellSegment::with_partner(
                     *from,
                     *to,
-                    if source {
+                    if trace {
                         CellSegmentSource::Trace
                     } else {
                         CellSegmentSource::FaceBoundary
+                    },
+                    if trace {
+                        certificate.incidence.map(|pair| {
+                            if pair.left().leaf() == face.leaf() {
+                                pair.right().leaf()
+                            } else {
+                                pair.left().leaf()
+                            }
+                        })
+                    } else {
+                        None
                     },
                 ))
             })

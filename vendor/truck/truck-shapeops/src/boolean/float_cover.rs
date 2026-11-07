@@ -1772,6 +1772,8 @@ struct FaceArc {
     points: Vec<[f64; 2]>,
     ids: Vec<u64>,
     canonical: Vec<[f64; 3]>,
+    /// The other leaf of the arc's producing pair (TRACE-1), when known.
+    partner: Option<usize>,
 }
 
 fn bits3(point: [f64; 3]) -> [u64; 3] {
@@ -2224,11 +2226,13 @@ fn trace_face_arcs(
             points: left_points,
             ids: ids.clone(),
             canonical: canonical.clone(),
+            partner: Some(arc.pair.1 .0),
         });
         out.entry(arc.pair.1).or_default().push(FaceArc {
             points: right_points,
             ids,
             canonical,
+            partner: Some(arc.pair.0 .0),
         });
     }
     out
@@ -2262,6 +2266,7 @@ fn dedup_face_arc(arc: FaceArc) -> FaceArc {
         points,
         ids: if ordered { ids } else { Vec::new() },
         canonical: if ordered { canonical } else { Vec::new() },
+        partner: arc.partner,
     }
 }
 
@@ -2427,6 +2432,8 @@ fn remap_float_cell(
     authored: &BTreeMap<[u64; 3], u64>,
     bits_to_vertex: &BTreeMap<[u64; 3], usize>,
     canonical: &BTreeMap<usize, (u64, [f64; 3])>,
+    partners: &BTreeMap<u64, usize>,
+    face_partner: Option<usize>,
     on_boundary: &[bool],
     reverse: bool,
     leaf: usize,
@@ -2457,7 +2464,7 @@ fn remap_float_cell(
         .map(|segment| segment.source())
         .collect();
     let mut cursor = 0usize;
-    let mut loop_edges: Vec<Vec<(usize, usize, CellSegmentSource)>> = Vec::new();
+    let mut loop_edges: Vec<Vec<(usize, usize, CellSegmentSource, bool)>> = Vec::new();
     for loop_ in &loops {
         let count = loop_.len();
         let mut edges = Vec::with_capacity(count);
@@ -2470,10 +2477,13 @@ fn remap_float_cell(
                 .copied()
                 .unwrap_or(CellSegmentSource::FaceBoundary);
             cursor += 1;
+            // `produced` is true only for a segment the trace actually
+            // produced: a trace 1-cell names its producing pair's other leaf.
+            let mut produced = source == CellSegmentSource::Trace;
             // A bridge segment (arc None) joins an off-boundary arc endpoint to
             // the nearest domain-boundary point. It is not an authored edge and
             // must not be a same-side adjacency edge: relabel it as a trace
-            // segment so R4 excludes it.
+            // segment so R4 excludes it. A bridge has no producing pair.
             let endpoints_on_boundary = dcel_vertices
                 .get(from)
                 .copied()
@@ -2488,8 +2498,9 @@ fn remap_float_cell(
                     .unwrap_or(false);
             if source == CellSegmentSource::FaceBoundary && !endpoints_on_boundary {
                 source = CellSegmentSource::Trace;
+                produced = false;
             }
-            edges.push((from, to, source));
+            edges.push((from, to, source, produced));
         }
         loop_edges.push(edges);
     }
@@ -2512,7 +2523,7 @@ fn remap_float_cell(
             }
             let mut hit = None;
             for index in 0..n {
-                let (Some(&(from, to, _)), Some(&(next_from, next_to, _))) =
+                let (Some(&(from, to, _, _)), Some(&(next_from, next_to, _, _))) =
                     (edges.get(index), edges.get((index + 1) % n))
                 else {
                     continue;
@@ -2545,7 +2556,7 @@ fn remap_float_cell(
     let mut segments = Vec::new();
     for edges in &loop_edges {
         let mut loop_ = Vec::with_capacity(edges.len());
-        for &(from, to, source) in edges {
+        for &(from, to, source, produced) in edges {
             let (Some(&id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
                 continue;
             };
@@ -2556,7 +2567,16 @@ fn remap_float_cell(
                 index
             });
             loop_.push(position);
-            segments.push(CellSegment::new(id, to_id, source));
+            let partner = if produced {
+                partners
+                    .get(&id)
+                    .or_else(|| partners.get(&to_id))
+                    .copied()
+                    .or(face_partner)
+            } else {
+                None
+            };
+            segments.push(CellSegment::with_partner(id, to_id, source, partner));
         }
         rebuilt_loops.push(loop_);
     }
@@ -2845,10 +2865,16 @@ pub fn float_cover(
                 report.certified_agreements += 1;
             }
             curve_faces.insert(key);
+            let partner = if arc.pair.0.leaf() == key.0 {
+                arc.pair.1.leaf()
+            } else {
+                arc.pair.0.leaf()
+            };
             face_arcs.entry(key).or_default().push(FaceArc {
                 points: arc.points,
                 ids: Vec::new(),
                 canonical: Vec::new(),
+                partner: Some(partner),
             });
         }
     }
@@ -2932,6 +2958,9 @@ pub fn float_cover(
         let mut arcs = Vec::new();
         let mut arc_keys: Vec<Vec<u64>> = Vec::new();
         let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
+        let mut partners_by_id: BTreeMap<u64, usize> = BTreeMap::new();
+        let mut distinct_partner: Option<usize> = None;
+        let mut partner_ambiguous = false;
         for polyline in polylines {
             let face_arc = dedup_face_arc(polyline);
             if face_arc.points.len() < 2 {
@@ -2942,6 +2971,16 @@ pub fn float_cover(
             } else {
                 Vec::new()
             };
+            if let Some(partner) = face_arc.partner {
+                match distinct_partner {
+                    None => distinct_partner = Some(partner),
+                    Some(existing) if existing != partner => partner_ambiguous = true,
+                    Some(_) => {}
+                }
+                for id in &ids {
+                    partners_by_id.entry(*id).or_insert(partner);
+                }
+            }
             let record = if face_arc.ids.len() == face_arc.points.len()
                 && face_arc.canonical.len() == face_arc.points.len()
             {
@@ -2959,6 +2998,11 @@ pub fn float_cover(
             arc_records.push(record);
             next_run = next_run.saturating_add(1);
         }
+        let face_partner = if partner_ambiguous {
+            None
+        } else {
+            distinct_partner
+        };
         if arcs.is_empty() {
             report.faces_failed += 1;
             report.faces_excluded += 1;
@@ -3110,6 +3154,8 @@ pub fn float_cover(
                             &authored,
                             &bits_to_vertex,
                             &canonical,
+                            &partners_by_id,
+                            face_partner,
                             &on_boundary,
                             reverse_orientation,
                             leaf,
@@ -5543,6 +5589,8 @@ mod tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
             &[],
             false,
             0,
@@ -5562,6 +5610,8 @@ mod tests {
             &authored,
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
             &[],
             false,
             0,
