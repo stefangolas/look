@@ -43,7 +43,7 @@ use crate::face_arrangement::POINT_TOL;
 
 /// The dimensionless boundary band nclassify uses for "the seed is on the
 /// boundary" (H-3: dimensionless times the leaf's own extent).
-pub(crate) const BOUNDARY_BAND: f64 = 1.0e-9;
+pub(crate) const BOUNDARY_BAND: f64 = 1.0e-9; // H-3
 
 /// The same fixed non-axis ray direction R1/R4 use.
 const RAY_DIRECTION: [f64; 3] = [1.0, 0.000_976_562_5, 0.000_244_140_625];
