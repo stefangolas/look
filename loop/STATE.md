@@ -467,6 +467,52 @@ the mono line until the owner answers.
   true`). No slot reset; nothing killed. Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS`
   absent.
 
+### `[operator 2026-11-07T22:04Z]` measured state this cycle (supersedes the 21:38Z block above)
+- **No operator landings this cycle.** FINISHED slots: slot 1 RZ-42 `SPEC_GAP` (owner hold, not landed);
+  slot 3 TRACE-1 already landed (`2347059f`, filed `b03e4741`). No unlanded DONE RESULT exists.
+- **Two live workers, both progressing**: slot 2 CONTACT-1 (cmd 9128 / opencode 9824, WAITING_CARGO,
+  4 changed files, events ~4 min old at sweep); slot 10 RELWARN-1 (cmd 34200 / opencode 37844,
+  WAITING_CARGO, 19 changed files, ~11 min old). Do not touch.
+- **Residue escalated, not landed** (no `RESULT.json`, so unlandable): `packet/REC-1` head `4d33990c`
+  (2 commits ahead of integration; worker `f87013ed`) and `packet/V6HOIST-1` head `2fec8002` (1 ahead).
+  No registry row and no `loop/results/` file for either; their worktrees were removed in the 11-06
+  cleanup. Outside the active CENSUS/TRACE -> COVER/CONTACT line.
+- Registry: `check_registry` **802 good / 0 bad**; `packet_lint` clean and `gen_packet --check`
+  "all checked claims hold" (path-WARNs only, no runnable anchors) on COVER-1/CONTACT-1/RELWARN-1/PERF-0.
+  **0 flips**: parked backlog held per the 2026-11-06 directive; owner/booked rows untouched.
+- Dispatch: `dispatch_ready.py --max-workers=4` -> 11 slots (0 running per dispatcher, 7 free);
+  COVER-1 + PERF-0 blocked on RELWARN-1; **dispatched 0**; no warm-build failures, no slot reset.
+- Machine at 22:04Z: disk **24.09 GB free (>15, recovered from 13.28)**; RAM **2.69/15.71 GB free
+  (BELOW the 3.0 floor)**; heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok
+  (`queued 1, running true`). Nothing killed (orphan `census1_cells` pid 4188 still alive; two live
+  workers resident). Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent.
+
+### `[operator 2026-11-07T23:12Z]` measured state this cycle (supersedes the 22:04Z block above)
+- **No operator landings this cycle.** FINISHED slots: slot 1 RZ-42 `SPEC_GAP` (owner hold, not landed);
+  slot 3 TRACE-1 already landed (`2347059f`, verified ACCEPTED at `51d99f84`, filed `b03e4741`). CENSUS-1
+  already landed (`423f0689`, filed `52510089`). No FINISHED slot has an unlanded DONE RESULT. Slot 0's
+  root `RESULT.json` is the stale BC-090 `spec_gap` artifact flagged 21:40Z, not CENSUS-1.
+- **Two live workers, both progressing (leave them)**: slot 2 CONTACT-1 (cmd 9128 / opencode 9824,
+  WAITING_CARGO, 5 changed files, events ~6 min old, editing `contact1.rs` graded-exclusion test); slot 10
+  RELWARN-1 (cmd 34200 / opencode 37844, WAITING_CARGO, 19 changed files, events ~13 min old, final
+  confirmation build).
+- **Residue (unchanged, escalated, not landed)**: `packet/REC-1` head `4d33990c` (slot-4 RESULT status
+  `complete`, not DONE; no registry row/results file) and `packet/V6HOIST-1` head `2fec8002` (slot-7 RESULT
+  `COMPLETE_WITH_MEASUREMENT_INCONCLUSIVE`; no registry row). Outside the active line.
+- **NEW bookkeeping defect (escalated, not fixed)**: `loop/results/TRACE-1.json` holds the SEEDFLOAT-1
+  RESULT body (packet "SEEDFLOAT-1", base `f587bd12`, commits `3c657edc`) - a copy error at filing
+  `b03e4741`. TRACE-1 itself is correctly landed; only the archived RESULT body is wrong.
+- Registry: `packet_lint` clean on COVER-1/CONTACT-1/RELWARN-1/PERF-0; `gen_packet --check` "all checked
+  claims hold" (path-WARNs only, no runnable anchors). **0 flips**: the only BLOCKED rows with satisfied
+  needs are the parked backlog (BG-CK-SPLINE-CENSUS, DEF-TESS-ANALYTIC-SEAM, DEF-SEEDRAY-B, G-6, PANEL-1)
+  plus owner holds (BC-090, EVID-2/3, RZ-42, REC-2); left parked per the 2026-11-06 directive.
+- Dispatch: `dispatch_ready.py --max-workers=4` -> 11 slots (0 running per dispatcher, 7 free);
+  COVER-1 + PERF-0 blocked on RELWARN-1; **dispatched 0**; no warm-build failures, no slot reset. (The
+  dispatcher prints 0 running while `slot_status` shows both workers alive/WAITING_CARGO; nothing touched.)
+- Machine at 23:12Z: disk **23.07 GB free (>15)**; RAM **1.81/15.71 GB free (BELOW the 3.0 floor)**;
+  heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 1, running true`).
+  Nothing killed; no slot reset. Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent.
+
 ### What is running right now (as of 2026-11-07 10:20; CENSUS-1 line superseded above)
 - **CENSUS-1** (slot 0, pid 25752): the fresh attempt went silent again after its 14:05 `--no-run`
   build (events ~70 min old, no cargo job running, slot_status DEAD?); the 90-min watchdog will reap
