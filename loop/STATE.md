@@ -371,10 +371,16 @@ the mono line until the owner answers.
   through cargoq (ping ok, 2 queued, 1 running); events silent ~20 min under the 90-min watchdog
   threshold, so it is not being reaped. Its test file is written (47 KB, 09:00). Let it finish; if it
   is still silent >90 min, read the cargoq queue before resetting.
-- **TRACE-1** (slot 3, branch `packet/TRACE-1@158d737a`): worker done, **PARTIAL**. The queue's last
-  attempt was a preflight refusal (1.9 GB commit headroom < 3 GB), so **158d737a has no verdict**.
-  Slot 3's `VERDICT.json` is for the earlier head `2ea477b3` (REJECTED: G9 + V3); it is not stale, but
-  it does not cover `158d737a`. Do not land on either until the rework below passes.
+- **TRACE-1 rework** (slot 3, branch `packet/TRACE-1@158d737a`): **RUNNING**, worker pid 37736,
+  resumed session `ses_e4b97b21fffekkyABZkrBRziWb` (dispatched 2026-11-07, attempt `TRACE-1/0001`;
+  the attempt's base file says 158d737a but the verify base is 8991f65b). The packet now carries a
+  "REWORK 2026-11-07" section: move the partner logic/tests into `boolean/trace1_partner.rs` +
+  `nclassify/trace1_tests.rs`, bring `nary.rs` <= 3775 and `nclassify.rs` <= 1785 lines (base
+  8991f65b), fix the five V3 clippy sites. A verify waiter is detached:
+  `verify_queue.py --after-pid 37736 3:TRACE-1:8991f65b` (pid 15840, log `loop/verify_queue.log`);
+  it waits for the worker to exit. If its preflight refuses again on commit headroom (<3 GB, as the
+  09:58 queue did), re-queue when RAM is free. The old `VERDICT.json` is for `2ea477b3` and does not
+  cover the reworked head.
 - **Operator runner** pid 10744 + **watchdog** pid 13916 (`LOOK_WATCHDOG_STAGNANT=5400`). Disk 22.0 GB;
   free physical ~1.8 GB (this is why the verify refused).
 - Owner holds are mechanical: `loop/OPERATOR_HOLD`; `dispatch_ready.py` skips them on the inline,
@@ -394,10 +400,11 @@ the mono line until the owner answers.
     "indexing may panic"; 1598:24 `expect()` on an `Option`).
   - The mechanical amendment `158d737a` fixed only two **test** `expect_err` sites; the five lib
     findings and G9 remain. **Do not re-queue the verify at 158d737a** - it would fail again.
-- **Next action is a TRACE-1 rework, not a verify:** move the new partner logic (and the added tests)
-  out of `nclassify.rs`/`nary.rs` into a new module / `truck123d/tests/trace1.rs` so both files stay at
-  or below their base length (never raise the ratchet), fix the five clippy sites, then re-queue
-  `python loop/verify_queue.py 3:TRACE-1:8991f65b` (memory: >3 GB commit headroom).
+- **The rework is now dispatched** (2026-11-07, slot 3 resumed): the packet's "REWORK 2026-11-07"
+  section is the spec (new modules, the 3775/1785 line budget, the five clippy sites). Do not re-queue
+  a verify at `158d737a` by hand; the detached waiter (`--after-pid 37736`) runs
+  `python loop/verify_queue.py 3:TRACE-1:8991f65b` when the worker exits (memory: >3 GB commit
+  headroom; the last queue attempt at 09:58 was refused on it).
 - The row move (`ladder/01` R4 -> constructed) is **real but unlanded**; it is pending this gate work.
   Do not land on the PARTIAL RESULT alone. If a re-verified head is ACCEPTED: copy
   `loop/slots/3/wt/RESULT.json` to the repo root and run
@@ -474,6 +481,49 @@ pending row move (`01` R4 -> constructed). If it lands, update the row scoreboar
   RAM ~1.7-2.5 GB free (**below the 3 GB floor**), cargoq `{"ok":true,"queued":2,"running":true}`.
 - Registry: 801 good / 0 bad; READY=4 (CENSUS-1, TRACE-1, COVER-1, CONTACT-1); 24 BLOCKED left untouched
   (documented OWNER_BLOCKED/BOOKED-BLOCKED/semantic, not needs-blocked).
+
+[operator 2026-11-07T15:23Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Running: slot 10 CENSUS-1 (pid 32560) genuinely alive - events 0.9 min old at sweep; worker editing
+  `truck123d/tests/census1_cells.rs` and running `cargo test ... census1_cells the_ray_oracle` via cargoq.
+  Leave it.
+- Slot 3 TRACE-1 FINISHED, RESULT PARTIAL, verify REJECTED at 14:49Z -> **not landed, escalated**
+  (unchanged). Next action is a rework (move partner logic out of nary/nclassify, fix the 5 clippy
+  sites), not a re-verify.
+- Held on CENSUS-1: COVER-1, CONTACT-1 (`blocked on ['CENSUS-1']`; dispatch ran, 0 dispatched).
+- Landed this cycle: none. Board: 11 slots, 1 live (slot 10), 10 terminal residues/owner-holds
+  (0 BC-090 held, 1 RZ-42 SPEC_GAP/held, 2 PERF-0 held, 3 TRACE-1, 4 REC-1, 5 GM-2B held,
+  6 REC-2 held, 7 V6HOIST-1, 8 RZ-44, 9 RENDER-1).
+- Machine: heartbeat exactly 1 (pid 11448; the 2nd command-line match was this query itself), watchdog
+  UP (pid 13916), disk 23.4 GB free (>15), RAM ~1.24 GB free (**below the 3 GB floor**), cargoq
+  `{"ok":true,"queued":3,"running":true}`. Slot 8's "DEAD?" pid 33116 is DefenderSessionHelper.exe,
+  not a worker (false positive).
+- Registry: check_registry 801 good / 0 bad; READY=4 (CENSUS-1 running, TRACE-1, COVER-1, CONTACT-1);
+  24 BLOCKED left untouched (OWNER_BLOCKED/BOOKED-BLOCKED/semantic). packet_lint clean on all 4 READY.
+  `gen_packet --check-all` did not finish inside a 3 min bound; no anchor failure surfaced before timeout.
+
+[operator 2026-11-07T15:52Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Running (2 live, both progressing): slot 10 CENSUS-1 (pid 32560) WAITING_CARGO, events 14 min old,
+  running `cargo test ... census1_cells the_ray_oracle` via cargoq - leave it; slot 3 TRACE-1 (pid 37736)
+  WAITING_CARGO, events 11 min old, actively reworking (edits in `nclassify.rs` + `cargo check -p
+  truck-shapeops`). Note: `slot_status` labels slot 3 FINISHED because of the stale attempt-1 RESULT; the
+  worker itself is alive and reworking - leave it.
+- Landed this cycle: none. No FINISHED slot has RESULT status DONE: slot 1 RZ-42 SPEC_GAP (owner hold),
+  slot 2 PERF-0 stopped (owner hold), slot 3 TRACE-1 PARTIAL (verdict REJECTED at `2ea477b3`; rework in
+  progress). Nothing merged.
+- Unblocked this cycle: none. Both workers alive and WAITING_CARGO with fresh events (no QUESTION / 402 /
+  dead-with-work). Stale pids on slots 4/7/8/9 are residues of landed rows; slots 0/5/6 are owner-held.
+- Registry: 801 good / 0 bad; READY=4 (CENSUS-1 running, TRACE-1 reworking, COVER-1, CONTACT-1).
+  `gen_packet --check` (by path) holds for all 4 (no runnable anchors = unchecked; path WARNs only);
+  `packet_lint` clean on all 4. 24 BLOCKED rows left untouched (OWNER_BLOCKED/BOOKED-BLOCKED/semantic).
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+  slot-assigned packets: 5; COVER-1: blocked on ['CENSUS-1']; CONTACT-1: blocked on ['CENSUS-1'];
+  dispatched 0`. No warm-build failures.
+- Machine: heartbeat exactly 1 (pid 11448; the 2nd match was this query), watchdog UP (pid 13916),
+  disk 22.0 GB free (>15), RAM 3.5 GB free (>3.0 floor this cycle), cargoq
+  `{"ok":true,"queued":2,"running":true}`.
+- Blockers: CENSUS-1 (gate for COVER-1/CONTACT-1) and the TRACE-1 rework (G9 ratchet + V3 lint) in flight.
 
 ### Roadmap: state of each item
 
