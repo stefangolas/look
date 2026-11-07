@@ -1,0 +1,13 @@
+# Owner holds - overnight directive 2026-11-06.
+# Never dispatch these packets and never flip them READY. dispatch_ready.py
+# skips every id listed here; the operator charter's hygiene step must not
+# resurrect them. One packet id per line.
+REC-2
+PERF-0
+EVID-1-HASH-ID
+EVID-2-ROUTE-SPEC
+EVID-3-CONSERVE
+EVID-4-ORACLES
+RZ-42
+BC-090
+GM-2B

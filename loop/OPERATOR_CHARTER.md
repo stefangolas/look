@@ -63,6 +63,8 @@ escalating: escalate.** Your cadence makes caution cheap.
   restart a worker that is alive and making progress, or kill anything
   except your own timed-out predecessor's leftovers.
 
+**Owner holds** (``loop/OPERATOR_HOLD``): the ids listed there are parked by the owner. Never flip them READY, never dispatch them, never land them. `dispatch_ready.py` skips them mechanically on every path, including dead-dispatch and honest-stop re-dispatch.
+
 ## Your procedure, in order (budget ~2 min each)
 
 1. **Health sweep** (2 min): `python loop/slot_status.py`;

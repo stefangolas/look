@@ -611,6 +611,22 @@ def derive_state(row, landed_ids):
 
 
 IN_SESSION_FILE = os.path.join(ROOT, "loop", "IN_SESSION_EDITS")
+HOLD_FILE = os.path.join(ROOT, "loop", "OPERATOR_HOLD")
+
+
+def hold_ids():
+    """Owner-parked packet ids (loop/OPERATOR_HOLD, one id per line).
+
+    The overnight operator's registry-hygiene step flips BLOCKED rows READY
+    when their deps land; this file makes the hold mechanical so a flip
+    cannot resurrect a parked packet.
+    """
+    try:
+        with open(HOLD_FILE, encoding="utf-8") as f:
+            return {line.split("#", 1)[0].strip() for line in f
+                    if line.split("#", 1)[0].strip()}
+    except OSError:
+        return set()
 
 
 def _scope_norm(path):
@@ -660,6 +676,8 @@ def row_writes(row):
 
 def dispatchable(row, state, landed_ids, assigned, dead, running_writes):
     if state != "READY":
+        return False
+    if row["id"] in hold_ids():
         return False
     if in_session_clash(row_writes(row)):
         return False
@@ -837,6 +855,11 @@ def main():
     rs = rows()
     by_id = {r["id"]: r for r in rs}
     states, assigned, dead, slot_of, pending, stopped = slot_states()
+    # Owner holds also cover the dead-dispatch and honest-stop re-dispatch
+    # paths, which bypass dispatchable().
+    parked = hold_ids()
+    dead -= parked
+    stopped = {slot: pkt for slot, pkt in stopped.items() if pkt not in parked}
     stopped_pkts = set(stopped.values())
     # Session-54 fix (paid by CFP-001 x BREP-002): the running write-set
     # came from rows with status == "RUNNING", but this program's rows stay
@@ -885,6 +908,8 @@ def main():
             if acted + busy >= max_workers:
                 break
         if r.get("status") != "READY":
+            continue
+        if r["id"] in parked:
             continue
         if landed(r):
             # LANDED marker beats a stale READY status (session-51: 307
