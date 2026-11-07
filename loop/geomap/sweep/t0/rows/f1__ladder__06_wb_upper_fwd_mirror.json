@@ -1,7 +1,74 @@
 {
- "outcome": "timed_out",
- "timeout_s": 120.0,
- "last_line": "",
+ "grade": "FloatDecided at best",
+ "outcome": "refused",
+ "refusal": {
+  "detail": "Refusal { stage: R3, node: NodeId([102, 181, 209, 244, 45, 107, 50, 137, 50, 219, 234, 38, 223, 48, 131, 255, 240, 198, 133, 67, 142, 99, 147, 213, 254, 96, 66, 59, 26, 48, 32, 245]), leaves: [(NodeId([222, 66, 178, 190, 29, 209, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(2132))), (NodeId([222, 66, 178, 190, 29, 209, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(2151))), (NodeId([107, 86, 79, 156, 222, 48, 190, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(216))), (NodeId([107, 86, 79, 156, 222, 48, 190, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(217))), (NodeId([189, 233, 207, 44, 111, 243, 79, 188, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(216))), (NodeId([189, 233, 207, 44, 111, 243, 79, 188, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(217)))], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R3-split\"), ibox: None, predicate: Some(\"cover_complete\"), causes: [\"ClassificationParity (Inconclusive) <- excluded leaf=0 faces=2132:carrier-refused,2151:carrier-refused <- excluded leaf=4 faces=216:carrier-refused,217:carrier-refused <- excluded leaf=5 faces=216:carrier-refused,217:carrier-refused <- exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=6 <- cover_tier=incomplete\", \"excluded leaf=0 faces=2132:carrier-refused,2151:carrier-refused\", \"excluded leaf=4 faces=216:carrier-refused,217:carrier-refused\", \"excluded leaf=5 faces=216:carrier-refused,217:carrier-refused\", \"exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=6\", \"cover_tier=incomplete\"] }, partial: None }",
+  "kind": "ClassificationParity",
+  "stage": "R3-split"
+ },
  "row": "f1/ladder/06_wb_upper_fwd_mirror",
- "process_wall_s": 120.0
+ "schema": "sweep-row/1",
+ "stages": [
+  {
+   "outcome": "ok",
+   "stage": "R0-normalize",
+   "wall_ms": 3.5733
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 13.6
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 4.7706
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 1.2951
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 4.6407
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.9708
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 1.1278
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.5341
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.5958
+  },
+  {
+   "outcome": "ok",
+   "stage": "R2-contact",
+   "wall_ms": 105389.011
+  },
+  {
+   "outcome": {
+    "refused": "classification_parity"
+   },
+   "stage": "R3-split",
+   "wall_ms": 105206.8807
+  }
+ ],
+ "v6_check": null,
+ "wall_seconds": 210.633164,
+ "witness": "G-WIT cover.certified_fallback=4 cover.certified_fallback_arcs=8 cover.retrace_dropped=7 cover.slit_dropped=277 cover.vertex_second_identity=334 dcel.bridge_skipped=2356 margin cover.retrace_dropped=[2,2,0,3] min_cliff=5.476963e-1 margin dcel.merge_margin=[77337,155,24,16262040] min_cliff=4.351992e-3",
+ "process_wall_s": 210.7
 }

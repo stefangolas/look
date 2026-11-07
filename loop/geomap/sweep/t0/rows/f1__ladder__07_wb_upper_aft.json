@@ -1,7 +1,79 @@
 {
- "outcome": "timed_out",
- "timeout_s": 120.0,
- "last_line": "",
+ "grade": "FloatDecided at best",
+ "outcome": "refused",
+ "refusal": {
+  "detail": "Refusal { stage: R3, node: NodeId([229, 175, 62, 48, 78, 242, 189, 43, 52, 191, 115, 1, 1, 27, 153, 30, 180, 235, 33, 16, 254, 252, 89, 147, 82, 250, 5, 19, 16, 190, 167, 94]), leaves: [(NodeId([222, 66, 178, 190, 29, 209, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(2132))), (NodeId([222, 66, 178, 190, 29, 209, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(2151))), (NodeId([107, 86, 79, 156, 222, 48, 190, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(216))), (NodeId([107, 86, 79, 156, 222, 48, 190, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(217))), (NodeId([189, 233, 207, 44, 111, 243, 79, 188, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(216))), (NodeId([189, 233, 207, 44, 111, 243, 79, 188, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(217))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(96))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(97))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(98))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(99))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(100))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(108))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(111))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(112))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(113))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(119))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(121))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(127))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(128))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(129))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(132))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(140))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(141))), (NodeId([213, 43, 21, 195, 168, 48, 81, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Some(AuthoredFaceId(142)))], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R3-split\"), ibox: None, predicate: Some(\"cover_complete\"), causes: [\"ClassificationParity (Inconclusive) <- excluded leaf=0 faces=2132:carrier-refused,2151:carrier-refused <- excluded leaf=4 faces=216:carrier-refused,217:carrier-refused <- excluded leaf=5 faces=216:carrier-refused,217:carrier-refused <- excluded leaf=8 faces=96:carrier-refused,97:carrier-refused,98:carrier-refused,99:carrier-refused,100:carrier-refused,108:carrier-refused,111:carrier-refused,112:carrier-refused,113:carrier-refused,119:carrier-refused,121:carrier-refused,127:carrier-refused,128:carrier-refused,129:carrier-refused,132:carrier-refused,140:carrier-refused,141:carrier-refused,142:carrier-refused <- exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=24 <- cover_tier=incomplete\", \"excluded leaf=0 faces=2132:carrier-refused,2151:carrier-refused\", \"excluded leaf=4 faces=216:carrier-refused,217:carrier-refused\", \"excluded leaf=5 faces=216:carrier-refused,217:carrier-refused\", \"excluded leaf=8 faces=96:carrier-refused,97:carrier-refused,98:carrier-refused,99:carrier-refused,100:carrier-refused,108:carrier-refused,111:carrier-refused,112:carrier-refused,113:carrier-refused,119:carrier-refused,121:carrier-refused,127:carrier-refused,128:carrier-refused,129:carrier-refused,132:carrier-refused,140:carrier-refused,141:carrier-refused,142:carrier-refused\", \"exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=24\", \"cover_tier=incomplete\"] }, partial: None }",
+  "kind": "ClassificationParity",
+  "stage": "R3-split"
+ },
  "row": "f1/ladder/07_wb_upper_aft",
- "process_wall_s": 120.0
+ "schema": "sweep-row/1",
+ "stages": [
+  {
+   "outcome": "ok",
+   "stage": "R0-normalize",
+   "wall_ms": 3.7036000000000002
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 13.9758
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 4.8442
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 1.3053
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 4.6352
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.9955999999999999
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.9658
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.5421999999999999
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.5592
+  },
+  {
+   "outcome": "ok",
+   "stage": "R1-leaf",
+   "wall_ms": 0.5092
+  },
+  {
+   "outcome": "ok",
+   "stage": "R2-contact",
+   "wall_ms": 108136.9055
+  },
+  {
+   "outcome": {
+    "refused": "classification_parity"
+   },
+   "stage": "R3-split",
+   "wall_ms": 106885.3441
+  }
+ ],
+ "v6_check": null,
+ "wall_seconds": 215.0606152,
+ "witness": "G-WIT cover.certified_fallback=4 cover.certified_fallback_arcs=8 cover.retrace_dropped=7 cover.slit_dropped=280 cover.vertex_second_identity=334 dcel.bridge_skipped=2460 margin cover.retrace_dropped=[2,2,0,3] min_cliff=5.476963e-1 margin dcel.merge_margin=[78930,155,24,16408711] min_cliff=4.351992e-3",
+ "process_wall_s": 215.1
 }
