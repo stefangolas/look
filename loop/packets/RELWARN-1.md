@@ -33,6 +33,7 @@ write_allow:
   - vendor/truck/truck-shapeops/src/boolean/geomap.rs
   - vendor/truck/truck-shapeops/src/boolean/float_march.rs
   - vendor/truck/truck-shapeops/src/boolean/nary.rs
+  - loop/geomap/relwarn1/**
   - loop/registry/**
 budget: {turns: 40, ctx_tokens: 160000}
 ```

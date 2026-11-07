@@ -27,7 +27,7 @@ and `pair_no_contact` for every pair touching the face.
 id: COVER-1
 class: geometry
 crates: [truck-shapeops, truck123d]
-needs: [CENSUS-1]
+needs: [CENSUS-1, RELWARN-1]
 links: [R2-contact, R3-split, R4-classify]
 target_level: 2
 write_allow:
