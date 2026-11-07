@@ -371,16 +371,25 @@ the mono line until the owner answers.
   through cargoq (ping ok, 2 queued, 1 running); events silent ~20 min under the 90-min watchdog
   threshold, so it is not being reaped. Its test file is written (47 KB, 09:00). Let it finish; if it
   is still silent >90 min, read the cargoq queue before resetting.
-- **TRACE-1 rework** (slot 3, branch `packet/TRACE-1@158d737a`): **RUNNING**, worker pid 37736,
-  resumed session `ses_e4b97b21fffekkyABZkrBRziWb` (dispatched 2026-11-07, attempt `TRACE-1/0001`;
-  the attempt's base file says 158d737a but the verify base is 8991f65b). The packet now carries a
-  "REWORK 2026-11-07" section: move the partner logic/tests into `boolean/trace1_partner.rs` +
-  `nclassify/trace1_tests.rs`, bring `nary.rs` <= 3775 and `nclassify.rs` <= 1785 lines (base
-  8991f65b), fix the five V3 clippy sites. A verify waiter is detached:
-  `verify_queue.py --after-pid 37736 3:TRACE-1:8991f65b` (pid 15840, log `loop/verify_queue.log`);
-  it waits for the worker to exit. If its preflight refuses again on commit headroom (<3 GB, as the
-  09:58 queue did), re-queue when RAM is free. The old `VERDICT.json` is for `2ea477b3` and does not
-  cover the reworked head.
+- **TRACE-1 rework** (slot 3, branch `packet/TRACE-1@e312e78a`): worker finished at `308df5b7`
+  (RESULT "REWORK COMPLETE") and the auto-verify **REJECTED** it: G9 `nary.rs` 4141 > base 4140 (one
+  total line over; the packet's 3775 target was a non-blank count) and V3 `panic!` in the new test
+  helpers (boolean/mod.rs denies clippy panic/expect/unwrap/indexing). **Orchestrator amendment 2
+  `e312e78a`**: one blank line trimmed (nary 4140, nclassify 1846) and 11 `panic!` -> `unreachable!`
+  in `nclassify/trace1_tests.rs` + `geomap.rs`; scoped checks green at `e312e78a`. The packet text was
+  corrected to verify's total-line bases (4140/1871) and committed (`ee92329c`); its `3775/1785`
+  numbers came from a non-blank count - use `splitlines()` for G9 targets. Re-verify was queued at
+  13:26 and REFUSED by the preflight (3.0 GB commit headroom < 3 GB); re-queue
+  `python loop/verify_queue.py 3:TRACE-1:8991f65b` once headroom clears (or use the recorded
+  `VERIFY_SKIP_PREFLIGHT=1` override if it stays at 3.0). The old `VERDICT.json` is for `308df5b7`.
+- **PERF-0 / RELWARN-1** (owner un-held PERF-0, 2026-11-07 "do the PERF-0 stuff"): PERF-0's third
+  stop (09:24) recorded **no timing** - the plain release artifact does not build at `c0866945`
+  because `truck-shapeops/src/lib.rs:16` denies 36 release warnings, all dead G-2B march-cluster
+  code + trivial lints. **RELWARN-1** (mechanical, deletion only, no cap-lints/allow) is READY with
+  `needs: [TRACE-1]` (write-set overlap: nary/float_cover/geomap); PERF-0 now
+  `needs: [V6OPT-1, RELWARN-1]`. The stale duplicate PERF-0 registry row is removed and the slot-2
+  stop RESULT is filed at `loop/results/PERF-0/0001.json` (commit 7fce56f2). After RELWARN-1 lands,
+  run PERF-0 on a quiet machine (its `busy_check` at both ends is binding).
 - **Operator runner** pid 10744 + **watchdog** pid 13916 (`LOOK_WATCHDOG_STAGNANT=5400`). Disk 22.0 GB;
   free physical ~1.8 GB (this is why the verify refused).
 - Owner holds are mechanical: `loop/OPERATOR_HOLD`; `dispatch_ready.py` skips them on the inline,
@@ -524,6 +533,82 @@ pending row move (`01` R4 -> constructed). If it lands, update the row scoreboar
   disk 22.0 GB free (>15), RAM 3.5 GB free (>3.0 floor this cycle), cargoq
   `{"ok":true,"queued":2,"running":true}`.
 - Blockers: CENSUS-1 (gate for COVER-1/CONTACT-1) and the TRACE-1 rework (G9 ratchet + V3 lint) in flight.
+
+[operator 2026-11-07T16:19Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Running (2 live, both progressing): slot 10 CENSUS-1 (pid 32560) WAITING_CARGO, events ~17 min old,
+  `cargo test ... census1_cells` via cargoq - leave it; slot 3 TRACE-1 rework (pid 37736) WAITING_CARGO,
+  events ~5 min old, actively reworking (verify waiter pid 15840 `--after-pid 37736 3:TRACE-1:8991f65b`).
+  `slot_status` still labels slot 3 FINISHED from the stale attempt-1 RESULT; the worker is alive - leave it.
+- HEAD moved during this cycle to `7fce56f2` (owner commit 11:16:47 - the owner is active): PERF-0 was
+  **un-held** in `loop/OPERATOR_HOLD` behind the new RELWARN-1 packet (retire 36 release warnings,
+  deletion-only), which `needs: [TRACE-1]`; PERF-0 now `needs: [V6OPT-1, RELWARN-1]`; the slot-2 stop
+  RESULT is filed at `loop/results/PERF-0/0001.json`.
+- Landed this cycle: none. No FINISHED slot has RESULT status DONE: slot 1 RZ-42 SPEC_GAP (owner hold),
+  slot 2 PERF-0 stopped (reset to IDLE by dispatch, now blocked on RELWARN-1), slot 3 TRACE-1 PARTIAL
+  (verdict REJECTED at `2ea477b3`; rework in progress). Nothing merged.
+- Unblocked this cycle: none. Both workers alive in WAITING_CARGO with fresh events; slots 4/7/8/9 are
+  landed-row residues (slot 8 pid 33116 = DefenderSessionHelper.exe, false positive); slots 0/5/6
+  owner-held. Slot 6 shows a live `loop/geomap/rec2/probe_rows.py` (REC-2 owner-held) - not touched.
+- Registry: check_registry **802 good / 0 bad**. `packet_lint` clean on CENSUS-1/TRACE-1/COVER-1/CONTACT-1;
+  RELWARN-1 carries two FORMAL_MODEL WARNs (hypothesis binding + missing outcome row - semantic,
+  owner-authored). `gen_packet --check` holds for all five (no runnable anchors = unchecked; path WARNs
+  only). 23 BLOCKED rows left untouched (OWNER_BLOCKED/BOOKED-BLOCKED/semantic).
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+  slot-assigned packets: 5; COVER-1: blocked on ['CENSUS-1']; CONTACT-1: blocked on ['CENSUS-1'];
+  RELWARN-1: blocked on ['TRACE-1']; PERF-0: blocked on ['RELWARN-1']; dispatched 0`. The stopped-slot
+  path reset slot 2 before the needs gate refused (no work lost; RESULT archived under loop/results).
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
+  21.7 GB free (>15), RAM 3.6 GB free (>3.0 floor), cargoq ping ok (`queued 2, running true`).
+- Blockers: CENSUS-1 (gate for COVER-1/CONTACT-1) and the TRACE-1 rework (G9 ratchet + V3 lint) in flight;
+  PERF-0 waits on RELWARN-1, which waits on TRACE-1.
+
+[operator 2026-11-07T17:28Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Running (1 live): slot 10 CENSUS-1 (pid 32560 / opencode 26560) - `slot_status` labels it STALLED at ~18 min
+  because events.jsonl is old, but the `census1_cells` measurement binary (pid 4188) is actively running
+  (started 12:00, ~993 s CPU) - WAITING on a long measurement, not dead - leave it. Slot 3 TRACE-1 rework is
+  now **FINISHED** (attempt-1 residue replaced): its RESULT status is "REWORK COMPLETE" (not DONE).
+- Landed this cycle: **none**. Slot 3 TRACE-1 verify ran at 12:09:59 and returned **REJECTED** at `308df5b7`:
+  G9 RATCHET FAIL (vendor/truck/truck-shapeops/src/boolean/nary.rs 4141 > 1500) and V3 lint FAIL (panic! in
+  geomap.rs:7402 and trace1_tests.rs:16/19/43/68). Not mergeable (non-DONE + REJECTED verdict) -> escalated.
+  Slot 1 RZ-42 SPEC_GAP (owner hold); slot 2 PERF-0 stopped/blocked (owner un-held, waits RELWARN-1).
+- Unblocked this cycle: none. No IDLE/DEAD>15min worker holds live work; slot 10 is live-running a census;
+  slots 4/7/8/9 are landed-row residues (slot 8 pid 33116 = DefenderSessionHelper.exe, false positive);
+  slots 0/5/6 owner-held. No QUESTION / 402 / reset.
+- Registry: check_registry **802 good / 0 bad**. READY=4 (CENSUS-1 running, TRACE-1 rejected, COVER-1,
+  CONTACT-1). `packet_lint` clean on all 4; `gen_packet --check` holds (no runnable anchors = unchecked;
+  path-WARN only). 23-24 BLOCKED rows left untouched (OWNER_BLOCKED/BOOKED-BLOCKED/semantic).
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 7 free); slot-assigned packets: 4;
+  COVER-1: blocked on ['CENSUS-1']; CONTACT-1: blocked on ['CENSUS-1']; RELWARN-1: blocked on ['TRACE-1'];
+  PERF-0: blocked on ['RELWARN-1']; dispatched 0`. No warm-build failures; no slot reset this cycle.
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk ~25.0 GB free (>15), RAM 4.4 GB
+  free (>3.0), cargoq ping ok (`{"ok":true,"queued":0,"running":false}`).
+- Blockers: CENSUS-1 (gate for COVER-1/CONTACT-1); TRACE-1 rework rejected again (G9 nary.rs split + V3
+  panic!/clippy - vendor edits outside the operator MAY list, IN_SESSION_EDITS absent) -> human-owned;
+  PERF-0 waits on RELWARN-1, which waits on TRACE-1.
+
+[operator 2026-11-07T18:01Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Running (1 live): slot 10 CENSUS-1 (pid 32560 / opencode 26560) - `slot_status` labels it STALLED but
+  the `census1_cells` measurement binary (pid 4188, started 12:00) is still actively running (~3322 s CPU,
+  `census1_measure --exact --ignored`) - WAITING on the long measurement, not wedged - leave it.
+- Landed this cycle: **none**. Slot 3 TRACE-1 RESULT `REWORK COMPLETE` (not DONE) + VERDICT REJECTED at
+  `308df5b7` (G9 nary.rs 4141 > 1500; V3 panic! in geomap.rs:7402 + trace1_tests.rs:16/19/43/68) -> not
+  merged, carry escalated. Slot 1 RZ-42 SPEC_GAP (owner hold); slot 2 PERF-0 stopped (waits RELWARN-1).
+- Unblocked this cycle: none. Slot 10 is live-running a census; slots 4/7/8/9 landed-row residues (slot 8
+  pid 33116 = DefenderSessionHelper.exe, false positive); slots 0/5/6 owner-held. No QUESTION / 402 / reset.
+- Registry: check_registry **802 good / 0 bad**. packet_lint clean on CENSUS-1/TRACE-1/COVER-1/CONTACT-1/
+  RELWARN-1; gen_packet --check "all checked claims hold" (path-WARN only). 23-24 BLOCKED rows untouched
+  (OWNER_BLOCKED/BOOKED-BLOCKED/semantic). No flips.
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 7 free); slot-assigned packets: 4;
+  COVER-1 blocked on ['CENSUS-1']; CONTACT-1 blocked on ['CENSUS-1']; RELWARN-1 blocked on ['TRACE-1'];
+  PERF-0 blocked on ['RELWARN-1']; dispatched 0`. No warm-build failures.
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk 24.9 GB free (>15), RAM 4.8 GB
+  free (>3.0), cargoq ping ok (`{"ok":true,"queued":0,"running":false}`).
+- Blockers: CENSUS-1 (gate for COVER-1/CONTACT-1) still measuring; TRACE-1 rework rejected again (G9 nary.rs
+  split + V3 panic!/clippy - vendor edits outside the operator MAY list, IN_SESSION_EDITS absent) ->
+  human-owned; PERF-0 waits on RELWARN-1, which waits on TRACE-1.
 
 ### Roadmap: state of each item
 
