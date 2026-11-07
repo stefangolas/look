@@ -1492,7 +1492,7 @@ mod tests {
             sources.to_vec(),
             partners,
         ) else {
-            panic!("an audited cell geometry");
+            unreachable!("an audited cell geometry");
         };
         let mut bits = vec![false; leaves];
         if let Some(bit) = bits.get_mut(owner) {
@@ -1745,7 +1745,7 @@ mod tests {
         let fragments = Fragments::new(vec![first, second, third]);
         let cause = match nary_classify(&fragments, &leaves) {
             Err(cause) => cause,
-            Ok(_) => panic!("the cycle must conflict"),
+            Ok(_) => unreachable!("the cycle must conflict"),
         };
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
         let detail = cause.evidence().predicate.unwrap_or_default();
@@ -1801,7 +1801,7 @@ mod tests {
         let fragments = Fragments::new(vec![far, near]);
         let cause = match nary_classify(&fragments, &leaves) {
             Err(cause) => cause,
-            Ok(_) => panic!("n>2 trace must refuse"),
+            Ok(_) => unreachable!("n>2 trace must refuse"),
         };
         assert_eq!(cause.kind(), RefusalKind::SeedUncertified);
         let detail = cause.evidence().predicate.unwrap_or_default();
