@@ -15,7 +15,7 @@
 //! three axis rays agree; a disagreement or an empty vote moves on.
 
 use super::geomap::{
-    BOUNDARY_BAND, fan_distance_within, leaf_extent, point_segment_distance, ray_hits_triangle,
+    fan_distance_within, leaf_extent, point_segment_distance, ray_hits_triangle, BOUNDARY_BAND,
 };
 use super::nary::{FragmentGeometry, LeafBoundary, LeafSolid};
 use super::nclassify::point_in_fragment;
@@ -103,7 +103,8 @@ pub(crate) fn component_seed(
             });
         }
         rejected += 1;
-        witness::event_by("r4.float_seed", "votes_rejected", votes_rejected as u64); // @witness(r4.float_seed)
+        witness::event_by("r4.float_seed", "votes_rejected", votes_rejected as u64);
+        // @witness(r4.float_seed)
     }
     None
 }

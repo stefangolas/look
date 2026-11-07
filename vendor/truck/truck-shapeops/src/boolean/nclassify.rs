@@ -33,7 +33,7 @@ use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
 
 use super::boolfn::Signature;
 use super::nary::{
-    CellSegmentSource, FragmentGeometry, Fragments, LeafBoundary, LeafSolid, eval_fragment_face,
+    eval_fragment_face, CellSegmentSource, FragmentGeometry, Fragments, LeafBoundary, LeafSolid,
 };
 use super::seed_float::{self, boundary_extent};
 use super::select::{FragmentSignature, Signatures};
