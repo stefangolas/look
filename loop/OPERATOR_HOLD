@@ -3,7 +3,6 @@
 # skips every id listed here; the operator charter's hygiene step must not
 # resurrect them. One packet id per line.
 REC-2
-PERF-0
 EVID-1-HASH-ID
 EVID-2-ROUTE-SPEC
 EVID-3-CONSERVE

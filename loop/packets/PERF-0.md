@@ -1,7 +1,9 @@
 # WORK PACKET PERF-0 — release timing and hot-path profile with V6 off
 
-Status: **READY once V6OPT-1 is merged** (2026-11-05). Owner: "Yeah do that". Run by
-the orchestrator on a quiet machine, with no worker or verify running.
+Status: **READY once RELWARN-1 is landed** (2026-11-07; owner un-held:
+"do the PERF-0 stuff"). V6OPT-1 is merged; the plain release artifact this
+packet times is broken until RELWARN-1 makes `truck-shapeops` release-clean.
+Run by the orchestrator on a quiet machine, with no worker or verify running.
 
 What we have is weak:
 - 26.1 s for the monocoque cut is a **quick** build, which AGENTS.md rules out for
@@ -19,7 +21,7 @@ from this table (the cost-model law).**
 id: PERF-0
 class: measurement
 crates: [truck123d]
-needs: [V6OPT-1]
+needs: [V6OPT-1, RELWARN-1]
 links: [R2-contact, R3-split, R6-assemble]
 target_level: 2
 write_allow:
