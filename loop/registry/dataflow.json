@@ -1182,7 +1182,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
           "forms": [],
           "function": "check_r3_identities",
-          "line": 166,
+          "line": 204,
           "mechanism": "bits_equality",
           "rule": "R2-a-proxy"
         },
@@ -1191,7 +1191,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
           "forms": [],
           "function": "check_r3_identities",
-          "line": 207,
+          "line": 245,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1801,7 +1801,7 @@
             "identity.as_u32"
           ],
           "function": "tetra_cover",
-          "line": 3481,
+          "line": 3584,
           "mechanism": "narrow_identity",
           "rule": "R2-c"
         },
@@ -2584,7 +2584,7 @@
             "identity.as_u32"
           ],
           "function": "tetra_cover",
-          "line": 3481,
+          "line": 3584,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -4430,7 +4430,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
           "forms": [],
           "function": "",
-          "line": 423,
+          "line": 471,
           "mechanism": "reasonless_allow",
           "rule": "R2-g"
         },
@@ -6608,7 +6608,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
           "forms": [],
           "function": "check_r3_identities",
-          "line": 153,
+          "line": 191,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },

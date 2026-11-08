@@ -88,6 +88,8 @@ pub mod cert_check;
 pub mod checks;
 /// RZ-12: R2 contact stage (stub).
 pub mod contact;
+/// COVER-1: cover termination for a proven non-contacting whole face.
+pub mod cover_term;
 /// G-2: the float-cover producer. For each crossed face pair it converts the
 /// authored rational patches to truck NURBS, extracts the upstream Boolean SSI
 /// float curves, joins their ends to the face domain, arranges the face, and

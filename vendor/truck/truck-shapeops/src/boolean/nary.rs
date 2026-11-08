@@ -2347,6 +2347,92 @@ impl ExcludedLeaf {
     }
 }
 
+/// COVER-1: the record of one whole-face decision. An excluded cell whose face
+/// is proven non-contacting against every other leaf (no certified or
+/// unresolved pair) with no usable trace arc and a unanimous three-axis point
+/// answer is decided whole. The grade is always `FloatDecided`; identity stays
+/// the authored face's, and the sample/votes are the recorded oracle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WholeFaceDecision {
+    leaf: usize,
+    face: u32,
+    cause: String,
+    sample: [f64; 3],
+    votes: [Option<bool>; 3],
+    answer: bool,
+    grade: P2Grade,
+}
+
+impl WholeFaceDecision {
+    /// The producer-only constructor (COVER-1): a unanimous sample decision on
+    /// a proven non-contacting authored face. Refuses a non-unanimous vote, a
+    /// non-finite sample, or any grade other than `FloatDecided`.
+    #[doc(hidden)]
+    pub(crate) fn decided(
+        leaf: usize,
+        face: u32,
+        cause: String,
+        sample: [f64; 3],
+        votes: [Option<bool>; 3],
+    ) -> Option<Self> {
+        if !sample.iter().all(|coordinate| coordinate.is_finite()) {
+            return None;
+        }
+        let mut values = Vec::with_capacity(3);
+        for vote in votes {
+            values.push(vote?);
+        }
+        let answer = *values.first()?;
+        if values.iter().any(|value| *value != answer) {
+            return None;
+        }
+        Some(Self {
+            leaf,
+            face,
+            cause,
+            sample,
+            votes,
+            answer,
+            grade: P2Grade::FloatDecided,
+        })
+    }
+
+    /// The owning leaf index.
+    pub const fn leaf(&self) -> usize {
+        self.leaf
+    }
+
+    /// The owning face id within the leaf.
+    pub const fn face(&self) -> u32 {
+        self.face
+    }
+
+    /// The stable cause label of the exclusion the decision resolved.
+    pub fn cause(&self) -> &str {
+        &self.cause
+    }
+
+    /// The interior sample the point oracle was evaluated at.
+    pub const fn sample(&self) -> [f64; 3] {
+        self.sample
+    }
+
+    /// The three axis votes of the point oracle.
+    pub const fn votes(&self) -> [Option<bool>; 3] {
+        self.votes
+    }
+
+    /// The unanimous answer (inside `true`, outside `false`).
+    pub const fn answer(&self) -> bool {
+        self.answer
+    }
+
+    /// The decision grade (always `FloatDecided`; never certified).
+    pub fn grade(&self) -> &P2Grade {
+        &self.grade
+    }
+}
+
 /// One singular leaf of the intersection cover: a domain cell whose carrier
 /// interior regularity cannot be certified (the chart hypotheses fail on the
 /// real geometry). It is typed and named so the cover can classify it without
@@ -2425,6 +2511,9 @@ pub struct IntersectionCover {
     singular: Vec<SingularLeaf>,
     face_incidence: Vec<FaceIncidencePair>,
     tier: ExhaustivenessTier,
+    /// COVER-1: the excluded cells the split stage decided whole. The cover
+    /// stays `Incomplete`; these records name the resolution.
+    whole_face: Vec<WholeFaceDecision>,
 }
 
 impl IntersectionCover {
@@ -2456,7 +2545,21 @@ impl IntersectionCover {
             singular,
             face_incidence,
             tier,
+            whole_face: Vec::new(),
         }
+    }
+
+    /// COVER-1's producer-only attachment of the split's whole-face decisions.
+    /// The cover keeps its honest `Incomplete` tier.
+    #[doc(hidden)]
+    pub(crate) fn with_whole_face_decisions(mut self, decisions: Vec<WholeFaceDecision>) -> Self {
+        self.whole_face = decisions;
+        self
+    }
+
+    /// The whole-face decisions the split stage minted from this cover.
+    pub fn whole_face_decisions(&self) -> &[WholeFaceDecision] {
+        &self.whole_face
     }
 
     /// The certified regular leaves.

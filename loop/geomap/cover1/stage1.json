@@ -1,0 +1,132 @@
+{
+  "packet": "COVER-1",
+  "stage": 1,
+  "notes": {
+    "measured": "the row was run through nary_contact -> upgrade_contacts -> COVER-1 -> nary_split (and nary_classify when R3 succeeded)",
+    "census": "the row is too heavy for the packet's compute budget or is a compound fixture; the decided count is the stage0 adjudication of CENSUS-1's cell table",
+    "remaining": "the refusal names only the undecided cells; decided cells are removed from the witness list"
+  },
+  "rows": [
+    {
+      "row": "f1/engine_cover_core",
+      "source": "census",
+      "leaves": 20,
+      "excluded_cells": 117,
+      "decided_whole": 0,
+      "first_refusing_stage": "R3-split (census1)",
+      "remaining_refusals_count": 117,
+      "remaining_reason": "certified contact or search-budget pair (START-1/TRACE-1, CONTACT-1)"
+    },
+    {
+      "row": "f1/grown/headrest_shoulder_skin",
+      "source": "measured",
+      "leaves": 2,
+      "excluded_cells": 3,
+      "decided_whole": 0,
+      "first_refusing_stage": "R3-split",
+      "remaining_refusals": [
+        {"leaf": 0, "face": 2132, "class": "carrier-refused"},
+        {"leaf": 1, "face": 216, "class": "carrier-refused"},
+        {"leaf": 1, "face": 217, "class": "carrier-refused"}
+      ],
+      "remaining_reason": "certified contact with no arc: START-1/TRACE-1, not a no-contact face"
+    },
+    {
+      "row": "f1/ladder/07_wb_upper_aft",
+      "source": "measured",
+      "leaves": 9,
+      "excluded_cells": 24,
+      "decided_whole": 14,
+      "decided_cells": {
+        "leaf": 8,
+        "faces": [96, 97, 98, 99, 100, 108, 111, 112, 113, 119, 121, 140, 141, 142],
+        "cause": "carrier-refused",
+        "answer": false,
+        "grade": "FloatDecided"
+      },
+      "first_refusing_stage": "R3-split",
+      "remaining_refusals": [
+        {"leaf": 0, "face": 2132, "class": "carrier-refused"},
+        {"leaf": 0, "face": 2151, "class": "carrier-refused"},
+        {"leaf": 4, "face": 216, "class": "carrier-refused"},
+        {"leaf": 4, "face": 217, "class": "carrier-refused"},
+        {"leaf": 5, "face": 216, "class": "carrier-refused"},
+        {"leaf": 5, "face": 217, "class": "carrier-refused"},
+        {"leaf": 8, "face": 127, "class": "carrier-refused"},
+        {"leaf": 8, "face": 128, "class": "carrier-refused"},
+        {"leaf": 8, "face": 129, "class": "carrier-refused"},
+        {"leaf": 8, "face": 132, "class": "carrier-refused"}
+      ],
+      "remaining_reason": "6 certified-no-arc + 4 search-budget cells (START-1/TRACE-1, CONTACT-1)"
+    },
+    {
+      "row": "f1/ladder/09_wb_lower_fwd",
+      "source": "census",
+      "leaves": 11,
+      "excluded_cells": 45,
+      "decided_whole": 28,
+      "first_refusing_stage": "R3-split (census1)",
+      "remaining_refusals_count": 17,
+      "remaining_reason": "certified-no-arc and search-budget cells"
+    },
+    {
+      "row": "f1/ladder/15_hoop",
+      "source": "census",
+      "leaves": 17,
+      "excluded_cells": 70,
+      "decided_whole": 28,
+      "first_refusing_stage": "R3-split (census1)",
+      "remaining_refusals_count": 42,
+      "remaining_reason": "certified-no-arc and search-budget cells"
+    },
+    {
+      "row": "f1/track_rod_left",
+      "source": "census",
+      "leaves": 3,
+      "excluded_cells": 1,
+      "decided_whole": 0,
+      "first_refusing_stage": "R3-split (census1)",
+      "remaining_refusals": [{"leaf": 0, "face": 38, "class": "carrier-refused"}],
+      "remaining_reason": "certified contact with no arc (START-1/TRACE-1); the fixture is a group/compound, so the row is measured by CENSUS-1's member peel"
+    },
+    {
+      "row": "f1/engine_cover_sheets",
+      "source": "census",
+      "leaves": 2,
+      "excluded_cells": 2,
+      "decided_whole": 0,
+      "first_refusing_stage": "R3-split (census1)",
+      "remaining_refusals": [
+        {"leaf": 1, "face": 19, "class": "carrier-refused"},
+        {"leaf": 1, "face": 1526, "class": "carrier-refused"}
+      ],
+      "remaining_reason": "search-budget pair (CONTACT-1)"
+    },
+    {
+      "row": "f1/loft_cut_pair",
+      "source": "census",
+      "leaves": 2,
+      "excluded_cells": 272,
+      "decided_whole": 0,
+      "first_refusing_stage": "R3-split (census1)",
+      "remaining_refusals_count": 272,
+      "remaining_reason": "disconnected cover component: the structural refusal is kept"
+    },
+    {
+      "row": "f1/mono_downstream/wb_upper_aft",
+      "source": "census",
+      "leaves": 1,
+      "excluded_cells": 18,
+      "decided_whole": 0,
+      "first_refusing_stage": "R3-split (census1)",
+      "remaining_refusals_count": 18,
+      "remaining_reason": "no other leaf: no membership oracle"
+    }
+  ],
+  "totals": {
+    "measured_decided_whole": 14,
+    "adjudicated_decided_whole": 70,
+    "remaining_undecided": 482,
+    "cut_decided_whole": 0
+  }
+}

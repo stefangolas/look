@@ -22,7 +22,7 @@
 //! certified cells, so the E7 defect (refusing a spline trace because of its
 //! surface kind) is unrepresentable here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use truck_epistemics::realize::{AuthoredFaceId, Backing, Cause, Evidence, NodeId, RefusalKind};
 use truck_epistemics::P2Grade;
@@ -30,7 +30,7 @@ use truck_epistemics::P2Grade;
 use super::boolfn::Signature;
 use super::nary::{
     not_built, Contacts, ExhaustivenessTier, FragmentGeometry, Fragments, IntersectionCover,
-    LeafSolid, TraceFailure,
+    LeafSolid, TraceFailure, WholeFaceDecision,
 };
 use super::nassemble::{is_shared_identity, LOCAL_ID_BASE, SHARED_ID_BASE};
 use super::select::Fragment;
@@ -45,24 +45,50 @@ use super::select::Fragment;
 pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments, Cause> {
     let cover = contacts.cover();
 
+    // COVER-1: a proven non-contacting excluded face is decided whole, never
+    // refused. The decision is a `FloatDecided` whole-face fragment whose
+    // identity is the authored face's own loop/ids; the cover records it and
+    // stays honestly `Incomplete`.
+    let whole = super::cover_term::whole_face_fragments(leaves, contacts);
+    let decided: BTreeSet<(usize, u32)> = whole
+        .iter()
+        .map(|(decision, _)| (decision.leaf(), decision.face()))
+        .collect();
+
     // Certification is coverage, not a gate (graded realization, G-1): R3
-    // proceeds when every excluded leaf carries a graded resolution. An
-    // excluded leaf with no grade, or a singular leaf, is the honest remainder
-    // G-2 must build, so the itemized refusal names exactly that remainder. A
-    // cover that is neither `Complete` nor carries any graded cell has no
-    // resolution at all and keeps the landed refusal.
-    let ungraded = cover.excluded().iter().any(|cell| cell.grade().is_none());
+    // proceeds when every excluded leaf carries a graded or whole-decided
+    // resolution. An excluded leaf with neither, or a singular leaf, is the
+    // honest remainder, so the itemized refusal names exactly that remainder. A
+    // cover that is neither `Complete` nor carries any resolution at all keeps
+    // the landed refusal.
+    let ungraded = cover
+        .excluded()
+        .iter()
+        .any(|cell| cell.grade().is_none() && !decided.contains(&(cell.leaf(), cell.face())));
     let has_singular = !cover.singular().is_empty();
     let graded_present = cover
         .regular()
         .iter()
         .any(|cell| !matches!(cell.grade(), P2Grade::Certified))
-        || cover.excluded().iter().any(|cell| cell.grade().is_some());
+        || cover.excluded().iter().any(|cell| cell.grade().is_some())
+        || !whole.is_empty();
     let certified_cover = cover.tier() == ExhaustivenessTier::Complete
         && cover.excluded().is_empty()
         && cover.singular().is_empty();
+    eprintln!(
+        "COVER-1 cover: excluded={} decided_whole={} undecided={} singular={} tier={}",
+        cover.excluded().len(),
+        whole.len(),
+        cover
+            .excluded()
+            .iter()
+            .filter(|cell| cell.grade().is_none() && !decided.contains(&(cell.leaf(), cell.face())))
+            .count(),
+        cover.singular().len(),
+        tier_label(cover.tier()),
+    );
     if !certified_cover && (ungraded || has_singular || !graded_present) {
-        return Err(incomplete_cover(cover, leaves));
+        return Err(incomplete_cover(cover, leaves, &decided));
     }
 
     let mut fragments: Vec<Fragment> = Vec::new();
@@ -109,6 +135,15 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
         fragments.push(fragment);
     }
 
+    // The decided whole authored faces are emitted after the certified regular
+    // cells, in cover order. Their identity is the authored loop/ids, so the
+    // 1-cell incidence they carry pairs with the neighbouring authored faces.
+    let mut decisions: Vec<WholeFaceDecision> = Vec::with_capacity(whole.len());
+    for (decision, fragment) in whole {
+        fragments.push(fragment);
+        decisions.push(decision);
+    }
+
     let certified = fragments
         .iter()
         .filter(|fragment| matches!(fragment.grade(), P2Grade::Certified))
@@ -129,7 +164,10 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
 
     check_r3_identities(leaves, &fragments)?;
 
-    Ok(Fragments::with_cover(fragments, cover.clone()))
+    Ok(Fragments::with_cover(
+        fragments,
+        cover.clone().with_whole_face_decisions(decisions),
+    ))
 }
 
 /// The R3 identity/incidence contract (G-3B).
@@ -337,12 +375,18 @@ fn leaf_node(witness: u64) -> NodeId {
 /// The witness list of a cover R2 did not close: one entry per non-regular
 /// (excluded or singular) cell, grouped by leaf, plus the per-class counts and
 /// the tier. The list is data only; the refusal semantics are unchanged.
-fn witness_rows(cover: &IntersectionCover) -> BTreeMap<usize, Vec<(u32, ExclusionClass)>> {
+fn witness_rows(
+    cover: &IntersectionCover,
+    decided: &BTreeSet<(usize, u32)>,
+) -> BTreeMap<usize, Vec<(u32, ExclusionClass)>> {
     let mut per_leaf: BTreeMap<usize, Vec<(u32, ExclusionClass)>> = BTreeMap::new();
     for cell in cover.excluded() {
-        // A graded exclusion was resolved by the band producer; the refusal
-        // names only the ungraded remainder (G-1).
-        if cell.grade().is_some() {
+        // A graded exclusion was resolved by the band producer, and a
+        // whole-decided exclusion by COVER-1; the refusal names only the
+        // undecided remainder (G-1).
+        let graded = cell.grade().is_some();
+        let whole_decided = decided.contains(&(cell.leaf(), cell.face()));
+        if graded || whole_decided {
             continue;
         }
         per_leaf
@@ -364,8 +408,12 @@ fn witness_rows(cover: &IntersectionCover) -> BTreeMap<usize, Vec<(u32, Exclusio
 /// a silent approximation. The payload is widened with the excluded-cell
 /// witness list (leaf, faces, cause class, per-class counts, tier); the
 /// emitter-fixed tags stay exactly as landed.
-fn incomplete_cover(cover: &IntersectionCover, leaves: &[LeafSolid]) -> Cause {
-    let per_leaf = witness_rows(cover);
+fn incomplete_cover(
+    cover: &IntersectionCover,
+    leaves: &[LeafSolid],
+    decided: &BTreeSet<(usize, u32)>,
+) -> Cause {
+    let per_leaf = witness_rows(cover, decided);
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut leaves_carried = Vec::new();
     let mut causes = Vec::new();
