@@ -451,6 +451,25 @@ the mono line until the owner answers.
   floor); cargoq idle before the COVER-1 dispatch; one worker. PERF-0 is held for
   the first quiet window; COVER-1 makes the machine busy for hours.
 
+### COVER-1 attempt 1 landed; G9 rework running (2026-11-08 09:50 update)
+
+- Attempt 1 (`e3fb5936`, the strict whole-face predicate + `cover_term.rs` +
+  tests + stage0/1/2) finished at ~07:16; its RESULT write was lost to a stale
+  2026-10-10 `RESULT.json` in the reused slot; the operator landed it on a
+  scoped check (merge `ff9d3a0a`, filed DONE `c74e9b1a`: `cargo check` +
+  `cover1` 6 passed/2 ignored, cut 3570/18038/607077601.6857116, row delta
+  none; ladder/07 decides 14 of 24 whole, 10 remain for START-1/CONTACT-1).
+- **G9 is RED at integration**: `loop/verify.py --only G9 --base cd6d2d1`
+  (run after the landing) says `nary.rs: new file 4242 > 1500` - the whole-face
+  record grew nary.rs 4139 -> 4242. The operator's scoped landing did not run
+  G9. Evidence filed at `loop/results/COVER-1/0001-VERDICT-g9-fail.json` and
+  the attempt RESULT at `loop/results/COVER-1/0001-orchestrator-reconstruction.json`.
+- **The packet now carries `REWORK 1`** (`68d317ac`): move `WholeFaceDecision`
+  and its cover attachment out of nary.rs (`nary.rs <= 4139`; the record need
+  not be a cover field), keep the already-verified cover1/cut/repscan evidence.
+  A fresh worker is running attempt 2 from `68d317ac` (slot 0); when it lands
+  the fix will be a corrective commit on the already-DONE row.
+
 ### Next, in order
 
 1. **COVER-1** (running): read its RESULT; the test population is the 70
@@ -515,6 +534,54 @@ tripped.
 - **A 558 MB raw section-A table is not a git artifact.** Aggregate per face
   (`faces_by_face.csv`) and pin the raw table with a sha256 (`faces_raw.json`);
   cell-level counts already live in `cells.csv`.
+- **A hand-landing must run G9.** It is a diff-scoped static check (no build):
+  `python loop/verify.py --slot N --packet ... --base <base> --only G9`. The
+  COVER-1 operator landing (`ff9d3a0a`) used `cargo check` + the packet's tests
+  and merged `nary.rs` 4139 -> 4242; the G9-only run then reported `nary.rs:
+  new file 4242 > 1500`. G4/G6/G7 are the same class - run them before any
+  hand-landing.
+- **A reused slot can carry a stale `RESULT.json` at the worktree root.** The
+  COVER-1 attempt found a 2026-10-10 RESULT.json left by an old slot generation,
+  assumed its own write had landed, and never wrote one; the orchestrator
+  reconstructed it from the worker's final message. Check the RESULT's `packet`
+  and mtime before filing, and delete a stale root RESULT.json on reset
+  (machinery fix booked).
+
+<!-- [operator 2026-11-08T14:05Z] measured-state block: replace this block each cycle -->
+**[operator 2026-11-08T14:05Z] Measured state, as left.** HEAD `c74e9b1a` on
+`integration/kernel-bg` (no new commits this cycle). Board: 11 slots,
+**0 live workers**. **0 landings**: COVER-1 is already in HEAD (merge
+`ff9d3a0a`, bookkeeping `c74e9b1a`, worker `e3fb5936` is an ancestor); other
+FINISHED/IDLE slots are non-DONE or already landed -> nothing mechanically
+landable this cycle. Slot states: 0 COVER-1 landed (IDLE now); 1 RZ-42
+`SPEC_GAP` (owner-held, `5f6f4c91` = base); 2 CONTACT-1 `partial` (`b1c21bfb`
+NOT in HEAD; Stage 0/2 measurement leg unfinished); 3 TRACE-1 in HEAD
+(`51d99f84`); 10 RELWARN-1 landed (`ffcb6c5e`); 4 REC-1 `complete` (not
+registry/DONE), 5 GM-2B `partial` (owner-held, already merged `3b492643`), 6
+REC-2 owner-held, 7 V6HOIST-1 `COMPLETE_WITH_MEASUREMENT_INCONCLUSIVE`, 9
+RENDER-1 landed; 8 pid 33116 = recycled DefenderSessionHelper, no worktree,
+RZ-44 already landed (`771bee4c`). Registry: `check_registry` **803 good /
+0 bad**; `packet_lint` **clean** on CONTACT-1; `gen_packet --check`
+CONTACT-1 = no runnable `anchors:` block (unchecked) + path-WARN only for
+not-yet-at-HEAD files. **0 flips** (only unheld READY row is CONTACT-1; the
+stale satisfied-needs BLOCKED backlog stays parked per the 2026-11-06
+directive). No worker re-dispatches/resets. Dispatch:
+`dispatch_ready --max-workers=4` (dry-run then real) -> 11 slots (0 running,
+8 free), 5 slot-assigned, **0 dispatched** (CONTACT-1 is slot-assigned; all
+other READY rows are owner-held/blocked); no warm-build failures. Machine:
+disk **16.2 GiB** free (>15 floor), RAM **4.08 GB** free, heartbeat exactly one
+(11448), watchdog alive (13916), loop ping ok (`queued 0, running false`),
+`busy_check` quiet=false (cpu ~30%, no build procs - background load). One
+stale `opencode.exe` (pid 40072, created 11-07 22:39, no worker children) is
+an old-session leftover, not a slot worker - left for adjudication (see
+ESCALATIONS). Blocker on the active line: no dispatchable READY packet; the
+unblock is CONTACT-1's Stage 0/2 measurement leg (`LOOK_R2_PROGRESS=1`, idle
+machine) which needs adjudication of its `partial`, plus writing START-1/FLOW-2.
+**Tripwire:** 4 no-move landings since TRACE-1's row move (CENSUS-1, RELWARN-1,
+FLOW-1, COVER-1) -> stall review outstanding (orchestrator deliverable; carried
+in ESCALATIONS). Owner holds unchanged (REC-2, EVID-1/2/3/4, RZ-42, BC-090,
+GM-2B; PERF-0 blocked).
+<!-- end [operator 2026-11-08T14:05Z] block -->
 
 ### Roadmap: state of each item
 
@@ -946,7 +1013,7 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## SESSION LOG (most recent first; one short entry per session)
 
-- **2026-11-07/08 (main, session pickup):** Landed RELWARN-1 (merge 113f8051; verify preflight refused on commit headroom all night, so the packet's L3 done-when was reproduced at the merged source - release build, PERF-0 artifact, cut bit-identical, repscan green) and FLOW-1 (merge 0ffa0195; the worker wedged in a model turn at 23:10:35, WIP committed 50a57d1c, takeover RESULT, worker killed; its per-row cargoq jobs finished all 13 rows server-side; merged with two orchestrator amendments to merge.py - the census path and the faces aggregate). Registered C-33..C-37/H-17/H-18; filed the FLOW-1/RELWARN results, corrected the TRACE-1 results misfiling; unblocked and dispatched COVER-1 (slot 0). Outcome check: no row moved a stage (both landings row delta none); FLOW-1 gives the next packets their scoped populations. Next: COVER-1, then START-1/FLOW-2/CONTACT-1 leg per the HANDOFF.
+- **2026-11-07/08 (main, session pickup):** Landed RELWARN-1 (merge 113f8051; verify preflight refused on commit headroom all night, so the packet's L3 done-when was reproduced at the merged source - release build, PERF-0 artifact, cut bit-identical, repscan green) and FLOW-1 (merge 0ffa0195; the worker wedged in a model turn at 23:10:35, WIP committed 50a57d1c, takeover RESULT, worker killed; its per-row cargoq jobs finished all 13 rows server-side; merged with two orchestrator amendments to merge.py - the census path and the faces aggregate). Registered C-33..C-37/H-17/H-18; filed the FLOW-1/RELWARN results, corrected the TRACE-1 results misfiling; unblocked and dispatched COVER-1 (slot 0). Outcome check: no row moved a stage (both landings row delta none); FLOW-1 gives the next packets their scoped populations. COVER-1 attempt 1 then finished (worker e3fb5936, RESULT lost to a stale root RESULT.json) and the operator landed it (merge ff9d3a0a, filed c74e9b1a) on a scoped check; the orchestrator's G9-only run found nary.rs 4242 > base 4139, so the packet now carries REWORK 1 (68d317ac) and a fresh worker is reworking it from 68d317ac (running at handoff). Next: COVER-1 rework, then START-1/FLOW-2/CONTACT-1 leg per the HANDOFF.
 
 - **2026-11-05/06 (main):** Merged CORR-1 (694ee1dc, M3 not a correctness measure), V6OPT-1 (054eed06; cut
   368 s -> 26 s, quick), RENDER-1 (b3ae9dbf, first render, -0.31% vs OCC), RIMBEAD-1 (cccd98f4, rim bead skin
