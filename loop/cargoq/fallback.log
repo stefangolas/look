@@ -192,3 +192,4 @@ DIRECT 2026-09-15 19:25:48 operator CT-403A scoped check (cargoq server env lack
 2026-11-07 05:39:34 DIRECT: cargo check --profile quick -p truck123d --all-targets --locked
 2026-11-07 05:51:17 DIRECT: cargo check --profile quick -p truck123d --test census1_cells --locked
 2026-11-07 08:22:59 DIRECT: cargo test --profile quick -p truck123d --test geomap_rows --no-run --locked
+2026-11-08 01:08:17 DIRECT: cargo build --release --locked -p truck-shapeops

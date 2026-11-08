@@ -662,6 +662,169 @@ pending row move (`01` R4 -> constructed). If it lands, update the row scoreboar
   split + V3 panic!/clippy - vendor edits outside the operator MAY list, IN_SESSION_EDITS absent) ->
   human-owned; PERF-0 waits on RELWARN-1, which waits on TRACE-1.
 
+[operator 2026-11-08T06:19Z] (local 01:19 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Board: 11 slots, **0 live workers**. slot 0 FLOW-1 FINISHED `takeover_partial` (RESULT says do NOT
+  re-dispatch cold; per-row cargoq measurements still draining, `flow1_measure` cargo pid 24176/6092
+  running since 00:40 local); slot 2 CONTACT-1 FINISHED `partial` (Stage 0 pair table missing, do not
+  land as-is); slot 1 RZ-42 FINISHED `SPEC_GAP` (owner hold); slot 3 TRACE-1 FINISHED (already landed
+  2347059f); slot 10 RELWARN-1 FINISHED (merged by the orchestrator at **113f8051**, see below). Slots
+  4/5/6/7/8/9 stale IDLE residues (REC-1 complete, GM-2B/REC-2 owner-held, V6HOIST-1 inconclusive,
+  RENDER-1 landed, slot-8 pid 33116 = recycled Defender false positive).
+- **RELWARN-1: MERGED but NOT bookkept.** `113f8051` ("merge: RELWARN-1 (scoped done-when at merged
+  HEAD; verify preflight refused on commit headroom, no code verdict)") is an ancestor of HEAD `039aaede`.
+  The worker RESULT status is the non-DONE string `"landed"`; `loop/results/RELWARN-1.json` absent; no
+  LEDGER row; PACKETS.jsonl row still READY. Charter step 2 forbids landing/bookkeeping a non-DONE
+  RESULT, so this cycle DID NOT file/flip it -> escalated as the single mechanical blocker on the line.
+- Landed this cycle by the operator: **none.** No FINISHED slot has an unlanded DONE RESULT. TRACE-1
+  (`2347059f`) + CENSUS-1 (`423f0689`) already landed; the TRACE-1 results-filing defect is fixed at
+  `039aaede`.
+- Unblocked this cycle: **none.** No QUESTION / APIError 402 / dead-with-work. FLOW-1's queued per-row
+  measurements are legitimate cargoq children of a FINISHED worker (do not reap); stale IDLE slots are
+  landed/held/obsolete residues.
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on COVER-1/CONTACT-1/FLOW-1/
+  RELWARN-1/PERF-0; `gen_packet --check` "all checked claims hold" (COVER-1/PERF-0, path-WARN only).
+  **0 flips**: BLOCKED rows with satisfied needs are the parked backlog (BG-CK-SPLINE-CENSUS,
+  DEF-SPINEFRAME-GRAZE, DEF-TESS-ANALYTIC-SEAM, DEF-SEEDRAY-B, RDEF-M4-NUMERIC-TIER,
+  LP-DIAG-2-STACK-SAMPLER, TTC-*-VENDOR, G-6, PANEL-1) plus owner holds (BC-090, EVID-1/2/3, RZ-42,
+  REC-2) - left parked per the 2026-11-06 directive.
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 6 free); slot-assigned
+  packets: 6; COVER-1 blocked on ['RELWARN-1']; PERF-0 blocked on ['RELWARN-1']; dispatched 0; workers
+  now ~0/4`. No warm-build failures; no slot reset.
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk **20.0 GB free (>15)**, RAM
+  **4.5/15.7 GB free (>3.0)**, cargoq ping `{"ok":true,"queued":6,"running":true}` (busy with FLOW-1's
+  per-row measurement jobs - NOT quiet; a PERF-0 timing now would be contaminated).
+
+[operator 2026-11-08T07:27Z] (local 02:27 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Board: 11 slots, **0 live workers**. HEAD `6b98eada`. slot 0 FLOW-1 FINISHED `takeover_partial`
+  (RESULT says do NOT re-dispatch cold; per-row cargoq measurements still draining); slot 2
+  CONTACT-1 FINISHED `partial` (Stage 0 pair table missing, do not land as-is); slot 1 RZ-42
+  FINISHED `SPEC_GAP` (owner hold); slot 3 TRACE-1 FINISHED (already landed `2347059f`); slot 10
+  RELWARN-1 FINISHED and now properly booked (see below). Slots 4/5/6/7/8/9 stale IDLE residues
+  (REC-1 complete, GM-2B DONE / REC-2 owner-held, V6HOIST-1 inconclusive, RENDER-1 landed, slot-8
+  pid 33116 = recycled Defender false positive).
+- **RELWARN-1 blocker RESOLVED** (supersedes the four 06:19Z-era carries): merge `113f8051` is an
+  ancestor of HEAD; `249bfe2b` files it DONE with `loop/results/RELWARN-1.json`, a LEDGER row
+  (`worker_commit ffcb6c5e`, `merge 113f8051`, row delta none), and a DONE PACKETS.jsonl row. Deps
+  of COVER-1 and PERF-0 are therefore satisfied, but both rows remain BLOCKED for explicit reasons
+  (COVER-1 note: dispatch after FLOW-1 lands; PERF-0 note: quiet window), so they were NOT flipped.
+- Landed this cycle by the operator: **none.** No FINISHED slot has an unlanded DONE RESULT. TRACE-1
+  (`2347059f`), CENSUS-1 (`423f0689`) and RELWARN-1 (`113f8051`) are already in `integration/kernel-bg`.
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work.
+  FLOW-1's queued per-row `flow1_measure` jobs are legitimate cargoq children of a finished worker
+  (do not reap); stale IDLE slots are landed/held/obsolete residues.
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on CONTACT-1/FLOW-1/
+  COVER-1/PERF-0/PANEL-1; `gen_packet --check` "all checked claims hold" (path-WARN only for
+  not-yet-created files). **0 flips**: satisfied-needs BLOCKED rows are the parked backlog
+  (PANEL-1, BG-CK-SPLINE-CENSUS, DEF-*, RDEF-M4, LP-DIAG-2, TTC-*-VENDOR, G-6) or explicitly
+  orchestration/owner-held (COVER-1, PERF-0, RZ-42, REC-2, BC-090, EVID-*).
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 7 free); slot-assigned
+  packets: 6; dispatched 0; workers now ~0/4`. No warm-build failures; no slot reset.
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk **19.9 GB free (>15)**,
+  RAM **4.3/15.7 GB free (>3.0)**, cargoq ping `{"ok":true,"queued":6,"running":true}`; `busy_check`
+  NOT quiet (2 cargo.exe, CPU ~29%) - a PERF-0 timing now would be contaminated.
+
+[operator 2026-11-08T07:53Z] (local 02:53 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Board: 11 slots, **0 live workers**. HEAD `6b98eada`. slot 0 FLOW-1 FINISHED `takeover_partial`
+  (do NOT re-dispatch cold; its per-row cargoq `flow1_measure` jobs are actively draining - queue
+  `queued` 5->4 and the cargo pair cycled to pids 22196/33192 at 02:52 local; leave them);
+  slot 2 CONTACT-1 FINISHED `partial` (Stage 0 pair table missing, not landable); slot 1 RZ-42
+  FINISHED `SPEC_GAP` (owner hold); slot 3 TRACE-1 FINISHED (already landed `2347059f`); slot 10
+  RELWARN-1 FINISHED (booked DONE at `249bfe2b`). Slots 4/5/6/7/8/9 stale IDLE residues (REC-1
+  complete, GM-2B DONE / REC-2 owner-held, V6HOIST-1 inconclusive, RENDER-1 landed, slot-8 pid =
+  recycled Defender false positive).
+- Landed this cycle: **none.** No FINISHED slot has an unlanded DONE RESULT.
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work; the
+  `flow1_measure` cargo jobs are legitimate cargoq children of a finished worker (not reaped).
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on CONTACT-1/FLOW-1/
+  COVER-1/PERF-0/PANEL-1; `gen_packet --check` **"all checked claims hold"** (path-WARN only). **0 flips.**
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+  slot-assigned packets: 6; dispatched 0; workers now ~0/4`. No warm-build failures; no slot reset.
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
+  **19.6 GB free (>15)**, RAM **4.4/15.7 GB free (>3.0)**, cargoq `{"ok":true,"queued":4,"running":true}`;
+  `busy_check` **quiet=false** (2 cargo.exe, ~29% CPU) - PERF-0 still contaminated.
+
+[operator 2026-11-08T08:20Z] (local 03:20 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Board: 11 slots, **0 live workers**. HEAD `6b98eada`. slot 0 FLOW-1 FINISHED `takeover_partial`
+  (do NOT re-dispatch cold; its per-row cargoq `flow1_measure` jobs are still draining - queue
+  `queued` = 3, cargo pair 5956/25208 started 03:15 local, CPU climbing; leave them); slot 2
+  CONTACT-1 FINISHED `partial` (Stage 0 pair table missing, not landable); slot 1 RZ-42 FINISHED
+  `SPEC_GAP` (owner hold); slot 3 TRACE-1 FINISHED (already landed `2347059f`); slot 10 RELWARN-1
+  FINISHED (booked DONE at `249bfe2b`). Slots 4/5/6/7/8/9 stale IDLE residues (REC-1 complete,
+  GM-2B DONE / REC-2 owner-held, V6HOIST-1 inconclusive, RENDER-1 landed, slot-8 pid = recycled
+  Defender false positive).
+- Landed this cycle: **none.** No FINISHED slot has an unlanded DONE RESULT.
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work; the
+  `flow1_measure` cargo jobs are legitimate cargoq children of a finished worker (not reaped).
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on COVER-1/PERF-0/FLOW-1/
+  CONTACT-1/RELWARN-1; `gen_packet --check` **"all checked claims hold"** (path-WARN only). **0 flips**:
+  COVER-1 stays held on FLOW-1's positive proofs; PERF-0 stays held for a quiet window; backlog +
+  owner holds unchanged.
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 7 free); slot-assigned
+  packets: 6; dispatched 0; workers now ~0/4`. No warm-build failures; no slot reset.
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
+  **19.5 GB free (>15)**, RAM **4.2/15.7 GB free (>3.0)**, cargoq `{"ok":true,"queued":3,"running":true}`;
+  `busy_check` still busy (cargo.exe pair 5956/25208) - PERF-0 contaminated.
+
+[operator 2026-11-08T08:54Z] (local 03:54 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Board: 11 slots, **0 live workers**. HEAD `6b98eada`. slot 0 FLOW-1 FINISHED `takeover_partial`
+  (do NOT re-dispatch cold; **its per-row cargoq `flow1_measure` jobs have now FULLY DRAINED** - loop
+  ping `{"ok":true,"queued":0,"running":false}`, no cargo/rustc processes left); slot 2 CONTACT-1
+  FINISHED `partial` (Stage 0 pair table missing, not landable); slot 1 RZ-42 FINISHED `SPEC_GAP`
+  (owner hold); slot 3 TRACE-1 FINISHED (already landed, `308df5b7` ancestor); slot 10 RELWARN-1
+  FINISHED (booked DONE at `249bfe2b`, `ffcb6c5e` ancestor). Slots 4/5/6/7/8/9 stale IDLE residues
+  (REC-1 complete, GM-2B DONE / REC-2 owner-held, V6HOIST-1 inconclusive, RENDER-1 landed `f1bdc65d`,
+  RZ-44 landed `8bca05b4`, slot-8 pid 33116 = recycled Defender false positive).
+- **New this cycle:** FLOW-1's cargoq queue fully drained (was busy every prior cycle). The remaining
+  FLOW-1 work (run `loop/geomap/flow1/merge.py`, reconcile to CENSUS-1 denominators, decide
+  START-1/FLOW-2/TRACE-1-invariant-3 scopes) is semantic -> orchestrator/human, not operator. FLOW-1's
+  claim + `wt/RESULT.json` keep it from being re-dispatched cold.
+- Landed this cycle: **none.** No FINISHED slot has an unlanded DONE RESULT.
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work.
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on COVER-1/PERF-0/FLOW-1/
+  CONTACT-1/PANEL-1/RELWARN-1; `gen_packet --check` on COVER-1 + PERF-0 **"all checked claims hold"**
+  (path-WARN only; `--check-all` is slow/skipped). **0 flips**: COVER-1 stays held on FLOW-1's positive
+  proofs (FLOW-1 not landed); PERF-0 stays held for a quiet window (its needs V6OPT-1 + RELWARN-1 are
+  DONE but `busy_check` quiet=false); PANEL-1 + backlog parked and RZ-42/REC-2/BC-090/EVID-* owner-held
+  per the 2026-11-06 directive.
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+  slot-assigned packets: 6; dispatched 0; workers now ~0/4`. No warm-build failures; no slot reset.
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
+  **19.3 GB free (>15)**, RAM **4.3/15.7 GB free (>3.0)**, cargoq ping `{"ok":true,"queued":0,
+  "running":false}` (IDLE) but `busy_check` **quiet=false** (~19.8% CPU, `build_processes={}`; the load
+  is background `MsMpEng`/`dwm`, not builds) - so the PERF-0 quiet-window gate is still unmet.
+
+[operator 2026-11-08T09:27Z] (local 04:27 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+
+- Board: 11 slots, **0 live workers**. HEAD `6b98eada`. slot 0 FLOW-1 FINISHED `takeover_partial` - **a
+  session IS working it now**: `merge.py` ran 04:14 local (merged `cells/faces/cycles/unpaired/provenance/
+  summary.json/REPORT.md` written 04:15) and a 2x determinism run started 04:16:35 via cargoq
+  (`cargo test --profile quick -p truck123d --test flow1_cells -- --ignored --nocapture
+  flow1_determinism_two_rows`, pids 31864/26960) and is still running - do NOT re-dispatch or reset slot 0;
+  slot 2 CONTACT-1 FINISHED `partial` (`b1c21bfb` not in HEAD; Stage 0 pair table missing - not landable);
+  slot 1 RZ-42 FINISHED `SPEC_GAP` (owner hold, empty write_allow); slot 3 TRACE-1 FINISHED (already
+  landed); slot 10 RELWARN-1 FINISHED (booked DONE at `249bfe2b`). Slots 4/5/6/7/8/9 stale IDLE residues
+  (REC-1 complete, GM-2B DONE / REC-2 owner-held, V6HOIST-1 inconclusive, RENDER-1 landed, RZ-44 landed;
+  slot-8 pid 33116 = recycled `DefenderSessionHelper.exe` false positive).
+- **New this cycle:** FLOW-1 adjudication is IN FLIGHT by an interactive session (uncommitted merge
+  artifacts in `loop/slots/0/wt/loop/geomap/flow1/`; determinism run live). The operator did not touch it.
+- Landed this cycle: **none.** No FINISHED slot has an unlanded DONE RESULT.
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work. The slot-0
+  cargo pair is the in-flight FLOW-1 determinism job (legitimate cargoq child), not a stuck worker.
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on COVER-1/PERF-0/FLOW-1/
+  CONTACT-1/PANEL-1; `gen_packet --check` on COVER-1/PERF-0/FLOW-1/CONTACT-1 **"all checked claims hold"**
+  (path-WARN only). **0 flips**: COVER-1 held on FLOW-1's proofs; PERF-0 held for a quiet window + named in
+  the 2026-11-06 directive; PANEL-1 + backlog parked; RZ-42/REC-2/BC-090/EVID-* owner-held.
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+  slot-assigned packets: 6; dispatched 0; workers now ~0/4`. No warm-build failures; no slot reset.
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
+  **19.3 GB free (>15)**, RAM **4.3/15.7 GB free (>3.0)** (a transient dip to 2.9 was seen at the first
+  sweep; recovered), cargoq ping `{"ok":true,"queued":0,"running":true}` (the FLOW-1 determinism job).
+
 ### Roadmap: state of each item
 
 | item | state |
