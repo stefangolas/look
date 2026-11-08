@@ -1,0 +1,2371 @@
+//! FLOW-1: the construction pipeline's refusing-cell data flow.
+//!
+//! Measurement only. It rebuilds the CENSUS-1 population through the same
+//! R0/R1 collection chain `realize_tree` uses, runs R2 (`nary_contact`), the
+//! G-2 upgrade, R3 (`nary_split`) and, where R3 succeeds, R4
+//! (`nary_classify`), and records what each stage boundary carries and loses.
+//!
+//! Unlike CENSUS-1, the independent per-face trace is forced onto every face
+//! the report names, so `arc_count == 0` on a cover-refused face is a
+//! measurement, not a budget skip.
+//!
+//! ```console
+//! cargo test --profile quick -p truck123d --test flow1_cells -- --ignored --nocapture
+//! ```
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::redundant_closure,
+    clippy::needless_range_loop,
+    clippy::collapsible_if,
+    clippy::manual_contains,
+    clippy::unnecessary_sort_by
+)]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+use truck_epistemics::P2Grade;
+use truck_shapeops::boolean::contact::nary_contact;
+use truck_shapeops::boolean::float_trace::{TraceOutcome, trace_operands};
+use truck_shapeops::boolean::nary::{Contacts, FacePairContact, FaceRef, PairOutcome, upgrade_contacts};
+use truck_shapeops::boolean::nclassify::{nary_classify, nary_conflict_census};
+use truck_shapeops::boolean::nsplit::nary_split;
+use truck_shapeops::boolean::select::Fragments;
+use truck123d::test_internals::csg::{self, Csg};
+use truck123d::test_internals::leaf::{self, LeafSolid};
+use truck123d::{BooleanNode, ModeValue, TreeNode};
+
+type FaceKey = (usize, u32);
+type Box3 = [[f64; 3]; 2];
+
+// ---------------------------------------------------------------------------
+// Population: identical to CENSUS-1.
+// ---------------------------------------------------------------------------
+
+fn fixture_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("corpus")
+        .join("ttc")
+        .join("trees")
+        .join("f1")
+        .join("fixtures")
+}
+
+fn fixture(name: &str) -> TreeNode {
+    let path = fixture_dir().join(name);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str::<TreeNode>(&text).expect("a recorded corpus tree parses")
+}
+
+fn boolean(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
+    TreeNode::Boolean {
+        boolean: BooleanNode {
+            mode,
+            a: Box::new(a),
+            b: Box::new(b),
+        },
+        placement: None,
+    }
+}
+
+fn union(a: TreeNode, b: TreeNode) -> TreeNode {
+    boolean(ModeValue::Add, a, b)
+}
+
+fn subtract(a: TreeNode, b: TreeNode) -> TreeNode {
+    boolean(ModeValue::Subtract, a, b)
+}
+
+const LADDER: [&str; 17] = [
+    "blister",
+    "rim_bead",
+    "headrest_shoulder",
+    "headrest_shoulder_mirror",
+    "wb_upper_fwd",
+    "wb_upper_fwd_mirror",
+    "wb_upper_aft",
+    "wb_upper_aft_mirror",
+    "wb_lower_fwd",
+    "wb_lower_fwd_mirror",
+    "wb_lower_aft",
+    "wb_lower_aft_mirror",
+    "rack",
+    "rack_mirror",
+    "hoop",
+    "hoop_stay",
+    "hoop_stay_mirror",
+];
+
+fn ladder_tree(through: usize) -> TreeNode {
+    let cut = subtract(fixture("mono_skin.json"), fixture("mono_cavity.json"));
+    let mut tree = cut;
+    for body in LADDER.iter().take(through) {
+        tree = union(tree, fixture(&format!("mono_downstream/{body}.json")));
+    }
+    tree
+}
+
+#[derive(Clone)]
+struct RowSpec {
+    name: &'static str,
+    tree: TreeNode,
+}
+
+fn population() -> Vec<RowSpec> {
+    vec![
+        RowSpec {
+            name: "f1/grown/blister_skin",
+            tree: union(
+                fixture("mono_skin.json"),
+                fixture("mono_downstream/blister.json"),
+            ),
+        },
+        RowSpec {
+            name: "f1/grown/rim_bead_skin",
+            tree: union(
+                fixture("mono_skin.json"),
+                fixture("mono_downstream/rim_bead.json"),
+            ),
+        },
+        RowSpec {
+            name: "f1/grown/headrest_shoulder_skin",
+            tree: union(
+                fixture("mono_skin.json"),
+                fixture("mono_downstream/headrest_shoulder.json"),
+            ),
+        },
+        RowSpec {
+            name: "f1/ladder/01_blister",
+            tree: ladder_tree(1),
+        },
+        RowSpec {
+            name: "f1/ladder/02_rim_bead",
+            tree: ladder_tree(2),
+        },
+        RowSpec {
+            name: "f1/ladder/07_wb_upper_aft",
+            tree: ladder_tree(7),
+        },
+        RowSpec {
+            name: "f1/ladder/09_wb_lower_fwd",
+            tree: ladder_tree(9),
+        },
+        RowSpec {
+            name: "f1/ladder/15_hoop",
+            tree: ladder_tree(15),
+        },
+        RowSpec {
+            name: "f1/engine_cover_core",
+            tree: fixture("engine_cover_core.json"),
+        },
+        RowSpec {
+            name: "f1/engine_cover_sheets",
+            tree: fixture("engine_cover_sheets.json"),
+        },
+        RowSpec {
+            name: "f1/track_rod_left",
+            tree: fixture("track_rod_left.json"),
+        },
+        RowSpec {
+            name: "f1/mono_downstream/wb_upper_aft",
+            tree: fixture("mono_downstream/wb_upper_aft.json"),
+        },
+        RowSpec {
+            name: "f1/loft_cut_pair",
+            tree: fixture("loft_cut_pair.json"),
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// R0/R1 collection, identical to `realize_tree`.
+// ---------------------------------------------------------------------------
+
+fn collect_uninterned(csg: &Csg, out: &mut Vec<LeafSolid>) -> Result<(), String> {
+    match csg {
+        Csg::Leaf { recipe, place, .. } => {
+            out.push(
+                leaf::build_leaf(recipe, place)
+                    .map_err(|cause| format!("R1 leaf refused: {cause:?}"))?,
+            );
+            Ok(())
+        }
+        Csg::Op { args, .. } => {
+            for arg in args {
+                collect_uninterned(arg, out)?;
+            }
+            Ok(())
+        }
+        Csg::Compound { .. } => Err("a compound is peeled before leaf collection".to_string()),
+    }
+}
+
+fn intern(leaves: Vec<LeafSolid>) -> Vec<LeafSolid> {
+    let mut seen = BTreeSet::new();
+    let mut unique = Vec::with_capacity(leaves.len());
+    for leaf in leaves {
+        if seen.insert(leaf.witness()) {
+            unique.push(leaf);
+        }
+    }
+    unique
+}
+
+fn member_leaves(csg: &Csg) -> Result<Vec<LeafSolid>, String> {
+    let mut raw = Vec::new();
+    collect_uninterned(csg, &mut raw)?;
+    Ok(intern(raw))
+}
+
+// ---------------------------------------------------------------------------
+// R2 / G-2 / R3 / R4.
+// ---------------------------------------------------------------------------
+
+struct MemberRun {
+    leaves: Vec<LeafSolid>,
+    contacts: Option<Contacts>,
+    fragments: Option<Fragments>,
+    trace: Option<TraceOutcome>,
+    trace_faces: BTreeSet<FaceKey>,
+    conflict: Option<truck_shapeops::boolean::nclassify::ConflictCensus>,
+    stage: &'static str,
+    detail: Option<String>,
+}
+
+fn trace_state_from_faces(leaves: &[LeafSolid], faces: &BTreeSet<FaceKey>) -> Vec<Vec<u8>> {
+    let mut state: Vec<Vec<u8>> = leaves
+        .iter()
+        .map(|leaf| vec![0u8; leaf.boundary().faces().len()])
+        .collect();
+    for &(leaf, face) in faces {
+        if let Some(row) = state.get_mut(leaf) {
+            if let Some(slot) = row.get_mut(face as usize) {
+                *slot = 1;
+            }
+        }
+    }
+    state
+}
+
+fn tier_notes(trace: &TraceOutcome) -> String {
+    format!(
+        "seeds={} arcs={} unmatched_exit={} singular={} broadphase_misses={}",
+        trace.report.seeds,
+        trace.arcs.len(),
+        trace.report.unmatched_exit,
+        trace.report.singular,
+        trace.report.broadphase_misses
+    )
+}
+
+/// The independent trace, run once per named face.
+///
+/// The global `trace_operands` call tests every named face's edges against the
+/// faces of every leaf that appears anywhere in the pair set. That is quadratic
+/// on a 19-leaf row and outside the FLOW-1 compute budget. Running the same
+/// seam once per face, with a leaf slice cut to that face's own leaf plus the
+/// leaves of the pairs touching it, is equivalent for the face's own arc: an
+/// arc on F from G needs G's box to meet an edge box of F, hence F's box, so
+/// (F, G) is in R2's broadphase. The pair set is remapped into the slice and
+/// the resulting `(0, face)` record is mapped back to `(L, face)`.
+fn trace_face_locally(
+    leaves: &[LeafSolid],
+    pairs: &[FacePairContact],
+    key: FaceKey,
+) -> (Vec<Vec<[f64; 2]>>, Vec<truck_shapeops::boolean::float_trace::TraceResidual>, bool) {
+    let mut partners: BTreeSet<usize> = BTreeSet::new();
+    for pair in pairs {
+        let left = (pair.left().leaf(), pair.left().face());
+        let right = (pair.right().leaf(), pair.right().face());
+        if left == key {
+            partners.insert(right.0);
+        } else if right == key {
+            partners.insert(left.0);
+        }
+    }
+    if partners.is_empty() {
+        return (Vec::new(), Vec::new(), false);
+    }
+    let mut order: Vec<usize> = vec![key.0];
+    order.extend(partners.iter().copied());
+    let subset_leaves: Vec<LeafSolid> = order.iter().map(|&index| leaves[index].clone()).collect();
+    let remap: BTreeMap<usize, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(position, &leaf)| (leaf, position))
+        .collect();
+    let mut subset_pairs: Vec<FacePairContact> = Vec::new();
+    for pair in pairs {
+        let left = (pair.left().leaf(), pair.left().face());
+        let right = (pair.right().leaf(), pair.right().face());
+        if left != key && right != key {
+            continue;
+        }
+        let mapped_left = (remap.get(&left.0).copied().unwrap_or(0), left.1);
+        let mapped_right = (remap.get(&right.0).copied().unwrap_or(0), right.1);
+        subset_pairs.push(FacePairContact::new(
+            FaceRef::new(mapped_left.0, mapped_left.1),
+            FaceRef::new(mapped_right.0, mapped_right.1),
+            pair.outcome().clone(),
+        ));
+    }
+    let mut state: Vec<Vec<u8>> = subset_leaves
+        .iter()
+        .map(|leaf| vec![0u8; leaf.boundary().faces().len()])
+        .collect();
+    if let Some(row) = state.first_mut() {
+        if let Some(slot) = row.get_mut(key.1 as usize) {
+            *slot = 1;
+        }
+    }
+    let outcome = trace_operands(&subset_leaves, &subset_pairs, &state);
+    let own = (0usize, key.1);
+    (
+        outcome.per_face.get(&own).cloned().unwrap_or_default(),
+        outcome
+            .per_face_residuals
+            .get(&own)
+            .cloned()
+            .unwrap_or_default(),
+        outcome.bad_faces.contains(&own),
+    )
+}
+
+fn progress_log(message: &str) {
+    let Ok(dir) = std::env::var("FLOW1_OUT") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("progress.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{message}");
+    }
+}
+
+fn merged_face_trace(
+    leaves: &[LeafSolid],
+    pairs: &[FacePairContact],
+    faces: &BTreeSet<FaceKey>,
+) -> TraceOutcome {
+    let mut merged = TraceOutcome::default();
+    for &key in faces {
+        progress_log(&format!("trace face {}:{} begin", key.0, key.1));
+        let (arcs, residuals, bad) = trace_face_locally(leaves, pairs, key);
+        if !arcs.is_empty() {
+            merged.per_face.insert(key, arcs);
+        }
+        if !residuals.is_empty() {
+            merged.per_face_residuals.insert(key, residuals);
+        }
+        if bad {
+            merged.bad_faces.insert(key);
+        }
+        merged.report.seeds += 1;
+        progress_log(&format!("trace face {}:{} done", key.0, key.1));
+    }
+    merged
+}
+
+fn run_member(leaves: Vec<LeafSolid>, coarse: bool) -> MemberRun {
+    let contacts = match nary_contact(&leaves) {
+        Ok(contacts) => contacts,
+        Err(cause) => {
+            return MemberRun {
+                leaves,
+                contacts: None,
+                fragments: None,
+                trace: None,
+                trace_faces: BTreeSet::new(),
+                conflict: None,
+                stage: "R2-contact",
+                detail: Some(format!("{cause:?}")),
+            };
+        }
+    };
+    let upgraded = upgrade_contacts(&leaves, &contacts);
+    let (fragments, stage, detail) = match nary_split(&leaves, &upgraded) {
+        Ok(fragments) => match nary_classify(&fragments, &leaves) {
+            Ok(_) => (Some(fragments), "constructed", None),
+            Err(cause) => (Some(fragments), "R4-classify", Some(format!("{cause:?}"))),
+        },
+        Err(cause) => (None, "R3-split", Some(format!("{cause:?}"))),
+    };
+
+    // The faces this report will name are forced into the independent trace:
+    // every excluded and singular cover cell, every face of an unpaired 1-cell,
+    // and both faces of the R4 conflict site. This is what makes the arc count
+    // a measurement rather than a consequence of the R2 pair outcome.
+    let mut trace_faces: BTreeSet<FaceKey> = BTreeSet::new();
+    let mut conflict = None;
+    if !coarse {
+        for cell in upgraded.cover().excluded() {
+            trace_faces.insert((cell.leaf(), cell.face()));
+        }
+        for cell in upgraded.cover().singular() {
+            trace_faces.insert((cell.leaf(), cell.face()));
+        }
+        if detail
+            .as_deref()
+            .is_some_and(|text| text.contains("unpaired_cells"))
+        {
+            for row in unpaired_rows("", &leaves, &upgraded, None) {
+                trace_faces.insert((row.leaf, row.face_a));
+                trace_faces.insert((row.leaf, row.face_b));
+                if let Some(partner) = row.partner_face {
+                    trace_faces.insert((row.leaf, partner));
+                }
+            }
+        }
+        conflict = fragments
+            .as_ref()
+            .map(|fragments| nary_conflict_census(fragments, &leaves));
+        if let Some(census) = &conflict {
+            if let Some(site) = &census.conflict {
+                trace_faces.insert((site.left_leaf, site.left_face));
+                trace_faces.insert((site.right_leaf, site.right_face));
+            }
+        }
+    }
+    let trace = if trace_faces.is_empty() {
+        None
+    } else {
+        Some(merged_face_trace(&leaves, upgraded.pairs(), &trace_faces))
+    };
+    if let Some(trace) = &trace {
+        eprintln!("FLOW-1 trace {}", tier_notes(trace));
+    }
+    MemberRun {
+        leaves,
+        contacts: Some(upgraded),
+        fragments,
+        trace,
+        trace_faces,
+        conflict,
+        stage,
+        detail,
+    }
+}
+
+fn run_csg(csg: &Csg, coarse: bool) -> Result<MemberRun, String> {
+    match csg {
+        Csg::Compound { members, .. } => {
+            for member in members {
+                let run = run_csg(member, coarse)?;
+                if run.stage != "constructed" {
+                    return Ok(run);
+                }
+            }
+            let last = members
+                .last()
+                .ok_or_else(|| "an empty compound has no member".to_string())?;
+            run_csg(last, coarse)
+        }
+        Csg::Leaf { .. } | Csg::Op { .. } => Ok(run_member(member_leaves(csg)?, coarse)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Geometry helpers.
+// ---------------------------------------------------------------------------
+
+fn bbox_of(leaf: &LeafSolid, face: u32) -> Option<Box3> {
+    leaf.boundary().face_bbox(face as usize)
+}
+
+/// The INCLUSIVE AABB overlap R2's broadphase uses (`contact.rs:boxes_touch`).
+fn boxes_touch(left: Box3, right: Box3) -> bool {
+    left[0]
+        .iter()
+        .zip(right[1].iter())
+        .all(|(low, high)| low <= high)
+        && right[0]
+            .iter()
+            .zip(left[1].iter())
+            .all(|(low, high)| low <= high)
+}
+
+fn box_str(value: Option<Box3>) -> String {
+    match value {
+        Some([lo, hi]) => format!(
+            "{:.17e},{:.17e},{:.17e}|{:.17e},{:.17e},{:.17e}",
+            lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]
+        ),
+        None => "not_computable".to_string(),
+    }
+}
+
+fn face_arcs<'a>(trace: Option<&'a TraceOutcome>, leaf: usize, face: u32) -> &'a [Vec<[f64; 2]>] {
+    trace
+        .and_then(|trace| trace.per_face.get(&(leaf, face)))
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+fn residual_text(trace: Option<&TraceOutcome>, leaf: usize, face: u32) -> String {
+    trace
+        .and_then(|trace| trace.per_face_residuals.get(&(leaf, face)))
+        .map(|rows| {
+            rows.iter()
+                .map(|row| format!("{}:{}", row.kind.label(), row.detail))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })
+        .unwrap_or_default()
+}
+
+fn arc_text(arcs: &[Vec<[f64; 2]>]) -> String {
+    arcs.iter()
+        .map(|arc| {
+            arc.iter()
+                .map(|point| format!("{:.17e},{:.17e}", point[0], point[1]))
+                .collect::<Vec<_>>()
+                .join(";")
+        })
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn face_domain_polygon(leaf: &LeafSolid, face: u32) -> Option<Vec<[f64; 2]>> {
+    let record = leaf.boundary().faces().get(face as usize)?;
+    if let Some(net) = record.net() {
+        let polygon = net.loop_uv().to_vec();
+        if polygon.len() >= 3 {
+            return Some(polygon);
+        }
+    }
+    if record.loop_().len() == 4 {
+        return Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    }
+    None
+}
+
+fn point_in_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    let n = polygon.len();
+    for i in 0..n {
+        let a = polygon[i];
+        let b = polygon[(i + 1) % n];
+        if (a[1] > point[1]) != (b[1] > point[1]) {
+            let x = a[0] + (point[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+            if point[0] < x {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+fn authored_edges(leaf: &LeafSolid) -> BTreeMap<(usize, usize), Vec<u32>> {
+    let mut map: BTreeMap<(usize, usize), Vec<u32>> = BTreeMap::new();
+    for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
+        let loop_ = face.loop_();
+        for k in 0..loop_.len() {
+            let a = loop_[k];
+            let b = loop_[(k + 1) % loop_.len()];
+            let key = if a <= b { (a, b) } else { (b, a) };
+            map.entry(key).or_default().push(face_index as u32);
+        }
+    }
+    map
+}
+
+fn face_uv_of_vertex(leaf: &LeafSolid, face: u32, vertex: usize) -> Option<[f64; 2]> {
+    let record = leaf.boundary().faces().get(face as usize)?;
+    let loop_ = record.loop_();
+    let position = loop_.iter().position(|index| *index == vertex)?;
+    let polygon = face_domain_polygon(leaf, face)?;
+    polygon.get(position).copied()
+}
+
+fn uv_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+// ---------------------------------------------------------------------------
+// Section A: face-level pair closure.
+// ---------------------------------------------------------------------------
+
+fn pair_index(contacts: &Contacts) -> BTreeMap<(usize, u32, usize, u32), usize> {
+    let mut index = BTreeMap::new();
+    for (position, pair) in contacts.pairs().iter().enumerate() {
+        let left = (pair.left().leaf(), pair.left().face());
+        let right = (pair.right().leaf(), pair.right().face());
+        let key = if left <= right {
+            (left.0, left.1, right.0, right.1)
+        } else {
+            (right.0, right.1, left.0, left.1)
+        };
+        index.insert(key, position);
+    }
+    index
+}
+
+struct FaceVerdict {
+    certified: usize,
+    unresolved: usize,
+    refused: usize,
+    absent_disjoint: usize,
+    absent_touch: usize,
+    not_computable: usize,
+    pairs: usize,
+    verdict: String,
+}
+
+impl FaceVerdict {
+    fn new() -> Self {
+        Self {
+            certified: 0,
+            unresolved: 0,
+            refused: 0,
+            absent_disjoint: 0,
+            absent_touch: 0,
+            not_computable: 0,
+            pairs: 0,
+            verdict: String::new(),
+        }
+    }
+
+    fn finish(&mut self) {
+        self.verdict = if self.pairs == 0 {
+            "unknown:no_other_leaf_faces".to_string()
+        } else if self.certified > 0 {
+            "contact_certified".to_string()
+        } else if self.unresolved > 0 {
+            "search_budget".to_string()
+        } else if self.refused + self.absent_disjoint == self.pairs {
+            "no_contact_proven".to_string()
+        } else {
+            format!(
+                "unknown:absent_boxes_touch={};not_computable={};refused={}",
+                self.absent_touch, self.not_computable, self.refused
+            )
+        };
+    }
+}
+
+struct FacePairRow {
+    row: String,
+    cell_leaf: usize,
+    cell_face: u32,
+    other_leaf: usize,
+    other_face: u32,
+    in_contacts: bool,
+    pair_outcome: String,
+    witness_stage: String,
+    witness_detail: String,
+    enclosure_left: String,
+    enclosure_right: String,
+    enclosure_disjoint: String,
+    proof: String,
+}
+
+fn face_pair_rows(
+    row: &str,
+    leaves: &[LeafSolid],
+    contacts: &Contacts,
+    index: &BTreeMap<(usize, u32, usize, u32), usize>,
+    boxes: &[Vec<Option<Box3>>],
+    cell_leaf: usize,
+    cell_face: u32,
+) -> (Vec<FacePairRow>, FaceVerdict) {
+    let mut rows = Vec::new();
+    let mut verdict = FaceVerdict::new();
+    let left_box = boxes
+        .get(cell_leaf)
+        .and_then(|row| row.get(cell_face as usize))
+        .copied()
+        .flatten();
+    for other_leaf in 0..leaves.len() {
+        if other_leaf == cell_leaf {
+            continue;
+        }
+        let faces = leaves[other_leaf].boundary().faces().len();
+        for other_face in 0..faces {
+            verdict.pairs += 1;
+            let right_box = boxes
+                .get(other_leaf)
+                .and_then(|row| row.get(other_face))
+                .copied()
+                .flatten();
+            let contact = if cell_leaf <= other_leaf {
+                index
+                    .get(&(cell_leaf, cell_face, other_leaf, other_face as u32))
+                    .and_then(|position| contacts.get(*position))
+            } else {
+                index
+                    .get(&(other_leaf, other_face as u32, cell_leaf, cell_face))
+                    .and_then(|position| contacts.get(*position))
+            };
+            let (in_contacts, outcome, stage, detail) = match contact {
+                Some(pair) => match pair.outcome() {
+                    PairOutcome::Certified(_) => {
+                        verdict.certified += 1;
+                        (true, "Certified", String::new(), String::new())
+                    }
+                    PairOutcome::Unresolved(failure) => {
+                        verdict.unresolved += 1;
+                        (
+                            true,
+                            "Unresolved",
+                            failure.stage().to_string(),
+                            failure.detail().to_string(),
+                        )
+                    }
+                    PairOutcome::Refused(failure) => {
+                        verdict.refused += 1;
+                        (
+                            true,
+                            "Refused",
+                            failure.stage().to_string(),
+                            failure.detail().to_string(),
+                        )
+                    }
+                },
+                None => (false, "absent", String::new(), String::new()),
+            };
+            let (disjoint, disjoint_bool) = match (left_box, right_box) {
+                (Some(left), Some(right)) => {
+                    if boxes_touch(left, right) {
+                        ("false".to_string(), Some(false))
+                    } else {
+                        ("true".to_string(), Some(true))
+                    }
+                }
+                _ => ("not_computable".to_string(), None),
+            };
+            let proof = match outcome {
+                "Certified" => "certified",
+                "Unresolved" => "unresolved",
+                "Refused" => "refused",
+                _ => {
+                    match disjoint_bool {
+                        Some(true) => verdict.absent_disjoint += 1,
+                        Some(false) => verdict.absent_touch += 1,
+                        None => verdict.not_computable += 1,
+                    }
+                    if disjoint_bool == Some(true) {
+                        "enclosure_disjoint"
+                    } else {
+                        "absent_unproven"
+                    }
+                }
+            };
+            rows.push(FacePairRow {
+                row: row.to_string(),
+                cell_leaf,
+                cell_face,
+                other_leaf,
+                other_face: other_face as u32,
+                in_contacts,
+                pair_outcome: outcome.to_string(),
+                witness_stage: stage,
+                witness_detail: detail,
+                enclosure_left: box_str(left_box),
+                enclosure_right: box_str(right_box),
+                enclosure_disjoint: disjoint,
+                proof: proof.to_string(),
+            });
+        }
+    }
+    verdict.finish();
+    (rows, verdict)
+}
+
+// ---------------------------------------------------------------------------
+// Section B/C: cell records.
+// ---------------------------------------------------------------------------
+
+fn grade_str(grade: Option<&P2Grade>) -> String {
+    match grade {
+        None => "none".to_string(),
+        Some(P2Grade::Certified) => "certified".to_string(),
+        Some(P2Grade::Snapped { .. }) => "snapped".to_string(),
+        Some(P2Grade::FloatDecided) => "float_decided".to_string(),
+    }
+}
+
+fn exclusion_class(detail: &str) -> &'static str {
+    if detail.contains("trace crosses the cell") {
+        "trace-crossed"
+    } else if detail.contains("coincides with another input leaf") {
+        "coincident"
+    } else if detail.contains("disconnected cover component") {
+        "disconnected"
+    } else if detail.contains("singular") {
+        "singular"
+    } else {
+        "carrier-refused"
+    }
+}
+
+struct CellRow {
+    kind: String,
+    row: String,
+    leaf: usize,
+    face: u32,
+    grade: String,
+    witness_stage: String,
+    witness_detail: String,
+    parsed_class: String,
+    cell_domain: String,
+    arc_count: usize,
+    arc_measured: bool,
+    residuals: String,
+    has_arc: bool,
+    arc_touches_cell: String,
+    face_verdict: String,
+    certified: usize,
+    unresolved: usize,
+    refused: usize,
+    absent_disjoint: usize,
+    absent_touch: usize,
+    not_computable: usize,
+    verified_disposition: String,
+    proof_note: String,
+}
+
+fn disposition_for(
+    grade: &str,
+    verdict: &FaceVerdict,
+    has_arc: bool,
+) -> (String, String) {
+    if grade != "none" {
+        return (
+            "unknown:graded_exclusion_consumed_by_r3".to_string(),
+            "graded exclusion is consumed by R3, not a refusal".to_string(),
+        );
+    }
+    match verdict.verdict.as_str() {
+        "no_contact_proven" => (
+            "cover_proven".to_string(),
+            format!(
+                "every one of {} other-leaf pairs is Refused or enclosure_disjoint",
+                verdict.pairs
+            ),
+        ),
+        "contact_certified" => {
+            if has_arc {
+                (
+                    "unknown:arc_on_face_cell_domain_absent".to_string(),
+                    format!(
+                        "{} Certified pair(s) and a measured arc on the face; the cell domain is not carried",
+                        verdict.certified
+                    ),
+                )
+            } else {
+                (
+                    "contact_requires_arc".to_string(),
+                    format!(
+                        "{} Certified pair(s) and a measured empty face trace",
+                        verdict.certified
+                    ),
+                )
+            }
+        }
+        other if other.starts_with("mixed") => {
+            if verdict.certified == 0 && verdict.unresolved > 0 {
+                (
+                    "search_budget".to_string(),
+                    format!(
+                        "no Certified pair; {} Unresolved first failing fact",
+                        verdict.unresolved
+                    ),
+                )
+            } else {
+                (format!("unknown:{other}"), other.to_string())
+            }
+        }
+        "search_budget" => (
+            "search_budget".to_string(),
+            format!(
+                "no Certified pair; {} Unresolved first failing fact",
+                verdict.unresolved
+            ),
+        ),
+        other => (format!("unknown:{other}"), other.to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section D: unpaired 1-cells and the cycle.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct EdgeUse {
+    face: u32,
+    forward: bool,
+    fragment: usize,
+}
+
+struct UnpairedRow {
+    row: String,
+    leaf: usize,
+    from_id: u64,
+    to_id: u64,
+    uses: usize,
+    fragment_a: Option<usize>,
+    face_a: u32,
+    fragment_b: Option<usize>,
+    face_b: u32,
+    partner_face: Option<u32>,
+    on_shared_authored_edge: bool,
+    partner_has_crossing: bool,
+    crossing_distance_uv: Option<f64>,
+    classification: String,
+    verified_disposition: String,
+}
+
+fn unpaired_rows(
+    row: &str,
+    leaves: &[LeafSolid],
+    contacts: &Contacts,
+    trace: Option<&TraceOutcome>,
+) -> Vec<UnpairedRow> {
+    let cover = contacts.cover();
+    let mut uses: BTreeMap<(usize, u64, u64), Vec<EdgeUse>> = BTreeMap::new();
+    for (index, cell) in cover.regular().iter().enumerate() {
+        let leaf = cell.leaf();
+        for loop_ in cell.loops() {
+            let n = loop_.len();
+            for k in 0..n {
+                let (Some(&ia), Some(&ib)) = (loop_.get(k), loop_.get((k + 1) % n)) else {
+                    continue;
+                };
+                let (Some(&from), Some(&to)) = (cell.ids().get(ia), cell.ids().get(ib)) else {
+                    continue;
+                };
+                if from == to {
+                    continue;
+                }
+                let (a, b, forward) = if from < to {
+                    (from, to, true)
+                } else {
+                    (to, from, false)
+                };
+                uses.entry((leaf, a, b)).or_default().push(EdgeUse {
+                    face: cell.face(),
+                    forward,
+                    fragment: index,
+                });
+            }
+        }
+    }
+    let authored: Vec<BTreeMap<(usize, usize), Vec<u32>>> =
+        leaves.iter().map(authored_edges).collect();
+    let mut rows = Vec::new();
+    for (&(leaf_index, a, b), members) in &uses {
+        let two_fragments = members.len() == 2
+            && members
+                .first()
+                .zip(members.last())
+                .is_some_and(|(first, last)| first.fragment != last.fragment);
+        let both_directions = members.iter().filter(|use_| use_.forward).count() == 1;
+        if two_fragments && both_directions {
+            continue;
+        }
+        let first = members.first().copied();
+        let second = members
+            .iter()
+            .copied()
+            .find(|use_| first.is_some_and(|first| use_.fragment != first.fragment));
+        let first_face = first.map(|use_| use_.face).unwrap_or(0);
+        let adjacent = authored
+            .get(leaf_index)
+            .and_then(|map| map.get(&(a as usize, b as usize)))
+            .map(|faces| {
+                let mut unique = faces.clone();
+                unique.sort_unstable();
+                unique.dedup();
+                unique
+            })
+            .unwrap_or_default();
+        let adjacent_partner = adjacent
+            .iter()
+            .copied()
+            .find(|face| *face != first_face);
+        let second_member_face = second.map(|use_| use_.face);
+        let face_b = adjacent_partner
+            .or(second_member_face)
+            .unwrap_or(first_face);
+        let partner_face = adjacent_partner.or(second_member_face);
+        let on_shared = adjacent.len() >= 2;
+        let partner_has_crossing = partner_face
+            .map(|partner| !face_arcs(trace, leaf_index, partner).is_empty())
+            .unwrap_or(false);
+        let crossing_distance_uv = if partner_has_crossing {
+            let partner = partner_face.unwrap_or(face_b);
+            let leaf = &leaves[leaf_index];
+            let ua = face_uv_of_vertex(leaf, partner, a as usize);
+            let ub = face_uv_of_vertex(leaf, partner, b as usize);
+            match (ua, ub) {
+                (Some(ua), Some(ub)) => {
+                    let mid = [0.5 * (ua[0] + ub[0]), 0.5 * (ua[1] + ub[1])];
+                    let mut best = f64::INFINITY;
+                    for arc in face_arcs(trace, leaf_index, partner) {
+                        for point in arc {
+                            best = best.min(uv_distance(mid, *point));
+                        }
+                    }
+                    best.is_finite().then_some(best)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let (classification, disposition) = if on_shared && partner_has_crossing {
+            (
+                "shared_edge_crossing".to_string(),
+                "identity_shared".to_string(),
+            )
+        } else if !on_shared && !partner_has_crossing {
+            (
+                "partnerless_not_shared".to_string(),
+                "identity_partnerless".to_string(),
+            )
+        } else {
+            (
+                format!(
+                    "other:on_shared={on_shared};partner_has_crossing={partner_has_crossing}"
+                ),
+                "unknown:other_unpaired_relation".to_string(),
+            )
+        };
+        rows.push(UnpairedRow {
+            row: row.to_string(),
+            leaf: leaf_index,
+            from_id: a,
+            to_id: b,
+            uses: members.len(),
+            fragment_a: first.map(|use_| use_.fragment),
+            face_a: first_face,
+            fragment_b: second.map(|use_| use_.fragment),
+            face_b,
+            partner_face,
+            on_shared_authored_edge: on_shared,
+            partner_has_crossing,
+            crossing_distance_uv,
+            classification,
+            verified_disposition: disposition,
+        });
+    }
+    rows
+}
+
+fn bool_label(value: Option<bool>) -> String {
+    match value {
+        Some(true) => "true".to_string(),
+        Some(false) => "false".to_string(),
+        None => "none".to_string(),
+    }
+}
+
+fn label_consistent(labels: &[Vec<Option<bool>>], left: usize, right: usize, bit: usize) -> String {
+    let left = labels
+        .get(left)
+        .and_then(|row| row.get(bit))
+        .copied()
+        .flatten();
+    let right = labels
+        .get(right)
+        .and_then(|row| row.get(bit))
+        .copied()
+        .flatten();
+    match (left, right) {
+        (Some(a), Some(b)) if a == b => "consistent".to_string(),
+        (Some(_), Some(_)) => "conflict".to_string(),
+        _ => "unlabelled".to_string(),
+    }
+}
+
+struct CycleRow {
+    row: String,
+    fragment_a: usize,
+    fragment_b: usize,
+    leaf_face_a: String,
+    leaf_face_b: String,
+    trace_cell: String,
+    bit: usize,
+    existing: String,
+    incoming: String,
+    left_root: usize,
+    right_root: usize,
+    seeds: usize,
+    components: usize,
+    face_a_arc_count: usize,
+    face_b_arc_count: usize,
+    face_a_arcs: String,
+    face_b_arcs: String,
+    alternate_outcome: String,
+    seed_rerun: String,
+    cause: String,
+    cause_proof: String,
+}
+
+fn cycle_rows(row: &str, run: &MemberRun) -> Vec<CycleRow> {
+    let Some(census) = &run.conflict else {
+        return Vec::new();
+    };
+    let Some(site) = &census.conflict else {
+        return Vec::new();
+    };
+    let mut bit = 0usize;
+    for index in 0..site.incoming_labels.len() {
+        if site.incoming_labels.get(index).copied().flatten()
+            != site.right_labels.get(index).copied().flatten()
+        {
+            bit = index;
+            break;
+        }
+    }
+    let existing = site.right_labels.get(bit).copied().flatten();
+    let incoming = site.incoming_labels.get(bit).copied().flatten();
+    let face_a_arcs = face_arcs(run.trace.as_ref(), site.left_leaf, site.left_face);
+    let face_b_arcs = face_arcs(run.trace.as_ref(), site.right_leaf, site.right_face);
+    let alternate_outcome = format!(
+        "exclude_cell_rerun:{}(left={},right={})",
+        label_consistent(&census.alternate_labels, site.left, site.right, bit),
+        bool_label(
+            census
+                .alternate_labels
+                .get(site.left)
+                .and_then(|row| row.get(bit))
+                .copied()
+                .flatten()
+        ),
+        bool_label(
+            census
+                .alternate_labels
+                .get(site.right)
+                .and_then(|row| row.get(bit))
+                .copied()
+                .flatten()
+        )
+    );
+    let (cause, cause_proof) = if site.left_root == site.right_root {
+        (
+            "graph_internal".to_string(),
+            format!(
+                "both conflicting paths descend from root seed fragment {}",
+                site.left_root
+            ),
+        )
+    } else {
+        (
+            "seed_explained".to_string(),
+            format!(
+                "the conflicting paths descend from distinct roots {} and {}",
+                site.left_root, site.right_root
+            ),
+        )
+    };
+    vec![CycleRow {
+        row: row.to_string(),
+        fragment_a: site.left,
+        fragment_b: site.right,
+        leaf_face_a: format!("{}:{}", site.left_leaf, site.left_face),
+        leaf_face_b: format!("{}:{}", site.right_leaf, site.right_face),
+        trace_cell: format!("{}:{}", site.cell.0, site.cell.1),
+        bit,
+        existing: bool_label(existing),
+        incoming: bool_label(incoming),
+        left_root: site.left_root,
+        right_root: site.right_root,
+        seeds: census.seeds,
+        components: census.components,
+        face_a_arc_count: face_a_arcs.len(),
+        face_b_arc_count: face_b_arcs.len(),
+        face_a_arcs: arc_text(face_a_arcs),
+        face_b_arcs: arc_text(face_b_arcs),
+        alternate_outcome,
+        seed_rerun: "not_carried:no_public_seed_override".to_string(),
+        cause,
+        cause_proof,
+    }]
+}
+
+// ---------------------------------------------------------------------------
+// Measurement driver.
+// ---------------------------------------------------------------------------
+
+struct RowMeasurement {
+    name: String,
+    stage: String,
+    leaves: usize,
+    faces_per_leaf: Vec<usize>,
+    trace_measured: bool,
+    excluded_count: usize,
+    singular_count: usize,
+    graded_count: usize,
+    cells: Vec<CellRow>,
+    face_pairs: Vec<FacePairRow>,
+    unpaired: Vec<UnpairedRow>,
+    cycles: Vec<CycleRow>,
+}
+
+fn selected_population() -> Vec<RowSpec> {
+    let all = population();
+    let Ok(only) = std::env::var("FLOW1_ONLY") else {
+        return all;
+    };
+    let filters: Vec<&str> = only
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    all.into_iter()
+        .filter(|spec| filters.iter().any(|filter| spec.name.contains(filter)))
+        .collect()
+}
+
+fn measure() -> Result<Vec<RowMeasurement>, String> {
+    measure_specs(selected_population())
+}
+
+fn measure_specs(specs: Vec<RowSpec>) -> Result<Vec<RowMeasurement>, String> {
+    let mut measurements = Vec::new();
+    for spec in specs {
+        eprintln!("FLOW-1 begin {}", spec.name);
+        progress_log(&format!("row {} begin", spec.name));
+        let csg = match csg::normalize_tree(&spec.tree) {
+            Ok(csg) => csg,
+            Err(not_built) => {
+                eprintln!(
+                    "FLOW-1 {} stage=R0-normalize refused={}",
+                    spec.name,
+                    not_built.link()
+                );
+                measurements.push(empty_row(spec.name, "R0-normalize"));
+                continue;
+            }
+        };
+        let run = match run_csg(&csg, spec.name.contains("loft_cut_pair")) {
+            Ok(run) => run,
+            Err(detail) => {
+                eprintln!("FLOW-1 {} stage=R1-leaf detail={detail}", spec.name);
+                measurements.push(empty_row(spec.name, "R1-leaf"));
+                continue;
+            }
+        };
+        let row = measure_run(spec.name, &run);
+        eprintln!(
+            "FLOW-1 {} stage={} excluded={} singular={} graded={} cells={} face_pairs={} unpaired={} cycles={} trace={}",
+            spec.name,
+            row.stage,
+            row.excluded_count,
+            row.singular_count,
+            row.graded_count,
+            row.cells.len(),
+            row.face_pairs.len(),
+            row.unpaired.len(),
+            row.cycles.len(),
+            row.trace_measured
+        );
+        progress_log(&format!("row {} done", spec.name));
+        measurements.push(row);
+    }
+    Ok(measurements)
+}
+
+fn empty_row(name: &str, stage: &str) -> RowMeasurement {
+    RowMeasurement {
+        name: name.to_string(),
+        stage: stage.to_string(),
+        leaves: 0,
+        faces_per_leaf: Vec::new(),
+        trace_measured: false,
+        excluded_count: 0,
+        singular_count: 0,
+        graded_count: 0,
+        cells: Vec::new(),
+        face_pairs: Vec::new(),
+        unpaired: Vec::new(),
+        cycles: Vec::new(),
+    }
+}
+
+fn measure_run(name: &str, run: &MemberRun) -> RowMeasurement {
+    let faces_per_leaf: Vec<usize> = run
+        .leaves
+        .iter()
+        .map(|leaf| leaf.boundary().faces().len())
+        .collect();
+    let Some(contacts) = &run.contacts else {
+        return empty_row(name, run.stage);
+    };
+    let trace = run.trace.as_ref();
+    let index = pair_index(contacts);
+    let boxes: Vec<Vec<Option<Box3>>> = run
+        .leaves
+        .iter()
+        .map(|leaf| {
+            (0..leaf.boundary().faces().len())
+                .map(|face| bbox_of(leaf, face as u32))
+                .collect()
+        })
+        .collect();
+
+    let coarse = name.contains("loft_cut_pair");
+    let mut cells = Vec::new();
+    let mut pair_rows = Vec::new();
+    let mut excluded_count = 0usize;
+    let mut singular_count = 0usize;
+    let mut graded_count = 0usize;
+
+    for cell in contacts.cover().excluded() {
+        excluded_count += 1;
+        let grade = grade_str(cell.grade());
+        if grade != "none" {
+            graded_count += 1;
+        }
+        let mut verdict = FaceVerdict::new();
+        if !coarse {
+            let (rows, measured) = face_pair_rows(
+                name,
+                &run.leaves,
+                contacts,
+                &index,
+                &boxes,
+                cell.leaf(),
+                cell.face(),
+            );
+            pair_rows.extend(rows);
+            verdict = measured;
+        } else {
+            verdict.verdict = "unknown:coarse_loft_row".to_string();
+        }
+        let arcs = face_arcs(trace, cell.leaf(), cell.face());
+        let arc_count = arcs.len();
+        let has_arc = !arcs.is_empty();
+        let arc_measured = !coarse && run.trace_faces.contains(&(cell.leaf(), cell.face()));
+        let (disposition, note) = disposition_for(&grade, &verdict, has_arc);
+        cells.push(CellRow {
+            kind: "excluded".to_string(),
+            row: name.to_string(),
+            leaf: cell.leaf(),
+            face: cell.face(),
+            grade,
+            witness_stage: cell.witness().stage().to_string(),
+            witness_detail: cell.witness().detail().to_string(),
+            parsed_class: exclusion_class(cell.witness().detail()).to_string(),
+            cell_domain: "not_carried".to_string(),
+            arc_count,
+            arc_measured,
+            residuals: residual_text(trace, cell.leaf(), cell.face()),
+            has_arc,
+            arc_touches_cell: "unknown_no_cell_domain".to_string(),
+            face_verdict: verdict.verdict.clone(),
+            certified: verdict.certified,
+            unresolved: verdict.unresolved,
+            refused: verdict.refused,
+            absent_disjoint: verdict.absent_disjoint,
+            absent_touch: verdict.absent_touch,
+            not_computable: verdict.not_computable,
+            verified_disposition: disposition,
+            proof_note: note,
+        });
+    }
+    for cell in contacts.cover().singular() {
+        singular_count += 1;
+        let mut verdict = FaceVerdict::new();
+        if !coarse {
+            let (rows, measured) = face_pair_rows(
+                name,
+                &run.leaves,
+                contacts,
+                &index,
+                &boxes,
+                cell.leaf(),
+                cell.face(),
+            );
+            pair_rows.extend(rows);
+            verdict = measured;
+        } else {
+            verdict.verdict = "unknown:coarse_loft_row".to_string();
+        }
+        let arcs = face_arcs(trace, cell.leaf(), cell.face());
+        let arc_count = arcs.len();
+        let has_arc = !arcs.is_empty();
+        let arc_measured = !coarse && run.trace_faces.contains(&(cell.leaf(), cell.face()));
+        let (disposition, note) = disposition_for("none", &verdict, has_arc);
+        cells.push(CellRow {
+            kind: "singular".to_string(),
+            row: name.to_string(),
+            leaf: cell.leaf(),
+            face: cell.face(),
+            grade: "none".to_string(),
+            witness_stage: cell.witness().stage().to_string(),
+            witness_detail: cell.witness().detail().to_string(),
+            parsed_class: "singular".to_string(),
+            cell_domain: "not_carried".to_string(),
+            arc_count,
+            arc_measured,
+            residuals: residual_text(trace, cell.leaf(), cell.face()),
+            has_arc,
+            arc_touches_cell: "unknown_no_cell_domain".to_string(),
+            face_verdict: verdict.verdict.clone(),
+            certified: verdict.certified,
+            unresolved: verdict.unresolved,
+            refused: verdict.refused,
+            absent_disjoint: verdict.absent_disjoint,
+            absent_touch: verdict.absent_touch,
+            not_computable: verdict.not_computable,
+            verified_disposition: disposition,
+            proof_note: note,
+        });
+    }
+
+    let mut unpaired = Vec::new();
+    if run
+        .detail
+        .as_deref()
+        .is_some_and(|detail| detail.contains("unpaired_cells"))
+        && !coarse
+    {
+        unpaired = unpaired_rows(name, &run.leaves, contacts, trace);
+    }
+    for entry in &unpaired {
+        let arcs = face_arcs(trace, entry.leaf, entry.face_a);
+        let arc_count = arcs.len();
+        let has_arc = !arcs.is_empty();
+        cells.push(CellRow {
+            kind: "unpaired_cell".to_string(),
+            row: name.to_string(),
+            leaf: entry.leaf,
+            face: entry.face_a,
+            grade: "none".to_string(),
+            witness_stage: String::new(),
+            witness_detail: format!(
+                "1-cell {}-{} uses={}",
+                entry.from_id, entry.to_id, entry.uses
+            ),
+            parsed_class: "unpaired_1cell".to_string(),
+            cell_domain: "not_carried".to_string(),
+            arc_count,
+            arc_measured: run.trace_faces.contains(&(entry.leaf, entry.face_a)),
+            residuals: residual_text(trace, entry.leaf, entry.face_a),
+            has_arc,
+            arc_touches_cell: "unknown_no_cell_domain".to_string(),
+            face_verdict: "not_a_face_cover_cell".to_string(),
+            certified: 0,
+            unresolved: 0,
+            refused: 0,
+            absent_disjoint: 0,
+            absent_touch: 0,
+            not_computable: 0,
+            verified_disposition: entry.verified_disposition.clone(),
+            proof_note: entry.classification.clone(),
+        });
+    }
+
+    let cycles = if coarse {
+        Vec::new()
+    } else {
+        cycle_rows(name, run)
+    };
+
+    RowMeasurement {
+        name: name.to_string(),
+        stage: run.stage.to_string(),
+        leaves: run.leaves.len(),
+        faces_per_leaf,
+        trace_measured: !coarse && run.trace.is_some(),
+        excluded_count,
+        singular_count,
+        graded_count,
+        cells,
+        face_pairs: pair_rows,
+        unpaired,
+        cycles,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Emission.
+// ---------------------------------------------------------------------------
+
+fn csv_field(value: &str) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+fn csv_row(row: &[String]) -> String {
+    let mut out = row
+        .iter()
+        .map(|field| csv_field(field))
+        .collect::<Vec<_>>()
+        .join(",");
+    out.push('\n');
+    out
+}
+
+fn csv(header: &[&str], rows: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    out.push_str(
+        &header
+            .iter()
+            .map(|field| csv_field(field))
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    out.push('\n');
+    for row in rows {
+        out.push_str(&csv_row(row));
+    }
+    out
+}
+
+fn output_dir() -> PathBuf {
+    if let Ok(path) = std::env::var("FLOW1_OUT") {
+        return PathBuf::from(path);
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("loop")
+        .join("geomap")
+        .join("flow1")
+}
+
+fn cells_csv(rows: &[RowMeasurement]) -> String {
+    let mut cells: Vec<&CellRow> = rows.iter().flat_map(|row| &row.cells).collect();
+    cells.sort_by(|a, b| {
+        (a.row.as_str(), a.kind.as_str(), a.leaf, a.face).cmp(&(
+            b.row.as_str(),
+            b.kind.as_str(),
+            b.leaf,
+            b.face,
+        ))
+    });
+    let out: Vec<Vec<String>> = cells
+        .iter()
+        .map(|row| {
+            vec![
+                row.row.clone(),
+                row.kind.clone(),
+                row.leaf.to_string(),
+                row.face.to_string(),
+                row.grade.clone(),
+                row.witness_stage.clone(),
+                row.witness_detail.clone(),
+                row.parsed_class.clone(),
+                row.cell_domain.clone(),
+                row.arc_count.to_string(),
+                row.arc_measured.to_string(),
+                row.residuals.clone(),
+                row.has_arc.to_string(),
+                row.arc_touches_cell.clone(),
+                row.face_verdict.clone(),
+                row.certified.to_string(),
+                row.unresolved.to_string(),
+                row.refused.to_string(),
+                row.absent_disjoint.to_string(),
+                row.absent_touch.to_string(),
+                row.not_computable.to_string(),
+                row.verified_disposition.clone(),
+                row.proof_note.clone(),
+            ]
+        })
+        .collect();
+    csv(
+        &[
+            "row",
+            "kind",
+            "leaf",
+            "face",
+            "grade",
+            "witness_stage",
+            "witness_detail",
+            "parsed_class",
+            "cell_domain",
+            "arc_count",
+            "arc_measured",
+            "per_face_residuals",
+            "has_arc",
+            "arc_touches_cell",
+            "face_verdict",
+            "pair_certified",
+            "pair_unresolved",
+            "pair_refused",
+            "pair_absent_disjoint",
+            "pair_absent_touch",
+            "pair_not_computable",
+            "verified_disposition",
+            "proof_note",
+        ],
+        &out,
+    )
+}
+
+fn faces_csv(rows: &[RowMeasurement]) -> String {
+    let mut pairs: Vec<&FacePairRow> = rows.iter().flat_map(|row| &row.face_pairs).collect();
+    pairs.sort_by(|a, b| {
+        (
+            a.row.as_str(),
+            a.cell_leaf,
+            a.cell_face,
+            a.other_leaf,
+            a.other_face,
+        )
+            .cmp(&(
+                b.row.as_str(),
+                b.cell_leaf,
+                b.cell_face,
+                b.other_leaf,
+                b.other_face,
+            ))
+    });
+    let out: Vec<Vec<String>> = pairs
+        .iter()
+        .map(|row| {
+            vec![
+                row.row.clone(),
+                row.cell_leaf.to_string(),
+                row.cell_face.to_string(),
+                row.other_leaf.to_string(),
+                row.other_face.to_string(),
+                row.in_contacts.to_string(),
+                row.pair_outcome.clone(),
+                row.witness_stage.clone(),
+                row.witness_detail.clone(),
+                row.enclosure_left.clone(),
+                row.enclosure_right.clone(),
+                row.enclosure_disjoint.clone(),
+                row.proof.clone(),
+            ]
+        })
+        .collect();
+    csv(
+        &[
+            "row",
+            "cell_leaf",
+            "cell_face",
+            "other_leaf",
+            "other_face",
+            "in_contacts",
+            "pair_outcome",
+            "witness_stage",
+            "witness_detail",
+            "enclosure_left",
+            "enclosure_right",
+            "enclosure_disjoint",
+            "proof",
+        ],
+        &out,
+    )
+}
+
+fn unpaired_csv(rows: &[RowMeasurement]) -> String {
+    let mut unpaired: Vec<&UnpairedRow> = rows.iter().flat_map(|row| &row.unpaired).collect();
+    unpaired.sort_by(|a, b| {
+        (a.row.as_str(), a.leaf, a.from_id, a.to_id).cmp(&(
+            b.row.as_str(),
+            b.leaf,
+            b.from_id,
+            b.to_id,
+        ))
+    });
+    let out: Vec<Vec<String>> = unpaired
+        .iter()
+        .map(|row| {
+            vec![
+                row.row.clone(),
+                row.leaf.to_string(),
+                row.from_id.to_string(),
+                row.to_id.to_string(),
+                row.uses.to_string(),
+                row.fragment_a
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                row.face_a.to_string(),
+                row.fragment_b
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                row.face_b.to_string(),
+                row.partner_face
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                row.on_shared_authored_edge.to_string(),
+                row.partner_has_crossing.to_string(),
+                row.crossing_distance_uv
+                    .map(|value| format!("{value:.9e}"))
+                    .unwrap_or_default(),
+                row.classification.clone(),
+                row.verified_disposition.clone(),
+            ]
+        })
+        .collect();
+    csv(
+        &[
+            "row",
+            "leaf",
+            "from_id",
+            "to_id",
+            "uses",
+            "fragment_a",
+            "face_a",
+            "fragment_b",
+            "face_b",
+            "partner_face",
+            "on_shared_authored_edge",
+            "partner_has_crossing",
+            "crossing_distance_uv",
+            "classification",
+            "verified_disposition",
+        ],
+        &out,
+    )
+}
+
+fn cycles_csv(rows: &[RowMeasurement]) -> String {
+    let mut cycles: Vec<&CycleRow> = rows.iter().flat_map(|row| &row.cycles).collect();
+    cycles.sort_by(|a, b| {
+        (a.row.as_str(), a.fragment_a, a.fragment_b).cmp(&(
+            b.row.as_str(),
+            b.fragment_a,
+            b.fragment_b,
+        ))
+    });
+    let out: Vec<Vec<String>> = cycles
+        .iter()
+        .map(|row| {
+            vec![
+                row.row.clone(),
+                row.fragment_a.to_string(),
+                row.fragment_b.to_string(),
+                row.leaf_face_a.clone(),
+                row.leaf_face_b.clone(),
+                row.trace_cell.clone(),
+                row.bit.to_string(),
+                row.existing.clone(),
+                row.incoming.clone(),
+                row.left_root.to_string(),
+                row.right_root.to_string(),
+                row.seeds.to_string(),
+                row.components.to_string(),
+                row.face_a_arc_count.to_string(),
+                row.face_b_arc_count.to_string(),
+                row.face_a_arcs.clone(),
+                row.face_b_arcs.clone(),
+                row.alternate_outcome.clone(),
+                row.seed_rerun.clone(),
+                row.cause.clone(),
+                row.cause_proof.clone(),
+            ]
+        })
+        .collect();
+    csv(
+        &[
+            "row",
+            "fragment_a",
+            "fragment_b",
+            "leaf_face_a",
+            "leaf_face_b",
+            "trace_cell",
+            "bit",
+            "existing",
+            "incoming",
+            "left_root",
+            "right_root",
+            "seeds",
+            "components",
+            "face_a_arc_count",
+            "face_b_arc_count",
+            "face_a_arcs",
+            "face_b_arcs",
+            "alternate_outcome",
+            "seed_rerun",
+            "cause",
+            "cause_proof",
+        ],
+        &out,
+    )
+}
+
+fn provenance_csv() -> String {
+    let rows = vec![
+        vec![
+            "R2-pair-outcome".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/contact.rs:nary_contact -> pair_outcome".to_string(),
+            "LeafSolid faces + LeafBoundary::face_bbox (inclusive AABB)".to_string(),
+            "Contacts::pairs(): Vec<FacePairContact>{FaceRef, PairOutcome::{Certified,Unresolved,Refused}}".to_string(),
+            "none for the pairs themselves; absence from Contacts is a broadphase (box-disjoint) fact and is NOT a no-contact proof (the enclosure test is)".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/nary.rs:Contacts::pairs; R3/R4 read Contacts::cover, measurement reads pairs".to_string(),
+        ],
+        vec![
+            "R2-cover-excluded".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/contact.rs:certify_cell / cell_trace_deferred / cell_coincident / cell_disconnected; nary.rs:ExcludedLeaf".to_string(),
+            "(leaf, face) cell + TraceFailure{stage, detail}".to_string(),
+            "ExcludedLeaf {leaf, face, witness: TraceFailure, grade: Option<P2Grade>}".to_string(),
+            "cell/domain key (no sub-face domain box or cell seed); typed failure kind; producing pair ids. The witness is only prose.".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/nsplit.rs:ExclusionClass::of_excluded; nsplit.rs:witness_rows".to_string(),
+        ],
+        vec![
+            "R3-exclusion-parse".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/nsplit.rs:ExclusionClass::of_excluded".to_string(),
+            "TraceFailure::detail(): String (prose)".to_string(),
+            "ExclusionClass::{TraceCrossed,Singular,Coincident,Disconnected,CarrierRefused}".to_string(),
+            "unambiguous typed kind (the parse is substring matching on prose; a detail containing several labels picks the first branch); cell domain; pair ids".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/nsplit.rs:witness_rows -> incomplete_cover".to_string(),
+        ],
+        vec![
+            "R3-refusal-fragments".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/nsplit.rs:nary_split / check_r3_identities / incomplete_cover / r3_contract_cause".to_string(),
+            "IntersectionCover (excluded/singular/regular) + LeafSolid".to_string(),
+            "Result<Fragments, Cause>: Fragments::with_cover; Cause::Local{Evidence{predicate, causes}, leaves:[(NodeId, Option<AuthoredFaceId>)]}".to_string(),
+            "structured per-cell rows (the refusal cause rows are formatted prose strings); the cell/domain key and the typed failure kind are not carried into the carrier".to_string(),
+            "truck123d/src/realize/mod.rs:realize_csg_uncached stage(Stage::R3,...)".to_string(),
+        ],
+        vec![
+            "R3-graded-vs-refused".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/nsplit.rs:nary_split (grade() read)".to_string(),
+            "ExcludedLeaf::grade(): Option<P2Grade>".to_string(),
+            "Fragment::certified / Fragment::graded (consumed fragments)".to_string(),
+            "an ungraded exclusion is refused; the refusal names only the ungraded remainder (witness_rows skips graded cells). The grade's provenance (band producer, measure) does not cross into the refusal.".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/nsplit.rs:witness_rows".to_string(),
+        ],
+        vec![
+            "R4-signature-cycle".to_string(),
+            "vendor/truck/truck-shapeops/src/boolean/nclassify.rs:nary_classify / nary_conflict_census".to_string(),
+            "Fragments (fragment order, geometry edges/ids) + LeafSolid".to_string(),
+            "Signatures (side signatures); ConflictCensus{ConflictSite{left,right,cells,bit labels,left_root,right_root,paths}, labels, alternate_labels}".to_string(),
+            "the seed rule and its enclosure origin (which seed, which disjoint-enclosure answer); the witness kind; the pair/arc provenance of the conflicting 1-cell. The conflict site carries ids and labels only.".to_string(),
+            "truck123d/src/realize/mod.rs:realize_csg_uncached stage(Stage::R4,...); measurement reads ConflictCensus".to_string(),
+        ],
+    ];
+    csv(
+        &[
+            "fact",
+            "producer_site",
+            "input_type",
+            "output_type",
+            "lost",
+            "consumer_site",
+        ],
+        &rows,
+    )
+}
+
+fn disposition_counts(rows: &[RowMeasurement]) -> BTreeMap<String, usize> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for cell in rows.iter().flat_map(|row| &row.cells) {
+        *counts
+            .entry(cell.verified_disposition.clone())
+            .or_insert(0) += 1;
+    }
+    counts
+}
+
+fn count_kind(rows: &[RowMeasurement], kind: &str) -> usize {
+    rows.iter()
+        .flat_map(|row| &row.cells)
+        .filter(|cell| cell.kind == kind)
+        .count()
+}
+
+fn row_count(rows: &[RowMeasurement], name: &str) -> usize {
+    rows.iter()
+        .find(|row| row.name == name)
+        .map(|row| {
+            row.cells
+                .iter()
+                .filter(|cell| cell.kind == "excluded" && cell.grade == "none")
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------
+// CENSUS-1 diff.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct CsvRecord {
+    fields: BTreeMap<String, String>,
+}
+
+fn parse_csv(text: &str) -> Vec<CsvRecord> {
+    let mut lines = text.lines();
+    let Some(header_line) = lines.next() else {
+        return Vec::new();
+    };
+    let header = split_csv_line(header_line);
+    let mut records = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let values = split_csv_line(line);
+        let mut fields = BTreeMap::new();
+        for (index, name) in header.iter().enumerate() {
+            fields.insert(name.clone(), values.get(index).cloned().unwrap_or_default());
+        }
+        records.push(CsvRecord { fields });
+    }
+    records
+}
+
+fn split_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' if quoted => {
+                if chars.peek() == Some(&'"') {
+                    current.push('"');
+                    chars.next();
+                } else {
+                    quoted = false;
+                }
+            }
+            '"' => quoted = true,
+            ',' if !quoted => {
+                fields.push(current.clone());
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    fields.push(current);
+    fields
+}
+
+fn disposition_map(label: &str) -> &'static str {
+    match label {
+        "cover_whole" => "cover_proven",
+        "need_arc" => "contact_requires_arc",
+        "contact_search" => "search_budget",
+        "identity" => "identity",
+        _ if label.starts_with("unknown:") => "unknown",
+        _ => "unknown",
+    }
+}
+
+fn census1_diff(rows: &[RowMeasurement]) -> Value {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("loop")
+        .join("geomap")
+        .join("census1")
+        .join("cells.csv");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return json!({"available": false, "path": path.display().to_string()});
+    };
+    let census = parse_csv(&text);
+    let mut census_by_key: BTreeMap<(String, String, String), String> = BTreeMap::new();
+    for record in &census {
+        let key = (
+            record.fields.get("row").cloned().unwrap_or_default(),
+            record.fields.get("leaf").cloned().unwrap_or_default(),
+            record.fields.get("face").cloned().unwrap_or_default(),
+        );
+        census_by_key.insert(
+            key,
+            record
+                .fields
+                .get("proposed_disposition")
+                .cloned()
+                .unwrap_or_default(),
+        );
+    }
+    let mut flow_by_key: BTreeMap<(String, String, String), (&str, &str)> = BTreeMap::new();
+    for cell in rows.iter().flat_map(|row| &row.cells) {
+        if cell.kind == "unpaired_cell" {
+            continue;
+        }
+        flow_by_key.insert(
+            (cell.row.clone(), cell.leaf.to_string(), cell.face.to_string()),
+            (
+                cell.verified_disposition.as_str(),
+                cell.face_verdict.as_str(),
+            ),
+        );
+    }
+    let mut disagreements = Vec::new();
+    let mut agreements = 0usize;
+    let mut keys: BTreeSet<(String, String, String)> = BTreeSet::new();
+    keys.extend(census_by_key.keys().cloned());
+    keys.extend(flow_by_key.keys().cloned());
+    let mut per_row: BTreeMap<String, usize> = BTreeMap::new();
+    for key in keys {
+        let (row, leaf, face) = key.clone();
+        let census_label = census_by_key.get(&key).cloned();
+        let flow_label = flow_by_key.get(&key).map(|entry| entry.0.to_string());
+        let equivalent = match (&census_label, &flow_label) {
+            (Some(census), Some(flow)) => {
+                disposition_map(census) == disposition_map(flow)
+                    || (census == "identity"
+                        && (flow.starts_with("identity") || flow.starts_with("unknown")))
+            }
+            _ => false,
+        };
+        if equivalent {
+            agreements += 1;
+        } else {
+            *per_row.entry(row.clone()).or_insert(0) += 1;
+            disagreements.push(json!({
+                "row": row,
+                "leaf": leaf,
+                "face": face,
+                "census1": census_label,
+                "flow1": flow_label,
+                "flow1_face_verdict": flow_by_key.get(&key).map(|entry| entry.1),
+            }));
+        }
+    }
+    json!({
+        "available": true,
+        "path": path.display().to_string(),
+        "census_rows": census.len(),
+        "agreements": agreements,
+        "disagreements": disagreements,
+        "disagreements_per_row": per_row,
+    })
+}
+
+fn row_summary(row: &RowMeasurement) -> Value {
+    let mut dispositions: BTreeMap<String, usize> = BTreeMap::new();
+    for cell in &row.cells {
+        *dispositions
+            .entry(cell.verified_disposition.clone())
+            .or_insert(0) += 1;
+    }
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    for cell in &row.cells {
+        *kinds.entry(cell.kind.clone()).or_insert(0) += 1;
+    }
+    json!({
+        "stage": row.stage,
+        "leaves": row.leaves,
+        "faces_per_leaf": row.faces_per_leaf,
+        "trace_measured": row.trace_measured,
+        "excluded": row.excluded_count,
+        "singular": row.singular_count,
+        "graded_excluded": row.graded_count,
+        "cells": row.cells.len(),
+        "kinds": kinds,
+        "face_pairs": row.face_pairs.len(),
+        "unpaired": row.unpaired.len(),
+        "cycles": row.cycles.len(),
+        "dispositions": dispositions,
+    })
+}
+
+fn summary_json(rows: &[RowMeasurement], determinism: &Value) -> String {
+    let mut per_row: BTreeMap<String, Value> = BTreeMap::new();
+    for row in rows {
+        per_row.insert(row.name.clone(), row_summary(row));
+    }
+    let dispositions = disposition_counts(rows);
+    let cells_total = rows.iter().map(|row| row.cells.len()).sum::<usize>();
+    let face_pairs_total = rows.iter().map(|row| row.face_pairs.len()).sum::<usize>();
+    let unpaired_total = rows.iter().map(|row| row.unpaired.len()).sum::<usize>();
+    let cycles_total = rows.iter().map(|row| row.cycles.len()).sum::<usize>();
+    let identity_shared = rows
+        .iter()
+        .flat_map(|row| &row.unpaired)
+        .filter(|entry| entry.verified_disposition == "identity_shared")
+        .count();
+    let identity_partnerless = rows
+        .iter()
+        .flat_map(|row| &row.unpaired)
+        .filter(|entry| entry.verified_disposition == "identity_partnerless")
+        .count();
+    let reconciliation = json!({
+        "headrest_shoulder_skin_cells": row_count(rows, "f1/grown/headrest_shoulder_skin"),
+        "mono_downstream_wb_upper_aft_cells": row_count(rows, "f1/mono_downstream/wb_upper_aft"),
+        "track_rod_left_cells": row_count(rows, "f1/track_rod_left"),
+        "engine_cover_sheets_cells": row_count(rows, "f1/engine_cover_sheets"),
+        "engine_cover_core_cells": row_count(rows, "f1/engine_cover_core"),
+        "identity_shared": identity_shared,
+        "unpaired": unpaired_total,
+        "cycles": cycles_total,
+        "census1_denominators": [3, 18, 1, 2, 117, 2, 112, 1],
+    });
+    let value = json!({
+        "schema": "flow1/1",
+        "packet": "FLOW-1",
+        "rows": per_row,
+        "totals": {
+            "rows": rows.len(),
+            "excluded_cells": count_kind(rows, "excluded"),
+            "singular_cells": count_kind(rows, "singular"),
+            "unpaired_cells": count_kind(rows, "unpaired_cell"),
+            "cells_rows": cells_total,
+            "face_pairs": face_pairs_total,
+            "unpaired": unpaired_total,
+            "identity_shared": identity_shared,
+            "identity_partnerless": identity_partnerless,
+            "cycles": cycles_total,
+            "dispositions": dispositions,
+        },
+        "reconciliation": reconciliation,
+        "census1_diff": census1_diff(rows),
+        "determinism": determinism,
+        "notes": {
+            "trace": "the independent per-face trace is forced onto every excluded/singular face and every named unpaired/cycle face; arc_count is measured, not inherited from the R2 pair outcome",
+            "cell_domain": "R2's ExcludedLeaf carries (leaf, face, witness, grade) only; no cell/domain key crosses the cover boundary, so cell-level arc_touches_cell is unknown_no_cell_domain",
+            "enclosure": "same rule as R2: LeafBoundary::face_bbox + inclusive AABB overlap (contact.rs:boxes_touch)",
+            "identity": "identity_shared requires on_shared_authored_edge and a measured partner-face crossing; on_shared_authored_edge is recomputed from boundary loops, partner_has_crossing from the measured trace",
+            "cycle": "cause is graph_internal when both conflicting paths descend from one seed root (a single seed propagated around a cycle), else seed_explained; the public seam exposes no seed override",
+            "coarse": "f1/loft_cut_pair is recorded last and coarse: its cells are listed but section A/C are not enumerated",
+        },
+    });
+    serde_json::to_string_pretty(&value).expect("the summary serializes")
+}
+
+fn report_markdown(rows: &[RowMeasurement], summary: &Value) -> String {
+    let dispositions = disposition_counts(rows);
+    let mut out = String::new();
+    out.push_str("# FLOW-1: the construction pipeline's refusing-cell data flow\n\n");
+    out.push_str("Measurement only. No production code was changed. This report maps, per fact class, what crosses each stage boundary and what is lost, and it states the verified disposition population.\n\n");
+    out.push_str("## Population\n\n");
+    out.push_str("| row | stage | leaves | excluded | singular | graded | cells | face pairs | unpaired | cycles | trace |\n");
+    out.push_str("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
+    for row in rows {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            row.name,
+            row.stage,
+            row.leaves,
+            row.excluded_count,
+            row.singular_count,
+            row.graded_count,
+            row.cells.len(),
+            row.face_pairs.len(),
+            row.unpaired.len(),
+            row.cycles.len(),
+            row.trace_measured
+        ));
+    }
+    out.push_str("\n## Verified dispositions\n\n");
+    out.push_str("| disposition | count |\n|---|---:|\n");
+    for (label, count) in &dispositions {
+        out.push_str(&format!("| {label} | {count} |\n"));
+    }
+    out.push_str("\nEvery disposition cites a positive proof:\n\n");
+    out.push_str("- `cover_proven`: every other-leaf `(F,G)` pair is `Refused` or `enclosure_disjoint` (R2's own inclusive AABB rule). Any `Unresolved` or `absent_unproven` disqualifies.\n");
+    out.push_str("- `contact_requires_arc`: at least one `Certified` pair and a measured empty independent face trace. The arc is missing on the face, so this is an arc-production gap, not a cover gap.\n");
+    out.push_str("- `search_budget`: no `Certified` pair and at least one `Unresolved` pair as the first failing fact.\n");
+    out.push_str("- `identity_shared`: the 1-cell is on a shared authored edge and the measured trace of the partner face crosses it.\n");
+    out.push_str("- `identity_partnerless`: the 1-cell is not on a shared authored edge and the partner face has no measured crossing.\n");
+    out.push_str("- `unknown:<reason>`: the map is incomplete for that cell; the reason is in `cells.csv`.\n\n");
+    out.push_str("## Data-flow map\n\n");
+    out.push_str("| fact | producer | input | output | lost | consumer |\n|---|---|---|---|---|---|\n");
+    out.push_str("| R2 pair outcome | `contact.rs:nary_contact` / `pair_outcome` | `LeafSolid` faces + `face_bbox` | `Contacts::pairs()`: typed `FacePairContact` | none for the pairs; absence is a broadphase fact, not a no-contact proof | `nary.rs:Contacts::pairs`; R3/R4 read the cover |\n");
+    out.push_str("| R2 cover exclusion | `contact.rs:certify_cell` / `cell_trace_deferred` / `cell_coincident` / `cell_disconnected` | `(leaf, face)` + `TraceFailure` | `ExcludedLeaf {leaf, face, witness, grade}` | **cell/domain key**, typed failure kind, producing pair ids; the witness is prose | `nsplit.rs:ExclusionClass::of_excluded` |\n");
+    out.push_str("| R3 exclusion parse | `nsplit.rs:ExclusionClass::of_excluded` | `TraceFailure::detail()` prose | `ExclusionClass` (5 variants) | unambiguous typed kind (substring parse), cell domain, pair ids | `nsplit.rs:witness_rows` |\n");
+    out.push_str("| R3 refusal / fragments | `nsplit.rs:nary_split` / `check_r3_identities` / `incomplete_cover` | cover + leaves | `Result<Fragments, Cause>` | structured per-cell rows (cause rows are prose), cell domain | `realize/mod.rs:realize_csg_uncached` |\n");
+    out.push_str("| R4 signature / cycle | `nclassify.rs:nary_classify` / `nary_conflict_census` | fragments + leaves | `Signatures` / `ConflictCensus` | seed rule/origin, witness kind, pair/arc provenance of the conflicting 1-cell | `realize/mod.rs` R4; measurement |\n\n");
+    out.push_str("## What a downstream packet must add\n\n");
+    out.push_str("- **A typed failure kind and a cell/domain key at the cover boundary.** `ExcludedLeaf` carries only `(leaf, face, prose, grade)`. Both R3 and this census parse the prose. Any packet that must decide a cell (not a whole face) needs a typed `TraceFailure` kind and a carried domain box/seed on `ExcludedLeaf`.\n");
+    out.push_str("- **An arc producer for `contact_requires_arc`.** These cells have certified contact and a measured empty face trace. The missing datum is the trace-segment carrier on the cell, not a cover proof.\n");
+    out.push_str("- **A shared-edge propagation for `identity_shared`.** The 1-cell identity is on a shared authored edge with a measured partner crossing; the pipeline's R3 incidence check still sees it as unpaired because the partner face is not in the same fragment set.\n");
+    out.push_str("- **A seed-origin record for R4 cycles.** `ConflictCensus` names the conflicting 1-cell and the two roots, but not the seed rule (arc-side vs enclosure) or the enclosure answer that chose each root.\n");
+    out.push_str("\n## CENSUS-1 diff\n\n");
+    let diff = summary
+        .get("census1_diff")
+        .cloned()
+        .unwrap_or(Value::Null);
+    out.push_str(&format!("```json\n{}\n```\n", serde_json::to_string_pretty(&diff).expect("diff serializes")));
+    out.push_str("\n## Determinism\n\n");
+    out.push_str(&format!(
+        "```json\n{}\n```\n",
+        serde_json::to_string_pretty(
+            &summary.get("determinism").cloned().unwrap_or(Value::Null),
+        )
+        .expect("determinism serializes")
+    ));
+    out
+}
+
+fn write_outputs(rows: &[RowMeasurement], determinism: &Value) -> Vec<PathBuf> {
+    let dir = output_dir();
+    std::fs::create_dir_all(&dir).expect("the flow1 output directory exists");
+    let faces = faces_csv(rows);
+    let cells = cells_csv(rows);
+    let unpaired = unpaired_csv(rows);
+    let cycles = cycles_csv(rows);
+    let provenance = provenance_csv();
+    let summary = summary_json(rows, determinism);
+    let parsed: Value = serde_json::from_str(&summary).expect("the summary is valid JSON");
+    let report = report_markdown(rows, &parsed);
+    let paths = vec![
+        dir.join("faces.csv"),
+        dir.join("cells.csv"),
+        dir.join("unpaired.csv"),
+        dir.join("cycles.csv"),
+        dir.join("provenance.csv"),
+        dir.join("summary.json"),
+        dir.join("REPORT.md"),
+    ];
+    let contents = vec![
+        faces, cells, unpaired, cycles, provenance, summary, report,
+    ];
+    for (path, body) in paths.iter().zip(contents.iter()) {
+        std::fs::write(path, body).expect("the flow1 artifact writes");
+    }
+    paths
+}
+
+fn check_reconciliation(rows: &[RowMeasurement]) -> Result<(), String> {
+    let cases: [(&str, usize); 8] = [
+        ("f1/grown/headrest_shoulder_skin", 3),
+        ("f1/mono_downstream/wb_upper_aft", 18),
+        ("f1/track_rod_left", 1),
+        ("f1/engine_cover_sheets", 2),
+        ("f1/engine_cover_core", 117),
+        ("f1/grown/rim_bead_skin", 0),
+        ("f1/ladder/02_rim_bead", 0),
+        ("f1/loft_cut_pair", 272),
+    ];
+    for (row, expected) in cases {
+        let got = row_count(rows, row);
+        if got != expected {
+            return Err(format!(
+                "FLOW-1 STOP: {row} excluded cells = {got}, CENSUS-1 says {expected}"
+            ));
+        }
+    }
+    let identity_shared = rows
+        .iter()
+        .flat_map(|row| &row.unpaired)
+        .filter(|entry| entry.verified_disposition == "identity_shared")
+        .count();
+    if identity_shared != 2 {
+        return Err(format!(
+            "FLOW-1 STOP: identity_shared = {identity_shared}, CENSUS-1 says 2"
+        ));
+    }
+    let unpaired: usize = rows.iter().map(|row| row.unpaired.len()).sum();
+    if unpaired != 112 {
+        return Err(format!(
+            "FLOW-1 STOP: unpaired = {unpaired}, CENSUS-1 says 112"
+        ));
+    }
+    let cycles: usize = rows.iter().map(|row| row.cycles.len()).sum();
+    if cycles != 1 {
+        return Err(format!(
+            "FLOW-1 STOP: cycles = {cycles}, CENSUS-1 says 1"
+        ));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Tests.
+// ---------------------------------------------------------------------------
+
+fn emit_measurements(rows: &[RowMeasurement]) -> (String, String, String, String, String, String) {
+    (
+        cells_csv(rows),
+        faces_csv(rows),
+        unpaired_csv(rows),
+        cycles_csv(rows),
+        summary_json(rows, &json!({"status": "subset"})),
+        report_markdown(
+            rows,
+            &serde_json::from_str(&summary_json(rows, &json!({"status": "subset"})))
+                .expect("subset summary parses"),
+        ),
+    )
+}
+
+fn determinism_check() -> Result<Value, String> {
+    let names = ["f1/grown/rim_bead_skin", "f1/track_rod_left"];
+    let specs: Vec<RowSpec> = population()
+        .into_iter()
+        .filter(|spec| names.contains(&spec.name))
+        .collect();
+    let first = measure_specs(specs.clone())?;
+    let again = measure_specs(specs)?;
+    let first_emit = emit_measurements(&first);
+    let again_emit = emit_measurements(&again);
+    let mut matches = Vec::new();
+    let artifacts = [
+        "cells.csv",
+        "faces.csv",
+        "unpaired.csv",
+        "cycles.csv",
+        "summary.json",
+        "REPORT.md",
+    ];
+    for index in 0..artifacts.len() {
+        let equal = first_emit.0 == again_emit.0
+            && first_emit.1 == again_emit.1
+            && first_emit.2 == again_emit.2
+            && first_emit.3 == again_emit.3
+            && first_emit.4 == again_emit.4
+            && first_emit.5 == again_emit.5;
+        matches.push((artifacts[index], equal));
+    }
+    let identical = matches.iter().all(|(_, equal)| *equal);
+    let result = json!({
+        "rows": names,
+        "byte_identical": identical,
+        "artifacts": matches
+            .iter()
+            .map(|(name, equal)| json!({"artifact": name, "identical": equal}))
+            .collect::<Vec<_>>(),
+    });
+    if identical {
+        Ok(result)
+    } else {
+        Err(format!("two runs disagree: {result}"))
+    }
+}
+
+#[test]
+#[ignore = "measurement tier: emits loop/geomap/flow1"]
+fn flow1_measure() {
+    let rows = measure().expect("the population reaches the measurement");
+    let determinism = if std::env::var("FLOW1_ONLY").is_ok() {
+        json!({"status": "skipped_for_subset"})
+    } else {
+        determinism_check().expect("two runs of two rows are byte-identical")
+    };
+    let paths = write_outputs(&rows, &determinism);
+    for path in &paths {
+        eprintln!("FLOW-1 wrote {}", path.display());
+    }
+    if std::env::var("FLOW1_ONLY").is_err() {
+        if let Err(message) = check_reconciliation(&rows) {
+            panic!("{message}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "measurement tier: two full runs of two rows"]
+fn flow1_determinism_two_rows() {
+    let result = determinism_check().expect("two runs of two rows are byte-identical");
+    eprintln!("FLOW-1 determinism {result}");
+}
+
+#[test]
+fn the_enclosure_rule_is_the_r2_inclusive_aabb() {
+    // H-3: synthetic unit boxes, not model coordinates.
+    let a = [[0.0_f64, 0.0, 0.0], [1.0, 1.0, 1.0]]; // H-3
+    let b = [[1.0_f64, 0.0, 0.0], [2.0, 1.0, 1.0]]; // H-3
+    let c = [[1.0_f64 + 1.0e-9, 0.0, 0.0], [2.0, 1.0, 1.0]]; // H-3
+    assert!(boxes_touch(a, b), "touching on the x face counts");
+    assert!(!boxes_touch(a, c), "a positive gap is disjoint");
+}

@@ -1,0 +1,1 @@
+row,kind,leaf,face,grade,witness_stage,witness_detail,parsed_class,cell_domain,arc_count,arc_measured,per_face_residuals,has_arc,arc_touches_cell,face_verdict,pair_certified,pair_unresolved,pair_refused,pair_absent_disjoint,pair_absent_touch,pair_not_computable,verified_disposition,proof_note
