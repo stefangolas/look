@@ -17,8 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use truck_base::cgmath64::{InnerSpace, Point3, Vector3, Vector4};
 use truck_geometry::prelude::{
-    BSplineSurface, KnotVec, NurbsSurface, ParametricSurface, ParametricSurface3D,
-    SearchNearestParameter,
+    BSplineSurface, KnotVec, NurbsSurface, ParametricSurface, SearchNearestParameter,
 };
 
 use super::contact::{nary_contact, upgrade_contacts};
@@ -147,6 +146,7 @@ impl Json {
         }
     }
 
+    #[cfg(test)]
     fn as_bool(&self) -> Option<bool> {
         match self {
             Json::Bool(value) => Some(*value),
@@ -690,7 +690,7 @@ fn face_kind(face: &LeafFace) -> &'static str {
     }
 }
 
-fn face_uv(boundary: &super::nary::LeafBoundary, face: &LeafFace) -> Option<Vec<[f64; 2]>> {
+fn face_uv(boundary: &LeafBoundary, face: &LeafFace) -> Option<Vec<[f64; 2]>> {
     if let Some(net) = face.net() {
         return Some(net.loop_uv().to_vec());
     }
@@ -761,11 +761,7 @@ fn segments_intersect(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> boo
     (d1 * d2 < 0.0) && (d3 * d4 < 0.0)
 }
 
-fn bbox_net_excess(
-    boundary: &super::nary::LeafBoundary,
-    face: &LeafFace,
-    _bbox: [[f64; 3]; 2],
-) -> Option<f64> {
+fn bbox_net_excess(boundary: &LeafBoundary, face: &LeafFace, _bbox: [[f64; 3]; 2]) -> Option<f64> {
     let net = face.net()?;
     let mut corner_lo = [f64::INFINITY; 3];
     let mut corner_hi = [f64::NEG_INFINITY; 3];
@@ -2567,7 +2563,7 @@ fn ray_surface_hits(
     surface: &NurbsSurface<Vector4>,
     bounds: [[f64; 3]; 2],
 ) -> usize {
-    let Some((mut enter, mut exit)) = ray_box(origin, direction, bounds) else {
+    let Some((mut enter, exit)) = ray_box(origin, direction, bounds) else {
         return 0;
     };
     if enter < 0.0 {
@@ -6916,7 +6912,7 @@ fn l4_section(
             let end_partner = (end.partner_leaf, end.partner_face);
             let mut partner = end_partner;
             let mut own_uv = end.uv;
-            let mut direction = {
+            let direction = {
                 let opposite = if slot == 0 {
                     row.ends.get(1)
                 } else {

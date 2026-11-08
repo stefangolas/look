@@ -36,436 +36,6 @@ line = 1384
 reason = "silent_loss"
 
 [[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 533
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 1456
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 1902
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 1905
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2247
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2250
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2278
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2281
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2956
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 704
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 829
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1018
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1124
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1349
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1415
-reason = "semantic_default"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1556
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1615
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1654
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1664
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1669
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1672
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1679
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 1858
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2002
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2005
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2009
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2015
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2072
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2182
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2248
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2334
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2338
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2342
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2355
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2358
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2361
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2472
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2478
-reason = "semantic_default"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2492
-reason = "semantic_default"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2498
-reason = "semantic_default"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2526
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2560
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2660
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 2922
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3077
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3135
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3140
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3462
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3463
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3517
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3520
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3639
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3690
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3744
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3852
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3853
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3864
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3867
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3909
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3944
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3947
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 3965
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4286
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4287
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4298
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4317
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4345
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4348
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4397
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4401
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4434
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4435
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4437
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4440
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4447
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4513
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4517
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4589
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4696
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4702
-reason = "semantic_default"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4708
-reason = "semantic_default"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4711
-reason = "semantic_default"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4725
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4775
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4823
-reason = "silent_loss"
-
-[[failopen]]
-file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
-line = 4873
-reason = "silent_loss"
-
-[[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/float_trace.rs"
 line = 886
 reason = "silent_loss"
@@ -830,3 +400,377 @@ file = "vendor/truck/truck-shapeops/src/boolean/seed_float.rs"
 line = 214
 reason = "silent_loss"
 
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+line = 533
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+line = 1456
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+line = 1901
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+line = 1904
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+line = 2245
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+line = 2248
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+line = 2276
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+line = 2279
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+line = 2954
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 667
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 764
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1016
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1160
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1163
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1167
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1173
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1230
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1340
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1406
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1492
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1496
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1500
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1513
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1516
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1519
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1630
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1636
+reason = "semantic_default"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1650
+reason = "semantic_default"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1656
+reason = "semantic_default"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1684
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1718
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 1818
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2080
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2235
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2293
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2298
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2620
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2621
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2675
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2678
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2797
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2848
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 2902
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3010
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3011
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3022
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3025
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3067
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3102
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3105
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3123
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3444
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3445
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3456
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3475
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3503
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3506
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3555
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3559
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3592
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3593
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3595
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3598
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3605
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3671
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3675
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3747
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3854
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3860
+reason = "semantic_default"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3866
+reason = "semantic_default"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3869
+reason = "semantic_default"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3883
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3933
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 3981
+reason = "silent_loss"
+
+[[failopen]]
+file = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+line = 4031
+reason = "silent_loss"

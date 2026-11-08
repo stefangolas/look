@@ -27,35 +27,35 @@
       "entity": "V",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "nearest_boundary_point",
-      "line": 767,
+      "line": 730,
       "mechanism": "nearest_search"
     },
     {
       "entity": "DcelV",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "find_dcel_vertex",
-      "line": 1783,
+      "line": 941,
       "mechanism": "nearest_search+tolerance_match"
     },
     {
       "entity": "Seed",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "seed_identities",
-      "line": 1839,
+      "line": 997,
       "mechanism": "nearest_search+tolerance_match"
     },
     {
       "entity": "V",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "cell_vertex_key",
-      "line": 2372,
+      "line": 1530,
       "mechanism": "to_bits_key"
     },
     {
       "entity": "Other",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "gm4_identity_audit",
-      "line": 4266,
+      "line": 3424,
       "mechanism": "to_bits_key+nearest_search+tolerance_match"
     }
   ],

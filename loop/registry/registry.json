@@ -524,7 +524,6 @@
   "entities": {
     "Arc": {
       "arcs": [
-        "boolean/float_cover.rs::ChainOutcome::arcs",
         "boolean/float_trace.rs::TraceOutcome::arcs",
         "boolean/face_arrangement.rs::FaceArrangementCertificate::arcs",
         "boolean/face_arrangement.rs::ArrangementInput::arcs"
@@ -532,17 +531,8 @@
       "canonical": [
         "boolean/float_cover.rs::FaceArc::canonical"
       ],
-      "cell": [
-        "boolean/float_cover.rs::MarchPointIndex::cell"
-      ],
       "certified_arcs": [
         "boolean/float_cover.rs::certified_arcs()"
-      ],
-      "chain_face_arcs": [
-        "boolean/float_cover.rs::chain_face_arcs()"
-      ],
-      "chained": [
-        "boolean/float_cover.rs::MarchChain::chained"
       ],
       "dedup_face_arc": [
         "boolean/float_cover.rs::dedup_face_arc()"
@@ -563,9 +553,6 @@
       "footprint": [
         "boolean/face_arrangement.rs::ArcCertificate::footprint"
       ],
-      "grid": [
-        "boolean/float_cover.rs::MarchPointIndex::grid"
-      ],
       "ids": [
         "boolean/float_cover.rs::FaceArc::ids"
       ],
@@ -576,9 +563,6 @@
       "make_arc": [
         "boolean/face_arrangement.rs::tests::make_arc()"
       ],
-      "march_face_arcs": [
-        "boolean/float_cover.rs::march_face_arcs()"
-      ],
       "march_max_eta": [
         "boolean/float_cover.rs::FloatCoverReport::march_max_eta"
       ],
@@ -588,9 +572,6 @@
       "polyline": [
         "boolean/face_arrangement.rs::ArcSegmentCertificate::from",
         "boolean/face_arrangement.rs::ArcSegmentCertificate::to"
-      ],
-      "residuals": [
-        "boolean/float_cover.rs::MarchChain::residuals"
       ],
       "segments": [
         "boolean/face_arrangement.rs::ArcCertificate::segments"
@@ -1211,9 +1192,6 @@
       "cyclic_order": [
         "boolean/face_arrangement.rs::CrossingCertificate::cyclic_order"
       ],
-      "dangling": [
-        "boolean/float_cover.rs::ChainOutcome::dangling"
-      ],
       "dart_angle": [
         "boolean/face_arrangement.rs::dart_angle()"
       ],
@@ -1289,18 +1267,12 @@
       "emit_intersection_cover": [
         "boolean/face_arrangement.rs::FaceArrangementCertificate::emit_intersection_cover()"
       ],
-      "empty_copy": [
-        "boolean/float_cover.rs::empty_copy()"
-      ],
       "enclose": [
         "boolean/nary.rs::Carrier::enclose()"
       ],
       "enclosure": [
         "boolean/nary.rs::TraceLink::enclosure",
         "boolean/nary.rs::TraceLink::enclosure()"
-      ],
-      "end_direction": [
-        "boolean/float_cover.rs::end_direction()"
       ],
       "eval": [
         "boolean/nary.rs::Carrier::eval()"
@@ -1465,21 +1437,12 @@
       "max_eta": [
         "boolean/float_trace.rs::TraceReport::max_eta"
       ],
-      "max_interior": [
-        "boolean/float_cover.rs::ChainOutcome::max_interior"
-      ],
       "max_interior_distance": [
         "boolean/float_cover.rs::FloatCoverReport::max_interior_distance"
-      ],
-      "max_joined": [
-        "boolean/float_cover.rs::ChainOutcome::max_joined"
       ],
       "max_joined_distance": [
         "boolean/float_cover.rs::FloatPairRecord::max_joined_distance",
         "boolean/float_cover.rs::FloatCoverReport::max_joined_distance"
-      ],
-      "max_owntrimfar": [
-        "boolean/float_cover.rs::ChainOutcome::max_owntrimfar"
       ],
       "max_owntrimfar_distance": [
         "boolean/float_cover.rs::FloatCoverReport::max_owntrimfar_distance"
@@ -1515,15 +1478,6 @@
       "null4": [
         "boolean/float_trace.rs::null4()"
       ],
-      "other_distance": [
-        "boolean/float_cover.rs::EndpointClass::other_distance"
-      ],
-      "own_distance": [
-        "boolean/float_cover.rs::EndpointClass::own_distance"
-      ],
-      "own_target": [
-        "boolean/float_cover.rs::EndpointClass::own_target"
-      ],
       "pairs": [
         "boolean/float_cover.rs::FloatCoverOutcome::pairs",
         "boolean/face_arrangement.rs::MergedFaceArrangement::pairs",
@@ -1531,9 +1485,6 @@
       ],
       "parameter_tangent": [
         "boolean/float_trace.rs::parameter_tangent()"
-      ],
-      "partner_distance": [
-        "boolean/float_cover.rs::EndpointClass::partner_distance"
       ],
       "per_face": [
         "boolean/float_trace.rs::TraceOutcome::per_face"
@@ -1548,9 +1499,6 @@
       ],
       "point3": [
         "boolean/float_trace.rs::point3()"
-      ],
-      "point_distance": [
-        "boolean/float_cover.rs::point_distance()"
       ],
       "polygon": [
         "boolean/float_cover.rs::FaceTrim::polygon"
@@ -1615,8 +1563,7 @@
         "boolean/nary.rs::ParameterizedRootWitness::residual()"
       ],
       "residuals": [
-        "boolean/float_cover.rs::FloatFaceOutcome::residuals",
-        "boolean/float_cover.rs::ChainOutcome::residuals"
+        "boolean/float_cover.rs::FloatFaceOutcome::residuals"
       ],
       "resolve_pair_arrangement": [
         "boolean/face_arrangement.rs::resolve_pair_arrangement()"
@@ -1639,17 +1586,11 @@
       "segment_parameter": [
         "boolean/face_arrangement.rs::segment_parameter()"
       ],
-      "segments": [
-        "boolean/float_cover.rs::FaceTrim::segments"
-      ],
       "shared": [
         "boolean/nary.rs::PairingRecord::shared"
       ],
       "shared_enclosure": [
         "boolean/nary.rs::PairingRecord::shared_enclosure()"
-      ],
-      "shortest_end_distance": [
-        "boolean/float_cover.rs::shortest_end_distance()"
       ],
       "slit_chains": [
         "boolean/float_cover.rs::slit_chains()"
@@ -1712,9 +1653,6 @@
       "trim": [
         "boolean/float_trace.rs::FaceData::trim"
       ],
-      "trim_nearest": [
-        "boolean/float_cover.rs::trim_nearest()"
-      ],
       "uncertified_measure": [
         "boolean/nary.rs::GradeCensus::uncertified_measure",
         "boolean/nary.rs::GradeCensus::uncertified_measure()"
@@ -1726,8 +1664,6 @@
         "boolean/float_cover.rs::tests::unit_surface()"
       ],
       "uv": [
-        "boolean/float_cover.rs::RawEnd::uv",
-        "boolean/float_cover.rs::ChainDanglingEnd::uv",
         "boolean/float_cover.rs::Gm4IdentityDrop::uv"
       ],
       "uv_left": [
@@ -1870,9 +1806,6 @@
     "V": {
       "canonical_points": [
         "boolean/face_arrangement.rs::canonical_points()"
-      ],
-      "classify_endpoints": [
-        "boolean/float_cover.rs::classify_endpoints()"
       ],
       "cycle_points": [
         "boolean/face_arrangement.rs::cycle_points()"
@@ -2081,311 +2014,267 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 704
+      "line": 667
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 829
+      "line": 764
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1018
+      "line": 1016
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1124
+      "line": 1160
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1349
+      "line": 1163
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1415
+      "line": 1167
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1556
+      "line": 1173
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1615
+      "line": 1230
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1654
+      "line": 1340
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1664
+      "line": 1406
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1669
+      "line": 1492
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1672
+      "line": 1496
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1679
+      "line": 1500
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1858
+      "line": 1513
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2002
+      "line": 1516
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2005
+      "line": 1519
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2009
+      "line": 1630
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2015
+      "line": 1636
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2072
+      "line": 1650
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2182
+      "line": 1656
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2248
+      "line": 1684
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2334
+      "line": 1718
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2338
+      "line": 1818
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2342
+      "line": 2080
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2355
+      "line": 2235
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2358
+      "line": 2293
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2361
+      "line": 2298
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2472
+      "line": 2620
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2478
+      "line": 2621
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2492
+      "line": 2675
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2498
+      "line": 2678
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2526
+      "line": 2797
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2560
+      "line": 2848
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2660
+      "line": 2902
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2922
+      "line": 3010
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3077
+      "line": 3011
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3135
+      "line": 3022
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3140
+      "line": 3025
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3462
+      "line": 3067
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3463
+      "line": 3102
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3517
+      "line": 3105
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3520
+      "line": 3123
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3639
+      "line": 3444
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3690
+      "line": 3445
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3744
+      "line": 3456
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3852
+      "line": 3475
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3853
+      "line": 3503
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3864
+      "line": 3506
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3867
+      "line": 3555
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3909
+      "line": 3559
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3944
+      "line": 3592
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3947
+      "line": 3593
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3965
+      "line": 3595
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4286
+      "line": 3598
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4287
+      "line": 3605
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4298
+      "line": 3671
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4317
+      "line": 3675
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4345
+      "line": 3747
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4348
+      "line": 3854
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4397
+      "line": 3860
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4401
+      "line": 3866
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4434
+      "line": 3869
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4435
+      "line": 3883
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4437
+      "line": 3933
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4440
+      "line": 3981
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4447
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4513
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4517
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4589
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4696
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4702
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4708
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4711
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4725
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4775
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4823
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4873
+      "line": 4031
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
@@ -2477,31 +2366,31 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 1902
+      "line": 1901
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 1905
+      "line": 1904
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2247
+      "line": 2245
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2250
+      "line": 2248
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2278
+      "line": 2276
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2281
+      "line": 2279
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2956
+      "line": 2954
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
@@ -5398,12 +5287,6 @@
       "type": "Result < NurbsSurface < Vector4 > , String >"
     },
     {
-      "geometric": false,
-      "path": "boolean/float_cover.rs::mesh_face()",
-      "tag": null,
-      "type": "Result < PolygonMesh , String >"
-    },
-    {
       "geometric": true,
       "path": "boolean/float_cover.rs::surface_point()",
       "tag": "@rep(entity=Other, form=surface_point, role=authoritative)",
@@ -5434,12 +5317,6 @@
       "type": "[f64 ; 2]"
     },
     {
-      "geometric": false,
-      "path": "boolean/float_cover.rs::project_curve()",
-      "tag": null,
-      "type": "(UvPolyline , UvPolyline)"
-    },
-    {
       "geometric": true,
       "path": "boolean/float_cover.rs::certified_arcs()",
       "tag": "@rep(entity=Arc, form=certified_arcs, role=authoritative)",
@@ -5462,96 +5339,6 @@
       "path": "boolean/float_cover.rs::in_trim_polygon()",
       "tag": null,
       "type": "bool"
-    },
-    {
-      "geometric": true,
-      "path": "boolean/float_cover.rs::trim_nearest()",
-      "tag": "@rep(entity=Other, form=trim_nearest, role=authoritative)",
-      "type": "Option < (f64 , [f64 ; 2]) >"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/float_cover.rs::DanglingClass::label()",
-      "tag": null,
-      "type": "& 'static str"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/float_cover.rs::DanglingCounts::total()",
-      "tag": null,
-      "type": "usize"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/float_cover.rs::DanglingCounts::line()",
-      "tag": null,
-      "type": "String"
-    },
-    {
-      "geometric": true,
-      "path": "boolean/float_cover.rs::classify_endpoints()",
-      "tag": "@rep(entity=V, form=classify_endpoints, role=authoritative)",
-      "type": "Vec < EndpointClass >"
-    },
-    {
-      "geometric": true,
-      "path": "boolean/float_cover.rs::empty_copy()",
-      "tag": "@rep(entity=Other, form=empty_copy, role=authoritative)",
-      "type": "EndpointClass"
-    },
-    {
-      "geometric": true,
-      "path": "boolean/float_cover.rs::chain_face_arcs()",
-      "tag": "@rep(entity=Arc, form=chain_face_arcs, role=authoritative)",
-      "type": "ChainOutcome"
-    },
-    {
-      "geometric": true,
-      "path": "boolean/float_cover.rs::shortest_end_distance()",
-      "tag": "@rep(entity=Other, form=shortest_end_distance, role=authoritative)",
-      "type": "Option < f64 >"
-    },
-    {
-      "geometric": true,
-      "path": "boolean/float_cover.rs::point_distance()",
-      "tag": "@rep(entity=Other, form=point_distance, role=authoritative)",
-      "type": "f64"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/float_cover.rs::domain_contains()",
-      "tag": null,
-      "type": "bool"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/float_cover.rs::MarchPointIndex::new()",
-      "tag": null,
-      "type": "Self"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/float_cover.rs::MarchPointIndex::key()",
-      "tag": null,
-      "type": "(i64 , i64 , i64)"
-    },
-    {
-      "geometric": false,
-      "path": "boolean/float_cover.rs::MarchPointIndex::near()",
-      "tag": null,
-      "type": "bool"
-    },
-    {
-      "geometric": true,
-      "path": "boolean/float_cover.rs::end_direction()",
-      "tag": "@rep(entity=Other, form=end_direction, role=authoritative)",
-      "type": "Option < truck_base :: cgmath64 :: Vector3 >"
-    },
-    {
-      "geometric": true,
-      "path": "boolean/float_cover.rs::march_face_arcs()",
-      "tag": "@rep(entity=Arc, form=march_face_arcs, role=authoritative)",
-      "type": "MarchChain"
     },
     {
       "geometric": false,
@@ -9238,13 +9025,6 @@
       "fields": [
         {
           "geometric": false,
-          "name": "run",
-          "path": "boolean/float_cover.rs::RawArc::run",
-          "tag": null,
-          "type": "usize"
-        },
-        {
-          "geometric": false,
           "name": "pair",
           "path": "boolean/float_cover.rs::RawArc::pair",
           "tag": null,
@@ -9256,13 +9036,6 @@
           "path": "boolean/float_cover.rs::RawArc::points",
           "tag": null,
           "type": "UvPolyline"
-        },
-        {
-          "geometric": false,
-          "name": "certified",
-          "path": "boolean/float_cover.rs::RawArc::certified",
-          "tag": null,
-          "type": "bool"
         }
       ],
       "name": "RawArc",
@@ -9276,318 +9049,10 @@
           "path": "boolean/float_cover.rs::FaceTrim::polygon",
           "tag": "@rep(entity=Other, form=polygon, role=authoritative)",
           "type": "Vec < [f64 ; 2] >"
-        },
-        {
-          "geometric": true,
-          "name": "segments",
-          "path": "boolean/float_cover.rs::FaceTrim::segments",
-          "tag": "@rep(entity=Other, form=segments, role=authoritative)",
-          "type": "Vec < ([f64 ; 2] , [f64 ; 2]) >"
         }
       ],
       "name": "FaceTrim",
       "path": "boolean/float_cover.rs::FaceTrim"
-    },
-    {
-      "fields": [
-        {
-          "geometric": false,
-          "name": "partner_trim",
-          "path": "boolean/float_cover.rs::DanglingCounts::partner_trim",
-          "tag": null,
-          "type": "usize"
-        },
-        {
-          "geometric": false,
-          "name": "other_arc_end",
-          "path": "boolean/float_cover.rs::DanglingCounts::other_arc_end",
-          "tag": null,
-          "type": "usize"
-        },
-        {
-          "geometric": false,
-          "name": "own_trim_far",
-          "path": "boolean/float_cover.rs::DanglingCounts::own_trim_far",
-          "tag": null,
-          "type": "usize"
-        },
-        {
-          "geometric": false,
-          "name": "interior",
-          "path": "boolean/float_cover.rs::DanglingCounts::interior",
-          "tag": null,
-          "type": "usize"
-        }
-      ],
-      "name": "DanglingCounts",
-      "path": "boolean/float_cover.rs::DanglingCounts"
-    },
-    {
-      "fields": [
-        {
-          "geometric": false,
-          "name": "arc",
-          "path": "boolean/float_cover.rs::RawEnd::arc",
-          "tag": null,
-          "type": "usize"
-        },
-        {
-          "geometric": false,
-          "name": "end",
-          "path": "boolean/float_cover.rs::RawEnd::end",
-          "tag": null,
-          "type": "usize"
-        },
-        {
-          "geometric": true,
-          "name": "uv",
-          "path": "boolean/float_cover.rs::RawEnd::uv",
-          "tag": "@rep(entity=Other, form=uv, role=authoritative)",
-          "type": "[f64 ; 2]"
-        }
-      ],
-      "name": "RawEnd",
-      "path": "boolean/float_cover.rs::RawEnd"
-    },
-    {
-      "fields": [
-        {
-          "geometric": true,
-          "name": "own_distance",
-          "path": "boolean/float_cover.rs::EndpointClass::own_distance",
-          "tag": "@rep(entity=Other, form=own_distance, role=authoritative)",
-          "type": "Option < f64 >"
-        },
-        {
-          "geometric": true,
-          "name": "own_target",
-          "path": "boolean/float_cover.rs::EndpointClass::own_target",
-          "tag": "@rep(entity=Other, form=own_target, role=authoritative)",
-          "type": "Option < [f64 ; 2] >"
-        },
-        {
-          "geometric": true,
-          "name": "partner_distance",
-          "path": "boolean/float_cover.rs::EndpointClass::partner_distance",
-          "tag": "@rep(entity=Other, form=partner_distance, role=authoritative)",
-          "type": "Option < f64 >"
-        },
-        {
-          "geometric": true,
-          "name": "other_distance",
-          "path": "boolean/float_cover.rs::EndpointClass::other_distance",
-          "tag": "@rep(entity=Other, form=other_distance, role=authoritative)",
-          "type": "Option < f64 >"
-        },
-        {
-          "geometric": false,
-          "name": "class",
-          "path": "boolean/float_cover.rs::EndpointClass::class",
-          "tag": null,
-          "type": "Option < DanglingClass >"
-        }
-      ],
-      "name": "EndpointClass",
-      "path": "boolean/float_cover.rs::EndpointClass"
-    },
-    {
-      "fields": [
-        {
-          "geometric": false,
-          "name": "arc",
-          "path": "boolean/float_cover.rs::ChainDanglingEnd::arc",
-          "tag": null,
-          "type": "usize"
-        },
-        {
-          "geometric": false,
-          "name": "end",
-          "path": "boolean/float_cover.rs::ChainDanglingEnd::end",
-          "tag": null,
-          "type": "usize"
-        },
-        {
-          "geometric": true,
-          "name": "uv",
-          "path": "boolean/float_cover.rs::ChainDanglingEnd::uv",
-          "tag": "@rep(entity=Other, form=uv, role=authoritative)",
-          "type": "[f64 ; 2]"
-        },
-        {
-          "geometric": false,
-          "name": "class",
-          "path": "boolean/float_cover.rs::ChainDanglingEnd::class",
-          "tag": null,
-          "type": "DanglingClass"
-        }
-      ],
-      "name": "ChainDanglingEnd",
-      "path": "boolean/float_cover.rs::ChainDanglingEnd"
-    },
-    {
-      "fields": [
-        {
-          "geometric": true,
-          "name": "arcs",
-          "path": "boolean/float_cover.rs::ChainOutcome::arcs",
-          "tag": "@rep(entity=Arc, form=arcs, role=authoritative)",
-          "type": "Vec < ArcDraft >"
-        },
-        {
-          "geometric": false,
-          "name": "certified_runs",
-          "path": "boolean/float_cover.rs::ChainOutcome::certified_runs",
-          "tag": null,
-          "type": "Vec < usize >"
-        },
-        {
-          "geometric": false,
-          "name": "joined_runs",
-          "path": "boolean/float_cover.rs::ChainOutcome::joined_runs",
-          "tag": null,
-          "type": "Vec < usize >"
-        },
-        {
-          "geometric": true,
-          "name": "residuals",
-          "path": "boolean/float_cover.rs::ChainOutcome::residuals",
-          "tag": "@rep(entity=Other, form=residuals, role=authoritative)",
-          "type": "Vec < FloatResidual >"
-        },
-        {
-          "geometric": false,
-          "name": "before",
-          "path": "boolean/float_cover.rs::ChainOutcome::before",
-          "tag": null,
-          "type": "DanglingCounts"
-        },
-        {
-          "geometric": false,
-          "name": "after",
-          "path": "boolean/float_cover.rs::ChainOutcome::after",
-          "tag": null,
-          "type": "DanglingCounts"
-        },
-        {
-          "geometric": false,
-          "name": "ends_joined",
-          "path": "boolean/float_cover.rs::ChainOutcome::ends_joined",
-          "tag": null,
-          "type": "usize"
-        },
-        {
-          "geometric": true,
-          "name": "max_joined",
-          "path": "boolean/float_cover.rs::ChainOutcome::max_joined",
-          "tag": "@rep(entity=Other, form=max_joined, role=authoritative)",
-          "type": "f64"
-        },
-        {
-          "geometric": true,
-          "name": "max_owntrimfar",
-          "path": "boolean/float_cover.rs::ChainOutcome::max_owntrimfar",
-          "tag": "@rep(entity=Other, form=max_owntrimfar, role=authoritative)",
-          "type": "f64"
-        },
-        {
-          "geometric": true,
-          "name": "max_interior",
-          "path": "boolean/float_cover.rs::ChainOutcome::max_interior",
-          "tag": "@rep(entity=Other, form=max_interior, role=authoritative)",
-          "type": "f64"
-        },
-        {
-          "geometric": false,
-          "name": "points",
-          "path": "boolean/float_cover.rs::ChainOutcome::points",
-          "tag": null,
-          "type": "Vec < UvPolyline >"
-        },
-        {
-          "geometric": true,
-          "name": "dangling",
-          "path": "boolean/float_cover.rs::ChainOutcome::dangling",
-          "tag": "@rep(entity=Other, form=dangling, role=authoritative)",
-          "type": "Vec < ChainDanglingEnd >"
-        }
-      ],
-      "name": "ChainOutcome",
-      "path": "boolean/float_cover.rs::ChainOutcome"
-    },
-    {
-      "fields": [
-        {
-          "geometric": true,
-          "name": "cell",
-          "path": "boolean/float_cover.rs::MarchPointIndex::cell",
-          "tag": "@rep(entity=Arc, form=cell, role=authoritative)",
-          "type": "f64"
-        },
-        {
-          "geometric": true,
-          "name": "grid",
-          "path": "boolean/float_cover.rs::MarchPointIndex::grid",
-          "tag": "@rep(entity=Arc, form=grid, role=authoritative)",
-          "type": "BTreeMap < (i64 , i64 , i64) , Vec < (usize , Point3) > >"
-        }
-      ],
-      "name": "MarchPointIndex",
-      "path": "boolean/float_cover.rs::MarchPointIndex"
-    },
-    {
-      "fields": [
-        {
-          "geometric": true,
-          "name": "chained",
-          "path": "boolean/float_cover.rs::MarchChain::chained",
-          "tag": "@rep(entity=Arc, form=chained, role=authoritative)",
-          "type": "ChainOutcome"
-        },
-        {
-          "geometric": false,
-          "name": "before",
-          "path": "boolean/float_cover.rs::MarchChain::before",
-          "tag": null,
-          "type": "DanglingCounts"
-        },
-        {
-          "geometric": false,
-          "name": "initial_after",
-          "path": "boolean/float_cover.rs::MarchChain::initial_after",
-          "tag": null,
-          "type": "DanglingCounts"
-        },
-        {
-          "geometric": false,
-          "name": "after_march",
-          "path": "boolean/float_cover.rs::MarchChain::after_march",
-          "tag": null,
-          "type": "DanglingCounts"
-        },
-        {
-          "geometric": false,
-          "name": "outcomes",
-          "path": "boolean/float_cover.rs::MarchChain::outcomes",
-          "tag": null,
-          "type": "Vec < MarchOutcome >"
-        },
-        {
-          "geometric": true,
-          "name": "residuals",
-          "path": "boolean/float_cover.rs::MarchChain::residuals",
-          "tag": "@rep(entity=Arc, form=residuals, role=authoritative)",
-          "type": "Vec < FloatResidual >"
-        },
-        {
-          "geometric": false,
-          "name": "marched_arcs",
-          "path": "boolean/float_cover.rs::MarchChain::marched_arcs",
-          "tag": null,
-          "type": "usize"
-        }
-      ],
-      "name": "MarchChain",
-      "path": "boolean/float_cover.rs::MarchChain"
     },
     {
       "fields": [

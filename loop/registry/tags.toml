@@ -189,12 +189,9 @@ rep = "@rep(entity=Leaf, form=line_row, role=authoritative)"
 item = "realize/leaf/loft.rs::SegmentNet::curve()"
 rep = "@rep(entity=Leaf, form=curve, role=authoritative)"
 
-
 [[tag]]
 item = "realize/leaf/loft.rs::recorded_spans()"
 rep = "@rep(entity=Leaf, form=recorded_spans, role=authoritative)"
-
-
 
 [[tag]]
 item = "realize/leaf/loft.rs::spline_spans()"
@@ -1245,108 +1242,8 @@ item = "boolean/float_cover.rs::FaceTrim::polygon"
 rep = "@rep(entity=Other, form=polygon, role=authoritative)"
 
 [[tag]]
-item = "boolean/float_cover.rs::FaceTrim::segments"
-rep = "@rep(entity=Other, form=segments, role=authoritative)"
-
-[[tag]]
 item = "boolean/float_cover.rs::face_trim()"
 rep = "@rep(entity=Other, form=face_trim, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::trim_nearest()"
-rep = "@rep(entity=Other, form=trim_nearest, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::RawEnd::uv"
-rep = "@rep(entity=Other, form=uv, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::EndpointClass::own_distance"
-rep = "@rep(entity=Other, form=own_distance, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::EndpointClass::own_target"
-rep = "@rep(entity=Other, form=own_target, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::EndpointClass::partner_distance"
-rep = "@rep(entity=Other, form=partner_distance, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::EndpointClass::other_distance"
-rep = "@rep(entity=Other, form=other_distance, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::classify_endpoints()"
-rep = "@rep(entity=V, form=classify_endpoints, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::empty_copy()"
-rep = "@rep(entity=Other, form=empty_copy, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::ChainDanglingEnd::uv"
-rep = "@rep(entity=Other, form=uv, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::ChainOutcome::arcs"
-rep = "@rep(entity=Arc, form=arcs, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::ChainOutcome::residuals"
-rep = "@rep(entity=Other, form=residuals, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::ChainOutcome::max_joined"
-rep = "@rep(entity=Other, form=max_joined, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::ChainOutcome::max_owntrimfar"
-rep = "@rep(entity=Other, form=max_owntrimfar, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::ChainOutcome::max_interior"
-rep = "@rep(entity=Other, form=max_interior, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::ChainOutcome::dangling"
-rep = "@rep(entity=Other, form=dangling, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::chain_face_arcs()"
-rep = "@rep(entity=Arc, form=chain_face_arcs, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::shortest_end_distance()"
-rep = "@rep(entity=Other, form=shortest_end_distance, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::point_distance()"
-rep = "@rep(entity=Other, form=point_distance, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::MarchPointIndex::cell"
-rep = "@rep(entity=Arc, form=cell, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::MarchPointIndex::grid"
-rep = "@rep(entity=Arc, form=grid, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::end_direction()"
-rep = "@rep(entity=Other, form=end_direction, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::MarchChain::chained"
-rep = "@rep(entity=Arc, form=chained, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::MarchChain::residuals"
-rep = "@rep(entity=Arc, form=residuals, role=authoritative)"
-
-[[tag]]
-item = "boolean/float_cover.rs::march_face_arcs()"
-rep = "@rep(entity=Arc, form=march_face_arcs, role=authoritative)"
 
 [[tag]]
 item = "boolean/float_cover.rs::FaceArc::points"
@@ -2227,7 +2124,6 @@ rep = "@rep(entity=E, form=side_on_face, role=authoritative)"
 [[tag]]
 item = "boolean/nary.rs::LeafFace::carriers()"
 rep = "@rep(entity=E, form=side_on_face, role=derived, from=E.side_on_face)"
-
 
 [[tag]]
 item = "boolean/float_cover.rs::tests::triangle_chart()"

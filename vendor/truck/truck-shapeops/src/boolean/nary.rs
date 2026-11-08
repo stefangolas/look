@@ -1776,9 +1776,9 @@ impl FacePairContact {
 /// face's provenance, the face's parameterization, the exact sub-vertex
 /// loop(s) R3 produced, and the 1-cell vertex identity gluing is checked
 /// against (D7: identity by index, never a coordinate tolerance). Fields are
-/// private; the only constructor is the audited [`FragmentGeometry::from_parts`]
-/// and it is crate-visible, so only the R3 stage can attach geometry to a
-/// fragment (producer-only pin).
+/// private; the only constructor is the audited
+/// [`FragmentGeometry::from_parts_with_sources_and_partners`], and it is
+/// crate-visible (producer-only pin).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FragmentGeometry {
     provenance: FaceRef,
@@ -1795,8 +1795,7 @@ pub struct FragmentGeometry {
 }
 
 impl FragmentGeometry {
-    /// The producer-only whole-face constructor (R3). Tags every 1-cell as an
-    /// authored face boundary; see `from_parts_with_sources_and_partners`.
+    #[cfg(test)]
     pub(crate) fn from_parts(
         provenance: FaceRef,
         param: u8,
@@ -1815,7 +1814,7 @@ impl FragmentGeometry {
     /// producing pair's other leaf for each 1-cell (TRACE-1). `partners` is
     /// aligned with `sources`; a `None` is a bridge or relabel with no
     /// producing pair. Returns `None` unless the same audit as
-    /// [`Self::from_parts_with_sources`] holds and the lists align.
+    /// [`Self::from_parts_with_sources_and_partners`] holds and the lists align.
     pub(crate) fn from_parts_with_sources_and_partners(
         provenance: FaceRef,
         param: u8,
@@ -3706,7 +3705,7 @@ mod seam_tests {
         );
         assert!(!nary_src.contains(concat!("pub ", "ids")), "ids is private");
         assert!(
-            nary_src.contains("pub(crate) fn from_parts"),
+            nary_src.contains("pub(crate) fn from_parts_with_sources_and_partners"),
             "the audited cell constructor is crate-visible"
         );
         assert!(
