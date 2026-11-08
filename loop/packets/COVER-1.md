@@ -161,3 +161,34 @@ adjudication, not the worker's.
 - The reachable rows' outcomes are recorded; the cut's counts hold; the
   registry regenerated; `repscan --check` green.
 - RESULT.json at the worktree root; ⏱ 2 h.
+
+## REWORK 1 (2026-11-08, orchestrator after attempt 1 at e3fb5936)
+
+Attempt 1 (`e3fb5936`) is NOT landable: **G9 FAILS**. `loop/verify.py --only G9
+--base cd6d2d1` says `vendor/truck/truck-shapeops/src/boolean/nary.rs: new file
+4242 > 1500` - nary.rs grew 4139 -> 4242 (+103). nary.rs is not in
+`loop/file_ratchet.json`, so the gate treats it as a new file over the 1500 cap
+and charges ANY growth past its base length. The +103 is the whole-face record:
+`WholeFaceDecision` + its impl (~85 lines) and the `IntersectionCover::whole_face`
+field + its two accessors (~16 lines).
+
+Fix (mechanical; the gate is right - do not touch `lib.rs`, the ratchet, or any
+gate): **make nary.rs end at <= 4139 lines.** Preferred shape:
+- move `WholeFaceDecision` and its impl into `boolean/cover_term.rs`;
+- the record does NOT have to be a field on `IntersectionCover`: return the
+  decisions from `cover_term` and emit/record them the way the stage JSON and
+  the refusal witness already do (the packet's "record" is satisfied by the
+  stage output + the witness, not necessarily a cover field). If a cover
+  accessor is kept, it must fit in the net-zero budget;
+- if a cover field is kept, compensate line-for-line by moving existing nary
+  code to the module it belongs in (the ratchet's own rule: "shrink the file or
+  split it"); the target stays `nary.rs <= 4139`.
+
+Already verified by the orchestrator at `e3fb5936` (do not redo, keep them
+green): `cargo test --profile quick -p truck123d --test cover1` 6/6 (2 ignored);
+the real-cut control `render1_mono_glb --ignored`: constructed, faces 3570,
+vertices 9021, triangles 18038, volume 607077601.6857116; `repscan --check`
+green (1363 items, 539 geometric). Also fix the RESULT.json write: attempt 1
+never wrote one (a stale 2026-10-10 RESULT.json sat at the worktree root); the
+orchestrator reconstructed it. Write RESULT.json explicitly and check its
+mtime/content before finishing.
