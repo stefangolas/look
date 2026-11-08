@@ -28,8 +28,8 @@ use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3, Vector4};
 use truck_base::newton::{self, CalcOutput};
 use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
 
-use super::float_cover::{FaceTrim, face_surface, face_trim, in_trim_polygon};
-use super::float_march::{MarchOutcome, MarchStop, march_intersection};
+use super::float_cover::{face_surface, face_trim, in_trim_polygon, FaceTrim};
+use super::float_march::{march_intersection, MarchOutcome, MarchStop};
 use super::nary::{FacePairContact, FaceRef, LeafSolid};
 
 /// The number of parameter samples used to bracket an edge–face root.
@@ -558,6 +558,20 @@ fn distance_to_square_boundary(uv: [f64; 2]) -> f64 {
     distance.max(0.0)
 }
 
+/// The uv distance from a point to a segment.
+fn segment_distance_uv(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let length2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let raw = if length2 > 0.0 {
+        (((point[0] - a[0]) * ab[0]) + ((point[1] - a[1]) * ab[1])) / length2
+    } else {
+        0.0
+    };
+    let t = raw.clamp(0.0, 1.0);
+    let nearest = [a[0] + t * ab[0], a[1] + t * ab[1]];
+    ((point[0] - nearest[0]).powi(2) + (point[1] - nearest[1]).powi(2)).sqrt()
+}
+
 /// The parameter-space tangent of `Z_AB` at one point, from the 3×4 Jacobian.
 fn parameter_tangent<S0, S1>(
     left: &S0,
@@ -643,10 +657,17 @@ where
     tangent.normalize() * best_sign
 }
 
+/// The uv bound within which an exit point lies on an authored edge segment.
+const AUTHORED_EDGE_UV_TOL: f64 = 1.0e-9; // H-3: parameter-space placement slack, far below any edge length
+
 #[derive(Clone)]
 struct FaceData {
     surface: Option<truck_geometry::prelude::NurbsSurface<Vector4>>,
     trim: Option<FaceTrim>,
+    /// The authored loop vertex indices, in loop order.
+    loop_vertices: Vec<usize>,
+    /// The uv of each loop vertex, in the same order.
+    loop_uv: Vec<[f64; 2]>,
 }
 
 impl FaceData {
@@ -655,6 +676,27 @@ impl FaceData {
             Some(trim) => in_trim_polygon(uv, &trim.polygon),
             None => inside_square(uv),
         }
+    }
+
+    /// Whether `uv` lies on the authored edge between vertices `lo` and `hi` in
+    /// this face's own parameterization.
+    fn uv_on_authored_edge(&self, lo: usize, hi: usize, uv: [f64; 2]) -> bool {
+        let count = self.loop_vertices.len();
+        if count == 0 || self.loop_uv.len() != count {
+            return false;
+        }
+        for index in 0..count {
+            let from = self.loop_vertices[index];
+            let to = self.loop_vertices[(index + 1) % count];
+            let named = (from == lo && to == hi) || (from == hi && to == lo);
+            if named
+                && segment_distance_uv(uv, self.loop_uv[index], self.loop_uv[(index + 1) % count])
+                    <= AUTHORED_EDGE_UV_TOL
+            {
+                return true;
+            }
+        }
+        false
     }
 
     fn project(&self) -> impl Fn(Point3) -> Option<[f64; 2]> + '_ {
@@ -829,7 +871,27 @@ fn build_face(leaf: &LeafSolid, key: FaceKey) -> FaceData {
     let reference = FaceRef::new(key.0, key.1);
     let surface = face_surface(leaf, reference).ok().map(|face| face.surface);
     let trim = face_trim(leaf, reference);
-    FaceData { surface, trim }
+    let (loop_vertices, loop_uv) = match (
+        surface.as_ref(),
+        leaf.boundary().faces().get(key.1 as usize),
+    ) {
+        (Some(surface), Some(face)) => {
+            let vertices = face.loop_().to_vec();
+            let uv = corrected_loop_uv(leaf, key.1, surface).unwrap_or_default();
+            if uv.len() == vertices.len() {
+                (vertices, uv)
+            } else {
+                (Vec::new(), Vec::new())
+            }
+        }
+        _ => (Vec::new(), Vec::new()),
+    };
+    FaceData {
+        surface,
+        trim,
+        loop_vertices,
+        loop_uv,
+    }
 }
 
 /// One start of a pair trace, either a boundary seed or an interior point.
@@ -1345,10 +1407,10 @@ pub fn trace_operands(
                 outcome.report.unmatched_exit += 1;
                 outcome.report.unmatched_items.push(format!(
                     "{}:{} x {}:{} start={:?} stop={}",
-                    pair.0.0,
-                    pair.0.1,
-                    pair.1.0,
-                    pair.1.1,
+                    pair.0 .0,
+                    pair.0 .1,
+                    pair.1 .0,
+                    pair.1 .1,
                     start.seed.map(|seed| seed.key()),
                     typed_stop
                 ));
@@ -1424,7 +1486,7 @@ pub fn trace_operands(
                 outcome.report.singular += 1;
                 outcome.report.singular_items.push(format!(
                     "{}:{} x {}:{}",
-                    pair.0.0, pair.0.1, pair.1.0, pair.1.1
+                    pair.0 .0, pair.0 .1, pair.1 .0, pair.1 .1
                 ));
             }
             if closed {
@@ -1468,10 +1530,10 @@ pub fn trace_operands(
                     distance: Some(marched.eta),
                     detail: format!(
                         "{}:{} x {}:{} trace stopped {} after {} points, eta {:.6e}",
-                        pair.0.0,
-                        pair.0.1,
-                        pair.1.0,
-                        pair.1.1,
+                        pair.0 .0,
+                        pair.0 .1,
+                        pair.1 .0,
+                        pair.1 .1,
                         typed_stop,
                         marched.points.len(),
                         marched.eta
@@ -1575,11 +1637,12 @@ fn match_exit_seed<'a>(
         last.uv1
     };
     let edge = square_edge(exit_uv);
-    let exit_surface = if exit_face == pair.0 {
-        left_data.surface.as_ref()?
+    let exit_data = if exit_face == pair.0 {
+        left_data
     } else {
-        right_data.surface.as_ref()?
+        right_data
     };
+    let exit_surface = exit_data.surface.as_ref()?;
     let exit_model = surface_point(exit_surface, exit_uv)?;
     let mut best: Option<(f64, &EdgeFaceSeed)> = None;
     for seed in seeds {
@@ -1597,7 +1660,15 @@ fn match_exit_seed<'a>(
         let Some(uv) = seed.uv_on(exit_face) else {
             continue;
         };
-        if distance_to_square_boundary(uv) > 1.0e-9 || square_edge(uv) != edge {
+        // Match on the seed's authored edge when it lies on the exit face: a
+        // spoke edge is not a unit-square side, so the old square-edge/1e-9
+        // test rejected a seed that is within `tau_in` on the same edge.
+        let edge_ok = if seed.id.edge_leaf == exit_face.0 {
+            exit_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, uv)
+        } else {
+            distance_to_square_boundary(uv) <= 1.0e-9 && square_edge(uv) == edge
+        };
+        if !edge_ok {
             continue;
         }
         let Some(seed_model) = surface_point(exit_surface, uv) else {
@@ -1634,6 +1705,7 @@ fn square_edge(uv: [f64; 2]) -> u8 {
 )]
 mod tests {
     use super::*;
+    use crate::boolean::float_march::MarchPoint;
     use crate::boolean::nary::{CarrierClass, LeafBoundary, PairOutcome, TraceFailure};
     use truck_geometry::prelude::{
         BSplineSurface, KnotVec, NurbsSurface, ParametricSurface, Plane,
@@ -1678,6 +1750,93 @@ mod tests {
             right,
             PairOutcome::Unresolved(TraceFailure::new("test", "synthetic broadphase pair")),
         )
+    }
+
+    fn plane_surface() -> NurbsSurface<Vector4> {
+        let homogeneous = |x: f64, y: f64| Vector4::new(x, y, 0.0, 1.0);
+        let control = vec![
+            vec![homogeneous(0.0, 0.0), homogeneous(0.0, 1.0)],
+            vec![homogeneous(1.0, 0.0), homogeneous(1.0, 1.0)],
+        ];
+        NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            control,
+        ))
+    }
+
+    /// A spoke edge is a diagonal in face parameters. A seed on it within
+    /// `tau_in` matches even though the old unit-square test rejected it; the
+    /// same seed with a different partner face refuses the merge.
+    #[test]
+    fn an_exit_matches_a_seed_on_its_authored_edge_and_refuses_a_partner_change() {
+        let pentagon = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 0.5], [0.0, 1.0]];
+        let data = FaceData {
+            surface: Some(plane_surface()),
+            trim: Some(FaceTrim {
+                polygon: pentagon.clone(),
+            }),
+            loop_vertices: vec![10, 11, 12, 13, 14],
+            loop_uv: pentagon,
+        };
+        let fine = [0.75, 0.75]; // H-3: lies on the diagonal authored edge 12->13
+        let exit = MarchOutcome {
+            points: vec![MarchPoint {
+                uv0: fine,
+                uv1: [0.5, 0.5],
+                residual: 0.0, // H-3: exact synthetic point
+            }],
+            stop: MarchStop::LeftDomain,
+            eta: 0.0, // H-3: exact synthetic point
+            length: 0.0,
+            steps: 0,
+        };
+        let seed = EdgeFaceSeed {
+            id: SeedId {
+                edge_leaf: 0,
+                edge_lo: 12,
+                edge_hi: 13,
+                other_leaf: 1,
+                other_face: 0,
+                root: 0,
+            },
+            tau: 0.0,                 // H-3: measured fixture parameter
+            model: [0.75, 0.75, 0.0], // H-3: the exit's model point
+            uv_incident: vec![((0, 0), fine)],
+            uv_other: [0.5, 0.5], // H-3: fixture partner parameter
+            edge_side_gap: 0.0,   // H-3: measured fixture gap
+            broadphase_miss: false,
+            other_crossed: true,
+        };
+        let pair = ((0usize, 0u32), (1usize, 0u32));
+        let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+        let seeds = [seed.clone()];
+        let matched = match_exit_seed(
+            &pair,
+            MarchStop::LeftDomain,
+            &exit,
+            &seeds,
+            &data,
+            &data,
+            tau_in,
+        );
+        assert_eq!(matched.map(|seed| seed.id), Some(seed.id));
+
+        let mut changed = seed;
+        changed.id.other_face = 2; // H-3: a different partner face
+        let changed = [changed];
+        let refused = match_exit_seed(
+            &pair,
+            MarchStop::LeftDomain,
+            &exit,
+            &changed,
+            &data,
+            &data,
+            tau_in,
+        );
+        assert!(
+            refused.is_none(),
+            "a seed naming a different partner face must not merge"
+        );
     }
 
     fn all_crossed(leaves: &[LeafSolid]) -> Vec<Vec<u8>> {
