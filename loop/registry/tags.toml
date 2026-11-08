@@ -2144,3 +2144,19 @@ rep = "@rep(entity=Leaf, form=recorded_line_pairs, role=authoritative)"
 [[tag]]
 item = "realize/leaf/loft_nets.rs::recorded_spline_pairs()"
 rep = "@rep(entity=Leaf, form=recorded_spline_pairs, role=authoritative)"
+
+[[tag]]
+item = "boolean/nary.rs::WholeFaceDecision::sample"
+rep = "@rep(entity=Other, form=stored, role=authoritative)"
+
+[[tag]]
+item = "boolean/nary.rs::WholeFaceDecision::sample()"
+rep = "@rep(entity=Other, form=value, role=authoritative)"
+
+[[tag]]
+item = "boolean/nary.rs::IntersectionCover::whole_face"
+rep = "@rep(entity=Other, form=stored, role=authoritative)"
+
+[[tag]]
+item = "boolean/nary.rs::IntersectionCover::whole_face_decisions()"
+rep = "@rep(entity=Other, form=value, role=authoritative)"

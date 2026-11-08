@@ -442,7 +442,7 @@ reason = "silent_loss"
 
 [[failopen]]
 file = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
-line = 2954
+line = 3057
 reason = "silent_loss"
 
 [[failopen]]

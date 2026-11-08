@@ -1604,6 +1604,10 @@
       "stage_trace": [
         "realize.rs::stage_trace()"
       ],
+      "stored": [
+        "boolean/nary.rs::WholeFaceDecision::sample",
+        "boolean/nary.rs::IntersectionCover::whole_face"
+      ],
       "sub": [
         "boolean/face_arrangement.rs::sub()",
         "boolean/nclassify.rs::sub()"
@@ -1680,6 +1684,10 @@
       ],
       "valid_boundary": [
         "boolean/nary.rs::tests::valid_boundary()"
+      ],
+      "value": [
+        "boolean/nary.rs::WholeFaceDecision::sample()",
+        "boolean/nary.rs::IntersectionCover::whole_face_decisions()"
       ],
       "variables": [
         "boolean/nary.rs::UniformKrawczykData::variables",
@@ -2390,7 +2398,7 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2954
+      "line": 3057
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
@@ -4754,6 +4762,54 @@
     },
     {
       "geometric": false,
+      "path": "boolean/nary.rs::WholeFaceDecision::decided()",
+      "tag": null,
+      "type": "Option < Self >"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/nary.rs::WholeFaceDecision::leaf()",
+      "tag": null,
+      "type": "usize"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/nary.rs::WholeFaceDecision::face()",
+      "tag": null,
+      "type": "u32"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/nary.rs::WholeFaceDecision::cause()",
+      "tag": null,
+      "type": "& str"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/nary.rs::WholeFaceDecision::sample()",
+      "tag": "@rep(entity=Other, form=value, role=authoritative)",
+      "type": "[f64 ; 3]"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/nary.rs::WholeFaceDecision::votes()",
+      "tag": null,
+      "type": "[Option < bool > ; 3]"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/nary.rs::WholeFaceDecision::answer()",
+      "tag": null,
+      "type": "bool"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/nary.rs::WholeFaceDecision::grade()",
+      "tag": null,
+      "type": "& P2Grade"
+    },
+    {
+      "geometric": false,
       "path": "boolean/nary.rs::SingularLeaf::named()",
       "tag": null,
       "type": "Self"
@@ -4805,6 +4861,18 @@
       "path": "boolean/nary.rs::IntersectionCover::from_parts_with_singular()",
       "tag": null,
       "type": "Self"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/nary.rs::IntersectionCover::with_whole_face_decisions()",
+      "tag": null,
+      "type": "Self"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/nary.rs::IntersectionCover::whole_face_decisions()",
+      "tag": "@rep(entity=Other, form=value, role=authoritative)",
+      "type": "& [WholeFaceDecision]"
     },
     {
       "geometric": true,
@@ -8147,6 +8215,61 @@
         {
           "geometric": false,
           "name": "leaf",
+          "path": "boolean/nary.rs::WholeFaceDecision::leaf",
+          "tag": null,
+          "type": "usize"
+        },
+        {
+          "geometric": false,
+          "name": "face",
+          "path": "boolean/nary.rs::WholeFaceDecision::face",
+          "tag": null,
+          "type": "u32"
+        },
+        {
+          "geometric": false,
+          "name": "cause",
+          "path": "boolean/nary.rs::WholeFaceDecision::cause",
+          "tag": null,
+          "type": "String"
+        },
+        {
+          "geometric": true,
+          "name": "sample",
+          "path": "boolean/nary.rs::WholeFaceDecision::sample",
+          "tag": "@rep(entity=Other, form=stored, role=authoritative)",
+          "type": "[f64 ; 3]"
+        },
+        {
+          "geometric": false,
+          "name": "votes",
+          "path": "boolean/nary.rs::WholeFaceDecision::votes",
+          "tag": null,
+          "type": "[Option < bool > ; 3]"
+        },
+        {
+          "geometric": false,
+          "name": "answer",
+          "path": "boolean/nary.rs::WholeFaceDecision::answer",
+          "tag": null,
+          "type": "bool"
+        },
+        {
+          "geometric": false,
+          "name": "grade",
+          "path": "boolean/nary.rs::WholeFaceDecision::grade",
+          "tag": null,
+          "type": "P2Grade"
+        }
+      ],
+      "name": "WholeFaceDecision",
+      "path": "boolean/nary.rs::WholeFaceDecision"
+    },
+    {
+      "fields": [
+        {
+          "geometric": false,
+          "name": "leaf",
           "path": "boolean/nary.rs::SingularLeaf::leaf",
           "tag": null,
           "type": "usize"
@@ -8225,6 +8348,13 @@
           "path": "boolean/nary.rs::IntersectionCover::tier",
           "tag": null,
           "type": "ExhaustivenessTier"
+        },
+        {
+          "geometric": true,
+          "name": "whole_face",
+          "path": "boolean/nary.rs::IntersectionCover::whole_face",
+          "tag": "@rep(entity=Other, form=stored, role=authoritative)",
+          "type": "Vec < WholeFaceDecision >"
         }
       ],
       "name": "IntersectionCover",
