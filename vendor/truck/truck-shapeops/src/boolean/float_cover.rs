@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::float_march::march_intersection;
 use super::nary::{
     face_local_patch, CellSegment, CellSegmentSource, CertifiedTraceChain, ChainCell,
     FacePairContact, FaceRef, IntersectionCover, LeafSolid, PairOutcome, RegularLeaf, TraceFailure,
@@ -28,7 +29,7 @@ use crate::face_arrangement::{
     assemble_float_owned, dcel_dup_id_total, lift_float_leaves, ArcDraft, FaceArrangementRefusal,
     POINT_TOL,
 };
-use truck_base::cgmath64::{Point3, Vector4};
+use truck_base::cgmath64::{InnerSpace, Point3, Vector4};
 use truck_epistemics::{P2Grade, Policy};
 use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface, ParametricSurface};
 
@@ -746,63 +747,151 @@ fn nearest_boundary_point(point: [f64; 2]) -> [f64; 2] {
     best
 }
 
-/// The certified Graph-cell override arcs of one side of a chain: every maximal
-/// chain of Graph cells projects to a straight segment along its longer
-/// projected axis, exactly as the certified TT-6 producer reads a Graph run.
+/// The marched override arc of one maximal certified chain, on both faces.
+struct CertifiedArc {
+    left: Vec<[f64; 2]>,
+    right: Vec<[f64; 2]>,
+    eta: f64,
+}
+
+/// The certified Graph-cell override arcs of one pair: each maximal chain is
+/// seeded from a certified chart's parameter point and marched along the exact
+/// intersection in both directions, then the two halves are joined. The
+/// placeholder straight segment is gone; an arc that cannot be marched is a
+/// typed residual, never geometry.
+#[allow(clippy::too_many_arguments)]
+/// Marches the exact intersection from one certified chart's parameter point in
+/// both directions and joins the two halves. `Err` is a typed residual (the
+/// seed did not converge or produced no transverse tangent); it is never
+/// repaired into geometry.
+fn march_certified_seed(
+    left_surface: &NurbsSurface<Vector4>,
+    right_surface: &NurbsSurface<Vector4>,
+    seed_left: [f64; 2],
+    seed_right: [f64; 2],
+    left_trim: Option<&FaceTrim>,
+    right_trim: Option<&FaceTrim>,
+    tau_in: f64,
+) -> Result<CertifiedArc, String> {
+    let inside_left = |uv: [f64; 2]| {
+        left_trim
+            .map(|trim| in_trim_polygon(uv, &trim.polygon))
+            .unwrap_or(true)
+    };
+    let inside_right = |uv: [f64; 2]| {
+        right_trim
+            .map(|trim| in_trim_polygon(uv, &trim.polygon))
+            .unwrap_or(true)
+    };
+    let normal_left = left_surface
+        .uder(seed_left[0], seed_left[1])
+        .cross(left_surface.vder(seed_left[0], seed_left[1]));
+    let normal_right = right_surface
+        .uder(seed_right[0], seed_right[1])
+        .cross(right_surface.vder(seed_right[0], seed_right[1]));
+    let tangent = normal_left.cross(normal_right);
+    if !tangent.magnitude().is_finite() || tangent.magnitude() < 1.0e-12 {
+        return Err("the certified seed has no transverse tangent".to_string());
+    }
+    let forward = march_intersection(
+        left_surface,
+        right_surface,
+        (seed_left, seed_right),
+        tangent,
+        &inside_left,
+        &inside_right,
+        |_| false,
+        tau_in,
+    );
+    let backward = march_intersection(
+        left_surface,
+        right_surface,
+        (seed_left, seed_right),
+        -tangent,
+        &inside_left,
+        &inside_right,
+        |_| false,
+        tau_in,
+    );
+    if forward.points.is_empty() && backward.points.is_empty() {
+        return Err(format!(
+            "the certified seed did not converge (forward {} eta {:.6e}, backward {} eta {:.6e})",
+            forward.stop.label(),
+            forward.eta,
+            backward.stop.label(),
+            backward.eta
+        ));
+    }
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let mut eta = 0.0_f64;
+    for point in backward.points.iter().rev() {
+        left.push(point.uv0);
+        right.push(point.uv1);
+        eta = eta.max(point.residual);
+    }
+    let skip = if backward.points.is_empty() { 0 } else { 1 };
+    for point in forward.points.iter().skip(skip) {
+        left.push(point.uv0);
+        right.push(point.uv1);
+        eta = eta.max(point.residual);
+    }
+    if left.len() < 2 || right.len() < 2 {
+        return Err("the certified seed march produced fewer than two points".to_string());
+    }
+    Ok(CertifiedArc { left, right, eta })
+}
+
+/// The certified Graph-cell override arcs of one pair: each maximal chain is
+/// seeded from a certified chart's parameter point and marched along the exact
+/// intersection in both directions, then the two halves are joined. The
+/// placeholder straight segment is gone; an arc that cannot be marched is a
+/// typed residual, never geometry.
 fn certified_arcs(
     chain: &CertifiedTraceChain,
-    right: bool,
-    next_run: &mut usize,
-    _tau_in: f64,
-) -> Vec<ArcDraft> {
+    left_surface: &NurbsSurface<Vector4>,
+    right_surface: &NurbsSurface<Vector4>,
+    left_trim: Option<&FaceTrim>,
+    right_trim: Option<&FaceTrim>,
+    tau_in: f64,
+    residuals: &mut Vec<String>,
+) -> Vec<CertifiedArc> {
     let mut out = Vec::new();
     for links in chain.maximal_chains() {
-        let mut lo = [f64::INFINITY; 2];
-        let mut hi = [f64::NEG_INFINITY; 2];
-        let mut cells = 0usize;
+        let mut emitted = false;
         for &link in &links {
             let Some(ChainCell::Graph(cell)) = chain.cells().get(link) else {
                 continue;
             };
             let chart = cell.chart_box();
-            let box_ = if right {
-                [chart[2], chart[3]]
-            } else {
-                [chart[0], chart[1]]
-            };
-            let mut clipped = [[0.0; 2]; 2];
-            for axis in 0..2usize {
-                clipped[axis] = [box_[axis][0].max(0.0), box_[axis][1].min(1.0)];
-                if clipped[axis][0] >= clipped[axis][1] {
-                    clipped[axis] = [0.0, 0.0];
+            let seed_left = [
+                0.5 * (chart[0][0] + chart[0][1]),
+                0.5 * (chart[1][0] + chart[1][1]),
+            ];
+            let seed_right = [
+                0.5 * (chart[2][0] + chart[2][1]),
+                0.5 * (chart[3][0] + chart[3][1]),
+            ];
+            match march_certified_seed(
+                left_surface,
+                right_surface,
+                seed_left,
+                seed_right,
+                left_trim,
+                right_trim,
+                tau_in,
+            ) {
+                Ok(arc) => {
+                    out.push(arc);
+                    emitted = true;
+                    break;
                 }
-                lo[axis] = lo[axis].min(clipped[axis][0]);
-                hi[axis] = hi[axis].max(clipped[axis][1]);
+                Err(detail) => residuals.push(format!("certified chart {link}: {detail}")),
             }
-            cells += 1;
         }
-        if cells == 0 {
-            continue;
+        if !emitted {
+            residuals.push("a maximal certified chain produced no marchable chart".to_string());
         }
-        let width_u = hi[0] - lo[0];
-        let width_v = hi[1] - lo[1];
-        if width_u <= POINT_TOL && width_v <= POINT_TOL {
-            continue;
-        }
-        let vertices = if width_v >= width_u {
-            let u = 0.5 * lo[0] + 0.5 * hi[0];
-            vec![[u, lo[1]], [u, hi[1]]]
-        } else {
-            let v = 0.5 * lo[1] + 0.5 * hi[1];
-            vec![[lo[0], v], [hi[0], v]]
-        };
-        out.push(ArcDraft {
-            run: *next_run,
-            preimages: Vec::new(),
-            vertices,
-            tube_radius: POINT_TOL,
-        });
-        *next_run = next_run.saturating_add(1);
     }
     out
 }
@@ -817,25 +906,83 @@ fn append_certified_fallback(
     crossed_set: &BTreeSet<(usize, u32)>,
     next_run: &mut usize,
     raw_arcs: &mut BTreeMap<(usize, u32), Vec<RawArc>>,
+    leaves: &[LeafSolid],
+    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    seeds: &[super::float_trace::EdgeFaceSeed],
     pair: (FaceRef, FaceRef),
     record: &mut FloatPairRecord,
     report: &mut FloatCoverReport,
     tau_in: f64,
 ) {
-    for (slot, (key, is_right)) in [(keys[0], false), (keys[1], true)].into_iter().enumerate() {
-        if !crossed_set.contains(&key) || !wanted[slot] {
-            continue;
-        }
-        let side_arcs = certified_arcs(chain, is_right, next_run, tau_in);
-        if side_arcs.is_empty() {
-            continue;
-        }
-        record.arcs_kept += side_arcs.len();
-        for arc in side_arcs {
-            raw_arcs.entry(key).or_default().push(RawArc {
-                pair,
-                points: arc.vertices,
-            });
+    let wanted_left = wanted[0] && crossed_set.contains(&keys[0]);
+    let wanted_right = wanted[1] && crossed_set.contains(&keys[1]);
+    if wanted_left || wanted_right {
+        if let (Some(left_surface), Some(right_surface)) =
+            (surfaces.get(&keys[0]), surfaces.get(&keys[1]))
+        {
+            let left_trim = leaves
+                .get(keys[0].0)
+                .and_then(|leaf| face_trim(leaf, FaceRef::new(keys[0].0, keys[0].1)));
+            let right_trim = leaves
+                .get(keys[1].0)
+                .and_then(|leaf| face_trim(leaf, FaceRef::new(keys[1].0, keys[1].1)));
+            let mut residuals = Vec::new();
+            let arcs = certified_arcs(
+                chain,
+                left_surface,
+                right_surface,
+                left_trim.as_ref(),
+                right_trim.as_ref(),
+                tau_in,
+                &mut residuals,
+            );
+            if arcs.is_empty() && !residuals.is_empty() {
+                record.failure = Some(residuals.join("; "));
+            }
+            for arc in arcs {
+                super::witness::margin("cover.certified_fallback_eta", arc.eta, tau_in);
+                for (key, ends) in [
+                    (
+                        keys[0],
+                        [arc.left.first().copied(), arc.left.last().copied()],
+                    ),
+                    (
+                        keys[1],
+                        [arc.right.first().copied(), arc.right.last().copied()],
+                    ),
+                ] {
+                    let Some(leaf_solid) = leaves.get(key.0) else {
+                        continue;
+                    };
+                    for end in ends.into_iter().flatten() {
+                        if let Some(edge) =
+                            missing_end_identity(leaf_solid, key, end, seeds, tau_in)
+                        {
+                            super::witness::event("cover", "fallback_end_without_seed");
+                            super::witness::event_by("cover", "fallback_end_without_seed_edges", 1); // @witness(cover.fallback_end_without_seed)
+                            residuals.push(format!(
+                                "fallback arc end on authored edge ({}, {}) of leaf {} face {} has no seed",
+                                edge.0, edge.1, key.0, key.1
+                            ));
+                        }
+                    }
+                }
+                if wanted_left {
+                    record.arcs_kept += 1;
+                    raw_arcs.entry(keys[0]).or_default().push(RawArc {
+                        pair,
+                        points: arc.left,
+                    });
+                }
+                if wanted_right {
+                    record.arcs_kept += 1;
+                    raw_arcs.entry(keys[1]).or_default().push(RawArc {
+                        pair,
+                        points: arc.right,
+                    });
+                }
+                *next_run = next_run.saturating_add(1);
+            }
         }
     }
     if record.arcs_kept > 0 {
@@ -1396,18 +1543,17 @@ fn trace_face_arcs(
     out
 }
 
-/// Dedups consecutive point/identity/coordinate triples in lockstep.
+/// Dedups consecutive points and, when identity and coordinate are present in
+/// lockstep, their triples. A point with no `ids`/`canonical` (a certified
+/// fallback arc) is still kept: `ordered` expresses the absence, and the old
+/// `let ... else { continue }` dropped the whole arc on it.
 fn dedup_face_arc(arc: FaceArc) -> FaceArc {
     let mut points: Vec<[f64; 2]> = Vec::with_capacity(arc.points.len());
     let mut ids: Vec<u64> = Vec::with_capacity(arc.ids.len());
     let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(arc.canonical.len());
     let ordered = arc.ids.len() == arc.points.len() && arc.canonical.len() == arc.points.len();
     for index in 0..arc.points.len() {
-        let (Some(&point), Some(&id), Some(&coordinate)) = (
-            arc.points.get(index),
-            arc.ids.get(index),
-            arc.canonical.get(index),
-        ) else {
+        let Some(&point) = arc.points.get(index) else {
             continue;
         };
         let duplicate = points.last().is_some_and(|last| {
@@ -1417,8 +1563,12 @@ fn dedup_face_arc(arc: FaceArc) -> FaceArc {
             continue;
         }
         points.push(point);
-        ids.push(id);
-        canonical.push(coordinate);
+        if ordered {
+            if let (Some(&id), Some(&coordinate)) = (arc.ids.get(index), arc.canonical.get(index)) {
+                ids.push(id);
+                canonical.push(coordinate);
+            }
+        }
     }
     FaceArc {
         points,
@@ -1475,6 +1625,72 @@ fn authored_loop_uv(leaf: &LeafSolid, reference: FaceRef) -> Option<Vec<[f64; 2]
         out.push(uv);
     }
     Some(out)
+}
+
+/// The uv distance from a point to the segment `a..b`.
+fn point_segment_distance_uv(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let length2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if length2 > 0.0 {
+        (((point[0] - a[0]) * ab[0]) + ((point[1] - a[1]) * ab[1])) / length2
+    } else {
+        0.0
+    }
+    .clamp(0.0, 1.0);
+    let nearest = [a[0] + t * ab[0], a[1] + t * ab[1]];
+    ((point[0] - nearest[0]).powi(2) + (point[1] - nearest[1]).powi(2)).sqrt()
+}
+
+/// The authored edge nearest a uv point, with the uv distance to it.
+fn nearest_authored_edge(
+    leaf: &LeafSolid,
+    reference: FaceRef,
+    uv: [f64; 2],
+) -> Option<((usize, usize), f64)> {
+    let face = leaf.boundary().faces().get(reference.face() as usize)?;
+    let loop_ = face.loop_();
+    let parameters = authored_loop_uv(leaf, reference)?;
+    if loop_.is_empty() || parameters.len() != loop_.len() {
+        return None;
+    }
+    let count = loop_.len();
+    let mut best: Option<((usize, usize), f64)> = None;
+    for index in 0..count {
+        let a = parameters[index];
+        let b = parameters[(index + 1) % count];
+        let distance = point_segment_distance_uv(uv, a, b);
+        if best.is_none_or(|(_, current)| distance < current) {
+            best = Some(((loop_[index], loop_[(index + 1) % count]), distance));
+        }
+    }
+    best
+}
+
+/// The authored edge a fallback arc end lands on when no seed can give it the
+/// shared identity its neighbour uses. `None` when the end is not on an
+/// authored edge or a seed already covers it. The edge is named, never minted
+/// from coordinates.
+fn missing_end_identity(
+    leaf: &LeafSolid,
+    key: (usize, u32),
+    uv: [f64; 2],
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    tau_in: f64,
+) -> Option<(usize, usize)> {
+    let (edge, distance) = nearest_authored_edge(leaf, FaceRef::new(key.0, key.1), uv)?;
+    if distance > POINT_TOL {
+        return None;
+    }
+    let has_seed = seeds.iter().any(|seed| {
+        seed.uv_on(key).is_some_and(|candidate| {
+            (candidate[0] - uv[0]).powi(2) + (candidate[1] - uv[1]).powi(2) <= tau_in * tau_in
+        })
+    });
+    if has_seed {
+        None
+    } else {
+        Some(edge)
+    }
 }
 
 /// The canonical identity/coordinate of every DCEL vertex of one face.
@@ -1983,6 +2199,9 @@ pub fn float_cover(
                     &crossed_set,
                     &mut next_run,
                     &mut raw_arcs,
+                    leaves,
+                    &surfaces,
+                    &trace.seeds,
                     (left, right),
                     &mut record,
                     &mut report,
@@ -4181,6 +4400,141 @@ mod tests {
         ))
     }
 
+    /// The vertical plane `x = 0.5`, parameterized `(s, t) -> (0.5, s, t)`.
+    fn vertical_surface() -> NurbsSurface<Vector4> {
+        let homogeneous = |point: Point3| Vector4::new(point.x, point.y, point.z, 1.0);
+        let control = vec![
+            vec![
+                homogeneous(Point3::new(0.5, 0.0, 0.0)),
+                homogeneous(Point3::new(0.5, 0.0, 1.0)),
+            ],
+            vec![
+                homogeneous(Point3::new(0.5, 1.0, 0.0)),
+                homogeneous(Point3::new(0.5, 1.0, 1.0)),
+            ],
+        ];
+        NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            control,
+        ))
+    }
+
+    /// A certified fallback arc with no identity lists survives deduplication.
+    #[test]
+    fn a_fallback_arc_with_no_ids_survives_dedup() {
+        let arc = FaceArc {
+            points: vec![[0.0, 0.0], [0.5, 0.0], [1.0, 0.0]], // H-3: unit square chord
+            ids: Vec::new(),
+            canonical: Vec::new(),
+            partner: Some(0),
+        };
+        let deduped = dedup_face_arc(arc);
+        assert_eq!(
+            deduped.points.len(),
+            3,
+            "the fallback arc keeps its points when ids/canonical are absent"
+        );
+        assert!(deduped.ids.is_empty());
+        assert!(deduped.canonical.is_empty());
+    }
+
+    /// A fallback arc end on an authored edge with no seed names that edge.
+    #[test]
+    fn a_fallback_end_without_a_seed_names_its_authored_edge() {
+        let leaf = LeafSolid::from_boundary(0, cube_boundary());
+        let tau_in = Policy::default_construction().tau_in;
+        let edge = missing_end_identity(&leaf, (0, 0), [0.5, 0.0], &[], tau_in);
+        assert_eq!(
+            edge,
+            Some((0, 3)),
+            "the boundary end names the authored edge it lies on"
+        );
+
+        let seed = EdgeFaceSeed {
+            id: SeedId {
+                edge_leaf: 0,
+                edge_lo: 0,
+                edge_hi: 3,
+                other_leaf: 1,
+                other_face: 0,
+                root: 0,
+            },
+            tau: 0.0,               // H-3: measured fixture parameter
+            model: [0.5, 0.0, 0.0], // H-3: the uv end's model point
+            uv_incident: vec![((0, 0), [0.5, 0.0])],
+            uv_other: [0.5, 0.5], // H-3: fixture partner parameter
+            edge_side_gap: 0.0,   // H-3: measured fixture gap
+            broadphase_miss: false,
+            other_crossed: true,
+        };
+        assert_eq!(
+            missing_end_identity(
+                &leaf,
+                (0, 0),
+                [0.5, 0.0],
+                std::slice::from_ref(&seed),
+                tau_in
+            ),
+            None,
+            "a seed on the authored edge supplies the shared identity"
+        );
+    }
+
+    /// A chart-seeded march lies on both surfaces within `tau_in`.
+    #[test]
+    fn a_chart_seeded_arc_lies_on_both_surfaces() {
+        let left = unit_surface();
+        let right = vertical_surface();
+        let tau_in = Policy::default_construction().tau_in;
+        let arc = march_certified_seed(
+            &left,
+            &right,
+            [0.5, 0.5], // H-3: (0.5, 0.5, 0) on z=0
+            [0.5, 0.0], // H-3: (0.5, 0.5, 0) on x=0.5
+            None,
+            None,
+            tau_in,
+        )
+        .expect("the seed lies on the transversal intersection");
+        assert!(arc.left.len() >= 2 && arc.right.len() >= 2);
+        for (uv_left, uv_right) in arc.left.iter().zip(arc.right.iter()) {
+            let a = left.subs(uv_left[0], uv_left[1]);
+            let b = right.subs(uv_right[0], uv_right[1]);
+            let gap = ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt();
+            assert!(
+                gap <= tau_in,
+                "the marched point is off the intersection: {gap:e}"
+            );
+        }
+    }
+
+    /// A non-converging seed is a typed residual, not a dropped arc.
+    #[test]
+    fn a_non_converging_seed_is_a_typed_residual() {
+        let left = unit_surface();
+        let right = vertical_surface();
+        let tau_in = Policy::default_construction().tau_in;
+        let residual = march_certified_seed(
+            &left,
+            &right,
+            [0.0, 0.5], // H-3: (0, 0.5, 0), 0.5 from x=0.5
+            [0.5, 0.0], // H-3: (0.5, 0.5, 0)
+            None,
+            None,
+            tau_in,
+        );
+        assert!(
+            residual.is_err(),
+            "a seed farther than tau_in from the intersection is a residual"
+        );
+        let parallel =
+            march_certified_seed(&left, &left, [0.5, 0.5], [0.5, 0.5], None, None, tau_in);
+        assert!(
+            parallel.is_err(),
+            "coincident surfaces have no transverse tangent"
+        );
+    }
+
     #[test]
     fn a_tolerance_joined_vertex_is_float_decided() {
         let leaf = LeafSolid::from_boundary(0, cube_boundary());
@@ -4733,6 +5087,9 @@ mod tests {
             &BTreeSet::new(),
             &mut next_run,
             &mut raw_arcs,
+            &[],
+            &BTreeMap::new(),
+            &[],
             (FaceRef::new(0, 0), FaceRef::new(0, 1)),
             &mut record,
             &mut report,
