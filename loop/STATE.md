@@ -327,22 +327,22 @@ means the leaf builds and passes through R6 with no Boolean in it.
 |---|---|---|---|
 | `f1/monocoque` whole row | **not attempted as a real row** | needs the ladder below | ladder |
 | cut (skin - cavity; `f1/ladder/00_cut`) | **constructs** | none. 3,570 faces, 18,038 triangles, volume 607,077,602 vs OCC 608,993,433 (-0.31%) | surface distance, SURFDIST-1 |
-| `f1/ladder/01..17` (cut + 1..17 bodies) | measured at 20 min (tier 2) | **01: constructs** (TRACE-1, landed 11-07 `2347059f`) - invariant 1 only. **02:** R3 `r3_incidence`, 112 unpaired (TRACE-1 invariant 2). **03-17:** R3 `cover_complete` carrier-refused, additive per body: headrest 3 cells (03-06), wb_upper_aft 18 faces (07-08; the standalone row is the probe), lower-wishbone skin 344/403 + leaf 10/11 46/95 (09-14), hoop leaf 16 990-1000/1037-1047 (15). | COVER-1 / TRACE-1 |
+| `f1/ladder/01..17` (cut + 1..17 bodies) | measured at 20 min (tier 2) | **01: constructs** (TRACE-1, landed 11-07 `2347059f`) - invariant 1 only. **02:** R3 `r3_incidence`, 112 unpaired (TRACE-1 inv 2; audit: 110 partnerless non-shared, 2 shared-edge). **03-17:** R3 `cover_complete` carrier-refused, additive per body: headrest 3 cells (03-06), wb_upper_aft 18 faces (07-08; the standalone row is the probe), lower-wishbone skin 344/403 + leaf 10/11 46/95 (09-14), hoop leaf 16 990-1000/1037-1047 (15). | FLOW-1 / COVER-1 / START-1 |
 | `f1/grown/blister_skin` | **R4** | `SeedUncertified` fragment 2856 (no box seed); SEEDFLOAT-1 landed and the census run reaches **R4 with no refusal** (R5/R6 not rerun) | FLOW-1 then re-run |
 | `f1/grown/rim_bead_skin` | **R4** | With SEEDFLOAT-1 the census reaches R4 and refuses on a T3 parity cycle at leaf 0 face **1526** (fragments 3735/3736), partner_has_crossing=false; the older face-257 note moved; the opposite-seed rerun is unmeasured | RIMBEAD-2 / FLOW-1 for the seed rerun |
-| `f1/grown/headrest_shoulder_skin`, `_mirror_skin` | **R3** | `no_arcs` on 3 cells: leaf 1 faces 216, 217 (fan caps), leaf 0 face 2132 (mirror 2151). Was 19 before HEADREST-1 | HEADREST-2 |
-| `f1/mono_downstream/wb_upper_aft`, `_mirror` | **R3, alone** | `carrier-refused` on faces 96-100, 108, 111-113, ... a single leaf refusing. **New in this sweep, undiagnosed**; both ran 0 s | read the refusal, small packet |
+| `f1/grown/headrest_shoulder_skin`, `_mirror_skin` | **R3** | `no_arcs` on 3 cells: leaf 1 faces 216, 217 (fan caps), leaf 0 face 2132 (mirror 2151). Was 19 before HEADREST-1; census: 3 need_arc with certified contact - not COVER | START-1 |
+| `f1/mono_downstream/wb_upper_aft`, `_mirror` | **R3, alone** | `carrier-refused` on faces 96-100, 108, 111-113, ... a single leaf refusing. census: 18 `cover_whole` candidates (positive proof needed) | COVER-1 / FLOW-1 |
 | other 15 bodies alone (blister, rim_bead, 2 headrests, hoop, 2 stays, 2 racks, wb_lower x4, wb_upper_fwd x2) | **construct alone** | none alone; faces 143-1,228 | the ladder |
 
 ### Other F1 rows with fixtures
 
 | row | first refusing stage | blocker | next |
 |---|---|---|---|
-| `f1/engine_cover_core` | timed out at 120 s (was R3 at about 50 min) | parity; 21,325 of 25,245 pairs fail R2's search budget | tier 2/3, R2T-1 |
-| `f1/engine_cover_sheets` | timed out at 120 s (R2, no return after 40 min on 11-05) | hang or slow unknown | R2T-1 |
+| `f1/engine_cover_core` | timed out at 120 s (was R3 at about 50 min) | census of 117 cells: 102 `need_arc` / 15 `contact_search`; the arc-production gap is the majority (the old search-budget story is the minority) | START-1; CONTACT-1 for the 15 |
+| `f1/engine_cover_sheets` | timed out at 120 s (R2, no return after 40 min on 11-05) | census: 2 `contact_search` (leaf 1 faces 19, 1526) | CONTACT-1 |
 | `f1/engine_cover_sill_trimmed` | **constructs alone** | none alone | the composed row |
-| `f1/track_rod_left` | **R3** | `carrier-refused` on face 38, one cell | small packet |
-| `f1/loft_cut_pair` | **R3** | all faces `disconnected`: a designed refusal, operands don't touch. Containment needed; also check why 240 leaves appear | containment packet |
+| `f1/track_rod_left` | **R3** | census: 1 `need_arc` (no usable arc) | START-1 |
+| `f1/loft_cut_pair` | **R3** | census: 272 `cover_whole` (disconnected, no contact, unanimous point) - COVER-1 needs the face-level positive proof | COVER-1 / FLOW-1 |
 
 ### Rows from REC-1 (branch `packet/REC-1`, NOT merged; **legacy route, `LOOK_REALIZE=0`, so not trustworthy**)
 
@@ -364,316 +364,86 @@ Tripwire 2026-11-01: TRIPPED (GM-3, GM-3B, TH-1, G-8 landed; mono at R4
 since 10-31). Stall review loop/STALL_REVIEW_2026-11-01.md; no dispatch on
 the mono line until the owner answers.
 
-## HANDOFF 2026-11-07 10:20 (read this first; supersedes the 11-06 overnight block below, which is history)
+## HANDOFF 2026-11-07 late (read this first; supersedes the 10:20 block and every operator block; those are archived verbatim in loop/archive/STATE_operator_blocks_2026-11-07.md)
 
-**2026-11-07 late slot finishes:** RELWARN-1 worker done at `ffcb6c5e` (release build + `render1_mono_glb --release --no-run` green); its verify was refused at 18:18 on commit headroom and must be re-queued (`10:RELWARN-1:ce0d33c`) when headroom clears. CONTACT-1 worker done at `b1c21bfb` with RESULT status **partial**: code+tests are committed, but its Stage 0 pair table is absent (the queue watchdog fired inside nary_contact) and its done-when requires `contact1.json` - **do not land as-is**; re-dispatch the measurement leg on an idle machine (the RESULT's `next`) before verify/land. FLOW-1 is running (slot 0) and iterating its measurement test.
+### State at handoff (HEAD 12089a41; verified by slot_status/git)
+- **LANDED today:** TRACE-1 (merge `2347059f`, verified `51d99f84`; row move `f1/ladder/01_blister`
+  R4 -> constructed, cut bit-identical; invariants 2-3 booked) and CENSUS-1 (measurement, merge
+  `423f0689`, hand-landed - **bins advisory**, see the audit).
+- **FINISHED, NOT LANDED - RELWARN-1** (`packet/RELWARN-1@ffcb6c5e`, base `ce0d33c`): the plain
+  release build exits 0 and `cargo test --release -p truck123d --test render1_mono_glb --no-run`
+  exits 0 - the PERF-0 artifact exists. Its auto-verify was **refused at 18:18 on commit headroom**
+  (2.6 GB < 3); there is no new VERDICT. **Next: re-queue
+  `python loop/verify_queue.py 10:RELWARN-1:ce0d33c` when commit headroom >= 3 GB, then
+  `python loop/land_packet.py --slot 10 --packet loop/packets/RELWARN-1.md`.** Row delta will be
+  none (build unblock; it enables PERF-0).
+- **FINISHED, NOT LANDABLE AS-IS - CONTACT-1** (`packet/CONTACT-1@b1c21bfb`, base `52510089`):
+  RESULT **partial**. Code+tests are committed (`r2_progress.rs`, graded search-budget pairs, the
+  cover re-grade, the cut-neutrality and bracket tests), but its Stage 0 pair table is **missing**
+  (the 25-min watchdog fired inside `nary_contact` under the shared queue) and the packet's
+  done-when requires `contact1.json`. **Do not land it.** Re-dispatch only the Stage 0/2 measurement
+  leg on an idle machine (the RESULT's `next`: `LOOK_R2_PROGRESS=1`, 25-min external watchdog), fill
+  the table, then verify `b1c21bfb`+amendment (`2:CONTACT-1:52510089`) and land.
+- **RUNNING - FLOW-1** (slot 0, pid 26856, base `d27e317`, ctx 257k): re-derives every CENSUS-1
+  disposition from positive proofs (face-level pair closure + enclosure boxes, measured trace without
+  the budget skip), the identity/cycle re-derivation including the opposite-seed rerun, and a
+  provenance ledger; it diffs CENSUS-1. Leave it; it is iterating `flow1_measure`.
+- **Machine:** RAM ~2.1 GB, commit headroom ~1.4 GB (FLOW-1's test resident), disk 16.4 GB. That is
+  why RELWARN is unverified: wait for FLOW-1 to exit and the floor to clear. Heartbeat/watchdog/
+  operator runner are up (11448/13916/10744). No other worker; slots 1/4/5/7/9 idle residues, 6
+  REC-2 owner-held, 8 Defender false positive.
+- **Before any landing:** land_packet refuses a dirty tracked tree; the operator's current cycle files
+  (`loop/OPERATOR_LOG.md`, `OPERATOR_ESCALATIONS.md`, `loop/cargoq/*.log`, `operator2.log`) may be
+  uncommitted - commit them first (pre-landing snapshot), never amend.
 
-**2026-11-07 CENSUS-1 audit (load-bearing):** the filed disposition bins are advisory, not proofs. See `loop/audits/2026-11-07_census1_audit.md`; FLOW-1 (slot 0) is the positive-proof re-derivation.
+### Immediate queue, in order
+1. **FLOW-1 finishes:** read `loop/geomap/flow1/{faces,cells,unpaired,cycles,provenance}.csv`,
+   `summary.json`, `REPORT.md`, and its CENSUS-1 diff. Its positive proofs decide the next scopes
+   (below). Verify it if headroom allows (`0:FLOW-1:d27e317`), else hand-land it with the scoped
+   check + determinism/control evidence (the CENSUS-1 precedent).
+2. **RELWARN verify -> land** (command above) as soon as commit headroom >= 3 GB.
+3. **PERF-0** (needs `V6OPT-1, RELWARN-1`) becomes dispatchable after RELWARN lands. It is a
+   **quiet-machine** measurement: `busy_check.py` at both ends is binding, and the release artifact
+   now exists. Prefer a window with no other worker or verify; mono release timings are step 1 (~1 h),
+   OCC + RIP profile ~2 h more. If the machine cannot be quiet, report - do not record a timing.
+4. **COVER-1** dispatches after RELWARN lands (needs `CENSUS-1, RELWARN-1`; nary.rs overlap).
+   Predicate stays strict: whole-face `FloatDecided` only with a **face-level positive no-contact
+   proof against every other leaf**, not the census's advisory `cover_whole`. Use FLOW-1's
+   `faces.csv`.
+5. **FLOW-1 outcomes decide the rest:** **START-1** (new) owns measured certified-contact +
+   measured no-usable-arc (155 candidates: engine-core 102, headrest 3, hoop 34, track_rod 1,
+   ladder 15); **FLOW-2** carries a typed failure kind and/or cell key if the loss is at the cell
+   boundary; **TRACE-1 invariant 2** must be scoped from the 2 shared-edge crossings, not the 110
+   partnerless non-shared cells; the rim_bead cycle is face 1526 and needs the opposite-seed rerun.
 
-### `[operator 2026-11-07T18:35Z]` measured state this cycle (supersedes stale running lines below)
-- **CENSUS-1 re-dispatched fresh**: slot 0, pid 25752, attempt `CENSUS-1/0001` at base `308caaf`; the
-  slot-10 attempt stalled ~92 min with no events and its processes are gone (`dispatch_ready.py`
-  reset/detached it). Slot 10 is now IDLE; ignore its old events. COVER-1/CONTACT-1 stay blocked on it.
-- **TRACE-1**: slot 3 FINISHED at `e312e78a`, RESULT "REWORK COMPLETE". The verdict on record is still
-  **REJECTED** (at `308df5b7`); the `e312e78a` re-verify was refused at 13:26 on commit headroom
-  (3.0 GB < 3 GB). **Not landed.** RELWARN-1 (needs TRACE-1) then PERF-0 remain gated behind it.
-- **RZ-42**: slot 1 SPEC_GAP (`write_allow: []`, owner hold). **Not landed.**
-- 0 landings, 0 registry flips; 1 dispatch (CENSUS-1 fresh). Machine: disk 23.9 GB; RAM free 4.7 / 15.7 GB;
-  commit headroom 2.93 GB (< 3 GB - the verify gate); heartbeat exactly one (pid 11448); watchdog alive
-  (pid 13916); loop ping ok. Holds (`loop/OPERATOR_HOLD`) intact.
+### Load-bearing CENSUS-1 audit facts (`loop/audits/2026-11-07_census1_audit.md`)
+- No verify gate ran (operator hand-landing on a scoped `cargo check`; slot 0 VERDICT stale from
+  CC-000). Counts reproducible; bins advisory.
+- `cover_whole` (360; 88 real) has no positive no-contact proof (`pair_no_contact=0` on all 360) and
+  its `has_arc` leg is **unmeasured** on the cover-completeness rows (the trace was budget-skipped).
+- `need_arc` (155) overlaps search budget **136/155**; 173 cells touch the search-budget class, not
+  37. Sub-causes: no_arcs 80, off_intersection+unmatched_exit 33, edge_side_gap+off_intersection+
+  unmatched_exit 27, edge_side_gap 15.
+- Unpaired: **110/112 are `partner_has_crossing=false` AND `on_shared_authored_edge=false`**; only
+  2 are shared-edge, at uv 0.4378. The rim_bead cycle is leaf 0 face **1526**,
+  `partner_has_crossing=false`, opposite seed **not measured**.
+- Provenance holes: `TraceFailure {stage, detail}` is prose (R3's `ExclusionClass::of_excluded` and
+  the census both parse it); `ExcludedLeaf` carries no cell/domain key; absence from
+  `Contacts::pairs()` is a broadphase fact, not a no-contact proof (the enclosure test is); the
+  independent trace is per-face.
 
-### `[operator 2026-11-07T19:00Z]` measured state this cycle (supersedes the 18:35Z block above)
-- **CENSUS-1 live**: slot 0 RUNNING, pid 25752, attempt `CENSUS-1/0001` at base `308caaf`, events ~7 min old
-  (progressing; leave it). COVER-1/CONTACT-1 remain `needs: [CENSUS-1]`.
-- **TRACE-1 re-verify IN FLIGHT** (no longer headroom-blocked): `loop/verify.py --slot 3 --packet
-  loop/packets/TRACE-1.md` is running at head `51d99f84` (pid 17316, started 18:56Z). Gates so far: V0/V1/
-  G4/G7/**G9 PASS**/**V3 lint PASS**/V4 PASS; V5 tests executing (cargo/rustc live). The on-record REJECTED
-  verdict was for `308df5b7`; the earlier G9-ratchet and V3-lint failures are fixed at this head. RESULT
-  status is still "REWORK COMPLETE" (not DONE), so **not landed**; leave slot 3 and its worktree alone until
-  the verify exits. RELWARN-1 (needs TRACE-1) then PERF-0 stay gated.
-- **RZ-42**: slot 1 SPEC_GAP (`write_allow: []`, owner hold). **Not landed.**
-- 0 landings, 0 registry flips, 0 dispatches. `packet_lint` clean and `gen_packet --check` holds on all six
-  READY packets (CENSUS-1/TRACE-1/COVER-1/CONTACT-1/RELWARN-1/PERF-0; path-WARNs only). Machine at 19:00Z:
-  disk 16.5 GB (>15); RAM free 2.7 GB (< the 3.0 floor - CENSUS-1 + verify resident; nothing killed);
-  commit headroom 2.28 GB; heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok.
-  Holds (`loop/OPERATOR_HOLD`) intact.
-
-### `[operator 2026-11-07T19:28Z]` measured state this cycle (supersedes the 19:00Z block above)
-- **CENSUS-1 live, progressing**: slot 0 RUNNING, worker opencode pid 30676 (cmd 25752), attempt
-  `CENSUS-1/0001` at base `308caaf`. Its census measurement (pid 40412, launched 19:12Z) is actively
-  writing `...\Temp\opencode\census1-full.log` (mtime <1 min) — the events log is quiet only because a
-  long tool call is resident. **Leave it.** COVER-1/CONTACT-1 remain `needs: [CENSUS-1]`.
-- **TRACE-1 re-verify still IN FLIGHT**: `loop/verify.py --slot 3` pid 17316 (started 18:56Z). At 19:23Z
-  it entered the V5 cargo build (`cargo build --profile quick -p truck-shapeops -p truck123d --lib`);
-  V0/V1/G4/G7/**G9 PASS**/**V3 lint PASS**/V4 PASS so far. The only VERDICT on record is REJECTED
-  (`e312e78a`, 18:32Z for the prior attempt) and RESULT status is "REWORK COMPLETE" (not DONE), so
-  **not landed**; leave slot 3 and its worktree alone while pid 17316 lives. RELWARN-1 then PERF-0 gated.
-- **RZ-42** slot 1 SPEC_GAP (owner hold). **Not landed.**
-- 0 landings, 0 registry flips, 0 dispatches. Registry `check_registry` 802 good / 0 bad; `packet_lint`
-  clean and `gen_packet --check` holds on all six READY packets (path-WARNs only). Dispatch: COVER-1 and
-  CONTACT-1 blocked on CENSUS-1, RELWARN-1 on TRACE-1, PERF-0 on RELWARN-1 -> 0 dispatched, no warm-build
-  failures. Machine at 19:28Z: disk 15.6 GB (>15, close); RAM free 2.98 GB (just under the 3.0 floor,
-  CENSUS-1 + verify resident; nothing killed); heartbeat exactly one (pid 11448); watchdog alive
-  (pid 13916); loop ping ok (queued 0). Holds (`loop/OPERATOR_HOLD`) intact.
-
-### `[operator 2026-11-07T20:02Z]` measured state this cycle (supersedes the 19:28Z block above)
-- **CENSUS-1 live, progressing**: slot 0 (cmd pid 25752 / opencode 30676), attempt `CENSUS-1/0001` at base
-  `308caaf`. `slot_status` labels it STALLED (events ~50 min old) but the census measurement binary
-  (pid 40412, started 19:12Z) is CPU-active (2916 s and climbing) writing `...\Temp\opencode\census1-full.log`
-  (132 KB) - WAITING on the full census, not dead; **leave it**. COVER-1/CONTACT-1 stay `needs: [CENSUS-1]`.
-- **TRACE-1 re-verify IN FLIGHT**: `loop/verify.py --slot 3` pid 17316 (started 18:56Z; ~2 s CPU = waiting on
-  children). At 19:55Z: V0/V1/G4/G7/**G9 PASS**, **V3 lint PASS**, V4 PASS, **V5 tests PASS**, V6 PASS, V7 stub
-  PASS; now in V8 (`truck-stepio` nextest exit 100, baseline-ignored). The only VERDICT on record is still
-  REJECTED (`e312e78a`, 18:32Z) and RESULT status is "REWORK COMPLETE" (not DONE) -> **not landed**; leave slot 3
-  and its worktree alone while pid 17316 lives. RELWARN-1 then PERF-0 gated behind it.
-- **RZ-42**: slot 1 SPEC_GAP + owner hold -> **not landed**.
-- 0 landings, 0 registry flips, 0 dispatches. `check_registry` 802 good / 0 bad; `packet_lint` clean on all six
-  READY; `gen_packet --check` "all checked claims hold" (no runnable anchors; path-WARN only). Dispatch:
-  COVER-1/CONTACT-1 blocked on CENSUS-1, RELWARN-1 on TRACE-1, PERF-0 on RELWARN-1 -> 0 dispatched, no
-  warm-build failures, no slot reset. Owner holds intact.
-- Machine at 20:02Z: disk **7.8 GB free (BELOW the 15 GB floor - escalated)**, RAM 2.45 GB free (< 3.0 floor),
-  commit headroom 7.8 GB; heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok
-  (`queued 0, running false`).
-
-### `[operator 2026-11-07T20:28Z]` measured state this cycle (supersedes the 20:02Z block above)
-- **TRACE-1 LANDED before this cycle** (not by the operator): merge `2347059f`, verified **ACCEPTED** at
-  `51d99f84` (V0-V10 PASS), RESULT filed `loop/results/TRACE-1.json`, registry row DONE, ledger note
-  `ce0d33c2`. Row delta: `f1/ladder/01_blister` R4 -> constructed (invariant 1 only). Step 2 found nothing
-  left to land (no FINISHED slot has an unlanded DONE RESULT).
-- **CENSUS-1 ALIVE and progressing** (do not reset): slot 0, cmd pid 25752 / opencode 30676, attempt
-  `CENSUS-1/0001` at base `308caaf`. `slot_status` still prints `DEAD?`/events 72.7 min old, but the worker
-  recovered from its 14:12Z aborted measurement and is writing fresh events + edits at 20:26-20:31Z
-  (session `ses_e48b...`); the census measurement itself is no longer running (the 15:25Z log write was the
-  worker's last command). COVER-1/CONTACT-1 remain `needs: [CENSUS-1]`.
-- **RELWARN-1 RUNNING**: slot 10, attempt `RELWARN-1/0001` at base `ce0d33c2` (cmd pid 34200 / opencode
-  37844, started 20:20:56Z, active). PERF-0 stays `needs: [RELWARN-1]`.
-- **RZ-42**: slot 1 SPEC_GAP (`write_allow: []`, owner hold). **Not landed.**
-- 0 landings, 0 registry flips, 0 dispatches. `check_registry` 802 good / 0 bad; `packet_lint` clean on
-  CENSUS-1/COVER-1/CONTACT-1/RELWARN-1/PERF-0; `gen_packet --check` "all checked claims hold" (path-WARNs
-  only; RELWARN-1 has no runnable anchors -> unchecked). Dispatch: 2 running, COVER-1/CONTACT-1 blocked on
-  CENSUS-1, PERF-0 on RELWARN-1 -> 0 dispatched, no warm-build failures, no slot reset.
-- Machine at 20:28Z: disk 17.8 GB (>15); RAM free 2.5-2.8 GB (BELOW the 3.0 floor; nothing killed);
-  heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 0, running true`).
-  Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent.
-
-### `[operator 2026-11-07T21:38Z]` measured state this cycle (supersedes the 20:28Z block above)
-- **CENSUS-1 LANDED by the operator this cycle**: worker commit `f9e1b001`, merge `--no-ff` -> `423f0689`,
-  RESULT filed `loop/results/CENSUS-1.json`, registry row DONE, ledger row appended. Scoped check at merged
-  HEAD `cargo check --profile quick -p truck123d --all-targets` = **exit 0**. Measurement-only: no production
-  code changed (diff is `truck123d/tests/census1_cells.rs` + `loop/geomap/census1/{cells,unpaired,cycles}.csv`
-  + `summary.json`). Census: 552 cells, cover_whole 360 / need_arc 155 / contact_search 37 / refuse_unknown 0;
-  112 ladder/02 unpaired; 1 rim-bead cycle (leaf 0 face 1526). Row delta: `f1/grown/blister_skin` t0 R4
-  SeedUncertified -> R4 no refusal (attributable to SEEDFLOAT-1, recorded in the RESULT).
-- **COVER-1 + CONTACT-1 now unblocked** (`needs: [CENSUS-1]` satisfied); RELWARN-1 still **RUNNING** in slot 10
-  (do not touch); PERF-0 gated on RELWARN-1. RZ-42 stays SPEC_GAP + owner hold (not landed).
-- Machine at 21:38Z: disk **13.28 GiB free (BELOW the 15 GB floor)**, RAM 2.55/15.71 GB free (BELOW the 3.0
-  floor); heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 0, running
-  true`). No slot reset; nothing killed. Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS`
-  absent.
-
-### `[operator 2026-11-07T22:04Z]` measured state this cycle (supersedes the 21:38Z block above)
-- **No operator landings this cycle.** FINISHED slots: slot 1 RZ-42 `SPEC_GAP` (owner hold, not landed);
-  slot 3 TRACE-1 already landed (`2347059f`, filed `b03e4741`). No unlanded DONE RESULT exists.
-- **Two live workers, both progressing**: slot 2 CONTACT-1 (cmd 9128 / opencode 9824, WAITING_CARGO,
-  4 changed files, events ~4 min old at sweep); slot 10 RELWARN-1 (cmd 34200 / opencode 37844,
-  WAITING_CARGO, 19 changed files, ~11 min old). Do not touch.
-- **Residue escalated, not landed** (no `RESULT.json`, so unlandable): `packet/REC-1` head `4d33990c`
-  (2 commits ahead of integration; worker `f87013ed`) and `packet/V6HOIST-1` head `2fec8002` (1 ahead).
-  No registry row and no `loop/results/` file for either; their worktrees were removed in the 11-06
-  cleanup. Outside the active CENSUS/TRACE -> COVER/CONTACT line.
-- Registry: `check_registry` **802 good / 0 bad**; `packet_lint` clean and `gen_packet --check`
-  "all checked claims hold" (path-WARNs only, no runnable anchors) on COVER-1/CONTACT-1/RELWARN-1/PERF-0.
-  **0 flips**: parked backlog held per the 2026-11-06 directive; owner/booked rows untouched.
-- Dispatch: `dispatch_ready.py --max-workers=4` -> 11 slots (0 running per dispatcher, 7 free);
-  COVER-1 + PERF-0 blocked on RELWARN-1; **dispatched 0**; no warm-build failures, no slot reset.
-- Machine at 22:04Z: disk **24.09 GB free (>15, recovered from 13.28)**; RAM **2.69/15.71 GB free
-  (BELOW the 3.0 floor)**; heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok
-  (`queued 1, running true`). Nothing killed (orphan `census1_cells` pid 4188 still alive; two live
-  workers resident). Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent.
-
-### `[operator 2026-11-07T23:12Z]` measured state this cycle (supersedes the 22:04Z block above)
-- **No operator landings this cycle.** FINISHED slots: slot 1 RZ-42 `SPEC_GAP` (owner hold, not landed);
-  slot 3 TRACE-1 already landed (`2347059f`, verified ACCEPTED at `51d99f84`, filed `b03e4741`). CENSUS-1
-  already landed (`423f0689`, filed `52510089`). No FINISHED slot has an unlanded DONE RESULT. Slot 0's
-  root `RESULT.json` is the stale BC-090 `spec_gap` artifact flagged 21:40Z, not CENSUS-1.
-- **Two live workers, both progressing (leave them)**: slot 2 CONTACT-1 (cmd 9128 / opencode 9824,
-  WAITING_CARGO, 5 changed files, events ~6 min old, editing `contact1.rs` graded-exclusion test); slot 10
-  RELWARN-1 (cmd 34200 / opencode 37844, WAITING_CARGO, 19 changed files, events ~13 min old, final
-  confirmation build).
-- **Residue (unchanged, escalated, not landed)**: `packet/REC-1` head `4d33990c` (slot-4 RESULT status
-  `complete`, not DONE; no registry row/results file) and `packet/V6HOIST-1` head `2fec8002` (slot-7 RESULT
-  `COMPLETE_WITH_MEASUREMENT_INCONCLUSIVE`; no registry row). Outside the active line.
-- **NEW bookkeeping defect (escalated, not fixed)**: `loop/results/TRACE-1.json` holds the SEEDFLOAT-1
-  RESULT body (packet "SEEDFLOAT-1", base `f587bd12`, commits `3c657edc`) - a copy error at filing
-  `b03e4741`. TRACE-1 itself is correctly landed; only the archived RESULT body is wrong.
-- Registry: `packet_lint` clean on COVER-1/CONTACT-1/RELWARN-1/PERF-0; `gen_packet --check` "all checked
-  claims hold" (path-WARNs only, no runnable anchors). **0 flips**: the only BLOCKED rows with satisfied
-  needs are the parked backlog (BG-CK-SPLINE-CENSUS, DEF-TESS-ANALYTIC-SEAM, DEF-SEEDRAY-B, G-6, PANEL-1)
-  plus owner holds (BC-090, EVID-2/3, RZ-42, REC-2); left parked per the 2026-11-06 directive.
-- Dispatch: `dispatch_ready.py --max-workers=4` -> 11 slots (0 running per dispatcher, 7 free);
-  COVER-1 + PERF-0 blocked on RELWARN-1; **dispatched 0**; no warm-build failures, no slot reset. (The
-  dispatcher prints 0 running while `slot_status` shows both workers alive/WAITING_CARGO; nothing touched.)
-- Machine at 23:12Z: disk **23.07 GB free (>15)**; RAM **1.81/15.71 GB free (BELOW the 3.0 floor)**;
-  heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 1, running true`).
-  Nothing killed; no slot reset. Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent.
-
-### `[operator 2026-11-08T00:09Z]` measured state this cycle (supersedes the 23:12Z block above)
-- **No operator landings this cycle.** **RELWARN-1 is FINISHED but NOT LANDED**: slot 10 root `RESULT.json`
-  status is the string `"landed"` (not `DONE`), worker commit `ffcb6c5e` (base `ce0d33c2`), and
-  `packet/RELWARN-1` is **not** contained in `integration/kernel-bg`. Its queued verify **REJECTED at 18:18Z**
-  on preflight commit headroom (2.6 GB < 3 GB), not on a code check; slot 10's `VERDICT.json` is the stale
-  SEEDFLOAT-1 ACCEPTED artifact (`ab5be797`). Charter step 2 (non-DONE + REJECTED) forbids landing ->
-  escalated; **COVER-1 + PERF-0 remain blocked on `needs: [RELWARN-1]`**.
-- **Two live workers, both progressing (leave them)**: slot 0 FLOW-1 (cmd pid 26856, WAITING_CARGO,
-  3 changed, events ~21 min old) and slot 2 CONTACT-1 (cmd pid 9128, WAITING_CARGO, 5 changed, events
-  ~22 min old). Do not reset.
-- **RZ-42** slot 1 `SPEC_GAP` + owner hold -> **not landed** (carry). **TRACE-1** (`2347059f`) and
-  **CENSUS-1** (`423f0689`) already landed. Stale residue (REC-1 `complete`, V6HOIST-1
-  `COMPLETE_WITH_MEASUREMENT_INCONCLUSIVE`, RZ-44 `done_with_recorded_deviation`) unchanged, outside the line.
-- 0 landings, 0 registry flips, 0 dispatches. `packet_lint` clean on COVER-1/CONTACT-1/RELWARN-1/PERF-0/FLOW-1.
-  **0 flips**: satisfied-needs BLOCKED rows are parked backlog / owner holds per the 2026-11-06 directive
-  (`gen_packet --check-all` timed out at 90 s and was not completed; packet_lint was the usable check).
-  Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 6 free); slot-assigned packets: 6;
-  COVER-1 + PERF-0 blocked on ['RELWARN-1']; dispatched 0`; no warm-build failures, no slot reset.
-- Machine at 00:09Z: disk **22.6 GB free (> 15)**; RAM **3.1/15.7 GB free (at/just above the 3.0 floor)**;
-  heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 0, running true`).
-  Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent; `MAIN_SESSION_ACTIVE` absent.
-  slot 8 `DEAD?` pid 33116 is a recycled `DefenderSessionHelper.exe`, not the RZ-44 worker.
-
-### `[operator 2026-11-08T00:39Z]` measured state this cycle (supersedes the 00:09Z block above)
-- **No operator landings this cycle.** **RELWARN-1 unchanged: FINISHED, NOT LANDED.** slot 10 root
-  `RESULT.json` status is still the string `"landed"` (not `DONE`); commit `ffcb6c5e` (base `ce0d33c2`) is
-  not in `integration/kernel-bg`; its queued verify is the 18:18Z **REJECTED on preflight commit headroom**
-  (2.6 GB < 3 GB), not a code check, and slot 10 `VERDICT.json` is the stale SEEDFLOAT-1 ACCEPTED artifact.
-  Charter step 2 forbids merging a non-DONE RESULT / REJECTED verdict -> escalated, not landed; **COVER-1 +
-  PERF-0 remain blocked on `needs: [RELWARN-1]`**.
-- **Two live workers, both progressing (leave them)**: slot 0 FLOW-1 (cmd pid 26856 / opencode 38512,
-  WAITING_CARGO) is running a long `census1_cells ... census1_measure` job through cargoq (cargo 816/6788,
-  test binary pid 14600, started 00:29Z, CPU ~670 s and climbing); its events log is quiet since 23:43Z only
-  because that tool call is resident -> progress, not a stall. slot 2 CONTACT-1 (cmd pid 9128) live, events
-  ~2 min old at sweep. The previously escalated orphan `census1_cells` pid 4188 is **GONE**; the current
-  census process is a legitimate child of the live cargoq job.
-- **RZ-42** slot 1 `SPEC_GAP` + owner hold -> not landed (carry). **TRACE-1** (`2347059f`) and **CENSUS-1**
-  (`423f0689`) already landed. slot 8 `DEAD?` pid 33116 = recycled `DefenderSessionHelper.exe` (false
-  positive); slots 4/5/6/7/9 are stale IDLE residues (REC-1 `complete`, V6HOIST-1 inconclusive, RENDER-1 /
-  GM-2B / REC-2 landed or owner-held) -> left untouched, no reset/re-dispatch.
-- 0 landings, 0 registry flips, 0 dispatches. `packet_lint` **clean** on COVER-1/CONTACT-1/FLOW-1/
-  RELWARN-1. **0 flips**: satisfied-needs BLOCKED rows are the parked backlog + owner holds per the
-  2026-11-06 directive. Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 6 free);
-  slot-assigned packets: 6; COVER-1 + PERF-0 blocked on ['RELWARN-1']; dispatched 0`; no warm-build
-  failures, no slot reset.
-- Machine at 00:39Z: disk **22.49 GB free (> 15)**; RAM **3.25/15.7 GB free (above the 3.0 floor)**;
-  heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 1, running true`).
-  Nothing killed; no slot reset. Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent;
-  `MAIN_SESSION_ACTIVE` absent.
-
-### `[operator 2026-11-08T01:05Z]` measured state this cycle (supersedes the 00:39Z block above)
-- **No operator landings this cycle.** **RELWARN-1 unchanged: FINISHED, NOT LANDED.** slot 10 root
-  `RESULT.json` status is still the string `"landed"` (not `DONE`); commit `ffcb6c5e` (base `ce0d33c2`) is
-  not in `integration/kernel-bg`; its queued verify remains the 18:18Z **REJECTED on preflight commit
-  headroom** (2.6 GB < 3 GB), not a code check; slot 10 `VERDICT.json` is the stale SEEDFLOAT-1 ACCEPTED
-  artifact. Charter step 2 (non-DONE / REJECTED) forbids merging -> escalated; **COVER-1 + PERF-0 remain
-  blocked on `needs: [RELWARN-1]`**.
-- **Two live workers (leave them)**: slot 0 FLOW-1 (cmd pid 26856, WAITING_CARGO, 7 changed, events 1.8 min
-  old) progressing. slot 2 CONTACT-1 (cmd pid 9128, WAITING_CARGO, 5 changed, events ~10 min old; cargo pids
-  28504/17436 resident) - under the 15-min stall threshold, no action.
-- **RZ-42** slot 1 `SPEC_GAP` + owner hold -> not landed (carry). **TRACE-1** (`2347059f`) and **CENSUS-1**
-  (`423f0689`) already landed. slot 8 `DEAD?` pid 33116 = recycled `DefenderSessionHelper.exe` (false
-  positive); slots 4/5/6/7/9 stale IDLE residues (REC-1 `complete`, V6HOIST-1 inconclusive, RENDER-1 /
-  GM-2B / REC-2 landed or owner-held) -> left untouched, no reset/re-dispatch.
-- 0 landings, 0 registry flips, 0 dispatches. `check_registry` **803 good / 0 bad**; `packet_lint`
-  **clean** on COVER-1/CONTACT-1/FLOW-1/RELWARN-1/PERF-0. **0 flips**: satisfied-needs BLOCKED rows are the
-  parked backlog + owner holds per the 2026-11-06 directive. Dispatch: `dispatch_ready.py --max-workers=4`
-  -> `slots: 11 (1 running, 6 free); slot-assigned packets: 6; COVER-1 + PERF-0 blocked on ['RELWARN-1'];
-  dispatched 0`; no warm-build failures, no slot reset.
-- Machine at 01:05Z: disk **17.03 GB free (> 15)**; RAM **3.19/15.7 GB free (above the 3.0 floor)**;
-  heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 0, running true`).
-  Nothing killed; no slot reset. Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent;
-  `MAIN_SESSION_ACTIVE` absent.
-
-### `[operator 2026-11-08T01:40Z]` measured state this cycle (supersedes the 01:05Z block above)
-- **No operator landings this cycle.** **RELWARN-1 unchanged: FINISHED, NOT LANDED.** slot 10 root
-  `RESULT.json` status is still the string `"landed"` (not `DONE`); commit `ffcb6c5e` (base `ce0d33c2`) is
-  not in `integration/kernel-bg`; its queued verify remains the 18:18Z **REJECTED on preflight commit
-  headroom**, not a code check; slot 10 `VERDICT.json` is the stale SEEDFLOAT-1 ACCEPTED artifact. Charter
-  step 2 (non-DONE / REJECTED) forbids merging -> escalated; **COVER-1 + PERF-0 remain blocked on
-  `needs: [RELWARN-1]`** (both write `boolean/nary.rs`, so the dispatcher will not run them until it lands).
-- **Two live workers (leave them)**: slot 0 FLOW-1 (cmd pid 26856, WAITING_CARGO, 7 changed; events
-  ~24 min old but **alive** - its `flow1_cells` test binary pid 19468 is burning CPU (~1506 s, started
-  20:12:08) inside `flow1_measure`, so the quiet events are a resident long tool call, not a stall).
-  slot 2 CONTACT-1 (cmd pid 9128, WAITING_CARGO, 5 changed, events ~5 min old) -> under the 15-min
-  threshold, no action.
-- **RZ-42** slot 1 `SPEC_GAP` + owner hold -> not landed (carry). **TRACE-1** (`2347059f`) and **CENSUS-1**
-  (`423f0689`) already landed. slot 8 `DEAD?` pid 33116 = recycled `DefenderSessionHelper.exe` (false
-  positive); slots 4/5/6/7/9 stale IDLE residues (REC-1 `complete`, V6HOIST-1 inconclusive, RENDER-1 /
-  GM-2B / REC-2 landed or owner-held) -> left untouched, no reset/re-dispatch.
-- 0 landings, 0 registry flips, 0 dispatches. `check_registry` **803 good / 0 bad**; `packet_lint`
-  **clean** on COVER-1/CONTACT-1/FLOW-1/RELWARN-1/PERF-0. **0 flips**: satisfied-needs BLOCKED rows are the
-  parked backlog + owner holds per the 2026-11-06 directive; COVER-1/PERF-0 are READY but their remaining
-  need (`RELWARN-1`) is only READY, not DONE. Dispatch: `dispatch_ready.py --max-workers=4`
-  -> `slots: 11 (0 running, 6 free); slot-assigned packets: 6; COVER-1 + PERF-0 blocked on ['RELWARN-1'];
-  dispatched 0; workers now ~0/4`; no warm-build failures, no slot reset.
-- Machine at 01:40Z: disk **17.03 GiB free (> 15)**; RAM **3.13/15.7 GB free (above the 3.0 floor)**;
-  heartbeat exactly one (pid 11448); watchdog alive (pid 13916); loop ping ok (`queued 1, running true`).
-  Nothing killed; no slot reset. Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent;
-  `MAIN_SESSION_ACTIVE` absent.
-
-### `[operator 2026-11-08T02:06Z]` measured state this cycle (supersedes the 01:40Z block above)
-- **No operator landings this cycle.** **RELWARN-1 unchanged: FINISHED, NOT LANDED.** slot 10 root
-  `RESULT.json` status is the string `"landed"` (not `DONE`); commit `ffcb6c5e` (base `ce0d33c2`) is
-  not in `integration/kernel-bg`; `loop/verify_queue.log` shows only the 18:18Z **REJECTED on preflight
-  commit headroom** (2.6 GB < 3 GB) and nothing newer; slot 10 `VERDICT.json` is the stale SEEDFLOAT-1
-  ACCEPTED artifact. Charter step 2 (non-DONE / REJECTED) forbids merging -> escalated; **COVER-1 +
-  PERF-0 remain blocked on `needs: [RELWARN-1]`** (both write `boolean/nary.rs`).
-- **CONTACT-1 now FINISHED but NOT LANDED (new this cycle)**: slot 2 `RESULT.json` status `"partial"`
-  (outcome `code_and_tests_landed_measurement_blocked`; its Stage 0 real-row measurement was killed by
-  the 25-minute watchdog under the shared run queue). The worker reports code+tests on
-  `packet/CONTACT-1` at commit `b1c21bfb` (base `52510089`), but `"partial"` is not `DONE` -> charter
-  step 2 forbids merging -> escalated (new). Do not re-dispatch until adjudicated.
-- **FLOW-1 live, progressing**: slot 0 RUNNING (cmd pid 26856), events ~4 min old at sweep; leave it.
-- **RZ-42** slot 1 `SPEC_GAP` + owner hold -> not landed (carry). **TRACE-1** (`2347059f`) and
-  **CENSUS-1** (`423f0689`) already landed. slot 8 `DEAD?` pid 33116 = recycled
-  `DefenderSessionHelper.exe` (false positive); slots 4/5/6/7/9 stale IDLE residues (REC-1 `complete`,
-  V6HOIST-1 inconclusive, RZ-44 `done_with_recorded_deviation`, RENDER-1/GM-2B/REC-2 landed or
-  owner-held) -> left untouched.
-- 0 landings, 0 registry flips, 0 dispatches. `check_registry` **803 good / 0 bad**; `packet_lint`
-  **clean** on COVER-1/CONTACT-1/FLOW-1/RELWARN-1/PERF-0; `gen_packet --check` **all checked claims
-  hold** (path-WARNs only, no runnable anchors). **0 flips**: all 21 BLOCKED-with-satisfied-needs rows
-  are owner holds or the parked backlog per the 2026-11-06 directive. Dispatch:
-  `dispatch_ready.py --max-workers=4` -> `slots: 11 (1 running, 6 free); slot-assigned packets: 6;
-  COVER-1 + PERF-0 blocked on ['RELWARN-1']; dispatched 0; workers now ~1/4`; no warm-build failures,
-  no slot reset.
-- Machine at 02:06Z: disk **17.0 GB free (> 15)**; RAM **3.5/15.7 GB free (above the 3.0 floor)**;
-  heartbeat exactly one (pid 11448 - the operator's own relaunch was detected and killed this cycle;
-  11448 was alive all along, `Get-Process` exposes no CommandLine under PS5.1 so the first count was a
-  false zero); watchdog alive (pid 13916); loop ping ok (`queued 0, running true`). Nothing else killed;
-  no slot reset. Owner holds (`loop/OPERATOR_HOLD`) intact; `loop/IN_SESSION_EDITS` absent;
-  `MAIN_SESSION_ACTIVE` absent.
-
-### What is running right now (as of 2026-11-07 10:20; CENSUS-1 line superseded above)
-- **CENSUS-1** (slot 0, pid 25752): the fresh attempt went silent again after its 14:05 `--no-run`
-  build (events ~70 min old, no cargo job running, slot_status DEAD?); the 90-min watchdog will reap
-  it. This is the second silent loss (the first was 92 min on slot 10). The dead-dispatch path should
-  re-dispatch it; if it dies a third time the test itself needs a rework, not another dispatch.
-- **TRACE-1: LANDED** (merge `2347059f`, verified ACCEPTED at `51d99f84`; filing `b03e4741`;
-  ledger note added). Row delta: `f1/ladder/01_blister` R4 -> constructed (invariant 1 only);
-  `02_rim_bead` and `rim_bead` unchanged; invariants 2-3 booked. The final verify passed V0-V10
-  (V5 head: 3342 tests, 3231 passed / 111 failed, all base-failing; V8/V9 pass). The cut is
-  bit-identical (3570 faces / 18038 triangles / 607077601.6857116). History: two mechanical rework
-  rounds (G9 total-line targets - the packet's 3775/1785 were non-blank counts; V3 `panic!` in test
-  helpers) plus three orchestrator amendments.
-- **PERF-0 / RELWARN-1** (owner un-held PERF-0, 2026-11-07 "do the PERF-0 stuff"): PERF-0's third
-  stop (09:24) recorded **no timing** - the plain release artifact does not build at `c0866945`
-  because `truck-shapeops/src/lib.rs:16` denies 36 release warnings, all dead G-2B march-cluster
-  code + trivial lints. **RELWARN-1** (mechanical, deletion only, no cap-lints/allow) is **RUNNING**
-  in slot 10 (pid 34200, dispatched 15:21 after TRACE-1 landed; its first job is the plain release
-  build, which must exit 0); PERF-0 now `needs: [V6OPT-1, RELWARN-1]`. The stale duplicate PERF-0 registry row is removed and the slot-2
-  stop RESULT is filed at `loop/results/PERF-0/0001.json` (commit 7fce56f2). After RELWARN-1 lands,
-  run PERF-0 on a quiet machine (its `busy_check` at both ends is binding).
-- **Operator runner** pid 10744 + **watchdog** pid 13916 (`LOOK_WATCHDOG_STAGNANT=5400`). Disk ~24 GB;
-  free physical ~4 GB (the verify at `51d99f84` ran and passed).
-- Owner holds are mechanical: `loop/OPERATOR_HOLD`; `dispatch_ready.py` skips them on the inline,
-  dead-dispatch and honest-stop paths (`a4319c85`); the charter says never flip/land them.
+### Traps for the next session
+- **G9 line targets are total lines** (`read_text().splitlines()` / `git show ... | python`), never
+  PowerShell's non-blank `Measure-Object -Line` (the 3775/1785 vs 4140/1871 error cost two rounds).
+- **verify preflight:** disk >= 15 GB and commit headroom >= 3 GB; the queue refuses otherwise
+  (RELWARN's 18:18 refusal at 2.6 GB). `clean_stale.sh` needs Git Bash
+  (`C:\Program Files\Git\bin\bash.exe`), not WSL.
+- **fmt:** `cargo fmt --all -- --check` is not clean at base (tools/repscan, vendor); scope to the
+  changed files.
+- **The operator rewrites the volatile STATE block every ~20 min;** the durable handoff is this
+  section. Never act on the archived operator blocks.
+- **Census bins are advisory.** Do not scope a packet on `cover_whole`/`need_arc` without FLOW-1's
+  positive proof or an explicit `unknown:<reason>`.
 
 ### TRACE-1 (landed; invariants 2-3 are the next packet)
 - **Invariant 1 landed** (merge `2347059f`, verified ACCEPTED at `51d99f84`, filing `b03e4741`):
