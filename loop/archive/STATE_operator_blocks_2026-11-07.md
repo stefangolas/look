@@ -309,3 +309,81 @@
 - Owner holds are mechanical: `loop/OPERATOR_HOLD`; `dispatch_ready.py` skips them on the inline,
   dead-dispatch and honest-stop paths (`a4319c85`); the charter says never flip/land them.
 
+
+
+## Operator cycle blocks 2026-11-07 14:51Z - 18:01Z (moved out of STATE 2026-11-08)
+
+[operator 2026-11-07T14:51Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Running: slot 10 CENSUS-1 WAITING_CARGO (cargo test `census1_cells the_ray_oracle` alive; leave it).
+- Landed this cycle: none. Board: 11 slots, 1 live (slot 10), 10 terminal residues/owner-holds (0 BC-090,
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk 22.0 GB free (>15),
+- Registry: 801 good / 0 bad; READY=4 (CENSUS-1, TRACE-1, COVER-1, CONTACT-1); 24 BLOCKED left untouched
+[operator 2026-11-07T15:23Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Running: slot 10 CENSUS-1 (pid 32560) genuinely alive - events 0.9 min old at sweep; worker editing
+- Landed this cycle: none. Board: 11 slots, 1 live (slot 10), 10 terminal residues/owner-holds
+- Machine: heartbeat exactly 1 (pid 11448; the 2nd command-line match was this query itself), watchdog
+- Registry: check_registry 801 good / 0 bad; READY=4 (CENSUS-1 running, TRACE-1, COVER-1, CONTACT-1);
+[operator 2026-11-07T15:52Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle: none. No FINISHED slot has RESULT status DONE: slot 1 RZ-42 SPEC_GAP (owner hold),
+- Unblocked this cycle: none. Both workers alive and WAITING_CARGO with fresh events (no QUESTION / 402 /
+- Registry: 801 good / 0 bad; READY=4 (CENSUS-1 running, TRACE-1 reworking, COVER-1, CONTACT-1).
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+- Machine: heartbeat exactly 1 (pid 11448; the 2nd match was this query), watchdog UP (pid 13916),
+- Blockers: CENSUS-1 (gate for COVER-1/CONTACT-1) and the TRACE-1 rework (G9 ratchet + V3 lint) in flight.
+[operator 2026-11-07T16:19Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle: none. No FINISHED slot has RESULT status DONE: slot 1 RZ-42 SPEC_GAP (owner hold),
+- Unblocked this cycle: none. Both workers alive in WAITING_CARGO with fresh events; slots 4/7/8/9 are
+- Registry: check_registry **802 good / 0 bad**. `packet_lint` clean on CENSUS-1/TRACE-1/COVER-1/CONTACT-1;
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
+- Blockers: CENSUS-1 (gate for COVER-1/CONTACT-1) and the TRACE-1 rework (G9 ratchet + V3 lint) in flight;
+[operator 2026-11-07T17:28Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle: **none**. Slot 3 TRACE-1 verify ran at 12:09:59 and returned **REJECTED** at `308df5b7`:
+- Unblocked this cycle: none. No IDLE/DEAD>15min worker holds live work; slot 10 is live-running a census;
+- Registry: check_registry **802 good / 0 bad**. READY=4 (CENSUS-1 running, TRACE-1 rejected, COVER-1,
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 7 free); slot-assigned packets: 4;
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk ~25.0 GB free (>15), RAM 4.4 GB
+- Blockers: CENSUS-1 (gate for COVER-1/CONTACT-1); TRACE-1 rework rejected again (G9 nary.rs split + V3
+[operator 2026-11-07T18:01Z] CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle: **none**. Slot 3 TRACE-1 RESULT `REWORK COMPLETE` (not DONE) + VERDICT REJECTED at
+- Unblocked this cycle: none. Slot 10 is live-running a census; slots 4/7/8/9 landed-row residues (slot 8
+- Registry: check_registry **802 good / 0 bad**. packet_lint clean on CENSUS-1/TRACE-1/COVER-1/CONTACT-1/
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 7 free); slot-assigned packets: 4;
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk 24.9 GB free (>15), RAM 4.8 GB
+- Blockers: CENSUS-1 (gate for COVER-1/CONTACT-1) still measuring; TRACE-1 rework rejected again (G9 nary.rs
+[operator 2026-11-08T06:19Z] (local 01:19 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle by the operator: **none.** No FINISHED slot has an unlanded DONE RESULT. TRACE-1
+- Unblocked this cycle: **none.** No QUESTION / APIError 402 / dead-with-work. FLOW-1's queued per-row
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on COVER-1/CONTACT-1/FLOW-1/
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 6 free); slot-assigned
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk **20.0 GB free (>15)**, RAM
+[operator 2026-11-08T07:27Z] (local 02:27 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle by the operator: **none.** No FINISHED slot has an unlanded DONE RESULT. TRACE-1
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work.
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on CONTACT-1/FLOW-1/
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 7 free); slot-assigned
+- Machine: heartbeat exactly 1 (pid 11448), watchdog UP (pid 13916), disk **19.9 GB free (>15)**,
+[operator 2026-11-08T07:53Z] (local 02:53 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle: **none.** No FINISHED slot has an unlanded DONE RESULT.
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work; the
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on CONTACT-1/FLOW-1/
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
+[operator 2026-11-08T08:20Z] (local 03:20 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle: **none.** No FINISHED slot has an unlanded DONE RESULT.
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work; the
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on COVER-1/PERF-0/FLOW-1/
+- Dispatch: `dispatch_ready.py --max-workers=4` -> `slots: 11 (0 running, 7 free); slot-assigned
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
+[operator 2026-11-08T08:54Z] (local 03:54 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle: **none.** No FINISHED slot has an unlanded DONE RESULT.
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work.
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on COVER-1/PERF-0/FLOW-1/
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
+[operator 2026-11-08T09:27Z] (local 04:27 EST) CYCLE: 0 landings, 0 registry flips, 0 dispatches.
+- Landed this cycle: **none.** No FINISHED slot has an unlanded DONE RESULT.
+- Unblocked this cycle: **none.** 0 live workers; no QUESTION / APIError 402 / dead-with-work. The slot-0
+- Registry: `check_registry` **803 good / 0 bad**; `packet_lint` **clean** on COVER-1/PERF-0/FLOW-1/
+- Dispatch: `dispatch_ready.py --max-workers=4` (dry-run then real) -> `slots: 11 (0 running, 7 free);
+- Machine: heartbeat exactly 1 (pid 11448; 2nd match = this query), watchdog UP (pid 13916), disk
