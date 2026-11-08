@@ -366,7 +366,7 @@ the mono line until the owner answers.
 
 ## HANDOFF 2026-11-07 late (read this first; supersedes the 10:20 block and every operator block; those are archived verbatim in loop/archive/STATE_operator_blocks_2026-11-07.md)
 
-### State at handoff (HEAD 12089a41; verified by slot_status/git)
+### State at handoff (HEAD 363e7c28; verified by slot_status/git)
 - **LANDED today:** TRACE-1 (merge `2347059f`, verified `51d99f84`; row move `f1/ladder/01_blister`
   R4 -> constructed, cut bit-identical; invariants 2-3 booked) and CENSUS-1 (measurement, merge
   `423f0689`, hand-landed - **bins advisory**, see the audit).
