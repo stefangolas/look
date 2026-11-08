@@ -1,0 +1,63 @@
+{
+  "packet": "PATHFIX-1",
+  "date": "2026-11-08",
+  "status": "stopped at the Stage R boundary",
+  "stages_finished": ["R"],
+  "stages_not_started": ["0", "1", "2", "3", "4", "5"],
+  "stop_reason": "Stage R completed and committed (R1, R2, R3 separately + a registry refresh). Stage 0 (six new linter rules, deny-by-default scope, new_sites.csv and working them) was not started within this session's budget; Stages 1-5 depend on it and were not started. Per PACKET.md, the run stops at a stage boundary and reports which stages finished.",
+  "row_controls": {
+    "before": {
+      "f1/ladder/00_cut": {"faces": 3570, "triangles": 18038, "faceted_volume": 607077601.6857116},
+      "f1/ladder/01_blister": {"faces": 3646, "triangles": 24458, "faceted_volume": 613140002.7755208}
+    },
+    "after": {
+      "f1/ladder/00_cut": {"faces": 3570, "triangles": 18038, "faceted_volume": 607077601.6857116},
+      "f1/ladder/01_blister": {"faces": 3646, "triangles": 24458, "faceted_volume": 613140002.7755208}
+    },
+    "verdict": "both controls bit-identical before and after each Stage R change"
+  },
+  "stage_r_outcome": [
+    {
+      "site": "R1",
+      "observation": "f1/mono_downstream/wb_upper_aft alone constructs after the containment-slack change (measured stage=constructed, 0 undecided). f1/ladder/07_wb_upper_aft remains at R3-split with COVER-1 decided_whole=0 (the 14 whole-face decisions are now ordinary regular cells, as predicted).",
+      "meaning": "R1 was the whole blocker for that body; ladder/07 has a further R3 cause behind the rounding.",
+      "next": "continue"
+    },
+    {
+      "site": "R2",
+      "observation": "f1/grown/headrest_shoulder_skin now reports certified_override_pairs=2 and certified_arcs_checked=4 (was 0; every contact_requires_arc cell carried 'the traced arrangement carried no usable arc'). certified_agreements=0 because trace_operands has no seed at those two pairs (cause outside this packet). The row now refuses at R3-split ClassificationParity (unpaired_cells count=154), not at the float cover.",
+      "meaning": "the certified fallback arcs now exist; the next blocker is exposed. This is progress.",
+      "next": "continue"
+    },
+    {
+      "site": "R2-control",
+      "observation": "loop/geomap/pathfix1/spokes.csv tabulates the real ladder/02 exits. trace unmatched_exit on f1/ladder/02_rim_bead went 29 -> 3. The 26 fixed are exactly the authored fan spokes (REJECTED_EDGE_TEST: a seed within tau_in on the same authored edge, rejected by the unit-square/1e-9 test). The 3 remaining are PARTNER_CHANGE (seed on the same leaf but a different partner face); they are reported, not merged.",
+      "meaning": "spoke identity was part of the trace loss, but not all of it.",
+      "next": "continue"
+    },
+    {
+      "site": "R3",
+      "observation": "f1/ladder/02_rim_bead R3 unpaired_cells stays 112 after the matching fix (29 -> 3 trace unmatched). f1/grown/rim_bead_skin stays unpaired_cells=0 (R4 ClassificationParity conflict unchanged).",
+      "meaning": "the matching is NOT the cause of the 112 unpaired 1-cells; the identity split is in the float cover's canonical_cell_identity LOCAL-on-authored-edge arm, which Stage 2 instruments.",
+      "next": "Stage 2 (not started)"
+    }
+  ],
+  "r3_spokes": {
+    "file": "loop/geomap/pathfix1/spokes.csv",
+    "rows": 29,
+    "bins": {"REJECTED_EDGE_TEST": 26, "PARTNER_CHANGE": 3}
+  },
+  "registry": {
+    "repscan_check_before_plant": "passes: 1376 items, 549 geometric, all tagged; contracts and ratchets hold",
+    "planted_site": "cover_term.rs planted_unannotated_site(value.unwrap_or(false)) -> FAIL new site R2-semantic-default ... 1 > baseline 0 and boolean census ratchet exceeded cover_term.rs 1 > 0",
+    "repscan_check_after_removal": "passes",
+    "counts": {"vendor/truck/truck-shapeops/src/boolean/float_cover.rs R2-silent-loss": {"old": 11, "new": 10}},
+    "commands_run": ["--check", "--write-counts", "--emit-dataflow", "--emit-boolean-census", "--emit loop/registry/registry.json"]
+  },
+  "changed_test_pins": [],
+  "notes": [
+    "No Certified-count test pin was changed: Stage R adds tests but changes no pin.",
+    "loop/geomap/pathfix1/sites.csv carries the Stage R site dispositions only; the Stage 0-4 listed sites are not dispositioned because those stages were not started.",
+    "spokes.csv records all 29 measured unmatched exits (the packet quoted 26 at integration 9e26208b); 26 are the flag-bearing spokes and 3 are the PARTNER_CHANGE remainder."
+  ]
+}
