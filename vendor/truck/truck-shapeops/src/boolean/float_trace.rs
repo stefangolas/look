@@ -871,10 +871,9 @@ fn build_face(leaf: &LeafSolid, key: FaceKey) -> FaceData {
     let reference = FaceRef::new(key.0, key.1);
     let surface = face_surface(leaf, reference).ok().map(|face| face.surface);
     let trim = face_trim(leaf, reference);
-    let (loop_vertices, loop_uv) = match (
-        surface.as_ref(),
-        leaf.boundary().faces().get(key.1 as usize),
-    ) {
+    let face_index = key.1 as usize;
+    let (loop_vertices, loop_uv) = match (surface.as_ref(), leaf.boundary().faces().get(face_index))
+    {
         (Some(surface), Some(face)) => {
             let vertices = face.loop_().to_vec();
             let uv = corrected_loop_uv(leaf, key.1, surface).unwrap_or_default();

@@ -754,12 +754,6 @@ struct CertifiedArc {
     eta: f64,
 }
 
-/// The certified Graph-cell override arcs of one pair: each maximal chain is
-/// seeded from a certified chart's parameter point and marched along the exact
-/// intersection in both directions, then the two halves are joined. The
-/// placeholder straight segment is gone; an arc that cannot be marched is a
-/// typed residual, never geometry.
-#[allow(clippy::too_many_arguments)]
 /// Marches the exact intersection from one certified chart's parameter point in
 /// both directions and joins the two halves. `Err` is a typed residual (the
 /// seed did not converge or produced no transverse tangent); it is never
@@ -775,13 +769,13 @@ fn march_certified_seed(
 ) -> Result<CertifiedArc, String> {
     let inside_left = |uv: [f64; 2]| {
         left_trim
-            .map(|trim| in_trim_polygon(uv, &trim.polygon))
-            .unwrap_or(true)
+            .as_ref()
+            .map_or(true, |trim| in_trim_polygon(uv, &trim.polygon))
     };
     let inside_right = |uv: [f64; 2]| {
         right_trim
-            .map(|trim| in_trim_polygon(uv, &trim.polygon))
-            .unwrap_or(true)
+            .as_ref()
+            .map_or(true, |trim| in_trim_polygon(uv, &trim.polygon))
     };
     let normal_left = left_surface
         .uder(seed_left[0], seed_left[1])
@@ -956,7 +950,7 @@ fn append_certified_fallback(
                     };
                     for end in ends.into_iter().flatten() {
                         if let Some(edge) =
-                            missing_end_identity(leaf_solid, key, end, seeds, tau_in)
+                            fallback_end_edge_without_seed(leaf_solid, key, end, seeds, tau_in)
                         {
                             super::witness::event("cover", "fallback_end_without_seed");
                             super::witness::event_by("cover", "fallback_end_without_seed_edges", 1); // @witness(cover.fallback_end_without_seed)
@@ -1553,9 +1547,7 @@ fn dedup_face_arc(arc: FaceArc) -> FaceArc {
     let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(arc.canonical.len());
     let ordered = arc.ids.len() == arc.points.len() && arc.canonical.len() == arc.points.len();
     for index in 0..arc.points.len() {
-        let Some(&point) = arc.points.get(index) else {
-            continue;
-        };
+        let point = arc.points[index];
         let duplicate = points.last().is_some_and(|last| {
             (last[0] - point[0]).abs() <= POINT_TOL && (last[1] - point[1]).abs() <= POINT_TOL
         });
@@ -1628,7 +1620,7 @@ fn authored_loop_uv(leaf: &LeafSolid, reference: FaceRef) -> Option<Vec<[f64; 2]
 }
 
 /// The uv distance from a point to the segment `a..b`.
-fn point_segment_distance_uv(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+fn point_segment_gap_uv(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let ab = [b[0] - a[0], b[1] - a[1]];
     let length2 = ab[0] * ab[0] + ab[1] * ab[1];
     let t = if length2 > 0.0 {
@@ -1642,7 +1634,7 @@ fn point_segment_distance_uv(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
 }
 
 /// The authored edge nearest a uv point, with the uv distance to it.
-fn nearest_authored_edge(
+fn authored_edge_for(
     leaf: &LeafSolid,
     reference: FaceRef,
     uv: [f64; 2],
@@ -1658,9 +1650,9 @@ fn nearest_authored_edge(
     for index in 0..count {
         let a = parameters[index];
         let b = parameters[(index + 1) % count];
-        let distance = point_segment_distance_uv(uv, a, b);
-        if best.is_none_or(|(_, current)| distance < current) {
-            best = Some(((loop_[index], loop_[(index + 1) % count]), distance));
+        let gap = point_segment_gap_uv(uv, a, b);
+        if best.is_none_or(|(_, current)| gap < current) {
+            best = Some(((loop_[index], loop_[(index + 1) % count]), gap));
         }
     }
     best
@@ -1670,14 +1662,14 @@ fn nearest_authored_edge(
 /// shared identity its neighbour uses. `None` when the end is not on an
 /// authored edge or a seed already covers it. The edge is named, never minted
 /// from coordinates.
-fn missing_end_identity(
+fn fallback_end_edge_without_seed(
     leaf: &LeafSolid,
     key: (usize, u32),
     uv: [f64; 2],
     seeds: &[super::float_trace::EdgeFaceSeed],
     tau_in: f64,
 ) -> Option<(usize, usize)> {
-    let (edge, distance) = nearest_authored_edge(leaf, FaceRef::new(key.0, key.1), uv)?;
+    let (edge, distance) = authored_edge_for(leaf, FaceRef::new(key.0, key.1), uv)?;
     if distance > POINT_TOL {
         return None;
     }
@@ -4443,7 +4435,7 @@ mod tests {
     fn a_fallback_end_without_a_seed_names_its_authored_edge() {
         let leaf = LeafSolid::from_boundary(0, cube_boundary());
         let tau_in = Policy::default_construction().tau_in;
-        let edge = missing_end_identity(&leaf, (0, 0), [0.5, 0.0], &[], tau_in);
+        let edge = fallback_end_edge_without_seed(&leaf, (0, 0), [0.5, 0.0], &[], tau_in);
         assert_eq!(
             edge,
             Some((0, 3)),
@@ -4468,7 +4460,7 @@ mod tests {
             other_crossed: true,
         };
         assert_eq!(
-            missing_end_identity(
+            fallback_end_edge_without_seed(
                 &leaf,
                 (0, 0),
                 [0.5, 0.0],

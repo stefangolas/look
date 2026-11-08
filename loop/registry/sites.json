@@ -455,7 +455,6 @@
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs|build_from_census|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs|junction_rays|filter_continue|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/float_cover.rs|canonical_vertices|let_else_loss|": 2,
-  "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/float_cover.rs|dedup_face_arc|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/float_cover.rs|gm4_audit_remap|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/float_cover.rs|gm4_identity_audit|let_else_loss|": 4,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/float_cover.rs|remap_float_cell|let_else_loss|": 1,

@@ -2160,3 +2160,43 @@ rep = "@rep(entity=Other, form=stored, role=authoritative)"
 [[tag]]
 item = "boolean/nary.rs::IntersectionCover::whole_face_decisions()"
 rep = "@rep(entity=Other, form=value, role=authoritative)"
+[[tag]]
+item = "boolean/float_cover.rs::CertifiedArc::left"
+rep = "@rep(entity=Arc, form=stored, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_cover.rs::CertifiedArc::right"
+rep = "@rep(entity=Arc, form=stored, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_cover.rs::CertifiedArc::eta"
+rep = "@rep(entity=Arc, form=stored, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_cover.rs::march_certified_seed()"
+rep = "@rep(entity=Seed, form=value, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_cover.rs::point_segment_gap_uv()"
+rep = "@rep(entity=Other, form=value, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_cover.rs::authored_edge_for()"
+rep = "@rep(entity=Other, form=value, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_cover.rs::tests::vertical_surface()"
+rep = "@rep(entity=Other, form=value, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_trace.rs::segment_distance_uv()"
+rep = "@rep(entity=Other, form=value, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_trace.rs::FaceData::loop_uv"
+rep = "@rep(entity=F, form=trim, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_trace.rs::tests::plane_surface()"
+rep = "@rep(entity=Other, form=value, role=authoritative)"
+
