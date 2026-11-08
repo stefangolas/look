@@ -51,6 +51,38 @@ use super::nary::{
 };
 use truck_base::evidence::Budget;
 
+/// The containment slack of one cell centre against its carrier enclosure, in
+/// units of `f64::EPSILON` times the axis's largest magnitude.
+///
+/// The centre is a Bernstein sum evaluated at the cell midpoint, while the
+/// enclosure is a net hull rounded outward by one ulp. On a zero-width axis the
+/// two roundings can disagree by a single float step, so the containment test
+/// admits a centre that is a few ulps outside the box. This widens only the
+/// centre-containment test; `RationalPatch::enclose` (which decides
+/// disjointness) is unchanged.
+// H-3: rounding bound of the Bernstein sum at the cell midpoint (one ulp per
+// operation, a handful of operations), scaled by the axis magnitude
+const CENTRE_EVAL_SLACK_ULPS: f64 = 4.0;
+
+/// Whether a cell centre lies inside its carrier enclosure, within the
+/// documented rounding slack of [`CENTRE_EVAL_SLACK_ULPS`].
+///
+/// The box must be finite and ordered. The tolerance on each axis is
+/// `CENTRE_EVAL_SLACK_ULPS * f64::EPSILON` times the largest of the axis's low,
+/// high and centre magnitudes, so a value one float step below `low` on a
+/// zero-width axis is contained.
+pub fn centre_in_enclosure(lo: [f64; 3], hi: [f64; 3], centre: [f64; 3]) -> bool {
+    (0..3usize).all(|axis| {
+        let (low, high, value) = (lo[axis], hi[axis], centre[axis]);
+        if !(low.is_finite() && high.is_finite() && value.is_finite() && low <= high) {
+            return false;
+        }
+        let magnitude = low.abs().max(high.abs()).max(value.abs());
+        let slack = CENTRE_EVAL_SLACK_ULPS * f64::EPSILON * magnitude;
+        low - slack <= value && value <= high + slack
+    })
+}
+
 /// The certified contacts over every broadphase-overlapping face pair, together
 /// with the adjudicated intersection cover.
 ///
@@ -516,18 +548,7 @@ fn certify_cell_typed(
         }
     };
     let [lo, hi] = enclosure;
-    let bounds_ok = lo
-        .iter()
-        .zip(hi.iter())
-        .zip(center.iter())
-        .all(|((low, high), value)| {
-            low.is_finite()
-                && high.is_finite()
-                && value.is_finite()
-                && low <= high
-                && low <= value
-                && value <= high
-        });
+    let bounds_ok = centre_in_enclosure(lo, hi, center);
     if !bounds_ok {
         return CellVerdict::Excluded(cell_excluded(
             leaf_index,
