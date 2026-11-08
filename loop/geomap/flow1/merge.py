@@ -13,7 +13,7 @@ import shutil
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
+ROOT = HERE.parents[2]
 ROWS = HERE / "rows"
 
 ORDER = [
@@ -32,7 +32,71 @@ ORDER = [
     "f1/loft_cut_pair",
 ]
 
-CSVS = ["faces.csv", "cells.csv", "unpaired.csv", "cycles.csv"]
+CSVS = ["cells.csv", "unpaired.csv", "cycles.csv"]
+
+FACES_AGG = "faces_by_face.csv"
+FACES_PROOFS = (
+    "certified",
+    "unresolved",
+    "refused",
+    "enclosure_disjoint",
+    "absent_unproven",
+)
+
+
+def faces_aggregate(dirs):
+    """Stream every row's raw faces.csv into a per-face aggregate.
+
+    The raw section-A tables are 1.6M pair rows / ~560 MB across the 13 rows
+    (the hoop alone is 558k rows), which is not a git artifact. The decision-
+    relevant datum - the per-face pair counts and the derived verdict - is in
+    cells.csv already; the aggregate here restates it keyed by
+    (row, cell_leaf, cell_face), and summary.json records each raw table's
+    sha256 and row count so the full evidence stays checkable on disk.
+    """
+    import hashlib
+
+    agg = {}
+    raw = []
+    extra = set()
+    for name, path in dirs:
+        source = path / "faces.csv"
+        if not source.exists():
+            continue
+        digest = hashlib.sha256()
+        count = 0
+        with source.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        with source.open(newline="", encoding="utf-8") as handle:
+            for record in csv.DictReader(handle):
+                count += 1
+                key = (record["row"], record["cell_leaf"], record["cell_face"])
+                slot = agg.setdefault(key, {proof: 0 for proof in FACES_PROOFS})
+                slot["pairs"] = slot.get("pairs", 0) + 1
+                proof = record.get("proof", "")
+                if proof not in slot:
+                    extra.add(proof)
+                    slot[proof] = 0
+                slot[proof] += 1
+        raw.append(
+            {
+                "row": name,
+                "path": str(source.relative_to(ROOT)).replace("\\", "/"),
+                "pairs": count,
+                "sha256": digest.hexdigest(),
+            }
+        )
+    header = ["row", "cell_leaf", "cell_face", "pairs", *FACES_PROOFS, *sorted(extra)]
+    rows = []
+    for key in sorted(agg, key=lambda k: (k[0], int(k[1]), int(k[2]))):
+        slot = agg[key]
+        entry = {"row": key[0], "cell_leaf": key[1], "cell_face": key[2]}
+        for field in header[3:]:
+            entry[field] = slot.get(field, 0)
+        rows.append(entry)
+    return header, rows, raw
+
 
 
 def slug(name):
@@ -155,17 +219,7 @@ def main():
         header, rows = combined_table(field)
         if header is None:
             continue
-        if field == "faces.csv":
-            rows.sort(
-                key=lambda r: (
-                    r["row"],
-                    int(r["cell_leaf"]),
-                    int(r["cell_face"]),
-                    int(r["other_leaf"]),
-                    int(r["other_face"]),
-                )
-            )
-        elif field == "cells.csv":
+        if field == "cells.csv":
             rows.sort(
                 key=lambda r: (
                     r["row"],
@@ -202,8 +256,14 @@ def main():
     if provenance is not None:
         (HERE / "provenance.csv").write_text(provenance, encoding="utf-8")
 
+    faces_header, faces_rows, faces_raw = faces_aggregate(dirs)
+    write_csv(HERE / FACES_AGG, faces_header, faces_rows)
+    (HERE / "faces_raw.json").write_text(
+        json.dumps(faces_raw, indent=2) + "\n", encoding="utf-8"
+    )
+
     _, cells = combined_table("cells.csv")
-    _, faces = combined_table("faces.csv")
+    face_pairs = sum(entry["pairs"] for entry in faces_rows)
     _, unpaired = combined_table("unpaired.csv")
     _, cycles = combined_table("cycles.csv")
 
@@ -268,7 +328,7 @@ def main():
             "singular_cells": kinds.get("singular", 0),
             "unpaired_cells": kinds.get("unpaired_cell", 0),
             "cells_rows": len(cells),
-            "face_pairs": len(faces),
+                "face_pairs": face_pairs,
             "unpaired": len(unpaired),
             "identity_shared": identity_shared,
             "identity_partnerless": identity_partnerless,
@@ -298,6 +358,8 @@ def main():
             "cycle": "cause is graph_internal when both conflicting paths descend from one seed root, else seed_explained; the public seam exposes no seed override (seed_rerun=not_carried)",
             "coarse": "f1/loft_cut_pair is recorded last and coarse: its cells are listed but section A/C are not enumerated",
             "compute": "the full population did not fit one cargo queue slot on this host; rows not present under rows/ are reported as rows_missing and appear in the CENSUS-1 diff as missing",
+            "faces_tables": "the raw section-A pair tables are NOT a git artifact: they are 1.6M rows / ~560 MB across the 13 rows (the hoop alone 558k rows). This file carries the per-face aggregate faces_by_face.csv (pair counts by proof, keyed by row/leaf/face) and faces_raw.json (each raw table's path, row count and sha256); cells.csv carries the same pair counts per excluded cell plus the derived face verdict. The raw tables stay in loop/geomap/flow1/rows/<row>/faces.csv on disk.",
+            "merge_amendments": "orchestrator amendments to the worker's merge.py after the takeover: ROOT corrected from HERE.parents[1] to HERE.parents[2] (the CENSUS-1 diff read an empty census path and reported every cell as a disagreement); the raw faces.csv concatenation replaced by the faces_by_face.csv aggregate + faces_raw.json hashes (558 MB is not a git artifact).",
         },
     }
     (HERE / "summary.json").write_text(
@@ -392,7 +454,7 @@ def main():
                 "rows_present": len(dirs),
                 "rows_missing": missing,
                 "cells": len(cells),
-                "face_pairs": len(faces),
+            "face_pairs": face_pairs,
                 "unpaired": len(unpaired),
                 "cycles": len(cycles),
             },
