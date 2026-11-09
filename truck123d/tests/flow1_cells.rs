@@ -35,6 +35,7 @@ use truck_epistemics::P2Grade;
 use truck_shapeops::boolean::contact::nary_contact;
 use truck_shapeops::boolean::float_trace::{TraceOutcome, trace_operands};
 use truck_shapeops::boolean::nary::{Contacts, FacePairContact, FaceRef, PairOutcome, upgrade_contacts};
+use truck_shapeops::boolean::nassemble::{is_shared_identity, LOCAL_ID_BASE, SHARED_ID_BASE};
 use truck_shapeops::boolean::nclassify::{nary_classify, nary_conflict_census};
 use truck_shapeops::boolean::nsplit::nary_split;
 use truck_shapeops::boolean::select::Fragments;
@@ -1064,6 +1065,194 @@ fn unpaired_rows(
         });
     }
     rows
+}
+
+fn model_distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+fn local_identity(id: u64) -> bool {
+    (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&id)
+}
+
+fn identity_arm(id: u64, authored_count: usize) -> &'static str {
+    if (id as usize) < authored_count {
+        "authored_bits"
+    } else if is_shared_identity(id) {
+        "canonical_vertex"
+    } else if local_identity(id) {
+        "local_vertex_identity"
+    } else {
+        "unknown"
+    }
+}
+
+/// Writes the REWORK-1 unpaired measurement: both end ids, the arm that minted
+/// each, the nearest authored edge and its partner face, the model gap between
+/// the two identities of one crossing, and the bin.
+fn pathfix_unpaired_csv(rows: &[UnpairedRow], leaves: &[LeafSolid], contacts: &Contacts) -> String {
+    let mut points: BTreeMap<(usize, u64), ([f64; 3], u32)> = BTreeMap::new();
+    for cell in contacts.cover().regular() {
+        for (index, id) in cell.ids().iter().enumerate() {
+            if let Some(vertex) = cell.vertices().get(index) {
+                points.entry((cell.leaf(), *id)).or_insert((*vertex, cell.face()));
+            }
+        }
+    }
+    let authored: Vec<BTreeMap<(usize, usize), Vec<u32>>> =
+        leaves.iter().map(authored_edges).collect();
+    let synthetic = |leaf: usize, row: &UnpairedRow| -> Option<(u64, [f64; 3], u32)> {
+        let count = leaves.get(leaf)?.boundary().vertices().len();
+        for id in [row.from_id, row.to_id] {
+            if (id as usize) >= count {
+                if let Some(&(point, face)) = points.get(&(leaf, id)) {
+                    return Some((id, point, face));
+                }
+            }
+        }
+        None
+    };
+    let authored_end = |leaf: usize, row: &UnpairedRow| -> Option<u64> {
+        let count = leaves.get(leaf)?.boundary().vertices().len();
+        [row.from_id, row.to_id]
+            .into_iter()
+            .find(|id| (*id as usize) < count)
+    };
+    let nearest_authored_edge = |leaf: usize, row: &UnpairedRow| -> Option<((usize, usize), Option<u32>)> {
+        let leaf_solid = leaves.get(leaf)?;
+        let points_here = leaf_solid.boundary().vertices();
+        let anchor = [row.from_id, row.to_id]
+            .into_iter()
+            .find_map(|id| points.get(&(leaf, id)).map(|(point, _)| *point))
+            .or_else(|| {
+                authored_end(leaf, row)
+                    .and_then(|id| points_here.get(id as usize).copied())
+            })?;
+        let map = authored.get(leaf)?;
+        let mut best: Option<(f64, (usize, usize), Option<u32>)> = None;
+        for (&(a, b), faces) in map {
+            let (Some(pa), Some(pb)) = (points_here.get(a), points_here.get(b)) else {
+                continue;
+            };
+            let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+            let length = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+            let t = if length > 0.0 {
+                (((anchor[0] - pa[0]) * ab[0]
+                    + (anchor[1] - pa[1]) * ab[1]
+                    + (anchor[2] - pa[2]) * ab[2])
+                    / length)
+                    .clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let closest = [
+                pa[0] + ab[0] * t,
+                pa[1] + ab[1] * t,
+                pa[2] + ab[2] * t,
+            ];
+            let distance = model_distance(anchor, closest);
+            let partner = {
+                let mut unique = faces.clone();
+                unique.sort_unstable();
+                unique.dedup();
+                unique
+                    .into_iter()
+                    .find(|face| *face != row.face_a)
+            };
+            if best.as_ref().is_none_or(|(b, _, _)| distance < *b) {
+                best = Some((distance, (a, b), partner));
+            }
+        }
+        best.map(|(_, edge, partner)| (edge, partner))
+    };
+    // Pair the LOCAL identity with the SHARED identity of the same crossing.
+    let mut partner_of: BTreeMap<usize, usize> = BTreeMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        let count = leaves
+            .get(row.leaf)
+            .map(|leaf| leaf.boundary().vertices().len())
+            .unwrap_or(0);
+        let Some((id, point, face)) = synthetic(row.leaf, row) else {
+            continue;
+        };
+        if !local_identity(id) {
+            continue;
+        }
+        let end = authored_end(row.leaf, row);
+        let mut best: Option<(usize, f64)> = None;
+        for (other, candidate) in rows.iter().enumerate() {
+            if other == index {
+                continue;
+            }
+            let Some((candidate_id, candidate_point, candidate_face)) =
+                synthetic(row.leaf, candidate)
+            else {
+                continue;
+            };
+            if !is_shared_identity(candidate_id) {
+                continue;
+            }
+            if authored_end(row.leaf, candidate) != end {
+                continue;
+            }
+            if (candidate_face as i64 - face as i64).abs() > 1 && candidate_face != face {
+                continue;
+            }
+            let gap = model_distance(point, candidate_point);
+            if best.is_none_or(|(_, best_gap)| gap < best_gap) {
+                best = Some((other, gap));
+            }
+        }
+        if let Some((other, _)) = best {
+            partner_of.insert(index, other);
+            partner_of.insert(other, index);
+        }
+        let _ = count;
+    }
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let mut out = String::from(
+        "cell,leaf,from_id,to_id,from_arm,to_arm,authored_edge,partner_face,model_gap,bin\n",
+    );
+    for (index, row) in rows.iter().enumerate() {
+        let count = leaves
+            .get(row.leaf)
+            .map(|leaf| leaf.boundary().vertices().len())
+            .unwrap_or(0);
+        let from_arm = identity_arm(row.from_id, count);
+        let to_arm = identity_arm(row.to_id, count);
+        let (edge, partner) = nearest_authored_edge(row.leaf, row).unwrap_or(((0, 0), None));
+        let edge_text = format!("{}:{}", edge.0, edge.1);
+        let partner_text = partner.map(|face| face.to_string()).unwrap_or_default();
+        let (gap, bin) = match partner_of.get(&index) {
+            Some(&other) => {
+                let candidate = &rows[other];
+                let gap = match (synthetic(row.leaf, row), synthetic(row.leaf, candidate)) {
+                    (Some((_, a, _)), Some((_, b, _))) => model_distance(a, b),
+                    _ => f64::INFINITY,
+                };
+                let bin = if row.uses > 2 || candidate.uses > 2 || row.classification.starts_with("shared_edge_crossing") {
+                    "DIFFERENT_PARTNER"
+                } else if gap > tau_in {
+                    "GAP_OVER_TAU"
+                } else {
+                    "LOCAL_ARM"
+                };
+                (gap, bin)
+            }
+            None => (f64::NAN, "SEED_MISSING_ON_ONE_SIDE"),
+        };
+        let gap_text = if gap.is_finite() {
+            format!("{gap:.17e}")
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            "{index},{},{},{},{from_arm},{to_arm},{edge_text},{partner_text},{gap_text},{bin}\n",
+            row.leaf, row.from_id, row.to_id
+        ));
+        let _ = &authored;
+    }
+    out
 }
 
 fn bool_label(value: Option<bool>) -> String {
@@ -2351,6 +2540,31 @@ fn flow1_measure() {
             panic!("{message}");
         }
     }
+}
+
+#[test]
+#[ignore = "measurement tier: writes loop/geomap/pathfix1/unpaired.csv"]
+fn pathfix_unpaired_measure() {
+    let spec = population()
+        .into_iter()
+        .find(|spec| spec.name == "f1/ladder/02_rim_bead")
+        .expect("the rim bead row is in the population");
+    let csg = csg::normalize_tree(&spec.tree).expect("the rim bead row normalizes");
+    let run = run_csg(&csg, false).expect("the rim bead row reaches R1");
+    let row = measure_run(spec.name, &run);
+    let contacts = run.contacts.as_ref().expect("the row reaches R2");
+    let text = pathfix_unpaired_csv(&row.unpaired, &run.leaves, contacts);
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("loop/geomap/pathfix1");
+    std::fs::create_dir_all(&directory).expect("the pathfix1 geomap directory");
+    let path = directory.join("unpaired.csv");
+    std::fs::write(&path, &text).expect("the unpaired measurement writes");
+    eprintln!(
+        "PATHFIX-1 unpaired: rows={} wrote {}",
+        row.unpaired.len(),
+        path.display()
+    );
 }
 
 #[test]
