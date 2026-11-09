@@ -4,3 +4,4 @@ control:f1/ladder/01_blister,control_pass,3646,24458,613140002.7755208,none,
 f1/engine_cover_core,R3-split,,,,timed_out,0
 f1/engine_cover_sheets,R3-split,,,,ClassificationParity,0
 f1/grown/blister_skin,passed_R4,2996,12128,745065905.1064818,constructed,0
+f1/grown/headrest_shoulder_skin,R3-split,,,,ClassificationParity,59
