@@ -29,3 +29,6 @@ f1/mono_downstream/wb_lower_aft_mirror,passed_R4,143,192,363198.3488353121,const
 f1/mono_downstream/wb_lower_fwd,passed_R4,143,192,400370.08173964155,constructed,
 f1/mono_downstream/wb_lower_fwd_mirror,passed_R4,143,192,400370.08173965063,constructed,
 f1/mono_downstream/wb_upper_aft_mirror,passed_R4,143,192,418122.7148115677,constructed,
+f1/mono_downstream/wb_upper_fwd,passed_R4,143,192,328888.10206495965,constructed,
+f1/mono_downstream/wb_upper_fwd_mirror,passed_R4,143,192,328888.10206495004,constructed,
+f1/grown/headrest_shoulder_mirror_skin,R3-split,,,,ClassificationParity,
