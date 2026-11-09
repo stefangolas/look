@@ -1,12 +1,14 @@
 ﻿{
     "packet":  "PATHFIX-1",
     "date":  "2026-11-08",
-    "status":  "stopped at the Stage 1 boundary: REWORK 1 and Stages 0-1 landed; Stages 2-5 not started",
+    "status":  "stopped after the REWORK 3 measurement: REWORK 1 and Stages 0-1 landed; the REWORK 3 crossing fix is blocked on missing crossings (needs continuation), so Stages 2-5 are not started",
     "stages_finished":  [
                             "R",
                             "REWORK-1",
                             "0",
-                            "1"
+                            "1",
+                            "REWORK-2",
+                            "REWORK-3-measurement"
                         ],
     "stages_not_started":  [
                                "2",
@@ -196,7 +198,7 @@
                      "fix_status":  "NOT APPLIED. The packet's ONE_FACE_MISSING action is to mint a seed at each crossing found on an authored edge; on this row the trace never finds those crossings (no edge-face root within tau_in, no arc endpoint at them), so they only exist as arrangement vertices. Minting them would require new trace/arrangement work (continuation), and deriving the identity from the crossing coordinate is forbidden by the packet. The measurement is committed before any float_trace/float_cover edit; Stages 2-5 continue with the id choice unchanged as Stage 2 requires.",
                      "re_measure":  "not run: no float_trace.rs or float_cover.rs behaviour changed in this step"
                  },
-    "stop_reason":  "Context/turn budget reached before Stage 2. Stage 1 landed and was verified on both row controls (geometry bit-identical); Stage 2 identity witnesses, Stage 3 trace ledger, Stage 4 arrangement witnesses and the Stage 5 13-row re-measure/empty ratchet were not started.",
+    "stop_reason":  "REWORK 3 measurement complete and committed (spoke_crossings.csv, spoke_seeds.csv, unpaired.csv). The ONE_FACE_MISSING fix was not applied: all 28 LOCAL crossings on ladder/02 are 5.28-11.67 model units from the nearest seed and have no seed on their authored edge, so the trace never finds them; the packet forbids deriving identity from the crossing coordinate. Adding them is continuation work (new crossings in the trace/arrangement), not an identity rename. Stages 2-5 are therefore not started; no Stage 2-5 outcome table row is claimed.",
     "stage1":  {
                    "change1":  "certify_cell (and certify_cell_float) now emit RegularLeaf::graded_with_cell(FloatDecided) with the authored loop measure; the Option\u003cf64\u003e route to certified_with_cell was removed. face_arrangement clip_chart consumers also emit FloatDecided with a measured loop area. carrier_analytic planar_pair_chart keeps contraction 0 under a JUSTIFIED @allow (affine line-line solve is exact).",
                    "change2":  "new boolean/r3_conserve.rs: uncovered_faces(leaves, cover, decided) lists every authored face with no regular cell and no whole-face decision; nary_split calls it after fragments and refuses with r3_conservation naming the uncovered faces. A graded excluded cell on a face that keeps a regular cell is still accepted (G-1 unchanged).",
