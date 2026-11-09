@@ -20,3 +20,6 @@ f1/mono_downstream/headrest_shoulder,passed_R4,248,444,8688406.56165073,construc
 f1/mono_downstream/headrest_shoulder_mirror,passed_R4,248,444,8688215.36871027,constructed,
 f1/mono_downstream/hoop,passed_R4,1074,2054,9379557.108445833,constructed,
 f1/mono_downstream/hoop_stay,passed_R4,143,192,670853.444858615,constructed,
+f1/mono_downstream/hoop_stay_mirror,passed_R4,143,192,670775.9627702421,constructed,
+f1/mono_downstream/rack,passed_R4,143,192,1004875.9740923011,constructed,
+f1/mono_downstream/rack_mirror,passed_R4,143,192,1004875.9740923136,constructed,
