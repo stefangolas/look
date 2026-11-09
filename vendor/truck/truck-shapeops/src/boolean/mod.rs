@@ -132,6 +132,9 @@ pub mod sliver_cell;
 mod trace1_partner;
 
 pub mod trace_census;
+/// PATHFIX-1: the per-run trace start/stop ledger. Every offered start is
+/// either dropped for a named reason or marched to a typed stop.
+pub mod trace_ledger;
 /// WIT-1: process-wide runtime witnesses (counts and tolerance margins). A
 /// witness only records; it never changes a value, branch, grade or refusal.
 pub mod witness;

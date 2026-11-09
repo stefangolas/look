@@ -219,6 +219,24 @@ pub struct TraceReport {
     pub singular_items: Vec<String>,
     /// Seeds whose degree is not exactly two.
     pub degree_items: Vec<String>,
+    /// Starts offered to the marcher (boundary and interior).
+    pub starts: usize,
+    /// Starts dropped because their seed was already consumed.
+    pub starts_dropped_consumed: usize,
+    /// Starts dropped as already covered (`close_to_existing`).
+    pub starts_dropped_close: usize,
+    /// Starts dropped because a pair's face data was absent.
+    pub starts_dropped_no_surface: usize,
+    /// Marches that closed on themselves.
+    pub marched_closed: usize,
+    /// Marches whose exit matched an edge–face seed.
+    pub marched_matched: usize,
+    /// Marches whose exit did not match a seed.
+    pub marched_unmatched: usize,
+    /// Marches that stopped singular.
+    pub marched_singular: usize,
+    /// Marches that stopped for any other reason.
+    pub marched_other_stop: usize,
 }
 
 /// The whole result of one trace run.
@@ -403,7 +421,14 @@ where
         }
     }
     roots.sort_by(|left, right| left.0.total_cmp(&right.0));
-    roots.dedup_by(|left, right| (left.0 - right.0).abs() <= ROOT_TAU_TOL);
+    let before_dedup = roots.len();
+    roots.dedup_by(|left, right| {
+        let gap = (left.0 - right.0).abs();
+        crate::boolean::witness::margin("trace.root_tau_dedup", gap, ROOT_TAU_TOL); // @witness(trace.root_tau_dedup)
+        gap <= ROOT_TAU_TOL
+    });
+    let deduped = before_dedup.saturating_sub(roots.len());
+    crate::boolean::witness::event_by("trace", "root_tau_dedup", deduped as u64); // @witness(trace.root_tau_dedup)
     roots
 }
 
@@ -814,21 +839,26 @@ fn closest_on_edge<S: ParametricSurface3D>(
     const PHI: f64 = 0.618_033_988_749_894_9;
     let mut c = hi - PHI * (hi - lo);
     let mut d = lo + PHI * (hi - lo);
-    let mut fc = at(c).map(|(_, dist)| dist).unwrap_or(f64::INFINITY);
-    let mut fd = at(d).map(|(_, dist)| dist).unwrap_or(f64::INFINITY);
+    // @allow(R2-semantic-default): a failed surface evaluation is the non-answer in this minimisation, not a value
+    let evaluate = |t: f64| match at(t) {
+        Some((_, dist)) => dist,
+        None => f64::INFINITY,
+    };
+    let mut fc = evaluate(c);
+    let mut fd = evaluate(d);
     for _ in 0..60 {
         if fc <= fd {
             hi = d;
             d = c;
             fd = fc;
             c = hi - PHI * (hi - lo);
-            fc = at(c).map(|(_, dist)| dist).unwrap_or(f64::INFINITY);
+            fc = evaluate(c);
         } else {
             lo = c;
             c = d;
             fc = fd;
             d = lo + PHI * (hi - lo);
-            fd = at(d).map(|(_, dist)| dist).unwrap_or(f64::INFINITY);
+            fd = evaluate(d);
         }
     }
     let t = 0.5 * (lo + hi);
@@ -963,9 +993,11 @@ pub fn trace_operands(
     let mut crossed_edges: BTreeSet<(usize, usize, usize)> = BTreeSet::new();
     for &(leaf, face) in &crossed {
         let Some(leaf_solid) = leaves.get(leaf) else {
+            crate::boolean::witness::event("trace", "crossed_leaf_missing"); // @witness(trace.crossed_leaf_missing)
             continue;
         };
         let Some(authored) = leaf_solid.boundary().faces().get(face as usize) else {
+            crate::boolean::witness::event("trace", "crossed_face_missing"); // @witness(trace.crossed_face_missing)
             continue;
         };
         let loop_ = authored.loop_();
@@ -990,6 +1022,8 @@ pub fn trace_operands(
             for &face in faces {
                 needed.insert((leaf, face));
             }
+        } else {
+            crate::boolean::witness::event("trace", "crossed_edge_incidence_missing"); // @witness(trace.crossed_edge_incidence_missing)
         }
     }
     for key in needed.clone() {
@@ -1010,16 +1044,20 @@ pub fn trace_operands(
     let mut geoms = Vec::new();
     for &(leaf, lo, hi) in &crossed_edges {
         let Some(faces) = incident.get(leaf).and_then(|map| map.get(&(lo, hi))) else {
+            crate::boolean::witness::event("trace", "edge_geometry_incidence_missing"); // @witness(trace.edge_geometry_incidence_missing)
             continue;
         };
         let Some(&canonical_face) = faces.iter().min() else {
+            crate::boolean::witness::event("trace", "edge_geometry_no_face"); // @witness(trace.edge_geometry_no_face)
             continue;
         };
         let canonical = (leaf, canonical_face);
         let Some(surface) = data.get(&canonical).and_then(|face| face.surface.as_ref()) else {
+            crate::boolean::witness::event("trace", "edge_geometry_no_surface"); // @witness(trace.edge_geometry_no_surface)
             continue;
         };
         let Some((from, to)) = edge_uv(&leaves[leaf], canonical_face, surface, lo, hi) else {
+            crate::boolean::witness::event("trace", "edge_geometry_uv_missing"); // @witness(trace.edge_geometry_uv_missing)
             continue;
         };
         let mut lo_box = [f64::INFINITY; 3];
@@ -1046,6 +1084,7 @@ pub fn trace_operands(
             }
         }
         if !valid {
+            crate::boolean::witness::event("trace", "edge_geometry_evaluation_failed"); // @witness(trace.edge_geometry_evaluation_failed)
             continue;
         }
         geoms.push(EdgeGeom {
@@ -1071,6 +1110,7 @@ pub fn trace_operands(
             };
             for (face_index, _) in leaf.boundary().faces().iter().enumerate() {
                 let Some(bbox) = leaf.boundary().face_bbox(face_index) else {
+                    crate::boolean::witness::event("trace", "partner_face_bbox_missing"); // @witness(trace.partner_face_bbox_missing)
                     continue;
                 };
                 if bbox_meets(geom.bbox, bbox, tau_in) {
@@ -1091,19 +1131,22 @@ pub fn trace_operands(
     let mut seeds: Vec<EdgeFaceSeed> = Vec::new();
     let mut seen_candidates: BTreeSet<(usize, FaceKey, usize)> = BTreeSet::new();
     for (edge_index, other_key) in candidate_pairs {
-        if !seen_candidates.insert((edge_index, other_key, 0)) {
+        if !seen_candidates.insert((edge_index, other_key, 0)) { // @allow(R2-silent-loss): the same (edge, other face) pair is solved once; this is a duplicate-input skip, not a dropped entity
             continue;
         }
         let geom = &geoms[edge_index];
         let Some(edge_data) = data.get(&geom.canonical) else {
+            crate::boolean::witness::event("trace", "seed_edge_data_missing"); // @witness(trace.seed_edge_data_missing)
             continue;
         };
         let (Some(edge_surface), Some(other_data)) =
             (edge_data.surface.as_ref(), data.get(&other_key))
         else {
+            crate::boolean::witness::event("trace", "seed_surface_missing"); // @witness(trace.seed_surface_missing)
             continue;
         };
         let Some(other_surface) = other_data.surface.as_ref() else {
+            crate::boolean::witness::event("trace", "seed_other_surface_missing"); // @witness(trace.seed_other_surface_missing)
             continue;
         };
         let roots = edge_face_roots(
@@ -1133,6 +1176,7 @@ pub fn trace_operands(
                         let Some((from, to)) =
                             edge_uv(&leaves[geom.leaf], face, edge_surface, geom.lo, geom.hi)
                         else {
+                            crate::boolean::witness::event("trace", "seed_incident_edge_uv_missing"); // @witness(trace.seed_incident_edge_uv_missing)
                             continue;
                         };
                         Some([
@@ -1155,6 +1199,7 @@ pub fn trace_operands(
                             })
                     };
                     let Some(uv) = uv else {
+                        crate::boolean::witness::event("trace", "seed_incident_projection_missing"); // @witness(trace.seed_incident_projection_missing)
                         continue;
                     };
                     if let Some(side_surface) =
@@ -1326,12 +1371,16 @@ pub fn trace_operands(
     }
     let mut closed_model_points: Vec<Vec<Point3>> = Vec::new();
     for (pair, starts) in groups {
+        let offered = starts.len();
+        outcome.report.starts += offered;
         let (Some(left_data), Some(right_data)) = (data.get(&pair.0), data.get(&pair.1)) else {
+            outcome.report.starts_dropped_no_surface += offered;
             continue;
         };
         let (Some(left_surface), Some(right_surface)) =
             (left_data.surface.as_ref(), right_data.surface.as_ref())
         else {
+            outcome.report.starts_dropped_no_surface += offered;
             continue;
         };
         let mut consumed: BTreeSet<SeedId> = BTreeSet::new();
@@ -1343,15 +1392,20 @@ pub fn trace_operands(
         for start in ordered {
             if let Some(seed) = start.seed {
                 if consumed.contains(&seed) {
+                    outcome.report.starts_dropped_consumed += 1;
                     continue;
                 }
             } else {
-                let close_to_existing = closed_model_points.iter().any(|points| {
-                    points
-                        .iter()
-                        .any(|point| distance(*point, point3(start.model)) <= tau_in)
-                });
+                let closest = closed_model_points
+                    .iter()
+                    .flat_map(|points| points.iter())
+                    .map(|point| distance(*point, point3(start.model)))
+                    .fold(f64::INFINITY, f64::min);
+                let close_to_existing = closest <= tau_in;
+                crate::boolean::witness::margin("trace.close_to_existing", closest, tau_in); // @witness(trace.close_to_existing)
                 if close_to_existing {
+                    crate::boolean::witness::event("trace", "start_dropped_close_to_existing"); // @witness(trace.start_dropped_close_to_existing)
+                    outcome.report.starts_dropped_close += 1;
                     continue;
                 }
             }
@@ -1397,6 +1451,17 @@ pub fn trace_operands(
             let unmatched = matches!(stop, MarchStop::LeftDomain | MarchStop::PartnerDomain)
                 && matched.is_none();
             let singular = stop == MarchStop::Singular;
+            if closed {
+                outcome.report.marched_closed += 1;
+            } else if matched.is_some() {
+                outcome.report.marched_matched += 1;
+            } else if unmatched {
+                outcome.report.marched_unmatched += 1;
+            } else if singular {
+                outcome.report.marched_singular += 1;
+            } else {
+                outcome.report.marched_other_stop += 1;
+            }
             let success = !marched.points.is_empty()
                 && (closed
                     || matched.is_some()
