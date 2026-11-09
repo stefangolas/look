@@ -2,3 +2,4 @@ row,stage,faces,triangles,volume,refusal_class,unpaired_cells
 control:f1/ladder/00_cut,control_pass,3570,18038,607077601.6857116,none,
 control:f1/ladder/01_blister,control_pass,3646,24458,613140002.7755208,none,
 f1/engine_cover_core,R3-split,,,,timed_out,0
+f1/engine_cover_sheets,R3-split,,,,ClassificationParity,0
