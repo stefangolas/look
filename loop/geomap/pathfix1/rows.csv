@@ -32,3 +32,6 @@ f1/mono_downstream/wb_upper_aft_mirror,passed_R4,143,192,418122.7148115677,const
 f1/mono_downstream/wb_upper_fwd,passed_R4,143,192,328888.10206495965,constructed,
 f1/mono_downstream/wb_upper_fwd_mirror,passed_R4,143,192,328888.10206495004,constructed,
 f1/grown/headrest_shoulder_mirror_skin,R3-split,,,,ClassificationParity,
+f1/engine_cover_sill_trimmed,passed_R4,143,192,1556085548.7822213,constructed,
+f1/ladder/00_cut,passed_R4,3570,18038,607077601.6857116,constructed,
+f1/ladder/03_headrest_shoulder,timed_out,,,,timed_out,
