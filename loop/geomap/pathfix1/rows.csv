@@ -13,3 +13,4 @@ f1/ladder/09_wb_lower_fwd,R3-split,,,,ClassificationParity,0
 f1/ladder/15_hoop,R3-split,,,,ClassificationParity,0
 f1/loft_cut_pair,R3-split,,,,ClassificationParity,0
 f1/mono_downstream/wb_upper_aft,passed_R4,143,192,418122.71481155796,constructed,0
+f1/track_rod_left,R3-split,,,,ClassificationParity,463
