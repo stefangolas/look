@@ -31,10 +31,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
+use truck_base::cgmath64::{Point3, Vector4};
 use truck_epistemics::P2Grade;
+use truck_geometry::prelude::{
+    BSplineSurface, KnotVec, NurbsSurface, ParametricSurface, SearchNearestParameter,
+};
 use truck_shapeops::boolean::contact::nary_contact;
-use truck_shapeops::boolean::float_trace::{EdgeFaceSeed, TraceOutcome, trace_operands};
-use truck_shapeops::boolean::nary::{Contacts, FacePairContact, FaceRef, PairOutcome, upgrade_contacts};
+use truck_shapeops::boolean::float_trace::{
+    EdgeFaceSeed, TraceOutcome, edge_face_roots, trace_operands,
+};
+use truck_shapeops::boolean::nary::{
+    Contacts, FacePairContact, FaceRef, PairOutcome, RationalNet, upgrade_contacts,
+};
 use truck_shapeops::boolean::nassemble::{is_shared_identity, LOCAL_ID_BASE, SHARED_ID_BASE};
 use truck_shapeops::boolean::nclassify::{nary_classify, nary_conflict_census};
 use truck_shapeops::boolean::nsplit::nary_split;
@@ -405,6 +413,10 @@ fn merged_face_trace(
 }
 
 fn run_member(leaves: Vec<LeafSolid>, coarse: bool) -> MemberRun {
+    run_member_with_trace(leaves, coarse, true)
+}
+
+fn run_member_with_trace(leaves: Vec<LeafSolid>, coarse: bool, want_trace: bool) -> MemberRun {
     let contacts = match nary_contact(&leaves) {
         Ok(contacts) => contacts,
         Err(cause) => {
@@ -464,7 +476,7 @@ fn run_member(leaves: Vec<LeafSolid>, coarse: bool) -> MemberRun {
             }
         }
     }
-    let trace = if trace_faces.is_empty() {
+    let trace = if !want_trace || trace_faces.is_empty() {
         None
     } else {
         Some(merged_face_trace(&leaves, upgraded.pairs(), &trace_faces))
@@ -485,10 +497,14 @@ fn run_member(leaves: Vec<LeafSolid>, coarse: bool) -> MemberRun {
 }
 
 fn run_csg(csg: &Csg, coarse: bool) -> Result<MemberRun, String> {
+    run_csg_with_trace(csg, coarse, true)
+}
+
+fn run_csg_with_trace(csg: &Csg, coarse: bool, want_trace: bool) -> Result<MemberRun, String> {
     match csg {
         Csg::Compound { members, .. } => {
             for member in members {
-                let run = run_csg(member, coarse)?;
+                let run = run_csg_with_trace(member, coarse, want_trace)?;
                 if run.stage != "passed_R4" {
                     return Ok(run);
                 }
@@ -496,9 +512,11 @@ fn run_csg(csg: &Csg, coarse: bool) -> Result<MemberRun, String> {
             let last = members
                 .last()
                 .ok_or_else(|| "an empty compound has no member".to_string())?;
-            run_csg(last, coarse)
+            run_csg_with_trace(last, coarse, want_trace)
         }
-        Csg::Leaf { .. } | Csg::Op { .. } => Ok(run_member(member_leaves(csg)?, coarse)),
+        Csg::Leaf { .. } | Csg::Op { .. } => {
+            Ok(run_member_with_trace(member_leaves(csg)?, coarse, want_trace))
+        }
     }
 }
 
@@ -1328,29 +1346,28 @@ fn pathfix_unpaired_csv(rows: &[UnpairedRow], leaves: &[LeafSolid], contacts: &C
     out
 }
 
-/// REWORK-2/3: the crossing points on the authored edges that carry the
-/// unpaired 1-cells, as seen from each adjacent face. One row per crossing;
-/// the group of rows for one authored edge carries the edge's bin.
-fn pathfix_spoke_crossings_csv(
+#[derive(Clone)]
+struct SpokeCrossing {
+    leaf: usize,
+    edge: (usize, usize),
+    viewing_face: u32,
+    partner_leaf: usize,
+    partner_face: Option<u32>,
+    parameter: f64,
+    point: [f64; 3],
+    id: u64,
+    arm: &'static str,
+    nearest_seed_gap: f64,
+    same_edge_seed_gap: f64,
+    edge_distance: f64,
+}
+
+fn collect_spoke_crossings(
     rows: &[UnpairedRow],
     leaves: &[LeafSolid],
     contacts: &Contacts,
     trace: Option<&TraceOutcome>,
-) -> String {
-    struct Crossing {
-        edge: (usize, usize),
-        viewing_face: u32,
-        partner_leaf: usize,
-        partner_face: Option<u32>,
-        parameter: f64,
-        point: [f64; 3],
-        id: u64,
-        arm: &'static str,
-        nearest_seed_gap: f64,
-        same_edge_seed_gap: f64,
-        edge_distance: f64,
-    }
-    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+) -> Vec<SpokeCrossing> {
     let mut points: BTreeMap<(usize, u64), ([f64; 3], u32)> = BTreeMap::new();
     for cell in contacts.cover().regular() {
         for (index, id) in cell.ids().iter().enumerate() {
@@ -1362,7 +1379,7 @@ fn pathfix_spoke_crossings_csv(
     let authored: Vec<BTreeMap<(usize, usize), Vec<u32>>> =
         leaves.iter().map(authored_edges).collect();
     let seeds: &[EdgeFaceSeed] = trace.map(|trace| trace.seeds.as_slice()).unwrap_or(&[]);
-    let mut crossings: Vec<Crossing> = Vec::new();
+    let mut crossings: Vec<SpokeCrossing> = Vec::new();
     for row in rows {
         let count = leaves
             .get(row.leaf)
@@ -1430,7 +1447,8 @@ fn pathfix_spoke_crossings_csv(
             })
             .map(|seed| model_distance(seed.model, point))
             .fold(f64::INFINITY, f64::min);
-        crossings.push(Crossing {
+        crossings.push(SpokeCrossing {
+            leaf: row.leaf,
             edge,
             viewing_face,
             partner_leaf: row.leaf,
@@ -1447,7 +1465,7 @@ fn pathfix_spoke_crossings_csv(
     // One row per distinct crossing point seen from one face: several unpaired
     // 1-cells can name the same crossing.
     let mut seen: BTreeSet<(u32, u32, u64, [u64; 3])> = BTreeSet::new();
-    let mut by_edge: BTreeMap<(usize, usize), Vec<Crossing>> = BTreeMap::new();
+    let mut unique: Vec<SpokeCrossing> = Vec::new();
     for crossing in crossings {
         let key = (
             crossing.viewing_face,
@@ -1455,9 +1473,25 @@ fn pathfix_spoke_crossings_csv(
             crossing.id,
             crossing.point.map(f64::to_bits),
         );
-        if !seen.insert(key) {
-            continue;
+        if seen.insert(key) {
+            unique.push(crossing);
         }
+    }
+    unique
+}
+
+/// REWORK-2/3: the crossing points on the authored edges that carry the
+/// unpaired 1-cells, as seen from each adjacent face. One row per crossing;
+/// the group of rows for one authored edge carries the edge's bin.
+fn pathfix_spoke_crossings_csv(
+    rows: &[UnpairedRow],
+    leaves: &[LeafSolid],
+    contacts: &Contacts,
+    trace: Option<&TraceOutcome>,
+) -> String {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let mut by_edge: BTreeMap<(usize, usize), Vec<SpokeCrossing>> = BTreeMap::new();
+    for crossing in collect_spoke_crossings(rows, leaves, contacts, trace) {
         by_edge.entry(crossing.edge).or_default().push(crossing);
     }
     let mut out = String::from(
@@ -1469,7 +1503,7 @@ fn pathfix_spoke_crossings_csv(
             .iter()
             .filter_map(|crossing| crossing.partner_face)
             .collect();
-        let matched_pairs = |left: &Crossing, list: &[Crossing]| {
+        let matched_pairs = |left: &SpokeCrossing, list: &[SpokeCrossing]| {
             list.iter().any(|right| {
                 right.viewing_face != left.viewing_face
                     && right.id != left.id
@@ -1520,6 +1554,586 @@ fn pathfix_spoke_crossings_csv(
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// REWORK-5 item 3: the measured columns of local_crossings.csv.
+// ---------------------------------------------------------------------------
+
+/// The exact NURBS surface of one recorded rational net, mirrored from the
+/// float cover's `net_surface` (the production conversion).
+fn pathfix_net_surface(net: &RationalNet) -> Result<NurbsSurface<Vector4>, String> {
+    let (degree_u, degree_v) = net.degrees();
+    let knots_u = net.knots_u();
+    let knots_v = net.knots_v();
+    let control_u = knots_u
+        .len()
+        .checked_sub(degree_u + 1)
+        .ok_or_else(|| "the u knot vector is shorter than its degree".to_string())?;
+    let control_v = knots_v
+        .len()
+        .checked_sub(degree_v + 1)
+        .ok_or_else(|| "the v knot vector is shorter than its degree".to_string())?;
+    let points = net.points();
+    let weights = net.weights();
+    if points.len() != control_u * control_v || weights.len() != points.len() {
+        return Err("the recorded control net does not match its knots".to_string());
+    }
+    let mut control: Vec<Vec<Vector4>> = Vec::with_capacity(control_u);
+    for i in 0..control_u {
+        let mut row = Vec::with_capacity(control_v);
+        for j in 0..control_v {
+            let index = i + control_u * j;
+            let point = points[index];
+            let weight = weights[index];
+            if !weight.is_finite() || weight == 0.0 {
+                return Err("the recorded net carries a non-finite or zero weight".to_string());
+            }
+            row.push(Vector4::new(
+                point[0] * weight,
+                point[1] * weight,
+                point[2] * weight,
+                weight,
+            ));
+        }
+        control.push(row);
+    }
+    Ok(NurbsSurface::new(BSplineSurface::new(
+        (
+            KnotVec::from(knots_u.to_vec()),
+            KnotVec::from(knots_v.to_vec()),
+        ),
+        control,
+    )))
+}
+
+/// The exact face surface: the recorded net when present, else the bilinear
+/// corner net of a straight-edge quad (the same rule the float cover uses).
+fn pathfix_face_surface(leaf: &LeafSolid, face: u32) -> Option<NurbsSurface<Vector4>> {
+    let record = leaf.boundary().faces().get(face as usize)?;
+    if let Some(net) = record.net() {
+        return pathfix_net_surface(net).ok();
+    }
+    let loop_ = record.loop_();
+    if loop_.len() != 4 {
+        return None;
+    }
+    let mut corners = Vec::with_capacity(4);
+    for index in loop_ {
+        corners.push(*leaf.boundary().vertices().get(*index)?);
+    }
+    let homogeneous = |point: [f64; 3]| Vector4::new(point[0], point[1], point[2], 1.0);
+    let control = vec![
+        vec![homogeneous(corners[0]), homogeneous(corners[3])],
+        vec![homogeneous(corners[1]), homogeneous(corners[2])],
+    ];
+    Some(NurbsSurface::new(BSplineSurface::new(
+        (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+        control,
+    )))
+}
+
+/// The `(from, to)` uv segment of one authored edge on one of its incident
+/// faces. `from`/`to` follow the face loop's direction.
+fn pathfix_edge_uv(
+    leaf: &LeafSolid,
+    face: u32,
+    edge: (usize, usize),
+) -> Option<([f64; 2], [f64; 2])> {
+    let record = leaf.boundary().faces().get(face as usize)?;
+    let loop_ = record.loop_();
+    let uvs = if let Some(net) = record.net() {
+        net.loop_uv().to_vec()
+    } else if loop_.len() == 4 {
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+    } else {
+        return None;
+    };
+    if uvs.len() != loop_.len() {
+        return None;
+    }
+    for index in 0..loop_.len() {
+        let a = loop_[index];
+        let b = loop_[(index + 1) % loop_.len()];
+        let next = uvs[(index + 1) % uvs.len()];
+        if (a, b) == edge {
+            return Some((uvs[index], next));
+        }
+        if (b, a) == edge {
+            return Some((next, uvs[index]));
+        }
+    }
+    None
+}
+
+fn pathfix_bbox_near(point: [f64; 3], bbox: Box3, pad: f64) -> bool {
+    (0..3).all(|axis| {
+        point[axis] >= bbox[0][axis] - pad && point[axis] <= bbox[1][axis] + pad
+    })
+}
+
+#[derive(Clone)]
+struct DirectRoot {
+    tau: f64,
+    gap: f64,
+    model: [f64; 3],
+    distance: f64,
+    edge_face: u32,
+    partner_leaf: usize,
+    partner_face: u32,
+}
+
+/// Runs the same direct edge-face solve the trace uses (`float_trace::edge_face_roots`)
+/// from one authored edge against every partner face whose box is within
+/// `tau_in` of the point. The limit is infinite here so a candidate farther
+/// than `tau_in` is measured, not silently withheld; acceptance is decided by
+/// the recorded gap.
+fn pathfix_direct_edge_roots(
+    leaves: &[LeafSolid],
+    leaf_index: usize,
+    edge: (usize, usize),
+    partner_leaves: &BTreeSet<usize>,
+    near: [f64; 3],
+    edge_faces: &[u32],
+) -> (usize, Vec<DirectRoot>) {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let Some(leaf) = leaves.get(leaf_index) else {
+        return (0, Vec::new());
+    };
+    let mut tested = 0usize;
+    let mut roots = Vec::new();
+    for &edge_face in edge_faces {
+        let Some((from, to)) = pathfix_edge_uv(leaf, edge_face, edge) else {
+            continue;
+        };
+        let Some(edge_surface) = pathfix_face_surface(leaf, edge_face) else {
+            continue;
+        };
+        for &partner_index in partner_leaves {
+            if partner_index == leaf_index {
+                continue;
+            }
+            let Some(partner) = leaves.get(partner_index) else {
+                continue;
+            };
+            for (face_index, _) in partner.boundary().faces().iter().enumerate() {
+                let partner_face = face_index as u32;
+                let Some(bbox) = partner.boundary().face_bbox(face_index) else {
+                    continue;
+                };
+                if !pathfix_bbox_near(near, bbox, tau_in) {
+                    continue;
+                }
+                let Some(other_surface) = pathfix_face_surface(partner, partner_face) else {
+                    continue;
+                };
+                let Some(polygon) = face_domain_polygon(partner, partner_face) else {
+                    continue;
+                };
+                tested += 1;
+                let inside = |uv: [f64; 2]| point_in_polygon(uv, &polygon);
+                let project = |point: Point3| {
+                    other_surface
+                        .search_nearest_parameter(point, None, 20)
+                        .map(|(u, v)| [u, v])
+                };
+                let found = edge_face_roots(
+                    &edge_surface,
+                    from,
+                    to,
+                    &other_surface,
+                    inside,
+                    project,
+                    f64::INFINITY,
+                );
+                for (tau, _uv_other, model, gap) in found {
+                    roots.push(DirectRoot {
+                        tau,
+                        gap,
+                        model,
+                        distance: model_distance(near, model),
+                        edge_face,
+                        partner_leaf: partner_index,
+                        partner_face,
+                    });
+                }
+            }
+        }
+    }
+    (tested, roots)
+}
+
+#[derive(Clone)]
+struct ArcHit {
+    pair: ((usize, u32), (usize, u32)),
+    start: String,
+    stop: &'static str,
+    endpoint: bool,
+    distance: f64,
+    tangent: [f64; 3],
+}
+
+fn pathfix_model_segment_distance(point: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let length_sq = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    let t = if length_sq > 0.0 {
+        (((point[0] - a[0]) * ab[0]
+            + (point[1] - a[1]) * ab[1]
+            + (point[2] - a[2]) * ab[2])
+            / length_sq)
+            .clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let closest = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
+    model_distance(point, closest)
+}
+
+fn pathfix_local_crossings_csv(
+    rows: &[UnpairedRow],
+    leaves: &[LeafSolid],
+    contacts: &Contacts,
+) -> String {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let authored: Vec<BTreeMap<(usize, usize), Vec<u32>>> =
+        leaves.iter().map(authored_edges).collect();
+    // Only the faces that actually carry a crossing point are marked crossed:
+    // the arrangement/trace then runs over those faces (plus their pair
+    // partners), not over every crossed face of the row.
+    let preliminary = collect_spoke_crossings(rows, leaves, contacts, None);
+    let mut state: Vec<Vec<u8>> = leaves
+        .iter()
+        .map(|leaf| vec![0u8; leaf.boundary().faces().len()])
+        .collect();
+    for crossing in &preliminary {
+        if let Some(leaf_state) = state.get_mut(crossing.leaf) {
+            if let Some(slot) = leaf_state.get_mut(crossing.viewing_face as usize) {
+                *slot = 1;
+            }
+        }
+    }
+    let trace = trace_operands(leaves, contacts.pairs(), &state);
+    let crossings = collect_spoke_crossings(rows, leaves, contacts, Some(&trace));
+    let header = [
+        "model_x",
+        "model_y",
+        "model_z",
+        "nearest_authored_edge",
+        "edge_distance",
+        "created_by",
+        "arc_faces",
+        "arc_start_stop",
+        "search_tested",
+        "candidate",
+        "reject_test",
+        "root_gap",
+        "root_edge_parameter",
+        "root_distance",
+        "viewing_face",
+        "partner_face",
+        "identity_arm",
+        "nearest_seed_gap",
+        "same_edge_seed_gap",
+        "bin",
+        "arc_angle_deg",
+        "hub_distance",
+        "spoke_hub",
+    ];
+    let mut records: Vec<Vec<String>> = Vec::new();
+    eprintln!(
+        "PATHFIX-1 local-crossings arcs={} crossings={}",
+        trace.arcs.len(),
+        crossings.len()
+    );
+    for crossing in crossings
+        .iter()
+        .filter(|crossing| crossing.arm == "local_vertex_identity")
+    {
+        let Some(leaf) = leaves.get(crossing.leaf) else {
+            continue;
+        };
+        let incident_faces = authored
+            .get(crossing.leaf)
+            .and_then(|map| map.get(&crossing.edge))
+            .cloned()
+            .unwrap_or_default();
+        let mut key_faces: BTreeSet<(usize, u32)> = BTreeSet::new();
+        key_faces.insert((crossing.leaf, crossing.viewing_face));
+        for &face in &incident_faces {
+            key_faces.insert((crossing.leaf, face));
+        }
+        let mut partner_leaves: BTreeSet<usize> = BTreeSet::new();
+        for pair in contacts.pairs() {
+            let left = (pair.left().leaf(), pair.left().face());
+            let right = (pair.right().leaf(), pair.right().face());
+            if key_faces.contains(&left) {
+                partner_leaves.insert(right.0);
+            }
+            if key_faces.contains(&right) {
+                partner_leaves.insert(left.0);
+            }
+        }
+        let (tested, roots) = pathfix_direct_edge_roots(
+            leaves,
+            crossing.leaf,
+            crossing.edge,
+            &partner_leaves,
+            crossing.point,
+            &incident_faces,
+        );
+        let accepted: Vec<&DirectRoot> =
+            roots.iter().filter(|root| root.gap <= tau_in).collect();
+        let nearest = roots
+            .iter()
+            .min_by(|left, right| left.distance.total_cmp(&right.distance));
+        let nearest_accepted = accepted
+            .iter()
+            .copied()
+            .min_by(|left, right| left.distance.total_cmp(&right.distance));
+        let candidate = format!(
+            "{} root(s) within tau_in; {} candidate(s) over {} edge-face pair(s)",
+            accepted.len(),
+            roots.len(),
+            tested
+        );
+        let reject_test = match nearest_accepted {
+            Some(root) => format!(
+                "accepted within tau_in by edge_face_roots (gap {:.6e}, edge face {} -> {}:{})",
+                root.gap, root.edge_face, root.partner_leaf, root.partner_face
+            ),
+            None => match nearest {
+                Some(root) => format!(
+                    "no edge-face root within tau_in; nearest candidate gap {:.6e} at distance {:.6e} (edge face {} -> {}:{})",
+                    root.gap, root.distance, root.edge_face, root.partner_leaf, root.partner_face
+                ),
+                None if tested > 0 => {
+                    format!("no root produced by the direct solve over {tested} edge-face pair(s)")
+                }
+                None => "no partner face box within tau_in".to_string(),
+            },
+        };
+        let chosen = nearest_accepted.or(nearest);
+        let (root_gap, root_parameter, root_distance) = match chosen {
+            Some(root) => (
+                format!("{:.17e}", root.gap),
+                format!("{:.17e}", root.tau),
+                format!("{:.17e}", root.distance),
+            ),
+            None => ("none".to_string(), "none".to_string(), "none".to_string()),
+        };
+        let local_bin = if crossing.edge_distance > tau_in {
+            "VERTEX_NOT_ON_EDGE"
+        } else if nearest_accepted.is_some_and(|root| root.distance <= tau_in) {
+            "ROOT_MISSED_BY_SEARCH"
+        } else {
+            "NO_ROOT"
+        };
+        let key = (crossing.leaf, crossing.viewing_face);
+        let surface = pathfix_face_surface(leaf, crossing.viewing_face);
+        let mut hits: Vec<ArcHit> = Vec::new();
+        if let Some(surface) = surface.as_ref() {
+            for arc in &trace.arcs {
+                let polyline = if arc.pair.0 == key {
+                    &arc.left_points
+                } else if arc.pair.1 == key {
+                    &arc.right_points
+                } else {
+                    continue;
+                };
+                if polyline.len() < 2 {
+                    continue;
+                }
+                let model_points: Vec<[f64; 3]> = polyline
+                    .iter()
+                    .map(|uv| {
+                        let point = surface.subs(uv[0], uv[1]);
+                        [point.x, point.y, point.z]
+                    })
+                    .collect();
+                let mut best = (f64::INFINITY, 0usize);
+                for index in 0..model_points.len() - 1 {
+                    let distance = pathfix_model_segment_distance(
+                        crossing.point,
+                        model_points[index],
+                        model_points[index + 1],
+                    );
+                    if distance < best.0 {
+                        best = (distance, index);
+                    }
+                }
+                if best.0 > tau_in {
+                    // H-3: model association slack of the measurement
+                    continue;
+                }
+                let end_distance = model_distance(crossing.point, model_points[0]).min(
+                    model_distance(crossing.point, model_points[model_points.len() - 1]),
+                );
+                let (a, b) = (model_points[best.1], model_points[best.1 + 1]);
+                let start = arc
+                    .start
+                    .map(|seed| {
+                        format!(
+                            "seed:{}:{}:{}:{}:{}:{}",
+                            seed.edge_leaf,
+                            seed.edge_lo,
+                            seed.edge_hi,
+                            seed.other_leaf,
+                            seed.other_face,
+                            seed.root
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        if arc.closed {
+                            "closed".to_string()
+                        } else {
+                            "interior".to_string()
+                        }
+                    });
+                hits.push(ArcHit {
+                    pair: (arc.pair.0, arc.pair.1),
+                    start,
+                    stop: arc.stop,
+                    endpoint: end_distance <= tau_in, // H-3: model association slack
+                    distance: best.0,
+                    tangent: [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                });
+            }
+        }
+        let endpoint_hits = hits.iter().filter(|hit| hit.endpoint).count();
+        let interior_hits = hits.len().saturating_sub(endpoint_hits);
+        let point_uv = surface.as_ref().and_then(|surface| {
+            surface
+                .search_nearest_parameter(
+                    Point3::new(crossing.point[0], crossing.point[1], crossing.point[2]),
+                    None,
+                    20,
+                )
+                .map(|(u, v)| [u, v])
+        });
+        let on_boundary = point_uv.is_some_and(|uv| {
+            let tol = 1.0e-9; // H-3: unit-square boundary slack of the measurement
+            uv[0].min(1.0 - uv[0]).min(uv[1]).min(1.0 - uv[1]).abs() <= tol
+        });
+        let created_by = if endpoint_hits > 0 {
+            if hits.len() > 1 {
+                "arc-end(shared)"
+            } else {
+                "arc-end"
+            }
+        } else if interior_hits >= 2 {
+            "arc-arc-crossing"
+        } else if interior_hits == 1 {
+            if on_boundary {
+                "arc-clipped-boundary"
+            } else {
+                "arc-interior-pass"
+            }
+        } else {
+            "arrangement-vertex-no-arc"
+        };
+        let mut arc_faces: BTreeSet<String> = BTreeSet::new();
+        let mut arc_labels: Vec<String> = Vec::new();
+        for hit in &hits {
+            arc_faces.insert(format!(
+                "{}:{}-{}:{}",
+                hit.pair.0 .0, hit.pair.0 .1, hit.pair.1 .0, hit.pair.1 .1
+            ));
+            arc_labels.push(format!(
+                "{}->{}|start={}|stop={}|{}",
+                format!("{}:{}", hit.pair.0 .0, hit.pair.0 .1),
+                format!("{}:{}", hit.pair.1 .0, hit.pair.1 .1),
+                hit.start,
+                hit.stop,
+                if hit.endpoint { "end" } else { "interior" }
+            ));
+        }
+        let arc_faces_text = if arc_faces.is_empty() {
+            "none_found".to_string()
+        } else {
+            arc_faces.into_iter().collect::<Vec<_>>().join(";")
+        };
+        let arc_start_stop = if arc_labels.is_empty() {
+            "none_found".to_string()
+        } else {
+            arc_labels.join(";")
+        };
+        let hub = if crossing.edge.0 == 27 || crossing.edge.1 == 27 {
+            Some(27usize)
+        } else if crossing.edge.0 == 1203 || crossing.edge.1 == 1203 {
+            Some(1203usize)
+        } else {
+            Some(crossing.edge.1)
+        };
+        let (spoke_hub, hub_distance) = match hub
+            .and_then(|vertex| leaf.boundary().vertices().get(vertex).copied())
+        {
+            Some(point) => (
+                format!("{}", hub.unwrap_or(crossing.edge.1)),
+                format!("{:.17e}", model_distance(crossing.point, point)),
+            ),
+            None => ("none".to_string(), "none".to_string()),
+        };
+        let spoke = leaf
+            .boundary()
+            .vertices()
+            .get(crossing.edge.0)
+            .zip(leaf.boundary().vertices().get(crossing.edge.1))
+            .map(|(a, b)| [b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+        let arc_angle = match (hits.first(), spoke) {
+            (Some(hit), Some(spoke)) => {
+                let dot = hit.tangent[0] * spoke[0]
+                    + hit.tangent[1] * spoke[1]
+                    + hit.tangent[2] * spoke[2];
+                let magnitude = (hit.tangent[0].powi(2)
+                    + hit.tangent[1].powi(2)
+                    + hit.tangent[2].powi(2))
+                .sqrt()
+                    * (spoke[0].powi(2) + spoke[1].powi(2) + spoke[2].powi(2)).sqrt();
+                if magnitude > 0.0 {
+                    format!("{:.9e}", (dot / magnitude).abs().min(1.0).acos().to_degrees())
+                } else {
+                    "n/a".to_string()
+                }
+            }
+            _ => "n/a".to_string(),
+        };
+        let a = crossing.edge.0;
+        let b = crossing.edge.1;
+        let partner_face_text = crossing
+            .partner_face
+            .map(|face| face.to_string())
+            .unwrap_or_default();
+        records.push(vec![
+            format!("{:.17e}", crossing.point[0]),
+            format!("{:.17e}", crossing.point[1]),
+            format!("{:.17e}", crossing.point[2]),
+            format!("{a}:{b}"),
+            format!("{:.17e}", crossing.edge_distance),
+            created_by.to_string(),
+            arc_faces_text,
+            arc_start_stop,
+            format!(
+                "yes: direct edge-face solve on authored edge {a}:{b} against {} partner leaf(s), {} edge-face pair(s) box-near the point",
+                partner_leaves.len(),
+                tested
+            ),
+            candidate,
+            reject_test,
+            root_gap,
+            root_parameter,
+            root_distance,
+            crossing.viewing_face.to_string(),
+            partner_face_text,
+            crossing.arm.to_string(),
+            format!("{:.17e}", crossing.nearest_seed_gap),
+            format!("{:.17e}", crossing.same_edge_seed_gap),
+            local_bin.to_string(),
+            arc_angle,
+            hub_distance,
+            spoke_hub,
+        ]);
+    }
+    csv(&header, &records)
 }
 
 fn bool_label(value: Option<bool>) -> String {
@@ -2892,6 +3506,31 @@ fn pathfix_spoke_crossings_measure() {
     }
     eprintln!(
         "PATHFIX-1 spoke crossings: rows={} wrote {}",
+        row.unpaired.len(),
+        path.display()
+    );
+}
+
+#[test]
+#[ignore = "measurement tier: writes loop/geomap/pathfix1/local_crossings.csv"]
+fn pathfix_local_crossings_measure() {
+    let spec = population()
+        .into_iter()
+        .find(|spec| spec.name == "f1/ladder/02_rim_bead")
+        .expect("the rim bead row is in the population");
+    let csg = csg::normalize_tree(&spec.tree).expect("the rim bead row normalizes");
+    let run = run_csg_with_trace(&csg, false, false).expect("the rim bead row reaches R1");
+    let row = measure_run(spec.name, &run);
+    let contacts = run.contacts.as_ref().expect("the row reaches R2");
+    let text = pathfix_local_crossings_csv(&row.unpaired, &run.leaves, contacts);
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("loop/geomap/pathfix1");
+    std::fs::create_dir_all(&directory).expect("the pathfix1 geomap directory");
+    let path = directory.join("local_crossings.csv");
+    std::fs::write(&path, &text).expect("the local-crossings measurement writes");
+    eprintln!(
+        "PATHFIX-1 local crossings: unpaired={} wrote {}",
         row.unpaired.len(),
         path.display()
     );
