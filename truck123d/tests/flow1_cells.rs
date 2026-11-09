@@ -423,7 +423,7 @@ fn run_member(leaves: Vec<LeafSolid>, coarse: bool) -> MemberRun {
     let upgraded = upgrade_contacts(&leaves, &contacts);
     let (fragments, stage, detail) = match nary_split(&leaves, &upgraded) {
         Ok(fragments) => match nary_classify(&fragments, &leaves) {
-            Ok(_) => (Some(fragments), "constructed", None),
+            Ok(_) => (Some(fragments), "passed_R4", None),
             Err(cause) => (Some(fragments), "R4-classify", Some(format!("{cause:?}"))),
         },
         Err(cause) => (None, "R3-split", Some(format!("{cause:?}"))),
@@ -489,7 +489,7 @@ fn run_csg(csg: &Csg, coarse: bool) -> Result<MemberRun, String> {
         Csg::Compound { members, .. } => {
             for member in members {
                 let run = run_csg(member, coarse)?;
-                if run.stage != "constructed" {
+                if run.stage != "passed_R4" {
                     return Ok(run);
                 }
             }
@@ -605,6 +605,44 @@ fn authored_edges(leaf: &LeafSolid) -> BTreeMap<(usize, usize), Vec<u32>> {
         }
     }
     map
+}
+
+/// The authored edge nearest a model point on `leaf`, from the authored edge
+/// map. Used to look `on_shared` up on the authored edge a cell edge lies on,
+/// never on the synthetic sub-edge key.
+fn nearest_authored_edge_key(
+    leaf: &LeafSolid,
+    map: &BTreeMap<(usize, usize), Vec<u32>>,
+    point: [f64; 3],
+) -> Option<(usize, usize)> {
+    let verts = leaf.boundary().vertices();
+    let mut best: Option<(f64, (usize, usize))> = None;
+    for &(a, b) in map.keys() {
+        let (Some(pa), Some(pb)) = (verts.get(a), verts.get(b)) else {
+            continue;
+        };
+        let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+        let length = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+        let t = if length > 0.0 {
+            (((point[0] - pa[0]) * ab[0]
+                + (point[1] - pa[1]) * ab[1]
+                + (point[2] - pa[2]) * ab[2])
+                / length)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let closest = [
+            pa[0] + ab[0] * t,
+            pa[1] + ab[1] * t,
+            pa[2] + ab[2] * t,
+        ];
+        let distance = model_distance(point, closest);
+        if best.is_none_or(|(current, _)| distance < current) {
+            best = Some((distance, (a, b)));
+        }
+    }
+    best.map(|(_, edge)| edge)
 }
 
 fn face_uv_of_vertex(leaf: &LeafSolid, face: u32, vertex: usize) -> Option<[f64; 2]> {
@@ -961,6 +999,14 @@ fn unpaired_rows(
 ) -> Vec<UnpairedRow> {
     let cover = contacts.cover();
     let mut uses: BTreeMap<(usize, u64, u64), Vec<EdgeUse>> = BTreeMap::new();
+    let mut model_of: BTreeMap<(usize, u64), [f64; 3]> = BTreeMap::new();
+    for cell in cover.regular() {
+        for (position, id) in cell.ids().iter().enumerate() {
+            if let Some(vertex) = cell.vertices().get(position) {
+                model_of.entry((cell.leaf(), *id)).or_insert(*vertex);
+            }
+        }
+    }
     for (index, cell) in cover.regular().iter().enumerate() {
         let leaf = cell.leaf();
         for loop_ in cell.loops() {
@@ -1007,14 +1053,18 @@ fn unpaired_rows(
             .copied()
             .find(|use_| first.is_some_and(|first| use_.fragment != first.fragment));
         let first_face = first.map(|use_| use_.face).unwrap_or(0);
-        let adjacent = authored
-            .get(leaf_index)
-            .and_then(|map| map.get(&(a as usize, b as usize)))
-            .map(|faces| {
-                let mut unique = faces.clone();
-                unique.sort_unstable();
-                unique.dedup();
-                unique
+        let adjacent = model_of
+            .get(&(leaf_index, a))
+            .or_else(|| model_of.get(&(leaf_index, b)))
+            .and_then(|anchor| {
+                let map = authored.get(leaf_index)?;
+                let edge = nearest_authored_edge_key(&leaves[leaf_index], map, *anchor)?;
+                map.get(&edge).map(|faces| {
+                    let mut unique = faces.clone();
+                    unique.sort_unstable();
+                    unique.dedup();
+                    unique
+                })
             })
             .unwrap_or_default();
         let adjacent_partner = adjacent
@@ -1298,6 +1348,7 @@ fn pathfix_spoke_crossings_csv(
         arm: &'static str,
         nearest_seed_gap: f64,
         same_edge_seed_gap: f64,
+        edge_distance: f64,
     }
     let tau_in = truck_epistemics::Policy::default_construction().tau_in;
     let mut points: BTreeMap<(usize, u64), ([f64; 3], u32)> = BTreeMap::new();
@@ -1364,7 +1415,7 @@ fn pathfix_spoke_crossings_csv(
                 best = Some((distance, (a, b), t, partner));
             }
         }
-        let Some((_, edge, parameter, partner)) = best else {
+        let Some((edge_distance, edge, parameter, partner)) = best else {
             continue;
         };
         let nearest_seed_gap = seeds
@@ -1390,6 +1441,7 @@ fn pathfix_spoke_crossings_csv(
             arm: identity_arm(id, count),
             nearest_seed_gap,
             same_edge_seed_gap,
+            edge_distance,
         });
     }
     // One row per distinct crossing point seen from one face: several unpaired
@@ -1409,7 +1461,7 @@ fn pathfix_spoke_crossings_csv(
         by_edge.entry(crossing.edge).or_default().push(crossing);
     }
     let mut out = String::from(
-        "authored_edge,viewing_face,partner_leaf,partner_face,parameter,model_x,model_y,model_z,id,identity_arm,nearest_seed_gap,same_edge_seed_gap,seed_exists,bin\n",
+        "authored_edge,viewing_face,partner_leaf,partner_face,parameter,model_x,model_y,model_z,id,identity_arm,nearest_seed_gap,same_edge_seed_gap,seed_exists,edge_distance,local_bin,bin\n",
     );
     for ((a, b), list) in &by_edge {
         let faces: BTreeSet<u32> = list.iter().map(|crossing| crossing.viewing_face).collect();
@@ -1437,8 +1489,17 @@ fn pathfix_spoke_crossings_csv(
             "CROSSINGS_DISAGREE"
         };
         for crossing in list {
+            let local_bin = if crossing.arm != "local_vertex_identity" {
+                "not_local"
+            } else if crossing.edge_distance > tau_in {
+                "VERTEX_NOT_ON_EDGE"
+            } else if crossing.same_edge_seed_gap > tau_in {
+                "NO_ROOT"
+            } else {
+                "ROOT_FOUND"
+            };
             out.push_str(&format!(
-                "{a}:{b},{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{},{},{:.17e},{:.17e},{},{bin}\n",
+                "{a}:{b},{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{},{},{:.17e},{:.17e},{},{:.17e},{local_bin},{bin}\n",
                 crossing.viewing_face,
                 crossing.partner_leaf,
                 crossing
@@ -1454,6 +1515,7 @@ fn pathfix_spoke_crossings_csv(
                 crossing.nearest_seed_gap,
                 crossing.same_edge_seed_gap,
                 crossing.nearest_seed_gap <= tau_in,
+                crossing.edge_distance,
             ));
         }
     }
@@ -2470,6 +2532,12 @@ fn summary_json(rows: &[RowMeasurement], determinism: &Value) -> String {
     }
     let dispositions = disposition_counts(rows);
     let cells_total = rows.iter().map(|row| row.cells.len()).sum::<usize>();
+    let cells_unique_by_body_face = rows
+        .iter()
+        .flat_map(|row| &row.cells)
+        .map(|cell| (cell.leaf, cell.face))
+        .collect::<BTreeSet<_>>()
+        .len();
     let face_pairs_total = rows.iter().map(|row| row.face_pairs.len()).sum::<usize>();
     let unpaired_total = rows.iter().map(|row| row.unpaired.len()).sum::<usize>();
     let cycles_total = rows.iter().map(|row| row.cycles.len()).sum::<usize>();
@@ -2504,6 +2572,7 @@ fn summary_json(rows: &[RowMeasurement], determinism: &Value) -> String {
             "singular_cells": count_kind(rows, "singular"),
             "unpaired_cells": count_kind(rows, "unpaired_cell"),
             "cells_rows": cells_total,
+            "cells_unique_by_body_face": cells_unique_by_body_face,
             "face_pairs": face_pairs_total,
             "unpaired": unpaired_total,
             "identity_shared": identity_shared,
