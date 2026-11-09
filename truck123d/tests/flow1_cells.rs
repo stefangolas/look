@@ -33,7 +33,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use truck_epistemics::P2Grade;
 use truck_shapeops::boolean::contact::nary_contact;
-use truck_shapeops::boolean::float_trace::{TraceOutcome, trace_operands};
+use truck_shapeops::boolean::float_trace::{EdgeFaceSeed, TraceOutcome, trace_operands};
 use truck_shapeops::boolean::nary::{Contacts, FacePairContact, FaceRef, PairOutcome, upgrade_contacts};
 use truck_shapeops::boolean::nassemble::{is_shared_identity, LOCAL_ID_BASE, SHARED_ID_BASE};
 use truck_shapeops::boolean::nclassify::{nary_classify, nary_conflict_census};
@@ -281,7 +281,12 @@ fn trace_face_locally(
     leaves: &[LeafSolid],
     pairs: &[FacePairContact],
     key: FaceKey,
-) -> (Vec<Vec<[f64; 2]>>, Vec<truck_shapeops::boolean::float_trace::TraceResidual>, bool) {
+) -> (
+    Vec<Vec<[f64; 2]>>,
+    Vec<truck_shapeops::boolean::float_trace::TraceResidual>,
+    bool,
+    Vec<EdgeFaceSeed>,
+) {
     let mut partners: BTreeSet<usize> = BTreeSet::new();
     for pair in pairs {
         let left = (pair.left().leaf(), pair.left().face());
@@ -293,7 +298,7 @@ fn trace_face_locally(
         }
     }
     if partners.is_empty() {
-        return (Vec::new(), Vec::new(), false);
+        return (Vec::new(), Vec::new(), false, Vec::new());
     }
     let mut order: Vec<usize> = vec![key.0];
     order.extend(partners.iter().copied());
@@ -329,6 +334,22 @@ fn trace_face_locally(
     }
     let outcome = trace_operands(&subset_leaves, &subset_pairs, &state);
     let own = (0usize, key.1);
+    let seeds: Vec<EdgeFaceSeed> = outcome
+        .seeds
+        .iter()
+        .map(|seed| {
+            let mut remapped = seed.clone();
+            remapped.id.edge_leaf = order
+                .get(seed.id.edge_leaf)
+                .copied()
+                .unwrap_or(seed.id.edge_leaf);
+            remapped.id.other_leaf = order
+                .get(seed.id.other_leaf)
+                .copied()
+                .unwrap_or(seed.id.other_leaf);
+            remapped
+        })
+        .collect();
     (
         outcome.per_face.get(&own).cloned().unwrap_or_default(),
         outcome
@@ -337,6 +358,7 @@ fn trace_face_locally(
             .cloned()
             .unwrap_or_default(),
         outcome.bad_faces.contains(&own),
+        seeds,
     )
 }
 
@@ -365,7 +387,7 @@ fn merged_face_trace(
     let mut merged = TraceOutcome::default();
     for &key in faces {
         progress_log(&format!("trace face {}:{} begin", key.0, key.1));
-        let (arcs, residuals, bad) = trace_face_locally(leaves, pairs, key);
+        let (arcs, residuals, bad, seeds) = trace_face_locally(leaves, pairs, key);
         if !arcs.is_empty() {
             merged.per_face.insert(key, arcs);
         }
@@ -375,6 +397,7 @@ fn merged_face_trace(
         if bad {
             merged.bad_faces.insert(key);
         }
+        merged.seeds.extend(seeds);
         merged.report.seeds += 1;
         progress_log(&format!("trace face {}:{} done", key.0, key.1));
     }
@@ -1251,6 +1274,188 @@ fn pathfix_unpaired_csv(rows: &[UnpairedRow], leaves: &[LeafSolid], contacts: &C
             row.leaf, row.from_id, row.to_id
         ));
         let _ = &authored;
+    }
+    out
+}
+
+/// REWORK-2/3: the crossing points on the authored edges that carry the
+/// unpaired 1-cells, as seen from each adjacent face. One row per crossing;
+/// the group of rows for one authored edge carries the edge's bin.
+fn pathfix_spoke_crossings_csv(
+    rows: &[UnpairedRow],
+    leaves: &[LeafSolid],
+    contacts: &Contacts,
+    trace: Option<&TraceOutcome>,
+) -> String {
+    struct Crossing {
+        edge: (usize, usize),
+        viewing_face: u32,
+        partner_leaf: usize,
+        partner_face: Option<u32>,
+        parameter: f64,
+        point: [f64; 3],
+        id: u64,
+        arm: &'static str,
+        nearest_seed_gap: f64,
+        same_edge_seed_gap: f64,
+    }
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let mut points: BTreeMap<(usize, u64), ([f64; 3], u32)> = BTreeMap::new();
+    for cell in contacts.cover().regular() {
+        for (index, id) in cell.ids().iter().enumerate() {
+            if let Some(vertex) = cell.vertices().get(index) {
+                points.entry((cell.leaf(), *id)).or_insert((*vertex, cell.face()));
+            }
+        }
+    }
+    let authored: Vec<BTreeMap<(usize, usize), Vec<u32>>> =
+        leaves.iter().map(authored_edges).collect();
+    let seeds: &[EdgeFaceSeed] = trace.map(|trace| trace.seeds.as_slice()).unwrap_or(&[]);
+    let mut crossings: Vec<Crossing> = Vec::new();
+    for row in rows {
+        let count = leaves
+            .get(row.leaf)
+            .map(|leaf| leaf.boundary().vertices().len())
+            .unwrap_or(0);
+        let synthetic = [row.from_id, row.to_id].into_iter().find_map(|id| {
+            if (id as usize) >= count {
+                points
+                    .get(&(row.leaf, id))
+                    .map(|(point, face)| (id, *point, *face))
+            } else {
+                None
+            }
+        });
+        let Some((id, point, viewing_face)) = synthetic else {
+            continue;
+        };
+        let Some(leaf) = leaves.get(row.leaf) else {
+            continue;
+        };
+        let verts = leaf.boundary().vertices();
+        let Some(map) = authored.get(row.leaf) else {
+            continue;
+        };
+        let mut best: Option<(f64, (usize, usize), f64, Option<u32>)> = None;
+        for (&(a, b), faces) in map {
+            let (Some(pa), Some(pb)) = (verts.get(a), verts.get(b)) else {
+                continue;
+            };
+            let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+            let length = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+            let t = if length > 0.0 {
+                (((point[0] - pa[0]) * ab[0]
+                    + (point[1] - pa[1]) * ab[1]
+                    + (point[2] - pa[2]) * ab[2])
+                    / length)
+                    .clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let closest = [pa[0] + ab[0] * t, pa[1] + ab[1] * t, pa[2] + ab[2] * t];
+            let distance = model_distance(point, closest);
+            let partner = {
+                let mut unique = faces.clone();
+                unique.sort_unstable();
+                unique.dedup();
+                unique.into_iter().find(|face| *face != viewing_face)
+            };
+            if best.as_ref().is_none_or(|(d, _, _, _)| distance < *d) {
+                best = Some((distance, (a, b), t, partner));
+            }
+        }
+        let Some((_, edge, parameter, partner)) = best else {
+            continue;
+        };
+        let nearest_seed_gap = seeds
+            .iter()
+            .map(|seed| model_distance(seed.model, point))
+            .fold(f64::INFINITY, f64::min);
+        let same_edge_seed_gap = seeds
+            .iter()
+            .filter(|seed| {
+                seed.id.edge_leaf == row.leaf
+                    && (seed.id.edge_lo, seed.id.edge_hi) == edge
+            })
+            .map(|seed| model_distance(seed.model, point))
+            .fold(f64::INFINITY, f64::min);
+        crossings.push(Crossing {
+            edge,
+            viewing_face,
+            partner_leaf: row.leaf,
+            partner_face: partner.or(row.partner_face),
+            parameter,
+            point,
+            id,
+            arm: identity_arm(id, count),
+            nearest_seed_gap,
+            same_edge_seed_gap,
+        });
+    }
+    // One row per distinct crossing point seen from one face: several unpaired
+    // 1-cells can name the same crossing.
+    let mut seen: BTreeSet<(u32, u32, u64, [u64; 3])> = BTreeSet::new();
+    let mut by_edge: BTreeMap<(usize, usize), Vec<Crossing>> = BTreeMap::new();
+    for crossing in crossings {
+        let key = (
+            crossing.viewing_face,
+            crossing.edge.0 as u32,
+            crossing.id,
+            crossing.point.map(f64::to_bits),
+        );
+        if !seen.insert(key) {
+            continue;
+        }
+        by_edge.entry(crossing.edge).or_default().push(crossing);
+    }
+    let mut out = String::from(
+        "authored_edge,viewing_face,partner_leaf,partner_face,parameter,model_x,model_y,model_z,id,identity_arm,nearest_seed_gap,same_edge_seed_gap,seed_exists,bin\n",
+    );
+    for ((a, b), list) in &by_edge {
+        let faces: BTreeSet<u32> = list.iter().map(|crossing| crossing.viewing_face).collect();
+        let partners: BTreeSet<u32> = list
+            .iter()
+            .filter_map(|crossing| crossing.partner_face)
+            .collect();
+        let matched_pairs = |left: &Crossing, list: &[Crossing]| {
+            list.iter().any(|right| {
+                right.viewing_face != left.viewing_face
+                    && right.id != left.id
+                    && model_distance(right.point, left.point) <= tau_in
+            })
+        };
+        let all_matched = list
+            .iter()
+            .all(|crossing| matched_pairs(crossing, list));
+        let bin = if partners.len() > 1 {
+            "PARTNER_CHANGE"
+        } else if faces.len() < 2 || !all_matched && list.len() < 4 {
+            "ONE_FACE_MISSING_A_CROSSING"
+        } else if all_matched {
+            "SAME_CROSSINGS_DIFFERENT_IDS"
+        } else {
+            "CROSSINGS_DISAGREE"
+        };
+        for crossing in list {
+            out.push_str(&format!(
+                "{a}:{b},{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{},{},{:.17e},{:.17e},{},{bin}\n",
+                crossing.viewing_face,
+                crossing.partner_leaf,
+                crossing
+                    .partner_face
+                    .map(|face| face.to_string())
+                    .unwrap_or_default(),
+                crossing.parameter,
+                crossing.point[0],
+                crossing.point[1],
+                crossing.point[2],
+                crossing.id,
+                crossing.arm,
+                crossing.nearest_seed_gap,
+                crossing.same_edge_seed_gap,
+                crossing.nearest_seed_gap <= tau_in,
+            ));
+        }
     }
     out
 }
@@ -2562,6 +2767,62 @@ fn pathfix_unpaired_measure() {
     std::fs::write(&path, &text).expect("the unpaired measurement writes");
     eprintln!(
         "PATHFIX-1 unpaired: rows={} wrote {}",
+        row.unpaired.len(),
+        path.display()
+    );
+}
+
+#[test]
+#[ignore = "measurement tier: writes loop/geomap/pathfix1/spoke_crossings.csv"]
+fn pathfix_spoke_crossings_measure() {
+    let spec = population()
+        .into_iter()
+        .find(|spec| spec.name == "f1/ladder/02_rim_bead")
+        .expect("the rim bead row is in the population");
+    let csg = csg::normalize_tree(&spec.tree).expect("the rim bead row normalizes");
+    let run = run_csg(&csg, false).expect("the rim bead row reaches R1");
+    let row = measure_run(spec.name, &run);
+    let contacts = run.contacts.as_ref().expect("the row reaches R2");
+    let text = pathfix_spoke_crossings_csv(&row.unpaired, &run.leaves, contacts, run.trace.as_ref());
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("loop/geomap/pathfix1");
+    std::fs::create_dir_all(&directory).expect("the pathfix1 geomap directory");
+    let path = directory.join("spoke_crossings.csv");
+    std::fs::write(&path, &text).expect("the spoke-crossings measurement writes");
+    if let Some(trace) = run.trace.as_ref() {
+        let mut seeds = String::from(
+            "edge_leaf,edge_lo,edge_hi,other_leaf,other_face,root,tau,model_x,model_y,model_z,uv_incident,uv_other\n",
+        );
+        for seed in &trace.seeds {
+            let incident = seed
+                .uv_incident
+                .iter()
+                .map(|((leaf, face), uv)| format!("{leaf}:{face}@{}:{}", uv[0], uv[1]))
+                .collect::<Vec<_>>()
+                .join(";");
+            seeds.push_str(&format!(
+                "{},{},{},{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{},{}:{}\n",
+                seed.id.edge_leaf,
+                seed.id.edge_lo,
+                seed.id.edge_hi,
+                seed.id.other_leaf,
+                seed.id.other_face,
+                seed.id.root,
+                seed.tau,
+                seed.model[0],
+                seed.model[1],
+                seed.model[2],
+                incident,
+                seed.uv_other[0],
+                seed.uv_other[1],
+            ));
+        }
+        let seed_path = directory.join("spoke_seeds.csv");
+        std::fs::write(&seed_path, &seeds).expect("the spoke-seed measurement writes");
+    }
+    eprintln!(
+        "PATHFIX-1 spoke crossings: rows={} wrote {}",
         row.unpaired.len(),
         path.display()
     );

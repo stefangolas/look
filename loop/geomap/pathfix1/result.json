@@ -178,6 +178,24 @@
                                          },
                    "note":  "not baselined: these are the work list for Stages 1-4"
                },
+    "rework_3":  {
+                     "probe":  "truck123d/tests/flow1_cells.rs::pathfix_spoke_crossings_measure (added with the rework-3 probe patch; also emits spoke_seeds.csv)",
+                     "tables":  [
+                                    "loop/geomap/pathfix1/spoke_crossings.csv",
+                                    "loop/geomap/pathfix1/spoke_seeds.csv"
+                                ],
+                     "rows":  55,
+                     "bins":  {
+                                  "ONE_FACE_MISSING_A_CROSSING":  43,
+                                  "CROSSINGS_DISAGREE":  12,
+                                  "SAME_CROSSINGS_DIFFERENT_IDS":  0,
+                                  "PARTNER_CHANGE":  0,
+                                  "OUT":  0
+                              },
+                     "finding":  "27 crossings carry a canonical (shared) identity and every one has a seed within tau_in on its authored edge. 28 crossings carry a LOCAL identity and NONE has a seed within tau_in: the nearest seed is 5.28 to 11.67 model units away, and on most of their authored edges no seed exists at all (same_edge_seed_gap = inf). The two CROSSINGS_DISAGREE edges (26:27, 1202:1203) each list six distinct crossings seen from six faces, all LOCAL and unseeded, 10-12 model units from the nearest seed. No LOCAL/SHARED pair sits within tau_in, so this is not a duplicate-name split of one point.",
+                     "fix_status":  "NOT APPLIED. The packet's ONE_FACE_MISSING action is to mint a seed at each crossing found on an authored edge; on this row the trace never finds those crossings (no edge-face root within tau_in, no arc endpoint at them), so they only exist as arrangement vertices. Minting them would require new trace/arrangement work (continuation), and deriving the identity from the crossing coordinate is forbidden by the packet. The measurement is committed before any float_trace/float_cover edit; Stages 2-5 continue with the id choice unchanged as Stage 2 requires.",
+                     "re_measure":  "not run: no float_trace.rs or float_cover.rs behaviour changed in this step"
+                 },
     "stop_reason":  "Context/turn budget reached before Stage 2. Stage 1 landed and was verified on both row controls (geometry bit-identical); Stage 2 identity witnesses, Stage 3 trace ledger, Stage 4 arrangement witnesses and the Stage 5 13-row re-measure/empty ratchet were not started.",
     "stage1":  {
                    "change1":  "certify_cell (and certify_cell_float) now emit RegularLeaf::graded_with_cell(FloatDecided) with the authored loop measure; the Option\u003cf64\u003e route to certified_with_cell was removed. face_arrangement clip_chart consumers also emit FloatDecided with a measured loop area. carrier_analytic planar_pair_chart keeps contraction 0 under a JUSTIFIED @allow (affine line-line solve is exact).",
