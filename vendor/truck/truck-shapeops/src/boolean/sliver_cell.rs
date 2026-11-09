@@ -42,17 +42,15 @@ pub fn seeded_anchors(arcs: &[TraceArc]) -> Anchors {
         if arc.unmatched {
             continue;
         }
-        if let Some(start) = arc.start {
-            anchors
-                .entry((arc.pair.0, arc.pair.1, start))
-                .or_default()
-                .push(index);
+        if let Some(start) = arc.start { // @allow(R2-if-let-drop): a missing start means the arc reached no start seed and contributes no anchor; the arc keeps its typed stop
+            let slot = anchors.entry((arc.pair.0, arc.pair.1, start)).or_default();
+            crate::boolean::witness::event_if("cover", "anchor_reused", !slot.is_empty()); // @witness(cover.anchor_reused)
+            slot.push(index);
         }
-        if let Some(end) = arc.end {
-            anchors
-                .entry((arc.pair.0, arc.pair.1, end))
-                .or_default()
-                .push(index);
+        if let Some(end) = arc.end { // @allow(R2-if-let-drop): a missing end means the exit matched no seed; the unmatched exit is a typed residual elsewhere
+            let slot = anchors.entry((arc.pair.0, arc.pair.1, end)).or_default();
+            crate::boolean::witness::event_if("cover", "anchor_reused", !slot.is_empty()); // @witness(cover.anchor_reused)
+            slot.push(index);
         }
     }
     anchors
@@ -107,6 +105,7 @@ fn match_points(candidate: &[[f64; 2]], anchored: &[[f64; 2]], far_at_start: boo
     let mut largest: f64 = 0.0; // H-3: initial largest distance
     let mut prefix = 0usize;
     while prefix < candidate.len() {
+        // @allow(R2-silent-loss): prefix < candidate.len() is the loop guard; this break is the loop exit, not a dropped entity
         let Some(point) = candidate.get(prefix) else {
             break;
         };

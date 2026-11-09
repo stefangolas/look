@@ -24,7 +24,10 @@ use super::nary::{
     FacePairContact, FaceRef, IntersectionCover, LeafSolid, PairOutcome, RegularLeaf, TraceFailure,
     CARRIER_LINK,
 };
-use super::nassemble::{local_vertex_identity, shared_arc_identity, shared_seed_identity};
+use super::nassemble::{
+    local_vertex_identity, shared_arc_identity, shared_seed_identity, LOCAL_ID_BASE,
+    SHARED_ID_BASE,
+};
 use crate::face_arrangement::{
     assemble_float_owned, dcel_dup_id_total, lift_float_leaves, ArcDraft, FaceArrangementRefusal,
     POINT_TOL,
@@ -714,6 +717,14 @@ fn clip_and_join(
     }))
 }
 
+/// Whether a parameter-space point lies on the boundary of `[0,1]^2`.
+fn uv_on_square_boundary(uv: [f64; 2]) -> bool {
+    uv[0].abs() <= POINT_TOL
+        || (1.0 - uv[0]).abs() <= POINT_TOL
+        || uv[1].abs() <= POINT_TOL
+        || (1.0 - uv[1]).abs() <= POINT_TOL
+}
+
 /// The parameter-space distance from a point to the boundary of `[0,1]^2`.
 #[cfg(test)]
 fn boundary_distance(point: [f64; 2]) -> f64 {
@@ -1244,6 +1255,7 @@ fn find_dcel_vertex(vertices: &[[f64; 2]], uv: [f64; 2]) -> Option<usize> {
         let dx = candidate[0] - uv[0];
         let dy = candidate[1] - uv[1];
         let distance = dx * dx + dy * dy;
+        super::witness::margin("cover.find_dcel_vertex", distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
         if distance <= POINT_TOL * POINT_TOL {
             match best {
                 Some((_, best_distance)) if best_distance <= distance => {}
@@ -1332,6 +1344,7 @@ fn seed_identities(
             let dy = a.model[1] - b.model[1];
             let dz = a.model[2] - b.model[2];
             let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+            super::witness::margin("cover.seed_corner", distance, tau_in); // @witness(cover.seed_corner)
             if distance > tau_in {
                 continue;
             }
@@ -1413,8 +1426,10 @@ pub(super) fn snap_endpoint_to_side(
 ) {
     let mut bound: [Option<f64>; 2] = [None, None];
     for axis in 0..2 {
-        let lo = c_lo.get(axis).copied().unwrap_or(f64::NAN);
-        let hi = c_hi.get(axis).copied().unwrap_or(f64::NAN);
+        // @allow(R2-semantic-default): c_lo/c_hi are [f64; 2] and axis is 0..2, so both reads are always present
+        let lo = c_lo.get(axis).copied().unwrap_or(f64::NAN); // @allow(R2-semantic-default): c_lo/c_hi are [f64; 2] and axis is 0..2, so the read is always present
+        // @allow(R2-semantic-default): c_lo/c_hi are [f64; 2] and axis is 0..2, so both reads are always present
+        let hi = c_hi.get(axis).copied().unwrap_or(f64::NAN); // @allow(R2-semantic-default): c_lo/c_hi are [f64; 2] and axis is 0..2, so the read is always present
         bound[axis] = if (lo - 0.0).abs() <= POINT_TOL && (hi - 0.0).abs() <= POINT_TOL {
             Some(0.0)
         } else if (lo - 1.0).abs() <= POINT_TOL && (hi - 1.0).abs() <= POINT_TOL {
@@ -1757,7 +1772,8 @@ fn authored_loop_uv(leaf: &LeafSolid, reference: FaceRef) -> Option<Vec<[f64; 2]
         let target = Point3::new(authored[0], authored[1], authored[2]);
         let mut best: Option<(f64, usize, [f64; 2])> = None;
         for (index, uv) in candidates.iter().enumerate() {
-            if used.get(index).copied().unwrap_or(true) {
+            // @allow(R2-semantic-default): index comes from candidates.iter().enumerate(), so the read is always present
+            if used.get(index).copied().unwrap_or(true) { // @allow(R2-semantic-default): index comes from candidates.iter().enumerate(), so the read is always present
                 continue;
             }
             let point = surface.subs(uv[0], uv[1]);
@@ -1888,6 +1904,8 @@ fn canonical_vertices(
                     out.get(&vertex)
                         .is_some_and(|existing| existing.0 != identity),
                 ); // @witness(cover.vertex_second_identity)
+            } else {
+                super::witness::event("cover", "identity_vertex_missed"); // @witness(cover.identity_vertex_missed)
             }
         }
     }
@@ -1901,6 +1919,8 @@ fn canonical_vertices(
                 };
                 if let Some(dcel) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {
                     out.insert(dcel, (vertex as u64, *coordinate));
+                } else {
+                    super::witness::event("cover", "authored_vertex_missed"); // @witness(cover.authored_vertex_missed)
                 }
             }
         }
@@ -1941,21 +1961,36 @@ fn canonical_cell_identity(
     canonical: &BTreeMap<usize, (u64, [f64; 3])>,
     leaf: usize,
     face: u32,
+    on_boundary: bool,
 ) -> (u64, [f64; 3]) {
     let bits = bits3(coordinate);
     if let Some(&identity) = authored.get(&bits) {
         return (identity, coordinate);
     }
-    match bits_to_vertex.get(&bits).copied() {
+    let (identity, point) = match bits_to_vertex.get(&bits).copied() {
         Some(vertex) => match canonical.get(&vertex) {
             Some((identity, canonical_coordinate)) => (*identity, *canonical_coordinate),
-            None => (local_vertex_identity(leaf, face, vertex), coordinate),
+            None => {
+                // The DCEL vertex exists but no arc record gave it an identity.
+                super::witness::event("cover", "identity_fallback_no_record"); // @witness(cover.identity_fallback_no_record)
+                (local_vertex_identity(leaf, face, vertex), coordinate)
+            }
         },
-        None => (
-            local_vertex_identity(leaf, face, 0x0f_ffff & position),
-            coordinate,
-        ),
+        None => {
+            // The coordinate has no DCEL vertex at all; identity is per-face local.
+            super::witness::event("cover", "identity_fallback_no_vertex"); // @witness(cover.identity_fallback_no_vertex)
+            (
+                local_vertex_identity(leaf, face, 0x0f_ffff & position),
+                coordinate,
+            )
+        }
+    };
+    if (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity) {
+        // A LOCAL id minted on the authored face boundary is the defect the
+        // ladder measures; it is counted, never renamed here.
+        super::witness::event_if("cover", "local_on_authored_edge", on_boundary); // @witness(cover.local_on_authored_edge)
     }
+    (identity, point)
 }
 
 /// Rewrites one lifted float cell so every vertex carries a unique identity:
@@ -1986,6 +2021,10 @@ fn remap_float_cell(
     let mut vertices = Vec::with_capacity(cell.vertices().len());
     let mut dcel_vertices: Vec<Option<usize>> = Vec::with_capacity(cell.vertices().len());
     for (position, coordinate) in cell.vertices().iter().enumerate() {
+        let dcel_vertex = bits_to_vertex.get(&bits3(*coordinate)).copied();
+        let on_boundary_here = dcel_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+            .and_then(|vertex| on_boundary.get(vertex).copied())
+            .unwrap_or(false);
         let (identity, point) = canonical_cell_identity(
             *coordinate,
             position,
@@ -1994,10 +2033,11 @@ fn remap_float_cell(
             canonical,
             leaf,
             face,
+            on_boundary_here,
         );
         ids.push(identity);
         vertices.push(point);
-        dcel_vertices.push(bits_to_vertex.get(&bits3(*coordinate)).copied());
+        dcel_vertices.push(dcel_vertex);
     }
     let sources: Vec<CellSegmentSource> = cell
         .segments()
@@ -2013,10 +2053,13 @@ fn remap_float_cell(
             let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
                 continue;
             };
-            let mut source = sources
-                .get(cursor)
-                .copied()
-                .unwrap_or(CellSegmentSource::FaceBoundary);
+            let mut source = match sources.get(cursor).copied() {
+                Some(source) => source,
+                None => {
+                    super::witness::event("cover", "segment_source_missing"); // @witness(cover.segment_source_missing)
+                    CellSegmentSource::FaceBoundary
+                }
+            };
             cursor += 1;
             // `produced` is true only for a segment the trace actually
             // produced: a trace 1-cell names its producing pair's other leaf.
@@ -2025,13 +2068,13 @@ fn remap_float_cell(
             // the nearest domain-boundary point. It is not an authored edge and
             // must not be a same-side adjacency edge: relabel it as a trace
             // segment so R4 excludes it. A bridge has no producing pair.
-            let endpoints_on_boundary = dcel_vertices
+            let endpoints_on_boundary = dcel_vertices // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
                 .get(from)
                 .copied()
                 .flatten()
                 .and_then(|vertex| on_boundary.get(vertex).copied())
                 .unwrap_or(false)
-                && dcel_vertices
+                && dcel_vertices // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
                     .get(to)
                     .copied()
                     .flatten()
@@ -2662,6 +2705,10 @@ pub fn float_cover(
                         .iter()
                         .enumerate()
                         .map(|(position, coordinate)| {
+                            let on_boundary_here = bits_to_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+                                .get(&bits3(*coordinate))
+                                .and_then(|vertex| on_boundary.get(*vertex).copied())
+                                .unwrap_or(false);
                             canonical_cell_identity(
                                 *coordinate,
                                 position,
@@ -2670,6 +2717,7 @@ pub fn float_cover(
                                 &canonical,
                                 leaf,
                                 face,
+                                on_boundary_here,
                             )
                             .0
                         })
@@ -3156,6 +3204,7 @@ pub fn slit_chains(
                     &canonical,
                     leaf,
                     face,
+                    uv_on_square_boundary(uv),
                 );
                 ids.push(identity);
                 local.push(SlitVertex {
@@ -3529,6 +3578,7 @@ pub fn slit_dcel_vertices(
                 &canonical,
                 leaf,
                 face,
+                uv_on_square_boundary(*uv),
             );
             out.push(SlitDcelVertex {
                 leaf,
@@ -4048,6 +4098,7 @@ pub fn gm4_identity_audit(
                         &canonical,
                         leaf,
                         face,
+                        false,
                     )
                     .0
                 })
@@ -5562,5 +5613,91 @@ mod tests {
             misses,
             "the control fires no cell key miss"
         );
+    }
+
+    /// A DCEL vertex with no canonical record fires the no-record witness and,
+    /// when it lies on the authored boundary, the separate on-edge count. The
+    /// chosen identity and coordinate are unchanged by the witness.
+    #[test]
+    fn a_canonical_fallback_on_the_boundary_is_named_not_silent() {
+        let _guard = crate::boolean::witness::test_lock();
+        crate::boolean::witness::reset();
+        let coordinate = [0.25, 0.5, 0.75]; // H-3: unit-square fixture coordinate
+        let mut bits_to_vertex = BTreeMap::new();
+        bits_to_vertex.insert(bits3(coordinate), 3usize);
+        let authored = BTreeMap::new();
+        let canonical = BTreeMap::new();
+        let (identity, point) = canonical_cell_identity(
+            coordinate,
+            0,
+            &authored,
+            &bits_to_vertex,
+            &canonical,
+            1,
+            2,
+            true,
+        );
+        assert_eq!(point, coordinate, "the witness changes no coordinate");
+        assert_eq!(
+            identity,
+            local_vertex_identity(1, 2, 3),
+            "the witness changes no id"
+        );
+        let snapshot = crate::boolean::witness::snapshot();
+        assert_eq!(
+            witness_count(&snapshot, "cover", "identity_fallback_no_record"),
+            1
+        );
+        assert_eq!(witness_count(&snapshot, "cover", "local_on_authored_edge"), 1);
+        crate::boolean::witness::reset();
+    }
+
+    /// A coordinate with no DCEL vertex at all is the second fallback arm; it
+    /// is named, but is not counted as a LOCAL id on an authored edge unless it
+    /// really lies there.
+    #[test]
+    fn a_canonical_fallback_with_no_dcel_vertex_is_named() {
+        let _guard = crate::boolean::witness::test_lock();
+        crate::boolean::witness::reset();
+        let coordinate = [0.25, 0.5, 0.75]; // H-3: unit-square fixture coordinate
+        let bits_to_vertex = BTreeMap::new();
+        let authored = BTreeMap::new();
+        let canonical = BTreeMap::new();
+        let (identity, _) = canonical_cell_identity(
+            coordinate,
+            0,
+            &authored,
+            &bits_to_vertex,
+            &canonical,
+            1,
+            2,
+            false,
+        );
+        assert!(identity >= LOCAL_ID_BASE && identity < SHARED_ID_BASE);
+        let snapshot = crate::boolean::witness::snapshot();
+        assert_eq!(
+            witness_count(&snapshot, "cover", "identity_fallback_no_vertex"),
+            1
+        );
+        assert_eq!(witness_count(&snapshot, "cover", "local_on_authored_edge"), 0);
+        crate::boolean::witness::reset();
+    }
+
+    /// A `find_dcel_vertex` miss returns `None` and records its margin instead
+    /// of dropping the arc vertex silently.
+    #[test]
+    fn a_find_dcel_vertex_miss_records_a_margin() {
+        let _guard = crate::boolean::witness::test_lock();
+        crate::boolean::witness::reset();
+        let vertices = vec![[0.0, 0.0], [1.0, 1.0]]; // H-3: unit-square fixture
+        let miss = find_dcel_vertex(&vertices, [0.5, 0.5]); // H-3: midpoint
+        assert!(miss.is_none(), "the midpoint is farther than POINT_TOL");
+        let snapshot = crate::boolean::witness::snapshot();
+        let record = snapshot
+            .margins
+            .get("cover.find_dcel_vertex")
+            .expect("the miss records its tolerance margin");
+        assert_eq!(record.decisions, 2, "both candidates are measured");
+        crate::boolean::witness::reset();
     }
 }

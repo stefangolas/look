@@ -155,7 +155,12 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                 mapped.reverse();
             }
             let carriers = assembled_carriers(mapped.len());
-            let result_face = u32::try_from(faces.len()).unwrap_or(u32::MAX);
+            let result_face = u32::try_from(faces.len()).map_err(|_| {
+                assembly_error(format!(
+                    "assembled face index {} does not fit in u32",
+                    faces.len()
+                ))
+            })?;
             faces.push((mapped, carriers));
             provenance.push(FaceProvenance::new(result_face, leaf, source.face()));
         }
