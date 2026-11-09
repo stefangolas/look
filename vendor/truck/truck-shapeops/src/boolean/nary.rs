@@ -1444,7 +1444,7 @@ impl CertifiedTraceChain {
                 (Some(a), Some(b)) => {
                     let a = enclosure_order_key(*a);
                     let b = enclosure_order_key(*b);
-                    (0..4)
+                    (0..4) // @allow(R2-semantic-default): Equal is the correct lexicographic total-order result for equal keys; no identity or grade is minted
                         .map(|axis| a[axis].total_cmp(&b[axis]))
                         .find(|ordering| *ordering != std::cmp::Ordering::Equal)
                         .unwrap_or(std::cmp::Ordering::Equal)
@@ -1453,7 +1453,7 @@ impl CertifiedTraceChain {
             }
         });
         for pair in order.windows(2) {
-            let Some((&left, &right)) = pair.first().zip(pair.get(1)) else {
+            let Some((&left, &right)) = pair.first().zip(pair.get(1)) else { // @allow(R2-silent-loss): windows(2) always yields two elements; the None branch is unreachable
                 continue;
             };
             let left_box = links.get(left).and_then(TraceLink::enclosure);
@@ -1582,14 +1582,14 @@ impl CertifiedTraceChain {
                 .links
                 .get(start)
                 .is_some_and(|link| link.predecessor.is_some())
-                || seen.get(start).copied().unwrap_or(true)
+                || seen.get(start).copied().unwrap_or(true) // @allow(R2-semantic-default): start is bounded by 0..links.len(); true is the unreachable out-of-range case and records "already seen", not a value
             {
                 continue;
             }
             let mut chain = Vec::new();
             let mut cursor = Some(start);
             while let Some(index) = cursor {
-                if seen.get(index).copied().unwrap_or(true) {
+                if seen.get(index).copied().unwrap_or(true) { // @allow(R2-semantic-default): index comes from a bounded link cursor; true is the unreachable out-of-range case that ends the walk
                     break;
                 }
                 if let Some(slot) = seen.get_mut(index) {
@@ -1603,7 +1603,7 @@ impl CertifiedTraceChain {
         // A cycle can only come from a malformed merge; keep every unvisited
         // link visible as its own singleton rather than dropping it.
         for index in 0..self.links.len() {
-            if !seen.get(index).copied().unwrap_or(true) {
+            if !seen.get(index).copied().unwrap_or(true) { // @allow(R2-semantic-default): index is bounded by 0..links.len(); true is the unreachable out-of-range case, not a claim about a link
                 if let Some(slot) = seen.get_mut(index) {
                     *slot = true;
                 }

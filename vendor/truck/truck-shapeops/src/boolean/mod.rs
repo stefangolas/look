@@ -112,6 +112,9 @@ pub mod nassemble;
 pub mod nclassify;
 /// RZ-12: R3 split stage (stub).
 pub mod nsplit;
+/// PATHFIX-1: R3 face conservation (every authored face is a regular cell, a
+/// whole-face decision, or a named refusal).
+pub mod r3_conserve;
 /// SEEDFLOAT-1: the graded three-axis point seed when no box seed applies.
 mod seed_float;
 /// EC-1: identity-keyed, role-aware arc endpoint ownership (the slit fix).

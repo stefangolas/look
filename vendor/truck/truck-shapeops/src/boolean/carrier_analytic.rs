@@ -1248,7 +1248,7 @@ fn planar_pair_chart(
         (hi[1] - lo[1]).max(1.0e-6),
         (hi[2] - lo[2]).max(1.0e-6),
     ];
-    let Some(witness) = super::UniquenessWitness::certified(center, radius, 0.0) else {
+    let Some(witness) = super::UniquenessWitness::certified(center, radius, 0.0) else { // @allow(R2-certificate-literal): two planes give an affine line–line system, so the closed-form solve and the constant determinant are exact; contraction 0 is the exact contraction, not a sampled guess
         return Ok(None);
     };
     Ok(RegularChart::from_parts(

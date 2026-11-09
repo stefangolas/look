@@ -904,7 +904,11 @@ pub fn lift_regular_leaves(
         let Some(chart) = clip_chart(&patch, face.seed, &vertices) else {
             continue;
         };
-        let Some(cell) = RegularLeaf::certified_with_cell(
+        // The chart's witness is a one-point sample with a zero contraction.
+        // It is a label, not an interval certificate, so the cell is graded
+        // `FloatDecided` with the authored loop's measured area.
+        let measure = model_loop_measure(&vertices);
+        let Some(cell) = RegularLeaf::graded_with_cell(
             left.leaf(),
             left.face(),
             0,
@@ -914,6 +918,8 @@ pub fn lift_regular_leaves(
             chart,
             CellSide::Minus,
             segments,
+            P2Grade::FloatDecided,
+            measure,
         ) else {
             continue;
         };
@@ -1119,7 +1125,10 @@ pub fn lift_float_leaves(
                 measure,
             )
         } else {
-            RegularLeaf::certified_with_cell(
+            // A non-float edge still carries the same one-point chart sample;
+            // grade it `FloatDecided` with the clipped loop's measured area.
+            let measure = model_loop_measure(&vertices);
+            RegularLeaf::graded_with_cell(
                 face.leaf(),
                 face.face(),
                 0,
@@ -1129,6 +1138,8 @@ pub fn lift_float_leaves(
                 chart,
                 CellSide::Minus,
                 segments,
+                P2Grade::FloatDecided,
+                measure,
             )
         };
         if let Some(cell) = cell {
@@ -1250,6 +1261,39 @@ pub fn lift_graded_band(
         out.push(cell);
     }
     out
+}
+
+/// The authored loop's measured model-space area: a fan triangulation. It is a
+/// recorded finite measure for a `FloatDecided` cell, never a certified area.
+fn model_loop_measure(vertices: &[[f64; 3]]) -> f64 {
+    if vertices.len() < 3 {
+        return 0.0;
+    }
+    let origin = vertices[0];
+    let mut area = 0.0;
+    for index in 1..vertices.len() - 1 {
+        let a = [
+            vertices[index][0] - origin[0],
+            vertices[index][1] - origin[1],
+            vertices[index][2] - origin[2],
+        ];
+        let b = [
+            vertices[index + 1][0] - origin[0],
+            vertices[index + 1][1] - origin[1],
+            vertices[index + 1][2] - origin[2],
+        ];
+        let cross = [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
+        area += 0.5 * (cross[0].powi(2) + cross[1].powi(2) + cross[2].powi(2)).sqrt();
+    }
+    if area.is_finite() && area >= 0.0 {
+        area
+    } else {
+        0.0
+    }
 }
 
 /// The projected area of a face-domain box.

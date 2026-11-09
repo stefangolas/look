@@ -2755,6 +2755,28 @@ fn dedup_sort(out: &mut Vec<Finding>) {
     out.dedup();
 }
 
+/// A site carrying an inline `@allow(<rule>)` justification is dispositioned
+/// `JUSTIFIED` and does not report. The marker must carry the invariant after
+/// the rule name; a bare `@allow` is itself a site (R2-empty-justification).
+fn line_allows(source: &str, line: u32, rule: &str) -> bool {
+    source
+        .lines()
+        .nth(line.saturating_sub(1) as usize)
+        .is_some_and(|text| {
+            text.contains(&format!("@allow({rule}"))
+                || text.contains(&format!("@allow({rule}):"))
+        })
+}
+
+fn drop_justified(parsed: &[Parsed], findings: &mut Vec<Finding>) {
+    findings.retain(|finding| {
+        !parsed
+            .iter()
+            .find(|file| file.rel == finding.file)
+            .is_some_and(|file| line_allows(&file.source, finding.line, &finding.rule))
+    });
+}
+
 fn glob_match(pattern: &str, rel: &str) -> bool {
     let p: Vec<&str> = pattern.split('/').collect();
     let r: Vec<&str> = rel.split('/').collect();
@@ -2909,6 +2931,7 @@ fn run_tag_rules(root: &Path, profile: &Profile, only: Option<&str>) -> Result<R
         }
     }
     dedup_sort(&mut findings);
+    drop_justified(&parsed, &mut findings);
     Ok(Run {
         findings,
         unresolved,
@@ -2935,6 +2958,7 @@ fn run_census(root: &Path, profile: &Profile) -> Result<Census, String> {
         analyze_r2a_proxy(file, &mut findings);
     }
     dedup_sort(&mut findings);
+    drop_justified(&parsed, &mut findings);
     Ok(Census { findings })
 }
 

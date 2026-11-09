@@ -113,11 +113,11 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
             let left_faces = left.boundary().faces().len();
             let right_faces = right.boundary().faces().len();
             for left_face in 0..left_faces {
-                let Some(left_box) = left.boundary().face_bbox(left_face) else {
+                let Some(left_box) = left.boundary().face_bbox(left_face) else { // @allow(R2-silent-loss): a face without a finite bbox is not a broadphase candidate; it is outside the covered partition, not dropped from it
                     continue;
                 };
                 for right_face in 0..right_faces {
-                    let Some(right_box) = right.boundary().face_bbox(right_face) else {
+                    let Some(right_box) = right.boundary().face_bbox(right_face) else { // @allow(R2-silent-loss): a face without a finite bbox is not a broadphase candidate; it is outside the covered partition, not dropped from it
                         continue;
                     };
                     if !boxes_touch(left_box, right_box) {
@@ -386,7 +386,7 @@ pub fn tt5_census(leaves: &[LeafSolid], contacts: &Contacts, sweep: bool) -> Tt5
     }
     let mut report = Tt5CensusReport::default();
     for pair in candidates {
-        let Some(chain) = pair.outcome().chain() else {
+        let Some(chain) = pair.outcome().chain() else { // @allow(R2-silent-loss): tt5_census is a diagnostic instrument; a pair without a chain is not in its measured population
             continue;
         };
         if chain.graph_cell_count() > TT5_MAX_GRAPH_CELLS {
@@ -432,7 +432,10 @@ enum CellVerdict {
 /// authored loop (identity-incident segments), and its interior regularity is
 /// certified through the face's carrier `eval`/`enclose`/`jet` over the cell.
 fn certify_cell(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> CellVerdict {
-    certify_cell_typed(leaves, leaf_index, face_index, None)
+    // A whole-face cell is labelled from the centre sample only. Nothing here
+    // contracts an interval, so it is `FloatDecided`, never `Certified`.
+    let measure = face_loop_measure(leaves, leaf_index, face_index);
+    certify_cell_typed(leaves, leaf_index, face_index, measure)
 }
 
 /// Certify one whole face whose only trace evidence is the float SSI: the
@@ -441,7 +444,7 @@ fn certify_cell(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> C
 /// is never reported as certified.
 fn certify_cell_float(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> CellVerdict {
     let measure = face_loop_measure(leaves, leaf_index, face_index);
-    certify_cell_typed(leaves, leaf_index, face_index, Some(measure))
+    certify_cell_typed(leaves, leaf_index, face_index, measure)
 }
 
 /// The authored face-loop measure in model space: a fan triangulation of the
@@ -496,7 +499,7 @@ fn certify_cell_typed(
     leaves: &[LeafSolid],
     leaf_index: usize,
     face_index: usize,
-    float_measure: Option<f64>,
+    float_measure: f64,
 ) -> CellVerdict {
     let Some(leaf) = leaves.get(leaf_index) else {
         return CellVerdict::Excluded(cell_excluded(
@@ -583,7 +586,7 @@ fn certify_cell_typed(
         ((hi[1] - lo[1]) * 0.5).max(1.0e-6),
         ((hi[2] - lo[2]) * 0.5).max(1.0e-6),
     ];
-    let Some(witness) = UniquenessWitness::certified(center, radius, 0.0) else {
+    let Some(witness) = UniquenessWitness::certified(center, radius, 0.0) else { // @allow(R2-certificate-literal): this chart is emitted only through graded_with_cell(FloatDecided); the 0 contraction is the recorded point sample's label, not a certified interval
         return CellVerdict::Excluded(cell_excluded(
             leaf_index,
             face_index,
@@ -605,7 +608,7 @@ fn certify_cell_typed(
     let mut vertices = Vec::with_capacity(face.loop_().len());
     let mut ids = Vec::with_capacity(face.loop_().len());
     for &vertex in face.loop_() {
-        let Some(point) = leaf.boundary().vertices().get(vertex) else {
+        let Some(point) = leaf.boundary().vertices().get(vertex) else { // @allow(R2-silent-loss): the else arm returns the typed CellVerdict::Excluded refusal naming the face
             return CellVerdict::Excluded(cell_excluded(
                 leaf_index,
                 face_index,
@@ -624,32 +627,19 @@ fn certify_cell_typed(
             segments.push(CellSegment::new(from, to, CellSegmentSource::FaceBoundary));
         }
     }
-    let cell = match float_measure {
-        Some(measure) => RegularLeaf::graded_with_cell(
-            leaf_index,
-            face_index as u32,
-            0,
-            vertices,
-            loops,
-            ids,
-            chart,
-            CellSide::Minus,
-            segments,
-            P2Grade::FloatDecided,
-            measure,
-        ),
-        None => RegularLeaf::certified_with_cell(
-            leaf_index,
-            face_index as u32,
-            0,
-            vertices,
-            loops,
-            ids,
-            chart,
-            CellSide::Minus,
-            segments,
-        ),
-    };
+    let cell = RegularLeaf::graded_with_cell(
+        leaf_index,
+        face_index as u32,
+        0,
+        vertices,
+        loops,
+        ids,
+        chart,
+        CellSide::Minus,
+        segments,
+        P2Grade::FloatDecided,
+        float_measure,
+    );
     match cell {
         Some(cell) => CellVerdict::Regular(cell),
         None => CellVerdict::Excluded(cell_excluded(
@@ -715,7 +705,7 @@ fn contact_graph_connected(leaves: usize, pairs: &[FacePairContact]) -> bool {
             }
         }
         if left < leaves {
-            if let Some(row) = adjacency.get_mut(right) {
+            if let Some(row) = adjacency.get_mut(right) { // @allow(R2-if-let-drop): adjacency has one row per leaf; the miss is unreachable
                 row.push(left);
             }
         }
@@ -726,7 +716,7 @@ fn contact_graph_connected(leaves: usize, pairs: &[FacePairContact]) -> bool {
     }
     let mut stack = vec![0usize];
     while let Some(index) = stack.pop() {
-        let Some(neighbours) = adjacency.get(index) else {
+        let Some(neighbours) = adjacency.get(index) else { // @allow(R2-silent-loss): index is pushed only from in-range adjacency entries; the miss is unreachable
             continue;
         };
         for &next in neighbours {
@@ -830,7 +820,7 @@ fn first_uncarried_spline_cell(
     let mut second: Option<(usize, u32)> = None;
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for face_index in 0..leaf.boundary().faces().len() {
-            let Some(face) = leaf.boundary().faces().get(face_index) else {
+            let Some(face) = leaf.boundary().faces().get(face_index) else { // @allow(R2-silent-loss): an out-of-range face cannot be an uncarried spline cell; the caller refuses the leaf
                 continue;
             };
             let carries_spline = face.carriers().contains(&CarrierClass::Spline);

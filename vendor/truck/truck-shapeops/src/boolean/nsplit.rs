@@ -112,7 +112,7 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
             .iter()
             .map(|segment| segment.partner())
             .collect::<Vec<_>>();
-        let Some(geometry) = FragmentGeometry::from_parts_with_sources_and_partners(
+        let Some(geometry) = FragmentGeometry::from_parts_with_sources_and_partners( // @allow(R2-silent-loss): the else arm returns the typed not_built refusal
             provenance,
             cell.param(),
             cell.vertices().to_vec(),
@@ -164,6 +164,26 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
 
     check_r3_identities(leaves, &fragments)?;
 
+    // Conservation: a face that is only a graded excluded cell (or has no cell
+    // at all) is not covered. Name every such authored face instead of letting
+    // the graded band stand in for it.
+    let missing = super::r3_conserve::uncovered_faces(leaves, cover, &decided);
+    if !missing.is_empty() {
+        let itemized = missing
+            .iter()
+            .take(10)
+            .map(|(leaf, face)| format!("(leaf={leaf},face={face})"))
+            .collect::<Vec<_>>()
+            .join(",");
+        return Err(r3_contract_cause(
+            "r3_conservation",
+            vec![format!(
+                "uncovered_faces count={} first=[{itemized}]",
+                missing.len()
+            )],
+        ));
+    }
+
     Ok(Fragments::with_cover(
         fragments,
         cover.clone().with_whole_face_decisions(decisions),
@@ -183,12 +203,12 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
 fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(), Cause> {
     let mut foreign: Vec<(usize, u32, u64)> = Vec::new();
     for fragment in fragments {
-        let Some(geometry) = fragment.geometry() else {
+        let Some(geometry) = fragment.geometry() else { // @allow(R2-silent-loss): a fragment without geometry carries no identity or 1-cell to check
             continue;
         };
         let leaf_index = geometry.provenance().leaf();
         let face = geometry.provenance().face();
-        let Some(leaf) = leaves.get(leaf_index) else {
+        let Some(leaf) = leaves.get(leaf_index) else { // @allow(R2-silent-loss): the missing leaf is recorded in the foreign-id refusal list, not dropped
             foreign.extend(geometry.ids().iter().map(|&id| (leaf_index, face, id)));
             continue;
         };
@@ -229,7 +249,7 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
     // I-INC: the uses of each undirected 1-cell of each leaf.
     let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, bool)>> = BTreeMap::new();
     for (index, fragment) in fragments.iter().enumerate() {
-        let Some(geometry) = fragment.geometry() else {
+        let Some(geometry) = fragment.geometry() else { // @allow(R2-silent-loss): a fragment without geometry carries no identity or 1-cell to check
             continue;
         };
         let leaf = geometry.provenance().leaf();

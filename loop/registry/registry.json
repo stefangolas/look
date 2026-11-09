@@ -534,6 +534,9 @@
       "certified_arcs": [
         "boolean/float_cover.rs::certified_arcs()"
       ],
+      "combined_halves": [
+        "boolean/float_cover.rs::combine_certified_halves()"
+      ],
       "dedup_face_arc": [
         "boolean/float_cover.rs::dedup_face_arc()"
       ],
@@ -1710,6 +1713,9 @@
       ],
       "wit1_test_fixture": [
         "boolean/float_cover.rs::tests::triangle_chart()",
+        "boolean/float_cover.rs::tests::graph_witness()",
+        "boolean/float_cover.rs::tests::graph_cell()",
+        "boolean/float_cover.rs::tests::certified_chain()",
         "boolean/float_cover.rs::tests::triangle_cell()"
       ],
       "witness": [
@@ -5401,10 +5407,28 @@
       "type": "[f64 ; 2]"
     },
     {
+      "geometric": false,
+      "path": "boolean/float_cover.rs::march_stop_is_accepted()",
+      "tag": null,
+      "type": "bool"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/float_cover.rs::combine_certified_halves()",
+      "tag": "@rep(entity=Arc, form=combined_halves, role=derived, from=Arc.certified_arcs)",
+      "type": "Result < CertifiedArc , CertifiedMarchError >"
+    },
+    {
       "geometric": true,
       "path": "boolean/float_cover.rs::march_certified_seed()",
       "tag": "@rep(entity=Seed, form=value, role=authoritative)",
-      "type": "Result < CertifiedArc , String >"
+      "type": "Result < CertifiedArc , CertifiedMarchError >"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/float_cover.rs::arc_covers_point()",
+      "tag": null,
+      "type": "bool"
     },
     {
       "geometric": true,
@@ -5626,7 +5650,25 @@
       "geometric": true,
       "path": "boolean/float_cover.rs::tests::triangle_chart()",
       "tag": "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)",
-      "type": "crate :: boolean :: nary :: RegularChart"
+      "type": "RegularChart"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/float_cover.rs::tests::graph_witness()",
+      "tag": "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)",
+      "type": "ParameterizedRootWitness"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/float_cover.rs::tests::graph_cell()",
+      "tag": "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)",
+      "type": "GraphCell"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/float_cover.rs::tests::certified_chain()",
+      "tag": "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)",
+      "type": "CertifiedTraceChain"
     },
     {
       "geometric": true,
@@ -6017,6 +6059,12 @@
       "path": "boolean/face_arrangement.rs::lift_graded_band()",
       "tag": "@rep(entity=Other, form=lift_graded_band, role=authoritative)",
       "type": "Vec < RegularLeaf >"
+    },
+    {
+      "geometric": true,
+      "path": "boolean/face_arrangement.rs::model_loop_measure()",
+      "tag": null,
+      "type": "f64"
     },
     {
       "geometric": true,

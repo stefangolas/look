@@ -1,14 +1,14 @@
 ﻿{
     "packet":  "PATHFIX-1",
     "date":  "2026-11-08",
-    "status":  "in progress: REWORK 1 and Stage 0 landed; Stages 1-5 not started",
+    "status":  "stopped at the Stage 1 boundary: REWORK 1 and Stages 0-1 landed; Stages 2-5 not started",
     "stages_finished":  [
                             "R",
                             "REWORK-1",
-                            "0"
+                            "0",
+                            "1"
                         ],
     "stages_not_started":  [
-                               "1",
                                "2",
                                "3",
                                "4",
@@ -177,5 +177,22 @@
                                              "R2-silent-loss":  105
                                          },
                    "note":  "not baselined: these are the work list for Stages 1-4"
+               },
+    "stop_reason":  "Context/turn budget reached before Stage 2. Stage 1 landed and was verified on both row controls (geometry bit-identical); Stage 2 identity witnesses, Stage 3 trace ledger, Stage 4 arrangement witnesses and the Stage 5 13-row re-measure/empty ratchet were not started.",
+    "stage1":  {
+                   "change1":  "certify_cell (and certify_cell_float) now emit RegularLeaf::graded_with_cell(FloatDecided) with the authored loop measure; the Option\u003cf64\u003e route to certified_with_cell was removed. face_arrangement clip_chart consumers also emit FloatDecided with a measured loop area. carrier_analytic planar_pair_chart keeps contraction 0 under a JUSTIFIED @allow (affine line-line solve is exact).",
+                   "change2":  "new boolean/r3_conserve.rs: uncovered_faces(leaves, cover, decided) lists every authored face with no regular cell and no whole-face decision; nary_split calls it after fragments and refuses with r3_conservation naming the uncovered faces. A graded excluded cell on a face that keeps a regular cell is still accepted (G-1 unchanged).",
+                   "change3":  "listed let-else/default sites are dispositioned in loop/geomap/pathfix1/sites.csv (FIXED_TYPED, JUSTIFIED with inline @allow, or RULE_FALSE_POSITIVE under the refined pipeline-loop rule)",
+                   "tests":  [
+                                 "truck123d/tests/path1.rs: 4 passed",
+                                 "boolean::contact::tests: 20 passed",
+                                 "boolean::nsplit::tests: 3 passed"
+                             ],
+                   "row_controls":  {
+                                        "f1/ladder/00_cut":  "faces=3570 triangles=18038 volume=607077601.6857116",
+                                        "f1/ladder/01_blister":  "faces=3646 triangles=24458 volume=613140002.7755208",
+                                        "verdict":  "both bit-identical after Stage 1"
+                                    },
+                   "changed_test_pins":  "none: no pin asserted a Certified whole-face/cell count through the changed route"
                }
 }
