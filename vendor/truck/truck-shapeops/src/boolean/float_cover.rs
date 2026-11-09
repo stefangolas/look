@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::float_march::march_intersection;
+use super::float_march::{march_intersection, MarchOutcome, MarchStop};
 use super::nary::{
     face_local_patch, CellSegment, CellSegmentSource, CertifiedTraceChain, ChainCell,
     FacePairContact, FaceRef, IntersectionCover, LeafSolid, PairOutcome, RegularLeaf, TraceFailure,
@@ -754,10 +754,78 @@ struct CertifiedArc {
     eta: f64,
 }
 
+/// Why one certified chart did not become an arc.
+#[derive(Debug)]
+enum CertifiedMarchError {
+    /// The seed did not converge or produced no transverse tangent.
+    NotConverged(String),
+    /// A half of the march stopped at an end that cannot be accepted. The arc
+    /// is truncated, so it is not emitted.
+    Truncated { stop: &'static str, length: f64 },
+}
+
+/// An accepted march end is a domain boundary, a met arc or a closed loop. Any
+/// other stop means the arc was cut before it resolved and is a residual.
+fn march_stop_is_accepted(stop: MarchStop) -> bool {
+    matches!(
+        stop,
+        MarchStop::LeftDomain
+            | MarchStop::PartnerDomain
+            | MarchStop::MetArc
+            | MarchStop::ClosedLoop
+    )
+}
+
+/// Joins the two halves of one certified-seed march. The stops are checked
+/// here: a non-accepted stop on either half is a typed `Truncated` residual and
+/// the arc is not emitted, never silently shortened.
+fn combine_certified_halves(
+    forward: &MarchOutcome,
+    backward: &MarchOutcome,
+) -> Result<CertifiedArc, CertifiedMarchError> {
+    if forward.points.is_empty() && backward.points.is_empty() {
+        return Err(CertifiedMarchError::NotConverged(format!(
+            "the certified seed did not converge (forward {} eta {:.6e}, backward {} eta {:.6e})",
+            forward.stop.label(),
+            forward.eta,
+            backward.stop.label(),
+            backward.eta
+        )));
+    }
+    for half in [forward, backward] {
+        if !march_stop_is_accepted(half.stop) {
+            return Err(CertifiedMarchError::Truncated {
+                stop: half.stop.label(),
+                length: forward.length + backward.length,
+            });
+        }
+    }
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let mut eta = 0.0_f64;
+    for point in backward.points.iter().rev() {
+        left.push(point.uv0);
+        right.push(point.uv1);
+        eta = eta.max(point.residual);
+    }
+    let skip = if backward.points.is_empty() { 0 } else { 1 };
+    for point in forward.points.iter().skip(skip) {
+        left.push(point.uv0);
+        right.push(point.uv1);
+        eta = eta.max(point.residual);
+    }
+    if left.len() < 2 || right.len() < 2 {
+        return Err(CertifiedMarchError::NotConverged(
+            "the certified seed march produced fewer than two points".to_string(),
+        ));
+    }
+    Ok(CertifiedArc { left, right, eta })
+}
+
 /// Marches the exact intersection from one certified chart's parameter point in
 /// both directions and joins the two halves. `Err` is a typed residual (the
-/// seed did not converge or produced no transverse tangent); it is never
-/// repaired into geometry.
+/// seed did not converge or the march stopped at an unaccepted end); it is
+/// never repaired into geometry.
 fn march_certified_seed(
     left_surface: &NurbsSurface<Vector4>,
     right_surface: &NurbsSurface<Vector4>,
@@ -766,7 +834,7 @@ fn march_certified_seed(
     left_trim: Option<&FaceTrim>,
     right_trim: Option<&FaceTrim>,
     tau_in: f64,
-) -> Result<CertifiedArc, String> {
+) -> Result<CertifiedArc, CertifiedMarchError> {
     let inside_left = |uv: [f64; 2]| {
         left_trim
             .as_ref()
@@ -785,7 +853,9 @@ fn march_certified_seed(
         .cross(right_surface.vder(seed_right[0], seed_right[1]));
     let tangent = normal_left.cross(normal_right);
     if !tangent.magnitude().is_finite() || tangent.magnitude() < 1.0e-12 {
-        return Err("the certified seed has no transverse tangent".to_string());
+        return Err(CertifiedMarchError::NotConverged(
+            "the certified seed has no transverse tangent".to_string(),
+        ));
     }
     let forward = march_intersection(
         left_surface,
@@ -807,40 +877,28 @@ fn march_certified_seed(
         |_| false,
         tau_in,
     );
-    if forward.points.is_empty() && backward.points.is_empty() {
-        return Err(format!(
-            "the certified seed did not converge (forward {} eta {:.6e}, backward {} eta {:.6e})",
-            forward.stop.label(),
-            forward.eta,
-            backward.stop.label(),
-            backward.eta
-        ));
-    }
-    let mut left = Vec::new();
-    let mut right = Vec::new();
-    let mut eta = 0.0_f64;
-    for point in backward.points.iter().rev() {
-        left.push(point.uv0);
-        right.push(point.uv1);
-        eta = eta.max(point.residual);
-    }
-    let skip = if backward.points.is_empty() { 0 } else { 1 };
-    for point in forward.points.iter().skip(skip) {
-        left.push(point.uv0);
-        right.push(point.uv1);
-        eta = eta.max(point.residual);
-    }
-    if left.len() < 2 || right.len() < 2 {
-        return Err("the certified seed march produced fewer than two points".to_string());
-    }
-    Ok(CertifiedArc { left, right, eta })
+    combine_certified_halves(&forward, &backward)
+}
+
+/// Whether `point` lies within `tau_in` of any point of `arc` on `surface`.
+fn arc_covers_point(
+    arc: &CertifiedArc,
+    surface: &NurbsSurface<Vector4>,
+    point: Point3,
+    tau_in: f64,
+) -> bool {
+    arc.left.iter().any(|uv| {
+        let candidate = surface.subs(uv[0], uv[1]);
+        let d = candidate - point;
+        (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() <= tau_in
+    })
 }
 
 /// The certified Graph-cell override arcs of one pair: each maximal chain is
 /// seeded from a certified chart's parameter point and marched along the exact
-/// intersection in both directions, then the two halves are joined. The
-/// placeholder straight segment is gone; an arc that cannot be marched is a
-/// typed residual, never geometry.
+/// intersection in both directions, then the two halves are joined. A chart
+/// already covered by an emitted arc of its chain is not marched again; an arc
+/// that stops at an unaccepted end is a `March` residual, never geometry.
 fn certified_arcs(
     chain: &CertifiedTraceChain,
     left_surface: &NurbsSurface<Vector4>,
@@ -852,7 +910,8 @@ fn certified_arcs(
 ) -> Vec<CertifiedArc> {
     let mut out = Vec::new();
     for links in chain.maximal_chains() {
-        let mut emitted = false;
+        let mut chain_arcs: Vec<CertifiedArc> = Vec::new();
+        let mut truncated = false;
         for &link in &links {
             let Some(ChainCell::Graph(cell)) = chain.cells().get(link) else {
                 continue;
@@ -866,6 +925,13 @@ fn certified_arcs(
                 0.5 * (chart[2][0] + chart[2][1]),
                 0.5 * (chart[3][0] + chart[3][1]),
             ];
+            let centre = left_surface.subs(seed_left[0], seed_left[1]);
+            if chain_arcs
+                .iter()
+                .any(|arc| arc_covers_point(arc, left_surface, centre, tau_in))
+            {
+                continue;
+            }
             match march_certified_seed(
                 left_surface,
                 right_surface,
@@ -875,17 +941,26 @@ fn certified_arcs(
                 right_trim,
                 tau_in,
             ) {
-                Ok(arc) => {
-                    out.push(arc);
-                    emitted = true;
-                    break;
+                Ok(arc) => chain_arcs.push(arc),
+                Err(CertifiedMarchError::Truncated { stop, length }) => {
+                    residuals.push(format!(
+                        "certified chart {link}: the march stopped {stop} after length {length:.6e}; the arc is not emitted"
+                    ));
+                    truncated = true;
                 }
-                Err(detail) => residuals.push(format!("certified chart {link}: {detail}")),
+                Err(CertifiedMarchError::NotConverged(detail)) => {
+                    // A chart that fails while another chart covers the chain
+                    // is a witness count, not a residual.
+                    super::witness::event("cover", "certified_chart_failed");
+                    super::witness::event_by("cover", "certified_chart_failed_charts", 1); // @witness(cover.certified_chart_failed)
+                    let _ = detail;
+                }
             }
         }
-        if !emitted {
+        if chain_arcs.is_empty() && !truncated {
             residuals.push("a maximal certified chain produced no marchable chart".to_string());
         }
+        out.extend(chain_arcs);
     }
     out
 }
@@ -902,6 +977,7 @@ fn append_certified_fallback(
     raw_arcs: &mut BTreeMap<(usize, u32), Vec<RawArc>>,
     leaves: &[LeafSolid],
     surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    residuals: &mut BTreeMap<(usize, u32), Vec<FloatResidual>>,
     seeds: &[super::float_trace::EdgeFaceSeed],
     pair: (FaceRef, FaceRef),
     record: &mut FloatPairRecord,
@@ -920,7 +996,7 @@ fn append_certified_fallback(
             let right_trim = leaves
                 .get(keys[1].0)
                 .and_then(|leaf| face_trim(leaf, FaceRef::new(keys[1].0, keys[1].1)));
-            let mut residuals = Vec::new();
+            let mut march_residuals = Vec::new();
             let arcs = certified_arcs(
                 chain,
                 left_surface,
@@ -928,14 +1004,26 @@ fn append_certified_fallback(
                 left_trim.as_ref(),
                 right_trim.as_ref(),
                 tau_in,
-                &mut residuals,
+                &mut march_residuals,
             );
-            if arcs.is_empty() && !residuals.is_empty() {
-                record.failure = Some(residuals.join("; "));
+            for detail in &march_residuals {
+                for (key, wanted_key) in [(keys[0], wanted_left), (keys[1], wanted_right)] {
+                    if wanted_key {
+                        residuals.entry(key).or_default().push(FloatResidual::new(
+                            FloatResidualKind::March,
+                            Some(pair),
+                            None,
+                            detail.clone(),
+                        ));
+                    }
+                }
+            }
+            if arcs.is_empty() && !march_residuals.is_empty() {
+                record.failure = Some(march_residuals.join("; "));
             }
             for arc in arcs {
                 super::witness::margin("cover.certified_fallback_eta", arc.eta, tau_in);
-                for (key, ends) in [
+                for (index, (key, ends)) in [
                     (
                         keys[0],
                         [arc.left.first().copied(), arc.left.last().copied()],
@@ -944,19 +1032,40 @@ fn append_certified_fallback(
                         keys[1],
                         [arc.right.first().copied(), arc.right.last().copied()],
                     ),
-                ] {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let Some(leaf_solid) = leaves.get(key.0) else {
                         continue;
                     };
+                    let partner_leaf = if index == 0 { keys[1].0 } else { keys[0].0 };
                     for end in ends.into_iter().flatten() {
-                        if let Some(edge) =
-                            fallback_end_edge_without_seed(leaf_solid, key, end, seeds, tau_in)
-                        {
+                        let end_model = surfaces
+                            .get(&key)
+                            .and_then(|surface| surface_point(surface, end));
+                        let Some(end_model) = end_model else {
+                            continue;
+                        };
+                        if let Some(edge) = fallback_end_edge_without_seed(
+                            leaf_solid,
+                            key,
+                            end,
+                            [end_model.x, end_model.y, end_model.z],
+                            partner_leaf,
+                            seeds,
+                            tau_in,
+                        ) {
                             super::witness::event("cover", "fallback_end_without_seed");
                             super::witness::event_by("cover", "fallback_end_without_seed_edges", 1); // @witness(cover.fallback_end_without_seed)
-                            residuals.push(format!(
-                                "fallback arc end on authored edge ({}, {}) of leaf {} face {} has no seed",
-                                edge.0, edge.1, key.0, key.1
+                            residuals.entry(key).or_default().push(FloatResidual::new(
+                                FloatResidualKind::UnmatchedExit,
+                                Some(pair),
+                                None,
+                                format!(
+                                    "fallback arc end on authored edge ({}, {}) of leaf {} face {} has no seed",
+                                    edge.0, edge.1, key.0, key.1
+                                ),
                             ));
                         }
                     }
@@ -1660,12 +1769,16 @@ fn authored_edge_for(
 
 /// The authored edge a fallback arc end lands on when no seed can give it the
 /// shared identity its neighbour uses. `None` when the end is not on an
-/// authored edge or a seed already covers it. The edge is named, never minted
-/// from coordinates.
+/// authored edge or a matching seed already covers it. A seed counts only when
+/// it names the same authored edge (on the same leaf), its partner leaf is the
+/// pair's partner, and its model point is within `tau_in` of the arc end. The
+/// edge is named, never minted from coordinates.
 fn fallback_end_edge_without_seed(
     leaf: &LeafSolid,
     key: (usize, u32),
     uv: [f64; 2],
+    end_model: [f64; 3],
+    partner_leaf: usize,
     seeds: &[super::float_trace::EdgeFaceSeed],
     tau_in: f64,
 ) -> Option<(usize, usize)> {
@@ -1673,10 +1786,22 @@ fn fallback_end_edge_without_seed(
     if distance > POINT_TOL {
         return None;
     }
+    let (edge_lo, edge_hi) = if edge.0 <= edge.1 {
+        edge
+    } else {
+        (edge.1, edge.0)
+    };
     let has_seed = seeds.iter().any(|seed| {
-        seed.uv_on(key).is_some_and(|candidate| {
-            (candidate[0] - uv[0]).powi(2) + (candidate[1] - uv[1]).powi(2) <= tau_in * tau_in
-        })
+        if seed.id.edge_leaf != key.0
+            || seed.id.other_leaf != partner_leaf
+            || (seed.id.edge_lo, seed.id.edge_hi) != (edge_lo, edge_hi)
+        {
+            return false;
+        }
+        let dx = seed.model[0] - end_model[0];
+        let dy = seed.model[1] - end_model[1];
+        let dz = seed.model[2] - end_model[2];
+        (dx * dx + dy * dy + dz * dz).sqrt() <= tau_in
     });
     if has_seed {
         None
@@ -2193,6 +2318,7 @@ pub fn float_cover(
                     &mut raw_arcs,
                     leaves,
                     &surfaces,
+                    &mut residuals,
                     &trace.seeds,
                     (left, right),
                     &mut record,
@@ -4260,8 +4386,12 @@ fn gm4_audit_remap(
 )]
 mod tests {
     use super::*;
+    use crate::boolean::float_march::MarchPoint;
     use crate::boolean::nary::carrier_bspline::RationalPatch;
-    use crate::boolean::nary::{CarrierClass, CellSide, LeafBoundary};
+    use crate::boolean::nary::{
+        CarrierClass, CellSide, GraphCell, LeafBoundary, ParameterizedRootWitness, RegularChart,
+        UniformKrawczykData, UniquenessWitness,
+    };
     use crate::face_arrangement::assemble_float;
     use crate::transversal::intersection_curve::intersection_curves;
     use truck_geometry::prelude::{BoundedSurface, Point3};
@@ -4435,7 +4565,15 @@ mod tests {
     fn a_fallback_end_without_a_seed_names_its_authored_edge() {
         let leaf = LeafSolid::from_boundary(0, cube_boundary());
         let tau_in = Policy::default_construction().tau_in;
-        let edge = fallback_end_edge_without_seed(&leaf, (0, 0), [0.5, 0.0], &[], tau_in);
+        let edge = fallback_end_edge_without_seed(
+            &leaf,
+            (0, 0),
+            [0.5, 0.0],
+            [0.5, 0.0, 0.0], // H-3: the uv end's model point
+            1,
+            &[],
+            tau_in,
+        );
         assert_eq!(
             edge,
             Some((0, 3)),
@@ -4464,6 +4602,8 @@ mod tests {
                 &leaf,
                 (0, 0),
                 [0.5, 0.0],
+                [0.5, 0.0, 0.0], // H-3: the uv end's model point
+                1,
                 std::slice::from_ref(&seed),
                 tau_in
             ),
@@ -4478,13 +4618,21 @@ mod tests {
         let left = unit_surface();
         let right = vertical_surface();
         let tau_in = Policy::default_construction().tau_in;
+        let unit_trim = FaceTrim {
+            polygon: vec![
+                [0.0, 0.0], // H-3: unit parameter square
+                [1.0, 0.0], // H-3: unit parameter square
+                [1.0, 1.0], // H-3: unit parameter square
+                [0.0, 1.0], // H-3: unit parameter square
+            ],
+        };
         let arc = march_certified_seed(
             &left,
             &right,
             [0.5, 0.5], // H-3: (0.5, 0.5, 0) on z=0
             [0.5, 0.0], // H-3: (0.5, 0.5, 0) on x=0.5
-            None,
-            None,
+            Some(&unit_trim),
+            Some(&unit_trim),
             tau_in,
         )
         .expect("the seed lies on the transversal intersection");
@@ -4525,6 +4673,98 @@ mod tests {
             parallel.is_err(),
             "coincident surfaces have no transverse tangent"
         );
+    }
+
+    /// Two charts of one chain that lie on separate arcs each seed a march; a
+    /// chart already covered by an emitted arc does not march again.
+    #[test]
+    fn a_two_chart_chain_emits_two_separate_arcs() {
+        let left = unit_surface();
+        let right = vertical_surface();
+        let tau_in = Policy::default_construction().tau_in;
+        // A C-shaped trim keeps two y windows on the intersection x = 0.5.
+        let trim = FaceTrim {
+            polygon: vec![
+                [0.4, 0.1],   // H-3: trim window corner
+                [0.6, 0.1],   // H-3: trim window corner
+                [0.6, 0.35],  // H-3: trim window corner
+                [0.45, 0.35], // H-3: trim notch
+                [0.45, 0.65], // H-3: trim notch
+                [0.6, 0.65],  // H-3: trim window corner
+                [0.6, 0.9],   // H-3: trim window corner
+                [0.4, 0.9],   // H-3: trim window corner
+            ],
+        };
+        let chain = certified_chain(vec![
+            graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.1]]),
+            graph_cell(1, 0, [0.4, 0.6], [[0.7, 0.8], [0.7, 0.8], [0.0, 0.1]]),
+        ]);
+        let mut residuals = Vec::new();
+        let arcs = certified_arcs(
+            &chain,
+            &left,
+            &right,
+            Some(&trim),
+            None,
+            tau_in,
+            &mut residuals,
+        );
+        assert_eq!(
+            arcs.len(),
+            2,
+            "two charts on separate arcs emit two arcs: {residuals:?}"
+        );
+        assert!(residuals.is_empty(), "no arc was truncated: {residuals:?}");
+    }
+
+    /// A half that stops at `StepFloor` is a typed residual and emits no arc.
+    #[test]
+    fn a_step_floor_stop_emits_no_arc_and_records_the_residual() {
+        let point = MarchPoint {
+            uv0: [0.5, 0.25], // H-3: synthetic marched point
+            uv1: [0.25, 0.0], // H-3: synthetic marched point
+            residual: 0.0,    // H-3: exact synthetic point
+        };
+        let forward = MarchOutcome {
+            points: vec![point],
+            stop: MarchStop::StepFloor,
+            eta: 0.0,    // H-3: exact synthetic point
+            length: 0.1, // H-3: synthetic marched length
+            steps: 1,
+        };
+        let backward = MarchOutcome {
+            points: vec![point],
+            stop: MarchStop::LeftDomain,
+            eta: 0.0,    // H-3: exact synthetic point
+            length: 0.0, // H-3: synthetic marched length
+            steps: 0,
+        };
+        match combine_certified_halves(&forward, &backward) {
+            Err(CertifiedMarchError::Truncated { stop, length }) => {
+                assert_eq!(stop, "step_floor");
+                assert!((length - 0.1).abs() <= f64::EPSILON);
+            }
+            _ => panic!("a StepFloor half must be a typed residual, not an arc"),
+        }
+
+        let left = unit_surface();
+        let right = vertical_surface();
+        let tau_in = Policy::default_construction().tau_in;
+        let chain = certified_chain(vec![graph_cell(
+            0,
+            0,
+            [0.4, 0.6],
+            [[0.1, 0.2], [0.1, 0.2], [0.3, 0.4]],
+        )]);
+        let mut residuals = Vec::new();
+        let arcs = certified_arcs(&chain, &left, &right, None, None, tau_in, &mut residuals);
+        assert!(arcs.is_empty(), "a non-converging chain emits no arc");
+        assert_eq!(
+            residuals.len(),
+            1,
+            "the empty chain records one March residual: {residuals:?}"
+        );
+        assert!(residuals[0].contains("no marchable chart"));
     }
 
     #[test]
@@ -4917,20 +5157,88 @@ mod tests {
         snapshot.events.get(&(site, what)).copied().unwrap_or(0)
     }
 
-    fn triangle_chart() -> crate::boolean::nary::RegularChart {
-        let witness = crate::boolean::nary::UniquenessWitness::certified(
+    fn triangle_chart() -> RegularChart {
+        let witness = UniquenessWitness::certified(
             [0.5, 0.5, 0.5], // H-3: fixture centre
             [0.1, 0.1, 0.1], // H-3: fixture radius
             0.5,             // H-3: fixture contraction
         )
         .expect("the fixture witness is well formed");
-        crate::boolean::nary::RegularChart::from_parts(
+        RegularChart::from_parts(
             0,
             (1.0, 2.0), // H-3: non-singular Jacobian interval
             witness,
             Vec::new(),
         )
         .expect("the fixture chart is well formed")
+    }
+
+    fn graph_witness(
+        axis: u8,
+        interval: [f64; 2],
+        variables: [[f64; 2]; 3],
+    ) -> ParameterizedRootWitness {
+        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let mut jacobian = [[[0.0, 0.0]; 3]; 3];
+        for row in 0..3 {
+            for column in 0..3 {
+                jacobian[row][column] = if row == column {
+                    [1.0, 1.0]
+                } else {
+                    [0.0, 0.0]
+                };
+            }
+        }
+        let center = [
+            0.5 * (variables[0][0] + variables[0][1]),
+            0.5 * (variables[1][0] + variables[1][1]),
+            0.5 * (variables[2][0] + variables[2][1]),
+        ];
+        ParameterizedRootWitness::certified(UniformKrawczykData {
+            axis,
+            interval,
+            variables,
+            center,
+            inverse: identity,
+            jacobian,
+            residual: [[0.0, 0.0]; 3],
+            defect: [[[0.0, 0.0]; 3]; 3],
+            image: [
+                [center[0], center[0]],
+                [center[1], center[1]],
+                [center[2], center[2]],
+            ],
+            contraction: 0.0,
+            determinant: (1.0, 1.0),
+        })
+        .expect("the fixture uniform witness is well formed")
+    }
+
+    fn graph_cell(
+        index: usize,
+        axis: u8,
+        interval: [f64; 2],
+        variables: [[f64; 2]; 3],
+    ) -> GraphCell {
+        GraphCell::from_parts(index, graph_witness(axis, interval, variables))
+    }
+
+    fn certified_chain(cells: Vec<GraphCell>) -> CertifiedTraceChain {
+        let count = cells
+            .iter()
+            .map(|cell| cell.chart_index() + 1)
+            .max()
+            .unwrap_or(0);
+        let charts: Vec<RegularChart> = (0..count)
+            .map(|_index| {
+                let existence = UniquenessWitness::certified([0.5; 3], [0.5; 3], 0.0)
+                    .expect("the uniqueness witness admits");
+                RegularChart::from_parts(0, (1.0, 2.0), existence, Vec::new())
+                    .expect("the chart admits")
+            })
+            .collect();
+        let enclosures = vec![[[0.0, 1.0]; 4]; count];
+        CertifiedTraceChain::from_accepted_upgraded(charts, enclosures, cells)
     }
 
     fn triangle_cell(ids: [u64; 3], grade: P2Grade) -> RegularLeaf {
@@ -5072,6 +5380,7 @@ mod tests {
             failure: None,
         };
         let mut report = FloatCoverReport::default();
+        let mut cover_residuals: BTreeMap<(usize, u32), Vec<FloatResidual>> = BTreeMap::new();
         append_certified_fallback(
             &chain,
             [(0, 0), (0, 1)],
@@ -5081,6 +5390,7 @@ mod tests {
             &mut raw_arcs,
             &[],
             &BTreeMap::new(),
+            &mut cover_residuals,
             &[],
             (FaceRef::new(0, 0), FaceRef::new(0, 1)),
             &mut record,
