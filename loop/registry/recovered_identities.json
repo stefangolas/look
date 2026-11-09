@@ -6,56 +6,56 @@
       "entity": "V",
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
       "function": "canonical_points",
-      "line": 2333,
+      "line": 2392,
       "mechanism": "nearest_search"
     },
     {
       "entity": "V",
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
       "function": "vertex_index",
-      "line": 2395,
+      "line": 2454,
       "mechanism": "nearest_search+tolerance_match"
     },
     {
       "entity": "V",
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
       "function": "nearest_boundary_point",
-      "line": 2418,
+      "line": 2478,
       "mechanism": "nearest_search"
     },
     {
       "entity": "V",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "nearest_boundary_point",
-      "line": 731,
+      "line": 742,
       "mechanism": "nearest_search"
     },
     {
       "entity": "DcelV",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "find_dcel_vertex",
-      "line": 1082,
+      "line": 1252,
       "mechanism": "nearest_search+tolerance_match"
     },
     {
       "entity": "Seed",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "seed_identities",
-      "line": 1138,
+      "line": 1309,
       "mechanism": "nearest_search+tolerance_match"
     },
     {
       "entity": "V",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "cell_vertex_key",
-      "line": 1738,
+      "line": 1933,
       "mechanism": "to_bits_key"
     },
     {
       "entity": "Other",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "gm4_identity_audit",
-      "line": 3635,
+      "line": 3861,
       "mechanism": "to_bits_key+nearest_search+tolerance_match"
     }
   ],
