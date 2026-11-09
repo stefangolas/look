@@ -693,7 +693,7 @@ fn point_in_loop(seed: Point, vertices: &[[f64; 3]], loop_: &[usize]) -> bool {
     let mut inside = false;
     let count = points.len();
     for index in 0..count {
-        let (Some(&current), Some(&next)) = (points.get(index), points.get((index + 1) % count))
+        let (Some(&current), Some(&next)) = (points.get(index), points.get((index + 1) % count)) // @allow(R2-silent-loss): both indices are bounded by points.len(); the else is unreachable, not a drop
         else {
             continue;
         };
@@ -713,7 +713,7 @@ fn newell(points: &[[f64; 3]]) -> Point {
     let mut normal = [0.0f64; 3];
     let count = points.len();
     for index in 0..count {
-        let (Some(a), Some(b)) = (points.get(index), points.get((index + 1) % count)) else {
+        let (Some(a), Some(b)) = (points.get(index), points.get((index + 1) % count)) else { // @allow(R2-silent-loss): both indices are bounded by points.len(); the else is unreachable, not a drop
             continue;
         };
         normal[0] += (a[1] - b[1]) * (a[2] + b[2]);

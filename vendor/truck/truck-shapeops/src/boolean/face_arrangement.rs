@@ -1920,7 +1920,7 @@ fn junction_rays(arcs: &[ArcCertificate], point: Point2) -> (usize, Vec<f64>) {
     let mut angles = Vec::new();
     for arc in arcs {
         for segment in &arc.segments {
-            if !point_on_segment(point, segment.from, segment.to, POINT_TOL) {
+            if !point_on_segment(point, segment.from, segment.to, POINT_TOL) { // @allow(R2-silent-loss): a segment not through the junction is not a ray of it; this is a filter, not a drop
                 continue;
             }
             for endpoint in [segment.from, segment.to] {
@@ -2002,11 +2002,12 @@ fn assign_signatures(dcel: &mut PlanarDcel, arcs: &[ArcCertificate]) -> usize {
         while let Some(current) = queue.pop() {
             let current_sign = assigned.get(current).copied().flatten().unwrap_or(0);
             for edge in &dcel.edges {
+                // @allow(R2-silent-loss): a domain-boundary edge carries no arc and therefore no cross-face signature
                 if edge.arc.is_none() {
                     continue;
                 }
                 let bounded = |face: usize| dcel.faces.get(face).is_some_and(|face| face.bounded);
-                if !bounded(edge.left_face) || !bounded(edge.right_face) {
+                if !bounded(edge.left_face) || !bounded(edge.right_face) { // @allow(R2-silent-loss): an unbounded face has no material side to propagate
                     continue;
                 }
                 let (other, flip) = if edge.left_face == current && edge.right_face != current {
@@ -2331,6 +2332,7 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
         let seed = if bounded {
             face_seed(&polygon, domain)
         } else {
+            crate::boolean::witness::event("dcel", "unbounded_face_seed"); // @witness(dcel.unbounded_face_seed)
             [domain[0][0] - 1.0, domain[0][1] - 1.0]
         };
         faces.push(DcelFace {
@@ -2345,16 +2347,29 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
     let dcel_edges = edges
         .iter()
         .enumerate()
-        .map(|(index, (from, to, arc, segment))| DcelEdge {
-            from: *from,
-            to: *to,
-            arc: *arc,
-            segment: *segment,
-            left_face: cycle_of_dart.get(index * 2).copied().unwrap_or(usize::MAX),
-            right_face: cycle_of_dart
-                .get(index * 2 + 1)
-                .copied()
-                .unwrap_or(usize::MAX),
+        .map(|(index, (from, to, arc, segment))| {
+            let left_face = match cycle_of_dart.get(index * 2).copied() {
+                Some(face) => face,
+                None => {
+                    crate::boolean::witness::event("dcel", "edge_left_face_missing"); // @witness(dcel.edge_left_face_missing)
+                    usize::MAX
+                }
+            };
+            let right_face = match cycle_of_dart.get(index * 2 + 1).copied() {
+                Some(face) => face,
+                None => {
+                    crate::boolean::witness::event("dcel", "edge_right_face_missing"); // @witness(dcel.edge_right_face_missing)
+                    usize::MAX
+                }
+            };
+            DcelEdge {
+                from: *from,
+                to: *to,
+                arc: *arc,
+                segment: *segment,
+                left_face,
+                right_face,
+            }
         })
         .collect();
 
@@ -2442,6 +2457,7 @@ fn vertex_index(vertices: &[Point2], point: Point2) -> Option<usize> {
         let dx = candidate[0] - point[0];
         let dy = candidate[1] - point[1];
         let distance = dx * dx + dy * dy;
+        crate::boolean::witness::margin("dcel.vertex_index", distance.sqrt(), POINT_TOL); // @witness(dcel.vertex_index)
         if distance <= POINT_TOL * POINT_TOL {
             match best {
                 Some((_, best_distance)) if best_distance <= distance => {}
@@ -2460,6 +2476,7 @@ fn on_boundary(point: Point2, domain: [Point2; 2], tolerance: f64) -> bool {
 }
 
 fn nearest_boundary_point(point: Point2, domain: [Point2; 2]) -> Point2 {
+    crate::boolean::witness::event("dcel", "nearest_boundary_search"); // @witness(dcel.nearest_boundary_search)
     let [lo, hi] = domain;
     let candidates = [
         [lo[0], point[1]],
