@@ -41,6 +41,8 @@
 use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, RefusalKind};
 use truck_epistemics::P2Grade;
 
+use std::collections::BTreeSet;
+
 use super::arrangement::exclusion::{census_pair, Tt5CensusReport};
 use super::nary::carrier_bspline::PairExclusionSystem;
 use super::nary::{
@@ -108,16 +110,23 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     // right face) ascending order of the double loop, deterministic.
     let mut pairs: Vec<FacePairContact> = Vec::new();
     let mut incidence: Vec<FaceIncidencePair> = Vec::new();
+    let mut bbox_missing: BTreeSet<(usize, usize)> = BTreeSet::new();
     for (left_leaf, left) in leaves.iter().enumerate() {
         for (right_leaf, right) in leaves.iter().enumerate().skip(left_leaf + 1) {
             let left_faces = left.boundary().faces().len();
             let right_faces = right.boundary().faces().len();
             for left_face in 0..left_faces {
-                let Some(left_box) = left.boundary().face_bbox(left_face) else { // @allow(R2-silent-loss): a face without a finite bbox is not a broadphase candidate; it is outside the covered partition, not dropped from it
+                let Some(left_box) = left.boundary().face_bbox(left_face) else {
+                    if bbox_missing.insert((left_leaf, left_face)) {
+                        super::witness::event("contact", "face_bbox_missing");
+                    }
                     continue;
                 };
                 for right_face in 0..right_faces {
-                    let Some(right_box) = right.boundary().face_bbox(right_face) else { // @allow(R2-silent-loss): a face without a finite bbox is not a broadphase candidate; it is outside the covered partition, not dropped from it
+                    let Some(right_box) = right.boundary().face_bbox(right_face) else {
+                        if bbox_missing.insert((right_leaf, right_face)) {
+                            super::witness::event("contact", "face_bbox_missing");
+                        }
                         continue;
                     };
                     if !boxes_touch(left_box, right_box) {
@@ -169,6 +178,10 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     let mut singular: Vec<SingularLeaf> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for face_index in 0..leaf.boundary().faces().len() {
+            if bbox_missing.contains(&(leaf_index, face_index)) {
+                excluded.push(cell_bbox_missing(leaf_index, face_index));
+                continue;
+            }
             if !connected || coincident {
                 let witness = if coincident {
                     cell_coincident(leaf_index, face_index)
@@ -771,6 +784,16 @@ fn cell_excluded(leaf: usize, face: usize, detail: &str) -> ExcludedLeaf {
             CARRIER_LINK,
             format!("cover leaf {leaf} face {face}: {detail}"),
         ),
+    )
+}
+
+/// The typed residual of a face whose authored image has no finite broadphase
+/// box. It is never silently outside contact detection.
+fn cell_bbox_missing(leaf: usize, face: usize) -> ExcludedLeaf {
+    cell_excluded(
+        leaf,
+        face,
+        "the authored face image has no finite axis-aligned bounding box, so the broadphase cannot screen it",
     )
 }
 

@@ -880,18 +880,53 @@ fn march_certified_seed(
     combine_certified_halves(&forward, &backward)
 }
 
-/// Whether `point` lies within `tau_in` of any point of `arc` on `surface`.
+/// The model-space distance from `point` to the segment `a`–`b`.
+fn point_to_segment_distance(point: Point3, a: Point3, b: Point3) -> f64 {
+    let abx = b.x - a.x;
+    let aby = b.y - a.y;
+    let abz = b.z - a.z;
+    let length_squared = abx * abx + aby * aby + abz * abz;
+    let t = if length_squared > 0.0 {
+        (((point.x - a.x) * abx + (point.y - a.y) * aby + (point.z - a.z) * abz)
+            / length_squared)
+            .clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dx = point.x - (a.x + abx * t);
+    let dy = point.y - (a.y + aby * t);
+    let dz = point.z - (a.z + abz * t);
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+/// Whether `point` lies within `tau_in` of the marched curve (not merely of a
+/// marched vertex). Coverage is measured point-to-segment in model space, so a
+/// chart between two vertices of a long segment is covered.
 fn arc_covers_point(
     arc: &CertifiedArc,
     surface: &NurbsSurface<Vector4>,
     point: Point3,
     tau_in: f64,
 ) -> bool {
-    arc.left.iter().any(|uv| {
-        let candidate = surface.subs(uv[0], uv[1]);
-        let d = candidate - point;
-        (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() <= tau_in
-    })
+    let points: Vec<Point3> = arc
+        .left
+        .iter()
+        .map(|uv| surface.subs(uv[0], uv[1]))
+        .collect();
+    match points.as_slice() {
+        [] => false,
+        [only] => {
+            let d = *only - point;
+            (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() <= tau_in
+        }
+        _ => points.windows(2).any(|pair| {
+            if let [a, b] = pair {
+                point_to_segment_distance(point, *a, *b) <= tau_in
+            } else {
+                false
+            }
+        }),
+    }
 }
 
 /// The certified Graph-cell override arcs of one pair: each maximal chain is
@@ -912,6 +947,8 @@ fn certified_arcs(
     for links in chain.maximal_chains() {
         let mut chain_arcs: Vec<CertifiedArc> = Vec::new();
         let mut truncated = false;
+        let residuals_before = residuals.len();
+        let mut failed: Vec<(usize, Point3, String)> = Vec::new();
         for &link in &links {
             let Some(ChainCell::Graph(cell)) = chain.cells().get(link) else {
                 continue;
@@ -949,15 +986,28 @@ fn certified_arcs(
                     truncated = true;
                 }
                 Err(CertifiedMarchError::NotConverged(detail)) => {
-                    // A chart that fails while another chart covers the chain
-                    // is a witness count, not a residual.
-                    super::witness::event("cover", "certified_chart_failed");
-                    super::witness::event_by("cover", "certified_chart_failed_charts", 1); // @witness(cover.certified_chart_failed)
-                    let _ = detail;
+                    failed.push((link, centre, detail));
                 }
             }
         }
-        if chain_arcs.is_empty() && !truncated {
+        // A failed chart is only a witness count when an emitted arc of its
+        // chain covers it. Otherwise its detail is a March residual.
+        for (link, centre, detail) in failed {
+            if chain_arcs
+                .iter()
+                .any(|arc| arc_covers_point(arc, left_surface, centre, tau_in))
+            {
+                super::witness::event("cover", "certified_chart_failed");
+                super::witness::event_by("cover", "certified_chart_failed_charts", 1); // @witness(cover.certified_chart_failed)
+            } else if chain_arcs.is_empty() && !truncated {
+                residuals.push(format!(
+                    "a maximal certified chain produced no marchable chart: chart {link} {detail}"
+                ));
+            } else {
+                residuals.push(format!("certified chart {link}: {detail}"));
+            }
+        }
+        if chain_arcs.is_empty() && !truncated && residuals.len() == residuals_before {
             residuals.push("a maximal certified chain produced no marchable chart".to_string());
         }
         out.extend(chain_arcs);
@@ -4765,6 +4815,90 @@ mod tests {
             "the empty chain records one March residual: {residuals:?}"
         );
         assert!(residuals[0].contains("no marchable chart"));
+    }
+
+    /// A failed chart whose centre no emitted arc covers is a March residual;
+    /// a failed chart that a later arc covers is only a witness count.
+    #[test]
+    fn a_failed_chart_far_from_every_emitted_arc_is_a_residual() {
+        let left = unit_surface();
+        let right = vertical_surface();
+        let tau_in = Policy::default_construction().tau_in;
+        let trim = FaceTrim {
+            polygon: vec![
+                [0.4, 0.1],   // H-3: trim window corner
+                [0.6, 0.1],   // H-3: trim window corner
+                [0.6, 0.35],  // H-3: trim window corner
+                [0.45, 0.35], // H-3: trim notch
+                [0.45, 0.65], // H-3: trim notch
+                [0.6, 0.65],  // H-3: trim window corner
+                [0.6, 0.9],   // H-3: trim window corner
+                [0.4, 0.9],   // H-3: trim window corner
+            ],
+        };
+        let chain = certified_chain(vec![
+            graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.1]]),
+            // The second chart's partner seed is 0.5 off the intersection.
+            graph_cell(1, 0, [0.4, 0.6], [[0.7, 0.8], [0.7, 0.8], [0.45, 0.55]]),
+        ]);
+        let mut residuals = Vec::new();
+        let arcs = certified_arcs(
+            &chain,
+            &left,
+            &right,
+            Some(&trim),
+            None,
+            tau_in,
+            &mut residuals,
+        );
+        assert_eq!(arcs.len(), 1, "the good chart emits one arc");
+        assert_eq!(
+            residuals.len(),
+            1,
+            "the failed chart far from the arc records one residual: {residuals:?}"
+        );
+        assert!(
+            residuals[0].contains("chart 1"),
+            "the residual carries the failed chart's detail: {residuals:?}"
+        );
+    }
+
+    /// Coverage is measured to the marched curve, not only to its vertices, so
+    /// a chart midway along a long segment emits no second arc.
+    #[test]
+    fn a_chart_midway_along_a_marched_segment_is_covered() {
+        let left = unit_surface();
+        let right = vertical_surface();
+        let tau_in = 1.0e-3; // H-3: below the marched point spacing
+        let trim = FaceTrim {
+            polygon: vec![
+                [0.0, 0.0], // H-3: unit parameter square
+                [1.0, 0.0], // H-3: unit parameter square
+                [1.0, 1.0], // H-3: unit parameter square
+                [0.0, 1.0], // H-3: unit parameter square
+            ],
+        };
+        let chain = certified_chain(vec![
+            graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.001]]),
+            // Midway between two marched vertices (0.50 and 0.55), on the arc.
+            graph_cell(1, 0, [0.4, 0.6], [[0.525, 0.535], [0.525, 0.535], [0.0, 0.001]]),
+        ]);
+        let mut residuals = Vec::new();
+        let arcs = certified_arcs(
+            &chain,
+            &left,
+            &right,
+            Some(&trim),
+            Some(&trim),
+            tau_in,
+            &mut residuals,
+        );
+        assert_eq!(
+            arcs.len(),
+            1,
+            "the second chart is covered by the long segment: {residuals:?}"
+        );
+        assert!(residuals.is_empty(), "no residual is recorded: {residuals:?}");
     }
 
     #[test]

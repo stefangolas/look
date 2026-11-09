@@ -327,3 +327,48 @@ pattern = "truck123d/src/bd_bridge/**"
 
 [[boolean_glob]]
 pattern = "vendor/truck/truck-epistemics/src/**"
+
+# Exact verifier functions: a local passed to a certifying constructor is
+# verified only when its initializer calls one of these. Name fragments are
+# not evidence.
+[[verifier]]
+name = "cell_projection"
+
+[[verifier]]
+name = "face_loop_measure"
+
+[[verifier]]
+name = "contraction_norm"
+
+[[verifier]]
+name = "det3_interval"
+
+[[verifier]]
+name = "iv_center"
+
+[[verifier]]
+name = "solve3"
+
+[[verifier]]
+name = "surface_point"
+
+[[verifier]]
+name = "distance"
+
+[[verifier]]
+name = "ders"
+
+[[verifier]]
+name = "residual"
+
+[[verifier]]
+name = "eval"
+
+[[verifier]]
+name = "enclose"
+
+[[verifier]]
+name = "jet"
+
+[[verifier]]
+name = "subs"

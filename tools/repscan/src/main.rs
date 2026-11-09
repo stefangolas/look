@@ -1360,6 +1360,11 @@ fn run() -> Result<(), String> {
             print!("{}", dataflow::render_counts(&root, &profile)?);
             Ok(())
         }
+        "--allows" => {
+            let profile = dataflow::load_profile(&root, profile_arg.as_deref())?;
+            print!("{}", dataflow::render_allows(&root, &profile)?);
+            Ok(())
+        }
         "--recovered" => {
             let profile = dataflow::load_profile(&root, profile_arg.as_deref())?;
             print!("{}", dataflow::read_recovered(&root, &profile)?);

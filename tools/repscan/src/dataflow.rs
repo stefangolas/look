@@ -28,6 +28,7 @@ pub struct Profile {
     pub certified_patterns: Vec<String>,
     pub coordinate_patterns: Vec<String>,
     pub residual_patterns: Vec<String>,
+    pub verifiers: Vec<String>,
     pub set_types: Vec<String>,
     pub map_types: Vec<String>,
     pub tag_files: Vec<String>,
@@ -116,6 +117,7 @@ pub fn load_profile(root: &Path, explicit: Option<&str>) -> Result<Profile, Stri
             "certified" => profile.certified_patterns.push(pattern),
             "coordinate_name" => profile.coordinate_patterns.push(pattern),
             "residual" => profile.residual_patterns.push(name),
+            "verifier" => profile.verifiers.push(name),
             "set_type" => profile.set_types.push(name),
             "map_type" => profile.map_types.push(name),
             "tag_file" => profile
@@ -2309,23 +2311,15 @@ fn in_pipeline_loop(loops: &[(Vec<String>, String)]) -> bool {
     })
 }
 
-fn verifier_text(text: &str) -> bool {
-    [
-        "residual",
-        "measure",
-        "distance",
-        "ders",
-        "surface_point",
-        "verif",
-        "witness",
-        "eval",
-        "size",
-        "magnitude",
-        "width",
-        "norm",
-    ]
-    .iter()
-    .any(|token| text.to_ascii_lowercase().contains(token))
+/// A local is a verifier's output only when its initializer calls one of the
+/// exact verifier functions recorded in `loop/registry/profile.toml`. Substring
+/// heuristics are not evidence of verification.
+fn verifier_text(text: &str, profile: &Profile) -> bool {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    profile
+        .verifiers
+        .iter()
+        .any(|name| compact.contains(&format!("{name}(")))
 }
 
 fn certifying_constructor(text: &str) -> bool {
@@ -2341,6 +2335,38 @@ fn identity_minting(text: &str) -> bool {
     compact.contains("identity")
         || compact.contains("canonical")
         || compact.contains("id_fallback")
+}
+
+/// Whether a match arm actually refuses or records a witness. A word such as
+/// `witness` in a name is not enough; the arm must call `witness::something`
+/// or return `Err(..)`.
+fn arm_refuses_or_witnesses(body: &Expr) -> bool {
+    struct Detector {
+        found: bool,
+    }
+    impl Visit<'_> for Detector {
+        fn visit_expr_call(&mut self, node: &syn::ExprCall) {
+            let text = expr_text(&Expr::Call(node.clone()));
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            if compact.contains("witness::") || compact.starts_with("Err(") {
+                self.found = true;
+            }
+            visit::visit_expr_call(self, node);
+        }
+        fn visit_expr_return(&mut self, node: &syn::ExprReturn) {
+            if let Some(expr) = &node.expr {
+                let text = expr_text(expr);
+                let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                if compact.starts_with("Err(") {
+                    self.found = true;
+                }
+            }
+            visit::visit_expr_return(self, node);
+        }
+    }
+    let mut detector = Detector { found: false };
+    detector.visit_expr(body);
+    detector.found
 }
 
 impl PathfixVisitor<'_> {
@@ -2422,7 +2448,7 @@ impl Visit<'_> for PathfixVisitor<'_> {
                     }
                 }
             }
-            if is_bare_continue(&node.then_branch) && in_pipeline_loop(&self.loops) {
+            if is_bare_continue(&node.then_branch) && !self.loops.is_empty() {
                 if let Expr::Path(path) = &*node.cond {
                     let name = path
                         .path
@@ -2475,8 +2501,7 @@ impl Visit<'_> for PathfixVisitor<'_> {
                 continue;
             }
             let body = arm.body.to_token_stream().to_string();
-            let lower = body.to_ascii_lowercase();
-            if lower.contains("refus") || lower.contains("witness") {
+            if arm_refuses_or_witnesses(&arm.body) {
                 continue;
             }
             if identity_minting(&body) {
@@ -2512,7 +2537,7 @@ impl Visit<'_> for PathfixVisitor<'_> {
                             .unwrap_or_default();
                         self.locals
                             .get(&name)
-                            .is_some_and(|init| !verifier_text(init))
+                            .is_some_and(|init| !verifier_text(init, self.profile))
                     }
                     _ => false,
                 };
@@ -2834,6 +2859,13 @@ const DENY_SCOPES: &[&str] = &[
 ];
 
 fn boolean_files(root: &Path, profile: &Profile) -> Result<Vec<String>, String> {
+    for (pattern, reason) in &profile.boolean_excludes {
+        if reason.trim().is_empty() {
+            return Err(format!(
+                "boolean_exclude {pattern} has an empty reason; every exclusion must say why"
+            ));
+        }
+    }
     let mut all = Vec::new();
     walk_rs(root, "", &mut all);
     let excluded = |rel: &str| {
@@ -2841,11 +2873,17 @@ fn boolean_files(root: &Path, profile: &Profile) -> Result<Vec<String>, String> 
             glob_match(pattern, rel) || rel == pattern
         })
     };
+    let in_glob = |rel: &str| {
+        profile
+            .boolean_globs
+            .iter()
+            .any(|pattern| glob_match(pattern, rel) || rel == pattern)
+    };
     let mut out: Vec<String> = all
         .into_iter()
         .filter(|rel| {
             let in_deny = DENY_SCOPES.iter().any(|scope| rel.starts_with(scope));
-            in_deny && !excluded(rel)
+            (in_glob(rel) || in_deny) && !excluded(rel)
         })
         .collect();
     out.sort();
@@ -3085,6 +3123,118 @@ fn write_sites(path: &Path, sites: &BTreeMap<String, usize>) -> Result<(), Strin
     fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// Counts every inline `@allow(<rule>)` marker by rule and by file. An
+/// `@allow` removes a finding, so the counts are ratcheted like any other
+/// silent drop.
+fn allow_entries(
+    parsed: &[Parsed],
+) -> (BTreeMap<String, usize>, BTreeMap<(String, String), usize>) {
+    let mut per_rule: BTreeMap<String, usize> = BTreeMap::new();
+    let mut per_file: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for file in parsed {
+        for line in file.source.lines() {
+            let mut search = line;
+            while let Some(at) = search.find("@allow(") {
+                let rest = &search[at + "@allow(".len()..];
+                let Some(end) = rest.find(')') else {
+                    break;
+                };
+                let rule = rest[..end].trim().to_string();
+                if !rule.is_empty() {
+                    *per_rule.entry(rule.clone()).or_insert(0) += 1;
+                    *per_file.entry((file.rel.clone(), rule)).or_insert(0) += 1;
+                }
+                search = &rest[end + 1..];
+            }
+        }
+    }
+    (per_rule, per_file)
+}
+
+fn scanned_parsed(root: &Path, profile: &Profile) -> Result<Vec<Parsed>, String> {
+    let mut rels = tag_files(root, profile)?;
+    rels.extend(boolean_files(root, profile)?);
+    rels.sort();
+    rels.dedup();
+    load_paths(root, &rels)
+}
+
+fn allow_slug(rule: &str) -> String {
+    rule.chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+        .collect::<String>()
+        .trim_matches('_')
+        .to_string()
+}
+
+fn allow_rule_path(root: &Path, rule: &str) -> PathBuf {
+    root.join("loop/registry/allows")
+        .join(format!("rule__{}.count", allow_slug(rule)))
+}
+
+fn allow_file_path(root: &Path, file: &str, rule: &str) -> PathBuf {
+    root.join("loop/registry/allows")
+        .join(format!("file__{}__{}.count", census_slug(file), allow_slug(rule)))
+}
+
+fn allow_regressions(root: &Path, parsed: &[Parsed]) -> Result<Vec<String>, String> {
+    let (per_rule, per_file) = allow_entries(parsed);
+    let mut errors = Vec::new();
+    let mut check = |path: PathBuf, count: usize, label: String| -> Result<(), String> {
+        let ceiling = if path.exists() { read_count(&path)? } else { 0 };
+        if count > ceiling {
+            errors.push(format!("allow ratchet exceeded: {label} {count} > {ceiling}"));
+        }
+        Ok(())
+    };
+    for (rule, count) in per_rule {
+        check(
+            allow_rule_path(root, &rule),
+            count,
+            format!("@allow({rule})"),
+        )?;
+    }
+    for ((file, rule), count) in per_file {
+        check(
+            allow_file_path(root, &file, &rule),
+            count,
+            format!("{file} @allow({rule})"),
+        )?;
+    }
+    Ok(errors)
+}
+
+fn write_allow_counts(root: &Path, parsed: &[Parsed]) -> Result<(), String> {
+    let dir = root.join("loop/registry/allows");
+    if dir.exists() {
+        fs::remove_dir_all(&dir)
+            .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
+    }
+    let (per_rule, per_file) = allow_entries(parsed);
+    for (rule, count) in per_rule {
+        write_count(&allow_rule_path(root, &rule), count)?;
+    }
+    for ((file, rule), count) in per_file {
+        write_count(&allow_file_path(root, &file, &rule), count)?;
+    }
+    Ok(())
+}
+
+pub fn render_allows(root: &Path, profile: &Profile) -> Result<String, String> {
+    let parsed = scanned_parsed(root, profile)?;
+    let (per_rule, per_file) = allow_entries(&parsed);
+    let mut out = String::new();
+    out.push_str("allow by rule:\n");
+    for (rule, count) in per_rule {
+        out.push_str(&format!("@allow({rule}): {count}\n"));
+    }
+    out.push_str("allow by file:\n");
+    for ((file, rule), count) in per_file {
+        out.push_str(&format!("{file} @allow({rule}): {count}\n"));
+    }
+    Ok(out)
+}
+
 pub fn check_all(root: &Path, profile: &Profile) -> Result<Vec<String>, String> {
     let run = run_tag_rules(root, profile, None)?;
     let mut errors = Vec::new();
@@ -3137,6 +3287,8 @@ pub fn check_all(root: &Path, profile: &Profile) -> Result<Vec<String>, String> 
         Some(baseline) => errors.extend(site_regressions(&baseline, &current)),
         None => errors.push(format!("missing site baseline {}", sites_path(root).display())),
     }
+    let allow_parsed = scanned_parsed(root, profile)?;
+    errors.extend(allow_regressions(root, &allow_parsed)?);
     Ok(errors)
 }
 
@@ -3399,7 +3551,9 @@ pub fn write_counts(root: &Path, profile: &Profile) -> Result<(), String> {
             .filter(|finding| !rule_is_warn(&finding.rule))
             .chain(census.findings.iter()),
     );
-    write_sites(&sites_path(root), &sites)
+    write_sites(&sites_path(root), &sites)?;
+    let allow_parsed = scanned_parsed(root, profile)?;
+    write_allow_counts(root, &allow_parsed)
 }
 
 pub fn scan_one(
@@ -3521,6 +3675,7 @@ pub fn render_counts(root: &Path, profile: &Profile) -> Result<String, String> {
     for (rule, count) in totals {
         out.push_str(&format!("census {rule}: {count}\n"));
     }
+    out.push_str(&render_allows(root, profile)?);
     Ok(out)
 }
 
@@ -3770,6 +3925,7 @@ mod tests {
     fn pathfix_profile() -> Profile {
         Profile {
             tolerance_patterns: vec!["tau_in".into(), "tau".into(), "tol".into()],
+            verifiers: vec!["contraction_norm".into(), "distance".into()],
             ..Profile::default()
         }
     }
@@ -3887,5 +4043,121 @@ mod tests {
         let control =
             "fn f() {\n    let x = 1.0; // H-3: from the recorded sample\n    let _ = x;\n    let y = 0.0; // @allow(clippy::unwrap_used)\n}\n";
         assert_eq!(text_sites("R2-empty-justification", control), 0);
+    }
+
+    #[test]
+    fn a_verifier_is_an_exact_function_call_not_a_name_fragment() {
+        let fixture = "fn f(size: f64, c: C, r: R) -> bool {
+            let q = 0.5 * size;
+            let _w = UniquenessWitness::certified(c, r, q);
+            true
+        }";
+        assert_eq!(pathfix_sites("R2-certificate-literal", fixture), 1);
+        let control = "fn f(m: M, c: C, r: R) -> bool {
+            let q = contraction_norm(m);
+            let _w = UniquenessWitness::certified(c, r, q);
+            true
+        }";
+        assert_eq!(pathfix_sites("R2-certificate-literal", control), 0);
+    }
+
+    #[test]
+    fn a_witness_word_in_an_arm_name_does_not_suppress_the_fallback() {
+        let fixture = "fn f(leaf: usize, face: u32, vertex: usize, name_with_witness: bool) -> u64 {
+            match lookup(vertex) {
+                Some(id) => id,
+                None => {
+                    if name_with_witness {
+                        local_vertex_identity(leaf, face, vertex)
+                    } else {
+                        local_vertex_identity(leaf, face, vertex)
+                    }
+                }
+            }
+        }";
+        assert_eq!(pathfix_sites("R2-identity-fallback", fixture), 1);
+        let control = "fn f(leaf: usize, face: u32, vertex: usize) -> u64 {
+            match lookup(vertex) {
+                Some(id) => id,
+                None => {
+                    witness::event(\"identity\", \"fallback\");
+                    local_vertex_identity(leaf, face, vertex)
+                }
+            }
+        }";
+        assert_eq!(pathfix_sites("R2-identity-fallback", control), 0);
+    }
+
+    #[test]
+    fn a_computed_tolerance_drop_fires_in_any_loop_not_only_a_pipeline_name() {
+        let fixture = "fn f(ordered: V) {
+            for start in ordered {
+                let close = distance(start.model, p) <= tau_in;
+                if close { continue; }
+                keep(start);
+            }
+        }";
+        assert_eq!(pathfix_sites("R2-computed-drop", fixture), 1);
+    }
+
+    fn unique_temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "repscan_{name}_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("temp root");
+        root
+    }
+
+    #[test]
+    fn the_boolean_scope_keeps_globs_and_an_exclude_must_say_why() {
+        let root = unique_temp_root("scope");
+        fs::create_dir_all(root.join("truck123d/src/csg")).expect("csg dir");
+        fs::write(root.join("truck123d/src/csg/kept.rs"), "fn f() {}\n").expect("kept file");
+        fs::create_dir_all(root.join("truck123d/src/other")).expect("other dir");
+        fs::write(root.join("truck123d/src/other/skipped.rs"), "fn f() {}\n")
+            .expect("skipped file");
+        let profile = Profile {
+            boolean_globs: vec!["truck123d/src/csg/**".into()],
+            ..Profile::default()
+        };
+        let files = boolean_files(&root, &profile).expect("scope loads");
+        assert!(files.contains(&"truck123d/src/csg/kept.rs".to_string()));
+        assert!(!files.contains(&"truck123d/src/other/skipped.rs".to_string()));
+        let bad = Profile {
+            boolean_excludes: vec![("truck123d/src/csg/**".into(), String::new())],
+            ..profile
+        };
+        assert!(boolean_files(&root, &bad).is_err(), "an empty reason is an error");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn allow_markers_are_counted_and_ratcheted() {
+        let parsed = vec![parse_file(
+            "fixture.rs",
+            "fn f() {\n    let x = 1.0; // @allow(R2-silent-loss): why\n    let y = 2.0; // @allow(R2-silent-loss): why\n}\n"
+                .to_string(),
+        )
+        .expect("fixture parses")];
+        let (per_rule, per_file) = allow_entries(&parsed);
+        assert_eq!(per_rule.get("R2-silent-loss"), Some(&2));
+        assert_eq!(
+            per_file.get(&("fixture.rs".to_string(), "R2-silent-loss".to_string())),
+            Some(&2)
+        );
+
+        let root = unique_temp_root("allow");
+        fs::create_dir_all(root.join("loop/registry/allows")).expect("allow dir");
+        let rule_path = allow_rule_path(&root, "R2-silent-loss");
+        let file_path = allow_file_path(&root, "fixture.rs", "R2-silent-loss");
+        write_count(&rule_path, 1).expect("rule baseline");
+        write_count(&file_path, 1).expect("file baseline");
+        assert_eq!(allow_regressions(&root, &parsed).expect("check").len(), 2);
+        write_count(&rule_path, 2).expect("rule baseline raised");
+        write_count(&file_path, 2).expect("file baseline raised");
+        assert!(allow_regressions(&root, &parsed).expect("check").is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 }
