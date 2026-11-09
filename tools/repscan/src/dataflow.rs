@@ -32,6 +32,7 @@ pub struct Profile {
     pub map_types: Vec<String>,
     pub tag_files: Vec<String>,
     pub boolean_globs: Vec<String>,
+    pub boolean_excludes: Vec<(String, String)>,
 }
 
 fn parse_sections(text: &str) -> Vec<(String, BTreeMap<String, String>)> {
@@ -123,6 +124,10 @@ pub fn load_profile(root: &Path, explicit: Option<&str>) -> Result<Profile, Stri
             "boolean_glob" => profile
                 .boolean_globs
                 .push(map.get("path").cloned().unwrap_or(pattern)),
+            "boolean_exclude" => profile.boolean_excludes.push((
+                map.get("path").cloned().unwrap_or(pattern),
+                map.get("reason").cloned().unwrap_or_default(),
+            )),
             _ => {}
         }
     }
@@ -2198,15 +2203,9 @@ impl Visit<'_> for CensusVisitor<'_> {
     fn visit_local(&mut self, node: &syn::Local) {
         if let Some(init) = &node.init {
             if let Some((_, diverge)) = &init.diverge {
-                let text = expr_text(&init.expr).to_ascii_lowercase();
                 let body = expr_text(diverge).to_ascii_lowercase();
                 let lost = body.contains("continue") || body.contains("return");
-                let keyed = text.contains("to_bits")
-                    || text.contains("bits3")
-                    || ["find_", "nearest", "lookup", "index"]
-                        .iter()
-                        .any(|token| text.contains(token));
-                if lost && keyed {
+                if lost && in_pipeline_loop(&self.loops) {
                     self.flag(node.span().start().line, "R2-silent-loss", "let_else_loss");
                 }
             }
@@ -2292,6 +2291,268 @@ impl Visit<'_> for CensusVisitor<'_> {
     }
 }
 
+struct PathfixVisitor<'a> {
+    file: &'a str,
+    profile: &'a Profile,
+    function: String,
+    loops: Vec<(Vec<String>, String)>,
+    tolerance_bools: HashSet<String>,
+    locals: HashMap<String, String>,
+    out: Vec<Finding>,
+}
+
+fn in_pipeline_loop(loops: &[(Vec<String>, String)]) -> bool {
+    loops.last().is_some_and(|(bound, over)| {
+        PIPELINE_ENTITIES
+            .iter()
+            .any(|word| over.contains(word) || bound.iter().any(|name| name.contains(word)))
+    })
+}
+
+fn verifier_text(text: &str) -> bool {
+    [
+        "residual",
+        "measure",
+        "distance",
+        "ders",
+        "surface_point",
+        "verif",
+        "witness",
+        "eval",
+        "size",
+        "magnitude",
+        "width",
+        "norm",
+    ]
+    .iter()
+    .any(|token| text.to_ascii_lowercase().contains(token))
+}
+
+fn certifying_constructor(text: &str) -> bool {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("UniquenessWitness::certified")
+        || compact.ends_with("::certified")
+        || compact.contains("certified_with_cell")
+        || (compact.contains("RegularChart") && compact.contains("from_parts"))
+}
+
+fn identity_minting(text: &str) -> bool {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("identity")
+        || compact.contains("canonical")
+        || compact.contains("id_fallback")
+}
+
+impl PathfixVisitor<'_> {
+    fn flag(&mut self, line: usize, rule: &str, mechanism: &str) {
+        push_finding(
+            &mut self.out,
+            self.file,
+            line,
+            &self.function,
+            rule,
+            "Other",
+            mechanism,
+            Vec::new(),
+        );
+    }
+}
+
+impl Visit<'_> for PathfixVisitor<'_> {
+    fn visit_item_fn(&mut self, node: &syn::ItemFn) {
+        let old = std::mem::replace(&mut self.function, node.sig.ident.to_string());
+        self.tolerance_bools.clear();
+        self.locals.clear();
+        visit::visit_item_fn(self, node);
+        self.function = old;
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &syn::ImplItemFn) {
+        let old = std::mem::replace(&mut self.function, node.sig.ident.to_string());
+        self.tolerance_bools.clear();
+        self.locals.clear();
+        visit::visit_impl_item_fn(self, node);
+        self.function = old;
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &syn::ExprForLoop) {
+        self.loops.push((
+            pattern_idents(&node.pat),
+            expr_text(&node.expr).to_ascii_lowercase(),
+        ));
+        visit::visit_expr_for_loop(self, node);
+        self.loops.pop();
+    }
+
+    /// A bool computed from a tolerance comparison is a drop when a pipeline
+    /// loop then skips the element on it.
+    fn visit_local(&mut self, node: &syn::Local) {
+        if let Some(init) = &node.init {
+            if let Pat::Ident(ident) = &node.pat {
+                let text = expr_text(&init.expr);
+                self.locals.insert(ident.ident.to_string(), text.clone());
+                let comparison = ["<", ">", "==", "!="]
+                    .iter()
+                    .any(|op| text.contains(op));
+                if comparison && is_tolerance_expr(&init.expr, self.profile) {
+                    self.tolerance_bools.insert(ident.ident.to_string());
+                }
+            }
+        }
+        visit::visit_local(self, node);
+    }
+
+    fn visit_expr_if(&mut self, node: &syn::ExprIf) {
+        if node.else_branch.is_none() {
+            if let Expr::Let(binding) = &*node.cond {
+                if matches!(&*binding.pat, Pat::TupleStruct(_)) && in_pipeline_loop(&self.loops) {
+                    let names = pattern_idents(&binding.pat);
+                    let body = node.then_branch.to_token_stream().to_string();
+                    let records = ["insert", "push", "entry"].iter().any(|token| body.contains(token));
+                    let used = names.iter().any(|name| {
+                        body.split(|c: char| !c.is_alphanumeric() && c != '_')
+                            .any(|word| word == name)
+                    });
+                    if used && records {
+                        self.flag(
+                            node.span().start().line,
+                            "R2-if-let-drop",
+                            "if_let_drop",
+                        );
+                    }
+                }
+            }
+            if is_bare_continue(&node.then_branch) && in_pipeline_loop(&self.loops) {
+                if let Expr::Path(path) = &*node.cond {
+                    let name = path
+                        .path
+                        .segments
+                        .last()
+                        .map(|segment| segment.ident.to_string())
+                        .unwrap_or_default();
+                    if self.tolerance_bools.contains(&name) {
+                        self.flag(
+                            node.span().start().line,
+                            "R2-computed-drop",
+                            "computed_drop",
+                        );
+                    }
+                }
+            }
+        }
+        visit::visit_expr_if(self, node);
+    }
+
+    fn visit_expr_method_call(&mut self, node: &syn::ExprMethodCall) {
+        if node.method == "contains" {
+            let literal = node.args.first().is_some_and(|arg| {
+                matches!(arg, Expr::Lit(lit) if matches!(lit.lit, Lit::Str(_)))
+            });
+            let receiver = expr_text(&node.receiver).to_ascii_lowercase();
+            let prose = ["detail", "failure", "cause", "message", "error", "reason"]
+                .iter()
+                .any(|token| receiver.contains(token));
+            if literal && prose {
+                self.flag(
+                    node.span().start().line,
+                    "R2-prose-classify",
+                    "prose_classify",
+                );
+            }
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+
+    /// A `None`/wildcard arm that mints an identity without a refusal or a
+    /// witness is an unnamed fallback.
+    fn visit_expr_match(&mut self, node: &syn::ExprMatch) {
+        for arm in &node.arms {
+            let pat_text: String = arm.pat.to_token_stream().to_string();
+            let none_arm = matches!(&arm.pat, Pat::Wild(_))
+                || pat_text.replace(' ', "") == "None"
+                || pat_text.replace(' ', "").ends_with("::None");
+            if !none_arm {
+                continue;
+            }
+            let body = arm.body.to_token_stream().to_string();
+            let lower = body.to_ascii_lowercase();
+            if lower.contains("refus") || lower.contains("witness") {
+                continue;
+            }
+            if identity_minting(&body) {
+                self.flag(
+                    arm.body.span().start().line,
+                    "R2-identity-fallback",
+                    "identity_fallback",
+                );
+            }
+        }
+        visit::visit_expr_match(self, node);
+    }
+
+    fn visit_expr_call(&mut self, node: &syn::ExprCall) {
+        let call_text = expr_text(&Expr::Call(node.clone()));
+        if certifying_constructor(&call_text) {
+            let compact: String = call_text.chars().filter(|c| !c.is_whitespace()).collect();
+            let from_parts = compact.contains("RegularChart") && compact.contains("from_parts");
+            for (index, arg) in node.args.iter().enumerate() {
+                // The first `RegularChart::from_parts` argument is the chart
+                // index, not a certificate value.
+                if from_parts && index == 0 {
+                    continue;
+                }
+                let literal = matches!(arg, Expr::Lit(_));
+                let unverified = match arg {
+                    Expr::Path(path) => {
+                        let name = path
+                            .path
+                            .segments
+                            .last()
+                            .map(|segment| segment.ident.to_string())
+                            .unwrap_or_default();
+                        self.locals
+                            .get(&name)
+                            .is_some_and(|init| !verifier_text(init))
+                    }
+                    _ => false,
+                };
+                if literal || unverified {
+                    self.flag(
+                        arg.span().start().line,
+                        "R2-certificate-literal",
+                        "certificate_literal",
+                    );
+                    break;
+                }
+            }
+        }
+        visit::visit_expr_call(self, node);
+    }
+}
+
+fn analyze_pathfix_rules(parsed: &Parsed, profile: &Profile, out: &mut Vec<Finding>) {
+    let mut visitor = PathfixVisitor {
+        file: &parsed.rel,
+        profile,
+        function: String::new(),
+        loops: Vec::new(),
+        tolerance_bools: HashSet::new(),
+        locals: HashMap::new(),
+        out: Vec::new(),
+    };
+    visitor.visit_file(&parsed.file);
+    let test_ranges = test_line_ranges(parsed);
+    for finding in visitor.out {
+        if test_ranges
+            .iter()
+            .any(|(start, end)| finding.line as usize >= *start && finding.line as usize <= *end)
+        {
+            continue;
+        }
+        out.push(finding);
+    }
+}
+
 fn analyze_tag_free(parsed: &Parsed, profile: &Profile, out: &mut Vec<Finding>) {
     let mut visitor = CensusVisitor {
         file: &parsed.rel,
@@ -2363,6 +2624,25 @@ fn scan_text_rules(parsed: &Parsed, out: &mut Vec<Finding>) {
             .any(|(start, end)| line_no >= *start && line_no <= *end)
         {
             continue;
+        }
+        let bare_h3 = line
+            .find("// H-3")
+            .is_some_and(|at| line[at + "// H-3".len()..].trim().is_empty());
+        let bare_allow = line.find("// @allow").is_some_and(|at| {
+            let rest = line[at + "// @allow".len()..].trim();
+            rest.is_empty() || rest == ":"
+        });
+        if bare_h3 || bare_allow {
+            push_finding(
+                out,
+                &parsed.rel,
+                line_no,
+                "<top>",
+                "R2-empty-justification",
+                "Other",
+                "empty_justification",
+                Vec::new(),
+            );
         }
         let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
         if compact.contains("as_ptr()asusize")
@@ -2524,16 +2804,26 @@ fn walk_rs(dir: &Path, rel: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Deny-by-default scopes: every `.rs` under one of these directories is
+/// scanned unless a `[[boolean_exclude]]` entry with a reason names it.
+const DENY_SCOPES: &[&str] = &[
+    "vendor/truck/truck-shapeops/src/boolean/",
+    "truck123d/src/realize/",
+];
+
 fn boolean_files(root: &Path, profile: &Profile) -> Result<Vec<String>, String> {
     let mut all = Vec::new();
     walk_rs(root, "", &mut all);
+    let excluded = |rel: &str| {
+        profile.boolean_excludes.iter().any(|(pattern, _reason)| {
+            glob_match(pattern, rel) || rel == pattern
+        })
+    };
     let mut out: Vec<String> = all
         .into_iter()
         .filter(|rel| {
-            profile
-                .boolean_globs
-                .iter()
-                .any(|pattern| glob_match(pattern, rel))
+            let in_deny = DENY_SCOPES.iter().any(|scope| rel.starts_with(scope));
+            in_deny && !excluded(rel)
         })
         .collect();
     out.sort();
@@ -2637,6 +2927,7 @@ fn run_census(root: &Path, profile: &Profile) -> Result<Census, String> {
     let mut findings = Vec::new();
     for file in &parsed {
         analyze_tag_free(file, profile, &mut findings);
+        analyze_pathfix_rules(file, profile, &mut findings);
         analyze_r2b_proxy(file, profile, &mut findings);
         analyze_r2c_type(file, profile, &mut findings);
         analyze_r2e_proxy(file, profile, &mut findings);
@@ -2834,6 +3125,12 @@ pub fn check_rule(root: &Path, profile: &Profile, rule: &str) -> Result<Vec<Stri
         || rule == "R2-silent-loss"
         || rule == "R2-defaulted"
         || rule == "R2-literal-verdict"
+        || rule == "R2-certificate-literal"
+        || rule == "R2-identity-fallback"
+        || rule == "R2-if-let-drop"
+        || rule == "R2-computed-drop"
+        || rule == "R2-prose-classify"
+        || rule == "R2-empty-justification"
     {
         let census = run_census(root, profile)?;
         let mut errors = Vec::new();
@@ -3129,8 +3426,15 @@ pub fn scan_one(
             | "R2-semantic-default"
             | "R2-silent-loss"
             | "R2-defaulted"
-            | "R2-literal-verdict" => {
+            | "R2-literal-verdict"
+            | "R2-certificate-literal"
+            | "R2-identity-fallback"
+            | "R2-if-let-drop"
+            | "R2-computed-drop"
+            | "R2-prose-classify"
+            | "R2-empty-justification" => {
                 analyze_tag_free(file, profile, &mut findings);
+                analyze_pathfix_rules(file, profile, &mut findings);
                 analyze_r2b_proxy(file, profile, &mut findings);
                 analyze_r2c_type(file, profile, &mut findings);
                 analyze_r2e_proxy(file, profile, &mut findings);
@@ -3437,5 +3741,127 @@ mod tests {
         let b = Form { entity: "E".into(), form: "uv".into(), from: None };
         assert_eq!(unique_form(&[a.clone(), a.clone()]), Some(a.clone()));
         assert_eq!(unique_form(&[a, b]), None);
+    }
+
+    fn pathfix_profile() -> Profile {
+        Profile {
+            tolerance_patterns: vec!["tau_in".into(), "tau".into(), "tol".into()],
+            ..Profile::default()
+        }
+    }
+
+    fn pathfix_sites(rule: &str, source: &str) -> usize {
+        let parsed = parse_file("fixture.rs", source.to_string()).expect("fixture parses");
+        let mut findings = Vec::new();
+        analyze_pathfix_rules(&parsed, &pathfix_profile(), &mut findings);
+        findings
+            .iter()
+            .filter(|finding| finding.rule == rule)
+            .count()
+    }
+
+    fn text_sites(rule: &str, source: &str) -> usize {
+        let parsed = parse_file("fixture.rs", source.to_string()).expect("fixture parses");
+        let mut findings = Vec::new();
+        scan_text_rules(&parsed, &mut findings);
+        findings
+            .iter()
+            .filter(|finding| finding.rule == rule)
+            .count()
+    }
+
+    #[test]
+    fn certificate_literals_fire_and_a_measured_value_stays_quiet() {
+        let fixture = "fn f(center: C, radius: R) -> bool {
+            let _w = UniquenessWitness::certified(center, radius, 0.0);
+            true
+        }";
+        assert_eq!(pathfix_sites("R2-certificate-literal", fixture), 1);
+        let control = "fn f(center: C, radius: R, contraction: f64) -> bool {
+            let _w = UniquenessWitness::certified(center, radius, contraction);
+            true
+        }";
+        assert_eq!(pathfix_sites("R2-certificate-literal", control), 0);
+    }
+
+    #[test]
+    fn an_unwitnessed_identity_fallback_fires_and_a_refusal_stays_quiet() {
+        let fixture = "fn f(leaf: usize, face: u32, vertex: usize) -> u64 {
+            match lookup(vertex) {
+                Some(id) => id,
+                None => local_vertex_identity(leaf, face, vertex),
+            }
+        }";
+        assert_eq!(pathfix_sites("R2-identity-fallback", fixture), 1);
+        let control = "fn f(leaf: usize, face: u32, vertex: usize) -> u64 {
+            match lookup(vertex) {
+                Some(id) => id,
+                None => { refusal(leaf, face, vertex); 0 }
+            }
+        }";
+        assert_eq!(pathfix_sites("R2-identity-fallback", control), 0);
+    }
+
+    #[test]
+    fn an_if_let_drop_in_a_pipeline_loop_fires_and_an_else_stays_quiet() {
+        let fixture = "fn f(arcs: Vec<A>, out: O) {
+            for arc in arcs {
+                if let Some(vertex) = find_dcel_vertex(arc) {
+                    out.insert(vertex);
+                }
+            }
+        }";
+        assert_eq!(pathfix_sites("R2-if-let-drop", fixture), 1);
+        let control = "fn f(arcs: Vec<A>, out: O) {
+            for arc in arcs {
+                if let Some(vertex) = find_dcel_vertex(arc) {
+                    out.insert(vertex);
+                } else {
+                    out.insert(0);
+                }
+            }
+        }";
+        assert_eq!(pathfix_sites("R2-if-let-drop", control), 0);
+    }
+
+    #[test]
+    fn a_computed_tolerance_drop_fires_and_a_plain_comparison_stays_quiet() {
+        let fixture = "fn f(arcs: Vec<A>) {
+            for arc in arcs {
+                let close = distance(arc) <= tau_in;
+                if close { continue; }
+                keep(arc);
+            }
+        }";
+        assert_eq!(pathfix_sites("R2-computed-drop", fixture), 1);
+        let control = "fn f(arcs: Vec<A>) {
+            for arc in arcs {
+                let close = distance(arc) <= 1.0;
+                if close { continue; }
+                keep(arc);
+            }
+        }";
+        assert_eq!(pathfix_sites("R2-computed-drop", control), 0);
+    }
+
+    #[test]
+    fn prose_classification_on_a_failure_detail_fires_and_a_name_stays_quiet() {
+        let fixture = "fn f(failure: F) -> u8 {
+            if failure.detail.contains(\"FarEnd\") { 1 } else { 0 }
+        }";
+        assert_eq!(pathfix_sites("R2-prose-classify", fixture), 1);
+        let control = "fn f(name: N) -> u8 {
+            if name.contains(\"FarEnd\") { 1 } else { 0 }
+        }";
+        assert_eq!(pathfix_sites("R2-prose-classify", control), 0);
+    }
+
+    #[test]
+    fn an_empty_justification_fires_and_a_reasoned_one_stays_quiet() {
+        let fixture = "fn f() {\n    let x = 1.0; // H-3\n    let _ = x;\n}\n";
+        assert_eq!(text_sites("R2-empty-justification", fixture), 1);
+        let control =
+            "fn f() {\n    let x = 1.0; // H-3: from the recorded sample\n    let _ = x;\n    let y = 0.0; // @allow(clippy::unwrap_used)\n}\n";
+        assert_eq!(text_sites("R2-empty-justification", control), 0);
     }
 }

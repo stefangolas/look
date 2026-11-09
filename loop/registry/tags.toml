@@ -2200,3 +2200,18 @@ rep = "@rep(entity=F, form=trim, role=authoritative)"
 item = "boolean/float_trace.rs::tests::plane_surface()"
 rep = "@rep(entity=Other, form=value, role=authoritative)"
 
+[[tag]]
+item = "boolean/float_cover.rs::combine_certified_halves()"
+rep = "@rep(entity=Arc, form=combined_halves, role=derived, from=Arc.certified_arcs)"
+
+[[tag]]
+item = "boolean/float_cover.rs::tests::graph_witness()"
+rep = "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_cover.rs::tests::graph_cell()"
+rep = "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_cover.rs::tests::certified_chain()"
+rep = "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)"

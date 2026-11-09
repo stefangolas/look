@@ -1,111 +1,181 @@
-{
-  "packet": "PATHFIX-1",
-  "date": "2026-11-08",
-  "status": "in progress: REWORK 1 items 1-4 landed; Stages 0-5 not started",
-  "stages_finished": ["R", "REWORK-1"],
-  "stages_not_started": ["0", "1", "2", "3", "4", "5"],
-  "rework_1": {
-    "item_1": {
-      "change": "append_certified_fallback now receives the per-face FloatResidual map. A maximal chain with no marchable chart records FloatResidualKind::March on each wanted face. A fallback arc end on an authored edge with no matching seed records FloatResidualKind::UnmatchedExit naming the edge on that face. A failed chart that another chart covers is only a witness count (cover.certified_chart_failed).",
-      "test": "boolean::float_cover::tests::a_step_floor_stop_emits_no_arc_and_records_the_residual; boolean::float_cover::tests::wit1_cover_witnesses_fire_and_stay_controlled"
-    },
-    "item_2": {
-      "change": "fallback_end_edge_without_seed now requires seed.id.edge_leaf == key.0, {edge_lo, edge_hi} equal to the authored edge found, seed.id.other_leaf == the pair partner, and the model distance from the arc end to seed.model <= tau_in. uv distance and tau_in are no longer mixed.",
-      "test": "boolean::float_cover::tests::a_fallback_end_without_a_seed_names_its_authored_edge"
-    },
-    "item_3": {
-      "change": "certified_arcs only accepts LeftDomain, PartnerDomain, MetArc and ClosedLoop ends; any other stop on either half is a March residual naming the stop and arc length and the arc is not emitted. A chart whose centre is within tau_in (model) of an emitted arc of its chain is not marched again.",
-      "tests": [
-        "boolean::float_cover::tests::a_two_chart_chain_emits_two_separate_arcs",
-        "boolean::float_cover::tests::a_step_floor_stop_emits_no_arc_and_records_the_residual",
-        "boolean::float_cover::tests::a_chart_seeded_arc_lies_on_both_surfaces"
-      ]
-    },
-    "item_4": {
-      "formatting_cleanup": "reverted the bare-rustfmt hunks in float_trace.rs: the use-line order and the `pair.0 .0` spacing",
-      "rows": {
-        "f1/grown/headrest_shoulder_skin": {
-          "stage": "R3-split",
-          "unpaired_cells": 59,
-          "unmatched_exit_residuals": 0,
-          "march_residuals": 0,
-          "certified_override_pairs": 2,
-          "certified_arcs_checked": 4,
-          "residual_kinds": {"no_arcs": 93}
-        },
-        "f1/ladder/02_rim_bead": {
-          "stage": "R3-split",
-          "unpaired_cells": 112,
-          "unmatched_exit_residuals": 6,
-          "march_residuals": 0,
-          "certified_override_pairs": 0,
-          "certified_arcs_checked": 0,
-          "residual_kinds": {"no_arcs": 969, "unmatched_exit": 6}
-        },
-        "f1/ladder/07_wb_upper_aft": {
-          "stage": "R3-split",
-          "unpaired_cells": 451,
-          "unmatched_exit_residuals": 12,
-          "march_residuals": 0,
-          "certified_override_pairs": 4,
-          "certified_arcs_checked": 8,
-          "residual_kinds": {"no_arcs": 1145, "unmatched_exit": 12}
-        }
-      },
-      "refusal_stage_moved": "none: all three rows still refuse at R3-split; items 1-3 add typed residuals but no emitted geometry",
-      "row_controls": {
-        "f1/ladder/00_cut": {"faces": 3570, "triangles": 18038, "faceted_volume": 607077601.6857116, "match": true},
-        "f1/ladder/01_blister": {"faces": 3646, "triangles": 24458, "faceted_volume": 613140002.7755208, "match": true}
-      },
-      "reported_failing_tests": {
-        "boolean::checks::tests::r3_to_r6_sources_never_dispatch_on_a_surface_kind": "fails identically at 9e26208b in a throwaway worktree (nsplit.rs test fixture contains CarrierClass::Line; include_str! scans it). Not introduced by this branch.",
-        "boolean::nary::seam_tests::grade_census_keeps_float_decided_out_of_the_certified_count": "fails identically at 9e26208b in a throwaway worktree (ClassificationParity unpaired_cells=4). Not introduced by this branch."
-      }
-    }
-  },
-  "stage_r_outcome": [
-    {
-      "site": "R1",
-      "observation": "f1/mono_downstream/wb_upper_aft alone constructs after the containment-slack change (measured stage=constructed, 0 undecided). f1/ladder/07_wb_upper_aft remains at R3-split with COVER-1 decided_whole=0 (the 14 whole-face decisions are now ordinary regular cells, as predicted).",
-      "meaning": "R1 was the whole blocker for that body; ladder/07 has a further R3 cause behind the rounding.",
-      "next": "continue"
-    },
-    {
-      "site": "R2",
-      "observation": "f1/grown/headrest_shoulder_skin now reports certified_override_pairs=2 and certified_arcs_checked=4 (was 0). After the REWORK 1 residual wiring it still records no fallback UnmatchedExit or March residual; the row refuses at R3-split (unpaired_cells=59 after R3).",
-      "meaning": "the certified fallback arcs exist; the next blocker is R3 identity. This is progress.",
-      "next": "continue"
-    },
-    {
-      "site": "R2-control",
-      "observation": "loop/geomap/pathfix1/spokes.csv tabulates the real ladder/02 exits. trace unmatched_exit on f1/ladder/02_rim_bead went 29 -> 3. The 26 fixed are exactly the authored fan spokes (REJECTED_EDGE_TEST). The 3 remaining are PARTNER_CHANGE; they are reported, not merged.",
-      "meaning": "spoke identity was part of the trace loss, but not all of it.",
-      "next": "continue"
-    },
-    {
-      "site": "R3",
-      "observation": "f1/ladder/02_rim_bead R3 unpaired_cells stays 112 after the matching fix. f1/grown/rim_bead_skin stays unpaired_cells=0 (R4 ClassificationParity conflict unchanged). The float cover now reports 6 UnmatchedExit residuals on ladder/02, all trace-derived; no fallback end added one.",
-      "meaning": "the matching is NOT the cause of the 112 unpaired 1-cells; the identity split is in the float cover's canonical_cell_identity LOCAL-on-authored-edge arm, which Stage 2 instruments.",
-      "next": "Stage 2 (not started)"
-    }
-  ],
-  "r3_spokes": {
-    "file": "loop/geomap/pathfix1/spokes.csv",
-    "rows": 29,
-    "bins": {"REJECTED_EDGE_TEST": 26, "PARTNER_CHANGE": 3}
-  },
-  "registry": {
-    "repscan_check_before_plant": "passes: 1376 items, 549 geometric, all tagged; contracts and ratchets hold",
-    "planted_site": "cover_term.rs planted_unannotated_site(value.unwrap_or(false)) -> FAIL new site R2-semantic-default ... 1 > baseline 0 and boolean census ratchet exceeded cover_term.rs 1 > 0",
-    "repscan_check_after_removal": "passes",
-    "counts": {"vendor/truck/truck-shapeops/src/boolean/float_cover.rs R2-silent-loss": {"old": 11, "new": 10}},
-    "commands_run": ["--check", "--write-counts", "--emit-dataflow", "--emit-boolean-census", "--emit loop/registry/registry.json"]
-  },
-  "changed_test_pins": [],
-  "notes": [
-    "No Certified-count test pin was changed: Stage R and REWORK 1 add tests but change no pin.",
-    "loop/geomap/pathfix1/sites.csv carries the Stage R and REWORK 1 dispositions only; the Stage 0-4 listed sites are not dispositioned because those stages were not started.",
-    "spokes.csv records all 29 measured unmatched exits; 26 are the flag-bearing spokes and 3 are the PARTNER_CHANGE remainder.",
-    "The two tests attempt 2 reported failing also fail at the base integration 9e26208b; see rework_1.item_4.reported_failing_tests."
-  ]
+﻿{
+    "packet":  "PATHFIX-1",
+    "date":  "2026-11-08",
+    "status":  "in progress: REWORK 1 and Stage 0 landed; Stages 1-5 not started",
+    "stages_finished":  [
+                            "R",
+                            "REWORK-1",
+                            "0"
+                        ],
+    "stages_not_started":  [
+                               "1",
+                               "2",
+                               "3",
+                               "4",
+                               "5"
+                           ],
+    "rework_1":  {
+                     "item_1":  {
+                                    "change":  "append_certified_fallback now receives the per-face FloatResidual map. A maximal chain with no marchable chart records FloatResidualKind::March on each wanted face. A fallback arc end on an authored edge with no matching seed records FloatResidualKind::UnmatchedExit naming the edge on that face. A failed chart that another chart covers is only a witness count (cover.certified_chart_failed).",
+                                    "test":  "boolean::float_cover::tests::a_step_floor_stop_emits_no_arc_and_records_the_residual; boolean::float_cover::tests::wit1_cover_witnesses_fire_and_stay_controlled"
+                                },
+                     "item_2":  {
+                                    "change":  "fallback_end_edge_without_seed now requires seed.id.edge_leaf == key.0, {edge_lo, edge_hi} equal to the authored edge found, seed.id.other_leaf == the pair partner, and the model distance from the arc end to seed.model \u003c= tau_in. uv distance and tau_in are no longer mixed.",
+                                    "test":  "boolean::float_cover::tests::a_fallback_end_without_a_seed_names_its_authored_edge"
+                                },
+                     "item_3":  {
+                                    "change":  "certified_arcs only accepts LeftDomain, PartnerDomain, MetArc and ClosedLoop ends; any other stop on either half is a March residual naming the stop and arc length and the arc is not emitted. A chart whose centre is within tau_in (model) of an emitted arc of its chain is not marched again.",
+                                    "tests":  [
+                                                  "boolean::float_cover::tests::a_two_chart_chain_emits_two_separate_arcs",
+                                                  "boolean::float_cover::tests::a_step_floor_stop_emits_no_arc_and_records_the_residual",
+                                                  "boolean::float_cover::tests::a_chart_seeded_arc_lies_on_both_surfaces"
+                                              ]
+                                },
+                     "item_4":  {
+                                    "formatting_cleanup":  "reverted the bare-rustfmt hunks in float_trace.rs: the use-line order and the `pair.0 .0` spacing",
+                                    "rows":  {
+                                                 "f1/grown/headrest_shoulder_skin":  {
+                                                                                         "stage":  "R3-split",
+                                                                                         "unpaired_cells":  59,
+                                                                                         "unmatched_exit_residuals":  0,
+                                                                                         "march_residuals":  0,
+                                                                                         "certified_override_pairs":  2,
+                                                                                         "certified_arcs_checked":  4,
+                                                                                         "residual_kinds":  {
+                                                                                                                "no_arcs":  93
+                                                                                                            }
+                                                                                     },
+                                                 "f1/ladder/02_rim_bead":  {
+                                                                               "stage":  "R3-split",
+                                                                               "unpaired_cells":  112,
+                                                                               "unmatched_exit_residuals":  6,
+                                                                               "march_residuals":  0,
+                                                                               "certified_override_pairs":  0,
+                                                                               "certified_arcs_checked":  0,
+                                                                               "residual_kinds":  {
+                                                                                                      "no_arcs":  969,
+                                                                                                      "unmatched_exit":  6
+                                                                                                  }
+                                                                           },
+                                                 "f1/ladder/07_wb_upper_aft":  {
+                                                                                   "stage":  "R3-split",
+                                                                                   "unpaired_cells":  451,
+                                                                                   "unmatched_exit_residuals":  12,
+                                                                                   "march_residuals":  0,
+                                                                                   "certified_override_pairs":  4,
+                                                                                   "certified_arcs_checked":  8,
+                                                                                   "residual_kinds":  {
+                                                                                                          "no_arcs":  1145,
+                                                                                                          "unmatched_exit":  12
+                                                                                                      }
+                                                                               }
+                                             },
+                                    "refusal_stage_moved":  "none: all three rows still refuse at R3-split; items 1-3 add typed residuals but no emitted geometry",
+                                    "row_controls":  {
+                                                         "f1/ladder/00_cut":  {
+                                                                                  "faces":  3570,
+                                                                                  "triangles":  18038,
+                                                                                  "faceted_volume":  607077601.6857116,
+                                                                                  "match":  true
+                                                                              },
+                                                         "f1/ladder/01_blister":  {
+                                                                                      "faces":  3646,
+                                                                                      "triangles":  24458,
+                                                                                      "faceted_volume":  613140002.7755208,
+                                                                                      "match":  true
+                                                                                  }
+                                                     },
+                                    "reported_failing_tests":  {
+                                                                   "boolean::checks::tests::r3_to_r6_sources_never_dispatch_on_a_surface_kind":  "fails identically at 9e26208b in a throwaway worktree (nsplit.rs test fixture contains CarrierClass::Line; include_str! scans it). Not introduced by this branch.",
+                                                                   "boolean::nary::seam_tests::grade_census_keeps_float_decided_out_of_the_certified_count":  "fails identically at 9e26208b in a throwaway worktree (ClassificationParity unpaired_cells=4). Not introduced by this branch."
+                                                               }
+                                }
+                 },
+    "stage_r_outcome":  [
+                            {
+                                "site":  "R1",
+                                "observation":  "f1/mono_downstream/wb_upper_aft alone constructs after the containment-slack change (measured stage=constructed, 0 undecided). f1/ladder/07_wb_upper_aft remains at R3-split with COVER-1 decided_whole=0 (the 14 whole-face decisions are now ordinary regular cells, as predicted).",
+                                "meaning":  "R1 was the whole blocker for that body; ladder/07 has a further R3 cause behind the rounding.",
+                                "next":  "continue"
+                            },
+                            {
+                                "site":  "R2",
+                                "observation":  "f1/grown/headrest_shoulder_skin now reports certified_override_pairs=2 and certified_arcs_checked=4 (was 0). After the REWORK 1 residual wiring it still records no fallback UnmatchedExit or March residual; the row refuses at R3-split (unpaired_cells=59 after R3).",
+                                "meaning":  "the certified fallback arcs exist; the next blocker is R3 identity. This is progress.",
+                                "next":  "continue"
+                            },
+                            {
+                                "site":  "R2-control",
+                                "observation":  "loop/geomap/pathfix1/spokes.csv tabulates the real ladder/02 exits. trace unmatched_exit on f1/ladder/02_rim_bead went 29 -\u003e 3. The 26 fixed are exactly the authored fan spokes (REJECTED_EDGE_TEST). The 3 remaining are PARTNER_CHANGE; they are reported, not merged.",
+                                "meaning":  "spoke identity was part of the trace loss, but not all of it.",
+                                "next":  "continue"
+                            },
+                            {
+                                "site":  "R3",
+                                "observation":  "f1/ladder/02_rim_bead R3 unpaired_cells stays 112 after the matching fix. f1/grown/rim_bead_skin stays unpaired_cells=0 (R4 ClassificationParity conflict unchanged). The float cover now reports 6 UnmatchedExit residuals on ladder/02, all trace-derived; no fallback end added one.",
+                                "meaning":  "the matching is NOT the cause of the 112 unpaired 1-cells; the identity split is in the float cover\u0027s canonical_cell_identity LOCAL-on-authored-edge arm, which Stage 2 instruments.",
+                                "next":  "Stage 2 (not started)"
+                            }
+                        ],
+    "r3_spokes":  {
+                      "file":  "loop/geomap/pathfix1/spokes.csv",
+                      "rows":  29,
+                      "bins":  {
+                                   "REJECTED_EDGE_TEST":  26,
+                                   "PARTNER_CHANGE":  3
+                               }
+                  },
+    "registry":  {
+                     "repscan_check_before_plant":  "passes: 1376 items, 549 geometric, all tagged; contracts and ratchets hold",
+                     "planted_site":  "cover_term.rs planted_unannotated_site(value.unwrap_or(false)) -\u003e FAIL new site R2-semantic-default ... 1 \u003e baseline 0 and boolean census ratchet exceeded cover_term.rs 1 \u003e 0",
+                     "repscan_check_after_removal":  "passes",
+                     "counts":  {
+                                    "vendor/truck/truck-shapeops/src/boolean/float_cover.rs R2-silent-loss":  {
+                                                                                                                  "old":  11,
+                                                                                                                  "new":  10
+                                                                                                              }
+                                },
+                     "commands_run":  [
+                                          "--check",
+                                          "--write-counts",
+                                          "--emit-dataflow",
+                                          "--emit-boolean-census",
+                                          "--emit loop/registry/registry.json"
+                                      ]
+                 },
+    "changed_test_pins":  [
+
+                          ],
+    "notes":  [
+                  "No Certified-count test pin was changed: Stage R and REWORK 1 add tests but change no pin.",
+                  "loop/geomap/pathfix1/sites.csv carries the Stage R and REWORK 1 dispositions only; the Stage 0-4 listed sites are not dispositioned because those stages were not started.",
+                  "spokes.csv records all 29 measured unmatched exits; 26 are the flag-bearing spokes and 3 are the PARTNER_CHANGE remainder.",
+                  "The two tests attempt 2 reported failing also fail at the base integration 9e26208b; see rework_1.item_4.reported_failing_tests."
+              ],
+    "stage0":  {
+                   "scope":  "deny-by-default over vendor/truck/truck-shapeops/src/boolean/** and truck123d/src/realize/**; a file is excluded only by a [[boolean_exclude]] entry with a reason",
+                   "let_else_loss":  "name filter removed; a pipeline-loop continue/return let-else is a loss whatever the callee is called",
+                   "rules":  [
+                                 "R2-certificate-literal",
+                                 "R2-identity-fallback",
+                                 "R2-if-let-drop",
+                                 "R2-computed-drop",
+                                 "R2-prose-classify",
+                                 "R2-empty-justification"
+                             ],
+                   "fixtures":  "tools/repscan/src/dataflow.rs tests: each new rule has a failing fixture and a quiet control",
+                   "new_sites_file":  "loop/geomap/pathfix1/new_sites.csv",
+                   "new_sites_count":  219,
+                   "new_sites_by_rule":  {
+                                             "R2-certificate-literal":  11,
+                                             "R2-computed-drop":  1,
+                                             "R2-empty-justification":  5,
+                                             "R2-f":  4,
+                                             "R2-identity-fallback":  7,
+                                             "R2-if-let-drop":  71,
+                                             "R2-prose-classify":  15,
+                                             "R2-silent-loss":  105
+                                         },
+                   "note":  "not baselined: these are the work list for Stages 1-4"
+               }
 }
