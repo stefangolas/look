@@ -14,3 +14,6 @@ f1/ladder/15_hoop,R3-split,,,,ClassificationParity,0
 f1/loft_cut_pair,R3-split,,,,ClassificationParity,0
 f1/mono_downstream/wb_upper_aft,passed_R4,143,192,418122.71481155796,constructed,0
 f1/track_rod_left,R3-split,,,,ClassificationParity,463
+f1/monocoque,passed_R4,3570,18038,607077601.6857116,constructed,
+f1/mono_downstream/blister,passed_R4,332,612,14119001.513454491,constructed,
+f1/mono_downstream/headrest_shoulder,passed_R4,248,444,8688406.56165073,constructed,
