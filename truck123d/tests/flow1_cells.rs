@@ -3451,6 +3451,301 @@ fn determinism_check() -> Result<Value, String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// CAP-1 Stage 0b: the chorded rim edges of the ear-clipped caps.
+// ---------------------------------------------------------------------------
+
+/// The F1 fixture files whose caps Stage 0b measures.
+const CAP1_FIXTURES: [&str; 24] = [
+    "engine_cover_core.json",
+    "engine_cover_sheets.json",
+    "engine_cover_sill_trimmed.json",
+    "loft_cut_pair.json",
+    "mono_cavity.json",
+    "mono_skin.json",
+    "track_rod_left.json",
+    "mono_downstream/blister.json",
+    "mono_downstream/headrest_shoulder.json",
+    "mono_downstream/headrest_shoulder_mirror.json",
+    "mono_downstream/hoop.json",
+    "mono_downstream/hoop_stay.json",
+    "mono_downstream/hoop_stay_mirror.json",
+    "mono_downstream/rack.json",
+    "mono_downstream/rack_mirror.json",
+    "mono_downstream/rim_bead.json",
+    "mono_downstream/wb_lower_aft.json",
+    "mono_downstream/wb_lower_aft_mirror.json",
+    "mono_downstream/wb_lower_fwd.json",
+    "mono_downstream/wb_lower_fwd_mirror.json",
+    "mono_downstream/wb_upper_aft.json",
+    "mono_downstream/wb_upper_aft_mirror.json",
+    "mono_downstream/wb_upper_fwd.json",
+    "mono_downstream/wb_upper_fwd_mirror.json",
+];
+
+/// Whether one loop parameter is the named chart corner.
+fn cap_corner_uv(uv: [f64; 2], target: [f64; 2]) -> bool {
+    (uv[0] - target[0]).abs() <= 1.0e-9 && (uv[1] - target[1]).abs() <= 1.0e-9
+}
+
+/// The `(face, [a, b, c])` cap triangles of one leaf. The chart corners are
+/// read from the face's own loop parameters: `a` is `(0,0)`, `b` is `(1,0)`
+/// and `c` is `(1,1)`, so the `a -> b` (v = 0) and `c -> a` (diagonal) slots
+/// are the two the current chart can pass as straight chords.
+fn cap_triangles(leaf: &LeafSolid) -> Vec<(u32, [usize; 3])> {
+    let mut out = Vec::new();
+    for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
+        if face.loop_().len() != 3 {
+            continue;
+        }
+        let Some(net) = face.net() else {
+            continue;
+        };
+        let uvs = net.loop_uv();
+        if uvs.len() != 3 {
+            continue;
+        }
+        let mut a = None;
+        let mut b = None;
+        let mut c = None;
+        for (slot, uv) in uvs.iter().enumerate() {
+            let vertex = face.loop_()[slot];
+            if cap_corner_uv(*uv, [0.0, 0.0]) {
+                a = Some(vertex);
+            } else if cap_corner_uv(*uv, [1.0, 0.0]) {
+                b = Some(vertex);
+            } else if cap_corner_uv(*uv, [1.0, 1.0]) {
+                c = Some(vertex);
+            }
+        }
+        if let (Some(a), Some(b), Some(c)) = (a, b, c) {
+            out.push((face_index as u32, [a, b, c]));
+        }
+    }
+    out
+}
+
+/// The four-sided band face sharing `edge` with the cap triangle `cap_face`.
+/// A rim edge is shared with a band; an ear-clip interior diagonal is shared
+/// by two cap triangles instead.
+fn rim_band_face(
+    leaf: &LeafSolid,
+    map: &BTreeMap<(usize, usize), Vec<u32>>,
+    cap_face: u32,
+    edge: (usize, usize),
+) -> Option<u32> {
+    let key = if edge.0 <= edge.1 {
+        edge
+    } else {
+        (edge.1, edge.0)
+    };
+    map.get(&key)?.iter().copied().find(|face| {
+        *face != cap_face
+            && leaf
+                .boundary()
+                .faces()
+                .get(*face as usize)
+                .is_some_and(|record| record.loop_().len() == 4)
+    })
+}
+
+/// The measured sag of the authored curve on `edge` over its straight chord,
+/// sampled from the adjacent band face's exact rational net. The band net's
+/// ring direction is a parameter edge, so evaluating the surface along that
+/// parameter edge reproduces the authored curve.
+fn edge_chord_sag(leaf: &LeafSolid, band_face: u32, edge: (usize, usize)) -> Option<f64> {
+    let record = leaf.boundary().faces().get(band_face as usize)?;
+    let net = record.net()?;
+    let loop_ = record.loop_();
+    let uvs = net.loop_uv();
+    if uvs.len() != loop_.len() {
+        return None;
+    }
+    let surface = pathfix_face_surface(leaf, band_face)?;
+    let verts = leaf.boundary().vertices();
+    let (lo, hi) = if edge.0 <= edge.1 {
+        edge
+    } else {
+        (edge.1, edge.0)
+    };
+    let pa = *verts.get(lo)?;
+    let pb = *verts.get(hi)?;
+    for slot in 0..loop_.len() {
+        let p = loop_[slot];
+        let q = loop_[(slot + 1) % loop_.len()];
+        if !((p == lo && q == hi) || (p == hi && q == lo)) {
+            continue;
+        }
+        let uv0 = uvs[slot];
+        let uv1 = uvs[(slot + 1) % uvs.len()];
+        let mut sag = 0.0f64;
+        for k in 0..=32usize {
+            let t = k as f64 / 32.0;
+            let uv = [
+                uv0[0] + t * (uv1[0] - uv0[0]),
+                uv0[1] + t * (uv1[1] - uv0[1]),
+            ];
+            let point = surface.subs(uv[0], uv[1]);
+            let distance = pathfix_model_segment_distance([point.x, point.y, point.z], pa, pb);
+            sag = sag.max(distance);
+        }
+        return sag.is_finite().then_some(sag);
+    }
+    None
+}
+
+/// One cap's `end` index inside its leaf: the caps are split in two by the
+/// midpoint of their centroids along the axis they spread over most.
+fn cap_end_labels(leaf: &LeafSolid, caps: &[(u32, [usize; 3])]) -> BTreeMap<u32, u32> {
+    let verts = leaf.boundary().vertices();
+    let centroids: Vec<(u32, [f64; 3])> = caps
+        .iter()
+        .filter_map(|(face, [a, b, c])| {
+            let pa = verts.get(*a)?;
+            let pb = verts.get(*b)?;
+            let pc = verts.get(*c)?;
+            Some((
+                *face,
+                [
+                    (pa[0] + pb[0] + pc[0]) / 3.0,
+                    (pa[1] + pb[1] + pc[1]) / 3.0,
+                    (pa[2] + pb[2] + pc[2]) / 3.0,
+                ],
+            ))
+        })
+        .collect();
+    let mut labels = BTreeMap::new();
+    if centroids.is_empty() {
+        return labels;
+    }
+    let mut axis = 0usize;
+    let mut best_spread = f64::NEG_INFINITY;
+    for candidate in 0..3 {
+        let low = centroids
+            .iter()
+            .map(|(_, point)| point[candidate])
+            .fold(f64::INFINITY, f64::min);
+        let high = centroids
+            .iter()
+            .map(|(_, point)| point[candidate])
+            .fold(f64::NEG_INFINITY, f64::max);
+        if high - low > best_spread {
+            best_spread = high - low;
+            axis = candidate;
+        }
+    }
+    let low = centroids
+        .iter()
+        .map(|(_, point)| point[axis])
+        .fold(f64::INFINITY, f64::min);
+    let high = centroids
+        .iter()
+        .map(|(_, point)| point[axis])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let threshold = 0.5 * (low + high);
+    for (face, point) in centroids {
+        labels.insert(face, if point[axis] < threshold { 0 } else { 1 });
+    }
+    labels
+}
+
+/// Every leaf of a tree, peeling an assembly's compound members (an operation
+/// row is already an `Op` that `collect_uninterned` walks).
+fn cap1_leaves(csg: &Csg) -> Result<Vec<LeafSolid>, String> {
+    fn walk(csg: &Csg, out: &mut Vec<LeafSolid>) -> Result<(), String> {
+        match csg {
+            Csg::Compound { members, .. } => {
+                for member in members {
+                    walk(member, out)?;
+                }
+                Ok(())
+            }
+            _ => collect_uninterned(csg, out),
+        }
+    }
+    let mut raw = Vec::new();
+    walk(csg, &mut raw)?;
+    Ok(intern(raw))
+}
+
+/// One chorded-rim record: `(leaf, end, a, b, sag)` for a rim edge in the
+/// `a -> b` or `c -> a` slot of an ear-clipped cap.
+fn chorded_rim_records(leaves: &[LeafSolid]) -> Vec<(usize, u32, usize, usize, f64)> {
+    let mut out = Vec::new();
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        let map = authored_edges(leaf);
+        let caps = cap_triangles(leaf);
+        let ends = cap_end_labels(leaf, &caps);
+        for (cap_face, [a, b, c]) in &caps {
+            let end = ends.get(cap_face).copied().unwrap_or(0);
+            for (p, q) in [(*a, *b), (*c, *a)] {
+                let Some(band) = rim_band_face(leaf, &map, *cap_face, (p, q)) else {
+                    continue;
+                };
+                let Some(sag) = edge_chord_sag(leaf, band, (p, q)) else {
+                    continue;
+                };
+                out.push((leaf_index, end, p, q, sag));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "measurement tier: writes loop/geomap/cap1/chorded_rim.csv"]
+fn cap1_chorded_rim_measure() {
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("loop/geomap/cap1");
+    std::fs::create_dir_all(&directory).expect("the cap1 geomap directory");
+    let mut text = String::from("fixture,loft,end,a,b,sag\n");
+    for name in CAP1_FIXTURES {
+        let tree = fixture(name);
+        let csg = csg::normalize_tree(&tree).expect("the fixture normalizes");
+        let leaves = cap1_leaves(&csg).expect("the fixture reaches R1");
+        let records = chorded_rim_records(&leaves);
+        for (leaf, end, a, b, sag) in &records {
+            text.push_str(&format!("{name},{leaf},{end},{a},{b},{sag:.17e}\n"));
+        }
+        eprintln!(
+            "CAP-1 chorded rim fixture {name}: leaves={} chorded={}",
+            leaves.len(),
+            records.len()
+        );
+    }
+    let path = directory.join("chorded_rim.csv");
+    std::fs::write(&path, &text).expect("the chorded-rim measurement writes");
+    eprintln!("CAP-1 chorded rim wrote {}", path.display());
+
+    let mut rows = String::from("row,leaf,end,a,b,sag\n");
+    for name in [
+        "f1/grown/headrest_shoulder_skin",
+        "f1/ladder/02_rim_bead",
+        "f1/ladder/07_wb_upper_aft",
+        "f1/track_rod_left",
+    ] {
+        let spec = population()
+            .into_iter()
+            .find(|spec| spec.name == name)
+            .expect("the target row is in the population");
+        let csg = csg::normalize_tree(&spec.tree).expect("the target row normalizes");
+        let leaves = cap1_leaves(&csg).expect("the target row reaches R1");
+        let records = chorded_rim_records(&leaves);
+        for (leaf, end, a, b, sag) in &records {
+            rows.push_str(&format!("{name},{leaf},{end},{a},{b},{sag:.17e}\n"));
+        }
+        eprintln!(
+            "CAP-1 chorded rim row {name}: leaves={} chorded={}",
+            leaves.len(),
+            records.len()
+        );
+    }
+    let row_path = directory.join("chorded_row_edges.csv");
+    std::fs::write(&row_path, &rows).expect("the chorded-row measurement writes");
+    eprintln!("CAP-1 chorded rows wrote {}", row_path.display());
+}
+
 #[test]
 #[ignore = "measurement tier: emits loop/geomap/flow1"]
 fn flow1_measure() {
