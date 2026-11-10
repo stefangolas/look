@@ -1,0 +1,9 @@
+row,kind,before_measure_unpaired,before_crossings,before_on_chorded_rim,before_on_chorded_rim_small_sag,before_at_hub_only,before_elsewhere,before_max_valence,after_measure_unpaired,after_crossings,after_on_chorded_rim,after_on_chorded_rim_small_sag,after_at_hub_only,after_elsewhere,after_max_valence
+f1/grown/headrest_shoulder_skin,target,59,29,0,0,29,0,28,0,0,0,0,0,0,0
+f1/ladder/02_rim_bead,target,112,55,0,0,52,3,28,54,26,0,0,26,0,10
+f1/ladder/07_wb_upper_aft,target,451,258,2,0,214,42,28,0,0,0,0,0,0,0
+f1/track_rod_left,target,463,295,0,0,198,97,26,238,149,0,0,50,99,12
+f1/ladder/00_cut,control,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+f1/ladder/01_blister,control,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+f1/grown/blister_skin,control,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+f1/mono_downstream/wb_upper_aft,control,0,0,0,0,0,0,0,0,0,0,0,0,0,0

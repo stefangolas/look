@@ -3714,7 +3714,13 @@ fn cap1_chorded_rim_measure() {
             records.len()
         );
     }
-    let path = directory.join("chorded_rim.csv");
+    let tag = std::env::var("CAP1_TAG").unwrap_or_default();
+    let suffix = if tag.is_empty() {
+        String::new()
+    } else {
+        format!("_{tag}")
+    };
+    let path = directory.join(format!("chorded_rim{suffix}.csv"));
     std::fs::write(&path, &text).expect("the chorded-rim measurement writes");
     eprintln!("CAP-1 chorded rim wrote {}", path.display());
 
@@ -3741,9 +3747,76 @@ fn cap1_chorded_rim_measure() {
             records.len()
         );
     }
-    let row_path = directory.join("chorded_row_edges.csv");
+    let row_path = directory.join(format!("chorded_row_edges{suffix}.csv"));
     std::fs::write(&row_path, &rows).expect("the chorded-row measurement writes");
     eprintln!("CAP-1 chorded rows wrote {}", row_path.display());
+}
+
+#[test]
+#[ignore = "measurement tier: writes loop/geomap/cap1/local_crossings__<tag>__<row>.csv"]
+fn cap1_local_crossings_measure() {
+    let name = std::env::var("PATHFIX_ROW")
+        .or_else(|_| std::env::var("CAP1_ROW"))
+        .expect("CAP-1 local crossings needs PATHFIX_ROW or CAP1_ROW");
+    let tag = std::env::var("CAP1_TAG").unwrap_or_default();
+    let suffix = if tag.is_empty() {
+        String::new()
+    } else {
+        format!("_{tag}")
+    };
+    let spec = population()
+        .into_iter()
+        .find(|spec| spec.name == name)
+        .expect("the row is in the population");
+    let csg = csg::normalize_tree(&spec.tree).expect("the row normalizes");
+    let run = run_csg_with_trace(&csg, false, false).expect("the row reaches R1");
+    let row = measure_run(spec.name, &run);
+    let contacts = run.contacts.as_ref().expect("the row reaches R2");
+    let text = pathfix_local_crossings_csv(&row.unpaired, &run.leaves, contacts);
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("loop/geomap/cap1");
+    std::fs::create_dir_all(&directory).expect("the cap1 geomap directory");
+    let path = directory.join(format!(
+        "local_crossings__{tag}__{}.csv",
+        name.replace('/', "__")
+    ));
+    std::fs::write(&path, &text).expect("the local-crossings measurement writes");
+
+    let faces: usize = run.leaves.iter().map(|leaf| leaf.boundary().faces().len()).sum();
+    let rows_path = directory.join(format!("rows{suffix}.csv"));
+    let fresh = !rows_path.exists();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&rows_path)
+        .expect("the cap1 row log opens");
+    use std::io::Write as _;
+    if fresh {
+        writeln!(
+            file,
+            "row,stage,leaves,faces,excluded,singular,graded,cells,unpaired"
+        )
+        .expect("the cap1 row header writes");
+    }
+    writeln!(
+        file,
+        "{name},{},{},{faces},{},{},{},{},{}",
+        row.stage,
+        row.leaves,
+        row.excluded_count,
+        row.singular_count,
+        row.graded_count,
+        row.cells.len(),
+        row.unpaired.len()
+    )
+    .expect("the cap1 row writes");
+    eprintln!(
+        "CAP-1 local crossings {name}: stage={} faces={faces} unpaired={} wrote {}",
+        row.stage,
+        row.unpaired.len(),
+        path.display()
+    );
 }
 
 #[test]

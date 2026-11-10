@@ -1,0 +1,85 @@
+{
+  "grade": "FloatDecided at best",
+  "outcome": "constructed",
+  "result": {
+    "bbox": [
+      [
+        -1980.0,
+        -396.30400345135536,
+        104.0
+      ],
+      [
+        700.0,
+        396.30400345135536,
+        697.912112695424
+      ]
+    ],
+    "degenerate_faces": 0,
+    "faces": 3646,
+    "faceted_volume": 613140002.7755215,
+    "triangles": 24458,
+    "vertices": 12231
+  },
+  "row": "f1/ladder/01_blister",
+  "schema": "sweep-row/1",
+  "stages": [
+    {
+      "outcome": "ok",
+      "stage": "R0-normalize",
+      "wall_ms": 2.6229999999999998
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 14.936
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 4.8145
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 1.4829999999999999
+    },
+    {
+      "outcome": "ok",
+      "stage": "R2-contact",
+      "wall_ms": 11325.6333
+    },
+    {
+      "outcome": "ok",
+      "stage": "R3-split",
+      "wall_ms": 11131.2332
+    },
+    {
+      "outcome": "ok",
+      "stage": "R4-classify",
+      "wall_ms": 18.7805
+    },
+    {
+      "outcome": "ok",
+      "stage": "R5-select",
+      "wall_ms": 0.097
+    },
+    {
+      "outcome": "ok",
+      "stage": "R6-assemble",
+      "wall_ms": 6283.5223
+    },
+    {
+      "outcome": "ok",
+      "stage": "R7-observe",
+      "wall_ms": 0.36010000000000003
+    },
+    {
+      "outcome": "ok",
+      "stage": "R8-tessellate",
+      "wall_ms": 0.0185
+    }
+  ],
+  "v6_check": null,
+  "wall_seconds": 28.7898975,
+  "witness": "G-WIT cover.anchor_reused=6 dcel.bridge_skipped=448 dcel.nearest_boundary_search=448 dcel.unbounded_face_seed=232 r4.float_seed.accepted=1 r4.float_seed.attempts=1 trace.root_tau_dedup=7832 margin cover.find_dcel_vertex=[18914,0,0,2209133] min_cliff=1.000000e0 margin cover.seed_corner=[4,0,7,125] min_cliff=1.000000e0 margin dcel.merge_margin=[18690,0,0,2180648] min_cliff=1.000000e0 margin dcel.vertex_index=[55366,0,0,6496597] min_cliff=1.000000e0 margin trace.root_tau_dedup=[7832,0,0,0] min_cliff=9.999901e-1"
+}

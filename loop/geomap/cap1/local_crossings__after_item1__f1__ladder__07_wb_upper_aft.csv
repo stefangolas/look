@@ -1,0 +1,1 @@
+model_x,model_y,model_z,nearest_authored_edge,edge_distance,created_by,arc_faces,arc_start_stop,search_tested,candidate,reject_test,root_gap,root_edge_parameter,root_distance,viewing_face,partner_face,identity_arm,nearest_seed_gap,same_edge_seed_gap,bin,arc_angle_deg,hub_distance,spoke_hub,leaf,valence_lo,valence_hi,edge_face_sizes,viewing_face_size
