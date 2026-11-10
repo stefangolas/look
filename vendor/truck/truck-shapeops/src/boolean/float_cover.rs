@@ -29,8 +29,8 @@ use super::nassemble::{
     SHARED_ID_BASE,
 };
 use crate::face_arrangement::{
-    assemble_float_owned, dcel_dup_id_total, lift_float_leaves, ArcDraft, FaceArrangementRefusal,
-    POINT_TOL,
+    assemble_float_owned, assemble_float_owned_in, dcel_dup_id_total, lift_float_leaves, ArcDraft,
+    FaceArrangementRefusal, POINT_TOL,
 };
 use truck_base::cgmath64::{InnerSpace, Point3, Vector4};
 use truck_epistemics::{P2Grade, Policy};
@@ -2611,7 +2611,13 @@ pub fn float_cover(
             });
             continue;
         }
-        match assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) {
+        // COVER-DOMAIN: the arrangement is built on the face's own trim
+        // polygon (the same domain the trace marched in), not the unit box.
+        let boundary: Vec<[f64; 2]> = face_trim(leaf_solid, FaceRef::new(leaf, face))
+            .map(|trim| trim.polygon)
+            .unwrap_or_default();
+        let ring = crate::face_arrangement::boundary_ring([[0.0, 0.0], [1.0, 1.0]], &boundary);
+        match assemble_float_owned_in([[0.0, 0.0], [1.0, 1.0]], &boundary, arcs, arc_keys) {
             Ok(certificate) => {
                 report.arrangements_built += 1;
                 let bounded = certificate
@@ -2644,12 +2650,7 @@ pub fn float_cover(
                     .dcel
                     .vertices
                     .iter()
-                    .map(|uv| {
-                        uv[0].abs() <= POINT_TOL
-                            || (1.0 - uv[0]).abs() <= POINT_TOL
-                            || uv[1].abs() <= POINT_TOL
-                            || (1.0 - uv[1]).abs() <= POINT_TOL
-                    })
+                    .map(|uv| crate::face_arrangement::on_boundary(*uv, &ring, POINT_TOL))
                     .collect();
                 let face_seeds: BTreeMap<Vec<usize>, [f64; 3]> = patch
                     .as_ref()

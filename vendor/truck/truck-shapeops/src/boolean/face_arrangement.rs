@@ -304,6 +304,9 @@ pub struct PlanarDcel {
 pub struct FaceArrangementCertificate {
     /// The face-domain square `[lo, hi]`.
     pub domain: [Point2; 2],
+    /// The closed outer boundary ring the DCEL was built on: the face's trim
+    /// polygon, or the four corners of `domain` ([`boundary_ring`]).
+    pub boundary: Vec<Point2>,
     /// The projected rows of the landed 4D cover.
     pub preimages: Vec<FacePreimage>,
     /// The projected intersection arcs.
@@ -1026,8 +1029,8 @@ pub fn lift_float_leaves(
                 // both endpoints are on the domain boundary. A bridge to a
                 // tolerance-joined vertex is not a face-boundary edge.
                 None => {
-                    on_boundary(entry.from_uv, [[0.0, 0.0], [1.0, 1.0]], POINT_TOL)
-                        && on_boundary(entry.to_uv, [[0.0, 0.0], [1.0, 1.0]], POINT_TOL)
+                    on_boundary(entry.from_uv, &certificate.boundary, POINT_TOL)
+                        && on_boundary(entry.to_uv, &certificate.boundary, POINT_TOL)
                 }
             };
             if !certified_edge {
@@ -1670,7 +1673,7 @@ fn projected_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
 pub fn assemble(
     input: ArrangementInput,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
-    assemble_rows(input, None)
+    assemble_rows(input, None, &[])
 }
 
 /// @rep(entity=Arc, form=float_arrangement_with_ids, role=authoritative)
@@ -1679,6 +1682,18 @@ pub fn assemble(
 /// counter can be read from the vertices the arcs actually carry.
 pub fn assemble_float_owned(
     domain: [Point2; 2],
+    arcs: Vec<ArcDraft>,
+    arc_keys: Vec<Vec<u64>>,
+) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
+    assemble_float_owned_in(domain, &[], arcs, arc_keys)
+}
+
+/// [`assemble_float_owned`] over the face's own outer boundary: `boundary` is
+/// the face's trim polygon in `(u, v)` (at least three corners), and an empty
+/// slice means the domain box. See [`boundary_ring`].
+pub fn assemble_float_owned_in(
+    domain: [Point2; 2],
+    boundary: &[Point2],
     arcs: Vec<ArcDraft>,
     arc_keys: Vec<Vec<u64>>,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
@@ -1691,6 +1706,7 @@ pub fn assemble_float_owned(
             incidence: None,
         },
         Some(arc_keys),
+        boundary,
     )
 }
 
@@ -1698,6 +1714,7 @@ pub fn assemble_float_owned(
 fn assemble_rows(
     input: ArrangementInput,
     arc_keys: Option<Vec<Vec<u64>>>,
+    boundary: &[Point2],
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
     let domain = input.domain;
     if !(domain[0][0].is_finite()
@@ -1813,13 +1830,14 @@ fn assemble_rows(
         }
     }
 
-    let mut dcel = build_dcel(&arcs, domain);
+    let mut dcel = build_dcel(&arcs, domain, boundary);
     let (certified_face_count, hole_face_count) =
         assign_face_preimages(&mut dcel, &input.preimages, &holes);
     let sign_conflicts = assign_signatures(&mut dcel, &arcs);
 
     let mut certificate = FaceArrangementCertificate {
         domain,
+        boundary: boundary_ring(domain, boundary),
         preimages: input.preimages,
         arcs,
         crossings,
@@ -2064,13 +2082,20 @@ struct HalfDart {
     next: usize,
 }
 
-fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
+fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2]) -> PlanarDcel {
     let mut segments: Vec<RawSegment> = Vec::new();
-    let [lo, hi] = domain;
-    let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
-    for index in 0..4 {
-        let a = corners[index];
-        let b = corners[(index + 1) % 4];
+    let ring = boundary_ring(domain, boundary);
+    let corner_count = ring.len();
+    // Arc ends that lie on the outer ring. Each one is inserted as a split of
+    // the ring segment it lies on (below), not left to the segment
+    // intersection test: on a side that is not axis-aligned (a cap
+    // triangle's diagonal `u = v`) an end exactly on the side can round to a
+    // parameter just outside `[0, 1]` and be missed, leaving the arc a slit.
+    let mut ring_ends: Vec<Point2> = Vec::new();
+    for (index, &a) in ring.iter().enumerate() {
+        let Some(&b) = ring.get((index + 1) % corner_count) else {
+            continue;
+        };
         segments.push(RawSegment {
             a,
             b,
@@ -2104,10 +2129,11 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
         };
         let tolerance = arc.tube_radius.max(POINT_TOL);
         for endpoint in [first, last] {
-            if on_boundary(endpoint, domain, POINT_TOL) {
+            if on_boundary(endpoint, &ring, POINT_TOL) {
+                ring_ends.push(endpoint);
                 continue;
             }
-            let target = nearest_boundary_point(endpoint, domain);
+            let target = nearest_boundary_point(endpoint, &ring);
             let distance =
                 ((target[0] - endpoint[0]).powi(2) + (target[1] - endpoint[1]).powi(2)).sqrt();
             if distance > tolerance {
@@ -2131,6 +2157,25 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
         .iter()
         .map(|segment| vec![(0.0, segment.a), (1.0, segment.b)])
         .collect();
+    for &end in &ring_ends {
+        for index in 0..corner_count {
+            let Some(segment) = segments.get(index).copied() else {
+                continue;
+            };
+            let foot = closest_on_segment(end, segment.a, segment.b);
+            let offset = sub(foot, end);
+            if dot2(offset, offset).sqrt() > POINT_TOL {
+                continue;
+            }
+            if let (Some(parameter), Some(list)) = (
+                segment_parameter(segment.a, segment.b, end),
+                splits.get_mut(index),
+            ) {
+                list.push((parameter, end));
+                crate::boolean::witness::event("dcel", "ring_end_inserted"); // @witness(dcel.ring_end_inserted)
+            }
+        }
+    }
     for first in 0..segments.len() {
         for second in (first + 1)..segments.len() {
             let left = segments[first];
@@ -2468,32 +2513,61 @@ fn vertex_index(vertices: &[Point2], point: Point2) -> Option<usize> {
     best.map(|(index, _)| index)
 }
 
-fn on_boundary(point: Point2, domain: [Point2; 2], tolerance: f64) -> bool {
-    (point[0] - domain[0][0]).abs() <= tolerance
-        || (point[0] - domain[1][0]).abs() <= tolerance
-        || (point[1] - domain[0][1]).abs() <= tolerance
-        || (point[1] - domain[1][1]).abs() <= tolerance
+/// The closed outer boundary ring of a face arrangement: the face's own trim
+/// polygon when it has one, otherwise the four corners of the domain box.
+///
+/// COVER-DOMAIN (2026-11-10 audit): the arrangement of a face must be built on
+/// the face's real domain. Built on the box, a face whose trim is not the box
+/// (a loft cap triangle `[(0,0), (1,0), (1,1)]`) has no edge on its own
+/// `c -> a` side: its cells run to the box corner `(0, 1)`, which carries no
+/// authored identity, and the face uses `c -> (0,1) -> a` where its neighbour
+/// uses `c -> a`, two unpaired 1-cells per crossed face at R3.
+pub fn boundary_ring(domain: [Point2; 2], boundary: &[Point2]) -> Vec<Point2> {
+    if boundary.len() >= 3 {
+        return boundary.to_vec();
+    }
+    let [lo, hi] = domain;
+    vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]
 }
 
-fn nearest_boundary_point(point: Point2, domain: [Point2; 2]) -> Point2 {
-    crate::boolean::witness::event("dcel", "nearest_boundary_search"); // @witness(dcel.nearest_boundary_search)
-    let [lo, hi] = domain;
-    let candidates = [
-        [lo[0], point[1]],
-        [hi[0], point[1]],
-        [point[0], lo[1]],
-        [point[0], hi[1]],
-    ];
-    let mut best = candidates[0];
-    let mut best_distance = f64::INFINITY;
-    for candidate in candidates {
-        let distance = (candidate[0] - point[0]).powi(2) + (candidate[1] - point[1]).powi(2);
-        if distance < best_distance {
-            best_distance = distance;
-            best = candidate;
+/// The closest point to `point` on the segment `a -> b`.
+fn closest_on_segment(point: Point2, a: Point2, b: Point2) -> Point2 {
+    let direction = sub(b, a);
+    let length_squared = dot2(direction, direction);
+    if length_squared == 0.0 {
+        return a;
+    }
+    let parameter = (dot2(sub(point, a), direction) / length_squared).clamp(0.0, 1.0);
+    add(a, scale(direction, parameter))
+}
+
+/// The distance from `point` to the closed ring's nearest edge, with that
+/// nearest boundary point.
+fn ring_nearest(point: Point2, ring: &[Point2]) -> (f64, Point2) {
+    let mut best = (f64::INFINITY, point);
+    let count = ring.len();
+    for (index, &a) in ring.iter().enumerate() {
+        let Some(&b) = ring.get((index + 1) % count) else {
+            continue;
+        };
+        let candidate = closest_on_segment(point, a, b);
+        let offset = sub(candidate, point);
+        let distance = dot2(offset, offset).sqrt();
+        if distance < best.0 {
+            best = (distance, candidate);
         }
     }
     best
+}
+
+/// Whether `point` lies on the ring's boundary within `tolerance`.
+pub fn on_boundary(point: Point2, ring: &[Point2], tolerance: f64) -> bool {
+    ring_nearest(point, ring).0 <= tolerance
+}
+
+fn nearest_boundary_point(point: Point2, ring: &[Point2]) -> Point2 {
+    crate::boolean::witness::event("dcel", "nearest_boundary_search"); // @witness(dcel.nearest_boundary_search)
+    ring_nearest(point, ring).1
 }
 
 fn cycle_points(cycle: &[usize], vertices: &[Point2]) -> Vec<Point2> {
@@ -2772,6 +2846,76 @@ mod tests {
         }
     }
 
+    /// COVER-DOMAIN: an arc crossing a triangular face `[(0,0), (1,0), (1,1)]`
+    /// from its diagonal `c -> a` to its `a -> b` side splits the triangle into
+    /// two cells whose vertices are only the triangle's corners and the arc's
+    /// two ends. On the unit box the same arc left a cell through the box
+    /// corner `(0, 1)`, which is not a corner of the face.
+    #[test]
+    fn a_triangular_face_arrangement_uses_its_own_trim_not_the_box() {
+        let triangle = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]; // H-3: unit fixture triangle
+        let arc = make_arc(0, vec![[0.5, 0.5], [0.6, 0.3], [0.7, 0.0]]); // H-3: unit fixture arc
+        let boxed = build_dcel(&[arc.clone()], [[0.0, 0.0], [1.0, 1.0]], &[]);
+        assert!(
+            boxed.vertices.iter().any(|v| *v == [0.0, 1.0]),
+            "the box arrangement carries the (0,1) corner the triangle does not have"
+        );
+        let dcel = build_dcel(&[arc], [[0.0, 0.0], [1.0, 1.0]], &triangle);
+        assert!(
+            !dcel.vertices.iter().any(|v| *v == [0.0, 1.0]),
+            "the trim arrangement has no (0,1) vertex: {:?}",
+            dcel.vertices
+        );
+        let allowed = [
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [1.0, 1.0],
+            [0.5, 0.5],
+            [0.6, 0.3],
+            [0.7, 0.0],
+        ];
+        let bounded: Vec<&DcelFace> = dcel.faces.iter().filter(|face| face.bounded).collect();
+        assert_eq!(
+            bounded.len(),
+            2,
+            "the arc splits the triangle into two cells"
+        );
+        let mut area = 0.0;
+        for face in &bounded {
+            for &vertex in &face.cycle {
+                let point = dcel.vertices[vertex];
+                assert!(allowed.contains(&point), "unexpected cell vertex {point:?}");
+            }
+            area += polygon_area(&cycle_points(&face.cycle, &dcel.vertices));
+        }
+        assert!(
+            (area - 0.5).abs() < 1.0e-12,
+            "the cells tile the triangle, area {area}"
+        ); // H-3: unit fixture area
+    }
+
+    /// COVER-DOMAIN: an arc that ends exactly on a cap triangle's diagonal
+    /// splits the diagonal there. The coordinates are the real ones from
+    /// `f1/grown/headrest_shoulder_skin` face `1:198` (seed S29): the segment
+    /// intersection test rounds this end just outside the diagonal segment, so
+    /// the arc stayed a slit and the face had one cell.
+    #[test]
+    fn an_arc_ending_exactly_on_a_diagonal_side_splits_that_side() {
+        let triangle = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]; // H-3: unit fixture triangle
+        let arc = make_arc(
+            0,
+            vec![
+                [0.6376658354242559, 0.0],
+                [0.5428161660810237, 0.17465051656791683],
+                [0.39970090948252746, 0.39339233449713823],
+                [0.39706441128777703, 0.39706441128777703],
+            ],
+        ); // H-3: real fixture uv
+        let dcel = build_dcel(&[arc], [[0.0, 0.0], [1.0, 1.0]], &triangle);
+        let bounded = dcel.faces.iter().filter(|face| face.bounded).count();
+        assert_eq!(bounded, 2, "the arc splits the triangle: {:?}", dcel.faces);
+    }
+
     fn degree(dcel: &PlanarDcel) -> Vec<usize> {
         let mut degree = vec![0usize; dcel.vertices.len()];
         for edge in &dcel.edges {
@@ -2794,7 +2938,7 @@ mod tests {
                 endpoint,
             ],
         );
-        let dcel = build_dcel(&[arc], domain);
+        let dcel = build_dcel(&[arc], domain, &[]);
         let near = dcel
             .vertices
             .iter()
@@ -2817,7 +2961,7 @@ mod tests {
         let domain = [[0.0, 0.0], [1.0, 1.0]]; // H-3: unit-square domain
         let horizontal = make_arc(0, vec![[0.2, 0.5], [0.8, 0.5]]); // H-3: crossing fixture
         let vertical = make_arc(1, vec![[0.5, 0.2], [0.5, 0.8]]); // H-3: crossing fixture
-        let dcel = build_dcel(&[horizontal, vertical], domain);
+        let dcel = build_dcel(&[horizontal, vertical], domain, &[]);
         let crossing = [0.5, 0.5]; // H-3: the shared crossing value
         let near: Vec<usize> = dcel
             .vertices
@@ -2869,7 +3013,7 @@ mod tests {
         // endpoint.
         let horizontal = make_arc(0, vec![[0.2, 0.5], [0.8, 0.5]]); // H-3: crossing fixture
         let vertical = make_arc(1, vec![[0.5, 0.2], [0.5, 0.8]]); // H-3: crossing fixture
-        let _ = build_dcel(&[horizontal, vertical], domain);
+        let _ = build_dcel(&[horizontal, vertical], domain, &[]);
 
         // One endpoint just inside a larger tube radius: a bridge is inserted.
         let mut bridged = make_arc(
@@ -2877,12 +3021,12 @@ mod tests {
             vec![[5.0e-7, 0.3], [0.5, 0.7]], // H-3: near-side bridge fixture
         );
         bridged.tube_radius = 1.0e-6; // H-3: bridge radius
-        let _ = build_dcel(&[bridged], domain);
+        let _ = build_dcel(&[bridged], domain, &[]);
 
         // One identity on two distant vertices: a duplicate identity.
         let mut duplicated = make_arc(3, vec![[0.2, 0.2], [0.8, 0.8]]); // H-3: distant fixture
         duplicated.ids = vec![7, 7];
-        let _ = build_dcel(&[duplicated], domain);
+        let _ = build_dcel(&[duplicated], domain, &[]);
 
         let after = crate::boolean::witness::snapshot();
         for what in ["bridge_skipped", "bridge_inserted", "dup_vertex_ids"] {
@@ -2908,7 +3052,7 @@ mod tests {
         // Control: an arc with no identities cannot create a duplicate identity.
         let duplicates = witness_count(&after, "dcel", "dup_vertex_ids");
         let clean = make_arc(4, vec![[0.3, 0.3], [0.7, 0.7]]); // H-3: identity-free fixture
-        let _ = build_dcel(&[clean], domain);
+        let _ = build_dcel(&[clean], domain, &[]);
         let control = crate::boolean::witness::snapshot();
         assert_eq!(
             witness_count(&control, "dcel", "dup_vertex_ids"),
