@@ -1,0 +1,3 @@
+control,test,observed_faces,observed_triangles,observed_faceted_volume,wall_s,matches_packet_control,log
+"f1/ladder/00_cut (real mono cut renders a faceted GLB)","render1_mono_glb::the_real_mono_cut_renders_a_faceted_glb",3570,18038,607077601.6857116,21.85,true,loop/geomap/pathfix1/control_render1.log
+"f1/ladder/01_blister","trace1::the_01_blister_row_measures",3646,24458,613140002.7755208,83.9,true,loop/geomap/pathfix1/control_trace1.log
