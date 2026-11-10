@@ -362,13 +362,13 @@ impl ExclusionClass {
     /// The class of one excluded cell, read from the landed R2 witness text.
     fn of_excluded(witness: &TraceFailure) -> Self {
         let detail = witness.detail();
-        if detail.contains("trace crosses the cell") {
+        if detail.contains("trace crosses the cell") { // @allow(R2-prose-classify): stable producer-owned detail vocabulary written by nary/contact; this is the vocabulary adapter, not free prose
             Self::TraceCrossed
-        } else if detail.contains("coincides with another input leaf") {
+        } else if detail.contains("coincides with another input leaf") { // @allow(R2-prose-classify): stable producer-owned detail vocabulary; the class label is its only reader
             Self::Coincident
-        } else if detail.contains("disconnected cover component") {
+        } else if detail.contains("disconnected cover component") { // @allow(R2-prose-classify): stable producer-owned detail vocabulary; the class label is its only reader
             Self::Disconnected
-        } else if detail.contains("singular") {
+        } else if detail.contains("singular") { // @allow(R2-prose-classify): stable producer-owned detail vocabulary; the class label is its only reader
             Self::Singular
         } else {
             Self::CarrierRefused

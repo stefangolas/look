@@ -1541,9 +1541,9 @@ fn trace_face_arcs(
         }
         let left_key = arc.pair.0;
         for key in [arc.pair.0, arc.pair.1] {
-            if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
-                if let Some(leaf) = leaves.get(key.0) {
-                    if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
+            if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) { // @allow(R2-if-let-drop): surface cache entry build is not a drop; the pair outcome carries the typed residual
+                if let Some(leaf) = leaves.get(key.0) { // @allow(R2-if-let-drop): the surface cache is optional; a missing leaf leaves the trace outcome typed
+                    if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) { // @allow(R2-if-let-drop): a non-rational face has no surface; the trace outcome carries the typed residual
                         slot.insert(face.surface);
                     }
                 }
@@ -1652,7 +1652,7 @@ fn trace_face_arcs(
             }
         }
         let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(left_points.len());
-        if let Some(surface) = surfaces.get(&left_key) {
+        if let Some(surface) = surfaces.get(&left_key) { // @allow(R2-if-let-drop): the surface cache is a lookup; a missing entry means no arc can be traced, recorded by the trace
             for uv in &left_points {
                 let point = surface.subs(uv[0], uv[1]);
                 canonical.push([point.x, point.y, point.z]);
@@ -3052,8 +3052,8 @@ pub fn slit_chains(
     let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
     let mut surfaces: BTreeMap<(usize, u32), NurbsSurface<Vector4>> = BTreeMap::new();
     for &(leaf, face) in &crossed {
-        if let Some(leaf_solid) = leaves.get(leaf) {
-            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) {
+        if let Some(leaf_solid) = leaves.get(leaf) { // @allow(R2-if-let-drop): read-only slit census; an absent leaf is not an observation
+            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) { // @allow(R2-if-let-drop): read-only slit census; a non-rational surface has no arc observation
                 surfaces.insert((leaf, face), face_surface.surface);
             }
         }
@@ -3158,7 +3158,7 @@ pub fn slit_chains(
             .map(|patch| {
                 let mut map: BTreeMap<[u64; 3], usize> = BTreeMap::new();
                 for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
-                    if let Ok(point) = patch.eval(uv[0], uv[1]) {
+                    if let Ok(point) = patch.eval(uv[0], uv[1]) { // @allow(R2-if-let-drop): read-only slit census; a failed surface eval is not an observation
                         map.entry(bits3(point)).or_insert(index);
                     }
                 }
@@ -3335,7 +3335,7 @@ pub fn slit_chains(
             }
             let mut partners: BTreeMap<(usize, u32), usize> = BTreeMap::new();
             for vertex in &vertices {
-                if let Some(keys) = partner_of_id.get(&vertex.id) {
+                if let Some(keys) = partner_of_id.get(&vertex.id) { // @allow(R2-if-let-drop): read-only slit census; an id with no partner has no partner observation
                     for key in keys {
                         *partners.entry(*key).or_insert(0) += 1;
                     }
@@ -3443,8 +3443,8 @@ pub fn slit_dcel_vertices(
     let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
     let mut surfaces: BTreeMap<(usize, u32), NurbsSurface<Vector4>> = BTreeMap::new();
     for &(leaf, face) in &crossed {
-        if let Some(leaf_solid) = leaves.get(leaf) {
-            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) {
+        if let Some(leaf_solid) = leaves.get(leaf) { // @allow(R2-if-let-drop): read-only DCEL census; an absent leaf yields no vertices observed
+            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) { // @allow(R2-if-let-drop): read-only DCEL census; a non-rational face yields no vertices observed
                 surfaces.insert((leaf, face), face_surface.surface);
             }
         }
@@ -3455,10 +3455,10 @@ pub fn slit_dcel_vertices(
     let mut out: Vec<SlitDcelVertex> = Vec::new();
     for &(leaf, face) in &crossed {
         let key = (leaf, face);
-        let Some(polylines) = face_arcs.get(&key) else {
+        let Some(polylines) = face_arcs.get(&key) else { // @allow(R2-silent-loss): read-only census; a face with no arcs has no DCEL vertices to observe
             continue;
         };
-        let Some(leaf_solid) = leaves.get(leaf) else {
+        let Some(leaf_solid) = leaves.get(leaf) else { // @allow(R2-silent-loss): read-only census; an absent leaf yields no vertices observed
             continue;
         };
         let reference = FaceRef::new(leaf, face);
@@ -3496,16 +3496,16 @@ pub fn slit_dcel_vertices(
         if arcs.is_empty() {
             continue;
         }
-        let Ok(certificate) = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) else {
+        let Ok(certificate) = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) else { // @allow(R2-silent-loss): read-only census; unassemblable arcs yield no certificate and so no vertices
             continue;
         };
         let canonical = canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
-        let Ok(patch) = face_local_patch(leaf_solid, reference) else {
+        let Ok(patch) = face_local_patch(leaf_solid, reference) else { // @allow(R2-silent-loss): read-only census; no local patch means no eval
             continue;
         };
         let mut bits_to_vertex: BTreeMap<[u64; 3], usize> = BTreeMap::new();
         for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
-            if let Ok(point) = patch.eval(uv[0], uv[1]) {
+            if let Ok(point) = patch.eval(uv[0], uv[1]) { // @allow(R2-if-let-drop): read-only census; a failed eval yields no point
                 bits_to_vertex.entry(bits3(point)).or_insert(index);
             }
         }
@@ -3535,10 +3535,10 @@ pub fn slit_dcel_vertices(
             if let Some(slot) = degree.get_mut(edge.to) {
                 *slot += 1;
             }
-            if let Some(slot) = incident.get_mut(edge.from) {
+            if let Some(slot) = incident.get_mut(edge.from) { // @allow(R2-if-let-drop): read-only census; an incident row is absent only for a vertex not introduced by an edge
                 slot.push(record.clone());
             }
-            if let Some(slot) = incident.get_mut(edge.to) {
+            if let Some(slot) = incident.get_mut(edge.to) { // @allow(R2-if-let-drop): read-only census; an incident row is absent only for a vertex not introduced by an edge
                 slot.push(record);
             }
             if edge.arc.is_some() {
@@ -3556,14 +3556,14 @@ pub fn slit_dcel_vertices(
                 .into_iter()
                 .flatten()
             {
-                if let Some(vertex) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {
+                if let Some(vertex) = find_dcel_vertex(&certificate.dcel.vertices, *uv) { // @allow(R2-if-let-drop): read-only census; a find_dcel_vertex miss is an unobserved vertex
                     arc_ends.insert(vertex);
                 }
             }
         }
 
         for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
-            let Ok(point) = patch.eval(uv[0], uv[1]) else {
+            let Ok(point) = patch.eval(uv[0], uv[1]) else { // @allow(R2-silent-loss): read-only census; a failed eval yields no point
                 continue;
             };
             let model = point;

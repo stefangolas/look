@@ -901,14 +901,14 @@ pub fn lift_regular_leaves(
             continue;
         }
         let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
-        let Some(chart) = clip_chart(&patch, face.seed, &vertices) else {
+        let Some(chart) = clip_chart(&patch, face.seed, &vertices) else { // @allow(R2-silent-loss): a failed clip means the DCEL face is not liftable; this read-only lift leaves it in the census residue
             continue;
         };
         // The chart's witness is a one-point sample with a zero contraction.
         // It is a label, not an interval certificate, so the cell is graded
         // `FloatDecided` with the authored loop's measured area.
         let measure = model_loop_measure(&vertices);
-        let Some(cell) = RegularLeaf::graded_with_cell(
+        let Some(cell) = RegularLeaf::graded_with_cell( // @allow(R2-silent-loss): a refused graded cell keeps its typed R2 refusal; this read-only lift does not decide the face
             left.leaf(),
             left.face(),
             0,
@@ -1098,7 +1098,7 @@ pub fn lift_float_leaves(
             continue;
         }
         let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
-        let Some(chart) = clip_chart(&patch, dcel_face.seed, &vertices) else {
+        let Some(chart) = clip_chart(&patch, dcel_face.seed, &vertices) else { // @allow(R2-silent-loss): a failed clip leaves the DCEL face to its typed float residual, not a silent production decision
             continue;
         };
         let cell = if float_edge {
@@ -1142,7 +1142,7 @@ pub fn lift_float_leaves(
                 measure,
             )
         };
-        if let Some(cell) = cell {
+        if let Some(cell) = cell { // @allow(R2-if-let-drop): a refused graded cell keeps its typed R2 refusal; no entity is lost from the production cover
             out.push(cell);
         }
     }
@@ -1312,7 +1312,7 @@ fn adjacent_certified_face(
         if edge.arc.is_none() {
             continue;
         }
-        let (Some(from), Some(to)) = (
+        let (Some(from), Some(to)) = ( // @allow(R2-silent-loss): a dangling DCEL edge index has no adjacent face; the search continues to the nearest certified seed
             certificate.dcel.vertices.get(edge.from),
             certificate.dcel.vertices.get(edge.to),
         ) else {
@@ -1848,7 +1848,7 @@ fn detect_crossings(
         for second in (first + 1)..arcs.len() {
             for left in &arcs[first].segments {
                 for right in &arcs[second].segments {
-                    let Hit::Point(point) =
+                    let Hit::Point(point) = // @allow(R2-silent-loss): a non-point hit is not a single crossing point; the other hit variants are not a crossing certificate
                         intersect_segments(left.from, left.to, right.from, right.to)
                     else {
                         continue;

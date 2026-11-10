@@ -2052,7 +2052,7 @@ impl RegularLeaf {
             ids,
             chart,
             CellSide::Minus,
-            segments,
+            segments, // @allow(R2-certificate-literal): segments is the exact incidence list computed by face_boundary_segments from the loops and ids, a verifier, not a literal or unverified value
         )
     }
 

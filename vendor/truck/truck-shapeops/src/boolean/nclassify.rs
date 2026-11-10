@@ -128,11 +128,11 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             };
             let mut chosen = None;
             for &fragment in component {
-                let Some(geometry) = fragments.fragments()[fragment].geometry() else {
+                let Some(geometry) = fragments.fragments()[fragment].geometry() else { // @allow(R2-silent-loss): a geometry-less fragment cannot be a disjoint candidate; choose_seed refuses typed when none is found
                     continue;
                 };
                 let face = geometry.provenance().face() as usize;
-                let Some(own) = leaves[owner].boundary().face_bbox(face) else {
+                let Some(own) = leaves[owner].boundary().face_bbox(face) else { // @allow(R2-silent-loss): a missing own-face bbox cannot prove disjointness; the candidate is skipped and the seed refuses typed
                     continue;
                 };
                 if disjoint_enclosures(own, enclosure) {
@@ -294,7 +294,7 @@ pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usi
         BTreeMap::new();
     let mut unpaired_cells = 0usize;
     for (index, fragment) in fragments.fragments().iter().enumerate() {
-        let Some(geometry) = fragment.geometry() else {
+        let Some(geometry) = fragment.geometry() else { // @allow(R2-silent-loss): a geometry-less fragment has no 1-cells to enter the graph
             continue;
         };
         let owner = geometry.provenance().leaf();
@@ -351,7 +351,7 @@ pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usi
 pub(crate) fn leaf_enclosure(leaf: &LeafSolid) -> Option<[[f64; 3]; 2]> {
     let mut enclosure: Option<[[f64; 3]; 2]> = None;
     for face in 0..leaf.boundary().faces().len() {
-        let Some(box_) = leaf.boundary().face_bbox(face) else {
+        let Some(box_) = leaf.boundary().face_bbox(face) else { // @allow(R2-silent-loss): a face with no bbox contributes nothing to the union; the caller refuses the seed typed when the enclosure is absent
             continue;
         };
         enclosure = Some(match enclosure {
@@ -489,10 +489,10 @@ fn leaf_membership(point: Point, leaf: &LeafSolid) -> Option<bool> {
 /// conservative test: the seed is refused if it cannot be strictly placed).
 fn point_on_boundary(point: Point, boundary: &LeafBoundary, band: f64) -> bool {
     for face in boundary.faces() {
-        let Some(points) = face_points(boundary, face.loop_()) else {
+        let Some(points) = face_points(boundary, face.loop_()) else { // @allow(R2-silent-loss): no resolvable loop points means no fan triangle can be near the point; conservative false
             continue;
         };
-        let Some(&first) = points.first() else {
+        let Some(&first) = points.first() else { // @allow(R2-silent-loss): an empty loop has no fan; conservative false
             continue;
         };
         let mut index = 1usize;
@@ -511,10 +511,10 @@ fn point_on_boundary(point: Point, boundary: &LeafBoundary, band: f64) -> bool {
 fn ray_parity(point: Point, boundary: &LeafBoundary) -> bool {
     let mut hits = 0usize;
     for face in boundary.faces() {
-        let Some(points) = face_points(boundary, face.loop_()) else {
+        let Some(points) = face_points(boundary, face.loop_()) else { // @allow(R2-silent-loss): no points means no ray hits; conservative parity false
             continue;
         };
-        let Some(&first) = points.first() else {
+        let Some(&first) = points.first() else { // @allow(R2-silent-loss): an empty loop contributes no ray hits
             continue;
         };
         let mut index = 1usize;
@@ -542,7 +542,7 @@ fn face_points<'a>(boundary: &'a LeafBoundary, loop_: &'a [usize]) -> Option<Vec
 fn fragment_pieces(fragments: &Fragments) -> BTreeMap<(usize, u32), usize> {
     let mut pieces: BTreeMap<(usize, u32), usize> = BTreeMap::new();
     for fragment in fragments.fragments() {
-        if let Some(geometry) = fragment.geometry() {
+        if let Some(geometry) = fragment.geometry() { // @allow(R2-if-let-drop): a geometry-less fragment has no (leaf,face) piece; the census counts pieces only
             *pieces
                 .entry((geometry.provenance().leaf(), geometry.provenance().face()))
                 .or_insert(0) += 1;
@@ -1059,7 +1059,7 @@ fn adjacency_pairs_with_key(
 ) -> Vec<(usize, usize, (u64, u64), CellSegmentSource)> {
     let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, CellSegmentSource)>> = BTreeMap::new();
     for (index, fragment) in fragments.fragments().iter().enumerate() {
-        let Some(geometry) = fragment.geometry() else {
+        let Some(geometry) = fragment.geometry() else { // @allow(R2-silent-loss): a geometry-less fragment carries no cells; census adjacency skips it
             continue;
         };
         let owner = geometry.provenance().leaf();
@@ -1245,14 +1245,14 @@ fn propagate_with_parents(
             };
             let mut chosen = None;
             for &fragment in component {
-                let Some(geometry) = fragments
+                let Some(geometry) = fragments // @allow(R2-silent-loss): a geometry-less fragment is not a seed candidate; a missing seed is handled typed at 1266
                     .get(fragment)
                     .and_then(|fragment| fragment.geometry())
                 else {
                     continue;
                 };
                 let face = geometry.provenance().face() as usize;
-                let Some(own) = leaves
+                let Some(own) = leaves // @allow(R2-silent-loss): a missing own bbox cannot prove disjointness; the candidate is skipped
                     .get(owner)
                     .and_then(|leaf| leaf.boundary().face_bbox(face))
                 else {

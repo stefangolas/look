@@ -153,7 +153,7 @@ fn match_points(candidate: &[[f64; 2]], anchored: &[[f64; 2]], far_at_start: boo
 fn polyline_distance(point: [f64; 2], polyline: &[[f64; 2]]) -> f64 {
     let mut best = f64::INFINITY;
     for pair in polyline.windows(2) {
-        let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else {
+        let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else { // @allow(R2-silent-loss): windows(2) yields exactly two elements, so this else is unreachable
             continue;
         };
         best = best.min(segment_distance(point, a, b));

@@ -256,7 +256,7 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
         .cover()
         .excluded()
         .iter()
-        .any(|cell| cell.witness().detail().contains("trace crosses the cell"))
+        .any(|cell| cell.witness().detail().contains("trace crosses the cell")) // @allow(R2-prose-classify): the matched text is the exact detail constant produced by cell_trace_deferred below, a module-owned interface, not free prose
     {
         return contacts.clone();
     }

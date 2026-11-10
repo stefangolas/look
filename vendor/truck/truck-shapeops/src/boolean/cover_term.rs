@@ -45,7 +45,7 @@ pub fn whole_face_fragments(
         if cell.grade().is_some() {
             continue;
         }
-        let Some(entry) = decide_one(
+        let Some(entry) = decide_one( // @allow(R2-silent-loss): decide_one None means the cell is outside the strict whole-face predicate and keeps its landed typed refusal
             leaves,
             contacts,
             cell.leaf(),
