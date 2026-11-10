@@ -4268,6 +4268,21 @@ fn census_production_trace(run: &MemberRun) -> Option<TraceOutcome> {
     any.then(|| trace_operands(&run.leaves, contacts.pairs(), &state))
 }
 
+/// Whether one endpoint of a family-A cell is a canonical split point of its
+/// nearest authored edge: an authored vertex, or a point on that edge with a
+/// production seed within `tau_in`. The P1 shape is a 1-cell whose two
+/// endpoints are both such points on one side and a different pair on the
+/// other: the two faces split the same authored edge at different points.
+fn census_endpoint_is_canonical_on_edge(endpoint: &CensusEndpoint, tau_in: f64) -> bool {
+    if endpoint.kind == "authored" {
+        return true;
+    }
+    endpoint.edge_distance.is_finite()
+        && endpoint.edge_distance <= tau_in
+        && endpoint.seed_gap.is_finite()
+        && endpoint.seed_gap <= tau_in
+}
+
 fn census_cells(run: &MemberRun, trace: Option<&TraceOutcome>) -> Vec<CensusCell> {
     let Some(contacts) = run.contacts.as_ref() else {
         return Vec::new();
@@ -4411,6 +4426,10 @@ fn census_cells(run: &MemberRun, trace: Option<&TraceOutcome>) -> Vec<CensusCell
                 from_bin.to_string()
             } else if !to_bin.is_empty() {
                 to_bin.to_string()
+            } else if census_endpoint_is_canonical_on_edge(&from_endpoint, tau_in)
+                && census_endpoint_is_canonical_on_edge(&to_endpoint, tau_in)
+            {
+                "A_SEEDS_DISAGREE".to_string()
             } else {
                 "OTHER".to_string()
             };

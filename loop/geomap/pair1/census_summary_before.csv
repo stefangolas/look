@@ -17,9 +17,9 @@ f1/ladder/02_rim_bead,high_valence_coplanar_a,42
 f1/ladder/02_rim_bead,triangular_high_valence_coplanar_a,42
 f1/ladder/07_wb_upper_aft,A_NOT_ON_EDGE,126
 f1/ladder/07_wb_upper_aft,A_ON_EDGE_NO_ROOT,54
+f1/ladder/07_wb_upper_aft,A_SEEDS_DISAGREE,5
 f1/ladder/07_wb_upper_aft,B1_SLIT,6
 f1/ladder/07_wb_upper_aft,B2_REVERSED,58
-f1/ladder/07_wb_upper_aft,OTHER,5
 f1/ladder/07_wb_upper_aft,cells,249
 f1/ladder/07_wb_upper_aft,coplanar_a,150
 f1/ladder/07_wb_upper_aft,excluded,0
@@ -28,9 +28,9 @@ f1/ladder/07_wb_upper_aft,high_valence_coplanar_a,130
 f1/ladder/07_wb_upper_aft,triangular_high_valence_coplanar_a,130
 f1/ladder/09_wb_lower_fwd,A_NOT_ON_EDGE,206
 f1/ladder/09_wb_lower_fwd,A_ON_EDGE_NO_ROOT,89
+f1/ladder/09_wb_lower_fwd,A_SEEDS_DISAGREE,11
 f1/ladder/09_wb_lower_fwd,B1_SLIT,6
 f1/ladder/09_wb_lower_fwd,B2_REVERSED,58
-f1/ladder/09_wb_lower_fwd,OTHER,11
 f1/ladder/09_wb_lower_fwd,cells,370
 f1/ladder/09_wb_lower_fwd,coplanar_a,236
 f1/ladder/09_wb_lower_fwd,excluded,0
@@ -39,9 +39,9 @@ f1/ladder/09_wb_lower_fwd,high_valence_coplanar_a,130
 f1/ladder/09_wb_lower_fwd,triangular_high_valence_coplanar_a,130
 f1/ladder/15_hoop,A_NOT_ON_EDGE,586
 f1/ladder/15_hoop,A_ON_EDGE_NO_ROOT,280
+f1/ladder/15_hoop,A_SEEDS_DISAGREE,16
 f1/ladder/15_hoop,B1_SLIT,6
 f1/ladder/15_hoop,B2_REVERSED,80
-f1/ladder/15_hoop,OTHER,16
 f1/ladder/15_hoop,cells,968
 f1/ladder/15_hoop,coplanar_a,658
 f1/ladder/15_hoop,excluded,0
@@ -50,8 +50,8 @@ f1/ladder/15_hoop,high_valence_coplanar_a,130
 f1/ladder/15_hoop,triangular_high_valence_coplanar_a,130
 f1/track_rod_left,A_NOT_ON_EDGE,118
 f1/track_rod_left,A_ON_EDGE_NO_ROOT,10
+f1/track_rod_left,A_SEEDS_DISAGREE,53
 f1/track_rod_left,B1_SLIT,57
-f1/track_rod_left,OTHER,53
 f1/track_rod_left,cells,238
 f1/track_rod_left,coplanar_a,124
 f1/track_rod_left,excluded,0
