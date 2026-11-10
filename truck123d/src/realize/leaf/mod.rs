@@ -754,7 +754,7 @@ pub(crate) fn earclip(poly: &[(f64, f64)]) -> Vec<[usize; 3]> {
 }
 
 /// The checked ear-clipping triangulation: see [`earclip`].
-pub(crate) fn earclip_checked(poly: &[(f64, f64)]) -> Result<Vec<[usize; 3]>, Cause> {
+pub fn earclip_checked(poly: &[(f64, f64)]) -> Result<Vec<[usize; 3]>, Cause> {
     let n = poly.len();
     if n < 3 {
         return Err(inconclusive(
@@ -825,6 +825,120 @@ pub(crate) fn earclip_checked(poly: &[(f64, f64)]) -> Result<Vec<[usize; 3]>, Ca
         out.push([idx[0], idx[1], idx[2]]);
     }
     Ok(out)
+}
+
+/// The balanced ear-clipping triangulation of a simple closed 2-D polygon.
+///
+/// Same input and the same typed refusals as [`earclip_checked`], but at every
+/// step it clips, among ALL valid ears, the one whose triangle has the largest
+/// minimum interior angle (ties go to the lowest ring index). A fan from one
+/// boundary vertex has a minimum-angle ear at every other step; choosing the
+/// widest ear instead spreads the triangles out and keeps the largest vertex
+/// valence of the resulting cap small without moving any boundary vertex.
+pub fn earclip_balanced(poly: &[(f64, f64)]) -> Result<Vec<[usize; 3]>, Cause> {
+    let n = poly.len();
+    if n < 3 {
+        return Err(inconclusive(
+            RefusalKind::Conditioning,
+            "cap triangulation needs at least three vertices",
+        ));
+    }
+    if !is_simple_2d(poly) {
+        return Err(inconclusive(
+            RefusalKind::Conditioning,
+            "cap ring is not a simple polygon; the certifier cannot triangulate it",
+        ));
+    }
+    let ccw = signed_area_2d(poly) >= 0.0;
+    let mut idx: Vec<usize> = (0..n).collect();
+    if !ccw {
+        idx.reverse();
+    }
+    let mut out = Vec::with_capacity(n.saturating_sub(2));
+    let mut guard = 0usize;
+    while idx.len() > 3 {
+        guard += 1;
+        if guard > n * n + 16 {
+            return Err(inconclusive(
+                RefusalKind::Conditioning,
+                "cap triangulation exhausted its ear search; no valid ear exists",
+            ));
+        }
+        let m = idx.len();
+        let mut best: Option<(usize, f64)> = None;
+        for i in 0..m {
+            let ia = idx[(i + m - 1) % m];
+            let ib = idx[i];
+            let ic = idx[(i + 1) % m];
+            let a = poly[ia];
+            let b = poly[ib];
+            let c = poly[ic];
+            let crossv = orient2(a, b, c);
+            if crossv <= 0.0 {
+                continue;
+            }
+            let mut empty = true;
+            for &j in &idx {
+                if j == ia || j == ib || j == ic {
+                    continue;
+                }
+                if point_in_triangle_2d(poly[j], a, b, c) {
+                    empty = false;
+                    break;
+                }
+            }
+            if !empty {
+                continue;
+            }
+            let quality = triangle_min_angle(a, b, c);
+            if best.map(|(_, q)| quality > q).unwrap_or(true) {
+                best = Some((i, quality));
+            }
+        }
+        match best {
+            Some((i, _)) => {
+                let ia = idx[(i + m - 1) % m];
+                let ib = idx[i];
+                let ic = idx[(i + 1) % m];
+                out.push([ia, ib, ic]);
+                idx.remove(i);
+            }
+            None => {
+                return Err(inconclusive(
+                    RefusalKind::Conditioning,
+                    "cap triangulation found no valid ear; the certifier cannot \
+                     triangulate this ring",
+                ));
+            }
+        }
+    }
+    if idx.len() == 3 {
+        out.push([idx[0], idx[1], idx[2]]);
+    }
+    Ok(out)
+}
+
+/// The smallest interior angle of a triangle, in radians. Used only to rank
+/// valid ears; a degenerate triangle (a repeated side) ranks as zero.
+fn triangle_min_angle(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
+    let square = |p: (f64, f64), q: (f64, f64)| {
+        let dx = q.0 - p.0;
+        let dy = q.1 - p.1;
+        dx * dx + dy * dy
+    };
+    let la = square(b, c);
+    let lb = square(c, a);
+    let lc = square(a, b);
+    let angle = |opposite: f64, left: f64, right: f64| {
+        if !(left > 0.0 && right > 0.0) {
+            return 0.0;
+        }
+        let cosine = ((left + right - opposite) / (2.0 * (left * right).sqrt())).clamp(-1.0, 1.0);
+        cosine.acos()
+    };
+    angle(la, lb, lc)
+        .min(angle(lb, lc, la))
+        .min(angle(lc, la, lb))
 }
 
 /// Revolves a closed profile in the `(x, z)` half-plane (`x >= 0`) about the

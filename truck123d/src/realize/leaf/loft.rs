@@ -38,7 +38,7 @@ use truck_geometry::nurbs::{BSplineCurve, KnotVec};
 use truck_shapeops::boolean::{cap_chart, nary::RationalNet};
 
 use super::{
-    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
+    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_balanced, earclip_checked, orient_outward,
     prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
     reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
     refuse,
@@ -609,7 +609,7 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
             (dot(d, e1), dot(d, e2))
         })
         .collect();
-    for tri in earclip_checked(&poly)? {
+    for tri in earclip_balanced(&poly)? {
         let [a, b, c] = [tri[0], tri[1], tri[2]];
         let edge = cap_edge(src, b, c);
         let (controls, weights): (&[[f64; 3]], &[f64]) = match &edge {
