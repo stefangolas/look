@@ -1,0 +1,21 @@
+TT-3 census: graph_cells=5269 sample_chains=0 total=5269
+TT-5 pair: complete=false typed_u_share=0.108108 rho_f=0.000000 residues[near-tangency=0,boundary=0,budget=116,undecomposed=0] exclude_cells_generated=951 check_exclude_passes=951 bernstein=949 krawczyk=2 cells_subdivided=1024 cells_evaluated=2121 witnesses=951 drive_residues=146 measures[witness=1.000000,drive_residue=0.000000,typed_u=0.000000]
+TT-5 census: pairs=1 certificates=0 skipped=0 exclude_cells_generated=951 exclude_accepts=951 exclude_rejects=0 check_exclude_passes=951 cells_subdivided=1024 typed_u_share=0.108108 rho_f=0.000000 residues[near-tangency=0,boundary=0,budget=116,undecomposed=0] graph_leaves=6 exclude_leaves=951 typed_u_leaves=116
+G-8 corrected_loop_uv differs=0
+G-2 trace: seeds=158 degree_hist=[2=154,3=4] broadphase_misses=0 edge_side_gap_max=6.844854e-13 seeds_on_non_crossed=0 pairs_tested=194 loop_free_pass=194 loop_free_fail=0 interior_seeds=0 closed_curves=0 open_curves=160 unmatched_exit=0 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=160 edge_samples=33 loop_free_grid=5
+G-2 trace degree: degree=3 seed=(0,1258,1326,1,0,0) gap=1.607775e-13 tau=3.816049e-1
+G-2 trace degree: degree=3 seed=(0,2278,2346,1,924,0) gap=2.542115e-13 tau=3.108878e-1
+G-2 trace degree: degree=3 seed=(1,0,42,0,1258,0) gap=2.542115e-13 tau=3.633278e-1
+G-2 trace degree: degree=3 seed=(1,924,966,0,2278,0) gap=1.136868e-13 tau=8.091449e-1
+G-2 float cover: tau_in=1.000000e-1 faces=177 converted=177 conversion_failures=0 pairs_tried=0 pairs_with_curves=0 pairs_no_curve=0 certified_override_pairs=0 curves=0 ends_joined=0 max_joined=0.000000e0 residual_ends=0 residual_kinds=[no_arcs=19] arrangements=158 arrangement_failures=0 dcel_faces=316 covered_faces=158 failed_faces=19 faces_split=158 faces_excluded_dangling=0 dangling_before=[a=0,b=0,c=0,d=0] dangling_after=[a=0,b=0,c=0,d=0] dangling_before_march=[a=0,b=0,c=0,d=0] dangling_after_march=[a=0,b=0,c=0,d=0] march_ends=0 march_outcomes=[] march_max_eta=0.000000e0 march_max_length=0.000000e0 march_steps_total=0 march_steps_max=0 march_arcs=0 max_owntrimfar=0.000000e0 max_interior=0.000000e0 seeds=158 degree_hist=[2=154,3=4] broadphase_misses=0 edge_side_gap_max=6.844854e-13 seeds_on_non_crossed=0 pairs_tested=194 loop_free_pass=194 loop_free_fail=0 interior_seeds=0 closed_curves=0 open_curves=160 unmatched_exit=0 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=160 faces_restored=19 faces_excluded=0 faces_multi_leaf=158              certified_arcs_checked=0 certified_agreements=0              leaf_area=[min=2.091373e-4,median=5.000000e-1,max=9.997909e-1] leaves_below_tau_in2=16              leaves=316 certified_leaves=0 float_decided_leaves=316
+G-3C cover: corners=2 corner_eta_max=3.262189e-13 snapped=316 duv_max=0.000000e0 non_axis=0 snap_refused=0 slits_dropped=0 rebuild_rejected=0 dup_vertex_ids=0
+G-WIT cover.anchor_reused=4 dcel.bridge_skipped=308 dcel.nearest_boundary_search=308 dcel.unbounded_face_seed=158 trace.root_tau_dedup=5316 margin cover.find_dcel_vertex=[12132,0,0,1417250] min_cliff=1.000000e0 margin cover.seed_corner=[2,0,2,76] min_cliff=1.000000e0 margin dcel.merge_margin=[11978,0,0,1396372] min_cliff=1.000000e0 margin dcel.vertex_index=[35456,0,0,4162714] min_cliff=1.000000e0 margin trace.root_tau_dedup=[5316,0,0,0] min_cliff=9.999901e-1
+EC1 residual: differing=28 owned_better=14 arc_better=14 equal=0
+G-2 cover: regular=4166 excluded=0 singular=0 tier=Complete          grade(certified=0 snapped=0 float_decided=4166 uncertified_measure=7.058814e6)
+COVER-1 cover: excluded=0 decided_whole=0 undecided=0 singular=0 tier=complete
+G-3C2 census: fragments=4166 certified=0 float=4166
+G-3C2 dcel: chained=0
+G-3B R3: fragments=4166 foreign_ids=0 unpaired_cells=0
+G-2 R3: fragments=4166 certified=0 float_decided=4166
+G-3A R4: leaves=2 components=2 seeds_certified=2 seeds_float=0 authored_edges=8068 trace_edges=11188 unpaired_cells=0 conflicts=0 cross_checks=2
+RENDER-1 outcome=constructed faces=3570 vertices=9021 triangles=18038 degenerate=0 glb_bytes=325652 realize_s=8.037 wall_s=8.044 report=\\?\C:\Users\stefa\look\loop\pf_rows\wt\loop\geomap\f1__monocoque\render1.json glb=\\?\C:\Users\stefa\look\loop\pf_rows\wt\loop\geomap\cache\f1__monocoque\render1.glb

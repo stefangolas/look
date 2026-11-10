@@ -1,0 +1,53 @@
+{
+  "grade": "FloatDecided at best",
+  "outcome": "refused",
+  "refusal": {
+    "detail": "Refusal { stage: R3, node: NodeId([72, 211, 171, 236, 24, 246, 188, 23, 236, 176, 137, 46, 217, 149, 65, 251, 37, 227, 226, 253, 186, 124, 174, 114, 71, 124, 78, 148, 212, 185, 63, 220]), leaves: [], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R3-split\"), ibox: None, predicate: Some(\"r3_incidence\"), causes: [\"ClassificationParity (Inconclusive) <- unpaired_cells count=112 histogram={1: 110, 2: 61004} first=[(leaf=3,a=7,b=2305846308987994113,uses=1),(leaf=3,a=7,b=4611686018427388317,uses=1),(leaf=3,a=8,b=2305846308989042689,uses=1),(leaf=3,a=8,b=4611686018427388318,uses=1),(leaf=3,a=9,b=2305846308990091265,uses=1),(leaf=3,a=9,b=4611686018427388319,uses=1),(leaf=3,a=10,b=2305846308991139841,uses=1),(leaf=3,a=10,b=4611686018427388320,uses=1),(leaf=3,a=11,b=2305846308992188417,uses=1),(leaf=3,a=11,b=4611686018427388321,uses=1)]\", \"unpaired_cells count=112 histogram={1: 110, 2: 61004} first=[(leaf=3,a=7,b=2305846308987994113,uses=1),(leaf=3,a=7,b=4611686018427388317,uses=1),(leaf=3,a=8,b=2305846308989042689,uses=1),(leaf=3,a=8,b=4611686018427388318,uses=1),(leaf=3,a=9,b=2305846308990091265,uses=1),(leaf=3,a=9,b=4611686018427388319,uses=1),(leaf=3,a=10,b=2305846308991139841,uses=1),(leaf=3,a=10,b=4611686018427388320,uses=1),(leaf=3,a=11,b=2305846308992188417,uses=1),(leaf=3,a=11,b=4611686018427388321,uses=1)]\"] }, partial: None }",
+    "kind": "ClassificationParity",
+    "stage": "R3-split"
+  },
+  "row": "f1/ladder/02_rim_bead",
+  "schema": "sweep-row/1",
+  "stages": [
+    {
+      "outcome": "ok",
+      "stage": "R0-normalize",
+      "wall_ms": 3.4858
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 14.3057
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 4.9719999999999995
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 1.2946
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 4.5835
+    },
+    {
+      "outcome": "ok",
+      "stage": "R2-contact",
+      "wall_ms": 67617.423
+    },
+    {
+      "outcome": {
+        "refused": "classification_parity"
+      },
+      "stage": "R3-split",
+      "wall_ms": 47812.1754
+    }
+  ],
+  "v6_check": null,
+  "wall_seconds": 115.4634321,
+  "witness": "G-WIT cover.anchor_reused=26 cover.identity_fallback_no_record=10652 cover.local_on_authored_edge=56 cover.retrace_dropped=3 cover.slit_dropped=224 cover.vertex_second_identity=56 dcel.bridge_skipped=1280 dcel.nearest_boundary_search=1280 dcel.unbounded_face_seed=456 trace.root_tau_dedup=20081 margin cover.find_dcel_vertex=[49500,0,0,10423093] min_cliff=9.076575e-1 margin cover.retrace_dropped=[0,0,0,3] min_cliff=8.233798e2 margin cover.seed_corner=[8,2,31,361] min_cliff=1.055528e-1 margin dcel.merge_margin=[50588,0,0,11234513] min_cliff=9.077196e-1 margin dcel.vertex_index=[148786,0,0,32690827] min_cliff=9.076575e-1 margin trace.root_tau_dedup=[20081,0,0,2] min_cliff=9.999348e-1"
+}

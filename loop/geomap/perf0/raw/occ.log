@@ -1,0 +1,21 @@
+﻿python : Traceback (most recent call last):
+At C:\Users\stefa\look\loop\pf_rows\perf0.ps1:84 char:1
++ python loop/scripts/occ_cut_timing.py --runs 5 --out loop/results/OCC ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "C:\Users\stefa\look\loop\pf_rows\wt\loop\scripts\occ_cut_timing.py", line 75, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "C:\Users\stefa\look\loop\pf_rows\wt\loop\scripts\occ_cut_timing.py", line 50, in main
+    one()
+    ~~~^^
+  File "C:\Users\stefa\look\loop\pf_rows\wt\loop\scripts\occ_cut_timing.py", line 27, in one
+    from lib.mono_tub import build_tub_operands
+  File "C:\Users\stefa\look\loop\pf_rows\wt\corpus\ttc\trees\f1\src\lib\mono_tub.py", line 60, in <module>
+    from . import spec, surfaces
+  File "C:\Users\stefa\look\loop\pf_rows\wt\corpus\ttc\trees\f1\src\lib\spec.py", line 68, in <module>
+    from cadgen import build123d as bd
+ModuleNotFoundError: No module named 'cadgen'
+

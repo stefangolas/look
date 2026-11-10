@@ -1,0 +1,897 @@
+{
+ "timing": {
+  "cut": {
+   "runs": [
+    {
+     "run": "cut_1",
+     "process_s": 9.34,
+     "quiet": false,
+     "stages_s": {
+      "R0": 0.003,
+      "R1": 0.02,
+      "R2": 3.392,
+      "R3": 2.045,
+      "R4": 0.01,
+      "R5": 0.0,
+      "R6": 2.907,
+      "R7": 0.0,
+      "R8": 0.0
+     },
+     "realize_s": 8.3849093
+    },
+    {
+     "run": "cut_2",
+     "process_s": 7.87,
+     "quiet": true,
+     "stages_s": {
+      "R0": 0.002,
+      "R1": 0.019,
+      "R2": 3.187,
+      "R3": 1.902,
+      "R4": 0.01,
+      "R5": 0.0,
+      "R6": 2.71,
+      "R7": 0.0,
+      "R8": 0.0
+     },
+     "realize_s": 7.8358671
+    },
+    {
+     "run": "cut_3",
+     "process_s": 8.17,
+     "quiet": true,
+     "stages_s": {
+      "R0": 0.002,
+      "R1": 0.019,
+      "R2": 3.131,
+      "R3": 2.148,
+      "R4": 0.01,
+      "R5": 0.0,
+      "R6": 2.819,
+      "R7": 0.0,
+      "R8": 0.0
+     },
+     "realize_s": 8.1373108
+    },
+    {
+     "run": "cut_4",
+     "process_s": 7.83,
+     "quiet": true,
+     "stages_s": {
+      "R0": 0.002,
+      "R1": 0.019,
+      "R2": 3.112,
+      "R3": 1.9,
+      "R4": 0.01,
+      "R5": 0.0,
+      "R6": 2.744,
+      "R7": 0.0,
+      "R8": 0.0
+     },
+     "realize_s": 7.7951331
+    },
+    {
+     "run": "cut_5",
+     "process_s": 8.03,
+     "quiet": true,
+     "stages_s": {
+      "R0": 0.002,
+      "R1": 0.021,
+      "R2": 3.149,
+      "R3": 2.037,
+      "R4": 0.01,
+      "R5": 0.0,
+      "R6": 2.771,
+      "R7": 0.0,
+      "R8": 0.0
+     },
+     "realize_s": 7.9957503
+    }
+   ],
+   "quiet_runs": 4,
+   "median_process_s": 7.949999999999999
+  },
+  "f1__ladder__02_rim_bead": {
+   "runs": [
+    {
+     "run": "f1__ladder__02_rim_bead_1",
+     "process_s": 117.05,
+     "quiet": true,
+     "stages_s": {
+      "R0": 0.003,
+      "R1": 0.025,
+      "R2": 68.14,
+      "R3": 47.675
+     },
+     "realize_s": 115.8474487
+    },
+    {
+     "run": "f1__ladder__02_rim_bead_2",
+     "process_s": 114.01,
+     "quiet": true,
+     "stages_s": {
+      "R0": 0.003,
+      "R1": 0.025,
+      "R2": 67.022,
+      "R3": 46.926
+     },
+     "realize_s": 113.9813694
+    },
+    {
+     "run": "f1__ladder__02_rim_bead_3",
+     "process_s": 113.84,
+     "quiet": true,
+     "stages_s": {
+      "R0": 0.004,
+      "R1": 0.025,
+      "R2": 66.94,
+      "R3": 46.807
+     },
+     "realize_s": 113.7817824
+    }
+   ],
+   "quiet_runs": 3,
+   "median_process_s": 114.01
+  },
+  "f1__ladder__07_wb_upper_aft": {
+   "runs": [
+    {
+     "run": "f1__ladder__07_wb_upper_aft_1",
+     "process_s": 165.3,
+     "quiet": false,
+     "stages_s": {
+      "R0": 0.004,
+      "R1": 0.027,
+      "R2": 92.237,
+      "R3": 72.984
+     },
+     "realize_s": 165.2605456
+    },
+    {
+     "run": "f1__ladder__07_wb_upper_aft_2",
+     "process_s": 141.84,
+     "quiet": false,
+     "stages_s": {
+      "R0": 0.003,
+      "R1": 0.025,
+      "R2": 77.814,
+      "R3": 63.971
+     },
+     "realize_s": 141.8211259
+    },
+    {
+     "run": "f1__ladder__07_wb_upper_aft_3",
+     "process_s": 157.72,
+     "quiet": true,
+     "stages_s": {
+      "R0": 0.004,
+      "R1": 0.028,
+      "R2": 92.511,
+      "R3": 65.139
+     },
+     "realize_s": 157.6904281
+    }
+   ],
+   "quiet_runs": 1,
+   "median_process_s": 157.72
+  }
+ },
+ "occ": null,
+ "profile": {
+  "cut": {
+   "samples": 842,
+   "by_stage": {
+    "other": 0.676,
+    "R2": 0.158,
+    "geometry eval": 0.107,
+    "R4": 0.026,
+    "std": 0.015,
+    "alloc": 0.011,
+    "nary (R2-R4 glue)": 0.005,
+    "base math": 0.001,
+    "R3 arrangement": 0.001
+   },
+   "top_functions": [
+    [
+     "xor_row",
+     0.235
+    ],
+    [
+     "{closure#0}",
+     0.096
+    ],
+    [
+     "<..>::try_bspline_basis_functions",
+     0.089
+    ],
+    [
+     "next<..>",
+     0.087
+    ],
+    [
+     "truck_shapeops::gates::homology::row_rank_mod2",
+     0.056
+    ],
+    [
+     "min<..>",
+     0.038
+    ],
+    [
+     "<..>::homogeneous",
+     0.024
+    ],
+    [
+     "iv_mul",
+     0.019
+    ],
+    [
+     "sub",
+     0.017
+    ],
+    [
+     "eq<..>",
+     0.015
+    ],
+    [
+     "max",
+     0.015
+    ],
+    [
+     "truck_shapeops::boolean::witness::margin",
+     0.012
+    ],
+    [
+     "mul",
+     0.012
+    ],
+    [
+     "abs",
+     0.011
+    ],
+    [
+     "<..>::der_mn",
+     0.01
+    ],
+    [
+     "lt",
+     0.01
+    ],
+    [
+     "presearch<..>",
+     0.01
+    ],
+    [
+     "index<..>",
+     0.01
+    ],
+    [
+     "truck_shapeops::boolean::nary::carrier_bspline::invert3",
+     0.008
+    ],
+    [
+     "get<..>",
+     0.008
+    ]
+   ],
+   "top_lines": [
+    [
+     "src/gates/homology.rs:348",
+     0.234
+    ],
+    [
+     "src/ptr/mod.rs:0",
+     0.051
+    ],
+    [
+     "src/boolean/cert_check.rs:3774",
+     0.051
+    ],
+    [
+     "src/iter\\adapters/zip.rs:308",
+     0.039
+    ],
+    [
+     "src/cmp.rs:1077",
+     0.038
+    ],
+    [
+     "src/boolean/cert_check.rs:0",
+     0.03
+    ],
+    [
+     "src/slice\\iter/macros.rs:0",
+     0.03
+    ],
+    [
+     "src/nurbs/knot_vec.rs:273",
+     0.024
+    ],
+    [
+     "??:0",
+     0.02
+    ],
+    [
+     "src/nurbs/knot_vec.rs:286",
+     0.018
+    ],
+    [
+     "src/boolean/carrier_bspline.rs:69",
+     0.017
+    ],
+    [
+     "src/iter\\adapters/zip.rs:304",
+     0.017
+    ],
+    [
+     "src/ptr/non_null.rs:1714",
+     0.015
+    ],
+    [
+     "src/num/f64.rs:1051",
+     0.015
+    ],
+    [
+     "src/ops/arith.rs:216",
+     0.014
+    ],
+    [
+     "src/gates/homology.rs:333",
+     0.013
+    ],
+    [
+     "src/ops/arith.rs:350",
+     0.012
+    ],
+    [
+     "src/num/f64.rs:1611",
+     0.011
+    ],
+    [
+     "src/boolean/carrier_bspline.rs:349",
+     0.008
+    ],
+    [
+     "src/slice/index.rs:219",
+     0.008
+    ]
+   ]
+  },
+  "f1__grown__blister_skin": {
+   "samples": 999,
+   "by_stage": {
+    "other": 0.574,
+    "geometry eval": 0.216,
+    "R2": 0.159,
+    "std": 0.019,
+    "alloc": 0.014,
+    "R4": 0.009,
+    "base math": 0.006,
+    "nary (R2-R4 glue)": 0.001,
+    "R2/R3 cover": 0.001,
+    "R2/R3 trace": 0.001
+   },
+   "top_functions": [
+    [
+     "<..>::try_bspline_basis_functions",
+     0.164
+    ],
+    [
+     "next<..>",
+     0.067
+    ],
+    [
+     "xor_row",
+     0.059
+    ],
+    [
+     "{closure#0}",
+     0.055
+    ],
+    [
+     "<..>::homogeneous",
+     0.037
+    ],
+    [
+     "sub",
+     0.034
+    ],
+    [
+     "presearch<..>",
+     0.034
+    ],
+    [
+     "truck_shapeops::boolean::nary::carrier_bspline::invert3",
+     0.034
+    ],
+    [
+     "truck_shapeops::gates::homology::row_rank_mod2",
+     0.027
+    ],
+    [
+     "add_assign",
+     0.025
+    ],
+    [
+     "spec_next<..>",
+     0.024
+    ],
+    [
+     "min<..>",
+     0.023
+    ],
+    [
+     "<..>::der_mn",
+     0.021
+    ],
+    [
+     "lt",
+     0.019
+    ],
+    [
+     "div",
+     0.018
+    ],
+    [
+     "rposition<..>",
+     0.018
+    ],
+    [
+     "add",
+     0.017
+    ],
+    [
+     "index<..>",
+     0.017
+    ],
+    [
+     "abs",
+     0.015
+    ],
+    [
+     "memcpy",
+     0.014
+    ]
+   ],
+   "top_lines": [
+    [
+     "src/gates/homology.rs:348",
+     0.058
+    ],
+    [
+     "src/nurbs/knot_vec.rs:286",
+     0.051
+    ],
+    [
+     "??:0",
+     0.04
+    ],
+    [
+     "src/iter\\adapters/zip.rs:304",
+     0.037
+    ],
+    [
+     "src/ops/arith.rs:216",
+     0.033
+    ],
+    [
+     "src/algo/surface.rs:27",
+     0.029
+    ],
+    [
+     "src/ptr/mod.rs:0",
+     0.026
+    ],
+    [
+     "src/ops/arith.rs:790",
+     0.025
+    ],
+    [
+     "src/boolean/cert_check.rs:0",
+     0.024
+    ],
+    [
+     "src/cmp.rs:1077",
+     0.023
+    ],
+    [
+     "src/boolean/cert_check.rs:3774",
+     0.022
+    ],
+    [
+     "src/nurbs/knot_vec.rs:241",
+     0.019
+    ],
+    [
+     "src/ops/arith.rs:515",
+     0.018
+    ],
+    [
+     "src/iter/range.rs:1306",
+     0.017
+    ],
+    [
+     "src/iter\\adapters/zip.rs:308",
+     0.017
+    ],
+    [
+     "src/ops/arith.rs:104",
+     0.017
+    ],
+    [
+     "src/cmp.rs:1916",
+     0.016
+    ],
+    [
+     "src/slice\\iter/macros.rs:407",
+     0.015
+    ],
+    [
+     "src/num/f64.rs:1611",
+     0.015
+    ],
+    [
+     "src/nurbs/knot_vec.rs:0",
+     0.015
+    ]
+   ]
+  },
+  "f1__ladder__02_rim_bead": {
+   "samples": 3071,
+   "by_stage": {
+    "other": 0.52,
+    "geometry eval": 0.235,
+    "R2": 0.177,
+    "std": 0.027,
+    "alloc": 0.021,
+    "base math": 0.011,
+    "nary (R2-R4 glue)": 0.006,
+    "R2/R3 trace": 0.001,
+    "R3 arrangement": 0.001,
+    "R2/R3 cover": 0.001
+   },
+   "top_functions": [
+    [
+     "<..>::try_bspline_basis_functions",
+     0.178
+    ],
+    [
+     "<..>::homogeneous",
+     0.057
+    ],
+    [
+     "presearch<..>",
+     0.041
+    ],
+    [
+     "next<..>",
+     0.039
+    ],
+    [
+     "truck_shapeops::boolean::nary::carrier_bspline::invert3",
+     0.038
+    ],
+    [
+     "sub",
+     0.034
+    ],
+    [
+     "mul",
+     0.032
+    ],
+    [
+     "spec_next<..>",
+     0.025
+    ],
+    [
+     "<..>::der_mn",
+     0.025
+    ],
+    [
+     "lt",
+     0.024
+    ],
+    [
+     "abs",
+     0.024
+    ],
+    [
+     "rposition<..>",
+     0.024
+    ],
+    [
+     "add_assign",
+     0.023
+    ],
+    [
+     "index<..>",
+     0.023
+    ],
+    [
+     "div",
+     0.022
+    ],
+    [
+     "add",
+     0.021
+    ],
+    [
+     "GetProcessHeap",
+     0.017
+    ],
+    [
+     "pow",
+     0.015
+    ],
+    [
+     "bspline_basis_functions",
+     0.014
+    ],
+    [
+     "truck_shapeops::boolean::nary::carrier_bspline::pair_point",
+     0.014
+    ]
+   ],
+   "top_lines": [
+    [
+     "??:0",
+     0.051
+    ],
+    [
+     "src/nurbs/knot_vec.rs:286",
+     0.051
+    ],
+    [
+     "src/ops/arith.rs:216",
+     0.034
+    ],
+    [
+     "src/algo/surface.rs:27",
+     0.033
+    ],
+    [
+     "src/ops/arith.rs:350",
+     0.032
+    ],
+    [
+     "src/iter\\adapters/zip.rs:304",
+     0.032
+    ],
+    [
+     "src/num/f64.rs:1611",
+     0.024
+    ],
+    [
+     "src/ops/arith.rs:790",
+     0.023
+    ],
+    [
+     "src/ops/arith.rs:515",
+     0.022
+    ],
+    [
+     "src/ops/arith.rs:104",
+     0.021
+    ],
+    [
+     "src/cmp.rs:1916",
+     0.021
+    ],
+    [
+     "src/nurbs/knot_vec.rs:0",
+     0.019
+    ],
+    [
+     "src/boolean/carrier_bspline.rs:349",
+     0.019
+    ],
+    [
+     "src/iter/range.rs:1306",
+     0.018
+    ],
+    [
+     "src/nurbs/knot_vec.rs:241",
+     0.017
+    ],
+    [
+     "src/nurbs/bspsurface.rs:580",
+     0.015
+    ],
+    [
+     "src/nurbs/knot_vec.rs:285",
+     0.015
+    ],
+    [
+     "src/boolean/carrier_bspline.rs:348",
+     0.015
+    ],
+    [
+     "src/nurbs/knot_vec.rs:283",
+     0.014
+    ],
+    [
+     "src/ptr/mod.rs:1933",
+     0.013
+    ]
+   ]
+  },
+  "f1__ladder__07_wb_upper_aft": {
+   "samples": 2815,
+   "by_stage": {
+    "other": 0.523,
+    "geometry eval": 0.241,
+    "R2": 0.172,
+    "std": 0.033,
+    "alloc": 0.018,
+    "base math": 0.009,
+    "nary (R2-R4 glue)": 0.004,
+    "R2/R3 trace": 0.001,
+    "R3 arrangement": 0.0
+   },
+   "top_functions": [
+    [
+     "<..>::try_bspline_basis_functions",
+     0.189
+    ],
+    [
+     "<..>::homogeneous",
+     0.051
+    ],
+    [
+     "presearch<..>",
+     0.039
+    ],
+    [
+     "next<..>",
+     0.038
+    ],
+    [
+     "truck_shapeops::boolean::nary::carrier_bspline::invert3",
+     0.038
+    ],
+    [
+     "sub",
+     0.033
+    ],
+    [
+     "mul",
+     0.032
+    ],
+    [
+     "add_assign",
+     0.03
+    ],
+    [
+     "<..>::der_mn",
+     0.026
+    ],
+    [
+     "lt",
+     0.023
+    ],
+    [
+     "div",
+     0.023
+    ],
+    [
+     "spec_next<..>",
+     0.022
+    ],
+    [
+     "abs",
+     0.02
+    ],
+    [
+     "GetProcessHeap",
+     0.018
+    ],
+    [
+     "rposition<..>",
+     0.018
+    ],
+    [
+     "index<..>",
+     0.018
+    ],
+    [
+     "pow",
+     0.017
+    ],
+    [
+     "add",
+     0.016
+    ],
+    [
+     "checked_add",
+     0.014
+    ],
+    [
+     "memcpy",
+     0.013
+    ]
+   ],
+   "top_lines": [
+    [
+     "??:0",
+     0.056
+    ],
+    [
+     "src/nurbs/knot_vec.rs:286",
+     0.051
+    ],
+    [
+     "src/ops/arith.rs:216",
+     0.033
+    ],
+    [
+     "src/algo/surface.rs:27",
+     0.033
+    ],
+    [
+     "src/ops/arith.rs:350",
+     0.032
+    ],
+    [
+     "src/ops/arith.rs:790",
+     0.03
+    ],
+    [
+     "src/iter\\adapters/zip.rs:304",
+     0.029
+    ],
+    [
+     "src/ops/arith.rs:515",
+     0.023
+    ],
+    [
+     "src/nurbs/knot_vec.rs:0",
+     0.022
+    ],
+    [
+     "src/boolean/carrier_bspline.rs:348",
+     0.021
+    ],
+    [
+     "src/cmp.rs:1916",
+     0.021
+    ],
+    [
+     "src/num/f64.rs:1611",
+     0.02
+    ],
+    [
+     "src/nurbs/knot_vec.rs:241",
+     0.017
+    ],
+    [
+     "src/ops/arith.rs:104",
+     0.016
+    ],
+    [
+     "src/iter/range.rs:1306",
+     0.016
+    ],
+    [
+     "src/nurbs/bspsurface.rs:580",
+     0.015
+    ],
+    [
+     "src/nurbs/knot_vec.rs:273",
+     0.014
+    ],
+    [
+     "src/nurbs/knot_vec.rs:283",
+     0.013
+    ],
+    [
+     "src/num/f64.rs:1051",
+     0.012
+    ],
+    [
+     "src/num/f64.rs:2052",
+     0.011
+    ]
+   ]
+  }
+ },
+ "addr2line": "C:\\Users\\stefa\\AppData\\Local\\Microsoft\\WinGet\\Packages\\MartinStorsjo.LLVM-MinGW.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\\llvm-mingw-20260616-ucrt-x86_64\\bin\\llvm-addr2line.exe"
+}

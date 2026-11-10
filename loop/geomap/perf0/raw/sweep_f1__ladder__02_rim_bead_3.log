@@ -1,0 +1,70 @@
+﻿
+running 1 test
+test sweep_one_row has been running for over 60 seconds
+sweep_row-e36311eecbf92c76.exe : TT-3 census: graph_cells=18304 sample_chains=0 total=18304
+At C:\Users\stefa\look\loop\pf_rows\perf0.ps1:53 char:5
++     & $exe --ignored --exact sweep_one_row --nocapture *> "$raw\sweep ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (TT-3 census: gr...s=0 total=18304:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+TT-5 pair: complete=false typed_u_share=0.084016 rho_f=0.000000 
+residues[near-tangency=0,boundary=0,budget=82,undecomposed=0] exclude_cells_generated=892 check_exclude_passes=892 
+bernstein=881 krawczyk=11 cells_subdivided=1024 cells_evaluated=2064 witnesses=892 drive_residues=148 
+measures[witness=1.000000,drive_residue=0.000000,typed_u=0.000000]
+TT-5 census: pairs=1 certificates=0 skipped=0 exclude_cells_generated=892 exclude_accepts=892 exclude_rejects=0 
+check_exclude_passes=892 cells_subdivided=1024 typed_u_share=0.084016 rho_f=0.000000 
+residues[near-tangency=0,boundary=0,budget=82,undecomposed=0] graph_leaves=2 exclude_leaves=892 typed_u_leaves=82
+G-8 corrected_loop_uv differs=0
+G-2 trace: seeds=626 degree_hist=[2=610,3=15,4=1] broadphase_misses=0 edge_side_gap_max=6.844854e-13 
+seeds_on_non_crossed=0 pairs_tested=3384 loop_free_pass=3130 loop_free_fail=254 interior_seeds=12 closed_curves=0 
+open_curves=648 unmatched_exit=3 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=648 edge_samples=33 
+loop_free_grid=5
+G-2 trace degree: degree=4 seed=(0,170,238,2,7,0) gap=3.813172e-13 tau=3.817152e-1
+G-2 trace degree: degree=3 seed=(0,1258,1326,1,0,0) gap=1.607775e-13 tau=3.816049e-1
+G-2 trace degree: degree=3 seed=(0,2278,2346,1,924,0) gap=2.542115e-13 tau=3.108878e-1
+G-2 trace degree: degree=3 seed=(1,0,42,0,1258,0) gap=2.542115e-13 tau=3.633278e-1
+G-2 trace degree: degree=3 seed=(1,0,42,3,566,0) gap=1.136868e-13 tau=4.559701e-1
+G-2 trace degree: degree=3 seed=(1,0,42,3,580,0) gap=2.343714e-13 tau=8.948214e-1
+G-2 trace degree: degree=3 seed=(1,0,42,3,594,0) gap=0.000000e0 tau=4.559701e-1
+G-2 trace degree: degree=3 seed=(1,0,42,3,608,0) gap=0.000000e0 tau=8.948214e-1
+G-2 trace degree: degree=3 seed=(1,1,43,3,566,0) gap=0.000000e0 tau=4.535251e-1
+G-2 trace degree: degree=3 seed=(1,1,43,3,580,0) gap=2.343714e-13 tau=8.938185e-1
+G-2 trace degree: degree=3 seed=(1,924,966,0,2278,0) gap=1.136868e-13 tau=8.091449e-1
+G-2 trace degree: degree=3 seed=(3,118,119,1,604,0) gap=2.291431e-13 tau=2.428069e-1
+G-2 trace degree: degree=3 seed=(3,594,595,1,0,0) gap=0.000000e0 tau=7.400821e-1
+G-2 trace degree: degree=3 seed=(3,608,609,1,0,0) gap=1.607775e-13 tau=2.914705e-2
+G-2 trace degree: degree=3 seed=(3,957,958,0,1738,0) gap=1.632703e-13 tau=3.324983e-1
+G-2 trace degree: degree=3 seed=(3,1056,1057,1,614,0) gap=2.343714e-13 tau=3.890831e-1
+G-2 float cover: tau_in=1.000000e-1 faces=1425 converted=1425 conversion_failures=0 pairs_tried=0 pairs_with_curves=0 
+pairs_no_curve=0 certified_override_pairs=0 curves=0 ends_joined=0 max_joined=0.000000e0 residual_ends=0 
+residual_kinds=[no_arcs=969,unmatched_exit=6] arrangements=456 arrangement_failures=0 dcel_faces=2688 
+covered_faces=456 failed_faces=969 faces_split=456 faces_excluded_dangling=0 dangling_before=[a=0,b=0,c=0,d=0] 
+dangling_after=[a=0,b=0,c=0,d=0] dangling_before_march=[a=0,b=0,c=0,d=0] dangling_after_march=[a=0,b=0,c=0,d=0] 
+march_ends=0 march_outcomes=[] march_max_eta=0.000000e0 march_max_length=0.000000e0 march_steps_total=0 
+march_steps_max=0 march_arcs=0 max_owntrimfar=0.000000e0 max_interior=0.000000e0 seeds=626 
+degree_hist=[2=610,3=15,4=1] broadphase_misses=0 edge_side_gap_max=6.844854e-13 seeds_on_non_crossed=0 
+pairs_tested=3384 loop_free_pass=3130 loop_free_fail=254 interior_seeds=12 closed_curves=0 open_curves=648 
+unmatched_exit=3 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=648 faces_restored=969 faces_excluded=0 
+faces_multi_leaf=430              certified_arcs_checked=0 certified_agreements=0              
+leaf_area=[min=2.381428e-14,median=1.574412e-8,max=1.000000e0] leaves_below_tau_in2=1712              leaves=2688 
+certified_leaves=0 float_decided_leaves=2688
+G-3C cover: corners=10 corner_eta_max=4.944115e-2 snapped=1222 duv_max=0.000000e0 non_axis=26 snap_refused=0 
+slits_dropped=224 rebuild_rejected=0 dup_vertex_ids=0
+G-WIT cover.anchor_reused=26 cover.identity_fallback_no_record=10652 cover.local_on_authored_edge=56 
+cover.retrace_dropped=3 cover.slit_dropped=224 cover.vertex_second_identity=56 dcel.bridge_skipped=1280 
+dcel.nearest_boundary_search=1280 dcel.unbounded_face_seed=456 trace.root_tau_dedup=20081 margin 
+cover.find_dcel_vertex=[49500,0,0,10423093] min_cliff=9.076575e-1 margin cover.retrace_dropped=[0,0,0,3] 
+min_cliff=8.233798e2 margin cover.seed_corner=[8,2,31,361] min_cliff=1.055528e-1 margin 
+dcel.merge_margin=[50588,0,0,11234513] min_cliff=9.077196e-1 margin dcel.vertex_index=[148786,0,0,32690827] 
+min_cliff=9.076575e-1 margin trace.root_tau_dedup=[20081,0,0,2] min_cliff=9.999348e-1
+EC1 residual: differing=172 owned_better=105 arc_better=67 equal=0
+G-2 cover: regular=7800 excluded=0 singular=0 tier=Complete          grade(certified=0 snapped=0 float_decided=7800 
+uncertified_measure=7.376154e6)
+COVER-1 cover: excluded=0 decided_whole=0 undecided=0 singular=0 tier=complete
+G-3C2 census: fragments=7800 certified=0 float=7800
+G-3C2 dcel: chained=0
+test sweep_one_row ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 113.82s
+

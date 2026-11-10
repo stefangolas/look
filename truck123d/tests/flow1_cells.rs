@@ -1838,7 +1838,24 @@ fn pathfix_local_crossings_csv(
         "arc_angle_deg",
         "hub_distance",
         "spoke_hub",
+        "leaf",
+        "valence_lo",
+        "valence_hi",
+        "edge_face_sizes",
+        "viewing_face_size",
     ];
+    let valence: Vec<BTreeMap<usize, usize>> = authored
+        .iter()
+        .map(|map| {
+            let mut count: BTreeMap<usize, usize> = BTreeMap::new();
+            for &(a, b) in map.keys() {
+                *count.entry(a).or_default() += 1;
+                *count.entry(b).or_default() += 1;
+            }
+            count
+        })
+        .collect();
+    let all_arms = std::env::var("PATHFIX_ROW").is_ok();
     let mut records: Vec<Vec<String>> = Vec::new();
     eprintln!(
         "PATHFIX-1 local-crossings arcs={} crossings={}",
@@ -1847,7 +1864,7 @@ fn pathfix_local_crossings_csv(
     );
     for crossing in crossings
         .iter()
-        .filter(|crossing| crossing.arm == "local_vertex_identity")
+        .filter(|crossing| all_arms || crossing.arm == "local_vertex_identity")
     {
         let Some(leaf) = leaves.get(crossing.leaf) else {
             continue;
@@ -2131,6 +2148,30 @@ fn pathfix_local_crossings_csv(
             arc_angle,
             hub_distance,
             spoke_hub,
+            crossing.leaf.to_string(),
+            valence
+                .get(crossing.leaf)
+                .and_then(|map| map.get(&a))
+                .copied()
+                .unwrap_or(0)
+                .to_string(),
+            valence
+                .get(crossing.leaf)
+                .and_then(|map| map.get(&b))
+                .copied()
+                .unwrap_or(0)
+                .to_string(),
+            incident_faces
+                .iter()
+                .filter_map(|face| leaf.boundary().faces().get(*face as usize))
+                .map(|face| face.loop_().len().to_string())
+                .collect::<Vec<_>>()
+                .join(";"),
+            leaf.boundary()
+                .faces()
+                .get(crossing.viewing_face as usize)
+                .map(|face| face.loop_().len().to_string())
+                .unwrap_or_default(),
         ]);
     }
     csv(&header, &records)
@@ -3514,12 +3555,14 @@ fn pathfix_spoke_crossings_measure() {
 #[test]
 #[ignore = "measurement tier: writes loop/geomap/pathfix1/local_crossings.csv"]
 fn pathfix_local_crossings_measure() {
+    let wanted = std::env::var("PATHFIX_ROW").ok();
+    let name = wanted.as_deref().unwrap_or("f1/ladder/02_rim_bead");
     let spec = population()
         .into_iter()
-        .find(|spec| spec.name == "f1/ladder/02_rim_bead")
-        .expect("the rim bead row is in the population");
-    let csg = csg::normalize_tree(&spec.tree).expect("the rim bead row normalizes");
-    let run = run_csg_with_trace(&csg, false, false).expect("the rim bead row reaches R1");
+        .find(|spec| spec.name == name)
+        .expect("the row is in the population");
+    let csg = csg::normalize_tree(&spec.tree).expect("the row normalizes");
+    let run = run_csg_with_trace(&csg, false, false).expect("the row reaches R1");
     let row = measure_run(spec.name, &run);
     let contacts = run.contacts.as_ref().expect("the row reaches R2");
     let text = pathfix_local_crossings_csv(&row.unpaired, &run.leaves, contacts);
@@ -3527,7 +3570,10 @@ fn pathfix_local_crossings_measure() {
         .join("..")
         .join("loop/geomap/pathfix1");
     std::fs::create_dir_all(&directory).expect("the pathfix1 geomap directory");
-    let path = directory.join("local_crossings.csv");
+    let path = match wanted.as_deref() {
+        Some(row) => directory.join(format!("local_crossings__{}.csv", row.replace('/', "__"))),
+        None => directory.join("local_crossings.csv"),
+    };
     std::fs::write(&path, &text).expect("the local-crossings measurement writes");
     eprintln!(
         "PATHFIX-1 local crossings: unpaired={} wrote {}",

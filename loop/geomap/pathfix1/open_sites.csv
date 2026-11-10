@@ -1,0 +1,231 @@
+category,packet_touched,file,line_at_5e05418f,function,rule,mechanism,source
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,904,lift_regular_leaves,R2-silent-loss,let_else_loss,"let Some(chart) = clip_chart(&patch, face.seed, &vertices) else {"
+core_no_caller_found,yes,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,911,lift_regular_leaves,R2-silent-loss,let_else_loss,let Some(cell) = RegularLeaf::graded_with_cell(
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,1315,adjacent_certified_face,R2-silent-loss,let_else_loss,"let (Some(from), Some(to)) = ("
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3007,slit_chains,R2-if-let-drop,if_let_drop,if let Some(leaf_solid) = leaves.get(leaf) {
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3008,slit_chains,R2-if-let-drop,if_let_drop,"if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) {"
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3113,slit_chains,R2-if-let-drop,if_let_drop,"if let Ok(point) = patch.eval(uv[0], uv[1]) {"
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3289,slit_chains,R2-if-let-drop,if_let_drop,if let Some(keys) = partner_of_id.get(&vertex.id) {
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3397,slit_dcel_vertices,R2-if-let-drop,if_let_drop,if let Some(leaf_solid) = leaves.get(leaf) {
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3398,slit_dcel_vertices,R2-if-let-drop,if_let_drop,"if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) {"
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3409,slit_dcel_vertices,R2-silent-loss,let_else_loss,let Some(polylines) = face_arcs.get(&key) else {
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3412,slit_dcel_vertices,R2-silent-loss,let_else_loss,let Some(leaf_solid) = leaves.get(leaf) else {
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3450,slit_dcel_vertices,R2-silent-loss,let_else_loss,"let Ok(certificate) = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) else {"
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3454,slit_dcel_vertices,R2-silent-loss,let_else_loss,"let Ok(patch) = face_local_patch(leaf_solid, reference) else {"
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3459,slit_dcel_vertices,R2-if-let-drop,if_let_drop,"if let Ok(point) = patch.eval(uv[0], uv[1]) {"
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3489,slit_dcel_vertices,R2-if-let-drop,if_let_drop,if let Some(slot) = incident.get_mut(edge.from) {
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3492,slit_dcel_vertices,R2-if-let-drop,if_let_drop,if let Some(slot) = incident.get_mut(edge.to) {
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3510,slit_dcel_vertices,R2-if-let-drop,if_let_drop,"if let Some(vertex) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {"
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3517,slit_dcel_vertices,R2-silent-loss,let_else_loss,"let Ok(point) = patch.eval(uv[0], uv[1]) else {"
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,354,leaf_enclosure,R2-silent-loss,let_else_loss,let Some(box_) = leaf.boundary().face_bbox(face) else {
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,1248,propagate_with_parents,R2-silent-loss,let_else_loss,let Some(geometry) = fragments
+core_no_caller_found,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,1255,propagate_with_parents,R2-silent-loss,let_else_loss,let Some(own) = leaves
+core_reached,yes,vendor/truck/truck-shapeops/src/boolean/contact.rs,119,nary_contact,R2-silent-loss,let_else_loss,let Some(left_box) = left.boundary().face_bbox(left_face) else {
+core_reached,yes,vendor/truck/truck-shapeops/src/boolean/contact.rs,126,nary_contact,R2-silent-loss,let_else_loss,let Some(right_box) = right.boundary().face_bbox(right_face) else {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/contact.rs,259,upgrade_contacts,R2-prose-classify,prose_classify,".any(|cell| cell.witness().detail().contains(""trace crosses the cell""))"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/cover_term.rs,48,whole_face_fragments,R2-silent-loss,let_else_loss,let Some(entry) = decide_one(
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,1101,lift_float_leaves,R2-silent-loss,let_else_loss,"let Some(chart) = clip_chart(&patch, dcel_face.seed, &vertices) else {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,1145,lift_float_leaves,R2-if-let-drop,if_let_drop,if let Some(cell) = cell {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,1851,detect_crossings,R2-silent-loss,let_else_loss,let Hit::Point(point) =
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1529,trace_face_arcs,R2-if-let-drop,if_let_drop,if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1530,trace_face_arcs,R2-if-let-drop,if_let_drop,if let Some(leaf) = leaves.get(key.0) {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1531,trace_face_arcs,R2-if-let-drop,if_let_drop,"if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1640,trace_face_arcs,R2-if-let-drop,if_let_drop,if let Some(surface) = surfaces.get(&left_key) {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nary.rs,2055,certified,R2-certificate-literal,certificate_literal,"segments,"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nassemble.rs,204,homology_passes,R2-silent-loss,let_else_loss,"let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nassemble.rs,208,homology_passes,R2-silent-loss,let_else_loss,"let (Some(low), Some(high)) = (vertices.get(key.0), vertices.get(key.1)) else {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,71,nary_classify,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,131,nary_classify,R2-silent-loss,let_else_loss,let Some(geometry) = fragments.fragments()[fragment].geometry() else {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,135,nary_classify,R2-silent-loss,let_else_loss,let Some(own) = leaves[owner].boundary().face_bbox(face) else {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,238,nary_classify,R2-silent-loss,let_else_loss,let Some(value) = *bit else {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,297,fragment_graph,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,492,point_on_boundary,R2-silent-loss,let_else_loss,"let Some(points) = face_points(boundary, face.loop_()) else {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,495,point_on_boundary,R2-silent-loss,let_else_loss,let Some(&first) = points.first() else {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,514,ray_parity,R2-silent-loss,let_else_loss,"let Some(points) = face_points(boundary, face.loop_()) else {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,517,ray_parity,R2-silent-loss,let_else_loss,let Some(&first) = points.first() else {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,545,fragment_pieces,R2-if-let-drop,if_let_drop,if let Some(geometry) = fragment.geometry() {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,1062,adjacency_pairs_with_key,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nsplit.rs,365,of_excluded,R2-prose-classify,prose_classify,"if detail.contains(""trace crosses the cell"") {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nsplit.rs,367,of_excluded,R2-prose-classify,prose_classify,"} else if detail.contains(""coincides with another input leaf"") {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nsplit.rs,369,of_excluded,R2-prose-classify,prose_classify,"} else if detail.contains(""disconnected cover component"") {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/nsplit.rs,371,of_excluded,R2-prose-classify,prose_classify,"} else if detail.contains(""singular"") {"
+core_reached,no,vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs,157,polyline_distance,R2-silent-loss,let_else_loss,"let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else {"
+done,no,vendor/truck/truck-shapeops/src/boolean/contact.rs,658,certify_cell_typed,R2-identity-fallback,identity_fallback,None => CellVerdict::Excluded(cell_excluded(
+done,no,vendor/truck/truck-shapeops/src/boolean/contact.rs,716,contact_graph_connected,R2-if-let-drop,if_let_drop,if let Some(row) = adjacency.get_mut(left) {
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,1408,clip_chart,R2-certificate-literal,certificate_literal,"let witness = UniquenessWitness::certified(center, radius, 0.0)?;"
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,1409,clip_chart,R2-certificate-literal,certificate_literal,"RegularChart::from_parts(projection, (determinant, determinant), witness, Vec::new())"
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,1723,assemble_rows,R2-silent-loss,let_else_loss,"let (Some(&from), Some(&to)) = (pair.first(), pair.get(1)) else {"
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,1791,assemble_rows,R2-if-let-drop,if_let_drop,if let Some(hole) = holes
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,2163,build_dcel,R2-if-let-drop,if_let_drop,"if let Some(parameter) = segment_parameter(left.a, left.b, point) {"
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,2164,build_dcel,R2-if-let-drop,if_let_drop,if let Some(list) = splits.get_mut(first) {
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,2168,build_dcel,R2-if-let-drop,if_let_drop,"if let Some(parameter) = segment_parameter(right.a, right.b, point) {"
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,2169,build_dcel,R2-if-let-drop,if_let_drop,if let Some(list) = splits.get_mut(second) {
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,2257,build_dcel,R2-if-let-drop,if_let_drop,if let Some(list) = outgoing.get_mut(half.from) {
+done,no,vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs,2315,build_dcel,R2-if-let-drop,if_let_drop,if let Some(half) = half_edges.get(current) {
+done,yes,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1089,append_certified_fallback,R2-silent-loss,let_else_loss,let Some(leaf_solid) = leaves.get(key.0) else {
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1316,seed_identities,R2-silent-loss,let_else_loss,let Some(candidates) = incident.get(&other_a) else {
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1713,dedup_face_arc,R2-computed-drop,computed_drop,if duplicate {
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1883,canonical_vertices,R2-if-let-drop,if_let_drop,"if let Some(vertex) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1902,canonical_vertices,R2-if-let-drop,if_let_drop,"if let Some(dcel) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1952,canonical_cell_identity,R2-identity-fallback,identity_fallback,"None => (local_vertex_identity(leaf, face, vertex), coordinate),"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,1954,canonical_cell_identity,R2-identity-fallback,identity_fallback,None => (
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,2137,remap_float_cell,R2-certificate-literal,certificate_literal,"vertices,"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,2201,float_cover,R2-silent-loss,let_else_loss,let Some(leaf_solid) = leaves.get(leaf) else {
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,2467,float_cover,R2-silent-loss,let_else_loss,let Some(leaf_solid) = leaves.get(leaf) else {
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,2593,float_cover,R2-if-let-drop,if_let_drop,"if let Ok(point) = patch.eval(uv[0], uv[1]) {"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,2622,float_cover,R2-if-let-drop,if_let_drop,"if let Ok(seed) = patch.eval(dcel_face.seed[0], dcel_face.seed[1]) {"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,2680,float_cover,R2-silent-loss,let_else_loss,"let (Some(&from), Some(&to)) ="
+done,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,2685,float_cover,R2-silent-loss,let_else_loss,"let (Some(&ia), Some(&ib)) = (ids.get(from), ids.get(to)) else {"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_trace.rs,355,edge_face_roots,R2-silent-loss,let_else_loss,"let Some(point) = surface_point(edge, uv) else {"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_trace.rs,375,edge_face_roots,R2-silent-loss,let_else_loss,"let (Some(phi0), Some(phi1)) = (phi0, phi1) else {"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_trace.rs,389,edge_face_roots,R2-if-let-drop,if_let_drop,"if let Some(root) = solve(hint_tau, hint_uv) {"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_trace.rs,989,trace_operands,R2-if-let-drop,if_let_drop,"if let Some(faces) = incident.get(leaf).and_then(|map| map.get(&(lo, hi))) {"
+done,no,vendor/truck/truck-shapeops/src/boolean/float_trace.rs,1084,trace_operands,R2-if-let-drop,if_let_drop,if let Some(leaf) = leaves.get(key.0) {
+done,no,vendor/truck/truck-shapeops/src/boolean/float_trace.rs,1354,trace_operands,R2-computed-drop,computed_drop,if close_to_existing {
+done,no,vendor/truck/truck-shapeops/src/boolean/float_trace.rs,1659,match_exit_seed,R2-silent-loss,let_else_loss,let Some(uv) = seed.uv_on(exit_face) else {
+done,no,vendor/truck/truck-shapeops/src/boolean/float_trace.rs,1673,match_exit_seed,R2-silent-loss,let_else_loss,"let Some(seed_model) = surface_point(exit_surface, uv) else {"
+done,no,vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs,45,seeded_anchors,R2-if-let-drop,if_let_drop,if let Some(start) = arc.start {
+done,no,vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs,51,seeded_anchors,R2-if-let-drop,if_let_drop,if let Some(end) = arc.end {
+off_core,no,truck123d/src/atlas/arrangement.rs,1826,build_edges,R2-if-let-drop,if_let_drop,"if let Some(index) = vertex_index(points, endpoint) {"
+off_core,no,truck123d/src/atlas/characteristic.rs,7333,solve_face_counted,R2-silent-loss,let_else_loss,"let Some((proposal, correction)) = face_polish(pair, axis, fixed, &free, start) else {"
+off_core,no,truck123d/src/atlas/characteristic.rs,7353,solve_face_counted,R2-if-let-drop,if_let_drop,"if let Some(domain) = box_around(&root, derived_radius(correction), cell) {"
+off_core,no,truck123d/src/atlas/characteristic.rs,7440,solve_face_counted_roots,R2-silent-loss,let_else_loss,"let Some((proposal, correction)) = face_polish(pair, axis, fixed, &free, start) else {"
+off_core,no,truck123d/src/atlas/characteristic.rs,7456,solve_face_counted_roots,R2-if-let-drop,if_let_drop,"if let Some(domain) = box_around(&root, derived_radius(correction), cell) {"
+off_core,no,truck123d/src/bd_bridge.rs,3851,<top>,R2-empty-justification,empty_justification,// A certified empty result is a certified exclusion. // H-3
+off_core,no,truck123d/src/bd_bridge.rs,6014,certify_rational_flux_probe,R2-prose-classify,prose_classify,".map(|detail| detail.contains(""nonconvergence""))"
+off_core,no,truck123d/src/bd_bridge/mesh.rs,367,placement_matrix,R2-identity-fallback,identity_fallback,"None => Matrix4::identity(),"
+off_core,no,truck123d/src/bd_bridge/mesh.rs,451,tessellate_result_solid,R2-silent-loss,let_else_loss,"let (Some(pa), Some(pb), Some(pc)) = ("
+off_core,no,truck123d/src/csg/normalize.rs,241,placement_of_part,R2-identity-fallback,identity_fallback,"None => identity3(),"
+off_core,no,truck123d/src/csg/normalize.rs,257,placement_of_bool,R2-identity-fallback,identity_fallback,"None => identity3(),"
+off_core,no,truck123d/src/observe/facts.rs,320,measure_boundary,R2-silent-loss,let_else_loss,let Some(point) = boundary.vertices().get(*vertex).copied() else {
+off_core,no,truck123d/src/oracle/membership.rs,3776,blossom_into,R2-silent-loss,let_else_loss,"let [a, b] = pair else { continue };"
+off_core,no,truck123d/src/oracle/membership.rs,17463,spline_outcome_from_projection,R2-if-let-drop,if_let_drop,if let Some(uv_fragment) = uv.take() {
+off_core,no,truck123d/src/realize/leaf/loft.rs,187,recorded_spans,R2-silent-loss,let_else_loss,let ProfileEdge::Spline {
+off_core,no,truck123d/src/realize/leaf/loft.rs,194,recorded_spans,R2-silent-loss,let_else_loss,"let Some(spans) = spline_spans(points, net) else {"
+off_core,no,truck123d/src/realize/leaf/loft.rs,332,band_net,R2-f,unchecked_snap:loop_uv,"let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];"
+off_core,no,truck123d/src/realize/leaf/loft.rs,358,band_net,R2-f,unchecked_snap:loop_uv,"let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];"
+off_core,no,truck123d/src/realize/leaf/loft_nets.rs,97,recorded_spline_pairs,R2-silent-loss,let_else_loss,"let ProfileEdge::Spline { points, .. } = edge else {"
+off_core,no,truck123d/src/realize/leaf/mod.rs,1320,g8_corner_gap_census,R2-silent-loss,let_else_loss,let Some(net) = face.net() else {
+off_core,no,truck123d/src/realize/leaf/mod.rs,1323,g8_corner_gap_census,R2-silent-loss,let_else_loss,let Some(patch) = net_patch(net) else {
+off_core,no,truck123d/src/realize/leaf/mod.rs,1384,g8_shared_edge_side_gap_census,R2-silent-loss,let_else_loss,"let (Some(left), Some(right)) ="
+off_core,no,truck123d/src/realize/leaf/mod.rs,1389,g8_shared_edge_side_gap_census,R2-silent-loss,let_else_loss,"let (Some(net_left), Some(net_right)) = (left.net(), right.net()) else {"
+off_core,no,truck123d/src/realize/leaf/mod.rs,1392,g8_shared_edge_side_gap_census,R2-silent-loss,let_else_loss,"let (Some(patch_left), Some(patch_right)) = (net_patch(net_left), net_patch(net_right))"
+off_core,no,truck123d/src/realize/leaf/prism.rs,333,contains,R2-f,unchecked_projection:uv,let uv = plane.project(p);
+off_core,no,truck123d/src/realize/leaf/prism.rs,717,assemble_recorded,R2-if-let-drop,if_let_drop,if let Some(previous_end) = end {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/arrangement.rs,750,build_edges,R2-if-let-drop,if_let_drop,"if let Some(index) = vertex_index(points, endpoint) {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/arrangement.rs,2350,partition_pair,R2-if-let-drop,if_let_drop,"if let Some(box_) = clip(graph.chart_box(), domain) {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/arrangement.rs,2360,partition_pair,R2-if-let-drop,if_let_drop,"if let Some(box_) = enclosure.and_then(|box_| clip(box_, domain)) {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/assemble.rs,688,boundary_enclosure_accumulate,R2-if-let-drop,if_let_drop,if let Some(b) = certified_edge_box(&edge.curve()) {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/assemble.rs,777,lift_canonical_faces,R2-if-let-drop,if_let_drop,if let Some(stratum) = sweep_face_stratum(face) {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/assemble.rs,798,lift_canonical_faces,R2-silent-loss,let_else_loss,"let Some((u_range, v_range)) = face_uv_box(face, tol) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/assemble.rs,948,sweep_spline_contacts,R2-silent-loss,let_else_loss,let Some(sa) = splines_a.get(ia) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/assemble.rs,951,sweep_spline_contacts,R2-silent-loss,let_else_loss,let Some(sb) = splines_b.get(ib) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/assemble.rs,2009,assembler_emits_windowed_sweep_faces,R2-silent-loss,let_else_loss,let Surface::SpineFrameSurface(sweep) = face.surface() else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/assemble.rs,2328,face_enclosure_used_by_lift_screen,R2-silent-loss,let_else_loss,"let Some(uv) = face_uv_box(face, TOL) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/assemble.rs,2515,butt_join_union_drops_shared_wall,R2-silent-loss,let_else_loss,"let Some((axis, coord)) = plane_axis_coord(face) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/carrier_analytic.rs,956,from_face,R2-if-let-drop,if_let_drop,if let Some(theta) = surface.theta_of(point) {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs,1455,verify_root,R2-certificate-literal,certificate_literal,"let witness = UniquenessWitness::certified(point, [world_radius; 3], contraction)?;"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs,1459,verify_root,R2-certificate-literal,certificate_literal,"witness,"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs,1674,certify_intersection,R2-silent-loss,let_else_loss,"let Some(candidate) = newton_seed(left, right, fixed, fixed_value, seed)"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs,1678,certify_intersection,R2-if-let-drop,if_let_drop,if let Some(verified) =
+off_core,no,vendor/truck/truck-shapeops/src/boolean/carrier_sweep.rs,695,certified_chart,R2-certificate-literal,certificate_literal,"let witness = UniquenessWitness::certified(center, radius, contraction)?;"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/carrier_sweep.rs,708,certified_chart,R2-certificate-literal,certificate_literal,"witness,"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/carrier_sweep.rs,883,chart_at_params,R2-certificate-literal,certificate_literal,"let witness = UniquenessWitness::certified(center, radius, contraction)?;"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/carrier_sweep.rs,898,chart_at_params,R2-certificate-literal,certificate_literal,"witness,"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,344,of_witness,R2-prose-classify,prose_classify,"if detail.contains(""trace crosses the cell"") {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,346,of_witness,R2-prose-classify,prose_classify,"} else if detail.contains(""coincides with another input leaf"") {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,348,of_witness,R2-prose-classify,prose_classify,"} else if detail.contains(""disconnected cover component"") {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,350,of_witness,R2-prose-classify,prose_classify,"} else if detail.contains(""singular"") {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,1811,check_merged_face_arrangement,R2-if-let-drop,if_let_drop,"if let Some(failure) = check_clipped_regular(pair, clipped) {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,1816,check_merged_face_arrangement,R2-if-let-drop,if_let_drop,"if let Some(failure) = check_graded_regular(pair, cell) {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,1882,check_merged_face_arrangement,R2-silent-loss,let_else_loss,"let (Some(left), Some(right)) = (merged.pairs.get(first), merged.pairs.get(second))"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,2149,check_arrangement_partition,R2-silent-loss,let_else_loss,let Some(row) = certificate.preimages.get(preimage) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,2288,check_arrangement_partition,R2-silent-loss,let_else_loss,let Some(row) = certificate.preimages.get(preimage) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,2319,check_arrangement_disjointness,R2-silent-loss,let_else_loss,let Some(left) = certificate.arcs.get(first) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,2323,check_arrangement_disjointness,R2-silent-loss,let_else_loss,let Some(right) = certificate.arcs.get(second) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,2492,check_arrangement_dcel,R2-silent-loss,let_else_loss,"let (Some(first), Some(last)) = (face.cycle.first(), face.cycle.last()) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,2546,check_arrangement_signs,R2-if-let-drop,if_let_drop,"if let Some((axis, valence, antipodal, parity)) = arc.fold {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,2561,check_arrangement_signs,R2-silent-loss,let_else_loss,"let (Some(left), Some(right)) = ("
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,2574,check_arrangement_signs,R2-if-let-drop,if_let_drop,if let Some(arc) = edge.arc.and_then(|arc| certificate.arcs.get(arc)) {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/cert_check.rs,2667,check_arrangement_unresolved,R2-silent-loss,let_else_loss,let Some(arc) = certificate.arcs.get(entry.arc) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/checks.rs,170,check_fragments,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/checks.rs,241,check_fragments_against_cells,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/checks.rs,249,check_fragments_against_cells,R2-silent-loss,let_else_loss,let Some(cell) = cell else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/checks.rs,409,signature_adjacency,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/checks.rs,588,realized_homology_passes,R2-silent-loss,let_else_loss,"let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/checks.rs,592,realized_homology_passes,R2-silent-loss,let_else_loss,"let (Some(low), Some(high)) = (vertices.get(key.0), vertices.get(key.1)) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/classify.rs,452,decisive_bit,R2-silent-loss,let_else_loss,"let Some(uv) = surface.search_parameter(p, None, SEARCH_TRIALS) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/classify.rs,514,ray_seed,R2-silent-loss,let_else_loss,"let Some(uv) = surface.search_parameter(rep_3d, None, SEARCH_TRIALS) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/classify.rs,537,ray_seed,R2-silent-loss,let_else_loss,"let Some(uv) = surface.search_parameter(q, None, SEARCH_TRIALS) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,45,<top>,R2-empty-justification,empty_justification,pub(crate) const BOUNDARY_BAND: f64 = 1.0e-9; // H-3
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,503,faces_section,R2-if-let-drop,if_let_drop,"if let Some([lo, hi]) = boundary.face_bbox(face_index) {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,504,faces_section,R2-if-let-drop,if_let_drop,"if let Some(excess) = bbox_net_excess(boundary, face, [lo, hi]) {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,515,faces_section,R2-if-let-drop,if_let_drop,if let Some(net) = face.net() {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,516,faces_section,R2-if-let-drop,if_let_drop,if let Some(gap) = net_periodic_closure_gap(net) {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,552,faces_section,R2-if-let-drop,if_let_drop,if let Some(outward) = outward {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,1490,fragments_section,R2-if-let-drop,if_let_drop,if let Some(geometry) = fragment.geometry() {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,1574,segment_sources,R2-if-let-drop,if_let_drop,if let Some(cell) = regular.get(index) {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,1728,r4_section,R2-silent-loss,let_else_loss,"let (Some(seed), Some(other)) = (row.seed, leaves.get(if row.owner == 0 { 1 } else { 0 }))"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,1738,r4_section,R2-if-let-drop,if_let_drop,if let Some(distance) = exact_distance {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,1796,r4_section,R2-silent-loss,let_else_loss,"let (Some(left_row), Some(right_row)) = ("
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,1863,r4_section,R2-silent-loss,let_else_loss,"let (Some(seed), Some(other)) = (row.seed, other) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,2007,fragment_pieces,R2-if-let-drop,if_let_drop,if let Some(geometry) = fragment.geometry() {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,3201,slit_census,R2-if-let-drop,if_let_drop,"if let Some(cross) = cross_at(leaves, key, partner, vertex.uv, vertex.model) {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,3211,slit_census,R2-if-let-drop,if_let_drop,if let Some(value) = own_trim {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,3215,slit_census,R2-if-let-drop,if_let_drop,if let Some(value) = partner_trim {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,3434,cell_midpoint,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,4393,l3_section_gm3b,R2-if-let-drop,if_let_drop,if let Some(gap) = image.parametric_gap {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,4398,l3_section_gm3b,R2-if-let-drop,if_let_drop,if let Some(gap) = image.geometric_gap {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,4668,gm4_r4_graph,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,4739,gm4_r4_graph,R2-silent-loss,let_else_loss,let Some(geometry) = fragments
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,4746,gm4_r4_graph,R2-silent-loss,let_else_loss,let Some(own) = leaves
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,5035,gm4_vertices_section,R2-if-let-drop,if_let_drop,if let Some(position) = face.loop_().iter().position(|v| *v == vertex_index) {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,5112,gm4_shared_edges_section,R2-silent-loss,let_else_loss,"let &[face_a, face_b] = faces.as_slice() else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,5617,gm4_seeds_section,R2-silent-loss,let_else_loss,let Some(&f) = faces.first() else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,5624,gm4_seeds_section,R2-silent-loss,let_else_loss,"let (Some(&va), Some(&vb)) = ("
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,5660,gm4_seeds_section,R2-silent-loss,let_else_loss,let Some(uv) = seed.uv_on(key) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,5790,gm4_arcs_section,R2-silent-loss,let_else_loss,"let (Some(&uva), Some(&uvb)) = (pair.first(), pair.last()) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,5819,gm4_arcs_section,R2-silent-loss,let_else_loss,"let (Some(left_point), Some(right_point)) = ("
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap.rs,6049,gm4_fragments_section,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap_rows.rs,222,contact_section,R2-if-let-drop,if_let_drop,if let Some(signature) = record_signature(record) {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap_rows.rs,331,face_area,R2-silent-loss,let_else_loss,"let &[a, b] = pair else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap_rows.rs,394,scale_section,R2-silent-loss,let_else_loss,"let (Some(left), Some(right)) = (boundary.faces().get(i), boundary.faces().get(j))"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/geomap_rows.rs,401,scale_section,R2-silent-loss,let_else_loss,"let (Some(left_box), Some(right_box)) ="
+off_core,no,vendor/truck/truck-shapeops/src/boolean/seed_float.rs,75,component_seed,R2-silent-loss,let_else_loss,let Some(geometry) = fragments.get(fragment).and_then(|item| item.geometry()) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/seed_float.rs,78,component_seed,R2-silent-loss,let_else_loss,let Some(sample) = fragment_sample_point(geometry) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/seed_float.rs,138,ray_membership_axis,R2-silent-loss,let_else_loss,let Some(&first) = loop_.first() else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/seed_float.rs,141,ray_membership_axis,R2-silent-loss,let_else_loss,let Some(&first) = boundary.vertices().get(first) else {
+off_core,no,vendor/truck/truck-shapeops/src/boolean/split.rs,1311,classify_curve,R2-if-let-drop,if_let_drop,"if let Some(s) = segment_boundary_crossing(aa, bb, face_polys) {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/split.rs,1949,build_adjacency,R2-silent-loss,let_else_loss,"let (Some(fi), Some(fj), Some(oi), Some(oj)) = ("
+off_core,no,vendor/truck/truck-shapeops/src/boolean/split.rs,3326,<top>,R2-empty-justification,empty_justification,let near_u0 = (m.x - rect.u0).abs() <= SPLINE_PARAM_TOL; // H-3
+off_core,no,vendor/truck/truck-shapeops/src/boolean/split.rs,3327,<top>,R2-empty-justification,empty_justification,let near_u1 = (m.x - rect.u1).abs() <= SPLINE_PARAM_TOL; // H-3
+off_core,no,vendor/truck/truck-shapeops/src/boolean/split.rs,3328,<top>,R2-empty-justification,empty_justification,let near_v0 = (m.y - rect.v0).abs() <= SPLINE_PARAM_TOL; // H-3
+off_core,no,vendor/truck/truck-shapeops/src/boolean/split.rs,3329,<top>,R2-empty-justification,empty_justification,let near_v1 = (m.y - rect.v1).abs() <= SPLINE_PARAM_TOL; // H-3
+off_core,no,vendor/truck/truck-shapeops/src/boolean/split.rs,3696,split_fragments_spline,R2-silent-loss,let_else_loss,"let Some(group) = converted.get(&(solid, parent)) else {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/split.rs,3807,build_fabricated_adjacency,R2-silent-loss,let_else_loss,"let (Some(oi), Some(oj), Some(ids_i), Some(ids_j)) ="
+off_core,no,vendor/truck/truck-shapeops/src/boolean/trace_census.rs,570,census,R2-prose-classify,prose_classify,"if !cell.witness().detail().contains(""trace crosses the cell"") {"
+off_core,no,vendor/truck/truck-shapeops/src/boolean/trace_census.rs,718,census,R2-if-let-drop,if_let_drop,if let Some(reason) = segment.endpoint_reasons.get(index).copied().flatten() {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/cover_term.rs,178,cause_label,R2-prose-classify,prose_classify,"if detail.contains(""no_arcs"") {"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/cover_term.rs,180,cause_label,R2-prose-classify,prose_classify,"} else if detail.contains(""coincides with another input leaf"") {"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/cover_term.rs,182,cause_label,R2-prose-classify,prose_classify,"} else if detail.contains(""disconnected cover component"") {"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/cover_term.rs,184,cause_label,R2-prose-classify,prose_classify,"} else if detail.contains(""singular"") {"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/cover_term.rs,186,cause_label,R2-prose-classify,prose_classify,"} else if detail.contains(""trace crosses the cell"") {"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3794,gm4_canonical_branch,R2-identity-fallback,identity_fallback,None => (
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3800,gm4_canonical_branch,R2-identity-fallback,identity_fallback,None => (
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3831,gm4_identity_audit,R2-if-let-drop,if_let_drop,if let Some(leaf_solid) = leaves.get(leaf) {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3832,gm4_identity_audit,R2-if-let-drop,if_let_drop,"if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) {"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3843,gm4_identity_audit,R2-if-let-drop,if_let_drop,if let Some(&identity) = seed_ids.get(&seed.id) {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3964,gm4_identity_audit,R2-identity-fallback,identity_fallback,None => {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3968,gm4_identity_audit,R2-identity-fallback,identity_fallback,None => audit.identity_drops.push(Gm4IdentityDrop {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3979,gm4_identity_audit,R2-if-let-drop,if_let_drop,if let Some(face_def) = leaf_solid.boundary().faces().get(face as usize) {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3980,gm4_identity_audit,R2-if-let-drop,if_let_drop,"if let Some(parameters) = authored_loop_uv(leaf_solid, reference) {"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3985,gm4_identity_audit,R2-if-let-drop,if_let_drop,"if let Some(dcel) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,3997,gm4_identity_audit,R2-if-let-drop,if_let_drop,"if let Ok(point) = patch.eval(uv[0], uv[1]) {"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,4371,gm4_audit_remap,R2-f,unchecked_snap:position,let position = *position_of.entry(id).or_insert_with(|| {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/float_cover.rs,4392,gm4_audit_remap,R2-certificate-literal,certificate_literal,"segments,"
+report_only,no,vendor/truck/truck-shapeops/src/boolean/nassemble.rs,413,realize_survey,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/nassemble.rs,494,realize_survey,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/nassemble.rs,659,result_survey,R2-silent-loss,let_else_loss,let Some(first) = iter.next() else {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,943,classify_census,R2-silent-loss,let_else_loss,let Some(geometry) = fragment.geometry() else {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,950,classify_census,R2-silent-loss,let_else_loss,let Some(leaf) = leaves.get(owner) else {
+report_only,no,vendor/truck/truck-shapeops/src/boolean/nclassify.rs,978,classify_census,R2-silent-loss,let_else_loss,"let (Some(a), Some(b)) = (rows.get(left), rows.get(right)) else {"

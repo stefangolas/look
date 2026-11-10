@@ -1,0 +1,14 @@
+{
+    "commit":  "a84e99935bb99e45302fd64f9822cbacbdc930de",
+    "cpu":  {
+                "Name":  "13th Gen Intel(R) Core(TM) i5-13450HX",
+                "NumberOfCores":  10,
+                "NumberOfLogicalProcessors":  16,
+                "MaxClockSpeed":  2400
+            },
+    "os":  {
+               "Caption":  "Microsoft Windows 11 Home",
+               "Version":  "10.0.26200",
+               "TotalVisibleMemorySize":  16478072
+           }
+}

@@ -1,0 +1,14 @@
+﻿python : Traceback (most recent call last):
+At C:\Users\stefa\look\loop\pf_rows\perf0.ps1:113 char:9
++         python "$base\sampler.py" $p.Id 1000000 $prefix "$raw\rips_${ ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "C:\Users\stefa\look\loop\pf_rows\sampler.py", line 146, in <module>
+    main()
+    ~~~~^^
+  File "C:\Users\stefa\look\loop\pf_rows\sampler.py", line 82, in main
+    assert h, f"OpenProcess failed: {ctypes.get_last_error()}"
+           ^
+AssertionError: OpenProcess failed: 87

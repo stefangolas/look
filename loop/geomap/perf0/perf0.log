@@ -1,0 +1,47 @@
+2026-11-09 20:35:32 build release start
+2026-11-09 20:53:21 build release exit 0
+2026-11-09 20:53:21 build profile start
+2026-11-09 21:29:43 build profile exit 0
+2026-11-09 21:29:43 exes C:\Users\stefa\look\loop\pf_rows\target\release\deps\render1_mono_glb-2abc044fcb5c8be8.exe | C:\Users\stefa\look\loop\pf_rows\target\release\deps\sweep_row-e36311eecbf92c76.exe | C:\Users\stefa\look\loop\pf_rows\target_prof\release\deps\render1_mono_glb-718c8289fea79f88.exe | C:\Users\stefa\look\loop\pf_rows\target_prof\release\deps\sweep_row-4e5408d224b4c433.exe
+2026-11-09 21:30:04 cut_1 process_s 9.34 | before {"quiet": false, "cpu_percent": 17.9094908, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": false, "cpu_percent": 16.4746668, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:30:24 cut_2 process_s 7.87 | before {"quiet": true, "cpu_percent": 9.1190362, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 11.802024, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:30:44 cut_3 process_s 8.17 | before {"quiet": true, "cpu_percent": 11.364474, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 10.6330676, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:31:03 cut_4 process_s 7.83 | before {"quiet": true, "cpu_percent": 9.631552600000001, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 7.893091200000001, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:31:22 cut_5 process_s 8.03 | before {"quiet": true, "cpu_percent": 6.1097554, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 9.0296064, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:33:31 f1__ladder__02_rim_bead_1 process_s 117.05 | before {"quiet": true, "cpu_percent": 10.7350168, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 12.7466826, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:35:37 f1__ladder__02_rim_bead_2 process_s 114.01 | before {"quiet": true, "cpu_percent": 5.6051702, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 5.1966078, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:37:42 f1__ladder__02_rim_bead_3 process_s 113.84 | before {"quiet": true, "cpu_percent": 8.1909358, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 11.5756622, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:41:45 f1__ladder__07_wb_upper_aft_1 process_s 165.30 | before {"quiet": true, "cpu_percent": 9.7341522, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": false, "cpu_percent": 41.2325348, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:44:18 f1__ladder__07_wb_upper_aft_2 process_s 141.84 | before {"quiet": false, "cpu_percent": 17.5434362, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 7.6534666, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:47:07 f1__ladder__07_wb_upper_aft_3 process_s 157.72 | before {"quiet": true, "cpu_percent": 9.7166206, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 6.875445399999999, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:47:29 occ exit 0 | before {"quiet": true, "cpu_percent": 8.0617962, "build_processes": {}, "busy_cpu_percent": 15.0} | after {"quiet": true, "cpu_percent": 7.9272578, "build_processes": {}, "busy_cpu_percent": 15.0}
+2026-11-09 21:47:37 profile cut run 1 samples 100 total 100
+2026-11-09 21:47:46 profile cut run 2 samples 108 total 208
+2026-11-09 21:47:55 profile cut run 3 samples 108 total 316
+2026-11-09 21:48:04 profile cut run 4 samples 109 total 425
+2026-11-09 21:48:13 profile cut run 5 samples 102 total 527
+2026-11-09 21:48:22 profile cut run 6 samples 99 total 626
+2026-11-09 21:48:31 profile cut run 7 samples 113 total 739
+2026-11-09 21:48:39 profile cut run 8 samples 103 total 842
+2026-11-09 21:48:54 profile f1/grown/blister_skin run 1 samples 128 total 128
+2026-11-09 21:49:07 profile f1/grown/blister_skin run 2 samples 123 total 251
+2026-11-09 21:49:21 profile f1/grown/blister_skin run 3 samples 134 total 385
+2026-11-09 21:49:35 profile f1/grown/blister_skin run 4 samples 129 total 514
+2026-11-09 21:49:48 profile f1/grown/blister_skin run 5 samples 124 total 638
+2026-11-09 21:50:02 profile f1/grown/blister_skin run 6 samples 132 total 770
+2026-11-09 21:50:16 profile f1/grown/blister_skin run 7 samples 105 total 875
+2026-11-09 21:50:30 profile f1/grown/blister_skin run 8 samples 124 total 999
+2026-11-09 21:52:25 profile f1/ladder/02_rim_bead run 1 samples 910 total 910
+2026-11-09 21:54:20 profile f1/ladder/02_rim_bead run 2 samples 1065 total 1975
+2026-11-09 21:56:16 profile f1/ladder/02_rim_bead run 3 samples 1096 total 3071
+2026-11-09 22:28:07 profile f1/ladder/07_wb_upper_aft run 1 samples 1277 total 1277
+2026-11-09 22:31:42 profile f1/ladder/07_wb_upper_aft run 2 samples 1538 total 2815
+2026-11-09 22:31:43 profile f1/mono_downstream/hoop run 1 samples 0 total 0
+2026-11-09 22:31:43 profile f1/mono_downstream/hoop run 2 samples 0 total 0
+2026-11-09 22:31:43 profile f1/mono_downstream/hoop run 3 samples 0 total 0
+2026-11-09 22:31:44 profile f1/mono_downstream/hoop run 4 samples 0 total 0
+2026-11-09 22:31:44 profile f1/mono_downstream/hoop run 5 samples 0 total 0
+2026-11-09 22:31:44 profile f1/mono_downstream/hoop run 6 samples 0 total 0
+2026-11-09 22:31:45 profile f1/mono_downstream/hoop run 7 samples 0 total 0
+2026-11-09 22:31:45 profile f1/mono_downstream/hoop run 8 samples 0 total 0
+2026-11-09 22:31:45 PERF-0 run complete

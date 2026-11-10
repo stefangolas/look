@@ -1,0 +1,3 @@
+﻿sweep_row-4e5408d224b4c433 module: base=0x7ff661db0000 size=0x28fc000
+1277 in-module samples of 1000000 rounds x up to 6 threads (10379 foreign)
+offsets written to C:\Users\stefa\look\loop\pf_rows\wt\loop\geomap\perf0\raw\rips_f1__ladder__07_wb_upper_aft_1.txt

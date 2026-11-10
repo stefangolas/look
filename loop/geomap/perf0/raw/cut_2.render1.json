@@ -1,0 +1,91 @@
+{
+  "bounding_box": {
+    "max": [
+      700.0,
+      396.30400345135536,
+      697.912112695424
+    ],
+    "min": [
+      -1980.0,
+      -396.30400345135536,
+      104.0
+    ]
+  },
+  "cut": "mono_skin - mono_cavity",
+  "degenerate_faces": 0,
+  "faces": 3570,
+  "glb": "loop/geomap/cache/f1__monocoque/render1.glb (git-ignored)",
+  "glb_bytes": 325652,
+  "grade": "FloatDecided; faceted from the assembled cell loops, no surface refinement",
+  "outcome": "constructed",
+  "packet": "RENDER-1",
+  "realize_seconds": 7.8358671,
+  "row": "f1__monocoque",
+  "schema": "render1/1",
+  "stage_trace": [
+    {
+      "outcome": "ok",
+      "stage": "R0-normalize",
+      "wall_ms": 2.3138
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 14.0673
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 5.045100000000001
+    },
+    {
+      "outcome": "ok",
+      "stage": "R2-contact",
+      "wall_ms": 3186.5368
+    },
+    {
+      "outcome": "ok",
+      "stage": "R3-split",
+      "wall_ms": 1902.1158
+    },
+    {
+      "outcome": "ok",
+      "stage": "R4-classify",
+      "wall_ms": 9.7965
+    },
+    {
+      "outcome": "ok",
+      "stage": "R5-select",
+      "wall_ms": 0.0524
+    },
+    {
+      "outcome": "ok",
+      "stage": "R6-assemble",
+      "wall_ms": 2709.5742
+    },
+    {
+      "outcome": "ok",
+      "stage": "R7-observe",
+      "wall_ms": 0.363
+    },
+    {
+      "outcome": "ok",
+      "stage": "R8-tessellate",
+      "wall_ms": 0.0106
+    }
+  ],
+  "triangles": 18038,
+  "units": "model",
+  "vertices": 9021,
+  "volume": {
+    "note": "both meshes are faceted, so compare ours_vs_occ_stl first; occ_stl_vs_exact is the faceting error of a comparable mesh",
+    "occ_cut_exact": 608993432.6973633,
+    "occ_stl_faceted": 586731830.7908909,
+    "occ_stl_triangles": 5752,
+    "occ_stl_vs_exact_rel": -0.03655474872343186,
+    "ours_faceted": 607077601.6857116,
+    "ours_vs_occ_exact_rel": -0.003145897654702131,
+    "ours_vs_occ_stl_rel": 0.03467643960511808
+  },
+  "wall_seconds": 7.842462
+}
