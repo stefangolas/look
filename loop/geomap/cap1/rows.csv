@@ -1,0 +1,68 @@
+row,class,before_stage,before_faces,before_triangles,before_volume,before_unpaired,before_unpaired_uses,after_stage,after_faces,after_triangles,after_volume,after_unpaired,after_unpaired_uses,after_detail,note
+f1/grown/blister_skin,flow1,passed_R4,2996,12128,745065905.1064818,0,,R8-tessellate,2996,12128,745065905.1064818,,,,
+f1/grown/rim_bead_skin,flow1,R4-classify,,,,0,,R4-classify,,,,,,,
+f1/grown/headrest_shoulder_skin,flow1,R3-split,,,,59,,R3-split,,,,59,"1: 59, 2: 12189",,
+f1/ladder/01_blister,flow1,passed_R4,3646,24458,613140002.7755208,0,,R8-tessellate,3646,24458,613140002.7755208,,,,
+f1/ladder/02_rim_bead,flow1,R3-split,,,,112,,R3-split,,,,112,"1: 110, 2: 61004",,
+f1/ladder/07_wb_upper_aft,flow1,R3-split,,,,451,,R3-split,,,,451,"1: 317, 2: 83231",,
+f1/ladder/09_wb_lower_fwd,flow1,R3-split,,,,0,,,,,,,,timed_out timeout_s=300.0,
+f1/ladder/15_hoop,flow1,R3-split,,,,0,,,,,,,,timed_out timeout_s=300.0,
+f1/engine_cover_core,flow1,R3-split,,,,0,,,,,,,,timed_out timeout_s=300.0,
+f1/engine_cover_sheets,flow1,R3-split,,,,0,,,,,,,,timed_out timeout_s=300.0,
+f1/track_rod_left,flow1,R3-split,,,,463,,R3-split,,,,576,"1: 576, 2: 2401",,
+f1/mono_downstream/wb_upper_aft,flow1,passed_R4,143,192,418122.71481155796,0,,R8-tessellate,143,192,418122.71481155796,,,,
+f1/loft_cut_pair,flow1,R3-split,,,,0,,R3-split,,,,,,trace-crossed=0 singular=0 coincident=0 disconnected=204 carrier-refused=0 <- cover_tier=incomplete,
+f1/ladder/00_cut,control,constructed,3570,18038,607077601.6857116,,,R8-tessellate,3570,18038,607077601.6857116,,,,bit-identical; ours_vs_occ_exact_rel = -0.003145897654702131 (render1.json)
+f1/ladder/01_blister,control,constructed,3646,24458,613140002.7755208,,,R8-tessellate,3646,24458,613140002.7755208,,,,bit-identical to the PATHFIX-1 control
+f1/grown/blister_skin,control,constructed,2996,12128,745065905.1064818,,,R8-tessellate,2996,12128,745065905.1064818,,,,bit-identical to the PATHFIX-1 control
+f1/mono_downstream/wb_upper_aft,control,constructed,143,192,418122.71481155796,,,R8-tessellate,143,192,418122.71481155796,,,,bit-identical to the PATHFIX-1 control
+f1/grown/headrest_shoulder_skin,target,R3-split,,,,59,,R3-split,,,,59,"1: 59, 2: 12189",,id kind = R3 r3_incidence; uses histogram is after_unpaired_uses (pathfix1 rows.csv recorded only the before total)
+f1/ladder/02_rim_bead,target,R3-split,,,,112,,R3-split,,,,112,"1: 110, 2: 61004",,id kind = R3 r3_incidence; uses histogram is after_unpaired_uses (pathfix1 rows.csv recorded only the before total)
+f1/ladder/07_wb_upper_aft,target,R3-split,,,,451,,R3-split,,,,451,"1: 317, 2: 83231",,id kind = R3 r3_incidence; uses histogram is after_unpaired_uses (pathfix1 rows.csv recorded only the before total)
+f1/track_rod_left,target,R3-split,,,,463,,R3-split,,,,576,"1: 576, 2: 2401",,id kind = R3 r3_incidence; uses histogram is after_unpaired_uses (pathfix1 rows.csv recorded only the before total)
+f1/loft_cut_pair,target,R3-split,,,,0,,R3-split,,,,,,trace-crossed=0 singular=0 coincident=0 disconnected=204 carrier-refused=0 <- cover_tier=incomplete,non-unpaired cover refusal; see after_detail for the disconnected exclusions
+f1/engine_cover_core,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/engine_cover_sheets,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/engine_cover_sill_trimmed,tier1,R8-tessellate,143,192,1556085548.7822213,,,R8-tessellate,143,192,1556085548.7822213,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/grown/blister_skin,tier1,R4-classify,,,,,,R8-tessellate,2996,12128,745065905.1064818,,,,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/grown/headrest_shoulder_mirror_skin,tier1,R3-split,,,,,,R3-split,,,,61,"1: 59, 2: 12189",,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/grown/headrest_shoulder_skin,tier1,R3-split,,,,,,R3-split,,,,59,"1: 59, 2: 12189",,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/grown/rim_bead_skin,tier1,R4-classify,,,,,,R4-classify,,,,,,,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/00_cut,tier1,R8-tessellate,3570,18038,607077601.6857116,,,R8-tessellate,3570,18038,607077601.6857116,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/01_blister,tier1,R4-classify,,,,,,R8-tessellate,3646,24458,613140002.7755208,,,,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/02_rim_bead,tier1,R3-split,,,,112,"1: 110, 2: 61994",,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/03_headrest_shoulder,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/04_headrest_shoulder_mirror,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/05_wb_upper_fwd,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/06_wb_upper_fwd_mirror,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/07_wb_upper_aft,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/08_wb_upper_aft_mirror,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/09_wb_lower_fwd,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/10_wb_lower_fwd_mirror,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/11_wb_lower_aft,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/12_wb_lower_aft_mirror,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/13_rack,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/14_rack_mirror,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/15_hoop,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/16_hoop_stay,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/ladder/17_hoop_stay_mirror,tier1,R3-split,,,,,,,,,,,,timed_out timeout_s=120.0,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/loft_cut_pair,tier1,R3-split,,,,,,R3-split,,,,,,trace-crossed=0 singular=0 coincident=0 disconnected=204 carrier-refused=0 <- cover_tier=incomplete,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/blister,tier1,R8-tessellate,332,612,14119001.513454491,,,R8-tessellate,332,612,14119001.513454491,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/headrest_shoulder,tier1,R8-tessellate,248,444,8688406.56165073,,,R8-tessellate,248,444,8688406.56165073,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/headrest_shoulder_mirror,tier1,R8-tessellate,248,444,8688215.36871027,,,R8-tessellate,248,444,8688215.36871027,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/hoop,tier1,R8-tessellate,1074,2054,9379557.108445833,,,R8-tessellate,1074,2054,9379557.108445833,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/hoop_stay,tier1,R8-tessellate,143,192,670853.444858615,,,R8-tessellate,143,192,670853.444858615,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/hoop_stay_mirror,tier1,R8-tessellate,143,192,670775.9627702421,,,R8-tessellate,143,192,670775.9627702421,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/rack,tier1,R8-tessellate,143,192,1004875.9740923011,,,R8-tessellate,143,192,1004875.9740923011,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/rack_mirror,tier1,R8-tessellate,143,192,1004875.9740923136,,,R8-tessellate,143,192,1004875.9740923136,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/rim_bead,tier1,R8-tessellate,1228,2404,843498.0532694609,,,R8-tessellate,1228,2404,843498.0532694609,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/wb_lower_aft,tier1,R8-tessellate,143,192,363198.34883530426,,,R8-tessellate,143,192,363198.34883530426,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/wb_lower_aft_mirror,tier1,R8-tessellate,143,192,363198.3488353121,,,R8-tessellate,143,192,363198.3488353121,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/wb_lower_fwd,tier1,R8-tessellate,143,192,400370.08173964155,,,R8-tessellate,143,192,400370.08173964155,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/wb_lower_fwd_mirror,tier1,R8-tessellate,143,192,400370.08173965063,,,R8-tessellate,143,192,400370.08173965063,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/wb_upper_aft,tier1,R3-split,,,,,,R8-tessellate,143,192,418122.71481155796,,,,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/wb_upper_aft_mirror,tier1,R3-split,,,,,,R8-tessellate,143,192,418122.7148115677,,,,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/wb_upper_fwd,tier1,R8-tessellate,143,192,328888.10206495965,,,R8-tessellate,143,192,328888.10206495965,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/mono_downstream/wb_upper_fwd_mirror,tier1,R8-tessellate,143,192,328888.10206495004,,,R8-tessellate,143,192,328888.10206495004,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/monocoque,tier1,R8-tessellate,3570,18038,607077601.6857116,,,R8-tessellate,3570,18038,607077601.6857116,,,,"before outcome=constructed; the t0 baseline predates PATHFIX-1, so only the after row is on this base"
+f1/track_rod_left,tier1,R3-split,,,,,,R3-split,,,,576,"1: 576, 2: 2401",,"before outcome=refused; the t0 baseline predates PATHFIX-1, so only the after row is on this base"

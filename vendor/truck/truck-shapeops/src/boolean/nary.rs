@@ -42,8 +42,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 use truck_epistemics::P2Grade;
+use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::boolfn::BoolFn;
 use super::contact::nary_contact as contact_nary_contact;
@@ -723,11 +723,7 @@ impl BoundaryEdge {
 
     /// The fixed boundary coordinate of the edge (`0.0` lower, `1.0` upper).
     pub const fn boundary_value(&self) -> f64 {
-        if self.side < 0 {
-            0.0
-        } else {
-            1.0
-        }
+        if self.side < 0 { 0.0 } else { 1.0 }
     }
 }
 
@@ -1453,7 +1449,8 @@ impl CertifiedTraceChain {
             }
         });
         for pair in order.windows(2) {
-            let Some((&left, &right)) = pair.first().zip(pair.get(1)) else { // @allow(R2-silent-loss): windows(2) always yields two elements; the None branch is unreachable
+            let Some((&left, &right)) = pair.first().zip(pair.get(1)) else {
+                // @allow(R2-silent-loss): windows(2) always yields two elements; the None branch is unreachable
                 continue;
             };
             let left_box = links.get(left).and_then(TraceLink::enclosure);
@@ -1582,14 +1579,16 @@ impl CertifiedTraceChain {
                 .links
                 .get(start)
                 .is_some_and(|link| link.predecessor.is_some())
-                || seen.get(start).copied().unwrap_or(true) // @allow(R2-semantic-default): start is bounded by 0..links.len(); true is the unreachable out-of-range case and records "already seen", not a value
+                || seen.get(start).copied().unwrap_or(true)
+            // @allow(R2-semantic-default): start is bounded by 0..links.len(); true is the unreachable out-of-range case and records "already seen", not a value
             {
                 continue;
             }
             let mut chain = Vec::new();
             let mut cursor = Some(start);
             while let Some(index) = cursor {
-                if seen.get(index).copied().unwrap_or(true) { // @allow(R2-semantic-default): index comes from a bounded link cursor; true is the unreachable out-of-range case that ends the walk
+                if seen.get(index).copied().unwrap_or(true) {
+                    // @allow(R2-semantic-default): index comes from a bounded link cursor; true is the unreachable out-of-range case that ends the walk
                     break;
                 }
                 if let Some(slot) = seen.get_mut(index) {
@@ -1603,7 +1602,8 @@ impl CertifiedTraceChain {
         // A cycle can only come from a malformed merge; keep every unvisited
         // link visible as its own singleton rather than dropping it.
         for index in 0..self.links.len() {
-            if !seen.get(index).copied().unwrap_or(true) { // @allow(R2-semantic-default): index is bounded by 0..links.len(); true is the unreachable out-of-range case, not a claim about a link
+            if !seen.get(index).copied().unwrap_or(true) {
+                // @allow(R2-semantic-default): index is bounded by 0..links.len(); true is the unreachable out-of-range case, not a claim about a link
                 if let Some(slot) = seen.get_mut(index) {
                     *slot = true;
                 }
@@ -2960,6 +2960,20 @@ fn pair_face_has_class(leaves: &[LeafSolid], face: FaceRef, class: CarrierClass)
         .is_some_and(|leaf| face_has_class(leaf, face, class))
 }
 
+/// Whether one face carries an authored rational net on a loop the analytic
+/// quad corner patch cannot serve. A netted non-quad face is served
+/// face-locally by the B-spline family's exact patch (RZ-49); a netted quad
+/// keeps the previous dispatch.
+fn pair_face_needs_net_patch(leaves: &[LeafSolid], face: FaceRef) -> bool {
+    let Some(record) = leaves
+        .get(face.leaf())
+        .and_then(|leaf| leaf.boundary().faces().get(face.face() as usize))
+    else {
+        return false;
+    };
+    record.net().is_some() && record.loop_().len() != 4
+}
+
 /// RZ-49's mixed-leaf B-spline dispatch: face-local cover operations on a
 /// straight-edge face use the B-spline family's exact face-local patch method,
 /// while a genuinely spline-tagged face keeps the landed B-spline carrier.
@@ -3012,7 +3026,9 @@ impl Carrier for MixedLeafBSplineCarrier {
         cover: &IntersectionCover,
     ) -> ClaimVerdict {
         let touches_spline = pair_face_has_class(leaves, pair.left(), CarrierClass::Spline)
-            || pair_face_has_class(leaves, pair.right(), CarrierClass::Spline);
+            || pair_face_has_class(leaves, pair.right(), CarrierClass::Spline)
+            || pair_face_needs_net_patch(leaves, pair.left())
+            || pair_face_needs_net_patch(leaves, pair.right());
         if touches_spline {
             BSPLINE_CARRIER.invert(leaves, pair, cover)
         } else {
@@ -3061,6 +3077,7 @@ pub(crate) fn eval_fragment_face(
         .carriers()
         .iter()
         .any(|carrier| *carrier == CarrierClass::Spline)
+        || (record.net().is_some() && record.loop_().len() != 4)
     {
         CarrierFamily::BSpline
     } else {
@@ -3304,11 +3321,13 @@ mod tests {
     fn leaf_boundary_accepts_closed_and_rejects_open() {
         assert_eq!(valid_boundary().faces().len(), 4);
         // A single triangle is open: every edge is used once, not twice.
-        assert!(LeafBoundary::from_parts(
-            vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            vec![(vec![0, 1, 2], vec![CarrierClass::Line; 3])],
-        )
-        .is_none());
+        assert!(
+            LeafBoundary::from_parts(
+                vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                vec![(vec![0, 1, 2], vec![CarrierClass::Line; 3])],
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -3389,37 +3408,43 @@ mod tests {
         assert_eq!(multi.degrees(), (1, 0));
         assert_eq!(multi.knots_u(), &[0.0, 0.0, 0.5, 1.0, 1.0]);
         // A non-clamped knot vector is refused (with a matching control count).
-        assert!(RationalNet::from_parts(
-            1,
-            0,
-            vec![0.0, 0.0, 1.0, 2.0],
-            vec![0.0, 1.0],
-            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-            vec![1.0; 2],
-            vec![[0.0, 0.0]],
-        )
-        .is_none());
+        assert!(
+            RationalNet::from_parts(
+                1,
+                0,
+                vec![0.0, 0.0, 1.0, 2.0],
+                vec![0.0, 1.0],
+                vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                vec![1.0; 2],
+                vec![[0.0, 0.0]],
+            )
+            .is_none()
+        );
         // A non-clamped or wrong-length knot vector is refused.
-        assert!(RationalNet::from_parts(
-            1,
-            1,
-            vec![0.0, 0.5, 1.0, 1.0],
-            vec![0.0, 0.0, 1.0, 1.0],
-            points.clone(),
-            vec![1.0; 4],
-            loop_uv.clone(),
-        )
-        .is_none());
-        assert!(RationalNet::from_parts(
-            1,
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![0.0, 0.0, 1.0, 1.0],
-            points.clone(),
-            vec![0.0; 4],
-            loop_uv.clone(),
-        )
-        .is_none());
+        assert!(
+            RationalNet::from_parts(
+                1,
+                1,
+                vec![0.0, 0.5, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+                points.clone(),
+                vec![1.0; 4],
+                loop_uv.clone(),
+            )
+            .is_none()
+        );
+        assert!(
+            RationalNet::from_parts(
+                1,
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+                points.clone(),
+                vec![0.0; 4],
+                loop_uv.clone(),
+            )
+            .is_none()
+        );
         // The face loop and the parameterization mapping must align.
         let boundary = LeafBoundary::from_parts_with_nets(
             vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
@@ -3504,10 +3529,11 @@ mod tests {
 mod seam_tests {
     use truck_epistemics::realize::{AuthoredFaceId, Backing, CauseInfo, NodeId, RefusalKind};
 
+    use crate::boolean::FragmentDecision;
     use crate::boolean::boolfn::{BoolFn, Expr, Signature};
     use crate::boolean::checks::{
-        check_contacts, check_fragments, check_realized, check_signatures, check_split,
-        FragmentError, RealizedError,
+        FragmentError, RealizedError, check_contacts, check_fragments, check_realized,
+        check_signatures, check_split,
     };
     use crate::boolean::contact::nary_contact;
     use crate::boolean::nary::{
@@ -3518,8 +3544,7 @@ mod seam_tests {
     use crate::boolean::nassemble::nary_assemble;
     use crate::boolean::nclassify::nary_classify;
     use crate::boolean::nsplit::nary_split;
-    use crate::boolean::select::{nary_select, Fragment, FragmentSignature, Fragments, Signatures};
-    use crate::boolean::FragmentDecision;
+    use crate::boolean::select::{Fragment, FragmentSignature, Fragments, Signatures, nary_select};
 
     fn tetra_boundary() -> LeafBoundary {
         LeafBoundary::from_parts(
@@ -3714,9 +3739,11 @@ mod seam_tests {
         let carried = cause.leaves();
         assert_eq!(carried.len(), 5);
         assert!(carried.contains(&(NodeId::new(node), Some(AuthoredFaceId(0)))));
-        assert!(carried
-            .iter()
-            .any(|(_, face)| *face == Some(AuthoredFaceId(3))));
+        assert!(
+            carried
+                .iter()
+                .any(|(_, face)| *face == Some(AuthoredFaceId(3)))
+        );
     }
 
     #[test]
@@ -4030,9 +4057,9 @@ mod carrier_tests {
     use super::carrier_bspline::BSplineCarrier;
     use super::carrier_sweep::SweepCarrier;
     use super::{
-        carrier_for, nary_contact, Carrier, CarrierClass, CarrierFamily, CarrierJet, ClaimVerdict,
-        FaceIncidencePair, FaceParam, FaceRef, IntersectionCover, LeafBoundary, LeafSolid,
-        RationalNet,
+        Carrier, CarrierClass, CarrierFamily, CarrierJet, ClaimVerdict, FaceIncidencePair,
+        FaceParam, FaceRef, IntersectionCover, LeafBoundary, LeafSolid, RationalNet, carrier_for,
+        nary_contact,
     };
 
     fn tetra_boundary() -> LeafBoundary {

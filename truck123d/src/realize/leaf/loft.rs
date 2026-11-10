@@ -38,7 +38,7 @@ use truck_geometry::nurbs::{BSplineCurve, KnotVec};
 use truck_shapeops::boolean::{cap_chart, nary::RationalNet};
 
 use super::{
-    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
+    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, is_simple_2d, orient_outward,
     prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
     reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
     refuse,
@@ -580,6 +580,63 @@ fn wrap_geom(r: &Ring) -> EdgeGeom {
     }
 }
 
+/// The route one end ring's cap took (CAP-1). A ring that fails one of the
+/// cap premises keeps today's ear-clipped triangles and is counted here; the
+/// counter is the packet's "recorded in a counter" observable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapRoute {
+    /// One planar face whose loop is the whole authored end ring.
+    OneFace,
+    /// Today's ear-clipped triangles, because the named premise failed.
+    Triangulated(CapRefusal),
+}
+
+/// Why a ring kept today's triangulated cap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapRefusal {
+    /// P1: a rim control point is farther than `tau_in` from the ring plane.
+    NonPlanar,
+    /// P2: the projected rim control ring self-intersects.
+    SelfIntersecting,
+    /// P4: replacing a rim curve by its chord needs a sag above `tau_in`, or
+    /// the recorded curve net is absent so no sag can be measured.
+    ChordSag,
+}
+
+/// Outcome slots of [`cap_route_census`]: one-face caps, then the three
+/// triangulated refusals in P1/P2/P4 order.
+static CAP_ROUTE_COUNTS: [std::sync::atomic::AtomicUsize; 4] = [
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+];
+
+fn record_cap_route(route: CapRoute) {
+    use std::sync::atomic::Ordering;
+    let slot = match route {
+        CapRoute::OneFace => 0,
+        CapRoute::Triangulated(CapRefusal::NonPlanar) => 1,
+        CapRoute::Triangulated(CapRefusal::SelfIntersecting) => 2,
+        CapRoute::Triangulated(CapRefusal::ChordSag) => 3,
+    };
+    CAP_ROUTE_COUNTS[slot].fetch_add(1, Ordering::Relaxed);
+}
+
+/// The process-wide cap-route census: `[one_face, non_planar, self_intersecting,
+/// chord_sag]`, in the order of [`CAP_ROUTE_COUNTS`]. Read-only probe for the
+/// packet's measurement tier.
+#[cfg(feature = "test-internals")]
+pub(crate) fn cap_route_census() -> [usize; 4] {
+    use std::sync::atomic::Ordering;
+    [
+        CAP_ROUTE_COUNTS[0].load(Ordering::Relaxed),
+        CAP_ROUTE_COUNTS[1].load(Ordering::Relaxed),
+        CAP_ROUTE_COUNTS[2].load(Ordering::Relaxed),
+        CAP_ROUTE_COUNTS[3].load(Ordering::Relaxed),
+    ]
+}
+
 /// The authored carrier of the cap triangle's middle loop edge `b -> c`.
 fn cap_edge(src: &Ring, b: usize, c: usize) -> Option<CurveNet> {
     let m = src.pts.len();
@@ -592,9 +649,31 @@ fn cap_edge(src: &Ring, b: usize, c: usize) -> Option<CurveNet> {
     }
 }
 
-/// Adds the ear-clipped cap triangles of one end ring (the ring's shared edges
-/// are the SAME edge objects the adjacent band walks).
+/// Adds the cap of one end ring (the ring's shared edges are the SAME edge
+/// objects the adjacent band walks).
+///
+/// CAP-1: a ring that certifies planar, simple and chord-safe becomes ONE
+/// planar face whose loop is the whole end ring. Its surface carrier is the
+/// ring's fitted plane, and its loop cites the authored ring edges, so nothing
+/// the recipe did not author is added. A ring that fails a premise keeps the
+/// ear-clipped triangles and is recorded in [`cap_route_census`].
 fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
+    match planar_cap_net(src) {
+        Ok(net) => {
+            k.face_with_net(ring, &src.geoms, Some(net));
+            record_cap_route(CapRoute::OneFace);
+            Ok(())
+        }
+        Err(reason) => {
+            record_cap_route(CapRoute::Triangulated(reason));
+            triangulated_cap(k, ring, src)
+        }
+    }
+}
+
+/// Today's cap: ear-clip the end ring into planar triangles, each carrying its
+/// exact computed chart (HEADREST-1).
+fn triangulated_cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
     let Some((o, _n, e1, e2)) = plane_frame(&src.pts) else {
         return Err(refuse(
             RefusalKind::ProfileCollapse,
@@ -620,6 +699,147 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
         k.face_with_net(&[ring[a], ring[b], ring[c]], &[EdgeGeom::Line; 3], net);
     }
     Ok(())
+}
+
+/// The exact planar chart of a whole end ring, or the premise that refused it.
+///
+/// The chart is the affine plane patch `S(u, v) = O + (umin + u * du) e1 +
+/// (vmin + v * dv) e2`; every loop vertex's `(u, v)` is its normalized
+/// projection into the ring plane, so the face's trim polygon is exactly the
+/// projected ring. P1 checks every rim control point against the fitted plane;
+/// P2 checks the projected control ring is simple; P4 checks every authored
+/// curve's chord replacement against `tau_in` from its Bezier controls.
+fn planar_cap_net(src: &Ring) -> Result<RationalNet, CapRefusal> {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let Some((origin, normal, e1, e2)) = plane_frame(&src.pts) else {
+        return Err(CapRefusal::NonPlanar);
+    };
+    let chain = rim_control_chain(src);
+    if chain.iter().any(|point| {
+        let deviation = dot(sub(*point, origin), normal).abs();
+        !(deviation.is_finite() && deviation <= tau_in)
+    }) {
+        return Err(CapRefusal::NonPlanar);
+    }
+    let projected: Vec<(f64, f64)> = chain
+        .iter()
+        .map(|point| {
+            let d = sub(*point, origin);
+            (dot(d, e1), dot(d, e2))
+        })
+        .collect();
+    if !is_simple_2d(&projected) {
+        return Err(CapRefusal::SelfIntersecting);
+    }
+    let m = src.pts.len();
+    for i in 0..m {
+        let j = (i + 1) % m;
+        let Some(controls) = segment_controls(src, i) else {
+            return Err(CapRefusal::ChordSag);
+        };
+        let sag = controls
+            .iter()
+            .map(|point| point_segment_distance(*point, src.pts[i], src.pts[j]))
+            .fold(0.0_f64, f64::max);
+        if !(sag.is_finite() && sag <= tau_in) {
+            return Err(CapRefusal::ChordSag);
+        }
+    }
+    let projected_ring: Vec<(f64, f64)> = src
+        .pts
+        .iter()
+        .map(|point| {
+            let d = sub(*point, origin);
+            (dot(d, e1), dot(d, e2))
+        })
+        .collect();
+    // The normalized in-plane box of the ring vertices is the chart's
+    // parameter square. The loop_uv names one parameter per authored loop
+    // vertex (not per control point); the control chain was checked above for
+    // planarity and simplicity only.
+    let (umin, umax, vmin, vmax) = projected_ring.iter().fold(
+        (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ),
+        |(umin, umax, vmin, vmax), (u, v)| (umin.min(*u), umax.max(*u), vmin.min(*v), vmax.max(*v)),
+    );
+    let du = umax - umin;
+    let dv = vmax - vmin;
+    if !(du.is_finite() && dv.is_finite() && du > 0.0 && dv > 0.0) {
+        return Err(CapRefusal::NonPlanar);
+    }
+    let at = |u: f64, v: f64| {
+        add(
+            origin,
+            add(scale(e1, umin + u * du), scale(e2, vmin + v * dv)),
+        )
+    };
+    let points = vec![at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0)];
+    let loop_uv: Vec<[f64; 2]> = projected_ring
+        .iter()
+        .map(|(u, v)| [(u - umin) / du, (v - vmin) / dv])
+        .collect();
+    RationalNet::from_parts(
+        1,
+        1,
+        line_knots(),
+        line_knots(),
+        points,
+        vec![1.0; 4],
+        loop_uv,
+    )
+    .ok_or(CapRefusal::NonPlanar)
+}
+
+/// Every rim control point in traversal order, without the repeated closing
+/// point: each segment contributes its Bezier control row (a line's two
+/// endpoints when the segment is straight), first point skipped after the
+/// first segment so the chain is a ring rather than a list of duplicated joins.
+fn rim_control_chain(src: &Ring) -> Vec<P3> {
+    let m = src.pts.len();
+    let mut chain: Vec<P3> = Vec::new();
+    for i in 0..m {
+        let Some(controls) = segment_controls(src, i) else {
+            let j = (i + 1) % m;
+            let start = if chain.is_empty() { 0 } else { 1 };
+            for point in [src.pts[i], src.pts[j]].into_iter().skip(start) {
+                chain.push(point);
+            }
+            continue;
+        };
+        let start = if chain.is_empty() { 0 } else { 1 };
+        for point in controls.into_iter().skip(start) {
+            chain.push(point);
+        }
+    }
+    if chain.len() > 1 && chain.first() == chain.last() {
+        chain.pop();
+    }
+    chain
+}
+
+/// The exact authored control row of one ring segment, or `None` when the
+/// recipe records no net for it (D9: never re-derive a curve from samples).
+fn segment_controls(src: &Ring, i: usize) -> Option<Vec<P3>> {
+    match src.segments.get(i)? {
+        SegmentNet::Line([a, b]) => Some(vec![*a, *b]),
+        SegmentNet::Curve(curve) => Some(curve.controls.clone()),
+        SegmentNet::Missing => None,
+    }
+}
+
+/// The Euclidean distance from a point to the chord segment `a..b`.
+fn point_segment_distance(point: P3, a: P3, b: P3) -> f64 {
+    let ab = sub(b, a);
+    let length2 = dot(ab, ab);
+    if length2 <= 0.0 {
+        return norm(sub(point, a));
+    }
+    let t = (dot(sub(point, a), ab) / length2).clamp(0.0, 1.0);
+    norm(sub(point, add(a, scale(ab, t))))
 }
 
 /// The per-edge consistency certificate: every authored edge is a distinct
