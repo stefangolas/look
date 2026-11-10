@@ -611,12 +611,34 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
         .collect();
     for tri in earclip_balanced(&poly)? {
         let [a, b, c] = [tri[0], tri[1], tri[2]];
-        let edge = cap_edge(src, b, c);
-        let (controls, weights): (&[[f64; 3]], &[f64]) = match &edge {
-            Some(curve) => (&curve.controls, &curve.weights),
-            None => (&[], &[]),
+        let ab = cap_edge(src, a, b);
+        let bc = cap_edge(src, b, c);
+        let ca = cap_edge(src, c, a);
+        let empty_points: &[[f64; 3]] = &[];
+        let empty_weights: &[f64] = &[];
+        let (ab_controls, ab_weights) = match &ab {
+            Some(curve) => (&curve.controls[..], &curve.weights[..]),
+            None => (empty_points, empty_weights),
         };
-        let net = cap_chart::triangle_chart(src.pts[a], src.pts[b], src.pts[c], controls, weights);
+        let (bc_controls, bc_weights) = match &bc {
+            Some(curve) => (&curve.controls[..], &curve.weights[..]),
+            None => (empty_points, empty_weights),
+        };
+        let (ca_controls, ca_weights) = match &ca {
+            Some(curve) => (&curve.controls[..], &curve.weights[..]),
+            None => (empty_points, empty_weights),
+        };
+        let net = cap_chart::triangle_chart(
+            src.pts[a],
+            src.pts[b],
+            src.pts[c],
+            ab_controls,
+            ab_weights,
+            bc_controls,
+            bc_weights,
+            ca_controls,
+            ca_weights,
+        );
         k.face_with_net(&[ring[a], ring[b], ring[c]], &[EdgeGeom::Line; 3], net);
     }
     Ok(())

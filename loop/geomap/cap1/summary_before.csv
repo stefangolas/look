@@ -1,5 +1,5 @@
 row,measure_unpaired,crossings,on_chorded_rim,on_chorded_rim_small_sag,at_hub_only,elsewhere,max_valence
-f1/grown/headrest_shoulder_skin,,29,0,0,29,0,28
-f1/ladder/02_rim_bead,,55,0,0,52,3,28
-f1/ladder/07_wb_upper_aft,,258,2,0,214,42,28
-f1/track_rod_left,,295,0,0,198,97,26
+f1/grown/headrest_shoulder_skin,59,29,0,0,29,0,28
+f1/ladder/02_rim_bead,112,55,0,0,52,3,28
+f1/ladder/07_wb_upper_aft,451,258,2,0,214,42,28
+f1/track_rod_left,463,295,0,0,198,97,26

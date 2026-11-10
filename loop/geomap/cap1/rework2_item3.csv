@@ -1,0 +1,5 @@
+row,baseline_crossings,item1_measure_unpaired,item1_crossings,item1_on_chorded_rim,item3_measure_unpaired,item3_crossings,item3_on_chorded_rim,item3_on_chorded_rim_small_sag,item3_at_hub_only,item3_elsewhere,item3_max_valence
+f1/grown/headrest_shoulder_skin,29,0,0,0,39,19,0,0,17,2,10
+f1/ladder/02_rim_bead,55,54,26,0,54,26,0,0,26,0,10
+f1/ladder/07_wb_upper_aft,258,0,0,0,249,127,1,0,78,48,10
+f1/track_rod_left,295,238,149,0,238,150,0,0,50,100,12
