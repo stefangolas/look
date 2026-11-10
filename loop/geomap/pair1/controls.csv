@@ -1,0 +1,5 @@
+control,outcome,faces,triangles,volume,wall_s,matches_packet_to_the_bit
+f1/ladder/00_cut,constructed,3570,18038,607077601.68571234,11.1,true
+f1/ladder/01_blister,constructed,3646,24458,613140002.77552152,28.6,true
+f1/grown/blister_skin,constructed,2996,12128,745065905.10648143,16.8,true
+f1/mono_downstream/wb_upper_aft,constructed,143,192,418122.71481156291,0.1,true

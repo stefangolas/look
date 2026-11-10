@@ -47,6 +47,7 @@ use truck_shapeops::boolean::nassemble::{is_shared_identity, LOCAL_ID_BASE, SHAR
 use truck_shapeops::boolean::nclassify::{nary_classify, nary_conflict_census};
 use truck_shapeops::boolean::nsplit::nary_split;
 use truck_shapeops::boolean::select::Fragments;
+use truck_shapeops::boolean::trace_ledger::TraceLedger;
 use truck123d::test_internals::csg::{self, Csg};
 use truck123d::test_internals::leaf::{self, LeafSolid};
 use truck123d::{BooleanNode, ModeValue, TreeNode};
@@ -3690,6 +3691,1044 @@ fn chorded_rim_records(leaves: &[LeafSolid]) -> Vec<(usize, u32, usize, usize, f
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// PAIR-1 Stage 0: one census of every failing 1-cell, from the production
+// trace. Measurement only; it never changes the production decision.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct CensusUse {
+    fragment: usize,
+    face: u32,
+    forward: bool,
+}
+
+fn census_kind(id: u64, authored_count: usize) -> &'static str {
+    if (id as usize) < authored_count {
+        "authored"
+    } else if is_shared_identity(id) {
+        "shared"
+    } else if local_identity(id) {
+        "local"
+    } else {
+        "unknown"
+    }
+}
+
+fn census_face_normal(leaf: &LeafSolid, face: u32) -> Option<([f64; 3], [f64; 3])> {
+    let vertices = leaf.boundary().vertices();
+    let face = leaf.boundary().faces().get(face as usize)?;
+    let loop_ = face.loop_();
+    if loop_.len() < 3 {
+        return None;
+    }
+    let mut normal = [0.0_f64; 3];
+    let mut centroid = [0.0_f64; 3];
+    for index in 0..loop_.len() {
+        let p = vertices.get(*loop_.get(index)?)?;
+        let q = vertices.get(*loop_.get((index + 1) % loop_.len())?)?;
+        normal[0] += (p[1] - q[1]) * (p[2] + q[2]);
+        normal[1] += (p[2] - q[2]) * (p[0] + q[0]);
+        normal[2] += (p[0] - q[0]) * (p[1] + q[1]);
+        centroid[0] += p[0];
+        centroid[1] += p[1];
+        centroid[2] += p[2];
+    }
+    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    if length <= 0.0 {
+        return None;
+    }
+    let count = loop_.len() as f64;
+    Some((
+        [normal[0] / length, normal[1] / length, normal[2] / length],
+        [centroid[0] / count, centroid[1] / count, centroid[2] / count],
+    ))
+}
+
+fn census_coplanar(leaf: &LeafSolid, faces: &[u32]) -> String {
+    let mut unique = faces.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    if unique.len() < 2 {
+        return "single_face".to_string();
+    }
+    let Some((na, ca)) = unique.first().and_then(|face| census_face_normal(leaf, *face)) else {
+        return "unknown".to_string();
+    };
+    let mut worst_angle: f64 = 0.0;
+    let mut worst_offset: f64 = 0.0;
+    for face in unique.iter().skip(1) {
+        let Some((nb, cb)) = census_face_normal(leaf, *face) else {
+            return "unknown".to_string();
+        };
+        let dot = (na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2]).clamp(-1.0, 1.0);
+        worst_angle = worst_angle.max(dot.abs().acos().to_degrees());
+        let dx = cb[0] - ca[0];
+        let dy = cb[1] - ca[1];
+        let dz = cb[2] - ca[2];
+        worst_offset = worst_offset.max((dx * na[0] + dy * na[1] + dz * na[2]).abs());
+    }
+    format!("angle_deg={worst_angle:.6e};offset={worst_offset:.6e}")
+}
+
+fn census_nearest_edge(
+    leaf: &LeafSolid,
+    map: &BTreeMap<(usize, usize), Vec<u32>>,
+    point: [f64; 3],
+) -> Option<((usize, usize), f64, Vec<u32>)> {
+    let vertices = leaf.boundary().vertices();
+    let mut best: Option<(f64, (usize, usize), Vec<u32>)> = None;
+    for (&(a, b), faces) in map {
+        let (Some(pa), Some(pb)) = (vertices.get(a), vertices.get(b)) else {
+            continue;
+        };
+        let gap = pathfix_model_segment_distance(point, *pa, *pb);
+        if best.as_ref().is_none_or(|(current, _, _)| gap < *current) {
+            let mut unique = faces.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            best = Some((gap, (a, b), unique));
+        }
+    }
+    best.map(|(distance, edge, faces)| (edge, distance, faces))
+}
+
+fn census_use_segments(
+    cover: &Contacts,
+    members: &[CensusUse],
+    a: u64,
+    b: u64,
+) -> Vec<([f64; 3], [f64; 3])> {
+    let mut out = Vec::new();
+    for member in members {
+        let Some(cell) = cover.cover().regular().get(member.fragment) else {
+            continue;
+        };
+        let ids = cell.ids();
+        let vertices = cell.vertices();
+        'outer: for loop_ in cell.loops() {
+            let count = loop_.len();
+            for step in 0..count {
+                let (Some(&ia), Some(&ib)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
+                    continue;
+                };
+                let (Some(&ida), Some(&idb)) = (ids.get(ia), ids.get(ib)) else {
+                    continue;
+                };
+                let matches = (ida == a && idb == b) || (ida == b && idb == a);
+                if matches {
+                    if let (Some(&pa), Some(&pb)) = (vertices.get(ia), vertices.get(ib)) {
+                        out.push((pa, pb));
+                    }
+                    break 'outer;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn census_use_separation(cover: &Contacts, members: &[CensusUse], a: u64, b: u64) -> f64 {
+    let segments = census_use_segments(cover, members, a, b);
+    let mut best = f64::INFINITY;
+    for left in 0..segments.len() {
+        for right in (left + 1)..segments.len() {
+            let (l0, l1) = segments[left];
+            let (r0, r1) = segments[right];
+            let straight = model_distance(l0, r0).max(model_distance(l1, r1));
+            let crossed = model_distance(l0, r1).max(model_distance(l1, r0));
+            best = best.min(straight.min(crossed));
+        }
+    }
+    best
+}
+
+fn census_arc_provenance(
+    leaf: &LeafSolid,
+    leaf_index: usize,
+    face: u32,
+    point: [f64; 3],
+    trace: Option<&TraceOutcome>,
+    tau_in: f64,
+) -> (String, String, String, String) {
+    let Some(trace) = trace else {
+        return (
+            "no_trace".to_string(),
+            "none_found".to_string(),
+            "none_found".to_string(),
+            "neither".to_string(),
+        );
+    };
+    let key = (leaf_index, face);
+    let Some(surface) = pathfix_face_surface(leaf, face) else {
+        return (
+            "no_surface".to_string(),
+            "none_found".to_string(),
+            "none_found".to_string(),
+            "neither".to_string(),
+        );
+    };
+    let mut labels: Vec<String> = Vec::new();
+    let mut faces: BTreeSet<String> = BTreeSet::new();
+    let mut endpoint_hits = 0usize;
+    let mut interior_hits = 0usize;
+    for arc in &trace.arcs {
+        let polyline = if arc.pair.0 == key {
+            &arc.left_points
+        } else if arc.pair.1 == key {
+            &arc.right_points
+        } else {
+            continue;
+        };
+        if polyline.len() < 2 {
+            continue;
+        }
+        let model_points: Vec<[f64; 3]> = polyline
+            .iter()
+            .map(|uv| {
+                let p = surface.subs(uv[0], uv[1]);
+                [p.x, p.y, p.z]
+            })
+            .collect();
+        let mut best = (f64::INFINITY, 0usize);
+        for index in 0..model_points.len() - 1 {
+            let distance = pathfix_model_segment_distance(
+                point,
+                model_points[index],
+                model_points[index + 1],
+            );
+            if distance < best.0 {
+                best = (distance, index);
+            }
+        }
+        if best.0 > tau_in {
+            continue;
+        }
+        let first = model_points.first().copied().unwrap_or([0.0; 3]);
+        let last = model_points.last().copied().unwrap_or([0.0; 3]);
+        let end_distance = model_distance(point, first).min(model_distance(point, last));
+        let endpoint = end_distance <= tau_in;
+        if endpoint {
+            endpoint_hits += 1;
+        } else {
+            interior_hits += 1;
+        }
+        let start = arc
+            .start
+            .map(|seed| {
+                format!(
+                    "seed:{}:{}:{}:{}:{}:{}",
+                    seed.edge_leaf, seed.edge_lo, seed.edge_hi, seed.other_leaf
+                        , seed.other_face, seed.root
+                )
+            })
+            .unwrap_or_else(|| if arc.closed { "closed".to_string() } else { "interior".to_string() });
+        faces.insert(format!(
+            "{}:{}-{}:{}",
+            arc.pair.0 .0, arc.pair.0 .1, arc.pair.1 .0, arc.pair.1 .1
+        ));
+        labels.push(format!(
+            "{}-{}|start={}|stop={}|{}",
+            format!("{}:{}", arc.pair.0 .0, arc.pair.0 .1),
+            format!("{}:{}", arc.pair.1 .0, arc.pair.1 .1),
+            start,
+            arc.stop,
+            if endpoint { "end" } else { "interior" }
+        ));
+    }
+    let created_by = if endpoint_hits > 0 {
+        if labels.len() > 1 {
+            "arc-end(shared)".to_string()
+        } else {
+            "arc-end".to_string()
+        }
+    } else if interior_hits >= 2 {
+        "arc-arc-crossing".to_string()
+    } else if interior_hits == 1 {
+        "arc-interior-pass".to_string()
+    } else {
+        "arrangement-vertex-no-arc".to_string()
+    };
+    let position = if endpoint_hits > 0 {
+        "arc_end".to_string()
+    } else if interior_hits > 0 {
+        "arc_interior".to_string()
+    } else {
+        "neither".to_string()
+    };
+    let faces_text = if faces.is_empty() {
+        "none_found".to_string()
+    } else {
+        faces.into_iter().collect::<Vec<_>>().join(";")
+    };
+    let labels_text = if labels.is_empty() {
+        "none_found".to_string()
+    } else {
+        labels.join(";")
+    };
+    (created_by, faces_text, labels_text, position)
+}
+
+#[derive(Clone)]
+struct CensusEndpoint {
+    id: u64,
+    kind: &'static str,
+    point: Option<[f64; 3]>,
+    edge: String,
+    edge_distance: f64,
+    valence_lo: usize,
+    valence_hi: usize,
+    incident_faces: String,
+    loop_lengths: String,
+    coplanar: String,
+    created_by: String,
+    arc_faces: String,
+    arc_start_stop: String,
+    arc_position: String,
+    seed_text: String,
+    seed_gap: f64,
+    seed_used: bool,
+    root_gap: f64,
+    root_distance: f64,
+    root_edge: String,
+    root_partner: String,
+    root_found: bool,
+    own_bin: &'static str,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn census_endpoint(
+    leaves: &[LeafSolid],
+    leaf_index: usize,
+    id: u64,
+    point: Option<[f64; 3]>,
+    face: u32,
+    authored_count: usize,
+    map: &BTreeMap<(usize, usize), Vec<u32>>,
+    valences: &BTreeMap<usize, usize>,
+    contacts: &Contacts,
+    trace: Option<&TraceOutcome>,
+    dropped: usize,
+    tau_in: f64,
+) -> CensusEndpoint {
+    let kind = census_kind(id, authored_count);
+    let Some(leaf) = leaves.get(leaf_index) else {
+        return CensusEndpoint {
+            id,
+            kind,
+            point,
+            edge: String::new(),
+            edge_distance: f64::NAN,
+            valence_lo: 0,
+            valence_hi: 0,
+            incident_faces: String::new(),
+            loop_lengths: String::new(),
+            coplanar: String::new(),
+            created_by: String::new(),
+            arc_faces: String::new(),
+            arc_start_stop: String::new(),
+            arc_position: String::new(),
+            seed_text: String::new(),
+            seed_gap: f64::NAN,
+            seed_used: false,
+            root_gap: f64::NAN,
+            root_distance: f64::NAN,
+            root_edge: String::new(),
+            root_partner: String::new(),
+            root_found: false,
+            own_bin: "OTHER",
+        };
+    };
+    let Some(point) = point else {
+        return CensusEndpoint {
+            id,
+            kind,
+            point: None,
+            edge: String::new(),
+            edge_distance: f64::NAN,
+            valence_lo: 0,
+            valence_hi: 0,
+            incident_faces: String::new(),
+            loop_lengths: String::new(),
+            coplanar: String::new(),
+            created_by: String::new(),
+            arc_faces: String::new(),
+            arc_start_stop: String::new(),
+            arc_position: String::new(),
+            seed_text: String::new(),
+            seed_gap: f64::NAN,
+            seed_used: false,
+            root_gap: f64::NAN,
+            root_distance: f64::NAN,
+            root_edge: String::new(),
+            root_partner: String::new(),
+            root_found: false,
+            own_bin: "OTHER",
+        };
+    };
+    let nearest = census_nearest_edge(leaf, map, point);
+    let (edge_text, edge_distance, incident) = match nearest.as_ref() {
+        Some((edge, distance, faces)) => (
+            format!("{}:{}", edge.0, edge.1),
+            *distance,
+            faces.clone(),
+        ),
+        None => (String::new(), f64::NAN, Vec::new()),
+    };
+    let (valence_lo, valence_hi) = match nearest.as_ref() {
+        Some((edge, _, _)) => (
+            valences.get(&edge.0).copied().unwrap_or(0),
+            valences.get(&edge.1).copied().unwrap_or(0),
+        ),
+        None => (0, 0),
+    };
+    let loop_lengths = incident
+        .iter()
+        .filter_map(|face| leaf.boundary().faces().get(*face as usize))
+        .map(|face| face.loop_().len().to_string())
+        .collect::<Vec<_>>()
+        .join(";");
+    let coplanar = census_coplanar(leaf, &incident);
+    let incident_text = incident
+        .iter()
+        .map(|face| face.to_string())
+        .collect::<Vec<_>>()
+        .join(";");
+    let (created_by, arc_faces, arc_start_stop, arc_position) =
+        census_arc_provenance(leaf, leaf_index, face, point, trace, tau_in);
+    let seeds: &[EdgeFaceSeed] = trace.map(|trace| trace.seeds.as_slice()).unwrap_or(&[]);
+    let mut nearest_seed: Option<(f64, &EdgeFaceSeed)> = None;
+    for seed in seeds {
+        let gap = model_distance(seed.model, point);
+        if nearest_seed.is_none_or(|(current, _)| gap < current) {
+            nearest_seed = Some((gap, seed));
+        }
+    }
+    let (seed_text, seed_gap, seed_used) = match nearest_seed {
+        Some((gap, seed)) => {
+            let used = trace.is_some_and(|trace| {
+                trace.arcs.iter().any(|arc| {
+                    arc.start == Some(seed.id) || arc.end == Some(seed.id)
+                })
+            });
+            (
+                format!(
+                    "{}:{}:{}:{}:{}:{}",
+                    seed.id.edge_leaf,
+                    seed.id.edge_lo,
+                    seed.id.edge_hi,
+                    seed.id.other_leaf,
+                    seed.id.other_face,
+                    seed.id.root
+                ),
+                gap,
+                used,
+            )
+        }
+        None => ("none".to_string(), f64::NAN, false),
+    };
+    let mut root_gap = f64::NAN;
+    let mut root_distance = f64::NAN;
+    let mut root_edge = String::new();
+    let mut root_partner = String::new();
+    let mut root_found = false;
+    if kind != "authored" && !edge_text.is_empty() {
+        let mut incident_keys: BTreeSet<(usize, u32)> = BTreeSet::new();
+        incident_keys.insert((leaf_index, face));
+        for &incident_face in &incident {
+            incident_keys.insert((leaf_index, incident_face));
+        }
+        let mut partner_leaves: BTreeSet<usize> = BTreeSet::new();
+        for pair in contacts.pairs() {
+            let left = (pair.left().leaf(), pair.left().face());
+            let right = (pair.right().leaf(), pair.right().face());
+            if incident_keys.contains(&left) {
+                partner_leaves.insert(right.0);
+            }
+            if incident_keys.contains(&right) {
+                partner_leaves.insert(left.0);
+            }
+        }
+        if let Some((edge, _, _)) = nearest.as_ref() {
+            let (tested, roots) = pathfix_direct_edge_roots(
+                leaves,
+                leaf_index,
+                *edge,
+                &partner_leaves,
+                point,
+                &incident,
+            );
+            let _ = tested;
+            for root in &roots {
+                if root.gap <= tau_in && root.distance <= tau_in {
+                    root_found = true;
+                }
+            }
+            if let Some(best) = roots
+                .iter()
+                .min_by(|left, right| left.distance.total_cmp(&right.distance))
+            {
+                root_gap = best.gap;
+                root_distance = best.distance;
+                root_edge = format!("{}:{}", edge.0, edge.1);
+                root_partner = format!("{}:{}", best.partner_leaf, best.partner_face);
+            }
+        }
+    }
+    let seed_near = seed_gap.is_finite() && seed_gap <= tau_in;
+    let own_bin = if kind == "authored" {
+        ""
+    } else if !edge_distance.is_finite() {
+        "A_NOT_ON_EDGE"
+    } else if edge_distance > tau_in {
+        "A_NOT_ON_EDGE"
+    } else if seed_near {
+        if !seed_used && dropped > 0 {
+            "A_ROOT_DROPPED"
+        } else {
+            ""
+        }
+    } else if root_found {
+        "A_ROOT_MISSED"
+    } else {
+        "A_ON_EDGE_NO_ROOT"
+    };
+    CensusEndpoint {
+        id,
+        kind,
+        point: Some(point),
+        edge: edge_text,
+        edge_distance,
+        valence_lo,
+        valence_hi,
+        incident_faces: incident_text,
+        loop_lengths,
+        coplanar,
+        created_by,
+        arc_faces,
+        arc_start_stop,
+        arc_position,
+        seed_text,
+        seed_gap,
+        seed_used,
+        root_gap,
+        root_distance,
+        root_edge,
+        root_partner,
+        root_found,
+        own_bin,
+    }
+}
+
+struct CensusCell {
+    leaf: usize,
+    a: u64,
+    b: u64,
+    uses: Vec<CensusUse>,
+    family: &'static str,
+    bin: String,
+    reason: String,
+    separation: f64,
+    from_endpoint: CensusEndpoint,
+    to_endpoint: CensusEndpoint,
+    authored_endpoint: u64,
+}
+
+/// The trace the production float cover used: the same leaves, pairs and
+/// crossed-state map `contact::upgrade_contacts` hands to `float_cover`, run
+/// through the same `trace_operands`. Recomputing it is deterministic.
+fn census_production_trace(run: &MemberRun) -> Option<TraceOutcome> {
+    let contacts = run.contacts.as_ref()?;
+    let mut state: Vec<Vec<u8>> = run
+        .leaves
+        .iter()
+        .map(|leaf| vec![0u8; leaf.boundary().faces().len()])
+        .collect();
+    let mut any = false;
+    for pair in contacts.pairs() {
+        let value = match pair.outcome() {
+            PairOutcome::Certified(_) => 1u8,
+            PairOutcome::Unresolved(_) => 2,
+            PairOutcome::Refused(_) => 0,
+        };
+        if value == 0 {
+            continue;
+        }
+        any = true;
+        for reference in [pair.left(), pair.right()] {
+            if let Some(row) = state.get_mut(reference.leaf()) {
+                if let Some(slot) = row.get_mut(reference.face() as usize) {
+                    *slot = (*slot).max(value);
+                }
+            }
+        }
+    }
+    any.then(|| trace_operands(&run.leaves, contacts.pairs(), &state))
+}
+
+fn census_cells(run: &MemberRun, trace: Option<&TraceOutcome>) -> Vec<CensusCell> {
+    let Some(contacts) = run.contacts.as_ref() else {
+        return Vec::new();
+    };
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let dropped = trace
+        .map(|trace| TraceLedger::from_report(&trace.report).dropped())
+        .unwrap_or(0);
+    let cover = contacts.cover();
+    let mut points: BTreeMap<(usize, u64), ([f64; 3], u32)> = BTreeMap::new();
+    for cell in cover.regular() {
+        for (index, id) in cell.ids().iter().enumerate() {
+            if let Some(vertex) = cell.vertices().get(index) {
+                points.entry((cell.leaf(), *id)).or_insert((*vertex, cell.face()));
+            }
+        }
+    }
+    let mut uses: BTreeMap<(usize, u64, u64), Vec<CensusUse>> = BTreeMap::new();
+    for (index, cell) in cover.regular().iter().enumerate() {
+        let leaf = cell.leaf();
+        for loop_ in cell.loops() {
+            let n = loop_.len();
+            for k in 0..n {
+                let (Some(&ia), Some(&ib)) = (loop_.get(k), loop_.get((k + 1) % n)) else {
+                    continue;
+                };
+                let (Some(&from), Some(&to)) = (cell.ids().get(ia), cell.ids().get(ib)) else {
+                    continue;
+                };
+                if from == to {
+                    continue;
+                }
+                let (a, b, forward) = if from < to {
+                    (from, to, true)
+                } else {
+                    (to, from, false)
+                };
+                uses.entry((leaf, a, b)).or_default().push(CensusUse {
+                    fragment: index,
+                    face: cell.face(),
+                    forward,
+                });
+            }
+        }
+    }
+    let authored: Vec<BTreeMap<(usize, usize), Vec<u32>>> =
+        run.leaves.iter().map(authored_edges).collect();
+    let valences: Vec<BTreeMap<usize, usize>> = authored
+        .iter()
+        .map(|map| {
+            let mut count: BTreeMap<usize, usize> = BTreeMap::new();
+            for &(a, b) in map.keys() {
+                *count.entry(a).or_default() += 1;
+                *count.entry(b).or_default() += 1;
+            }
+            count
+        })
+        .collect();
+    let mut cells = Vec::new();
+    for (&(leaf_index, a, b), members) in &uses {
+        let distinct_fragments: BTreeSet<usize> =
+            members.iter().map(|use_| use_.fragment).collect();
+        let both_directions = members.iter().filter(|use_| use_.forward).count() == 1;
+        if members.len() == 2 && distinct_fragments.len() == 2 && both_directions {
+            continue;
+        }
+        let separation = census_use_separation(contacts, members, a, b);
+        let (family, mut bin, reason) = if members.len() == 1 {
+            ("A", String::new(), String::new())
+        } else if members.len() == 2 && distinct_fragments.len() == 1 {
+            if separation <= tau_in {
+                ("B1", "B1_SLIT".to_string(), String::new())
+            } else {
+                ("B1", "B1_BIGON".to_string(), String::new())
+            }
+        } else if members.len() == 2 && distinct_fragments.len() == 2 && !both_directions {
+            if separation <= tau_in {
+                ("B2", "B2_REVERSED".to_string(), String::new())
+            } else {
+                ("B2", "B2_ID_COLLISION".to_string(), String::new())
+            }
+        } else {
+            (
+                "OTHER",
+                "OTHER".to_string(),
+                format!(
+                    "uses={};fragments={};both_directions={both_directions}",
+                    members.len(),
+                    distinct_fragments.len()
+                ),
+            )
+        };
+        let authored_count = run
+            .leaves
+            .get(leaf_index)
+            .map(|leaf| leaf.boundary().vertices().len())
+            .unwrap_or(0);
+        let point_of = |id: u64| points.get(&(leaf_index, id)).copied();
+        let face_of = |id: u64| point_of(id).map(|(_, face)| face).unwrap_or(0);
+        let map = authored.get(leaf_index).cloned().unwrap_or_default();
+        let vals = valences.get(leaf_index).cloned().unwrap_or_default();
+        let from_endpoint = census_endpoint(
+            &run.leaves,
+            leaf_index,
+            a,
+            point_of(a).map(|(point, _)| point),
+            face_of(a),
+            authored_count,
+            &map,
+            &vals,
+            contacts,
+            trace,
+            dropped,
+            tau_in,
+        );
+        let to_endpoint = census_endpoint(
+            &run.leaves,
+            leaf_index,
+            b,
+            point_of(b).map(|(point, _)| point),
+            face_of(b),
+            authored_count,
+            &map,
+            &vals,
+            contacts,
+            trace,
+            dropped,
+            tau_in,
+        );
+        let authored_endpoint = if from_endpoint.kind == "authored" {
+            a
+        } else if to_endpoint.kind == "authored" {
+            b
+        } else {
+            a
+        };
+        if family == "A" {
+            let from_bin = from_endpoint.own_bin;
+            let to_bin = to_endpoint.own_bin;
+            bin = if !from_bin.is_empty() {
+                from_bin.to_string()
+            } else if !to_bin.is_empty() {
+                to_bin.to_string()
+            } else {
+                "OTHER".to_string()
+            };
+        }
+        cells.push(CensusCell {
+            leaf: leaf_index,
+            a,
+            b,
+            uses: members.clone(),
+            family,
+            bin,
+            reason,
+            separation,
+            from_endpoint,
+            to_endpoint,
+            authored_endpoint,
+        });
+    }
+    // The two 1-cells on the two faces of one authored edge are a single
+    // crossing; the canonical side borrows the deficient side's bin so no
+    // family-A row is left without a named cause.
+    let mut group_bin: BTreeMap<(usize, u64), String> = BTreeMap::new();
+    for cell in &cells {
+        if cell.family == "A" && cell.bin != "OTHER" {
+            group_bin
+                .entry((cell.leaf, cell.authored_endpoint))
+                .or_insert_with(|| cell.bin.clone());
+        }
+    }
+    for cell in &mut cells {
+        if cell.family == "A" && cell.bin == "OTHER" {
+            if let Some(bin) = group_bin.get(&(cell.leaf, cell.authored_endpoint)) {
+                cell.bin = bin.clone();
+                cell.reason = "canonical_side_of_deficient_crossing".to_string();
+            }
+        }
+    }
+    cells
+}
+
+fn census_csv(name: &str, run: &MemberRun, trace: Option<&TraceOutcome>) -> String {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let mut out = String::from(
+        "row,kind,leaf,from_id,to_id,from_kind,to_kind,uses,use_fragments,use_faces,use_directions,family,authored_endpoint,nearest_edge,edge_distance,valence_lo,valence_hi,incident_face_loops,coplanar,point_side,created_by,arc_faces,arc_start_stop,arc_position,nearest_seed,seed_gap,seed_used,root_gap,root_distance,root_edge,root_partner,root_found,use_separation,bin,reason\n",
+    );
+    let cells = if std::env::var("PAIR1_EXCLUDED_ONLY").is_ok() {
+        Vec::new()
+    } else {
+        census_cells(run, trace)
+    };
+    for cell in cells {
+        let fragments = cell
+            .uses
+            .iter()
+            .map(|use_| use_.fragment.to_string())
+            .collect::<Vec<_>>()
+            .join(";");
+        let faces = cell
+            .uses
+            .iter()
+            .map(|use_| use_.face.to_string())
+            .collect::<Vec<_>>()
+            .join(";");
+        let directions = cell
+            .uses
+            .iter()
+            .map(|use_| if use_.forward { "fwd" } else { "rev" })
+            .collect::<Vec<_>>()
+            .join(";");
+        let (point_side, endpoint) = if cell.from_endpoint.kind != "authored" {
+            ("from", &cell.from_endpoint)
+        } else {
+            ("to", &cell.to_endpoint)
+        };
+        let num = |value: f64| {
+            if value.is_finite() {
+                format!("{value:.17e}")
+            } else {
+                String::new()
+            }
+        };
+        let fields = vec![
+            name.to_string(),
+            "unpaired".to_string(),
+            cell.leaf.to_string(),
+            cell.a.to_string(),
+            cell.b.to_string(),
+            cell.from_endpoint.kind.to_string(),
+            cell.to_endpoint.kind.to_string(),
+            cell.uses.len().to_string(),
+            fragments,
+            faces,
+            directions,
+            cell.family.to_string(),
+            cell.authored_endpoint.to_string(),
+            endpoint.edge.clone(),
+            num(endpoint.edge_distance),
+            endpoint.valence_lo.to_string(),
+            endpoint.valence_hi.to_string(),
+            endpoint.loop_lengths.clone(),
+            endpoint.coplanar.clone(),
+            point_side.to_string(),
+            endpoint.created_by.clone(),
+            endpoint.arc_faces.clone(),
+            endpoint.arc_start_stop.clone(),
+            endpoint.arc_position.clone(),
+            endpoint.seed_text.clone(),
+            num(endpoint.seed_gap),
+            endpoint.seed_used.to_string(),
+            num(endpoint.root_gap),
+            num(endpoint.root_distance),
+            endpoint.root_edge.clone(),
+            endpoint.root_partner.clone(),
+            endpoint.root_found.to_string(),
+            num(cell.separation),
+            cell.bin.clone(),
+            cell.reason.clone(),
+        ];
+        out.push_str(&csv_row(&fields));
+        out.push('\n');
+    }
+    if let Some(contacts) = run.contacts.as_ref() {
+        for cell in contacts.cover().excluded() {
+            let residuals = trace
+                .and_then(|trace| trace.per_face_residuals.get(&(cell.leaf(), cell.face())))
+                .map(|list| {
+                    list.iter()
+                        .map(|residual| {
+                            let distance = residual
+                                .distance
+                                .map(|distance| format!("{distance:.17e}"))
+                                .unwrap_or_default();
+                            format!("{}@{distance}:{}", residual.kind.label(), residual.detail)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(";")
+                })
+                .unwrap_or_default();
+            let off_intersection = trace
+                .and_then(|trace| trace.per_face_residuals.get(&(cell.leaf(), cell.face())))
+                .is_some_and(|list| {
+                    list.iter().any(|residual| {
+                        matches!(
+                            residual.kind,
+                            truck_shapeops::boolean::float_trace::TraceResidualKind::OffIntersection
+                        ) && residual.distance.is_some_and(|distance| distance > tau_in)
+                    })
+                });
+            let edge_side_gap = trace
+                .and_then(|trace| trace.per_face_residuals.get(&(cell.leaf(), cell.face())))
+                .is_some_and(|list| {
+                    list.iter().any(|residual| {
+                        matches!(
+                            residual.kind,
+                            truck_shapeops::boolean::float_trace::TraceResidualKind::EdgeSideGap
+                        )
+                    })
+                });
+            let (bin, reason) = if edge_side_gap || off_intersection {
+                ("C_REAL_GAP", "trace measured a side gap over tau_in")
+            } else {
+                ("OTHER", "excluded cell without a measured side gap")
+            };
+            let mut fields = vec![
+                name.to_string(),
+                "excluded".to_string(),
+                cell.leaf().to_string(),
+                cell.face().to_string(),
+            ];
+            fields.resize(33, String::new());
+            fields.push(bin.to_string());
+            fields.push(format!("{reason}:{residuals}"));
+            out.push_str(&csv_row(&fields));
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn census_is_coplanar(text: &str) -> bool {
+    let mut angle = f64::INFINITY;
+    let mut offset = f64::INFINITY;
+    for part in text.split(';') {
+        if let Some(value) = part.strip_prefix("angle_deg=") {
+            angle = value.parse().unwrap_or(f64::INFINITY);
+        } else if let Some(value) = part.strip_prefix("offset=") {
+            offset = value.parse().unwrap_or(f64::INFINITY);
+        }
+    }
+    angle <= 1.0e-6 && offset <= 1.0e-6
+}
+
+fn census_inspected<'a>(cell: &'a CensusCell) -> &'a CensusEndpoint {
+    if cell.from_endpoint.kind != "authored" {
+        &cell.from_endpoint
+    } else {
+        &cell.to_endpoint
+    }
+}
+
+fn census_summary_lines(name: &str, run: &MemberRun, trace: Option<&TraceOutcome>) -> Vec<String> {
+    let cells = if std::env::var("PAIR1_EXCLUDED_ONLY").is_ok() {
+        Vec::new()
+    } else {
+        census_cells(run, trace)
+    };
+    let mut bins: BTreeMap<String, usize> = BTreeMap::new();
+    for cell in &cells {
+        *bins.entry(cell.bin.clone()).or_default() += 1;
+    }
+    let family_a = cells.iter().filter(|cell| cell.family == "A").count();
+    let coplanar_a = cells
+        .iter()
+        .filter(|cell| cell.family == "A" && census_is_coplanar(&census_inspected(cell).coplanar))
+        .count();
+    let high_valence_coplanar = cells
+        .iter()
+        .filter(|cell| {
+            let endpoint = census_inspected(cell);
+            cell.family == "A"
+                && census_is_coplanar(&endpoint.coplanar)
+                && (endpoint.valence_lo >= 8 || endpoint.valence_hi >= 8)
+        })
+        .count();
+    let triangular_high_valence_coplanar = cells
+        .iter()
+        .filter(|cell| {
+            let endpoint = census_inspected(cell);
+            cell.family == "A"
+                && endpoint.incident_faces.split(';').count() == 2
+                && endpoint.loop_lengths == "3;3"
+                && census_is_coplanar(&endpoint.coplanar)
+                && (endpoint.valence_lo >= 8 || endpoint.valence_hi >= 8)
+        })
+        .count();
+    let excluded = run
+        .contacts
+        .as_ref()
+        .map(|contacts| contacts.cover().excluded().len())
+        .unwrap_or(0);
+    let mut lines = vec![
+        format!("{name},cells,{}", cells.len()),
+        format!("{name},family_a,{family_a}"),
+        format!("{name},coplanar_a,{coplanar_a}"),
+        format!("{name},high_valence_coplanar_a,{high_valence_coplanar}"),
+        format!("{name},triangular_high_valence_coplanar_a,{triangular_high_valence_coplanar}"),
+        format!("{name},excluded,{excluded}"),
+    ];
+    for (bin, count) in bins {
+        lines.push(format!("{name},{bin},{count}"));
+    }
+    lines
+}
+
+#[test]
+#[ignore = "measurement tier: writes loop/geomap/pair1/census__<row>.csv"]
+fn pair1_census() {
+    let name = std::env::var("PAIR1_ROW")
+        .expect("PAIR-1 census needs PAIR1_ROW");
+    let spec = population()
+        .into_iter()
+        .find(|spec| spec.name == name)
+        .expect("the row is in the population");
+    let csg = csg::normalize_tree(&spec.tree).expect("the row normalizes");
+    let run = run_csg_with_trace(&csg, false, true).expect("the row reaches R1");
+    let production_trace = census_production_trace(&run);
+    let trace = production_trace.as_ref();
+    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("loop/geomap/pair1");
+    std::fs::create_dir_all(&directory).expect("the pair1 geomap directory");
+    let tag = std::env::var("PAIR1_TAG").unwrap_or_default();
+    let suffix = if tag.is_empty() {
+        String::new()
+    } else {
+        format!("_{tag}")
+    };
+    let text = census_csv(spec.name, &run, trace);
+    let path = directory.join(format!(
+        "census{suffix}__{}.csv",
+        name.replace('/', "__")
+    ));
+    std::fs::write(&path, &text).expect("the pair1 census writes");
+    let summary = census_summary_lines(spec.name, &run, trace);
+    let summary_path = directory.join(format!("census_summary{suffix}.csv"));
+    let mut lines: Vec<String> = std::fs::read_to_string(&summary_path)
+        .ok()
+        .map(|existing| {
+            existing
+                .lines()
+                .filter(|line| {
+                    !line.starts_with("row,") && !line.starts_with(&format!("{name},"))
+                })
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    lines.extend(summary.iter().cloned());
+    lines.sort();
+    let mut body = String::from("row,bin,count\n");
+    for line in lines {
+        body.push_str(&line);
+        body.push('\n');
+    }
+    std::fs::write(&summary_path, &body).expect("the pair1 census summary writes");
+    eprintln!(
+        "PAIR-1 census {name}: stage={} unpaired={} wrote {}",
+        run.stage,
+        if std::env::var("PAIR1_EXCLUDED_ONLY").is_ok() {
+            0
+        } else {
+            census_cells(&run, trace).len()
+        },
+        path.display()
+    );
+    for line in &summary {
+        eprintln!("PAIR-1 summary {line}");
+    }
 }
 
 #[test]
