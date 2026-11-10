@@ -87,9 +87,10 @@ pub(crate) fn push_bidirectional(
 pub(crate) fn merge_partners(left: Option<usize>, right: Option<usize>) -> Option<usize> {
     match (left, right) {
         (Some(a), Some(b)) if a == b => Some(a),
-        (Some(a), _) => Some(a),
-        (_, Some(b)) => Some(b),
-        _ => None,
+        (Some(_), Some(_)) => None,
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
     }
 }
 
@@ -140,4 +141,30 @@ pub(crate) fn well_formed_cell(vertices: &[[f64; 3]], loops: &[Vec<usize>], ids:
     loops
         .iter()
         .all(|loop_| loop_.len() >= 3 && loop_.iter().all(|&i| i < vertices.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_partners;
+
+    #[test]
+    fn merge_partners_keeps_agreeing_some() {
+        assert_eq!(merge_partners(Some(2), Some(2)), Some(2));
+    }
+
+    #[test]
+    fn merge_partners_keeps_a_single_some_on_either_side() {
+        assert_eq!(merge_partners(Some(2), None), Some(2));
+        assert_eq!(merge_partners(None, Some(3)), Some(3));
+    }
+
+    #[test]
+    fn merge_partners_refuses_disagreeing_some() {
+        assert_eq!(merge_partners(Some(2), Some(3)), None);
+    }
+
+    #[test]
+    fn merge_partners_keeps_both_none() {
+        assert_eq!(merge_partners(None, None), None);
+    }
 }
