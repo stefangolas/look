@@ -2215,3 +2215,10 @@ rep = "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)"
 [[tag]]
 item = "boolean/float_cover.rs::tests::certified_chain()"
 rep = "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)"
+[[tag]]
+item = "boolean/float_cover.rs::point_to_segment_distance()"
+rep = "@rep(entity=Other, form=value, role=authoritative)"
+
+[[tag]]
+item = "boolean/face_arrangement.rs::model_loop_measure()"
+rep = "@rep(entity=Other, form=value, role=authoritative)"
