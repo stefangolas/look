@@ -639,7 +639,17 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
             ca_controls,
             ca_weights,
         );
-        k.face_with_net(&[ring[a], ring[b], ring[c]], &[EdgeGeom::Line; 3], net);
+        let Some(net) = net else {
+            return Err(inconclusive(
+                RefusalKind::Conditioning,
+                "loft cap triangle has no admitted exact planar chart",
+            ));
+        };
+        k.face_with_net(
+            &[ring[a], ring[b], ring[c]],
+            &[EdgeGeom::Line; 3],
+            Some(net),
+        );
     }
     Ok(())
 }
