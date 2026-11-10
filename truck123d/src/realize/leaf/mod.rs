@@ -1479,15 +1479,6 @@ pub fn g8_reverse_twice_digest(recipe: &Recipe, place: &Placement) -> Option<(u6
     Some((before, built.k.digest()))
 }
 
-/// The process-wide CAP-1 cap-route census:
-/// `[one_face, non_planar, self_intersecting, chord_sag]`. A read-only probe
-/// for the packet's measurement tier (test-internals door only).
-#[cfg(feature = "test-internals")]
-#[doc(hidden)]
-pub fn cap_route_census() -> [usize; 4] {
-    loft::cap_route_census()
-}
-
 /// The R1 postcondition: closed, oriented, Euler characteristic = authored,
 /// signed volume > 0, membership agrees with the recipe's own patches at the
 /// authored probe points, and the witness pins the built `K`.
