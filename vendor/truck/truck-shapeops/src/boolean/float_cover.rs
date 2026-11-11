@@ -2700,7 +2700,7 @@ pub fn float_cover(
                 // normal-flipped face the two disagree; lift every cell of the
                 // face in the authored direction so an authored 1-cell is used
                 // once in each direction across its two faces.
-                let reverse_orientation = raw_cells.iter().any(|cell| {
+                let by_authored_edge = raw_cells.iter().any(|cell| {
                     let ids: Vec<u64> = cell
                         .vertices()
                         .iter()
@@ -2738,6 +2738,22 @@ pub fn float_cover(
                         })
                     })
                 });
+                // COVER-DOMAIN: the orientation is decided by geometry. The
+                // authored loop runs clockwise in (u, v) exactly on a
+                // normal-flipped face. The whole-authored-edge test above only
+                // fires when some cell keeps a whole authored edge; a face
+                // crossed on every side keeps none, was never reversed, and
+                // used each side in the same direction as its neighbour (R3
+                // family B2, f1/ladder/07 faces 0:2138, 0:2145). It remains the
+                // fallback when the loop uv is unknown.
+                let by_loop = authored_loop_uv(leaf_solid, reference)
+                    .map(|loop_uv| crate::face_arrangement::ring_signed_area(&loop_uv) < 0.0);
+                super::witness::event_if(
+                    "cover",
+                    "orientation_rule_disagrees",
+                    by_loop.is_some_and(|reverse| reverse != by_authored_edge),
+                ); // @witness(cover.orientation_rule_disagrees)
+                let reverse_orientation = by_loop.unwrap_or(by_authored_edge);
                 let cells = raw_cells
                     .iter()
                     .map(|cell| {

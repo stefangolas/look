@@ -2549,6 +2549,11 @@ pub fn boundary_ring(domain: [Point2; 2], boundary: &[Point2]) -> Vec<Point2> {
     vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]
 }
 
+/// The signed area of a closed `(u, v)` ring: positive when counter-clockwise.
+pub fn ring_signed_area(ring: &[Point2]) -> f64 {
+    polygon_area(ring)
+}
+
 /// The closest point to `point` on the segment `a -> b`.
 fn closest_on_segment(point: Point2, a: Point2, b: Point2) -> Point2 {
     let direction = sub(b, a);
