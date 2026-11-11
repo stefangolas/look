@@ -2524,7 +2524,26 @@ fn vertex_index(vertices: &[Point2], point: Point2) -> Option<usize> {
 /// uses `c -> a`, two unpaired 1-cells per crossed face at R3.
 pub fn boundary_ring(domain: [Point2; 2], boundary: &[Point2]) -> Vec<Point2> {
     if boundary.len() >= 3 {
-        return boundary.to_vec();
+        // Canonical counter-clockwise order. The arrangement's output must not
+        // depend on which way a trim loop is listed: measured on
+        // f1/grown/blister_skin, the unit square listed clockwise (a
+        // normal-flipped face's loop) instead of counter-clockwise moved the
+        // row's volume by 5.5e-7 relative, a rounding-sensitive decision at
+        // the boundary crossings (docs/R3_COVER_AUDIT.md, section 6).
+        let mut ring = boundary.to_vec();
+        if polygon_area(&ring) < 0.0 {
+            ring.reverse();
+        }
+        // ... starting at its least `(u, v)` corner, the box's start, so a
+        // square trim yields exactly the box's segment list.
+        if let Some(start) = (0..ring.len()).min_by(|&left, &right| {
+            ring.get(left)
+                .zip(ring.get(right))
+                .map_or(Ordering::Equal, |(l, r)| compare_points(*l, *r))
+        }) {
+            ring.rotate_left(start);
+        }
+        return ring;
     }
     let [lo, hi] = domain;
     vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]
@@ -2914,6 +2933,23 @@ mod tests {
         let dcel = build_dcel(&[arc], [[0.0, 0.0], [1.0, 1.0]], &triangle);
         let bounded = dcel.faces.iter().filter(|face| face.bounded).count();
         assert_eq!(bounded, 2, "the arc splits the triangle: {:?}", dcel.faces);
+    }
+
+    /// COVER-DOMAIN: a trim listed clockwise yields exactly the box's
+    /// arrangement. Without the canonical ring order, the clockwise unit
+    /// square moved f1/grown/blister_skin's volume by 5.5e-7 relative.
+    #[test]
+    fn a_clockwise_square_trim_is_the_box_arrangement() {
+        let clockwise = vec![[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]; // H-3: unit fixture square
+        assert_eq!(
+            boundary_ring([[0.0, 0.0], [1.0, 1.0]], &clockwise),
+            boundary_ring([[0.0, 0.0], [1.0, 1.0]], &[])
+        );
+        let arc = make_arc(0, vec![[0.0, 0.3], [0.4, 0.45], [1.0, 0.7]]); // H-3: unit fixture arc
+        let boxed = build_dcel(&[arc.clone()], [[0.0, 0.0], [1.0, 1.0]], &[]);
+        let trimmed = build_dcel(&[arc], [[0.0, 0.0], [1.0, 1.0]], &clockwise);
+        assert_eq!(boxed.vertices, trimmed.vertices);
+        assert_eq!(boxed.faces, trimmed.faces);
     }
 
     fn degree(dcel: &PlanarDcel) -> Vec<usize> {
