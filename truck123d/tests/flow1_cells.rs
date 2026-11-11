@@ -4696,10 +4696,22 @@ fn census_summary_lines(name: &str, run: &MemberRun, trace: Option<&TraceOutcome
 fn pair1_census() {
     let name = std::env::var("PAIR1_ROW")
         .expect("PAIR-1 census needs PAIR1_ROW");
-    let spec = population()
-        .into_iter()
-        .find(|spec| spec.name == name)
-        .expect("the row is in the population");
+    // Any ladder rung `f1/ladder/NN_<body>` is built directly; other rows
+    // come from the fixed population.
+    let ladder_rung = name
+        .strip_prefix("f1/ladder/")
+        .and_then(|rest| rest.get(..2))
+        .and_then(|digits| digits.parse::<usize>().ok());
+    let spec = match ladder_rung {
+        Some(rung) => RowSpec {
+            name: Box::leak(name.clone().into_boxed_str()),
+            tree: ladder_tree(rung),
+        },
+        None => population()
+            .into_iter()
+            .find(|spec| spec.name == name)
+            .expect("the row is in the population"),
+    };
     let csg = csg::normalize_tree(&spec.tree).expect("the row normalizes");
     let run = run_csg_with_trace(&csg, false, true).expect("the row reaches R1");
     let production_trace = census_production_trace(&run);

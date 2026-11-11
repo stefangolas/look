@@ -1044,10 +1044,12 @@ fn append_certified_fallback(
     record: &mut FloatPairRecord,
     report: &mut FloatCoverReport,
     tau_in: f64,
+    fallback_ids: &mut FallbackIds,
 ) {
     let wanted_left = wanted[0] && crossed_set.contains(&keys[0]);
     let wanted_right = wanted[1] && crossed_set.contains(&keys[1]);
-    if wanted_left || wanted_right {
+    let stash = fallback_ids.stash;
+    if wanted_left || wanted_right || stash.iter().any(|&s| s) {
         if let (Some(left_surface), Some(right_surface)) =
             (surfaces.get(&keys[0]), surfaces.get(&keys[1]))
         {
@@ -1084,6 +1086,24 @@ fn append_certified_fallback(
             }
             for arc in arcs {
                 super::witness::margin("cover.certified_fallback_eta", arc.eta, tau_in);
+                if std::env::var("LOOK_FALLBACK_TRACE").as_deref() == Ok("1") {
+                    let model_of = |key: (usize, u32), uv: Option<[f64; 2]>| {
+                        uv.and_then(|uv| surfaces.get(&key).and_then(|s| surface_point(s, uv)))
+                            .map(|p| [p.x, p.y, p.z])
+                    };
+                    eprintln!(
+                        "FALLBACK arc pair={:?} wanted=[{wanted_left},{wanted_right}] n={} eta={:.3e} left {:?}->{:?} right {:?}->{:?} model {:?}->{:?}",
+                        keys,
+                        arc.left.len(),
+                        arc.eta,
+                        arc.left.first(),
+                        arc.left.last(),
+                        arc.right.first(),
+                        arc.right.last(),
+                        model_of(keys[0], arc.left.first().copied()),
+                        model_of(keys[0], arc.left.last().copied()),
+                    );
+                }
                 for (index, (key, ends)) in [
                     (
                         keys[0],
@@ -1131,19 +1151,73 @@ fn append_certified_fallback(
                         }
                     }
                 }
+                // Shared identities for both copies: interior points by
+                // (run, index); ends by seed or synthetic edge crossing.
+                let run = *next_run as u64;
+                let count = arc.left.len().min(arc.right.len());
+                let mut ids: Vec<u64> = Vec::with_capacity(count);
+                let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(count);
+                for (index, uv) in arc.left.iter().take(count).enumerate() {
+                    let point = left_surface.subs(uv[0], uv[1]);
+                    ids.push(
+                        FALLBACK_POINT_BASE
+                            | ((run & 0x00ff_ffff) << 24)
+                            | (index as u64 & 0x00ff_ffff),
+                    );
+                    canonical.push([point.x, point.y, point.z]);
+                }
+                for end in [0, count.saturating_sub(1)] {
+                    let (Some(&left_uv), Some(&right_uv), Some(&model)) =
+                        (arc.left.get(end), arc.right.get(end), canonical.get(end))
+                    else {
+                        continue;
+                    };
+                    if let Some((id, point)) = fallback_ids.end_identity(
+                        leaves,
+                        seeds,
+                        keys,
+                        [left_uv, right_uv],
+                        model,
+                        tau_in,
+                    ) {
+                        if let (Some(slot), Some(coordinate)) =
+                            (ids.get_mut(end), canonical.get_mut(end))
+                        {
+                            *slot = id;
+                            *coordinate = point;
+                        }
+                    }
+                }
+                let aligned = count == arc.left.len() && count == arc.right.len();
+                super::witness::event_if("cover", "fallback_copies_misaligned", !aligned); // @witness(cover.fallback_copies_misaligned)
+                let (ids, canonical) = if aligned {
+                    (ids, canonical)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                let left_arc = RawArc {
+                    pair,
+                    points: arc.left,
+                    ids: ids.clone(),
+                    canonical: canonical.clone(),
+                };
+                let right_arc = RawArc {
+                    pair,
+                    points: arc.right,
+                    ids,
+                    canonical,
+                };
                 if wanted_left {
                     record.arcs_kept += 1;
-                    raw_arcs.entry(keys[0]).or_default().push(RawArc {
-                        pair,
-                        points: arc.left,
-                    });
+                    raw_arcs.entry(keys[0]).or_default().push(left_arc);
+                } else if stash[0] {
+                    fallback_ids.pending.push((keys[0], left_arc));
                 }
                 if wanted_right {
                     record.arcs_kept += 1;
-                    raw_arcs.entry(keys[1]).or_default().push(RawArc {
-                        pair,
-                        points: arc.right,
-                    });
+                    raw_arcs.entry(keys[1]).or_default().push(right_arc);
+                } else if stash[1] {
+                    fallback_ids.pending.push((keys[1], right_arc));
                 }
                 *next_run = next_run.saturating_add(1);
             }
@@ -1192,6 +1266,102 @@ fn failure_witness(leaf: usize, face: u32, residuals: &[FloatResidual]) -> Trace
 struct RawArc {
     pair: (FaceRef, FaceRef),
     points: UvPolyline,
+    /// Shared identities and canonical coordinates, aligned with `points`
+    /// (both face copies of one certified arc carry the same lists).
+    ids: Vec<u64>,
+    canonical: Vec<[f64; 3]>,
+}
+
+/// The first identity of the certified-fallback point sub-namespace (inside
+/// the shared range, above the triple points).
+const FALLBACK_POINT_BASE: u64 = 0x7000_0000_0000_0000;
+/// The first identity of the synthetic edge-crossing sub-namespace: a fallback
+/// arc end on an authored edge with no edge-face seed.
+const FALLBACK_EDGE_BASE: u64 = 0x7800_0000_0000_0000;
+
+/// Whether an identity is a synthetic fallback edge crossing.
+fn is_fallback_edge_id(id: u64) -> bool {
+    (FALLBACK_EDGE_BASE..0x8000_0000_0000_0000).contains(&id)
+}
+
+/// Identity state for certified fallback arcs. A fallback arc used to carry no
+/// identities, so every point was a face-private LOCAL id: its two face copies
+/// could not weld, and an end on an authored edge split that edge on one face
+/// only (ladder/11: the 0.05 mm curve of leaf 12 face 85 across skin edge
+/// 1024-1025, kept on face 956 and absent on face 1024, an R3 sliver).
+#[derive(Default)]
+struct FallbackIds {
+    seed_ids: BTreeMap<super::float_trace::SeedId, u64>,
+    seed_models: BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    /// (leaf, edge lo, edge hi, partner face) to (model point, id).
+    edge_points: BTreeMap<(usize, usize, usize, (usize, u32)), Vec<([f64; 3], u64)>>,
+    next_edge: u64,
+    /// Per call: which side stashes instead of keeping (see the call site).
+    stash: [bool; 2],
+    /// Stashed arcs per face, decided after every pair is seen.
+    pending: Vec<((usize, u32), RawArc)>,
+}
+
+impl FallbackIds {
+    /// The identity and coordinate of one fallback arc end: a seed within
+    /// `tau_in` keeps the seed identity; an end on an authored edge of either
+    /// face gets the synthetic edge-crossing id shared by every fallback end at
+    /// that model point; otherwise `None` (the point keeps its arc id).
+    fn end_identity(
+        &mut self,
+        leaves: &[LeafSolid],
+        seeds: &[super::float_trace::EdgeFaceSeed],
+        keys: [(usize, u32); 2],
+        uv: [[f64; 2]; 2],
+        model: [f64; 3],
+        tau_in: f64,
+    ) -> Option<(u64, [f64; 3])> {
+        let near = |a: [f64; 3], b: [f64; 3]| {
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+                <= tau_in
+        };
+        for seed in seeds {
+            if near(seed.model, model) {
+                if let (Some(&id), Some(&point)) =
+                    (self.seed_ids.get(&seed.id), self.seed_models.get(&seed.id))
+                {
+                    super::witness::event("cover", "fallback_end_on_seed"); // @witness(cover.fallback_end_on_seed)
+                    return Some((id, point));
+                }
+            }
+        }
+        for side in 0..2 {
+            let (Some(&key), Some(&end), Some(&other)) =
+                (keys.get(side), uv.get(side), keys.get(1 - side))
+            else {
+                continue;
+            };
+            let Some(leaf) = leaves.get(key.0) else { // @allow(R2-silent-loss): a key outside the leaf list has no authored edge; the end keeps its arc id
+                continue;
+            };
+            let Some(((a, b), gap)) = authored_edge_for(leaf, FaceRef::new(key.0, key.1), end)
+            else {
+                continue;
+            };
+            if gap > POINT_TOL {
+                continue;
+            }
+            let slot = self
+                .edge_points
+                .entry((key.0, a.min(b), a.max(b), other))
+                .or_default();
+            if let Some(&(point, id)) = slot.iter().find(|(point, _)| near(*point, model)) {
+                super::witness::event("cover", "fallback_edge_id_shared"); // @witness(cover.fallback_edge_id_shared)
+                return Some((id, point));
+            }
+            let id = FALLBACK_EDGE_BASE | (self.next_edge & 0x07ff_ffff_ffff_ffff);
+            self.next_edge += 1;
+            slot.push((model, id));
+            super::witness::event("cover", "fallback_edge_id_minted"); // @witness(cover.fallback_edge_id_minted)
+            return Some((id, model));
+        }
+        None
+    }
 }
 
 /// The authored trim loop of one face in its own `(u, v)` coordinates.
@@ -2929,6 +3099,25 @@ pub fn float_cover(
     let mut raw_arcs: BTreeMap<(usize, u32), Vec<RawArc>> = BTreeMap::new();
     let mut next_run = 0usize;
     let mut pair_records = Vec::new();
+    let mut fallback_ids = {
+        let (seed_ids, seed_models, _, _) =
+            seed_identities(&trace.seeds, tau_in, &mut SeedConformity::default());
+        FallbackIds {
+            seed_ids,
+            seed_models,
+            ..FallbackIds::default()
+        }
+    };
+    // The face pairs the trace produced an arc for. The fallback is decided
+    // per pair: a face that has traced arcs from other pairs still needs the
+    // certified arc of a pair the trace missed (ladder/11: skin face 1024 had
+    // traced arcs, so the 0.05 mm curve of leaf 12 face 85 was kept on face
+    // 956 only and split the shared edge 1024-1025 on one side).
+    let traced_pairs: BTreeSet<((usize, u32), (usize, u32))> = trace
+        .arcs
+        .iter()
+        .map(|arc| (arc.pair.0.min(arc.pair.1), arc.pair.0.max(arc.pair.1)))
+        .collect();
     for pair in pairs {
         let left = pair.left();
         let right = pair.right();
@@ -2956,11 +3145,20 @@ pub fn float_cover(
         };
         let chain = pair.outcome().chain();
         let has_graph = chain.is_some_and(|chain| chain.graph_cell_count() > 0);
+        let pair_traced =
+            traced_pairs.contains(&(left_key.min(right_key), left_key.max(right_key)));
         let needs_left =
             left_crossed && !face_arcs.contains_key(&left_key) && !bad_faces.contains(&left_key);
         let needs_right =
             right_crossed && !face_arcs.contains_key(&right_key) && !bad_faces.contains(&right_key);
-        if has_graph && (needs_left || needs_right) {
+        // A face that has traced arcs from other pairs does not take this
+        // pair's certified arc outright, but stashes it: it is kept only when
+        // it completes an edge crossing a kept fallback arc already uses.
+        fallback_ids.stash = [
+            left_crossed && !needs_left && !pair_traced && !bad_faces.contains(&left_key),
+            right_crossed && !needs_right && !pair_traced && !bad_faces.contains(&right_key),
+        ];
+        if has_graph && (needs_left || needs_right || fallback_ids.stash.iter().any(|&s| s)) {
             if let Some(chain) = chain {
                 append_certified_fallback(
                     chain,
@@ -2977,11 +3175,39 @@ pub fn float_cover(
                     &mut record,
                     &mut report,
                     tau_in,
+                    &mut fallback_ids,
                 );
             }
         }
 
         pair_records.push(record);
+    }
+    {
+        let mut kept_edges: BTreeSet<(usize, u32, u64)> = BTreeSet::new();
+        for (key, arcs) in &raw_arcs {
+            for arc in arcs {
+                for id in [arc.ids.first(), arc.ids.last()].into_iter().flatten() {
+                    if is_fallback_edge_id(*id) {
+                        kept_edges.insert((key.0, key.1, *id));
+                    }
+                }
+            }
+        }
+        for (key, arc) in std::mem::take(&mut fallback_ids.pending) {
+            let completes = [arc.ids.first(), arc.ids.last()]
+                .into_iter()
+                .flatten()
+                .filter(|id| is_fallback_edge_id(**id))
+                .any(|id| {
+                    kept_edges
+                        .iter()
+                        .any(|&(leaf, face, kept)| leaf == key.0 && face != key.1 && kept == *id)
+                });
+            if completes {
+                super::witness::event("cover", "fallback_pulled_for_edge"); // @witness(cover.fallback_pulled_for_edge)
+                raw_arcs.entry(key).or_default().push(arc);
+            }
+        }
     }
     for (key, raw) in raw_arcs {
         for arc in raw {
@@ -3020,8 +3246,8 @@ pub fn float_cover(
             };
             face_arcs.entry(key).or_default().push(FaceArc {
                 points: arc.points,
-                ids: Vec::new(),
-                canonical: Vec::new(),
+                ids: arc.ids,
+                canonical: arc.canonical,
                 partner: Some(partner),
                 origin: None,
             });
@@ -6180,6 +6406,7 @@ mod tests {
             &mut record,
             &mut report,
             Policy::default_construction().tau_in,
+            &mut FallbackIds::default(),
         );
 
         let after = crate::boolean::witness::snapshot();
