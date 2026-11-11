@@ -4776,6 +4776,33 @@ fn pair1_census() {
             }
         }
     }
+    // PAIR1_ARCS=leaf:face[,leaf:face] dumps the trace arcs of those faces
+    // (works when R3 refused and there are no fragments), and
+    // PAIR1_ARC=ordinal dumps one trace arc on both faces.
+    if let (Ok(spec), Some(trace)) = (std::env::var("PAIR1_ARCS"), trace) {
+        for item in spec.split(',') {
+            let mut parts = item.split(':');
+            if let (Some(Ok(leaf)), Some(Ok(face))) = (
+                parts.next().map(str::parse::<usize>),
+                parts.next().map(str::parse::<u32>),
+            ) {
+                for line in trace_arc_lines(trace, |pair| pair.0 == (leaf, face) || pair.1 == (leaf, face)) {
+                    eprintln!("PAIR-1 arcs L{leaf}f{face} {line}");
+                }
+            }
+        }
+    }
+    if let (Ok(spec), Some(trace)) = (std::env::var("PAIR1_ARC"), trace) {
+        let wanted: Vec<usize> = spec.split(',').filter_map(|item| item.parse().ok()).collect();
+        {
+            for (index, arc) in trace.arcs.iter().enumerate().filter(|(index, _)| wanted.contains(index)) {
+                eprintln!(
+                    "PAIR-1 arc {index} pair={:?} start={:?} end={:?} stop={} left={:?} right={:?}",
+                    arc.pair, arc.start, arc.end, arc.stop, arc.left_points, arc.right_points
+                );
+            }
+        }
+    }
     if let Some(detail) = &run.detail {
         let cut: String = detail.chars().take(2000).collect();
         eprintln!("PAIR-1 refusal {name}: {cut}");
@@ -5401,4 +5428,36 @@ fn trace_weld_census(fragments: &Fragments) -> Vec<String> {
         .collect();
     lines.push(format!("faces {} top {}", faces.len(), top.join(" ")));
     lines
+}
+
+/// One line per trace arc whose pair satisfies `wanted`.
+fn trace_arc_lines(
+    trace: &TraceOutcome,
+    wanted: impl Fn(&((usize, u32), (usize, u32))) -> bool,
+) -> Vec<String> {
+    trace
+        .arcs
+        .iter()
+        .enumerate()
+        .filter(|(_, arc)| wanted(&arc.pair))
+        .map(|(index, arc)| {
+            let ends = |points: &Vec<[f64; 2]>| {
+                let first = points.first().copied().unwrap_or([f64::NAN; 2]);
+                let last = points.last().copied().unwrap_or([f64::NAN; 2]);
+                format!("({:.9},{:.9})->({:.9},{:.9})", first[0], first[1], last[0], last[1])
+            };
+            format!(
+                "arc {index} pair={:?} n={} closed={} unmatched={} stop={} start={:?} end={:?} left {} right {}",
+                arc.pair,
+                arc.left_points.len(),
+                arc.closed,
+                arc.unmatched,
+                arc.stop,
+                arc.start.map(|s| (s.edge_leaf, s.edge_lo, s.edge_hi, s.other_leaf, s.other_face, s.root)),
+                arc.end.map(|s| (s.edge_leaf, s.edge_lo, s.edge_hi, s.other_leaf, s.other_face, s.root)),
+                ends(&arc.left_points),
+                ends(&arc.right_points)
+            )
+        })
+        .collect()
 }

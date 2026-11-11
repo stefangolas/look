@@ -1557,6 +1557,101 @@ fn interior_retrace(
     None
 }
 
+/// Whether `arc` is an unmatched march back along an anchored arc of the same
+/// pair. From a boundary seed the curve enters both domains in one direction;
+/// a second arc leaving the far seed of an already-traced arc retraces it and,
+/// missing the near seed by chord sag, overshoots the domain unmatched
+/// (ladder/07 arc 213 against arc 214 on L0f1108 x L8f37: it leaves leaf 8
+/// face 37 at u=1.0096, crossing the trim at a LOCAL vertex and leaving a
+/// slit). `sliver_cell::retrace_drop` covers this case with an absolute
+/// 1e-6 uv bound, below the chord sag of two coarse marches (~1e-4).
+/// Every point must lie within [`INTERIOR_RETRACE_RATIO`] of the local
+/// segment of the anchored arc, except a tail past the anchored arc's far end
+/// no longer than its last segment (one march step of overshoot).
+fn unmatched_retrace(
+    ordinal: usize,
+    arc: &super::float_trace::TraceArc,
+    arcs: &[super::float_trace::TraceArc],
+    anchors: &super::sliver_cell::Anchors,
+) -> Option<f64> {
+    if !arc.unmatched || arc.closed {
+        return None;
+    }
+    let start = arc.start?;
+    let candidates = anchors.get(&(arc.pair.0, arc.pair.1, start))?;
+    for &index in candidates {
+        if index == ordinal {
+            continue;
+        }
+        let Some(anchored) = arcs.get(index) else { // @allow(R2-silent-loss): an anchor index outside the arc list names no arc to compare; the candidate is skipped and the arc is kept
+            continue;
+        };
+        if anchored.unmatched || anchored.pair != arc.pair {
+            continue;
+        }
+        // The anchored arc's end at the shared seed; the other end is far.
+        let far_is_first = if anchored.end == Some(start) {
+            true
+        } else if anchored.start == Some(start) {
+            false
+        } else {
+            continue;
+        };
+        let left = tail_chord_ratio(&arc.left_points, &anchored.left_points, far_is_first);
+        let right = tail_chord_ratio(&arc.right_points, &anchored.right_points, far_is_first);
+        if let (Some(left), Some(right)) = (left, right) {
+            let ratio = left.max(right);
+            if ratio <= INTERIOR_RETRACE_RATIO {
+                return Some(ratio);
+            }
+        }
+    }
+    None
+}
+
+/// `chord_ratio` with an allowed overshoot tail: a point nearest the anchored
+/// arc's far end, beyond it, counts as tail when within one last-segment
+/// length of that end.
+fn tail_chord_ratio(candidate: &[[f64; 2]], anchored: &[[f64; 2]], far_is_first: bool) -> Option<f64> {
+    let (far, near_far) = if far_is_first {
+        (*anchored.first()?, *anchored.get(1)?)
+    } else {
+        (*anchored.last()?, *anchored.get(anchored.len().checked_sub(2)?)?)
+    };
+    let anchored_step = ((far[0] - near_far[0]).powi(2) + (far[1] - near_far[1]).powi(2)).sqrt();
+    if anchored_step <= 0.0 {
+        return None;
+    }
+    // The overshoot is one step of the overshooting march; the anchored
+    // arc's end segment can be shorter (its end was settled onto the seed:
+    // ladder/07 arc 214, 7.66e-4 against the 8.35e-4 overshoot).
+    let own_step = candidate
+        .windows(2)
+        .last()
+        .and_then(|pair| Some((*pair.first()?, *pair.get(1)?)))
+        .map(|(a, b)| ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt())
+        .unwrap_or(0.0); // @allow(R2-semantic-default): a one-point candidate has no step; the anchored step bounds the tail alone
+    let step = anchored_step.max(own_step);
+    let mut kept: Vec<[f64; 2]> = Vec::with_capacity(candidate.len());
+    for point in candidate {
+        // Beyond the far end: the projection onto the far segment's line
+        // passes the far point.
+        let along = (point[0] - far[0]) * (far[0] - near_far[0]) + (point[1] - far[1]) * (far[1] - near_far[1]);
+        if along > 0.0 {
+            let gap = ((point[0] - far[0]).powi(2) + (point[1] - far[1]).powi(2)).sqrt();
+            if gap > step {
+                return None;
+            }
+            continue;
+        }
+        kept.push(*point);
+    }
+    if kept.len() < 2 {
+        return None;
+    }
+    chord_ratio(&kept, anchored)
+}
+
 /// The largest distance from a point of `candidate` to the polyline
 /// `anchored`, each divided by the length of the anchored segment it is
 /// nearest to. `None` when the anchored polyline has no positive segment.
@@ -1627,6 +1722,11 @@ fn trace_face_arcs(
                 drop.largest_distance,
                 super::sliver_cell::RETRACE_UV_BOUND,
             );
+            continue;
+        }
+        if let Some(ratio) = unmatched_retrace(ordinal, arc, &trace.arcs, &anchors) {
+            super::witness::event_by("cover", "unmatched_retrace_dropped", 1); // @witness(cover.unmatched_retrace_dropped)
+            super::witness::margin("cover.unmatched_retrace_dropped", ratio, INTERIOR_RETRACE_RATIO);
             continue;
         }
         if let Some(ratio) = interior_retrace(ordinal, arc, &trace.arcs, &anchors) {
@@ -1892,7 +1992,16 @@ struct TripleEdit {
 /// the same index range on both, so the id sequences agree. Anything that does
 /// not group cleanly is left alone and counted.
 fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
+    let started = std::time::Instant::now();
     let crossings = arc_crossings(out);
+    if std::env::var("LOOK_TRIPLE_TIMING").is_ok() {
+        eprintln!(
+            "TRIPLE timing: faces={} crossings={} crossing_search_s={:.3}",
+            out.len(),
+            crossings.len(),
+            started.elapsed().as_secs_f64()
+        );
+    }
     if crossings.is_empty() {
         return;
     }
@@ -2583,6 +2692,7 @@ fn remap_float_cell(
         let mut loop_ = Vec::with_capacity(edges.len());
         for &(from, to, source, produced, arc_partner) in edges {
             let (Some(&id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
+                super::witness::event("cover", "cell_edge_without_id"); // @witness(cover.cell_edge_without_id)
                 continue;
             };
             let position = *position_of.entry(id).or_insert_with(|| {
@@ -2599,11 +2709,8 @@ fn remap_float_cell(
             // so the old lookup left the cell partnerless (R4 SeedUncertified,
             // f1/ladder/02: partnerless_edges=1525).
             let partner = if produced {
-                let by_id = partners
-                    .get(&id)
-                    .or_else(|| partners.get(&to_id))
-                    .copied()
-                    .or(face_partner);
+                let known = |key: &u64| partners.get(key).copied().filter(|leaf| *leaf != usize::MAX);
+                let by_id = known(&id).or_else(|| known(&to_id)).or(face_partner);
                 super::witness::event_if(
                     "cover",
                     "trace_partner_disagrees",
@@ -3022,7 +3129,19 @@ pub fn float_cover(
                     Some(_) => {}
                 }
                 for id in &ids {
-                    partners_by_id.entry(*id).or_insert(partner);
+                    match partners_by_id.get(id) {
+                        // A point on arcs with two different partners (a triple
+                        // point, a seed shared by two pairs) names no single
+                        // partner: record the ambiguity instead of the first.
+                        Some(&existing) if existing != partner && existing != usize::MAX => {
+                            super::witness::event("cover", "partner_by_id_ambiguous"); // @witness(cover.partner_by_id_ambiguous)
+                            partners_by_id.insert(*id, usize::MAX);
+                        }
+                        Some(_) => {}
+                        None => {
+                            partners_by_id.insert(*id, partner);
+                        }
+                    }
                 }
             }
             let record = if face_arc.ids.len() == face_arc.points.len()
@@ -6351,5 +6470,72 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ladder/07 arcs 213 and 214 on L0f1108 x L8f37, as traced. Arc 214 runs
+    /// seed (8, 38-87) -> seed (8, 37-86); arc 213 leaves seed (8, 37-86) back
+    /// along it, misses the far seed by chord sag and overshoots leaf 8 face 37
+    /// to u = 1.0096 unmatched.
+    fn ladder07_retrace_arcs() -> Vec<super::super::float_trace::TraceArc> {
+        let seed = |edge_lo, edge_hi| SeedId {
+            edge_leaf: 8,
+            edge_lo,
+            edge_hi,
+            other_leaf: 0,
+            other_face: 1108,
+            root: 0,
+        };
+        let arc = |left: Vec<[f64; 2]>, right: Vec<[f64; 2]>, start, end, unmatched| {
+            super::super::float_trace::TraceArc {
+                pair: ((0, 1108), (8, 37)),
+                left_points: left,
+                right_points: right,
+                start,
+                end,
+                closed: false,
+                unmatched,
+                stop: if unmatched { "left_domain" } else { "partner_domain" },
+                eta: 0.0,
+            }
+        };
+        vec![
+            arc(
+                vec![[0.8167911030567532, 0.0008238129579272151], [0.8169158356800581, 0.0015791866663640245], [0.8171043668488784, 0.0027121553909975477], [0.8173903766830154, 0.00441140128308208], [0.8178265889812745, 0.0069598020857480165], [0.8184969942396482, 0.010781344182445998], [0.8195384338080792, 0.016511255031366804], [0.8209745280219397, 0.024052366390447725], [0.8224828064947979, 0.03158834132048046], [0.8240618476895175, 0.03911911926524394], [0.8257102295822506, 0.04664464885877257], [0.8274265301983585, 0.054164887727552645], [0.8292093281095735, 0.06167980229026917], [0.8310572028927884, 0.06918936755569954], [0.8329687355512868, 0.07669356691933471], [0.8349425088987604, 0.08419239195928821], [0.8355207021621994, 0.08634513624474352]],
+                vec![[1.0, 0.9239076362841177], [0.9912120409613019, 0.9239291267493567], [0.9780296782077601, 0.9239612829499202], [0.9582551876917957, 0.9240093389057842], [0.9285913492017989, 0.9240810233288063], [0.8840909475474048, 0.9241876570428725], [0.8173301766113269, 0.9243456188090818], [0.729396892783768, 0.924550046156829], [0.6414443811901646, 0.924750467669673], [0.5534735251677518, 0.9249469638177193], [0.4654850840516067, 0.9251396156742471], [0.37747969495607886, 0.9253285048453779], [0.28945787461037337, 0.9255137134025977], [0.20142002124095662, 0.9256953238181727], [0.11336641649194762, 0.9258734189034495], [0.025297227376803646, 0.9260480817500831], [0.0, 0.9260976239640183]],
+                Some(seed(38, 87)),
+                Some(seed(37, 86)),
+                false,
+            ),
+            arc(
+                vec![[0.8355207021615385, 0.08634513624471554], [0.8353188216835264, 0.08559565192745175], [0.8350171369123742, 0.08447132465671506], [0.834567175065755, 0.08278460689310782], [0.8338980360875025, 0.08025401961713688], [0.8329074936804042, 0.07645698926876397], [0.8314516668818813, 0.07075885661240389], [0.8295903647219323, 0.06325041242778942], [0.8277938426033922, 0.055736614792619044], [0.8260635206844142, 0.048217486927653805], [0.824400820219506, 0.04069306060130032], [0.8228071631086057, 0.0331633763320251], [0.8212839714079921, 0.02562848358904617], [0.8198326668025199, 0.018088440990705577], [0.8184546700387207, 0.010543316499831978], [0.8171514003183563, 0.002993187615435762], [0.8166559511060024, 2.8800718981334154e-16]],
+                vec![[-1.8922497113608257e-12, 0.9260976239649412], [0.008808041353712881, 0.926080405762062], [0.022019812568922874, 0.9260545159318185], [0.04183681560859113, 0.9260155399448656], [0.07156085057199328, 0.9259567562873993], [0.11614359883537559, 0.9258678551746828], [0.18301028287669857, 0.9257328494292024], [0.2710514464584537, 0.9255519808932742], [0.3590766454238999, 0.9253675315049414], [0.44708550608326425, 0.9251794187160519], [0.5350775366427996, 0.9249875603660855], [0.6230521253137508, 0.9247918747461507], [0.7110085384663486, 0.9245922806658502], [0.7989459188362855, 0.9243886975230191], [0.8868632837931165, 0.9241810453762646], [0.974759523678768, 0.9239692450202939], [1.0095832681938692, 0.9238841518647971]],
+                Some(seed(37, 86)),
+                None,
+                true,
+            ),
+        ]
+    }
+
+    #[test]
+    fn an_unmatched_march_back_along_a_traced_arc_is_dropped() {
+        let arcs = ladder07_retrace_arcs();
+        let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+        let ratio = unmatched_retrace(1, &arcs[1], &arcs, &anchors)
+            .expect("arc 213 retraces arc 214");
+        assert!(ratio < 1.0e-2, "measured chord ratio {ratio} (~1e-3)");
+        assert!(unmatched_retrace(0, &arcs[0], &arcs, &anchors).is_none());
+        // The existing absolute-bound rule misses it (the reason for this one).
+        assert!(super::super::sliver_cell::retrace_drop(&arcs[1], &arcs, &anchors).is_none());
+    }
+
+    #[test]
+    fn an_unmatched_arc_off_the_traced_curve_is_kept() {
+        let mut arcs = ladder07_retrace_arcs();
+        let shifted = &mut arcs[1];
+        for point in shifted.left_points.iter_mut().skip(1) {
+            point[0] -= 2.0e-2;
+        }
+        let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+        assert!(unmatched_retrace(1, &arcs[1], &arcs, &anchors).is_none());
     }
 }
