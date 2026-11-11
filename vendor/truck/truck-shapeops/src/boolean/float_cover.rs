@@ -1243,6 +1243,9 @@ struct FaceArc {
     canonical: Vec<[f64; 3]>,
     /// The other leaf of the arc's producing pair (TRACE-1), when known.
     partner: Option<usize>,
+    /// The trace arc ordinal and the face on the arc's other side, for a
+    /// traced arc (the triple-point weld pairs the two copies of one arc).
+    origin: Option<(usize, (usize, u32))>,
 }
 
 fn bits3(point: [f64; 3]) -> [u64; 3] {
@@ -1608,6 +1611,10 @@ fn trace_face_arcs(
         conformity,
     );
     let anchors = super::sliver_cell::seeded_anchors(&trace.arcs);
+    let mut kept_by_endpoints: BTreeMap<
+        ((super::float_trace::FaceKey, super::float_trace::FaceKey), u64, u64),
+        Vec<usize>,
+    > = BTreeMap::new();
     let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
     for (ordinal, arc) in trace.arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
@@ -1626,6 +1633,41 @@ fn trace_face_arcs(
             super::witness::event_by("cover", "interior_retrace_dropped", 1); // @witness(cover.interior_retrace_dropped)
             super::witness::margin("cover.interior_retrace_dropped", ratio, INTERIOR_RETRACE_RATIO);
             continue;
+        }
+        // Two seeds at one model point (an edge of A crossing an edge of B)
+        // are two SeedIds with one canonical identity; the tracer consumes
+        // each, so the curve between them is marched twice. Keep the first
+        // arc per (pair, endpoint identities) and drop a later one that
+        // follows it within the chord-sag ratio on both faces.
+        let endpoints = match (arc.start, arc.end) {
+            (Some(start), Some(end)) if !arc.closed && !arc.unmatched => {
+                match (seed_ids.get(&start), seed_ids.get(&end)) {
+                    (Some(&a), Some(&b)) => Some((arc.pair, a.min(b), a.max(b))),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(key) = endpoints {
+            let duplicate = kept_by_endpoints.get(&key).and_then(|kept: &Vec<usize>| {
+                kept.iter().find_map(|&index| {
+                    let anchored = trace.arcs.get(index)?;
+                    let left = chord_ratio(&arc.left_points, &anchored.left_points)?;
+                    let right = chord_ratio(&arc.right_points, &anchored.right_points)?;
+                    let ratio = left.max(right);
+                    (ratio <= INTERIOR_RETRACE_RATIO).then_some(ratio)
+                })
+            });
+            if let Some(ratio) = duplicate {
+                super::witness::event_by("cover", "coincident_seed_retrace_dropped", 1); // @witness(cover.coincident_seed_retrace_dropped)
+                super::witness::margin(
+                    "cover.coincident_seed_retrace_dropped",
+                    ratio,
+                    INTERIOR_RETRACE_RATIO,
+                );
+                continue;
+            }
+            kept_by_endpoints.entry(key).or_default().push(ordinal);
         }
         let left_key = arc.pair.0;
         for key in [arc.pair.0, arc.pair.1] {
@@ -1788,15 +1830,317 @@ fn trace_face_arcs(
             ids: ids.clone(),
             canonical: canonical.clone(),
             partner: Some(arc.pair.1 .0),
+            origin: Some((ordinal, arc.pair.1)),
         });
         out.entry(arc.pair.1).or_default().push(FaceArc {
             points: right_points,
             ids,
             canonical,
             partner: Some(arc.pair.0 .0),
+            origin: Some((ordinal, arc.pair.0)),
         });
     }
+    weld_triple_points(&mut out);
     out
+}
+
+/// The first identity of the triple-point sub-namespace. It lies inside the
+/// shared range (`is_shared_identity`), above the seed (`0x4...`) and arc-point
+/// (`0x5...`) sub-ranges, so R6 welds it across operands.
+const TRIPLE_POINT_BASE: u64 = 0x6000_0000_0000_0000;
+
+/// A crossing this close to either end of a segment, as a fraction of the
+/// segment, is that polyline vertex, which already carries an identity
+/// (H-3: dimensionless segment parameter).
+const CROSSING_END_MARGIN: f64 = 1.0e-9;
+
+type FaceKey2 = (usize, u32);
+
+/// One proper crossing of two traced arcs on one face.
+struct ArcCrossing {
+    face: FaceKey2,
+    triple: [FaceKey2; 3],
+    /// `(trace arc ordinal, segment index, segment parameter)` per arc.
+    arcs: [(usize, usize, f64); 2],
+    uv: [f64; 2],
+    model: [f64; 3],
+}
+
+/// One triple-point insertion into both copies of one trace arc: keep points
+/// `..=lo`, insert the point, keep points `hi..`.
+struct TripleEdit {
+    lo: usize,
+    hi: usize,
+    id: u64,
+    model: [f64; 3],
+    uv: BTreeMap<FaceKey2, [f64; 2]>,
+}
+
+/// Welds triple points across faces (I5 for 3-surface vertices).
+///
+/// A point where faces `a`, `b`, `c` of three operands meet lies on three
+/// trace arcs: `k1 = a∩b`, `k2 = a∩c`, `k3 = b∩c`. Face `a`'s arrangement
+/// sees it as `k1 × k2`, face `b` as `k1 × k3`, face `c` as `k2 × k3`. Each
+/// face computes that crossing from its own chords, so the three copies differ
+/// by chord sag and each would get a face-private LOCAL id: the trace 1-cells
+/// incident to it can never weld in R6 (ladder/02: 48 of 45470 trace cells,
+/// four triple points). Every two copies share an arc whose two face copies
+/// carry the same point indices, so copies are grouped by (face triple, shared
+/// arc, position along it within one segment). A group gets one shared id and
+/// one coordinate (the mean of its copies, `FloatDecided`), and the point is
+/// inserted into both copies of each arc whose two faces are in the group, at
+/// the same index range on both, so the id sequences agree. Anything that does
+/// not group cleanly is left alone and counted.
+fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
+    let crossings = arc_crossings(out);
+    if crossings.is_empty() {
+        return;
+    }
+
+    // Group copies: per (triple, arc), join each crossing to the nearest
+    // crossing of another face within one segment along the arc.
+    let mut parent: Vec<usize> = (0..crossings.len()).collect();
+    let mut by_arc: BTreeMap<([FaceKey2; 3], usize), Vec<(usize, FaceKey2, f64)>> =
+        BTreeMap::new();
+    for (index, crossing) in crossings.iter().enumerate() {
+        for &(ordinal, segment, t) in &crossing.arcs {
+            by_arc
+                .entry((crossing.triple, ordinal))
+                .or_default()
+                .push((index, crossing.face, segment as f64 + t));
+        }
+    }
+    for list in by_arc.values() {
+        for &(index, face, position) in list {
+            let nearest = list
+                .iter()
+                .filter(|other| other.1 != face)
+                .map(|other| (other.0, (other.2 - position).abs()))
+                .filter(|other| other.1 <= 1.0)
+                .min_by(|left, right| left.1.total_cmp(&right.1));
+            if let Some((other, _)) = nearest {
+                let a = find_seed_root(&mut parent, index);
+                let b = find_seed_root(&mut parent, other);
+                if a != b {
+                    if let Some(slot) = parent.get_mut(a.max(b)) {
+                        *slot = a.min(b);
+                    }
+                }
+            }
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for index in 0..crossings.len() {
+        let root = find_seed_root(&mut parent, index);
+        groups.entry(root).or_default().push(index);
+    }
+
+    let mut edits: BTreeMap<usize, Vec<TripleEdit>> = BTreeMap::new();
+    let mut next_id = 0u64;
+    for members in groups.values() {
+        let group: Vec<&ArcCrossing> = members.iter().filter_map(|&m| crossings.get(m)).collect();
+        if group.len() < 2 {
+            super::witness::event("cover", "triple_point_single"); // @witness(cover.triple_point_single)
+            continue;
+        }
+        let faces: BTreeSet<FaceKey2> = group.iter().map(|c| c.face).collect();
+        if faces.len() != group.len() {
+            super::witness::event("cover", "triple_point_ambiguous"); // @witness(cover.triple_point_ambiguous)
+            continue;
+        }
+        // Only a complete group welds: one copy on each face of its triple.
+        // A partial weld would give two of the three arcs the shared point
+        // while the third still crosses them at a nearby LOCAL vertex.
+        let complete = group.len() == 3
+            && group.first().is_some_and(|first| {
+                group.iter().all(|c| c.triple == first.triple)
+                    && first.triple.iter().all(|face| faces.contains(face))
+            });
+        if !complete {
+            super::witness::event("cover", "triple_point_incomplete"); // @witness(cover.triple_point_incomplete)
+            continue;
+        }
+        let mut model = [0.0f64; 3];
+        for crossing in &group {
+            for (axis, value) in model.iter_mut().enumerate() {
+                *value += crossing.model.get(axis).copied().unwrap_or(0.0) / group.len() as f64; // @allow(R2-semantic-default): axis < 3 always; the default is unreachable
+            }
+        }
+        let id = TRIPLE_POINT_BASE | (next_id & 0x0fff_ffff_ffff_ffff);
+        next_id += 1;
+        // Per arc: the members that carry it (one per face copy).
+        let mut carriers: BTreeMap<usize, Vec<(FaceKey2, f64, [f64; 2])>> = BTreeMap::new();
+        for crossing in &group {
+            for &(ordinal, segment, t) in &crossing.arcs {
+                carriers
+                    .entry(ordinal)
+                    .or_default()
+                    .push((crossing.face, segment as f64 + t, crossing.uv));
+            }
+        }
+        let mut applied = false;
+        for (ordinal, list) in carriers {
+            let [(f0, p0, uv0), (f1, p1, uv1)] = match list.as_slice() {
+                [a, b] if a.0 != b.0 => [*a, *b],
+                _ => {
+                    super::witness::event("cover", "triple_point_incomplete_arc"); // @witness(cover.triple_point_incomplete_arc)
+                    continue;
+                }
+            };
+            let lo = p0.min(p1).floor() as usize;
+            let hi = p0.max(p1).floor() as usize + 1;
+            super::witness::event_if("cover", "triple_point_skew", hi - lo > 1); // @witness(cover.triple_point_skew)
+            let mut uv = BTreeMap::new();
+            uv.insert(f0, uv0);
+            uv.insert(f1, uv1);
+            edits
+                .entry(ordinal)
+                .or_default()
+                .push(TripleEdit { lo, hi, id, model, uv });
+            applied = true;
+        }
+        super::witness::event_if("cover", "triple_point_welded", applied); // @witness(cover.triple_point_welded)
+    }
+
+    // Apply per arc, highest range first; an overlapping range on one arc is
+    // skipped on every copy alike (the edit set is per arc, not per copy).
+    for (ordinal, mut list) in edits {
+        list.sort_by(|left, right| right.lo.cmp(&left.lo));
+        let mut accepted: Vec<&TripleEdit> = Vec::new();
+        for edit in &list {
+            if accepted.last().is_some_and(|previous| edit.hi > previous.lo) {
+                super::witness::event("cover", "triple_point_conflict"); // @witness(cover.triple_point_conflict)
+                continue;
+            }
+            accepted.push(edit);
+        }
+        for (face, arcs) in out.iter_mut() {
+            for arc in arcs
+                .iter_mut()
+                .filter(|arc| arc.origin.is_some_and(|origin| origin.0 == ordinal))
+            {
+                for edit in &accepted {
+                    let Some(&uv) = edit.uv.get(face) else { // @allow(R2-silent-loss): an edit names only the two face copies of its arc; another face's copy is not this arc
+                        continue;
+                    };
+                    if edit.hi >= arc.points.len()
+                        || arc.ids.len() != arc.points.len()
+                        || arc.canonical.len() != arc.points.len()
+                    {
+                        super::witness::event("cover", "triple_point_copy_mismatch"); // @witness(cover.triple_point_copy_mismatch)
+                        continue;
+                    }
+                    let tail_points = arc.points.split_off(edit.hi);
+                    let tail_ids = arc.ids.split_off(edit.hi);
+                    let tail_canonical = arc.canonical.split_off(edit.hi);
+                    arc.points.truncate(edit.lo + 1);
+                    arc.ids.truncate(edit.lo + 1);
+                    arc.canonical.truncate(edit.lo + 1);
+                    arc.points.push(uv);
+                    arc.ids.push(edit.id);
+                    arc.canonical.push(edit.model);
+                    arc.points.extend(tail_points);
+                    arc.ids.extend(tail_ids);
+                    arc.canonical.extend(tail_canonical);
+                }
+            }
+        }
+    }
+}
+
+/// Every proper crossing between two traced arcs of one face whose other faces
+/// differ from each other and from the face (a three-face crossing).
+fn arc_crossings(out: &BTreeMap<FaceKey2, Vec<FaceArc>>) -> Vec<ArcCrossing> {
+    let mut crossings = Vec::new();
+    for (&face, arcs) in out {
+        let traced: Vec<(usize, &FaceArc, FaceKey2, [f64; 4])> = arcs
+            .iter()
+            .filter_map(|arc| {
+                let (ordinal, other) = arc.origin?;
+                if arc.points.len() < 2 || arc.canonical.len() != arc.points.len() {
+                    return None;
+                }
+                Some((ordinal, arc, other, uv_box(&arc.points)))
+            })
+            .collect();
+        for (i, &(oi, ai, fi, bi)) in traced.iter().enumerate() {
+            for &(oj, aj, fj, bj) in traced.iter().skip(i + 1) {
+                if fi == fj || fi == face || fj == face || !uv_boxes_meet(bi, bj) {
+                    continue;
+                }
+                let mut triple = [face, fi, fj];
+                triple.sort_unstable();
+                let segments_i = ai.points.windows(2).zip(ai.canonical.windows(2));
+                for (a, (pa, ca)) in segments_i.enumerate() {
+                    let (Some(&p0), Some(&p1), Some(&c0), Some(&c1)) =
+                        (pa.first(), pa.get(1), ca.first(), ca.get(1))
+                    else {
+                        continue;
+                    };
+                    for (b, pb) in aj.points.windows(2).enumerate() {
+                        let (Some(&q0), Some(&q1)) = (pb.first(), pb.get(1)) else {
+                            continue;
+                        };
+                        let Some((t, u)) = segment_crossing(p0, p1, q0, q1) else {
+                            continue;
+                        };
+                        let inside =
+                            |x: f64| x > CROSSING_END_MARGIN && x < 1.0 - CROSSING_END_MARGIN;
+                        if !inside(t) || !inside(u) {
+                            continue;
+                        }
+                        crossings.push(ArcCrossing {
+                            face,
+                            triple,
+                            arcs: [(oi, a, t), (oj, b, u)],
+                            uv: [p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1])],
+                            model: [
+                                c0[0] + t * (c1[0] - c0[0]),
+                                c0[1] + t * (c1[1] - c0[1]),
+                                c0[2] + t * (c1[2] - c0[2]),
+                            ],
+                        });
+                    }
+                }
+            }
+        }
+    }
+    crossings
+}
+
+fn uv_box(points: &[[f64; 2]]) -> [f64; 4] {
+    let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for point in points {
+        out[0] = out[0].min(point[0]);
+        out[1] = out[1].min(point[1]);
+        out[2] = out[2].max(point[0]);
+        out[3] = out[3].max(point[1]);
+    }
+    out
+}
+
+fn uv_boxes_meet(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+/// The parameters `(t, u)` of the crossing of segments `p0p1` and `q0q1`;
+/// `None` when they are parallel or do not meet.
+fn segment_crossing(
+    p0: [f64; 2],
+    p1: [f64; 2],
+    q0: [f64; 2],
+    q1: [f64; 2],
+) -> Option<(f64, f64)> {
+    let r = [p1[0] - p0[0], p1[1] - p0[1]];
+    let s = [q1[0] - q0[0], q1[1] - q0[1]];
+    let denominator = r[0] * s[1] - r[1] * s[0];
+    if denominator == 0.0 {
+        return None;
+    }
+    let w = [q0[0] - p0[0], q0[1] - p0[1]];
+    let t = (w[0] * s[1] - w[1] * s[0]) / denominator;
+    let u = (w[0] * r[1] - w[1] * r[0]) / denominator;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((t, u))
 }
 
 /// Dedups consecutive points and, when identity and coordinate are present in
@@ -1829,6 +2173,7 @@ fn dedup_face_arc(arc: FaceArc) -> FaceArc {
         ids: if ordered { ids } else { Vec::new() },
         canonical: if ordered { canonical } else { Vec::new() },
         partner: arc.partner,
+        origin: arc.origin,
     }
 }
 
@@ -2571,6 +2916,7 @@ pub fn float_cover(
                 ids: Vec::new(),
                 canonical: Vec::new(),
                 partner: Some(partner),
+                origin: None,
             });
         }
     }
@@ -4783,6 +5129,7 @@ mod tests {
             ids: Vec::new(),
             canonical: Vec::new(),
             partner: Some(0),
+            origin: None,
         };
         let deduped = dedup_face_arc(arc);
         assert_eq!(
@@ -5926,5 +6273,83 @@ mod tests {
         });
         let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
         assert!(interior_retrace(1, &arcs[1], &arcs, &anchors).is_none());
+    }
+
+    /// Three faces A, B, C of three operands meeting at one point. Each pair
+    /// meets along one trace arc; each face sees the point as the crossing of
+    /// its two arcs, offset per face as chord sag would offset it.
+    fn three_face_arcs() -> BTreeMap<(usize, u32), Vec<FaceArc>> {
+        let (a, b, c) = ((0usize, 0u32), (1usize, 0u32), (2usize, 0u32));
+        let arc = |ordinal: usize, other: (usize, u32), points: Vec<[f64; 2]>| {
+            let ids = (0..points.len())
+                .map(|index| shared_arc_identity(ordinal as u64, index as u64))
+                .collect();
+            let canonical = points.iter().map(|p| [p[0], p[1], ordinal as f64]).collect();
+            FaceArc {
+                points,
+                ids,
+                canonical,
+                partner: Some(other.0),
+                origin: Some((ordinal, other)),
+            }
+        };
+        let horizontal = |y: f64| vec![[0.0, y], [0.3, y], [0.6, y], [1.0, y]];
+        let vertical = |x: f64| vec![[x, 0.0], [x, 0.3], [x, 0.7], [x, 1.0]];
+        let mut out = BTreeMap::new();
+        // k1 = A∩B (ordinal 1), k2 = A∩C (2), k3 = B∩C (3).
+        out.insert(a, vec![arc(1, b, horizontal(0.5)), arc(2, c, vertical(0.45))]);
+        out.insert(b, vec![arc(1, a, horizontal(0.5)), arc(3, c, vertical(0.47))]);
+        out.insert(c, vec![arc(2, a, horizontal(0.5)), arc(3, b, vertical(0.55))]);
+        out
+    }
+
+    #[test]
+    fn a_triple_point_gets_one_shared_id_on_all_six_arc_copies() {
+        let mut out = three_face_arcs();
+        weld_triple_points(&mut out);
+        let mut triple_ids = BTreeSet::new();
+        let mut sequences: BTreeMap<usize, Vec<Vec<u64>>> = BTreeMap::new();
+        for arcs in out.values() {
+            for arc in arcs {
+                let inserted: Vec<u64> = arc
+                    .ids
+                    .iter()
+                    .copied()
+                    .filter(|id| *id >= TRIPLE_POINT_BASE && *id < 0x7000_0000_0000_0000)
+                    .collect();
+                assert_eq!(inserted.len(), 1, "each arc copy carries the point once");
+                triple_ids.extend(inserted);
+                assert_eq!(arc.ids.len(), arc.points.len());
+                assert_eq!(arc.canonical.len(), arc.points.len());
+                let ordinal = arc.origin.expect("traced").0;
+                sequences.entry(ordinal).or_default().push(arc.ids.clone());
+            }
+        }
+        assert_eq!(triple_ids.len(), 1, "one point, one identity");
+        assert!(crate::boolean::nassemble::is_shared_identity(
+            *triple_ids.iter().next().expect("one id")
+        ));
+        for (ordinal, copies) in sequences {
+            assert_eq!(copies.len(), 2);
+            assert_eq!(copies[0], copies[1], "both copies of arc {ordinal} agree");
+        }
+    }
+
+    #[test]
+    fn two_faces_crossing_at_different_triples_are_not_welded() {
+        let mut out = three_face_arcs();
+        // Face C's arcs now meet faces of a fourth operand: no shared triple.
+        for arc in out.get_mut(&(2, 0)).expect("face C") {
+            arc.origin = arc.origin.map(|(ordinal, _)| (ordinal + 10, (3, 0)));
+        }
+        weld_triple_points(&mut out);
+        for arcs in out.values() {
+            for arc in arcs {
+                assert!(
+                    arc.ids.iter().all(|id| *id < TRIPLE_POINT_BASE),
+                    "no point is welded without a matching copy on another face"
+                );
+            }
+        }
     }
 }

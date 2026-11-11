@@ -4752,6 +4752,30 @@ fn pair1_census() {
         },
         path.display()
     );
+    if let Some(fragments) = &run.fragments {
+        for line in trace_weld_census(fragments) {
+            eprintln!("PAIR-1 weld {line}");
+        }
+        // PAIR1_FACE=leaf:face dumps that face's arcs and fragments.
+        if let Ok(spec) = std::env::var("PAIR1_FACE") {
+            let mut parts = spec.split(':');
+            if let (Some(Ok(leaf)), Some(Ok(face))) = (
+                parts.next().map(str::parse::<usize>),
+                parts.next().map(str::parse::<u32>),
+            ) {
+                let probe = fragments.fragments().iter().position(|f| {
+                    f.geometry().is_some_and(|g| {
+                        g.provenance().leaf() == leaf && g.provenance().face() == face
+                    })
+                });
+                if let Some(index) = probe {
+                    for line in conflict_face_dump(fragments, trace, (index, index, (0, 0))) {
+                        eprintln!("PAIR-1 face {}", line.chars().take(900).collect::<String>());
+                    }
+                }
+            }
+        }
+    }
     if let Some(detail) = &run.detail {
         let cut: String = detail.chars().take(2000).collect();
         eprintln!("PAIR-1 refusal {name}: {cut}");
@@ -5249,5 +5273,132 @@ fn conflict_face_dump(
             .collect();
         lines.push(format!("fragment {index}: {}", cells.join(" ")));
     }
+    lines
+}
+
+/// The R6 weld census over every trace 1-cell. R6 welds a vertex across
+/// leaves only by a shared identity; an authored or LOCAL id is keyed by its
+/// own leaf. A trace 1-cell on leaf A with partner B therefore closes in R6
+/// only if leaf B carries the same undirected cell under the same two ids
+/// and both ids are shared. Counts each miss by endpoint kinds, and names the
+/// faces that carry the most misses.
+fn trace_weld_census(fragments: &Fragments) -> Vec<String> {
+    let shared = |id: u64| is_shared_identity(id);
+    let mut cells: BTreeMap<usize, BTreeSet<(u64, u64)>> = BTreeMap::new();
+    let mut traces: Vec<(usize, usize, u32, (u64, u64))> = Vec::new();
+    for fragment in fragments.fragments() {
+        let Some(g) = fragment.geometry() else { continue };
+        let leaf = g.provenance().leaf();
+        for (((a, b), source), partner) in g
+            .edges()
+            .into_iter()
+            .zip(g.edge_sources().iter())
+            .zip(g.edge_partners().iter().copied())
+        {
+            let key = (a.min(b), a.max(b));
+            cells.entry(leaf).or_default().insert(key);
+            if format!("{source:?}").contains("Trace") {
+                if let Some(partner) = partner {
+                    traces.push((leaf, partner, g.provenance().face(), key));
+                }
+            }
+        }
+    }
+    let kind = |id: u64| match id >> 60 {
+        2 => "LOCAL",
+        4 => "SHARED",
+        5 => "ARC",
+        _ => "AUTHORED",
+    };
+    let mut total = 0usize;
+    let mut welded = 0usize;
+    let mut misses: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_face: BTreeMap<(usize, u32), usize> = BTreeMap::new();
+    let mut seen: BTreeSet<(usize, (u64, u64))> = BTreeSet::new();
+    let mut missed: Vec<(usize, usize, u32, (u64, u64))> = Vec::new();
+    let mut arc_arc: Vec<String> = Vec::new();
+    for (leaf, partner, face, key) in traces {
+        if !seen.insert((leaf, key)) {
+            continue;
+        }
+        total += 1;
+        let both_shared = shared(key.0) && shared(key.1);
+        let on_partner = cells.get(&partner).is_some_and(|set| set.contains(&key));
+        if both_shared && on_partner {
+            welded += 1;
+            continue;
+        }
+        let mut kinds = [kind(key.0), kind(key.1)];
+        kinds.sort();
+        let label = format!(
+            "{}-{} {}",
+            kinds[0],
+            kinds[1],
+            if on_partner { "on_partner" } else { "absent_on_partner" }
+        );
+        *misses.entry(label).or_default() += 1;
+        *by_face.entry((leaf, face)).or_default() += 1;
+        missed.push((leaf, partner, face, key));
+        if kinds == ["ARC", "ARC"] {
+            let partner_has = |id: u64| {
+                cells
+                    .get(&partner)
+                    .is_some_and(|set| set.iter().any(|c| c.0 == id || c.1 == id))
+            };
+            arc_arc.push(format!(
+                "arcarc L{leaf}f{face} {}({}) - {}({}) partner L{partner}",
+                id_label(key.0),
+                partner_has(key.0),
+                id_label(key.1),
+                partner_has(key.1)
+            ));
+        }
+    }
+    // For each LOCAL endpoint of a miss: the nearest vertex on the partner
+    // leaf, its kind and distance (is the partner splitting there too?).
+    let mut coords: BTreeMap<usize, Vec<([f64; 3], u64)>> = BTreeMap::new();
+    let mut own: BTreeMap<(usize, u64), [f64; 3]> = BTreeMap::new();
+    for fragment in fragments.fragments() {
+        let Some(g) = fragment.geometry() else { continue };
+        let leaf = g.provenance().leaf();
+        for (point, id) in g.vertices().iter().zip(g.ids().iter()) {
+            coords.entry(leaf).or_default().push((*point, *id));
+            own.insert((leaf, *id), *point);
+        }
+    }
+    let mut probes: Vec<String> = Vec::new();
+    for (leaf, partner, face, key) in &missed {
+        for id in [key.0, key.1] {
+            if id >> 60 != 2 || probes.len() >= 25 {
+                continue;
+            }
+            let Some(point) = own.get(&(*leaf, id)) else { continue };
+            let mut best = (f64::INFINITY, 0u64);
+            for (q, qid) in coords.get(partner).into_iter().flatten() {
+                let d = ((q[0] - point[0]).powi(2) + (q[1] - point[1]).powi(2) + (q[2] - point[2]).powi(2)).sqrt();
+                if d < best.0 {
+                    best = (d, *qid);
+                }
+            }
+            probes.push(format!(
+                "probe L{leaf}f{face} {} -> partner L{partner} nearest {} d={:.3e} at {:?}",
+                id_label(id), id_label(best.1), best.0, point
+            ));
+        }
+    }
+    let mut lines = vec![format!("trace_cells={total} welded={welded} unwelded={}", total - welded)];
+    lines.extend(probes);
+    lines.extend(arc_arc);
+    for (label, count) in &misses {
+        lines.push(format!("miss {label} = {count}"));
+    }
+    let mut faces: Vec<((usize, u32), usize)> = by_face.into_iter().collect();
+    faces.sort_by(|a, b| b.1.cmp(&a.1));
+    let top: Vec<String> = faces
+        .iter()
+        .take(12)
+        .map(|((leaf, face), count)| format!("L{leaf}f{face}:{count}"))
+        .collect();
+    lines.push(format!("faces {} top {}", faces.len(), top.join(" ")));
     lines
 }
