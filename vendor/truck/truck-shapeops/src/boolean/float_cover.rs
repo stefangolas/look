@@ -1727,6 +1727,104 @@ fn interior_retrace(
     None
 }
 
+/// Truncates an unmatched march at the first seed of its own pair that it
+/// passes. Both marches of one curve can miss the far seed: the partner
+/// domain exit at an edge-edge crossing is not detected, so each runs on to
+/// the next left-domain exit (track_rod: leaf 0 face 5 x leaf 1 face 18, arc 4
+/// from seed (1,18-44) passes seed (1,19-45) and overshoots face 18 to
+/// u=1.062; arc 5 does the same the other way). The true curve ends at the
+/// passed seed. A seed counts when it lies on both faces of the arc pair and
+/// within [`INTERIOR_RETRACE_RATIO`] of the same segment on both faces; the
+/// truncated arc ends at that seed, matched, and a reversed copy of it is
+/// then dropped by the coincident-endpoint rule.
+fn truncate_unmatched_at_seeds(
+    arcs: &[super::float_trace::TraceArc],
+    seeds: &[super::float_trace::EdgeFaceSeed],
+) -> Vec<super::float_trace::TraceArc> {
+    // An unmatched arc that a re-trace rule already drops against a matched
+    // copy is left as it is, so the matched copy is the one kept (truncating
+    // it first changed which copy survived: ladder/03 volume moved 2e-4 mm3).
+    let anchors = super::sliver_cell::seeded_anchors(arcs);
+    let mut out: Vec<super::float_trace::TraceArc> = arcs.to_vec();
+    for (ordinal, arc) in out.iter_mut().enumerate() {
+        if !arc.unmatched || arc.closed {
+            continue;
+        }
+        if super::sliver_cell::retrace_drop(arc, arcs, &anchors).is_some()
+            || unmatched_retrace(ordinal, arc, arcs, &anchors).is_some()
+        {
+            continue;
+        }
+        let Some(start) = arc.start else {
+            continue;
+        };
+        let count = arc.left_points.len().min(arc.right_points.len());
+        if count < 3 {
+            continue;
+        }
+        let mut best: Option<(f64, usize, super::float_trace::SeedId, [f64; 2], [f64; 2])> = None;
+        for seed in seeds {
+            if seed.id == start {
+                continue;
+            }
+            let (Some(left_uv), Some(right_uv)) = (seed.uv_on(arc.pair.0), seed.uv_on(arc.pair.1))
+            else {
+                continue;
+            };
+            // Skip the arc's first segment: a seed there is its own start
+            // or a coincident twin of it.
+            for k in 1..count - 1 {
+                let (Some(&a0), Some(&a1), Some(&b0), Some(&b1)) = (
+                    arc.left_points.get(k),
+                    arc.left_points.get(k + 1),
+                    arc.right_points.get(k),
+                    arc.right_points.get(k + 1),
+                ) else {
+                    continue;
+                };
+                let (Some((left_ratio, t)), Some((right_ratio, _))) =
+                    (segment_ratio(left_uv, a0, a1), segment_ratio(right_uv, b0, b1))
+                else {
+                    continue;
+                };
+                if left_ratio.max(right_ratio) > INTERIOR_RETRACE_RATIO {
+                    continue;
+                }
+                let position = k as f64 + t;
+                if best.is_none_or(|(current, ..)| position < current) {
+                    best = Some((position, k, seed.id, left_uv, right_uv));
+                }
+            }
+        }
+        if let Some((_, k, seed, left_uv, right_uv)) = best {
+            arc.left_points.truncate(k + 1);
+            arc.right_points.truncate(k + 1);
+            arc.left_points.push(left_uv);
+            arc.right_points.push(right_uv);
+            arc.end = Some(seed);
+            arc.unmatched = false;
+            arc.stop = "seed_truncated";
+            super::witness::event("cover", "unmatched_truncated_at_seed"); // @witness(cover.unmatched_truncated_at_seed)
+        }
+    }
+    out
+}
+
+/// The distance from `point` to segment `a b` as a fraction of its length,
+/// with the segment parameter of the nearest point.
+fn segment_ratio(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Option<(f64, f64)> {
+    let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+    if length <= 0.0 {
+        return None;
+    }
+    let t = (((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1]))
+        / (length * length))
+        .clamp(0.0, 1.0);
+    let dx = point[0] - a[0] - t * (b[0] - a[0]);
+    let dy = point[1] - a[1] - t * (b[1] - a[1]);
+    Some(((dx * dx + dy * dy).sqrt() / length, t))
+}
+
 /// Whether `arc` is an unmatched march back along an anchored arc of the same
 /// pair. From a boundary seed the curve enters both domains in one direction;
 /// a second arc leaving the far seed of an already-traced arc retraces it and,
@@ -1875,17 +1973,19 @@ fn trace_face_arcs(
         &mut corner_cache,
         conformity,
     );
-    let anchors = super::sliver_cell::seeded_anchors(&trace.arcs);
+    let truncated = truncate_unmatched_at_seeds(&trace.arcs, &trace.seeds);
+    let trace_arcs: &[super::float_trace::TraceArc] = &truncated;
+    let anchors = super::sliver_cell::seeded_anchors(trace_arcs);
     let mut kept_by_endpoints: BTreeMap<
         ((super::float_trace::FaceKey, super::float_trace::FaceKey), u64, u64),
         Vec<usize>,
     > = BTreeMap::new();
     let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
-    for (ordinal, arc) in trace.arcs.iter().enumerate() {
+    for (ordinal, arc) in trace_arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
             continue;
         }
-        if let Some(drop) = super::sliver_cell::retrace_drop(arc, &trace.arcs, &anchors) {
+        if let Some(drop) = super::sliver_cell::retrace_drop(arc, trace_arcs, &anchors) {
             super::witness::event_by("cover", "retrace_dropped", 1); // @witness(cover.retrace_dropped)
             super::witness::margin(
                 "cover.retrace_dropped",
@@ -1894,12 +1994,12 @@ fn trace_face_arcs(
             );
             continue;
         }
-        if let Some(ratio) = unmatched_retrace(ordinal, arc, &trace.arcs, &anchors) {
+        if let Some(ratio) = unmatched_retrace(ordinal, arc, trace_arcs, &anchors) {
             super::witness::event_by("cover", "unmatched_retrace_dropped", 1); // @witness(cover.unmatched_retrace_dropped)
             super::witness::margin("cover.unmatched_retrace_dropped", ratio, INTERIOR_RETRACE_RATIO);
             continue;
         }
-        if let Some(ratio) = interior_retrace(ordinal, arc, &trace.arcs, &anchors) {
+        if let Some(ratio) = interior_retrace(ordinal, arc, trace_arcs, &anchors) {
             super::witness::event_by("cover", "interior_retrace_dropped", 1); // @witness(cover.interior_retrace_dropped)
             super::witness::margin("cover.interior_retrace_dropped", ratio, INTERIOR_RETRACE_RATIO);
             continue;
@@ -1921,7 +2021,7 @@ fn trace_face_arcs(
         if let Some(key) = endpoints {
             let duplicate = kept_by_endpoints.get(&key).and_then(|kept: &Vec<usize>| {
                 kept.iter().find_map(|&index| {
-                    let anchored = trace.arcs.get(index)?;
+                    let anchored = trace_arcs.get(index)?;
                     let left = chord_ratio(&arc.left_points, &anchored.left_points)?;
                     let right = chord_ratio(&arc.right_points, &anchored.right_points)?;
                     let ratio = left.max(right);
@@ -6764,5 +6864,81 @@ mod tests {
         }
         let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
         assert!(unmatched_retrace(1, &arcs[1], &arcs, &anchors).is_none());
+    }
+
+    /// The track_rod shape: one curve on face (0,5) x (1,18) between seed A
+    /// (leaf 1 edge 18-44) and seed B (leaf 1 edge 19-45), marched from each
+    /// end; each march passes the other seed and overshoots unmatched.
+    fn track_rod_like() -> (Vec<super::super::float_trace::TraceArc>, Vec<EdgeFaceSeed>) {
+        let seed_id = |edge_lo, edge_hi| SeedId {
+            edge_leaf: 1,
+            edge_lo,
+            edge_hi,
+            other_leaf: 0,
+            other_face: 5,
+            root: 0,
+        };
+        let (a, b) = (seed_id(18, 44), seed_id(19, 45));
+        let seed = |id: SeedId, left: [f64; 2], right: [f64; 2]| EdgeFaceSeed {
+            id,
+            tau: 0.0,
+            model: [left[0], left[1], 0.0],
+            uv_incident: vec![((1, 18), right)],
+            uv_other: left,
+            edge_side_gap: 0.0,
+            broadphase_miss: false,
+            other_crossed: true,
+        };
+        let line = |from: f64, to: f64, n: usize| -> Vec<[f64; 2]> {
+            (0..n)
+                .map(|i| {
+                    let x = from + (to - from) * i as f64 / (n - 1) as f64;
+                    [x, 0.44 - 0.14 * x]
+                })
+                .collect()
+        };
+        let arc = |left: Vec<[f64; 2]>, start| super::super::float_trace::TraceArc {
+            pair: ((0, 5), (1, 18)),
+            right_points: left.iter().map(|p| [p[0], 0.6 + 0.01 * p[0]]).collect(),
+            left_points: left,
+            start: Some(start),
+            end: None,
+            closed: false,
+            unmatched: true,
+            stop: "left_domain",
+            eta: 0.0,
+        };
+        let on_line = |x: f64| [x, 0.44 - 0.14 * x];
+        let right_of = |p: [f64; 2]| [p[0], 0.6 + 0.01 * p[0]];
+        let seeds = vec![
+            seed(a, on_line(0.035), right_of(on_line(0.035))),
+            seed(b, on_line(0.9415), right_of(on_line(0.9415))),
+        ];
+        // Arc 4: A -> past B to u=1.0; arc 5: B -> past A to u=0.
+        let arcs = vec![arc(line(0.035, 1.0, 9), a), arc(line(0.9415, 0.0, 9), b)];
+        (arcs, seeds)
+    }
+
+    #[test]
+    fn an_unmatched_march_is_truncated_at_the_seed_it_passes() {
+        let (arcs, seeds) = track_rod_like();
+        let out = truncate_unmatched_at_seeds(&arcs, &seeds);
+        let (a, b) = (seeds[0].id, seeds[1].id);
+        assert_eq!(out[0].end, Some(b), "arc A ends at seed B");
+        assert_eq!(out[1].end, Some(a), "arc B ends at seed A");
+        for arc in &out {
+            assert!(!arc.unmatched);
+            assert_eq!(arc.left_points.len(), arc.right_points.len());
+        }
+        assert_eq!(out[0].left_points.last().copied(), Some(seeds[1].uv_other));
+        assert!(out[0].left_points.iter().all(|p| p[0] <= 0.9415 + 1.0e-12), "overshoot removed");
+    }
+
+    #[test]
+    fn a_seed_off_the_march_does_not_truncate_it() {
+        let (arcs, mut seeds) = track_rod_like();
+        seeds[1].uv_other[1] += 5.0e-2;
+        let out = truncate_unmatched_at_seeds(&arcs, &seeds);
+        assert!(out[0].unmatched && out[0].end.is_none(), "arc A keeps its unmatched end");
     }
 }
