@@ -307,6 +307,10 @@ pub struct FaceArrangementCertificate {
     /// The closed outer boundary ring the DCEL was built on: the face's trim
     /// polygon, or the four corners of `domain` ([`boundary_ring`]).
     pub boundary: Vec<Point2>,
+    /// The other leaf of each arc's producing pair, by arc index (empty when
+    /// the producer does not record it). A trace 1-cell takes its partner
+    /// from the arc that made it, never from its end vertices' identities.
+    pub arc_partners: Vec<Option<usize>>,
     /// The projected rows of the landed 4D cover.
     pub preimages: Vec<FacePreimage>,
     /// The projected intersection arcs.
@@ -1068,11 +1072,11 @@ pub fn lift_float_leaves(
             .filter_map(|(position, entry)| {
                 let from = ids.get(position)?;
                 let to = ids.get((position + 1) % trim.len())?;
-                let trace = certificate
-                    .dcel
-                    .edges
-                    .get(entry.dcel_edge)
-                    .is_some_and(|edge| edge.arc.is_some());
+                let dcel_edge = certificate.dcel.edges.get(entry.dcel_edge);
+                let trace = dcel_edge.is_some_and(|edge| edge.arc.is_some());
+                let arc_partner = dcel_edge
+                    .and_then(|edge| edge.arc)
+                    .and_then(|arc| certificate.arc_partners.get(arc).copied().flatten());
                 // TRACE-1: a trace 1-cell names the other leaf of the
                 // producing pair, when the certificate records the pair.
                 Some(CellSegment::with_partner(
@@ -1084,13 +1088,16 @@ pub fn lift_float_leaves(
                         CellSegmentSource::FaceBoundary
                     },
                     if trace {
-                        certificate.incidence.map(|pair| {
-                            if pair.left().leaf() == face.leaf() {
-                                pair.right().leaf()
-                            } else {
-                                pair.left().leaf()
-                            }
-                        })
+                        certificate
+                            .incidence
+                            .map(|pair| {
+                                if pair.left().leaf() == face.leaf() {
+                                    pair.right().leaf()
+                                } else {
+                                    pair.left().leaf()
+                                }
+                            })
+                            .or(arc_partner)
                     } else {
                         None
                     },
@@ -1673,7 +1680,7 @@ fn projected_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
 pub fn assemble(
     input: ArrangementInput,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
-    assemble_rows(input, None, &[])
+    assemble_rows(input, None, &[], Vec::new())
 }
 
 /// @rep(entity=Arc, form=float_arrangement_with_ids, role=authoritative)
@@ -1685,7 +1692,7 @@ pub fn assemble_float_owned(
     arcs: Vec<ArcDraft>,
     arc_keys: Vec<Vec<u64>>,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
-    assemble_float_owned_in(domain, &[], arcs, arc_keys)
+    assemble_float_owned_in(domain, &[], arcs, arc_keys, Vec::new())
 }
 
 /// [`assemble_float_owned`] over the face's own outer boundary: `boundary` is
@@ -1696,6 +1703,7 @@ pub fn assemble_float_owned_in(
     boundary: &[Point2],
     arcs: Vec<ArcDraft>,
     arc_keys: Vec<Vec<u64>>,
+    arc_partners: Vec<Option<usize>>,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
     assemble_rows(
         ArrangementInput {
@@ -1707,6 +1715,7 @@ pub fn assemble_float_owned_in(
         },
         Some(arc_keys),
         boundary,
+        arc_partners,
     )
 }
 
@@ -1715,6 +1724,7 @@ fn assemble_rows(
     input: ArrangementInput,
     arc_keys: Option<Vec<Vec<u64>>>,
     boundary: &[Point2],
+    arc_partners: Vec<Option<usize>>,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
     let domain = input.domain;
     if !(domain[0][0].is_finite()
@@ -1838,6 +1848,7 @@ fn assemble_rows(
     let mut certificate = FaceArrangementCertificate {
         domain,
         boundary: boundary_ring(domain, boundary),
+        arc_partners,
         preimages: input.preimages,
         arcs,
         crossings,

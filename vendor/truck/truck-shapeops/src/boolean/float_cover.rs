@@ -1505,6 +1505,89 @@ fn snap_arc_endpoint(
 /// the pair's lower (canonical) face; seed endpoints use the seed's recorded
 /// canonical model point, which is exactly the coordinate the two incident
 /// authored faces of the edge share.
+/// The largest point-to-chord distance an interior re-trace may keep from the
+/// boundary-seeded arc it repeats, as a fraction of that arc's nearest segment
+/// length (H-3: dimensionless; the measured chord sag between two independent
+/// marches of one curve on ladder/02 leaf 3 face 314 is 9.0e-3 of the segment).
+const INTERIOR_RETRACE_RATIO: f64 = 5.0e-2;
+
+/// Whether `arc` is an interior-seeded march of an open curve already traced
+/// from its boundary seeds. Interior starts exist to find closed components;
+/// one that ends at a boundary seed another, boundary-seeded arc of the same
+/// pair also ends at lies on an open component, and every open component is
+/// traced from its boundary seeds first. Keeping both puts the curve into the
+/// arrangement twice: the two polylines interleave by chord sag, cut slivers,
+/// and each copy flips the partner's side bit, so R4 meets an odd T3 cycle.
+/// The geometry must agree too: every point of `arc` lies within
+/// [`INTERIOR_RETRACE_RATIO`] of the local segment length of the anchored arc
+/// on both faces. Returns the largest ratio seen when it drops.
+fn interior_retrace(
+    ordinal: usize,
+    arc: &super::float_trace::TraceArc,
+    arcs: &[super::float_trace::TraceArc],
+    anchors: &super::sliver_cell::Anchors,
+) -> Option<f64> {
+    if arc.start.is_some() || arc.closed || arc.unmatched {
+        return None;
+    }
+    let end = arc.end?;
+    let candidates = anchors.get(&(arc.pair.0, arc.pair.1, end))?;
+    for &index in candidates {
+        if index == ordinal {
+            continue;
+        }
+        let Some(anchored) = arcs.get(index) else { // @allow(R2-silent-loss): an anchor index outside the arc list names no arc to compare; the candidate is skipped and the arc is kept
+            continue;
+        };
+        if anchored.start.is_none() || anchored.unmatched || anchored.pair != arc.pair {
+            continue;
+        }
+        let left = chord_ratio(&arc.left_points, &anchored.left_points);
+        let right = chord_ratio(&arc.right_points, &anchored.right_points);
+        if let (Some(left), Some(right)) = (left, right) {
+            let ratio = left.max(right);
+            if ratio <= INTERIOR_RETRACE_RATIO {
+                return Some(ratio);
+            }
+        }
+    }
+    None
+}
+
+/// The largest distance from a point of `candidate` to the polyline
+/// `anchored`, each divided by the length of the anchored segment it is
+/// nearest to. `None` when the anchored polyline has no positive segment.
+fn chord_ratio(candidate: &[[f64; 2]], anchored: &[[f64; 2]]) -> Option<f64> {
+    if candidate.is_empty() || anchored.len() < 2 {
+        return None;
+    }
+    let mut largest: f64 = 0.0; // H-3: initial largest ratio
+    for point in candidate {
+        let mut best: Option<(f64, f64)> = None;
+        for segment in anchored.windows(2) {
+            let (Some(a), Some(b)) = (segment.first(), segment.get(1)) else { // @allow(R2-silent-loss): windows(2) always yields two points; the else is unreachable
+                continue;
+            };
+            let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            if length <= 0.0 {
+                continue;
+            }
+            let t = (((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1]))
+                / (length * length))
+                .clamp(0.0, 1.0);
+            let dx = point[0] - a[0] - t * (b[0] - a[0]);
+            let dy = point[1] - a[1] - t * (b[1] - a[1]);
+            let distance = (dx * dx + dy * dy).sqrt();
+            if best.is_none_or(|(d, _)| distance < d) {
+                best = Some((distance, length));
+            }
+        }
+        let (distance, length) = best?;
+        largest = largest.max(distance / length);
+    }
+    Some(largest)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn trace_face_arcs(
     leaves: &[LeafSolid],
@@ -1537,6 +1620,11 @@ fn trace_face_arcs(
                 drop.largest_distance,
                 super::sliver_cell::RETRACE_UV_BOUND,
             );
+            continue;
+        }
+        if let Some(ratio) = interior_retrace(ordinal, arc, &trace.arcs, &anchors) {
+            super::witness::event_by("cover", "interior_retrace_dropped", 1); // @witness(cover.interior_retrace_dropped)
+            super::witness::margin("cover.interior_retrace_dropped", ratio, INTERIOR_RETRACE_RATIO);
             continue;
         }
         let left_key = arc.pair.0;
@@ -2044,8 +2132,15 @@ fn remap_float_cell(
         .iter()
         .map(|segment| segment.source())
         .collect();
+    // The partner the lift read off each segment's producing arc.
+    let arc_partners: Vec<Option<usize>> = cell
+        .segments()
+        .iter()
+        .map(|segment| segment.partner())
+        .collect();
     let mut cursor = 0usize;
-    let mut loop_edges: Vec<Vec<(usize, usize, CellSegmentSource, bool)>> = Vec::new();
+    let mut loop_edges: Vec<Vec<(usize, usize, CellSegmentSource, bool, Option<usize>)>> =
+        Vec::new();
     for loop_ in &loops {
         let count = loop_.len();
         let mut edges = Vec::with_capacity(count);
@@ -2053,6 +2148,7 @@ fn remap_float_cell(
             let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
                 continue;
             };
+            let arc_partner = arc_partners.get(cursor).copied().flatten();
             let mut source = match sources.get(cursor).copied() {
                 Some(source) => source,
                 None => {
@@ -2084,7 +2180,7 @@ fn remap_float_cell(
                 source = CellSegmentSource::Trace;
                 produced = false;
             }
-            edges.push((from, to, source, produced));
+            edges.push((from, to, source, produced, arc_partner));
         }
         loop_edges.push(edges);
     }
@@ -2107,7 +2203,7 @@ fn remap_float_cell(
             }
             let mut hit = None;
             for index in 0..n {
-                let (Some(&(from, to, _, _)), Some(&(next_from, next_to, _, _))) =
+                let (Some(&(from, to, _, _, _)), Some(&(next_from, next_to, _, _, _))) =
                     (edges.get(index), edges.get((index + 1) % n))
                 else {
                     continue;
@@ -2140,7 +2236,7 @@ fn remap_float_cell(
     let mut segments = Vec::new();
     for edges in &loop_edges {
         let mut loop_ = Vec::with_capacity(edges.len());
-        for &(from, to, source, produced) in edges {
+        for &(from, to, source, produced, arc_partner) in edges {
             let (Some(&id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
                 continue;
             };
@@ -2151,12 +2247,24 @@ fn remap_float_cell(
                 index
             });
             loop_.push(position);
+            // A trace 1-cell names the other leaf of the arc that made it
+            // (T3's J(e)). The end vertices' identities are only a fallback:
+            // a vertex renamed to an authored or LOCAL id carries no partner,
+            // and on a face crossed by several leaves `face_partner` is None,
+            // so the old lookup left the cell partnerless (R4 SeedUncertified,
+            // f1/ladder/02: partnerless_edges=1525).
             let partner = if produced {
-                partners
+                let by_id = partners
                     .get(&id)
                     .or_else(|| partners.get(&to_id))
                     .copied()
-                    .or(face_partner)
+                    .or(face_partner);
+                super::witness::event_if(
+                    "cover",
+                    "trace_partner_disagrees",
+                    matches!((arc_partner, by_id), (Some(a), Some(b)) if a != b),
+                ); // @witness(cover.trace_partner_disagrees)
+                arc_partner.or(by_id)
             } else {
                 None
             };
@@ -2544,6 +2652,7 @@ pub fn float_cover(
             continue;
         }
         let mut arcs = Vec::new();
+        let mut arc_partners: Vec<Option<usize>> = Vec::new();
         let mut arc_keys: Vec<Vec<u64>> = Vec::new();
         let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
         let mut partners_by_id: BTreeMap<u64, usize> = BTreeMap::new();
@@ -2559,6 +2668,7 @@ pub fn float_cover(
             } else {
                 Vec::new()
             };
+            arc_partners.push(face_arc.partner);
             if let Some(partner) = face_arc.partner {
                 match distinct_partner {
                     None => distinct_partner = Some(partner),
@@ -2617,7 +2727,13 @@ pub fn float_cover(
             .map(|trim| trim.polygon)
             .unwrap_or_default();
         let ring = crate::face_arrangement::boundary_ring([[0.0, 0.0], [1.0, 1.0]], &boundary);
-        match assemble_float_owned_in([[0.0, 0.0], [1.0, 1.0]], &boundary, arcs, arc_keys) {
+        match assemble_float_owned_in(
+            [[0.0, 0.0], [1.0, 1.0]],
+            &boundary,
+            arcs,
+            arc_keys,
+            arc_partners,
+        ) {
             Ok(certificate) => {
                 report.arrangements_built += 1;
                 let bounded = certificate
@@ -5716,5 +5832,99 @@ mod tests {
             .expect("the miss records its tolerance margin");
         assert_eq!(record.decisions, 2, "both candidates are measured");
         crate::boolean::witness::reset();
+    }
+
+    /// Arc 143 and arc 144 of ladder/02 (leaf 3 face 314 against leaf 0 face
+    /// 1526), face-314 polylines as traced. The partner-face polylines are not
+    /// recorded, so the face-314 points stand in for both sides.
+    fn ladder02_face314_arcs() -> Vec<super::super::float_trace::TraceArc> {
+        let seed = |root| SeedId {
+            edge_leaf: 3,
+            edge_lo: 314,
+            edge_hi: 315,
+            other_leaf: 0,
+            other_face: 1526,
+            root,
+        };
+        let anchored: Vec<[f64; 2]> = vec![
+            [9.823151165e-2, 0.0],
+            [1.033315435e-1, 4.068768748e-4],
+            [1.112838450e-1, 9.611148286e-4],
+            [1.239061490e-1, 1.641929302e-3],
+            [1.442898182e-1, 2.232919165e-3],
+            [1.765164879e-1, 1.911213601e-3],
+            [2.098248581e-1, 0.0],
+        ];
+        let retrace: Vec<[f64; 2]> = vec![
+            [1.788148702e-1, 1.830406280e-3],
+            [1.727000861e-1, 2.028507987e-3],
+            [1.633808476e-1, 2.225990216e-3],
+            [1.492705207e-1, 2.282980366e-3],
+            [1.285624606e-1, 1.831970865e-3],
+            [1.003664632e-1, 1.752340680e-4],
+            [9.823151165e-2, 0.0],
+        ];
+        let arc = |points: Vec<[f64; 2]>, start, end| super::super::float_trace::TraceArc {
+            pair: ((0, 1526), (3, 314)),
+            left_points: points.clone(),
+            right_points: points,
+            start,
+            end,
+            closed: false,
+            unmatched: false,
+            stop: "partner_domain",
+            eta: 0.0,
+        };
+        vec![
+            arc(anchored, Some(seed(0)), Some(seed(1))),
+            arc(retrace, None, Some(seed(0))),
+        ]
+    }
+
+    #[test]
+    fn an_interior_march_of_a_traced_open_curve_is_dropped() {
+        let arcs = ladder02_face314_arcs();
+        let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+        let ratio = interior_retrace(1, &arcs[1], &arcs, &anchors)
+            .expect("the interior re-trace of arc 143 is dropped");
+        assert!(ratio < 1.0e-2, "chord sag ratio {ratio} is the measured ~9e-3");
+        assert!(
+            interior_retrace(0, &arcs[0], &arcs, &anchors).is_none(),
+            "the boundary-seeded arc is never dropped"
+        );
+    }
+
+    #[test]
+    fn an_interior_curve_off_the_anchored_arc_is_kept() {
+        let mut arcs = ladder02_face314_arcs();
+        // Same seeds, but the curve bulges 0.02 into the face: a distinct
+        // branch through the shared seed, not a re-trace.
+        let interior = &mut arcs[1];
+        for point in interior
+            .left_points
+            .iter_mut()
+            .chain(interior.right_points.iter_mut())
+        {
+            if point[1] > 0.0 {
+                point[1] += 2.0e-2;
+            }
+        }
+        let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+        assert!(interior_retrace(1, &arcs[1], &arcs, &anchors).is_none());
+    }
+
+    #[test]
+    fn an_interior_curve_ending_at_an_unused_seed_is_kept() {
+        let mut arcs = ladder02_face314_arcs();
+        arcs[1].end = Some(SeedId {
+            edge_leaf: 3,
+            edge_lo: 314,
+            edge_hi: 315,
+            other_leaf: 0,
+            other_face: 1526,
+            root: 7,
+        });
+        let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+        assert!(interior_retrace(1, &arcs[1], &arcs, &anchors).is_none());
     }
 }

@@ -437,7 +437,14 @@ fn run_member_with_trace(leaves: Vec<LeafSolid>, coarse: bool, want_trace: bool)
     let (fragments, stage, detail) = match nary_split(&leaves, &upgraded) {
         Ok(fragments) => match nary_classify(&fragments, &leaves) {
             Ok(_) => (Some(fragments), "passed_R4", None),
-            Err(cause) => (Some(fragments), "R4-classify", Some(format!("{cause:?}"))),
+            Err(cause) => (
+                Some(fragments),
+                "R4-classify",
+                Some(format!(
+                    "{cause:?} {:?}",
+                    truck_epistemics::realize::CauseInfo::evidence(&cause)
+                )),
+            ),
         },
         Err(cause) => (None, "R3-split", Some(format!("{cause:?}"))),
     };
@@ -4745,6 +4752,18 @@ fn pair1_census() {
         },
         path.display()
     );
+    if let Some(detail) = &run.detail {
+        let cut: String = detail.chars().take(2000).collect();
+        eprintln!("PAIR-1 refusal {name}: {cut}");
+        if let (Some(fragments), Some(pair)) = (&run.fragments, conflict_pair(detail)) {
+            for line in parity_cycle_witness(fragments, pair) {
+                eprintln!("PAIR-1 cycle {line}");
+            }
+            for line in conflict_face_dump(fragments, trace, pair) {
+                eprintln!("PAIR-1 face {line}");
+            }
+        }
+    }
     for line in &summary {
         eprintln!("PAIR-1 summary {line}");
     }
@@ -5023,4 +5042,212 @@ fn the_enclosure_rule_is_the_r2_inclusive_aabb() {
     let c = [[1.0_f64 + 1.0e-9, 0.0, 0.0], [2.0, 1.0, 1.0]]; // H-3
     assert!(boxes_touch(a, b), "touching on the x face counts");
     assert!(!boxes_touch(a, c), "a positive gap is disjoint");
+}
+
+/// The `(left, right, cell)` of a `T3 cycle conflict` refusal detail.
+fn conflict_pair(detail: &str) -> Option<(usize, usize, (u64, u64))> {
+    let rest = detail.split("fragments ").nth(1)?;
+    let mut words = rest.split_whitespace();
+    let left = words.next()?.parse().ok()?;
+    words.next()?;
+    let right = words.next()?.trim_end_matches(':').parse().ok()?;
+    let cell = rest.split("1-cell (").nth(1)?;
+    let mut ids = cell.split(|c| c == ',' || c == ')');
+    let a = ids.next()?.trim().parse().ok()?;
+    let b = ids.next()?.trim().parse().ok()?;
+    Some((left, right, (a, b)))
+}
+
+/// Decodes a vertex identity for the witness print.
+fn id_label(id: u64) -> String {
+    let tag = id >> 60;
+    match tag {
+        2 => {
+            let low = id & ((1u64 << 60) - 1);
+            format!(
+                "L{}f{}v{}",
+                low >> 40,
+                (low >> 20) & ((1 << 20) - 1),
+                low & ((1 << 20) - 1)
+            )
+        }
+        4 => format!("S{}", id & ((1u64 << 60) - 1)),
+        5 => format!("SA{}", id & ((1u64 << 60) - 1)),
+        _ => format!("A{id}"),
+    }
+}
+
+/// The shortest fragment cycle closed by the conflicting 1-cell, rebuilt from
+/// the public fragment geometry exactly as `fragment_graph` pairs uses (same
+/// owner, two uses). Each line is one edge with its kind and partner; the last
+/// line is the flip parity per partner leaf around the cycle. An odd parity
+/// for a bit both ends carry is the contradiction R4 reports.
+fn parity_cycle_witness(
+    fragments: &Fragments,
+    (left, right, cell): (usize, usize, (u64, u64)),
+) -> Vec<String> {
+    use std::collections::VecDeque;
+    let list = fragments.fragments();
+    let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, bool, Option<usize>)>> = BTreeMap::new();
+    let mut faces = vec![(usize::MAX, usize::MAX); list.len()];
+    for (index, fragment) in list.iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        let owner = geometry.provenance().leaf();
+        faces[index] = (owner, geometry.provenance().face() as usize);
+        for (((from, to), source), partner) in geometry
+            .edges()
+            .into_iter()
+            .zip(geometry.edge_sources().iter())
+            .zip(geometry.edge_partners().iter().copied())
+        {
+            if from == to {
+                continue;
+            }
+            let key = (owner, from.min(to), from.max(to));
+            let trace = format!("{source:?}").contains("Trace");
+            uses.entry(key).or_default().push((index, trace, partner));
+        }
+    }
+    let mut adjacency: Vec<Vec<(usize, bool, Option<usize>, (u64, u64))>> = vec![Vec::new(); list.len()];
+    for ((_, a, b), members) in &uses {
+        if members.len() != 2 || members[0].0 == members[1].0 {
+            continue;
+        }
+        let trace = members[0].1 || members[1].1;
+        let partner = match (members[0].2, members[1].2) {
+            (Some(x), Some(y)) if x == y => Some(x),
+            (Some(_), Some(_)) => None,
+            (x, y) => x.or(y),
+        };
+        let (p, q) = (members[0].0, members[1].0);
+        adjacency[p].push((q, trace, partner, (*a, *b)));
+        adjacency[q].push((p, trace, partner, (*a, *b)));
+    }
+    let skip = (cell.0.min(cell.1), cell.0.max(cell.1));
+    let mut previous: Vec<Option<(usize, bool, Option<usize>, (u64, u64))>> = vec![None; list.len()];
+    let mut seen = vec![false; list.len()];
+    let mut queue = VecDeque::from([right]);
+    seen[right] = true;
+    while let Some(node) = queue.pop_front() {
+        if node == left {
+            break;
+        }
+        for &(next, trace, partner, key) in &adjacency[node] {
+            if key == skip && ((node == right && next == left) || (node == left && next == right)) {
+                continue;
+            }
+            if !seen[next] {
+                seen[next] = true;
+                previous[next] = Some((node, trace, partner, key));
+                queue.push_back(next);
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    let direct = adjacency[left]
+        .iter()
+        .filter(|edge| edge.0 == right && edge.3 == skip)
+        .map(|edge| (edge.1, edge.2))
+        .next();
+    lines.push(format!(
+        "closing edge {left}(L{}f{}) -- {right}(L{}f{}) cell {}-{} trace={:?} partner={:?}",
+        faces[left].0,
+        faces[left].1,
+        faces[right].0,
+        faces[right].1,
+        id_label(skip.0),
+        id_label(skip.1),
+        direct.map(|d| d.0),
+        direct.and_then(|d| d.1)
+    ));
+    if !seen[left] {
+        lines.push("no other path: the conflict edge is a bridge".to_string());
+        return lines;
+    }
+    let mut parity: BTreeMap<String, usize> = BTreeMap::new();
+    if let Some((true, partner)) = direct {
+        *parity.entry(format!("{partner:?}")).or_default() += 1;
+    }
+    let mut node = left;
+    let mut steps = 0usize;
+    while let Some((from, trace, partner, key)) = previous[node] {
+        if trace {
+            *parity.entry(format!("{partner:?}")).or_default() += 1;
+        }
+        if steps < 80 {
+            lines.push(format!(
+                "{node}(f{}) <- {from}(f{}) {} cell {}-{} partner={partner:?}",
+                faces[node].1,
+                faces[from].1,
+                if trace { "TRACE" } else { "authored" },
+                id_label(key.0),
+                id_label(key.1)
+            ));
+        }
+        steps += 1;
+        node = from;
+    }
+    lines.push(format!("cycle length {} flips per partner {parity:?}", steps + 1));
+    lines
+}
+
+/// The trace arcs on the conflicting face and the 1-cells of every fragment
+/// of that face that touches the conflict cycle, for reading the conflict by hand.
+fn conflict_face_dump(
+    fragments: &Fragments,
+    trace: Option<&TraceOutcome>,
+    (left, _right, _cell): (usize, usize, (u64, u64)),
+) -> Vec<String> {
+    let list = fragments.fragments();
+    let Some(geometry) = list.get(left).and_then(|f| f.geometry()) else {
+        return Vec::new();
+    };
+    let leaf = geometry.provenance().leaf();
+    let face = geometry.provenance().face();
+    let mut lines = Vec::new();
+    if let Some(trace) = trace {
+        for (index, arc) in trace.arcs.iter().enumerate() {
+            let side = if arc.pair.0 == (leaf, face) {
+                Some((&arc.left_points, arc.pair.1))
+            } else if arc.pair.1 == (leaf, face) {
+                Some((&arc.right_points, arc.pair.0))
+            } else {
+                None
+            };
+            let Some((points, other)) = side else {
+                continue;
+            };
+            let first = points.first().copied().unwrap_or([f64::NAN; 2]);
+            let last = points.last().copied().unwrap_or([f64::NAN; 2]);
+            if points.len() <= 12 {
+                let text: Vec<String> = points.iter().map(|p| format!("({:.9e},{:.9e})", p[0], p[1])).collect();
+                lines.push(format!("arc {index} points {}", text.join(" ")));
+            }
+            lines.push(format!(
+                "arc {index} other=L{}f{} n={} closed={} unmatched={} stop={} start={:?} end={:?} uv {:.9},{:.9} -> {:.9},{:.9}",
+                other.0, other.1, points.len(), arc.closed, arc.unmatched, arc.stop,
+                arc.start, arc.end, first[0], first[1], last[0], last[1]
+            ));
+        }
+    }
+    for (index, fragment) in list.iter().enumerate() {
+        let Some(g) = fragment.geometry() else { continue };
+        if g.provenance().leaf() != leaf || g.provenance().face() != face {
+            continue;
+        }
+        let cells: Vec<String> = g
+            .edges()
+            .into_iter()
+            .zip(g.edge_sources().iter())
+            .zip(g.edge_partners().iter())
+            .map(|(((a, b), s), p)| {
+                let tag = if format!("{s:?}").contains("Trace") { "T" } else { "a" };
+                format!("{}>{}{tag}{}", id_label(a), id_label(b), p.map(|p| p.to_string()).unwrap_or_default())
+            })
+            .collect();
+        lines.push(format!("fragment {index}: {}", cells.join(" ")));
+    }
+    lines
 }
