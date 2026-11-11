@@ -235,46 +235,100 @@ pub fn mod2_homology<P, C, S>(shell: &Shell<P, C, S>) -> Option<HomologyData> {
     }
     let edges_total = edges + crosscuts.len();
 
-    // ∂₁: each real edge, then each cross-cut, maps to its two endpoints.
-    let mut boundary1: Vec<Vec<u64>> = Vec::new();
-    for edge in &unique_edges {
-        let mut row = vec![0u64; num_limbs(vertices)];
-        let (front, back) = edge.absolute_ends();
-        if let Some(ordinal) = vertex_ordinal.get(&front.id()) {
-            toggle_bit(&mut row, *ordinal);
-        }
-        if let Some(ordinal) = vertex_ordinal.get(&back.id()) {
-            toggle_bit(&mut row, *ordinal);
-        }
-        boundary1.push(row);
-    }
-    for (front, back) in &crosscuts {
-        let mut row = vec![0u64; num_limbs(vertices)];
-        if let Some(ordinal) = vertex_ordinal.get(front) {
-            toggle_bit(&mut row, *ordinal);
-        }
-        if let Some(ordinal) = vertex_ordinal.get(back) {
-            toggle_bit(&mut row, *ordinal);
-        }
-        boundary1.push(row);
-    }
-
-    // ∂₂: each face (one row per face) maps to its boundary edges.
-    let mut boundary2: Vec<Vec<u64>> = Vec::new();
-    for face in shell.face_iter() {
-        let mut row = vec![0u64; num_limbs(edges)];
+    // The ranks of ∂₁ and ∂₂ over GF(2). Both matrices are incidence
+    // matrices whose columns have at most two odd entries in every shell the
+    // gate sees, and the rank of such a matrix is a component count:
+    //   rank = rows - (components of the row graph that contain no column
+    //   with a single odd entry),
+    // where two rows are joined by each column odd in exactly both. This is
+    // the same number Gaussian elimination returns, in near-linear time; the
+    // dense elimination (cubic in the face count: R6 took 444 s on the
+    // 6696-face ladder/15) runs only when some column has three or more odd
+    // entries.
+    let edge_ends: Vec<Vec<usize>> = unique_edges
+        .iter()
+        .map(|edge| {
+            let (front, back) = edge.absolute_ends();
+            odd_entries([
+                vertex_ordinal.get(&front.id()).copied(),
+                vertex_ordinal.get(&back.id()).copied(),
+            ])
+        })
+        .chain(crosscuts.iter().map(|(front, back)| {
+            odd_entries([
+                vertex_ordinal.get(front).copied(),
+                vertex_ordinal.get(back).copied(),
+            ])
+        }))
+        .collect();
+    // ∂₂ columns: for each real edge, the faces it bounds an odd number of
+    // times.
+    let mut edge_faces: Vec<Vec<usize>> = vec![Vec::new(); edges];
+    for (face_ordinal, face) in shell.face_iter().enumerate() {
+        let mut parity: HashMap<usize, bool> = HashMap::new();
         for wire in face.absolute_boundaries() {
             for edge in wire.iter() {
                 if let Some(ordinal) = edge_ordinal.get(&edge.id()) {
-                    toggle_bit(&mut row, *ordinal);
+                    let entry = parity.entry(*ordinal).or_insert(false);
+                    *entry = !*entry;
                 }
             }
         }
-        boundary2.push(row);
+        for (ordinal, odd) in parity {
+            if odd {
+                if let Some(column) = edge_faces.get_mut(ordinal) {
+                    column.push(face_ordinal);
+                }
+            }
+        }
     }
-
-    let rank1 = row_rank_mod2(&mut boundary1);
-    let rank2 = row_rank_mod2(&mut boundary2);
+    let fast = (
+        incidence_rank(vertices, edge_ends.iter().map(Vec::as_slice)),
+        incidence_rank(faces, edge_faces.iter().map(Vec::as_slice)),
+    );
+    let (rank1, rank2) = match fast {
+        (Some(rank1), Some(rank2)) => (rank1, rank2),
+        _ => {
+                // ∂₁: each real edge, then each cross-cut, maps to its two endpoints.
+            let mut boundary1: Vec<Vec<u64>> = Vec::new();
+            for edge in &unique_edges {
+                let mut row = vec![0u64; num_limbs(vertices)];
+                let (front, back) = edge.absolute_ends();
+                if let Some(ordinal) = vertex_ordinal.get(&front.id()) {
+                    toggle_bit(&mut row, *ordinal);
+                }
+                if let Some(ordinal) = vertex_ordinal.get(&back.id()) {
+                    toggle_bit(&mut row, *ordinal);
+                }
+                boundary1.push(row);
+            }
+            for (front, back) in &crosscuts {
+                let mut row = vec![0u64; num_limbs(vertices)];
+                if let Some(ordinal) = vertex_ordinal.get(front) {
+                    toggle_bit(&mut row, *ordinal);
+                }
+                if let Some(ordinal) = vertex_ordinal.get(back) {
+                    toggle_bit(&mut row, *ordinal);
+                }
+                boundary1.push(row);
+            }
+        
+            // ∂₂: each face (one row per face) maps to its boundary edges.
+            let mut boundary2: Vec<Vec<u64>> = Vec::new();
+            for face in shell.face_iter() {
+                let mut row = vec![0u64; num_limbs(edges)];
+                for wire in face.absolute_boundaries() {
+                    for edge in wire.iter() {
+                        if let Some(ordinal) = edge_ordinal.get(&edge.id()) {
+                            toggle_bit(&mut row, *ordinal);
+                        }
+                    }
+                }
+                boundary2.push(row);
+            }
+            (row_rank_mod2(&mut boundary1), row_rank_mod2(&mut boundary2))
+        }
+    };
 
     let b0 = vertices as isize - rank1 as isize;
     let b1 = edges_total as isize - rank1 as isize - rank2 as isize;
@@ -294,6 +348,71 @@ pub fn mod2_homology<P, C, S>(shell: &Shell<P, C, S>) -> Option<HomologyData> {
             b2: b2 as usize,
         },
     })
+}
+
+/// The distinct entries of a two-entry column that occur an odd number of
+/// times (a loop's two equal entries cancel).
+fn odd_entries(ends: [Option<usize>; 2]) -> Vec<usize> {
+    match ends {
+        [Some(a), Some(b)] if a == b => Vec::new(),
+        [Some(a), Some(b)] => vec![a, b],
+        [Some(a), None] | [None, Some(a)] => vec![a],
+        [None, None] => Vec::new(),
+    }
+}
+
+/// The GF(2) rank of a `rows`-row matrix given by its columns' odd entries,
+/// when every column has at most two: `rows` minus the components of the row
+/// graph (rows joined by two-entry columns) that contain no one-entry column.
+/// `None` when a column has three or more entries.
+fn incidence_rank<'a>(rows: usize, columns: impl Iterator<Item = &'a [usize]>) -> Option<usize> {
+    let mut parent: Vec<usize> = (0..rows).collect();
+    let mut rooted = vec![false; rows];
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while let Some(&p) = parent.get(x) {
+            if p == x {
+                break;
+            }
+            let grand = parent.get(p).copied().unwrap_or(p);
+            if let Some(slot) = parent.get_mut(x) {
+                *slot = grand;
+            }
+            x = p;
+        }
+        x
+    }
+    for column in columns {
+        match column {
+            [] => {}
+            [a] => {
+                let root = find(&mut parent, *a);
+                if let Some(flag) = rooted.get_mut(root) {
+                    *flag = true;
+                }
+            }
+            [a, b] => {
+                let (ra, rb) = (find(&mut parent, *a), find(&mut parent, *b));
+                if ra != rb {
+                    let keep = rooted.get(ra).copied().unwrap_or(false)
+                        || rooted.get(rb).copied().unwrap_or(false);
+                    if let Some(slot) = parent.get_mut(rb) {
+                        *slot = ra;
+                    }
+                    if let Some(flag) = rooted.get_mut(ra) {
+                        *flag = keep;
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    let mut free_components = 0usize;
+    for row in 0..rows {
+        if find(&mut parent, row) == row && !rooted.get(row).copied().unwrap_or(false) {
+            free_components += 1;
+        }
+    }
+    Some(rows - free_components)
 }
 
 /// The stage-1 refusal: the shell condition / coedge pairing is broken
@@ -392,4 +511,50 @@ fn find_pivot_row(rows: &[Vec<u64>], from: usize, index: usize) -> Option<usize>
         .skip(from)
         .find(|(_, row)| bit_at(row, index))
         .map(|(at, _)| at)
+}
+
+#[cfg(test)]
+mod fast_rank_tests {
+    use super::*;
+
+    /// A deterministic xorshift for reproducible random matrices.
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    /// `incidence_rank` equals dense GF(2) elimination on every matrix whose
+    /// columns carry at most two odd entries (loops, half-edges and repeated
+    /// columns included), and declines a column with three entries.
+    #[test]
+    fn incidence_rank_matches_gaussian_elimination() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..400 {
+            let rows = 1 + (next(&mut state) % 40) as usize;
+            let count = (next(&mut state) % 80) as usize;
+            let mut columns: Vec<Vec<usize>> = Vec::new();
+            for _ in 0..count {
+                let a = (next(&mut state) % rows as u64) as usize;
+                let b = (next(&mut state) % rows as u64) as usize;
+                columns.push(match next(&mut state) % 5 {
+                    0 => vec![a],
+                    1 => Vec::new(),
+                    _ if a == b => Vec::new(),
+                    _ => vec![a, b],
+                });
+            }
+            // Dense matrix: one row per matrix row, one bit per column.
+            let mut dense: Vec<Vec<u64>> = vec![vec![0u64; num_limbs(columns.len())]; rows];
+            for (index, column) in columns.iter().enumerate() {
+                for &row in column {
+                    toggle_bit(&mut dense[row], index);
+                }
+            }
+            let fast = incidence_rank(rows, columns.iter().map(Vec::as_slice));
+            assert_eq!(fast, Some(row_rank_mod2(&mut dense)));
+        }
+        assert_eq!(incidence_rank(3, [vec![0usize, 1, 2]].iter().map(Vec::as_slice)), None);
+    }
 }

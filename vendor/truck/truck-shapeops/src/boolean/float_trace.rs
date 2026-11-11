@@ -1370,6 +1370,7 @@ pub fn trace_operands(
         outcome.bad_faces.insert(key);
     }
     let mut closed_model_points: Vec<Vec<Point3>> = Vec::new();
+    let mut deferred_starts: Vec<((FaceKey, FaceKey), [f64; 3])> = Vec::new();
     for (pair, starts) in groups {
         let offered = starts.len();
         outcome.report.starts += offered;
@@ -1615,8 +1616,19 @@ pub fn trace_operands(
                     .push(residual);
             }
             if !usable {
-                outcome.bad_faces.insert(pair.0);
-                outcome.bad_faces.insert(pair.1);
+                // A start that cannot take one step (a point contact, or a
+                // near-tangent start) is decided after every pair is traced:
+                // when its point is already an endpoint of a traced arc on one
+                // of its faces, the curve network carries it and the faces are
+                // not condemned (ladder/16: the hoop stay ends flush on skin
+                // face 2885; face 141 meets it in one point).
+                if residual_kind == Some(TraceResidualKind::Degenerate) && marched.points.len() <= 1
+                {
+                    deferred_starts.push((pair, start.model));
+                } else {
+                    outcome.bad_faces.insert(pair.0);
+                    outcome.bad_faces.insert(pair.1);
+                }
                 continue;
             }
             if left_points.first() == left_points.last() && left_points.len() > 2 {
@@ -1648,6 +1660,35 @@ pub fn trace_operands(
                 stop: typed_stop,
                 eta: marched.eta,
             });
+        }
+    }
+    for (pair, model) in deferred_starts {
+        let covered = outcome.arcs.iter().any(|arc| {
+            [arc.pair.0, arc.pair.1].iter().enumerate().any(|(side, key)| {
+                if *key != pair.0 && *key != pair.1 {
+                    return false;
+                }
+                let points = if side == 0 {
+                    &arc.left_points
+                } else {
+                    &arc.right_points
+                };
+                let Some(surface) = data.get(key).and_then(|face| face.surface.as_ref()) else {
+                    return false;
+                };
+                [points.first(), points.last()]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|uv| surface_point(surface, *uv))
+                    .any(|end| distance(end, point3(model)) <= tau_in)
+            })
+        });
+        if covered {
+            crate::boolean::witness::event("trace", "failed_start_covered"); // @witness(trace.failed_start_covered)
+        } else {
+            crate::boolean::witness::event("trace", "failed_start_condemns"); // @witness(trace.failed_start_condemns)
+            outcome.bad_faces.insert(pair.0);
+            outcome.bad_faces.insert(pair.1);
         }
     }
     for seed in &seeds {
