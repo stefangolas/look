@@ -245,7 +245,65 @@ where
     })
 }
 
-/// Walks the exact intersection of two surfaces from `start`, continuing the
+/// The largest unit-square overshoot `ride_edge` snaps back.
+const EDGE_RIDE_EPS: f64 = 1.0e-9;
+
+/// The unit-square snap of an out-of-domain uv on one side (`on_left`), or
+/// `None` when it is not a rounding-noise straddle of a boundary edge.
+fn ride_edge<S0, S1>(
+    left: &S0,
+    right: &S1,
+    uv0: [f64; 2],
+    uv1: [f64; 2],
+    on_left: bool,
+    inside: &impl Fn([f64; 2]) -> bool,
+    tau_in: f64,
+) -> Option<[f64; 2]>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let uv = if on_left { uv0 } else { uv1 };
+    let clamped = [uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)];
+    let overshoot = (clamped[0] - uv[0]).abs().max((clamped[1] - uv[1]).abs());
+    if !(overshoot > 0.0 && overshoot <= EDGE_RIDE_EPS) {
+        return None;
+    }
+    // A face's inside test may exclude its boundary itself, so the snap
+    // steps a hair inward of the edge it straddled (never past the overshoot
+    // bound).
+    let inward = |value: f64, raw: f64, offset: f64| {
+        if raw > 1.0 {
+            value - offset
+        } else if raw < 0.0 {
+            value + offset
+        } else {
+            value
+        }
+    };
+    let snapped = [0.0, 1.0e-15, 1.0e-13, 1.0e-11]
+        .into_iter()
+        .map(|offset| {
+            [
+                inward(clamped[0], uv[0], offset),
+                inward(clamped[1], uv[1], offset),
+            ]
+        })
+        .find(|candidate| inside(*candidate))?;
+    let (a, b) = if on_left {
+        (snapped, uv1)
+    } else {
+        (uv0, snapped)
+    };
+    let gap = distance(left.subs(a[0], a[1]), right.subs(b[0], b[1]));
+    if !(gap <= tau_in) {
+        return None;
+    }
+    crate::boolean::witness::event("march", "edge_ridden"); // @witness(march.edge_ridden)
+    Some(snapped)
+}
+
+/// Walks the exact intersection of two surfaces from `start`, continuing the/// Walks the exact intersection of two surfaces from `start`, continuing the
 /// arc in `direction` (a model-space vector pointing away from the arc's
 /// interior).
 ///
@@ -342,8 +400,34 @@ where
             step *= 0.5;
             continue;
         }
-        let next_uv0 = wrap_periodic(left, [solution.x, solution.y]);
-        let next_uv1 = wrap_periodic(right, [solution.z, solution.w]);
+        let mut next_uv0 = wrap_periodic(left, [solution.x, solution.y]);
+        let mut next_uv1 = wrap_periodic(right, [solution.z, solution.w]);
+        // A curve that runs along a face's boundary edge (the edge lies on
+        // the other surface) straddles the edge by rounding noise; such a
+        // step is not an exit. It is ridden: snapped onto the unit square
+        // when the overshoot is at most EDGE_RIDE_EPS, the snapped point is
+        // inside the face, and the two surfaces still meet within tau_in.
+        // A transverse exit overshoots by a whole step and is unaffected.
+        if !inside_left(next_uv0) {
+            if let Some(snapped) =
+                ride_edge(left, right, next_uv0, next_uv1, true, &inside_left, tau_in)
+            {
+                next_uv0 = snapped;
+            }
+        }
+        if !inside_right(next_uv1) {
+            if let Some(snapped) = ride_edge(
+                left,
+                right,
+                next_uv0,
+                next_uv1,
+                false,
+                &inside_right,
+                tau_in,
+            ) {
+                next_uv1 = snapped;
+            }
+        }
         let next_point = left.subs(next_uv0[0], next_uv0[1]);
         let next_normal = surface_normal(left, next_uv0).cross(surface_normal(right, next_uv1));
         if !next_normal.magnitude().is_finite() || next_normal.magnitude() < SINGULAR_SIN {
@@ -398,6 +482,13 @@ where
             break;
         }
         if !inside_right(next_uv1) {
+            if std::env::var_os("LOOK_MARCH_EXIT").is_some() {
+                let gap = distance(
+                    left.subs(next_uv0[0], next_uv0[1]),
+                    right.subs(next_uv1[0], next_uv1[1]),
+                );
+                eprintln!("MARCH exit partner prev_uv1={uv1:?} next_uv1={next_uv1:?} step={step:e} residual={residual:e} gap={gap:e}");
+            }
             if let Some((clipped0, clipped1, clipped_residual)) = clip_step(
                 left,
                 right,

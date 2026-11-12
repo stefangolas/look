@@ -128,7 +128,7 @@ pub fn chi_homology_gate<P, C, S>(complex: &Shell<P, C, S>) -> Outcome<GateRepor
     let Some(homology) = mod2_homology(complex) else {
         return Err(homology_refusal());
     };
-    if homology.betti.b0 != 1 || homology.betti.b2 != 1 || homology.chi % 2 != 0 {
+    if homology.betti.b0 == 0 || homology.betti.b0 != homology.betti.b2 || homology.chi % 2 != 0 {
         return Err(homology_refusal());
     }
     let cert = Certificate {
@@ -289,7 +289,7 @@ pub fn mod2_homology<P, C, S>(shell: &Shell<P, C, S>) -> Option<HomologyData> {
     let (rank1, rank2) = match fast {
         (Some(rank1), Some(rank2)) => (rank1, rank2),
         _ => {
-                // ∂₁: each real edge, then each cross-cut, maps to its two endpoints.
+            // ∂₁: each real edge, then each cross-cut, maps to its two endpoints.
             let mut boundary1: Vec<Vec<u64>> = Vec::new();
             for edge in &unique_edges {
                 let mut row = vec![0u64; num_limbs(vertices)];
@@ -312,7 +312,7 @@ pub fn mod2_homology<P, C, S>(shell: &Shell<P, C, S>) -> Option<HomologyData> {
                 }
                 boundary1.push(row);
             }
-        
+
             // ∂₂: each face (one row per face) maps to its boundary edges.
             let mut boundary2: Vec<Vec<u64>> = Vec::new();
             for face in shell.face_iter() {
@@ -555,6 +555,9 @@ mod fast_rank_tests {
             let fast = incidence_rank(rows, columns.iter().map(Vec::as_slice));
             assert_eq!(fast, Some(row_rank_mod2(&mut dense)));
         }
-        assert_eq!(incidence_rank(3, [vec![0usize, 1, 2]].iter().map(Vec::as_slice)), None);
+        assert_eq!(
+            incidence_rank(3, [vec![0usize, 1, 2]].iter().map(Vec::as_slice)),
+            None
+        );
     }
 }

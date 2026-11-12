@@ -25,8 +25,7 @@ use super::nary::{
     CARRIER_LINK,
 };
 use super::nassemble::{
-    local_vertex_identity, shared_arc_identity, shared_seed_identity, LOCAL_ID_BASE,
-    SHARED_ID_BASE,
+    local_vertex_identity, shared_arc_identity, shared_seed_identity, LOCAL_ID_BASE, SHARED_ID_BASE,
 };
 use crate::face_arrangement::{
     assemble_float_owned, assemble_float_owned_in, dcel_dup_id_total, lift_float_leaves, ArcDraft,
@@ -898,8 +897,7 @@ fn point_to_segment_distance(point: Point3, a: Point3, b: Point3) -> f64 {
     let abz = b.z - a.z;
     let length_squared = abx * abx + aby * aby + abz * abz;
     let t = if length_squared > 0.0 {
-        (((point.x - a.x) * abx + (point.y - a.y) * aby + (point.z - a.z) * abz)
-            / length_squared)
+        (((point.x - a.x) * abx + (point.y - a.y) * aby + (point.z - a.z) * abz) / length_squared)
             .clamp(0.0, 1.0)
     } else {
         0.0
@@ -1009,7 +1007,8 @@ fn certified_arcs(
                 .any(|arc| arc_covers_point(arc, left_surface, centre, tau_in))
             {
                 super::witness::event("cover", "certified_chart_failed");
-                super::witness::event_by("cover", "certified_chart_failed_charts", 1); // @witness(cover.certified_chart_failed)
+                super::witness::event_by("cover", "certified_chart_failed_charts", 1);
+            // @witness(cover.certified_chart_failed)
             } else if chain_arcs.is_empty() && !truncated {
                 residuals.push(format!(
                     "a maximal certified chain produced no marchable chart: chart {link} {detail}"
@@ -1317,8 +1316,7 @@ impl FallbackIds {
         tau_in: f64,
     ) -> Option<(u64, [f64; 3])> {
         let near = |a: [f64; 3], b: [f64; 3]| {
-            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-                <= tau_in
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt() <= tau_in
         };
         for seed in seeds {
             if near(seed.model, model) {
@@ -1336,7 +1334,8 @@ impl FallbackIds {
             else {
                 continue;
             };
-            let Some(leaf) = leaves.get(key.0) else { // @allow(R2-silent-loss): a key outside the leaf list has no authored edge; the end keeps its arc id
+            let Some(leaf) = leaves.get(key.0) else {
+                // @allow(R2-silent-loss): a key outside the leaf list has no authored edge; the end keeps its arc id
                 continue;
             };
             let Some(((a, b), gap)) = authored_edge_for(leaf, FaceRef::new(key.0, key.1), end)
@@ -1601,7 +1600,7 @@ pub(super) fn snap_endpoint_to_side(
     for axis in 0..2 {
         // @allow(R2-semantic-default): c_lo/c_hi are [f64; 2] and axis is 0..2, so both reads are always present
         let lo = c_lo.get(axis).copied().unwrap_or(f64::NAN); // @allow(R2-semantic-default): c_lo/c_hi are [f64; 2] and axis is 0..2, so the read is always present
-        // @allow(R2-semantic-default): c_lo/c_hi are [f64; 2] and axis is 0..2, so both reads are always present
+                                                              // @allow(R2-semantic-default): c_lo/c_hi are [f64; 2] and axis is 0..2, so both reads are always present
         let hi = c_hi.get(axis).copied().unwrap_or(f64::NAN); // @allow(R2-semantic-default): c_lo/c_hi are [f64; 2] and axis is 0..2, so the read is always present
         bound[axis] = if (lo - 0.0).abs() <= POINT_TOL && (hi - 0.0).abs() <= POINT_TOL {
             Some(0.0)
@@ -1709,7 +1708,8 @@ fn interior_retrace(
         if index == ordinal {
             continue;
         }
-        let Some(anchored) = arcs.get(index) else { // @allow(R2-silent-loss): an anchor index outside the arc list names no arc to compare; the candidate is skipped and the arc is kept
+        let Some(anchored) = arcs.get(index) else {
+            // @allow(R2-silent-loss): an anchor index outside the arc list names no arc to compare; the candidate is skipped and the arc is kept
             continue;
         };
         if anchored.start.is_none() || anchored.unmatched || anchored.pair != arc.pair {
@@ -1782,9 +1782,10 @@ fn truncate_unmatched_at_seeds(
                 ) else {
                     continue;
                 };
-                let (Some((left_ratio, t)), Some((right_ratio, _))) =
-                    (segment_ratio(left_uv, a0, a1), segment_ratio(right_uv, b0, b1))
-                else {
+                let (Some((left_ratio, t)), Some((right_ratio, _))) = (
+                    segment_ratio(left_uv, a0, a1),
+                    segment_ratio(right_uv, b0, b1),
+                ) else {
                     continue;
                 };
                 if left_ratio.max(right_ratio) > INTERIOR_RETRACE_RATIO {
@@ -1851,7 +1852,8 @@ fn unmatched_retrace(
         if index == ordinal {
             continue;
         }
-        let Some(anchored) = arcs.get(index) else { // @allow(R2-silent-loss): an anchor index outside the arc list names no arc to compare; the candidate is skipped and the arc is kept
+        let Some(anchored) = arcs.get(index) else {
+            // @allow(R2-silent-loss): an anchor index outside the arc list names no arc to compare; the candidate is skipped and the arc is kept
             continue;
         };
         if anchored.unmatched || anchored.pair != arc.pair {
@@ -1880,11 +1882,18 @@ fn unmatched_retrace(
 /// `chord_ratio` with an allowed overshoot tail: a point nearest the anchored
 /// arc's far end, beyond it, counts as tail when within one last-segment
 /// length of that end.
-fn tail_chord_ratio(candidate: &[[f64; 2]], anchored: &[[f64; 2]], far_is_first: bool) -> Option<f64> {
+fn tail_chord_ratio(
+    candidate: &[[f64; 2]],
+    anchored: &[[f64; 2]],
+    far_is_first: bool,
+) -> Option<f64> {
     let (far, near_far) = if far_is_first {
         (*anchored.first()?, *anchored.get(1)?)
     } else {
-        (*anchored.last()?, *anchored.get(anchored.len().checked_sub(2)?)?)
+        (
+            *anchored.last()?,
+            *anchored.get(anchored.len().checked_sub(2)?)?,
+        )
     };
     let anchored_step = ((far[0] - near_far[0]).powi(2) + (far[1] - near_far[1]).powi(2)).sqrt();
     if anchored_step <= 0.0 {
@@ -1904,7 +1913,8 @@ fn tail_chord_ratio(candidate: &[[f64; 2]], anchored: &[[f64; 2]], far_is_first:
     for point in candidate {
         // Beyond the far end: the projection onto the far segment's line
         // passes the far point.
-        let along = (point[0] - far[0]) * (far[0] - near_far[0]) + (point[1] - far[1]) * (far[1] - near_far[1]);
+        let along = (point[0] - far[0]) * (far[0] - near_far[0])
+            + (point[1] - far[1]) * (far[1] - near_far[1]);
         if along > 0.0 {
             let gap = ((point[0] - far[0]).powi(2) + (point[1] - far[1]).powi(2)).sqrt();
             if gap > step {
@@ -1931,7 +1941,8 @@ fn chord_ratio(candidate: &[[f64; 2]], anchored: &[[f64; 2]]) -> Option<f64> {
     for point in candidate {
         let mut best: Option<(f64, f64)> = None;
         for segment in anchored.windows(2) {
-            let (Some(a), Some(b)) = (segment.first(), segment.get(1)) else { // @allow(R2-silent-loss): windows(2) always yields two points; the else is unreachable
+            let (Some(a), Some(b)) = (segment.first(), segment.get(1)) else {
+                // @allow(R2-silent-loss): windows(2) always yields two points; the else is unreachable
                 continue;
             };
             let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
@@ -1977,7 +1988,11 @@ fn trace_face_arcs(
     let trace_arcs: &[super::float_trace::TraceArc] = &truncated;
     let anchors = super::sliver_cell::seeded_anchors(trace_arcs);
     let mut kept_by_endpoints: BTreeMap<
-        ((super::float_trace::FaceKey, super::float_trace::FaceKey), u64, u64),
+        (
+            (super::float_trace::FaceKey, super::float_trace::FaceKey),
+            u64,
+            u64,
+        ),
         Vec<usize>,
     > = BTreeMap::new();
     let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
@@ -1996,12 +2011,20 @@ fn trace_face_arcs(
         }
         if let Some(ratio) = unmatched_retrace(ordinal, arc, trace_arcs, &anchors) {
             super::witness::event_by("cover", "unmatched_retrace_dropped", 1); // @witness(cover.unmatched_retrace_dropped)
-            super::witness::margin("cover.unmatched_retrace_dropped", ratio, INTERIOR_RETRACE_RATIO);
+            super::witness::margin(
+                "cover.unmatched_retrace_dropped",
+                ratio,
+                INTERIOR_RETRACE_RATIO,
+            );
             continue;
         }
         if let Some(ratio) = interior_retrace(ordinal, arc, trace_arcs, &anchors) {
             super::witness::event_by("cover", "interior_retrace_dropped", 1); // @witness(cover.interior_retrace_dropped)
-            super::witness::margin("cover.interior_retrace_dropped", ratio, INTERIOR_RETRACE_RATIO);
+            super::witness::margin(
+                "cover.interior_retrace_dropped",
+                ratio,
+                INTERIOR_RETRACE_RATIO,
+            );
             continue;
         }
         // Two seeds at one model point (an edge of A crossing an edge of B)
@@ -2041,9 +2064,12 @@ fn trace_face_arcs(
         }
         let left_key = arc.pair.0;
         for key in [arc.pair.0, arc.pair.1] {
-            if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) { // @allow(R2-if-let-drop): surface cache entry build is not a drop; the pair outcome carries the typed residual
-                if let Some(leaf) = leaves.get(key.0) { // @allow(R2-if-let-drop): the surface cache is optional; a missing leaf leaves the trace outcome typed
-                    if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) { // @allow(R2-if-let-drop): a non-rational face has no surface; the trace outcome carries the typed residual
+            if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
+                // @allow(R2-if-let-drop): surface cache entry build is not a drop; the pair outcome carries the typed residual
+                if let Some(leaf) = leaves.get(key.0) {
+                    // @allow(R2-if-let-drop): the surface cache is optional; a missing leaf leaves the trace outcome typed
+                    if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
+                        // @allow(R2-if-let-drop): a non-rational face has no surface; the trace outcome carries the typed residual
                         slot.insert(face.surface);
                     }
                 }
@@ -2152,7 +2178,8 @@ fn trace_face_arcs(
             }
         }
         let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(left_points.len());
-        if let Some(surface) = surfaces.get(&left_key) { // @allow(R2-if-let-drop): the surface cache is a lookup; a missing entry means no arc can be traced, recorded by the trace
+        if let Some(surface) = surfaces.get(&left_key) {
+            // @allow(R2-if-let-drop): the surface cache is a lookup; a missing entry means no arc can be traced, recorded by the trace
             for uv in &left_points {
                 let point = surface.subs(uv[0], uv[1]);
                 canonical.push([point.x, point.y, point.z]);
@@ -2279,14 +2306,14 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
     // Group copies: per (triple, arc), join each crossing to the nearest
     // crossing of another face within one segment along the arc.
     let mut parent: Vec<usize> = (0..crossings.len()).collect();
-    let mut by_arc: BTreeMap<([FaceKey2; 3], usize), Vec<(usize, FaceKey2, f64)>> =
-        BTreeMap::new();
+    let mut by_arc: BTreeMap<([FaceKey2; 3], usize), Vec<(usize, FaceKey2, f64)>> = BTreeMap::new();
     for (index, crossing) in crossings.iter().enumerate() {
         for &(ordinal, segment, t) in &crossing.arcs {
-            by_arc
-                .entry((crossing.triple, ordinal))
-                .or_default()
-                .push((index, crossing.face, segment as f64 + t));
+            by_arc.entry((crossing.triple, ordinal)).or_default().push((
+                index,
+                crossing.face,
+                segment as f64 + t,
+            ));
         }
     }
     for list in by_arc.values() {
@@ -2342,7 +2369,8 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
         let mut model = [0.0f64; 3];
         for crossing in &group {
             for (axis, value) in model.iter_mut().enumerate() {
-                *value += crossing.model.get(axis).copied().unwrap_or(0.0) / group.len() as f64; // @allow(R2-semantic-default): axis < 3 always; the default is unreachable
+                *value += crossing.model.get(axis).copied().unwrap_or(0.0) / group.len() as f64;
+                // @allow(R2-semantic-default): axis < 3 always; the default is unreachable
             }
         }
         let id = TRIPLE_POINT_BASE | (next_id & 0x0fff_ffff_ffff_ffff);
@@ -2351,10 +2379,11 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
         let mut carriers: BTreeMap<usize, Vec<(FaceKey2, f64, [f64; 2])>> = BTreeMap::new();
         for crossing in &group {
             for &(ordinal, segment, t) in &crossing.arcs {
-                carriers
-                    .entry(ordinal)
-                    .or_default()
-                    .push((crossing.face, segment as f64 + t, crossing.uv));
+                carriers.entry(ordinal).or_default().push((
+                    crossing.face,
+                    segment as f64 + t,
+                    crossing.uv,
+                ));
             }
         }
         let mut applied = false;
@@ -2372,10 +2401,13 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
             let mut uv = BTreeMap::new();
             uv.insert(f0, uv0);
             uv.insert(f1, uv1);
-            edits
-                .entry(ordinal)
-                .or_default()
-                .push(TripleEdit { lo, hi, id, model, uv });
+            edits.entry(ordinal).or_default().push(TripleEdit {
+                lo,
+                hi,
+                id,
+                model,
+                uv,
+            });
             applied = true;
         }
         super::witness::event_if("cover", "triple_point_welded", applied); // @witness(cover.triple_point_welded)
@@ -2387,7 +2419,10 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
         list.sort_by(|left, right| right.lo.cmp(&left.lo));
         let mut accepted: Vec<&TripleEdit> = Vec::new();
         for edit in &list {
-            if accepted.last().is_some_and(|previous| edit.hi > previous.lo) {
+            if accepted
+                .last()
+                .is_some_and(|previous| edit.hi > previous.lo)
+            {
                 super::witness::event("cover", "triple_point_conflict"); // @witness(cover.triple_point_conflict)
                 continue;
             }
@@ -2399,7 +2434,8 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
                 .filter(|arc| arc.origin.is_some_and(|origin| origin.0 == ordinal))
             {
                 for edit in &accepted {
-                    let Some(&uv) = edit.uv.get(face) else { // @allow(R2-silent-loss): an edit names only the two face copies of its arc; another face's copy is not this arc
+                    let Some(&uv) = edit.uv.get(face) else {
+                        // @allow(R2-silent-loss): an edit names only the two face copies of its arc; another face's copy is not this arc
                         continue;
                     };
                     if edit.hi >= arc.points.len()
@@ -2488,7 +2524,12 @@ fn arc_crossings(out: &BTreeMap<FaceKey2, Vec<FaceArc>>) -> Vec<ArcCrossing> {
 }
 
 fn uv_box(points: &[[f64; 2]]) -> [f64; 4] {
-    let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut out = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
     for point in points {
         out[0] = out[0].min(point[0]);
         out[1] = out[1].min(point[1]);
@@ -2504,12 +2545,7 @@ fn uv_boxes_meet(a: [f64; 4], b: [f64; 4]) -> bool {
 
 /// The parameters `(t, u)` of the crossing of segments `p0p1` and `q0q1`;
 /// `None` when they are parallel or do not meet.
-fn segment_crossing(
-    p0: [f64; 2],
-    p1: [f64; 2],
-    q0: [f64; 2],
-    q1: [f64; 2],
-) -> Option<(f64, f64)> {
+fn segment_crossing(p0: [f64; 2], p1: [f64; 2], q0: [f64; 2], q1: [f64; 2]) -> Option<(f64, f64)> {
     let r = [p1[0] - p0[0], p1[1] - p0[1]];
     let s = [q1[0] - q0[0], q1[1] - q0[1]];
     let denominator = r[0] * s[1] - r[1] * s[0];
@@ -2585,7 +2621,8 @@ fn authored_loop_uv(leaf: &LeafSolid, reference: FaceRef) -> Option<Vec<[f64; 2]
         let mut best: Option<(f64, usize, [f64; 2])> = None;
         for (index, uv) in candidates.iter().enumerate() {
             // @allow(R2-semantic-default): index comes from candidates.iter().enumerate(), so the read is always present
-            if used.get(index).copied().unwrap_or(true) { // @allow(R2-semantic-default): index comes from candidates.iter().enumerate(), so the read is always present
+            if used.get(index).copied().unwrap_or(true) {
+                // @allow(R2-semantic-default): index comes from candidates.iter().enumerate(), so the read is always present
                 continue;
             }
             let point = surface.subs(uv[0], uv[1]);
@@ -2800,7 +2837,8 @@ fn canonical_cell_identity(
     if (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity) {
         // A LOCAL id minted on the authored face boundary is the defect the
         // ladder measures; it is counted, never renamed here.
-        super::witness::event_if("cover", "local_on_authored_edge", on_boundary); // @witness(cover.local_on_authored_edge)
+        super::witness::event_if("cover", "local_on_authored_edge", on_boundary);
+        // @witness(cover.local_on_authored_edge)
     }
     (identity, point)
 }
@@ -2979,7 +3017,12 @@ fn remap_float_cell(
             // so the old lookup left the cell partnerless (R4 SeedUncertified,
             // f1/ladder/02: partnerless_edges=1525).
             let partner = if produced {
-                let known = |key: &u64| partners.get(key).copied().filter(|leaf| *leaf != usize::MAX);
+                let known = |key: &u64| {
+                    partners
+                        .get(key)
+                        .copied()
+                        .filter(|leaf| *leaf != usize::MAX)
+                };
                 let by_id = known(&id).or_else(|| known(&to_id)).or(face_partner);
                 super::witness::event_if(
                     "cover",
@@ -3616,28 +3659,28 @@ pub fn float_cover(
                 // face in the authored direction so an authored 1-cell is used
                 // once in each direction across its two faces.
                 let by_authored_edge = raw_cells.iter().any(|cell| {
-                    let ids: Vec<u64> = cell
-                        .vertices()
-                        .iter()
-                        .enumerate()
-                        .map(|(position, coordinate)| {
-                            let on_boundary_here = bits_to_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+                    let ids: Vec<u64> =
+                        cell.vertices()
+                            .iter()
+                            .enumerate()
+                            .map(|(position, coordinate)| {
+                                let on_boundary_here = bits_to_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
                                 .get(&bits3(*coordinate))
                                 .and_then(|vertex| on_boundary.get(*vertex).copied())
                                 .unwrap_or(false);
-                            canonical_cell_identity(
-                                *coordinate,
-                                position,
-                                &authored,
-                                &bits_to_vertex,
-                                &canonical,
-                                leaf,
-                                face,
-                                on_boundary_here,
-                            )
-                            .0
-                        })
-                        .collect();
+                                canonical_cell_identity(
+                                    *coordinate,
+                                    position,
+                                    &authored,
+                                    &bits_to_vertex,
+                                    &canonical,
+                                    leaf,
+                                    face,
+                                    on_boundary_here,
+                                )
+                                .0
+                            })
+                            .collect();
                     cell.loops().iter().any(|loop_| {
                         let count = loop_.len();
                         (0..count).any(|step| {
@@ -3752,7 +3795,11 @@ pub fn float_cover(
         }
     }
 
-    super::witness::stage_time("R3.cover.face_arrangements", faces_started, &format!("faces={}", faces.len()));
+    super::witness::stage_time(
+        "R3.cover.face_arrangements",
+        faces_started,
+        &format!("faces={}", faces.len()),
+    );
     let mut areas: Vec<f64> = faces
         .iter()
         .flat_map(|face| face.leaves.iter())
@@ -3892,6 +3939,16 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
             excluded.push(cell.clone());
         }
     }
+    if std::env::var_os("LOOK_EXCLUDED_TRACE").is_some() {
+        for cell in &excluded {
+            eprintln!(
+                "EXCLUDED leaf={} face={} detail={}",
+                cell.leaf(),
+                cell.face(),
+                cell.witness().detail()
+            );
+        }
+    }
     covered.clear();
     let tier = if excluded.is_empty() {
         super::nary::ExhaustivenessTier::Complete
@@ -3985,8 +4042,10 @@ pub fn slit_chains(
     let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
     let mut surfaces: BTreeMap<(usize, u32), NurbsSurface<Vector4>> = BTreeMap::new();
     for &(leaf, face) in &crossed {
-        if let Some(leaf_solid) = leaves.get(leaf) { // @allow(R2-if-let-drop): read-only slit census; an absent leaf is not an observation
-            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) { // @allow(R2-if-let-drop): read-only slit census; a non-rational surface has no arc observation
+        if let Some(leaf_solid) = leaves.get(leaf) {
+            // @allow(R2-if-let-drop): read-only slit census; an absent leaf is not an observation
+            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) {
+                // @allow(R2-if-let-drop): read-only slit census; a non-rational surface has no arc observation
                 surfaces.insert((leaf, face), face_surface.surface);
             }
         }
@@ -4091,7 +4150,8 @@ pub fn slit_chains(
             .map(|patch| {
                 let mut map: BTreeMap<[u64; 3], usize> = BTreeMap::new();
                 for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
-                    if let Ok(point) = patch.eval(uv[0], uv[1]) { // @allow(R2-if-let-drop): read-only slit census; a failed surface eval is not an observation
+                    if let Ok(point) = patch.eval(uv[0], uv[1]) {
+                        // @allow(R2-if-let-drop): read-only slit census; a failed surface eval is not an observation
                         map.entry(bits3(point)).or_insert(index);
                     }
                 }
@@ -4268,7 +4328,8 @@ pub fn slit_chains(
             }
             let mut partners: BTreeMap<(usize, u32), usize> = BTreeMap::new();
             for vertex in &vertices {
-                if let Some(keys) = partner_of_id.get(&vertex.id) { // @allow(R2-if-let-drop): read-only slit census; an id with no partner has no partner observation
+                if let Some(keys) = partner_of_id.get(&vertex.id) {
+                    // @allow(R2-if-let-drop): read-only slit census; an id with no partner has no partner observation
                     for key in keys {
                         *partners.entry(*key).or_insert(0) += 1;
                     }
@@ -4376,8 +4437,10 @@ pub fn slit_dcel_vertices(
     let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
     let mut surfaces: BTreeMap<(usize, u32), NurbsSurface<Vector4>> = BTreeMap::new();
     for &(leaf, face) in &crossed {
-        if let Some(leaf_solid) = leaves.get(leaf) { // @allow(R2-if-let-drop): read-only DCEL census; an absent leaf yields no vertices observed
-            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) { // @allow(R2-if-let-drop): read-only DCEL census; a non-rational face yields no vertices observed
+        if let Some(leaf_solid) = leaves.get(leaf) {
+            // @allow(R2-if-let-drop): read-only DCEL census; an absent leaf yields no vertices observed
+            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) {
+                // @allow(R2-if-let-drop): read-only DCEL census; a non-rational face yields no vertices observed
                 surfaces.insert((leaf, face), face_surface.surface);
             }
         }
@@ -4388,10 +4451,12 @@ pub fn slit_dcel_vertices(
     let mut out: Vec<SlitDcelVertex> = Vec::new();
     for &(leaf, face) in &crossed {
         let key = (leaf, face);
-        let Some(polylines) = face_arcs.get(&key) else { // @allow(R2-silent-loss): read-only census; a face with no arcs has no DCEL vertices to observe
+        let Some(polylines) = face_arcs.get(&key) else {
+            // @allow(R2-silent-loss): read-only census; a face with no arcs has no DCEL vertices to observe
             continue;
         };
-        let Some(leaf_solid) = leaves.get(leaf) else { // @allow(R2-silent-loss): read-only census; an absent leaf yields no vertices observed
+        let Some(leaf_solid) = leaves.get(leaf) else {
+            // @allow(R2-silent-loss): read-only census; an absent leaf yields no vertices observed
             continue;
         };
         let reference = FaceRef::new(leaf, face);
@@ -4429,16 +4494,19 @@ pub fn slit_dcel_vertices(
         if arcs.is_empty() {
             continue;
         }
-        let Ok(certificate) = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) else { // @allow(R2-silent-loss): read-only census; unassemblable arcs yield no certificate and so no vertices
+        let Ok(certificate) = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) else {
+            // @allow(R2-silent-loss): read-only census; unassemblable arcs yield no certificate and so no vertices
             continue;
         };
         let canonical = canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
-        let Ok(patch) = face_local_patch(leaf_solid, reference) else { // @allow(R2-silent-loss): read-only census; no local patch means no eval
+        let Ok(patch) = face_local_patch(leaf_solid, reference) else {
+            // @allow(R2-silent-loss): read-only census; no local patch means no eval
             continue;
         };
         let mut bits_to_vertex: BTreeMap<[u64; 3], usize> = BTreeMap::new();
         for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
-            if let Ok(point) = patch.eval(uv[0], uv[1]) { // @allow(R2-if-let-drop): read-only census; a failed eval yields no point
+            if let Ok(point) = patch.eval(uv[0], uv[1]) {
+                // @allow(R2-if-let-drop): read-only census; a failed eval yields no point
                 bits_to_vertex.entry(bits3(point)).or_insert(index);
             }
         }
@@ -4468,10 +4536,12 @@ pub fn slit_dcel_vertices(
             if let Some(slot) = degree.get_mut(edge.to) {
                 *slot += 1;
             }
-            if let Some(slot) = incident.get_mut(edge.from) { // @allow(R2-if-let-drop): read-only census; an incident row is absent only for a vertex not introduced by an edge
+            if let Some(slot) = incident.get_mut(edge.from) {
+                // @allow(R2-if-let-drop): read-only census; an incident row is absent only for a vertex not introduced by an edge
                 slot.push(record.clone());
             }
-            if let Some(slot) = incident.get_mut(edge.to) { // @allow(R2-if-let-drop): read-only census; an incident row is absent only for a vertex not introduced by an edge
+            if let Some(slot) = incident.get_mut(edge.to) {
+                // @allow(R2-if-let-drop): read-only census; an incident row is absent only for a vertex not introduced by an edge
                 slot.push(record);
             }
             if edge.arc.is_some() {
@@ -4489,14 +4559,16 @@ pub fn slit_dcel_vertices(
                 .into_iter()
                 .flatten()
             {
-                if let Some(vertex) = find_dcel_vertex(&certificate.dcel.vertices, *uv) { // @allow(R2-if-let-drop): read-only census; a find_dcel_vertex miss is an unobserved vertex
+                if let Some(vertex) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {
+                    // @allow(R2-if-let-drop): read-only census; a find_dcel_vertex miss is an unobserved vertex
                     arc_ends.insert(vertex);
                 }
             }
         }
 
         for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
-            let Ok(point) = patch.eval(uv[0], uv[1]) else { // @allow(R2-silent-loss): read-only census; a failed eval yields no point
+            let Ok(point) = patch.eval(uv[0], uv[1]) else {
+                // @allow(R2-silent-loss): read-only census; a failed eval yields no point
                 continue;
             };
             let model = point;
@@ -5867,7 +5939,12 @@ mod tests {
         let chain = certified_chain(vec![
             graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.001]]),
             // Midway between two marched vertices (0.50 and 0.55), on the arc.
-            graph_cell(1, 0, [0.4, 0.6], [[0.525, 0.535], [0.525, 0.535], [0.0, 0.001]]),
+            graph_cell(
+                1,
+                0,
+                [0.4, 0.6],
+                [[0.525, 0.535], [0.525, 0.535], [0.0, 0.001]],
+            ),
         ]);
         let mut residuals = Vec::new();
         let arcs = certified_arcs(
@@ -5884,7 +5961,10 @@ mod tests {
             1,
             "the second chart is covered by the long segment: {residuals:?}"
         );
-        assert!(residuals.is_empty(), "no residual is recorded: {residuals:?}");
+        assert!(
+            residuals.is_empty(),
+            "no residual is recorded: {residuals:?}"
+        );
     }
 
     #[test]
@@ -6584,7 +6664,10 @@ mod tests {
             witness_count(&snapshot, "cover", "identity_fallback_no_record"),
             1
         );
-        assert_eq!(witness_count(&snapshot, "cover", "local_on_authored_edge"), 1);
+        assert_eq!(
+            witness_count(&snapshot, "cover", "local_on_authored_edge"),
+            1
+        );
         crate::boolean::witness::reset();
     }
 
@@ -6615,7 +6698,10 @@ mod tests {
             witness_count(&snapshot, "cover", "identity_fallback_no_vertex"),
             1
         );
-        assert_eq!(witness_count(&snapshot, "cover", "local_on_authored_edge"), 0);
+        assert_eq!(
+            witness_count(&snapshot, "cover", "local_on_authored_edge"),
+            0
+        );
         crate::boolean::witness::reset();
     }
 
@@ -6690,7 +6776,10 @@ mod tests {
         let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
         let ratio = interior_retrace(1, &arcs[1], &arcs, &anchors)
             .expect("the interior re-trace of arc 143 is dropped");
-        assert!(ratio < 1.0e-2, "chord sag ratio {ratio} is the measured ~9e-3");
+        assert!(
+            ratio < 1.0e-2,
+            "chord sag ratio {ratio} is the measured ~9e-3"
+        );
         assert!(
             interior_retrace(0, &arcs[0], &arcs, &anchors).is_none(),
             "the boundary-seeded arc is never dropped"
@@ -6740,7 +6829,10 @@ mod tests {
             let ids = (0..points.len())
                 .map(|index| shared_arc_identity(ordinal as u64, index as u64))
                 .collect();
-            let canonical = points.iter().map(|p| [p[0], p[1], ordinal as f64]).collect();
+            let canonical = points
+                .iter()
+                .map(|p| [p[0], p[1], ordinal as f64])
+                .collect();
             FaceArc {
                 points,
                 ids,
@@ -6753,9 +6845,18 @@ mod tests {
         let vertical = |x: f64| vec![[x, 0.0], [x, 0.3], [x, 0.7], [x, 1.0]];
         let mut out = BTreeMap::new();
         // k1 = A∩B (ordinal 1), k2 = A∩C (2), k3 = B∩C (3).
-        out.insert(a, vec![arc(1, b, horizontal(0.5)), arc(2, c, vertical(0.45))]);
-        out.insert(b, vec![arc(1, a, horizontal(0.5)), arc(3, c, vertical(0.47))]);
-        out.insert(c, vec![arc(2, a, horizontal(0.5)), arc(3, b, vertical(0.55))]);
+        out.insert(
+            a,
+            vec![arc(1, b, horizontal(0.5)), arc(2, c, vertical(0.45))],
+        );
+        out.insert(
+            b,
+            vec![arc(1, a, horizontal(0.5)), arc(3, c, vertical(0.47))],
+        );
+        out.insert(
+            c,
+            vec![arc(2, a, horizontal(0.5)), arc(3, b, vertical(0.55))],
+        );
         out
     }
 
@@ -6831,21 +6932,97 @@ mod tests {
                 end,
                 closed: false,
                 unmatched,
-                stop: if unmatched { "left_domain" } else { "partner_domain" },
+                stop: if unmatched {
+                    "left_domain"
+                } else {
+                    "partner_domain"
+                },
                 eta: 0.0,
             }
         };
         vec![
             arc(
-                vec![[0.8167911030567532, 0.0008238129579272151], [0.8169158356800581, 0.0015791866663640245], [0.8171043668488784, 0.0027121553909975477], [0.8173903766830154, 0.00441140128308208], [0.8178265889812745, 0.0069598020857480165], [0.8184969942396482, 0.010781344182445998], [0.8195384338080792, 0.016511255031366804], [0.8209745280219397, 0.024052366390447725], [0.8224828064947979, 0.03158834132048046], [0.8240618476895175, 0.03911911926524394], [0.8257102295822506, 0.04664464885877257], [0.8274265301983585, 0.054164887727552645], [0.8292093281095735, 0.06167980229026917], [0.8310572028927884, 0.06918936755569954], [0.8329687355512868, 0.07669356691933471], [0.8349425088987604, 0.08419239195928821], [0.8355207021621994, 0.08634513624474352]],
-                vec![[1.0, 0.9239076362841177], [0.9912120409613019, 0.9239291267493567], [0.9780296782077601, 0.9239612829499202], [0.9582551876917957, 0.9240093389057842], [0.9285913492017989, 0.9240810233288063], [0.8840909475474048, 0.9241876570428725], [0.8173301766113269, 0.9243456188090818], [0.729396892783768, 0.924550046156829], [0.6414443811901646, 0.924750467669673], [0.5534735251677518, 0.9249469638177193], [0.4654850840516067, 0.9251396156742471], [0.37747969495607886, 0.9253285048453779], [0.28945787461037337, 0.9255137134025977], [0.20142002124095662, 0.9256953238181727], [0.11336641649194762, 0.9258734189034495], [0.025297227376803646, 0.9260480817500831], [0.0, 0.9260976239640183]],
+                vec![
+                    [0.8167911030567532, 0.0008238129579272151],
+                    [0.8169158356800581, 0.0015791866663640245],
+                    [0.8171043668488784, 0.0027121553909975477],
+                    [0.8173903766830154, 0.00441140128308208],
+                    [0.8178265889812745, 0.0069598020857480165],
+                    [0.8184969942396482, 0.010781344182445998],
+                    [0.8195384338080792, 0.016511255031366804],
+                    [0.8209745280219397, 0.024052366390447725],
+                    [0.8224828064947979, 0.03158834132048046],
+                    [0.8240618476895175, 0.03911911926524394],
+                    [0.8257102295822506, 0.04664464885877257],
+                    [0.8274265301983585, 0.054164887727552645],
+                    [0.8292093281095735, 0.06167980229026917],
+                    [0.8310572028927884, 0.06918936755569954],
+                    [0.8329687355512868, 0.07669356691933471],
+                    [0.8349425088987604, 0.08419239195928821],
+                    [0.8355207021621994, 0.08634513624474352],
+                ],
+                vec![
+                    [1.0, 0.9239076362841177],
+                    [0.9912120409613019, 0.9239291267493567],
+                    [0.9780296782077601, 0.9239612829499202],
+                    [0.9582551876917957, 0.9240093389057842],
+                    [0.9285913492017989, 0.9240810233288063],
+                    [0.8840909475474048, 0.9241876570428725],
+                    [0.8173301766113269, 0.9243456188090818],
+                    [0.729396892783768, 0.924550046156829],
+                    [0.6414443811901646, 0.924750467669673],
+                    [0.5534735251677518, 0.9249469638177193],
+                    [0.4654850840516067, 0.9251396156742471],
+                    [0.37747969495607886, 0.9253285048453779],
+                    [0.28945787461037337, 0.9255137134025977],
+                    [0.20142002124095662, 0.9256953238181727],
+                    [0.11336641649194762, 0.9258734189034495],
+                    [0.025297227376803646, 0.9260480817500831],
+                    [0.0, 0.9260976239640183],
+                ],
                 Some(seed(38, 87)),
                 Some(seed(37, 86)),
                 false,
             ),
             arc(
-                vec![[0.8355207021615385, 0.08634513624471554], [0.8353188216835264, 0.08559565192745175], [0.8350171369123742, 0.08447132465671506], [0.834567175065755, 0.08278460689310782], [0.8338980360875025, 0.08025401961713688], [0.8329074936804042, 0.07645698926876397], [0.8314516668818813, 0.07075885661240389], [0.8295903647219323, 0.06325041242778942], [0.8277938426033922, 0.055736614792619044], [0.8260635206844142, 0.048217486927653805], [0.824400820219506, 0.04069306060130032], [0.8228071631086057, 0.0331633763320251], [0.8212839714079921, 0.02562848358904617], [0.8198326668025199, 0.018088440990705577], [0.8184546700387207, 0.010543316499831978], [0.8171514003183563, 0.002993187615435762], [0.8166559511060024, 2.8800718981334154e-16]],
-                vec![[-1.8922497113608257e-12, 0.9260976239649412], [0.008808041353712881, 0.926080405762062], [0.022019812568922874, 0.9260545159318185], [0.04183681560859113, 0.9260155399448656], [0.07156085057199328, 0.9259567562873993], [0.11614359883537559, 0.9258678551746828], [0.18301028287669857, 0.9257328494292024], [0.2710514464584537, 0.9255519808932742], [0.3590766454238999, 0.9253675315049414], [0.44708550608326425, 0.9251794187160519], [0.5350775366427996, 0.9249875603660855], [0.6230521253137508, 0.9247918747461507], [0.7110085384663486, 0.9245922806658502], [0.7989459188362855, 0.9243886975230191], [0.8868632837931165, 0.9241810453762646], [0.974759523678768, 0.9239692450202939], [1.0095832681938692, 0.9238841518647971]],
+                vec![
+                    [0.8355207021615385, 0.08634513624471554],
+                    [0.8353188216835264, 0.08559565192745175],
+                    [0.8350171369123742, 0.08447132465671506],
+                    [0.834567175065755, 0.08278460689310782],
+                    [0.8338980360875025, 0.08025401961713688],
+                    [0.8329074936804042, 0.07645698926876397],
+                    [0.8314516668818813, 0.07075885661240389],
+                    [0.8295903647219323, 0.06325041242778942],
+                    [0.8277938426033922, 0.055736614792619044],
+                    [0.8260635206844142, 0.048217486927653805],
+                    [0.824400820219506, 0.04069306060130032],
+                    [0.8228071631086057, 0.0331633763320251],
+                    [0.8212839714079921, 0.02562848358904617],
+                    [0.8198326668025199, 0.018088440990705577],
+                    [0.8184546700387207, 0.010543316499831978],
+                    [0.8171514003183563, 0.002993187615435762],
+                    [0.8166559511060024, 2.8800718981334154e-16],
+                ],
+                vec![
+                    [-1.8922497113608257e-12, 0.9260976239649412],
+                    [0.008808041353712881, 0.926080405762062],
+                    [0.022019812568922874, 0.9260545159318185],
+                    [0.04183681560859113, 0.9260155399448656],
+                    [0.07156085057199328, 0.9259567562873993],
+                    [0.11614359883537559, 0.9258678551746828],
+                    [0.18301028287669857, 0.9257328494292024],
+                    [0.2710514464584537, 0.9255519808932742],
+                    [0.3590766454238999, 0.9253675315049414],
+                    [0.44708550608326425, 0.9251794187160519],
+                    [0.5350775366427996, 0.9249875603660855],
+                    [0.6230521253137508, 0.9247918747461507],
+                    [0.7110085384663486, 0.9245922806658502],
+                    [0.7989459188362855, 0.9243886975230191],
+                    [0.8868632837931165, 0.9241810453762646],
+                    [0.974759523678768, 0.9239692450202939],
+                    [1.0095832681938692, 0.9238841518647971],
+                ],
                 Some(seed(37, 86)),
                 None,
                 true,
@@ -6857,8 +7034,8 @@ mod tests {
     fn an_unmatched_march_back_along_a_traced_arc_is_dropped() {
         let arcs = ladder07_retrace_arcs();
         let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
-        let ratio = unmatched_retrace(1, &arcs[1], &arcs, &anchors)
-            .expect("arc 213 retraces arc 214");
+        let ratio =
+            unmatched_retrace(1, &arcs[1], &arcs, &anchors).expect("arc 213 retraces arc 214");
         assert!(ratio < 1.0e-2, "measured chord ratio {ratio} (~1e-3)");
         assert!(unmatched_retrace(0, &arcs[0], &arcs, &anchors).is_none());
         // The existing absolute-bound rule misses it (the reason for this one).
@@ -6941,7 +7118,10 @@ mod tests {
             assert_eq!(arc.left_points.len(), arc.right_points.len());
         }
         assert_eq!(out[0].left_points.last().copied(), Some(seeds[1].uv_other));
-        assert!(out[0].left_points.iter().all(|p| p[0] <= 0.9415 + 1.0e-12), "overshoot removed");
+        assert!(
+            out[0].left_points.iter().all(|p| p[0] <= 0.9415 + 1.0e-12),
+            "overshoot removed"
+        );
     }
 
     #[test]
@@ -6949,6 +7129,9 @@ mod tests {
         let (arcs, mut seeds) = track_rod_like();
         seeds[1].uv_other[1] += 5.0e-2;
         let out = truncate_unmatched_at_seeds(&arcs, &seeds);
-        assert!(out[0].unmatched && out[0].end.is_none(), "arc A keeps its unmatched end");
+        assert!(
+            out[0].unmatched && out[0].end.is_none(),
+            "arc A keeps its unmatched end"
+        );
     }
 }

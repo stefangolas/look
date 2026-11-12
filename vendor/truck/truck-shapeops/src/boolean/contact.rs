@@ -153,7 +153,8 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     });
     solver_seconds += solver_started.elapsed().as_secs_f64();
     if std::env::var("LOOK_STAGE_TIMING").as_deref() == Ok("1") {
-        let mut classes: std::collections::BTreeMap<&'static str, (usize, f64)> = std::collections::BTreeMap::new();
+        let mut classes: std::collections::BTreeMap<&'static str, (usize, f64)> =
+            std::collections::BTreeMap::new();
         for (outcome, seconds) in &solved {
             let class = match outcome {
                 Some(PairOutcome::Certified(_)) => "certified",
@@ -230,12 +231,14 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
                 excluded.push(cell_bbox_missing(leaf_index, face_index));
                 continue;
             }
-            if !connected || coincident {
-                let witness = if coincident {
-                    cell_coincident(leaf_index, face_index)
-                } else {
-                    cell_disconnected(leaf_index, face_index)
-                };
+            // A leaf with no broadphase contact to the rest (a body wholly
+            // inside or outside another) is not a refusal: each of its faces
+            // is a whole cell decided by containment like any untouched face,
+            // graded FloatDecided (owner directive 2026-10-28: construction is
+            // never gated on certification). Only coincident leaves refuse.
+            crate::boolean::witness::event_if("cover", "disconnected_decided_whole", !connected); // @witness(cover.disconnected_decided_whole)
+            if coincident {
+                let witness = cell_coincident(leaf_index, face_index);
                 excluded.push(ExcludedLeaf::new(leaf_index, face_index as u32, witness));
                 continue;
             }
@@ -304,7 +307,8 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
         .cover()
         .excluded()
         .iter()
-        .any(|cell| cell.witness().detail().contains("trace crosses the cell")) // @allow(R2-prose-classify): the matched text is the exact detail constant produced by cell_trace_deferred below, a module-owned interface, not free prose
+        .any(|cell| cell.witness().detail().contains("trace crosses the cell"))
+    // @allow(R2-prose-classify): the matched text is the exact detail constant produced by cell_trace_deferred below, a module-owned interface, not free prose
     {
         return contacts.clone();
     }
@@ -332,9 +336,8 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
             }
         }
     }
-    let connected = contact_graph_connected(leaves.len(), pairs);
     let coincident = has_coincident_leaves(leaves);
-    if !any || !connected || coincident {
+    if !any || coincident {
         return contacts.clone();
     }
     let float = super::float_cover::float_cover(leaves, pairs, &trace_state);
@@ -447,7 +450,8 @@ pub fn tt5_census(leaves: &[LeafSolid], contacts: &Contacts, sweep: bool) -> Tt5
     }
     let mut report = Tt5CensusReport::default();
     for pair in candidates {
-        let Some(chain) = pair.outcome().chain() else { // @allow(R2-silent-loss): tt5_census is a diagnostic instrument; a pair without a chain is not in its measured population
+        let Some(chain) = pair.outcome().chain() else {
+            // @allow(R2-silent-loss): tt5_census is a diagnostic instrument; a pair without a chain is not in its measured population
             continue;
         };
         if chain.graph_cell_count() > TT5_MAX_GRAPH_CELLS {
@@ -647,7 +651,8 @@ fn certify_cell_typed(
         ((hi[1] - lo[1]) * 0.5).max(1.0e-6),
         ((hi[2] - lo[2]) * 0.5).max(1.0e-6),
     ];
-    let Some(witness) = UniquenessWitness::certified(center, radius, 0.0) else { // @allow(R2-certificate-literal): this chart is emitted only through graded_with_cell(FloatDecided); the 0 contraction is the recorded point sample's label, not a certified interval
+    let Some(witness) = UniquenessWitness::certified(center, radius, 0.0) else {
+        // @allow(R2-certificate-literal): this chart is emitted only through graded_with_cell(FloatDecided); the 0 contraction is the recorded point sample's label, not a certified interval
         return CellVerdict::Excluded(cell_excluded(
             leaf_index,
             face_index,
@@ -669,7 +674,8 @@ fn certify_cell_typed(
     let mut vertices = Vec::with_capacity(face.loop_().len());
     let mut ids = Vec::with_capacity(face.loop_().len());
     for &vertex in face.loop_() {
-        let Some(point) = leaf.boundary().vertices().get(vertex) else { // @allow(R2-silent-loss): the else arm returns the typed CellVerdict::Excluded refusal naming the face
+        let Some(point) = leaf.boundary().vertices().get(vertex) else {
+            // @allow(R2-silent-loss): the else arm returns the typed CellVerdict::Excluded refusal naming the face
             return CellVerdict::Excluded(cell_excluded(
                 leaf_index,
                 face_index,
@@ -766,7 +772,8 @@ fn contact_graph_connected(leaves: usize, pairs: &[FacePairContact]) -> bool {
             }
         }
         if left < leaves {
-            if let Some(row) = adjacency.get_mut(right) { // @allow(R2-if-let-drop): adjacency has one row per leaf; the miss is unreachable
+            if let Some(row) = adjacency.get_mut(right) {
+                // @allow(R2-if-let-drop): adjacency has one row per leaf; the miss is unreachable
                 row.push(left);
             }
         }
@@ -777,7 +784,8 @@ fn contact_graph_connected(leaves: usize, pairs: &[FacePairContact]) -> bool {
     }
     let mut stack = vec![0usize];
     while let Some(index) = stack.pop() {
-        let Some(neighbours) = adjacency.get(index) else { // @allow(R2-silent-loss): index is pushed only from in-range adjacency entries; the miss is unreachable
+        let Some(neighbours) = adjacency.get(index) else {
+            // @allow(R2-silent-loss): index is pushed only from in-range adjacency entries; the miss is unreachable
             continue;
         };
         for &next in neighbours {
@@ -809,16 +817,6 @@ fn cell_coincident(leaf: usize, face: usize) -> TraceFailure {
         CARRIER_LINK,
         format!(
             "cover leaf {leaf} face {face}: the leaf's authored geometry coincides with another input leaf; the per-pair trace attribution is ambiguous"
-        ),
-    )
-}
-
-/// The witness of a leaf in a disconnected cover component.
-fn cell_disconnected(leaf: usize, face: usize) -> TraceFailure {
-    TraceFailure::new(
-        CARRIER_LINK,
-        format!(
-            "cover leaf {leaf} face {face}: the leaf is in a disconnected cover component; the input domain partition is not one certified closed cover"
         ),
     )
 }
@@ -891,7 +889,8 @@ fn first_uncarried_spline_cell(
     let mut second: Option<(usize, u32)> = None;
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for face_index in 0..leaf.boundary().faces().len() {
-            let Some(face) = leaf.boundary().faces().get(face_index) else { // @allow(R2-silent-loss): an out-of-range face cannot be an uncarried spline cell; the caller refuses the leaf
+            let Some(face) = leaf.boundary().faces().get(face_index) else {
+                // @allow(R2-silent-loss): an out-of-range face cannot be an uncarried spline cell; the caller refuses the leaf
                 continue;
             };
             let carries_spline = face.carriers().contains(&CarrierClass::Spline);
@@ -1554,35 +1553,20 @@ mod tests {
     }
 
     #[test]
-    fn disjoint_spline_shells_refuse_as_disconnected_never_a_fabricated_cover() {
+    fn disjoint_spline_shells_are_decided_whole_never_refused() {
         let leaves = vec![
             LeafSolid::from_boundary(101, box_boundary_with_net([0.0; 3])),
             LeafSolid::from_boundary(102, box_boundary_with_net([4.0, 0.0, 0.0])),
         ];
         let contacts = nary_contact(&leaves).expect("disjoint spline shells still reach R2");
-        // EXPECTED: contact-graph-disconnected typed refusal (`disconnected`),
-        // never a fabricated complete cover.
+        // A disconnected contact graph (no broadphase pair) is not a refusal:
+        // every face is a whole cell decided by containment, FloatDecided at
+        // best (owner directive 2026-10-28, build first, certify as coverage).
         assert!(contacts.pairs().is_empty(), "no broadphase pair touches");
-        assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Incomplete);
-        assert!(contacts.cover().regular().is_empty());
-        assert_eq!(contacts.cover().excluded().len(), 12);
-        for cell in contacts.cover().excluded() {
-            assert!(
-                cell.witness()
-                    .detail()
-                    .contains("disconnected cover component"),
-                "{:?}",
-                cell.witness()
-            );
-        }
-        let cause = nary_split(&leaves, &contacts).expect_err("a disconnected cover refuses");
-        assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
-        assert_eq!(
-            cause.evidence().predicate.as_deref(),
-            Some("cover_complete")
-        );
-        let rendered = cause.evidence().causes.join("\n");
-        assert!(rendered.contains("disconnected"), "{rendered}");
+        assert!(contacts.cover().excluded().is_empty());
+        assert_eq!(contacts.cover().regular().len(), 12);
+        assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
+        nary_split(&leaves, &contacts).expect("disjoint shells split into whole faces");
     }
 
     #[test]

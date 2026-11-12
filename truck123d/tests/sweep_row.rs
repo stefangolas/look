@@ -8,13 +8,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
+use truck123d::realize::realize_tree;
+use truck123d::{BooleanNode, ModeValue, TreeNode};
 use truck_epistemics::realize::stage_trace;
 use truck_shapeops::boolean::nary::LeafBoundary;
 use truck_shapeops::boolean::nassemble::triangulate_loop;
 use truck_shapeops::boolean::witness;
-use truck123d::realize::realize_tree;
-use truck123d::{BooleanNode, ModeValue, TreeNode};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -83,7 +83,8 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
                 b[2] * c[0] - b[0] * c[2],
                 b[0] * c[1] - b[1] * c[0],
             ];
-            volume += (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0; // H-3: tetrahedron volume
+            volume += (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0;
+            // H-3: tetrahedron volume
         }
     }
     let mut low = [f64::INFINITY; 3];
@@ -94,8 +95,36 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
             high[axis] = high[axis].max(vertex[axis]);
         }
     }
+    // Connected pieces (faces joined through shared vertex ids). The R6 gate
+    // accepts several closed pieces (a cavity, disjoint bodies); the sweep
+    // records the count so an unexpected extra piece shows up as a change.
+    let mut parent: Vec<usize> = (0..vertices.len()).collect();
+    fn find(parent: &mut [usize], mut index: usize) -> usize {
+        while parent[index] != index {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        index
+    }
+    let mut used = vec![false; vertices.len()];
+    for face in boundary.faces() {
+        let loop_ = face.loop_();
+        if let Some(&first) = loop_.first() {
+            for &index in loop_ {
+                if index < parent.len() && first < parent.len() {
+                    used[index] = true;
+                    let (a, b) = (find(&mut parent, first), find(&mut parent, index));
+                    parent[a] = b;
+                }
+            }
+        }
+    }
+    let components = (0..parent.len())
+        .filter(|&index| used[index] && find(&mut parent, index) == index)
+        .count();
     Ok(json!({
         "faces": boundary.faces().len(),
+        "components": components,
         "vertices": vertices.len(),
         "triangles": triangles,
         "degenerate_faces": degenerate,

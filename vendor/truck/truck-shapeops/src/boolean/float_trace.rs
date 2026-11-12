@@ -28,8 +28,8 @@ use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3, Vector4};
 use truck_base::newton::{self, CalcOutput};
 use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
 
-use super::float_cover::{FaceTrim, face_surface, face_trim, in_trim_polygon};
-use super::float_march::{MarchOutcome, MarchStop, march_intersection};
+use super::float_cover::{face_surface, face_trim, in_trim_polygon, FaceTrim};
+use super::float_march::{march_intersection, MarchOutcome, MarchStop};
 use super::nary::{FacePairContact, FaceRef, LeafSolid};
 
 /// The number of parameter samples used to bracket an edge–face root.
@@ -429,6 +429,47 @@ where
     });
     let deduped = before_dedup.saturating_sub(roots.len());
     crate::boolean::witness::event_by("trace", "root_tau_dedup", deduped as u64); // @witness(trace.root_tau_dedup)
+                                                                                  // An edge that lies on the other surface over a stretch is a "root"
+                                                                                  // everywhere along it; the multi-start solve returns a scatter of such
+                                                                                  // points, each of which would start its own march along the same curve.
+                                                                                  // A stretch is coincident when the edge between two consecutive roots
+                                                                                  // stays within tau_in of the other face (probed at 1/4, 1/2, 3/4); only
+                                                                                  // the two ends of a coincident run are kept, so one march rides it.
+    let on_other = |tau: f64| -> bool {
+        let Some(point) = surface_point(edge, edge_point(tau)) else {
+            return false;
+        };
+        let Some(other_uv) = project(point) else {
+            return false;
+        };
+        if !inside(other_uv) {
+            return false;
+        }
+        surface_point(other, other_uv)
+            .is_some_and(|other_point| distance(point, other_point) <= tau_in)
+    };
+    let coincident: Vec<bool> = roots
+        .windows(2)
+        .map(|pair| {
+            let (a, b) = (pair[0].0, pair[1].0);
+            [0.25, 0.5, 0.75].iter().all(|f| on_other(a + f * (b - a)))
+        })
+        .collect();
+    if coincident.iter().any(|&run| run) {
+        let before_runs = roots.len();
+        let mut index = 0usize;
+        roots.retain(|_| {
+            let left_run = index > 0 && coincident.get(index - 1).copied() == Some(true);
+            let right_run = coincident.get(index).copied() == Some(true);
+            index += 1;
+            !(left_run && right_run)
+        });
+        crate::boolean::witness::event_by(
+            "trace",
+            "coincident_run_interior_dropped",
+            before_runs.saturating_sub(roots.len()) as u64,
+        ); // @witness(trace.coincident_run_interior_dropped)
+    }
     roots
 }
 
@@ -1075,7 +1116,8 @@ pub fn trace_operands(
                 needed.insert((leaf, face));
             }
         } else {
-            crate::boolean::witness::event("trace", "crossed_edge_incidence_missing"); // @witness(trace.crossed_edge_incidence_missing)
+            crate::boolean::witness::event("trace", "crossed_edge_incidence_missing");
+            // @witness(trace.crossed_edge_incidence_missing)
         }
     }
     for key in needed.clone() {
@@ -1213,7 +1255,8 @@ pub fn trace_operands(
         .filter_map(|(candidate, roots)| roots.map(|roots| (candidate, roots)))
         .collect();
     for (edge_index, other_key) in candidate_pairs {
-        if !seen_candidates.insert((edge_index, other_key, 0)) { // @allow(R2-silent-loss): the same (edge, other face) pair is solved once; this is a duplicate-input skip, not a dropped entity
+        if !seen_candidates.insert((edge_index, other_key, 0)) {
+            // @allow(R2-silent-loss): the same (edge, other face) pair is solved once; this is a duplicate-input skip, not a dropped entity
             continue;
         }
         let geom = &geoms[edge_index];
@@ -1232,7 +1275,9 @@ pub fn trace_operands(
             continue;
         };
         let _ = (edge_surface, other_surface);
-        let roots = solved_roots.remove(&(edge_index, other_key)).unwrap_or_default(); // @allow(R2-semantic-default): every candidate that reaches here was solved above with the same inputs; the default is unreachable
+        let roots = solved_roots
+            .remove(&(edge_index, other_key))
+            .unwrap_or_default(); // @allow(R2-semantic-default): every candidate that reaches here was solved above with the same inputs; the default is unreachable
         for (root_index, (tau, uv_other, model, _gap)) in roots.into_iter().enumerate() {
             let mut uv_incident = Vec::new();
             let mut edge_side_gap = 0.0_f64;
@@ -1251,7 +1296,10 @@ pub fn trace_operands(
                         let Some((from, to)) =
                             edge_uv(&leaves[geom.leaf], face, edge_surface, geom.lo, geom.hi)
                         else {
-                            crate::boolean::witness::event("trace", "seed_incident_edge_uv_missing"); // @witness(trace.seed_incident_edge_uv_missing)
+                            crate::boolean::witness::event(
+                                "trace",
+                                "seed_incident_edge_uv_missing",
+                            ); // @witness(trace.seed_incident_edge_uv_missing)
                             continue;
                         };
                         Some([
@@ -1365,7 +1413,11 @@ pub fn trace_operands(
         }
     }
 
-    crate::boolean::witness::stage_time("R3.trace.seeds", trace_started, &format!("seeds={}", seeds.len()));
+    crate::boolean::witness::stage_time(
+        "R3.trace.seeds",
+        trace_started,
+        &format!("seeds={}", seeds.len()),
+    );
     let interior_started = std::time::Instant::now();
     // Group the boundary starts by canonical pair.
     let mut groups: BTreeMap<(FaceKey, FaceKey), Vec<PairStart>> = BTreeMap::new();
@@ -1448,7 +1500,11 @@ pub fn trace_operands(
     }
     let mut closed_model_points: Vec<Vec<Point3>> = Vec::new();
     let mut deferred_starts: Vec<((FaceKey, FaceKey), [f64; 3])> = Vec::new();
-    crate::boolean::witness::stage_time("R3.trace.group_and_interior", interior_started, &format!("pairs={}", groups.len()));
+    crate::boolean::witness::stage_time(
+        "R3.trace.group_and_interior",
+        interior_started,
+        &format!("pairs={}", groups.len()),
+    );
     let march_started = std::time::Instant::now();
     let traced_pairs: Vec<(FaceKey, FaceKey)> = groups.keys().copied().collect();
     for (pair, starts) in groups {
@@ -1552,10 +1608,10 @@ pub fn trace_operands(
                 outcome.report.unmatched_exit += 1;
                 outcome.report.unmatched_items.push(format!(
                     "{}:{} x {}:{} start={:?} stop={}",
-                    pair.0.0,
-                    pair.0.1,
-                    pair.1.0,
-                    pair.1.1,
+                    pair.0 .0,
+                    pair.0 .1,
+                    pair.1 .0,
+                    pair.1 .1,
                     start.seed.map(|seed| seed.key()),
                     typed_stop
                 ));
@@ -1580,6 +1636,9 @@ pub fn trace_operands(
                         exit_face,
                         exit_uv
                     );
+                    for point in &marched.points {
+                        eprintln!("G-2 march uv0={:?} uv1={:?}", point.uv0, point.uv1);
+                    }
                     if let Some(exit_uv) = exit_uv {
                         let surface = if exit_face == pair.0 {
                             left_data.surface.as_ref()
@@ -1631,7 +1690,7 @@ pub fn trace_operands(
                 outcome.report.singular += 1;
                 outcome.report.singular_items.push(format!(
                     "{}:{} x {}:{}",
-                    pair.0.0, pair.0.1, pair.1.0, pair.1.1
+                    pair.0 .0, pair.0 .1, pair.1 .0, pair.1 .1
                 ));
             }
             if closed {
@@ -1675,10 +1734,10 @@ pub fn trace_operands(
                     distance: Some(marched.eta),
                     detail: format!(
                         "{}:{} x {}:{} trace stopped {} after {} points, eta {:.6e}",
-                        pair.0.0,
-                        pair.0.1,
-                        pair.1.0,
-                        pair.1.1,
+                        pair.0 .0,
+                        pair.0 .1,
+                        pair.1 .0,
+                        pair.1 .1,
                         typed_stop,
                         marched.points.len(),
                         marched.eta
@@ -1771,16 +1830,25 @@ pub fn trace_operands(
             eprintln!(
                 "CHORD pair={:?} free={:?}",
                 pair,
-                free.iter().map(|seed| (seed.id.key(), seed.model)).collect::<Vec<_>>()
+                free.iter()
+                    .map(|seed| (seed.id.key(), seed.model))
+                    .collect::<Vec<_>>()
             );
         }
         let [a, b] = free.as_slice() else {
-            crate::boolean::witness::event_if("trace", "chord_pair_odd", free.len() == 1 || free.len() > 2); // @witness(trace.chord_pair_odd)
+            crate::boolean::witness::event_if(
+                "trace",
+                "chord_pair_odd",
+                free.len() == 1 || free.len() > 2,
+            ); // @witness(trace.chord_pair_odd)
             continue;
         };
-        let (Some(a0), Some(a1), Some(b0), Some(b1)) =
-            (a.uv_on(pair.0), a.uv_on(pair.1), b.uv_on(pair.0), b.uv_on(pair.1))
-        else {
+        let (Some(a0), Some(a1), Some(b0), Some(b1)) = (
+            a.uv_on(pair.0),
+            a.uv_on(pair.1),
+            b.uv_on(pair.0),
+            b.uv_on(pair.1),
+        ) else {
             continue;
         };
         // Two seeds at one point (an edge-edge crossing) are not a curve.
@@ -1820,8 +1888,16 @@ pub fn trace_operands(
             continue;
         }
         crate::boolean::witness::event("trace", "chord_arc_added"); // @witness(trace.chord_arc_added)
-        outcome.per_face.entry(pair.0).or_default().push(vec![a0, b0]);
-        outcome.per_face.entry(pair.1).or_default().push(vec![a1, b1]);
+        outcome
+            .per_face
+            .entry(pair.0)
+            .or_default()
+            .push(vec![a0, b0]);
+        outcome
+            .per_face
+            .entry(pair.1)
+            .or_default()
+            .push(vec![a1, b1]);
         outcome.report.arcs += 1;
         outcome.arcs.push(TraceArc {
             pair: *pair,
@@ -1837,27 +1913,34 @@ pub fn trace_operands(
         // A face condemned only by the failed start of this pair is
         // re-admitted below when the chord covers that start.
     }
-    crate::boolean::witness::stage_time("R3.trace.march_and_chords", march_started, &format!("arcs={}", outcome.arcs.len()));
+    crate::boolean::witness::stage_time(
+        "R3.trace.march_and_chords",
+        march_started,
+        &format!("arcs={}", outcome.arcs.len()),
+    );
     for (pair, model) in deferred_starts {
         let covered = outcome.arcs.iter().any(|arc| {
-            [arc.pair.0, arc.pair.1].iter().enumerate().any(|(side, key)| {
-                if *key != pair.0 && *key != pair.1 {
-                    return false;
-                }
-                let points = if side == 0 {
-                    &arc.left_points
-                } else {
-                    &arc.right_points
-                };
-                let Some(surface) = data.get(key).and_then(|face| face.surface.as_ref()) else {
-                    return false;
-                };
-                [points.first(), points.last()]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|uv| surface_point(surface, *uv))
-                    .any(|end| distance(end, point3(model)) <= tau_in)
-            })
+            [arc.pair.0, arc.pair.1]
+                .iter()
+                .enumerate()
+                .any(|(side, key)| {
+                    if *key != pair.0 && *key != pair.1 {
+                        return false;
+                    }
+                    let points = if side == 0 {
+                        &arc.left_points
+                    } else {
+                        &arc.right_points
+                    };
+                    let Some(surface) = data.get(key).and_then(|face| face.surface.as_ref()) else {
+                        return false;
+                    };
+                    [points.first(), points.last()]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|uv| surface_point(surface, *uv))
+                        .any(|end| distance(end, point3(model)) <= tau_in)
+                })
         });
         if covered {
             crate::boolean::witness::event("trace", "failed_start_covered"); // @witness(trace.failed_start_covered)
@@ -2320,10 +2403,26 @@ mod tests {
         use truck_geometry::prelude::{BSplineSurface, KnotVec};
         let knots = (KnotVec::bezier_knot(3), KnotVec::bezier_knot(2));
         let control = vec![
-            vec![Vector4::new(0.0, 0.0, 1.0, 1.0), Vector4::new(1.0, -2.0, 2.0, 2.0), Vector4::new(1.0, 0.0, 1.0, 1.0)],
-            vec![Vector4::new(0.0, 2.0, 2.0, 2.0), Vector4::new(2.0, 4.0, 4.0, 4.0), Vector4::new(2.0, 2.0, 2.0, 2.0)],
-            vec![Vector4::new(0.0, 4.0, 2.0, 2.0), Vector4::new(2.0, 8.0, 4.0, 4.0), Vector4::new(2.0, 4.0, 2.0, 2.0)],
-            vec![Vector4::new(0.0, 3.0, 1.0, 1.0), Vector4::new(1.0, 7.0, 2.0, 2.0), Vector4::new(1.0, 3.0, 1.0, 1.0)],
+            vec![
+                Vector4::new(0.0, 0.0, 1.0, 1.0),
+                Vector4::new(1.0, -2.0, 2.0, 2.0),
+                Vector4::new(1.0, 0.0, 1.0, 1.0),
+            ],
+            vec![
+                Vector4::new(0.0, 2.0, 2.0, 2.0),
+                Vector4::new(2.0, 4.0, 4.0, 4.0),
+                Vector4::new(2.0, 2.0, 2.0, 2.0),
+            ],
+            vec![
+                Vector4::new(0.0, 4.0, 2.0, 2.0),
+                Vector4::new(2.0, 8.0, 4.0, 4.0),
+                Vector4::new(2.0, 4.0, 2.0, 2.0),
+            ],
+            vec![
+                Vector4::new(0.0, 3.0, 1.0, 1.0),
+                Vector4::new(1.0, 7.0, 2.0, 2.0),
+                Vector4::new(1.0, 3.0, 1.0, 1.0),
+            ],
         ];
         let curved = NurbsSurface::new(BSplineSurface::new(knots, control));
         for surface in [curved, plane_surface()] {

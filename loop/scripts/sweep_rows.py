@@ -136,14 +136,30 @@ def summarize(tag_dir: Path, machine_note: str) -> None:
         f"Machine: {machine_note}", "", "| rows | result |", "|---|---|",
     ]
     lines += [f"| {len(rows)} | {key} |" for key, rows in ordered]
-    lines += ["", "| row | outcome | wall s | faces | volume |", "|---|---|---|---|---|"]
+    lines += ["", "| row | outcome | wall s | faces | pieces | volume |", "|---|---|---|---|---|---|"]
     for record in records:
         result = record.get("result") or {}
         wall = record.get("wall_seconds", record.get("process_wall_s"))
         lines.append(
             f"| {record['row']} | {record['outcome']} | {wall:.1f} | "
-            f"{result.get('faces', '')} | {result.get('faceted_volume', '')} |"
+            f"{result.get('faces', '')} | {result.get('components', '')} | "
+            f"{result.get('faceted_volume', '')} |"
         )
+    # A result whose piece count differs from the expectation is flagged:
+    # the R6 gate accepts several closed pieces, so an extra one (a stray
+    # bubble, an unmerged body) is only visible here. Rows not listed are
+    # expected to be one piece.
+    expected_pieces = {"f1/loft_cut_pair": 2}
+    flagged = [
+        f"| {record['row']} | {(record.get('result') or {}).get('components')} | "
+        f"{expected_pieces.get(record['row'], 1)} |"
+        for record in records
+        if record["outcome"] == "constructed"
+        and (record.get("result") or {}).get("components") is not None
+        and (record.get("result") or {}).get("components") != expected_pieces.get(record["row"], 1)
+    ]
+    if flagged:
+        lines += ["", "**Unexpected piece counts**", "", "| row | pieces | expected |", "|---|---|---|"] + flagged
     (tag_dir / "SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
