@@ -174,6 +174,10 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
                 .collect::<Vec<_>>()
                 .join(" ")
         );
+        eprintln!(
+            "TIMING R2.certify_profile {}",
+            super::nary::carrier_bspline::certify_profile::line()
+        );
     }
     let solved: Vec<Option<PairOutcome>> = solved.into_iter().map(|(outcome, _)| outcome).collect();
     for (&(left_ref, right_ref), outcome) in candidates.iter().zip(solved) {

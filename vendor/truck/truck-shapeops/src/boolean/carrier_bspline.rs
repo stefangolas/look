@@ -1777,6 +1777,14 @@ const SEPARATION_BUDGET: usize = 512;
 /// `false` means "not proven", never "touching". The `tau_in` margin keeps
 /// tolerance-coincident faces (glued neighbours) on the root search.
 fn subdivision_separates(left: &RationalPatch, right: &RationalPatch) -> bool {
+    subdivision_separates_within(left, right, SEPARATION_BUDGET)
+}
+
+/// The budget of the quick separation attempt made before the root search.
+const QUICK_SEPARATION_BUDGET: usize = 64;
+
+/// `subdivision_separates` with an explicit budget of examined sub-pairs.
+fn subdivision_separates_within(left: &RationalPatch, right: &RationalPatch, budget: usize) -> bool {
     type Cell = ([f64; 2], [f64; 2]);
     let margin = truck_epistemics::Policy::default_construction().tau_in;
     let whole: Cell = ([0.0, 1.0], [0.0, 1.0]);
@@ -1784,7 +1792,7 @@ fn subdivision_separates(left: &RationalPatch, right: &RationalPatch) -> bool {
     let mut examined = 0usize;
     while let Some((left_cell, right_cell)) = stack.pop() {
         examined += 1;
-        if examined > SEPARATION_BUDGET {
+        if examined > budget {
             return false;
         }
         let Some(left_net) = left.interval_euclidean_points(left_cell.0, left_cell.1) else {
@@ -1905,6 +1913,41 @@ fn project(net: &[[Iv; 3]], direction: [f64; 3]) -> Option<Iv> {
     (low <= high).then_some([low, high])
 }
 
+/// Profiling accumulators for `certify_intersection` (nanoseconds / counts),
+/// printed by contact.rs under LOOK_STAGE_TIMING.
+pub(crate) mod certify_profile {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    pub static NEWTON_NS: AtomicU64 = AtomicU64::new(0);
+    pub static VERIFY_NS: AtomicU64 = AtomicU64::new(0);
+    pub static UPGRADE_NS: AtomicU64 = AtomicU64::new(0);
+    pub static NEWTON_RUNS: AtomicU64 = AtomicU64::new(0);
+    pub static CANDIDATES: AtomicU64 = AtomicU64::new(0);
+    pub static VERIFIED: AtomicU64 = AtomicU64::new(0);
+    pub static ACCEPTED: AtomicU64 = AtomicU64::new(0);
+    pub static SEPARATE_NS: AtomicU64 = AtomicU64::new(0);
+    pub static SEPARATE_FAILED_NS: AtomicU64 = AtomicU64::new(0);
+    pub static PATCH_NS: AtomicU64 = AtomicU64::new(0);
+    pub fn add(counter: &AtomicU64, value: u64) {
+        counter.fetch_add(value, Ordering::Relaxed);
+    }
+    pub fn line() -> String {
+        let get = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        format!(
+            "separate_s={:.3} (unproven {:.3}) patch_s={:.3} newton_s={:.3} verify_s={:.3} upgrade_s={:.3} newton_runs={} candidates={} verified={} accepted={}",
+            get(&SEPARATE_NS) as f64 * 1e-9,
+            get(&SEPARATE_FAILED_NS) as f64 * 1e-9,
+            get(&PATCH_NS) as f64 * 1e-9,
+            get(&NEWTON_NS) as f64 * 1e-9,
+            get(&VERIFY_NS) as f64 * 1e-9,
+            get(&UPGRADE_NS) as f64 * 1e-9,
+            get(&NEWTON_RUNS),
+            get(&CANDIDATES),
+            get(&VERIFIED),
+            get(&ACCEPTED)
+        )
+    }
+}
+
 /// Certifies the transverse contact between two seam patches.
 fn certify_intersection(
     left: &RationalPatch,
@@ -1923,9 +1966,18 @@ fn certify_intersection(
     // subdivision costs a few hundred hull evaluations; the root search below
     // costs 540 Newton runs and, for a non-contacting pair, finds nothing and
     // leaves it Unresolved.
-    let separated = subdivision_separates(left, right);
-    crate::boolean::witness::event_if("r2", "subdivision_separates", separated); // @witness(r2.subdivision_separates)
-    if separated {
+    //
+    // Order (same verdict as "full proof, then search", cheaper): a quick
+    // proof with a small budget; then the root search; the full-budget proof
+    // only when the search found nothing. A verified root is a real contact,
+    // so a pair with one can never be proven apart: skipping the full proof
+    // for it changes no verdict, and the full proof still decides every pair
+    // the search leaves empty.
+    let separate_started = std::time::Instant::now();
+    let quick = subdivision_separates_within(left, right, QUICK_SEPARATION_BUDGET);
+    certify_profile::add(&certify_profile::SEPARATE_NS, separate_started.elapsed().as_nanos() as u64);
+    if quick {
+        crate::boolean::witness::event_if("r2", "subdivision_separates", true); // @witness(r2.subdivision_separates)
         return Ok(CertifiedTraceChain::from_charts(Vec::new()));
     }
     let mut accepted: Vec<VerifiedRoot> = Vec::new();
@@ -1935,18 +1987,25 @@ fn certify_intersection(
                 for seed_v in [0.2, 0.5, 0.8] {
                     for seed_s in [0.2, 0.5, 0.8] {
                         let seed = [seed_u, seed_v, seed_s];
-                        let Some(candidate) = newton_seed(left, right, fixed, fixed_value, seed)
-                        else {
+                        let newton_started = std::time::Instant::now();
+                        let candidate = newton_seed(left, right, fixed, fixed_value, seed);
+                        certify_profile::add(&certify_profile::NEWTON_NS, newton_started.elapsed().as_nanos() as u64);
+                        certify_profile::add(&certify_profile::NEWTON_RUNS, 1);
+                        let Some(candidate) = candidate else {
                             continue;
                         };
-                        if let Some(verified) =
-                            verify_root(left, right, fixed, fixed_value, candidate)
-                        {
+                        certify_profile::add(&certify_profile::CANDIDATES, 1);
+                        let verify_started = std::time::Instant::now();
+                        let verified_root = verify_root(left, right, fixed, fixed_value, candidate);
+                        certify_profile::add(&certify_profile::VERIFY_NS, verify_started.elapsed().as_nanos() as u64);
+                        if let Some(verified) = verified_root {
+                            certify_profile::add(&certify_profile::VERIFIED, 1);
                             let duplicate = accepted.iter().any(|root| {
                                 root.chart.existence().center()
                                     == verified.chart.existence().center()
                             });
                             if !duplicate {
+                                certify_profile::add(&certify_profile::ACCEPTED, 1);
                                 accepted.push(verified);
                             }
                         }
@@ -1959,17 +2018,33 @@ fn certify_intersection(
         }
     }
     if accepted.is_empty() {
+        let separate_started = std::time::Instant::now();
+        let separated = subdivision_separates(left, right);
+        let separate_ns = separate_started.elapsed().as_nanos() as u64;
+        certify_profile::add(&certify_profile::SEPARATE_NS, separate_ns);
+        if !separated {
+            certify_profile::add(&certify_profile::SEPARATE_FAILED_NS, separate_ns);
+        }
+        crate::boolean::witness::event_if("r2", "subdivision_separates", separated); // @witness(r2.subdivision_separates)
+        if separated {
+            return Ok(CertifiedTraceChain::from_charts(Vec::new()));
+        }
         return Err(uncertifiable(
             RefusalKind::Conditioning,
             Backing::Inconclusive,
             "no transverse contact could be certified within the search budget",
         ));
+    } else {
+        crate::boolean::witness::event_if("r2", "subdivision_separates", false); // @witness(r2.subdivision_separates)
     }
     let mut charts = Vec::with_capacity(accepted.len());
     let mut enclosures = Vec::with_capacity(accepted.len());
     let mut graphs = Vec::new();
     for (chart_index, verified) in accepted.into_iter().enumerate() {
-        if let Some(cell) = upgrade_cell(left, right, &verified, chart_index) {
+        let upgrade_started = std::time::Instant::now();
+        let upgraded = upgrade_cell(left, right, &verified, chart_index);
+        certify_profile::add(&certify_profile::UPGRADE_NS, upgrade_started.elapsed().as_nanos() as u64);
+        if let Some(cell) = upgraded {
             graphs.push(cell);
         }
         charts.push(verified.chart);
@@ -2026,6 +2101,7 @@ impl Carrier for BSplineCarrier {
                 "the right face's leaf is outside the input slice",
             ));
         };
+        let patch_started = std::time::Instant::now();
         let left = match seam_patch(left_leaf, pair.left()) {
             Ok(patch) => patch,
             Err(cause) => return ClaimVerdict::Uncertifiable(cause),
@@ -2034,6 +2110,7 @@ impl Carrier for BSplineCarrier {
             Ok(patch) => patch,
             Err(cause) => return ClaimVerdict::Uncertifiable(cause),
         };
+        certify_profile::add(&certify_profile::PATCH_NS, patch_started.elapsed().as_nanos() as u64);
         match certify_intersection(&left, &right) {
             Ok(chain) if chain.is_empty() => ClaimVerdict::Refuted(TraceFailure::new(
                 CARRIER_LINK,
