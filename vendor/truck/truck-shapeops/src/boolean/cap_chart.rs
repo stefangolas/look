@@ -171,7 +171,7 @@ pub fn triangle_chart(
 /// chord `a -> c`.
 fn ruled_chart(
     a: [f64; 3],
-    b: [f64; 3],
+    _b: [f64; 3],
     c: [f64; 3],
     edge_controls: &[[f64; 3]],
     edge_weights: &[f64],
@@ -225,9 +225,9 @@ fn ruled_chart(
 /// The three-edge chart: every loop edge is carried by the patch, so every cap
 /// rim edge follows the same authored curve as the band on its other side.
 fn balanced_chart(
-    a: [f64; 3],
-    b: [f64; 3],
-    c: [f64; 3],
+    _a: [f64; 3],
+    _b: [f64; 3],
+    _c: [f64; 3],
     ab: &EdgeCurve,
     bc: &EdgeCurve,
     ca: &EdgeCurve,
