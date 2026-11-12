@@ -284,6 +284,9 @@ pub struct DcelFace {
     pub signature: u8,
     /// The 4D preimage rows naming this 2D cell.
     pub preimages: Vec<usize>,
+    /// Inner boundary cycles: closed arc rings lying inside this face that
+    /// touch neither its outer cycle nor the domain boundary (a hole).
+    pub holes: Vec<Vec<usize>>,
 }
 
 /// The planar half-edge DCEL.
@@ -446,7 +449,10 @@ impl FaceArrangementCertificate {
         }
         for face in self.dcel.faces.iter().filter(|face| face.bounded) {
             let polygon = cycle_points(&face.cycle, &self.dcel.vertices);
-            if point_in_polygon(point, &polygon) {
+            let in_hole = face.holes.iter().any(|hole| {
+                point_in_polygon(point, &cycle_points(hole, &self.dcel.vertices))
+            });
+            if point_in_polygon(point, &polygon) && !in_hole {
                 return PointClassification::Certified {
                     signature: face.signature,
                 };
@@ -835,6 +841,7 @@ pub fn lift_regular_leaves(
         if face.cycle.len() < 3 {
             continue;
         }
+        crate::boolean::witness::event_if("dcel", "certified_face_with_holes", !face.holes.is_empty()); // @witness(dcel.certified_face_with_holes)
         let mut vertices = Vec::with_capacity(face.cycle.len());
         let mut trim = Vec::with_capacity(face.cycle.len());
         let mut valid = true;
@@ -979,44 +986,52 @@ pub fn lift_float_leaves(
         if !dcel_face.bounded || dcel_face.cycle.len() < 3 {
             continue;
         }
-        let mut vertices = Vec::with_capacity(dcel_face.cycle.len());
-        let mut trim = Vec::with_capacity(dcel_face.cycle.len());
+        // The outer cycle, then each hole cycle, each a closed loop of the cell.
+        let cycles: Vec<&Vec<usize>> =
+            std::iter::once(&dcel_face.cycle).chain(dcel_face.holes.iter()).collect();
+        let total: usize = cycles.iter().map(|cycle| cycle.len()).sum();
+        let mut vertices = Vec::with_capacity(total);
+        let mut trim = Vec::with_capacity(total);
+        let mut loop_ranges: Vec<std::ops::Range<usize>> = Vec::with_capacity(cycles.len());
         let mut valid = true;
-        for (position, &vertex) in dcel_face.cycle.iter().enumerate() {
-            let Some(uv) = certificate.dcel.vertices.get(vertex).copied() else {
-                valid = false;
+        for cycle in &cycles {
+            let begin = vertices.len();
+            for (position, &vertex) in cycle.iter().enumerate() {
+                let Some(uv) = certificate.dcel.vertices.get(vertex).copied() else {
+                    valid = false;
+                    break;
+                };
+                let Ok(point) = patch.eval(uv[0], uv[1]) else {
+                    valid = false;
+                    break;
+                };
+                vertices.push(point);
+                let Some(to) = cycle.get((position + 1) % cycle.len()).copied() else {
+                    valid = false;
+                    break;
+                };
+                let Some(to_uv) = certificate.dcel.vertices.get(to).copied() else {
+                    valid = false;
+                    break;
+                };
+                let Some(edge) = dcel_edge_between(&certificate.dcel, vertex, to) else {
+                    valid = false;
+                    break;
+                };
+                trim.push(TrimProvenance {
+                    dcel_edge: edge,
+                    from: vertex,
+                    to,
+                    from_uv: uv,
+                    to_uv,
+                });
+            }
+            if !valid {
                 break;
-            };
-            let Ok(point) = patch.eval(uv[0], uv[1]) else {
-                valid = false;
-                break;
-            };
-            vertices.push(point);
-            let Some(to) = dcel_face
-                .cycle
-                .get((position + 1) % dcel_face.cycle.len())
-                .copied()
-            else {
-                valid = false;
-                break;
-            };
-            let Some(to_uv) = certificate.dcel.vertices.get(to).copied() else {
-                valid = false;
-                break;
-            };
-            let Some(edge) = dcel_edge_between(&certificate.dcel, vertex, to) else {
-                valid = false;
-                break;
-            };
-            trim.push(TrimProvenance {
-                dcel_edge: edge,
-                from: vertex,
-                to,
-                from_uv: uv,
-                to_uv,
-            });
+            }
+            loop_ranges.push(begin..vertices.len());
         }
-        if !valid || trim.len() != dcel_face.cycle.len() {
+        if !valid || trim.len() != total {
             continue;
         }
         let mut float_edge = false;
@@ -1070,10 +1085,17 @@ pub fn lift_float_leaves(
             .iter()
             .enumerate()
             .filter_map(|(position, entry)| {
+                let range = loop_ranges.iter().find(|range| range.contains(&position))?;
+                let next = if position + 1 == range.end {
+                    range.start
+                } else {
+                    position + 1
+                };
                 let from = ids.get(position)?;
-                let to = ids.get((position + 1) % trim.len())?;
+                let to = ids.get(next)?;
                 let dcel_edge = certificate.dcel.edges.get(entry.dcel_edge);
                 let trace = dcel_edge.is_some_and(|edge| edge.arc.is_some());
+                let cut = dcel_edge.is_some_and(|edge| edge.arc.is_none() && edge.segment == CUT_SEGMENT);
                 let arc_partner = dcel_edge
                     .and_then(|edge| edge.arc)
                     .and_then(|arc| certificate.arc_partners.get(arc).copied().flatten());
@@ -1084,6 +1106,8 @@ pub fn lift_float_leaves(
                     *to,
                     if trace {
                         CellSegmentSource::Trace
+                    } else if cut {
+                        CellSegmentSource::Cut
                     } else {
                         CellSegmentSource::FaceBoundary
                     },
@@ -1107,7 +1131,7 @@ pub fn lift_float_leaves(
         if segments.len() != trim.len() {
             continue;
         }
-        let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
+        let loops: Vec<Vec<usize>> = loop_ranges.iter().map(|range| range.clone().collect()).collect();
         let Some(chart) = clip_chart(&patch, dcel_face.seed, &vertices) else { // @allow(R2-silent-loss): a failed clip leaves the DCEL face to its typed float residual, not a silent production decision
             continue;
         };
@@ -1117,7 +1141,12 @@ pub fn lift_float_leaves(
                 .iter()
                 .filter_map(|&index| certificate.dcel.vertices.get(index).copied())
                 .collect();
-            let measure = polygon_area(&polygon).abs();
+            let hole_area: f64 = dcel_face
+                .holes
+                .iter()
+                .map(|hole| polygon_area(&cycle_points(hole, &certificate.dcel.vertices)).abs())
+                .sum();
+            let measure = polygon_area(&polygon).abs() - hole_area;
             if !measure.is_finite() {
                 continue;
             }
@@ -2093,7 +2122,194 @@ struct HalfDart {
     next: usize,
 }
 
+/// Attaches every inner boundary cycle to the bounded face that contains it.
+///
+/// A closed arc ring that touches neither the domain boundary nor any other
+/// arc is its own connected component. Its outward cycle has non-positive
+/// area like the domain's outer cycle and was treated as unbounded, so the
+/// face around the ring had no hole loop: its region overlapped the ring's
+/// inside and every ring edge was used from one side only (ladder/16: the hoop
+/// stay's footprint is a closed ring inside skin face 2885; 55 one-sided
+/// edges). A non-positive cycle with no vertex on the domain boundary is such
+/// a hole. Each cycle's face lies to the left of its darts, so a point just
+/// left of one hole edge is inside the containing face; the hole is attached
+/// to the smallest bounded face whose outer cycle contains that point. A
+/// face seed that falls inside one of its holes moves to that probe point.
+fn attach_holes(faces: &mut [DcelFace], vertices: &[Point2], ring: &[Point2]) {
+    let mut attach: Vec<(usize, Vec<usize>, Point2)> = Vec::new();
+    for face in faces.iter() {
+        if face.bounded || face.cycle.len() < 3 {
+            continue;
+        }
+        // A dangling arc (a slit with free ends inside the face) gives a
+        // there-and-back cycle of zero area; it is not a hole. A ring's
+        // outward cycle encloses area.
+        let area = polygon_area(&cycle_points(&face.cycle, vertices));
+        let scale = ring_signed_area(ring).abs().max(f64::MIN_POSITIVE);
+        if area >= -1.0e-12 * scale { // H-3: dimensionless fraction of the domain area
+            continue;
+        }
+        let touches_domain = face.cycle.iter().any(|&vertex| {
+            vertices
+                .get(vertex)
+                .is_some_and(|uv| on_boundary(*uv, ring, POINT_TOL))
+        });
+        if touches_domain {
+            continue;
+        }
+        let (Some(&a), Some(&b)) = (face.cycle.first(), face.cycle.get(1)) else {
+            continue;
+        };
+        let (Some(pa), Some(pb)) = (vertices.get(a), vertices.get(b)) else {
+            continue;
+        };
+        // H-3: dimensionless offset, a millionth of the edge length.
+        let probe = [
+            0.5 * (pa[0] + pb[0]) - (pb[1] - pa[1]) * 1.0e-6,
+            0.5 * (pa[1] + pb[1]) + (pb[0] - pa[0]) * 1.0e-6,
+        ];
+        let mut best: Option<(usize, f64)> = None;
+        for (index, candidate) in faces.iter().enumerate() {
+            if !candidate.bounded {
+                continue;
+            }
+            let polygon = cycle_points(&candidate.cycle, vertices);
+            if !point_in_polygon(probe, &polygon) {
+                continue;
+            }
+            let area = polygon_area(&polygon);
+            if best.is_none_or(|(_, current)| area < current) {
+                best = Some((index, area));
+            }
+        }
+        match best {
+            Some((index, _)) => attach.push((index, face.cycle.clone(), probe)),
+            None => crate::boolean::witness::event("dcel", "hole_orphan"), // @witness(dcel.hole_orphan)
+        }
+    }
+    for (index, hole, probe) in attach {
+        let Some(face) = faces.get_mut(index) else { // @allow(R2-silent-loss): the index came from enumerating faces; the else is unreachable
+            continue;
+        };
+        let polygon = cycle_points(&hole, vertices);
+        if point_in_polygon(face.seed, &polygon) {
+            face.seed = probe;
+        }
+        face.holes.push(hole);
+        crate::boolean::witness::event("dcel", "hole_attached"); // @witness(dcel.hole_attached)
+    }
+}
+
+/// The segment marker of a hole cut (an arc-less, non-boundary DCEL edge).
+pub const CUT_SEGMENT: usize = usize::MAX - 1;
+
 fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2]) -> PlanarDcel {
+    let first = build_dcel_with(arcs, domain, boundary, &[]);
+    // A face with a hole is not a simple cell: R3 cells chain one loop and
+    // R6 assembles one loop per face. Two cuts from the hole ring to the
+    // face's outer cycle split it into two simple cells; the arrangement is
+    // rebuilt with the cuts as ordinary edges.
+    let mut cuts: Vec<RawSegment> = Vec::new();
+    for face in first.faces.iter().filter(|face| face.bounded) {
+        for hole in &face.holes {
+            match hole_cuts(&first, face, hole) {
+                Some([(a0, b0), (a1, b1)]) => {
+                    for (a, b) in [(a0, b0), (a1, b1)] {
+                        cuts.push(RawSegment {
+                            a,
+                            b,
+                            arc: None,
+                            segment: CUT_SEGMENT,
+                        });
+                    }
+                    crate::boolean::witness::event("dcel", "hole_cut"); // @witness(dcel.hole_cut)
+                }
+                None => crate::boolean::witness::event("dcel", "hole_cut_failed"), // @witness(dcel.hole_cut_failed)
+            }
+        }
+    }
+    if cuts.is_empty() {
+        return first;
+    }
+    let second = build_dcel_with(arcs, domain, boundary, &cuts);
+    crate::boolean::witness::event_if(
+        "dcel",
+        "hole_after_cut",
+        second.faces.iter().any(|face| !face.holes.is_empty()),
+    ); // @witness(dcel.hole_after_cut)
+    second
+}
+
+/// Two non-crossing cuts from a hole ring to its face's outer cycle, between
+/// existing vertices, that cross no arrangement edge and run inside the face.
+fn hole_cuts(dcel: &PlanarDcel, face: &DcelFace, hole: &[usize]) -> Option<[(Point2, Point2); 2]> {
+    let point = |index: usize| dcel.vertices.get(index).copied();
+    let outer_polygon = cycle_points(&face.cycle, &dcel.vertices);
+    let hole_polygon = cycle_points(hole, &dcel.vertices);
+    let mut outer: Vec<usize> = face.cycle.clone();
+    outer.sort_unstable();
+    outer.dedup();
+    let mut ring: Vec<usize> = hole.to_vec();
+    ring.sort_unstable();
+    ring.dedup();
+    let orient = |a: Point2, b: Point2, c: Point2| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let crosses = |a: Point2, b: Point2, c: Point2, d: Point2| {
+        let (o1, o2, o3, o4) = (orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b));
+        o1 * o2 < 0.0 && o3 * o4 < 0.0
+    };
+    let clear = |from: usize, to: usize, extra: Option<(usize, usize)>| -> bool {
+        let (Some(a), Some(b)) = (point(from), point(to)) else {
+            return false;
+        };
+        let middle = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+        if !point_in_polygon(middle, &outer_polygon) || point_in_polygon(middle, &hole_polygon) {
+            return false;
+        }
+        let edge_clear = dcel.edges.iter().all(|edge| {
+            if edge.from == from || edge.to == from || edge.from == to || edge.to == to {
+                return true;
+            }
+            match (point(edge.from), point(edge.to)) {
+                (Some(c), Some(d)) => !crosses(a, b, c, d),
+                _ => true,
+            }
+        });
+        let cut_clear = extra.is_none_or(|(c0, c1)| {
+            if c0 == from || c0 == to || c1 == from || c1 == to {
+                return false;
+            }
+            match (point(c0), point(c1)) {
+                (Some(c), Some(d)) => !crosses(a, b, c, d),
+                _ => false,
+            }
+        });
+        edge_clear && cut_clear
+    };
+    let mut candidates: Vec<(f64, usize, usize)> = Vec::new();
+    for &h in &ring {
+        for &o in &outer {
+            if ring.contains(&o) {
+                continue;
+            }
+            if let (Some(a), Some(b)) = (point(h), point(o)) {
+                candidates.push(((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2), h, o));
+            }
+        }
+    }
+    candidates.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)).then(left.2.cmp(&right.2)));
+    let &(_, h0, o0) = candidates.iter().find(|&&(_, h, o)| clear(h, o, None))?;
+    let &(_, h1, o1) = candidates
+        .iter()
+        .find(|&&(_, h, o)| h != h0 && o != o0 && clear(h, o, Some((h0, o0))))?;
+    Some([(point(h0)?, point(o0)?), (point(h1)?, point(o1)?)])
+}
+
+fn build_dcel_with(
+    arcs: &[ArcCertificate],
+    domain: [Point2; 2],
+    boundary: &[Point2],
+    cuts: &[RawSegment],
+) -> PlanarDcel {
     let mut segments: Vec<RawSegment> = Vec::new();
     let ring = boundary_ring(domain, boundary);
     let corner_count = ring.len();
@@ -2163,6 +2379,8 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2])
             }
         }
     }
+
+    segments.extend(cuts.iter().copied());
 
     let mut splits: Vec<Vec<(f64, Point2)>> = segments
         .iter()
@@ -2397,8 +2615,10 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2])
             bounded,
             signature: 0,
             preimages: Vec::new(),
+            holes: Vec::new(),
         });
     }
+    attach_holes(&mut faces, &vertices, &ring);
 
     let dcel_edges = edges
         .iter()
@@ -2886,6 +3106,32 @@ mod tests {
     /// two cells whose vertices are only the triangle's corners and the arc's
     /// two ends. On the unit box the same arc left a cell through the box
     /// corner `(0, 1)`, which is not a corner of the face.
+    #[test]
+    fn a_closed_ring_inside_the_face_is_cut_into_simple_cells() {
+        // H-3: unit fixture square ring in the unit square.
+        let ring = make_arc(0, vec![[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7], [0.3, 0.3]]);
+        let first = build_dcel_with(&[ring.clone()], [[0.0, 0.0], [1.0, 1.0]], &[], &[]);
+        let holed: Vec<&DcelFace> = first.faces.iter().filter(|face| !face.holes.is_empty()).collect();
+        assert_eq!(holed.len(), 1, "without cuts the face around the ring carries it as a hole");
+        let dcel = build_dcel(&[ring], [[0.0, 0.0], [1.0, 1.0]], &[]);
+        let bounded: Vec<&DcelFace> = dcel.faces.iter().filter(|face| face.bounded).collect();
+        assert!(bounded.iter().all(|face| face.holes.is_empty()), "no cell keeps a hole");
+        assert_eq!(bounded.len(), 3, "the inside and two halves of the annulus");
+        let area: f64 = bounded
+            .iter()
+            .map(|face| polygon_area(&cycle_points(&face.cycle, &dcel.vertices)))
+            .sum();
+        assert!((area - 1.0).abs() < 1.0e-12, "the cells tile the square, area {area}"); // H-3: unit square
+        let cuts = dcel.edges.iter().filter(|edge| edge.arc.is_none() && edge.segment == CUT_SEGMENT).count();
+        assert_eq!(cuts, 2, "two cut edges");
+        let ring_vertex = |v: Point2| [0.3, 0.7].contains(&v[0]) && [0.3, 0.7].contains(&v[1]);
+        let corner = |v: Point2| [0.0, 1.0].contains(&v[0]) && [0.0, 1.0].contains(&v[1]);
+        for edge in dcel.edges.iter().filter(|edge| edge.segment == CUT_SEGMENT) {
+            let (a, b) = (dcel.vertices[edge.from], dcel.vertices[edge.to]);
+            assert!((ring_vertex(a) && corner(b)) || (ring_vertex(b) && corner(a)), "a cut joins existing vertices");
+        }
+    }
+
     #[test]
     fn a_triangular_face_arrangement_uses_its_own_trim_not_the_box() {
         let triangle = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]; // H-3: unit fixture triangle

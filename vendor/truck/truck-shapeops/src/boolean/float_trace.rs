@@ -688,6 +688,9 @@ const AUTHORED_EDGE_UV_TOL: f64 = 1.0e-9; // H-3: parameter-space placement slac
 #[derive(Clone)]
 struct FaceData {
     surface: Option<truck_geometry::prelude::NurbsSurface<Vector4>>,
+    /// The surface evaluated once on truck's presearch grid (see
+    /// [`presearch_grid`]), filled on the first projection onto this face.
+    presearch: std::sync::OnceLock<Vec<(f64, f64, Point3)>>,
     trim: Option<FaceTrim>,
     /// The authored loop vertex indices, in loop order.
     loop_vertices: Vec<usize>,
@@ -726,12 +729,59 @@ impl FaceData {
 
     fn project(&self) -> impl Fn(Point3) -> Option<[f64; 2]> + '_ {
         move |point| {
-            self.surface
-                .as_ref()
-                .and_then(|surface| surface.search_nearest_parameter(point, None, 20))
+            let surface = self.surface.as_ref()?;
+            // Exactly `search_nearest_parameter(point, None, 20)`: truck's
+            // `None` hint runs `presearch` over the evaluation range at its
+            // fixed division and passes the winner to the same Newton call.
+            // The grid is evaluated once per face instead of once per
+            // projection (R3 seed finding: 139 s of ladder/15's 147 s).
+            let grid = self.presearch.get_or_init(|| presearch_grid(surface));
+            let hint = presearch_nearest(grid, point);
+            surface
+                .search_nearest_parameter(point, Some(hint), 20)
                 .map(|(u, v)| [u, v])
         }
     }
+}
+
+/// truck's `PRESEARCH_DIVISION` for surfaces (truck-geometry/src/lib.rs).
+const TRUCK_PRESEARCH_DIVISION: usize = 50;
+
+/// The points `truck_geotrait::algo::surface::presearch` evaluates, in its
+/// order: `i` over `0..=division`, then `j`, with the same parameter formula.
+fn presearch_grid(
+    surface: &truck_geometry::prelude::NurbsSurface<Vector4>,
+) -> Vec<(f64, f64, Point3)> {
+    use truck_geometry::prelude::{BoundedSurface, ParametricSurface};
+    let ((u0, u1), (v0, v1)) = surface.evaluation_range();
+    let division = TRUCK_PRESEARCH_DIVISION;
+    let mut grid = Vec::with_capacity((division + 1) * (division + 1));
+    for i in 0..=division {
+        for j in 0..=division {
+            let p = i as f64 / division as f64;
+            let q = j as f64 / division as f64;
+            let u = u0 * (1.0 - p) + u1 * p;
+            let v = v0 * (1.0 - q) + v1 * q;
+            grid.push((u, v, surface.subs(u, v)));
+        }
+    }
+    grid
+}
+
+/// truck's presearch selection over a cached grid: the first strict minimum
+/// of the squared distance, `(0, 0)` when none is finite.
+fn presearch_nearest(grid: &[(f64, f64, Point3)], point: Point3) -> (f64, f64) {
+    use truck_base::cgmath64::MetricSpace;
+    let mut res = (0.0, 0.0);
+    let mut min = f64::INFINITY;
+    for &(u, v, at) in grid {
+        let dist = at.distance2(point);
+        if dist < min {
+            min = dist;
+            res = (u, v);
+        }
+    }
+    res
 }
 
 fn bbox_meets(left: [[f64; 3]; 2], right: [[f64; 3]; 2], pad: f64) -> bool {
@@ -917,6 +967,7 @@ fn build_face(leaf: &LeafSolid, key: FaceKey) -> FaceData {
     };
     FaceData {
         surface,
+        presearch: std::sync::OnceLock::new(),
         trim,
         loop_vertices,
         loop_uv,
@@ -939,6 +990,7 @@ pub fn trace_operands(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> TraceOutcome {
+    let trace_started = std::time::Instant::now();
     let tau_in = truck_epistemics::Policy::default_construction().tau_in;
     let mut report = TraceReport {
         edge_samples: EDGE_SAMPLES,
@@ -1130,6 +1182,36 @@ pub fn trace_operands(
     // Edge–face roots -> seeds.
     let mut seeds: Vec<EdgeFaceSeed> = Vec::new();
     let mut seen_candidates: BTreeSet<(usize, FaceKey, usize)> = BTreeSet::new();
+    // The edge-face root solves are independent: solve every distinct
+    // candidate on worker threads, then consume them in candidate order.
+    let distinct: Vec<(usize, FaceKey)> = {
+        let mut seen: BTreeSet<(usize, FaceKey)> = BTreeSet::new();
+        candidate_pairs
+            .iter()
+            .copied()
+            .filter(|candidate| seen.insert(*candidate))
+            .collect()
+    };
+    let solved = crate::boolean::contact::par_map(&distinct, |&(edge_index, other_key)| {
+        let geom = geoms.get(edge_index)?;
+        let edge_surface = data.get(&geom.canonical)?.surface.as_ref()?;
+        let other_data = data.get(&other_key)?;
+        let other_surface = other_data.surface.as_ref()?;
+        Some(edge_face_roots(
+            edge_surface,
+            geom.from,
+            geom.to,
+            other_surface,
+            other_data.inside(),
+            other_data.project(),
+            tau_in,
+        ))
+    });
+    let mut solved_roots: BTreeMap<(usize, FaceKey), Vec<EdgeFaceRoot>> = distinct
+        .into_iter()
+        .zip(solved)
+        .filter_map(|(candidate, roots)| roots.map(|roots| (candidate, roots)))
+        .collect();
     for (edge_index, other_key) in candidate_pairs {
         if !seen_candidates.insert((edge_index, other_key, 0)) { // @allow(R2-silent-loss): the same (edge, other face) pair is solved once; this is a duplicate-input skip, not a dropped entity
             continue;
@@ -1149,15 +1231,8 @@ pub fn trace_operands(
             crate::boolean::witness::event("trace", "seed_other_surface_missing"); // @witness(trace.seed_other_surface_missing)
             continue;
         };
-        let roots = edge_face_roots(
-            edge_surface,
-            geom.from,
-            geom.to,
-            other_surface,
-            other_data.inside(),
-            other_data.project(),
-            tau_in,
-        );
+        let _ = (edge_surface, other_surface);
+        let roots = solved_roots.remove(&(edge_index, other_key)).unwrap_or_default(); // @allow(R2-semantic-default): every candidate that reaches here was solved above with the same inputs; the default is unreachable
         for (root_index, (tau, uv_other, model, _gap)) in roots.into_iter().enumerate() {
             let mut uv_incident = Vec::new();
             let mut edge_side_gap = 0.0_f64;
@@ -1290,6 +1365,8 @@ pub fn trace_operands(
         }
     }
 
+    crate::boolean::witness::stage_time("R3.trace.seeds", trace_started, &format!("seeds={}", seeds.len()));
+    let interior_started = std::time::Instant::now();
     // Group the boundary starts by canonical pair.
     let mut groups: BTreeMap<(FaceKey, FaceKey), Vec<PairStart>> = BTreeMap::new();
     for seed in &seeds {
@@ -1371,6 +1448,9 @@ pub fn trace_operands(
     }
     let mut closed_model_points: Vec<Vec<Point3>> = Vec::new();
     let mut deferred_starts: Vec<((FaceKey, FaceKey), [f64; 3])> = Vec::new();
+    crate::boolean::witness::stage_time("R3.trace.group_and_interior", interior_started, &format!("pairs={}", groups.len()));
+    let march_started = std::time::Instant::now();
+    let traced_pairs: Vec<(FaceKey, FaceKey)> = groups.keys().copied().collect();
     for (pair, starts) in groups {
         let offered = starts.len();
         outcome.report.starts += offered;
@@ -1662,6 +1742,102 @@ pub fn trace_operands(
             });
         }
     }
+    // A pair left with exactly two seeds that no non-degenerate arc of the
+    // pair uses gets the chord between them as its arc, when the chord's
+    // midpoint lies on both surfaces within tau_in. A curve this short is its
+    // own chord far inside tolerance; the marcher cannot take it when its
+    // first corrector fails (ladder/16: stay face 141 is a triangle carried as
+    // a quad with a collapsed edge, and the 0.006 mm curve where the skin
+    // plane x=-1980 cuts it, between seeds on its edges 74-76 and 74-77, was
+    // emitted only as a zero-length arc; the face then had no arc at all).
+    for pair in &traced_pairs {
+        let used: BTreeSet<SeedId> = outcome
+            .arcs
+            .iter()
+            .filter(|arc| arc.pair == *pair)
+            // An arc from a seed back to the same seed is degenerate (a point
+            // contact); its seed is not used by a curve.
+            .filter(|arc| arc.start.is_none() || arc.start != arc.end)
+            .flat_map(|arc| [arc.start, arc.end])
+            .flatten()
+            .collect();
+        let free: Vec<&EdgeFaceSeed> = seeds
+            .iter()
+            .filter(|seed| seed.uv_on(pair.0).is_some() && seed.uv_on(pair.1).is_some())
+            .filter(|seed| !used.contains(&seed.id))
+            .collect();
+        let chord_trace = std::env::var("LOOK_CHORD_TRACE").as_deref() == Ok("1");
+        if chord_trace && !free.is_empty() {
+            eprintln!(
+                "CHORD pair={:?} free={:?}",
+                pair,
+                free.iter().map(|seed| (seed.id.key(), seed.model)).collect::<Vec<_>>()
+            );
+        }
+        let [a, b] = free.as_slice() else {
+            crate::boolean::witness::event_if("trace", "chord_pair_odd", free.len() == 1 || free.len() > 2); // @witness(trace.chord_pair_odd)
+            continue;
+        };
+        let (Some(a0), Some(a1), Some(b0), Some(b1)) =
+            (a.uv_on(pair.0), a.uv_on(pair.1), b.uv_on(pair.0), b.uv_on(pair.1))
+        else {
+            continue;
+        };
+        // Two seeds at one point (an edge-edge crossing) are not a curve.
+        // H-3: dimensionless fraction of tau_in, far below any traced step.
+        if distance(point3(a.model), point3(b.model)) <= 1.0e-6 * tau_in {
+            crate::boolean::witness::event("trace", "chord_pair_coincident"); // @witness(trace.chord_pair_coincident)
+            continue;
+        }
+        let (Some(left), Some(right)) = (
+            data.get(&pair.0).and_then(|face| face.surface.as_ref()),
+            data.get(&pair.1).and_then(|face| face.surface.as_ref()),
+        ) else {
+            continue;
+        };
+        let middle = point3([
+            0.5 * (a.model[0] + b.model[0]),
+            0.5 * (a.model[1] + b.model[1]),
+            0.5 * (a.model[2] + b.model[2]),
+        ]);
+        let mid = |p: [f64; 2], q: [f64; 2]| [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])];
+        let gaps = (
+            surface_point(left, mid(a0, b0)).map(|point| distance(point, middle)),
+            surface_point(right, mid(a1, b1)).map(|point| distance(point, middle)),
+        );
+        let (Some(gap_left), Some(gap_right)) = gaps else {
+            continue;
+        };
+        crate::boolean::witness::margin("trace.chord_arc", gap_left.max(gap_right), tau_in); // @witness(trace.chord_arc)
+        if chord_trace {
+            eprintln!(
+                "CHORD pair={:?} gaps=({:.3e},{:.3e}) uv_left {:?}->{:?} uv_right {:?}->{:?}",
+                pair, gap_left, gap_right, a0, b0, a1, b1
+            );
+        }
+        if gap_left.max(gap_right) > tau_in {
+            crate::boolean::witness::event("trace", "chord_arc_refused"); // @witness(trace.chord_arc_refused)
+            continue;
+        }
+        crate::boolean::witness::event("trace", "chord_arc_added"); // @witness(trace.chord_arc_added)
+        outcome.per_face.entry(pair.0).or_default().push(vec![a0, b0]);
+        outcome.per_face.entry(pair.1).or_default().push(vec![a1, b1]);
+        outcome.report.arcs += 1;
+        outcome.arcs.push(TraceArc {
+            pair: *pair,
+            left_points: vec![a0, b0],
+            right_points: vec![a1, b1],
+            start: Some(a.id),
+            end: Some(b.id),
+            closed: false,
+            unmatched: false,
+            stop: "seed_chord",
+            eta: gap_left.max(gap_right),
+        });
+        // A face condemned only by the failed start of this pair is
+        // re-admitted below when the chord covers that start.
+    }
+    crate::boolean::witness::stage_time("R3.trace.march_and_chords", march_started, &format!("arcs={}", outcome.arcs.len()));
     for (pair, model) in deferred_starts {
         let covered = outcome.arcs.iter().any(|arc| {
             [arc.pair.0, arc.pair.1].iter().enumerate().any(|(side, key)| {
@@ -1877,6 +2053,7 @@ mod tests {
         let pentagon = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 0.5], [0.0, 1.0]];
         let data = FaceData {
             surface: Some(plane_surface()),
+            presearch: std::sync::OnceLock::new(),
             trim: Some(FaceTrim {
                 polygon: pentagon.clone(),
             }),
@@ -2133,6 +2310,54 @@ mod tests {
             let left = bowl.subs(point.uv0[0], point.uv0[1]);
             let right = plane.subs(point.uv1[0], point.uv1[1]);
             assert!(distance(left, right) <= 1.0e-9);
+        }
+    }
+    /// The cached presearch projection is bit-identical to truck's
+    /// `search_nearest_parameter(point, None, 20)` on a curved rational patch
+    /// and on a plane, over points on, off and beyond the surface.
+    #[test]
+    fn the_cached_presearch_projection_matches_truck_exactly() {
+        use truck_geometry::prelude::{BSplineSurface, KnotVec};
+        let knots = (KnotVec::bezier_knot(3), KnotVec::bezier_knot(2));
+        let control = vec![
+            vec![Vector4::new(0.0, 0.0, 1.0, 1.0), Vector4::new(1.0, -2.0, 2.0, 2.0), Vector4::new(1.0, 0.0, 1.0, 1.0)],
+            vec![Vector4::new(0.0, 2.0, 2.0, 2.0), Vector4::new(2.0, 4.0, 4.0, 4.0), Vector4::new(2.0, 2.0, 2.0, 2.0)],
+            vec![Vector4::new(0.0, 4.0, 2.0, 2.0), Vector4::new(2.0, 8.0, 4.0, 4.0), Vector4::new(2.0, 4.0, 2.0, 2.0)],
+            vec![Vector4::new(0.0, 3.0, 1.0, 1.0), Vector4::new(1.0, 7.0, 2.0, 2.0), Vector4::new(1.0, 3.0, 1.0, 1.0)],
+        ];
+        let curved = NurbsSurface::new(BSplineSurface::new(knots, control));
+        for surface in [curved, plane_surface()] {
+            let data = FaceData {
+                surface: Some(surface.clone()),
+                presearch: std::sync::OnceLock::new(),
+                trim: None,
+                loop_vertices: Vec::new(),
+                loop_uv: Vec::new(),
+            };
+            let project = data.project();
+            let mut checked = 0usize;
+            for i in 0..=12 {
+                for j in 0..=12 {
+                    for lift in [-0.7, 0.0, 0.3, 2.5] {
+                        let point = Point3::new(
+                            -0.5 + 0.25 * i as f64,
+                            -1.0 + 0.8 * j as f64,
+                            lift + 0.1 * (i * j) as f64,
+                        );
+                        let ours = project(point);
+                        let truck = surface
+                            .search_nearest_parameter(point, None, 20)
+                            .map(|(u, v)| [u, v]);
+                        assert_eq!(
+                            ours.map(|uv| [uv[0].to_bits(), uv[1].to_bits()]),
+                            truck.map(|uv| [uv[0].to_bits(), uv[1].to_bits()]),
+                            "point {point:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+            assert_eq!(checked, 13 * 13 * 4);
         }
     }
 }

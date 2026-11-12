@@ -4648,6 +4648,7 @@ fn gm4_source_label(source: CellSegmentSource) -> &'static str {
     match source {
         CellSegmentSource::Trace => "trace",
         CellSegmentSource::FaceBoundary => "face_boundary",
+        CellSegmentSource::Cut => "cut",
     }
 }
 

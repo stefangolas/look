@@ -1946,6 +1946,9 @@ pub enum CellSegmentSource {
     Trace,
     /// An authored face-boundary segment.
     FaceBoundary,
+    /// A cut inside one face that splits a cell with a hole into two simple
+    /// cells. Same side on both sides (no bit flips), no producing pair.
+    Cut,
 }
 
 /// One directed boundary segment of a certified regular leaf. The endpoints

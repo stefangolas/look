@@ -231,3 +231,11 @@ mod tests {
         assert!(!line.contains("wit_unit_reset"));
     }
 }
+
+/// Prints one sub-stage wall time when `LOOK_STAGE_TIMING=1` (diagnostic
+/// only; quick-profile timings are ratios, not performance numbers).
+pub fn stage_time(label: &str, started: std::time::Instant, detail: &str) {
+    if std::env::var("LOOK_STAGE_TIMING").as_deref() == Ok("1") {
+        eprintln!("TIMING {label} {:.3}s {detail}", started.elapsed().as_secs_f64());
+    }
+}

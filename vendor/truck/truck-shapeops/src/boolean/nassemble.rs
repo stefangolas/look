@@ -482,6 +482,7 @@ pub fn realize_survey(
         let source = match pair.source {
             CellSegmentSource::Trace => "arc",
             CellSegmentSource::FaceBoundary => "edge",
+            CellSegmentSource::Cut => "cut",
         };
         survey.adjacency.push(SurveyAdjacency {
             left: pair.left,

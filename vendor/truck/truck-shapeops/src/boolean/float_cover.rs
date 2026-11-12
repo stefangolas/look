@@ -3106,7 +3106,10 @@ pub fn float_cover(
 
     // The complete-start-set trace: edge–face seeds first, then arcs between
     // them glued by identity. No mesh SSI, no proximity joins.
+    let cover_started = std::time::Instant::now();
     let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
+    super::witness::stage_time("R3.cover.trace_total", cover_started, "");
+    let arcs_started = std::time::Instant::now();
     report.seeds = trace.report.seeds;
     report.degree_hist = trace.report.degree_hist.clone();
     report.broadphase_misses = trace.report.broadphase_misses;
@@ -3196,6 +3199,8 @@ pub fn float_cover(
     // Keep certified arcs where the certified path carries them. They are used
     // for a face the trace did not reach, and every endpoint is checked
     // against the edge–face seeds (a disagreement is a finding, not a repair).
+    super::witness::stage_time("R3.cover.arcs_to_faces", arcs_started, "");
+    let fallback_started = std::time::Instant::now();
     let mut raw_arcs: BTreeMap<(usize, u32), Vec<RawArc>> = BTreeMap::new();
     let mut next_run = 0usize;
     let mut pair_records = Vec::new();
@@ -3354,6 +3359,8 @@ pub fn float_cover(
         }
     }
 
+    super::witness::stage_time("R3.cover.fallback", fallback_started, "");
+    let faces_started = std::time::Instant::now();
     let mut faces = Vec::with_capacity(crossed.len());
     for &(leaf, face) in &crossed {
         let key = (leaf, face);
@@ -3568,6 +3575,7 @@ pub fn float_cover(
                                 continue;
                             }
                             let mut key = dcel_face.cycle.clone();
+                            key.extend(dcel_face.holes.iter().flatten().copied());
                             key.sort_unstable();
                             key.dedup();
                             if let Ok(seed) = patch.eval(dcel_face.seed[0], dcel_face.seed[1]) {
@@ -3744,6 +3752,7 @@ pub fn float_cover(
         }
     }
 
+    super::witness::stage_time("R3.cover.face_arrangements", faces_started, &format!("faces={}", faces.len()));
     let mut areas: Vec<f64> = faces
         .iter()
         .flat_map(|face| face.leaves.iter())
@@ -5179,6 +5188,7 @@ fn cell_label(source: CellSegmentSource) -> &'static str {
     match source {
         CellSegmentSource::Trace => "trace",
         CellSegmentSource::FaceBoundary => "face_boundary",
+        CellSegmentSource::Cut => "cut",
     }
 }
 

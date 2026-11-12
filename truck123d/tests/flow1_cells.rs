@@ -4804,6 +4804,82 @@ fn pair1_census() {
             }
         }
     }
+    // PAIR1_SEEDS_NEAR=leaf:vertex[,leaf:vertex] prints that authored vertex
+    // and every trace seed within 1e-3 of it.
+    if let (Ok(spec), Some(trace)) = (std::env::var("PAIR1_SEEDS_NEAR"), trace) {
+        for item in spec.split(',') {
+            let mut parts = item.split(':');
+            let (Some(Ok(leaf)), Some(Ok(vertex))) = (
+                parts.next().map(str::parse::<usize>),
+                parts.next().map(str::parse::<usize>),
+            ) else {
+                continue;
+            };
+            let Some(point) = run
+                .leaves
+                .get(leaf)
+                .and_then(|solid| solid.boundary().vertices().get(vertex).copied())
+            else {
+                continue;
+            };
+            eprintln!("PAIR-1 vertex L{leaf}v{vertex} at {point:?}");
+            for seed in &trace.seeds {
+                let d = ((seed.model[0] - point[0]).powi(2)
+                    + (seed.model[1] - point[1]).powi(2)
+                    + (seed.model[2] - point[2]).powi(2))
+                .sqrt();
+                if d <= 1.0e-3 {
+                    eprintln!(
+                        "PAIR-1 seed near L{leaf}v{vertex} d={d:.3e} id=({},{},{},{},{},{}) tau={:.6e} faces={:?} other={:?}",
+                        seed.id.edge_leaf,
+                        seed.id.edge_lo,
+                        seed.id.edge_hi,
+                        seed.id.other_leaf,
+                        seed.id.other_face,
+                        seed.id.root,
+                        seed.tau,
+                        seed.uv_incident.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+                        (seed.id.other_leaf, seed.id.other_face)
+                    );
+                }
+            }
+        }
+    }
+    // PAIR1_SEED_EDGES=leaf:v,v,v prints every seed on an edge of that leaf
+    // between two of the listed vertices, and PAIR1_SEED_INDEX=i,j prints
+    // seeds by index (a shared seed id's low bits are its root index).
+    if let (Ok(spec), Some(trace)) = (std::env::var("PAIR1_SEED_EDGES"), trace) {
+        let mut parts = spec.split(':');
+        if let (Some(Ok(leaf)), Some(list)) = (parts.next().map(str::parse::<usize>), parts.next()) {
+            let wanted: Vec<usize> = list.split(',').filter_map(|v| v.parse().ok()).collect();
+            for (index, seed) in trace.seeds.iter().enumerate() {
+                if seed.id.edge_leaf == leaf
+                    && wanted.contains(&seed.id.edge_lo)
+                    && wanted.contains(&seed.id.edge_hi)
+                {
+                    eprintln!(
+                        "PAIR-1 seed edge #{index} id=({},{},{},{},{},{}) tau={:.9e} model={:?} faces={:?}",
+                        seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi, seed.id.other_leaf,
+                        seed.id.other_face, seed.id.root, seed.tau, seed.model,
+                        seed.uv_incident.iter().map(|(key, uv)| (*key, *uv)).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+    if let (Ok(spec), Some(trace)) = (std::env::var("PAIR1_SEED_INDEX"), trace) {
+        for index in spec.split(',').filter_map(|v| v.parse::<usize>().ok()) {
+            if let Some(seed) = trace.seeds.get(index) {
+                eprintln!(
+                    "PAIR-1 seed index #{index} id=({},{},{},{},{},{}) tau={:.9e} model={:?} faces={:?} other_uv={:?}",
+                    seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi, seed.id.other_leaf,
+                    seed.id.other_face, seed.id.root, seed.tau, seed.model,
+                    seed.uv_incident.iter().map(|(key, uv)| (*key, *uv)).collect::<Vec<_>>(),
+                    seed.uv_other
+                );
+            }
+        }
+    }
     if let (Ok(spec), Some(trace)) = (std::env::var("PAIR1_ARC"), trace) {
         let wanted: Vec<usize> = spec.split(',').filter_map(|item| item.parse().ok()).collect();
         {

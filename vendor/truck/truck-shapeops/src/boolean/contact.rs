@@ -111,6 +111,9 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     let mut pairs: Vec<FacePairContact> = Vec::new();
     let mut incidence: Vec<FaceIncidencePair> = Vec::new();
     let mut bbox_missing: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let broadphase_started = std::time::Instant::now();
+    let mut solver_seconds = 0.0f64;
+    let mut candidates: Vec<(FaceRef, FaceRef)> = Vec::new();
     for (left_leaf, left) in leaves.iter().enumerate() {
         for (right_leaf, right) in leaves.iter().enumerate().skip(left_leaf + 1) {
             let left_faces = left.boundary().faces().len();
@@ -134,14 +137,34 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
                     }
                     let left_ref = FaceRef::new(left_leaf, left_face as u32);
                     let right_ref = FaceRef::new(right_leaf, right_face as u32);
-                    let incidence_pair = FaceIncidencePair::new(left_ref, right_ref);
-                    let outcome = pair_outcome(leaves, incidence_pair)?;
-                    pairs.push(FacePairContact::new(left_ref, right_ref, outcome));
-                    incidence.push(incidence_pair);
+                    candidates.push((left_ref, right_ref));
                 }
             }
         }
     }
+    // The certified pair solves are independent: run them on worker threads
+    // and consume the outcomes in the canonical order. A pair that errors is
+    // solved again here so the returned cause is the sequential one.
+    let solver_started = std::time::Instant::now();
+    let solved = par_map(&candidates, |&(left_ref, right_ref)| {
+        pair_outcome(leaves, FaceIncidencePair::new(left_ref, right_ref)).ok()
+    });
+    solver_seconds += solver_started.elapsed().as_secs_f64();
+    for (&(left_ref, right_ref), outcome) in candidates.iter().zip(solved) {
+        let incidence_pair = FaceIncidencePair::new(left_ref, right_ref);
+        let outcome = match outcome {
+            Some(outcome) => outcome,
+            None => pair_outcome(leaves, incidence_pair)?,
+        };
+        pairs.push(FacePairContact::new(left_ref, right_ref, outcome));
+        incidence.push(incidence_pair);
+    }
+
+    super::witness::stage_time(
+        "R2.broadphase_and_pairs",
+        broadphase_started,
+        &format!("pairs={} pair_solver_s={solver_seconds:.3}", pairs.len()),
+    );
 
     // L2: classify every authored face exactly once. A face crossed by a
     // certified or still-unresolved trace needs the clipped sub-region
@@ -1978,4 +2001,52 @@ mod tests {
             Err(ContactError::UnclassifiedCell { leaf: 0, face: 0 })
         );
     }
+}
+
+/// Maps `f` over `items` on scoped worker threads and returns the results in
+/// item order, exactly as `items.iter().map(f).collect()` would. Workers pull
+/// the next index from a shared counter (pairs differ widely in cost). The
+/// thread count is `LOOK_THREADS`, else the available parallelism capped at 8.
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::env::var("LOOK_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|count| count.get())
+                .unwrap_or(1)
+                .min(8)
+        })
+        .max(1);
+    if threads == 1 || items.len() < 2 {
+        return items.iter().map(&f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut indexed: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(items.len()))
+            .map(|_| {
+                let (next, f) = (&next, &f);
+                scope.spawn(move || {
+                    let mut out = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(item) = items.get(index) else {
+                            break;
+                        };
+                        out.push((index, f(item)));
+                    }
+                    out
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| match worker.join() {
+                Ok(out) => out,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    });
+    indexed.sort_by_key(|(index, _)| *index);
+    indexed.into_iter().map(|(_, result)| result).collect()
 }
