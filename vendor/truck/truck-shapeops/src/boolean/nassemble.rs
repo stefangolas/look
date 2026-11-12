@@ -87,6 +87,7 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         )));
     }
 
+    let weld_started = std::time::Instant::now();
     let mut indices: BTreeMap<(Option<usize>, u64), usize> = BTreeMap::new();
     let mut vertices: Vec<[f64; 3]> = Vec::new();
     let mut faces: Vec<(Vec<usize>, Vec<super::nary::CarrierClass>)> = Vec::new();
@@ -172,17 +173,25 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         ));
     }
 
+    super::witness::stage_time("R6.weld", weld_started, &format!("faces={}", faces.len()));
+    let parts_started = std::time::Instant::now();
     let Some(boundary) = LeafBoundary::from_parts(vertices, faces) else {
         return Err(assembly_error(
             "the kept fragments do not form a closed, consistently oriented boundary",
         ));
     };
-    if !homology_passes(&boundary) {
+    super::witness::stage_time("R6.from_parts", parts_started, "");
+    let gate_started = std::time::Instant::now();
+    let passes = homology_passes(&boundary);
+    super::witness::stage_time("R6.homology_gate", gate_started, "");
+    if !passes {
         return Err(assembly_error(
             "the assembled complex fails the chi/homology gate",
         ));
     }
+    let witness_started = std::time::Instant::now();
     let witness = assembly_witness(&boundary, &provenance);
+    super::witness::stage_time("R6.witness_hash", witness_started, "");
     Ok(Realized::from_assembly(witness, boundary, provenance))
 }
 
@@ -225,7 +234,10 @@ fn homology_passes(boundary: &LeafBoundary) -> bool {
         }
         shell.push(Face::new_unchecked(vec![Wire::from(wire_edges)], ()));
     }
-    crate::gates::homology::chi_homology_gate(&shell).is_ok()
+    let gate_started = std::time::Instant::now();
+    let verdict = crate::gates::homology::chi_homology_gate(&shell).is_ok();
+    super::witness::stage_time("R6.homology_gate.chi_homology", gate_started, "");
+    verdict
 }
 
 /// The stable FNV-1a witness of the assembled boundary and its provenance.
@@ -433,11 +445,9 @@ pub fn realize_survey(
             continue;
         };
         let signature = match row.and_then(|row| row.minus.as_ref().zip(row.plus.as_ref())) {
-            Some((minus, plus)) => format!(
-                "m={}/p={}",
-                bit_string(minus, bits),
-                bit_string(plus, bits)
-            ),
+            Some((minus, plus)) => {
+                format!("m={}/p={}", bit_string(minus, bits), bit_string(plus, bits))
+            }
             None => "uncertified".to_string(),
         };
         let side_minus = row
@@ -517,10 +527,11 @@ pub fn realize_survey(
                 if is_shared_identity(identity) {
                     if let Some(index) = ids.iter().position(|value| *value == identity) {
                         if let Some(vertex) = vertices.get(index) {
-                            id_coords
-                                .entry(identity)
-                                .or_default()
-                                .insert([vertex[0].to_bits(), vertex[1].to_bits(), vertex[2].to_bits()]);
+                            id_coords.entry(identity).or_default().insert([
+                                vertex[0].to_bits(),
+                                vertex[1].to_bits(),
+                                vertex[2].to_bits(),
+                            ]);
                         }
                     }
                 }
@@ -759,11 +770,7 @@ pub fn triangulate_loop(points: &[[f64; 3]]) -> Vec<[usize; 3]> {
             if contains {
                 continue;
             }
-            triangles.push(if reversed {
-                [i0, i2, i1]
-            } else {
-                [i0, i1, i2]
-            });
+            triangles.push(if reversed { [i0, i2, i1] } else { [i0, i1, i2] });
             indices.remove(position);
             clipped = true;
             break;
@@ -773,16 +780,11 @@ pub fn triangulate_loop(points: &[[f64; 3]]) -> Vec<[usize; 3]> {
         }
     }
     if indices.len() == 3 {
-        let (Some(&i0), Some(&i1), Some(&i2)) =
-            (indices.first(), indices.get(1), indices.get(2))
+        let (Some(&i0), Some(&i1), Some(&i2)) = (indices.first(), indices.get(1), indices.get(2))
         else {
             return triangles;
         };
-        triangles.push(if reversed {
-            [i0, i2, i1]
-        } else {
-            [i0, i1, i2]
-        });
+        triangles.push(if reversed { [i0, i2, i1] } else { [i0, i1, i2] });
     }
     triangles
 }

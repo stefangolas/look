@@ -1192,27 +1192,104 @@ pub fn trace_operands(
         });
     }
 
+    crate::boolean::witness::stage_time(
+        "R3.trace.seeds.edge_geometry",
+        trace_started,
+        &format!("edges={}", geoms.len()),
+    );
+    let candidates_started = std::time::Instant::now();
     // Other-operand face candidates, by edge/face box overlap.
     let mut candidate_pairs: Vec<(usize, FaceKey)> = Vec::new();
+    // Each partner leaf's face boxes once (face_bbox re-encloses the control
+    // net on every call), with the faces ordered by their low x so an edge
+    // only visits faces whose x-range can meet it. The candidates per
+    // (edge, leaf) are emitted in face order, exactly as the full scan did;
+    // a face without a box is still witnessed once per edge visit.
+    struct LeafBoxes {
+        boxes: Vec<Option<[[f64; 3]; 2]>>,
+        missing: usize,
+        by_low_x: Vec<(f64, usize)>,
+        widest_x: f64,
+    }
+    let mut leaf_boxes: BTreeMap<usize, LeafBoxes> = BTreeMap::new();
+    for partners in partner_leaves.values() {
+        for &partner_leaf in partners {
+            if leaf_boxes.contains_key(&partner_leaf) {
+                continue;
+            }
+            let Some(leaf) = leaves.get(partner_leaf) else {
+                continue;
+            };
+            let boxes: Vec<Option<[[f64; 3]; 2]>> = (0..leaf.boundary().faces().len())
+                .map(|face_index| leaf.boundary().face_bbox(face_index))
+                .collect();
+            let missing = boxes.iter().filter(|bbox| bbox.is_none()).count();
+            let mut by_low_x: Vec<(f64, usize)> = boxes
+                .iter()
+                .enumerate()
+                .filter_map(|(face_index, bbox)| bbox.map(|bbox| (bbox[0][0], face_index)))
+                .collect();
+            by_low_x.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
+            let widest_x = boxes
+                .iter()
+                .flatten()
+                .map(|bbox| bbox[1][0] - bbox[0][0])
+                .fold(0.0_f64, f64::max);
+            leaf_boxes.insert(
+                partner_leaf,
+                LeafBoxes {
+                    boxes,
+                    missing,
+                    by_low_x,
+                    widest_x,
+                },
+            );
+        }
+    }
+    let mut hits: Vec<usize> = Vec::new();
     for (index, geom) in geoms.iter().enumerate() {
         let Some(partners) = partner_leaves.get(&geom.leaf) else {
             continue;
         };
         for &partner_leaf in partners {
-            let Some(leaf) = leaves.get(partner_leaf) else {
+            let Some(cached) = leaf_boxes.get(&partner_leaf) else {
                 continue;
             };
-            for (face_index, _) in leaf.boundary().faces().iter().enumerate() {
-                let Some(bbox) = leaf.boundary().face_bbox(face_index) else {
-                    crate::boolean::witness::event("trace", "partner_face_bbox_missing"); // @witness(trace.partner_face_bbox_missing)
-                    continue;
-                };
-                if bbox_meets(geom.bbox, bbox, tau_in) {
-                    candidate_pairs.push((index, (partner_leaf, face_index as u32)));
+            for _ in 0..cached.missing {
+                crate::boolean::witness::event("trace", "partner_face_bbox_missing");
+                // @witness(trace.partner_face_bbox_missing)
+            }
+            // A face meets the edge on x only if its low x is within
+            // [edge low - widest - 2 pad, edge high + 2 pad]; the exact test
+            // below decides, so the window only has to be conservative.
+            let pad = 2.0 * tau_in;
+            let low =
+                geom.bbox[0][0] - cached.widest_x - pad - pad.max(geom.bbox[0][0].abs() * 1.0e-12);
+            let high = geom.bbox[1][0] + pad + pad.max(geom.bbox[1][0].abs() * 1.0e-12);
+            let start = cached.by_low_x.partition_point(|&(x, _)| x < low);
+            hits.clear();
+            for &(x, face_index) in &cached.by_low_x[start..] {
+                if x > high {
+                    break;
                 }
+                if let Some(Some(bbox)) = cached.boxes.get(face_index) {
+                    if bbox_meets(geom.bbox, *bbox, tau_in) {
+                        hits.push(face_index);
+                    }
+                }
+            }
+            hits.sort_unstable();
+            for &face_index in &hits {
+                candidate_pairs.push((index, (partner_leaf, face_index as u32)));
             }
         }
     }
+    crate::boolean::witness::stage_time(
+        "R3.trace.seeds.candidates",
+        candidates_started,
+        &format!("candidates={}", candidate_pairs.len()),
+    );
+    let build_started = std::time::Instant::now();
     for &(_, key) in &candidate_pairs {
         if !data.contains_key(&key) {
             if let Some(leaf) = leaves.get(key.0) {
@@ -1221,6 +1298,12 @@ pub fn trace_operands(
         }
     }
 
+    crate::boolean::witness::stage_time(
+        "R3.trace.seeds.build_faces",
+        build_started,
+        &format!("faces={}", data.len()),
+    );
+    let solve_started = std::time::Instant::now();
     // Edge–face roots -> seeds.
     let mut seeds: Vec<EdgeFaceSeed> = Vec::new();
     let mut seen_candidates: BTreeSet<(usize, FaceKey, usize)> = BTreeSet::new();
@@ -1254,6 +1337,18 @@ pub fn trace_operands(
         .zip(solved)
         .filter_map(|(candidate, roots)| roots.map(|roots| (candidate, roots)))
         .collect();
+    crate::boolean::witness::stage_time(
+        "R3.trace.seeds.root_solves",
+        solve_started,
+        &format!(
+            "distinct={} with_roots={}",
+            solved_roots.len(),
+            solved_roots
+                .values()
+                .filter(|roots| !roots.is_empty())
+                .count()
+        ),
+    );
     for (edge_index, other_key) in candidate_pairs {
         if !seen_candidates.insert((edge_index, other_key, 0)) {
             // @allow(R2-silent-loss): the same (edge, other face) pair is solved once; this is a duplicate-input skip, not a dropped entity

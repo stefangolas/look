@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
-    Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation, stage_run,
+    stage_run, Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation,
 };
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 
@@ -422,6 +422,12 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
     })?;
     let realized = stage(Stage::R6, node, || {
         let realized = truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)?;
+        // The R3-R6 survey is read-only diagnostics with no production
+        // reader; it re-runs the classification census (a third of a large
+        // row's wall time), so it is built only on request.
+        if std::env::var_os("LOOK_SURVEY").is_none() {
+            return Ok(realized);
+        }
         let survey = truck_shapeops::boolean::nassemble::realize_survey(
             &fragments,
             &leaves,

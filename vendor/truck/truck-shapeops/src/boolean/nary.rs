@@ -1453,7 +1453,8 @@ impl CertifiedTraceChain {
             }
         });
         for pair in order.windows(2) {
-            let Some((&left, &right)) = pair.first().zip(pair.get(1)) else { // @allow(R2-silent-loss): windows(2) always yields two elements; the None branch is unreachable
+            let Some((&left, &right)) = pair.first().zip(pair.get(1)) else {
+                // @allow(R2-silent-loss): windows(2) always yields two elements; the None branch is unreachable
                 continue;
             };
             let left_box = links.get(left).and_then(TraceLink::enclosure);
@@ -1582,14 +1583,16 @@ impl CertifiedTraceChain {
                 .links
                 .get(start)
                 .is_some_and(|link| link.predecessor.is_some())
-                || seen.get(start).copied().unwrap_or(true) // @allow(R2-semantic-default): start is bounded by 0..links.len(); true is the unreachable out-of-range case and records "already seen", not a value
+                || seen.get(start).copied().unwrap_or(true)
+            // @allow(R2-semantic-default): start is bounded by 0..links.len(); true is the unreachable out-of-range case and records "already seen", not a value
             {
                 continue;
             }
             let mut chain = Vec::new();
             let mut cursor = Some(start);
             while let Some(index) = cursor {
-                if seen.get(index).copied().unwrap_or(true) { // @allow(R2-semantic-default): index comes from a bounded link cursor; true is the unreachable out-of-range case that ends the walk
+                if seen.get(index).copied().unwrap_or(true) {
+                    // @allow(R2-semantic-default): index comes from a bounded link cursor; true is the unreachable out-of-range case that ends the walk
                     break;
                 }
                 if let Some(slot) = seen.get_mut(index) {
@@ -1603,7 +1606,8 @@ impl CertifiedTraceChain {
         // A cycle can only come from a malformed merge; keep every unvisited
         // link visible as its own singleton rather than dropping it.
         for index in 0..self.links.len() {
-            if !seen.get(index).copied().unwrap_or(true) { // @allow(R2-semantic-default): index is bounded by 0..links.len(); true is the unreachable out-of-range case, not a claim about a link
+            if !seen.get(index).copied().unwrap_or(true) {
+                // @allow(R2-semantic-default): index is bounded by 0..links.len(); true is the unreachable out-of-range case, not a claim about a link
                 if let Some(slot) = seen.get_mut(index) {
                     *slot = true;
                 }
@@ -3266,6 +3270,11 @@ pub fn realize_nary_from_contacts(
     let signatures = nary_classify(&fragments, leaves)?;
     let selected = nary_select(f, &fragments, &signatures);
     let realized = nary_assemble(&fragments, &selected)?;
+    // Read-only diagnostics with no production reader: built on request.
+    if std::env::var_os("LOOK_SURVEY").is_none() {
+        return Ok(realized);
+    }
+    let survey_started = std::time::Instant::now();
     let survey = super::nassemble::realize_survey(
         &fragments,
         leaves,
@@ -3273,6 +3282,7 @@ pub fn realize_nary_from_contacts(
         &selected,
         realized.assembled(),
     );
+    super::witness::stage_time("R6.survey", survey_started, "");
     Ok(realized.with_survey(survey))
 }
 

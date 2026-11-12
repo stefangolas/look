@@ -112,7 +112,8 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
             .iter()
             .map(|segment| segment.partner())
             .collect::<Vec<_>>();
-        let Some(geometry) = FragmentGeometry::from_parts_with_sources_and_partners( // @allow(R2-silent-loss): the else arm returns the typed not_built refusal
+        let Some(geometry) = FragmentGeometry::from_parts_with_sources_and_partners(
+            // @allow(R2-silent-loss): the else arm returns the typed not_built refusal
             provenance,
             cell.param(),
             cell.vertices().to_vec(),
@@ -203,12 +204,14 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
 fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(), Cause> {
     let mut foreign: Vec<(usize, u32, u64)> = Vec::new();
     for fragment in fragments {
-        let Some(geometry) = fragment.geometry() else { // @allow(R2-silent-loss): a fragment without geometry carries no identity or 1-cell to check
+        let Some(geometry) = fragment.geometry() else {
+            // @allow(R2-silent-loss): a fragment without geometry carries no identity or 1-cell to check
             continue;
         };
         let leaf_index = geometry.provenance().leaf();
         let face = geometry.provenance().face();
-        let Some(leaf) = leaves.get(leaf_index) else { // @allow(R2-silent-loss): the missing leaf is recorded in the foreign-id refusal list, not dropped
+        let Some(leaf) = leaves.get(leaf_index) else {
+            // @allow(R2-silent-loss): the missing leaf is recorded in the foreign-id refusal list, not dropped
             foreign.extend(geometry.ids().iter().map(|&id| (leaf_index, face, id)));
             continue;
         };
@@ -249,7 +252,8 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
     // I-INC: the uses of each undirected 1-cell of each leaf.
     let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, bool)>> = BTreeMap::new();
     for (index, fragment) in fragments.iter().enumerate() {
-        let Some(geometry) = fragment.geometry() else { // @allow(R2-silent-loss): a fragment without geometry carries no identity or 1-cell to check
+        let Some(geometry) = fragment.geometry() else {
+            // @allow(R2-silent-loss): a fragment without geometry carries no identity or 1-cell to check
             continue;
         };
         let leaf = geometry.provenance().leaf();
@@ -277,6 +281,48 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
         let both_directions = members.iter().filter(|(_, forward)| *forward).count() == 1;
         if !two_fragments || !both_directions {
             unpaired.push((leaf, a, b, members.len()));
+        }
+    }
+    if !unpaired.is_empty() && std::env::var_os("LOOK_UNPAIRED_TRACE").is_some() {
+        // Unpaired 1-cells grouped by the source face of each member fragment.
+        let mut by_face: BTreeMap<(usize, u32), usize> = BTreeMap::new();
+        let mut once_ids = [0usize; 4];
+        for (leaf, a, b, _) in &unpaired {
+            for &(index, _) in uses.get(&(*leaf, *a, *b)).into_iter().flatten() {
+                if let Some(geometry) = fragments
+                    .get(index)
+                    .and_then(|fragment| fragment.geometry())
+                {
+                    *by_face
+                        .entry((*leaf, geometry.provenance().face()))
+                        .or_default() += 1;
+                }
+            }
+            for id in [*a, *b] {
+                let class = if is_shared_identity(id) {
+                    2
+                } else if (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&id) {
+                    1
+                } else if id < LOCAL_ID_BASE {
+                    0
+                } else {
+                    3
+                };
+                once_ids[class] += 1;
+            }
+        }
+        let mut ranked: Vec<_> = by_face.into_iter().collect();
+        ranked.sort_by(|left, right| right.1.cmp(&left.1));
+        eprintln!(
+            "UNPAIRED faces={} id_classes authored={} local={} shared={} other={}",
+            ranked.len(),
+            once_ids[0],
+            once_ids[1],
+            once_ids[2],
+            once_ids[3]
+        );
+        for ((leaf, face), count) in ranked.iter().take(40) {
+            eprintln!("UNPAIRED face {leaf}:{face} cells={count}");
         }
     }
     if !unpaired.is_empty() {
@@ -362,13 +408,17 @@ impl ExclusionClass {
     /// The class of one excluded cell, read from the landed R2 witness text.
     fn of_excluded(witness: &TraceFailure) -> Self {
         let detail = witness.detail();
-        if detail.contains("trace crosses the cell") { // @allow(R2-prose-classify): stable producer-owned detail vocabulary written by nary/contact; this is the vocabulary adapter, not free prose
+        if detail.contains("trace crosses the cell") {
+            // @allow(R2-prose-classify): stable producer-owned detail vocabulary written by nary/contact; this is the vocabulary adapter, not free prose
             Self::TraceCrossed
-        } else if detail.contains("coincides with another input leaf") { // @allow(R2-prose-classify): stable producer-owned detail vocabulary; the class label is its only reader
+        } else if detail.contains("coincides with another input leaf") {
+            // @allow(R2-prose-classify): stable producer-owned detail vocabulary; the class label is its only reader
             Self::Coincident
-        } else if detail.contains("disconnected cover component") { // @allow(R2-prose-classify): stable producer-owned detail vocabulary; the class label is its only reader
+        } else if detail.contains("disconnected cover component") {
+            // @allow(R2-prose-classify): stable producer-owned detail vocabulary; the class label is its only reader
             Self::Disconnected
-        } else if detail.contains("singular") { // @allow(R2-prose-classify): stable producer-owned detail vocabulary; the class label is its only reader
+        } else if detail.contains("singular") {
+            // @allow(R2-prose-classify): stable producer-owned detail vocabulary; the class label is its only reader
             Self::Singular
         } else {
             Self::CarrierRefused
