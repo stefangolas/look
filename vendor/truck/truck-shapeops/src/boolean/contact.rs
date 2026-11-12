@@ -147,9 +147,34 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     // solved again here so the returned cause is the sequential one.
     let solver_started = std::time::Instant::now();
     let solved = par_map(&candidates, |&(left_ref, right_ref)| {
-        pair_outcome(leaves, FaceIncidencePair::new(left_ref, right_ref)).ok()
+        let started = std::time::Instant::now();
+        let outcome = pair_outcome(leaves, FaceIncidencePair::new(left_ref, right_ref)).ok();
+        (outcome, started.elapsed().as_secs_f64())
     });
     solver_seconds += solver_started.elapsed().as_secs_f64();
+    if std::env::var("LOOK_STAGE_TIMING").as_deref() == Ok("1") {
+        let mut classes: std::collections::BTreeMap<&'static str, (usize, f64)> = std::collections::BTreeMap::new();
+        for (outcome, seconds) in &solved {
+            let class = match outcome {
+                Some(PairOutcome::Certified(_)) => "certified",
+                Some(PairOutcome::Refused(_)) => "refused",
+                Some(PairOutcome::Unresolved(_)) => "unresolved",
+                None => "error",
+            };
+            let slot = classes.entry(class).or_insert((0, 0.0));
+            slot.0 += 1;
+            slot.1 += seconds;
+        }
+        eprintln!(
+            "TIMING R2.pair_classes {}",
+            classes
+                .iter()
+                .map(|(class, (count, seconds))| format!("{class}={count}/{seconds:.3}s"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+    }
+    let solved: Vec<Option<PairOutcome>> = solved.into_iter().map(|(outcome, _)| outcome).collect();
     for (&(left_ref, right_ref), outcome) in candidates.iter().zip(solved) {
         let incidence_pair = FaceIncidencePair::new(left_ref, right_ref);
         let outcome = match outcome {

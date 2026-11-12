@@ -132,6 +132,35 @@ fn bernstein(degree: usize, t: f64) -> Vec<f64> {
         .collect()
 }
 
+/// The largest degree whose bases `homogeneous` keeps on the stack.
+const STACK_DEGREE: usize = 15;
+
+/// `bernstein(degree, t)` written into `out[..=degree]`, element for element.
+fn bernstein_fill(degree: usize, t: f64, out: &mut [f64]) {
+    let complement = 1.0 - t;
+    for (i, slot) in out.iter_mut().enumerate().take(degree + 1) {
+        *slot = binomial(degree, i) * t.powi(i as i32) * complement.powi((degree - i) as i32);
+    }
+}
+
+/// `bernstein_derivative(degree, t)` written into `out[..=degree]`, element
+/// for element; `scratch` holds the degree-1 basis.
+fn bernstein_derivative_fill(degree: usize, t: f64, scratch: &mut [f64], out: &mut [f64]) {
+    if degree == 0 {
+        if let Some(first) = out.first_mut() {
+            *first = 0.0;
+        }
+        return;
+    }
+    bernstein_fill(degree - 1, t, scratch);
+    let scale = degree as f64;
+    for (i, slot) in out.iter_mut().enumerate().take(degree + 1) {
+        let left = if i == 0 { 0.0 } else { scratch.get(i - 1).copied().unwrap_or(0.0) }; // @allow(R2-semantic-default): i - 1 < degree <= scratch length; never taken
+        let right = if i == degree { 0.0 } else { scratch.get(i).copied().unwrap_or(0.0) }; // @allow(R2-semantic-default): i < degree <= scratch length; never taken
+        *slot = scale * (left - right);
+    }
+}
+
 /// The derivative of the Bernstein basis of `degree` with respect to `t`.
 fn bernstein_derivative(degree: usize, t: f64) -> Vec<f64> {
     if degree == 0 {
@@ -322,10 +351,36 @@ impl RationalPatch {
     /// The homogeneous value, its two derivatives, and the denominator (with
     /// derivatives) at `(u, v)`.
     fn homogeneous(&self, u: f64, v: f64) -> ([f64; 3], [f64; 3], [f64; 3], f64, f64, f64) {
+        if self.degree_u <= STACK_DEGREE && self.degree_v <= STACK_DEGREE {
+            // The same basis values the Vec path computes, on the stack: the
+            // Newton search evaluated this ~10^9 times per row through the
+            // heap allocator, which serialized the solver threads.
+            let mut basis_u = [0.0; STACK_DEGREE + 1];
+            let mut basis_v = [0.0; STACK_DEGREE + 1];
+            let mut derivative_u = [0.0; STACK_DEGREE + 1];
+            let mut derivative_v = [0.0; STACK_DEGREE + 1];
+            let mut scratch = [0.0; STACK_DEGREE + 1];
+            bernstein_fill(self.degree_u, u, &mut basis_u);
+            bernstein_fill(self.degree_v, v, &mut basis_v);
+            bernstein_derivative_fill(self.degree_u, u, &mut scratch, &mut derivative_u);
+            bernstein_derivative_fill(self.degree_v, v, &mut scratch, &mut derivative_v);
+            return self.homogeneous_sum(&basis_u, &basis_v, &derivative_u, &derivative_v);
+        }
         let basis_u = bernstein(self.degree_u, u);
         let basis_v = bernstein(self.degree_v, v);
         let derivative_u = bernstein_derivative(self.degree_u, u);
         let derivative_v = bernstein_derivative(self.degree_v, v);
+        self.homogeneous_sum(&basis_u, &basis_v, &derivative_u, &derivative_v)
+    }
+
+    /// The tensor-product sums of `homogeneous` over given basis values.
+    fn homogeneous_sum(
+        &self,
+        basis_u: &[f64],
+        basis_v: &[f64],
+        derivative_u: &[f64],
+        derivative_v: &[f64],
+    ) -> ([f64; 3], [f64; 3], [f64; 3], f64, f64, f64) {
         let mut value = [0.0; 3];
         let mut value_u = [0.0; 3];
         let mut value_v = [0.0; 3];
@@ -1303,10 +1358,11 @@ fn pair_point(
     right: &RationalPatch,
     parameters: [f64; 4],
 ) -> Option<([f64; 3], [[f64; 3]; 4])> {
-    let left_point = left.eval(parameters[0], parameters[1]).ok()?;
-    let (_, left_u, left_v) = left.jet(parameters[0], parameters[1]).ok()?;
-    let right_point = right.eval(parameters[2], parameters[3]).ok()?;
-    let (_, right_s, right_t) = right.jet(parameters[2], parameters[3]).ok()?;
+    // `jet` computes its point from the same `homogeneous` sum and division
+    // as `eval`, so the point it returns is bit-identical; one evaluation per
+    // patch instead of two (the Newton search runs ~18k of these per pair).
+    let (left_point, left_u, left_v) = left.jet(parameters[0], parameters[1]).ok()?;
+    let (right_point, right_s, right_t) = right.jet(parameters[2], parameters[3]).ok()?;
     let residual = [
         left_point[0] - right_point[0],
         left_point[1] - right_point[1],
@@ -2413,5 +2469,30 @@ mod tests {
         let cause = RationalPatch::new(points, vec![0.0; 4], 1, 1)
             .expect_err("the zero denominator is the obstruction");
         assert_eq!(cause.kind(), RefusalKind::WeightDegenerate);
+    }
+    /// The stack Bernstein bases equal the Vec bases bit for bit at every
+    /// degree the stack path covers.
+    #[test]
+    fn stack_bernstein_bases_match_the_vec_bases_exactly() {
+        for degree in 0..=STACK_DEGREE {
+            for step in 0..=40 {
+                let t = -0.1 + 1.2 * step as f64 / 40.0;
+                let mut basis = [0.0; STACK_DEGREE + 1];
+                let mut derivative = [0.0; STACK_DEGREE + 1];
+                let mut scratch = [0.0; STACK_DEGREE + 1];
+                bernstein_fill(degree, t, &mut basis);
+                bernstein_derivative_fill(degree, t, &mut scratch, &mut derivative);
+                let want = bernstein(degree, t);
+                let want_derivative = bernstein_derivative(degree, t);
+                for i in 0..=degree {
+                    assert_eq!(basis[i].to_bits(), want[i].to_bits(), "basis {degree} {t} {i}");
+                    assert_eq!(
+                        derivative[i].to_bits(),
+                        want_derivative[i].to_bits(),
+                        "derivative {degree} {t} {i}"
+                    );
+                }
+            }
+        }
     }
 }
