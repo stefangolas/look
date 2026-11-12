@@ -646,6 +646,55 @@ impl RationalPatch {
         ])
     }
 
+    /// A sound world box of the patch over `[u0,u1] x [v0,v1]` (either range
+    /// may be degenerate): the outward-rounded interval hull of the restricted
+    /// rational net, `None` unless every weight is certified positive.
+    pub(crate) fn sound_box(&self, u: [f64; 2], v: [f64; 2]) -> Option<[[f64; 3]; 2]> {
+        let hull = self.interval_euclidean_hull(u, v)?;
+        Some([
+            [hull[0][0], hull[1][0], hull[2][0]],
+            [hull[0][1], hull[1][1], hull[2][1]],
+        ])
+    }
+
+    /// The patch of a single-span (Bezier) rational surface over `[0, 1]^2`:
+    /// `None` when either knot vector has an interior knot or does not run
+    /// from 0 to 1, so the parameterization is exactly the surface's own.
+    pub(crate) fn from_bezier_nurbs(
+        surface: &truck_geometry::prelude::NurbsSurface<truck_base::cgmath64::Vector4>,
+    ) -> Option<Self> {
+        let (knots_u, knots_v) = surface.knot_vecs();
+        let degree_u = surface.udegree();
+        let degree_v = surface.vdegree();
+        let bezier = |knots: &truck_geometry::prelude::KnotVec, degree: usize| {
+            knots.len() == 2 * (degree + 1)
+                && (0..=degree).all(|index| knots[index] == 0.0)
+                && (degree + 1..2 * (degree + 1)).all(|index| knots[index] == 1.0)
+        };
+        if !bezier(knots_u, degree_u) || !bezier(knots_v, degree_v) {
+            return None;
+        }
+        let rows = surface.control_points();
+        if rows.len() != degree_u + 1 || rows.iter().any(|row| row.len() != degree_v + 1) {
+            return None;
+        }
+        // The patch's net is u-fastest (`index = i + (degree_u + 1) * j`,
+        // see `homogeneous_sum`); truck's rows are `control_points[i][j]`.
+        let mut points = Vec::with_capacity((degree_u + 1) * (degree_v + 1));
+        let mut weights = Vec::with_capacity((degree_u + 1) * (degree_v + 1));
+        for j in 0..=degree_v {
+            for row in rows {
+                let point = row.get(j)?;
+                if !(point.w > 0.0) {
+                    return None;
+                }
+                points.push([point.x / point.w, point.y / point.w, point.z / point.w]);
+                weights.push(point.w);
+            }
+        }
+        Self::new(points, weights, degree_u, degree_v).ok()
+    }
+
     fn interval_euclidean_hull(&self, u: [f64; 2], v: [f64; 2]) -> Option<[[f64; 2]; 3]> {
         let values = self.interval_restricted_values(u, v)?;
         let rows = self.degree_u + 1;

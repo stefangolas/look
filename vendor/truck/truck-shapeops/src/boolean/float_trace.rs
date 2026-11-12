@@ -304,6 +304,31 @@ fn null4(rows: [[f64; 4]; 3]) -> [f64; 4] {
     ]
 }
 
+/// Profiling accumulators for `edge_face_roots` (ns / counts), printed with
+/// the R3.trace.seeds.root_solves timer.
+pub(crate) mod roots_profile {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    pub static PRESEARCH_NS: AtomicU64 = AtomicU64::new(0);
+    pub static PROJECT_NS: AtomicU64 = AtomicU64::new(0);
+    pub static SOLVE_NS: AtomicU64 = AtomicU64::new(0);
+    pub static PROJECTIONS: AtomicU64 = AtomicU64::new(0);
+    pub static SOLVES: AtomicU64 = AtomicU64::new(0);
+    pub fn add(counter: &AtomicU64, value: u64) {
+        counter.fetch_add(value, Ordering::Relaxed);
+    }
+    pub fn line() -> String {
+        let get = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+        format!(
+            "presearch_s={:.3} project_s={:.3} solve_s={:.3} projections={} solves={}",
+            get(&PRESEARCH_NS) as f64 * 1e-9,
+            get(&PROJECT_NS) as f64 * 1e-9,
+            get(&SOLVE_NS) as f64 * 1e-9,
+            get(&PROJECTIONS),
+            get(&SOLVES)
+        )
+    }
+}
+
 /// One edge–face root: `(tau, uv on the other face, model point, gap)`.
 pub type EdgeFaceRoot = (f64, [f64; 2], [f64; 3], f64);
 
@@ -374,7 +399,13 @@ where
             samples.push((tau, None, None));
             continue;
         };
+        let project_started = std::time::Instant::now();
         let other_uv = project(point);
+        roots_profile::add(
+            &roots_profile::PROJECT_NS,
+            project_started.elapsed().as_nanos() as u64,
+        );
+        roots_profile::add(&roots_profile::PROJECTIONS, 1);
         let phi = other_uv.and_then(|other_uv| {
             let other_point = surface_point(other, other_uv)?;
             let n = normal(other, other_uv);
@@ -412,14 +443,20 @@ where
     // Multi-start Newton at every sample. The signed-gap bracket can miss a
     // root when the nearest-parameter projection is noisy; a solve from each
     // sample either lands on a root or is rejected by the trim/gap test.
+    let solve_started = std::time::Instant::now();
     for (tau, uv, _) in &samples {
         let Some(uv) = uv else {
             continue;
         };
+        roots_profile::add(&roots_profile::SOLVES, 1);
         if let Some(root) = solve(*tau, *uv) {
             roots.push(root);
         }
     }
+    roots_profile::add(
+        &roots_profile::SOLVE_NS,
+        solve_started.elapsed().as_nanos() as u64,
+    );
     roots.sort_by(|left, right| left.0.total_cmp(&right.0));
     let before_dedup = roots.len();
     roots.dedup_by(|left, right| {
@@ -777,7 +814,12 @@ impl FaceData {
             // The grid is evaluated once per face instead of once per
             // projection (R3 seed finding: 139 s of ladder/15's 147 s).
             let grid = self.presearch.get_or_init(|| presearch_grid(surface));
+            let presearch_started = std::time::Instant::now();
             let hint = presearch_nearest(grid, point);
+            roots_profile::add(
+                &roots_profile::PRESEARCH_NS,
+                presearch_started.elapsed().as_nanos() as u64,
+            );
             surface
                 .search_nearest_parameter(point, Some(hint), 20)
                 .map(|(u, v)| [u, v])
@@ -1317,21 +1359,175 @@ pub fn trace_operands(
             .filter(|candidate| seen.insert(*candidate))
             .collect()
     };
-    let solved = crate::boolean::contact::par_map(&distinct, |&(edge_index, other_key)| {
+    // Sound screen. A root needs an edge point within tau_in of the other
+    // face, so a candidate whose edge and face are boxed more than tau_in
+    // apart has no root and is not solved. Boxes are outward-rounded interval
+    // hulls of the restricted rational nets (`RationalPatch::sound_box`) of
+    // single-span faces: the face split into 4^k sub-patches, the edge into
+    // 2^k parameter segments. Adaptive and lazy: a candidate is tested at
+    // level 1, then 2, then 3, and each face's / edge's boxes at a level are
+    // built on first use, so a face whose candidates are all decided coarse
+    // never pays for fine boxes. A rejection is a proof, so the level reached
+    // changes only the time, never a root. LOOK_SCREEN_SHADOW=1 solves every
+    // candidate anyway and reports any rejected candidate that has roots.
+    let shadow = std::env::var_os("LOOK_SCREEN_SHADOW").is_some();
+    type Boxes = Vec<[[f64; 3]; 2]>;
+    struct Screened {
+        patch: Option<super::nary::carrier_bspline::RationalPatch>,
+        levels: [std::sync::OnceLock<Option<Boxes>>; 3],
+    }
+    let screened = |patch| Screened {
+        patch,
+        levels: [
+            std::sync::OnceLock::new(),
+            std::sync::OnceLock::new(),
+            std::sync::OnceLock::new(),
+        ],
+    };
+    let patch_of = |key: &FaceKey| {
+        data.get(key)
+            .and_then(|face| face.surface.as_ref())
+            .and_then(super::nary::carrier_bspline::RationalPatch::from_bezier_nurbs)
+    };
+    let face_screens: BTreeMap<FaceKey, Screened> = distinct
+        .iter()
+        .map(|&(_, key)| key)
+        .collect::<BTreeSet<FaceKey>>()
+        .into_iter()
+        .map(|key| (key, screened(patch_of(&key))))
+        .collect();
+    let edge_screens: BTreeMap<usize, Screened> = distinct
+        .iter()
+        .map(|&(edge, _)| edge)
+        .collect::<BTreeSet<usize>>()
+        .into_iter()
+        .map(|edge| {
+            let patch = geoms.get(edge).and_then(|geom| patch_of(&geom.canonical));
+            (edge, screened(patch))
+        })
+        .collect();
+    let face_boxes = |screen: &Screened, level: usize| -> Option<Boxes> {
+        screen.levels[level - 1]
+            .get_or_init(|| {
+                let patch = screen.patch.as_ref()?;
+                let n = 1usize << level;
+                let mut boxes = Vec::with_capacity(n * n);
+                for i in 0..n {
+                    for j in 0..n {
+                        let u = [i as f64 / n as f64, (i + 1) as f64 / n as f64];
+                        let v = [j as f64 / n as f64, (j + 1) as f64 / n as f64];
+                        boxes.push(patch.sound_box(u, v)?);
+                    }
+                }
+                Some(boxes)
+            })
+            .clone()
+    };
+    let edge_boxes = |screen: &Screened, geom: &EdgeGeom, level: usize| -> Option<Boxes> {
+        screen.levels[level - 1]
+            .get_or_init(|| {
+                let patch = screen.patch.as_ref()?;
+                let n = 1usize << level;
+                let mut boxes = Vec::with_capacity(n);
+                for k in 0..n {
+                    let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
+                    let at = |t: f64| {
+                        [
+                            geom.from[0] + t * (geom.to[0] - geom.from[0]),
+                            geom.from[1] + t * (geom.to[1] - geom.from[1]),
+                        ]
+                    };
+                    let (a, b) = (at(t0), at(t1));
+                    let u = [a[0].min(b[0]), a[0].max(b[0])];
+                    let v = [a[1].min(b[1]), a[1].max(b[1])];
+                    if u[0] < 0.0 || u[1] > 1.0 || v[0] < 0.0 || v[1] > 1.0 {
+                        return None;
+                    }
+                    boxes.push(patch.sound_box(u, v)?);
+                }
+                Some(boxes)
+            })
+            .clone()
+    };
+    // The level at which the screen rejects the candidate, or None.
+    let screen_rejects = |edge_index: usize, other_key: FaceKey| -> Option<usize> {
         let geom = geoms.get(edge_index)?;
-        let edge_surface = data.get(&geom.canonical)?.surface.as_ref()?;
-        let other_data = data.get(&other_key)?;
-        let other_surface = other_data.surface.as_ref()?;
-        Some(edge_face_roots(
-            edge_surface,
-            geom.from,
-            geom.to,
-            other_surface,
-            other_data.inside(),
-            other_data.project(),
-            tau_in,
-        ))
-    });
+        let edge_screen = edge_screens.get(&edge_index)?;
+        let face_screen = face_screens.get(&other_key)?;
+        for level in 1..=3 {
+            let edge = edge_boxes(edge_screen, geom, level)?;
+            let face = face_boxes(face_screen, level)?;
+            let meets = edge.iter().any(|edge_box| {
+                face.iter()
+                    .any(|face_box| bbox_meets(*edge_box, *face_box, tau_in))
+            });
+            if !meets {
+                return Some(level);
+            }
+        }
+        None
+    };
+    let solved_with_screen =
+        crate::boolean::contact::par_map(&distinct, |&(edge_index, other_key)| {
+            let geom = geoms.get(edge_index)?;
+            let edge_surface = data.get(&geom.canonical)?.surface.as_ref()?;
+            let other_data = data.get(&other_key)?;
+            let other_surface = other_data.surface.as_ref()?;
+            let rejected = screen_rejects(edge_index, other_key);
+            if rejected.is_some() && !shadow {
+                return Some((Vec::new(), rejected));
+            }
+            let roots = edge_face_roots(
+                edge_surface,
+                geom.from,
+                geom.to,
+                other_surface,
+                other_data.inside(),
+                other_data.project(),
+                tau_in,
+            );
+            Some((roots, rejected))
+        });
+    {
+        let mut rejected = [0usize; 3];
+        let mut violations = 0usize;
+        for ((edge_index, other_key), entry) in distinct.iter().zip(&solved_with_screen) {
+            let Some((roots, level)) = entry else {
+                continue;
+            };
+            if let Some(level) = level {
+                rejected[level - 1] += 1;
+                if !roots.is_empty() {
+                    violations += 1;
+                    eprintln!(
+                        "SCREEN violation level={level} edge={:?} face={other_key:?} roots={}",
+                        geoms.get(*edge_index).map(|geom| (
+                            geom.leaf,
+                            geom.lo,
+                            geom.hi,
+                            geom.canonical
+                        )),
+                        roots.len()
+                    );
+                }
+            }
+        }
+        crate::boolean::witness::event_by(
+            "trace",
+            "edge_face_screened",
+            rejected.iter().sum::<usize>() as u64,
+        ); // @witness(trace.edge_face_screened)
+        if std::env::var_os("LOOK_STAGE_TIMING").is_some() || shadow {
+            eprintln!(
+                "SCREEN r3 candidates={} rejected_at_level1..3={rejected:?} shadow={shadow} violations={violations}",
+                distinct.len()
+            );
+        }
+    }
+    let solved: Vec<Option<Vec<EdgeFaceRoot>>> = solved_with_screen
+        .into_iter()
+        .map(|entry| entry.map(|(roots, _)| roots))
+        .collect();
     let mut solved_roots: BTreeMap<(usize, FaceKey), Vec<EdgeFaceRoot>> = distinct
         .into_iter()
         .zip(solved)
@@ -1341,12 +1537,13 @@ pub fn trace_operands(
         "R3.trace.seeds.root_solves",
         solve_started,
         &format!(
-            "distinct={} with_roots={}",
+            "distinct={} with_roots={} {}",
             solved_roots.len(),
             solved_roots
                 .values()
                 .filter(|roots| !roots.is_empty())
-                .count()
+                .count(),
+            roots_profile::line()
         ),
     );
     for (edge_index, other_key) in candidate_pairs {
