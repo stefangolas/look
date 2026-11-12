@@ -154,9 +154,11 @@ fn bernstein_derivative_fill(degree: usize, t: f64, scratch: &mut [f64], out: &m
     }
     bernstein_fill(degree - 1, t, scratch);
     let scale = degree as f64;
-    for (i, slot) in out.iter_mut().enumerate().take(degree + 1) {
-        let left = if i == 0 { 0.0 } else { scratch.get(i - 1).copied().unwrap_or(0.0) }; // @allow(R2-semantic-default): i - 1 < degree <= scratch length; never taken
-        let right = if i == degree { 0.0 } else { scratch.get(i).copied().unwrap_or(0.0) }; // @allow(R2-semantic-default): i < degree <= scratch length; never taken
+    // B'_i = n (B_{i-1} - B_i) over the degree-1 basis, zero outside 0..degree.
+    let lower = scratch.iter().copied().take(degree);
+    let shifted = std::iter::once(0.0).chain(lower.clone());
+    let unshifted = lower.chain(std::iter::once(0.0));
+    for (slot, (left, right)) in out.iter_mut().zip(shifted.zip(unshifted)) {
         *slot = scale * (left - right);
     }
 }
@@ -594,6 +596,56 @@ impl RationalPatch {
     /// the outward-rounded restricted sub-net. Each control numerator interval
     /// is divided by its (positive) weight interval; the hull of those values
     /// contains the rational image.
+    /// The outward-rounded Euclidean control points of the sub-net over
+    /// `[u0, u1] x [v0, v1]`, row-major (`i * (degree_v + 1) + j`); `None`
+    /// unless every weight is certified positive.
+    fn interval_euclidean_points(&self, u: [f64; 2], v: [f64; 2]) -> Option<Vec<[Iv; 3]>> {
+        let values = self.interval_restricted_values(u, v)?;
+        let rows = self.degree_u + 1;
+        let cols = self.degree_v + 1;
+        let mut points = Vec::with_capacity(rows * cols);
+        for i in 0..rows {
+            for j in 0..cols {
+                let weight = *values.get(3)?.get(i)?.get(j)?;
+                if !(weight[0] > 0.0) || !iv_finite(weight) {
+                    return None;
+                }
+                let mut point = [[0.0, 0.0]; 3];
+                for axis in 0..3 {
+                    let value = iv_div(*values.get(axis)?.get(i)?.get(j)?, weight)?;
+                    if !iv_finite(value) {
+                        return None;
+                    }
+                    point[axis] = value;
+                }
+                points.push(point);
+            }
+        }
+        Some(points)
+    }
+
+    /// The interval-midpoint corners `p00, p10, p01, p11` of a net from
+    /// `interval_euclidean_points`.
+    fn net_corners(&self, net: &[[Iv; 3]]) -> Option<[[f64; 3]; 4]> {
+        let cols = self.degree_v + 1;
+        let last_row = self.degree_u * cols;
+        let mid = |index: usize| {
+            net.get(index).map(|point| {
+                [
+                    0.5 * (point[0][0] + point[0][1]),
+                    0.5 * (point[1][0] + point[1][1]),
+                    0.5 * (point[2][0] + point[2][1]),
+                ]
+            })
+        };
+        Some([
+            mid(0)?,
+            mid(last_row)?,
+            mid(cols - 1)?,
+            mid(last_row + cols - 1)?,
+        ])
+    }
+
     fn interval_euclidean_hull(&self, u: [f64; 2], v: [f64; 2]) -> Option<[[f64; 2]; 3]> {
         let values = self.interval_restricted_values(u, v)?;
         let rows = self.degree_u + 1;
@@ -1707,6 +1759,152 @@ fn upgrade_cell(
     None
 }
 
+/// The most sub-patch pairs `subdivision_separates` examines.
+const SEPARATION_BUDGET: usize = 512;
+
+/// Proves two patches share no point closer than `tau_in`.
+///
+/// Each patch over a parameter box lies inside the convex hull of its
+/// restricted rational control net, whose Euclidean points are enclosed by
+/// outward-rounded intervals (`interval_euclidean_points`, positive weights
+/// checked). Two sub-patches whose nets project, along some direction `d`,
+/// onto intervals more than `tau_in * |d|` apart cannot meet. The directions
+/// tried are the three axes, each sub-net's corner normal and the line between
+/// the two nets' corner centroids; any fixed float direction is sound because
+/// the projection itself is interval arithmetic. A pair no direction separates
+/// splits its larger side into four and is examined again. `true` only when
+/// every leaf pair is separated within the budget, so the answer is a proof;
+/// `false` means "not proven", never "touching". The `tau_in` margin keeps
+/// tolerance-coincident faces (glued neighbours) on the root search.
+fn subdivision_separates(left: &RationalPatch, right: &RationalPatch) -> bool {
+    type Cell = ([f64; 2], [f64; 2]);
+    let margin = truck_epistemics::Policy::default_construction().tau_in;
+    let whole: Cell = ([0.0, 1.0], [0.0, 1.0]);
+    let mut stack: Vec<(Cell, Cell)> = vec![(whole, whole)];
+    let mut examined = 0usize;
+    while let Some((left_cell, right_cell)) = stack.pop() {
+        examined += 1;
+        if examined > SEPARATION_BUDGET {
+            return false;
+        }
+        let Some(left_net) = left.interval_euclidean_points(left_cell.0, left_cell.1) else {
+            return false;
+        };
+        let Some(right_net) = right.interval_euclidean_points(right_cell.0, right_cell.1) else {
+            return false;
+        };
+        let mut directions: Vec<[f64; 3]> = vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        // Extra directions are only candidates: a net without corners just
+        // tries the axes.
+        if let (Some(left_corners), Some(right_corners)) =
+            (left.net_corners(&left_net), right.net_corners(&right_net))
+        {
+            directions.push(corner_normal(left_corners));
+            directions.push(corner_normal(right_corners));
+            directions.push(sub3(centroid(right_corners), centroid(left_corners)));
+        }
+        let apart = directions.iter().any(|&direction| {
+            let length = dot3(direction, direction).sqrt();
+            if !(length > 0.0) || !length.is_finite() {
+                return false;
+            }
+            let (Some(a), Some(b)) = (
+                project(&left_net, direction),
+                project(&right_net, direction),
+            ) else {
+                return false;
+            };
+            let gap = (a[0] - b[1]).max(b[0] - a[1]);
+            gap > margin * length * (1.0 + 1.0e-9)
+        });
+        if apart {
+            continue;
+        }
+        let extent = |net: &[[Iv; 3]]| {
+            let mut low = [f64::INFINITY; 3];
+            let mut high = [f64::NEG_INFINITY; 3];
+            for point in net {
+                for axis in 0..3 {
+                    low[axis] = low[axis].min(point[axis][0]);
+                    high[axis] = high[axis].max(point[axis][1]);
+                }
+            }
+            (0..3)
+                .map(|axis| high[axis] - low[axis])
+                .fold(0.0_f64, f64::max)
+        };
+        let split = |cell: Cell| -> [Cell; 4] {
+            let mu = 0.5 * (cell.0[0] + cell.0[1]);
+            let mv = 0.5 * (cell.1[0] + cell.1[1]);
+            [
+                ([cell.0[0], mu], [cell.1[0], mv]),
+                ([mu, cell.0[1]], [cell.1[0], mv]),
+                ([cell.0[0], mu], [mv, cell.1[1]]),
+                ([mu, cell.0[1]], [mv, cell.1[1]]),
+            ]
+        };
+        if extent(&left_net) >= extent(&right_net) {
+            for child in split(left_cell) {
+                stack.push((child, right_cell));
+            }
+        } else {
+            for child in split(right_cell) {
+                stack.push((left_cell, child));
+            }
+        }
+    }
+    true
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// The (float) normal of the corner quad `p00, p10, p01, p11`: the cross
+/// product of its diagonals. Only a direction to try; soundness is in `project`.
+fn corner_normal(corners: [[f64; 3]; 4]) -> [f64; 3] {
+    let a = sub3(corners[3], corners[0]);
+    let b = sub3(corners[2], corners[1]);
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn centroid(corners: [[f64; 3]; 4]) -> [f64; 3] {
+    let mut sum = [0.0; 3];
+    for corner in corners {
+        for axis in 0..3 {
+            sum[axis] += 0.25 * corner[axis];
+        }
+    }
+    sum
+}
+
+/// An outward-rounded enclosure of `{ d . p }` over every point of an interval
+/// net, hence over its convex hull.
+fn project(net: &[[Iv; 3]], direction: [f64; 3]) -> Option<Iv> {
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for point in net {
+        let mut sum: Iv = [0.0, 0.0];
+        for axis in 0..3 {
+            sum = iv_add(sum, iv_mul([direction[axis], direction[axis]], point[axis]));
+        }
+        if !iv_finite(sum) {
+            return None;
+        }
+        low = low.min(sum[0]);
+        high = high.max(sum[1]);
+    }
+    (low <= high).then_some([low, high])
+}
+
 /// Certifies the transverse contact between two seam patches.
 fn certify_intersection(
     left: &RationalPatch,
@@ -1718,6 +1916,16 @@ fn certify_intersection(
         left_box[1][axis] < right_box[0][axis] || right_box[1][axis] < left_box[0][axis]
     });
     if disjoint {
+        return Ok(CertifiedTraceChain::from_charts(Vec::new()));
+    }
+    // Overlapping whole-patch boxes rarely mean contact: most such pairs on a
+    // real assembly are neighbours whose patches never meet. Proving that by
+    // subdivision costs a few hundred hull evaluations; the root search below
+    // costs 540 Newton runs and, for a non-contacting pair, finds nothing and
+    // leaves it Unresolved.
+    let separated = subdivision_separates(left, right);
+    crate::boolean::witness::event_if("r2", "subdivision_separates", separated); // @witness(r2.subdivision_separates)
+    if separated {
         return Ok(CertifiedTraceChain::from_charts(Vec::new()));
     }
     let mut accepted: Vec<VerifiedRoot> = Vec::new();
@@ -2485,7 +2693,11 @@ mod tests {
                 let want = bernstein(degree, t);
                 let want_derivative = bernstein_derivative(degree, t);
                 for i in 0..=degree {
-                    assert_eq!(basis[i].to_bits(), want[i].to_bits(), "basis {degree} {t} {i}");
+                    assert_eq!(
+                        basis[i].to_bits(),
+                        want[i].to_bits(),
+                        "basis {degree} {t} {i}"
+                    );
                     assert_eq!(
                         derivative[i].to_bits(),
                         want_derivative[i].to_bits(),
@@ -2494,5 +2706,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A bilinear patch over the unit square in x, y with the given corner
+    /// heights (corners in (0,0), (1,0), (0,1), (1,1) order).
+    fn sheet(heights: [f64; 4]) -> RationalPatch {
+        RationalPatch::new(
+            vec![
+                [0.0, 0.0, heights[0]],
+                [0.0, 1.0, heights[2]],
+                [1.0, 0.0, heights[1]],
+                [1.0, 1.0, heights[3]],
+            ],
+            vec![1.0; 4],
+            1,
+            1,
+        )
+        .expect("bilinear sheet")
+    }
+
+    /// Two parallel tilted sheets 0.5 apart in z have overlapping whole
+    /// boxes (the old disjoint test cannot decide them) and are proven apart
+    /// by subdivision; crossing sheets and tolerance-coincident sheets are
+    /// never proven apart.
+    #[test]
+    fn subdivision_separates_only_pairs_that_do_not_meet() {
+        let low = sheet([0.0, 1.0, 1.0, 2.0]);
+        let high = sheet([0.5, 1.5, 1.5, 2.5]);
+        let low_box = low.enclose(0.0, 1.0, 0.0, 1.0).expect("box");
+        let high_box = high.enclose(0.0, 1.0, 0.0, 1.0).expect("box");
+        assert!((0..3)
+            .all(|axis| low_box[0][axis] <= high_box[1][axis]
+                && high_box[0][axis] <= low_box[1][axis]));
+        assert!(subdivision_separates(&low, &high));
+        assert!(subdivision_separates(&high, &low));
+
+        let flat = sheet([0.5, 0.5, 0.5, 0.5]);
+        let ramp = sheet([0.0, 1.0, 0.0, 1.0]);
+        assert!(!subdivision_separates(&flat, &ramp));
+
+        let glued = sheet([1.0e-9, 1.0 + 1.0e-9, 1.0 + 1.0e-9, 2.0 + 1.0e-9]);
+        assert!(!subdivision_separates(&low, &glued));
+
+        let verdict = certify_intersection(&low, &high).expect("separated pair is decided");
+        assert!(verdict.is_empty());
     }
 }
