@@ -55,6 +55,9 @@ mod kernel {
         pub mod cert_check {
             pub use truck_shapeops::boolean::cert_check::*;
         }
+        pub mod witness {
+            pub use truck_shapeops::boolean::witness::*;
+        }
     }
 }
 pub use kernel::boolean;

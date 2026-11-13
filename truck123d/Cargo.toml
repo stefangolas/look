@@ -105,6 +105,9 @@ pyo3 = { version = "0.29.2", default-features = false, features = ["macros", "au
 # analytic leaves. Dev-only; already resolved in the workspace lock (truck-stepio
 # uses it).
 proptest = "1"
+# Recorded F1 part trees nest booleans deeper than serde_json's default 128
+# (the sweep parses them on a large-stack thread).
+serde_json = { version = "1.0", features = ["unbounded_depth"] }
 
 [lints.clippy]
 # Clippy 1.97 baseline hygiene (toolchain bump manufactured these on

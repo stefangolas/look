@@ -180,6 +180,7 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
 fn contour(edges: &[LatheEdge]) -> Result<(Vec<(f64, f64)>, Vec<EdgeGeom>), Cause> {
     let mut pts: Vec<(f64, f64)> = Vec::new();
     let mut geoms: Vec<EdgeGeom> = Vec::new();
+    let mut chorded = 0u64;
     let push = |pts: &mut Vec<(f64, f64)>, p: (f64, f64)| {
         if pts.last() != Some(&p) {
             pts.push(p);
@@ -199,15 +200,24 @@ fn contour(edges: &[LatheEdge]) -> Result<(Vec<(f64, f64)>, Vec<EdgeGeom>), Caus
                 }
             }
             LatheEdge::Spline { points, .. } => {
+                // The revolve is built from straight chords between the
+                // recorded samples (the same faceting as the 32-step ring),
+                // so each chord is a Line carrier. Tagging it Spline claimed
+                // a spline surface this leaf never builds, and R2 then asked
+                // for a rational net no face of the leaf can use.
+                chorded += 1;
                 for p in points {
                     let before = pts.len();
                     push(&mut pts, (p[0], p[1]));
                     if pts.len() > before && pts.len() >= 2 {
-                        geoms.push(EdgeGeom::Spline);
+                        geoms.push(EdgeGeom::Line);
                     }
                 }
             }
         }
+    }
+    if chorded > 0 {
+        truck_shapeops::boolean::witness::event_by("leaf", "lathe_spline_chorded", chorded); // @witness(leaf.lathe_spline_chorded)
     }
     if pts.len() >= 2 && pts.first() == pts.last() {
         pts.pop();

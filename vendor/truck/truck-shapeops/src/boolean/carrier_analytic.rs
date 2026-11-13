@@ -110,6 +110,13 @@ impl Carrier for AnalyticCarrier {
             left_box,
             right_box,
         ) {
+            if planar_faces_miss(left_leaf, left, right_leaf, right) {
+                crate::boolean::witness::event("analytic", "planar_line_misses_face"); // @witness(analytic.planar_line_misses_face)
+                return ClaimVerdict::Refuted(TraceFailure::new(
+                    CARRIER_LINK,
+                    "the planar pair's intersection line misses one of the two faces",
+                ));
+            }
             return match planar_pair_chart(a, b, ia, ib) {
                 Ok(Some(chart)) => ClaimVerdict::Certified(vec![chart]),
                 Ok(None) => ClaimVerdict::Refuted(TraceFailure::new(
@@ -1176,6 +1183,138 @@ fn certified_planar_quad(boundary: &LeafBoundary, face: &super::LeafFace) -> boo
     deviation <= 1.0e-9 * scale
 }
 
+/// The polygon of one authored face, in loop order.
+fn face_polygon(leaf: &LeafSolid, face: FaceRef) -> Option<Vec<[f64; 3]>> {
+    let boundary = leaf.boundary();
+    let authored = boundary.faces().get(face.face() as usize)?;
+    authored
+        .loop_()
+        .iter()
+        .map(|&index| boundary.vertices().get(index).copied())
+        .collect()
+}
+
+/// The Newell plane of a polygon: its unit normal and offset.
+fn polygon_plane(polygon: &[[f64; 3]]) -> Option<([f64; 3], f64)> {
+    let mut normal = [0.0; 3];
+    for (index, &a) in polygon.iter().enumerate() {
+        let b = polygon[(index + 1) % polygon.len()];
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let normal = normalize(normal)?;
+    Some((normal, dot(normal, *polygon.first()?)))
+}
+
+/// The parameter intervals of the line `point + t * direction` (lying in the
+/// polygon's plane) inside the polygon, by the even-odd rule in the plane's
+/// dominant projection.
+fn line_in_polygon(
+    polygon: &[[f64; 3]],
+    normal: [f64; 3],
+    point: [f64; 3],
+    direction: [f64; 3],
+) -> Vec<(f64, f64)> {
+    let mut drop = 0usize;
+    for axis in 1..3 {
+        if normal[axis].abs() > normal[drop].abs() {
+            drop = axis;
+        }
+    }
+    let (i, j) = ((drop + 1) % 3, (drop + 2) % 3);
+    let (px, py, dx, dy) = (point[i], point[j], direction[i], direction[j]);
+    let mut hits: Vec<f64> = Vec::new();
+    for (index, &a) in polygon.iter().enumerate() {
+        let b = polygon[(index + 1) % polygon.len()];
+        let (ex, ey) = (b[i] - a[i], b[j] - a[j]);
+        let denominator = dx * ey - dy * ex;
+        if denominator == 0.0 {
+            continue;
+        }
+        // Solve point + t d = a + s e.
+        let (wx, wy) = (a[i] - px, a[j] - py);
+        let t = (wx * ey - wy * ex) / denominator;
+        let s = (wx * dy - wy * dx) / denominator;
+        // Half-open edge rule so a vertex hit counts once.
+        if (0.0..1.0).contains(&s) {
+            hits.push(t);
+        }
+    }
+    hits.sort_by(f64::total_cmp);
+    if hits.len() % 2 == 1 {
+        // A grazing vertex hit: answer the whole hull of the hits, so the
+        // caller never proves a miss from an ambiguous count.
+        return match (hits.first(), hits.last()) {
+            (Some(&lo), Some(&hi)) => vec![(lo, hi)],
+            _ => Vec::new(),
+        };
+    }
+    hits.chunks(2)
+        .filter(|pair| pair.len() == 2)
+        .map(|pair| (pair[0], pair[1]))
+        .collect()
+}
+
+/// Whether two planar faces are proven apart: the line where their planes
+/// meet passes through each polygon only on parameter intervals that are
+/// separated by more than a relative 1e-9 of the faces' size (or misses a
+/// polygon altogether). A world-axis box test is loose for tilted faces;
+/// this is the exact polygon test. Any degenerate case answers `false`
+/// (not proven), so the caller keeps its landed path.
+fn planar_faces_miss(
+    left_leaf: &LeafSolid,
+    left: FaceRef,
+    right_leaf: &LeafSolid,
+    right: FaceRef,
+) -> bool {
+    let (Some(a), Some(b)) = (
+        face_polygon(left_leaf, left),
+        face_polygon(right_leaf, right),
+    ) else {
+        return false;
+    };
+    if a.len() < 3 || b.len() < 3 {
+        return false;
+    }
+    let (Some((na, oa)), Some((nb, ob))) = (polygon_plane(&a), polygon_plane(&b)) else {
+        return false;
+    };
+    // Every vertex must lie on its polygon's plane, or the face is not flat.
+    let size = a
+        .iter()
+        .chain(b.iter())
+        .map(|p| norm(sub(*p, a[0])))
+        .fold(0.0, f64::max)
+        .max(1.0);
+    let flat = |polygon: &[[f64; 3]], normal: [f64; 3], offset: f64| {
+        polygon
+            .iter()
+            .all(|p| (dot(normal, *p) - offset).abs() <= 1.0e-9 * size)
+    };
+    if !flat(&a, na, oa) || !flat(&b, nb, ob) {
+        return false;
+    }
+    let direction = cross(na, nb);
+    let length = norm(direction);
+    if length <= 1.0e-9 {
+        return false;
+    }
+    let direction = scale(direction, 1.0 / length);
+    let point = scale(
+        cross(sub(scale(nb, oa), scale(na, ob)), cross(na, nb)),
+        1.0 / (length * length),
+    );
+    let left_spans = line_in_polygon(&a, na, point, direction);
+    let right_spans = line_in_polygon(&b, nb, point, direction);
+    let margin = 1.0e-9 * size;
+    !left_spans.iter().any(|&(l0, l1)| {
+        right_spans
+            .iter()
+            .any(|&(r0, r1)| l0.max(r0) <= l1.min(r1) + margin)
+    })
+}
+
 fn planar_pair_chart(
     left: PlanarPatch,
     right: PlanarPatch,
@@ -1216,11 +1355,22 @@ fn planar_pair_chart(
     );
     let point = scale(numerator, 1.0 / (length * length));
 
+    // A face lying in a coordinate plane has a zero-thickness box on that
+    // axis; the line's coordinate there equals the box value only up to
+    // rounding, so the overlap box is widened by a relative 1e-9 of the
+    // coordinate scale (exact separation is decided by `planar_faces_miss`).
     let mut lo = [0.0; 3];
     let mut hi = [0.0; 3];
     for axis in 0..3 {
-        lo[axis] = left_box[0][axis].max(right_box[0][axis]);
-        hi[axis] = left_box[1][axis].min(right_box[1][axis]);
+        let magnitude = left_box[0][axis]
+            .abs()
+            .max(left_box[1][axis].abs())
+            .max(right_box[0][axis].abs())
+            .max(right_box[1][axis].abs())
+            .max(1.0);
+        let slack = 1.0e-9 * magnitude;
+        lo[axis] = left_box[0][axis].max(right_box[0][axis]) - slack;
+        hi[axis] = left_box[1][axis].min(right_box[1][axis]) + slack;
         if lo[axis] > hi[axis] {
             return Ok(None);
         }
@@ -1248,7 +1398,8 @@ fn planar_pair_chart(
         (hi[1] - lo[1]).max(1.0e-6),
         (hi[2] - lo[2]).max(1.0e-6),
     ];
-    let Some(witness) = super::UniquenessWitness::certified(center, radius, 0.0) else { // @allow(R2-certificate-literal): two planes give an affine line–line system, so the closed-form solve and the constant determinant are exact; contraction 0 is the exact contraction, not a sampled guess
+    let Some(witness) = super::UniquenessWitness::certified(center, radius, 0.0) else {
+        // @allow(R2-certificate-literal): two planes give an affine line–line system, so the closed-form solve and the constant determinant are exact; contraction 0 is the exact contraction, not a sampled guess
         return Ok(None);
     };
     Ok(RegularChart::from_parts(

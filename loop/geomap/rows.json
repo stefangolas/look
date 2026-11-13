@@ -135,6 +135,102 @@
       "tree": null,
       "status": "fixture_missing",
       "note": "No recorded hypercar/body tree fixture exists under corpus/ttc/trees; producing one is authoring work outside this packet's write set, so the row is reported unmeasured."
+    },
+    {
+      "row": "f1/airbox",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/airbox.json"
+    },
+    {
+      "row": "f1/beam_wing",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/beam_wing.json"
+    },
+    {
+      "row": "f1/cockpit",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/cockpit.json"
+    },
+    {
+      "row": "f1/diffuser",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/diffuser.json"
+    },
+    {
+      "row": "f1/drs_actuator",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/drs_actuator.json"
+    },
+    {
+      "row": "f1/drs_flap",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/drs_flap.json"
+    },
+    {
+      "row": "f1/floor",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/floor.json"
+    },
+    {
+      "row": "f1/front_wing",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/front_wing.json"
+    },
+    {
+      "row": "f1/halo",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/halo.json"
+    },
+    {
+      "row": "f1/nose",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/nose.json"
+    },
+    {
+      "row": "f1/power_unit",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/power_unit.json"
+    },
+    {
+      "row": "f1/rear_wing",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/rear_wing.json"
+    },
+    {
+      "row": "f1/sidepod_left",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/sidepod_left.json"
+    },
+    {
+      "row": "f1/sidepod_right",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/sidepod_right.json"
+    },
+    {
+      "row": "f1/steering_rack",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/steering_rack.json"
+    },
+    {
+      "row": "f1/suspension_front",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/suspension_front.json"
+    },
+    {
+      "row": "f1/suspension_rear",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/suspension_rear.json"
+    },
+    {
+      "row": "f1/track_rod_right",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/track_rod_right.json"
+    },
+    {
+      "row": "f1/corner_fl",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/corner_fl.json"
+    },
+    {
+      "row": "f1/corner_fr",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/corner_fr.json"
+    },
+    {
+      "row": "f1/corner_rl",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/corner_rl.json"
+    },
+    {
+      "row": "f1/corner_rr",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/corner_rr.json"
+    },
+    {
+      "row": "f1/details",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/details.json"
+    },
+    {
+      "row": "f1/drivetrain",
+      "tree": "corpus/ttc/trees/f1/fixtures/parts/drivetrain.json"
     }
   ]
 }

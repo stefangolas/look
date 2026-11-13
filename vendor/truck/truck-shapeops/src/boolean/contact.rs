@@ -186,6 +186,51 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
             Some(outcome) => outcome,
             None => pair_outcome(leaves, incidence_pair)?,
         };
+        if std::env::var_os("LOOK_R2_PAIRS").is_some() {
+            let (class, detail) = match &outcome {
+                PairOutcome::Certified(chain) => {
+                    ("certified", format!("charts={}", chain.charts().len()))
+                }
+                PairOutcome::Unresolved(failure) => ("unresolved", failure.detail().to_string()),
+                PairOutcome::Refused(failure) => ("refused", failure.detail().to_string()),
+            };
+            let coords = |face: FaceRef| -> String {
+                leaves
+                    .get(face.leaf())
+                    .and_then(|leaf| {
+                        let boundary = leaf.boundary();
+                        boundary.faces().get(face.face() as usize).map(|authored| {
+                            authored
+                                .loop_()
+                                .iter()
+                                .filter_map(|&v| boundary.vertices().get(v))
+                                .map(|p| format!("({:.3},{:.3},{:.3})", p[0], p[1], p[2]))
+                                .collect::<Vec<_>>()
+                                .join("")
+                        })
+                    })
+                    .unwrap_or_default()
+            };
+            if std::env::var_os("LOOK_R2_PAIRS_XYZ").is_some() {
+                eprintln!(
+                    "R2XYZ {}:{} {} | {}:{} {}",
+                    left_ref.leaf(),
+                    left_ref.face(),
+                    coords(left_ref),
+                    right_ref.leaf(),
+                    right_ref.face(),
+                    coords(right_ref)
+                );
+            }
+            eprintln!(
+                "R2PAIR {}:{} x {}:{} {class} {}",
+                left_ref.leaf(),
+                left_ref.face(),
+                right_ref.leaf(),
+                right_ref.face(),
+                detail.chars().take(160).collect::<String>()
+            );
+        }
         pairs.push(FacePairContact::new(left_ref, right_ref, outcome));
         incidence.push(incidence_pair);
     }

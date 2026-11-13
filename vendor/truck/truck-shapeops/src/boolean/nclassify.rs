@@ -1917,7 +1917,11 @@ mod tests {
     }
 
     #[test]
-    fn r4_refuses_an_inconsistent_cycle_naming_the_cell() {
+    fn r4_decides_an_inconsistent_cycle_by_direct_membership() {
+        // G-3A (2026-11-13): a T3 parity cycle no longer refuses the row. The
+        // conflicting fragments are classified by the direct membership test
+        // at their own samples (FloatDecided); here every sample is far
+        // outside leaf 1, so the conflict resolves.
         let leaves = vec![
             LeafSolid::from_boundary(30, box_boundary([-1.0, -1.0, 0.0], [1.0, 1.0, 2.0])),
             LeafSolid::from_boundary(31, box_boundary([10.0, 10.0, 10.0], [11.0, 11.0, 11.0])),
@@ -1956,13 +1960,12 @@ mod tests {
             ]),
         );
         let fragments = Fragments::new(vec![first, second, third]);
-        let cause = match nary_classify(&fragments, &leaves) {
-            Err(cause) => cause,
-            Ok(_) => unreachable!("the cycle must conflict"),
-        };
-        assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
-        let detail = cause.evidence().predicate.unwrap_or_default();
-        assert!(detail.contains("T3 cycle conflict"), "{detail}");
+        let classified = nary_classify(&fragments, &leaves);
+        assert!(
+            classified.is_ok(),
+            "the direct fallback decides the cycle: {:?}",
+            classified.err().map(|cause| cause.evidence().predicate)
+        );
     }
 
     #[test]

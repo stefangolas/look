@@ -8,13 +8,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use serde_json::{json, Value};
-use truck123d::realize::realize_tree;
-use truck123d::{BooleanNode, ModeValue, TreeNode};
+use serde_json::{Value, json};
 use truck_epistemics::realize::stage_trace;
 use truck_shapeops::boolean::nary::LeafBoundary;
 use truck_shapeops::boolean::nassemble::triangulate_loop;
 use truck_shapeops::boolean::witness;
+use truck123d::realize::realize_tree;
+use truck123d::{BooleanNode, ModeValue, TreeNode};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -23,7 +23,10 @@ fn root() -> PathBuf {
 fn parse_fixture(path: &Path) -> Result<TreeNode, String> {
     let text =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+    let mut deserializer = serde_json::Deserializer::from_str(&text);
+    deserializer.disable_recursion_limit();
+    serde::Deserialize::deserialize(&mut deserializer)
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// A tree spec is a fixture path, or `{mode, a, b}` over two specs, nested freely:
@@ -136,6 +139,17 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
 #[test]
 #[ignore = "measurement tier: SWEEP-1 runs this per row through sweep_rows.py"]
 fn sweep_one_row() -> Result<(), String> {
+    // Recorded part trees can nest hundreds of booleans: parse and realize on
+    // a thread with a large stack.
+    std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(sweep_one_row_inner)
+        .map_err(|error| error.to_string())?
+        .join()
+        .map_err(|_| "the sweep thread panicked".to_string())?
+}
+
+fn sweep_one_row_inner() -> Result<(), String> {
     let spec_path = std::env::var("SWEEP_ROW_SPEC").map_err(|_| "SWEEP_ROW_SPEC is unset")?;
     let out_path = std::env::var("SWEEP_OUT").map_err(|_| "SWEEP_OUT is unset")?;
     let text = std::fs::read_to_string(&spec_path).map_err(|error| error.to_string())?;
@@ -170,6 +184,36 @@ fn sweep_one_row() -> Result<(), String> {
                 Some(boundary) => measure(boundary)?,
                 None => json!({"assembled": false}),
             };
+            // A grouped row realizes as independent members: measure each, so
+            // the row's total volume can be compared with a reference.
+            if set.len() > 1 {
+                let mut members = Vec::new();
+                let (mut volume, mut faces, mut components, mut unmeasured) = (0.0, 0, 0, 0);
+                for member in set.members() {
+                    match member.realized().assembled() {
+                        Some(boundary) => {
+                            let measured = measure(boundary)?;
+                            volume += measured["faceted_volume"].as_f64().unwrap_or(0.0);
+                            faces += measured["faces"].as_u64().unwrap_or(0);
+                            components += measured["components"].as_u64().unwrap_or(0);
+                            members.push(measured);
+                        }
+                        None => {
+                            unmeasured += 1;
+                            members.push(json!({"assembled": false}));
+                        }
+                    }
+                }
+                record["result"] = json!({
+                    "assembled": false,
+                    "members": set.len(),
+                    "members_unmeasured": unmeasured,
+                    "faceted_volume": volume,
+                    "faces": faces,
+                    "components": components,
+                    "member_results": members,
+                });
+            }
         }
         Err(refusal) => {
             record["outcome"] = json!("refused");

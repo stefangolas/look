@@ -485,7 +485,11 @@ impl AuthoredK {
                     None => CarrierClass::Line,
                 })
                 .collect();
-            let net = self.nets.get(index).and_then(|net| net.clone());
+            let net = self
+                .nets
+                .get(index)
+                .and_then(|net| net.clone())
+                .or_else(|| planar_polygon_net(&vertices, &loop_));
             faces.push((loop_, carriers, net));
         }
         LeafBoundary::from_parts_with_nets(vertices, faces)
@@ -1404,6 +1408,110 @@ fn side_gap_bin(gap: f64) -> usize {
     } else {
         5
     }
+}
+
+/// The exact planar net of a flat polygon face that is not a quad (a cap
+/// triangle of a revolved band, an n-gon cap): a degree-1 rectangle in the
+/// face's own plane spanning the polygon, with the polygon as its trim
+/// (`loop_uv`). A quad keeps the bilinear corner patch the cover builds for
+/// it; a polygon that is not planar to 1e-9 of its size gets no net.
+fn planar_polygon_net(vertices: &[P3], loop_: &[usize]) -> Option<RationalNet> {
+    if loop_.len() < 3 || loop_.len() == 4 {
+        return None;
+    }
+    let points: Vec<P3> = loop_
+        .iter()
+        .map(|&index| vertices.get(index).copied())
+        .collect::<Option<_>>()?;
+    let sub = |a: P3, b: P3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: P3, b: P3| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    // Newell normal: robust for any simple planar polygon.
+    let mut normal = [0.0; 3];
+    for (index, &a) in points.iter().enumerate() {
+        let b = points[(index + 1) % points.len()];
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let length = dot(normal, normal).sqrt();
+    if !(length > 0.0) {
+        return None;
+    }
+    let normal = normal.map(|c| c / length);
+    let origin = points[0];
+    let edge = sub(points[1], origin);
+    let along = dot(edge, edge).sqrt();
+    if !(along > 0.0) {
+        return None;
+    }
+    let e1 = edge.map(|c| c / along);
+    let e2 = cross(normal, e1);
+    let size = points
+        .iter()
+        .map(|&p| dot(sub(p, origin), sub(p, origin)).sqrt())
+        .fold(0.0, f64::max);
+    if points
+        .iter()
+        .any(|&p| dot(sub(p, origin), normal).abs() > 1.0e-9 * size.max(1.0))
+    {
+        return None;
+    }
+    let local: Vec<[f64; 2]> = points
+        .iter()
+        .map(|&p| [dot(sub(p, origin), e1), dot(sub(p, origin), e2)])
+        .collect();
+    let (mut s0, mut s1, mut t0, mut t1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for &[s, t] in &local {
+        s0 = s0.min(s);
+        s1 = s1.max(s);
+        t0 = t0.min(t);
+        t1 = t1.max(t);
+    }
+    let (ds, dt) = (s1 - s0, t1 - t0);
+    if !(ds > 0.0 && dt > 0.0) {
+        return None;
+    }
+    let corner = |s: f64, t: f64| -> P3 {
+        [
+            origin[0] + s * e1[0] + t * e2[0],
+            origin[1] + s * e1[1] + t * e2[1],
+            origin[2] + s * e1[2] + t * e2[2],
+        ]
+    };
+    // Control points ordered `i + 2 * j` (u fastest).
+    let control = vec![
+        corner(s0, t0),
+        corner(s1, t0),
+        corner(s0, t1),
+        corner(s1, t1),
+    ];
+    let loop_uv: Vec<[f64; 2]> = local
+        .iter()
+        .map(|&[s, t]| {
+            [
+                ((s - s0) / ds).clamp(0.0, 1.0),
+                ((t - t0) / dt).clamp(0.0, 1.0),
+            ]
+        })
+        .collect();
+    let net = RationalNet::from_parts(
+        1,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        control,
+        vec![1.0; 4],
+        loop_uv,
+    )?;
+    truck_shapeops::boolean::witness::event("leaf", "planar_polygon_net"); // @witness(leaf.planar_polygon_net)
+    Some(net)
 }
 
 fn net_patch(net: &RationalNet) -> Option<RationalPatch> {

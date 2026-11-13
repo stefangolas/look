@@ -200,7 +200,8 @@ fn the_cap_chart_reproduces_the_legacy_triangle_image() {
     let a = [0.3, -1.2, 2.5]; // H-3: sampled chart corner
     let b = [1.7, 0.4, -0.8]; // H-3: sampled chart corner
     let c = [-2.1, 1.9, 0.6]; // H-3: sampled chart corner
-    let chart = triangle_chart(a, b, c, &[], &[]).expect("the plane chart is admitted");
+    let chart =
+        triangle_chart(a, b, c, &[], &[], &[], &[], &[], &[]).expect("the plane chart is admitted");
     let legacy = legacy_triangle_net(a, b, c);
     let chart_patch = patch(&chart);
     let legacy_patch = patch(&legacy);
@@ -241,7 +242,8 @@ fn the_cap_chart_carries_the_recorded_spline_edge() {
     let c = [1.0, 0.0, 0.0]; // H-3: sampled chart corner
     let controls = [[0.0, 0.0, 0.0], [0.3, 0.7, 0.0], [1.0, 0.0, 0.0]]; // H-3: recorded span
     let weights = [1.0, 1.0, 1.0]; // H-3: unit control weights
-    let chart = triangle_chart(a, b, c, &controls, &weights).expect("the spline chart is admitted");
+    let chart = triangle_chart(a, b, c, &[], &[], &controls, &weights, &[], &[])
+        .expect("the spline chart is admitted");
     let chart_patch = patch(&chart);
     let bound = 1.0e-12; // H-3: relative exactness bound on the unit fixture
     for j in 0..=16usize {
@@ -266,6 +268,10 @@ fn a_singular_cap_triangle_stays_a_typed_refusal() {
         [0.0, 0.0, 0.0], // H-3: collinear fixture
         [1.0, 0.0, 0.0], // H-3: collinear fixture
         [2.0, 0.0, 0.0], // H-3: collinear fixture
+        &[],
+        &[],
+        &[],
+        &[],
         &[],
         &[],
     );

@@ -1215,24 +1215,33 @@ pub(crate) fn reconcile_sections(
     // A single-run open section is the D5 authored floor chord, not a seam
     // problem. All other non-closed stations cannot be banded.
     if states.iter().any(|state| !state.closed) {
-        if states
+        let all_single_open = states
             .iter()
-            .all(|state| !state.closed && state.runs.len() == 1)
-        {
+            .all(|state| !state.closed && state.runs.len() == 1);
+        if all_single_open {
             let rings: Vec<ReconciledRing> = states.iter().map(flatten_state).collect();
-            return Ok(ReconciledSections {
-                rings,
-                insertions: vec![Vec::new(); states.len()],
-                reordered: false,
-                correspondence: Vec::new(),
-                fired: false,
+            let m = rings.first().map(|ring| ring.pts.len()).unwrap_or(0);
+            if rings.iter().all(|ring| ring.pts.len() == m) {
+                return Ok(ReconciledSections {
+                    rings,
+                    insertions: vec![Vec::new(); states.len()],
+                    reordered: false,
+                    correspondence: Vec::new(),
+                    fired: false,
+                });
+            }
+            // Unequal sample counts: the stations are equalized below by the
+            // same dense-point insertion the closed rings use (one run per
+            // station, so the run equalization is a no-op).
+            truck_shapeops::boolean::witness::event("leaf", "loft_open_counts_equalized"); // @witness(leaf.loft_open_counts_equalized)
+        } else {
+            let station = states.iter().position(|state| !state.closed).unwrap_or(0);
+            return Err(ReconcileError::Impossible {
+                station,
+                detail: "a multi-run station is not a closed ring and cannot be refined"
+                    .to_string(),
             });
         }
-        let station = states.iter().position(|state| !state.closed).unwrap_or(0);
-        return Err(ReconcileError::Impossible {
-            station,
-            detail: "a multi-run station is not a closed ring and cannot be refined".to_string(),
-        });
     }
 
     let flat: Vec<Vec<P3>> = states

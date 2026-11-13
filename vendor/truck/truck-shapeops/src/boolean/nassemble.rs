@@ -121,6 +121,10 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
     };
     let mut indices: BTreeMap<(Option<usize>, u64), usize> = BTreeMap::new();
     let mut vertices: Vec<[f64; 3]> = Vec::new();
+    // Shared (cross-operand) vertices already interned, by coordinate: two
+    // shared identities minted for one point (a seed and a border spike at
+    // the same place) are one vertex of the result.
+    let mut shared_by_point: Vec<([f64; 3], usize)> = Vec::new();
     let mut faces: Vec<(Vec<usize>, Vec<super::nary::CarrierClass>)> = Vec::new();
     let mut provenance: Vec<FaceProvenance> = Vec::new();
 
@@ -177,9 +181,32 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                         }
                     }
                     None => {
-                        let global = vertices.len();
-                        indices.insert(key, global);
-                        vertices.push(coordinate);
+                        let same_point = if key.0.is_none() {
+                            shared_by_point
+                                .iter()
+                                .find(|(point, _)| {
+                                    (point[0] - coordinate[0]).abs() <= 1.0e-9
+                                        && (point[1] - coordinate[1]).abs() <= 1.0e-9
+                                        && (point[2] - coordinate[2]).abs() <= 1.0e-9
+                                })
+                                .map(|(_, global)| *global)
+                        } else {
+                            None
+                        };
+                        match same_point {
+                            Some(global) => {
+                                super::witness::event("r6", "shared_identities_one_point"); // @witness(r6.shared_identities_one_point)
+                                indices.insert(key, global);
+                            }
+                            None => {
+                                let global = vertices.len();
+                                indices.insert(key, global);
+                                vertices.push(coordinate);
+                                if key.0.is_none() {
+                                    shared_by_point.push((coordinate, global));
+                                }
+                            }
+                        }
                     }
                 }
                 let Some(global) = indices.get(&key).copied() else {
@@ -191,6 +218,20 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             }
             if flip {
                 mapped.reverse();
+            }
+            // One identity twice in a row is a zero-length edge: the same
+            // vertex, so the loop keeps it once. A loop left with fewer than
+            // three vertices bounds nothing and is not a face.
+            let before = mapped.len();
+            mapped.dedup();
+            while mapped.len() > 1 && mapped.first() == mapped.last() {
+                mapped.pop();
+            }
+            if mapped.len() != before {
+                super::witness::event("r6", "zero_length_edge_dropped"); // @witness(r6.zero_length_edge_dropped)
+            }
+            if mapped.len() < 3 {
+                continue;
             }
             let carriers = assembled_carriers(mapped.len());
             let result_face = u32::try_from(faces.len()).map_err(|_| {

@@ -3024,6 +3024,7 @@ fn trace_face_arcs(
     weld_triple_points(&mut out);
     weld_coincident_arc_points(&mut out);
     insert_arc_t_junctions(&mut out);
+    drop_duplicate_arcs(&mut out);
     if let Ok(wanted) = std::env::var("LOOK_FACE_ARCS") {
         for (face, arcs) in &out {
             if format!("{}:{}", face.0, face.1) != wanted {
@@ -3100,6 +3101,32 @@ fn trace_face_arcs(
         }
     }
     out
+}
+
+/// Two producers can emit the same arc on one face (a border spike recorded
+/// once per chord that meets it). An arc whose identity sequence equals an
+/// earlier arc's, either way round, is the same curve on that face and is
+/// kept once; otherwise its 1-cells are counted twice and never pair.
+fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    let mut dropped = 0u64;
+    for arcs in out.values_mut() {
+        let mut seen: Vec<Vec<u64>> = Vec::new();
+        arcs.retain(|arc| {
+            let forward = arc.ids.clone();
+            let mut backward = forward.clone();
+            backward.reverse();
+            if seen.iter().any(|ids| *ids == forward || *ids == backward) {
+                dropped += 1;
+                false
+            } else {
+                seen.push(forward);
+                true
+            }
+        });
+    }
+    if dropped > 0 {
+        super::witness::event_by("cover", "duplicate_arc_dropped", dropped); // @witness(cover.duplicate_arc_dropped)
+    }
 }
 
 /// An arc endpoint that lands on another arc's interior (a T-junction: three
@@ -3203,7 +3230,55 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
 /// another (far below tau_in) takes the smaller identity and its coordinate.
 fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
     const GAP: f64 = 1.0e-6;
-    let is_arc_point = |id: u64| (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id);
+    // Spike tips (arc ordinals 0x00d0_0000 and up) only split a border and
+    // are dropped as slits; two tips a fraction of GAP from one border point
+    // on two faces are different points and never weld.
+    let is_spike = |id: u64| ((id >> 24) & 0x00ff_ffff) >= 0x00d0_0000;
+    let is_arc_point =
+        |id: u64| (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id) && !is_spike(id);
+    // An interior arc point within GAP of its own arc's end carries no
+    // geometry (a trace's first or last micro-step). Left in place, two arcs
+    // leaving one seed on two faces can weld such points into one identity,
+    // putting the same micro-edge inside both faces. Every copy of an arc has
+    // the same model points, so the copies stay aligned.
+    let near = |a: [f64; 3], b: [f64; 3]| {
+        (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2) <= GAP * GAP
+    };
+    let mut trimmed = 0u64;
+    for arcs in out.values_mut() {
+        for arc in arcs.iter_mut() {
+            while arc.ids.len() > 2
+                && arc.canonical.len() == arc.ids.len()
+                && arc.points.len() == arc.ids.len()
+                && is_arc_point(arc.ids[1])
+                && near(arc.canonical[0], arc.canonical[1])
+            {
+                arc.ids.remove(1);
+                arc.points.remove(1);
+                arc.canonical.remove(1);
+                trimmed += 1;
+            }
+            while arc.ids.len() > 2
+                && arc.canonical.len() == arc.ids.len()
+                && arc.points.len() == arc.ids.len()
+                && is_arc_point(arc.ids[arc.ids.len() - 2])
+                && near(
+                    arc.canonical[arc.ids.len() - 1],
+                    arc.canonical[arc.ids.len() - 2],
+                )
+            {
+                let index = arc.ids.len() - 2;
+                arc.ids.remove(index);
+                arc.points.remove(index);
+                arc.canonical.remove(index);
+                trimmed += 1;
+            }
+        }
+    }
+    if trimmed > 0 {
+        super::witness::event_by("cover", "arc_end_microstep_dropped", trimmed);
+        // @witness(cover.arc_end_microstep_dropped)
+    }
     let mut points: Vec<(u64, [f64; 3])> = Vec::new();
     for arcs in out.values() {
         for arc in arcs {
