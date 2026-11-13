@@ -25,7 +25,8 @@ use super::nary::{
     CARRIER_LINK,
 };
 use super::nassemble::{
-    local_vertex_identity, shared_arc_identity, shared_seed_identity, LOCAL_ID_BASE, SHARED_ID_BASE,
+    local_vertex_identity, shared_arc_identity, shared_seed_identity, LOCAL_ID_BASE,
+    SHARED_ARC_BASE, SHARED_ID_BASE,
 };
 use crate::face_arrangement::{
     assemble_float_owned, assemble_float_owned_in, dcel_dup_id_total, lift_float_leaves, ArcDraft,
@@ -2960,7 +2961,68 @@ fn trace_face_arcs(
             }
         }
     }
+    // A curve that begins and ends at one identity with no interior is a
+    // point contact (another leaf's corner or edge touching this face at a
+    // single point): it splits nothing. Dropped, so a face that only has
+    // such contacts is decided whole like any uncrossed face.
+    // A point contact on the face's border still splits the border there
+    // (its neighbour across that edge carries the same identity): it becomes
+    // a spike (the point, then one millionth toward the face's interior),
+    // which the arrangement inserts into the ring and the remap drops as a
+    // slit. One inside the face splits nothing and is dropped.
+    let mut point_serial: u64 = 0;
+    for (key, arcs) in out.iter_mut() {
+        let centre = leaves
+            .get(key.0)
+            .and_then(|leaf| authored_loop_uv(leaf, FaceRef::new(key.0, key.1)))
+            .map(|uv| {
+                let n = uv.len().max(1) as f64;
+                [
+                    uv.iter().map(|p| p[0]).sum::<f64>() / n,
+                    uv.iter().map(|p| p[1]).sum::<f64>() / n,
+                ]
+            })
+            .unwrap_or([0.5, 0.5]); // @allow(R2-semantic-default): the unit-square centre is the inward direction of a netless face
+        let mut spikes: Vec<FaceArc> = Vec::new();
+        arcs.retain(|arc| {
+            let degenerate = arc.points.len() <= 2
+                && arc.ids.first().is_some()
+                && arc.ids.first() == arc.ids.last();
+            if !degenerate {
+                return true;
+            }
+            crate::boolean::witness::event("cover", "point_contact_arc_dropped"); // @witness(cover.point_contact_arc_dropped)
+            let (Some(&uv), Some(&id), Some(&model)) =
+                (arc.points.first(), arc.ids.first(), arc.canonical.first())
+            else {
+                return false;
+            };
+            let on_border = uv[0].abs() <= 1.0e-9
+                || (uv[0] - 1.0).abs() <= 1.0e-9
+                || uv[1].abs() <= 1.0e-9
+                || (uv[1] - 1.0).abs() <= 1.0e-9;
+            if on_border && !spikes.iter().any(|spike| spike.ids.first() == Some(&id)) {
+                let (dx, dy) = (centre[0] - uv[0], centre[1] - uv[1]);
+                let norm = (dx * dx + dy * dy).sqrt();
+                if norm > 0.0 {
+                    point_serial += 1;
+                    let inward = [uv[0] + 1.0e-6 * dx / norm, uv[1] + 1.0e-6 * dy / norm];
+                    spikes.push(FaceArc {
+                        points: vec![uv, inward],
+                        ids: vec![id, shared_arc_identity(0x00d0_0000 + point_serial, 0)],
+                        canonical: vec![model, model],
+                        partner: None,
+                        origin: None,
+                    });
+                }
+            }
+            false
+        });
+        arcs.extend(spikes);
+    }
+    out.retain(|_, arcs| !arcs.is_empty());
     weld_triple_points(&mut out);
+    weld_coincident_arc_points(&mut out);
     if let Ok(wanted) = std::env::var("LOOK_FACE_ARCS") {
         for (face, arcs) in &out {
             if format!("{}:{}", face.0, face.1) != wanted {
@@ -3037,6 +3099,65 @@ fn trace_face_arcs(
         }
     }
     out
+}
+
+/// Arc-interior identities are minted per arc, so two arcs (on two faces
+/// that share an authored edge) whose interior points both land on that edge
+/// at one model point carry two identities for it, and the edge's 1-cells
+/// never pair across the faces. Every arc-interior point within 1e-6 mm of
+/// another (far below tau_in) takes the smaller identity and its coordinate.
+fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    const GAP: f64 = 1.0e-6;
+    let is_arc_point = |id: u64| (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id);
+    let mut points: Vec<(u64, [f64; 3])> = Vec::new();
+    for arcs in out.values() {
+        for arc in arcs {
+            for (id, model) in arc.ids.iter().zip(arc.canonical.iter()) {
+                if is_arc_point(*id) {
+                    points.push((*id, *model));
+                }
+            }
+        }
+    }
+    points.sort_by(|left, right| left.1[0].total_cmp(&right.1[0]));
+    let mut target: BTreeMap<u64, (u64, [f64; 3])> = BTreeMap::new();
+    for (index, (id, model)) in points.iter().enumerate() {
+        for (other, other_model) in points[index + 1..].iter() {
+            if other_model[0] - model[0] > GAP {
+                break;
+            }
+            if other == id {
+                continue;
+            }
+            let gap = ((model[0] - other_model[0]).powi(2)
+                + (model[1] - other_model[1]).powi(2)
+                + (model[2] - other_model[2]).powi(2))
+            .sqrt();
+            if gap <= GAP {
+                let (keep, keep_model, drop) = if id < other {
+                    (*id, *model, *other)
+                } else {
+                    (*other, *other_model, *id)
+                };
+                let resolved = target.get(&keep).copied().unwrap_or((keep, keep_model)); // @allow(R2-semantic-default): an unmapped keeper maps to itself
+                target.entry(drop).or_insert(resolved);
+            }
+        }
+    }
+    if target.is_empty() {
+        return;
+    }
+    super::witness::event_by("cover", "coincident_arc_points_welded", target.len() as u64); // @witness(cover.coincident_arc_points_welded)
+    for arcs in out.values_mut() {
+        for arc in arcs.iter_mut() {
+            for (id, model) in arc.ids.iter_mut().zip(arc.canonical.iter_mut()) {
+                if let Some(&(keep, keep_model)) = target.get(id) {
+                    *id = keep;
+                    *model = keep_model;
+                }
+            }
+        }
+    }
 }
 
 /// The first identity of the triple-point sub-namespace. It lies inside the

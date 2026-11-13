@@ -24,7 +24,7 @@
 //! kind: a spline trace and an analytic trace take the same classification
 //! path.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
@@ -177,7 +177,11 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let mut conflicts: Vec<String> = Vec::new();
     let mut queue: VecDeque<usize> = seeds.iter().map(|&(fragment, _, _, _)| fragment).collect();
     let mut propagation_conflict: Option<(usize, usize, String)> = None;
-    'propagate: while let Some(fragment) = queue.pop_front() {
+    // Leaves whose propagation contradicted itself; only their fragments are
+    // reclassified by the direct fallback, every other leaf keeps its
+    // propagated bits.
+    let mut conflict_leaves: BTreeSet<usize> = BTreeSet::new();
+    while let Some(fragment) = queue.pop_front() {
         let source = labels[fragment].clone();
         let owner = owners[fragment];
         for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
@@ -211,17 +215,21 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                         ));
                     }
                     Some(existing) if existing != value => {
-                        propagation_conflict = Some((
-                            fragment,
-                            neighbor,
-                            format!(
-                                "T3 cycle conflict across {} 1-cell ({}, {})",
-                                kind.label(),
-                                cell.0,
-                                cell.1
-                            ),
-                        ));
-                        break 'propagate;
+                        if propagation_conflict.is_none() {
+                            propagation_conflict = Some((
+                                fragment,
+                                neighbor,
+                                format!(
+                                    "T3 cycle conflict across {} 1-cell ({}, {})",
+                                    kind.label(),
+                                    cell.0,
+                                    cell.1
+                                ),
+                            ));
+                        }
+                        conflict_leaves.insert(owners[fragment]);
+                        conflict_leaves.insert(owners[neighbor]);
+                        continue;
                     }
                     None => {
                         labels[neighbor][bit] = Some(value);
@@ -266,7 +274,21 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     if let Some((first, second, detail)) = propagation_conflict {
         crate::boolean::witness::event("r4", "direct_fallback"); // @witness(r4.direct_fallback)
         let mut undecided = 0usize;
+        // The conflicting leaves are reclassified from scratch: their
+        // propagated bits are unreliable.
         for (fragment, owner) in owners.iter().enumerate() {
+            if conflict_leaves.contains(owner) {
+                for (other, bit) in labels[fragment].iter_mut().enumerate() {
+                    if other != *owner {
+                        *bit = None;
+                    }
+                }
+            }
+        }
+        for (fragment, owner) in owners.iter().enumerate() {
+            if !conflict_leaves.contains(owner) {
+                continue;
+            }
             let geometry = fragments.fragments()[fragment].geometry();
             let Some(sample) = geometry.and_then(seed_float::fragment_sample_point) else {
                 undecided += 1;
