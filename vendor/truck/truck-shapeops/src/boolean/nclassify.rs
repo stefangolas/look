@@ -181,6 +181,11 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // reclassified by the direct fallback, every other leaf keeps its
     // propagated bits.
     let mut conflict_leaves: BTreeSet<usize> = BTreeSet::new();
+    // The (owner leaf, other-leaf bit) pairs that contradicted themselves:
+    // only those bits are reclassified; a leaf's other bits keep their
+    // propagated values (rays near thin features of an unrelated leaf are
+    // less reliable than propagation).
+    let mut conflict_bits: BTreeSet<(usize, usize)> = BTreeSet::new();
     while let Some(fragment) = queue.pop_front() {
         let source = labels[fragment].clone();
         let owner = owners[fragment];
@@ -229,6 +234,8 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                         }
                         conflict_leaves.insert(owners[fragment]);
                         conflict_leaves.insert(owners[neighbor]);
+                        conflict_bits.insert((owners[fragment], bit));
+                        conflict_bits.insert((owners[neighbor], bit));
                         continue;
                     }
                     None => {
@@ -277,11 +284,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         // The conflicting leaves are reclassified from scratch: their
         // propagated bits are unreliable.
         for (fragment, owner) in owners.iter().enumerate() {
-            if conflict_leaves.contains(owner) {
-                for (other, bit) in labels[fragment].iter_mut().enumerate() {
-                    if other != *owner {
-                        *bit = None;
-                    }
+            for (other, bit) in labels[fragment].iter_mut().enumerate() {
+                if other != *owner && conflict_bits.contains(&(*owner, other)) {
+                    *bit = None;
                 }
             }
         }
@@ -305,14 +310,29 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             if thin {
                 crate::boolean::witness::event("r4", "direct_fallback_thin_voted"); // @witness(r4.direct_fallback_thin_voted)
                 for (other, _) in leaves.iter().enumerate() {
-                    if other != *owner && labels[fragment][other].is_none() {
+                    if other != *owner
+                        && conflict_bits.contains(&(*owner, other))
+                        && labels[fragment][other].is_none()
+                    {
                         undecided += 1;
                     }
                 }
                 continue;
             }
             for (other, leaf) in leaves.iter().enumerate() {
-                if other == *owner {
+                if other == *owner || !conflict_bits.contains(&(*owner, other)) {
+                    continue;
+                }
+                // The rays test the other leaf's polygon mesh (corner-to-
+                // corner facets), which can sit a millimetre or more off its
+                // curved surface: a sample that close to the other leaf is
+                // decided by the neighbour vote, not by its rays.
+                let clearance = 10.0 * truck_epistemics::Policy::default_construction().tau_in;
+                if super::geomap::fan_distance_within(sample, leaf, clearance).is_some() {
+                    crate::boolean::witness::event("r4", "direct_fallback_near_voted"); // @witness(r4.direct_fallback_near_voted)
+                    if labels[fragment][other].is_none() {
+                        undecided += 1;
+                    }
                     continue;
                 }
                 let (answer, rays) = seed_float::point_in_solid(sample, leaf);
@@ -392,7 +412,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 &format!("{detail}; direct fallback left {undecided} bits undecided"),
             ));
         }
-        eprintln!("G-3A R4 direct_fallback: {detail}; every fragment classified by its own sample");
+        eprintln!(
+            "G-3A R4 direct_fallback: {detail}; fragments of leaves {conflict_leaves:?} classified by their own samples"
+        );
     }
     let mut cross_checks = 0usize;
     for &(fragment, other, expected, _) in &seeds {
