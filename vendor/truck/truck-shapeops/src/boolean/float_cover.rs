@@ -1460,6 +1460,40 @@ pub(super) struct SeedConformity {
 /// it never decides identity.
 const SIDE_SNAP_TOL: f64 = 1.0e-9; // H-3: chart-side placement slack, far below any edge length
 
+/// Whether joining the identity groups of `root_a` and `root_b` keeps every
+/// identity at one place per face: a merged identity is one vertex, so on a
+/// face both groups touch, their parameter positions must agree. Refusing a
+/// join that would put one identity at two places on one face stops a chain
+/// of individually-close merges from collapsing a feature (a sliver face
+/// narrower than tau_in) in identity while the face's arrangement still
+/// carries it.
+fn seed_groups_agree(
+    parent: &mut [usize],
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    root_a: usize,
+    root_b: usize,
+) -> bool {
+    let mut positions_a: Vec<((usize, u32), [f64; 2])> = Vec::new();
+    let mut positions_b: Vec<((usize, u32), [f64; 2])> = Vec::new();
+    for index in 0..seeds.len() {
+        let root = find_seed_root(parent, index);
+        let target = if root == root_a {
+            &mut positions_a
+        } else if root == root_b {
+            &mut positions_b
+        } else {
+            continue;
+        };
+        target.extend(seeds[index].uv_incident.iter().copied());
+    }
+    positions_a.iter().all(|(face_a, uv_a)| {
+        positions_b.iter().all(|(face_b, uv_b)| {
+            face_a != face_b
+                || ((uv_a[0] - uv_b[0]).abs() <= 1.0e-6 && (uv_a[1] - uv_b[1]).abs() <= 1.0e-6)
+        })
+    })
+}
+
 fn find_seed_root(parent: &mut [usize], mut index: usize) -> usize {
     while parent.get(index).copied().unwrap_or(index) != index {
         let grand = parent.get(parent[index]).copied().unwrap_or(index);
@@ -1523,6 +1557,10 @@ fn seed_identities(
             let root_a = find_seed_root(&mut parent, a_index);
             let root_b = find_seed_root(&mut parent, b_index);
             if root_a == root_b {
+                continue;
+            }
+            if !seed_groups_agree(&mut parent, seeds, root_a, root_b) {
+                super::witness::event("cover", "seed_union_refused_two_places"); // @witness(cover.seed_union_refused_two_places)
                 continue;
             }
             let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
@@ -1602,6 +1640,10 @@ fn seed_identities(
                 let root_a = find_seed_root(&mut parent, a_index);
                 let root_b = find_seed_root(&mut parent, b_index);
                 if root_a == root_b {
+                    continue;
+                }
+                if !seed_groups_agree(&mut parent, seeds, root_a, root_b) {
+                    super::witness::event("cover", "seed_union_refused_two_places"); // @witness(cover.seed_union_refused_two_places)
                     continue;
                 }
                 let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
@@ -2107,6 +2149,15 @@ fn trace_face_arcs(
     // leaf and each traced the same curve, so the host takes the chord once
     // per (host face, end identities); every edge-side face takes its own.
     let mut host_chords: BTreeSet<((usize, u32), u64, u64)> = BTreeSet::new();
+    // Per chord key: the host arc to add, and every edge-side face along E
+    // with its (edge-side) points; decided after all arcs are seen.
+    struct PendingChord {
+        host: (usize, u32),
+        arc: FaceArc,
+        host_mid: [f64; 2],
+        edge_faces: Vec<((usize, u32), Vec<[f64; 2]>)>,
+    }
+    let mut pending_chords: BTreeMap<((usize, u32), u64, u64), PendingChord> = BTreeMap::new();
     let square_side = |points: &[[f64; 2]]| -> Option<usize> {
         let on = |point: &[f64; 2], side: usize| match side {
             0 => point[0].abs() <= 1.0e-9,
@@ -2380,22 +2431,36 @@ fn trace_face_arcs(
             );
             // The edge-side face's boundary already is E: the chord would be a
             // second edge between the same two points there. Only the host
-            // takes it, once per (host face, end identities).
-            if host_chords.insert(key) {
-                let (host_points, partner) = if side == 1 {
-                    (left_points, arc.pair.1)
-                } else {
-                    (right_points, arc.pair.0)
-                };
-                out.entry(host).or_default().push(FaceArc {
+            // takes it, once per (host face, end identities), and only if the
+            // other leaf crosses the host along E (decided below).
+            let (host_points, edge_points, partner) = if side == 1 {
+                (left_points, arc.right_points.clone(), arc.pair.1)
+            } else {
+                (right_points, arc.left_points.clone(), arc.pair.0)
+            };
+            host_chords.insert(key);
+            let entry = pending_chords.entry(key).or_insert_with(|| PendingChord {
+                host,
+                host_mid: match (host_points.first(), host_points.last()) {
+                    (Some(a), Some(b)) => [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])],
+                    _ => [0.5, 0.5],
+                },
+                arc: FaceArc {
                     points: host_points,
                     ids,
                     canonical,
                     partner: Some(partner.0),
                     origin: Some((ordinal, partner)),
-                });
+                },
+                edge_faces: Vec::new(),
+            });
+            if entry.edge_faces.iter().any(|(face, _)| *face == partner) {
+                // the same face traced E twice
             } else {
-                super::witness::event("cover", "edge_arc_shared"); // @witness(cover.edge_arc_shared)
+                if !entry.edge_faces.is_empty() {
+                    super::witness::event("cover", "edge_arc_shared"); // @witness(cover.edge_arc_shared)
+                }
+                entry.edge_faces.push((partner, edge_points));
             }
             continue;
         }
@@ -2413,6 +2478,59 @@ fn trace_face_arcs(
             partner: Some(arc.pair.0 .0),
             origin: Some((ordinal, arc.pair.0)),
         });
+    }
+    // Crossing or touching along E. Each edge-side face is sampled just
+    // inside E (its edge-side points moved 1e-3 into the unit square) and
+    // the point's side of the host surface is the sign of its offset along
+    // the host normal at the nearest host point. Faces on opposite sides:
+    // the other leaf crosses the host along E, the chord is a trace 1-cell.
+    // Every face on one side: the other leaf only touches the host along E;
+    // crossing E changes no side bit, so the host is not split there.
+    // A single edge-side face (the other side not traced) keeps the chord.
+    for (_, chord) in pending_chords {
+        let host_surface = surfaces.get(&chord.host).cloned();
+        let mut sides: Vec<f64> = Vec::new();
+        for (face, points) in &chord.edge_faces {
+            let (Some(surface), Some(host_surface)) = (surfaces.get(face), host_surface.as_ref())
+            else {
+                continue;
+            };
+            let Some(side) = square_side(points) else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (points.first(), points.last()) else {
+                continue;
+            };
+            let mut probe = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+            match side {
+                0 => probe[0] += 1.0e-3,
+                1 => probe[0] -= 1.0e-3,
+                2 => probe[1] += 1.0e-3,
+                _ => probe[1] -= 1.0e-3,
+            }
+            let point = surface.subs(probe[0], probe[1]);
+            use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
+            let Some((u, v)) = host_surface.search_nearest_parameter(
+                point,
+                Some((chord.host_mid[0], chord.host_mid[1])),
+                20,
+            ) else {
+                continue;
+            };
+            let foot = host_surface.subs(u, v);
+            let normal = host_surface.normal(u, v);
+            let offset = (point - foot).dot(normal);
+            if offset.is_finite() {
+                sides.push(offset);
+            }
+        }
+        let touching = sides.len() >= 2
+            && (sides.iter().all(|offset| *offset > 0.0)
+                || sides.iter().all(|offset| *offset < 0.0));
+        super::witness::event_if("cover", "edge_chord_touching", touching); // @witness(cover.edge_chord_touching)
+        if !touching {
+            out.entry(chord.host).or_default().push(chord.arc);
+        }
     }
     weld_triple_points(&mut out);
     if std::env::var_os("LOOK_DANGLING_TRACE").is_some() {
@@ -3945,6 +4063,17 @@ pub fn float_cover(
                     by_loop.is_some_and(|reverse| reverse != by_authored_edge),
                 ); // @witness(cover.orientation_rule_disagrees)
                 let reverse_orientation = by_loop.unwrap_or(by_authored_edge);
+                if let Ok(wanted) = std::env::var("LOOK_FACE_CELLS") {
+                    if wanted == format!("{leaf}:{face}") {
+                        for (index, cell) in raw_cells.iter().enumerate() {
+                            eprintln!(
+                                "RAWCELL {leaf}:{face} #{index} ids={:x?} loops={:?}",
+                                cell.ids(),
+                                cell.loops()
+                            );
+                        }
+                    }
+                }
                 let cells = raw_cells
                     .iter()
                     .map(|cell| {
@@ -3966,6 +4095,17 @@ pub fn float_cover(
                         .with_seed(seed)
                     })
                     .collect::<Vec<_>>();
+                if let Ok(wanted) = std::env::var("LOOK_FACE_CELLS") {
+                    if wanted == format!("{leaf}:{face}") {
+                        for (index, cell) in cells.iter().enumerate() {
+                            eprintln!(
+                                "CELL {leaf}:{face} #{index} ids={:x?} loops={:?}",
+                                cell.ids(),
+                                cell.loops()
+                            );
+                        }
+                    }
+                }
                 if cells.is_empty() {
                     report.faces_failed += 1;
                     report.faces_excluded += 1;

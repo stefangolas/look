@@ -380,10 +380,19 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
                         .get(position)
                         .map(|source| format!("{source:?}"))
                         .unwrap_or_default();
+                    let at = |id: u64| {
+                        geometry
+                            .ids()
+                            .iter()
+                            .position(|&candidate| candidate == id)
+                            .and_then(|slot| geometry.vertices().get(slot).copied())
+                    };
                     Some(format!(
-                        "frag={index} face={} fwd={forward} src={source} loop_len={}",
+                        "frag={index} face={} fwd={forward} src={source} loop_len={} a_at={:?} b_at={:?}",
                         geometry.provenance().face(),
-                        geometry.ids().len()
+                        geometry.ids().len(),
+                        at(*a),
+                        at(*b)
                     ))
                 })
                 .collect();

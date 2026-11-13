@@ -449,9 +449,10 @@ impl FaceArrangementCertificate {
         }
         for face in self.dcel.faces.iter().filter(|face| face.bounded) {
             let polygon = cycle_points(&face.cycle, &self.dcel.vertices);
-            let in_hole = face.holes.iter().any(|hole| {
-                point_in_polygon(point, &cycle_points(hole, &self.dcel.vertices))
-            });
+            let in_hole = face
+                .holes
+                .iter()
+                .any(|hole| point_in_polygon(point, &cycle_points(hole, &self.dcel.vertices)));
             if point_in_polygon(point, &polygon) && !in_hole {
                 return PointClassification::Certified {
                     signature: face.signature,
@@ -841,7 +842,11 @@ pub fn lift_regular_leaves(
         if face.cycle.len() < 3 {
             continue;
         }
-        crate::boolean::witness::event_if("dcel", "certified_face_with_holes", !face.holes.is_empty()); // @witness(dcel.certified_face_with_holes)
+        crate::boolean::witness::event_if(
+            "dcel",
+            "certified_face_with_holes",
+            !face.holes.is_empty(),
+        ); // @witness(dcel.certified_face_with_holes)
         let mut vertices = Vec::with_capacity(face.cycle.len());
         let mut trim = Vec::with_capacity(face.cycle.len());
         let mut valid = true;
@@ -915,14 +920,16 @@ pub fn lift_regular_leaves(
             continue;
         }
         let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
-        let Some(chart) = clip_chart(&patch, face.seed, &vertices) else { // @allow(R2-silent-loss): a failed clip means the DCEL face is not liftable; this read-only lift leaves it in the census residue
+        let Some(chart) = clip_chart(&patch, face.seed, &vertices) else {
+            // @allow(R2-silent-loss): a failed clip means the DCEL face is not liftable; this read-only lift leaves it in the census residue
             continue;
         };
         // The chart's witness is a one-point sample with a zero contraction.
         // It is a label, not an interval certificate, so the cell is graded
         // `FloatDecided` with the authored loop's measured area.
         let measure = model_loop_measure(&vertices);
-        let Some(cell) = RegularLeaf::graded_with_cell( // @allow(R2-silent-loss): a refused graded cell keeps its typed R2 refusal; this read-only lift does not decide the face
+        let Some(cell) = RegularLeaf::graded_with_cell(
+            // @allow(R2-silent-loss): a refused graded cell keeps its typed R2 refusal; this read-only lift does not decide the face
             left.leaf(),
             left.face(),
             0,
@@ -987,8 +994,9 @@ pub fn lift_float_leaves(
             continue;
         }
         // The outer cycle, then each hole cycle, each a closed loop of the cell.
-        let cycles: Vec<&Vec<usize>> =
-            std::iter::once(&dcel_face.cycle).chain(dcel_face.holes.iter()).collect();
+        let cycles: Vec<&Vec<usize>> = std::iter::once(&dcel_face.cycle)
+            .chain(dcel_face.holes.iter())
+            .collect();
         let total: usize = cycles.iter().map(|cycle| cycle.len()).sum();
         let mut vertices = Vec::with_capacity(total);
         let mut trim = Vec::with_capacity(total);
@@ -1095,7 +1103,8 @@ pub fn lift_float_leaves(
                 let to = ids.get(next)?;
                 let dcel_edge = certificate.dcel.edges.get(entry.dcel_edge);
                 let trace = dcel_edge.is_some_and(|edge| edge.arc.is_some());
-                let cut = dcel_edge.is_some_and(|edge| edge.arc.is_none() && edge.segment == CUT_SEGMENT);
+                let cut =
+                    dcel_edge.is_some_and(|edge| edge.arc.is_none() && edge.segment == CUT_SEGMENT);
                 let arc_partner = dcel_edge
                     .and_then(|edge| edge.arc)
                     .and_then(|arc| certificate.arc_partners.get(arc).copied().flatten());
@@ -1131,8 +1140,25 @@ pub fn lift_float_leaves(
         if segments.len() != trim.len() {
             continue;
         }
-        let loops: Vec<Vec<usize>> = loop_ranges.iter().map(|range| range.clone().collect()).collect();
-        let Some(chart) = clip_chart(&patch, dcel_face.seed, &vertices) else { // @allow(R2-silent-loss): a failed clip leaves the DCEL face to its typed float residual, not a silent production decision
+        let loops: Vec<Vec<usize>> = loop_ranges
+            .iter()
+            .map(|range| range.clone().collect())
+            .collect();
+        let Some(chart) = clip_chart(&patch, dcel_face.seed, &vertices) else {
+            // @allow(R2-silent-loss): a failed clip leaves the DCEL face to its typed float residual, not a silent production decision
+            crate::boolean::witness::event("lift", "float_clip_failed"); // @witness(lift.float_clip_failed)
+            if std::env::var_os("LOOK_UNPAIRED_TRACE").is_some() {
+                eprintln!(
+                    "CLIP failed face={:?} seed={:?} cycle_uv={:?}",
+                    (face.leaf(), face.face()),
+                    dcel_face.seed,
+                    dcel_face
+                        .cycle
+                        .iter()
+                        .filter_map(|&index| certificate.dcel.vertices.get(index).copied())
+                        .collect::<Vec<_>>()
+                );
+            }
             continue;
         };
         let cell = if float_edge {
@@ -1181,7 +1207,8 @@ pub fn lift_float_leaves(
                 measure,
             )
         };
-        if let Some(cell) = cell { // @allow(R2-if-let-drop): a refused graded cell keeps its typed R2 refusal; no entity is lost from the production cover
+        if let Some(cell) = cell {
+            // @allow(R2-if-let-drop): a refused graded cell keeps its typed R2 refusal; no entity is lost from the production cover
             out.push(cell);
         }
     }
@@ -1351,7 +1378,8 @@ fn adjacent_certified_face(
         if edge.arc.is_none() {
             continue;
         }
-        let (Some(from), Some(to)) = ( // @allow(R2-silent-loss): a dangling DCEL edge index has no adjacent face; the search continues to the nearest certified seed
+        let (Some(from), Some(to)) = (
+            // @allow(R2-silent-loss): a dangling DCEL edge index has no adjacent face; the search continues to the nearest certified seed
             certificate.dcel.vertices.get(edge.from),
             certificate.dcel.vertices.get(edge.to),
         ) else {
@@ -1978,7 +2006,8 @@ fn junction_rays(arcs: &[ArcCertificate], point: Point2) -> (usize, Vec<f64>) {
     let mut angles = Vec::new();
     for arc in arcs {
         for segment in &arc.segments {
-            if !point_on_segment(point, segment.from, segment.to, POINT_TOL) { // @allow(R2-silent-loss): a segment not through the junction is not a ray of it; this is a filter, not a drop
+            if !point_on_segment(point, segment.from, segment.to, POINT_TOL) {
+                // @allow(R2-silent-loss): a segment not through the junction is not a ray of it; this is a filter, not a drop
                 continue;
             }
             for endpoint in [segment.from, segment.to] {
@@ -2065,7 +2094,8 @@ fn assign_signatures(dcel: &mut PlanarDcel, arcs: &[ArcCertificate]) -> usize {
                     continue;
                 }
                 let bounded = |face: usize| dcel.faces.get(face).is_some_and(|face| face.bounded);
-                if !bounded(edge.left_face) || !bounded(edge.right_face) { // @allow(R2-silent-loss): an unbounded face has no material side to propagate
+                if !bounded(edge.left_face) || !bounded(edge.right_face) {
+                    // @allow(R2-silent-loss): an unbounded face has no material side to propagate
                     continue;
                 }
                 let (other, flip) = if edge.left_face == current && edge.right_face != current {
@@ -2146,7 +2176,8 @@ fn attach_holes(faces: &mut [DcelFace], vertices: &[Point2], ring: &[Point2]) {
         // outward cycle encloses area.
         let area = polygon_area(&cycle_points(&face.cycle, vertices));
         let scale = ring_signed_area(ring).abs().max(f64::MIN_POSITIVE);
-        if area >= -1.0e-12 * scale { // H-3: dimensionless fraction of the domain area
+        if area >= -1.0e-12 * scale {
+            // H-3: dimensionless fraction of the domain area
             continue;
         }
         let touches_domain = face.cycle.iter().any(|&vertex| {
@@ -2188,7 +2219,8 @@ fn attach_holes(faces: &mut [DcelFace], vertices: &[Point2], ring: &[Point2]) {
         }
     }
     for (index, hole, probe) in attach {
-        let Some(face) = faces.get_mut(index) else { // @allow(R2-silent-loss): the index came from enumerating faces; the else is unreachable
+        let Some(face) = faces.get_mut(index) else {
+            // @allow(R2-silent-loss): the index came from enumerating faces; the else is unreachable
             continue;
         };
         let polygon = cycle_points(&hole, vertices);
@@ -2252,9 +2284,16 @@ fn hole_cuts(dcel: &PlanarDcel, face: &DcelFace, hole: &[usize]) -> Option<[(Poi
     let mut ring: Vec<usize> = hole.to_vec();
     ring.sort_unstable();
     ring.dedup();
-    let orient = |a: Point2, b: Point2, c: Point2| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let orient = |a: Point2, b: Point2, c: Point2| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
     let crosses = |a: Point2, b: Point2, c: Point2, d: Point2| {
-        let (o1, o2, o3, o4) = (orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b));
+        let (o1, o2, o3, o4) = (
+            orient(a, b, c),
+            orient(a, b, d),
+            orient(c, d, a),
+            orient(c, d, b),
+        );
         o1 * o2 < 0.0 && o3 * o4 < 0.0
     };
     let clear = |from: usize, to: usize, extra: Option<(usize, usize)>| -> bool {
@@ -2296,7 +2335,12 @@ fn hole_cuts(dcel: &PlanarDcel, face: &DcelFace, hole: &[usize]) -> Option<[(Poi
             }
         }
     }
-    candidates.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)).then(left.2.cmp(&right.2)));
+    candidates.sort_by(|left, right| {
+        left.0
+            .total_cmp(&right.0)
+            .then(left.1.cmp(&right.1))
+            .then(left.2.cmp(&right.2))
+    });
     let &(_, h0, o0) = candidates.iter().find(|&&(_, h, o)| clear(h, o, None))?;
     let &(_, h1, o1) = candidates
         .iter()
@@ -2602,7 +2646,26 @@ fn build_dcel_with(
     for cycle in &cycles {
         let polygon = cycle_points(cycle, &vertices);
         let area = polygon_area(&polygon);
-        let bounded = area > 0.0;
+        // A simple cycle (>= 3 distinct vertices) whose area is within
+        // rounding of zero is a real but degenerate cell (three nearly
+        // collinear arc crossings): its sign is noise, and dropping it would
+        // leave its neighbours' 1-cells along it unpaired. A slit
+        // (X -> Y -> X, repeated vertices) is not such a cycle.
+        let domain_area = ((domain[1][0] - domain[0][0]) * (domain[1][1] - domain[0][1]))
+            .abs()
+            .max(f64::MIN_POSITIVE);
+        let distinct = {
+            let mut sorted = cycle.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            sorted.len() == cycle.len()
+        };
+        let degenerate_cell = !(area > 0.0)
+            && area.abs() <= 1.0e-12 * domain_area // H-3: dimensionless fraction of the domain area
+            && cycle.len() >= 3
+            && distinct;
+        crate::boolean::witness::event_if("dcel", "degenerate_cell_kept", degenerate_cell); // @witness(dcel.degenerate_cell_kept)
+        let bounded = area > 0.0 || degenerate_cell;
         let seed = if bounded {
             face_seed(&polygon, domain)
         } else {
@@ -3109,26 +3172,50 @@ mod tests {
     #[test]
     fn a_closed_ring_inside_the_face_is_cut_into_simple_cells() {
         // H-3: unit fixture square ring in the unit square.
-        let ring = make_arc(0, vec![[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7], [0.3, 0.3]]);
+        let ring = make_arc(
+            0,
+            vec![[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7], [0.3, 0.3]],
+        );
         let first = build_dcel_with(&[ring.clone()], [[0.0, 0.0], [1.0, 1.0]], &[], &[]);
-        let holed: Vec<&DcelFace> = first.faces.iter().filter(|face| !face.holes.is_empty()).collect();
-        assert_eq!(holed.len(), 1, "without cuts the face around the ring carries it as a hole");
+        let holed: Vec<&DcelFace> = first
+            .faces
+            .iter()
+            .filter(|face| !face.holes.is_empty())
+            .collect();
+        assert_eq!(
+            holed.len(),
+            1,
+            "without cuts the face around the ring carries it as a hole"
+        );
         let dcel = build_dcel(&[ring], [[0.0, 0.0], [1.0, 1.0]], &[]);
         let bounded: Vec<&DcelFace> = dcel.faces.iter().filter(|face| face.bounded).collect();
-        assert!(bounded.iter().all(|face| face.holes.is_empty()), "no cell keeps a hole");
+        assert!(
+            bounded.iter().all(|face| face.holes.is_empty()),
+            "no cell keeps a hole"
+        );
         assert_eq!(bounded.len(), 3, "the inside and two halves of the annulus");
         let area: f64 = bounded
             .iter()
             .map(|face| polygon_area(&cycle_points(&face.cycle, &dcel.vertices)))
             .sum();
-        assert!((area - 1.0).abs() < 1.0e-12, "the cells tile the square, area {area}"); // H-3: unit square
-        let cuts = dcel.edges.iter().filter(|edge| edge.arc.is_none() && edge.segment == CUT_SEGMENT).count();
+        assert!(
+            (area - 1.0).abs() < 1.0e-12,
+            "the cells tile the square, area {area}"
+        ); // H-3: unit square
+        let cuts = dcel
+            .edges
+            .iter()
+            .filter(|edge| edge.arc.is_none() && edge.segment == CUT_SEGMENT)
+            .count();
         assert_eq!(cuts, 2, "two cut edges");
         let ring_vertex = |v: Point2| [0.3, 0.7].contains(&v[0]) && [0.3, 0.7].contains(&v[1]);
         let corner = |v: Point2| [0.0, 1.0].contains(&v[0]) && [0.0, 1.0].contains(&v[1]);
         for edge in dcel.edges.iter().filter(|edge| edge.segment == CUT_SEGMENT) {
             let (a, b) = (dcel.vertices[edge.from], dcel.vertices[edge.to]);
-            assert!((ring_vertex(a) && corner(b)) || (ring_vertex(b) && corner(a)), "a cut joins existing vertices");
+            assert!(
+                (ring_vertex(a) && corner(b)) || (ring_vertex(b) && corner(a)),
+                "a cut joins existing vertices"
+            );
         }
     }
 
