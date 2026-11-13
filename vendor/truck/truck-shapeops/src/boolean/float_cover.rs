@@ -2604,6 +2604,8 @@ fn trace_face_arcs(
     // The id pairs of every chord emitted on a host, per authored edge E: the
     // stretches of E that lie on the host, and only those, flip the host bit.
     let mut edge_pairs: BTreeMap<(usize, usize, usize), BTreeSet<(u64, u64)>> = BTreeMap::new();
+    let mut emitted: Vec<((usize, u32), FaceArc)> = Vec::new();
+    let mut spike_serial_border: u64 = 0;
     for (host, chords) in kept_chords {
         for (edge, chord) in &chords {
             if let Some(edge) = edge {
@@ -2635,7 +2637,7 @@ fn trace_face_arcs(
                         }
                     }
                 }
-                out.entry(host).or_default().extend(group);
+                emitted.extend(group.into_iter().map(|chord| (host, chord)));
                 continue;
             };
             super::witness::event_by("cover", "edge_chords_merged", group.len() as u64); // @witness(cover.edge_chords_merged)
@@ -2671,14 +2673,172 @@ fn trace_face_arcs(
                         .or_default()
                         .insert((first.1.min(second.1), first.1.max(second.1)));
                 }
-                out.entry(host).or_default().push(FaceArc {
-                    points: vec![first.2, second.2],
-                    ids: vec![first.1, second.1],
-                    canonical: vec![first.3, second.3],
-                    partner: template.partner,
-                    origin: template.origin,
-                });
+                emitted.push((
+                    host,
+                    FaceArc {
+                        points: vec![first.2, second.2],
+                        ids: vec![first.1, second.1],
+                        canonical: vec![first.3, second.3],
+                        partner: template.partner,
+                        origin: template.origin,
+                    },
+                ));
             }
+        }
+    }
+    // A chord whose two ends both lie within tau_in of one border edge of its
+    // host (a straight segment between two authored corners) is that border
+    // edge, not a crossing: the other leaf's outline runs along the host's
+    // own edge to within tolerance. It is dropped, and the border edge is
+    // split at its interior endpoint(s) on both faces that share the edge
+    // (the host and its neighbour across it), so both leaves name the border
+    // by the same chain of identities.
+    let mut border_points: Vec<((usize, u32), usize, usize, u64, [f64; 3])> = Vec::new();
+    for (host, chord) in emitted {
+        let (Some(&a_model), Some(&b_model)) = (chord.canonical.first(), chord.canonical.last())
+        else {
+            out.entry(host).or_default().push(chord);
+            continue;
+        };
+        // In the host's own parameters a border edge is a straight segment
+        // between two loop corners; a chord whose two ends both lie on the
+        // same such segment (to 1e-6 in uv) runs along the host's true,
+        // curved border, which the mesh draws as the straight segment
+        // between the corners.
+        let (Some(&a_uv), Some(&b_uv)) = (chord.points.first(), chord.points.last()) else {
+            out.entry(host).or_default().push(chord);
+            continue;
+        };
+        let along_border = leaves.get(host.0).and_then(|leaf| {
+            let face = leaf.boundary().faces().get(host.1 as usize)?;
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            let loop_uv = authored_loop_uv(leaf, FaceRef::new(host.0, host.1))?;
+            let point = |index: usize| {
+                leaf.boundary()
+                    .vertices()
+                    .get(index)
+                    .map(|v| Point3::new(v[0], v[1], v[2]))
+            };
+            let uv_gap = |p: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let length2 = dx * dx + dy * dy;
+                if !(length2 > 0.0) {
+                    return f64::INFINITY;
+                }
+                let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2).clamp(0.0, 1.0);
+                ((p[0] - a[0] - t * dx).powi(2) + (p[1] - a[1] - t * dy).powi(2)).sqrt()
+            };
+            (0..count).find_map(|index| {
+                let next = (index + 1) % count;
+                let (lo, hi) = (loop_[index], loop_[next]);
+                let (ua, ub) = (*loop_uv.get(index)?, *loop_uv.get(next)?);
+                if uv_gap(a_uv, ua, ub) <= 1.0e-6 && uv_gap(b_uv, ua, ub) <= 1.0e-6 {
+                    Some((lo, hi, point(lo)?, point(hi)?))
+                } else {
+                    None
+                }
+            })
+        });
+        let _ = (a_model, b_model);
+        match along_border {
+            Some((lo, hi, pa, pb)) => {
+                super::witness::event("cover", "chord_on_border_dropped"); // @witness(cover.chord_on_border_dropped)
+                for (id, model) in chord.ids.iter().zip(chord.canonical.iter()) {
+                    let m = Point3::new(model[0], model[1], model[2]);
+                    let at_corner =
+                        (m - pa).magnitude() <= 1.0e-6 || (m - pb).magnitude() <= 1.0e-6;
+                    if !at_corner
+                        && !border_points
+                            .iter()
+                            .any(|entry| entry.0 == host && entry.3 == *id)
+                    {
+                        border_points.push((host, lo, hi, *id, *model));
+                    }
+                }
+            }
+            None => out.entry(host).or_default().push(chord),
+        }
+    }
+    for (host, lo, hi, id, model) in border_points {
+        let Some(leaf) = leaves.get(host.0) else {
+            continue;
+        };
+        for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            let Some(position) = (0..count).find(|&index| {
+                let (a, b) = (loop_[index], loop_[(index + 1) % count]);
+                (a == lo && b == hi) || (a == hi && b == lo)
+            }) else {
+                continue;
+            };
+            let key = (host.0, face_index as u32);
+            let Some(loop_uv) = authored_loop_uv(leaf, FaceRef::new(key.0, key.1)) else {
+                continue;
+            };
+            let (Some(&uv_a), Some(&uv_b)) =
+                (loop_uv.get(position), loop_uv.get((position + 1) % count))
+            else {
+                continue;
+            };
+            if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
+                if let Ok(face_surface) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
+                    slot.insert(face_surface.surface);
+                }
+            }
+            let Some(surface) = surfaces.get(&key) else {
+                continue;
+            };
+            use truck_geometry::prelude::SearchNearestParameter;
+            let Some((u, v)) = surface.search_nearest_parameter(
+                Point3::new(model[0], model[1], model[2]),
+                None,
+                20,
+            ) else {
+                continue;
+            };
+            // The point on the edge's uv segment nearest the projection, and
+            // a step one millionth toward the loop's uv centroid.
+            let (dx, dy) = (uv_b[0] - uv_a[0], uv_b[1] - uv_a[1]);
+            let length2 = dx * dx + dy * dy;
+            if !(length2 > 0.0) {
+                continue;
+            }
+            let t = (((u - uv_a[0]) * dx + (v - uv_a[1]) * dy) / length2).clamp(0.0, 1.0);
+            if t <= 1.0e-9 || t >= 1.0 - 1.0e-9 {
+                continue;
+            }
+            let on_edge = [uv_a[0] + t * dx, uv_a[1] + t * dy];
+            let centroid = {
+                let n = loop_uv.len().max(1) as f64;
+                [
+                    loop_uv.iter().map(|p| p[0]).sum::<f64>() / n,
+                    loop_uv.iter().map(|p| p[1]).sum::<f64>() / n,
+                ]
+            };
+            let (cx, cy) = (centroid[0] - on_edge[0], centroid[1] - on_edge[1]);
+            let norm = (cx * cx + cy * cy).sqrt();
+            if !(norm > 0.0) {
+                continue;
+            }
+            let inward = [
+                on_edge[0] + 1.0e-6 * cx / norm,
+                on_edge[1] + 1.0e-6 * cy / norm,
+            ];
+            let inner_point = surface.subs(inward[0], inward[1]);
+            spike_serial_border += 1;
+            super::witness::event("cover", "border_split_spike"); // @witness(cover.border_split_spike)
+            out.entry(key).or_default().push(FaceArc {
+                points: vec![on_edge, inward],
+                ids: vec![
+                    id,
+                    shared_arc_identity(0x00e0_0000 + spike_serial_border, 0),
+                ],
+                canonical: vec![model, [inner_point.x, inner_point.y, inner_point.z]],
+                partner: None,
+                origin: None,
+            });
         }
     }
     // E stays one authored edge on the faces of its own leaf, while the host

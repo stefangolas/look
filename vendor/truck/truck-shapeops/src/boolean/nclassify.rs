@@ -267,13 +267,28 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         crate::boolean::witness::event("r4", "direct_fallback"); // @witness(r4.direct_fallback)
         let mut undecided = 0usize;
         for (fragment, owner) in owners.iter().enumerate() {
-            let Some(sample) = fragments.fragments()[fragment]
-                .geometry()
-                .and_then(seed_float::fragment_sample_point)
-            else {
+            let geometry = fragments.fragments()[fragment].geometry();
+            let Some(sample) = geometry.and_then(seed_float::fragment_sample_point) else {
                 undecided += 1;
                 continue;
             };
+            // A fragment thinner than the construction tolerance is narrower
+            // than the polygon meshes' chord sag the rays test against: its
+            // ray answer is not trusted, its neighbours' vote decides below.
+            let thin = geometry
+                .and_then(|geometry| seed_float::fragment_inradius(geometry, sample))
+                .is_some_and(|inradius| {
+                    inradius < truck_epistemics::Policy::default_construction().tau_in
+                });
+            if thin {
+                crate::boolean::witness::event("r4", "direct_fallback_thin_voted"); // @witness(r4.direct_fallback_thin_voted)
+                for (other, _) in leaves.iter().enumerate() {
+                    if other != *owner && labels[fragment][other].is_none() {
+                        undecided += 1;
+                    }
+                }
+                continue;
+            }
             for (other, leaf) in leaves.iter().enumerate() {
                 if other == *owner {
                     continue;

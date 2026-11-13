@@ -311,10 +311,104 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             eprintln!("ASSEMBLY vertex {vertex} held by {holders:?}");
         }
     }
-    let Some(boundary) = LeafBoundary::from_parts(vertices, faces) else {
-        return Err(assembly_error(
-            "the kept fragments do not form a closed, consistently oriented boundary",
-        ));
+    let shared_global: Vec<bool> = {
+        let mut flags = vec![false; vertices.len()];
+        for (key, &global) in &indices {
+            if key.0.is_none() {
+                if let Some(flag) = flags.get_mut(global) {
+                    *flag = true;
+                }
+            }
+        }
+        flags
+    };
+    let boundary = match LeafBoundary::from_parts(vertices.clone(), faces.clone()) {
+        Some(boundary) => boundary,
+        None => {
+            // Repair, only when assembly would otherwise refuse: an authored
+            // vertex of one leaf that ends an unpaired edge and lies within
+            // tau_in of a shared vertex that also ends an unpaired edge is
+            // that vertex (a leaf corner a hair off the other leaf's
+            // crossing, below the construction tolerance). It is merged, the
+            // collapsed edges and faces drop out, and assembly is retried.
+            let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+            let mut uses: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
+            for (loop_, _) in &faces {
+                let count = loop_.len();
+                for step in 0..count {
+                    let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                    let entry = uses.entry((a.min(b), a.max(b))).or_default();
+                    entry.0 += 1;
+                    if a < b {
+                        entry.1 += 1;
+                    }
+                }
+            }
+            let bad: BTreeSet<usize> = uses
+                .iter()
+                .filter(|(_, (count, forward))| !(*count == 2 && *forward == 1))
+                .flat_map(|((a, b), _)| [*a, *b])
+                .collect();
+            let mut remap: BTreeMap<usize, usize> = BTreeMap::new();
+            for &vertex in &bad {
+                if shared_global.get(vertex).copied().unwrap_or(true) {
+                    continue;
+                }
+                let Some(point) = vertices.get(vertex) else {
+                    continue;
+                };
+                let nearest = bad
+                    .iter()
+                    .filter(|&&other| shared_global.get(other).copied().unwrap_or(false))
+                    .filter_map(|&other| {
+                        let target = vertices.get(other)?;
+                        let gap = ((point[0] - target[0]).powi(2)
+                            + (point[1] - target[1]).powi(2)
+                            + (point[2] - target[2]).powi(2))
+                        .sqrt();
+                        (gap <= tau_in).then_some((gap, other))
+                    })
+                    .min_by(|left, right| left.0.total_cmp(&right.0));
+                if let Some((_, target)) = nearest {
+                    remap.insert(vertex, target);
+                }
+            }
+            if remap.is_empty() {
+                return Err(assembly_error(
+                    "the kept fragments do not form a closed, consistently oriented boundary",
+                ));
+            }
+            super::witness::event_by("r6", "subtolerance_vertex_merged", remap.len() as u64); // @witness(r6.subtolerance_vertex_merged)
+            let mut repaired_faces = Vec::with_capacity(faces.len());
+            let mut repaired_provenance = Vec::with_capacity(provenance.len());
+            for ((loop_, _), source) in faces.iter().zip(provenance.iter()) {
+                let mapped: Vec<usize> = loop_.iter().map(|v| *remap.get(v).unwrap_or(v)).collect(); // @allow(R2-semantic-default): an unmapped vertex keeps its own index
+                let mut cleaned: Vec<usize> = Vec::with_capacity(mapped.len());
+                for v in mapped {
+                    if cleaned.last() != Some(&v) {
+                        cleaned.push(v);
+                    }
+                }
+                while cleaned.len() > 1 && cleaned.first() == cleaned.last() {
+                    cleaned.pop();
+                }
+                if cleaned.len() < 3 {
+                    continue;
+                }
+                let carriers = assembled_carriers(cleaned.len());
+                repaired_faces.push((cleaned, carriers));
+                repaired_provenance.push(*source);
+            }
+            provenance = repaired_provenance;
+            match LeafBoundary::from_parts(vertices.clone(), repaired_faces) {
+                Some(boundary) => boundary,
+                None => {
+                    return Err(assembly_error(
+                        "the kept fragments do not form a closed, consistently oriented boundary",
+                    ))
+                }
+            }
+        }
     };
     super::witness::stage_time("R6.from_parts", parts_started, "");
     let gate_started = std::time::Instant::now();
