@@ -1531,8 +1531,93 @@ fn seed_identities(
                 (root_b, root_a)
             };
             parent[drop] = keep;
+            if std::env::var_os("LOOK_SEED_UNION_TRACE").is_some() {
+                eprintln!(
+                    "UNION cross_leaf keep={:?} drop={:?} a={:?} b={:?}",
+                    seeds[keep].id, seeds[drop].id, seeds[a_index].model, seeds[b_index].model
+                );
+            }
             stats.corners += 1;
             stats.corner_eta_max = stats.corner_eta_max.max(distance);
+        }
+    }
+    // One authored edge crossing an edge of the other leaf meets both faces
+    // of that edge at one point: two seeds on the same edge, against faces
+    // of the same other leaf, within tau_in, are that one point (the edge
+    // passes through one place once). Unmerged, the faces on either side of
+    // the authored edge split it at two identities and its 1-cells never
+    // pair.
+    let mut by_edge: BTreeMap<(usize, usize, usize, usize), Vec<usize>> = BTreeMap::new();
+    for (index, seed) in seeds.iter().enumerate() {
+        by_edge
+            .entry((
+                seed.id.edge_leaf,
+                seed.id.edge_lo,
+                seed.id.edge_hi,
+                seed.id.other_leaf,
+            ))
+            .or_default()
+            .push(index);
+    }
+    // Likewise one vertex of a leaf lying on a face of the other leaf: every
+    // edge of that leaf through the vertex crosses the face there, so seeds
+    // of the same leaf against the same face within tau_in are that vertex.
+    let mut by_face: BTreeMap<(usize, usize, u32), Vec<usize>> = BTreeMap::new();
+    for (index, seed) in seeds.iter().enumerate() {
+        by_face
+            .entry((seed.id.edge_leaf, seed.id.other_leaf, seed.id.other_face))
+            .or_default()
+            .push(index);
+    }
+    for members in by_edge.values().chain(by_face.values()) {
+        for (position, &a_index) in members.iter().enumerate() {
+            for &b_index in &members[position + 1..] {
+                let (a, b) = (&seeds[a_index], &seeds[b_index]);
+                let same_edge = a.id.edge_lo == b.id.edge_lo && a.id.edge_hi == b.id.edge_hi;
+                if same_edge == (a.id.other_face == b.id.other_face) {
+                    // same edge and same face: one root set, already deduped;
+                    // different edge and different face: no shared feature.
+                    continue;
+                }
+                // Different edges meet only at a vertex of their leaf: both
+                // seeds must sit at a corner of their faces' parameter squares
+                // (a short arc between two mid-edge seeds is not a vertex).
+                let at_corner = |seed: &super::float_trace::EdgeFaceSeed| {
+                    !seed.uv_incident.is_empty()
+                        && seed.uv_incident.iter().all(|(_, uv)| {
+                            let near =
+                                |value: f64| value.abs() <= 1.0e-9 || (value - 1.0).abs() <= 1.0e-9;
+                            near(uv[0]) && near(uv[1])
+                        })
+                };
+                if !same_edge && !(at_corner(a) && at_corner(b)) {
+                    continue;
+                }
+                let dx = a.model[0] - b.model[0];
+                let dy = a.model[1] - b.model[1];
+                let dz = a.model[2] - b.model[2];
+                if (dx * dx + dy * dy + dz * dz).sqrt() > tau_in {
+                    continue;
+                }
+                let root_a = find_seed_root(&mut parent, a_index);
+                let root_b = find_seed_root(&mut parent, b_index);
+                if root_a == root_b {
+                    continue;
+                }
+                let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
+                    (root_a, root_b)
+                } else {
+                    (root_b, root_a)
+                };
+                parent[drop] = keep;
+                if std::env::var_os("LOOK_SEED_UNION_TRACE").is_some() {
+                    eprintln!(
+                        "UNION same_edge_or_vertex keep={:?} drop={:?} a={:?} b={:?}",
+                        seeds[keep].id, seeds[drop].id, seeds[a_index].model, seeds[b_index].model
+                    );
+                }
+                super::witness::event("cover", "seed_same_edge_merged"); // @witness(cover.seed_same_edge_merged)
+            }
         }
     }
     let mut ids: BTreeMap<super::float_trace::SeedId, u64> = BTreeMap::new();
@@ -1545,6 +1630,23 @@ fn seed_identities(
         models.insert(seed.id, seeds[root].model);
         rep_of.insert(seed.id, root);
         members.entry(root).or_default().push(index);
+    }
+    if let Ok(wanted) = std::env::var("LOOK_SEED_TRACE") {
+        for (root, list) in &members {
+            let identity = shared_seed_identity(*root as u64);
+            if !wanted.split(',').any(|item| {
+                u64::from_str_radix(item.trim_start_matches("0x"), 16).ok() == Some(identity)
+            }) {
+                continue;
+            }
+            for &index in list {
+                let seed = &seeds[index];
+                eprintln!(
+                    "SEED {identity:#x} id={:?} model={:?} incident={:?}",
+                    seed.id, seed.model, seed.uv_incident
+                );
+            }
+        }
     }
     (ids, models, rep_of, members)
 }
@@ -1996,6 +2098,27 @@ fn trace_face_arcs(
         Vec<usize>,
     > = BTreeMap::new();
     let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+    // Edge-coincident arcs. An arc whose points on one face all lie on one
+    // side of that face's unit square follows an authored edge E that lies
+    // on the other (host) face. E is a single straight segment of its leaf
+    // (an untouched face is its corner loop), so the arc carries only its two
+    // end seeds: on the host it is the chord E, and on the face along E it
+    // splits nothing but the edge at its ends. E bounds two faces of its
+    // leaf and each traced the same curve, so the host takes the chord once
+    // per (host face, end identities); every edge-side face takes its own.
+    let mut host_chords: BTreeSet<((usize, u32), u64, u64)> = BTreeSet::new();
+    let square_side = |points: &[[f64; 2]]| -> Option<usize> {
+        let on = |point: &[f64; 2], side: usize| match side {
+            0 => point[0].abs() <= 1.0e-9,
+            1 => (point[0] - 1.0).abs() <= 1.0e-9,
+            2 => point[1].abs() <= 1.0e-9,
+            _ => (point[1] - 1.0).abs() <= 1.0e-9,
+        };
+        if points.len() < 2 {
+            return None;
+        }
+        (0..4).find(|&side| points.iter().all(|point| on(point, side)))
+    };
     for (ordinal, arc) in trace_arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
             continue;
@@ -2222,6 +2345,60 @@ fn trace_face_arcs(
                 shared_arc_identity(ordinal as u64, index as u64)
             })
             .collect();
+        // Which side (if exactly one) runs along its face's boundary.
+        let edge_side = match (
+            square_side(&arc.left_points),
+            square_side(&arc.right_points),
+        ) {
+            (None, Some(_)) => Some(1usize),
+            (Some(_), None) => Some(0usize),
+            _ => None,
+        };
+        let (mut left_points, mut right_points, mut canonical, mut ids) =
+            (left_points, right_points, canonical, ids);
+        if let Some(side) = edge_side {
+            let ends = |points: &mut Vec<[f64; 2]>| {
+                if points.len() > 2 {
+                    let (first, last) = (points[0], points[points.len() - 1]);
+                    *points = vec![first, last];
+                }
+            };
+            ends(&mut left_points);
+            ends(&mut right_points);
+            if canonical.len() > 2 {
+                canonical = vec![canonical[0], canonical[canonical.len() - 1]];
+            }
+            if ids.len() > 2 {
+                ids = vec![ids[0], ids[ids.len() - 1]];
+            }
+            super::witness::event("cover", "edge_arc_chord"); // @witness(cover.edge_arc_chord)
+            let host = if side == 1 { arc.pair.0 } else { arc.pair.1 };
+            let key = (
+                host,
+                ids[0].min(ids[ids.len() - 1]),
+                ids[0].max(ids[ids.len() - 1]),
+            );
+            // The edge-side face's boundary already is E: the chord would be a
+            // second edge between the same two points there. Only the host
+            // takes it, once per (host face, end identities).
+            if host_chords.insert(key) {
+                let (host_points, partner) = if side == 1 {
+                    (left_points, arc.pair.1)
+                } else {
+                    (right_points, arc.pair.0)
+                };
+                out.entry(host).or_default().push(FaceArc {
+                    points: host_points,
+                    ids,
+                    canonical,
+                    partner: Some(partner.0),
+                    origin: Some((ordinal, partner)),
+                });
+            } else {
+                super::witness::event("cover", "edge_arc_shared"); // @witness(cover.edge_arc_shared)
+            }
+            continue;
+        }
         out.entry(arc.pair.0).or_default().push(FaceArc {
             points: left_points,
             ids: ids.clone(),
@@ -2238,6 +2415,62 @@ fn trace_face_arcs(
         });
     }
     weld_triple_points(&mut out);
+    if std::env::var_os("LOOK_DANGLING_TRACE").is_some() {
+        // Arc ends that meet neither another arc's end (by identity) nor the
+        // unit-square boundary of their face: dead ends that leave a slit.
+        let mut bins: BTreeMap<String, usize> = BTreeMap::new();
+        let mut shown = 0usize;
+        for (face, arcs) in &out {
+            let mut end_uses: BTreeMap<u64, usize> = BTreeMap::new();
+            for arc in arcs {
+                for id in [arc.ids.first(), arc.ids.last()].into_iter().flatten() {
+                    *end_uses.entry(*id).or_default() += 1;
+                }
+                for id in arc.ids.iter().skip(1).take(arc.ids.len().saturating_sub(2)) {
+                    *end_uses.entry(*id).or_default() += 1;
+                }
+            }
+            for arc in arcs {
+                let chord = arc.points.len() == 2;
+                for (id, uv) in [
+                    (arc.ids.first(), arc.points.first()),
+                    (arc.ids.last(), arc.points.last()),
+                ] {
+                    let (Some(id), Some(uv)) = (id, uv) else {
+                        continue;
+                    };
+                    let gap = uv[0]
+                        .abs()
+                        .min((1.0 - uv[0]).abs())
+                        .min(uv[1].abs())
+                        .min((1.0 - uv[1]).abs());
+                    let shared = end_uses.get(id).copied().unwrap_or(0) > 1;
+                    if shared || gap <= 1.0e-9 {
+                        continue;
+                    }
+                    let bin = format!(
+                        "{} gap{}",
+                        if chord { "chord" } else { "curve" },
+                        if gap < 1e-6 {
+                            "<1e-6"
+                        } else if gap < 1e-3 {
+                            "<1e-3"
+                        } else {
+                            ">=1e-3"
+                        }
+                    );
+                    *bins.entry(bin).or_default() += 1;
+                    if shown < 8 {
+                        shown += 1;
+                        eprintln!("DANGLING face={face:?} id={id:#x} uv={uv:?} gap={gap:e} chord={chord} origin={:?}", arc.origin);
+                    }
+                }
+            }
+        }
+        for (bin, count) in &bins {
+            eprintln!("DANGLING bin {bin} = {count}");
+        }
+    }
     out
 }
 

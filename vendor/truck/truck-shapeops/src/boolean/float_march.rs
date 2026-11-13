@@ -226,12 +226,40 @@ where
             hi = middle;
             continue;
         }
-        let uv0 = wrap_periodic(left, [solution.x, solution.y]);
-        let uv1 = wrap_periodic(right, [solution.z, solution.w]);
+        let mut uv0 = wrap_periodic(left, [solution.x, solution.y]);
+        let mut uv1 = wrap_periodic(right, [solution.z, solution.w]);
         let side = if clip_left { uv0 } else { uv1 };
-        if inside(side) {
+        // While riding an edge the inside test flips on rounding noise; the
+        // same snap the march uses keeps the bisection on the true side.
+        let previous = if clip_left {
+            previous_uv.0
+        } else {
+            previous_uv.1
+        };
+        let inside_now = inside(side)
+            || match ride_edge(
+                left,
+                right,
+                uv0,
+                uv1,
+                clip_left,
+                &inside,
+                tau_in,
+                Some(previous),
+            ) {
+                Some(snapped) => {
+                    if clip_left {
+                        uv0 = snapped;
+                    } else {
+                        uv1 = snapped;
+                    }
+                    true
+                }
+                None => false,
+            };
+        if inside_now {
             lo = middle;
-            best = Some((solution, residual));
+            best = Some((Vector4::new(uv0[0], uv0[1], uv1[0], uv1[1]), residual));
         } else {
             hi = middle;
         }
@@ -258,6 +286,7 @@ fn ride_edge<S0, S1>(
     on_left: bool,
     inside: &impl Fn([f64; 2]) -> bool,
     tau_in: f64,
+    previous: Option<[f64; 2]>,
 ) -> Option<[f64; 2]>
 where
     S0: ParametricSurface3D,
@@ -266,16 +295,33 @@ where
     let uv = if on_left { uv0 } else { uv1 };
     let clamped = [uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)];
     let overshoot = (clamped[0] - uv[0]).abs().max((clamped[1] - uv[1]).abs());
-    if !(overshoot > 0.0 && overshoot <= EDGE_RIDE_EPS) {
+    // A point exactly on a square side (zero overshoot), which a trim
+    // polygon's strict inside test rejects, is snapped only while riding:
+    // the previous point lay on the same side. A curve that merely ends on
+    // a face's border is an ordinary exit.
+    let on_side = |point: [f64; 2], side: usize| match side {
+        0 => point[0].abs() <= EDGE_RIDE_EPS,
+        1 => (point[0] - 1.0).abs() <= EDGE_RIDE_EPS,
+        2 => point[1].abs() <= EDGE_RIDE_EPS,
+        _ => (point[1] - 1.0).abs() <= EDGE_RIDE_EPS,
+    };
+    let riding = previous
+        .is_some_and(|previous| (0..4).any(|side| on_side(uv, side) && on_side(previous, side)));
+    let admissible = if overshoot == 0.0 {
+        riding
+    } else {
+        overshoot <= EDGE_RIDE_EPS
+    };
+    if !admissible {
         return None;
     }
     // A face's inside test may exclude its boundary itself, so the snap
     // steps a hair inward of the edge it straddled (never past the overshoot
     // bound).
     let inward = |value: f64, raw: f64, offset: f64| {
-        if raw > 1.0 {
+        if raw >= 1.0 {
             value - offset
-        } else if raw < 0.0 {
+        } else if raw <= 0.0 {
             value + offset
         } else {
             value
@@ -409,9 +455,16 @@ where
         // inside the face, and the two surfaces still meet within tau_in.
         // A transverse exit overshoots by a whole step and is unaffected.
         if !inside_left(next_uv0) {
-            if let Some(snapped) =
-                ride_edge(left, right, next_uv0, next_uv1, true, &inside_left, tau_in)
-            {
+            if let Some(snapped) = ride_edge(
+                left,
+                right,
+                next_uv0,
+                next_uv1,
+                true,
+                &inside_left,
+                tau_in,
+                Some(uv0),
+            ) {
                 next_uv0 = snapped;
             }
         }
@@ -424,6 +477,7 @@ where
                 false,
                 &inside_right,
                 tau_in,
+                Some(uv1),
             ) {
                 next_uv1 = snapped;
             }

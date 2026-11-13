@@ -324,6 +324,73 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
         for ((leaf, face), count) in ranked.iter().take(40) {
             eprintln!("UNPAIRED face {leaf}:{face} cells={count}");
         }
+        // Bins by the identity class of each end and how the 1-cell is used.
+        let class = |id: u64| -> &'static str {
+            if id >= 0x7000_0000_0000_0000 {
+                "fallback"
+            } else if id >= 0x6000_0000_0000_0000 {
+                "triple"
+            } else if id >= 0x5000_0000_0000_0000 {
+                "arc"
+            } else if id >= SHARED_ID_BASE {
+                "seed"
+            } else if id >= LOCAL_ID_BASE {
+                "local"
+            } else {
+                "authored"
+            }
+        };
+        let mut bins: BTreeMap<String, usize> = BTreeMap::new();
+        for (leaf, a, b, count) in &unpaired {
+            let (mut x, mut y) = (class(*a), class(*b));
+            if x > y {
+                std::mem::swap(&mut x, &mut y);
+            }
+            let usage = match count {
+                1 => "once".to_string(),
+                2 => {
+                    let forward = uses
+                        .get(&(*leaf, *a, *b))
+                        .map_or(0, |members| members.iter().filter(|(_, f)| *f).count());
+                    if forward == 1 {
+                        "twice_same_fragment".to_string()
+                    } else {
+                        "twice_same_direction".to_string()
+                    }
+                }
+                n => format!("{n}x"),
+            };
+            *bins.entry(format!("{x}-{y} {usage}")).or_default() += 1;
+        }
+        for (bin, count) in &bins {
+            eprintln!("UNPAIRED bin {bin} = {count}");
+        }
+        for (leaf, a, b, count) in unpaired.iter().take(12) {
+            let members: Vec<String> = uses
+                .get(&(*leaf, *a, *b))
+                .into_iter()
+                .flatten()
+                .filter_map(|&(index, forward)| {
+                    let geometry = fragments.get(index)?.geometry()?;
+                    let position = geometry.edges().iter().position(|&(from, to)| {
+                        (from == *a && to == *b) || (from == *b && to == *a)
+                    })?;
+                    let source = geometry
+                        .edge_sources()
+                        .get(position)
+                        .map(|source| format!("{source:?}"))
+                        .unwrap_or_default();
+                    Some(format!(
+                        "frag={index} face={} fwd={forward} src={source} loop_len={}",
+                        geometry.provenance().face(),
+                        geometry.ids().len()
+                    ))
+                })
+                .collect();
+            eprintln!(
+                "UNPAIRED cell leaf={leaf} a={a:#x} b={b:#x} uses={count} members={members:?}"
+            );
+        }
     }
     if !unpaired.is_empty() {
         let itemized = unpaired

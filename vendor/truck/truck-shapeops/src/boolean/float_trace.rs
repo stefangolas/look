@@ -29,7 +29,7 @@ use truck_base::newton::{self, CalcOutput};
 use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
 
 use super::float_cover::{face_surface, face_trim, in_trim_polygon, FaceTrim};
-use super::float_march::{march_intersection, MarchOutcome, MarchStop};
+use super::float_march::{march_intersection, MarchOutcome, MarchPoint, MarchStop};
 use super::nary::{FacePairContact, FaceRef, LeafSolid};
 
 /// The number of parameter samples used to bracket an edge–face root.
@@ -2300,7 +2300,36 @@ fn match_exit_seed<'a>(
     };
     let exit_surface = exit_data.surface.as_ref()?;
     let exit_model = surface_point(exit_surface, exit_uv)?;
+    // A march that rode a boundary side of the exit face (its last two points
+    // on the same unit-square side) ends where the curve leaves that side or
+    // the partner's trim; that position is ill-conditioned (the gap grows
+    // quadratically off a tangential departure), so a seed on the same side,
+    // ahead in the travel direction, is accepted within one march step
+    // instead of tau_in. Only riding marches use the wider reach.
+    let side_uv = |point: &MarchPoint| {
+        if exit_face == pair.0 {
+            point.uv0
+        } else {
+            point.uv1
+        }
+    };
+    let previous_uv = marched
+        .points
+        .len()
+        .checked_sub(2)
+        .and_then(|index| marched.points.get(index))
+        .map(side_uv);
+    let riding = previous_uv.is_some_and(|previous| {
+        distance_to_square_boundary(previous) <= 1.0e-9
+            && distance_to_square_boundary(exit_uv) <= 1.0e-9
+            && square_edge(previous) == edge
+    });
+    let travel = previous_uv
+        .and_then(|previous| surface_point(exit_surface, previous))
+        .map(|previous_model| exit_model - previous_model);
+    let ride_reach = travel.map_or(0.0, |vector| 1.5 * vector.magnitude());
     let mut best: Option<(f64, &EdgeFaceSeed)> = None;
+    let mut best_neighbour: Option<(f64, &EdgeFaceSeed)> = None;
     for seed in seeds {
         let other = (seed.id.other_leaf, seed.id.other_face);
         let incident_here = seed.uv_incident.iter().any(|(key, _)| *key == exit_face);
@@ -2310,7 +2339,46 @@ fn match_exit_seed<'a>(
                 .iter()
                 .any(|(key, _)| *key == if exit_face == pair.0 { pair.1 } else { pair.0 });
         let pair_here = incident_here && other == if exit_face == pair.0 { pair.1 } else { pair.0 };
-        if !pair_here && !other_here {
+        // Edge-edge crossing: the march left the partner's domain on the same
+        // step (its last partner uv is outside or on the partner's square),
+        // so the exit point lies on an edge of each leaf. The partner itself
+        // has no root there (its strict inside test rejects its own border);
+        // the seeds recorded at that point name the partner's neighbours of
+        // the same leaf, and seed_identities gives every seed at one model
+        // point one identity. Such a seed on the exit edge is accepted, still
+        // within tau_in.
+        let partner_key = if exit_face == pair.0 { pair.1 } else { pair.0 };
+        let partner_uv = if exit_face == pair.0 {
+            last.uv1
+        } else {
+            last.uv0
+        };
+        let partner_exits = distance_to_square_boundary(partner_uv) <= 1.0e-9
+            || !(0.0..=1.0).contains(&partner_uv[0])
+            || !(0.0..=1.0).contains(&partner_uv[1]);
+        // Only for a march that rode the partner's boundary (its last two
+        // partner points on one side): the coincident-edge case. A plain
+        // unmatched exit keeps the existing retrace / truncation handling.
+        let partner_previous = marched
+            .points
+            .len()
+            .checked_sub(2)
+            .and_then(|index| marched.points.get(index))
+            .map(|point| {
+                if exit_face == pair.0 {
+                    point.uv1
+                } else {
+                    point.uv0
+                }
+            });
+        let partner_rode = partner_previous.is_some_and(|previous| {
+            distance_to_square_boundary(previous) <= 1.0e-9
+                && distance_to_square_boundary(partner_uv) <= 1.0e-9
+                && square_edge(previous) == square_edge(partner_uv)
+        });
+        let neighbour_here =
+            partner_exits && partner_rode && incident_here && other.0 == partner_key.0;
+        if !pair_here && !other_here && !neighbour_here {
             continue;
         }
         let Some(uv) = seed.uv_on(exit_face) else {
@@ -2331,9 +2399,32 @@ fn match_exit_seed<'a>(
             continue;
         };
         let distance = distance(seed_model, exit_model);
-        if distance <= tau_in && best.is_none_or(|(current, _)| distance < current) {
-            best = Some((distance, seed));
+        let ahead = travel.is_some_and(|vector| vector.dot(seed_model - exit_model) >= 0.0);
+        let ridden =
+            riding && ahead && distance <= ride_reach && distance_to_square_boundary(uv) <= 1.0e-9;
+        let ridden = ridden && (pair_here || other_here);
+        if !(distance <= tau_in || ridden) {
+            continue;
         }
+        // A neighbour's seed (edge-edge crossing) is a last resort: any seed
+        // of the pair itself wins, however much farther it is.
+        let slot = if pair_here || other_here {
+            &mut best
+        } else {
+            &mut best_neighbour
+        };
+        if slot.is_none_or(|(current, _)| distance < current) {
+            *slot = Some((distance, seed));
+        }
+    }
+    if best.is_none() {
+        if best_neighbour.is_some() {
+            crate::boolean::witness::event("trace", "edge_edge_exit_matched"); // @witness(trace.edge_edge_exit_matched)
+        }
+        best = best_neighbour;
+    }
+    if best.is_some_and(|(distance, _)| distance > tau_in) {
+        crate::boolean::witness::event("trace", "ridden_exit_matched"); // @witness(trace.ridden_exit_matched)
     }
     best.map(|(_, seed)| seed)
 }
