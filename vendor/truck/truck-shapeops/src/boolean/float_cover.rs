@@ -2110,12 +2110,19 @@ fn chord_ratio(candidate: &[[f64; 2]], anchored: &[[f64; 2]]) -> Option<f64> {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Per face of the other leaf: the boundary 1-cells (unordered identity
+/// pairs) along an authored edge E that the host's chords split, with the
+/// host leaf. E is where the other leaf crosses the host, so these 1-cells
+/// flip the host-leaf side bit on that face too.
+pub(super) type EdgeTraceCells = BTreeMap<(usize, u32), BTreeMap<(u64, u64), usize>>;
+
 fn trace_face_arcs(
     leaves: &[LeafSolid],
     surfaces: &mut BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
     trace: &super::float_trace::TraceOutcome,
     tau_in: f64,
     conformity: &mut SeedConformity,
+    edge_traces: &mut EdgeTraceCells,
 ) -> BTreeMap<(usize, u32), Vec<FaceArc>> {
     let (seed_ids, seed_models, rep_of, members) =
         seed_identities(&trace.seeds, tau_in, conformity);
@@ -2487,6 +2494,37 @@ fn trace_face_arcs(
     // Every face on one side: the other leaf only touches the host along E;
     // crossing E changes no side bit, so the host is not split there.
     // A single edge-side face (the other side not traced) keeps the chord.
+    // The authored edge of the other leaf a chord follows: the loop edge of an
+    // edge-side face whose two corners lie on the side its points ride.
+    let edge_of = |face: (usize, u32), points: &[[f64; 2]]| -> Option<(usize, usize, usize)> {
+        let side = square_side(points)?;
+        let leaf = leaves.get(face.0)?;
+        let loop_ = leaf
+            .boundary()
+            .faces()
+            .get(face.1 as usize)?
+            .loop_()
+            .to_vec();
+        let loop_uv = authored_loop_uv(leaf, FaceRef::new(face.0, face.1))?;
+        let on = |uv: &[f64; 2]| match side {
+            0 => uv[0].abs() <= 1.0e-9,
+            1 => (uv[0] - 1.0).abs() <= 1.0e-9,
+            2 => uv[1].abs() <= 1.0e-9,
+            _ => (uv[1] - 1.0).abs() <= 1.0e-9,
+        };
+        let count = loop_.len();
+        (0..count).find_map(|index| {
+            let next = (index + 1) % count;
+            if on(loop_uv.get(index)?) && on(loop_uv.get(next)?) {
+                let (a, b) = (loop_[index], loop_[next]);
+                Some((face.0, a.min(b), a.max(b)))
+            } else {
+                None
+            }
+        })
+    };
+    let mut kept_chords: BTreeMap<(usize, u32), Vec<(Option<(usize, usize, usize)>, FaceArc)>> =
+        BTreeMap::new();
     for (_, chord) in pending_chords {
         let host_surface = surfaces.get(&chord.host).cloned();
         let mut sides: Vec<f64> = Vec::new();
@@ -2524,15 +2562,264 @@ fn trace_face_arcs(
                 sides.push(offset);
             }
         }
+        if let Ok(wanted) = std::env::var("LOOK_FACE_ARCS") {
+            if wanted == format!("{}:{}", chord.host.0, chord.host.1) {
+                eprintln!(
+                    "CHORDSIDE host={:?} faces={:?} offsets={:?}",
+                    chord.host,
+                    chord
+                        .edge_faces
+                        .iter()
+                        .map(|(face, _)| *face)
+                        .collect::<Vec<_>>(),
+                    sides
+                );
+            }
+        }
         let touching = sides.len() >= 2
             && (sides.iter().all(|offset| *offset > 0.0)
                 || sides.iter().all(|offset| *offset < 0.0));
         super::witness::event_if("cover", "edge_chord_touching", touching); // @witness(cover.edge_chord_touching)
         if !touching {
-            out.entry(chord.host).or_default().push(chord.arc);
+            let edge = chord
+                .edge_faces
+                .iter()
+                .find_map(|(face, points)| edge_of(*face, points));
+            kept_chords
+                .entry(chord.host)
+                .or_default()
+                .push((edge, chord.arc));
+        }
+    }
+    // Chords along one authored edge E of the other leaf, traced from both
+    // faces of E and in pieces, overlap on the host: overlapping trace 1-cells
+    // flip a side bit more than once (R4 T3 conflict), and pieces of a curved
+    // E form thin triangles of chords. Per host, chords of one edge E are
+    // merged: every distinct endpoint is ordered by its model distance from
+    // E's first vertex and each consecutive pair becomes one chord, once.
+    // Every chord endpoint per authored edge E, for splitting E on the
+    // other leaf's faces below.
+    let mut edge_points: BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>> = BTreeMap::new();
+    let mut edge_hosts: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
+    // The id pairs of every chord emitted on a host, per authored edge E: the
+    // stretches of E that lie on the host, and only those, flip the host bit.
+    let mut edge_pairs: BTreeMap<(usize, usize, usize), BTreeSet<(u64, u64)>> = BTreeMap::new();
+    for (host, chords) in kept_chords {
+        for (edge, chord) in &chords {
+            if let Some(edge) = edge {
+                edge_hosts.insert(*edge, host.0);
+                let list = edge_points.entry(*edge).or_default();
+                for (id, model) in chord.ids.iter().zip(chord.canonical.iter()) {
+                    if !list.iter().any(|(existing, _)| existing == id) {
+                        list.push((*id, *model));
+                    }
+                }
+            }
+        }
+        let mut groups: Vec<(Option<(usize, usize, usize)>, Vec<FaceArc>)> = Vec::new();
+        for (edge, chord) in chords {
+            match edge.and_then(|edge| groups.iter().position(|(key, _)| *key == Some(edge))) {
+                Some(index) => groups[index].1.push(chord),
+                None => groups.push((edge, vec![chord])),
+            }
+        }
+        for (edge, group) in groups {
+            let origin_point = edge
+                .and_then(|(leaf, lo, _)| leaves.get(leaf)?.boundary().vertices().get(lo).copied());
+            let (Some(origin_point), true) = (origin_point, group.len() > 1) else {
+                if let Some(edge) = edge {
+                    let pairs = edge_pairs.entry(edge).or_default();
+                    for chord in &group {
+                        if let (Some(&a), Some(&b)) = (chord.ids.first(), chord.ids.last()) {
+                            pairs.insert((a.min(b), a.max(b)));
+                        }
+                    }
+                }
+                out.entry(host).or_default().extend(group);
+                continue;
+            };
+            super::witness::event_by("cover", "edge_chords_merged", group.len() as u64); // @witness(cover.edge_chords_merged)
+                                                                                         // (t along the line, id, uv, model, partner, origin)
+            let mut ends: Vec<(f64, u64, [f64; 2], [f64; 3])> = Vec::new();
+            for chord in &group {
+                for (index, uv) in chord.points.iter().enumerate() {
+                    let (Some(&id), Some(&model)) =
+                        (chord.ids.get(index), chord.canonical.get(index))
+                    else {
+                        continue;
+                    };
+                    if ends.iter().any(|end| end.1 == id) {
+                        continue;
+                    }
+                    let t = ((model[0] - origin_point[0]).powi(2)
+                        + (model[1] - origin_point[1]).powi(2)
+                        + (model[2] - origin_point[2]).powi(2))
+                    .sqrt();
+                    ends.push((t, id, *uv, model));
+                }
+            }
+            ends.sort_by(|left, right| left.0.total_cmp(&right.0));
+            let template = &group[0];
+            for pair in ends.windows(2) {
+                let (first, second) = (&pair[0], &pair[1]);
+                if first.1 == second.1 || (second.0 - first.0).abs() <= 1.0e-15 {
+                    continue;
+                }
+                if let Some(edge) = edge {
+                    edge_pairs
+                        .entry(edge)
+                        .or_default()
+                        .insert((first.1.min(second.1), first.1.max(second.1)));
+                }
+                out.entry(host).or_default().push(FaceArc {
+                    points: vec![first.2, second.2],
+                    ids: vec![first.1, second.1],
+                    canonical: vec![first.3, second.3],
+                    partner: template.partner,
+                    origin: template.origin,
+                });
+            }
+        }
+    }
+    // E stays one authored edge on the faces of its own leaf, while the host
+    // splits it into a chain at every chord endpoint: a T-junction R6 cannot
+    // weld. Each face bordering E takes a spike at every endpoint not at its
+    // corner: a two-point arc from the endpoint (exactly on E, with its
+    // identity) one millionth into the face. The arrangement inserts the
+    // endpoint into the face's ring like any arc end, and the spike is a slit
+    // the cell remap drops, so E is split at the same identities on both
+    // leaves and no trace 1-cell is added.
+    let mut spike_serial: u64 = 0;
+    for ((leaf_index, lo, hi), points) in edge_points {
+        let Some(leaf) = leaves.get(leaf_index) else {
+            continue;
+        };
+        for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            let Some(position) = (0..count).find(|&index| {
+                let (a, b) = (loop_[index], loop_[(index + 1) % count]);
+                (a == lo && b == hi) || (a == hi && b == lo)
+            }) else {
+                continue;
+            };
+            let key = (leaf_index, face_index as u32);
+            let Some(loop_uv) = authored_loop_uv(leaf, FaceRef::new(key.0, key.1)) else {
+                continue;
+            };
+            let (Some(&uv_a), Some(&uv_b)) =
+                (loop_uv.get(position), loop_uv.get((position + 1) % count))
+            else {
+                continue;
+            };
+            let side = (0..4usize).find(|&side| {
+                let on = |uv: [f64; 2]| match side {
+                    0 => uv[0].abs() <= 1.0e-9,
+                    1 => (uv[0] - 1.0).abs() <= 1.0e-9,
+                    2 => uv[1].abs() <= 1.0e-9,
+                    _ => (uv[1] - 1.0).abs() <= 1.0e-9,
+                };
+                on(uv_a) && on(uv_b)
+            });
+            let Some(side) = side else {
+                continue;
+            };
+            if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
+                if let Ok(face_surface) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
+                    slot.insert(face_surface.surface);
+                }
+            }
+            let Some(surface) = surfaces.get(&key) else {
+                continue;
+            };
+            // The stretches of E the host's chords cover flip the host bit on
+            // this face too (the spikes below split E at their ends). When E
+            // lies on the host end to end (both its vertices on a host
+            // surface to 1e-6 mm), the whole of E is where the leaves cross:
+            // every 1-cell along it flips, including the pieces from E's own
+            // vertices to the first chord end, or one closed crossing curve
+            // (a section ring lying in an end face) would flip only in part.
+            if let (Some(host_leaf), Some(pairs)) = (
+                edge_hosts.get(&(leaf_index, lo, hi)).copied(),
+                edge_pairs.get(&(leaf_index, lo, hi)),
+            ) {
+                let cells = edge_traces.entry(key).or_default();
+                for pair in pairs {
+                    cells.insert(*pair, host_leaf);
+                }
+            }
+            for (id, model) in &points {
+                use truck_geometry::prelude::SearchNearestParameter;
+                let Some((u, v)) = surface.search_nearest_parameter(
+                    Point3::new(model[0], model[1], model[2]),
+                    None,
+                    20,
+                ) else {
+                    continue;
+                };
+                let mut on_edge = [u, v];
+                let mut inward = [u, v];
+                match side {
+                    0 => {
+                        on_edge[0] = 0.0;
+                        inward[0] = 1.0e-6;
+                    }
+                    1 => {
+                        on_edge[0] = 1.0;
+                        inward[0] = 1.0 - 1.0e-6;
+                    }
+                    2 => {
+                        on_edge[1] = 0.0;
+                        inward[1] = 1.0e-6;
+                    }
+                    _ => {
+                        on_edge[1] = 1.0;
+                        inward[1] = 1.0 - 1.0e-6;
+                    }
+                }
+                let at_corner = [uv_a, uv_b].iter().any(|corner| {
+                    (corner[0] - on_edge[0]).abs() <= 1.0e-9
+                        && (corner[1] - on_edge[1]).abs() <= 1.0e-9
+                });
+                if at_corner
+                    || !(0.0..=1.0).contains(&on_edge[0])
+                    || !(0.0..=1.0).contains(&on_edge[1])
+                {
+                    continue;
+                }
+                let inner_point = surface.subs(inward[0], inward[1]);
+                spike_serial += 1;
+                super::witness::event("cover", "edge_split_spike"); // @witness(cover.edge_split_spike)
+                out.entry(key).or_default().push(FaceArc {
+                    points: vec![on_edge, inward],
+                    ids: vec![*id, shared_arc_identity(0x00f0_0000 + spike_serial, 0)],
+                    canonical: vec![*model, [inner_point.x, inner_point.y, inner_point.z]],
+                    partner: None,
+                    origin: None,
+                });
+            }
         }
     }
     weld_triple_points(&mut out);
+    if let Ok(wanted) = std::env::var("LOOK_FACE_ARCS") {
+        for (face, arcs) in &out {
+            if format!("{}:{}", face.0, face.1) != wanted {
+                continue;
+            }
+            for arc in arcs {
+                eprintln!(
+                    "FACEARC {face:?} origin={:?} partner={:?} n={} ends={:x?}/{:x?} uv0={:?} uv1={:?}",
+                    arc.origin,
+                    arc.partner,
+                    arc.points.len(),
+                    arc.ids.first(),
+                    arc.ids.last(),
+                    arc.points.first(),
+                    arc.points.last()
+                );
+            }
+        }
+    }
     if std::env::var_os("LOOK_DANGLING_TRACE").is_some() {
         // Arc ends that meet neither another arc's end (by identity) nor the
         // unit-square boundary of their face: dead ends that leave a slit.
@@ -3216,6 +3503,7 @@ fn remap_float_cell(
     leaf: usize,
     face: u32,
     conformity: &mut SeedConformity,
+    edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
 ) -> RegularLeaf {
     let loops = cell.loops().to_vec();
     let mut ids = Vec::with_capacity(cell.vertices().len());
@@ -3383,6 +3671,19 @@ fn remap_float_cell(
                 arc_partner.or(by_id)
             } else {
                 None
+            };
+            // A boundary 1-cell along an authored edge where the other leaf
+            // crosses this face's leaf (see EdgeTraceCells) is a trace 1-cell
+            // naming the host leaf.
+            let edge_trace = edge_traces
+                .and_then(|cells| cells.get(&(id.min(to_id), id.max(to_id))).copied())
+                .filter(|_| source == CellSegmentSource::FaceBoundary);
+            let (source, partner) = match edge_trace {
+                Some(host_leaf) => {
+                    super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
+                    (CellSegmentSource::Trace, Some(host_leaf))
+                }
+                None => (source, partner),
             };
             segments.push(CellSegment::with_partner(id, to_id, source, partner));
         }
@@ -3562,8 +3863,15 @@ pub fn float_cover(
     }
 
     let mut conformity = SeedConformity::default();
-    let mut face_arcs: BTreeMap<(usize, u32), Vec<FaceArc>> =
-        trace_face_arcs(leaves, &mut surfaces, &trace, tau_in, &mut conformity);
+    let mut edge_trace_cells = EdgeTraceCells::new();
+    let mut face_arcs: BTreeMap<(usize, u32), Vec<FaceArc>> = trace_face_arcs(
+        leaves,
+        &mut surfaces,
+        &trace,
+        tau_in,
+        &mut conformity,
+        &mut edge_trace_cells,
+    );
     let mut curve_faces: BTreeSet<(usize, u32)> = face_arcs.keys().copied().collect();
     let bad_faces = trace.bad_faces.clone();
     for (key, list) in &trace.per_face_residuals {
@@ -4091,6 +4399,7 @@ pub fn float_cover(
                             leaf,
                             face,
                             &mut conformity,
+                            edge_trace_cells.get(&(leaf, face)),
                         )
                         .with_seed(seed)
                     })
@@ -4424,7 +4733,14 @@ pub fn slit_chains(
         }
     }
     let mut conformity = SeedConformity::default();
-    let face_arcs = trace_face_arcs(leaves, &mut surfaces, &trace, tau_in, &mut conformity);
+    let face_arcs = trace_face_arcs(
+        leaves,
+        &mut surfaces,
+        &trace,
+        tau_in,
+        &mut conformity,
+        &mut EdgeTraceCells::new(),
+    );
 
     let (seed_ids, _models, _rep_of, _members) =
         seed_identities(&trace.seeds, tau_in, &mut conformity);
@@ -4819,7 +5135,14 @@ pub fn slit_dcel_vertices(
         }
     }
     let mut conformity = SeedConformity::default();
-    let face_arcs = trace_face_arcs(leaves, &mut surfaces, &trace, tau_in, &mut conformity);
+    let face_arcs = trace_face_arcs(
+        leaves,
+        &mut surfaces,
+        &trace,
+        tau_in,
+        &mut conformity,
+        &mut EdgeTraceCells::new(),
+    );
 
     let mut out: Vec<SlitDcelVertex> = Vec::new();
     for &(leaf, face) in &crossed {
@@ -5263,7 +5586,14 @@ pub fn gm4_identity_audit(
         }
     }
     let mut conformity = SeedConformity::default();
-    let face_arcs = trace_face_arcs(leaves, &mut surfaces, &trace, tau_in, &mut conformity);
+    let face_arcs = trace_face_arcs(
+        leaves,
+        &mut surfaces,
+        &trace,
+        tau_in,
+        &mut conformity,
+        &mut EdgeTraceCells::new(),
+    );
 
     let (seed_ids, seed_models, rep_of, members) =
         seed_identities(&trace.seeds, tau_in, &mut conformity);
@@ -6648,7 +6978,14 @@ mod tests {
         };
         let mut surfaces = BTreeMap::new();
         let mut stats = SeedConformity::default();
-        let mut face_arcs = trace_face_arcs(&leaves, &mut surfaces, &trace, 1.0e-6, &mut stats); // H-3: no corner union
+        let mut face_arcs = trace_face_arcs(
+            &leaves,
+            &mut surfaces,
+            &trace,
+            1.0e-6,
+            &mut stats,
+            &mut EdgeTraceCells::new(),
+        ); // H-3: no corner union
         let arcs = face_arcs
             .remove(&(0, 0))
             .expect("the face carries both arcs");
@@ -6914,6 +7251,7 @@ mod tests {
             0,
             0,
             &mut SeedConformity::default(),
+            None,
         );
 
         // remap_float_cell: collapsing two loop vertices fires the slit drop
@@ -6935,6 +7273,7 @@ mod tests {
             0,
             0,
             &mut SeedConformity::default(),
+            None,
         );
 
         // certified_fallback: an empty chain still records the fallback call.

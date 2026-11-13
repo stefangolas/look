@@ -34,6 +34,10 @@ use super::nary::{FacePairContact, FaceRef, LeafSolid};
 
 /// The number of parameter samples used to bracket an edge–face root.
 pub const EDGE_SAMPLES: usize = 33;
+
+/// The largest model gap (mm) at which an edge sample counts as lying on the
+/// other face for coincident-run detection; far below tau_in on purpose.
+const COINCIDENT_EDGE_GAP: f64 = 1.0e-6;
 /// The normal grid per axis used by [`loop_free`].
 pub const LOOP_FREE_GRID: usize = 5;
 /// The parameter samples per axis used by [`interior_seeds`].
@@ -482,9 +486,34 @@ where
         if !inside(other_uv) {
             return false;
         }
+        // "Lies on", not "is near": a coincident edge sits on the other
+        // surface to rounding (1e-12 mm on the engine cover); tau_in (0.1 mm)
+        // would also take an edge that merely passes close to a face (a
+        // flush stay end on the monocoque) and drop crossings it needs.
         surface_point(other, other_uv)
-            .is_some_and(|other_point| distance(point, other_point) <= tau_in)
+            .is_some_and(|other_point| distance(point, other_point) <= COINCIDENT_EDGE_GAP)
     };
+    // The edge's own ends bound a run too: a root whose span to the edge's
+    // start (or end) lies on the other face is interior to a run that ends
+    // at the edge's vertex, which is not a root of this edge.
+    let span_on_other = |a: f64, b: f64| {
+        b - a > 1.0e-9 && [0.25, 0.5, 0.75].iter().all(|f| on_other(a + f * (b - a)))
+    };
+    // Local test: a root with the edge lying on the other face a short step
+    // to either side is inside a coincident stretch, whatever ends that
+    // stretch (another root, the edge's vertex, or the other face's border),
+    // and is dropped. A true run end has the edge leaving on one side.
+    let step = 0.25 / EDGE_SAMPLES as f64;
+    let before_local = roots.len();
+    roots.retain(|root| {
+        let (below, above) = (root.0 - step, root.0 + step);
+        !(below >= 0.0 && above <= 1.0 && on_other(below) && on_other(above) && on_other(root.0))
+    });
+    crate::boolean::witness::event_by(
+        "trace",
+        "coincident_interior_root_dropped",
+        before_local.saturating_sub(roots.len()) as u64,
+    ); // @witness(trace.coincident_interior_root_dropped)
     let coincident: Vec<bool> = roots
         .windows(2)
         .map(|pair| {
@@ -492,12 +521,23 @@ where
             [0.25, 0.5, 0.75].iter().all(|f| on_other(a + f * (b - a)))
         })
         .collect();
-    if coincident.iter().any(|&run| run) {
+    let head_run = roots.first().is_some_and(|first| span_on_other(0.0, first.0));
+    let tail_run = roots.last().is_some_and(|last| span_on_other(last.0, 1.0));
+    if coincident.iter().any(|&run| run) || head_run || tail_run {
         let before_runs = roots.len();
+        let count = roots.len();
         let mut index = 0usize;
         roots.retain(|_| {
-            let left_run = index > 0 && coincident.get(index - 1).copied() == Some(true);
-            let right_run = coincident.get(index).copied() == Some(true);
+            let left_run = if index == 0 {
+                head_run
+            } else {
+                coincident.get(index - 1).copied() == Some(true)
+            };
+            let right_run = if index + 1 == count {
+                tail_run
+            } else {
+                coincident.get(index).copied() == Some(true)
+            };
             index += 1;
             !(left_run && right_run)
         });

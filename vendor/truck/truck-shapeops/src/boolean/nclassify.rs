@@ -128,11 +128,13 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             };
             let mut chosen = None;
             for &fragment in component {
-                let Some(geometry) = fragments.fragments()[fragment].geometry() else { // @allow(R2-silent-loss): a geometry-less fragment cannot be a disjoint candidate; choose_seed refuses typed when none is found
+                let Some(geometry) = fragments.fragments()[fragment].geometry() else {
+                    // @allow(R2-silent-loss): a geometry-less fragment cannot be a disjoint candidate; choose_seed refuses typed when none is found
                     continue;
                 };
                 let face = geometry.provenance().face() as usize;
-                let Some(own) = leaves[owner].boundary().face_bbox(face) else { // @allow(R2-silent-loss): a missing own-face bbox cannot prove disjointness; the candidate is skipped and the seed refuses typed
+                let Some(own) = leaves[owner].boundary().face_bbox(face) else {
+                    // @allow(R2-silent-loss): a missing own-face bbox cannot prove disjointness; the candidate is skipped and the seed refuses typed
                     continue;
                 };
                 if disjoint_enclosures(own, enclosure) {
@@ -169,8 +171,13 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         }
     }
 
+    // LOOK_T3_ALL: record every T3 conflict instead of stopping at the
+    // first (diagnostic; the result still refuses below).
+    let collect_all = std::env::var_os("LOOK_T3_ALL").is_some();
+    let mut conflicts: Vec<String> = Vec::new();
     let mut queue: VecDeque<usize> = seeds.iter().map(|&(fragment, _, _, _)| fragment).collect();
-    while let Some(fragment) = queue.pop_front() {
+    let mut propagation_conflict: Option<(usize, usize, String)> = None;
+    'propagate: while let Some(fragment) = queue.pop_front() {
         let source = labels[fragment].clone();
         let owner = owners[fragment];
         for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
@@ -188,17 +195,33 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     continue;
                 };
                 match labels[neighbor][bit] {
+                    Some(existing) if existing != value && collect_all => {
+                        let face_of = |index: usize| {
+                            fragments.fragments()[index].geometry().map(|geometry| {
+                                (geometry.provenance().leaf(), geometry.provenance().face())
+                            })
+                        };
+                        conflicts.push(format!(
+                            "{:?}|{:?} bit={bit} {} ({:#x}, {:#x})",
+                            face_of(fragment),
+                            face_of(neighbor),
+                            kind.label(),
+                            cell.0,
+                            cell.1
+                        ));
+                    }
                     Some(existing) if existing != value => {
-                        return Err(parity(
+                        propagation_conflict = Some((
                             fragment,
                             neighbor,
-                            &format!(
+                            format!(
                                 "T3 cycle conflict across {} 1-cell ({}, {})",
                                 kind.label(),
                                 cell.0,
                                 cell.1
                             ),
                         ));
+                        break 'propagate;
                     }
                     None => {
                         labels[neighbor][bit] = Some(value);
@@ -212,7 +235,128 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             }
         }
     }
+    if collect_all && !conflicts.is_empty() {
+        let mut by_face: BTreeMap<String, usize> = BTreeMap::new();
+        for line in &conflicts {
+            *by_face
+                .entry(line.split(" bit=").next().unwrap_or("").to_string())
+                .or_default() += 1;
+        }
+        eprintln!(
+            "T3ALL conflicts={} face_pairs={}",
+            conflicts.len(),
+            by_face.len()
+        );
+        for (pair, count) in &by_face {
+            eprintln!("T3ALL {pair} x{count}");
+        }
+        for line in &conflicts {
+            eprintln!("T3LINE {line}");
+        }
+        return Err(parity(0, 0, "T3 cycle conflicts (LOOK_T3_ALL)"));
+    }
 
+    // Direct fallback: when propagation contradicts itself (a crossing the
+    // trace 1-cells do not represent consistently, e.g. an authored edge of
+    // one leaf lying in a face of the other), every fragment is classified
+    // on its own by its interior sample against each other leaf (the same
+    // three-ray test R4 seeds with), FloatDecided. A sample the rays cannot
+    // decide (inside the boundary band) keeps its propagated bit; with none,
+    // the conflict refuses as before.
+    if let Some((first, second, detail)) = propagation_conflict {
+        crate::boolean::witness::event("r4", "direct_fallback"); // @witness(r4.direct_fallback)
+        let mut undecided = 0usize;
+        for (fragment, owner) in owners.iter().enumerate() {
+            let Some(sample) = fragments.fragments()[fragment]
+                .geometry()
+                .and_then(seed_float::fragment_sample_point)
+            else {
+                undecided += 1;
+                continue;
+            };
+            for (other, leaf) in leaves.iter().enumerate() {
+                if other == *owner {
+                    continue;
+                }
+                let (answer, rays) = seed_float::point_in_solid(sample, leaf);
+                if let Ok(wanted) = std::env::var("LOOK_R4_FACE") {
+                    let face = fragments.fragments()[fragment].geometry().map(|geometry| {
+                        (geometry.provenance().leaf(), geometry.provenance().face())
+                    });
+                    if face
+                        .is_some_and(|(leaf_no, face_no)| wanted == format!("{leaf_no}:{face_no}"))
+                    {
+                        eprintln!(
+                            "R4FACE fragment={fragment} face={face:?} vs leaf {other}: sample={sample:?} rays={rays:?} answer={answer:?} propagated={:?}",
+                            labels[fragment][other]
+                        );
+                    }
+                }
+                match answer {
+                    Some(inside) => labels[fragment][other] = Some(inside),
+                    None => {
+                        if labels[fragment][other].is_none() {
+                            undecided += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // Fill the bits the rays could not decide (samples inside the
+        // boundary band, typically thin cells along the crossing) from
+        // decided neighbours, without ever overwriting a decided bit.
+        // Fill the bits the rays could not decide (samples inside the
+        // boundary band, typically thin cells along the crossing) by a vote
+        // of their decided neighbours, each contributing the value its
+        // adjacency implies (flipped across a trace 1-cell of that leaf); the
+        // majority is taken, rounds repeat until nothing changes. A vote is
+        // order-free, unlike first-come propagation.
+        if undecided > 0 {
+            loop {
+                let mut assigned: Vec<(usize, usize, bool)> = Vec::new();
+                for fragment in 0..labels.len() {
+                    for bit in 0..leaf_count {
+                        if labels[fragment][bit].is_some() {
+                            continue;
+                        }
+                        let (mut yes, mut no) = (0usize, 0usize);
+                        for &(neighbor, kind, _cell, partner) in
+                            adjacency.get(fragment).into_iter().flatten()
+                        {
+                            let Some(value) = labels[neighbor][bit] else {
+                                continue;
+                            };
+                            let flip = trace_flip(kind, partner, owners[neighbor], leaf_count);
+                            let implied = if flip == Some(bit) { !value } else { value };
+                            if implied {
+                                yes += 1;
+                            } else {
+                                no += 1;
+                            }
+                        }
+                        if yes != no {
+                            assigned.push((fragment, bit, yes > no));
+                        }
+                    }
+                }
+                if assigned.is_empty() {
+                    break;
+                }
+                for (fragment, bit, value) in assigned {
+                    labels[fragment][bit] = Some(value);
+                }
+            }
+            undecided = labels.iter().flatten().filter(|bit| bit.is_none()).count();
+        }
+        if undecided > 0 {
+            return Err(parity(
+                first,
+                second,
+                &format!("{detail}; direct fallback left {undecided} bits undecided"),
+            ));
+        }
+        eprintln!("G-3A R4 direct_fallback: {detail}; every fragment classified by its own sample");
+    }
     let mut cross_checks = 0usize;
     for &(fragment, other, expected, _) in &seeds {
         cross_checks += 1;
@@ -294,7 +438,8 @@ pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usi
         BTreeMap::new();
     let mut unpaired_cells = 0usize;
     for (index, fragment) in fragments.fragments().iter().enumerate() {
-        let Some(geometry) = fragment.geometry() else { // @allow(R2-silent-loss): a geometry-less fragment has no 1-cells to enter the graph
+        let Some(geometry) = fragment.geometry() else {
+            // @allow(R2-silent-loss): a geometry-less fragment has no 1-cells to enter the graph
             continue;
         };
         let owner = geometry.provenance().leaf();
@@ -351,7 +496,8 @@ pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usi
 pub(crate) fn leaf_enclosure(leaf: &LeafSolid) -> Option<[[f64; 3]; 2]> {
     let mut enclosure: Option<[[f64; 3]; 2]> = None;
     for face in 0..leaf.boundary().faces().len() {
-        let Some(box_) = leaf.boundary().face_bbox(face) else { // @allow(R2-silent-loss): a face with no bbox contributes nothing to the union; the caller refuses the seed typed when the enclosure is absent
+        let Some(box_) = leaf.boundary().face_bbox(face) else {
+            // @allow(R2-silent-loss): a face with no bbox contributes nothing to the union; the caller refuses the seed typed when the enclosure is absent
             continue;
         };
         enclosure = Some(match enclosure {
@@ -489,10 +635,12 @@ fn leaf_membership(point: Point, leaf: &LeafSolid) -> Option<bool> {
 /// conservative test: the seed is refused if it cannot be strictly placed).
 fn point_on_boundary(point: Point, boundary: &LeafBoundary, band: f64) -> bool {
     for face in boundary.faces() {
-        let Some(points) = face_points(boundary, face.loop_()) else { // @allow(R2-silent-loss): no resolvable loop points means no fan triangle can be near the point; conservative false
+        let Some(points) = face_points(boundary, face.loop_()) else {
+            // @allow(R2-silent-loss): no resolvable loop points means no fan triangle can be near the point; conservative false
             continue;
         };
-        let Some(&first) = points.first() else { // @allow(R2-silent-loss): an empty loop has no fan; conservative false
+        let Some(&first) = points.first() else {
+            // @allow(R2-silent-loss): an empty loop has no fan; conservative false
             continue;
         };
         let mut index = 1usize;
@@ -511,10 +659,12 @@ fn point_on_boundary(point: Point, boundary: &LeafBoundary, band: f64) -> bool {
 fn ray_parity(point: Point, boundary: &LeafBoundary) -> bool {
     let mut hits = 0usize;
     for face in boundary.faces() {
-        let Some(points) = face_points(boundary, face.loop_()) else { // @allow(R2-silent-loss): no points means no ray hits; conservative parity false
+        let Some(points) = face_points(boundary, face.loop_()) else {
+            // @allow(R2-silent-loss): no points means no ray hits; conservative parity false
             continue;
         };
-        let Some(&first) = points.first() else { // @allow(R2-silent-loss): an empty loop contributes no ray hits
+        let Some(&first) = points.first() else {
+            // @allow(R2-silent-loss): an empty loop contributes no ray hits
             continue;
         };
         let mut index = 1usize;
@@ -542,7 +692,8 @@ fn face_points<'a>(boundary: &'a LeafBoundary, loop_: &'a [usize]) -> Option<Vec
 fn fragment_pieces(fragments: &Fragments) -> BTreeMap<(usize, u32), usize> {
     let mut pieces: BTreeMap<(usize, u32), usize> = BTreeMap::new();
     for fragment in fragments.fragments() {
-        if let Some(geometry) = fragment.geometry() { // @allow(R2-if-let-drop): a geometry-less fragment has no (leaf,face) piece; the census counts pieces only
+        if let Some(geometry) = fragment.geometry() {
+            // @allow(R2-if-let-drop): a geometry-less fragment has no (leaf,face) piece; the census counts pieces only
             *pieces
                 .entry((geometry.provenance().leaf(), geometry.provenance().face()))
                 .or_insert(0) += 1;
@@ -693,7 +844,8 @@ fn point_in_loop(seed: Point, vertices: &[[f64; 3]], loop_: &[usize]) -> bool {
     let mut inside = false;
     let count = points.len();
     for index in 0..count {
-        let (Some(&current), Some(&next)) = (points.get(index), points.get((index + 1) % count)) // @allow(R2-silent-loss): both indices are bounded by points.len(); the else is unreachable, not a drop
+        let (Some(&current), Some(&next)) = (points.get(index), points.get((index + 1) % count))
+        // @allow(R2-silent-loss): both indices are bounded by points.len(); the else is unreachable, not a drop
         else {
             continue;
         };
@@ -713,7 +865,8 @@ fn newell(points: &[[f64; 3]]) -> Point {
     let mut normal = [0.0f64; 3];
     let count = points.len();
     for index in 0..count {
-        let (Some(a), Some(b)) = (points.get(index), points.get((index + 1) % count)) else { // @allow(R2-silent-loss): both indices are bounded by points.len(); the else is unreachable, not a drop
+        let (Some(a), Some(b)) = (points.get(index), points.get((index + 1) % count)) else {
+            // @allow(R2-silent-loss): both indices are bounded by points.len(); the else is unreachable, not a drop
             continue;
         };
         normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
@@ -1059,7 +1212,8 @@ fn adjacency_pairs_with_key(
 ) -> Vec<(usize, usize, (u64, u64), CellSegmentSource)> {
     let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, CellSegmentSource)>> = BTreeMap::new();
     for (index, fragment) in fragments.fragments().iter().enumerate() {
-        let Some(geometry) = fragment.geometry() else { // @allow(R2-silent-loss): a geometry-less fragment carries no cells; census adjacency skips it
+        let Some(geometry) = fragment.geometry() else {
+            // @allow(R2-silent-loss): a geometry-less fragment carries no cells; census adjacency skips it
             continue;
         };
         let owner = geometry.provenance().leaf();

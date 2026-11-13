@@ -121,17 +121,42 @@ pub(crate) fn point_in_solid(label: Point, leaf: &LeafSolid) -> (Option<bool>, [
         .first()
         .copied()
         .filter(|first| values.iter().all(|value| value == first));
+    // Axis rays that all ran (outside the boundary band) but disagree: one of
+    // them grazed a feature aligned with its axis (an edge lying in the
+    // ray's plane counts a hit on a triangle's edge twice or not at all).
+    // Three fixed skew directions, which no axis-aligned feature contains,
+    // decide when they agree; otherwise the point stays undecided.
+    if agree.is_none() && rays.iter().all(Option::is_some) {
+        const SKEW: [[f64; 3]; 3] = [
+            [0.9213, 0.3374, 0.1931],
+            [0.2517, 0.8869, 0.3874],
+            [0.3592, 0.1491, 0.9213],
+        ];
+        let skew: Vec<Option<bool>> = SKEW
+            .iter()
+            .map(|direction| ray_membership_direction(label, leaf, *direction))
+            .collect();
+        let first = skew.first().copied().flatten();
+        if first.is_some() && skew.iter().all(|value| *value == first) {
+            witness::event("r4.float_seed", "skew_rays_decided"); // @witness(r4.float_seed)
+            return (first, rays);
+        }
+    }
     (agree, rays)
 }
 
 fn ray_membership_axis(point: Point, leaf: &LeafSolid, axis: usize) -> Option<bool> {
+    let mut direction = [0.0; 3]; // H-3: zero vector before the axis is set
+    *direction.get_mut(axis)? = 1.0; // H-3: unit axis direction
+    ray_membership_direction(point, leaf, direction)
+}
+
+fn ray_membership_direction(point: Point, leaf: &LeafSolid, direction: [f64; 3]) -> Option<bool> {
     let boundary = leaf.boundary();
     let band = BOUNDARY_BAND * leaf_extent(std::slice::from_ref(leaf));
     if fan_distance_within(point, leaf, band).is_some() {
         return None;
     }
-    let mut direction = [0.0; 3]; // H-3: zero vector before the axis is set
-    *direction.get_mut(axis)? = 1.0; // H-3: unit axis direction
     let mut hits = 0usize;
     for face in boundary.faces() {
         let loop_ = face.loop_();

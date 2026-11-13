@@ -88,6 +88,37 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
     }
 
     let weld_started = std::time::Instant::now();
+    // Shared (cross-operand) vertices of the kept fragments by coordinate: an
+    // authored vertex of one leaf lying on a shared vertex (a leaf's own
+    // corner where the other leaf's chain passes, e.g. a cavity section
+    // vertex on the cover's end face) is that vertex. Each leaf names it its
+    // own way (its authored id, the other leaf's seed id), so it is welded
+    // by position: within 1e-6 mm of a shared vertex, the authored key maps to
+    // the shared one.
+    let mut shared_points: Vec<([f64; 3], u64)> = Vec::new();
+    for (index, _) in selected.kept() {
+        let Some(geometry) = fragments
+            .get(index)
+            .and_then(|fragment| fragment.geometry())
+        else {
+            continue;
+        };
+        for (&identity, &coordinate) in geometry.ids().iter().zip(geometry.vertices().iter()) {
+            if is_shared_identity(identity) && !shared_points.iter().any(|(_, id)| *id == identity)
+            {
+                shared_points.push((coordinate, identity));
+            }
+        }
+    }
+    let shared_at = |coordinate: [f64; 3]| {
+        shared_points.iter().find_map(|(point, identity)| {
+            let gap = ((point[0] - coordinate[0]).powi(2)
+                + (point[1] - coordinate[1]).powi(2)
+                + (point[2] - coordinate[2]).powi(2))
+            .sqrt();
+            (gap <= 1.0e-6).then_some((*identity, *point))
+        })
+    };
     let mut indices: BTreeMap<(Option<usize>, u64), usize> = BTreeMap::new();
     let mut vertices: Vec<[f64; 3]> = Vec::new();
     let mut faces: Vec<(Vec<usize>, Vec<super::nary::CarrierClass>)> = Vec::new();
@@ -120,10 +151,16 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                 // A cross-operand arc vertex welds by its shared identity
                 // alone; every authored (or face-local) vertex keeps the
                 // owning leaf in its key.
-                let key = if is_shared_identity(identity) {
-                    (None, identity)
+                let (key, coordinate) = if is_shared_identity(identity) {
+                    ((None, identity), coordinate)
                 } else {
-                    (Some(leaf), identity)
+                    match shared_at(coordinate) {
+                        Some((shared, point)) => {
+                            super::witness::event("r6", "authored_welded_to_shared"); // @witness(r6.authored_welded_to_shared)
+                            ((None, shared), point)
+                        }
+                        None => ((Some(leaf), identity), coordinate),
+                    }
                 };
                 match indices.get(&key).copied() {
                     Some(global) => {
@@ -175,6 +212,105 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
 
     super::witness::stage_time("R6.weld", weld_started, &format!("faces={}", faces.len()));
     let parts_started = std::time::Instant::now();
+    if std::env::var_os("LOOK_ASSEMBLY_TRACE").is_some() {
+        // Every undirected edge of the kept faces with its directed uses;
+        // a closed oriented boundary uses each exactly once each way.
+        let mut uses: BTreeMap<(usize, usize), Vec<(usize, bool)>> = BTreeMap::new();
+        for (face_index, (loop_, _)) in faces.iter().enumerate() {
+            let count = loop_.len();
+            for step in 0..count {
+                let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                let key = (a.min(b), a.max(b));
+                uses.entry(key).or_default().push((face_index, a < b));
+            }
+        }
+        let mut bins: BTreeMap<String, usize> = BTreeMap::new();
+        let mut shown = 0usize;
+        for (edge, list) in &uses {
+            let forward = list.iter().filter(|(_, f)| *f).count();
+            let ok = list.len() == 2 && forward == 1;
+            if ok {
+                continue;
+            }
+            let leaves_used: BTreeSet<usize> = list
+                .iter()
+                .filter_map(|(face, _)| provenance.get(*face).map(|p| p.source_leaf()))
+                .collect();
+            let bin = format!(
+                "uses={} forward={} leaves={leaves_used:?}",
+                list.len(),
+                forward
+            );
+            *bins.entry(bin).or_default() += 1;
+            if shown < 12 {
+                shown += 1;
+                let faces_desc: Vec<String> = list
+                    .iter()
+                    .map(|(face, fwd)| {
+                        let source = provenance
+                            .get(*face)
+                            .map(|p| (p.source_leaf(), p.source_face()));
+                        format!("{source:?}{}", if *fwd { "+" } else { "-" })
+                    })
+                    .collect();
+                let identity_of = |global: usize| {
+                    indices
+                        .iter()
+                        .find(|(_, &index)| index == global)
+                        .map(|(key, _)| format!("{:?}:{:#x}", key.0, key.1))
+                };
+                eprintln!(
+                    "ASSEMBLY bad edge {:?} ids={:?}/{:?} at {:?} -> {:?} faces={faces_desc:?}",
+                    edge,
+                    identity_of(edge.0),
+                    identity_of(edge.1),
+                    vertices.get(edge.0),
+                    vertices.get(edge.1)
+                );
+            }
+        }
+        for (bin, count) in &bins {
+            eprintln!("ASSEMBLY bin {bin} = {count}");
+        }
+        let mut per_leaf: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+        for (face, (loop_, _)) in faces.iter().enumerate() {
+            let Some(leaf) = provenance.get(face).map(|p| p.source_leaf()) else {
+                continue;
+            };
+            let entry = per_leaf.entry(leaf).or_default();
+            entry.0 += 1;
+            if loop_.iter().any(|&v| {
+                vertices
+                    .get(v)
+                    .is_some_and(|p| (p[0] + 1700.0).abs() < 1.0e-6)
+            }) {
+                entry.1 += 1;
+            }
+        }
+        eprintln!("ASSEMBLY kept faces per leaf (total, touching x=-1700): {per_leaf:?}");
+        // Which kept faces (any leaf) contain the first few bad edges' vertices.
+        let mut probes: Vec<usize> = Vec::new();
+        for (edge, list) in &uses {
+            let forward = list.iter().filter(|(_, f)| *f).count();
+            if !(list.len() == 2 && forward == 1) && probes.len() < 6 {
+                probes.push(edge.0);
+            }
+        }
+        for vertex in probes {
+            let holders: Vec<String> = faces
+                .iter()
+                .enumerate()
+                .filter(|(_, (loop_, _))| loop_.contains(&vertex))
+                .map(|(face, (loop_, _))| {
+                    let source = provenance
+                        .get(face)
+                        .map(|p| (p.source_leaf(), p.source_face()));
+                    format!("{source:?} n={}", loop_.len())
+                })
+                .collect();
+            eprintln!("ASSEMBLY vertex {vertex} held by {holders:?}");
+        }
+    }
     let Some(boundary) = LeafBoundary::from_parts(vertices, faces) else {
         return Err(assembly_error(
             "the kept fragments do not form a closed, consistently oriented boundary",
