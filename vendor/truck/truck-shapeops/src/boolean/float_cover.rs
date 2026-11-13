@@ -3023,6 +3023,7 @@ fn trace_face_arcs(
     out.retain(|_, arcs| !arcs.is_empty());
     weld_triple_points(&mut out);
     weld_coincident_arc_points(&mut out);
+    insert_arc_t_junctions(&mut out);
     if let Ok(wanted) = std::env::var("LOOK_FACE_ARCS") {
         for (face, arcs) in &out {
             if format!("{}:{}", face.0, face.1) != wanted {
@@ -3099,6 +3100,100 @@ fn trace_face_arcs(
         }
     }
     out
+}
+
+/// An arc endpoint that lands on another arc's interior (a T-junction: three
+/// leaves' curves meeting at one point on a face) is a vertex of the hit
+/// arc too. The face's arrangement splits the hit arc there with a LOCAL
+/// identity, while the hit arc's copy on its partner face is not split, so
+/// the 1-cells never pair. The endpoint (its identity and model point) is
+/// inserted into the hit arc on every face that carries that arc (same
+/// origin), at the same segment and parameter (copies share point ids by
+/// index).
+fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    const UV_GAP: f64 = 1.0e-9;
+    // (origin, segment index, parameter, id, model), found per face.
+    // (segment endpoint ids, parameter, id, model): copies of the hit arc
+    // share point identities by index, so the segment is found by its ids.
+    let mut inserts: Vec<((u64, u64), f64, u64, [f64; 3])> = Vec::new();
+    for arcs in out.values() {
+        for (hit_index, hit) in arcs.iter().enumerate() {
+            for (other_index, other) in arcs.iter().enumerate() {
+                if other_index == hit_index {
+                    continue;
+                }
+                for end in [0usize, other.points.len().saturating_sub(1)] {
+                    let (Some(&uv), Some(&id), Some(&model)) = (
+                        other.points.get(end),
+                        other.ids.get(end),
+                        other.canonical.get(end),
+                    ) else {
+                        continue;
+                    };
+                    if hit.ids.contains(&id) {
+                        continue;
+                    }
+                    for segment in 0..hit.points.len().saturating_sub(1) {
+                        let (a, b) = (hit.points[segment], hit.points[segment + 1]);
+                        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                        let length2 = dx * dx + dy * dy;
+                        if !(length2 > 0.0) {
+                            continue;
+                        }
+                        let t = ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / length2;
+                        if !(t > 1.0e-6 && t < 1.0 - 1.0e-6) {
+                            continue;
+                        }
+                        let gap = ((uv[0] - a[0] - t * dx).powi(2)
+                            + (uv[1] - a[1] - t * dy).powi(2))
+                        .sqrt();
+                        let key = (hit.ids[segment], hit.ids[segment + 1]);
+                        if gap <= UV_GAP
+                            && !inserts.iter().any(|entry| entry.0 == key && entry.2 == id)
+                        {
+                            inserts.push((key, t, id, model));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if inserts.is_empty() {
+        return;
+    }
+    super::witness::event_by("cover", "arc_t_junction_inserted", inserts.len() as u64); // @witness(cover.arc_t_junction_inserted)
+                                                                                        // Apply per arc copy, last segment first so indices stay valid. Copies
+                                                                                        // are matched by origin ordinal (the producing trace arc).
+                                                                                        // Several junctions on one segment: insert in order of parameter along
+                                                                                        // the segment as stored (largest first keeps earlier ones in place).
+    inserts.sort_by(|left, right| right.1.total_cmp(&left.1));
+    for arcs in out.values_mut() {
+        for arc in arcs.iter_mut() {
+            for ((from, to), t, id, model) in &inserts {
+                if arc.ids.contains(id) {
+                    continue;
+                }
+                let Some(segment) = (0..arc.ids.len().saturating_sub(1)).find(|&index| {
+                    (arc.ids[index] == *from && arc.ids[index + 1] == *to)
+                        || (arc.ids[index] == *to && arc.ids[index + 1] == *from)
+                }) else {
+                    continue;
+                };
+                // The parameter is measured from `from`; a reversed copy
+                // runs the segment the other way.
+                let t = if arc.ids[segment] == *from {
+                    *t
+                } else {
+                    1.0 - *t
+                };
+                let (a, b) = (arc.points[segment], arc.points[segment + 1]);
+                let uv = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                arc.points.insert(segment + 1, uv);
+                arc.ids.insert(segment + 1, *id);
+                arc.canonical.insert(segment + 1, *model);
+            }
+        }
+    }
 }
 
 /// Arc-interior identities are minted per arc, so two arcs (on two faces
