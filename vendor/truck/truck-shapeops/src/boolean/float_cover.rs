@@ -3198,6 +3198,8 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
     // (segment endpoint ids, parameter, id, model): copies of the hit arc
     // share point identities by index, so the segment is found by its ids.
     let mut inserts: Vec<((u64, u64), f64, u64, [f64; 3])> = Vec::new();
+    let mut insert_keys: std::collections::HashSet<((u64, u64), u64)> =
+        std::collections::HashSet::new();
     for arcs in out.values() {
         for (hit_index, hit) in arcs.iter().enumerate() {
             for (other_index, other) in arcs.iter().enumerate() {
@@ -3230,9 +3232,7 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
                             + (uv[1] - a[1] - t * dy).powi(2))
                         .sqrt();
                         let key = (hit.ids[segment], hit.ids[segment + 1]);
-                        if gap <= UV_GAP
-                            && !inserts.iter().any(|entry| entry.0 == key && entry.2 == id)
-                        {
+                        if gap <= UV_GAP && insert_keys.insert((key, id)) {
                             inserts.push((key, t, id, model));
                         }
                     }
@@ -3249,9 +3249,27 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
                                                                                         // Several junctions on one segment: insert in order of parameter along
                                                                                         // the segment as stored (largest first keeps earlier ones in place).
     inserts.sort_by(|left, right| right.1.total_cmp(&left.1));
+    // Each arc visits, in the global order, only the inserts whose segment
+    // names an id the arc carries at that moment (an insert whose segment
+    // ids are absent cannot match); an id an insert adds brings in the later
+    // inserts that name it. Same visits, same order, same result as looping
+    // over every insert for every arc.
+    let mut by_id: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    for (index, ((from, to), _, _, _)) in inserts.iter().enumerate() {
+        by_id.entry(*from).or_default().push(index);
+        by_id.entry(*to).or_default().push(index);
+    }
     for arcs in out.values_mut() {
         for arc in arcs.iter_mut() {
-            for ((from, to), t, id, model) in &inserts {
+            let mut pending: BTreeSet<usize> = arc
+                .ids
+                .iter()
+                .filter_map(|id| by_id.get(id))
+                .flatten()
+                .copied()
+                .collect();
+            while let Some(current) = pending.pop_first() {
+                let ((from, to), t, id, model) = &inserts[current];
                 if arc.ids.contains(id) {
                     continue;
                 }
@@ -3273,6 +3291,11 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
                 arc.points.insert(segment + 1, uv);
                 arc.ids.insert(segment + 1, *id);
                 arc.canonical.insert(segment + 1, *model);
+                for &later in by_id.get(id).into_iter().flatten() {
+                    if later > current {
+                        pending.insert(later);
+                    }
+                }
             }
         }
     }
