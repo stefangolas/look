@@ -4087,7 +4087,7 @@ fn remap_float_cell(
     face: u32,
     conformity: &mut SeedConformity,
     edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
-) -> RegularLeaf {
+) -> Option<RegularLeaf> {
     let loops = cell.loops().to_vec();
     let mut ids = Vec::with_capacity(cell.vertices().len());
     let mut vertices = Vec::with_capacity(cell.vertices().len());
@@ -4280,6 +4280,17 @@ fn remap_float_cell(
         "rebuild_certified",
         matches!(cell.grade(), P2Grade::Certified),
     ); // @witness(cover.rebuild_certified)
+       // Every loop collapsed below three distinct identities: the cell's
+       // vertices all welded onto at most two points, so it encloses no area.
+    let collapsed = loops.iter().all(|loop_| {
+        let mut distinct: Vec<u64> = loop_.iter().filter_map(|&v| ids.get(v).copied()).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        distinct.len() < 3
+    });
+    let rebuild_trace = std::env::var_os("LOOK_REBUILD_TRACE")
+        .is_some()
+        .then(|| (loops.clone(), ids.clone(), vertices.clone()));
     let rebuilt = match cell.grade() {
         P2Grade::Certified => RegularLeaf::certified_with_cell(
             leaf,
@@ -4307,11 +4318,22 @@ fn remap_float_cell(
         ),
     };
     match rebuilt {
-        Some(cell) => cell,
+        Some(cell) => Some(cell),
         None => {
+            if let Some((loops, ids, vertices)) = &rebuild_trace {
+                eprintln!(
+                    "REBUILD_REJECTED leaf={leaf} face={face} loops={loops:?} ids={ids:x?} vertices={vertices:?}"
+                );
+            }
             super::witness::event("cover", "rebuild_fallback"); // @witness(cover.rebuild_fallback)
+            if collapsed {
+                // A zero-area cell is dropped; the raw cell would carry its
+                // provisional per-DCEL ids into the cover (r3_identity).
+                super::witness::event("cover", "degenerate_cell_dropped"); // @witness(cover.degenerate_cell_dropped)
+                return None;
+            }
             conformity.rebuild_rejected += 1;
-            cell.clone()
+            Some(cell.clone())
         }
     }
 }
@@ -5002,7 +5024,7 @@ pub fn float_cover(
                 }
                 let cells = raw_cells
                     .iter()
-                    .map(|cell| {
+                    .filter_map(|cell| {
                         let seed = cell_vertex_key(cell, &bits_to_vertex)
                             .and_then(|key| face_seeds.get(&key).copied());
                         remap_float_cell(
@@ -5019,7 +5041,7 @@ pub fn float_cover(
                             &mut conformity,
                             edge_trace_cells.get(&(leaf, face)),
                         )
-                        .with_seed(seed)
+                        .map(|cell| cell.with_seed(seed))
                     })
                     .collect::<Vec<_>>();
                 if let Ok(wanted) = std::env::var("LOOK_FACE_CELLS") {
