@@ -63,6 +63,13 @@ pub(super) fn segment_nets(
                 None => SegmentNet::Missing,
             };
             (net, EdgeGeom::Spline)
+        } else if on_recorded_chord(&spline_pairs, a, b) {
+            // Reconciliation inserts a point by linear interpolation on the
+            // chord between two recorded samples (`split_run`), so the leaf's
+            // edge there IS that straight chord piece: its exact net is the
+            // line, nothing is re-derived from samples.
+            truck_shapeops::boolean::witness::event("leaf", "loft_inserted_chord_segment"); // @witness(leaf.loft_inserted_chord_segment)
+            (SegmentNet::Line([a, b]), EdgeGeom::Line)
         } else {
             // A derived/inserted point joins no recorded sample pair. Its
             // parameter is not authored, so the segment stays Missing (D9);
@@ -102,6 +109,29 @@ fn recorded_spline_pairs(edges: &[ProfileEdge]) -> Vec<(P3, P3)> {
         }
     }
     out
+}
+
+/// Whether `a` and `b` both lie on the chord of one recorded sample pair (an
+/// inserted chord point and a sample, or two inserted points), within a
+/// rounding band of the chord length.
+fn on_recorded_chord(pairs: &[(P3, P3)], a: P3, b: P3) -> bool {
+    pairs.iter().any(|(from, to)| {
+        let chord = sub(*to, *from);
+        let length2 = dot(chord, chord);
+        if !(length2 > 0.0) {
+            return false;
+        }
+        let band = 1.0e-9 * length2.sqrt();
+        [a, b].iter().all(|point| {
+            let offset = sub(*point, *from);
+            let t = dot(offset, chord) / length2;
+            if !(-1.0e-12..=1.0 + 1.0e-12).contains(&t) {
+                return false;
+            }
+            let foot = sub(offset, [chord[0] * t, chord[1] * t, chord[2] * t]);
+            dot(foot, foot).sqrt() <= band
+        })
+    })
 }
 
 /// Whether `(a, b)` is one of the recorded directed pairs, in either traversal.

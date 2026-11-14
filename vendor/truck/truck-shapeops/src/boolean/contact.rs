@@ -638,11 +638,13 @@ fn certify_cell_typed(
         ));
     };
     let mut carrier = carrier_for_family(family);
-    // A face that carries its own rational net (a loft face between circle
-    // sections, whose Circle-classed edges route it to the analytic family)
-    // is evaluated on that net when the family carrier cannot evaluate it.
+    // A face whose Circle-classed edges route it to the analytic family but
+    // whose leaf is not a revolution the analytic carrier models (a loft face
+    // between circle sections) is evaluated on its face-local patch: its own
+    // rational net, or the bilinear patch of its four corners that R3 traces
+    // it on.
     let center = match carrier.eval(leaf, reference, [0.5, 0.5]).or_else(|cause| {
-        if face.net().is_none() || family == CarrierFamily::BSpline {
+        if family == CarrierFamily::BSpline {
             return Err(cause);
         }
         let net_carrier = carrier_for_family(CarrierFamily::BSpline);
