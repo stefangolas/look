@@ -321,6 +321,72 @@ fn surface_is_planar(surface: &truck_geometry::prelude::NurbsSurface<Vector4>) -
     })
 }
 
+/// The plane of a planar surface: a point, the unit normal and the
+/// coordinate scale of its control points (`None` when not planar).
+fn surface_plane(
+    surface: &truck_geometry::prelude::NurbsSurface<Vector4>,
+) -> Option<([f64; 3], [f64; 3], f64)> {
+    if !surface_is_planar(surface) {
+        return None;
+    }
+    let points: Vec<[f64; 3]> = surface
+        .control_points()
+        .iter()
+        .flatten()
+        .filter(|h| h.w != 0.0)
+        .map(|h| [h.x / h.w, h.y / h.w, h.z / h.w])
+        .collect();
+    let origin = *points.first()?;
+    let scale = points
+        .iter()
+        .flat_map(|p| p.iter())
+        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
+    for (i, a) in points.iter().enumerate().skip(1) {
+        for b in points.iter().skip(i + 1) {
+            let u = [a[0] - origin[0], a[1] - origin[1], a[2] - origin[2]];
+            let v = [b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]];
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if length > 1.0e-9 * scale * scale {
+                return Some((origin, [n[0] / length, n[1] / length, n[2] / length], scale));
+            }
+        }
+    }
+    None
+}
+
+/// Whether two surfaces are planar and lie in one plane (to the planarity
+/// test's own 1e-9 relative precision): such a pair meets in an area, not
+/// a transverse curve, so there is nothing to trace; the other leaf's edges
+/// in that plane are traced by its transverse pairs.
+fn coplanar_planar(
+    left: &truck_geometry::prelude::NurbsSurface<Vector4>,
+    right: &truck_geometry::prelude::NurbsSurface<Vector4>,
+) -> bool {
+    let (Some((origin, normal, left_scale)), Some((right_origin, right_normal, right_scale))) =
+        (surface_plane(left), surface_plane(right))
+    else {
+        return false;
+    };
+    let scale = left_scale.max(right_scale);
+    let cross = [
+        normal[1] * right_normal[2] - normal[2] * right_normal[1],
+        normal[2] * right_normal[0] - normal[0] * right_normal[2],
+        normal[0] * right_normal[1] - normal[1] * right_normal[0],
+    ];
+    if (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt() > 1.0e-9 {
+        return false;
+    }
+    let offset = (right_origin[0] - origin[0]) * normal[0]
+        + (right_origin[1] - origin[1]) * normal[1]
+        + (right_origin[2] - origin[2]) * normal[2];
+    offset.abs() <= 1.0e-9 * scale
+}
+
 fn perf_pair_class(
     left: &truck_geometry::prelude::NurbsSurface<Vector4>,
     right: &truck_geometry::prelude::NurbsSurface<Vector4>,
@@ -1816,6 +1882,31 @@ pub fn trace_operands(
             });
         }
     }
+    // A seed whose edge lies in the plane of the other face on every side
+    // (each incident face coplanar with it) is a point of an edge lying flat
+    // in that face, not a transverse crossing: the coplanar pairs it would
+    // start are not traced, and its arbitrary sample points along the edge
+    // would split the edge differently on its two faces.
+    let before_coplanar = seeds.len();
+    seeds.retain(|seed| {
+        let other = (seed.id.other_leaf, seed.id.other_face);
+        let Some(other_surface) = data.get(&other).and_then(|face| face.surface.as_ref()) else {
+            return true;
+        };
+        seed.uv_incident.is_empty()
+            || !seed.uv_incident.iter().all(|(key, _)| {
+                data.get(key)
+                    .and_then(|face| face.surface.as_ref())
+                    .is_some_and(|surface| coplanar_planar(surface, other_surface))
+            })
+    });
+    if seeds.len() != before_coplanar {
+        crate::boolean::witness::event_by(
+            "trace",
+            "coplanar_seed_dropped",
+            (before_coplanar - seeds.len()) as u64,
+        ); // @witness(trace.coplanar_seed_dropped)
+    }
     seeds.sort_by_key(|seed| seed.id.key());
     report.seeds = seeds.len();
     report.broadphase_misses = seeds.iter().filter(|seed| seed.broadphase_miss).count();
@@ -1988,6 +2079,10 @@ pub fn trace_operands(
             outcome.report.starts_dropped_no_surface += offered;
             continue;
         };
+        if coplanar_planar(left_surface, right_surface) {
+            crate::boolean::witness::event_by("trace", "coplanar_pair_skipped", offered as u64); // @witness(trace.coplanar_pair_skipped)
+            continue;
+        }
         let mut consumed: BTreeSet<SeedId> = BTreeSet::new();
         let mut ordered = starts;
         ordered.sort_by_key(|start| match start.seed {
@@ -2598,6 +2693,57 @@ fn match_exit_seed<'a>(
         };
         if slot.is_none_or(|(current, _)| distance < current) {
             *slot = Some((distance, seed));
+        }
+    }
+    // The mirror edge-edge case: the march leaves the PARTNER's domain at a
+    // corner of the partner where the curve crosses an authored edge of the
+    // face it stays on. The seed there was solved against the partner's
+    // neighbour (the face across that corner), so it has no uv on the
+    // partner; it lies on the staying face's authored edge, against a face of
+    // the partner's leaf, within tau_in of the exit point. Last resort only.
+    if best.is_none() && best_neighbour.is_none() {
+        let stay_face = if exit_face == pair.0 { pair.1 } else { pair.0 };
+        let stay_data = if exit_face == pair.0 {
+            right_data
+        } else {
+            left_data
+        };
+        let stay_uv = if exit_face == pair.0 {
+            last.uv1
+        } else {
+            last.uv0
+        };
+        let exits_here = distance_to_square_boundary(exit_uv) <= 1.0e-9
+            || !(0.0..=1.0).contains(&exit_uv[0])
+            || !(0.0..=1.0).contains(&exit_uv[1]);
+        if exits_here {
+            for seed in seeds {
+                if seed.id.other_leaf != exit_face.0
+                    || seed.id.edge_leaf != stay_face.0
+                    || !seed.uv_incident.iter().any(|(key, _)| *key == stay_face)
+                {
+                    continue;
+                }
+                let Some(uv) = seed.uv_on(stay_face) else {
+                    continue;
+                };
+                // Both the seed and the march's own last point on the
+                // staying face lie on that authored edge: the march really
+                // ended where the curve crosses it.
+                if !stay_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, uv)
+                    || !stay_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, stay_uv)
+                {
+                    continue;
+                }
+                let gap = distance(point3(seed.model), exit_model);
+                if gap <= tau_in && best_neighbour.is_none_or(|(current, _)| gap < current) {
+                    best_neighbour = Some((gap, seed));
+                }
+            }
+            if best_neighbour.is_some() {
+                crate::boolean::witness::event("trace", "edge_edge_partner_exit_matched");
+                // @witness(trace.edge_edge_partner_exit_matched)
+            }
         }
     }
     if best.is_none() {

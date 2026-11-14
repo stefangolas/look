@@ -461,6 +461,12 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             undecided = labels.iter().flatten().filter(|bit| bit.is_none()).count();
         }
         if undecided > 0 {
+            // A bit the rays and the vote cannot decide on a fragment lying
+            // flat on that leaf is decided per side by the coincident rule
+            // below; it is not a conflict.
+            undecided = fill_coincident_bits(&mut labels, fragments, &owners, leaves, &facets);
+        }
+        if undecided > 0 {
             return Err(parity(
                 first,
                 second,
@@ -489,6 +495,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         }
     }
 
+    if labels.iter().flatten().any(|bit| bit.is_none()) {
+        fill_coincident_bits(&mut labels, fragments, &owners, leaves, &facets);
+    }
     let mut sides: Vec<FragmentSignature> = Vec::with_capacity(fragments.len());
     for (fragment, owner) in owners.iter().enumerate() {
         let mut bits: Vec<bool> = Vec::with_capacity(leaf_count);
@@ -610,6 +619,38 @@ fn authored_cells_on_other_leaves(
         }
     }
     found
+}
+
+/// Fills each undecided bit of a fragment that lies flat on that leaf with a
+/// placeholder: the coincident rule sets both of its sides from the normals
+/// when the signatures are built. Returns the bits still undecided.
+fn fill_coincident_bits(
+    labels: &mut [Vec<Option<bool>>],
+    fragments: &Fragments,
+    owners: &[usize],
+    leaves: &[LeafSolid],
+    facets: &[FacetIndex],
+) -> usize {
+    let mut filled = 0u64;
+    for fragment in 0..labels.len() {
+        if labels[fragment].iter().all(|bit| bit.is_some()) {
+            continue;
+        }
+        let coincident = coincident_leaves(fragments, fragment, owners[fragment], leaves, facets);
+        for (other, _) in coincident {
+            if let Some(bit) = labels[fragment].get_mut(other) {
+                if bit.is_none() {
+                    *bit = Some(false);
+                    filled += 1;
+                }
+            }
+        }
+    }
+    if filled > 0 {
+        crate::boolean::witness::event_by("r4", "coincident_bit_deferred", filled);
+        // @witness(r4.coincident_bit_deferred)
+    }
+    labels.iter().flatten().filter(|bit| bit.is_none()).count()
 }
 
 /// One leaf's facet boxes and surface band, built once per classification so
