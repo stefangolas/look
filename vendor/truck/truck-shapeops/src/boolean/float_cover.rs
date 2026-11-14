@@ -3252,6 +3252,7 @@ fn trace_face_arcs(
     weld_triple_points(&mut out);
     weld_coincident_arc_points(&mut out);
     weld_arc_points_onto_seeds(&mut out);
+    snap_dangling_ends_onto_shared_edges(leaves, tau_in, &mut out);
     insert_arc_t_junctions(&mut out);
     drop_duplicate_arcs(&mut out);
     if let Ok(wanted) = std::env::var("LOOK_FACE_ARCS") {
@@ -3487,7 +3488,11 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
 /// names the point differently and the edge's 1-cells never pair. Spike
 /// tips are not arc points and never weld.
 fn weld_arc_points_onto_seeds(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
-    const GAP: f64 = 1.0e-9;
+    // Two float roots of one point differ by rounding relative to the
+    // coordinates' magnitude (a few 1e-12 of ~1000 mm): the gap is 1e-9 plus
+    // 1e-11 of the largest coordinate magnitude.
+    const GAP_ABS: f64 = 1.0e-9;
+    const GAP_REL: f64 = 1.0e-11;
     let is_spike = |id: u64| ((id >> 24) & 0x00ff_ffff) >= 0x00d0_0000;
     let is_arc_point =
         |id: u64| (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id) && !is_spike(id);
@@ -3514,17 +3519,19 @@ fn weld_arc_points_onto_seeds(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
                 if !is_arc_point(*id) || target.contains_key(id) {
                     continue;
                 }
-                let start = seeds.partition_point(|seed| seed.1[0] < model[0] - 2.0 * GAP);
+                let magnitude = model.iter().fold(0.0f64, |acc, value| acc.max(value.abs()));
+                let gap_limit = GAP_ABS + GAP_REL * magnitude;
+                let start = seeds.partition_point(|seed| seed.1[0] < model[0] - 2.0 * gap_limit);
                 let mut best: Option<(f64, u64, [f64; 3])> = None;
                 for (seed_id, seed_model) in &seeds[start..] {
-                    if seed_model[0] > model[0] + 2.0 * GAP {
+                    if seed_model[0] > model[0] + 2.0 * gap_limit {
                         break;
                     }
                     let gap = ((seed_model[0] - model[0]).powi(2)
                         + (seed_model[1] - model[1]).powi(2)
                         + (seed_model[2] - model[2]).powi(2))
                     .sqrt();
-                    if gap <= GAP
+                    if gap <= gap_limit
                         && best.is_none_or(|(current, current_id, _)| {
                             gap < current || (gap == current && *seed_id < current_id)
                         })
@@ -3552,6 +3559,165 @@ fn weld_arc_points_onto_seeds(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
             }
         }
     }
+}
+
+/// A trace arc that ends at a shared point just short of one of its face's
+/// authored edges, where the same point continues on the face across that
+/// edge, ends ON the edge. The two faces model their common edge differently
+/// (a curved net's boundary against the straight chord of a flat quad, apart
+/// by the net's sagitta), so the crossing point that lies on one face's edge
+/// projects slightly inside the other face; left there, the DCEL closes the
+/// dangling end to a new local point on the edge and the two faces split the
+/// edge at different identities. When the face already places that id on its
+/// border (another arc reaches the edge there), the interior end moves to that
+/// border position; otherwise it moves onto the edge at the foot of its model
+/// point (Snapped: the 3D gap is at most `tau_in`). Identity and model point
+/// are kept.
+fn snap_dangling_ends_onto_shared_edges(
+    leaves: &[LeafSolid],
+    tau_in: f64,
+    out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
+) {
+    let is_shared = |id: u64| (SHARED_ID_BASE..TRIPLE_POINT_BASE).contains(&id);
+    let mut ids_on_face: BTreeMap<(usize, u32), BTreeSet<u64>> = BTreeMap::new();
+    for (key, arcs) in out.iter() {
+        let set = ids_on_face.entry(*key).or_default();
+        for arc in arcs {
+            set.extend(arc.ids.iter().copied());
+        }
+    }
+    let keys: Vec<(usize, u32)> = out.keys().copied().collect();
+    let mut snapped = 0u64;
+    for key in keys {
+        let Some(leaf) = leaves.get(key.0) else {
+            continue;
+        };
+        let faces = leaf.boundary().faces();
+        let Some(face) = faces.get(key.1 as usize) else {
+            continue;
+        };
+        let Some(loop_uv) = authored_loop_uv(leaf, FaceRef::new(key.0, key.1)) else {
+            continue;
+        };
+        let loop_ = face.loop_();
+        let count = loop_.len();
+        if count < 3 || loop_uv.len() != count {
+            continue;
+        }
+        let vertices = leaf.boundary().vertices();
+        let on_border = |uv: [f64; 2]| {
+            (0..count).any(|index| {
+                let (a, b) = (loop_uv[index], loop_uv[(index + 1) % count]);
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let length2 = dx * dx + dy * dy;
+                if !(length2 > 0.0) {
+                    return false;
+                }
+                let t = (((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / length2).clamp(0.0, 1.0);
+                ((uv[0] - a[0] - t * dx).powi(2) + (uv[1] - a[1] - t * dy).powi(2)).sqrt() <= 1.0e-9
+            })
+        };
+        let Some(arcs) = out.get(&key) else {
+            continue;
+        };
+        let mut uses: BTreeMap<u64, usize> = BTreeMap::new();
+        for arc in arcs {
+            for id in &arc.ids {
+                *uses.entry(*id).or_default() += 1;
+            }
+        }
+        // A shared id this face already places on its border: every interior
+        // end of that id on the face is the same point and moves there.
+        let mut border_uv: BTreeMap<u64, [f64; 2]> = BTreeMap::new();
+        for arc in arcs {
+            for (id, uv) in arc.ids.iter().zip(arc.points.iter()) {
+                if is_shared(*id) && on_border(*uv) {
+                    border_uv.entry(*id).or_insert(*uv);
+                }
+            }
+        }
+        let mut moves: Vec<(usize, usize, [f64; 2])> = Vec::new();
+        for (arc_index, arc) in arcs.iter().enumerate() {
+            let last = arc.ids.len().saturating_sub(1);
+            for slot in [0, last] {
+                if arc.ids.len() < 2 || (slot == last && last == 0) {
+                    continue;
+                }
+                let id = arc.ids[slot];
+                if !is_shared(id) || on_border(arc.points[slot]) {
+                    continue;
+                }
+                if let Some(&uv) = border_uv.get(&id) {
+                    moves.push((arc_index, slot, uv));
+                    continue;
+                }
+                if uses.get(&id) != Some(&1) {
+                    continue;
+                }
+                let model = arc.canonical[slot];
+                let mut best: Option<(f64, [f64; 2])> = None;
+                for index in 0..count {
+                    let (lo, hi) = (loop_[index], loop_[(index + 1) % count]);
+                    let (Some(&pa), Some(&pb)) = (vertices.get(lo), vertices.get(hi)) else {
+                        continue;
+                    };
+                    let chord = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+                    let length2 = chord[0] * chord[0] + chord[1] * chord[1] + chord[2] * chord[2];
+                    if !(length2 > 0.0) {
+                        continue;
+                    }
+                    let offset = [model[0] - pa[0], model[1] - pa[1], model[2] - pa[2]];
+                    let t = (offset[0] * chord[0] + offset[1] * chord[1] + offset[2] * chord[2])
+                        / length2;
+                    if !(t > 1.0e-9 && t < 1.0 - 1.0e-9) {
+                        continue;
+                    }
+                    let gap = ((offset[0] - t * chord[0]).powi(2)
+                        + (offset[1] - t * chord[1]).powi(2)
+                        + (offset[2] - t * chord[2]).powi(2))
+                    .sqrt();
+                    if gap > tau_in || best.is_some_and(|(current, _)| current <= gap) {
+                        continue;
+                    }
+                    // The same point must continue on the face across this edge.
+                    let across = faces.iter().enumerate().any(|(other, record)| {
+                        if other == key.1 as usize {
+                            return false;
+                        }
+                        let other_loop = record.loop_();
+                        let n = other_loop.len();
+                        let shares = (0..n).any(|k| {
+                            let (x, y) = (other_loop[k], other_loop[(k + 1) % n]);
+                            (x == lo && y == hi) || (x == hi && y == lo)
+                        });
+                        shares
+                            && ids_on_face
+                                .get(&(key.0, other as u32))
+                                .is_some_and(|set| set.contains(&id))
+                    });
+                    if !across {
+                        continue;
+                    }
+                    let (ua, ub) = (loop_uv[index], loop_uv[(index + 1) % count]);
+                    best = Some((
+                        gap,
+                        [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])],
+                    ));
+                }
+                if let Some((_, uv)) = best {
+                    moves.push((arc_index, slot, uv));
+                }
+            }
+        }
+        if let Some(arcs) = out.get_mut(&key) {
+            for (arc_index, slot, uv) in moves {
+                arcs[arc_index].points[slot] = uv;
+                snapped += 1;
+            }
+        }
+    }
+    super::witness::event_by("cover", "dangling_end_snapped_to_shared_edge", snapped);
+    // @witness(cover.dangling_end_snapped_to_shared_edge)
 }
 
 fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
