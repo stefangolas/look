@@ -25,8 +25,8 @@ use truck_shapeops::boolean::nary::RationalNet;
 use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
 use super::{
-    earclip_checked, orient_outward, refuse, AuthoredK, Cause, CorrespondenceRecord, EdgeGeom,
-    LeafBuilt, SplitParameter, P3, RING_SEGMENTS,
+    AuthoredK, Cause, CorrespondenceRecord, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, SplitParameter,
+    earclip_checked, orient_outward, refuse,
 };
 
 /// The relative margin `tau` that guards the correspondence argmin against
@@ -1690,8 +1690,8 @@ mod tests {
     /// exact prism volume is area x 2600 and the R2 cover certifies all of it.
     #[test]
     fn the_recorded_sill_trim_composition_realizes_the_trimmed_prism() {
-        use crate::csg::{Placement, Recipe};
         use crate::TreeNode;
+        use crate::csg::{Placement, Recipe};
         use truck_shapeops::boolean::contact::nary_contact;
         use truck_shapeops::boolean::nary::{CarrierClass, ExhaustivenessTier};
 

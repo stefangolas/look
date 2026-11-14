@@ -135,6 +135,55 @@ pub(crate) fn realize(csg: &Csg) -> Result<SolidSet, Refusal> {
     }
 }
 
+/// The members of several sets, in order (a group realized member by member).
+pub(crate) fn concat(sets: Vec<SolidSet>) -> SolidSet {
+    SolidSet::new(sets.into_iter().flat_map(|set| set.members).collect())
+}
+
+/// The reflection of every member about the coordinate plane through the
+/// origin normal to `axis`: each vertex's `axis` coordinate negated (exact in
+/// floating point) and every face loop reversed, so the result is the exact
+/// mirror image of the realized members. `None` when a member carries no
+/// assembled boundary or the reflected boundary is not admitted.
+pub(crate) fn mirrored(set: SolidSet, axis: usize, node: NodeId) -> Option<SolidSet> {
+    let mut members = Vec::with_capacity(set.members.len());
+    for member in set.members {
+        let boundary = member.realized.assembled()?;
+        let vertices: Vec<[f64; 3]> = boundary
+            .vertices()
+            .iter()
+            .map(|vertex| {
+                let mut vertex = *vertex;
+                vertex[axis] = -vertex[axis];
+                vertex
+            })
+            .collect();
+        let faces = boundary
+            .faces()
+            .iter()
+            .map(|face| {
+                let loop_ = face.loop_();
+                let carriers = face.carriers();
+                let count = loop_.len();
+                // Edge j of the reversed loop runs back along edge n-2-j.
+                let reversed: Vec<usize> = loop_.iter().rev().copied().collect();
+                let reversed_carriers = (0..count)
+                    .map(|j| carriers[(count + count - 2 - j) % count])
+                    .collect();
+                (reversed, reversed_carriers)
+            })
+            .collect();
+        let reflected = LeafBoundary::from_parts(vertices, faces)?;
+        let realized = Realized::from_assembly(
+            member.realized.witness() ^ (0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(axis as u64 + 1)),
+            reflected,
+            member.realized.provenance().to_vec(),
+        );
+        members.push(SolidMember::new(node, realized));
+    }
+    Some(SolidSet::new(members))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

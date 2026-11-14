@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
-    stage_run, Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation,
+    Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation, stage_run,
 };
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 
@@ -85,6 +85,87 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
 /// V6 (RZ-45) is opt-in (`LOOK_V6_CHECK=1`): the funnel interval MUST contain `Facts.volume`.
 pub fn realize_tree(tree: &TreeNode) -> Result<SolidSet, Refusal> {
     truck_epistemics::realize::reset_stage_trace();
+    if let Some(set) = realize_mirrored(tree) {
+        return set;
+    }
+    realize_tree_direct(tree)
+}
+
+/// The axis of a placement that is a pure reflection about a coordinate plane
+/// through the origin (no translation, rotation or rz).
+fn pure_mirror_axis(placement: &crate::bd_bridge::Placement) -> Option<usize> {
+    if placement.x != 0.0
+        || placement.y != 0.0
+        || placement.z != 0.0
+        || placement.rz != 0.0
+        || placement.rotation.is_some()
+    {
+        return None;
+    }
+    match placement.mirror.as_deref() {
+        Some("x") => Some(0),
+        Some("y") => Some(1),
+        Some("z") => Some(2),
+        _ => None,
+    }
+}
+
+/// A boolean recorded with a pure reflection is realized unreflected and the
+/// realized result reflected (negating one coordinate is exact): the same
+/// solid as reflecting every leaf, without running R2-R6 on mirrored faces
+/// whose loops and parameter orientation are reversed. A group realizes such
+/// members this way, and its other members standalone (each member is
+/// bit-identical to its standalone realization). `None`: the tree has no such
+/// member, or a reflected result is not admitted; the direct path runs.
+fn realize_mirrored(tree: &TreeNode) -> Option<Result<SolidSet, Refusal>> {
+    match tree {
+        TreeNode::Boolean {
+            boolean,
+            placement: Some(placement),
+        } => {
+            let axis = pure_mirror_axis(placement)?;
+            let inner = TreeNode::Boolean {
+                boolean: boolean.clone(),
+                placement: None,
+            };
+            let set = match realize_tree_direct(&inner) {
+                Ok(set) => set,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            let node = csg::normalize_tree(tree)
+                .map(|csg| node_of_csg(&csg))
+                .unwrap_or_else(|_| node_of_tree());
+            let reflected = solid_set::mirrored(set, axis, node)?;
+            truck_shapeops::boolean::witness::event("realize", "mirror_after_realize"); // @witness(realize.mirror_after_realize)
+            Some(Ok(reflected))
+        }
+        TreeNode::Group { group, .. } => {
+            let has_mirror = group.iter().any(|member| {
+                matches!(member, TreeNode::Boolean { placement: Some(placement), .. }
+                    if pure_mirror_axis(placement).is_some())
+            });
+            if !has_mirror {
+                return None;
+            }
+            let mut sets = Vec::with_capacity(group.len());
+            for member in group {
+                let set = match realize_mirrored(member) {
+                    Some(result) => result,
+                    None => realize_tree_direct(member),
+                };
+                match set {
+                    Ok(set) => sets.push(set),
+                    Err(refusal) => return Some(Err(refusal)),
+                }
+            }
+            Some(Ok(solid_set::concat(sets)))
+        }
+        _ => None,
+    }
+}
+
+/// [`realize_tree`] without the mirror rewrite.
+fn realize_tree_direct(tree: &TreeNode) -> Result<SolidSet, Refusal> {
     let node = node_of_tree();
     let csg = stage_run(
         Stage::R0,
