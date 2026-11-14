@@ -2836,6 +2836,65 @@ fn trace_face_arcs(
             }
             seed_model.entry(id).or_insert(model);
         }
+        // Also by geometry: a point of an arc (end or interior) lying on one
+        // of its face's authored edges (in the face's uv, away from the
+        // edge's corners) is a point of that edge whatever produced it - an
+        // edge of the other leaf crossing this edge (edge-edge contact) names
+        // the point after its own edge.
+        for (key, arcs) in &out {
+            let Some(leaf) = leaves.get(key.0) else {
+                continue;
+            };
+            let Some(face) = leaf.boundary().faces().get(key.1 as usize) else {
+                continue;
+            };
+            let Some(loop_uv) = authored_loop_uv(leaf, FaceRef::new(key.0, key.1)) else {
+                continue;
+            };
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            if count == 0 || loop_uv.len() != count {
+                continue;
+            }
+            for arc in arcs {
+                for ((&id, &uv), &model) in arc
+                    .ids
+                    .iter()
+                    .zip(arc.points.iter())
+                    .zip(arc.canonical.iter())
+                {
+                    if !(SHARED_ID_BASE..SHARED_ARC_BASE).contains(&id) {
+                        continue;
+                    }
+                    for index in 0..count {
+                        let (ua, ub) = (loop_uv[index], loop_uv[(index + 1) % count]);
+                        let (dx, dy) = (ub[0] - ua[0], ub[1] - ua[1]);
+                        let length2 = dx * dx + dy * dy;
+                        if !(length2 > 0.0) {
+                            continue;
+                        }
+                        let t = ((uv[0] - ua[0]) * dx + (uv[1] - ua[1]) * dy) / length2;
+                        if !(t > 1.0e-9 && t < 1.0 - 1.0e-9) {
+                            continue;
+                        }
+                        let gap = ((uv[0] - ua[0] - t * dx).powi(2)
+                            + (uv[1] - ua[1] - t * dy).powi(2))
+                        .sqrt();
+                        if gap > 1.0e-9 {
+                            continue;
+                        }
+                        let (lo, hi) = (loop_[index], loop_[(index + 1) % count]);
+                        let list = seed_edges.entry(id).or_default();
+                        if !list.iter().any(|e| {
+                            e.0 == key.0 && e.1.min(e.2) == lo.min(hi) && e.1.max(e.2) == lo.max(hi)
+                        }) {
+                            list.push((key.0, lo, hi));
+                        }
+                        seed_model.entry(id).or_insert(model);
+                    }
+                }
+            }
+        }
         let face_ids: BTreeMap<(usize, u32), BTreeSet<u64>> = out
             .iter()
             .map(|(key, arcs)| {
@@ -3021,9 +3080,10 @@ fn trace_face_arcs(
                 };
                 on(uv_a) && on(uv_b)
             });
-            let Some(side) = side else {
-                continue;
-            };
+            // `None`: E is not a side of the face's unit square (a cap
+            // triangle's diagonal, a planar polygon net edge); the spike is
+            // placed on E's own uv segment and stepped toward the loop's uv
+            // centroid, as the border points are.
             if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
                 if let Ok(face_surface) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
                     slot.insert(face_surface.surface);
@@ -3060,21 +3120,50 @@ fn trace_face_arcs(
                 let mut on_edge = [u, v];
                 let mut inward = [u, v];
                 match side {
-                    0 => {
+                    Some(0) => {
                         on_edge[0] = 0.0;
                         inward[0] = 1.0e-6;
                     }
-                    1 => {
+                    Some(1) => {
                         on_edge[0] = 1.0;
                         inward[0] = 1.0 - 1.0e-6;
                     }
-                    2 => {
+                    Some(2) => {
                         on_edge[1] = 0.0;
                         inward[1] = 1.0e-6;
                     }
-                    _ => {
+                    Some(_) => {
                         on_edge[1] = 1.0;
                         inward[1] = 1.0 - 1.0e-6;
+                    }
+                    None => {
+                        let (dx, dy) = (uv_b[0] - uv_a[0], uv_b[1] - uv_a[1]);
+                        let length2 = dx * dx + dy * dy;
+                        if !(length2 > 0.0) {
+                            continue;
+                        }
+                        let t =
+                            (((u - uv_a[0]) * dx + (v - uv_a[1]) * dy) / length2).clamp(0.0, 1.0);
+                        if t <= 1.0e-9 || t >= 1.0 - 1.0e-9 {
+                            continue;
+                        }
+                        on_edge = [uv_a[0] + t * dx, uv_a[1] + t * dy];
+                        let n = loop_uv.len().max(1) as f64;
+                        let centroid = [
+                            loop_uv.iter().map(|p| p[0]).sum::<f64>() / n,
+                            loop_uv.iter().map(|p| p[1]).sum::<f64>() / n,
+                        ];
+                        let (cx, cy) = (centroid[0] - on_edge[0], centroid[1] - on_edge[1]);
+                        let norm = (cx * cx + cy * cy).sqrt();
+                        if !(norm > 0.0) {
+                            continue;
+                        }
+                        inward = [
+                            on_edge[0] + 1.0e-6 * cx / norm,
+                            on_edge[1] + 1.0e-6 * cy / norm,
+                        ];
+                        super::witness::event("cover", "edge_split_spike_off_side");
+                        // @witness(cover.edge_split_spike_off_side)
                     }
                 }
                 let at_corner = [uv_a, uv_b].iter().any(|corner| {
