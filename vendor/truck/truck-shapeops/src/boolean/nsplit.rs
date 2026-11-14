@@ -535,12 +535,28 @@ fn witness_rows(
         if graded || whole_decided {
             continue;
         }
+        if std::env::var_os("LOOK_EXCLUDED_DETAIL").is_some() {
+            eprintln!(
+                "EXCLUDED leaf={} face={} {:?}",
+                cell.leaf(),
+                cell.face(),
+                cell.witness()
+            );
+        }
         per_leaf
             .entry(cell.leaf())
             .or_default()
             .push((cell.face(), ExclusionClass::of_excluded(cell.witness())));
     }
     for cell in cover.singular() {
+        if std::env::var_os("LOOK_EXCLUDED_DETAIL").is_some() {
+            eprintln!(
+                "SINGULAR leaf={} face={} {:?}",
+                cell.leaf(),
+                cell.face(),
+                cell.witness()
+            );
+        }
         per_leaf
             .entry(cell.leaf())
             .or_default()

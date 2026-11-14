@@ -186,69 +186,120 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // propagated values (rays near thin features of an unrelated leaf are
     // less reliable than propagation).
     let mut conflict_bits: BTreeSet<(usize, usize)> = BTreeSet::new();
-    while let Some(fragment) = queue.pop_front() {
-        let source = labels[fragment].clone();
-        let owner = owners[fragment];
-        for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
-            let flip = trace_flip(kind, partner, owner, leaf_count);
-            let incoming: Vec<Option<bool>> = source
-                .iter()
-                .enumerate()
-                .map(|(bit, value)| {
-                    value.map(|inside| if flip == Some(bit) { !inside } else { inside })
-                })
-                .collect();
-            let mut changed = false;
-            for (bit, value) in incoming.into_iter().enumerate() {
-                let Some(value) = value else {
-                    continue;
-                };
-                match labels[neighbor][bit] {
-                    Some(existing) if existing != value && collect_all => {
-                        let face_of = |index: usize| {
-                            fragments.fragments()[index].geometry().map(|geometry| {
-                                (geometry.provenance().leaf(), geometry.provenance().face())
-                            })
-                        };
-                        conflicts.push(format!(
-                            "{:?}|{:?} bit={bit} {} ({:#x}, {:#x})",
-                            face_of(fragment),
-                            face_of(neighbor),
-                            kind.label(),
-                            cell.0,
-                            cell.1
-                        ));
-                    }
-                    Some(existing) if existing != value => {
-                        if propagation_conflict.is_none() {
-                            propagation_conflict = Some((
-                                fragment,
-                                neighbor,
-                                format!(
-                                    "T3 cycle conflict across {} 1-cell ({}, {})",
-                                    kind.label(),
-                                    cell.0,
-                                    cell.1
-                                ),
+    // An authored 1-cell lying in another leaf's boundary surface is a
+    // crossing of that leaf no trace records (e.g. a cap rim on a coaxial
+    // cylinder wall): that leaf's bit is not carried across it.
+    let on_surface =
+        authored_cells_on_other_leaves(fragments, &owners, &adjacency, leaves, &enclosures);
+    let blocked = |owner: usize, kind: EdgeKind, cell: (u64, u64), bit: usize| {
+        kind == EdgeKind::Authored
+            && on_surface
+                .get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
+                .is_some_and(|leaves_on| leaves_on.contains(&bit))
+    };
+    let mut direct_seeded = 0usize;
+    loop {
+        while let Some(fragment) = queue.pop_front() {
+            let source = labels[fragment].clone();
+            let owner = owners[fragment];
+            for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
+                let flip = trace_flip(kind, partner, owner, leaf_count);
+                let incoming: Vec<Option<bool>> = source
+                    .iter()
+                    .enumerate()
+                    .map(|(bit, value)| {
+                        if blocked(owner, kind, cell, bit) {
+                            return None;
+                        }
+                        value.map(|inside| if flip == Some(bit) { !inside } else { inside })
+                    })
+                    .collect();
+                let mut changed = false;
+                for (bit, value) in incoming.into_iter().enumerate() {
+                    let Some(value) = value else {
+                        continue;
+                    };
+                    match labels[neighbor][bit] {
+                        Some(existing) if existing != value && collect_all => {
+                            let face_of = |index: usize| {
+                                fragments.fragments()[index].geometry().map(|geometry| {
+                                    (geometry.provenance().leaf(), geometry.provenance().face())
+                                })
+                            };
+                            conflicts.push(format!(
+                                "{:?}|{:?} bit={bit} {} ({:#x}, {:#x})",
+                                face_of(fragment),
+                                face_of(neighbor),
+                                kind.label(),
+                                cell.0,
+                                cell.1
                             ));
                         }
-                        conflict_leaves.insert(owners[fragment]);
-                        conflict_leaves.insert(owners[neighbor]);
-                        conflict_bits.insert((owners[fragment], bit));
-                        conflict_bits.insert((owners[neighbor], bit));
-                        continue;
+                        Some(existing) if existing != value => {
+                            if propagation_conflict.is_none() {
+                                propagation_conflict = Some((
+                                    fragment,
+                                    neighbor,
+                                    format!(
+                                        "T3 cycle conflict across {} 1-cell ({}, {})",
+                                        kind.label(),
+                                        cell.0,
+                                        cell.1
+                                    ),
+                                ));
+                            }
+                            conflict_leaves.insert(owners[fragment]);
+                            conflict_leaves.insert(owners[neighbor]);
+                            conflict_bits.insert((owners[fragment], bit));
+                            conflict_bits.insert((owners[neighbor], bit));
+                            continue;
+                        }
+                        None => {
+                            labels[neighbor][bit] = Some(value);
+                            changed = true;
+                        }
+                        Some(_) => {}
                     }
-                    None => {
-                        labels[neighbor][bit] = Some(value);
-                        changed = true;
-                    }
-                    Some(_) => {}
+                }
+                if changed {
+                    queue.push_back(neighbor);
                 }
             }
-            if changed {
-                queue.push_back(neighbor);
+        }
+        // A region cut off only by blocked cells has no bit for that leaf yet:
+        // one of its fragments is classified by its own interior sample
+        // (FloatDecided) and propagation resumes from it.
+        let mut reseeded = false;
+        if !on_surface.is_empty() {
+            'find: for fragment in 0..labels.len() {
+                for bit in 0..leaf_count {
+                    if labels[fragment][bit].is_some() {
+                        continue;
+                    }
+                    let Some(sample) = fragments.fragments()[fragment]
+                        .geometry()
+                        .and_then(seed_float::fragment_sample_point)
+                    else {
+                        continue;
+                    };
+                    let (answer, _) = seed_float::point_in_solid(sample, &leaves[bit]);
+                    if let Some(inside) = answer {
+                        labels[fragment][bit] = Some(inside);
+                        queue.push_back(fragment);
+                        direct_seeded += 1;
+                        reseeded = true;
+                        break 'find;
+                    }
+                }
             }
         }
+        if !reseeded {
+            break;
+        }
+    }
+    if direct_seeded > 0 {
+        crate::boolean::witness::event_by("r4", "surface_cell_reseeded", direct_seeded as u64);
+        // @witness(r4.surface_cell_reseeded)
     }
     if collect_all && !conflicts.is_empty() {
         let mut by_face: BTreeMap<String, usize> = BTreeMap::new();
@@ -377,9 +428,12 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                             continue;
                         }
                         let (mut yes, mut no) = (0usize, 0usize);
-                        for &(neighbor, kind, _cell, partner) in
+                        for &(neighbor, kind, cell, partner) in
                             adjacency.get(fragment).into_iter().flatten()
                         {
+                            if blocked(owners[neighbor], kind, cell, bit) {
+                                continue;
+                            }
                             let Some(value) = labels[neighbor][bit] else {
                                 continue;
                             };
@@ -446,10 +500,40 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             };
             bits.push(value);
         }
-        let minus = Signature::from_bits(&bits);
         let incident = incident_signature(leaf_count, *owner);
-        let plus = xor_signature(&minus, &incident);
-        sides.push(FragmentSignature::new(minus, plus));
+        // A fragment lying flat on a face of another leaf is on that leaf's
+        // boundary, so the other leaf's bit differs between its two sides:
+        // with the two outward normals the same way, the other leaf is
+        // inside below the face and outside above it; opposed, the reverse.
+        // A region two leaves share is one face of the result, so only the
+        // copy on the lowest-indexed leaf carries it; every other copy gets
+        // equal sides and is never selected.
+        let coincident = coincident_leaves(fragments, fragment, *owner, leaves, &enclosures);
+        if coincident.is_empty() {
+            let minus = Signature::from_bits(&bits);
+            let plus = xor_signature(&minus, &incident);
+            sides.push(FragmentSignature::new(minus, plus));
+            continue;
+        }
+        crate::boolean::witness::event("r4", "coincident_face_sided"); // @witness(r4.coincident_face_sided)
+        let mut plus_bits = bits.clone();
+        if let Some(bit) = plus_bits.get_mut(*owner) {
+            *bit = !*bit;
+        }
+        for &(other, same) in &coincident {
+            if let (Some(below), Some(above)) = (bits.get_mut(other), plus_bits.get_mut(other)) {
+                *below = same;
+                *above = !same;
+            }
+        }
+        if coincident.iter().any(|&(other, _)| other < *owner) {
+            crate::boolean::witness::event("r4", "coincident_copy_dropped"); // @witness(r4.coincident_copy_dropped)
+            plus_bits = bits.clone();
+        }
+        sides.push(FragmentSignature::new(
+            Signature::from_bits(&bits),
+            Signature::from_bits(&plus_bits),
+        ));
     }
 
     eprintln!(
@@ -459,6 +543,191 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         seeds.iter().filter(|seed| !seed.3).count()
     );
     Ok(Signatures::new(sides))
+}
+
+/// The authored 1-cells (keyed `(owner, low id, high id)`, as the fragment
+/// graph keys them) whose two ends and midpoint lie on the boundary surface
+/// of another leaf, with those leaves. Only cells that are graph edges are
+/// tested.
+fn authored_cells_on_other_leaves(
+    fragments: &Fragments,
+    owners: &[usize],
+    adjacency: &[Vec<GraphEdge>],
+    leaves: &[LeafSolid],
+    enclosures: &[Option<[[f64; 3]; 2]>],
+) -> BTreeMap<(usize, u64, u64), Vec<usize>> {
+    let mut wanted: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
+    for (fragment, edges) in adjacency.iter().enumerate() {
+        for &(_, kind, cell, _) in edges {
+            if kind == EdgeKind::Authored {
+                wanted.insert((owners[fragment], cell.0.min(cell.1), cell.0.max(cell.1)));
+            }
+        }
+    }
+    let bands: Vec<f64> = leaves
+        .iter()
+        .map(|leaf| (COINCIDENT_BAND * boundary_extent(leaf.boundary())).max(COINCIDENT_FLOOR))
+        .collect();
+    let mut found: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
+    let mut tested: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
+    for (fragment, owner) in owners.iter().enumerate() {
+        let Some(geometry) = fragments.fragments()[fragment].geometry() else {
+            continue;
+        };
+        let (vertices, ids) = (geometry.vertices(), geometry.ids());
+        for loop_ in geometry.loops() {
+            let count = loop_.len();
+            for step in 0..count {
+                let (Some(&ia), Some(&ib)) = (loop_.get(step), loop_.get((step + 1) % count))
+                else {
+                    continue;
+                };
+                let (Some(&ida), Some(&idb), Some(&a), Some(&b)) =
+                    (ids.get(ia), ids.get(ib), vertices.get(ia), vertices.get(ib))
+                else {
+                    continue;
+                };
+                let key = (*owner, ida.min(idb), ida.max(idb));
+                if !wanted.contains(&key) || !tested.insert(key) {
+                    continue;
+                }
+                let mid = [
+                    (a[0] + b[0]) / 2.0,
+                    (a[1] + b[1]) / 2.0,
+                    (a[2] + b[2]) / 2.0,
+                ];
+                for (other, leaf) in leaves.iter().enumerate() {
+                    if other == *owner {
+                        continue;
+                    }
+                    let band = bands[other];
+                    if let Some(Some([lo, hi])) = enclosures.get(other) {
+                        if (0..3)
+                            .any(|axis| mid[axis] < lo[axis] - band || mid[axis] > hi[axis] + band)
+                        {
+                            continue;
+                        }
+                    }
+                    let boundary = leaf.boundary();
+                    if [a, b, mid]
+                        .iter()
+                        .all(|point| point_on_boundary(*point, boundary, band))
+                    {
+                        found.entry(key).or_default().push(other);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The relative band within which two parallel facets are one surface.
+const COINCIDENT_BAND: f64 = 1.0e-9;
+/// The absolute floor of that band (mm): independently placed parts carry
+/// rounding of a few ulps of their placement.
+const COINCIDENT_FLOOR: f64 = 1.0e-6;
+/// The largest sine between two facet normals still called parallel.
+const COINCIDENT_SINE: f64 = 1.0e-6;
+
+/// The other leaves a fragment lies flat on, with whether their outward
+/// normals point the same way (`true`) or opposite (`false`).
+///
+/// The fragment's interior sample must lie on a facet of the other leaf
+/// (within the band) whose normal is parallel to the fragment's own authored
+/// face normal. A curved own face has no single normal and is never
+/// coincident here. FloatDecided: the sample stands for the whole fragment.
+fn coincident_leaves(
+    fragments: &Fragments,
+    fragment: usize,
+    owner: usize,
+    leaves: &[LeafSolid],
+    enclosures: &[Option<[[f64; 3]; 2]>],
+) -> Vec<(usize, bool)> {
+    let mut found = Vec::new();
+    let Some(geometry) = fragments
+        .fragments()
+        .get(fragment)
+        .and_then(|f| f.geometry())
+    else {
+        return found;
+    };
+    let Some(own_leaf) = leaves.get(owner) else {
+        return found;
+    };
+    let own_boundary = own_leaf.boundary();
+    let Some(own_face) = own_boundary
+        .faces()
+        .get(geometry.provenance().face() as usize)
+    else {
+        return found;
+    };
+    let Some(own_points) = face_points(own_boundary, own_face.loop_()) else {
+        return found;
+    };
+    let Some(own_normal) = unit(newell(&own_points)) else {
+        return found;
+    };
+    let own_band = (COINCIDENT_BAND * boundary_extent(own_boundary)).max(COINCIDENT_FLOOR);
+    // A curved own face is not one plane: no single normal stands for it.
+    if own_points
+        .iter()
+        .any(|point| dot(sub(*point, own_points[0]), own_normal).abs() > own_band)
+    {
+        return found;
+    }
+    let Some(sample) = seed_float::fragment_sample_point(geometry) else {
+        return found;
+    };
+    for (other, leaf) in leaves.iter().enumerate() {
+        if other == owner {
+            continue;
+        }
+        let boundary = leaf.boundary();
+        let band = (COINCIDENT_BAND * boundary_extent(boundary)).max(COINCIDENT_FLOOR);
+        if let Some(Some([lo, hi])) = enclosures.get(other) {
+            if (0..3).any(|axis| sample[axis] < lo[axis] - band || sample[axis] > hi[axis] + band) {
+                continue;
+            }
+        }
+        let mut verdict: Option<bool> = None;
+        for face in boundary.faces() {
+            let Some(points) = face_points(boundary, face.loop_()) else {
+                continue;
+            };
+            let Some(&first) = points.first() else {
+                continue;
+            };
+            for index in 1..points.len().saturating_sub(1) {
+                let (second, third) = (points[index], points[index + 1]);
+                if !point_near_triangle(sample, first, second, third, band) {
+                    continue;
+                }
+                let Some(normal) = unit(cross(sub(second, first), sub(third, first))) else {
+                    continue;
+                };
+                let alignment = dot(normal, own_normal);
+                let sine = norm(cross(normal, own_normal));
+                if sine <= COINCIDENT_SINE {
+                    verdict = Some(alignment > 0.0);
+                }
+            }
+        }
+        if let Some(same) = verdict {
+            found.push((other, same));
+        }
+    }
+    found
+}
+
+fn norm(vector: Point) -> f64 {
+    dot(vector, vector).sqrt()
+}
+
+fn unit(vector: Point) -> Option<Point> {
+    let length = norm(vector);
+    (length > 0.0 && length.is_finite())
+        .then(|| [vector[0] / length, vector[1] / length, vector[2] / length])
 }
 
 /// The incident-leaf indicator `I(F)` of a fragment on `owner`.

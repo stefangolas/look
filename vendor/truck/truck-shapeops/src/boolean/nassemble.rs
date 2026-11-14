@@ -230,6 +230,32 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             if mapped.len() != before {
                 super::witness::event("r6", "zero_length_edge_dropped"); // @witness(r6.zero_length_edge_dropped)
             }
+            // A step there and straight back (`a -> b -> a`) is a spike: it
+            // traverses one edge both ways inside one face and bounds zero
+            // area, so the loop keeps `a` once. Each removal shortens the
+            // loop, so the pass ends.
+            let mut spiked = false;
+            loop {
+                let count = mapped.len();
+                if count < 3 {
+                    break;
+                }
+                let tip = (0..count)
+                    .find(|&i| mapped[(i + count - 1) % count] == mapped[(i + 1) % count]);
+                let Some(tip) = tip else { break };
+                let after = (tip + 1) % count;
+                let (first, second) = if tip < after {
+                    (tip, after)
+                } else {
+                    (after, tip)
+                };
+                mapped.remove(second);
+                mapped.remove(first);
+                spiked = true;
+            }
+            if spiked {
+                super::witness::event("r6", "spike_dropped"); // @witness(r6.spike_dropped)
+            }
             if mapped.len() < 3 {
                 continue;
             }
@@ -329,6 +355,19 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             }
         }
         eprintln!("ASSEMBLY kept faces per leaf (total, touching x=-1700): {per_leaf:?}");
+        for (face, (loop_, _)) in faces.iter().enumerate() {
+            let count = loop_.len();
+            let mut seen: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+            for step in 0..count {
+                let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                if let Some(first) = seen.insert((a.min(b), a.max(b)), step) {
+                    eprintln!(
+                        "ASSEMBLY fin face={face} source={:?} n={count} edge=({a},{b}) steps={first},{step} loop={loop_:?}",
+                        provenance.get(face).map(|p| (p.source_leaf(), p.source_face()))
+                    );
+                }
+            }
+        }
         // Which kept faces (any leaf) contain the first few bad edges' vertices.
         let mut probes: Vec<usize> = Vec::new();
         for (edge, list) in &uses {
@@ -507,6 +546,17 @@ fn homology_passes(boundary: &LeafBoundary) -> bool {
     }
     let gate_started = std::time::Instant::now();
     let verdict = crate::gates::homology::chi_homology_gate(&shell).is_ok();
+    if !verdict && std::env::var_os("LOOK_ASSEMBLY_TRACE").is_some() {
+        let diagnosis = truck_topology::manifold::diagnose(&shell);
+        eprintln!(
+            "ASSEMBLY gate: condition={:?} boundary={} irregular={} orientation={} homology={:?}",
+            diagnosis.shell_condition,
+            diagnosis.boundary_edges.len(),
+            diagnosis.irregular_edges.len(),
+            diagnosis.orientation_conflicts.len(),
+            crate::gates::homology::mod2_homology(&shell).map(|h| (h.chi, h.betti)),
+        );
+    }
     super::witness::stage_time("R6.homology_gate.chi_homology", gate_started, "");
     verdict
 }
