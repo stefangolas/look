@@ -678,7 +678,26 @@ fn certify_cell_typed(
             ))
         }
     };
-    let [lo, hi] = enclosure;
+    let [mut lo, mut hi] = enclosure;
+    let mut center = center;
+    if !centre_in_enclosure(lo, hi, center) && family != CarrierFamily::BSpline {
+        // The family carrier's centre lies outside its own enclosure (an
+        // analytic fit whose box is the chord's): the face-local patch's
+        // centre and enclosure are consistent by construction.
+        let net_carrier = carrier_for_family(CarrierFamily::BSpline);
+        if let (Ok(point), Ok([low, high])) = (
+            net_carrier.eval(leaf, reference, [0.5, 0.5]),
+            net_carrier.enclose(leaf, reference, [[0.0, 0.0], [1.0, 1.0]]),
+        ) {
+            if centre_in_enclosure(low, high, point) {
+                carrier = net_carrier;
+                center = point;
+                lo = low;
+                hi = high;
+                super::witness::event("r2", "cell_enclosed_on_patch"); // @witness(r2.cell_enclosed_on_patch)
+            }
+        }
+    }
     let bounds_ok = centre_in_enclosure(lo, hi, center);
     if !bounds_ok {
         return CellVerdict::Excluded(cell_excluded(
