@@ -637,8 +637,20 @@ fn certify_cell_typed(
             "no residual carrier family serves the face",
         ));
     };
-    let carrier = carrier_for_family(family);
-    let center = match carrier.eval(leaf, reference, [0.5, 0.5]) {
+    let mut carrier = carrier_for_family(family);
+    // A face that carries its own rational net (a loft face between circle
+    // sections, whose Circle-classed edges route it to the analytic family)
+    // is evaluated on that net when the family carrier cannot evaluate it.
+    let center = match carrier.eval(leaf, reference, [0.5, 0.5]).or_else(|cause| {
+        if face.net().is_none() || family == CarrierFamily::BSpline {
+            return Err(cause);
+        }
+        let net_carrier = carrier_for_family(CarrierFamily::BSpline);
+        let point = net_carrier.eval(leaf, reference, [0.5, 0.5])?;
+        carrier = net_carrier;
+        super::witness::event("r2", "cell_evaluated_on_net"); // @witness(r2.cell_evaluated_on_net)
+        Ok(point)
+    }) {
         Ok(point) => point,
         Err(cause) => {
             return CellVerdict::Excluded(cell_excluded(
