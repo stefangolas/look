@@ -2529,19 +2529,30 @@ pub fn trace_operands(
     // a quad with a collapsed edge, and the 0.006 mm curve where the skin
     // plane x=-1980 cuts it, between seeds on its edges 74-76 and 74-77, was
     // emitted only as a zero-length arc; the face then had no arc at all).
+    // The arcs of each pair (arcs this loop adds belong to the pair being
+    // processed, never revisited) and each face's seeds (`uv_on(face)` holds
+    // exactly for the seeds SeedFaceIndex lists): the same arcs and seeds,
+    // in the same order, without scanning all of them per pair.
+    let mut arcs_by_pair: BTreeMap<(FaceKey, FaceKey), Vec<usize>> = BTreeMap::new();
+    for (index, arc) in outcome.arcs.iter().enumerate() {
+        arcs_by_pair.entry(arc.pair).or_default().push(index);
+    }
     for pair in &traced_pairs {
-        let used: BTreeSet<SeedId> = outcome
-            .arcs
-            .iter()
-            .filter(|arc| arc.pair == *pair)
+        let used: BTreeSet<SeedId> = arcs_by_pair
+            .get(pair)
+            .into_iter()
+            .flatten()
+            .filter_map(|&index| outcome.arcs.get(index))
             // An arc from a seed back to the same seed is degenerate (a point
             // contact); its seed is not used by a curve.
             .filter(|arc| arc.start.is_none() || arc.start != arc.end)
             .flat_map(|arc| [arc.start, arc.end])
             .flatten()
             .collect();
-        let free: Vec<&EdgeFaceSeed> = seeds
+        let free: Vec<&EdgeFaceSeed> = seed_index
+            .touching(pair.0)
             .iter()
+            .filter_map(|&index| seeds.get(index))
             .filter(|seed| seed.uv_on(pair.0).is_some() && seed.uv_on(pair.1).is_some())
             .filter(|seed| !used.contains(&seed.id))
             .collect();
