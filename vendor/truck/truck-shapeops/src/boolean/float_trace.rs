@@ -942,7 +942,7 @@ struct FaceData {
     surface: Option<truck_geometry::prelude::NurbsSurface<Vector4>>,
     /// The surface evaluated once on truck's presearch grid (see
     /// [`presearch_grid`]), filled on the first projection onto this face.
-    presearch: std::sync::OnceLock<Vec<(f64, f64, Point3)>>,
+    presearch: std::sync::OnceLock<PresearchGrid>,
     trim: Option<FaceTrim>,
     /// The authored loop vertex indices, in loop order.
     loop_vertices: Vec<usize>,
@@ -987,9 +987,11 @@ impl FaceData {
             // fixed division and passes the winner to the same Newton call.
             // The grid is evaluated once per face instead of once per
             // projection (R3 seed finding: 139 s of ladder/15's 147 s).
-            let grid = self.presearch.get_or_init(|| presearch_grid(surface));
+            let grid = self
+                .presearch
+                .get_or_init(|| PresearchGrid::new(presearch_grid(surface)));
             let presearch_started = std::time::Instant::now();
-            let hint = presearch_nearest(grid, point);
+            let hint = grid.nearest(point);
             roots_profile::add(
                 &roots_profile::PRESEARCH_NS,
                 presearch_started.elapsed().as_nanos() as u64,
@@ -1023,6 +1025,84 @@ fn presearch_grid(
         }
     }
     grid
+}
+
+/// A face's presearch grid with its points ordered by x, for an exact
+/// nearest search that visits only the points whose x-gap alone cannot
+/// exceed the best squared distance found so far.
+#[derive(Clone)]
+struct PresearchGrid {
+    points: Vec<(f64, f64, Point3)>,
+    /// Point indices sorted by x (then index).
+    order: Vec<u32>,
+}
+
+impl PresearchGrid {
+    fn new(points: Vec<(f64, f64, Point3)>) -> Self {
+        let mut order: Vec<u32> = (0..points.len() as u32).collect();
+        order.sort_by(|&left, &right| {
+            points[left as usize]
+                .2
+                .x
+                .total_cmp(&points[right as usize].2.x)
+                .then(left.cmp(&right))
+        });
+        Self { points, order }
+    }
+
+    /// Exactly [`presearch_nearest`]: the least squared distance, ties to the
+    /// lowest grid index (the linear scan's first strict minimum); `(0, 0)`
+    /// when no distance is finite. Points are visited outward from `point.x`
+    /// and a side stops once its x-gap squared exceeds the best distance.
+    fn nearest(&self, point: Point3) -> (f64, f64) {
+        use truck_base::cgmath64::MetricSpace;
+        let order = &self.order;
+        if order.is_empty() || !point.x.is_finite() {
+            return presearch_nearest(&self.points, point);
+        }
+        let start = order.partition_point(|&index| self.points[index as usize].2.x < point.x);
+        let mut best: Option<(f64, u32)> = None;
+        let consider = |best: &mut Option<(f64, u32)>, index: u32| {
+            let at = self.points[index as usize].2;
+            let dist = at.distance2(point);
+            if !(dist < f64::INFINITY) {
+                return;
+            }
+            match *best {
+                Some((current, current_index))
+                    if current < dist || (current == dist && current_index < index) => {}
+                _ => *best = Some((dist, index)),
+            }
+        };
+        let gap = |index: u32| {
+            let dx = self.points[index as usize].2.x - point.x;
+            dx * dx
+        };
+        let (mut up, mut down) = (start, start);
+        loop {
+            let limit = best.map_or(f64::INFINITY, |(distance, _)| distance);
+            let up_live = up < order.len() && gap(order[up]) <= limit;
+            let down_live = down > 0 && gap(order[down - 1]) <= limit;
+            if !up_live && !down_live {
+                break;
+            }
+            if up_live {
+                consider(&mut best, order[up]);
+                up += 1;
+            }
+            if down_live {
+                consider(&mut best, order[down - 1]);
+                down -= 1;
+            }
+        }
+        match best {
+            Some((_, index)) => {
+                let (u, v, _) = self.points[index as usize];
+                (u, v)
+            }
+            None => presearch_nearest(&self.points, point),
+        }
+    }
 }
 
 /// truck's presearch selection over a cached grid: the first strict minimum
