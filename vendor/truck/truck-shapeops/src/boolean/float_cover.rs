@@ -5144,8 +5144,17 @@ pub fn float_cover(
         "R3.cover.face_arrangements",
         faces_started,
         &format!(
-            "faces={} parts(patch,bits,on_boundary,seeds,authored)={:?} pre_s={:.3} trim_s={:.3} post_assemble_s={:.3} assemble_s={:.3} lift_s={:.3} slowest=({:.3}s leaf {} face {} arcs {})",
+            "faces={} steps(crossings,dcel,signatures)={:?} dcel(splits,points,edges,faces,holes)={:?} parts(patch,bits,on_boundary,seeds,authored)={:?} pre_s={:.3} trim_s={:.3} post_assemble_s={:.3} assemble_s={:.3} lift_s={:.3} slowest=({:.3}s leaf {} face {} arcs {})",
             faces.len(),
+            crate::face_arrangement::ASSEMBLE_STEP_NS
+                .iter()
+                .take(3)
+                .map(|ns| (ns.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 * 1e-6).round() / 1e3)
+                .collect::<Vec<_>>(),
+            crate::face_arrangement::DCEL_STEP_NS
+                .iter()
+                .map(|ns| (ns.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 * 1e-6).round() / 1e3)
+                .collect::<Vec<_>>(),
             part_ns.iter().map(|ns| (*ns as f64 * 1e-6).round() / 1e3).collect::<Vec<_>>(),
             pre_ns as f64 * 1e-9,
             trim_ns as f64 * 1e-9,

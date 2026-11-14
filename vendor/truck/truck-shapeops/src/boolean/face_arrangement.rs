@@ -49,6 +49,32 @@ const FAR_WINDOW: f64 = 20.0 * POINT_TOL;
 /// The process-wide count of split values that bridge two vertex clusters (H3).
 static DCEL_CHAINED_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Per-step wall time of `assemble_rows` (ns): crossings, dcel, preimages and
+/// signatures, rest. Read by the face_arrangements timing line.
+pub(crate) static ASSEMBLE_STEP_NS: [std::sync::atomic::AtomicU64; 4] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+/// Per-section wall time of `build_dcel_with` (ns): segments and splits,
+/// canonical points, edges and cycles, faces and seeds, holes.
+pub(crate) static DCEL_STEP_NS: [std::sync::atomic::AtomicU64; 5] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+fn add_step(step: usize, started: std::time::Instant) {
+    ASSEMBLE_STEP_NS[step].fetch_add(
+        started.elapsed().as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 /// The process-wide count of identities that occur as more than one DCEL vertex.
 static DCEL_DUP_ID_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -1864,7 +1890,9 @@ fn assemble_rows(
         });
     }
 
+    let step_started = std::time::Instant::now();
     let mut crossings = detect_crossings(&arcs, &input.preimages);
+    add_step(0, step_started);
     crossings.sort_by(|left, right| compare_points(left.point, right.point));
 
     let hole_boxes: Vec<[[f64; 2]; 2]> = holes.iter().map(|hole| hole.projected).collect();
@@ -1902,10 +1930,14 @@ fn assemble_rows(
         }
     }
 
+    let step_started = std::time::Instant::now();
     let mut dcel = build_dcel(&arcs, domain, boundary);
+    add_step(1, step_started);
+    let step_started = std::time::Instant::now();
     let (certified_face_count, hole_face_count) =
         assign_face_preimages(&mut dcel, &input.preimages, &holes);
     let sign_conflicts = assign_signatures(&mut dcel, &arcs);
+    add_step(2, step_started);
 
     let mut certificate = FaceArrangementCertificate {
         domain,
@@ -2471,6 +2503,7 @@ fn build_dcel_with(
     boundary: &[Point2],
     cuts: &[RawSegment],
 ) -> PlanarDcel {
+    let section = std::time::Instant::now();
     let mut segments: Vec<RawSegment> = Vec::new();
     let ring = boundary_ring(domain, boundary);
     let corner_count = ring.len();
@@ -2642,10 +2675,21 @@ fn build_dcel_with(
         *list = merged;
         points.extend(list.iter().map(|&(_, point)| point));
     }
+    DCEL_STEP_NS[0].fetch_add(
+        section.elapsed().as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let section = std::time::Instant::now();
     let vertices = canonical_points(&points);
-    let duplicates = duplicate_vertex_identities(arcs, &vertices);
+    let vertex_grid = PointGrid::of(&vertices);
+    let duplicates = duplicate_vertex_identities_in(arcs, &vertices, &vertex_grid);
     crate::boolean::witness::event_by("dcel", "dup_vertex_ids", duplicates as u64); // @witness(dcel.dup_vertex_ids)
     DCEL_DUP_ID_TOTAL.fetch_add(duplicates, std::sync::atomic::Ordering::Relaxed);
+    DCEL_STEP_NS[1].fetch_add(
+        section.elapsed().as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let section = std::time::Instant::now();
     let mut edges: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
     let mut edge_slot: std::collections::HashMap<(usize, usize), usize> =
         std::collections::HashMap::new();
@@ -2655,7 +2699,7 @@ fn build_dcel_with(
         };
         let mut indices: Vec<usize> = Vec::new();
         for &(_, point) in list.iter() {
-            let Some(vertex) = vertex_index(&vertices, point) else {
+            let Some(vertex) = vertex_index_in(&vertices, &vertex_grid, point) else {
                 continue;
             };
             if indices.last() != Some(&vertex) {
@@ -2768,6 +2812,11 @@ fn build_dcel_with(
         cycles.push(cycle);
     }
 
+    DCEL_STEP_NS[2].fetch_add(
+        section.elapsed().as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let section = std::time::Instant::now();
     let mut faces = Vec::with_capacity(cycles.len());
     for cycle in &cycles {
         let polygon = cycle_points(cycle, &vertices);
@@ -2807,7 +2856,16 @@ fn build_dcel_with(
             holes: Vec::new(),
         });
     }
+    DCEL_STEP_NS[3].fetch_add(
+        section.elapsed().as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let section = std::time::Instant::now();
     attach_holes(&mut faces, &vertices, &ring);
+    DCEL_STEP_NS[4].fetch_add(
+        section.elapsed().as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
 
     let dcel_edges = edges
         .iter()
@@ -2854,28 +2912,79 @@ fn dart_angle(dart: Option<&HalfDart>, vertices: &[Point2]) -> f64 {
     (to[1] - from[1]).atan2(to[0] - from[0])
 }
 
+/// A uniform grid over 2-D points with cells FAR_WINDOW wide: every point
+/// within FAR_WINDOW of a query (in u and in v) lies in the query's cell or
+/// one of its eight neighbours, so a point outside them is farther than
+/// POINT_TOL and its margin lies in the far bin.
+struct PointGrid {
+    cells: std::collections::HashMap<(i64, i64), Vec<usize>>,
+}
+
+impl PointGrid {
+    fn new() -> Self {
+        Self {
+            cells: std::collections::HashMap::new(),
+        }
+    }
+
+    fn of(points: &[Point2]) -> Self {
+        let mut grid = Self::new();
+        for (index, point) in points.iter().enumerate() {
+            grid.insert(*point, index);
+        }
+        grid
+    }
+
+    fn cell(point: Point2) -> (i64, i64) {
+        (
+            (point[0] / FAR_WINDOW).floor() as i64,
+            (point[1] / FAR_WINDOW).floor() as i64,
+        )
+    }
+
+    fn insert(&mut self, point: Point2, index: usize) {
+        self.cells.entry(Self::cell(point)).or_default().push(index);
+    }
+
+    /// The indices in the 3 x 3 neighbourhood of `point`, ascending.
+    fn around(&self, point: Point2) -> Vec<usize> {
+        let (cx, cy) = Self::cell(point);
+        let mut found = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(list) = self.cells.get(&(cx + dx, cy + dy)) {
+                    found.extend_from_slice(list);
+                }
+            }
+        }
+        found.sort_unstable();
+        found
+    }
+}
+
 fn canonical_points(points: &[Point2]) -> Vec<Point2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|left, right| compare_points(*left, *right));
     let mut out: Vec<Point2> = Vec::new();
+    let mut grid = PointGrid::new();
     let mut chained = 0usize;
     let mut margins = crate::boolean::witness::MarginRecord::default();
     for point in sorted {
-        // `out` receives the sorted points in order, so its x never
-        // decreases: a vertex more than FAR_WINDOW left of `point` is farther
-        // than POINT_TOL (never merged) and its margin lies in the far bin.
-        let start = out.partition_point(|vertex| vertex[0] < point[0] - FAR_WINDOW);
-        margins.record_far(start as u64);
+        // Only kept vertices in the 3 x 3 grid neighbourhood can lie within
+        // POINT_TOL; every other margin lies in the far bin.
+        let near = grid.around(point);
+        margins.record_far((out.len() - near.len()) as u64);
         let mut nearest: Option<(usize, f64)> = None;
         let mut within = 0usize;
-        for (index, vertex) in out.iter().enumerate().skip(start) {
+        for index in near {
+            let vertex = out[index];
             margins.record(
                 (vertex[0] - point[0])
                     .abs()
                     .max((vertex[1] - point[1]).abs()),
                 POINT_TOL,
             ); // @witness(dcel.merge_margin)
-            if close_points(*vertex, point) {
+            if close_points(vertex, point) {
                 within += 1;
                 let dx = vertex[0] - point[0];
                 let dy = vertex[1] - point[1];
@@ -2890,6 +2999,7 @@ fn canonical_points(points: &[Point2]) -> Vec<Point2> {
             chained += 1;
         }
         if nearest.is_none() {
+            grid.insert(point, out.len());
             out.push(point);
         }
     }
@@ -2901,14 +3011,18 @@ fn canonical_points(points: &[Point2]) -> Vec<Point2> {
 /// @rep(entity=DcelV, form=duplicate_identity_count, role=authoritative)
 /// Counts the identities that occur as more than one DCEL vertex. The count is
 /// read from the identities the arcs carry, never from uv proximity.
-fn duplicate_vertex_identities(arcs: &[ArcCertificate], vertices: &[Point2]) -> usize {
+fn duplicate_vertex_identities_in(
+    arcs: &[ArcCertificate],
+    vertices: &[Point2],
+    grid: &PointGrid,
+) -> usize {
     let mut by_identity: BTreeMap<u64, BTreeSet<usize>> = BTreeMap::new();
     for arc in arcs {
         if arc.ids.len() != arc.vertices.len() {
             continue;
         }
         for (&identity, &point) in arc.ids.iter().zip(arc.vertices.iter()) {
-            match vertex_index(vertices, point) {
+            match vertex_index_in(vertices, grid, point) {
                 Some(index) => {
                     by_identity.entry(identity).or_default().insert(index);
                 }
@@ -2922,17 +3036,16 @@ fn duplicate_vertex_identities(arcs: &[ArcCertificate], vertices: &[Point2]) -> 
         .count()
 }
 
-fn vertex_index(vertices: &[Point2], point: Point2) -> Option<usize> {
-    // `vertices` is `canonical_points` output (x never decreases): only the
-    // window within FAR_WINDOW of `point` in x can hold a vertex within
-    // POINT_TOL; every other margin lies in the far bin.
-    debug_assert!(vertices.windows(2).all(|pair| pair[0][0] <= pair[1][0]));
-    let start = vertices.partition_point(|vertex| vertex[0] < point[0] - FAR_WINDOW);
-    let end = vertices.partition_point(|vertex| vertex[0] <= point[0] + FAR_WINDOW);
+/// The DCEL vertex for `point`, over a grid built once for `vertices`: the nearest vertex
+/// within POINT_TOL, ties to the lowest index; far vertices are counted in
+/// the far margin bin.
+fn vertex_index_in(vertices: &[Point2], grid: &PointGrid, point: Point2) -> Option<usize> {
+    let near = grid.around(point);
     let mut margins = crate::boolean::witness::MarginRecord::default();
-    margins.record_far((vertices.len() - (end - start)) as u64);
+    margins.record_far((vertices.len() - near.len()) as u64);
     let mut best: Option<(usize, f64)> = None;
-    for (index, candidate) in vertices.iter().enumerate().take(end).skip(start) {
+    for index in near {
+        let candidate = vertices[index];
         let dx = candidate[0] - point[0];
         let dy = candidate[1] - point[1];
         let distance = dx * dx + dy * dy;
