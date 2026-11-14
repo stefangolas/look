@@ -3077,6 +3077,7 @@ fn trace_face_arcs(
     out.retain(|_, arcs| !arcs.is_empty());
     weld_triple_points(&mut out);
     weld_coincident_arc_points(&mut out);
+    weld_arc_points_onto_seeds(&mut out);
     insert_arc_t_junctions(&mut out);
     drop_duplicate_arcs(&mut out);
     if let Ok(wanted) = std::env::var("LOOK_FACE_ARCS") {
@@ -3282,6 +3283,80 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
 /// at one model point carry two identities for it, and the edge's 1-cells
 /// never pair across the faces. Every arc-interior point within 1e-6 mm of
 /// another (far below tau_in) takes the smaller identity and its coordinate.
+/// An arc's interior point lying on a seed (within 1e-9 mm: the same point to
+/// rounding) is that seed: an arc that passes through the point where the
+/// curve crosses an authored edge must carry the seed's identity there, or
+/// the face on the other side of the edge (which ends its arc at the seed)
+/// names the point differently and the edge's 1-cells never pair. Spike
+/// tips are not arc points and never weld.
+fn weld_arc_points_onto_seeds(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    const GAP: f64 = 1.0e-9;
+    let is_spike = |id: u64| ((id >> 24) & 0x00ff_ffff) >= 0x00d0_0000;
+    let is_arc_point =
+        |id: u64| (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id) && !is_spike(id);
+    let is_seed = |id: u64| (SHARED_ID_BASE..SHARED_ARC_BASE).contains(&id);
+    let mut seeds: Vec<(u64, [f64; 3])> = Vec::new();
+    for arcs in out.values() {
+        for arc in arcs {
+            for (id, model) in arc.ids.iter().zip(arc.canonical.iter()) {
+                if is_seed(*id) {
+                    seeds.push((*id, *model));
+                }
+            }
+        }
+    }
+    if seeds.is_empty() {
+        return;
+    }
+    seeds.sort_by(|left, right| left.1[0].total_cmp(&right.1[0]).then(left.0.cmp(&right.0)));
+    seeds.dedup_by(|left, right| left.0 == right.0);
+    let mut target: BTreeMap<u64, (u64, [f64; 3])> = BTreeMap::new();
+    for arcs in out.values() {
+        for arc in arcs {
+            for (id, model) in arc.ids.iter().zip(arc.canonical.iter()) {
+                if !is_arc_point(*id) || target.contains_key(id) {
+                    continue;
+                }
+                let start = seeds.partition_point(|seed| seed.1[0] < model[0] - 2.0 * GAP);
+                let mut best: Option<(f64, u64, [f64; 3])> = None;
+                for (seed_id, seed_model) in &seeds[start..] {
+                    if seed_model[0] > model[0] + 2.0 * GAP {
+                        break;
+                    }
+                    let gap = ((seed_model[0] - model[0]).powi(2)
+                        + (seed_model[1] - model[1]).powi(2)
+                        + (seed_model[2] - model[2]).powi(2))
+                    .sqrt();
+                    if gap <= GAP
+                        && best.is_none_or(|(current, current_id, _)| {
+                            gap < current || (gap == current && *seed_id < current_id)
+                        })
+                    {
+                        best = Some((gap, *seed_id, *seed_model));
+                    }
+                }
+                if let Some((_, seed_id, seed_model)) = best {
+                    target.insert(*id, (seed_id, seed_model));
+                }
+            }
+        }
+    }
+    if target.is_empty() {
+        return;
+    }
+    super::witness::event_by("cover", "arc_point_welded_to_seed", target.len() as u64); // @witness(cover.arc_point_welded_to_seed)
+    for arcs in out.values_mut() {
+        for arc in arcs.iter_mut() {
+            for (id, model) in arc.ids.iter_mut().zip(arc.canonical.iter_mut()) {
+                if let Some(&(keep, keep_model)) = target.get(id) {
+                    *id = keep;
+                    *model = keep_model;
+                }
+            }
+        }
+    }
+}
+
 fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
     const GAP: f64 = 1.0e-6;
     // Spike tips (arc ordinals 0x00d0_0000 and up) only split a border and
