@@ -617,6 +617,12 @@ fn authored_cells_on_other_leaves(
 struct FacetIndex {
     band: f64,
     boxes: Vec<[[f64; 3]; 2]>,
+    /// A uniform grid over the union of the facet boxes: each cell lists, in
+    /// ascending face order, the facets whose box overlaps it.
+    lo: [f64; 3],
+    cell: [f64; 3],
+    cells: usize,
+    grid: Vec<Vec<u32>>,
 }
 
 impl FacetIndex {
@@ -624,7 +630,7 @@ impl FacetIndex {
         let boundary = leaf.boundary();
         let band = (COINCIDENT_BAND * boundary_extent(boundary)).max(COINCIDENT_FLOOR);
         let vertices = boundary.vertices();
-        let boxes = boundary
+        let boxes: Vec<[[f64; 3]; 2]> = boundary
             .faces()
             .iter()
             .map(|face| {
@@ -639,20 +645,87 @@ impl FacetIndex {
                 [lo, hi]
             })
             .collect();
-        Self { band, boxes }
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for box_ in boxes.iter().filter(|b| b[0][0].is_finite()) {
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(box_[0][axis]);
+                hi[axis] = hi[axis].max(box_[1][axis]);
+            }
+        }
+        let cells = ((boxes.len() as f64).cbrt().ceil() as usize).clamp(1, 32);
+        let mut cell = [1.0; 3];
+        for axis in 0..3 {
+            let span = hi[axis] - lo[axis];
+            cell[axis] = if span.is_finite() && span > 0.0 {
+                span / cells as f64
+            } else {
+                1.0
+            };
+        }
+        let mut index = Self {
+            band,
+            boxes,
+            lo,
+            cell,
+            cells,
+            grid: vec![Vec::new(); cells * cells * cells],
+        };
+        if !lo[0].is_finite() {
+            return index;
+        }
+        for (face, box_) in index.boxes.iter().enumerate() {
+            if !box_[0][0].is_finite() {
+                continue;
+            }
+            let from = index.cell_of(box_[0]);
+            let to = index.cell_of(box_[1]);
+            for x in from[0]..=to[0] {
+                for y in from[1]..=to[1] {
+                    for z in from[2]..=to[2] {
+                        index.grid[(x * cells + y) * cells + z].push(face as u32);
+                    }
+                }
+            }
+        }
+        index
+    }
+
+    /// The grid cell holding `point`, clamped into the grid.
+    fn cell_of(&self, point: [f64; 3]) -> [usize; 3] {
+        let mut out = [0usize; 3];
+        for axis in 0..3 {
+            let at = ((point[axis] - self.lo[axis]) / self.cell[axis]).floor();
+            out[axis] = if at.is_finite() && at > 0.0 {
+                (at as usize).min(self.cells - 1)
+            } else {
+                0
+            };
+        }
+        out
     }
 
     /// Visits every fan triangle within the band of `point` (facets whose
-    /// box misses the point are skipped); stops when `visit` returns true.
-    /// Returns whether any visit returned true.
+    /// box misses the point are skipped), in ascending face order; stops when
+    /// `visit` returns true. Returns whether any visit returned true.
     fn any_near(
         &self,
         boundary: &LeafBoundary,
         point: Point,
         mut visit: impl FnMut(Point, Point, Point) -> bool,
     ) -> bool {
+        if self.grid.is_empty() || !self.lo[0].is_finite() {
+            return false;
+        }
         let vertices = boundary.vertices();
-        for (face, box_) in boundary.faces().iter().zip(&self.boxes) {
+        let faces = boundary.faces();
+        let [x, y, z] = self.cell_of(point);
+        for &face_index in &self.grid[(x * self.cells + y) * self.cells + z] {
+            let face_index = face_index as usize;
+            let (Some(face), Some(box_)) = (faces.get(face_index), self.boxes.get(face_index))
+            else {
+                continue;
+            };
             if (0..3).any(|axis| point[axis] < box_[0][axis] || point[axis] > box_[1][axis]) {
                 continue;
             }

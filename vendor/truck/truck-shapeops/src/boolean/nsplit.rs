@@ -324,6 +324,33 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
         for ((leaf, face), count) in ranked.iter().take(40) {
             eprintln!("UNPAIRED face {leaf}:{face} cells={count}");
         }
+        let mut shown: BTreeSet<usize> = BTreeSet::new();
+        for (leaf, a, b, _) in unpaired.iter().take(6) {
+            for &(index, _) in uses.get(&(*leaf, *a, *b)).into_iter().flatten() {
+                if !shown.insert(index) {
+                    continue;
+                }
+                let Some(geometry) = fragments.get(index).and_then(|f| f.geometry()) else {
+                    continue;
+                };
+                for (loop_no, loop_) in geometry.loops().iter().enumerate() {
+                    let steps: Vec<String> = loop_
+                        .iter()
+                        .map(|&v| {
+                            let p = geometry.vertices().get(v).copied().unwrap_or([f64::NAN; 3]);
+                            format!(
+                                "{:#x}@({:.6},{:.6},{:.6})",
+                                geometry.ids().get(v).copied().unwrap_or(0),
+                                p[0],
+                                p[1],
+                                p[2]
+                            )
+                        })
+                        .collect();
+                    eprintln!("UNPAIRED frag={index} loop={loop_no} {}", steps.join(" "));
+                }
+            }
+        }
         // Bins by the identity class of each end and how the 1-cell is used.
         let class = |id: u64| -> &'static str {
             if id >= 0x7000_0000_0000_0000 {

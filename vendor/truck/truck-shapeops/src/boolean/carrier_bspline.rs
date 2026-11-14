@@ -1833,7 +1833,11 @@ fn subdivision_separates(left: &RationalPatch, right: &RationalPatch) -> bool {
 const QUICK_SEPARATION_BUDGET: usize = 64;
 
 /// `subdivision_separates` with an explicit budget of examined sub-pairs.
-fn subdivision_separates_within(left: &RationalPatch, right: &RationalPatch, budget: usize) -> bool {
+fn subdivision_separates_within(
+    left: &RationalPatch,
+    right: &RationalPatch,
+    budget: usize,
+) -> bool {
     type Cell = ([f64; 2], [f64; 2]);
     let margin = truck_epistemics::Policy::default_construction().tau_in;
     let whole: Cell = ([0.0, 1.0], [0.0, 1.0]);
@@ -1997,6 +2001,15 @@ pub(crate) mod certify_profile {
     }
 }
 
+/// Whether R2 certifies a found spline contact inline (`LOOK_R2_CERTIFY=1`).
+/// Build first (owner, 2026-11-14): by default a contact found by the root
+/// search is left FloatDecided for R3's float tracer and is not verified or
+/// upgraded here; certification is a separate coverage question.
+fn certify_inline() -> bool {
+    static INLINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *INLINE.get_or_init(|| std::env::var_os("LOOK_R2_CERTIFY").is_some())
+}
+
 /// Certifies the transverse contact between two seam patches.
 fn certify_intersection(
     left: &RationalPatch,
@@ -2024,7 +2037,10 @@ fn certify_intersection(
     // the search leaves empty.
     let separate_started = std::time::Instant::now();
     let quick = subdivision_separates_within(left, right, QUICK_SEPARATION_BUDGET);
-    certify_profile::add(&certify_profile::SEPARATE_NS, separate_started.elapsed().as_nanos() as u64);
+    certify_profile::add(
+        &certify_profile::SEPARATE_NS,
+        separate_started.elapsed().as_nanos() as u64,
+    );
     if quick {
         crate::boolean::witness::event_if("r2", "subdivision_separates", true); // @witness(r2.subdivision_separates)
         return Ok(CertifiedTraceChain::from_charts(Vec::new()));
@@ -2038,15 +2054,31 @@ fn certify_intersection(
                         let seed = [seed_u, seed_v, seed_s];
                         let newton_started = std::time::Instant::now();
                         let candidate = newton_seed(left, right, fixed, fixed_value, seed);
-                        certify_profile::add(&certify_profile::NEWTON_NS, newton_started.elapsed().as_nanos() as u64);
+                        certify_profile::add(
+                            &certify_profile::NEWTON_NS,
+                            newton_started.elapsed().as_nanos() as u64,
+                        );
                         certify_profile::add(&certify_profile::NEWTON_RUNS, 1);
                         let Some(candidate) = candidate else {
                             continue;
                         };
                         certify_profile::add(&certify_profile::CANDIDATES, 1);
+                        if !certify_inline() {
+                            // A Newton root is a float contact: the pair is
+                            // traced by R3 (FloatDecided), never refused here.
+                            crate::boolean::witness::event("r2", "contact_float_decided"); // @witness(r2.contact_float_decided)
+                            return Err(uncertifiable(
+                                RefusalKind::Conditioning,
+                                Backing::Inconclusive,
+                                "float-decided contact: a root was found; certification is deferred (build first)",
+                            ));
+                        }
                         let verify_started = std::time::Instant::now();
                         let verified_root = verify_root(left, right, fixed, fixed_value, candidate);
-                        certify_profile::add(&certify_profile::VERIFY_NS, verify_started.elapsed().as_nanos() as u64);
+                        certify_profile::add(
+                            &certify_profile::VERIFY_NS,
+                            verify_started.elapsed().as_nanos() as u64,
+                        );
                         if let Some(verified) = verified_root {
                             certify_profile::add(&certify_profile::VERIFIED, 1);
                             let duplicate = accepted.iter().any(|root| {
@@ -2084,7 +2116,8 @@ fn certify_intersection(
             "no transverse contact could be certified within the search budget",
         ));
     } else {
-        crate::boolean::witness::event_if("r2", "subdivision_separates", false); // @witness(r2.subdivision_separates)
+        crate::boolean::witness::event_if("r2", "subdivision_separates", false);
+        // @witness(r2.subdivision_separates)
     }
     let mut charts = Vec::with_capacity(accepted.len());
     let mut enclosures = Vec::with_capacity(accepted.len());
@@ -2092,7 +2125,10 @@ fn certify_intersection(
     for (chart_index, verified) in accepted.into_iter().enumerate() {
         let upgrade_started = std::time::Instant::now();
         let upgraded = upgrade_cell(left, right, &verified, chart_index);
-        certify_profile::add(&certify_profile::UPGRADE_NS, upgrade_started.elapsed().as_nanos() as u64);
+        certify_profile::add(
+            &certify_profile::UPGRADE_NS,
+            upgrade_started.elapsed().as_nanos() as u64,
+        );
         if let Some(cell) = upgraded {
             graphs.push(cell);
         }
@@ -2159,7 +2195,10 @@ impl Carrier for BSplineCarrier {
             Ok(patch) => patch,
             Err(cause) => return ClaimVerdict::Uncertifiable(cause),
         };
-        certify_profile::add(&certify_profile::PATCH_NS, patch_started.elapsed().as_nanos() as u64);
+        certify_profile::add(
+            &certify_profile::PATCH_NS,
+            patch_started.elapsed().as_nanos() as u64,
+        );
         match certify_intersection(&left, &right) {
             Ok(chain) if chain.is_empty() => ClaimVerdict::Refuted(TraceFailure::new(
                 CARRIER_LINK,
