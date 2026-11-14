@@ -103,6 +103,67 @@ pub fn margin(site: &'static str, gap: f64, tol: f64) {
     });
 }
 
+impl MarginRecord {
+    /// Records one margin decision locally (the same binning as [`margin`]),
+    /// for a hot loop that flushes once with [`margin_merge`].
+    pub fn record(&mut self, gap: f64, tol: f64) {
+        if !gap.is_finite() || !tol.is_finite() || tol <= 0.0 {
+            return;
+        }
+        let ratio = gap / tol;
+        let bin = if ratio < 0.1 {
+            0
+        } else if ratio < 1.0 {
+            1
+        } else if ratio < 10.0 {
+            2
+        } else {
+            3
+        };
+        let cliff = (ratio - 1.0).abs();
+        self.decisions += 1;
+        if let Some(slot) = self.bins.get_mut(bin) {
+            *slot += 1;
+        }
+        self.min_cliff = Some(match self.min_cliff {
+            Some(current) if current <= cliff => current,
+            _ => cliff,
+        });
+    }
+
+    /// Counts `count` decisions known to lie in the `[10, inf)` bin without
+    /// their individual cliff distances (each is at least 9, so they move
+    /// `min_cliff` only at a site that never saw a nearer decision).
+    pub fn record_far(&mut self, count: u64) {
+        self.decisions += count;
+        self.bins[3] += count;
+    }
+}
+
+/// Merges a locally accumulated margin record into the registry under one
+/// lock: the same totals as one [`margin`] call per decision.
+pub fn margin_merge(site: &'static str, local: &MarginRecord) {
+    if local.decisions == 0 {
+        return;
+    }
+    let mut registry = registry();
+    let record = registry
+        .entry(site)
+        .or_default()
+        .margins
+        .get_or_insert_with(MarginRecord::default);
+    record.decisions += local.decisions;
+    for (slot, add) in record.bins.iter_mut().zip(local.bins.iter()) {
+        *slot += add;
+    }
+    if let Some(cliff) = local.min_cliff {
+        record.min_cliff = Some(match record.min_cliff {
+            Some(current) if current <= cliff => current,
+            _ => cliff,
+        });
+    }
+}
+
 /// Copies the registry into deterministic order.
 pub fn snapshot() -> WitnessSnapshot {
     let registry = registry();
@@ -236,6 +297,9 @@ mod tests {
 /// only; quick-profile timings are ratios, not performance numbers).
 pub fn stage_time(label: &str, started: std::time::Instant, detail: &str) {
     if std::env::var("LOOK_STAGE_TIMING").as_deref() == Ok("1") {
-        eprintln!("TIMING {label} {:.3}s {detail}", started.elapsed().as_secs_f64());
+        eprintln!(
+            "TIMING {label} {:.3}s {detail}",
+            started.elapsed().as_secs_f64()
+        );
     }
 }

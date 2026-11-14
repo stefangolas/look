@@ -41,6 +41,11 @@ pub const REAL_PAIR_DEPTH: u32 = 64;
 /// The canonical point-merge tolerance of the arrangement's vertex set.
 pub const POINT_TOL: f64 = 1.0e-12;
 
+/// The x window outside which a point is certainly farther than ten
+/// POINT_TOL from another (twenty, so rounding of the window bound cannot
+/// misbin a margin).
+const FAR_WINDOW: f64 = 20.0 * POINT_TOL;
+
 /// The process-wide count of split values that bridge two vertex clusters (H3).
 static DCEL_CHAINED_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -1930,16 +1935,32 @@ fn detect_crossings(
     preimages: &[FacePreimage],
 ) -> Vec<CrossingCertificate> {
     let mut crossings: Vec<CrossingCertificate> = Vec::new();
+    let arc_boxes: Vec<[f64; 4]> = arcs.iter().map(arc_box).collect();
     for first in 0..arcs.len() {
         for second in (first + 1)..arcs.len() {
+            // Two segments whose padded boxes are apart cannot meet (a
+            // reported crossing lies on both segments), so disjoint arcs and
+            // segment pairs are skipped without changing the crossing set.
+            if !boxes_meet(arc_boxes[first], arc_boxes[second]) {
+                continue;
+            }
+            // Only this pair's own crossings can match the dedup test below.
+            let pair_start = crossings.len();
             for left in &arcs[first].segments {
+                let left_box = segment_box(left.from, left.to);
+                if !boxes_meet(left_box, arc_boxes[second]) {
+                    continue;
+                }
                 for right in &arcs[second].segments {
+                    if !boxes_meet(left_box, segment_box(right.from, right.to)) {
+                        continue;
+                    }
                     let Hit::Point(point) = // @allow(R2-silent-loss): a non-point hit is not a single crossing point; the other hit variants are not a crossing certificate
                         intersect_segments(left.from, left.to, right.from, right.to)
                     else {
                         continue;
                     };
-                    if crossings.iter().any(|existing| {
+                    if crossings[pair_start..].iter().any(|existing| {
                         existing.arcs == [first, second] && close_points(existing.point, point)
                     }) {
                         continue;
@@ -1995,6 +2016,98 @@ fn detect_crossings(
     crossings
 }
 
+/// The pad of the box tests: far above the rounding of a segment
+/// intersection and of POINT_TOL, far below any real separation.
+const BOX_PAD: f64 = 1.0e-9;
+
+/// `[min x, max x, min y, max y]` of one segment.
+fn segment_box(a: Point2, b: Point2) -> [f64; 4] {
+    [
+        a[0].min(b[0]),
+        a[0].max(b[0]),
+        a[1].min(b[1]),
+        a[1].max(b[1]),
+    ]
+}
+
+/// The box of every vertex and segment of one arc.
+fn arc_box(arc: &ArcCertificate) -> [f64; 4] {
+    let mut out = [
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for segment in &arc.segments {
+        let b = segment_box(segment.from, segment.to);
+        out = [
+            out[0].min(b[0]),
+            out[1].max(b[1]),
+            out[2].min(b[2]),
+            out[3].max(b[3]),
+        ];
+    }
+    for vertex in &arc.vertices {
+        out = [
+            out[0].min(vertex[0]),
+            out[1].max(vertex[0]),
+            out[2].min(vertex[1]),
+            out[3].max(vertex[1]),
+        ];
+    }
+    out
+}
+
+/// The pad of one box comparison, scaled to the coordinates.
+fn box_pad(left: [f64; 4], right: [f64; 4]) -> f64 {
+    let scale = 1.0
+        + left
+            .iter()
+            .chain(right.iter())
+            .filter(|value| value.is_finite())
+            .fold(0.0_f64, |acc, value| acc.max(value.abs()));
+    BOX_PAD * scale
+}
+
+/// Whether two boxes meet within the pad.
+fn boxes_meet(left: [f64; 4], right: [f64; 4]) -> bool {
+    let pad = box_pad(left, right);
+    !(left[1] + pad < right[0]
+        || right[1] + pad < left[0]
+        || left[3] + pad < right[2]
+        || right[3] + pad < left[2])
+}
+
+/// For each segment index `first`, the ascending indices `second > first`
+/// whose boxes meet: the pairs the all-pairs loop visits, in the same order,
+/// less the pairs that cannot intersect.
+fn overlapping_pairs(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    order.sort_by(|&left, &right| boxes[left][0].total_cmp(&boxes[right][0]));
+    let mut partners: Vec<Vec<usize>> = vec![Vec::new(); boxes.len()];
+    for (position, &index) in order.iter().enumerate() {
+        for &other in &order[position + 1..] {
+            // `other` starts at or right of `index`; once it starts beyond
+            // `index`'s right end plus the pad, so does every later one.
+            if boxes[other][0] > boxes[index][1] + box_pad(boxes[index], boxes[other]) {
+                break;
+            }
+            if boxes_meet(boxes[index], boxes[other]) {
+                let (low, high) = if index < other {
+                    (index, other)
+                } else {
+                    (other, index)
+                };
+                partners[low].push(high);
+            }
+        }
+    }
+    for list in &mut partners {
+        list.sort_unstable();
+    }
+    partners
+}
+
 fn separated(left: Option<[[f64; 2]; 4]>, right: Option<[[f64; 2]; 4]>) -> bool {
     let (Some(left), Some(right)) = (left, right) else {
         return false;
@@ -2005,6 +2118,10 @@ fn separated(left: Option<[[f64; 2]; 4]>, right: Option<[[f64; 2]; 4]>) -> bool 
 fn junction_rays(arcs: &[ArcCertificate], point: Point2) -> (usize, Vec<f64>) {
     let mut angles = Vec::new();
     for arc in arcs {
+        // A segment within POINT_TOL of the point has its padded box around it.
+        if !boxes_meet(arc_box(arc), [point[0], point[0], point[1], point[1]]) {
+            continue;
+        }
         for segment in &arc.segments {
             if !point_on_segment(point, segment.from, segment.to, POINT_TOL) {
                 // @allow(R2-silent-loss): a segment not through the junction is not a ray of it; this is a filter, not a drop
@@ -2449,8 +2566,14 @@ fn build_dcel_with(
             }
         }
     }
-    for first in 0..segments.len() {
-        for second in (first + 1)..segments.len() {
+    let partners = overlapping_pairs(
+        &segments
+            .iter()
+            .map(|segment| segment_box(segment.a, segment.b))
+            .collect::<Vec<_>>(),
+    );
+    for (first, seconds) in partners.iter().enumerate() {
+        for &second in seconds {
             let left = segments[first];
             let right = segments[second];
             if left.arc.is_some() && left.arc == right.arc {
@@ -2524,6 +2647,8 @@ fn build_dcel_with(
     crate::boolean::witness::event_by("dcel", "dup_vertex_ids", duplicates as u64); // @witness(dcel.dup_vertex_ids)
     DCEL_DUP_ID_TOTAL.fetch_add(duplicates, std::sync::atomic::Ordering::Relaxed);
     let mut edges: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
+    let mut edge_slot: std::collections::HashMap<(usize, usize), usize> =
+        std::collections::HashMap::new();
     for (index, segment) in segments.iter().enumerate() {
         let Some(list) = splits.get(index) else {
             continue;
@@ -2545,11 +2670,12 @@ fn build_dcel_with(
                 continue;
             }
             let key = if from < to { (from, to) } else { (to, from) };
-            if let Some(existing) = edges.iter_mut().find(|edge| (edge.0, edge.1) == key) {
+            if let Some(existing) = edge_slot.get(&key).and_then(|&slot| edges.get_mut(slot)) {
                 if existing.2.is_none() && segment.arc.is_some() {
                     *existing = (key.0, key.1, segment.arc, segment.segment);
                 }
             } else {
+                edge_slot.insert(key, edges.len());
                 edges.push((key.0, key.1, segment.arc, segment.segment));
             }
         }
@@ -2733,12 +2859,17 @@ fn canonical_points(points: &[Point2]) -> Vec<Point2> {
     sorted.sort_by(|left, right| compare_points(*left, *right));
     let mut out: Vec<Point2> = Vec::new();
     let mut chained = 0usize;
+    let mut margins = crate::boolean::witness::MarginRecord::default();
     for point in sorted {
+        // `out` receives the sorted points in order, so its x never
+        // decreases: a vertex more than FAR_WINDOW left of `point` is farther
+        // than POINT_TOL (never merged) and its margin lies in the far bin.
+        let start = out.partition_point(|vertex| vertex[0] < point[0] - FAR_WINDOW);
+        margins.record_far(start as u64);
         let mut nearest: Option<(usize, f64)> = None;
         let mut within = 0usize;
-        for (index, vertex) in out.iter().enumerate() {
-            crate::boolean::witness::margin(
-                "dcel.merge_margin",
+        for (index, vertex) in out.iter().enumerate().skip(start) {
+            margins.record(
                 (vertex[0] - point[0])
                     .abs()
                     .max((vertex[1] - point[1]).abs()),
@@ -2762,6 +2893,7 @@ fn canonical_points(points: &[Point2]) -> Vec<Point2> {
             out.push(point);
         }
     }
+    crate::boolean::witness::margin_merge("dcel.merge_margin", &margins);
     DCEL_CHAINED_TOTAL.fetch_add(chained, std::sync::atomic::Ordering::Relaxed);
     out
 }
@@ -2791,12 +2923,20 @@ fn duplicate_vertex_identities(arcs: &[ArcCertificate], vertices: &[Point2]) -> 
 }
 
 fn vertex_index(vertices: &[Point2], point: Point2) -> Option<usize> {
+    // `vertices` is `canonical_points` output (x never decreases): only the
+    // window within FAR_WINDOW of `point` in x can hold a vertex within
+    // POINT_TOL; every other margin lies in the far bin.
+    debug_assert!(vertices.windows(2).all(|pair| pair[0][0] <= pair[1][0]));
+    let start = vertices.partition_point(|vertex| vertex[0] < point[0] - FAR_WINDOW);
+    let end = vertices.partition_point(|vertex| vertex[0] <= point[0] + FAR_WINDOW);
+    let mut margins = crate::boolean::witness::MarginRecord::default();
+    margins.record_far((vertices.len() - (end - start)) as u64);
     let mut best: Option<(usize, f64)> = None;
-    for (index, candidate) in vertices.iter().enumerate() {
+    for (index, candidate) in vertices.iter().enumerate().take(end).skip(start) {
         let dx = candidate[0] - point[0];
         let dy = candidate[1] - point[1];
         let distance = dx * dx + dy * dy;
-        crate::boolean::witness::margin("dcel.vertex_index", distance.sqrt(), POINT_TOL); // @witness(dcel.vertex_index)
+        margins.record(distance.sqrt(), POINT_TOL); // @witness(dcel.vertex_index)
         if distance <= POINT_TOL * POINT_TOL {
             match best {
                 Some((_, best_distance)) if best_distance <= distance => {}
@@ -2804,6 +2944,7 @@ fn vertex_index(vertices: &[Point2], point: Point2) -> Option<usize> {
             }
         }
     }
+    crate::boolean::witness::margin_merge("dcel.vertex_index", &margins);
     best.map(|(index, _)| index)
 }
 

@@ -4514,6 +4514,8 @@ pub fn float_cover(
 
     super::witness::stage_time("R3.cover.fallback", fallback_started, "");
     let faces_started = std::time::Instant::now();
+    let (mut assemble_ns, mut lift_ns) = (0u128, 0u128);
+    let mut slowest: (u128, usize, u32, usize) = (0, 0, 0, 0);
     let mut faces = Vec::with_capacity(crossed.len());
     for &(leaf, face) in &crossed {
         let key = (leaf, face);
@@ -4678,13 +4680,21 @@ pub fn float_cover(
             .map(|trim| trim.polygon)
             .unwrap_or_default();
         let ring = crate::face_arrangement::boundary_ring([[0.0, 0.0], [1.0, 1.0]], &boundary);
-        match assemble_float_owned_in(
+        let arc_count = arcs.len();
+        let assemble_started = std::time::Instant::now();
+        let assembled = assemble_float_owned_in(
             [[0.0, 0.0], [1.0, 1.0]],
             &boundary,
             arcs,
             arc_keys,
             arc_partners,
-        ) {
+        );
+        let spent = assemble_started.elapsed().as_nanos();
+        assemble_ns += spent;
+        if spent > slowest.0 {
+            slowest = (spent, leaf, face, arc_count);
+        }
+        match assembled {
             Ok(certificate) => {
                 report.arrangements_built += 1;
                 let bounded = certificate
@@ -4762,7 +4772,9 @@ pub fn float_cover(
                             .collect()
                     })
                     .unwrap_or_default();
+                let lift_started = std::time::Instant::now();
                 let raw_cells = lift_float_leaves(&certificate, leaf_solid, reference, &[], &[]);
+                lift_ns += lift_started.elapsed().as_nanos();
                 // The DCEL's bounded faces are CCW in the face's (u, v). The
                 // authored loop is oriented in model space, so on a
                 // normal-flipped face the two disagree; lift every cell of the
@@ -4931,7 +4943,16 @@ pub fn float_cover(
     super::witness::stage_time(
         "R3.cover.face_arrangements",
         faces_started,
-        &format!("faces={}", faces.len()),
+        &format!(
+            "faces={} assemble_s={:.3} lift_s={:.3} slowest=({:.3}s leaf {} face {} arcs {})",
+            faces.len(),
+            assemble_ns as f64 * 1e-9,
+            lift_ns as f64 * 1e-9,
+            slowest.0 as f64 * 1e-9,
+            slowest.1,
+            slowest.2,
+            slowest.3
+        ),
     );
     let mut areas: Vec<f64> = faces
         .iter()

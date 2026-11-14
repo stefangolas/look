@@ -157,6 +157,15 @@ fn ray_membership_direction(point: Point, leaf: &LeafSolid, direction: [f64; 3])
     if fan_distance_within(point, leaf, band).is_some() {
         return None;
     }
+    if std::env::var_os("LOOK_PERF_CENSUS").is_some() {
+        let triangles: usize = boundary
+            .faces()
+            .iter()
+            .map(|face| face.loop_().len().saturating_sub(2))
+            .sum();
+        witness::event_by("perf_ray", "queries", 1);
+        witness::event_by("perf_ray", "triangles", triangles as u64);
+    }
     let mut hits = 0usize;
     for face in boundary.faces() {
         let loop_ = face.loop_();

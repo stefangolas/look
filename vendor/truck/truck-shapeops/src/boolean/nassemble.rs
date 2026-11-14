@@ -96,6 +96,7 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
     // by position: within 1e-6 mm of a shared vertex, the authored key maps to
     // the shared one.
     let mut shared_points: Vec<([f64; 3], u64)> = Vec::new();
+    let mut shared_seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
     for (index, _) in selected.kept() {
         let Some(geometry) = fragments
             .get(index)
@@ -104,20 +105,50 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             continue;
         };
         for (&identity, &coordinate) in geometry.ids().iter().zip(geometry.vertices().iter()) {
-            if is_shared_identity(identity) && !shared_points.iter().any(|(_, id)| *id == identity)
-            {
+            if is_shared_identity(identity) && shared_seen.insert(identity) {
                 shared_points.push((coordinate, identity));
             }
         }
     }
+    // A grid over `shared_points` with cells twice the 1e-6 band: a point
+    // within the band of another lies in the same or an adjacent cell. The
+    // lookup returns the first (lowest-slot) point within the band, as the
+    // linear scan did.
+    let band_cell = |point: [f64; 3]| -> [i64; 3] {
+        [
+            (point[0] / AUTHORED_CELL).floor() as i64,
+            (point[1] / AUTHORED_CELL).floor() as i64,
+            (point[2] / AUTHORED_CELL).floor() as i64,
+        ]
+    };
+    let mut shared_grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
+        std::collections::HashMap::new();
+    for (slot, (point, _)) in shared_points.iter().enumerate() {
+        shared_grid.entry(band_cell(*point)).or_default().push(slot);
+    }
     let shared_at = |coordinate: [f64; 3]| {
-        shared_points.iter().find_map(|(point, identity)| {
-            let gap = ((point[0] - coordinate[0]).powi(2)
-                + (point[1] - coordinate[1]).powi(2)
-                + (point[2] - coordinate[2]).powi(2))
-            .sqrt();
-            (gap <= 1.0e-6).then_some((*identity, *point))
-        })
+        let [cx, cy, cz] = band_cell(coordinate);
+        let mut first: Option<usize> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(slots) = shared_grid.get(&[cx + dx, cy + dy, cz + dz]) else {
+                        continue;
+                    };
+                    for &slot in slots {
+                        let (point, _) = shared_points[slot];
+                        let gap = ((point[0] - coordinate[0]).powi(2)
+                            + (point[1] - coordinate[1]).powi(2)
+                            + (point[2] - coordinate[2]).powi(2))
+                        .sqrt();
+                        if gap <= 1.0e-6 && first.is_none_or(|current| slot < current) {
+                            first = Some(slot);
+                        }
+                    }
+                }
+            }
+        }
+        first.map(|slot| (shared_points[slot].1, shared_points[slot].0))
     };
     let mut indices: BTreeMap<(Option<usize>, u64), usize> = BTreeMap::new();
     let mut vertices: Vec<[f64; 3]> = Vec::new();
@@ -125,6 +156,17 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
     // shared identities minted for one point (a seed and a border spike at
     // the same place) are one vertex of the result.
     let mut shared_by_point: Vec<([f64; 3], usize)> = Vec::new();
+    // A grid over `shared_by_point` with cells twice the 1e-9 match band: a
+    // point within the band of another lies in the same or an adjacent cell.
+    let mut shared_cells: std::collections::HashMap<[i64; 3], Vec<usize>> =
+        std::collections::HashMap::new();
+    let cell_of = |point: [f64; 3]| -> [i64; 3] {
+        [
+            (point[0] / SHARED_CELL).floor() as i64,
+            (point[1] / SHARED_CELL).floor() as i64,
+            (point[2] / SHARED_CELL).floor() as i64,
+        ]
+    };
     let mut faces: Vec<(Vec<usize>, Vec<super::nary::CarrierClass>)> = Vec::new();
     let mut provenance: Vec<FaceProvenance> = Vec::new();
 
@@ -181,15 +223,33 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                         }
                     }
                     None => {
+                        // The first interned shared vertex (lowest insertion
+                        // slot) within the band, as a linear scan would find.
                         let same_point = if key.0.is_none() {
-                            shared_by_point
-                                .iter()
-                                .find(|(point, _)| {
-                                    (point[0] - coordinate[0]).abs() <= 1.0e-9
-                                        && (point[1] - coordinate[1]).abs() <= 1.0e-9
-                                        && (point[2] - coordinate[2]).abs() <= 1.0e-9
-                                })
-                                .map(|(_, global)| *global)
+                            let [cx, cy, cz] = cell_of(coordinate);
+                            let mut first: Option<usize> = None;
+                            for dx in -1..=1 {
+                                for dy in -1..=1 {
+                                    for dz in -1..=1 {
+                                        let Some(slots) =
+                                            shared_cells.get(&[cx + dx, cy + dy, cz + dz])
+                                        else {
+                                            continue;
+                                        };
+                                        for &slot in slots {
+                                            let (point, _) = shared_by_point[slot];
+                                            if (point[0] - coordinate[0]).abs() <= 1.0e-9
+                                                && (point[1] - coordinate[1]).abs() <= 1.0e-9
+                                                && (point[2] - coordinate[2]).abs() <= 1.0e-9
+                                                && first.is_none_or(|current| slot < current)
+                                            {
+                                                first = Some(slot);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            first.map(|slot| shared_by_point[slot].1)
                         } else {
                             None
                         };
@@ -203,6 +263,10 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                                 indices.insert(key, global);
                                 vertices.push(coordinate);
                                 if key.0.is_none() {
+                                    shared_cells
+                                        .entry(cell_of(coordinate))
+                                        .or_default()
+                                        .push(shared_by_point.len());
                                     shared_by_point.push((coordinate, global));
                                 }
                             }
@@ -607,6 +671,13 @@ fn same_point(left: [f64; 3], right: [f64; 3]) -> bool {
 }
 
 /// The typed assembly refusal (R6, §6.3 kind 6).
+/// The grid cell of the shared-vertex weld: twice its 1e-9 band, so rounding
+/// in the cell division cannot put two points within the band two cells apart.
+const SHARED_CELL: f64 = 2.0e-9;
+
+/// The grid cell of the authored-to-shared weld: twice its 1e-6 mm band.
+const AUTHORED_CELL: f64 = 2.0e-6;
+
 fn assembly_error(detail: impl Into<String>) -> Cause {
     Cause::Local {
         backing: Backing::Disproven,

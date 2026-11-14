@@ -268,7 +268,72 @@ fn point3(model: [f64; 3]) -> Point3 {
     Point3::new(model[0], model[1], model[2])
 }
 
+// PERF census: surface evaluations made by the R3 trace (points and
+// normals), read out once per `trace_operands`.
+thread_local! {
+    static SURFACE_EVALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn surface_evals() -> u64 {
+    SURFACE_EVALS.with(std::cell::Cell::get)
+}
+
+/// PERF census: whether every control point of a surface lies in one plane
+/// (then the surface lies in that plane, by the convex-hull property).
+fn surface_is_planar(surface: &truck_geometry::prelude::NurbsSurface<Vector4>) -> bool {
+    let rows = surface.control_points();
+    let points: Vec<[f64; 3]> = rows
+        .iter()
+        .flatten()
+        .filter(|h| h.w != 0.0)
+        .map(|h| [h.x / h.w, h.y / h.w, h.z / h.w])
+        .collect();
+    let Some(&origin) = points.first() else {
+        return false;
+    };
+    let scale = points
+        .iter()
+        .flat_map(|p| p.iter())
+        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
+    let mut normal = None;
+    'outer: for (i, a) in points.iter().enumerate().skip(1) {
+        for b in points.iter().skip(i + 1) {
+            let u = [a[0] - origin[0], a[1] - origin[1], a[2] - origin[2]];
+            let v = [b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]];
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if length > 1.0e-9 * scale * scale {
+                normal = Some([n[0] / length, n[1] / length, n[2] / length]);
+                break 'outer;
+            }
+        }
+    }
+    let Some(n) = normal else {
+        return false;
+    };
+    points.iter().all(|p| {
+        ((p[0] - origin[0]) * n[0] + (p[1] - origin[1]) * n[1] + (p[2] - origin[2]) * n[2]).abs()
+            <= 1.0e-9 * scale
+    })
+}
+
+fn perf_pair_class(
+    left: &truck_geometry::prelude::NurbsSurface<Vector4>,
+    right: &truck_geometry::prelude::NurbsSurface<Vector4>,
+) -> &'static str {
+    match (surface_is_planar(left), surface_is_planar(right)) {
+        (true, true) => "planar_planar",
+        (true, false) | (false, true) => "planar_curved",
+        (false, false) => "curved_curved",
+    }
+}
+
 fn surface_point<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Option<Point3> {
+    SURFACE_EVALS.with(|count| count.set(count.get() + 1));
     if !uv[0].is_finite() || !uv[1].is_finite() {
         return None;
     }
@@ -277,6 +342,7 @@ fn surface_point<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Option<Po
 }
 
 fn normal<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Vector3 {
+    SURFACE_EVALS.with(|count| count.set(count.get() + 2));
     surface.uder(uv[0], uv[1]).cross(surface.vder(uv[0], uv[1]))
 }
 
@@ -1519,6 +1585,23 @@ pub fn trace_operands(
             if rejected.is_some() && !shadow {
                 return Some((Vec::new(), rejected));
             }
+            if std::env::var_os("LOOK_PERF_CENSUS").is_some() {
+                let before = surface_evals();
+                let class = perf_pair_class(edge_surface, other_surface);
+                let roots = edge_face_roots(
+                    edge_surface,
+                    geom.from,
+                    geom.to,
+                    other_surface,
+                    other_data.inside(),
+                    other_data.project(),
+                    tau_in,
+                );
+                let spent = surface_evals() - before;
+                crate::boolean::witness::event_by("perf_root", class, 1);
+                crate::boolean::witness::event_by("perf_root_evals", class, spent);
+                return Some((roots, rejected));
+            }
             let roots = edge_face_roots(
                 edge_surface,
                 geom.from,
@@ -1668,6 +1751,33 @@ pub fn trace_operands(
                             if std::env::var_os("LOOK_SIDE_GAP").is_some()
                                 && distance(canonical_model, side_point) > 1.0e-3
                             {
+                                let canonical_uv = edge_uv(
+                                    &leaves[geom.leaf],
+                                    geom.canonical.1,
+                                    edge_surface,
+                                    geom.lo,
+                                    geom.hi,
+                                );
+                                let ends = canonical_uv.map(|(from, to)| {
+                                    let mid = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
+                                    (
+                                        from,
+                                        to,
+                                        surface_point(edge_surface, from),
+                                        surface_point(edge_surface, mid),
+                                        surface_point(edge_surface, to),
+                                    )
+                                });
+                                eprintln!(
+                                    "SIDEGAP canonical edge uv/points {ends:?} loop_uv={:?} net_dims={:?}",
+                                    leaves[geom.leaf]
+                                        .boundary()
+                                        .faces()
+                                        .get(geom.canonical.1 as usize)
+                                        .and_then(|face| face.net())
+                                        .map(|net| net.loop_uv().to_vec()),
+                                    (edge_surface.control_points().len(), edge_surface.control_points().first().map(|row| row.len()))
+                                );
                                 eprintln!(
                                     "SIDEGAP edge=({},{}) leaf={} canonical={:?} face={face} uv={uv:?} gap={:e} model={model:?} side={side_point:?} vs={other_key:?}",
                                     geom.lo,
@@ -1900,6 +2010,13 @@ pub fn trace_operands(
                 left_data.inside(),
                 right_data.inside(),
             );
+            if std::env::var_os("LOOK_PERF_CENSUS").is_some() {
+                crate::boolean::witness::event_by(
+                    "perf_march",
+                    perf_pair_class(left_surface, right_surface),
+                    1,
+                );
+            }
             let marched = march_intersection(
                 left_surface,
                 right_surface,
