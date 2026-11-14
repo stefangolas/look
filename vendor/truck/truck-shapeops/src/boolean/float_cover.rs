@@ -1439,6 +1439,60 @@ fn find_dcel_vertex(vertices: &[[f64; 2]], uv: [f64; 2]) -> Option<usize> {
     best.map(|(index, _)| index)
 }
 
+/// The DCEL vertices ordered by u (then index), for windowed lookups that
+/// return exactly what [`find_dcel_vertex`]'s linear scan returns.
+struct DcelVertexIndex {
+    order: Vec<usize>,
+}
+
+impl DcelVertexIndex {
+    fn new(vertices: &[[f64; 2]]) -> Self {
+        let mut order: Vec<usize> = (0..vertices.len()).collect();
+        order.sort_by(|&left, &right| {
+            vertices[left][0]
+                .total_cmp(&vertices[right][0])
+                .then(left.cmp(&right))
+        });
+        Self { order }
+    }
+
+    /// The nearest vertex within POINT_TOL (ties to the lowest index), with
+    /// the same witness margins: vertices outside the u window (more than
+    /// twenty POINT_TOL away) are counted in the far bin.
+    fn find(
+        &self,
+        vertices: &[[f64; 2]],
+        uv: [f64; 2],
+        margins: &mut super::witness::MarginRecord,
+    ) -> Option<usize> {
+        let window = 20.0 * POINT_TOL;
+        let start = self
+            .order
+            .partition_point(|&index| vertices[index][0] < uv[0] - window);
+        let end = self
+            .order
+            .partition_point(|&index| vertices[index][0] <= uv[0] + window);
+        margins.record_far((self.order.len() - (end - start)) as u64);
+        let mut best: Option<(usize, f64)> = None;
+        for &index in &self.order[start..end] {
+            let candidate = vertices[index];
+            let dx = candidate[0] - uv[0];
+            let dy = candidate[1] - uv[1];
+            let distance = dx * dx + dy * dy;
+            margins.record(distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
+            if distance <= POINT_TOL * POINT_TOL {
+                match best {
+                    Some((best_index, best_distance))
+                        if best_distance < distance
+                            || (best_distance == distance && best_index < index) => {}
+                    _ => best = Some((index, distance)),
+                }
+            }
+        }
+        best.map(|(index, _)| index)
+    }
+}
+
 /// The G-3C conformity counters of one float-cover run.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct SeedConformity {
@@ -3822,6 +3876,8 @@ fn canonical_vertices(
     arc_records: &[Option<(Vec<u64>, Vec<[f64; 3]>)>],
 ) -> BTreeMap<usize, (u64, [f64; 3])> {
     let mut out = BTreeMap::new();
+    let dcel_index = DcelVertexIndex::new(&certificate.dcel.vertices);
+    let mut margins = super::witness::MarginRecord::default();
     for (arc_index, record) in arc_records.iter().enumerate() {
         let Some((ids, coordinates)) = record else {
             continue;
@@ -3834,7 +3890,7 @@ fn canonical_vertices(
             else {
                 continue;
             };
-            if let Some(vertex) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {
+            if let Some(vertex) = dcel_index.find(&certificate.dcel.vertices, *uv, &mut margins) {
                 out.entry(vertex).or_insert((identity, coordinate));
                 super::witness::event_if(
                     "cover",
@@ -3855,7 +3911,7 @@ fn canonical_vertices(
                 let Some(coordinate) = leaf.boundary().vertices().get(vertex) else {
                     continue;
                 };
-                if let Some(dcel) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {
+                if let Some(dcel) = dcel_index.find(&certificate.dcel.vertices, *uv, &mut margins) {
                     out.insert(dcel, (vertex as u64, *coordinate));
                 } else {
                     super::witness::event("cover", "authored_vertex_missed"); // @witness(cover.authored_vertex_missed)
@@ -3863,6 +3919,7 @@ fn canonical_vertices(
             }
         }
     }
+    super::witness::margin_merge("cover.find_dcel_vertex", &margins);
     out
 }
 
@@ -4515,9 +4572,16 @@ pub fn float_cover(
     super::witness::stage_time("R3.cover.fallback", fallback_started, "");
     let faces_started = std::time::Instant::now();
     let (mut assemble_ns, mut lift_ns) = (0u128, 0u128);
+    let (mut trim_ns, mut pre_ns, mut post_ns) = (0u128, 0u128, 0u128);
+    let mut part_ns = [0u128; 5];
+    // The authored vertex identity by exact coordinate depends only on the
+    // leaf: built once per leaf, not once per crossed face.
+    let mut authored_by_leaf: std::collections::HashMap<usize, BTreeMap<[u64; 3], u64>> =
+        std::collections::HashMap::new();
     let mut slowest: (u128, usize, u32, usize) = (0, 0, 0, 0);
     let mut faces = Vec::with_capacity(crossed.len());
     for &(leaf, face) in &crossed {
+        let face_started = std::time::Instant::now();
         let key = (leaf, face);
         let mut face_residuals = residuals.remove(&key).unwrap_or_default();
         let polylines = face_arcs.remove(&key).unwrap_or_default();
@@ -4676,10 +4740,13 @@ pub fn float_cover(
         }
         // COVER-DOMAIN: the arrangement is built on the face's own trim
         // polygon (the same domain the trace marched in), not the unit box.
+        pre_ns += face_started.elapsed().as_nanos();
+        let trim_started = std::time::Instant::now();
         let boundary: Vec<[f64; 2]> = face_trim(leaf_solid, FaceRef::new(leaf, face))
             .map(|trim| trim.polygon)
             .unwrap_or_default();
         let ring = crate::face_arrangement::boundary_ring([[0.0, 0.0], [1.0, 1.0]], &boundary);
+        trim_ns += trim_started.elapsed().as_nanos();
         let arc_count = arcs.len();
         let assemble_started = std::time::Instant::now();
         let assembled = assemble_float_owned_in(
@@ -4710,7 +4777,10 @@ pub fn float_cover(
                 let reference = FaceRef::new(leaf, face);
                 let canonical =
                     canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
+                let mut mark = std::time::Instant::now();
                 let patch = face_local_patch(leaf_solid, reference).ok();
+                part_ns[0] += mark.elapsed().as_nanos();
+                mark = std::time::Instant::now();
                 let bits_to_vertex = patch
                     .as_ref()
                     .map(|patch| {
@@ -4723,12 +4793,16 @@ pub fn float_cover(
                         map
                     })
                     .unwrap_or_default();
+                part_ns[1] += mark.elapsed().as_nanos();
+                mark = std::time::Instant::now();
                 let on_boundary: Vec<bool> = certificate
                     .dcel
                     .vertices
                     .iter()
                     .map(|uv| crate::face_arrangement::on_boundary(*uv, &ring, POINT_TOL))
                     .collect();
+                part_ns[2] += mark.elapsed().as_nanos();
+                mark = std::time::Instant::now();
                 let face_seeds: BTreeMap<Vec<usize>, [f64; 3]> = patch
                     .as_ref()
                     .map(|patch| {
@@ -4748,14 +4822,18 @@ pub fn float_cover(
                         map
                     })
                     .unwrap_or_default();
-                let authored: BTreeMap<[u64; 3], u64> =
-                    leaf_solid.boundary().vertices().iter().enumerate().fold(
-                        BTreeMap::new(),
-                        |mut map, (index, point)| {
-                            map.entry(bits3(*point)).or_insert(index as u64);
-                            map
-                        },
-                    );
+                part_ns[3] += mark.elapsed().as_nanos();
+                mark = std::time::Instant::now();
+                let authored: &BTreeMap<[u64; 3], u64> =
+                    authored_by_leaf.entry(leaf).or_insert_with(|| {
+                        leaf_solid.boundary().vertices().iter().enumerate().fold(
+                            BTreeMap::new(),
+                            |mut map, (index, point)| {
+                                map.entry(bits3(*point)).or_insert(index as u64);
+                                map
+                            },
+                        )
+                    });
                 let authored_directed: BTreeSet<(u64, u64)> = leaf_solid
                     .boundary()
                     .faces()
@@ -4772,6 +4850,8 @@ pub fn float_cover(
                             .collect()
                     })
                     .unwrap_or_default();
+                part_ns[4] += mark.elapsed().as_nanos();
+                post_ns += assemble_started.elapsed().as_nanos() - spent;
                 let lift_started = std::time::Instant::now();
                 let raw_cells = lift_float_leaves(&certificate, leaf_solid, reference, &[], &[]);
                 lift_ns += lift_started.elapsed().as_nanos();
@@ -4793,7 +4873,7 @@ pub fn float_cover(
                                 canonical_cell_identity(
                                     *coordinate,
                                     position,
-                                    &authored,
+                                    authored,
                                     &bits_to_vertex,
                                     &canonical,
                                     leaf,
@@ -4852,7 +4932,7 @@ pub fn float_cover(
                             .and_then(|key| face_seeds.get(&key).copied());
                         remap_float_cell(
                             cell,
-                            &authored,
+                            authored,
                             &bits_to_vertex,
                             &canonical,
                             &partners_by_id,
@@ -4944,8 +5024,12 @@ pub fn float_cover(
         "R3.cover.face_arrangements",
         faces_started,
         &format!(
-            "faces={} assemble_s={:.3} lift_s={:.3} slowest=({:.3}s leaf {} face {} arcs {})",
+            "faces={} parts(patch,bits,on_boundary,seeds,authored)={:?} pre_s={:.3} trim_s={:.3} post_assemble_s={:.3} assemble_s={:.3} lift_s={:.3} slowest=({:.3}s leaf {} face {} arcs {})",
             faces.len(),
+            part_ns.iter().map(|ns| (*ns as f64 * 1e-6).round() / 1e3).collect::<Vec<_>>(),
+            pre_ns as f64 * 1e-9,
+            trim_ns as f64 * 1e-9,
+            post_ns as f64 * 1e-9,
             assemble_ns as f64 * 1e-9,
             lift_ns as f64 * 1e-9,
             slowest.0 as f64 * 1e-9,

@@ -1904,29 +1904,41 @@ pub fn trace_operands(
             .copied()
             .filter(|(left, right)| crossed_set.contains(left) || crossed_set.contains(right)),
     );
-    for pair in &all_pairs {
+    // The loop-free test and the interior seed search are pure per pair:
+    // computed in parallel, applied in pair order (the same groups and
+    // counters as the sequential loop).
+    let pair_list: Vec<(FaceKey, FaceKey)> = all_pairs.iter().copied().collect();
+    let computed = crate::boolean::contact::par_map(&pair_list, |pair| {
         let (Some(left_data), Some(right_data)) = (data.get(&pair.0), data.get(&pair.1)) else {
-            continue;
+            return None;
         };
         let (Some(left_surface), Some(right_surface)) =
             (left_data.surface.as_ref(), right_data.surface.as_ref())
         else {
-            continue;
+            return None;
         };
-        report.pairs_tested += 1;
         if loop_free(left_surface, right_surface) {
-            report.loop_free_pass += 1;
-            continue;
+            return Some(None);
         }
-        report.loop_free_fail += 1;
-        let found = interior_seeds(
+        Some(Some(interior_seeds(
             left_surface,
             right_surface,
             left_data.inside(),
             right_data.inside(),
             right_data.project(),
             tau_in,
-        );
+        )))
+    });
+    for (pair, result) in pair_list.iter().zip(computed) {
+        let Some(result) = result else {
+            continue;
+        };
+        report.pairs_tested += 1;
+        let Some(found) = result else {
+            report.loop_free_pass += 1;
+            continue;
+        };
+        report.loop_free_fail += 1;
         report.interior_seeds += found.len();
         let group = groups.entry(*pair).or_default();
         for seed in found {
