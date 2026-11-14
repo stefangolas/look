@@ -57,9 +57,62 @@ pub fn event_if(site: &'static str, what: &'static str, condition: bool) {
     }
 }
 
+/// One witness record held back by [`capture`].
+#[derive(Clone, Debug)]
+pub enum Captured {
+    /// An event count.
+    Event(&'static str, &'static str, u64),
+    /// A margin decision.
+    Margin(&'static str, f64, f64),
+}
+
+thread_local! {
+    static CAPTURE: std::cell::RefCell<Option<Vec<Captured>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with this thread's witnesses held back instead of recorded, and
+/// returns them; [`replay`] records them later, so work computed
+/// speculatively counts only if it is used.
+pub fn capture<R>(f: impl FnOnce() -> R) -> (R, Vec<Captured>) {
+    let previous = CAPTURE.with(|slot| slot.borrow_mut().replace(Vec::new()));
+    let result = f();
+    let captured = CAPTURE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let captured = slot.take().unwrap_or_default();
+        *slot = previous;
+        captured
+    });
+    (result, captured)
+}
+
+/// Records witnesses held back by [`capture`].
+pub fn replay(captured: &[Captured]) {
+    for record in captured {
+        match *record {
+            Captured::Event(site, what, count) => event_by(site, what, count),
+            Captured::Margin(site, gap, tol) => margin(site, gap, tol),
+        }
+    }
+}
+
+/// Holds one record back when this thread is capturing.
+fn held(record: Captured) -> bool {
+    CAPTURE.with(|slot| {
+        if let Some(buffer) = slot.borrow_mut().as_mut() {
+            buffer.push(record);
+            true
+        } else {
+            false
+        }
+    })
+}
+
 /// Counts `count` events at `site.what`.
 pub fn event_by(site: &'static str, what: &'static str, count: u64) {
     if count == 0 {
+        return;
+    }
+    if held(Captured::Event(site, what, count)) {
         return;
     }
     let mut registry = registry();
@@ -70,6 +123,9 @@ pub fn event_by(site: &'static str, what: &'static str, count: u64) {
 /// Records one tolerance decision. The ratio `gap / tol` lands in one of four
 /// log bins, and the site keeps the smallest distance to the cliff at ratio 1.
 pub fn margin(site: &'static str, gap: f64, tol: f64) {
+    if held(Captured::Margin(site, gap, tol)) {
+        return;
+    }
     // H-3: reject non-finite or non-positive tolerances
     if !gap.is_finite() || !tol.is_finite() || tol <= 0.0 {
         return;

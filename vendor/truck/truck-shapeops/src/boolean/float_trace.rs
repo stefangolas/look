@@ -2144,8 +2144,55 @@ pub fn trace_operands(
         interior_started,
         &format!("pairs={}", groups.len()),
     );
+    let seed_index = SeedFaceIndex::new(&seeds);
     let march_started = std::time::Instant::now();
+    let mut match_ns = 0u128;
+    let (mut closed_ns, mut closed_checks) = (0u128, 0usize);
     let traced_pairs: Vec<(FaceKey, FaceKey)> = groups.keys().copied().collect();
+    // Every start's march is a pure function of the start and the pair's
+    // surfaces: computed in parallel up front (witnesses held back), then
+    // the sequential loop below takes the precomputed march for each start
+    // it does not skip and replays that march's witnesses. Same decisions,
+    // same order, same witness totals as marching inside the loop.
+    let speculative: Vec<((FaceKey, FaceKey), usize)> = groups
+        .iter()
+        .flat_map(|(pair, starts)| (0..starts.len()).map(move |index| (*pair, index)))
+        .collect();
+    type Speculated = (MarchOutcome, Vec<crate::boolean::witness::Captured>);
+    let computed: Vec<Option<Speculated>> =
+        crate::boolean::contact::par_map(&speculative, |&(pair, index)| {
+            let start = groups.get(&pair)?.get(index)?;
+            let left_data = data.get(&pair.0)?;
+            let right_data = data.get(&pair.1)?;
+            let left_surface = left_data.surface.as_ref()?;
+            let right_surface = right_data.surface.as_ref()?;
+            Some(crate::boolean::witness::capture(|| {
+                let direction = direction_into(
+                    left_surface,
+                    start.uv_left,
+                    right_surface,
+                    start.uv_right,
+                    left_data.inside(),
+                    right_data.inside(),
+                );
+                march_intersection(
+                    left_surface,
+                    right_surface,
+                    (start.uv_left, start.uv_right),
+                    direction,
+                    left_data.inside(),
+                    right_data.inside(),
+                    |_| false,
+                    tau_in,
+                )
+            }))
+        });
+    let mut precomputed: BTreeMap<((FaceKey, FaceKey), usize), Speculated> = speculative
+        .into_iter()
+        .zip(computed)
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect();
+    let loop_started = std::time::Instant::now();
     for (pair, starts) in groups {
         let offered = starts.len();
         outcome.report.starts += offered;
@@ -2164,23 +2211,26 @@ pub fn trace_operands(
             continue;
         }
         let mut consumed: BTreeSet<SeedId> = BTreeSet::new();
-        let mut ordered = starts;
-        ordered.sort_by_key(|start| match start.seed {
+        let mut ordered: Vec<(usize, PairStart)> = starts.into_iter().enumerate().collect();
+        ordered.sort_by_key(|(_, start)| match start.seed {
             Some(seed) => (0usize, seed.key(), start.interior),
             None => (1usize, (0, 0, 0, 0, 0, 0), start.interior),
         });
-        for start in ordered {
+        for (start_index, start) in ordered {
             if let Some(seed) = start.seed {
                 if consumed.contains(&seed) {
                     outcome.report.starts_dropped_consumed += 1;
                     continue;
                 }
             } else {
+                let closed_started = std::time::Instant::now();
+                closed_checks += 1;
                 let closest = closed_model_points
                     .iter()
                     .flat_map(|points| points.iter())
                     .map(|point| distance(*point, point3(start.model)))
                     .fold(f64::INFINITY, f64::min);
+                closed_ns += closed_started.elapsed().as_nanos();
                 let close_to_existing = closest <= tau_in;
                 crate::boolean::witness::margin("trace.close_to_existing", closest, tau_in); // @witness(trace.close_to_existing)
                 if close_to_existing {
@@ -2189,14 +2239,6 @@ pub fn trace_operands(
                     continue;
                 }
             }
-            let direction = direction_into(
-                left_surface,
-                start.uv_left,
-                right_surface,
-                start.uv_right,
-                left_data.inside(),
-                right_data.inside(),
-            );
             if std::env::var_os("LOOK_PERF_CENSUS").is_some() {
                 crate::boolean::witness::event_by(
                     "perf_march",
@@ -2204,20 +2246,48 @@ pub fn trace_operands(
                     1,
                 );
             }
-            let marched = march_intersection(
-                left_surface,
-                right_surface,
-                (start.uv_left, start.uv_right),
-                direction,
-                left_data.inside(),
-                right_data.inside(),
-                |_| false,
-                tau_in,
-            );
+            let marched = match precomputed.remove(&(pair, start_index)) {
+                Some((marched, captured)) => {
+                    crate::boolean::witness::replay(&captured);
+                    marched
+                }
+                None => {
+                    let direction = direction_into(
+                        left_surface,
+                        start.uv_left,
+                        right_surface,
+                        start.uv_right,
+                        left_data.inside(),
+                        right_data.inside(),
+                    );
+                    march_intersection(
+                        left_surface,
+                        right_surface,
+                        (start.uv_left, start.uv_right),
+                        direction,
+                        left_data.inside(),
+                        right_data.inside(),
+                        |_| false,
+                        tau_in,
+                    )
+                }
+            };
             let stop = marched.stop;
             let closed = stop == MarchStop::ClosedLoop;
             let matched = if matches!(stop, MarchStop::LeftDomain | MarchStop::PartnerDomain) {
-                match_exit_seed(&pair, stop, &marched, &seeds, left_data, right_data, tau_in)
+                let match_started = std::time::Instant::now();
+                let found = match_exit_seed(
+                    &pair,
+                    stop,
+                    &marched,
+                    &seeds,
+                    &seed_index,
+                    left_data,
+                    right_data,
+                    tau_in,
+                );
+                match_ns += match_started.elapsed().as_nanos();
+                found
             } else {
                 None
             };
@@ -2566,7 +2636,15 @@ pub fn trace_operands(
     crate::boolean::witness::stage_time(
         "R3.trace.march_and_chords",
         march_started,
-        &format!("arcs={}", outcome.arcs.len()),
+        &format!(
+            "arcs={} match_exit_s={:.3} closed_scan_s={:.3} closed_checks={} closed_points={} loop_s={:.3}",
+            outcome.arcs.len(),
+            match_ns as f64 * 1e-9,
+            closed_ns as f64 * 1e-9,
+            closed_checks,
+            closed_model_points.iter().map(Vec::len).sum::<usize>(),
+            loop_started.elapsed().as_secs_f64()
+        ),
     );
     for (pair, model) in deferred_starts {
         let covered = outcome.arcs.iter().any(|arc| {
@@ -2630,11 +2708,45 @@ pub fn trace_operands(
     outcome
 }
 
+/// The seeds touching each face, by index in ascending order: a seed whose
+/// edge has the face among its incident faces, or that was solved against
+/// the face. `match_exit_seed` only ever considers such seeds for its exit or
+/// staying face, so it visits these lists instead of every seed (same
+/// candidates, same order).
+pub(crate) struct SeedFaceIndex {
+    by_face: BTreeMap<FaceKey, Vec<usize>>,
+}
+
+impl SeedFaceIndex {
+    pub(crate) fn new(seeds: &[EdgeFaceSeed]) -> Self {
+        let mut by_face: BTreeMap<FaceKey, Vec<usize>> = BTreeMap::new();
+        for (index, seed) in seeds.iter().enumerate() {
+            for (key, _) in &seed.uv_incident {
+                by_face.entry(*key).or_default().push(index);
+            }
+            by_face
+                .entry((seed.id.other_leaf, seed.id.other_face))
+                .or_default()
+                .push(index);
+        }
+        for list in by_face.values_mut() {
+            list.sort_unstable();
+            list.dedup();
+        }
+        Self { by_face }
+    }
+
+    fn touching(&self, face: FaceKey) -> &[usize] {
+        self.by_face.get(&face).map_or(&[], Vec::as_slice)
+    }
+}
+
 fn match_exit_seed<'a>(
     pair: &(FaceKey, FaceKey),
     stop: MarchStop,
     marched: &MarchOutcome,
     seeds: &'a [EdgeFaceSeed],
+    index: &SeedFaceIndex,
     left_data: &FaceData,
     right_data: &FaceData,
     tau_in: f64,
@@ -2688,7 +2800,11 @@ fn match_exit_seed<'a>(
     let ride_reach = travel.map_or(0.0, |vector| 1.5 * vector.magnitude());
     let mut best: Option<(f64, &EdgeFaceSeed)> = None;
     let mut best_neighbour: Option<(f64, &EdgeFaceSeed)> = None;
-    for seed in seeds {
+    for seed in index
+        .touching(exit_face)
+        .iter()
+        .filter_map(|&i| seeds.get(i))
+    {
         let other = (seed.id.other_leaf, seed.id.other_face);
         let incident_here = seed.uv_incident.iter().any(|(key, _)| *key == exit_face);
         let other_here = other == exit_face
@@ -2797,7 +2913,11 @@ fn match_exit_seed<'a>(
             || !(0.0..=1.0).contains(&exit_uv[0])
             || !(0.0..=1.0).contains(&exit_uv[1]);
         if exits_here {
-            for seed in seeds {
+            for seed in index
+                .touching(stay_face)
+                .iter()
+                .filter_map(|&i| seeds.get(i))
+            {
                 if seed.id.other_leaf != exit_face.0
                     || seed.id.edge_leaf != stay_face.0
                     || !seed.uv_incident.iter().any(|(key, _)| *key == stay_face)
@@ -2972,6 +3092,7 @@ mod tests {
             MarchStop::LeftDomain,
             &exit,
             &seeds,
+            &SeedFaceIndex::new(&seeds),
             &data,
             &data,
             tau_in,
@@ -2986,6 +3107,7 @@ mod tests {
             MarchStop::LeftDomain,
             &exit,
             &changed,
+            &SeedFaceIndex::new(&changed),
             &data,
             &data,
             tau_in,
