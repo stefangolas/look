@@ -193,6 +193,9 @@ fn undecided(detail: &str) -> Cause {
 enum LeafModel {
     Planar,
     Revolution(RevSurface),
+    /// A revolved leaf whose profile is several analytic segments: each
+    /// lateral face is fitted on its own profile points.
+    Profiled(RevFrame),
 }
 
 fn analyse_leaf(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
@@ -220,7 +223,7 @@ fn analyse_leaf(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
         ));
     }
     if has_curved {
-        return analyse_revolution(boundary).map(LeafModel::Revolution);
+        return analyse_revolution(boundary);
     }
     let box_like = boundary.faces().len() == 6
         && boundary.faces().iter().all(|face| {
@@ -447,7 +450,7 @@ struct RevSurface {
     e2: [f64; 3],
 }
 
-fn analyse_revolution(boundary: &LeafBoundary) -> Result<RevSurface, Cause> {
+fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
     let rings = circle_rings(boundary);
     if rings.is_empty() {
         return Err(unsupported("the revolution leaf carries no circle ring"));
@@ -531,6 +534,56 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<RevSurface, Cause> {
         return Err(unsupported("the revolution profile has too few vertices"));
     }
 
+    let frame = RevFrame {
+        axis,
+        origin,
+        e1,
+        e2,
+    };
+    match fit_revolution_kind(&profile, origin, axis)? {
+        Some(kind) => Ok(LeafModel::Revolution(frame.with_kind(kind))),
+        // A profile of several segments (a chorded spline, a stepped
+        // shaft) is no single analytic family; each lateral face spans one
+        // segment and is fitted on its own (`face_chart`).
+        None => Ok(LeafModel::Profiled(frame)),
+    }
+}
+
+/// The axis frame of a revolved leaf, without a profile family.
+#[derive(Clone, Copy, Debug)]
+struct RevFrame {
+    axis: [f64; 3],
+    origin: [f64; 3],
+    e1: [f64; 3],
+    e2: [f64; 3],
+}
+
+impl RevFrame {
+    fn with_kind(self, kind: RevKind) -> RevSurface {
+        RevSurface {
+            kind,
+            axis: self.axis,
+            origin: self.origin,
+            e1: self.e1,
+            e2: self.e2,
+        }
+    }
+
+    /// The `(rho, t)` profile point of a model point.
+    fn profile_point(&self, point: [f64; 3]) -> (f64, f64) {
+        let relative = sub(point, self.origin);
+        let t = dot(relative, self.axis);
+        (norm(sub(relative, scale(self.axis, t))), t)
+    }
+}
+
+/// The analytic family of a revolution profile: `Ok(None)` when no single
+/// cylinder, cone, sphere or torus carries every profile point.
+fn fit_revolution_kind(
+    profile: &[(f64, f64)],
+    origin: [f64; 3],
+    axis: [f64; 3],
+) -> Result<Option<RevKind>, Cause> {
     let min_t = profile
         .iter()
         .map(|(_, t)| *t)
@@ -552,61 +605,33 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<RevSurface, Cause> {
     }
     let scale_hint = (max_t - min_t).max(max_rho).max(1.0);
     let tolerance = 1.0e-7 * scale_hint;
-
-    let kind = if max_rho - min_rho <= tolerance {
+    if max_rho - min_rho <= tolerance {
         let radius = profile.iter().map(|(rho, _)| *rho).sum::<f64>() / profile.len() as f64;
-        RevKind::Cylinder { radius }
-    } else if let Some((slope, intercept, residual)) = fit_profile_line(&profile) {
+        return Ok(Some(RevKind::Cylinder { radius }));
+    }
+    if let Some((slope, intercept, residual)) = fit_profile_line(profile) {
         if residual <= tolerance {
-            RevKind::Cone { slope, intercept }
-        } else {
-            let (cx, cy, radius, circle_residual) = circle_profile(&profile)?;
-            if circle_residual > tolerance {
-                return Err(unsupported(
-                    "the revolution profile is not an analytic family",
-                ));
-            }
-            if cx.abs() <= tolerance.max(1.0e-12) {
-                RevKind::Sphere {
-                    center: add(origin, scale(axis, cy)),
-                    radius,
-                }
-            } else {
-                RevKind::Torus {
-                    center: add(origin, scale(axis, cy)),
-                    major: cx,
-                    minor: radius,
-                }
-            }
+            return Ok(Some(RevKind::Cone { slope, intercept }));
+        }
+    }
+    let Ok((cx, cy, radius, circle_residual)) = circle_profile(profile) else {
+        return Ok(None);
+    };
+    if circle_residual > tolerance {
+        return Ok(None);
+    }
+    Ok(Some(if cx.abs() <= tolerance.max(1.0e-12) {
+        RevKind::Sphere {
+            center: add(origin, scale(axis, cy)),
+            radius,
         }
     } else {
-        let (cx, cy, radius, circle_residual) = circle_profile(&profile)?;
-        if circle_residual > tolerance {
-            return Err(unsupported(
-                "the revolution profile is not an analytic family",
-            ));
+        RevKind::Torus {
+            center: add(origin, scale(axis, cy)),
+            major: cx,
+            minor: radius,
         }
-        if cx.abs() <= tolerance.max(1.0e-12) {
-            RevKind::Sphere {
-                center: add(origin, scale(axis, cy)),
-                radius,
-            }
-        } else {
-            RevKind::Torus {
-                center: add(origin, scale(axis, cy)),
-                major: cx,
-                minor: radius,
-            }
-        }
-    };
-
-    Ok(RevSurface {
-        kind,
-        axis,
-        origin,
-        e1,
-        e2,
-    })
+    }))
 }
 
 fn fit_profile_line(profile: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
@@ -1118,6 +1143,39 @@ fn face_chart(leaf: &LeafSolid, face: FaceRef) -> Result<FaceChart, Cause> {
             } else {
                 PlanarPatch::from_face(boundary, leaf_face).map(FaceChart::Planar)
             }
+        }
+        Ok(LeafModel::Profiled(frame)) => {
+            let curved = leaf_face
+                .carriers()
+                .iter()
+                .any(|carrier| matches!(carrier, CarrierClass::Circle | CarrierClass::Conic));
+            if !curved {
+                return PlanarPatch::from_face(boundary, leaf_face).map(FaceChart::Planar);
+            }
+            let mut profile: Vec<(f64, f64)> = Vec::with_capacity(leaf_face.loop_().len());
+            for &vertex in leaf_face.loop_() {
+                let point = boundary
+                    .vertices()
+                    .get(vertex)
+                    .ok_or_else(|| unsupported("a face vertex is out of range"))?;
+                profile.push(frame.profile_point(*point));
+            }
+            let (min_t, max_t) = profile
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (_, t)| {
+                    (lo.min(*t), hi.max(*t))
+                });
+            let tolerance = 1.0e-9 * (1.0 + max_t.abs().max(min_t.abs()));
+            // A ring face (one profile station) is a flat annulus or disc.
+            if max_t - min_t <= tolerance {
+                return PlanarPatch::from_face(boundary, leaf_face).map(FaceChart::Planar);
+            }
+            let kind =
+                fit_revolution_kind(&profile, frame.origin, frame.axis)?.ok_or_else(|| {
+                    unsupported("the face's revolution profile is not an analytic family")
+                })?;
+            crate::boolean::witness::event("carrier", "revolution_face_fitted"); // @witness(carrier.revolution_face_fitted)
+            RevFace::from_face(frame.with_kind(kind), boundary, leaf_face).map(FaceChart::Revolved)
         }
         // RZ-68: the whole-leaf model genuinely needs the whole leaf for pair
         // inversion and revolution analysis, but a pure-Line face's OWN

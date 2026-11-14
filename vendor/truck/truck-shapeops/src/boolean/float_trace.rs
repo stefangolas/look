@@ -521,7 +521,9 @@ where
             [0.25, 0.5, 0.75].iter().all(|f| on_other(a + f * (b - a)))
         })
         .collect();
-    let head_run = roots.first().is_some_and(|first| span_on_other(0.0, first.0));
+    let head_run = roots
+        .first()
+        .is_some_and(|first| span_on_other(0.0, first.0));
     let tail_run = roots.last().is_some_and(|last| span_on_other(last.0, 1.0));
     if coincident.iter().any(|&run| run) || head_run || tail_run {
         let before_runs = roots.len();
@@ -1663,6 +1665,18 @@ pub fn trace_operands(
                         if let Some(side_point) = surface_point(side_surface, uv) {
                             edge_side_gap =
                                 edge_side_gap.max(distance(canonical_model, side_point));
+                            if std::env::var_os("LOOK_SIDE_GAP").is_some()
+                                && distance(canonical_model, side_point) > 1.0e-3
+                            {
+                                eprintln!(
+                                    "SIDEGAP edge=({},{}) leaf={} canonical={:?} face={face} uv={uv:?} gap={:e} model={model:?} side={side_point:?} vs={other_key:?}",
+                                    geom.lo,
+                                    geom.hi,
+                                    geom.leaf,
+                                    geom.canonical,
+                                    distance(canonical_model, side_point)
+                                );
+                            }
                         }
                     }
                     uv_incident.push((key, uv));

@@ -100,6 +100,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     }
 
     let enclosures: Vec<Option<[[f64; 3]; 2]>> = leaves.iter().map(leaf_enclosure).collect();
+    let facets: Vec<FacetIndex> = leaves.iter().map(FacetIndex::of).collect();
     let mut labels: Vec<Vec<Option<bool>>> = Vec::with_capacity(fragments.len());
     for owner in &owners {
         let mut bits = vec![None; leaf_count];
@@ -190,7 +191,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // crossing of that leaf no trace records (e.g. a cap rim on a coaxial
     // cylinder wall): that leaf's bit is not carried across it.
     let on_surface =
-        authored_cells_on_other_leaves(fragments, &owners, &adjacency, leaves, &enclosures);
+        authored_cells_on_other_leaves(fragments, &owners, &adjacency, leaves, &facets);
     let blocked = |owner: usize, kind: EdgeKind, cell: (u64, u64), bit: usize| {
         kind == EdgeKind::Authored
             && on_surface
@@ -508,7 +509,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         // A region two leaves share is one face of the result, so only the
         // copy on the lowest-indexed leaf carries it; every other copy gets
         // equal sides and is never selected.
-        let coincident = coincident_leaves(fragments, fragment, *owner, leaves, &enclosures);
+        let coincident = coincident_leaves(fragments, fragment, *owner, leaves, &facets);
         if coincident.is_empty() {
             let minus = Signature::from_bits(&bits);
             let plus = xor_signature(&minus, &incident);
@@ -554,7 +555,7 @@ fn authored_cells_on_other_leaves(
     owners: &[usize],
     adjacency: &[Vec<GraphEdge>],
     leaves: &[LeafSolid],
-    enclosures: &[Option<[[f64; 3]; 2]>],
+    facets: &[FacetIndex],
 ) -> BTreeMap<(usize, u64, u64), Vec<usize>> {
     let mut wanted: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
     for (fragment, edges) in adjacency.iter().enumerate() {
@@ -564,10 +565,6 @@ fn authored_cells_on_other_leaves(
             }
         }
     }
-    let bands: Vec<f64> = leaves
-        .iter()
-        .map(|leaf| (COINCIDENT_BAND * boundary_extent(leaf.boundary())).max(COINCIDENT_FLOOR))
-        .collect();
     let mut found: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
     let mut tested: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
     for (fragment, owner) in owners.iter().enumerate() {
@@ -600,18 +597,11 @@ fn authored_cells_on_other_leaves(
                     if other == *owner {
                         continue;
                     }
-                    let band = bands[other];
-                    if let Some(Some([lo, hi])) = enclosures.get(other) {
-                        if (0..3)
-                            .any(|axis| mid[axis] < lo[axis] - band || mid[axis] > hi[axis] + band)
-                        {
-                            continue;
-                        }
-                    }
+                    let index = &facets[other];
                     let boundary = leaf.boundary();
                     if [a, b, mid]
                         .iter()
-                        .all(|point| point_on_boundary(*point, boundary, band))
+                        .all(|point| index.any_near(boundary, *point, |_, _, _| true))
                     {
                         found.entry(key).or_default().push(other);
                     }
@@ -620,6 +610,70 @@ fn authored_cells_on_other_leaves(
         }
     }
     found
+}
+
+/// One leaf's facet boxes and surface band, built once per classification so
+/// a point query visits only the facets whose box holds the point.
+struct FacetIndex {
+    band: f64,
+    boxes: Vec<[[f64; 3]; 2]>,
+}
+
+impl FacetIndex {
+    fn of(leaf: &LeafSolid) -> Self {
+        let boundary = leaf.boundary();
+        let band = (COINCIDENT_BAND * boundary_extent(boundary)).max(COINCIDENT_FLOOR);
+        let vertices = boundary.vertices();
+        let boxes = boundary
+            .faces()
+            .iter()
+            .map(|face| {
+                let mut lo = [f64::INFINITY; 3];
+                let mut hi = [f64::NEG_INFINITY; 3];
+                for point in face.loop_().iter().filter_map(|&v| vertices.get(v)) {
+                    for axis in 0..3 {
+                        lo[axis] = lo[axis].min(point[axis] - band);
+                        hi[axis] = hi[axis].max(point[axis] + band);
+                    }
+                }
+                [lo, hi]
+            })
+            .collect();
+        Self { band, boxes }
+    }
+
+    /// Visits every fan triangle within the band of `point` (facets whose
+    /// box misses the point are skipped); stops when `visit` returns true.
+    /// Returns whether any visit returned true.
+    fn any_near(
+        &self,
+        boundary: &LeafBoundary,
+        point: Point,
+        mut visit: impl FnMut(Point, Point, Point) -> bool,
+    ) -> bool {
+        let vertices = boundary.vertices();
+        for (face, box_) in boundary.faces().iter().zip(&self.boxes) {
+            if (0..3).any(|axis| point[axis] < box_[0][axis] || point[axis] > box_[1][axis]) {
+                continue;
+            }
+            let loop_ = face.loop_();
+            let Some(&first) = loop_.first().and_then(|&v| vertices.get(v)) else {
+                continue;
+            };
+            for pair in loop_.windows(2).skip(1) {
+                let (Some(&second), Some(&third)) = (vertices.get(pair[0]), vertices.get(pair[1]))
+                else {
+                    continue;
+                };
+                if point_near_triangle(point, first, second, third, self.band)
+                    && visit(first, second, third)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 /// The relative band within which two parallel facets are one surface.
@@ -642,7 +696,7 @@ fn coincident_leaves(
     fragment: usize,
     owner: usize,
     leaves: &[LeafSolid],
-    enclosures: &[Option<[[f64; 3]; 2]>],
+    facets: &[FacetIndex],
 ) -> Vec<(usize, bool)> {
     let mut found = Vec::new();
     let Some(geometry) = fragments
@@ -668,7 +722,7 @@ fn coincident_leaves(
     let Some(own_normal) = unit(newell(&own_points)) else {
         return found;
     };
-    let own_band = (COINCIDENT_BAND * boundary_extent(own_boundary)).max(COINCIDENT_FLOOR);
+    let own_band = facets[owner].band;
     // A curved own face is not one plane: no single normal stands for it.
     if own_points
         .iter()
@@ -684,35 +738,16 @@ fn coincident_leaves(
             continue;
         }
         let boundary = leaf.boundary();
-        let band = (COINCIDENT_BAND * boundary_extent(boundary)).max(COINCIDENT_FLOOR);
-        if let Some(Some([lo, hi])) = enclosures.get(other) {
-            if (0..3).any(|axis| sample[axis] < lo[axis] - band || sample[axis] > hi[axis] + band) {
-                continue;
-            }
-        }
         let mut verdict: Option<bool> = None;
-        for face in boundary.faces() {
-            let Some(points) = face_points(boundary, face.loop_()) else {
-                continue;
+        facets[other].any_near(boundary, sample, |first, second, third| {
+            let Some(normal) = unit(cross(sub(second, first), sub(third, first))) else {
+                return false;
             };
-            let Some(&first) = points.first() else {
-                continue;
-            };
-            for index in 1..points.len().saturating_sub(1) {
-                let (second, third) = (points[index], points[index + 1]);
-                if !point_near_triangle(sample, first, second, third, band) {
-                    continue;
-                }
-                let Some(normal) = unit(cross(sub(second, first), sub(third, first))) else {
-                    continue;
-                };
-                let alignment = dot(normal, own_normal);
-                let sine = norm(cross(normal, own_normal));
-                if sine <= COINCIDENT_SINE {
-                    verdict = Some(alignment > 0.0);
-                }
+            if norm(cross(normal, own_normal)) <= COINCIDENT_SINE {
+                verdict = Some(dot(normal, own_normal) > 0.0);
             }
-        }
+            false
+        });
         if let Some(same) = verdict {
             found.push((other, same));
         }
