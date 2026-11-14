@@ -25,8 +25,8 @@ use truck_shapeops::boolean::nary::RationalNet;
 use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
 use super::{
-    AuthoredK, Cause, CorrespondenceRecord, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, SplitParameter,
-    earclip_checked, orient_outward, refuse,
+    earclip_checked, orient_outward, refuse, AuthoredK, Cause, CorrespondenceRecord, EdgeGeom,
+    LeafBuilt, SplitParameter, P3, RING_SEGMENTS,
 };
 
 /// The relative margin `tau` that guards the correspondence argmin against
@@ -48,18 +48,26 @@ pub(crate) const CORRESPONDENCE_MARGIN_REL: f64 = 1.0e-9;
 /// correspondence or geometry.
 const LANDMARK_EPS: f64 = 1.0e-12;
 
-/// The exact rational net of one planar cap triangle (RZ-69). The tensor patch
-/// `(1-u)(1-v) a + u(1-v) b + v c` has the collapsed `c` row of the mono-42
-/// loft cap net, so the triangle `a-b-c` is its exact image. The affine 3-corner
-/// map IS the net: three loop parameters against the degree-`(1,1)` control row
-/// `[a, b, c, c]`, all weights one.
+/// The exact rational net of one planar cap triangle (RZ-69): the affine map
+/// `S(u, v) = a + u (b - a) + v (c - b)` over the loop parameters
+/// `[(0,0), (1,0), (1,1)]`. Its degree-`(1,1)` control net is the
+/// parallelogram `[a, b, a + c - b, c]` (all weights one), so every loop edge
+/// is the straight chord at uniform speed, including the interior diagonal
+/// `u = v` (`a -> c`) that the adjacent ear-clip triangle shares, and the
+/// Jacobian is constant and nonzero.
+///
+/// The earlier collapsed row `[a, b, c, c]` mapped that diagonal to
+/// `(1-t)^2 a + t(1-t) b + t c`, a curve bowed toward `b`: the two triangles
+/// sharing a diagonal then disagreed on its position (edge-side gaps up to
+/// 0.98 mm on suspension_front#75).
 fn triangle_net(a: P3, b: P3, c: P3) -> Option<RationalNet> {
+    let d = [a[0] + c[0] - b[0], a[1] + c[1] - b[1], a[2] + c[2] - b[2]];
     RationalNet::from_parts(
         1,
         1,
         vec![0.0, 0.0, 1.0, 1.0],
         vec![0.0, 0.0, 1.0, 1.0],
-        vec![a, b, c, c],
+        vec![a, b, d, c],
         vec![1.0; 4],
         vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
     )
@@ -1233,7 +1241,8 @@ pub(crate) fn reconcile_sections(
             // Unequal sample counts: the stations are equalized below by the
             // same dense-point insertion the closed rings use (one run per
             // station, so the run equalization is a no-op).
-            truck_shapeops::boolean::witness::event("leaf", "loft_open_counts_equalized"); // @witness(leaf.loft_open_counts_equalized)
+            truck_shapeops::boolean::witness::event("leaf", "loft_open_counts_equalized");
+        // @witness(leaf.loft_open_counts_equalized)
         } else {
             let station = states.iter().position(|state| !state.closed).unwrap_or(0);
             return Err(ReconcileError::Impossible {
@@ -1681,8 +1690,8 @@ mod tests {
     /// exact prism volume is area x 2600 and the R2 cover certifies all of it.
     #[test]
     fn the_recorded_sill_trim_composition_realizes_the_trimmed_prism() {
-        use crate::TreeNode;
         use crate::csg::{Placement, Recipe};
+        use crate::TreeNode;
         use truck_shapeops::boolean::contact::nary_contact;
         use truck_shapeops::boolean::nary::{CarrierClass, ExhaustivenessTier};
 
