@@ -8,13 +8,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
+use truck123d::realize::realize_tree;
+use truck123d::{BooleanNode, ModeValue, TreeNode};
 use truck_epistemics::realize::stage_trace;
 use truck_shapeops::boolean::nary::LeafBoundary;
 use truck_shapeops::boolean::nassemble::triangulate_loop;
 use truck_shapeops::boolean::witness;
-use truck123d::realize::realize_tree;
-use truck123d::{BooleanNode, ModeValue, TreeNode};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -66,6 +66,7 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
     let mut triangles = 0usize;
     let mut degenerate = 0usize;
     let mut volume = 0.0_f64; // H-3: accumulator start
+    let mut area = 0.0_f64; // H-3: accumulator start
     for face in boundary.faces() {
         let mut points = Vec::with_capacity(face.loop_().len());
         for index in face.loop_() {
@@ -87,6 +88,16 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
                 b[0] * c[1] - b[1] * c[0],
             ];
             volume += (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0;
+            let (u, v) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+            );
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            area += 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             // H-3: tetrahedron volume
         }
     }
@@ -132,6 +143,7 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
         "triangles": triangles,
         "degenerate_faces": degenerate,
         "faceted_volume": volume,
+        "surface_area": area,
         "bbox": [low, high],
     }))
 }

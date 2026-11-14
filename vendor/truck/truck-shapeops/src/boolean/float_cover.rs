@@ -2815,6 +2815,91 @@ fn trace_face_arcs(
             None => out.entry(host).or_default().push(chord),
         }
     }
+    // A seed on an authored edge E that one face of E uses as an arc point
+    // must split E on every face of E: where the crossing curve ends at E on
+    // one side only (the other leaf's own edge meets E there), the face
+    // across E has no arc at the seed and keeps E whole, so E's 1-cells never
+    // pair. Such points join the border points, which split E on each face
+    // bordering it.
+    {
+        let mut seed_edges: BTreeMap<u64, Vec<(usize, usize, usize)>> = BTreeMap::new();
+        let mut seed_model: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
+        for seed in &trace.seeds {
+            let (Some(&id), Some(&model)) = (seed_ids.get(&seed.id), seed_models.get(&seed.id))
+            else {
+                continue;
+            };
+            let edge = (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi);
+            let list = seed_edges.entry(id).or_default();
+            if !list.contains(&edge) {
+                list.push(edge);
+            }
+            seed_model.entry(id).or_insert(model);
+        }
+        let face_ids: BTreeMap<(usize, u32), BTreeSet<u64>> = out
+            .iter()
+            .map(|(key, arcs)| {
+                (
+                    *key,
+                    arcs.iter()
+                        .flat_map(|arc| arc.ids.iter().copied())
+                        .collect(),
+                )
+            })
+            .collect();
+        let mut added = 0u64;
+        for (key, ids) in &face_ids {
+            let Some(leaf) = leaves.get(key.0) else {
+                continue;
+            };
+            let Some(face) = leaf.boundary().faces().get(key.1 as usize) else {
+                continue;
+            };
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            let has_edge = |face_loop: &[usize], lo: usize, hi: usize| {
+                let n = face_loop.len();
+                (0..n).any(|index| {
+                    let (a, b) = (face_loop[index], face_loop[(index + 1) % n]);
+                    (a == lo && b == hi) || (a == hi && b == lo)
+                })
+            };
+            for id in ids {
+                let (Some(edges), Some(&model)) = (seed_edges.get(id), seed_model.get(id)) else {
+                    continue;
+                };
+                for &(edge_leaf, lo, hi) in edges {
+                    if edge_leaf != key.0 || count == 0 || !has_edge(loop_, lo, hi) {
+                        continue;
+                    }
+                    let missing =
+                        leaf.boundary()
+                            .faces()
+                            .iter()
+                            .enumerate()
+                            .any(|(index, other)| {
+                                index as u32 != key.1
+                                    && has_edge(other.loop_(), lo, hi)
+                                    && !face_ids
+                                        .get(&(key.0, index as u32))
+                                        .is_some_and(|other_ids| other_ids.contains(id))
+                            });
+                    if missing
+                        && !border_points.iter().any(|entry| {
+                            entry.0 .0 == key.0 && entry.1 == lo && entry.2 == hi && entry.3 == *id
+                        })
+                    {
+                        border_points.push((*key, lo, hi, *id, model));
+                        added += 1;
+                    }
+                }
+            }
+        }
+        if added > 0 {
+            super::witness::event_by("cover", "one_sided_edge_seed_split", added);
+            // @witness(cover.one_sided_edge_seed_split)
+        }
+    }
     for (host, lo, hi, id, model) in border_points {
         let Some(leaf) = leaves.get(host.0) else {
             continue;
