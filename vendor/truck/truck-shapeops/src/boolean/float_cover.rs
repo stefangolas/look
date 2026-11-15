@@ -3823,6 +3823,11 @@ fn trace_face_arcs(
     weld_coincident_arc_points(&mut out);
     weld_arc_points_onto_seeds(&mut out);
     snap_dangling_ends_onto_shared_edges(leaves, tau_in, &mut out);
+    let coplanar = if std::env::var_os("LOOK_NO_COPLANAR_TAGS").is_some() {
+        BTreeSet::new()
+    } else {
+        coplanar_face_pairs(leaves)
+    };
     insert_arc_t_junctions(&mut out);
     snap_arc_points_onto_corners(leaves, &mut out);
     if std::env::var_os("LOOK_NO_POINT_UNIFY").is_none() {
@@ -3830,7 +3835,7 @@ fn trace_face_arcs(
     }
     clamp_arc_points_onto_square(&mut out);
     share_edge_splits(leaves, &mut out);
-    drop_coincident_runs(&mut out);
+    drop_coincident_runs_with(&mut out, &coplanar);
     drop_duplicate_arcs(&mut out);
     if super::diag::on("LOOK_IDENTITY_CENSUS") {
         identity_census(leaves, tau_in, &out);
@@ -3952,7 +3957,20 @@ fn polyline_gap_uv(points: &[[f64; 2]], other: &[[f64; 2]]) -> f64 {
 /// not the retrace sag ratio.
 const COINCIDENT_RUN_RATIO: f64 = 1.0e-6;
 
+#[cfg(test)]
 fn drop_coincident_runs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    drop_coincident_runs_with(out, &BTreeSet::new());
+}
+
+/// The run gap-to-chord ratio for arcs whose partner faces are tagged
+/// coplanar: one curve marched against two coincident planes, so their
+/// polylines differ by chord sag (the retrace ratio), not only rounding.
+const COPLANAR_RUN_RATIO: f64 = INTERIOR_RETRACE_RATIO;
+
+fn drop_coincident_runs_with(
+    out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
+    coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
+) {
     let mut cut = 0u64;
     for arcs in out.values_mut() {
         let mut index = 1;
@@ -3988,7 +4006,12 @@ fn drop_coincident_runs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
                         continue;
                     }
                     let gap = polyline_gap_uv(run_b, run_a).max(polyline_gap_uv(run_a, run_b));
-                    if gap / chord > COINCIDENT_RUN_RATIO {
+                    let limit = if partners_coplanar(coplanar, a, b) {
+                        COPLANAR_RUN_RATIO
+                    } else {
+                        COINCIDENT_RUN_RATIO
+                    };
+                    if gap / chord > limit {
                         continue;
                     }
                     let piece = |range: std::ops::RangeInclusive<usize>| FaceArc {
@@ -4683,6 +4706,103 @@ fn recipe_census(leaves: &[LeafSolid]) {
     );
 }
 
+/// Planar faces of DIFFERENT leaves that lie in one plane (normals parallel
+/// to 1e-12, offsets equal to 1e-9 of the extent) with overlapping boxes:
+/// coincident by construction. The recipe census found every such pair
+/// exact or within 1 ulp, with nothing between 1e-9 and 1e-3, so this is a
+/// clean separation. Keys are sorted (face, face).
+fn coplanar_face_pairs(leaves: &[LeafSolid]) -> BTreeSet<((usize, u32), (usize, u32))> {
+    type P = [f64; 3];
+    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let mut extent = 1.0f64;
+    let mut planes: Vec<((usize, u32), P, f64, P, P, Vec<P>)> = Vec::new();
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        let vertices = leaf.boundary().vertices();
+        for v in vertices {
+            extent = extent.max(v[0].abs()).max(v[1].abs()).max(v[2].abs());
+        }
+        for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
+            let points: Vec<P> = face
+                .loop_()
+                .iter()
+                .filter_map(|&i| vertices.get(i).copied())
+                .collect();
+            if points.len() < 3 {
+                continue;
+            }
+            let mut n = [0.0f64; 3];
+            for i in 0..points.len() {
+                let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+                n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+                n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+            }
+            let len = dot(n, n).sqrt();
+            if !(len > 0.0) {
+                continue;
+            }
+            let mut n = [n[0] / len, n[1] / len, n[2] / len];
+            // Canonical orientation, so both facings share one key.
+            let flip = n
+                .iter()
+                .find(|c| c.abs() > 1.0e-9)
+                .is_some_and(|c| *c < 0.0);
+            if flip {
+                n = [-n[0], -n[1], -n[2]];
+            }
+            let d = dot(n, points[0]);
+            if !points
+                .iter()
+                .all(|p| (dot(n, *p) - d).abs() <= 1.0e-9 * extent)
+            {
+                continue;
+            }
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for p in &points {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            planes.push(((leaf_index, face_index as u32), n, d, lo, hi, points));
+        }
+    }
+    let mut buckets: BTreeMap<[i64; 4], Vec<usize>> = BTreeMap::new();
+    for (index, plane) in planes.iter().enumerate() {
+        let key = [
+            (plane.1[0] * 1.0e6).round() as i64,
+            (plane.1[1] * 1.0e6).round() as i64,
+            (plane.1[2] * 1.0e6).round() as i64,
+            (plane.2 * 1.0e3).round() as i64,
+        ];
+        buckets.entry(key).or_default().push(index);
+    }
+    let mut out = BTreeSet::new();
+    for members in buckets.values() {
+        for (position, &i) in members.iter().enumerate() {
+            for &j in &members[position + 1..] {
+                let (a, b) = (&planes[i], &planes[j]);
+                if a.0 .0 == b.0 .0 || dot(a.1, b.1) < 1.0 - 1.0e-12 {
+                    continue;
+                }
+                let pad = 1.0e-6;
+                if !(0..3).all(|k| a.3[k] <= b.4[k] + pad && b.3[k] <= a.4[k] + pad) {
+                    continue;
+                }
+                if b.5
+                    .iter()
+                    .all(|p| (dot(a.1, *p) - a.2).abs() <= 1.0e-9 * extent)
+                {
+                    out.insert((a.0.min(b.0), a.0.max(b.0)));
+                }
+            }
+        }
+    }
+    super::witness::event_by("cover", "coplanar_face_pairs", out.len() as u64); // @witness(cover.coplanar_face_pairs)
+    out
+}
+
 /// The kind of an identity, for the census.
 fn identity_kind(id: u64) -> &'static str {
     if id < LOCAL_ID_BASE {
@@ -4922,6 +5042,20 @@ fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
 /// inserted into the hit arc on every face that carries that arc (same
 /// origin), at the same segment and parameter (copies share point ids by
 /// index).
+
+/// Whether two arcs' partner faces are one plane by construction (tagged by
+/// `coplanar_face_pairs`): on their common face they are one curve.
+fn partners_coplanar(
+    coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
+    a: &FaceArc,
+    b: &FaceArc,
+) -> bool {
+    match (a.origin, b.origin) {
+        (Some((_, pa)), Some((_, pb))) => pa != pb && coplanar.contains(&(pa.min(pb), pa.max(pb))),
+        _ => false,
+    }
+}
+
 fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
     const UV_GAP: f64 = 1.0e-9;
     // (origin, segment index, parameter, id, model), found per face.
@@ -9642,6 +9776,78 @@ mod tests {
         assert_eq!(arcs[0].ids, first.ids);
         assert_eq!(arcs[1].ids, vec![r, p]);
         assert_eq!(arcs[2].ids, vec![q, s]);
+    }
+
+    fn test_box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+        let corners = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let boundary = LeafBoundary::from_parts(
+            corners.to_vec(),
+            quads
+                .iter()
+                .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("the synthetic box is closed and oriented");
+        LeafSolid::from_boundary(leaf as u64, boundary)
+    }
+
+    #[test]
+    fn faces_of_two_leaves_on_one_plane_are_tagged_coplanar() {
+        // Box 1 sits on box 0's top: its bottom face (0) lies in box 0's top
+        // plane (face 1), back to back. Box 2 floats 1e-3 above with its own
+        // extents (no shared side planes): no tag.
+        let leaves = vec![
+            test_box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            test_box_leaf(1, [0.2, 0.2, 1.0], [0.8, 0.8, 2.0]),
+            test_box_leaf(2, [0.3, 0.3, 1.001], [0.7, 0.7, 2.5]),
+        ];
+        let tags = coplanar_face_pairs(&leaves);
+        assert!(tags.contains(&((0, 1), (1, 0))));
+        assert!(!tags.iter().any(|(a, b)| a.0 == 2 || b.0 == 2));
+    }
+
+    #[test]
+    fn runs_against_coplanar_partners_merge_at_chord_sag() {
+        // Two arcs on one face against tagged coplanar partner faces differ
+        // by 1e-3 of the chord: one curve. Untagged, the same gap is two.
+        let make = || {
+            let mut first = run_arc(vec![[0.2, 0.2], [0.5, 0.2], [0.8, 0.2]], vec![1, 10, 2], 0);
+            first.origin = Some((0, (0, 5)));
+            let mut second = run_arc(
+                vec![[0.2, 0.2], [0.5, 0.2006], [0.8, 0.2]],
+                vec![1, 20, 2],
+                1,
+            );
+            second.origin = Some((1, (1, 7)));
+            let mut out = BTreeMap::new();
+            out.insert((2usize, 9u32), vec![first, second]);
+            out
+        };
+        let mut tagged = make();
+        let mut coplanar = BTreeSet::new();
+        coplanar.insert(((0usize, 5u32), (1usize, 7u32)));
+        drop_coincident_runs_with(&mut tagged, &coplanar);
+        assert_eq!(tagged[&(2, 9)].len(), 1);
+        let mut untagged = make();
+        drop_coincident_runs_with(&mut untagged, &BTreeSet::new());
+        assert_eq!(untagged[&(2, 9)].len(), 2);
     }
 
     #[test]
