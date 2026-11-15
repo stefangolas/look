@@ -148,6 +148,115 @@ fn surface_normal<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Vector3 
     surface.uder(uv[0], uv[1]).cross(surface.vder(uv[0], uv[1]))
 }
 
+/// Debug print (LOOK_MARCH_FLOOR): why the corrector fails at a march point.
+fn floor_report<S0, S1>(
+    left: &S0,
+    right: &S1,
+    tag: &str,
+    uv0: [f64; 2],
+    uv1: [f64; 2],
+    plane_point: Point3,
+    plane_normal: Vector3,
+) where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    if !crate::boolean::diag::on("LOOK_MARCH_FLOOR") {
+        return;
+    }
+    let (u0, v0) = (left.uder(uv0[0], uv0[1]), left.vder(uv0[0], uv0[1]));
+    let (u1, v1) = (right.uder(uv1[0], uv1[1]), right.vder(uv1[0], uv1[1]));
+    let (n0, n1) = (u0.cross(v0), u1.cross(v1));
+    let sine = if n0.magnitude() > 0.0 && n1.magnitude() > 0.0 {
+        n0.normalize().cross(n1.normalize()).magnitude()
+    } else {
+        f64::NAN
+    };
+    let function = move |Vector4 { x, y, z, w }| {
+        let ders0 = left.ders(1, x, y);
+        let (pt0, uder0, vder0) = (ders0[0][0], ders0[1][0], ders0[0][1]);
+        let ders1 = right.ders(1, z, w);
+        let (pt1, uder1, vder1) = (ders1[0][0], ders1[1][0], ders1[0][1]);
+        CalcOutput {
+            value: (pt0 - pt1).extend(plane_normal.dot((pt0 + pt1) / 2.0 - plane_point.to_vec())),
+            derivation: Matrix4::from_cols(
+                uder0.extend(plane_normal.dot(uder0) / 2.0),
+                vder0.extend(plane_normal.dot(vder0) / 2.0),
+                (-uder1).extend(plane_normal.dot(uder1) / 2.0),
+                (-vder1).extend(plane_normal.dot(vder1) / 2.0),
+            ),
+        }
+    };
+    let mut hint = Vector4::new(uv0[0], uv0[1], uv1[0], uv1[1]);
+    let mut trail = Vec::new();
+    for _ in 0..6 {
+        let CalcOutput { value, derivation } = function(hint);
+        let Some(inv) = truck_base::cgmath64::SquareMatrix::invert(&derivation) else {
+            trail.push(format!(
+                "degenerate det={:e}",
+                truck_base::cgmath64::SquareMatrix::determinant(&derivation)
+            ));
+            break;
+        };
+        let next = hint - inv * value;
+        trail.push(format!(
+            "|f|={:.3e} d={:.3e}",
+            value.magnitude(),
+            (next - hint).magnitude()
+        ));
+        hint = next;
+    }
+    eprintln!(
+        "MARCHFLOOR {tag} p={:?} uv0={uv0:?} uv1={uv1:?} |u0|={:.3e} |v0|={:.3e} |u1|={:.3e} |v1|={:.3e} |n0xn1|={:.3e} sin={:.3e} newton=[{}]",
+        left.subs(uv0[0], uv0[1]),
+        u0.magnitude(),
+        v0.magnitude(),
+        u1.magnitude(),
+        v1.magnitude(),
+        n0.cross(n1).magnitude(),
+        sine,
+        trail.join("; ")
+    );
+}
+
+/// The model-space residual at or below which a Newton iterate that never
+/// meets the `near2` parameter test (every component moving under 1e-12) is
+/// on the intersection to rounding: at a shallow crossing angle the
+/// ill-conditioned step amplifies 1e-13 mm of evaluation noise into ~1e-11 of
+/// parameter jitter, so the iteration sits on the curve without "converging".
+pub const NEWTON_NOISE_RESIDUAL: f64 = 1.0e-9;
+
+/// Re-runs the Newton iteration that `newton::solve` gave up on and returns
+/// the iterate with the smallest residual when that residual is at the
+/// rounding floor (`NEWTON_NOISE_RESIDUAL`); `None` otherwise (a genuinely
+/// failed or degenerate solve stays failed).
+fn noise_floor_iterate(
+    function: impl Fn(Vector4) -> CalcOutput<Vector4, Matrix4>,
+    mut hint: Vector4,
+) -> Option<Vector4> {
+    let mut best: Option<(f64, Vector4)> = None;
+    for _ in 0..=NEWTON_TRIALS {
+        let CalcOutput { value, derivation } = function(hint);
+        let size = value.magnitude();
+        if size.is_finite() && best.is_none_or(|(least, _)| size < least) {
+            best = Some((size, hint));
+        }
+        let inverse = truck_base::cgmath64::SquareMatrix::invert(&derivation)?;
+        let next = hint - inverse * value;
+        if ![next.x, next.y, next.z, next.w]
+            .iter()
+            .all(|c| c.is_finite())
+        {
+            break;
+        }
+        hint = next;
+    }
+    let (least, iterate) = best?;
+    let accepted = least <= NEWTON_NOISE_RESIDUAL;
+    crate::boolean::witness::event_if("march", "newton_noise_floor", accepted); // @witness(march.newton_noise_floor)
+    accepted.then_some(iterate)
+}
+
 /// One Newton correction of a predicted point onto the intersection. Returns
 /// the solved parameters and the larger of the surface gap and the plane
 /// constraint residual (both model units).
@@ -177,7 +286,10 @@ where
             ),
         }
     };
-    let solved = newton::solve(function, hint, NEWTON_TRIALS).ok()?;
+    let solved = match newton::solve(function, hint, NEWTON_TRIALS) {
+        Ok(solved) => solved,
+        Err(_) => noise_floor_iterate(function, hint)?,
+    };
     let Vector4 { x, y, z, w } = solved;
     let pt0 = left.subs(x, y);
     let pt1 = right.subs(z, w);
@@ -397,6 +509,15 @@ where
     let normal1 = surface_normal(right, start_uv1);
     let cross = normal0.cross(normal1);
     if !cross.magnitude().is_finite() || cross.magnitude() < SINGULAR_SIN {
+        floor_report(
+            left,
+            right,
+            "singular",
+            start_uv0,
+            start_uv1,
+            start_point0,
+            normal0,
+        );
         return MarchOutcome::refused(MarchStop::Singular, raw);
     }
     let mut tangent = cross.normalize();
@@ -407,6 +528,15 @@ where
     let hint = Vector4::new(start_uv0[0], start_uv0[1], start_uv1[0], start_uv1[1]);
     let Some((solution, start_residual)) = corrector(left, right, hint, start_plane, tangent)
     else {
+        floor_report(
+            left,
+            right,
+            "start",
+            start_uv0,
+            start_uv1,
+            start_plane,
+            tangent,
+        );
         return MarchOutcome::refused(MarchStop::StepFloor, raw);
     };
     if !start_residual.is_finite() || start_residual > tau_in {
@@ -433,6 +563,15 @@ where
             break;
         }
         if step < H_MIN {
+            floor_report(
+                left,
+                right,
+                "step",
+                uv0,
+                uv1,
+                point + tangent * H_MIN,
+                tangent,
+            );
             stop = MarchStop::StepFloor;
             break;
         }
@@ -596,6 +735,42 @@ mod tests {
     use truck_geometry::prelude::{
         BSplineSurface, Cylinder, KnotVec, NurbsSurface, Plane, SearchNearestParameter, Sphere,
     };
+
+    #[test]
+    fn a_newton_jittering_at_the_rounding_floor_is_accepted() {
+        // The iterate alternates by 1e-11 in every parameter (never meeting
+        // near2) while the residual stays at 1e-12: on the curve to rounding.
+        let flip = std::cell::Cell::new(false);
+        let jitter = |_: Vector4| {
+            flip.set(!flip.get());
+            let sign = if flip.get() { 1.0 } else { -1.0 };
+            CalcOutput {
+                value: Vector4::new(1.0e-12, 1.0e-12, 1.0e-12, 1.0e-12) * sign,
+                derivation: Matrix4::from_scale(0.1),
+            }
+        };
+        let hint = Vector4::new(0.5, 0.5, 0.5, 0.5);
+        assert!(newton::solve(jitter, hint, NEWTON_TRIALS).is_err());
+        let accepted = noise_floor_iterate(jitter, hint).expect("on the curve");
+        assert!((accepted - hint).magnitude() < 1.0e-9);
+    }
+
+    #[test]
+    fn a_newton_stuck_off_the_curve_stays_failed() {
+        let flip = std::cell::Cell::new(false);
+        let stuck = |_: Vector4| {
+            flip.set(!flip.get());
+            let sign = if flip.get() { 1.0 } else { -1.0 };
+            CalcOutput {
+                value: Vector4::new(1.0e-3, 0.0, 0.0, 0.0) * sign,
+                derivation: Matrix4::from_scale(0.1),
+            }
+        };
+        assert_eq!(
+            noise_floor_iterate(stuck, Vector4::new(0.5, 0.5, 0.5, 0.5)),
+            None
+        );
+    }
 
     fn unit_domain(uv: [f64; 2]) -> bool {
         (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])

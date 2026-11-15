@@ -1966,6 +1966,33 @@ fn unseeded_retrace(
         })
 }
 
+/// Whether an open march returns to the seed it started from while another
+/// arc of the same pair leaves that seed: the march folded back on itself
+/// (out along the other arc's curve and back), so it is no curve of its
+/// own. A transverse intersection curve through a seed cannot come back to
+/// that seed without closing (drivetrain m000 arc 10309: 49:135 x 50:33 out
+/// 0.05 mm along arc 10310 and back to seed 49:74-82).
+fn folded_retrace(
+    ordinal: usize,
+    arc: &super::float_trace::TraceArc,
+    arcs: &[super::float_trace::TraceArc],
+) -> bool {
+    let Some(seed) = arc.start else {
+        return false;
+    };
+    // A point contact (a collapsed stub, `[first, first]`) also ends on its
+    // start seed; only a march with an interior point folded.
+    if arc.closed || arc.end != Some(seed) || arc.left_points.len() < 3 {
+        return false;
+    }
+    arcs.iter().enumerate().any(|(index, other)| {
+        index != ordinal
+            && other.pair == arc.pair
+            && other.start != other.end
+            && (other.start == Some(seed) || other.end == Some(seed))
+    })
+}
+
 /// One piece of an edge-side arc, point by point.
 struct EdgeArcPiece {
     left: Vec<[f64; 2]>,
@@ -2545,6 +2572,11 @@ fn trace_face_arcs(
                 INTERIOR_RETRACE_RATIO,
             );
             arc_fate(ordinal, arc, "dropped:interior_retrace");
+            continue;
+        }
+        if folded_retrace(ordinal, arc, trace_arcs) {
+            super::witness::event_by("cover", "folded_retrace_dropped", 1); // @witness(cover.folded_retrace_dropped)
+            arc_fate(ordinal, arc, "dropped:folded_retrace");
             continue;
         }
         if let Some(ratio) = unseeded_retrace(ordinal, arc, trace_arcs) {
@@ -9347,6 +9379,77 @@ mod tests {
             point[1] -= 5.0e-2;
         }
         assert_eq!(unseeded_retrace(1, &arcs[1], &arcs), None);
+    }
+
+    /// drivetrain m000 arcs 10309 (out from seed 49:74-82 and back) and
+    /// 10310 (from seed 50:0-5 to 49:74-82), pair 49:135 x 50:33.
+    fn folded_arcs() -> Vec<super::super::float_trace::TraceArc> {
+        use super::super::float_trace::{SeedId, TraceArc};
+        let seed = |edge_leaf, edge_lo, edge_hi, other_leaf, other_face| SeedId {
+            edge_leaf,
+            edge_lo,
+            edge_hi,
+            other_leaf,
+            other_face,
+            root: 0,
+        };
+        let shared = seed(49, 74, 82, 50, 33);
+        let folded = TraceArc {
+            pair: ((49, 135), (50, 33)),
+            left_points: vec![
+                [0.18588235295256764, 0.18588235294318875],
+                [0.6943813994501604, 0.28244623136908303],
+                [0.18588235294142164, 0.18588235294142164],
+            ],
+            right_points: vec![
+                [0.050776854988404695, 0.01974581425181477],
+                [0.051406991687423416, 0.003507637597715708],
+                [0.05077685498840955, 0.01974581425181013],
+            ],
+            start: Some(shared),
+            end: Some(shared),
+            closed: false,
+            unmatched: false,
+            stop: "left_domain",
+            eta: 0.0,
+        };
+        let through = TraceArc {
+            pair: ((49, 135), (50, 33)),
+            left_points: vec![
+                [0.7923245451688042, 0.3010734526930373],
+                [0.30492871726526344, 0.20846742091541548],
+                [0.18588235294142164, 0.18588235294142164],
+            ],
+            right_points: vec![
+                [0.051543108643424936, 2.214030441185931e-14],
+                [0.05091297194440837, 0.016238176654123557],
+                [0.05077685498840955, 0.01974581425181013],
+            ],
+            start: Some(seed(50, 0, 5, 49, 135)),
+            end: Some(shared),
+            closed: false,
+            unmatched: false,
+            stop: "left_domain",
+            eta: 0.0,
+        };
+        vec![folded, through]
+    }
+
+    #[test]
+    fn a_march_folding_back_to_its_seed_is_a_retrace() {
+        let arcs = folded_arcs();
+        assert!(folded_retrace(0, &arcs[0], &arcs));
+        assert!(!folded_retrace(1, &arcs[1], &arcs));
+    }
+
+    #[test]
+    fn a_fold_alone_at_its_seed_or_a_point_contact_is_kept() {
+        let arcs = folded_arcs();
+        assert!(!folded_retrace(0, &arcs[0], &arcs[..1]));
+        let mut point = arcs.clone();
+        point[0].left_points.truncate(2);
+        point[0].right_points.truncate(2);
+        assert!(!folded_retrace(0, &point[0], &point));
     }
 
     /// A seeded arc on two faces, and an interior-start march ending at its
