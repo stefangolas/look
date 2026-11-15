@@ -5979,6 +5979,34 @@ fn canonical_cell_identity(
         // ladder measures; it is counted, never renamed here.
         super::witness::event_if("cover", "local_on_authored_edge", on_boundary);
         // @witness(cover.local_on_authored_edge)
+        // LOOK_LOCAL_TRACE=leaf:face (debug only): why a vertex has no name.
+        // A local id next to a named vertex is the "arrangement minted its own
+        // crossing" signature (corner m015: 1.6e-5 mm from seed 0x15).
+        if super::diag::face("LOOK_LOCAL_TRACE", leaf, face) {
+            let distance = |other: [f64; 3]| {
+                ((other[0] - point[0]).powi(2)
+                    + (other[1] - point[1]).powi(2)
+                    + (other[2] - point[2]).powi(2))
+                .sqrt()
+            };
+            let named = canonical
+                .values()
+                .map(|(id, at)| (*id, distance(*at)))
+                .chain(authored.iter().map(|(bits, id)| {
+                    let at = [
+                        f64::from_bits(bits[0]),
+                        f64::from_bits(bits[1]),
+                        f64::from_bits(bits[2]),
+                    ];
+                    (*id, distance(at))
+                }))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            eprintln!(
+                "LOCALID {identity:#x} face={leaf}:{face} at={point:?} on_boundary={on_boundary} dcel_vertex={} nearest_named={:?}",
+                bits_to_vertex.contains_key(&bits),
+                named.map(|(id, gap)| (format!("{id:#x}"), gap))
+            );
+        }
     }
     (identity, point)
 }

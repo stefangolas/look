@@ -561,6 +561,40 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         // copy on the lowest-indexed leaf carries it; every other copy gets
         // equal sides and is never selected.
         let coincident = coincident_leaves(fragments, fragment, *owner, leaves, &facets);
+        if super::diag::on("LOOK_R4_SIDES") {
+            if let Some(geometry) = fragments.fragments()[fragment].geometry() {
+                let face = geometry.provenance().face();
+                if super::diag::face("LOOK_R4_SIDES", *owner, face) {
+                    let sample = seed_float::fragment_sample_point(geometry);
+                    let near: Vec<(usize, f64)> = sample
+                        .map(|sample| {
+                            leaves
+                                .iter()
+                                .enumerate()
+                                .filter(|(other, _)| other != owner)
+                                .filter_map(|(other, leaf)| {
+                                    super::geomap::fan_distance_within(sample, leaf, 1.0e-2)
+                                        .map(|gap| (other, gap))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    eprintln!(
+                        "R4SIDES fragment={fragment} face={owner}:{face} sample={sample:?} near={near:?} bits={bits:?} coincident={coincident:?} edges={:?}",
+                        adjacency.get(fragment).map(|edges| edges
+                            .iter()
+                            .map(|(n, k, c, p)| format!(
+                                "{n}:{}:{:#x}-{:#x}:{p:?}:also={:#x}",
+                                k.label(),
+                                c.0,
+                                c.1,
+                                also_flips.get(&(*owner, c.0.min(c.1), c.0.max(c.1))).copied().unwrap_or(0)
+                            ))
+                            .collect::<Vec<_>>())
+                    );
+                }
+            }
+        }
         if coincident.is_empty() {
             let minus = Signature::from_bits(&bits);
             let plus = xor_signature(&minus, &incident);
