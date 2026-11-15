@@ -2449,6 +2449,16 @@ pub fn trace_operands(
                 None
             };
             if let Some(kind) = residual_kind {
+                if crate::boolean::diag::on("LOOK_RESIDUAL_XYZ") {
+                    eprintln!(
+                        "RESIDUAL {kind:?} pair={pair:?} stop={typed_stop} points={} start_model={:?} start_seed={:?} first_uv={:?}/{:?}",
+                        marched.points.len(),
+                        start.model,
+                        start.seed,
+                        left_points.first(),
+                        right_points.first()
+                    );
+                }
                 let residual = TraceResidual {
                     kind,
                     distance: Some(marched.eta),
