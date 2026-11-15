@@ -4167,8 +4167,11 @@ fn unify_coincident_shared_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
 fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
     let is_seed = |id: u64| (SHARED_ID_BASE..SHARED_ARC_BASE).contains(&id);
     // (leaf, lo, hi) sorted -> [(id, model)]
-    let mut splits: BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3], (usize, u32))>> =
-        BTreeMap::new();
+    #[allow(clippy::type_complexity)]
+    let mut splits: BTreeMap<
+        (usize, usize, usize),
+        Vec<(u64, [f64; 3], (usize, u32), Option<(usize, u32)>)>,
+    > = BTreeMap::new();
     let mut loops: BTreeMap<(usize, u32), (Vec<usize>, Vec<[f64; 2]>)> = BTreeMap::new();
     let mut loop_of = |leaf_index: usize, face: u32| -> Option<(Vec<usize>, Vec<[f64; 2]>)> {
         if let Some(found) = loops.get(&(leaf_index, face)) {
@@ -4214,7 +4217,12 @@ fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<
                 splits
                     .entry((leaf_index, a.min(b), a.max(b)))
                     .or_default()
-                    .push((id, model, (leaf_index, face)));
+                    .push((
+                        id,
+                        model,
+                        (leaf_index, face),
+                        arc.origin.map(|origin| origin.1),
+                    ));
             }
         }
     }
@@ -4222,6 +4230,7 @@ fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<
         return;
     }
     let mut added = 0u64;
+    let mut joined = 0u64;
     let mut serial = 0u64;
     for (&(leaf_index, lo, hi), points) in &splits {
         let Some(leaf) = leaves.get(leaf_index) else {
@@ -4254,7 +4263,7 @@ fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<
             } else {
                 (model_hi, model_lo)
             };
-            for (id, model, source) in points {
+            for (id, model, source, partner) in points {
                 if *source == (leaf_index, face) {
                     continue;
                 }
@@ -4293,6 +4302,27 @@ fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<
                     on_edge[0] + 1.0e-6 * cx / norm,
                     on_edge[1] + 1.0e-6 * cy / norm,
                 ];
+                // The same curve continues on this face as an arc against the
+                // same partner face: it meets the shared edge at this one
+                // point. Cut that arc where it crosses the edge and end it
+                // here, under this identity, instead of letting the
+                // arrangement mint its own crossing next to it.
+                if let Some(partner) = partner {
+                    if let Some(arcs) = out.get_mut(&(leaf_index, face)) {
+                        if join_arc_at_edge(
+                            arcs,
+                            *partner,
+                            (uv_a, uv_b),
+                            &corners,
+                            on_edge,
+                            *id,
+                            *model,
+                        ) {
+                            joined += 1;
+                            continue;
+                        }
+                    }
+                }
                 serial += 1;
                 added += 1;
                 out.entry((leaf_index, face)).or_default().push(FaceArc {
@@ -4306,6 +4336,89 @@ fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<
         }
     }
     super::witness::event_by("cover", "edge_split_shared", added); // @witness(cover.edge_split_shared)
+    super::witness::event_by("cover", "edge_split_joined", joined); // @witness(cover.edge_split_joined)
+}
+
+/// Whether `point` lies inside the closed uv polygon `corners`.
+fn inside_uv_polygon(point: [f64; 2], corners: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    let count = corners.len();
+    for i in 0..count {
+        let (a, b) = (corners[i], corners[(i + 1) % count]);
+        if (a[1] > point[1]) != (b[1] > point[1]) {
+            let x = a[0] + (point[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if point[0] < x {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// Cuts the first arc against `partner` that crosses the edge segment
+/// `edge` (uv) within `JOIN_UV` of `on_edge`, keeping the part inside the
+/// face, and ends it at `on_edge` with `id` and `model`. Returns whether an
+/// arc was cut.
+fn join_arc_at_edge(
+    arcs: &mut [FaceArc],
+    partner: (usize, u32),
+    edge: ([f64; 2], [f64; 2]),
+    corners: &[[f64; 2]],
+    on_edge: [f64; 2],
+    id: u64,
+    model: [f64; 3],
+) -> bool {
+    const JOIN_UV: f64 = 1.0e-3;
+    let (e0, e1) = edge;
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    for arc in arcs.iter_mut() {
+        if arc.origin.map(|origin| origin.1) != Some(partner) || arc.ids.contains(&id) {
+            continue;
+        }
+        let n = arc.points.len();
+        for i in 0..n.saturating_sub(1) {
+            let (p, q) = (arc.points[i], arc.points[i + 1]);
+            let r = [q[0] - p[0], q[1] - p[1]];
+            let sdir = [e1[0] - e0[0], e1[1] - e0[1]];
+            let denom = cross(r, sdir);
+            if denom.abs() < 1.0e-300 {
+                continue;
+            }
+            let w = [e0[0] - p[0], e0[1] - p[1]];
+            let t = cross(w, sdir) / denom;
+            let u = cross(w, r) / denom;
+            if !(-1.0e-9..=1.0 + 1.0e-9).contains(&t) || !(-1.0e-9..=1.0 + 1.0e-9).contains(&u) {
+                continue;
+            }
+            let hit = [p[0] + t * r[0], p[1] + t * r[1]];
+            if (hit[0] - on_edge[0]).hypot(hit[1] - on_edge[1]) > JOIN_UV {
+                continue;
+            }
+            // Keep the side whose far end lies inside the face.
+            let keep_head = inside_uv_polygon(arc.points[0], corners);
+            let keep_tail = inside_uv_polygon(arc.points[n - 1], corners);
+            if keep_head == keep_tail {
+                continue;
+            }
+            if keep_head {
+                arc.points.truncate(i + 1);
+                arc.ids.truncate(i + 1);
+                arc.canonical.truncate(i + 1);
+                arc.points.push(on_edge);
+                arc.ids.push(id);
+                arc.canonical.push(model);
+            } else {
+                arc.points.drain(..=i);
+                arc.ids.drain(..=i);
+                arc.canonical.drain(..=i);
+                arc.points.insert(0, on_edge);
+                arc.ids.insert(0, id);
+                arc.canonical.insert(0, model);
+            }
+            return true;
+        }
+    }
+    false
 }
 
 /// The parameter overshoot past the unit square that is rounding: a march
@@ -9291,6 +9404,46 @@ mod tests {
         assert_eq!(points[1], [0.3905, 1.0]);
         // A real overshoot (2e-7 > 1e-8) is not rounding and stays outside.
         assert_eq!(points[2], [-2.0e-7, 0.5]);
+    }
+
+    #[test]
+    fn an_arc_overshooting_a_shared_edge_is_cut_at_the_neighbours_end() {
+        // suspension_rear m000: arc 122 on face 348 runs past its u = 0 edge
+        // to u = -0.036; arc 121 on face 347 ends on that edge at v =
+        // 0.53657 against the same partner face 0:428.
+        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let mut arcs = vec![FaceArc {
+            points: vec![[0.15, 0.540], [0.05, 0.537], [-0.036, 0.5357]],
+            ids: vec![1, 2, 3],
+            canonical: vec![[0.0; 3]; 3],
+            partner: Some(0),
+            origin: Some((122, (0, 428))),
+        }];
+        let joined = join_arc_at_edge(
+            &mut arcs,
+            (0, 428),
+            ([0.0, 0.0], [0.0, 1.0]),
+            &corners,
+            [0.0, 0.53657],
+            0x79,
+            [1.0, 2.0, 3.0],
+        );
+        assert!(joined);
+        assert_eq!(arcs[0].ids, vec![1, 2, 0x79]);
+        assert_eq!(arcs[0].points.last(), Some(&[0.0, 0.53657]));
+        // Another partner face is never joined.
+        let mut other = arcs.clone();
+        other[0].ids = vec![1, 2, 3];
+        other[0].points[2] = [-0.036, 0.5357];
+        assert!(!join_arc_at_edge(
+            &mut other,
+            (0, 429),
+            ([0.0, 0.0], [0.0, 1.0]),
+            &corners,
+            [0.0, 0.53657],
+            0x79,
+            [1.0, 2.0, 3.0],
+        ));
     }
 
     fn run_arc(points: Vec<[f64; 2]>, ids: Vec<u64>, origin: usize) -> FaceArc {
