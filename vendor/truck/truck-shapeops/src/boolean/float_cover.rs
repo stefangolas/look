@@ -3790,6 +3790,8 @@ fn trace_face_arcs(
     if std::env::var_os("LOOK_NO_POINT_UNIFY").is_none() {
         unify_coincident_shared_points(&mut out);
     }
+    clamp_arc_points_onto_square(&mut out);
+    share_edge_splits(leaves, &mut out);
     drop_coincident_runs(&mut out);
     drop_duplicate_arcs(&mut out);
     if super::diag::on("LOOK_IDENTITY_CENSUS") {
@@ -4149,6 +4151,185 @@ fn unify_coincident_shared_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
             }
         }
     }
+}
+
+/// An authored edge is one 1-cell chain on every face of its leaf that
+/// carries it: a point that splits it on one face must split it on all.
+/// An arc end that is not a seed (a crossing the root solve missed: an
+/// unmatched march leaving its face through the edge) splits only the face
+/// it was traced on (corner_fl m009: arc 0 against 2:6 leaves face 20
+/// through edge 43-45 with no seed; face 52 keeps the edge whole). Each such
+/// end is added to every other face of the leaf on that edge as an
+/// edge-split spike carrying the same identity and model point.
+fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    let is_seed = |id: u64| (SHARED_ID_BASE..SHARED_ARC_BASE).contains(&id);
+    // (leaf, lo, hi) sorted -> [(id, model)]
+    let mut splits: BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3], (usize, u32))>> =
+        BTreeMap::new();
+    let mut loops: BTreeMap<(usize, u32), (Vec<usize>, Vec<[f64; 2]>)> = BTreeMap::new();
+    let mut loop_of = |leaf_index: usize, face: u32| -> Option<(Vec<usize>, Vec<[f64; 2]>)> {
+        if let Some(found) = loops.get(&(leaf_index, face)) {
+            return Some(found.clone());
+        }
+        let leaf = leaves.get(leaf_index)?;
+        let authored = leaf.boundary().faces().get(face as usize)?;
+        let corners = authored_loop_uv(leaf, FaceRef::new(leaf_index, face))?;
+        if corners.len() != authored.loop_().len() || corners.is_empty() {
+            return None;
+        }
+        let value = (authored.loop_().to_vec(), corners);
+        loops.insert((leaf_index, face), value.clone());
+        Some(value)
+    };
+    for (&(leaf_index, face), arcs) in out.iter() {
+        let Some((loop_, corners)) = loop_of(leaf_index, face) else {
+            continue;
+        };
+        let count = loop_.len();
+        for arc in arcs {
+            if arc.origin.is_none() {
+                continue;
+            }
+            let last = arc.ids.len().saturating_sub(1);
+            for end in [0usize, last] {
+                let (Some(&id), Some(&uv), Some(&model)) = (
+                    arc.ids.get(end),
+                    arc.points.get(end),
+                    arc.canonical.get(end),
+                ) else {
+                    continue;
+                };
+                if is_seed(id) || !super::nassemble::is_shared_identity(id) {
+                    continue;
+                }
+                let Some(segment) = (0..count).find(|&i| {
+                    point_segment_gap_uv(uv, corners[i], corners[(i + 1) % count]) <= 1.0e-9
+                }) else {
+                    continue;
+                };
+                let (a, b) = (loop_[segment], loop_[(segment + 1) % count]);
+                splits
+                    .entry((leaf_index, a.min(b), a.max(b)))
+                    .or_default()
+                    .push((id, model, (leaf_index, face)));
+            }
+        }
+    }
+    if splits.is_empty() {
+        return;
+    }
+    let mut added = 0u64;
+    let mut serial = 0u64;
+    for (&(leaf_index, lo, hi), points) in &splits {
+        let Some(leaf) = leaves.get(leaf_index) else {
+            continue;
+        };
+        let vertices = leaf.boundary().vertices();
+        let (Some(model_lo), Some(model_hi)) = (vertices.get(lo), vertices.get(hi)) else {
+            continue;
+        };
+        for (face_index, authored) in leaf.boundary().faces().iter().enumerate() {
+            let face = face_index as u32;
+            let loop_ = authored.loop_();
+            let count = loop_.len();
+            let Some(position) = (0..count).find(|&i| {
+                let (x, y) = (loop_[i], loop_[(i + 1) % count]);
+                (x == lo && y == hi) || (x == hi && y == lo)
+            }) else {
+                continue;
+            };
+            let Some((_, corners)) = loop_of(leaf_index, face) else {
+                continue;
+            };
+            let (from_vertex, uv_a, uv_b) = (
+                loop_[position],
+                corners[position],
+                corners[(position + 1) % count],
+            );
+            let (start, finish) = if from_vertex == lo {
+                (model_lo, model_hi)
+            } else {
+                (model_hi, model_lo)
+            };
+            for (id, model, source) in points {
+                if *source == (leaf_index, face) {
+                    continue;
+                }
+                let carries = out
+                    .get(&(leaf_index, face))
+                    .is_some_and(|arcs| arcs.iter().any(|arc| arc.ids.contains(id)));
+                if carries {
+                    continue;
+                }
+                let d = |p: &[f64; 3], q: &[f64; 3]| {
+                    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+                };
+                let (to_start, to_finish) = (d(model, start), d(model, finish));
+                if !(to_start + to_finish > 0.0) {
+                    continue;
+                }
+                let t = to_start / (to_start + to_finish);
+                if t <= 1.0e-9 || t >= 1.0 - 1.0e-9 {
+                    continue;
+                }
+                let on_edge = [
+                    uv_a[0] + t * (uv_b[0] - uv_a[0]),
+                    uv_a[1] + t * (uv_b[1] - uv_a[1]),
+                ];
+                let n = corners.len() as f64;
+                let centroid = [
+                    corners.iter().map(|p| p[0]).sum::<f64>() / n,
+                    corners.iter().map(|p| p[1]).sum::<f64>() / n,
+                ];
+                let (cx, cy) = (centroid[0] - on_edge[0], centroid[1] - on_edge[1]);
+                let norm = (cx * cx + cy * cy).sqrt();
+                if !(norm > 0.0) {
+                    continue;
+                }
+                let inward = [
+                    on_edge[0] + 1.0e-6 * cx / norm,
+                    on_edge[1] + 1.0e-6 * cy / norm,
+                ];
+                serial += 1;
+                added += 1;
+                out.entry((leaf_index, face)).or_default().push(FaceArc {
+                    points: vec![on_edge, inward],
+                    ids: vec![*id, shared_arc_identity(0x00e8_0000 + serial, 0)],
+                    canonical: vec![*model, *model],
+                    partner: None,
+                    origin: None,
+                });
+            }
+        }
+    }
+    super::witness::event_by("cover", "edge_split_shared", added); // @witness(cover.edge_split_shared)
+}
+
+/// The parameter overshoot past the unit square that is rounding: a march
+/// clipped onto a face side lands a few ulps to 1e-9 outside it (corner_fl
+/// m009 arc 0 on face 2:6 ends at v = 1 + 1e-9); left outside, the
+/// arrangement drops the point's identity (a local fallback id) on that
+/// face only.
+const ARC_UV_OVERSHOOT: f64 = 1.0e-8;
+
+/// Places every arc point within `ARC_UV_OVERSHOOT` outside the unit square
+/// on its boundary, on every face.
+fn clamp_arc_points_onto_square(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    let mut clamped = 0u64;
+    for arcs in out.values_mut() {
+        for arc in arcs.iter_mut() {
+            for point in arc.points.iter_mut() {
+                for value in point.iter_mut() {
+                    let over = (-*value).max(*value - 1.0);
+                    if over > 0.0 && over <= ARC_UV_OVERSHOOT {
+                        *value = value.clamp(0.0, 1.0);
+                        clamped += 1;
+                    }
+                }
+            }
+        }
+    }
+    super::witness::event_by("cover", "arc_uv_clamped_onto_square", clamped); // @witness(cover.arc_uv_clamped_onto_square)
 }
 
 /// The kind of an identity, for the census.
@@ -8936,6 +9117,25 @@ mod tests {
             &mut SeedConformity::default(),
         );
         assert_ne!(ids.get(&a.id), ids.get(&b.id));
+    }
+
+    #[test]
+    fn an_arc_point_rounded_just_past_the_square_lands_on_it() {
+        // corner_fl m009 arc 0 on face 2:6 ends at v = 1 + 1e-9.
+        let mut out = BTreeMap::new();
+        out.insert(
+            (2usize, 6u32),
+            vec![run_arc(
+                vec![[0.39, 0.5], [0.3905, 1.0000000009999954], [-2.0e-7, 0.5]],
+                vec![1, 2, 3],
+                0,
+            )],
+        );
+        clamp_arc_points_onto_square(&mut out);
+        let points = &out[&(2, 6)][0].points;
+        assert_eq!(points[1], [0.3905, 1.0]);
+        // A real overshoot (2e-7 > 1e-8) is not rounding and stays outside.
+        assert_eq!(points[2], [-2.0e-7, 0.5]);
     }
 
     fn run_arc(points: Vec<[f64; 2]>, ids: Vec<u64>, origin: usize) -> FaceArc {
