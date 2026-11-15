@@ -52,11 +52,22 @@ pub(crate) fn choose_seed(
     other: Option<&LeafSolid>,
     owner: usize,
     component_no: usize,
+    owner_leaf: Option<&LeafSolid>,
+    other_index: usize,
 ) -> Option<(usize, bool, bool)> {
     if let Some(fragment) = chosen {
         return Some((fragment, false, true));
     }
-    let seed = component_seed(component, fragments, other?)?;
+    let seed = component_seed(component, fragments, other?).or_else(|| {
+        on_boundary_seed(
+            component,
+            fragments,
+            other?,
+            owner_leaf?,
+            owner,
+            other_index,
+        )
+    })?;
     eprintln!(
         "G-3A R4 float_seed: leaf={owner} component={component_no} fragment={} sample={:?} answer={} attempts={} rejected={} grade=FloatDecided",
         seed.fragment, seed.sample, seed.inside, seed.attempts, seed.rejected
@@ -103,10 +114,135 @@ pub(crate) fn component_seed(
                 rejected,
             });
         }
+        if crate::boolean::diag::on("LOOK_SEED_FAIL") {
+            let face = fragments
+                .get(fragment)
+                .and_then(|item| item.geometry())
+                .map(|geometry| (geometry.provenance().leaf(), geometry.provenance().face()));
+            eprintln!(
+                "SEEDFAIL fragment={fragment} face={face:?} sample={sample:?} answer={answer:?} rays={rays:?} candidates_left={}",
+                component.len()
+            );
+        }
         witness::event_by("r4.float_seed", "votes_rejected", votes_rejected as u64);
         // @witness(r4.float_seed)
     }
     None
+}
+
+/// The relative offset (of the other leaf's extent) at which a sample lying
+/// on the other leaf's boundary is classified: far outside the
+/// `BOUNDARY_BAND` (1e-9), far inside any feature of the parts.
+const ON_BOUNDARY_OFFSET: f64 = 1.0e-6;
+
+/// The seed of a component whose every sample lies ON the other leaf's
+/// boundary (coincident surfaces: drivetrain m014 leaf 3 component 3 on leaf
+/// 2, all three rays inside the band). Decided by `on_boundary_inside`.
+/// `FloatDecided`.
+fn on_boundary_seed(
+    component: &[usize],
+    fragments: &Fragments,
+    other: &LeafSolid,
+    owner_leaf: &LeafSolid,
+    owner: usize,
+    other_index: usize,
+) -> Option<FloatSeed> {
+    let extent = leaf_extent(std::slice::from_ref(other));
+    let band = BOUNDARY_BAND * extent;
+    let delta = ON_BOUNDARY_OFFSET * extent;
+    let mut tried = 0usize;
+    for &fragment in component {
+        if tried >= MAX_FLOAT_SEED_TRIALS {
+            break;
+        }
+        let Some(geometry) = fragments.get(fragment).and_then(|item| item.geometry()) else {
+            continue;
+        };
+        let Some(sample) = fragment_sample_point(geometry) else {
+            continue;
+        };
+        if fan_distance_within(sample, other, band).is_none() {
+            continue;
+        }
+        tried += 1;
+        let Some(outer) = geometry.loops().first() else {
+            continue;
+        };
+        // Newell normal of the outer sub-loop.
+        let mut normal = [0.0f64; 3];
+        for (position, &index) in outer.iter().enumerate() {
+            let next = outer[(position + 1) % outer.len()];
+            let (Some(a), Some(b)) = (
+                geometry.vertices().get(index),
+                geometry.vertices().get(next),
+            ) else {
+                continue;
+            };
+            normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+            normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+            normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+        }
+        let length = (normal[0].powi(2) + normal[1].powi(2) + normal[2].powi(2)).sqrt();
+        if !(length > 0.0) {
+            continue;
+        }
+        let unit = [normal[0] / length, normal[1] / length, normal[2] / length];
+
+        if let Some((inside, probe)) =
+            on_boundary_inside(sample, unit, delta, owner_leaf, owner, other, other_index)
+        {
+            witness::event("r4.float_seed", "on_boundary_accepted"); // @witness(r4.float_seed)
+            return Some(FloatSeed {
+                fragment,
+                sample: probe,
+                inside,
+                attempts: tried,
+                rejected: tried - 1,
+            });
+        }
+    }
+    None
+}
+
+/// Membership of a sample lying on `other`'s boundary, by simulation of
+/// simplicity: every leaf grown by an infinitesimal proportional to its
+/// index (plus one). The sample is stepped `delta` to the outside of its
+/// own leaf (the side of `normal` that `owner_leaf` does not contain).
+/// - That point inside `other`: the faces are back to back (other's interior
+///   lies on this face's outer side), so the face is inside the grown other.
+///   A union drops both copies.
+/// - That point outside `other`: the faces face the same way (or only touch).
+///   The face is inside the grown other exactly when `owner < other_index`,
+///   so a union keeps one copy and an intersection keeps one copy.
+/// Returns `(inside, probe point)`, or `None` when a probe is undecided.
+fn on_boundary_inside(
+    sample: Point,
+    normal: [f64; 3],
+    delta: f64,
+    owner_leaf: &LeafSolid,
+    owner: usize,
+    other: &LeafSolid,
+    other_index: usize,
+) -> Option<(bool, Point)> {
+    let at = |sign: f64| {
+        [
+            sample[0] + sign * delta * normal[0],
+            sample[1] + sign * delta * normal[1],
+            sample[2] + sign * delta * normal[2],
+        ]
+    };
+    let decided = |point: Point, leaf: &LeafSolid| -> Option<bool> {
+        let (answer, rays) = point_in_solid(point, leaf);
+        answer.filter(|_| rays.iter().all(Option::is_some))
+    };
+    let outward = match (decided(at(1.0), owner_leaf), decided(at(-1.0), owner_leaf)) {
+        (Some(false), Some(true)) => 1.0,
+        (Some(true), Some(false)) => -1.0,
+        _ => return None,
+    };
+    let probe = at(outward);
+    let back_to_back = decided(probe, other)?;
+    Some((back_to_back || owner < other_index, probe))
 }
 
 /// The three-axis ray membership R4 reports beside its box seed.
@@ -254,4 +390,68 @@ pub(crate) fn boundary_extent(boundary: &LeafBoundary) -> f64 {
         }
     }
     squared.sqrt().max(1.0)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod on_boundary_tests {
+    use super::*;
+    use crate::boolean::nary::CarrierClass;
+
+    fn box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+        let corners = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let boundary = LeafBoundary::from_parts(
+            corners.to_vec(),
+            quads
+                .iter()
+                .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("the synthetic box is closed and oriented");
+        LeafSolid::from_boundary(leaf as u64, boundary)
+    }
+
+    #[test]
+    fn same_facing_coincident_faces_keep_one_copy() {
+        // Boxes 0 and 1 share the bottom plane z = 0 (same outward -z).
+        let a = box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        let b = box_leaf(1, [0.25, 0.25, 0.0], [0.75, 0.75, 2.0]);
+        let sample = [0.5, 0.5, 0.0];
+        let (a_in_b, _) =
+            on_boundary_inside(sample, [0.0, 0.0, 1.0], 1.0e-6, &a, 0, &b, 1).unwrap();
+        let (b_in_a, _) =
+            on_boundary_inside(sample, [0.0, 0.0, 1.0], 1.0e-6, &b, 1, &a, 0).unwrap();
+        // Exactly one copy is outside the other (kept by a union).
+        assert_ne!(a_in_b, b_in_a);
+    }
+
+    #[test]
+    fn back_to_back_coincident_faces_both_drop_from_a_union() {
+        // Box 1 sits on box 0's top face z = 1.
+        let a = box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        let b = box_leaf(1, [0.25, 0.25, 1.0], [0.75, 0.75, 2.0]);
+        let sample = [0.5, 0.5, 1.0];
+        let (a_in_b, _) =
+            on_boundary_inside(sample, [0.0, 0.0, -1.0], 1.0e-6, &a, 0, &b, 1).unwrap();
+        let (b_in_a, _) =
+            on_boundary_inside(sample, [0.0, 0.0, 1.0], 1.0e-6, &b, 1, &a, 0).unwrap();
+        assert!(a_in_b && b_in_a);
+    }
 }

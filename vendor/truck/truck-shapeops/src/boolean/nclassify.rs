@@ -150,6 +150,8 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 leaves.get(other),
                 owner,
                 component_no,
+                leaves.get(owner),
+                other,
             ) else {
                 return Err(seed_uncertified(
                     first,
