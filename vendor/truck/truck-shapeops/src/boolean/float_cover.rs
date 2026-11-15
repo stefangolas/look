@@ -1916,8 +1916,10 @@ fn interior_retrace(
         }
         let left = chord_ratio(&arc.left_points, &anchored.left_points);
         let right = chord_ratio(&arc.right_points, &anchored.right_points);
+        // One curve when the polylines coincide on either face (see
+        // `unmatched_retrace`; sidepod m000 arcs 1096/1098 repeat arc 1092).
         if let (Some(left), Some(right)) = (left, right) {
-            let ratio = left.max(right);
+            let ratio = left.min(right);
             if ratio <= INTERIOR_RETRACE_RATIO {
                 return Some(ratio);
             }
@@ -2106,8 +2108,14 @@ fn unmatched_retrace(
         };
         let left = tail_chord_ratio(&arc.left_points, &anchored.left_points, far_is_first);
         let right = tail_chord_ratio(&arc.right_points, &anchored.right_points, far_is_first);
+        // Both marches lie on the same pair's intersection, and a face's
+        // (u, v) is one model point: polylines that coincide on either face
+        // are one curve. The other face can disagree by more where the curve
+        // is ill-conditioned there (sidepod m000: leaf 1 face 1349 x leaf 15
+        // face 138, a hook on face 1349 with ratio 6e-2 while face 138 agrees
+        // to 7e-5). The overshoot tail must still pass on both faces.
         if let (Some(left), Some(right)) = (left, right) {
-            let ratio = left.max(right);
+            let ratio = left.min(right);
             if ratio <= INTERIOR_RETRACE_RATIO {
                 return Some(ratio);
             }
@@ -9139,6 +9147,56 @@ mod tests {
             point[1] -= 5.0e-2;
         }
         assert_eq!(unseeded_retrace(1, &arcs[1], &arcs), None);
+    }
+
+    /// A seeded arc on two faces, and an interior-start march ending at its
+    /// end seed whose left polyline is shifted off it by `left` and right by
+    /// `right` (in v, against segments 0.1 long).
+    fn interior_retrace_pair(left: f64, right: f64) -> Vec<super::super::float_trace::TraceArc> {
+        use super::super::float_trace::{SeedId, TraceArc};
+        let seed = |edge_lo| SeedId {
+            edge_leaf: 0,
+            edge_lo,
+            edge_hi: edge_lo + 1,
+            other_leaf: 1,
+            other_face: 2,
+            root: 0,
+        };
+        let line = |from: usize, shift: f64| -> Vec<[f64; 2]> {
+            (from..=10).map(|i| [0.1 * i as f64, 0.5 + shift]).collect()
+        };
+        let arc = |left_points, right_points, start, end| TraceArc {
+            pair: ((0, 1), (1, 2)),
+            left_points,
+            right_points,
+            start,
+            end,
+            closed: false,
+            unmatched: false,
+            stop: "left_domain",
+            eta: 0.0,
+        };
+        vec![
+            arc(line(0, 0.0), line(0, 0.0), Some(seed(1)), Some(seed(3))),
+            arc(line(4, left), line(4, right), None, Some(seed(3))),
+        ]
+    }
+
+    #[test]
+    fn an_interior_retrace_on_one_face_is_one_curve() {
+        let arcs = interior_retrace_pair(2.0e-2, 0.0);
+        let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+        assert!(
+            interior_retrace(1, &arcs[1], &arcs, &anchors).is_some(),
+            "coincident on the right face: the same curve, dropped"
+        );
+        let arcs = interior_retrace_pair(2.0e-2, 2.0e-2);
+        let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+        assert_eq!(
+            interior_retrace(1, &arcs[1], &arcs, &anchors),
+            None,
+            "off on both faces: a different curve, kept"
+        );
     }
 
     #[test]
