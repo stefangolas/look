@@ -154,7 +154,10 @@ const DEGENERATE_CHART_NUDGE: f64 = 1.0e-6;
 /// `uv` moved `DEGENERATE_CHART_NUDGE` toward the centre of the unit chart
 /// in each coordinate when the derivatives of `surface` are parallel there;
 /// `None` at a regular point.
-fn degenerate_chart_nudge<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Option<[f64; 2]> {
+pub(crate) fn degenerate_chart_nudge<S: ParametricSurface3D>(
+    surface: &S,
+    uv: [f64; 2],
+) -> Option<[f64; 2]> {
     let (u, v) = (surface.uder(uv[0], uv[1]), surface.vder(uv[0], uv[1]));
     let scale = u.magnitude() * v.magnitude();
     if !(scale > 0.0) || !(u.cross(v).magnitude() <= DEGENERATE_CHART_SIN * scale) {

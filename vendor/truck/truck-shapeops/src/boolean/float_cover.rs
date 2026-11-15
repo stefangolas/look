@@ -3484,21 +3484,44 @@ fn trace_face_arcs(
                 continue;
             };
             use truck_geometry::prelude::SearchNearestParameter;
-            let Some((u, v)) = surface.search_nearest_parameter(
-                Point3::new(model[0], model[1], model[2]),
-                None,
-                20,
-            ) else {
-                continue;
-            };
-            // The point on the edge's uv segment nearest the projection, and
-            // a step one millionth toward the loop's uv centroid.
             let (dx, dy) = (uv_b[0] - uv_a[0], uv_b[1] - uv_a[1]);
             let length2 = dx * dx + dy * dy;
             if !(length2 > 0.0) {
                 continue;
             }
-            let t = (((u - uv_a[0]) * dx + (v - uv_a[1]) * dy) / length2).clamp(0.0, 1.0);
+            // The point on the edge's uv segment nearest the projection, and
+            // a step one millionth toward the loop's uv centroid. When the
+            // projection fails (a degenerate chart near a collinear corner:
+            // airbox cap face 0:421), the point's position along the edge
+            // between its two authored vertices stands in for it.
+            let t = match surface.search_nearest_parameter(
+                Point3::new(model[0], model[1], model[2]),
+                None,
+                20,
+            ) {
+                Some((u, v)) => {
+                    (((u - uv_a[0]) * dx + (v - uv_a[1]) * dy) / length2).clamp(0.0, 1.0)
+                }
+                None => {
+                    let vertices = leaf.boundary().vertices();
+                    let (Some(start), Some(finish)) = (
+                        vertices.get(loop_[position]),
+                        vertices.get(loop_[(position + 1) % count]),
+                    ) else {
+                        continue;
+                    };
+                    let d = |p: &[f64; 3], q: &[f64; 3]| {
+                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
+                            .sqrt()
+                    };
+                    let (to_start, to_finish) = (d(&model, start), d(&model, finish));
+                    if !(to_start + to_finish > 0.0) {
+                        continue;
+                    }
+                    super::witness::event("cover", "border_split_by_edge_length"); // @witness(cover.border_split_by_edge_length)
+                    to_start / (to_start + to_finish)
+                }
+            };
             if t <= 1.0e-9 || t >= 1.0 - 1.0e-9 {
                 continue;
             }
@@ -4002,6 +4025,10 @@ fn drop_coincident_runs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
 /// it is a second vertex joined to the corner by a zero-length edge on this
 /// face only (drivetrain m035: seed 0x23 at vertex 0x33 split face 50's edge
 /// 32-33, face 14 did not). Identities are not rewritten.
+/// The corner snap at a degenerate chart corner: the hint nudge (1e-6 uv)
+/// times a derivative of up to ~20 mm per unit uv.
+const DEGENERATE_CORNER_SNAP: f64 = 2.0e-5;
+
 fn snap_arc_points_onto_corners(
     leaves: &[LeafSolid],
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
@@ -4024,6 +4051,24 @@ fn snap_arc_points_onto_corners(
             .zip(&corners_uv)
             .filter_map(|(&vertex, uv)| vertices.get(vertex).map(|model| (*uv, *model)))
             .collect();
+        // Corners where the face's chart is degenerate (parallel derivatives:
+        // a quad with three collinear corners). There a point is evaluated
+        // with the hint moved DEGENERATE_CHART_NUDGE into the patch, so its
+        // rounding error is that nudge times the derivative size, above
+        // SAME_POINT_ACROSS_LEAVES (airbox cap face 0:415: an edge point
+        // 1.2e-6 mm from vertex 0x9).
+        let degenerate_corners: BTreeSet<(u64, u64)> =
+            match face_surface(leaf, FaceRef::new(leaf_index, face)) {
+                Ok(face_surface) => corners
+                    .iter()
+                    .filter(|(uv, _)| {
+                        super::float_march::degenerate_chart_nudge(&face_surface.surface, *uv)
+                            .is_some()
+                    })
+                    .map(|(uv, _)| (uv[0].to_bits(), uv[1].to_bits()))
+                    .collect(),
+                Err(_) => BTreeSet::new(),
+            };
         for arc in arcs.iter_mut() {
             for index in 0..arc.points.len() {
                 let Some(model) = arc.canonical.get(index).copied() else {
@@ -4034,9 +4079,13 @@ fn snap_arc_points_onto_corners(
                         + (model[1] - corner[1]).powi(2)
                         + (model[2] - corner[2]).powi(2))
                     .sqrt();
-                    if gap <= SAME_POINT_ACROSS_LEAVES
-                        && (arc.points[index] != *uv || model != *corner)
+                    let limit = if degenerate_corners.contains(&(uv[0].to_bits(), uv[1].to_bits()))
                     {
+                        DEGENERATE_CORNER_SNAP
+                    } else {
+                        SAME_POINT_ACROSS_LEAVES
+                    };
+                    if gap <= limit && (arc.points[index] != *uv || model != *corner) {
                         arc.points[index] = *uv;
                         arc.canonical[index] = *corner;
                         snapped += 1;
