@@ -1966,6 +1966,47 @@ fn unseeded_retrace(
         })
 }
 
+/// The largest uv displacement from its start seed at which a march that
+/// stopped without reaching a seed is a stub (one rounding-sized step, 1e-9
+/// in corner_fl m007, before leaving the partner face at that same seed).
+const STUB_MARCH_UV: f64 = 1.0e-8;
+
+/// A march from a seed that stops at no seed after moving less than
+/// [`STUB_MARCH_UV`] on both faces is a point contact at that seed: the curve
+/// leaves the partner face there (the seed is a corner of it). As a march it
+/// ends at a new arc point 3e-8 mm from the seed, which becomes a one-face
+/// chord splitting the edge at a phantom point (corner_fl m007 arcs 4146,
+/// 4171, 4429). It becomes a point arc at the seed (end = start, both points
+/// the start), which the point-contact rule handles.
+fn collapse_stub_marches(arcs: &mut [super::float_trace::TraceArc]) {
+    for arc in arcs.iter_mut() {
+        if arc.closed || arc.end.is_some() || arc.start.is_none() {
+            continue;
+        }
+        let stub = |points: &[[f64; 2]]| {
+            points.first().is_some_and(|first| {
+                points.iter().all(|point| {
+                    (point[0] - first[0]).abs() <= STUB_MARCH_UV
+                        && (point[1] - first[1]).abs() <= STUB_MARCH_UV
+                })
+            })
+        };
+        if !stub(&arc.left_points) || !stub(&arc.right_points) {
+            continue;
+        }
+        let (Some(&left), Some(&right)) = (arc.left_points.first(), arc.right_points.first())
+        else {
+            continue;
+        };
+        arc.left_points = vec![left, left];
+        arc.right_points = vec![right, right];
+        arc.end = arc.start;
+        arc.unmatched = false;
+        arc.stop = "stub_point_contact";
+        super::witness::event("cover", "stub_march_point_contact"); // @witness(cover.stub_march_point_contact)
+    }
+}
+
 /// Truncates an unmatched march at the first seed of its own pair that it
 /// passes. Both marches of one curve can miss the far seed: the partner
 /// domain exit at an edge-edge crossing is not detected, so each runs on to
@@ -2236,7 +2277,8 @@ fn trace_face_arcs(
         &mut corner_cache,
         conformity,
     );
-    let truncated = truncate_unmatched_at_seeds(&trace.arcs, &trace.seeds);
+    let mut truncated = truncate_unmatched_at_seeds(&trace.arcs, &trace.seeds);
+    collapse_stub_marches(&mut truncated);
     let trace_arcs: &[super::float_trace::TraceArc] = &truncated;
     let anchors = super::sliver_cell::seeded_anchors(trace_arcs);
     let mut kept_by_endpoints: BTreeMap<
@@ -9197,6 +9239,43 @@ mod tests {
             None,
             "off on both faces: a different curve, kept"
         );
+    }
+
+    #[test]
+    fn a_rounding_sized_march_from_a_seed_is_a_point_contact() {
+        use super::super::float_trace::{SeedId, TraceArc};
+        // corner_fl m007 arc 4429 (LOOK_ARC_DUMP): one 1e-9 step from the
+        // seed, then off the partner face at that seed's corner.
+        let start = SeedId {
+            edge_leaf: 0,
+            edge_lo: 4,
+            edge_hi: 5,
+            other_leaf: 2,
+            other_face: 32,
+            root: 0,
+        };
+        let stub = TraceArc {
+            pair: ((0, 159), (2, 32)),
+            left_points: vec![
+                [1.0, 0.3151515151515116],
+                [0.9999999989999999, 0.3151515150692993],
+            ],
+            right_points: vec![[1.1710687125407416e-13, 5.551115123125783e-17], [0.0, 0.0]],
+            start: Some(start),
+            end: None,
+            closed: false,
+            unmatched: true,
+            stop: "partner_domain",
+            eta: 0.0,
+        };
+        let mut long = stub.clone();
+        long.left_points[1][0] -= 1.0e-3;
+        let mut arcs = vec![stub, long];
+        collapse_stub_marches(&mut arcs);
+        assert_eq!(arcs[0].end, Some(start));
+        assert!(!arcs[0].unmatched);
+        assert_eq!(arcs[0].left_points[0], arcs[0].left_points[1]);
+        assert_eq!(arcs[1].end, None, "a real step is a march, not a point");
     }
 
     #[test]
