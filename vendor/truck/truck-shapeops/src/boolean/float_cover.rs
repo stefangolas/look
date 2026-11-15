@@ -3797,6 +3797,9 @@ fn trace_face_arcs(
     if super::diag::on("LOOK_IDENTITY_CENSUS") {
         identity_census(leaves, tau_in, &out);
     }
+    if super::diag::on("LOOK_RECIPE_CENSUS") {
+        recipe_census(leaves);
+    }
     if super::diag::on("LOOK_FACE_ARCS") {
         // LOOK_FACE_ARCS_FULL=1 adds every point, identity and model point.
         let full = super::diag::on("LOOK_FACE_ARCS_FULL");
@@ -4330,6 +4333,158 @@ fn clamp_arc_points_onto_square(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) 
         }
     }
     super::witness::event_by("cover", "arc_uv_clamped_onto_square", clamped); // @witness(cover.arc_uv_clamped_onto_square)
+}
+
+/// LOOK_RECIPE_CENSUS (debug only, decides nothing): coincidences between
+/// input leaves as R1 built them. Planar faces of different leaves on one
+/// plane (normals parallel, offsets equal) with overlapping boxes, bucketed
+/// by the largest distance of one face's vertices to the other's plane;
+/// identical leaves; and authored vertices of one leaf lying on a planar
+/// face plane of another inside its box. Prints RECIPECOPLANAR,
+/// RECIPEDUP and RECIPEVERTEX lines and one RECIPECENSUS summary.
+fn recipe_census(leaves: &[LeafSolid]) {
+    type P = [f64; 3];
+    let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    // (leaf, face, unit normal, offset, bbox lo, bbox hi, vertices)
+    let mut planes: Vec<(usize, u32, P, f64, P, P, Vec<P>)> = Vec::new();
+    let mut extent = 0.0f64;
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        let boundary = leaf.boundary();
+        let vertices = boundary.vertices();
+        for v in vertices {
+            extent = extent.max(v[0].abs()).max(v[1].abs()).max(v[2].abs());
+        }
+        for (face_index, face) in boundary.faces().iter().enumerate() {
+            let points: Vec<P> = face
+                .loop_()
+                .iter()
+                .filter_map(|&i| vertices.get(i).copied())
+                .collect();
+            if points.len() < 3 {
+                continue;
+            }
+            let mut n = [0.0f64; 3];
+            for i in 0..points.len() {
+                let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+                n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+                n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+            }
+            let len = dot(n, n).sqrt();
+            if !(len > 0.0) {
+                continue;
+            }
+            let n = [n[0] / len, n[1] / len, n[2] / len];
+            let d = dot(n, points[0]);
+            let flat = points
+                .iter()
+                .all(|p| (dot(n, *p) - d).abs() <= 1.0e-9 * extent.max(1.0));
+            if !flat {
+                continue;
+            }
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for p in &points {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            planes.push((leaf_index, face_index as u32, n, d, lo, hi, points));
+        }
+    }
+    let overlap = |alo: P, ahi: P, blo: P, bhi: P, pad: f64| {
+        (0..3).all(|k| alo[k] <= bhi[k] + pad && blo[k] <= ahi[k] + pad)
+    };
+    let mut buckets = [0usize; 6]; // 0, <1e-12, <1e-9, <1e-6, <1e-3, (unused)
+    let mut shown = 0usize;
+    for i in 0..planes.len() {
+        for j in i + 1..planes.len() {
+            let (a, b) = (&planes[i], &planes[j]);
+            if a.0 == b.0 {
+                continue;
+            }
+            let c = dot(a.2, b.2);
+            if c.abs() < 1.0 - 1.0e-12 {
+                continue;
+            }
+            if !overlap(a.4, a.5, b.4, b.5, 1.0e-6) {
+                continue;
+            }
+            let residual =
+                b.6.iter()
+                    .map(|p| (dot(a.2, *p) - a.3).abs())
+                    .fold(0.0, f64::max);
+            if residual > 1.0e-3 {
+                continue;
+            }
+            let bucket = if residual == 0.0 {
+                0
+            } else if residual < 1.0e-12 {
+                1
+            } else if residual < 1.0e-9 {
+                2
+            } else if residual < 1.0e-6 {
+                3
+            } else {
+                4
+            };
+            buckets[bucket] += 1;
+            if shown < 400 {
+                shown += 1;
+                eprintln!(
+                    "RECIPECOPLANAR {}:{} {}:{} facing={} residual={residual:e}",
+                    a.0,
+                    a.1,
+                    b.0,
+                    b.1,
+                    if c > 0.0 { "same" } else { "opposite" }
+                );
+            }
+        }
+    }
+    let mut duplicates = 0usize;
+    for i in 0..leaves.len() {
+        for j in i + 1..leaves.len() {
+            if leaves[i].boundary().vertices() == leaves[j].boundary().vertices() {
+                duplicates += 1;
+                eprintln!("RECIPEDUP {i} {j}");
+            }
+        }
+    }
+    let mut on_plane = 0usize;
+    let mut vertex_shown = 0usize;
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        for (vertex_index, v) in leaf.boundary().vertices().iter().enumerate() {
+            for plane in &planes {
+                if plane.0 == leaf_index || !overlap(*v, *v, plane.4, plane.5, 1.0e-6) {
+                    continue;
+                }
+                let gap = (dot(plane.2, *v) - plane.3).abs();
+                if gap <= 1.0e-6 {
+                    on_plane += 1;
+                    if vertex_shown < 200 {
+                        vertex_shown += 1;
+                        eprintln!(
+                            "RECIPEVERTEX {leaf_index}:v{vertex_index} on {}:{} gap={gap:e}",
+                            plane.0, plane.1
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let _ = sub;
+    eprintln!(
+        "RECIPECENSUS planar_faces={} coplanar_pairs exact={} <1e-12={} <1e-9={} <1e-6={} <1e-3={} duplicate_leaves={duplicates} vertices_on_other_planes={on_plane}",
+        planes.len(),
+        buckets[0],
+        buckets[1],
+        buckets[2],
+        buckets[3],
+        buckets[4]
+    );
 }
 
 /// The kind of an identity, for the census.
