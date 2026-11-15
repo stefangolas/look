@@ -373,7 +373,7 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                 forward
             );
             *bins.entry(bin).or_default() += 1;
-            if shown < 12 {
+            if shown < super::diag::limit("LOOK_ASSEMBLY_SHOW", 12) {
                 shown += 1;
                 let faces_desc: Vec<String> = list
                     .iter()

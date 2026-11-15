@@ -388,13 +388,13 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     continue;
                 }
                 let (answer, rays) = seed_float::point_in_solid(sample, leaf);
-                if let Ok(wanted) = std::env::var("LOOK_R4_FACE") {
+                if super::diag::on("LOOK_R4_FACE") {
                     let face = fragments.fragments()[fragment].geometry().map(|geometry| {
                         (geometry.provenance().leaf(), geometry.provenance().face())
                     });
-                    if face
-                        .is_some_and(|(leaf_no, face_no)| wanted == format!("{leaf_no}:{face_no}"))
-                    {
+                    if face.is_some_and(|(leaf_no, face_no)| {
+                        super::diag::face("LOOK_R4_FACE", leaf_no, face_no)
+                    }) {
                         eprintln!(
                             "R4FACE fragment={fragment} face={face:?} vs leaf {other}: sample={sample:?} rays={rays:?} answer={answer:?} propagated={:?}",
                             labels[fragment][other]

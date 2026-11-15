@@ -2283,8 +2283,23 @@ fn trace_face_arcs(
     let on_border = |face: (usize, u32), points: &[[f64; 2]]| {
         square_side(points).is_some() || border_run(face, points).is_some()
     };
+    // LOOK_ARC_DUMP=<ordinals or leaf:face list>: every selected trace arc
+    // with its seeds, stop reason and points, and its fate here (which
+    // rule dropped it, or where it went).
+    let arc_fate = |ordinal: usize, arc: &super::float_trace::TraceArc, fate: &str| {
+        if super::diag::number("LOOK_ARC_DUMP", ordinal as u64)
+            || super::diag::face("LOOK_ARC_DUMP", arc.pair.0 .0, arc.pair.0 .1)
+            || super::diag::face("LOOK_ARC_DUMP", arc.pair.1 .0, arc.pair.1 .1)
+        {
+            eprintln!(
+                "ARCDUMP {ordinal} fate={fate} pair={:?} start={:?} end={:?} closed={} unmatched={} stop={} L={:?} R={:?}",
+                arc.pair, arc.start, arc.end, arc.closed, arc.unmatched, arc.stop, arc.left_points, arc.right_points
+            );
+        }
+    };
     for (ordinal, arc) in trace_arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
+            arc_fate(ordinal, arc, "skipped:point_count_mismatch");
             continue;
         }
         if let Some(drop) = super::sliver_cell::retrace_drop(arc, trace_arcs, &anchors) {
@@ -2294,6 +2309,7 @@ fn trace_face_arcs(
                 drop.largest_distance,
                 super::sliver_cell::RETRACE_UV_BOUND,
             );
+            arc_fate(ordinal, arc, "dropped:retrace");
             continue;
         }
         if let Some(ratio) = unmatched_retrace(ordinal, arc, trace_arcs, &anchors) {
@@ -2303,6 +2319,7 @@ fn trace_face_arcs(
                 ratio,
                 INTERIOR_RETRACE_RATIO,
             );
+            arc_fate(ordinal, arc, "dropped:unmatched_retrace");
             continue;
         }
         if let Some(ratio) = interior_retrace(ordinal, arc, trace_arcs, &anchors) {
@@ -2312,6 +2329,7 @@ fn trace_face_arcs(
                 ratio,
                 INTERIOR_RETRACE_RATIO,
             );
+            arc_fate(ordinal, arc, "dropped:interior_retrace");
             continue;
         }
         // Two seeds at one model point (an edge of A crossing an edge of B)
@@ -2345,6 +2363,7 @@ fn trace_face_arcs(
                     ratio,
                     INTERIOR_RETRACE_RATIO,
                 );
+                arc_fate(ordinal, arc, "dropped:coincident_seed_retrace");
                 continue;
             }
             kept_by_endpoints.entry(key).or_default().push(ordinal);
@@ -2477,6 +2496,7 @@ fn trace_face_arcs(
                 .iter()
                 .all(|point| point.iter().all(|value| value.is_finite()))
         {
+            arc_fate(ordinal, arc, "dropped:non_finite_canonical");
             continue;
         }
         if let Some(start) = arc.start {
@@ -2581,8 +2601,18 @@ fn trace_face_arcs(
                 }
                 entry.edge_faces.push((partner, edge_points));
             }
+            arc_fate(
+                ordinal,
+                arc,
+                if side == 1 {
+                    "edge_chord:host=left"
+                } else {
+                    "edge_chord:host=right"
+                },
+            );
             continue;
         }
+        arc_fate(ordinal, arc, "kept:both_faces");
         out.entry(arc.pair.0).or_default().push(FaceArc {
             points: left_points,
             ids: ids.clone(),
@@ -2680,8 +2710,8 @@ fn trace_face_arcs(
                 sides.push(offset);
             }
         }
-        if let Ok(wanted) = std::env::var("LOOK_FACE_ARCS") {
-            if wanted == format!("{}:{}", chord.host.0, chord.host.1) {
+        {
+            if super::diag::face("LOOK_FACE_ARCS", chord.host.0, chord.host.1) {
                 eprintln!(
                     "CHORDSIDE host={:?} faces={:?} offsets={:?}",
                     chord.host,
@@ -3356,9 +3386,11 @@ fn trace_face_arcs(
     snap_dangling_ends_onto_shared_edges(leaves, tau_in, &mut out);
     insert_arc_t_junctions(&mut out);
     drop_duplicate_arcs(&mut out);
-    if let Ok(wanted) = std::env::var("LOOK_FACE_ARCS") {
+    if super::diag::on("LOOK_FACE_ARCS") {
+        // LOOK_FACE_ARCS_FULL=1 adds every point, identity and model point.
+        let full = super::diag::on("LOOK_FACE_ARCS_FULL");
         for (face, arcs) in &out {
-            if format!("{}:{}", face.0, face.1) != wanted {
+            if !super::diag::face("LOOK_FACE_ARCS", face.0, face.1) {
                 continue;
             }
             for arc in arcs {
@@ -3372,6 +3404,12 @@ fn trace_face_arcs(
                     arc.points.first(),
                     arc.points.last()
                 );
+                if full {
+                    eprintln!(
+                        "FACEARC_FULL {face:?} ids={:x?} uv={:?} model={:?}",
+                        arc.ids, arc.points, arc.canonical
+                    );
+                }
             }
         }
     }
@@ -5475,8 +5513,8 @@ pub fn float_cover(
                     by_loop.is_some_and(|reverse| reverse != by_authored_edge),
                 ); // @witness(cover.orientation_rule_disagrees)
                 let reverse_orientation = by_loop.unwrap_or(by_authored_edge);
-                if let Ok(wanted) = std::env::var("LOOK_FACE_CELLS") {
-                    if wanted == format!("{leaf}:{face}") {
+                {
+                    if super::diag::face("LOOK_FACE_CELLS", leaf, face) {
                         for (index, cell) in raw_cells.iter().enumerate() {
                             eprintln!(
                                 "RAWCELL {leaf}:{face} #{index} ids={:x?} loops={:?}",
@@ -5508,8 +5546,8 @@ pub fn float_cover(
                         .map(|cell| cell.with_seed(seed))
                     })
                     .collect::<Vec<_>>();
-                if let Ok(wanted) = std::env::var("LOOK_FACE_CELLS") {
-                    if wanted == format!("{leaf}:{face}") {
+                {
+                    if super::diag::face("LOOK_FACE_CELLS", leaf, face) {
                         for (index, cell) in cells.iter().enumerate() {
                             eprintln!(
                                 "CELL {leaf}:{face} #{index} ids={:x?} loops={:?}",
