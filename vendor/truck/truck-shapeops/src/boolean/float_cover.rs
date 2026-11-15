@@ -1416,6 +1416,11 @@ struct FaceArc {
     /// The trace arc ordinal and the face on the arc's other side, for a
     /// traced arc (the triple-point weld pairs the two copies of one arc).
     origin: Option<(usize, (usize, u32))>,
+    /// Other leaves this arc also stands for, per 1-cell (keyed by its sorted
+    /// end identities): coincident copies of the same curve against those
+    /// leaves were merged into it (drop_coincident_runs). Crossing such a
+    /// 1-cell crosses every one of those leaves.
+    also: Vec<((u64, u64), usize)>,
 }
 
 fn bits3(point: [f64; 3]) -> [u64; 3] {
@@ -2990,6 +2995,7 @@ fn trace_face_arcs(
                         canonical,
                         partner: Some(partner.0),
                         origin: Some((ordinal, partner)),
+                        also: Vec::new(),
                     },
                     edge_faces: Vec::new(),
                 });
@@ -3020,6 +3026,7 @@ fn trace_face_arcs(
             canonical: canonical.clone(),
             partner: Some(arc.pair.1 .0),
             origin: Some((ordinal, arc.pair.1)),
+            also: Vec::new(),
         });
         out.entry(arc.pair.1).or_default().push(FaceArc {
             points: right_points,
@@ -3027,6 +3034,7 @@ fn trace_face_arcs(
             canonical,
             partner: Some(arc.pair.0 .0),
             origin: Some((ordinal, arc.pair.0)),
+            also: Vec::new(),
         });
     }
     // Crossing or touching along E. Each edge-side face is sampled just
@@ -3230,6 +3238,7 @@ fn trace_face_arcs(
                         canonical: vec![first.3, second.3],
                         partner: template.partner,
                         origin: template.origin,
+                        also: Vec::new(),
                     },
                 ));
             }
@@ -3554,6 +3563,7 @@ fn trace_face_arcs(
                 canonical: vec![model, [inner_point.x, inner_point.y, inner_point.z]],
                 partner: None,
                 origin: None,
+                also: Vec::new(),
             });
         }
     }
@@ -3702,6 +3712,7 @@ fn trace_face_arcs(
                     canonical: vec![*model, [inner_point.x, inner_point.y, inner_point.z]],
                     partner: None,
                     origin: None,
+                    also: Vec::new(),
                 });
             }
         }
@@ -3796,6 +3807,7 @@ fn trace_face_arcs(
                         canonical: vec![model, model],
                         partner: None,
                         origin: None,
+                        also: Vec::new(),
                     });
                 }
             }
@@ -3943,6 +3955,7 @@ fn drop_coincident_runs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
         let mut index = 1;
         while index < arcs.len() {
             let mut replaced: Option<Vec<FaceArc>> = None;
+            let mut extra: Vec<(usize, Vec<(u64, u64)>, usize)> = Vec::new();
             'earlier: for earlier in 0..index {
                 let (a, b) = (&arcs[earlier], &arcs[index]);
                 let shared: Vec<usize> = (0..b.ids.len())
@@ -3981,6 +3994,7 @@ fn drop_coincident_runs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
                         canonical: b.canonical[range].to_vec(),
                         partner: b.partner,
                         origin: b.origin,
+                        also: b.also.clone(),
                     };
                     let mut pieces = Vec::new();
                     if from_b > 0 {
@@ -3999,8 +4013,24 @@ fn drop_coincident_runs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
                             gap / chord
                         );
                     }
+                    if let Some(merged) = b.partner.filter(|leaf| Some(*leaf) != a.partner) {
+                        let run_pairs: Vec<(u64, u64)> = a.ids[low_a..=high_a]
+                            .windows(2)
+                            .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
+                            .collect();
+                        extra.push((earlier, run_pairs, merged));
+                    }
                     replaced = Some(pieces);
                     break 'earlier;
+                }
+            }
+            for (target, pairs, leaf) in extra {
+                if let Some(kept) = arcs.get_mut(target) {
+                    for pair in pairs {
+                        if !kept.also.contains(&(pair, leaf)) {
+                            kept.also.push((pair, leaf));
+                        }
+                    }
                 }
             }
             if let Some(pieces) = replaced {
@@ -4380,6 +4410,7 @@ fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<
                     canonical: vec![*model, *model],
                     partner: None,
                     origin: None,
+                    also: Vec::new(),
                 });
             }
         }
@@ -4831,17 +4862,48 @@ fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
     let mut dropped = 0u64;
     for arcs in out.values_mut() {
         let mut seen: Vec<Vec<u64>> = Vec::new();
-        arcs.retain(|arc| {
+        // (kept index, dropped arc's partner, its 1-cells)
+        let mut merged: Vec<(usize, usize, Vec<(u64, u64)>)> = Vec::new();
+        let mut keep = vec![true; arcs.len()];
+        for (index, arc) in arcs.iter().enumerate() {
             let forward = arc.ids.clone();
             let mut backward = forward.clone();
             backward.reverse();
-            if seen.iter().any(|ids| *ids == forward || *ids == backward) {
+            if let Some(first) = seen
+                .iter()
+                .position(|ids| *ids == forward || *ids == backward)
+            {
                 dropped += 1;
-                false
+                keep[index] = false;
+                // The first arc with these ids is the kept copy.
+                let kept = (0..index).filter(|&k| keep[k]).nth(first).unwrap_or(first);
+                if let Some(leaf) = arc.partner {
+                    let pairs = forward
+                        .windows(2)
+                        .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
+                        .collect();
+                    merged.push((kept, leaf, pairs));
+                }
             } else {
                 seen.push(forward);
-                true
             }
+        }
+        for (kept, leaf, pairs) in merged {
+            if let Some(arc) = arcs.get_mut(kept) {
+                if arc.partner != Some(leaf) {
+                    for pair in pairs {
+                        if !arc.also.contains(&(pair, leaf)) {
+                            arc.also.push((pair, leaf));
+                        }
+                    }
+                }
+            }
+        }
+        let mut position = 0;
+        arcs.retain(|_| {
+            let kept = keep[position];
+            position += 1;
+            kept
         });
     }
     if dropped > 0 {
@@ -5660,6 +5722,7 @@ fn dedup_face_arc(arc: FaceArc) -> FaceArc {
         canonical: if ordered { canonical } else { Vec::new() },
         partner: arc.partner,
         origin: arc.origin,
+        also: arc.also,
     }
 }
 
@@ -5940,6 +6003,7 @@ fn remap_float_cell(
     face: u32,
     conformity: &mut SeedConformity,
     edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
+    also_by_pair: &BTreeMap<(u64, u64), u128>,
 ) -> Option<RegularLeaf> {
     let loops = cell.loops().to_vec();
     let mut ids = Vec::with_capacity(cell.vertices().len());
@@ -6121,7 +6185,15 @@ fn remap_float_cell(
                 }
                 None => (source, partner),
             };
-            segments.push(CellSegment::with_partner(id, to_id, source, partner));
+            let also = if source == CellSegmentSource::Trace {
+                also_by_pair
+                    .get(&(id.min(to_id), id.max(to_id)))
+                    .copied()
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            segments.push(CellSegment::with_partner(id, to_id, source, partner).with_also(also));
         }
         rebuilt_loops.push(loop_);
     }
@@ -6515,6 +6587,7 @@ pub fn float_cover(
                 canonical: arc.canonical,
                 partner: Some(partner),
                 origin: None,
+                also: Vec::new(),
             });
         }
     }
@@ -6605,6 +6678,14 @@ pub fn float_cover(
                 curve_evidence: evidence,
             });
             continue;
+        }
+        let mut also_by_pair: BTreeMap<(u64, u64), u128> = BTreeMap::new();
+        for polyline in &polylines {
+            for &(pair, leaf_also) in &polyline.also {
+                if leaf_also < 128 {
+                    *also_by_pair.entry(pair).or_default() |= 1u128 << leaf_also;
+                }
+            }
         }
         let mut arcs = Vec::new();
         let mut arc_partners: Vec<Option<usize>> = Vec::new();
@@ -6893,6 +6974,7 @@ pub fn float_cover(
                             face,
                             &mut conformity,
                             edge_trace_cells.get(&(leaf, face)),
+                            &also_by_pair,
                         )
                         .map(|cell| cell.with_seed(seed))
                     })
@@ -8875,6 +8957,7 @@ mod tests {
             canonical: Vec::new(),
             partner: Some(0),
             origin: None,
+            also: Vec::new(),
         };
         let deduped = dedup_face_arc(arc);
         assert_eq!(
@@ -9467,6 +9550,7 @@ mod tests {
             canonical: vec![[0.0; 3]; 3],
             partner: Some(0),
             origin: Some((122, (0, 428))),
+            also: Vec::new(),
         }];
         let joined = join_arc_at_edge(
             &mut arcs,
@@ -9503,6 +9587,7 @@ mod tests {
             canonical,
             partner: Some(origin),
             origin: Some((origin, (origin, 0))),
+            also: Vec::new(),
         }
     }
 
@@ -9526,6 +9611,38 @@ mod tests {
         assert_eq!(arcs[0].ids, first.ids);
         assert_eq!(arcs[1].ids, vec![r, p]);
         assert_eq!(arcs[2].ids, vec![q, s]);
+    }
+
+    #[test]
+    fn a_merged_coincident_run_keeps_the_dropped_arcs_leaf() {
+        // suspension_rear m000: on face 0:8 the walls of twin cutters 3 and 6
+        // cross along one curve; the leaf-6 copy is merged into the leaf-3
+        // arc, which must also cross leaf 6.
+        let (p, q, r, s_) = (1u64, 2u64, 3u64, 4u64);
+        let first = run_arc(vec![[0.2, 0.2], [0.25, 0.2], [0.3, 0.2]], vec![p, 10, q], 3);
+        let second = run_arc(
+            vec![[0.1, 0.2], [0.2, 0.2], [0.27, 0.2], [0.3, 0.2], [0.4, 0.2]],
+            vec![r, p, 20, q, s_],
+            6,
+        );
+        let mut out = BTreeMap::new();
+        out.insert((0usize, 8u32), vec![first, second]);
+        drop_coincident_runs(&mut out);
+        let kept = &out[&(0, 8)][0];
+        assert!(kept.also.contains(&((1, 10), 6)));
+        assert!(kept.also.contains(&((2, 10), 6)));
+    }
+
+    #[test]
+    fn a_dropped_duplicate_arc_against_another_leaf_is_a_partner_too() {
+        let first = run_arc(vec![[0.2, 0.2], [0.3, 0.2]], vec![1, 2], 3);
+        let second = run_arc(vec![[0.3, 0.2], [0.2, 0.2]], vec![2, 1], 6);
+        let mut out = BTreeMap::new();
+        out.insert((0usize, 8u32), vec![first, second]);
+        drop_duplicate_arcs(&mut out);
+        let arcs = &out[&(0, 8)];
+        assert_eq!(arcs.len(), 1);
+        assert_eq!(arcs[0].also, vec![((1, 2), 6)]);
     }
 
     #[test]
@@ -9953,6 +10070,7 @@ mod tests {
             0,
             &mut SeedConformity::default(),
             None,
+            &BTreeMap::new(),
         );
 
         // remap_float_cell: collapsing two loop vertices fires the slit drop
@@ -9975,6 +10093,7 @@ mod tests {
             0,
             &mut SeedConformity::default(),
             None,
+            &BTreeMap::new(),
         );
 
         // certified_fallback: an empty chain still records the fallback call.
@@ -10252,6 +10371,7 @@ mod tests {
                 canonical,
                 partner: Some(other.0),
                 origin: Some((ordinal, other)),
+                also: Vec::new(),
             }
         };
         let horizontal = |y: f64| vec![[0.0, y], [0.3, y], [0.6, y], [1.0, y]];

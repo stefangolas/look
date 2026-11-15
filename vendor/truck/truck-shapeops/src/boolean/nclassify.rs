@@ -194,6 +194,31 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // cylinder wall): that leaf's bit is not carried across it.
     let on_surface =
         authored_cells_on_other_leaves(fragments, &owners, &adjacency, leaves, &facets);
+    // Further leaves a trace 1-cell also crosses: coincident copies of the
+    // curve against those leaves were merged into it (R3
+    // drop_coincident_runs / drop_duplicate_arcs), so crossing it crosses
+    // every one of them (partner set).
+    let mut also_flips: BTreeMap<(usize, u64, u64), u128> = BTreeMap::new();
+    for (fragment, owner) in owners.iter().enumerate() {
+        let Some(geometry) = fragments.fragments()[fragment].geometry() else {
+            continue;
+        };
+        let also = geometry.edge_also();
+        if also.is_empty() {
+            continue;
+        }
+        for ((from, to), mask) in geometry.edges().into_iter().zip(also.iter().copied()) {
+            if mask != 0 {
+                *also_flips
+                    .entry((*owner, from.min(to), from.max(to)))
+                    .or_default() |= mask;
+            }
+        }
+    }
+    if !also_flips.is_empty() {
+        crate::boolean::witness::event_by("r4", "partner_set_cells", also_flips.len() as u64);
+        // @witness(r4.partner_set_cells)
+    }
     let blocked = |owner: usize, kind: EdgeKind, cell: (u64, u64), bit: usize| {
         kind == EdgeKind::Authored
             && on_surface
@@ -207,6 +232,14 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             let owner = owners[fragment];
             for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
                 let flip = trace_flip(kind, partner, owner, leaf_count);
+                let extra = if kind == EdgeKind::Trace {
+                    also_flips
+                        .get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
                 let incoming: Vec<Option<bool>> = source
                     .iter()
                     .enumerate()
@@ -214,7 +247,14 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                         if blocked(owner, kind, cell, bit) {
                             return None;
                         }
-                        value.map(|inside| if flip == Some(bit) { !inside } else { inside })
+                        let also_here = bit < 128 && bit != owner && extra & (1u128 << bit) != 0;
+                        value.map(|inside| {
+                            if flip == Some(bit) || also_here {
+                                !inside
+                            } else {
+                                inside
+                            }
+                        })
                     })
                     .collect();
                 let mut changed = false;

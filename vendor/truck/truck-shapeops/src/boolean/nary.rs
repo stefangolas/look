@@ -1796,6 +1796,9 @@ pub struct FragmentGeometry {
     partners: Vec<Option<usize>>,
     /// The R2 producer's interior seed point, when the cell carries one.
     seed: Option<[f64; 3]>,
+    /// Further leaves each 1-cell also crosses (aligned with `sources`;
+    /// empty means none).
+    also: Vec<u128>,
 }
 
 impl FragmentGeometry {
@@ -1842,6 +1845,7 @@ impl FragmentGeometry {
                 sources,
                 partners,
                 seed: None,
+                also: Vec::new(),
             })
         } else {
             None
@@ -1892,6 +1896,20 @@ impl FragmentGeometry {
     /// The producing pair's other leaf per 1-cell, aligned with `edge_sources`.
     pub fn edge_partners(&self) -> &[Option<usize>] {
         &self.partners
+    }
+
+    /// Further leaves each 1-cell also crosses, aligned with `edge_sources`
+    /// (empty when none).
+    pub fn edge_also(&self) -> &[u128] {
+        &self.also
+    }
+
+    /// Attach the per-1-cell further-crossed leaves (R3 `nary_split`).
+    pub(crate) fn with_edge_also(mut self, also: Vec<u128>) -> Self {
+        if also.len() == self.sources.len() && also.iter().any(|mask| *mask != 0) {
+            self.also = also;
+        }
+        self
     }
 
     /// The 1-cell adjacency: one directed half-edge `(from, to)` per boundary
@@ -1966,6 +1984,9 @@ pub struct CellSegment {
     source: CellSegmentSource,
     /// The other leaf of the producing pair (TRACE-1); `None` is a bridge/relabel.
     partner: Option<usize>,
+    /// Further leaves this 1-cell also crosses (bit per leaf index < 128):
+    /// coincident copies of the curve against those leaves were merged.
+    also: u128,
 }
 
 impl CellSegment {
@@ -1988,6 +2009,7 @@ impl CellSegment {
             to,
             source,
             partner,
+            also: 0,
         }
     }
 
@@ -2009,6 +2031,18 @@ impl CellSegment {
     /// The other leaf of the producing pair, when the producer knows it.
     pub const fn partner(&self) -> Option<usize> {
         self.partner
+    }
+
+    /// Further leaves this 1-cell also crosses (bit per leaf index).
+    pub const fn also(&self) -> u128 {
+        self.also
+    }
+
+    /// The same segment, also crossing the leaves in `also`.
+    #[doc(hidden)]
+    pub const fn with_also(mut self, also: u128) -> Self {
+        self.also = also;
+        self
     }
 }
 
