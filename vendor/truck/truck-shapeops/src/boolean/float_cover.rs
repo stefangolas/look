@@ -3261,11 +3261,33 @@ fn trace_face_arcs(
     // a spike (the point, then one millionth toward the face's interior),
     // which the arrangement inserts into the ring and the remap drops as a
     // slit. One inside the face splits nothing and is dropped.
+    // The border is the unit square's sides and, on a face whose authored
+    // loop runs diagonally in parameter space (a fan triangle), the loop's
+    // own segments: the neighbour across such a segment splits it at the
+    // point too.
     let mut point_serial: u64 = 0;
     for (key, arcs) in out.iter_mut() {
-        let centre = leaves
+        let loop_uv = leaves
             .get(key.0)
-            .and_then(|leaf| authored_loop_uv(leaf, FaceRef::new(key.0, key.1)))
+            .and_then(|leaf| authored_loop_uv(leaf, FaceRef::new(key.0, key.1)));
+        // Ends of the arcs with real extent (more than 1e-6 in uv; a
+        // two-seed sliver at one point is dropped downstream): a border
+        // point one of them ends at is already split there by that arc.
+        let arc_ends: Vec<[f64; 2]> = arcs
+            .iter()
+            .filter(|arc| {
+                let Some(first) = arc.points.first() else {
+                    return false;
+                };
+                arc.points.iter().any(|point| {
+                    (point[0] - first[0]).abs() > 1.0e-6 || (point[1] - first[1]).abs() > 1.0e-6
+                })
+            })
+            .flat_map(|arc| arc.points.first().into_iter().chain(arc.points.last()))
+            .copied()
+            .collect();
+        let centre = loop_uv
+            .as_ref()
             .map(|uv| {
                 let n = uv.len().max(1) as f64;
                 [
@@ -3288,10 +3310,26 @@ fn trace_face_arcs(
             else {
                 return false;
             };
-            let on_border = uv[0].abs() <= 1.0e-9
+            let on_square = uv[0].abs() <= 1.0e-9
                 || (uv[0] - 1.0).abs() <= 1.0e-9
                 || uv[1].abs() <= 1.0e-9
                 || (uv[1] - 1.0).abs() <= 1.0e-9;
+            let split_already = arc_ends
+                .iter()
+                .any(|end| (end[0] - uv[0]).abs() <= 1.0e-9 && (end[1] - uv[1]).abs() <= 1.0e-9);
+            super::witness::event_if("cover", "point_contact_at_arc_end", split_already); // @witness(cover.point_contact_at_arc_end)
+            let on_segment = !on_square
+                && !split_already
+                && loop_uv.as_ref().is_some_and(|loop_uv| {
+                    let count = loop_uv.len();
+                    count >= 3
+                        && (0..count).any(|index| {
+                            point_segment_gap_uv(uv, loop_uv[index], loop_uv[(index + 1) % count])
+                                <= 1.0e-9
+                        })
+                });
+            super::witness::event_if("cover", "point_contact_on_loop_segment", on_segment); // @witness(cover.point_contact_on_loop_segment)
+            let on_border = (on_square && !split_already) || on_segment;
             if on_border && !spikes.iter().any(|spike| spike.ids.first() == Some(&id)) {
                 let (dx, dy) = (centre[0] - uv[0], centre[1] - uv[1]);
                 let norm = (dx * dx + dy * dy).sqrt();
