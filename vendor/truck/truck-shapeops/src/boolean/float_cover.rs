@@ -2803,6 +2803,18 @@ fn trace_face_arcs(
         }
         let (left_points, right_points, canonical, ids) =
             (left_points, right_points, canonical, ids);
+        // An arc on the border of BOTH faces is an authored edge of each
+        // (two leaves sharing a boundary curve: airbox m000's lip loft
+        // station on the duct rim, arcs 1362-1386 along face 0:405's u=1 and
+        // face 1:115's v=1 within 2e-13). It splits neither face; kept as an
+        // interior arc it lies 1e-14 off the authored loop and shatters the
+        // face into slivers (airbox 51019 unpaired cells -> 7, drivetrain
+        // m012 219177 -> 771, suspension_rear m002 83556 -> 7).
+        if on_border(arc.pair.0, &arc.left_points) && on_border(arc.pair.1, &arc.right_points) {
+            super::witness::event("cover", "border_both_arc_dropped"); // @witness(cover.border_both_arc_dropped)
+            arc_fate(ordinal, arc, "dropped:border_both");
+            continue;
+        }
         if let Some(side) = edge_side {
             let ends = |points: &mut Vec<[f64; 2]>| {
                 if points.len() > 2 {

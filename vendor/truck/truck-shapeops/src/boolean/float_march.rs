@@ -143,9 +143,52 @@ fn wrap_periodic<S: ParametricSurface>(surface: &S, uv: [f64; 2]) -> [f64; 2] {
     out
 }
 
-/// The (unnormalized) surface normal `S_u × S_v`.
+/// The relative size `|S_u × S_v| / (|S_u| |S_v|)` at or below which the
+/// two derivatives are parallel: the parametrization, not the surface, is
+/// singular there (a quad patch with three collinear corners, a pole).
+pub const DEGENERATE_CHART_SIN: f64 = 1.0e-9;
+/// The parameter step toward the patch interior at which the limit normal
+/// of a degenerate chart point is taken, and a Newton hint is moved off it.
+const DEGENERATE_CHART_NUDGE: f64 = 1.0e-6;
+
+/// `uv` moved `DEGENERATE_CHART_NUDGE` toward the centre of the unit chart
+/// in each coordinate when the derivatives of `surface` are parallel there;
+/// `None` at a regular point.
+fn degenerate_chart_nudge<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Option<[f64; 2]> {
+    let (u, v) = (surface.uder(uv[0], uv[1]), surface.vder(uv[0], uv[1]));
+    let scale = u.magnitude() * v.magnitude();
+    if !(scale > 0.0) || !(u.cross(v).magnitude() <= DEGENERATE_CHART_SIN * scale) {
+        return None;
+    }
+    let toward = |x: f64| {
+        if x <= 0.5 {
+            x + DEGENERATE_CHART_NUDGE
+        } else {
+            x - DEGENERATE_CHART_NUDGE
+        }
+    };
+    Some([toward(uv[0]), toward(uv[1])])
+}
+
+/// The (unnormalized) surface normal `S_u × S_v`. At a degenerate chart
+/// point (parallel derivatives) it is the limit normal from just inside the
+/// patch, scaled to `|S_u| |S_v|`: airbox m000's duct cap face 0:400 has
+/// three collinear corners, so at its rim vertex `S_u × S_v` is 1e-11
+/// while the lip band meets it at a transverse corner (sine 0.28).
 fn surface_normal<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Vector3 {
-    surface.uder(uv[0], uv[1]).cross(surface.vder(uv[0], uv[1]))
+    let raw = surface.uder(uv[0], uv[1]).cross(surface.vder(uv[0], uv[1]));
+    let Some(inside) = degenerate_chart_nudge(surface, uv) else {
+        return raw;
+    };
+    let limit = surface
+        .uder(inside[0], inside[1])
+        .cross(surface.vder(inside[0], inside[1]));
+    let scale = surface.uder(uv[0], uv[1]).magnitude() * surface.vder(uv[0], uv[1]).magnitude();
+    if !(limit.magnitude() > 0.0) || !limit.magnitude().is_finite() {
+        return raw;
+    }
+    crate::boolean::witness::event("march", "degenerate_chart_normal"); // @witness(march.degenerate_chart_normal)
+    limit.normalize() * scale
 }
 
 /// Debug print (LOOK_MARCH_FLOOR): why the corrector fails at a march point.
@@ -207,8 +250,10 @@ fn floor_report<S0, S1>(
         hint = next;
     }
     eprintln!(
-        "MARCHFLOOR {tag} p={:?} uv0={uv0:?} uv1={uv1:?} |u0|={:.3e} |v0|={:.3e} |u1|={:.3e} |v1|={:.3e} |n0xn1|={:.3e} sin={:.3e} newton=[{}]",
+        "MARCHFLOOR {tag} p={:?} uv0={uv0:?} uv1={uv1:?} u0={u0:?} v0={v0:?} u1={u1:?} v1={v1:?} |n0|={:.3e} |n1|={:.3e} |u0|={:.3e} |v0|={:.3e} |u1|={:.3e} |v1|={:.3e} |n0xn1|={:.3e} sin={:.3e} newton=[{}]",
         left.subs(uv0[0], uv0[1]),
+        n0.magnitude(),
+        n1.magnitude(),
         u0.magnitude(),
         v0.magnitude(),
         u1.magnitude(),
@@ -286,6 +331,17 @@ where
             ),
         }
     };
+    // A hint on a degenerate chart point has a singular Jacobian (two
+    // parallel columns); Newton starts from just inside the patch instead.
+    let mut hint = hint;
+    if let Some([u, v]) = degenerate_chart_nudge(left, [hint.x, hint.y]) {
+        hint.x = u;
+        hint.y = v;
+    }
+    if let Some([u, v]) = degenerate_chart_nudge(right, [hint.z, hint.w]) {
+        hint.z = u;
+        hint.w = v;
+    }
     let solved = match newton::solve(function, hint, NEWTON_TRIALS) {
         Ok(solved) => solved,
         Err(_) => noise_floor_iterate(function, hint)?,
@@ -735,6 +791,63 @@ mod tests {
     use truck_geometry::prelude::{
         BSplineSurface, Cylinder, KnotVec, NurbsSurface, Plane, SearchNearestParameter, Sphere,
     };
+
+    /// A bilinear quad whose corners (0,0), (1,0), (1,1) are collinear
+    /// (airbox m000's cap face 0:400 at its rim vertex): at (1,0) the
+    /// derivatives are parallel, while the patch is the plane z = 0.
+    fn collinear_corner_quad() -> BSplineSurface<Point3> {
+        BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+            ],
+        )
+    }
+
+    #[test]
+    fn a_degenerate_chart_corner_takes_the_limit_normal() {
+        let quad = collinear_corner_quad();
+        let raw = quad.uder(1.0, 0.0).cross(quad.vder(1.0, 0.0));
+        assert!(raw.magnitude() < 1.0e-12);
+        let normal = surface_normal(&quad, [1.0, 0.0]);
+        let scale = quad.uder(1.0, 0.0).magnitude() * quad.vder(1.0, 0.0).magnitude();
+        assert!((normal.magnitude() - scale).abs() < 1.0e-9 * scale);
+        assert!(normal.normalize().z.abs() > 1.0 - 1.0e-9);
+        // A regular point keeps the raw normal bit for bit.
+        let inner = [0.25, 0.5];
+        assert_eq!(
+            surface_normal(&quad, inner),
+            quad.uder(0.25, 0.5).cross(quad.vder(0.25, 0.5))
+        );
+    }
+
+    #[test]
+    fn a_march_starts_at_a_degenerate_chart_corner() {
+        // The plane x = 1 meets the quad along u = 1 / (1 + v), from the
+        // degenerate corner (1,0) -> (1,0,0) to (0.5,1) -> (1,1,0): a
+        // transverse crossing that starts exactly where S_u x S_v = 0.
+        let quad = collinear_corner_quad();
+        // plane uv (s, t) -> (1, t, -1 + 2 s); (1,0,0) is (0.5, 0).
+        let plane = Plane::new(
+            Point3::new(1.0, 0.0, -1.0),
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 1.0, -1.0),
+        );
+        let plane_uv = (0.5, 0.0);
+        let outcome = march_intersection(
+            &quad,
+            &plane,
+            ([1.0, 0.0], [plane_uv.0, plane_uv.1]),
+            Vector3::new(0.0, 1.0, 0.0),
+            unit_domain,
+            |_| true,
+            |_| false,
+            1.0e-6,
+        );
+        assert_ne!(outcome.stop, MarchStop::Singular);
+        assert!(outcome.points.len() > 1);
+    }
 
     #[test]
     fn a_newton_jittering_at_the_rounding_floor_is_accepted() {
