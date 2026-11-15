@@ -1966,6 +1966,133 @@ fn unseeded_retrace(
         })
 }
 
+/// One piece of an edge-side arc, point by point.
+struct EdgeArcPiece {
+    left: Vec<[f64; 2]>,
+    right: Vec<[f64; 2]>,
+    canonical: Vec<[f64; 3]>,
+    ids: Vec<u64>,
+}
+
+/// A seed standing in for an arc point at an authored corner of the
+/// edge-side face: its host uv, its uv on the edge-side face (the corner),
+/// its identity and its model point.
+#[derive(Clone, Copy)]
+struct CornerSeed {
+    index: usize,
+    host_uv: [f64; 2],
+    edge_uv: [f64; 2],
+    identity: u64,
+    model: [f64; 3],
+}
+
+/// Splits an edge-side arc at the authored corners of its edge-side face
+/// that lie on it strictly between its ends and carry a seed (a seed whose
+/// uv on that face is the corner, with an identity and a uv on the host).
+/// The arc point nearest each corner is replaced by the seed. One piece when
+/// there is none, so every arc without such a corner keeps its path.
+fn split_edge_arc_at_corners(
+    leaves: &[LeafSolid],
+    (host, partner): ((usize, u32), (usize, u32)),
+    side: usize,
+    arc: EdgeArcPiece,
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
+    seed_models: &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+) -> Vec<EdgeArcPiece> {
+    let count = arc.left.len();
+    if count < 3
+        || arc.right.len() != count
+        || arc.canonical.len() != count
+        || arc.ids.len() != count
+    {
+        return vec![arc];
+    }
+    let Some(corners) = leaves
+        .get(partner.0)
+        .and_then(|leaf| authored_loop_uv(leaf, FaceRef::new(partner.0, partner.1)))
+    else {
+        return vec![arc];
+    };
+    let edge: &[[f64; 2]] = if side == 1 { &arc.right } else { &arc.left };
+    let near =
+        |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1.0e-9 && (a[1] - b[1]).abs() <= 1.0e-9;
+    let mut breaks: Vec<CornerSeed> = Vec::new();
+    for corner in corners {
+        if near(corner, edge[0]) || near(corner, edge[count - 1]) {
+            continue;
+        }
+        let on_arc = edge
+            .windows(2)
+            .any(|pair| point_segment_gap_uv(corner, pair[0], pair[1]) <= 1.0e-9);
+        if !on_arc {
+            continue;
+        }
+        let found = seeds.iter().find_map(|seed| {
+            if !seed.uv_on(partner).is_some_and(|uv| near(uv, corner)) {
+                return None;
+            }
+            let host_uv = seed.uv_on(host)?;
+            Some((
+                *seed_ids.get(&seed.id)?,
+                *seed_models.get(&seed.id)?,
+                host_uv,
+            ))
+        });
+        let Some((identity, model, host_uv)) = found else {
+            continue;
+        };
+        let gap = |i: usize| (edge[i][0] - corner[0]).hypot(edge[i][1] - corner[1]);
+        let Some(index) = (1..count - 1).min_by(|&a, &b| gap(a).total_cmp(&gap(b))) else {
+            continue;
+        };
+        if !breaks.iter().any(|existing| existing.index == index) {
+            breaks.push(CornerSeed {
+                index,
+                host_uv,
+                edge_uv: corner,
+                identity,
+                model,
+            });
+        }
+    }
+    if breaks.is_empty() {
+        return vec![arc];
+    }
+    breaks.sort_by_key(|item| item.index);
+    let mut bounds: Vec<(usize, Option<CornerSeed>)> = vec![(0, None)];
+    bounds.extend(breaks.iter().map(|item| (item.index, Some(*item))));
+    bounds.push((count - 1, None));
+    bounds
+        .windows(2)
+        .map(|pair| {
+            let ((from, start), (to, end)) = (pair[0], pair[1]);
+            let mut piece = EdgeArcPiece {
+                left: arc.left[from..=to].to_vec(),
+                right: arc.right[from..=to].to_vec(),
+                canonical: arc.canonical[from..=to].to_vec(),
+                ids: arc.ids[from..=to].to_vec(),
+            };
+            let last = to - from;
+            for (position, corner) in [(0, start), (last, end)] {
+                let Some(corner) = corner else {
+                    continue;
+                };
+                let (host_points, edge_points) = if side == 1 {
+                    (&mut piece.left, &mut piece.right)
+                } else {
+                    (&mut piece.right, &mut piece.left)
+                };
+                host_points[position] = corner.host_uv;
+                edge_points[position] = corner.edge_uv;
+                piece.canonical[position] = corner.model;
+                piece.ids[position] = corner.identity;
+            }
+            piece
+        })
+        .collect()
+}
+
 /// The largest uv displacement from its start seed at which a march that
 /// stopped without reaching a seed is a stub (one rounding-sized step, 1e-9
 /// in corner_fl m007, before leaving the partner face at that same seed).
@@ -2642,7 +2769,7 @@ fn trace_face_arcs(
         {
             super::witness::event("cover", "edge_arc_on_loop_segment"); // @witness(cover.edge_arc_on_loop_segment)
         }
-        let (mut left_points, mut right_points, mut canonical, mut ids) =
+        let (left_points, right_points, canonical, ids) =
             (left_points, right_points, canonical, ids);
         if let Some(side) = edge_side {
             let ends = |points: &mut Vec<[f64; 2]>| {
@@ -2651,53 +2778,84 @@ fn trace_face_arcs(
                     *points = vec![first, last];
                 }
             };
-            ends(&mut left_points);
-            ends(&mut right_points);
-            if canonical.len() > 2 {
-                canonical = vec![canonical[0], canonical[canonical.len() - 1]];
-            }
-            if ids.len() > 2 {
-                ids = vec![ids[0], ids[ids.len() - 1]];
-            }
-            super::witness::event("cover", "edge_arc_chord"); // @witness(cover.edge_arc_chord)
             let host = if side == 1 { arc.pair.0 } else { arc.pair.1 };
-            let key = (
-                host,
-                ids[0].min(ids[ids.len() - 1]),
-                ids[0].max(ids[ids.len() - 1]),
-            );
-            // The edge-side face's boundary already is E: the chord would be a
-            // second edge between the same two points there. Only the host
-            // takes it, once per (host face, end identities), and only if the
-            // other leaf crosses the host along E (decided below).
-            let (host_points, edge_points, partner) = if side == 1 {
-                (left_points, arc.right_points.clone(), arc.pair.1)
-            } else {
-                (right_points, arc.left_points.clone(), arc.pair.0)
-            };
-            host_chords.insert(key);
-            let entry = pending_chords.entry(key).or_insert_with(|| PendingChord {
-                host,
-                host_mid: match (host_points.first(), host_points.last()) {
-                    (Some(a), Some(b)) => [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])],
-                    _ => [0.5, 0.5],
-                },
-                arc: FaceArc {
-                    points: host_points,
-                    ids,
+            let partner = if side == 1 { arc.pair.1 } else { arc.pair.0 };
+            // An arc along a border that spans several authored edges of the
+            // edge-side face (a loft station through rim vertices) bends at
+            // each vertex between its ends; one end-to-end chord would cut
+            // the host across that bend (sidepod m000 arc 1529: leaf 1 face
+            // 82's v=1 side through vertex 0xaa, 0.05 mm off). It splits at
+            // every such vertex that carries a seed with a uv on the host.
+            let pieces = split_edge_arc_at_corners(
+                leaves,
+                (host, partner),
+                side,
+                EdgeArcPiece {
+                    left: left_points,
+                    right: right_points,
                     canonical,
-                    partner: Some(partner.0),
-                    origin: Some((ordinal, partner)),
+                    ids,
                 },
-                edge_faces: Vec::new(),
-            });
-            if entry.edge_faces.iter().any(|(face, _)| *face == partner) {
-                // the same face traced E twice
-            } else {
-                if !entry.edge_faces.is_empty() {
-                    super::witness::event("cover", "edge_arc_shared"); // @witness(cover.edge_arc_shared)
+                &trace.seeds,
+                &seed_ids,
+                &seed_models,
+            );
+            super::witness::event_if("cover", "edge_arc_split_at_corner", pieces.len() > 1); // @witness(cover.edge_arc_split_at_corner)
+            for piece in pieces {
+                let EdgeArcPiece {
+                    left: mut left_points,
+                    right: mut right_points,
+                    mut canonical,
+                    mut ids,
+                } = piece;
+                let edge_points = if side == 1 {
+                    right_points.clone()
+                } else {
+                    left_points.clone()
+                };
+                ends(&mut left_points);
+                ends(&mut right_points);
+                if canonical.len() > 2 {
+                    canonical = vec![canonical[0], canonical[canonical.len() - 1]];
                 }
-                entry.edge_faces.push((partner, edge_points));
+                if ids.len() > 2 {
+                    ids = vec![ids[0], ids[ids.len() - 1]];
+                }
+                super::witness::event("cover", "edge_arc_chord"); // @witness(cover.edge_arc_chord)
+                let key = (
+                    host,
+                    ids[0].min(ids[ids.len() - 1]),
+                    ids[0].max(ids[ids.len() - 1]),
+                );
+                // The edge-side face's boundary already is E: the chord would
+                // be a second edge between the same two points there. Only the
+                // host takes it, once per (host face, end identities), and only
+                // if the other leaf crosses the host along E (decided below).
+                let host_points = if side == 1 { left_points } else { right_points };
+                host_chords.insert(key);
+                let entry = pending_chords.entry(key).or_insert_with(|| PendingChord {
+                    host,
+                    host_mid: match (host_points.first(), host_points.last()) {
+                        (Some(a), Some(b)) => [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])],
+                        _ => [0.5, 0.5],
+                    },
+                    arc: FaceArc {
+                        points: host_points,
+                        ids,
+                        canonical,
+                        partner: Some(partner.0),
+                        origin: Some((ordinal, partner)),
+                    },
+                    edge_faces: Vec::new(),
+                });
+                if entry.edge_faces.iter().any(|(face, _)| *face == partner) {
+                    // the same face traced E twice
+                } else {
+                    if !entry.edge_faces.is_empty() {
+                        super::witness::event("cover", "edge_arc_shared"); // @witness(cover.edge_arc_shared)
+                    }
+                    entry.edge_faces.push((partner, edge_points));
+                }
             }
             arc_fate(
                 ordinal,
