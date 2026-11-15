@@ -1926,6 +1926,44 @@ fn interior_retrace(
     None
 }
 
+/// Whether `arc` is a march with no seed at either end (an interior start
+/// that left the domain instead of closing) repeating an open curve already
+/// traced between two seeds of the same pair. Interior starts exist to find
+/// closed components, so an open one with no seed end that follows a seeded
+/// arc is a re-trace: every point lies within [`INTERIOR_RETRACE_RATIO`] of
+/// that arc on both faces, except one overshoot tail of at most one march
+/// step past one of its ends (steering_rack m005: arc 168 on leaf 0 face 56
+/// x leaf 2 face 6 starts on arc 167 and overshoots face 6 to v=1.013, then
+/// meets face 56's border at no seed). Returns the largest ratio seen.
+fn unseeded_retrace(
+    ordinal: usize,
+    arc: &super::float_trace::TraceArc,
+    arcs: &[super::float_trace::TraceArc],
+) -> Option<f64> {
+    if arc.start.is_some() || arc.end.is_some() || arc.closed {
+        return None;
+    }
+    arcs.iter()
+        .enumerate()
+        .filter(|(index, anchored)| {
+            *index != ordinal
+                && anchored.pair == arc.pair
+                && anchored.start.is_some()
+                && anchored.end.is_some()
+                && !anchored.unmatched
+                && !anchored.closed
+        })
+        .find_map(|(_, anchored)| {
+            [false, true].into_iter().find_map(|far_is_first| {
+                let left = tail_chord_ratio(&arc.left_points, &anchored.left_points, far_is_first)?;
+                let right =
+                    tail_chord_ratio(&arc.right_points, &anchored.right_points, far_is_first)?;
+                let ratio = left.max(right);
+                (ratio <= INTERIOR_RETRACE_RATIO).then_some(ratio)
+            })
+        })
+}
+
 /// Truncates an unmatched march at the first seed of its own pair that it
 /// passes. Both marches of one curve can miss the far seed: the partner
 /// domain exit at an edge-edge crossing is not detected, so each runs on to
@@ -2330,6 +2368,16 @@ fn trace_face_arcs(
                 INTERIOR_RETRACE_RATIO,
             );
             arc_fate(ordinal, arc, "dropped:interior_retrace");
+            continue;
+        }
+        if let Some(ratio) = unseeded_retrace(ordinal, arc, trace_arcs) {
+            super::witness::event_by("cover", "unseeded_retrace_dropped", 1); // @witness(cover.unseeded_retrace_dropped)
+            super::witness::margin(
+                "cover.unseeded_retrace_dropped",
+                ratio,
+                INTERIOR_RETRACE_RATIO,
+            );
+            arc_fate(ordinal, arc, "dropped:unseeded_retrace");
             continue;
         }
         // Two seeds at one model point (an edge of A crossing an edge of B)
@@ -8998,6 +9046,99 @@ mod tests {
             out[0].left_points.iter().all(|p| p[0] <= 0.9415 + 1.0e-12),
             "overshoot removed"
         );
+    }
+
+    /// steering_rack m005, leaf 0 face 56 x leaf 2 face 6 (dumped with
+    /// LOOK_ARC_DUMP=167,168): arc 167 runs seed to seed; arc 168 starts on
+    /// it with no seed and overshoots face 6 to v=1.013.
+    fn steering_rack_arcs() -> Vec<super::super::float_trace::TraceArc> {
+        use super::super::float_trace::{SeedId, TraceArc};
+        let seed = |edge_leaf, edge_lo, edge_hi, other_leaf, other_face| SeedId {
+            edge_leaf,
+            edge_lo,
+            edge_hi,
+            other_leaf,
+            other_face,
+            root: 0,
+        };
+        let seeded = TraceArc {
+            pair: ((0, 56), (2, 6)),
+            left_points: vec![
+                [0.5370851330336752, 0.0],
+                [0.5403669403258765, 0.0195875278305032],
+                [0.5452896619176731, 0.048968764420504185],
+                [0.5526737682879203, 0.09304049513952793],
+                [0.5637499818439327, 0.15914781162892144],
+                [0.5803644238150485, 0.25830815655544376],
+                [0.6052863609133183, 0.40704725440518436],
+                [0.6299903381368152, 0.5544818976255197],
+            ],
+            right_points: vec![
+                [0.16870164957295472, 0.9205123205228344],
+                [0.1687186047625953, 0.9233202266778372],
+                [0.16874404426803757, 0.9275320864007547],
+                [0.16878221865819829, 0.9338498770889425],
+                [0.16883951431642694, 0.9433265656059895],
+                [0.1689255345601275, 0.9575416039763438],
+                [0.1690547379355042, 0.9788641741339116],
+                [0.169183015008235, 1.0],
+            ],
+            start: Some(seed(0, 40, 47, 2, 6)),
+            end: Some(seed(2, 32, 33, 0, 56)),
+            closed: false,
+            unmatched: false,
+            stop: "partner_domain",
+            eta: 0.0,
+        };
+        let unseeded = TraceArc {
+            pair: ((0, 56), (2, 6)),
+            left_points: vec![
+                [0.5833333333333334, 0.27602739400719034],
+                [0.5866152208556594, 0.2956145064288106],
+                [0.5915380628397445, 0.32499511965072225],
+                [0.5989223499043976, 0.3690659147441058],
+                [0.6099988347405779, 0.43517182650437264],
+                [0.6266136841696657, 0.5343300614276875],
+                [0.6451894995918159, 0.6451894995910042],
+            ],
+            right_points: vec![
+                [0.1689409155352553, 0.9600817407937241],
+                [0.16895792135078566, 0.9628896506392208],
+                [0.1689834368271775, 0.9671015158992469],
+                [0.16902172524582448, 0.9734193148961815],
+                [0.16907919210800582, 0.9828960158832768],
+                [0.1691654695218042, 0.997111072974352],
+                [0.16926203866208678, 1.0130037200480475],
+            ],
+            start: None,
+            end: None,
+            closed: false,
+            unmatched: true,
+            stop: "left_domain",
+            eta: 0.0,
+        };
+        vec![seeded, unseeded]
+    }
+
+    #[test]
+    fn an_unseeded_march_along_a_seeded_arc_is_a_retrace() {
+        let arcs = steering_rack_arcs();
+        let ratio = unseeded_retrace(1, &arcs[1], &arcs).expect("arc 168 repeats arc 167");
+        assert!(ratio <= INTERIOR_RETRACE_RATIO);
+        assert_eq!(
+            unseeded_retrace(0, &arcs[0], &arcs),
+            None,
+            "a seeded arc is never one"
+        );
+    }
+
+    #[test]
+    fn an_unseeded_march_off_the_seeded_arc_is_kept() {
+        let mut arcs = steering_rack_arcs();
+        for point in &mut arcs[1].right_points {
+            point[1] -= 5.0e-2;
+        }
+        assert_eq!(unseeded_retrace(1, &arcs[1], &arcs), None);
     }
 
     #[test]
