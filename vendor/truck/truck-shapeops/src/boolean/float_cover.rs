@@ -1733,6 +1733,85 @@ fn seed_identities(
             }
         }
     }
+    // One point to rounding is one point: any two seeds whose model points
+    // coincide within SAME_POINT_ACROSS_LEAVES share an identity, whatever
+    // their edges and faces (the identity census found 1855 seed-only and
+    // 4306 seed-at-authored-vertex classes split at 1e-6 mm, and none in
+    // constructed members). The two groups must still agree on every face
+    // they share.
+    // HELD (owner decision): this is a model-space proximity merge, which the
+    // S2 identity contract forbids (test
+    // corner_rule_rejects_seeds_whose_faces_are_not_incident).
+    if std::env::var_os("LOOK_TRY_ROUND_UNION").is_some() {
+        let cell = SAME_POINT_ACROSS_LEAVES;
+        let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+        for (index, seed) in seeds.iter().enumerate() {
+            let c = [
+                (seed.model[0] / cell).floor() as i64,
+                (seed.model[1] / cell).floor() as i64,
+                (seed.model[2] / cell).floor() as i64,
+            ];
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        let Some(list) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else {
+                            continue;
+                        };
+                        for &other in list.clone().iter() {
+                            let b = &seeds[other];
+                            let gap = ((seed.model[0] - b.model[0]).powi(2)
+                                + (seed.model[1] - b.model[1]).powi(2)
+                                + (seed.model[2] - b.model[2]).powi(2))
+                            .sqrt();
+                            if gap > SAME_POINT_ACROSS_LEAVES {
+                                continue;
+                            }
+                            let shares_vertex = seed.id.edge_leaf == b.id.edge_leaf
+                                && (seed.id.edge_lo == b.id.edge_lo
+                                    || seed.id.edge_lo == b.id.edge_hi
+                                    || seed.id.edge_hi == b.id.edge_lo
+                                    || seed.id.edge_hi == b.id.edge_hi);
+                            let same_face = seed.id.other_leaf == b.id.other_leaf
+                                && seed.id.other_face == b.id.other_face;
+                            // Seeds of one leaf on two edges through one
+                            // vertex against one face (the vertex lies on the
+                            // face) stay with the by_face rule above, which
+                            // unions them only at exact chart corners:
+                            // unioned here, steering_rack m001 (leaf 1
+                            // vertices on face 0:123) fails R6. Not yet
+                            // understood; kept out of this pass.
+                            if shares_vertex && same_face {
+                                continue;
+                            }
+                            let root_a = find_seed_root(&mut parent, index);
+                            let root_b = find_seed_root(&mut parent, other);
+                            if root_a == root_b {
+                                continue;
+                            }
+                            if !seed_groups_agree(&mut parent, seeds, root_a, root_b) {
+                                super::witness::event("cover", "seed_round_union_refused"); // @witness(cover.seed_round_union_refused)
+                                continue;
+                            }
+                            let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
+                                (root_a, root_b)
+                            } else {
+                                (root_b, root_a)
+                            };
+                            parent[drop] = keep;
+                            if std::env::var_os("LOOK_SEED_UNION_TRACE").is_some() {
+                                eprintln!(
+                                    "UNION round keep={:?} drop={:?} a={:?} b={:?} gap={gap:e}",
+                                    seeds[keep].id, seeds[drop].id, seed.id, b.id
+                                );
+                            }
+                            super::witness::event("cover", "seed_round_union"); // @witness(cover.seed_round_union)
+                        }
+                    }
+                }
+            }
+            grid.entry(c).or_default().push(index);
+        }
+    }
     let mut ids: BTreeMap<super::float_trace::SeedId, u64> = BTreeMap::new();
     let mut models: BTreeMap<super::float_trace::SeedId, [f64; 3]> = BTreeMap::new();
     let mut rep_of: BTreeMap<super::float_trace::SeedId, usize> = BTreeMap::new();
@@ -3701,8 +3780,12 @@ fn trace_face_arcs(
     weld_arc_points_onto_seeds(&mut out);
     snap_dangling_ends_onto_shared_edges(leaves, tau_in, &mut out);
     insert_arc_t_junctions(&mut out);
+    snap_arc_points_onto_corners(leaves, &mut out);
     drop_coincident_runs(&mut out);
     drop_duplicate_arcs(&mut out);
+    if super::diag::on("LOOK_IDENTITY_CENSUS") {
+        identity_census(leaves, tau_in, &out);
+    }
     if super::diag::on("LOOK_FACE_ARCS") {
         // LOOK_FACE_ARCS_FULL=1 adds every point, identity and model point.
         let full = super::diag::on("LOOK_FACE_ARCS_FULL");
@@ -3896,6 +3979,234 @@ fn drop_coincident_runs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
         }
     }
     super::witness::event_by("cover", "coincident_run_cut", cut); // @witness(cover.coincident_run_cut)
+}
+
+/// An arc point whose model point is an authored corner of its face to
+/// rounding (`SAME_POINT_ACROSS_LEAVES`) is placed exactly on that corner
+/// (uv and model), on every face, so the arrangement makes one vertex there
+/// and the authored identity wins it (`canonical_vertices`). Left 1e-12 off,
+/// it is a second vertex joined to the corner by a zero-length edge on this
+/// face only (drivetrain m035: seed 0x23 at vertex 0x33 split face 50's edge
+/// 32-33, face 14 did not). Identities are not rewritten.
+fn snap_arc_points_onto_corners(
+    leaves: &[LeafSolid],
+    out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
+) {
+    let mut snapped = 0u64;
+    for (&(leaf_index, face), arcs) in out.iter_mut() {
+        let Some(leaf) = leaves.get(leaf_index) else {
+            continue;
+        };
+        let Some(authored) = leaf.boundary().faces().get(face as usize) else {
+            continue;
+        };
+        let Some(corners_uv) = authored_loop_uv(leaf, FaceRef::new(leaf_index, face)) else {
+            continue;
+        };
+        let vertices = leaf.boundary().vertices();
+        let corners: Vec<([f64; 2], [f64; 3])> = authored
+            .loop_()
+            .iter()
+            .zip(&corners_uv)
+            .filter_map(|(&vertex, uv)| vertices.get(vertex).map(|model| (*uv, *model)))
+            .collect();
+        for arc in arcs.iter_mut() {
+            for index in 0..arc.points.len() {
+                let Some(model) = arc.canonical.get(index).copied() else {
+                    continue;
+                };
+                for (uv, corner) in &corners {
+                    let gap = ((model[0] - corner[0]).powi(2)
+                        + (model[1] - corner[1]).powi(2)
+                        + (model[2] - corner[2]).powi(2))
+                    .sqrt();
+                    if gap <= SAME_POINT_ACROSS_LEAVES
+                        && (arc.points[index] != *uv || model != *corner)
+                    {
+                        arc.points[index] = *uv;
+                        arc.canonical[index] = *corner;
+                        snapped += 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    super::witness::event_by("cover", "arc_point_snapped_to_corner", snapped); // @witness(cover.arc_point_snapped_to_corner)
+}
+
+/// The kind of an identity, for the census.
+fn identity_kind(id: u64) -> &'static str {
+    if id < LOCAL_ID_BASE {
+        "authored"
+    } else if id < SHARED_ID_BASE {
+        "local"
+    } else if id < SHARED_ARC_BASE {
+        "seed"
+    } else if id < TRIPLE_POINT_BASE {
+        "arc"
+    } else if id < 0x8000_0000_0000_0000 {
+        "triple"
+    } else {
+        "band"
+    }
+}
+
+/// The census key of an identity: shared identities weld across leaves, so
+/// they are global; every other identity is keyed by its leaf.
+fn census_key(leaf: usize, id: u64) -> (usize, u64) {
+    if super::nassemble::is_shared_identity(id) {
+        (usize::MAX, id)
+    } else {
+        (leaf, id)
+    }
+}
+
+fn census_root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+
+/// LOOK_IDENTITY_CENSUS (debug only, decides nothing): unions every
+/// identity on the final face arcs, plus the authored vertices of those
+/// faces, by model position, and reports point classes that carry more than
+/// one identity where the assembly would not weld them (two shared ids, or a
+/// shared id with a leaf id, or two ids of one leaf), and identities placed
+/// at more than one point. Two tiers: rounding (1e-6 mm) and `tau_in`.
+fn identity_census(leaves: &[LeafSolid], tau_in: f64, out: &BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    let gap = |a: [f64; 3], b: [f64; 3]| {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    };
+    let mut nodes: Vec<((usize, u64), [f64; 3], (usize, u32))> = Vec::new();
+    for (&face, arcs) in out {
+        for arc in arcs {
+            for (id, model) in arc.ids.iter().zip(&arc.canonical) {
+                nodes.push((census_key(face.0, *id), *model, face));
+            }
+        }
+        if let Some(leaf) = leaves.get(face.0) {
+            let vertices = leaf.boundary().vertices();
+            if let Some(authored) = leaf.boundary().faces().get(face.1 as usize) {
+                for &vertex in authored.loop_() {
+                    if let Some(model) = vertices.get(vertex) {
+                        nodes.push(((face.0, vertex as u64), *model, face));
+                    }
+                }
+            }
+        }
+    }
+    let mut places: BTreeMap<(usize, u64), [f64; 3]> = BTreeMap::new();
+    let mut moved: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut moved_shown = 0;
+    for (key, model, face) in &nodes {
+        match places.get(key) {
+            None => {
+                places.insert(*key, *model);
+            }
+            Some(first) => {
+                let distance = gap(*first, *model);
+                if distance > 1.0e-6 {
+                    *moved.entry(identity_kind(key.1)).or_default() += 1;
+                    if moved_shown < 6 {
+                        moved_shown += 1;
+                        eprintln!(
+                            "CENSUSMOVED key={}:{:#x} face={face:?} gap={distance:e}",
+                            key.0 as i64, key.1
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let keys: Vec<(usize, u64)> = places.keys().copied().collect();
+    for (tier, limit) in [("round", 1.0e-6_f64), ("tau", tau_in), ("vtau", tau_in)] {
+        let mut parent: Vec<usize> = (0..keys.len()).collect();
+        let cell = limit.max(1.0e-9);
+        let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+        for (i, key) in keys.iter().enumerate() {
+            // vtau: vertex-like identities only (no arc interior points, which
+            // sit within a march step of their own seed by construction).
+            if tier == "vtau" && identity_kind(key.1) == "arc" {
+                continue;
+            }
+            let p = places[key];
+            let c = [
+                (p[0] / cell).floor() as i64,
+                (p[1] / cell).floor() as i64,
+                (p[2] / cell).floor() as i64,
+            ];
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(list) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
+                            for &j in list {
+                                if gap(places[&keys[j]], p) <= limit {
+                                    let a = census_root(&mut parent, i);
+                                    let b = census_root(&mut parent, j);
+                                    if a != b {
+                                        parent[a] = b;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            grid.entry(c).or_default().push(i);
+        }
+        let mut classes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for i in 0..keys.len() {
+            let r = census_root(&mut parent, i);
+            classes.entry(r).or_default().push(i);
+        }
+        let mut split = 0usize;
+        let mut by_kinds: BTreeMap<String, usize> = BTreeMap::new();
+        for members in classes.values() {
+            if members.len() < 2 {
+                continue;
+            }
+            let shared = members.iter().filter(|&&i| keys[i].0 == usize::MAX).count();
+            let mut leaf_list: Vec<usize> = members
+                .iter()
+                .filter(|&&i| keys[i].0 != usize::MAX)
+                .map(|&i| keys[i].0)
+                .collect();
+            let leaf_ids = leaf_list.len();
+            leaf_list.sort_unstable();
+            leaf_list.dedup();
+            let two_in_one_leaf = leaf_ids > leaf_list.len();
+            // Several leaf ids of different leaves at one point with no
+            // shared id is two leaves' own vertices meeting: not a split.
+            if shared < 2 && !two_in_one_leaf && !(shared == 1 && leaf_ids > 0) {
+                continue;
+            }
+            split += 1;
+            let mut kinds: Vec<&'static str> =
+                members.iter().map(|&i| identity_kind(keys[i].1)).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            *by_kinds.entry(kinds.join("+")).or_default() += 1;
+            let rendered: Vec<String> = members
+                .iter()
+                .map(|&i| {
+                    if keys[i].0 == usize::MAX {
+                        format!("S:{:#x}", keys[i].1)
+                    } else {
+                        format!("{}:{:#x}", keys[i].0, keys[i].1)
+                    }
+                })
+                .collect();
+            eprintln!("CENSUSCLASS tier={tier} keys={}", rendered.join(","));
+        }
+        eprintln!(
+            "CENSUS tier={tier} ids={} split_classes={split} kinds={by_kinds:?}",
+            keys.len()
+        );
+    }
+    eprintln!("CENSUS moved={moved:?}");
 }
 
 /// Two producers can emit the same arc on one face (a border spike recorded
@@ -8469,6 +8780,41 @@ mod tests {
         // Within tau_in but not rounding: two crossings, not one point.
         let a = corner_seed(1, 0, 254, (1, 56), [-19.6, 731.4, 410.2]);
         let b = corner_seed(1, 19, 22, (1, 56), [-19.6 + 1.0e-3, 731.4, 410.2]);
+        let (ids, ..) = seed_identities(
+            &[a.clone(), b.clone()],
+            Policy::default_construction().tau_in,
+            &mut SeedConformity::default(),
+        );
+        assert_ne!(ids.get(&a.id), ids.get(&b.id));
+    }
+
+    #[test]
+    #[ignore = "HELD: rounding seed union awaits the owner's decision on the S2 identity contract"]
+    fn seeds_at_one_point_to_rounding_share_an_identity() {
+        // Different leaves' edges, different faces, one point (gap 0).
+        let a = corner_seed(0, 1, 5, (0, 7), [10.0, 20.0, 30.0]);
+        let mut b = corner_seed(2, 3, 9, (2, 4), [10.0, 20.0, 30.0 + 4.0e-7]);
+        b.id.edge_lo = 7;
+        b.id.edge_hi = 8;
+        let (ids, ..) = seed_identities(
+            &[a.clone(), b.clone()],
+            Policy::default_construction().tau_in,
+            &mut SeedConformity::default(),
+        );
+        assert_eq!(ids.get(&a.id), ids.get(&b.id));
+    }
+
+    #[test]
+    fn seeds_of_one_vertex_on_one_face_are_left_to_the_corner_rule() {
+        // One leaf, edges 0-1 and 1-2 through vertex 1, against one face,
+        // at a non-corner chart point: not unioned by the rounding pass.
+        let a = corner_seed(1, 0, 123, (1, 7), [10.0, 20.0, 30.0]);
+        let mut b = corner_seed(1, 0, 123, (1, 8), [10.0, 20.0, 30.0]);
+        b.id.edge_lo = 1;
+        b.id.edge_hi = 2;
+        let mut a = a;
+        a.uv_incident = vec![((1, 7), [0.3, 0.4])];
+        b.uv_incident = vec![((1, 8), [0.3, 0.4])];
         let (ids, ..) = seed_identities(
             &[a.clone(), b.clone()],
             Policy::default_construction().tau_in,
