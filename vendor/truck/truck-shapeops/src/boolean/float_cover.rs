@@ -2228,8 +2228,11 @@ fn split_edge_arc_at_corners(
 
 /// The largest uv displacement from its start seed at which a march that
 /// stopped without reaching a seed is a stub (one rounding-sized step, 1e-9
-/// in corner_fl m007, before leaving the partner face at that same seed).
-const STUB_MARCH_UV: f64 = 1.0e-8;
+/// in corner_fl m007, before leaving the partner face at that same seed;
+/// 4.7e-7 in drivetrain m015 arc 1503, 1.5e-6 mm, which split face 63's edge
+/// at a phantom point next to seed 0x47d). 1e-6 uv is well under any real
+/// march step (H_INIT = 0.05 mm).
+const STUB_MARCH_UV: f64 = 1.0e-6;
 
 /// A march from a seed that stops at no seed after moving less than
 /// [`STUB_MARCH_UV`] on both faces is a point contact at that seed: the curve
