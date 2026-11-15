@@ -1549,6 +1549,11 @@ fn seed_groups_agree(
     })
 }
 
+/// The model distance (mm) at which two seeds on one authored edge against
+/// faces of two different other leaves are one point: rounding, not a
+/// tolerance snap.
+const SAME_POINT_ACROSS_LEAVES: f64 = 1.0e-6;
+
 fn find_seed_root(parent: &mut [usize], mut index: usize) -> usize {
     while parent.get(index).copied().unwrap_or(index) != index {
         let grand = parent.get(parent[index]).copied().unwrap_or(index);
@@ -1640,14 +1645,19 @@ fn seed_identities(
     // passes through one place once). Unmerged, the faces on either side of
     // the authored edge split it at two identities and its 1-cells never
     // pair.
-    let mut by_edge: BTreeMap<(usize, usize, usize, usize), Vec<usize>> = BTreeMap::new();
+    // Seeds on one edge against faces of DIFFERENT other leaves are one
+    // point only when they coincide to rounding (`SAME_POINT_ACROSS_LEAVES`):
+    // coplanar faces of two leaves crossed by one edge (corner_fl m015: leaf
+    // 1 edge 3-23 through 0:254 and 19:22, 5e-15 apart in uv, two identities
+    // at one point and a slit between their arcs on face 1:56).
+    let mut by_edge: BTreeMap<(usize, usize, usize), Vec<usize>> = BTreeMap::new();
     for (index, seed) in seeds.iter().enumerate() {
         by_edge
             .entry((
                 seed.id.edge_leaf,
                 seed.id.edge_lo,
                 seed.id.edge_hi,
-                seed.id.other_leaf,
+                // (the other leaf is compared per pair below)
             ))
             .or_default()
             .push(index);
@@ -1667,7 +1677,8 @@ fn seed_identities(
             for &b_index in &members[position + 1..] {
                 let (a, b) = (&seeds[a_index], &seeds[b_index]);
                 let same_edge = a.id.edge_lo == b.id.edge_lo && a.id.edge_hi == b.id.edge_hi;
-                if same_edge == (a.id.other_face == b.id.other_face) {
+                let same_other_leaf = a.id.other_leaf == b.id.other_leaf;
+                if same_edge == (same_other_leaf && a.id.other_face == b.id.other_face) {
                     // same edge and same face: one root set, already deduped;
                     // different edge and different face: no shared feature.
                     continue;
@@ -1689,7 +1700,12 @@ fn seed_identities(
                 let dx = a.model[0] - b.model[0];
                 let dy = a.model[1] - b.model[1];
                 let dz = a.model[2] - b.model[2];
-                if (dx * dx + dy * dy + dz * dz).sqrt() > tau_in {
+                let limit = if same_other_leaf {
+                    tau_in
+                } else {
+                    SAME_POINT_ACROSS_LEAVES
+                };
+                if (dx * dx + dy * dy + dz * dz).sqrt() > limit {
                     continue;
                 }
                 let root_a = find_seed_root(&mut parent, a_index);
@@ -3685,6 +3701,7 @@ fn trace_face_arcs(
     weld_arc_points_onto_seeds(&mut out);
     snap_dangling_ends_onto_shared_edges(leaves, tau_in, &mut out);
     insert_arc_t_junctions(&mut out);
+    drop_coincident_runs(&mut out);
     drop_duplicate_arcs(&mut out);
     if super::diag::on("LOOK_FACE_ARCS") {
         // LOOK_FACE_ARCS_FULL=1 adds every point, identity and model point.
@@ -3770,6 +3787,115 @@ fn trace_face_arcs(
         }
     }
     out
+}
+
+/// The largest gap between a polyline's points and another polyline,
+/// both in face uv.
+fn polyline_gap_uv(points: &[[f64; 2]], other: &[[f64; 2]]) -> f64 {
+    points
+        .iter()
+        .map(|&point| {
+            other
+                .windows(2)
+                .map(|pair| point_segment_gap_uv(point, pair[0], pair[1]))
+                .fold(f64::INFINITY, f64::min)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Two arcs on one face that both run between the same two shared
+/// identities (no other shared identity between) along one path are one
+/// cut of that face there: kept twice, the run is a slit whose 1-cells one
+/// fragment uses both ways (corner_fl m015 face 1:56: arcs 633 against 0:254
+/// and 835 against 19:22, coplanar faces of two leaves, both from 0x159 to
+/// 0x19). The run is cut out of the later arc; the ratio of the paths' gap
+/// to the run's chord is at most `COINCIDENT_RUN_RATIO`.
+/// The gap-to-chord ratio at or below which two runs of different arcs on
+/// one face are one path: rounding (corner_fl m015: 1e-11). Two distinct
+/// curves between the same two points can be a thin lens (corner_rl m011:
+/// arcs 149 and 158, 0.015 mm apart over 1.4 mm, ratio 5e-3), so this is
+/// not the retrace sag ratio.
+const COINCIDENT_RUN_RATIO: f64 = 1.0e-6;
+
+fn drop_coincident_runs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    let mut cut = 0u64;
+    for arcs in out.values_mut() {
+        let mut index = 1;
+        while index < arcs.len() {
+            let mut replaced: Option<Vec<FaceArc>> = None;
+            'earlier: for earlier in 0..index {
+                let (a, b) = (&arcs[earlier], &arcs[index]);
+                let shared: Vec<usize> = (0..b.ids.len())
+                    .filter(|&position| a.ids.contains(&b.ids[position]))
+                    .collect();
+                for pair in shared.windows(2) {
+                    let (from_b, to_b) = (pair[0], pair[1]);
+                    let (Some(from_a), Some(to_a)) = (
+                        a.ids.iter().position(|id| *id == b.ids[from_b]),
+                        a.ids.iter().position(|id| *id == b.ids[to_b]),
+                    ) else {
+                        continue;
+                    };
+                    let (low_a, high_a) = (from_a.min(to_a), from_a.max(to_a));
+                    if high_a == low_a
+                        || a.ids[low_a + 1..high_a].iter().any(|id| b.ids.contains(id))
+                    {
+                        continue;
+                    }
+                    let run_b = &b.points[from_b..=to_b];
+                    let run_a = &a.points[low_a..=high_a];
+                    let chord = {
+                        let (p, q) = (run_b[0], run_b[run_b.len() - 1]);
+                        (p[0] - q[0]).hypot(p[1] - q[1])
+                    };
+                    if !(chord > 0.0) {
+                        continue;
+                    }
+                    let gap = polyline_gap_uv(run_b, run_a).max(polyline_gap_uv(run_a, run_b));
+                    if gap / chord > COINCIDENT_RUN_RATIO {
+                        continue;
+                    }
+                    let piece = |range: std::ops::RangeInclusive<usize>| FaceArc {
+                        points: b.points[range.clone()].to_vec(),
+                        ids: b.ids[range.clone()].to_vec(),
+                        canonical: b.canonical[range].to_vec(),
+                        partner: b.partner,
+                        origin: b.origin,
+                    };
+                    let mut pieces = Vec::new();
+                    if from_b > 0 {
+                        pieces.push(piece(0..=from_b));
+                    }
+                    if to_b + 1 < b.ids.len() {
+                        pieces.push(piece(to_b..=b.ids.len() - 1));
+                    }
+                    if std::env::var_os("LOOK_RUN_MERGE_TRACE").is_some() {
+                        eprintln!(
+                            "RUNMERGE origin={:?} vs {:?} run {:#x}..{:#x} gap/chord={:e}",
+                            b.origin,
+                            a.origin,
+                            b.ids[from_b],
+                            b.ids[to_b],
+                            gap / chord
+                        );
+                    }
+                    replaced = Some(pieces);
+                    break 'earlier;
+                }
+            }
+            if let Some(pieces) = replaced {
+                cut += 1;
+                arcs.remove(index);
+                for (offset, piece) in pieces.into_iter().enumerate() {
+                    arcs.insert(index + offset, piece);
+                }
+                // Re-examine the pieces at `index` against every earlier arc.
+                continue;
+            }
+            index += 1;
+        }
+    }
+    super::witness::event_by("cover", "coincident_run_cut", cut); // @witness(cover.coincident_run_cut)
 }
 
 /// Two producers can emit the same arc on one face (a border spike recorded
@@ -8322,6 +8448,82 @@ mod tests {
         assert_eq!(rep_of.get(&a.id), rep_of.get(&b.id));
         assert_eq!(stats.corners, 1);
         assert!((stats.corner_eta_max - 1.0e-12).abs() <= 1.0e-15); // H-3: recorded corner eta
+    }
+
+    #[test]
+    fn same_edge_seeds_against_two_leaves_at_one_point_share_an_identity() {
+        // corner_fl m015: leaf 1 edge 3-23 crosses coplanar faces 0:254 and
+        // 19:22 at one point (3e-13 apart).
+        let a = corner_seed(1, 0, 254, (1, 56), [-19.6, 731.4, 410.2]);
+        let b = corner_seed(1, 19, 22, (1, 56), [-19.6 + 3.0e-13, 731.4, 410.2]);
+        let (ids, ..) = seed_identities(
+            &[a.clone(), b.clone()],
+            Policy::default_construction().tau_in,
+            &mut SeedConformity::default(),
+        );
+        assert_eq!(ids.get(&a.id), ids.get(&b.id));
+    }
+
+    #[test]
+    fn same_edge_seeds_against_two_leaves_apart_keep_two_identities() {
+        // Within tau_in but not rounding: two crossings, not one point.
+        let a = corner_seed(1, 0, 254, (1, 56), [-19.6, 731.4, 410.2]);
+        let b = corner_seed(1, 19, 22, (1, 56), [-19.6 + 1.0e-3, 731.4, 410.2]);
+        let (ids, ..) = seed_identities(
+            &[a.clone(), b.clone()],
+            Policy::default_construction().tau_in,
+            &mut SeedConformity::default(),
+        );
+        assert_ne!(ids.get(&a.id), ids.get(&b.id));
+    }
+
+    fn run_arc(points: Vec<[f64; 2]>, ids: Vec<u64>, origin: usize) -> FaceArc {
+        let canonical = points.iter().map(|p| [p[0], p[1], 0.0]).collect();
+        FaceArc {
+            points,
+            ids,
+            canonical,
+            partner: Some(origin),
+            origin: Some((origin, (origin, 0))),
+        }
+    }
+
+    #[test]
+    fn a_run_two_arcs_share_on_one_face_is_cut_from_the_later() {
+        // Arc 0 runs P..Q; arc 1 runs from R through P and Q on to S along
+        // the same line with its own interior points (corner_fl m015 face
+        // 1:56, arcs 633 and 835).
+        let (p, q, r, s) = (1u64, 2u64, 3u64, 4u64);
+        let first = run_arc(vec![[0.2, 0.2], [0.25, 0.2], [0.3, 0.2]], vec![p, 10, q], 0);
+        let second = run_arc(
+            vec![[0.1, 0.2], [0.2, 0.2], [0.27, 0.2], [0.3, 0.2], [0.4, 0.2]],
+            vec![r, p, 20, q, s],
+            1,
+        );
+        let mut out = BTreeMap::new();
+        out.insert((1usize, 56u32), vec![first.clone(), second]);
+        drop_coincident_runs(&mut out);
+        let arcs = &out[&(1, 56)];
+        assert_eq!(arcs.len(), 3);
+        assert_eq!(arcs[0].ids, first.ids);
+        assert_eq!(arcs[1].ids, vec![r, p]);
+        assert_eq!(arcs[2].ids, vec![q, s]);
+    }
+
+    #[test]
+    fn a_thin_lens_between_two_points_is_two_cuts() {
+        // corner_rl m011: two curves between the same seeds, 0.015 over 1.4
+        // (ratio 5e-3), bound a sliver; both stay.
+        let first = run_arc(vec![[0.2, 0.2], [0.5, 0.2], [0.8, 0.2]], vec![1, 10, 2], 0);
+        let second = run_arc(
+            vec![[0.2, 0.2], [0.5, 0.203], [0.8, 0.2]],
+            vec![1, 20, 2],
+            1,
+        );
+        let mut out = BTreeMap::new();
+        out.insert((1usize, 56u32), vec![first, second]);
+        drop_coincident_runs(&mut out);
+        assert_eq!(out[&(1, 56)].len(), 2);
     }
 
     fn u1_duplicate_identities(
