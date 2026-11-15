@@ -1739,10 +1739,11 @@ fn seed_identities(
     // 4306 seed-at-authored-vertex classes split at 1e-6 mm, and none in
     // constructed members). The two groups must still agree on every face
     // they share.
-    // HELD (owner decision): this is a model-space proximity merge, which the
-    // S2 identity contract forbids (test
-    // corner_rule_rejects_seeds_whose_faces_are_not_incident).
-    if std::env::var_os("LOOK_TRY_ROUND_UNION").is_some() {
+    // S9a amendment (owner, 2026-11-15): coincidence to rounding
+    // (SAME_POINT_ACROSS_LEAVES) is one point, graded Snapped with the
+    // measured gap (margin cover.seed_round_union); nothing looser merges
+    // without an incidence reason.
+    {
         let cell = SAME_POINT_ACROSS_LEAVES;
         let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
         for (index, seed) in seeds.iter().enumerate() {
@@ -1805,6 +1806,11 @@ fn seed_identities(
                                 );
                             }
                             super::witness::event("cover", "seed_round_union"); // @witness(cover.seed_round_union)
+                            super::witness::margin(
+                                "cover.seed_round_union",
+                                gap,
+                                SAME_POINT_ACROSS_LEAVES,
+                            );
                         }
                     }
                 }
@@ -3781,6 +3787,9 @@ fn trace_face_arcs(
     snap_dangling_ends_onto_shared_edges(leaves, tau_in, &mut out);
     insert_arc_t_junctions(&mut out);
     snap_arc_points_onto_corners(leaves, &mut out);
+    if std::env::var_os("LOOK_NO_POINT_UNIFY").is_none() {
+        unify_coincident_shared_points(&mut out);
+    }
     drop_coincident_runs(&mut out);
     drop_duplicate_arcs(&mut out);
     if super::diag::on("LOOK_IDENTITY_CENSUS") {
@@ -4033,6 +4042,113 @@ fn snap_arc_points_onto_corners(
         }
     }
     super::witness::event_by("cover", "arc_point_snapped_to_corner", snapped); // @witness(cover.arc_point_snapped_to_corner)
+}
+
+/// Shared identities (seeds, triple points, arc points) whose model points
+/// coincide to rounding (`SAME_POINT_ACROSS_LEAVES`) on the final face arcs
+/// are one point: every face's copy is renamed to one representative (a
+/// seed before a triple point before an arc point, then the smallest id) and
+/// takes its model point. Rewritten on every face at once, so no face keeps
+/// a second name (corner_fl m009: arcs 0x29, 0x2a and 0x2d end at one point
+/// under three ids and faces 20 and 52 never pair there). Authored vertices
+/// are left to `snap_arc_points_onto_corners`.
+fn unify_coincident_shared_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    let mut places: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
+    for arcs in out.values() {
+        for arc in arcs {
+            for (id, model) in arc.ids.iter().zip(&arc.canonical) {
+                if super::nassemble::is_shared_identity(*id) {
+                    places.entry(*id).or_insert(*model);
+                }
+            }
+        }
+    }
+    let keys: Vec<u64> = places.keys().copied().collect();
+    let mut parent: Vec<usize> = (0..keys.len()).collect();
+    let cell = SAME_POINT_ACROSS_LEAVES;
+    let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        let p = places[key];
+        let c = [
+            (p[0] / cell).floor() as i64,
+            (p[1] / cell).floor() as i64,
+            (p[2] / cell).floor() as i64,
+        ];
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(list) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else {
+                        continue;
+                    };
+                    for &j in list {
+                        let q = places[&keys[j]];
+                        let gap =
+                            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
+                                .sqrt();
+                        if gap <= SAME_POINT_ACROSS_LEAVES {
+                            let a = census_root(&mut parent, i);
+                            let b = census_root(&mut parent, j);
+                            if a != b {
+                                parent[a] = b;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        grid.entry(c).or_default().push(i);
+    }
+    let rank = |id: u64| -> (u8, u64) {
+        let kind = match identity_kind(id) {
+            "seed" => 0,
+            "triple" => 1,
+            _ => 2,
+        };
+        (kind, id)
+    };
+    let mut representative: BTreeMap<usize, u64> = BTreeMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        let r = census_root(&mut parent, i);
+        let entry = representative.entry(r).or_insert(*key);
+        if rank(*key) < rank(*entry) {
+            *entry = *key;
+        }
+    }
+    let mut rename: BTreeMap<u64, (u64, [f64; 3])> = BTreeMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        let r = census_root(&mut parent, i);
+        let rep = representative[&r];
+        if rep != *key {
+            rename.insert(*key, (rep, places[&rep]));
+        }
+    }
+    if rename.is_empty() {
+        return;
+    }
+    super::witness::event_by("cover", "coincident_point_renamed", rename.len() as u64); // @witness(cover.coincident_point_renamed)
+    for arcs in out.values_mut() {
+        for arc in arcs.iter_mut() {
+            for index in 0..arc.ids.len() {
+                if let Some((rep, model)) = rename.get(&arc.ids[index]) {
+                    arc.ids[index] = *rep;
+                    if let Some(slot) = arc.canonical.get_mut(index) {
+                        *slot = *model;
+                    }
+                }
+            }
+            // A rename can make two neighbours one point: keep one.
+            let mut index = 1;
+            while index < arc.ids.len() {
+                if arc.ids[index] == arc.ids[index - 1] && arc.ids.len() > 2 {
+                    arc.ids.remove(index);
+                    arc.points.remove(index);
+                    arc.canonical.remove(index);
+                } else {
+                    index += 1;
+                }
+            }
+        }
+    }
 }
 
 /// The kind of an identity, for the census.
@@ -8789,7 +8905,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "HELD: rounding seed union awaits the owner's decision on the S2 identity contract"]
     fn seeds_at_one_point_to_rounding_share_an_identity() {
         // Different leaves' edges, different faces, one point (gap 0).
         let a = corner_seed(0, 1, 5, (0, 7), [10.0, 20.0, 30.0]);
@@ -9058,6 +9173,9 @@ mod tests {
 
     #[test]
     fn corner_rule_rejects_seeds_whose_faces_are_not_incident() {
+        // S9a as amended 2026-11-15: the corner rule (an incidence reason)
+        // does not fire for faces that are not incident, so no corner is
+        // recorded; seeds 1e-12 apart are still one point to rounding.
         let a = corner_seed(0, 1, 5, (0, 7), [0.0, 0.0, 0.0]); // H-3: corner model
         let b = corner_seed(1, 0, 7, (1, 6), [1.0e-12, 0.0, 0.0]); // H-3: face 6 is not incident
         let mut stats = SeedConformity::default();
@@ -9066,9 +9184,23 @@ mod tests {
             Policy::default_construction().tau_in,
             &mut stats,
         );
-        assert_ne!(ids.get(&a.id), ids.get(&b.id));
+        assert_eq!(ids.get(&a.id), ids.get(&b.id));
         assert_eq!(stats.corners, 0);
         assert_eq!(stats.corner_eta_max, 0.0); // H-3: no corner was recorded
+    }
+
+    #[test]
+    fn seeds_without_incidence_beyond_rounding_stay_apart() {
+        // S9a: no identity by proximity beyond rounding. 1e-3 apart, faces
+        // not incident: two points, though within tau_in.
+        let a = corner_seed(0, 1, 5, (0, 7), [0.0, 0.0, 0.0]);
+        let b = corner_seed(1, 0, 7, (1, 6), [1.0e-3, 0.0, 0.0]);
+        let (ids, ..) = seed_identities(
+            &[a.clone(), b.clone()],
+            Policy::default_construction().tau_in,
+            &mut SeedConformity::default(),
+        );
+        assert_ne!(ids.get(&a.id), ids.get(&b.id));
     }
 
     fn witness_count(
