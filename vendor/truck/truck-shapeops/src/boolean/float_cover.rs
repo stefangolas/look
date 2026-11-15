@@ -2232,6 +2232,57 @@ fn trace_face_arcs(
         }
         (0..4).find(|&side| points.iter().all(|point| on(point, side)))
     };
+    // The same run along a border edge that is not a side of the unit square
+    // (a fan triangle's rim chord runs diagonally in its parameters): every
+    // point lies within 1e-9 in uv of one authored loop segment. Returns the
+    // authored edge and the unit uv direction into the face from it. Used
+    // only where `square_side` finds no side.
+    let border_run =
+        |face: (usize, u32), points: &[[f64; 2]]| -> Option<((usize, usize, usize), [f64; 2])> {
+            if points.len() < 2 {
+                return None;
+            }
+            let leaf = leaves.get(face.0)?;
+            let loop_ = leaf
+                .boundary()
+                .faces()
+                .get(face.1 as usize)?
+                .loop_()
+                .to_vec();
+            let loop_uv = authored_loop_uv(leaf, FaceRef::new(face.0, face.1))?;
+            let count = loop_.len();
+            if count < 3 || loop_uv.len() != count {
+                return None;
+            }
+            let centre = loop_uv.iter().fold([0.0, 0.0], |sum, uv| {
+                [sum[0] + uv[0] / count as f64, sum[1] + uv[1] / count as f64]
+            });
+            (0..count).find_map(|index| {
+                let next = (index + 1) % count;
+                let (a, b) = (*loop_uv.get(index)?, *loop_uv.get(next)?);
+                if !points
+                    .iter()
+                    .all(|point| point_segment_gap_uv(*point, a, b) <= 1.0e-9)
+                {
+                    return None;
+                }
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let length = (dx * dx + dy * dy).sqrt();
+                if !(length > 0.0) {
+                    return None;
+                }
+                let mut inward = [-dy / length, dx / length];
+                let mid = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+                if (centre[0] - mid[0]) * inward[0] + (centre[1] - mid[1]) * inward[1] < 0.0 {
+                    inward = [-inward[0], -inward[1]];
+                }
+                let (lo, hi) = (loop_[index], loop_[next]);
+                Some(((face.0, lo.min(hi), lo.max(hi)), inward))
+            })
+        };
+    let on_border = |face: (usize, u32), points: &[[f64; 2]]| {
+        square_side(points).is_some() || border_run(face, points).is_some()
+    };
     for (ordinal, arc) in trace_arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
             continue;
@@ -2460,13 +2511,19 @@ fn trace_face_arcs(
             .collect();
         // Which side (if exactly one) runs along its face's boundary.
         let edge_side = match (
-            square_side(&arc.left_points),
-            square_side(&arc.right_points),
+            on_border(arc.pair.0, &arc.left_points),
+            on_border(arc.pair.1, &arc.right_points),
         ) {
-            (None, Some(_)) => Some(1usize),
-            (Some(_), None) => Some(0usize),
+            (false, true) => Some(1usize),
+            (true, false) => Some(0usize),
             _ => None,
         };
+        if edge_side.is_some()
+            && square_side(&arc.left_points).is_none()
+            && square_side(&arc.right_points).is_none()
+        {
+            super::witness::event("cover", "edge_arc_on_loop_segment"); // @witness(cover.edge_arc_on_loop_segment)
+        }
         let (mut left_points, mut right_points, mut canonical, mut ids) =
             (left_points, right_points, canonical, ids);
         if let Some(side) = edge_side {
@@ -2552,7 +2609,9 @@ fn trace_face_arcs(
     // The authored edge of the other leaf a chord follows: the loop edge of an
     // edge-side face whose two corners lie on the side its points ride.
     let edge_of = |face: (usize, u32), points: &[[f64; 2]]| -> Option<(usize, usize, usize)> {
-        let side = square_side(points)?;
+        let Some(side) = square_side(points) else {
+            return border_run(face, points).map(|(edge, _)| edge);
+        };
         let leaf = leaves.get(face.0)?;
         let loop_ = leaf
             .boundary()
@@ -2588,18 +2647,22 @@ fn trace_face_arcs(
             else {
                 continue;
             };
-            let Some(side) = square_side(points) else {
-                continue;
-            };
             let (Some(a), Some(b)) = (points.first(), points.last()) else {
                 continue;
             };
             let mut probe = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
-            match side {
-                0 => probe[0] += 1.0e-3,
-                1 => probe[0] -= 1.0e-3,
-                2 => probe[1] += 1.0e-3,
-                _ => probe[1] -= 1.0e-3,
+            match square_side(points) {
+                Some(0) => probe[0] += 1.0e-3,
+                Some(1) => probe[0] -= 1.0e-3,
+                Some(2) => probe[1] += 1.0e-3,
+                Some(_) => probe[1] -= 1.0e-3,
+                None => {
+                    let Some((_, inward)) = border_run(*face, points) else {
+                        continue;
+                    };
+                    probe[0] += 1.0e-3 * inward[0];
+                    probe[1] += 1.0e-3 * inward[1];
+                }
             }
             let point = surface.subs(probe[0], probe[1]);
             use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
