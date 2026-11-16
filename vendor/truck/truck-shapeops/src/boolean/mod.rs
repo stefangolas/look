@@ -87,6 +87,7 @@ pub mod cert_check;
 /// R2–R6 postcondition checkers (G2).
 pub mod checks;
 /// RZ-12: R2 contact stage (stub).
+pub mod coincidence;
 pub mod contact;
 /// COVER-1: cover termination for a proven non-contacting whole face.
 pub mod cover_term;

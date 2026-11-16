@@ -3863,6 +3863,9 @@ fn trace_face_arcs(
     if super::diag::on("LOOK_IDENTITY_CENSUS") {
         identity_census(leaves, tau_in, &out);
     }
+    if super::diag::on("LOOK_COINCIDENCE_CENSUS") {
+        super::coincidence::census(leaves, &coplanar);
+    }
     if super::diag::on("LOOK_RECIPE_CENSUS") {
         recipe_census(leaves);
     }
@@ -4840,7 +4843,7 @@ fn recipe_census(leaves: &[LeafSolid]) {
 /// coincident by construction. The recipe census found every such pair
 /// exact or within 1 ulp, with nothing between 1e-9 and 1e-3, so this is a
 /// clean separation. Keys are sorted (face, face).
-fn coplanar_face_pairs(leaves: &[LeafSolid]) -> BTreeSet<((usize, u32), (usize, u32))> {
+pub(super) fn coplanar_face_pairs(leaves: &[LeafSolid]) -> BTreeSet<((usize, u32), (usize, u32))> {
     type P = [f64; 3];
     let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let mut extent = 1.0f64;
