@@ -501,6 +501,7 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
             &signatures,
         ))
     })?;
+    truck_shapeops::boolean::nassemble::dump_fragments(&fragments, &selected);
     let realized = stage(Stage::R6, node, || {
         let realized = truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)?;
         // The R3-R6 survey is read-only diagnostics with no production

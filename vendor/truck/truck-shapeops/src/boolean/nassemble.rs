@@ -72,6 +72,118 @@ pub fn local_vertex_identity(leaf: usize, face: u32, vertex: usize) -> u64 {
         | (vertex as u64 & 0x00ff_ffff)
 }
 
+/// LOOK_FRAGMENT_DUMP=<path> (debug only, decides nothing): appends one JSON
+/// line per R3 fragment after R5 selection: owning leaf and face, area
+/// (outer loop minus holes, by Newell vectors), centroid of the outer loop,
+/// the sorted vertex identities, and the keep decision (null = discarded,
+/// else the flip). loop/scripts/session/fragdiff.py compares two dumps.
+pub fn dump_fragments(fragments: &Fragments, selected: &Selected) {
+    let Some(path) = std::env::var_os("LOOK_FRAGMENT_DUMP") else {
+        return;
+    };
+    let kept: BTreeMap<usize, bool> = selected.kept().collect();
+    let mut text = String::new();
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        let vertices = geometry.vertices();
+        let newell = |loop_: &[usize]| -> [f64; 3] {
+            let mut n = [0.0f64; 3];
+            for (position, &a) in loop_.iter().enumerate() {
+                let b = loop_[(position + 1) % loop_.len()];
+                let (Some(p), Some(q)) = (vertices.get(a), vertices.get(b)) else {
+                    continue;
+                };
+                n[0] += (p[1] - q[1]) * (p[2] + q[2]);
+                n[1] += (p[2] - q[2]) * (p[0] + q[0]);
+                n[2] += (p[0] - q[0]) * (p[1] + q[1]);
+            }
+            [n[0] / 2.0, n[1] / 2.0, n[2] / 2.0]
+        };
+        let loops = geometry.loops();
+        let Some(outer) = loops.first() else {
+            continue;
+        };
+        let outer_area = newell(outer);
+        let length = (outer_area[0].powi(2) + outer_area[1].powi(2) + outer_area[2].powi(2)).sqrt();
+        let unit = if length > 0.0 {
+            [
+                outer_area[0] / length,
+                outer_area[1] / length,
+                outer_area[2] / length,
+            ]
+        } else {
+            [0.0, 0.0, 0.0]
+        };
+        let area: f64 = loops
+            .iter()
+            .map(|loop_| {
+                let v = newell(loop_);
+                v[0] * unit[0] + v[1] * unit[1] + v[2] * unit[2]
+            })
+            .sum();
+        // Area-weighted centroid of the outer loop (fan from its first
+        // vertex): independent of collinear points a march adds.
+        let mut centroid = [0.0f64; 3];
+        let mut weight = 0.0f64;
+        if let Some(&o) = outer.first().and_then(|&v| vertices.get(v)) {
+            for pair in outer[1..].windows(2) {
+                let (Some(&p), Some(&q)) = (vertices.get(pair[0]), vertices.get(pair[1])) else {
+                    continue;
+                };
+                let (u, w) = (
+                    [p[0] - o[0], p[1] - o[1], p[2] - o[2]],
+                    [q[0] - o[0], q[1] - o[1], q[2] - o[2]],
+                );
+                let cross = [
+                    u[1] * w[2] - u[2] * w[1],
+                    u[2] * w[0] - u[0] * w[2],
+                    u[0] * w[1] - u[1] * w[0],
+                ];
+                let a = 0.5 * (cross[0] * unit[0] + cross[1] * unit[1] + cross[2] * unit[2]);
+                for axis in 0..3 {
+                    centroid[axis] += a * (o[axis] + p[axis] + q[axis]) / 3.0;
+                }
+                weight += a;
+            }
+            if weight.abs() > 0.0 {
+                for value in centroid.iter_mut() {
+                    *value /= weight;
+                }
+            } else {
+                centroid = o;
+            }
+        }
+        let mut ids: Vec<u64> = geometry.ids().to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let provenance = geometry.provenance();
+        let decision = match kept.get(&index) {
+            Some(flip) => flip.to_string(),
+            None => "null".to_string(),
+        };
+        text.push_str(&format!(
+            "{{\"i\":{index},\"leaf\":{},\"face\":{},\"area\":{area:e},\"c\":[{:e},{:e},{:e}],\"ids\":[{}],\"keep\":{decision}}}
+",
+            provenance.leaf(),
+            provenance.face(),
+            centroid[0],
+            centroid[1],
+            centroid[2],
+            ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",")
+        ));
+    }
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
 /// The closed, manifold, oriented result assembled from kept fragments.
 ///
 /// The result boundary is the kept fragments' sub-loops welded by their
