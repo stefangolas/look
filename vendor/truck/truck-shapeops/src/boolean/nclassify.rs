@@ -225,6 +225,32 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 .get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
                 .is_some_and(|leaves_on| leaves_on.contains(&bit))
     };
+    // A fragment lying flat on a face of another leaf is on that leaf's
+    // boundary: that leaf's bit differs between its two sides and is set
+    // exactly from the normals when the signatures are built (below). It is
+    // neither carried into nor out of such a fragment by propagation, which
+    // would otherwise compare a boundary bit across the footprint's edge
+    // (drivetrain m012 with the coplanar imprint: T3 conflict).
+    let coincident_free = std::env::var_os("LOOK_NO_COINCIDENT_FREE").is_none();
+    let coincident_of: Vec<BTreeSet<usize>> = if coincident_free {
+        owners
+            .iter()
+            .enumerate()
+            .map(|(fragment, owner)| {
+                coincident_leaves(fragments, fragment, *owner, leaves, &facets)
+                    .into_iter()
+                    .map(|(other, _)| other)
+                    .collect()
+            })
+            .collect()
+    } else {
+        vec![BTreeSet::new(); owners.len()]
+    };
+    if coincident_free {
+        let count = coincident_of.iter().filter(|set| !set.is_empty()).count();
+        crate::boolean::witness::event_by("r4", "coincident_bit_free", count as u64);
+        // @witness(r4.coincident_bit_free)
+    }
     let mut direct_seeded = 0usize;
     loop {
         while let Some(fragment) = queue.pop_front() {
@@ -244,7 +270,10 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     .iter()
                     .enumerate()
                     .map(|(bit, value)| {
-                        if blocked(owner, kind, cell, bit) {
+                        if blocked(owner, kind, cell, bit)
+                            || coincident_of[fragment].contains(&bit)
+                            || coincident_of[neighbor].contains(&bit)
+                        {
                             return None;
                         }
                         let also_here = bit < 128 && bit != owner && extra & (1u128 << bit) != 0;
@@ -313,10 +342,10 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         // one of its fragments is classified by its own interior sample
         // (FloatDecided) and propagation resumes from it.
         let mut reseeded = false;
-        if !on_surface.is_empty() {
+        if !on_surface.is_empty() || coincident_free {
             'find: for fragment in 0..labels.len() {
                 for bit in 0..leaf_count {
-                    if labels[fragment][bit].is_some() {
+                    if labels[fragment][bit].is_some() || coincident_of[fragment].contains(&bit) {
                         continue;
                     }
                     let Some(sample) = fragments.fragments()[fragment]
@@ -521,6 +550,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     }
     let mut cross_checks = 0usize;
     for &(fragment, other, expected, _) in &seeds {
+        if coincident_of[fragment].contains(&other) {
+            continue;
+        }
         cross_checks += 1;
         if labels
             .get(fragment)

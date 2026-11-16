@@ -2648,11 +2648,137 @@ fn trace_face_arcs(
             );
         }
     };
+    // Identity by construction: a host face H traced against a partner P that
+    // is coplanar with a face G of H's own leaf, G sharing an authored edge E
+    // with H, meets P exactly along E (H's plane-section by G's plane). The
+    // arc is H's border E, not a cut; P's side is the coplanar imprint chord
+    // (drivetrain m014: leaf 3's cap against leaf 2's wall facets, coplanar
+    // with leaf 3's own facets, marched 0.17 mm inside the rim by chord sag).
+    let coplanar_tags = if std::env::var_os("LOOK_NO_COPLANAR_EDGE_DROP").is_none() {
+        coplanar_face_pairs(leaves)
+    } else {
+        BTreeSet::new()
+    };
+    let mut face_neighbours: BTreeMap<(usize, u32), BTreeSet<u32>> = BTreeMap::new();
+    if !coplanar_tags.is_empty() {
+        for (leaf_index, leaf) in leaves.iter().enumerate() {
+            let mut by_edge: BTreeMap<(usize, usize), Vec<u32>> = BTreeMap::new();
+            for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
+                let loop_ = face.loop_();
+                for i in 0..loop_.len() {
+                    let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
+                    by_edge
+                        .entry((a.min(b), a.max(b)))
+                        .or_default()
+                        .push(face_index as u32);
+                }
+            }
+            for faces in by_edge.values() {
+                for &f in faces {
+                    for &g in faces {
+                        if f != g {
+                            face_neighbours
+                                .entry((leaf_index, f))
+                                .or_default()
+                                .insert(g);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let planar_face = |face: (usize, u32)| -> bool {
+        let Some(leaf) = leaves.get(face.0) else {
+            return false;
+        };
+        let vertices = leaf.boundary().vertices();
+        let Some(authored) = leaf.boundary().faces().get(face.1 as usize) else {
+            return false;
+        };
+        let points: Vec<[f64; 3]> = authored
+            .loop_()
+            .iter()
+            .filter_map(|&v| vertices.get(v).copied())
+            .collect();
+        if points.len() < 3 {
+            return false;
+        }
+        let mut n = [0.0f64; 3];
+        let mut extent = 1.0f64;
+        for i in 0..points.len() {
+            let (a, b) = (points[i], points[(i + 1) % points.len()]);
+            n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+            n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+            n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+            extent = extent.max(a[0].abs()).max(a[1].abs()).max(a[2].abs());
+        }
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if !(len > 0.0) {
+            return false;
+        }
+        let n = [n[0] / len, n[1] / len, n[2] / len];
+        let d = n[0] * points[0][0] + n[1] * points[0][1] + n[2] * points[0][2];
+        points
+            .iter()
+            .all(|p| (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d).abs() <= 1.0e-9 * extent)
+    };
+    let on_own_edge = |host: (usize, u32), partner: (usize, u32)| {
+        planar_face(host)
+            && face_neighbours.get(&host).is_some_and(|neighbours| {
+                neighbours.iter().any(|&g| {
+                    let g = (host.0, g);
+                    coplanar_tags.contains(&(g.min(partner), g.max(partner)))
+                })
+            })
+    };
+    // The partner's copy of an arc whose host copy is the host's own edge:
+    // replaced by the coplanar imprint's exact chord when there is one.
+    let mut replaceable: BTreeSet<((usize, u32), usize)> = BTreeSet::new();
+    let imprint_plan = if std::env::var_os("LOOK_NO_COPLANAR_IMPRINT").is_none() {
+        coplanar_imprint(
+            leaves,
+            None,
+            &replaceable,
+            &trace.seeds,
+            &seed_ids,
+            &seed_models,
+        )
+    } else {
+        BTreeSet::new()
+    };
+    // The partner P's copy of an arc whose host H copy is H's own edge E is
+    // the exact imprint chord of H's neighbour G (coplanar with P) on P,
+    // when the plan resolved (P, G): the marched copy is dropped at trace
+    // time, before it splits G's authored edge at marched points.
+    let covered = |host: (usize, u32), partner: (usize, u32)| {
+        face_neighbours.get(&host).is_some_and(|neighbours| {
+            neighbours.iter().any(|&g| {
+                let g = (host.0, g);
+                coplanar_tags.contains(&(g.min(partner), g.max(partner)))
+                    && imprint_plan.contains(&(partner, g))
+            })
+        })
+    };
     for (ordinal, arc) in trace_arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
             arc_fate(ordinal, arc, "skipped:point_count_mismatch");
             continue;
         }
+        // Only the host's copy is its border; the partner's copy is a cut.
+        let own_left = on_own_edge(arc.pair.0, arc.pair.1);
+        let own_right = on_own_edge(arc.pair.1, arc.pair.0);
+        let drop_left = own_left || (own_right && covered(arc.pair.1, arc.pair.0));
+        let drop_right = own_right || (own_left && covered(arc.pair.0, arc.pair.1));
+        if drop_left && drop_right {
+            super::witness::event("cover", "coplanar_edge_arc_dropped"); // @witness(cover.coplanar_edge_arc_dropped)
+            arc_fate(ordinal, arc, "dropped:coplanar_own_edge");
+            continue;
+        }
+        super::witness::event_if(
+            "cover",
+            "coplanar_edge_copy_dropped",
+            drop_left || drop_right,
+        ); // @witness(cover.coplanar_edge_copy_dropped)
         if let Some(drop) = super::sliver_cell::retrace_drop(arc, trace_arcs, &anchors) {
             super::witness::event_by("cover", "retrace_dropped", 1); // @witness(cover.retrace_dropped)
             super::witness::margin(
@@ -2932,6 +3058,15 @@ fn trace_face_arcs(
                 }
             };
             let host = if side == 1 { arc.pair.0 } else { arc.pair.1 };
+            if (side == 1 && drop_left) || (side == 0 && drop_right) {
+                arc_fate(ordinal, arc, "dropped:coplanar_own_edge_chord");
+                continue;
+            }
+            // The edge side's copy is its own edge by construction: the
+            // host's chord is replaceable by the coplanar imprint.
+            if (side == 1 && drop_right) || (side == 0 && drop_left) {
+                replaceable.insert((host, ordinal));
+            }
             let partner = if side == 1 { arc.pair.1 } else { arc.pair.0 };
             // An arc along a border that spans several authored edges of the
             // edge-side face (a loft station through rim vertices) bends at
@@ -3023,22 +3158,32 @@ fn trace_face_arcs(
             continue;
         }
         arc_fate(ordinal, arc, "kept:both_faces");
-        out.entry(arc.pair.0).or_default().push(FaceArc {
-            points: left_points,
-            ids: ids.clone(),
-            canonical: canonical.clone(),
-            partner: Some(arc.pair.1 .0),
-            origin: Some((ordinal, arc.pair.1)),
-            also: Vec::new(),
-        });
-        out.entry(arc.pair.1).or_default().push(FaceArc {
-            points: right_points,
-            ids,
-            canonical,
-            partner: Some(arc.pair.0 .0),
-            origin: Some((ordinal, arc.pair.0)),
-            also: Vec::new(),
-        });
+        if drop_left {
+            replaceable.insert((arc.pair.1, ordinal));
+        }
+        if drop_right {
+            replaceable.insert((arc.pair.0, ordinal));
+        }
+        if !drop_left {
+            out.entry(arc.pair.0).or_default().push(FaceArc {
+                points: left_points,
+                ids: ids.clone(),
+                canonical: canonical.clone(),
+                partner: Some(arc.pair.1 .0),
+                origin: Some((ordinal, arc.pair.1)),
+                also: Vec::new(),
+            });
+        }
+        if !drop_right {
+            out.entry(arc.pair.1).or_default().push(FaceArc {
+                points: right_points,
+                ids,
+                canonical,
+                partner: Some(arc.pair.0 .0),
+                origin: Some((ordinal, arc.pair.0)),
+                also: Vec::new(),
+            });
+        }
     }
     // Crossing or touching along E. Each edge-side face is sampled just
     // inside E (its edge-side points moved 1e-3 into the unit square) and
@@ -3901,6 +4046,16 @@ fn trace_face_arcs(
         });
         arcs.extend(spikes);
     }
+    if std::env::var_os("LOOK_NO_COPLANAR_IMPRINT").is_none() {
+        coplanar_imprint(
+            leaves,
+            Some(&mut out),
+            &replaceable,
+            &trace.seeds,
+            &seed_ids,
+            &seed_models,
+        );
+    }
     out.retain(|_, arcs| !arcs.is_empty());
     let audit = super::diag::on("LOOK_COPY_AUDIT");
     let mut diverged: BTreeSet<usize> = BTreeSet::new();
@@ -4419,7 +4574,12 @@ fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<
                 ) else {
                     continue;
                 };
-                if is_seed(id) || !super::nassemble::is_shared_identity(id) {
+                // A coplanar imprint chord can end at a seed of another leaf's
+                // edge lying on this face's authored edge: the seed's records
+                // name neither this face's neighbour nor the split there
+                // (suspension_rear m000: seed 0x11e on leaf 6's edge 25|26).
+                let imprint = arc.origin.is_some_and(|origin| origin.0 >= 0x00c0_0000);
+                if (is_seed(id) && !imprint) || !super::nassemble::is_shared_identity(id) {
                     continue;
                 }
                 let Some(segment) = (0..count).find(|&i| {
@@ -5534,6 +5694,280 @@ fn copy_audit(
         }
     }
     *diverged = now;
+}
+
+/// Identity by construction, step 1 (coplanar imprint): for each pair of
+/// coplanar planar faces of different leaves (host H, guest G), every
+/// authored edge of G is clipped exactly against H's convex polygon. A
+/// clipped piece crossing H's interior (not along H's border) bounds G's
+/// footprint on H and becomes a chord on H, partner G's leaf, from the seeds
+/// at its two ends. The edge is known from R1; no march is needed
+/// (drivetrain m014: leaf 3's cap-rim edge across leaf 2's coplanar wall
+/// facets 2:0 and 2:4 was marched 0.7% of the way, so those facets were
+/// never split at the rim). Pieces already carried by an arc are skipped.
+fn coplanar_imprint(
+    leaves: &[LeafSolid],
+    mut out: Option<&mut BTreeMap<(usize, u32), Vec<FaceArc>>>,
+    replaceable: &BTreeSet<((usize, u32), usize)>,
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
+    seed_models: &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+) -> BTreeSet<((usize, u32), (usize, u32))> {
+    let mut resolved: BTreeSet<((usize, u32), (usize, u32))> = BTreeSet::new();
+    type P = [f64; 3];
+    fn sub(a: P, b: P) -> P {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+    fn dot(a: P, b: P) -> f64 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+    fn cross(a: P, b: P) -> P {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+    fn dist(a: P, b: P) -> f64 {
+        dot(sub(a, b), sub(a, b)).sqrt()
+    }
+    const ON: f64 = SAME_POINT_ACROSS_LEAVES;
+    let pairs = coplanar_face_pairs(leaves);
+    if pairs.is_empty() {
+        return resolved;
+    }
+    let mut on_face: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
+    for (index, seed) in seeds.iter().enumerate() {
+        for (face, _) in &seed.uv_incident {
+            on_face.entry(*face).or_default().push(index);
+        }
+        on_face
+            .entry((seed.id.other_leaf, seed.id.other_face))
+            .or_default()
+            .push(index);
+    }
+    let seed_at = |host: (usize, u32), point: P| -> Option<(u64, [f64; 2], P)> {
+        on_face.get(&host)?.iter().find_map(|&index| {
+            let seed = &seeds[index];
+            let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
+            if dist(model, point) > ON {
+                return None;
+            }
+            // An imprint end clipped at H's border lies on it by
+            // construction: a coordinate within 1e-9 of 0 or 1 (either side)
+            // is placed on the square side, or the arrangement keeps it
+            // 1e-12 inside and never splits the border edge there
+            // (suspension_rear m000: seed 0x11e at u = 1.2e-12 on 6:26).
+            let uv = seed.uv_on(host)?;
+            let snap = |value: f64| {
+                if value.abs() <= 1.0e-9 {
+                    0.0
+                } else if (value - 1.0).abs() <= 1.0e-9 {
+                    1.0
+                } else {
+                    value
+                }
+            };
+            Some((*seed_ids.get(&seed.id)?, [snap(uv[0]), snap(uv[1])], model))
+        })
+    };
+    let polygon = |face: (usize, u32)| -> Option<Vec<P>> {
+        let leaf = leaves.get(face.0)?;
+        let vertices = leaf.boundary().vertices();
+        leaf.boundary()
+            .faces()
+            .get(face.1 as usize)?
+            .loop_()
+            .iter()
+            .map(|&v| vertices.get(v).copied())
+            .collect()
+    };
+    let mut serial = 0usize;
+    let mut added = 0u64;
+    let mut missing = 0u64;
+    for &(a, b) in &pairs {
+        for (host, guest) in [(a, b), (b, a)] {
+            let (Some(h), Some(g)) = (polygon(host), polygon(guest)) else {
+                continue;
+            };
+            if h.len() < 3 || g.len() < 2 {
+                continue;
+            }
+            let mut n = [0.0f64; 3];
+            for i in 0..h.len() {
+                let (p, q) = (h[i], h[(i + 1) % h.len()]);
+                n[0] += (p[1] - q[1]) * (p[2] + q[2]);
+                n[1] += (p[2] - q[2]) * (p[0] + q[0]);
+                n[2] += (p[0] - q[0]) * (p[1] + q[1]);
+            }
+            let length = dot(n, n).sqrt();
+            if !(length > 0.0) {
+                continue;
+            }
+            let n = [n[0] / length, n[1] / length, n[2] / length];
+            let convex = (0..h.len()).all(|i| {
+                let (p, q, r) = (h[i], h[(i + 1) % h.len()], h[(i + 2) % h.len()]);
+                dot(cross(sub(q, p), sub(r, q)), n) >= -1.0e-12
+            });
+            if !convex {
+                continue;
+            }
+            // All or nothing per footprint: a partly imprinted footprint
+            // leaves a chord dangling inside H (a slit; suspension_rear m000
+            // face 7:9).
+            let mut pieces: Vec<((u64, [f64; 2], P), (u64, [f64; 2], P))> = Vec::new();
+            let mut unresolved = false;
+            for i in 0..g.len() {
+                let (s0, s1) = (g[i], g[(i + 1) % g.len()]);
+                if dot(n, sub(s0, h[0])).abs() > ON || dot(n, sub(s1, h[0])).abs() > ON {
+                    continue;
+                }
+                let d = sub(s1, s0);
+                let (mut t0, mut t1) = (0.0f64, 1.0f64);
+                let mut empty = false;
+                for j in 0..h.len() {
+                    let (p, q) = (h[j], h[(j + 1) % h.len()]);
+                    let inward = cross(n, sub(q, p));
+                    let scale = dot(inward, inward).sqrt();
+                    let num = dot(inward, sub(s0, p));
+                    let den = dot(inward, d);
+                    if den.abs() <= 1.0e-12 * scale * dot(d, d).sqrt() {
+                        if num < -ON * scale {
+                            empty = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    let t = -num / den;
+                    if den > 0.0 {
+                        t0 = t0.max(t);
+                    } else {
+                        t1 = t1.min(t);
+                    }
+                }
+                if empty || t1 - t0 <= 1.0e-12 {
+                    continue;
+                }
+                let pa = [s0[0] + t0 * d[0], s0[1] + t0 * d[1], s0[2] + t0 * d[2]];
+                let pb = [s0[0] + t1 * d[0], s0[1] + t1 * d[1], s0[2] + t1 * d[2]];
+                if dist(pa, pb) <= ON {
+                    continue;
+                }
+                let on_border = (0..h.len()).any(|j| {
+                    let (p, q) = (h[j], h[(j + 1) % h.len()]);
+                    let e = sub(q, p);
+                    let e2 = dot(e, e);
+                    if !(e2 > 0.0) {
+                        return false;
+                    }
+                    let off = |x: P| {
+                        let t = dot(sub(x, p), e) / e2;
+                        dist(x, [p[0] + t * e[0], p[1] + t * e[1], p[2] + t * e[2]])
+                    };
+                    off(pa) <= ON && off(pb) <= ON
+                });
+                if on_border {
+                    continue;
+                }
+                let (Some(start), Some(end)) = (seed_at(host, pa), seed_at(host, pb)) else {
+                    missing += 1;
+                    unresolved = true;
+                    if std::env::var_os("LOOK_IMPRINT_TRACE").is_some() {
+                        eprintln!(
+                            "IMPRINTMISS host={host:?} guest={guest:?} a={pa:?} b={pb:?} found=({},{})",
+                            seed_at(host, pa).is_some(),
+                            seed_at(host, pb).is_some()
+                        );
+                    }
+                    continue;
+                };
+                if start.0 != end.0 {
+                    pieces.push((start, end));
+                }
+            }
+            if unresolved || pieces.is_empty() {
+                continue;
+            }
+            resolved.insert((host, guest));
+            let Some(out) = out.as_deref_mut() else {
+                continue;
+            };
+            for (start, end) in pieces {
+                let same_ends = |arc: &FaceArc| {
+                    let ends = (arc.ids.first().copied(), arc.ids.last().copied());
+                    ends == (Some(start.0), Some(end.0)) || ends == (Some(end.0), Some(start.0))
+                };
+                // A replaceable traced copy between the same ends gives way to
+                // the exact chord.
+                if let Some(arcs) = out.get_mut(&host) {
+                    let before = arcs.len();
+                    // Along the chord: every model point within the coplanar
+                    // run ratio of the chord's length from the segment.
+                    let chord = sub(end.2, start.2);
+                    let chord2 = dot(chord, chord);
+                    let along = |arc: &FaceArc| {
+                        let tol = COPLANAR_RUN_RATIO * chord2.sqrt();
+                        let ends_match = match (arc.canonical.first(), arc.canonical.last()) {
+                            (Some(&a), Some(&b)) => {
+                                (dist(a, start.2) <= tol && dist(b, end.2) <= tol)
+                                    || (dist(a, end.2) <= tol && dist(b, start.2) <= tol)
+                            }
+                            _ => false,
+                        };
+                        chord2 > 0.0
+                            && ends_match
+                            && arc.canonical.iter().all(|point| {
+                                let t = (dot(sub(*point, start.2), chord) / chord2).clamp(0.0, 1.0);
+                                let foot = [
+                                    start.2[0] + t * chord[0],
+                                    start.2[1] + t * chord[1],
+                                    start.2[2] + t * chord[2],
+                                ];
+                                dist(*point, foot) <= COPLANAR_RUN_RATIO * chord2.sqrt()
+                            })
+                    };
+                    arcs.retain(|arc| {
+                        !((same_ends(arc) || along(arc))
+                            && arc
+                                .origin
+                                .is_some_and(|origin| replaceable.contains(&(host, origin.0))))
+                    });
+                    super::witness::event_by(
+                        "cover",
+                        "coplanar_imprint_replaced",
+                        (before - arcs.len()) as u64,
+                    ); // @witness(cover.coplanar_imprint_replaced)
+                }
+                let carried = out.get(&host).is_some_and(|arcs| {
+                    arcs.iter().any(|arc| {
+                        same_ends(arc)
+                            || arc.ids.windows(2).any(|pair| {
+                                (pair[0] == start.0 && pair[1] == end.0)
+                                    || (pair[0] == end.0 && pair[1] == start.0)
+                            })
+                    })
+                });
+                if carried {
+                    continue;
+                }
+                serial += 1;
+                added += 1;
+                out.entry(host).or_default().push(FaceArc {
+                    points: vec![start.1, end.1],
+                    ids: vec![start.0, end.0],
+                    canonical: vec![start.2, end.2],
+                    partner: Some(guest.0),
+                    origin: Some((0x00c0_0000 + serial, guest)),
+                    also: Vec::new(),
+                });
+            }
+        }
+    }
+    if out.is_some() {
+        super::witness::event_by("cover", "coplanar_imprint_chord", added); // @witness(cover.coplanar_imprint_chord)
+        super::witness::event_by("cover", "coplanar_imprint_no_seed", missing); // @witness(cover.coplanar_imprint_no_seed)
+    }
+    resolved
 }
 
 /// Arc-interior identities are minted per arc, so two arcs (on two faces
@@ -10294,6 +10728,79 @@ mod tests {
         let mut untagged = make();
         insert_arc_t_junctions_with(&mut untagged, &BTreeSet::new());
         assert_eq!(untagged[&(2, 9)][1].ids, vec![1, 3]);
+    }
+
+    #[test]
+    fn a_coplanar_guest_edge_is_imprinted_on_the_host_from_its_seeds() {
+        // Leaf 1's bottom face lies in leaf 0's bottom plane z = 0; its edge
+        // x = 0.5 crosses leaf 0's bottom from y = 0 to y = 1. With seeds at
+        // both ends, the edge is imprinted exactly as one chord on leaf 0's
+        // bottom; without them, nothing (all or nothing per footprint).
+        let leaves = [
+            test_box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            test_box_leaf(1, [0.5, 0.0, 0.0], [1.5, 1.0, 1.0]),
+        ];
+        let host = (0usize, 0u32);
+        let seed = |lo: usize, hi: usize, model: [f64; 3], uv: [f64; 2]| EdgeFaceSeed {
+            id: SeedId {
+                edge_leaf: 1,
+                edge_lo: lo,
+                edge_hi: hi,
+                other_leaf: 0,
+                other_face: 0,
+                root: 0,
+            },
+            tau: 0.0,
+            model,
+            uv_incident: vec![],
+            uv_other: uv,
+            edge_side_gap: 0.0,
+            broadphase_miss: false,
+            other_crossed: true,
+        };
+        // Leaf 1's vertices 0 = (0.5, 0, 0) and 3 = (0.5, 1, 0).
+        let seeds = vec![
+            seed(0, 4, [0.5, 0.0, 0.0], [0.5, 0.0]),
+            seed(3, 7, [0.5, 1.0, 0.0], [0.5, 1.0 - 1.0e-12]),
+        ];
+        let mut ids = BTreeMap::new();
+        let mut models = BTreeMap::new();
+        for (index, seed) in seeds.iter().enumerate() {
+            ids.insert(seed.id, 0x4000_0000_0000_0100 + index as u64);
+            models.insert(seed.id, seed.model);
+        }
+        let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+        let plan = coplanar_imprint(
+            &leaves,
+            Some(&mut out),
+            &BTreeSet::new(),
+            &seeds,
+            &ids,
+            &models,
+        );
+        assert!(
+            plan.contains(&(host, (1, 0))),
+            "the footprint resolves: {plan:?}"
+        );
+        let chords = out.get(&host).expect("a chord on the host");
+        assert_eq!(chords.len(), 1);
+        let mut ends = chords[0].ids.clone();
+        ends.sort_unstable();
+        assert_eq!(ends, vec![0x4000_0000_0000_0100, 0x4000_0000_0000_0101]);
+        assert_eq!(chords[0].partner, Some(1));
+        // The end 1e-12 inside the border is placed on it.
+        assert!(chords[0].points.iter().any(|uv| uv[1] == 1.0));
+        // No seeds: no chord, and the footprint is not planned.
+        let mut empty: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+        let plan = coplanar_imprint(
+            &leaves,
+            Some(&mut empty),
+            &BTreeSet::new(),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        assert!(plan.is_empty() && empty.is_empty());
     }
 
     #[test]
