@@ -6793,6 +6793,9 @@ struct ArcCrossing {
 struct TripleEdit {
     lo: usize,
     hi: usize,
+    /// Position along the arc (segment index plus fraction, mean of the two
+    /// face copies): orders several crossings inside one segment.
+    position: f64,
     id: u64,
     model: [f64; 3],
     uv: BTreeMap<FaceKey2, [f64; 2]>,
@@ -6951,6 +6954,7 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
             edits.entry(ordinal).or_default().push(TripleEdit {
                 lo,
                 hi,
+                position: 0.5 * (p0 + p1),
                 id,
                 model,
                 uv,
@@ -6963,12 +6967,26 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
     // Apply per arc, highest range first; an overlapping range on one arc is
     // skipped on every copy alike (the edit set is per arc, not per copy).
     for (ordinal, mut list) in edits {
-        list.sort_by(|left, right| right.lo.cmp(&left.lo));
+        // Highest range first, and within one segment the farthest crossing
+        // first: each insertion goes right after `lo`, so applying in
+        // descending position leaves them in order along the arc. Several
+        // crossings inside one single segment do not overlap (an exact
+        // two-point chord crossed by several arcs); only overlapping ranges
+        // conflict.
+        list.sort_by(|left, right| {
+            right
+                .lo
+                .cmp(&left.lo)
+                .then(right.position.total_cmp(&left.position))
+        });
         let mut accepted: Vec<&TripleEdit> = Vec::new();
         for edit in &list {
+            let same_segment = |previous: &&TripleEdit| {
+                edit.hi == edit.lo + 1 && previous.lo == edit.lo && previous.hi == edit.hi
+            };
             if accepted
                 .last()
-                .is_some_and(|previous| edit.hi > previous.lo)
+                .is_some_and(|previous| edit.hi > previous.lo && !same_segment(previous))
             {
                 super::witness::event("cover", "triple_point_conflict"); // @witness(cover.triple_point_conflict)
                 continue;
@@ -12155,6 +12173,92 @@ mod tests {
             assert_eq!(copies.len(), 2);
             assert_eq!(copies[0], copies[1], "both copies of arc {ordinal} agree");
         }
+    }
+
+    #[test]
+    fn a_two_point_chord_crossed_twice_gets_both_triple_points_in_order() {
+        // An exact planar chord has one segment. Two other arcs cross it there,
+        // at two different triple points (faces A, B with C and with D). Both
+        // must be inserted, in order along the chord, on both copies. Before,
+        // the second edit in one segment was skipped as a conflict, leaving a
+        // slit (suspension_rear m025: 22 conflicts).
+        let (a, b, c, d) = (
+            (0usize, 0u32),
+            (1usize, 0u32),
+            (2usize, 0u32),
+            (3usize, 0u32),
+        );
+        let arc = |ordinal: usize, other: (usize, u32), points: Vec<[f64; 2]>| {
+            let ids = (0..points.len())
+                .map(|index| shared_arc_identity(ordinal as u64, index as u64))
+                .collect();
+            let canonical = points
+                .iter()
+                .map(|p| [p[0], p[1], ordinal as f64])
+                .collect();
+            FaceArc {
+                points,
+                ids,
+                canonical,
+                partner: Some(other.0),
+                origin: Some((ordinal, other)),
+                also: Vec::new(),
+            }
+        };
+        let chord = || vec![[0.0, 0.5], [1.0, 0.5]];
+        let horizontal = || vec![[0.0, 0.5], [0.3, 0.5], [0.6, 0.5], [1.0, 0.5]];
+        let vertical = |x: f64| vec![[x, 0.0], [x, 0.3], [x, 0.7], [x, 1.0]];
+        let mut out = BTreeMap::new();
+        // 1 = A∩B (the chord), 2 = A∩C, 3 = B∩C, 4 = A∩D, 5 = B∩D.
+        out.insert(
+            a,
+            vec![
+                arc(1, b, chord()),
+                arc(2, c, vertical(0.3)),
+                arc(4, d, vertical(0.7)),
+            ],
+        );
+        out.insert(
+            b,
+            vec![
+                arc(1, a, chord()),
+                arc(3, c, vertical(0.3)),
+                arc(5, d, vertical(0.7)),
+            ],
+        );
+        out.insert(c, vec![arc(2, a, horizontal()), arc(3, b, vertical(0.5))]);
+        out.insert(d, vec![arc(4, a, horizontal()), arc(5, b, vertical(0.5))]);
+        weld_triple_points(&mut out);
+        let chord_copies: Vec<&FaceArc> = out
+            .values()
+            .flatten()
+            .filter(|arc| arc.origin.is_some_and(|origin| origin.0 == 1))
+            .collect();
+        assert_eq!(chord_copies.len(), 2);
+        for copy in &chord_copies {
+            assert_eq!(
+                copy.points.len(),
+                4,
+                "both crossings inserted: {:?}",
+                copy.points
+            );
+            assert_eq!(copy.ids.len(), 4);
+            assert_eq!(copy.canonical.len(), 4);
+            assert!(
+                copy.points[1][0] < copy.points[2][0],
+                "in order along the chord"
+            );
+            assert!(
+                (copy.points[1][0] - 0.3).abs() < 1.0e-12
+                    && (copy.points[2][0] - 0.7).abs() < 1.0e-12
+            );
+            assert!(copy.ids[1] >= TRIPLE_POINT_BASE && copy.ids[2] >= TRIPLE_POINT_BASE);
+            assert_ne!(copy.ids[1], copy.ids[2]);
+        }
+        assert_eq!(
+            chord_copies[0].ids, chord_copies[1].ids,
+            "both copies agree"
+        );
     }
 
     #[test]

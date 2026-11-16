@@ -278,6 +278,47 @@ fn surface_evals() -> u64 {
     SURFACE_EVALS.with(std::cell::Cell::get)
 }
 
+/// Two seeds of one planar pair this close (mm) are one end of its segment
+/// (the amended S9a rounding rule).
+const PLANAR_SAME_POINT: f64 = 1.0e-6;
+
+/// Whether a surface is a planar parallelogram in its own parameters: a
+/// bilinear 2x2 patch with unit weights whose corners satisfy
+/// p00 + p11 = p10 + p01. Its parameter map is then affine, so a straight
+/// segment in the plane is straight in (u, v).
+fn affine_planar(surface: &truck_geometry::prelude::NurbsSurface<Vector4>) -> bool {
+    let rows = surface.control_points();
+    if rows.len() != 2 || rows.iter().any(|row| row.len() != 2) {
+        return false;
+    }
+    let point = |i: usize, j: usize| -> Option<[f64; 3]> {
+        let h = rows.get(i)?.get(j)?;
+        ((h.w - 1.0).abs() <= 1.0e-12).then_some([h.x, h.y, h.z])
+    };
+    let (Some(p00), Some(p01), Some(p10), Some(p11)) =
+        (point(0, 0), point(0, 1), point(1, 0), point(1, 1))
+    else {
+        return false;
+    };
+    let scale = [p00, p01, p10, p11]
+        .iter()
+        .flat_map(|p| p.iter())
+        .fold(1.0f64, |m, v| m.max(v.abs()));
+    // Exactly planar (theory §2): the four corners pass exact orient3d.
+    // A face planar only to a tolerance keeps the march; its seeds may be
+    // corner-snapped (seed_identities), and a chord between snapped points
+    // is not the exact intersection.
+    let exactly_planar = || {
+        use truck_certified::formal::exact::CertifiedSign;
+        use truck_certified::formal::implicit::{orient3d, ImplicitPoint};
+        let e = ImplicitPoint::Explicit;
+        orient3d(&e(p00), &e(p01), &e(p10), &e(p11)) == Some(CertifiedSign::Zero)
+    };
+    (0..3).all(|k| (p00[k] + p11[k] - p10[k] - p01[k]).abs() <= 1.0e-12 * scale)
+        && surface_is_planar(surface)
+        && exactly_planar()
+}
+
 /// PERF census: whether every control point of a surface lies in one plane
 /// (then the surface lies in that plane, by the convex-hull property).
 fn surface_is_planar(surface: &truck_geometry::prelude::NurbsSurface<Vector4>) -> bool {
@@ -2263,6 +2304,11 @@ pub fn trace_operands(
         .filter_map(|(key, value)| value.map(|value| (key, value)))
         .collect();
     let loop_started = std::time::Instant::now();
+    // Exact planar path (theory doc §8 step 3). Default off: on the full
+    // F1 sweep it keeps all 797 members but raises the A+B-U-I residual of
+    // 15 members (~7e-6 -> ~2e-5 mm3, < 0.4% of tau*area); it lands as the
+    // base the exact arrangement (step 4) builds on. LOOK_PLANAR_PATH=1.
+    let planar_path = std::env::var_os("LOOK_PLANAR_PATH").is_some();
     for (pair, starts) in groups {
         let offered = starts.len();
         outcome.report.starts += offered;
@@ -2279,6 +2325,141 @@ pub fn trace_operands(
         if coplanar_planar(left_surface, right_surface) {
             crate::boolean::witness::event_by("trace", "coplanar_pair_skipped", offered as u64); // @witness(trace.coplanar_pair_skipped)
             continue;
+        }
+        // Exact planar path: two affine planar faces (planar parallelograms
+        // in their own parameters) meet in one straight segment whose ends
+        // are the pair's seeds. With exactly two distinct seed points, the
+        // curve is the chord between them, in both faces' parameters
+        // exactly; no march, no interior points, no chord sag.
+        let convex_domain = |data: &FaceData| match data.trim.as_ref() {
+            None => true,
+            Some(trim) => {
+                let poly = &trim.polygon;
+                let n = poly.len();
+                n >= 3 && {
+                    let signs: Vec<f64> = (0..n)
+                        .map(|i| {
+                            let (a, b, c) = (poly[i], poly[(i + 1) % n], poly[(i + 2) % n]);
+                            (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+                        })
+                        .filter(|cross| cross.abs() > 1.0e-15)
+                        .collect();
+                    signs.iter().all(|c| *c > 0.0) || signs.iter().all(|c| *c < 0.0)
+                }
+            }
+        };
+        if planar_path
+            && affine_planar(left_surface)
+            && affine_planar(right_surface)
+            && convex_domain(left_data)
+            && convex_domain(right_data)
+        {
+            let on_pair: Vec<&EdgeFaceSeed> = seed_index
+                .touching(pair.0)
+                .iter()
+                .filter_map(|&index| seeds.get(index))
+                .filter(|seed| seed.uv_on(pair.0).is_some() && seed.uv_on(pair.1).is_some())
+                .collect();
+            let mut points: Vec<&EdgeFaceSeed> = Vec::new();
+            for seed in &on_pair {
+                if !points.iter().any(|kept| {
+                    distance(point3(kept.model), point3(seed.model)) <= PLANAR_SAME_POINT
+                }) {
+                    points.push(seed);
+                }
+            }
+            if let [a, b] = points.as_slice() {
+                // The chord must stay inside both faces' domains (their trim
+                // polygons): with a seed missed by the root search, two
+                // remaining seeds can bound a segment that leaves a face
+                // (a loft's trimmed end cap), and the march is kept.
+                let inside_both = |a0: [f64; 2], b0: [f64; 2], a1: [f64; 2], b1: [f64; 2]| {
+                    let (in_left, in_right) = (left_data.inside(), right_data.inside());
+                    // Strictly inside: the midpoint offset a hair to both
+                    // sides stays inside each face, so a chord riding a
+                    // border (square side or trim edge) is not a crossing.
+                    let straddles =
+                        |p: [f64; 2], q: [f64; 2], inside: &dyn Fn([f64; 2]) -> bool| {
+                            let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                            let len = (dx * dx + dy * dy).sqrt();
+                            if !(len > 0.0) {
+                                return false;
+                            }
+                            let (nx, ny) = (-dy / len * 1.0e-7, dx / len * 1.0e-7);
+                            let mid = [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])];
+                            inside([mid[0] + nx, mid[1] + ny]) && inside([mid[0] - nx, mid[1] - ny])
+                        };
+                    straddles(a0, b0, &in_left)
+                        && straddles(a1, b1, &in_right)
+                        && (1..16).all(|step| {
+                            let t = step as f64 / 16.0;
+                            let lerp = |p: [f64; 2], q: [f64; 2]| {
+                                [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]
+                            };
+                            in_left(lerp(a0, b0)) && in_right(lerp(a1, b1))
+                        })
+                };
+                if let (Some(a0), Some(a1), Some(b0), Some(b1), true) = (
+                    a.uv_on(pair.0),
+                    a.uv_on(pair.1),
+                    b.uv_on(pair.0),
+                    b.uv_on(pair.1),
+                    match (
+                        a.uv_on(pair.0),
+                        a.uv_on(pair.1),
+                        b.uv_on(pair.0),
+                        b.uv_on(pair.1),
+                    ) {
+                        (Some(a0), Some(a1), Some(b0), Some(b1)) => {
+                            // Both ends on one side of either face's square:
+                            // an edge contact riding the border, not a
+                            // crossing; the march's handling is kept.
+                            let same_side = |p: [f64; 2], q: [f64; 2]| {
+                                (0..2).any(|k| {
+                                    (p[k].abs() <= 1.0e-9 && q[k].abs() <= 1.0e-9)
+                                        || ((p[k] - 1.0).abs() <= 1.0e-9
+                                            && (q[k] - 1.0).abs() <= 1.0e-9)
+                                })
+                            };
+                            !same_side(a0, b0) && !same_side(a1, b1) && inside_both(a0, b0, a1, b1)
+                        }
+                        _ => false,
+                    },
+                ) {
+                    crate::boolean::witness::event("trace", "planar_exact_chord"); // @witness(trace.planar_exact_chord)
+                    if std::env::var_os("LOOK_PLANAR_PATH_DUMP").is_some() {
+                        eprintln!(
+                            "PLANARPATH pair={:?} seeds={} points={} a={:?}@{:?} b={:?}@{:?} uv0={:?}->{:?} uv1={:?}->{:?}",
+                            pair, on_pair.len(), points.len(), a.id.key(), a.model, b.id.key(), b.model, a0, b0, a1, b1
+                        );
+                    }
+                    let (left, right) = (vec![a0, b0], vec![a1, b1]);
+                    outcome
+                        .per_face
+                        .entry(pair.0)
+                        .or_default()
+                        .push(left.clone());
+                    outcome
+                        .per_face
+                        .entry(pair.1)
+                        .or_default()
+                        .push(right.clone());
+                    outcome.report.arcs += 1;
+                    outcome.arcs.push(TraceArc {
+                        pair,
+                        left_points: left,
+                        right_points: right,
+                        start: Some(a.id),
+                        end: Some(b.id),
+                        closed: false,
+                        unmatched: false,
+                        stop: "planar_exact",
+                        eta: 0.0,
+                    });
+                    continue;
+                }
+            }
+            crate::boolean::witness::event("trace", "planar_exact_fallback"); // @witness(trace.planar_exact_fallback)
         }
         let mut consumed: BTreeSet<SeedId> = BTreeSet::new();
         let mut ordered: Vec<(usize, PairStart)> = starts.into_iter().enumerate().collect();
