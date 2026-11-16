@@ -1577,6 +1577,7 @@ fn find_seed_root(parent: &mut [usize], mut index: usize) -> usize {
 /// other faces are mutually incident to the partner seed's edge. Identity is a
 /// product-space incidence test plus the recorded `tau_in` snap, never a
 /// model-space proximity merge. The representative is the smaller `SeedId::key`.
+#[allow(clippy::type_complexity)]
 fn seed_identities(
     seeds: &[super::float_trace::EdgeFaceSeed],
     tau_in: f64,
@@ -1587,6 +1588,117 @@ fn seed_identities(
     BTreeMap<super::float_trace::SeedId, usize>,
     BTreeMap<usize, Vec<usize>>,
 ) {
+    seed_identities_with(seeds, tau_in, stats, None)
+}
+
+/// The model gap (mm) of a seed's point from a straight authored edge
+/// `(leaf, lo, hi)`: the distance to the segment between its two vertices.
+/// `None` when the edge is not a `Line` carrier on some face of its leaf
+/// (a curved edge is not its chord, so no test is made).
+fn seed_gap_to_edge(
+    leaves: &[LeafSolid],
+    seed: &super::float_trace::EdgeFaceSeed,
+    edge: (usize, usize, usize),
+) -> Option<f64> {
+    let leaf = leaves.get(edge.0)?;
+    let straight = leaf.boundary().faces().iter().any(|face| {
+        let loop_ = face.loop_();
+        let count = loop_.len();
+        (0..count).any(|i| {
+            let (x, y) = (loop_[i], loop_[(i + 1) % count]);
+            ((x == edge.1 && y == edge.2) || (x == edge.2 && y == edge.1))
+                && matches!(
+                    face.carriers().get(i),
+                    Some(super::nary::CarrierClass::Line)
+                )
+        })
+    });
+    if !straight {
+        return None;
+    }
+    let vertices = leaf.boundary().vertices();
+    let (p, q) = (*vertices.get(edge.1)?, *vertices.get(edge.2)?);
+    let m = seed.model;
+    let e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    let e2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+    if !(e2 > 0.0) {
+        return None;
+    }
+    let t =
+        (((m[0] - p[0]) * e[0] + (m[1] - p[1]) * e[1] + (m[2] - p[2]) * e[2]) / e2).clamp(0.0, 1.0);
+    let foot = [p[0] + t * e[0], p[1] + t * e[1], p[2] + t * e[2]];
+    Some(((m[0] - foot[0]).powi(2) + (m[1] - foot[1]).powi(2) + (m[2] - foot[2]).powi(2)).sqrt())
+}
+
+/// Whether a face's authored polygon is exactly planar: every vertex
+/// exactly on the plane of the largest triangle from its first vertex
+/// (theory doc §2, truck_certified::formal::implicit).
+fn exactly_planar_face(leaves: &[LeafSolid], face: (usize, u32)) -> bool {
+    use truck_certified::formal::implicit::{ImplicitPoint, Plane};
+    let Some(leaf) = leaves.get(face.0) else {
+        return false;
+    };
+    let vertices = leaf.boundary().vertices();
+    let Some(authored) = leaf.boundary().faces().get(face.1 as usize) else {
+        return false;
+    };
+    let points: Vec<[f64; 3]> = authored
+        .loop_()
+        .iter()
+        .filter_map(|&v| vertices.get(v).copied())
+        .collect();
+    if points.len() < 3 {
+        return false;
+    }
+    let a = points[0];
+    let mut best = (0usize, 0usize, 0.0f64);
+    for i in 1..points.len() {
+        for j in i + 1..points.len() {
+            let u = [
+                points[i][0] - a[0],
+                points[i][1] - a[1],
+                points[i][2] - a[2],
+            ];
+            let w = [
+                points[j][0] - a[0],
+                points[j][1] - a[1],
+                points[j][2] - a[2],
+            ];
+            let c = [
+                u[1] * w[2] - u[2] * w[1],
+                u[2] * w[0] - u[0] * w[2],
+                u[0] * w[1] - u[1] * w[0],
+            ];
+            let area = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+            if area > best.2 {
+                best = (i, j, area);
+            }
+        }
+    }
+    if best.2 == 0.0 {
+        return false;
+    }
+    let plane = Plane::through(a, points[best.0], points[best.1]);
+    points.iter().all(|&p| {
+        plane.side(&ImplicitPoint::Explicit(p))
+            == truck_certified::formal::exact::CertifiedSign::Zero
+    })
+}
+
+#[allow(clippy::type_complexity)]
+fn seed_identities_with(
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    tau_in: f64,
+    stats: &mut SeedConformity,
+    leaves: Option<&[LeafSolid]>,
+) -> (
+    BTreeMap<super::float_trace::SeedId, u64>,
+    BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    BTreeMap<super::float_trace::SeedId, usize>,
+    BTreeMap<usize, Vec<usize>>,
+) {
+    let corner_trace = std::env::var_os("LOOK_CORNER_EDGE_TRACE").is_some();
+    let corner_gate = std::env::var_os("LOOK_NO_CORNER_ON_EDGE").is_none();
     let mut parent: Vec<usize> = (0..seeds.len()).collect();
     let mut incident: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
     for (index, seed) in seeds.iter().enumerate() {
@@ -1618,6 +1730,36 @@ fn seed_identities(
             super::witness::margin("cover.seed_corner", distance, tau_in); // @witness(cover.seed_corner)
             if distance > tau_in {
                 continue;
+            }
+            if let Some(leaves) = leaves {
+                // Each seed's point on the other's face must lie on the
+                // other's edge: then both are the one crossing of the edges.
+                let edge = |seed: &super::float_trace::EdgeFaceSeed| {
+                    (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi)
+                };
+                let gap_b = seed_gap_to_edge(leaves, b, edge(a));
+                let gap_a = seed_gap_to_edge(leaves, a, edge(b));
+                if corner_trace {
+                    eprintln!(
+                        "CORNEREDGE a={:?} b={:?} distance={distance:e} gap_a={gap_a:?} gap_b={gap_b:?}",
+                        a.id, b.id
+                    );
+                }
+                // Theory §2.3 on planar input: two seeds of straight edges
+                // against exactly planar facets are LPIs, the same point only
+                // if equal, which f64 shows as rounding-level coincidence.
+                // Beyond rounding (the audit's genuine 0.016-0.06 mm wrong
+                // merges) they are two points. Curved-face seeds keep the
+                // corner snap (corner_fl m003's near-misses are on its lofts).
+                let planar_pair = gap_a.is_some()
+                    && gap_b.is_some()
+                    && exactly_planar_face(leaves, (a.id.other_leaf, a.id.other_face))
+                    && exactly_planar_face(leaves, (b.id.other_leaf, b.id.other_face));
+                let off = planar_pair && distance > SAME_POINT_ACROSS_LEAVES;
+                if corner_gate && off {
+                    super::witness::event("cover", "seed_corner_off_edge_refused"); // @witness(cover.seed_corner_off_edge_refused)
+                    continue;
+                }
             }
             let root_a = find_seed_root(&mut parent, a_index);
             let root_b = find_seed_root(&mut parent, b_index);
@@ -2530,7 +2672,7 @@ fn trace_face_arcs(
     edge_traces: &mut EdgeTraceCells,
 ) -> BTreeMap<(usize, u32), Vec<FaceArc>> {
     let (seed_ids, seed_models, rep_of, members) =
-        seed_identities(&trace.seeds, tau_in, conformity);
+        seed_identities_with(&trace.seeds, tau_in, conformity, Some(leaves));
     let mut corner_cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
     let owned = super::seed_uv::owned_uv_table(
         leaves,
@@ -11368,6 +11510,71 @@ mod tests {
             1,
             "base leaves the slit unsplit"
         );
+    }
+
+    #[test]
+    fn a_planar_corner_merges_only_to_rounding() {
+        // Theory doc §2.3: two seeds of straight edges against exactly planar
+        // facets are LPIs, one point only if equal. corner_fl m009 /
+        // suspension_rear m006: the 0.1 mm corner snap merged planar seeds
+        // 0.016-0.03 mm apart. Box faces are exactly planar, so the corner
+        // merges within rounding (1e-6) and not at 1e-3. The incidence test
+        // alone (no leaves) still merged both.
+        let leaves = [
+            test_box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            test_box_leaf(1, [1.0, 0.0, 0.0], [2.0, 1.0, 1.0]),
+        ];
+        let seed = |edge_leaf: usize, lo: usize, hi: usize, other_leaf: usize, model: [f64; 3]| {
+            EdgeFaceSeed {
+                id: SeedId {
+                    edge_leaf,
+                    edge_lo: lo,
+                    edge_hi: hi,
+                    other_leaf,
+                    other_face: 2,
+                    root: 0,
+                },
+                tau: 0.5,
+                model,
+                uv_incident: vec![((edge_leaf, 2), [1.0, 0.5]), ((edge_leaf, 3), [0.0, 0.5])],
+                uv_other: [0.5, 0.5],
+                edge_side_gap: 0.0,
+                broadphase_miss: false,
+                other_crossed: true,
+            }
+        };
+        let tau_in = Policy::default_construction().tau_in;
+        let a = seed(0, 1, 5, 1, [1.0, 0.0, 0.5]);
+        let near = seed(1, 0, 4, 0, [1.0, 0.0, 0.5 + 5.0e-7]);
+        let (ids, ..) = seed_identities_with(
+            &[a.clone(), near.clone()],
+            tau_in,
+            &mut SeedConformity::default(),
+            Some(&leaves),
+        );
+        assert_eq!(
+            ids.get(&a.id),
+            ids.get(&near.id),
+            "within rounding: one point"
+        );
+        let far = seed(1, 0, 4, 0, [1.0, 0.0, 0.5 + 1.0e-3]);
+        let (ids, ..) = seed_identities_with(
+            &[a.clone(), far.clone()],
+            tau_in,
+            &mut SeedConformity::default(),
+            Some(&leaves),
+        );
+        assert_ne!(
+            ids.get(&a.id),
+            ids.get(&far.id),
+            "1e-3 mm apart on planar facets: two points"
+        );
+        let (ids, ..) = seed_identities(
+            &[a.clone(), far.clone()],
+            tau_in,
+            &mut SeedConformity::default(),
+        );
+        assert_eq!(ids.get(&a.id), ids.get(&far.id), "the old snap merged them");
     }
 
     #[test]
