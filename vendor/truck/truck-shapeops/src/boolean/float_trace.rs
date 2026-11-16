@@ -3139,6 +3139,20 @@ fn match_exit_seed<'a>(
         });
         let neighbour_here =
             partner_exits && partner_rode && incident_here && other.0 == partner_key.0;
+        if std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+            if let (Some(uv), Some(_)) = (seed.uv_on(exit_face), Some(())) {
+                if let Some(seed_model) = surface_point(exit_surface, uv) {
+                    let gap = distance(seed_model, exit_model);
+                    if gap <= tau_in {
+                        eprintln!(
+                            "MATCHTRACE pair={pair:?} exit={exit_face:?} seed={:?} gap={gap:e} pair_here={pair_here} other_here={other_here} neighbour_here={neighbour_here} partner_exits={partner_exits} partner_rode={partner_rode} incident_here={incident_here} uv={uv:?} exit_uv={exit_uv:?} on_edge={}",
+                            seed.id.key(),
+                            if seed.id.edge_leaf == exit_face.0 { exit_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, uv) } else { distance_to_square_boundary(uv) <= 1.0e-9 && square_edge(uv) == edge }
+                        );
+                    }
+                }
+            }
+        }
         if !pair_here && !other_here && !neighbour_here {
             continue;
         }
@@ -3196,6 +3210,21 @@ fn match_exit_seed<'a>(
         } else {
             last.uv0
         };
+        // The march's last step can overshoot the staying face's square by
+        // ~1e-9 (drivetrain m017: v = 1.000000001, 1.00000008e-9 past the
+        // side, so the on-edge test failed on one retry and passed on the
+        // next). Overshoot up to 1e-8 is clamped, as
+        // clamp_arc_points_onto_square does in the cover.
+        let clamp = |x: f64| {
+            if (-1.0e-8..0.0).contains(&x) {
+                0.0
+            } else if x > 1.0 && x <= 1.0 + 1.0e-8 {
+                1.0
+            } else {
+                x
+            }
+        };
+        let stay_clamped = [clamp(stay_uv[0]), clamp(stay_uv[1])];
         let exits_here = distance_to_square_boundary(exit_uv) <= 1.0e-9
             || !(0.0..=1.0).contains(&exit_uv[0])
             || !(0.0..=1.0).contains(&exit_uv[1]);
@@ -3205,6 +3234,20 @@ fn match_exit_seed<'a>(
                 .iter()
                 .filter_map(|&i| seeds.get(i))
             {
+                if std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+                    let gap = distance(point3(seed.model), exit_model);
+                    if gap <= tau_in {
+                        eprintln!(
+                            "MIRRORTRACE pair={pair:?} exit={exit_face:?} seed={:?} gap={gap:e} other_ok={} edge_ok={} incident_ok={} seed_on_edge={:?} stay_on_edge={} stay_uv={stay_uv:?}",
+                            seed.id.key(),
+                            seed.id.other_leaf == exit_face.0,
+                            seed.id.edge_leaf == stay_face.0,
+                            seed.uv_incident.iter().any(|(key, _)| *key == stay_face),
+                            seed.uv_on(stay_face).map(|uv| stay_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, uv)),
+                            stay_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, stay_uv)
+                        );
+                    }
+                }
                 if seed.id.other_leaf != exit_face.0
                     || seed.id.edge_leaf != stay_face.0
                     || !seed.uv_incident.iter().any(|(key, _)| *key == stay_face)
@@ -3218,7 +3261,11 @@ fn match_exit_seed<'a>(
                 // staying face lie on that authored edge: the march really
                 // ended where the curve crosses it.
                 if !stay_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, uv)
-                    || !stay_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, stay_uv)
+                    || !stay_data.uv_on_authored_edge(
+                        seed.id.edge_lo,
+                        seed.id.edge_hi,
+                        stay_clamped,
+                    )
                 {
                     continue;
                 }
@@ -3238,6 +3285,21 @@ fn match_exit_seed<'a>(
             crate::boolean::witness::event("trace", "edge_edge_exit_matched"); // @witness(trace.edge_edge_exit_matched)
         }
         best = best_neighbour;
+    }
+    if best.is_none() && std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+        for seed in seeds {
+            let gap = distance(point3(seed.model), exit_model);
+            if gap <= tau_in {
+                eprintln!(
+                    "NEARSEED pair={pair:?} exit={exit_face:?} seed={:?} gap={gap:e} incident={:?}",
+                    seed.id.key(),
+                    seed.uv_incident
+                        .iter()
+                        .map(|(key, _)| *key)
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
     }
     if best.is_some_and(|(distance, _)| distance > tau_in) {
         crate::boolean::witness::event("trace", "ridden_exit_matched"); // @witness(trace.ridden_exit_matched)
