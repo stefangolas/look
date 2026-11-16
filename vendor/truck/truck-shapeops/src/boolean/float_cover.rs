@@ -4236,6 +4236,16 @@ fn trace_face_arcs(
     stage("clamp_arc_points_onto_square", &out, false);
     share_edge_splits(leaves, &mut out);
     stage("share_edge_splits", &out, false);
+    // Theory doc A2: the ends share_edge_splits creates or cuts are T-junctions
+    // too. Without a second pass, an arc end lying on another arc of the face
+    // (drivetrain m017 face 11:19: ends 0x545/0x546 within 1e-16 uv of an
+    // imprint chord) is never inserted, and the two copies of one line enclose
+    // a zero-area sliver (a slit at R3). The strict rule only (uv gap <=
+    // 1e-9), applied to every copy by segment ids.
+    if std::env::var_os("LOOK_NO_LATE_TJ").is_none() {
+        insert_arc_t_junctions(&mut out);
+        stage("insert_arc_t_junctions_late", &out, false);
+    }
     drop_coincident_runs_with(&mut out, &coplanar);
     stage("drop_coincident_runs", &out, false);
     drop_duplicate_arcs(&mut out);
