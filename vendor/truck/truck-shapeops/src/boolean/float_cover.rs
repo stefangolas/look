@@ -4765,6 +4765,17 @@ fn coplanar_face_pairs(leaves: &[LeafSolid]) -> BTreeSet<((usize, u32), (usize, 
                     hi[k] = hi[k].max(p[k]);
                 }
             }
+            // Diagnostic: LOOK_PLANE_OF=leaf:face;... prints those planes.
+            if let Ok(spec) = std::env::var("LOOK_PLANE_OF") {
+                if spec
+                    .split(';')
+                    .any(|f| f == format!("{leaf_index}:{face_index}"))
+                {
+                    eprintln!(
+                        "PLANEOF {leaf_index}:{face_index} n={n:?} d={d:e} lo={lo:?} hi={hi:?}"
+                    );
+                }
+            }
             planes.push(((leaf_index, face_index as u32), n, d, lo, hi, points));
         }
     }
@@ -5573,6 +5584,28 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
         return;
     }
 
+    // Diagnostic: LOOK_TRIPLE_NEAR=x,y,z prints every face's crossing copy
+    // within 0.5 mm of the point (which faces saw the triple point).
+    if let Ok(spec) = std::env::var("LOOK_TRIPLE_NEAR") {
+        let v: Vec<f64> = spec
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect();
+        if let [x, y, z] = v.as_slice() {
+            for c in &crossings {
+                let g = ((c.model[0] - x).powi(2)
+                    + (c.model[1] - y).powi(2)
+                    + (c.model[2] - z).powi(2))
+                .sqrt();
+                if g < 0.5 {
+                    eprintln!(
+                        "TRIPLENEAR face={:?} triple={:?} arcs={:?} model={:?} gap={:e}",
+                        c.face, c.triple, c.arcs, c.model, g
+                    );
+                }
+            }
+        }
+    }
     // Group copies: per (triple, arc), join each crossing to the nearest
     // crossing of another face within one segment along the arc.
     let mut parent: Vec<usize> = (0..crossings.len()).collect();

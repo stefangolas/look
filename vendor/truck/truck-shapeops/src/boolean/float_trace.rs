@@ -2548,6 +2548,21 @@ pub fn trace_operands(
         arcs_by_pair.entry(arc.pair).or_default().push(index);
     }
     for pair in &traced_pairs {
+        // A coplanar pair meets in an area: its two free seeds are edges of
+        // one leaf lying in the other's plane, not the ends of a curve (the
+        // marcher skips the pair for the same reason). Chording them made a
+        // line across the shared plane that crosses real arcs at points no
+        // other face has (suspension_rear m000: faces 3:1 and 6:1, offsets
+        // 1.4e-10 mm apart, got arc 2573 from seed 0x185 to 0x584).
+        if let (Some(left), Some(right)) = (
+            data.get(&pair.0).and_then(|face| face.surface.as_ref()),
+            data.get(&pair.1).and_then(|face| face.surface.as_ref()),
+        ) {
+            if coplanar_planar(left, right) {
+                crate::boolean::witness::event("trace", "chord_coplanar_pair_skipped"); // @witness(trace.chord_coplanar_pair_skipped)
+                continue;
+            }
+        }
         let used: BTreeSet<SeedId> = arcs_by_pair
             .get(pair)
             .into_iter()
