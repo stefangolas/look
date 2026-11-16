@@ -4098,6 +4098,9 @@ fn trace_face_arcs(
     stage("drop_coincident_runs", &out, false);
     drop_duplicate_arcs(&mut out);
     stage("drop_duplicate_arcs", &out, true);
+    if super::diag::on("LOOK_IDENTITY_TABLE_AUDIT") {
+        identity_table_audit(leaves, &trace.seeds, &seed_ids, &seed_models, &out);
+    }
     if super::diag::on("LOOK_IDENTITY_CENSUS") {
         identity_census(leaves, tau_in, &out);
     }
@@ -5968,6 +5971,164 @@ fn coplanar_imprint(
         super::witness::event_by("cover", "coplanar_imprint_no_seed", missing); // @witness(cover.coplanar_imprint_no_seed)
     }
     resolved
+}
+
+/// LOOK_IDENTITY_TABLE_AUDIT (debug only, decides nothing): identity-table
+/// slice 1. Measures how today's scattered identity decisions would read as
+/// one table: (1) seed merge classes, size and spread (largest member
+/// distance); (2) classes with a member more than 1e-6 mm off another
+/// member's straight authored edge while within tau_in of it (a corner snap
+/// of two different points: corner_fl m009, suspension_rear m006);
+/// (3) per face, shared identities used at two uv positions more than 1e-9
+/// apart (one id, two places); (4) seeds within 1e-6 mm of an authored
+/// vertex of another leaf (the R6 position weld). Prints IDTABLE lines.
+fn identity_table_audit(
+    leaves: &[LeafSolid],
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
+    seed_models: &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
+) {
+    type P = [f64; 3];
+    let dist =
+        |a: P, b: P| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    // (1) classes
+    let mut classes: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+    for (index, seed) in seeds.iter().enumerate() {
+        if let Some(id) = seed_ids.get(&seed.id) {
+            classes.entry(*id).or_default().push(index);
+        }
+    }
+    let mut spread_bins = [0usize; 6]; // <=1e-9, <=1e-6, <=1e-4, <=1e-2, <=1e-1, >1e-1
+    let mut multi = 0usize;
+    let mut off_edge_classes = 0usize;
+    let mut off_edge_examples: Vec<String> = Vec::new();
+    let straight_segment = |edge: (usize, usize, usize)| -> Option<(P, P)> {
+        let leaf = leaves.get(edge.0)?;
+        let straight = leaf.boundary().faces().iter().any(|face| {
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            (0..count).any(|i| {
+                let (x, y) = (loop_[i], loop_[(i + 1) % count]);
+                ((x == edge.1 && y == edge.2) || (x == edge.2 && y == edge.1))
+                    && matches!(
+                        face.carriers().get(i),
+                        Some(super::nary::CarrierClass::Line)
+                    )
+            })
+        });
+        if !straight {
+            return None;
+        }
+        let vertices = leaf.boundary().vertices();
+        Some((*vertices.get(edge.1)?, *vertices.get(edge.2)?))
+    };
+    let off_segment = |m: P, (p, q): (P, P)| {
+        let e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+        let e2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+        if !(e2 > 0.0) {
+            return dist(m, p);
+        }
+        let t = (((m[0] - p[0]) * e[0] + (m[1] - p[1]) * e[1] + (m[2] - p[2]) * e[2]) / e2)
+            .clamp(0.0, 1.0);
+        dist(m, [p[0] + t * e[0], p[1] + t * e[1], p[2] + t * e[2]])
+    };
+    for (id, members) in &classes {
+        if members.len() < 2 {
+            continue;
+        }
+        multi += 1;
+        let mut spread = 0.0f64;
+        for (i, &a) in members.iter().enumerate() {
+            for &b in &members[i + 1..] {
+                spread = spread.max(dist(seeds[a].model, seeds[b].model));
+            }
+        }
+        let bin = [1.0e-9, 1.0e-6, 1.0e-4, 1.0e-2, 1.0e-1]
+            .iter()
+            .position(|limit| spread <= *limit)
+            .unwrap_or(5);
+        spread_bins[bin] += 1;
+        // (2) a member off another member's straight edge (beyond rounding)
+        let mut worst = 0.0f64;
+        for &a in members {
+            for &b in members {
+                if a == b || seeds[a].id.edge_leaf == seeds[b].id.edge_leaf {
+                    continue;
+                }
+                let edge = (
+                    seeds[b].id.edge_leaf,
+                    seeds[b].id.edge_lo,
+                    seeds[b].id.edge_hi,
+                );
+                if let Some(segment) = straight_segment(edge) {
+                    worst = worst.max(off_segment(seeds[a].model, segment));
+                }
+            }
+        }
+        if worst > SAME_POINT_ACROSS_LEAVES {
+            off_edge_classes += 1;
+            if off_edge_examples.len() < 6 {
+                off_edge_examples.push(format!("{id:#x}:off={worst:.3e}:spread={spread:.3e}"));
+            }
+        }
+    }
+    // (3) one id, two places
+    let mut two_places = 0usize;
+    let mut two_place_examples: Vec<String> = Vec::new();
+    for (face, arcs) in out {
+        let mut at: BTreeMap<u64, [f64; 2]> = BTreeMap::new();
+        let mut flagged: BTreeSet<u64> = BTreeSet::new();
+        for arc in arcs {
+            for (id, uv) in arc.ids.iter().zip(arc.points.iter()) {
+                if !super::nassemble::is_shared_identity(*id) {
+                    continue;
+                }
+                match at.get(id) {
+                    None => {
+                        at.insert(*id, *uv);
+                    }
+                    Some(first) => {
+                        let gap = (first[0] - uv[0]).hypot(first[1] - uv[1]);
+                        if gap > 1.0e-9 && flagged.insert(*id) {
+                            two_places += 1;
+                            if two_place_examples.len() < 6 {
+                                two_place_examples.push(format!("{face:?}:{id:#x}:{gap:.2e}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // (4) seeds at another leaf's authored vertex
+    let mut at_vertex = 0usize;
+    for seed in seeds {
+        let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
+        let Some(leaf) = leaves.get(seed.id.other_leaf) else {
+            continue;
+        };
+        if leaf
+            .boundary()
+            .vertices()
+            .iter()
+            .any(|v| dist(*v, model) <= SAME_POINT_ACROSS_LEAVES)
+        {
+            at_vertex += 1;
+        }
+    }
+    eprintln!(
+        "IDTABLE seeds={} classes={} multi={} spread[<=1e-9,<=1e-6,<=1e-4,<=1e-2,<=1e-1,>1e-1]={spread_bins:?} off_edge_classes={off_edge_classes} two_places={two_places} seeds_at_other_vertex={at_vertex}",
+        seeds.len(),
+        classes.len(),
+        multi
+    );
+    if !off_edge_examples.is_empty() {
+        eprintln!("IDTABLE off_edge {}", off_edge_examples.join(" "));
+    }
+    if !two_place_examples.is_empty() {
+        eprintln!("IDTABLE two_places {}", two_place_examples.join(" "));
+    }
 }
 
 /// Arc-interior identities are minted per arc, so two arcs (on two faces
