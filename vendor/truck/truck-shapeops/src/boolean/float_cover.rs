@@ -4336,113 +4336,150 @@ fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<
     }
     let mut added = 0u64;
     let mut joined = 0u64;
+    let mut partner_cut = 0u64;
     let mut serial = 0u64;
-    for (&(leaf_index, lo, hi), points) in &splits {
-        let Some(leaf) = leaves.get(leaf_index) else {
-            continue;
-        };
-        let vertices = leaf.boundary().vertices();
-        let (Some(model_lo), Some(model_hi)) = (vertices.get(lo), vertices.get(hi)) else {
-            continue;
-        };
-        for (face_index, authored) in leaf.boundary().faces().iter().enumerate() {
-            let face = face_index as u32;
-            let loop_ = authored.loop_();
-            let count = loop_.len();
-            let Some(position) = (0..count).find(|&i| {
-                let (x, y) = (loop_[i], loop_[(i + 1) % count]);
-                (x == lo && y == hi) || (x == hi && y == lo)
-            }) else {
+    // Two phases: every join (and its partner cut) first, then the spikes,
+    // so an end a later join cuts away never leaves a spike on another face
+    // (splits are visited in edge order, not in the order cuts happen).
+    let mut joined_at: BTreeSet<((usize, u32), u64)> = BTreeSet::new();
+    for phase in 0..2 {
+        for (&(leaf_index, lo, hi), points) in &splits {
+            let Some(leaf) = leaves.get(leaf_index) else {
                 continue;
             };
-            let Some((_, corners)) = loop_of(leaf_index, face) else {
+            let vertices = leaf.boundary().vertices();
+            let (Some(model_lo), Some(model_hi)) = (vertices.get(lo), vertices.get(hi)) else {
                 continue;
             };
-            let (from_vertex, uv_a, uv_b) = (
-                loop_[position],
-                corners[position],
-                corners[(position + 1) % count],
-            );
-            let (start, finish) = if from_vertex == lo {
-                (model_lo, model_hi)
-            } else {
-                (model_hi, model_lo)
-            };
-            for (id, model, source, partner) in points {
-                if *source == (leaf_index, face) {
+            for (face_index, authored) in leaf.boundary().faces().iter().enumerate() {
+                let face = face_index as u32;
+                let loop_ = authored.loop_();
+                let count = loop_.len();
+                let Some(position) = (0..count).find(|&i| {
+                    let (x, y) = (loop_[i], loop_[(i + 1) % count]);
+                    (x == lo && y == hi) || (x == hi && y == lo)
+                }) else {
                     continue;
-                }
-                let carries = out
-                    .get(&(leaf_index, face))
-                    .is_some_and(|arcs| arcs.iter().any(|arc| arc.ids.contains(id)));
-                if carries {
-                    continue;
-                }
-                let d = |p: &[f64; 3], q: &[f64; 3]| {
-                    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
                 };
-                let (to_start, to_finish) = (d(model, start), d(model, finish));
-                if !(to_start + to_finish > 0.0) {
+                let Some((_, corners)) = loop_of(leaf_index, face) else {
                     continue;
-                }
-                let t = to_start / (to_start + to_finish);
-                if t <= 1.0e-9 || t >= 1.0 - 1.0e-9 {
-                    continue;
-                }
-                let on_edge = [
-                    uv_a[0] + t * (uv_b[0] - uv_a[0]),
-                    uv_a[1] + t * (uv_b[1] - uv_a[1]),
-                ];
-                let n = corners.len() as f64;
-                let centroid = [
-                    corners.iter().map(|p| p[0]).sum::<f64>() / n,
-                    corners.iter().map(|p| p[1]).sum::<f64>() / n,
-                ];
-                let (cx, cy) = (centroid[0] - on_edge[0], centroid[1] - on_edge[1]);
-                let norm = (cx * cx + cy * cy).sqrt();
-                if !(norm > 0.0) {
-                    continue;
-                }
-                let inward = [
-                    on_edge[0] + 1.0e-6 * cx / norm,
-                    on_edge[1] + 1.0e-6 * cy / norm,
-                ];
-                // The same curve continues on this face as an arc against the
-                // same partner face: it meets the shared edge at this one
-                // point. Cut that arc where it crosses the edge and end it
-                // here, under this identity, instead of letting the
-                // arrangement mint its own crossing next to it.
-                if let Some(partner) = partner {
-                    if let Some(arcs) = out.get_mut(&(leaf_index, face)) {
-                        if join_arc_at_edge(
-                            arcs,
-                            *partner,
-                            (uv_a, uv_b),
-                            &corners,
-                            on_edge,
-                            *id,
-                            *model,
-                        ) {
-                            joined += 1;
-                            continue;
-                        }
+                };
+                let (from_vertex, uv_a, uv_b) = (
+                    loop_[position],
+                    corners[position],
+                    corners[(position + 1) % count],
+                );
+                let (start, finish) = if from_vertex == lo {
+                    (model_lo, model_hi)
+                } else {
+                    (model_hi, model_lo)
+                };
+                for (id, model, source, partner) in points {
+                    if *source == (leaf_index, face) {
+                        continue;
                     }
+                    if phase == 1 && joined_at.contains(&((leaf_index, face), *id)) {
+                        continue;
+                    }
+                    // A partner cut earlier in this pass can remove the end from
+                    // its source face: it no longer splits the edge anywhere.
+                    let still_there = out
+                        .get(source)
+                        .is_some_and(|arcs| arcs.iter().any(|arc| arc.ids.contains(id)));
+                    if !still_there {
+                        super::witness::event("cover", "edge_split_end_cut_away"); // @witness(cover.edge_split_end_cut_away)
+                        continue;
+                    }
+                    let carries = out
+                        .get(&(leaf_index, face))
+                        .is_some_and(|arcs| arcs.iter().any(|arc| arc.ids.contains(id)));
+                    if carries {
+                        continue;
+                    }
+                    let d = |p: &[f64; 3], q: &[f64; 3]| {
+                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
+                            .sqrt()
+                    };
+                    let (to_start, to_finish) = (d(model, start), d(model, finish));
+                    if !(to_start + to_finish > 0.0) {
+                        continue;
+                    }
+                    let t = to_start / (to_start + to_finish);
+                    if t <= 1.0e-9 || t >= 1.0 - 1.0e-9 {
+                        continue;
+                    }
+                    let on_edge = [
+                        uv_a[0] + t * (uv_b[0] - uv_a[0]),
+                        uv_a[1] + t * (uv_b[1] - uv_a[1]),
+                    ];
+                    let n = corners.len() as f64;
+                    let centroid = [
+                        corners.iter().map(|p| p[0]).sum::<f64>() / n,
+                        corners.iter().map(|p| p[1]).sum::<f64>() / n,
+                    ];
+                    let (cx, cy) = (centroid[0] - on_edge[0], centroid[1] - on_edge[1]);
+                    let norm = (cx * cx + cy * cy).sqrt();
+                    if !(norm > 0.0) {
+                        continue;
+                    }
+                    let inward = [
+                        on_edge[0] + 1.0e-6 * cx / norm,
+                        on_edge[1] + 1.0e-6 * cy / norm,
+                    ];
+                    // The same curve continues on this face as an arc against the
+                    // same partner face: it meets the shared edge at this one
+                    // point. Cut that arc where it crosses the edge and end it
+                    // here, under this identity, instead of letting the
+                    // arrangement mint its own crossing next to it.
+                    if phase == 0 {
+                        let Some(partner) = partner else {
+                            continue;
+                        };
+                        let cut = out.get_mut(&(leaf_index, face)).and_then(|arcs| {
+                            join_arc_at_edge(
+                                arcs,
+                                *partner,
+                                (uv_a, uv_b),
+                                &corners,
+                                on_edge,
+                                *id,
+                                *model,
+                            )
+                        });
+                        if let Some(cut) = cut {
+                            joined += 1;
+                            // The same arc's copy on the partner face is the same
+                            // curve: it is cut at the same point, or it keeps the
+                            // overshoot this face dropped (suspension_rear m000:
+                            // arc 122 ended at the seam on 1:348 but ran on to
+                            // edge 429-486 on 0:428, 2.3e-6 mm from seed 0x23).
+                            if std::env::var_os("LOOK_NO_PARTNER_CUT").is_none() {
+                                let copies = out
+                                    .get_mut(partner)
+                                    .map_or(0, |arcs| cut_partner_copies(arcs, cut, *id, *model));
+                                partner_cut += copies;
+                            }
+                            joined_at.insert(((leaf_index, face), *id));
+                        }
+                        continue;
+                    }
+                    serial += 1;
+                    added += 1;
+                    out.entry((leaf_index, face)).or_default().push(FaceArc {
+                        points: vec![on_edge, inward],
+                        ids: vec![*id, shared_arc_identity(0x00e8_0000 + serial, 0)],
+                        canonical: vec![*model, *model],
+                        partner: None,
+                        origin: None,
+                        also: Vec::new(),
+                    });
                 }
-                serial += 1;
-                added += 1;
-                out.entry((leaf_index, face)).or_default().push(FaceArc {
-                    points: vec![on_edge, inward],
-                    ids: vec![*id, shared_arc_identity(0x00e8_0000 + serial, 0)],
-                    canonical: vec![*model, *model],
-                    partner: None,
-                    origin: None,
-                    also: Vec::new(),
-                });
             }
         }
     }
     super::witness::event_by("cover", "edge_split_shared", added); // @witness(cover.edge_split_shared)
     super::witness::event_by("cover", "edge_split_joined", joined); // @witness(cover.edge_split_joined)
+    super::witness::event_by("cover", "edge_split_partner_cut", partner_cut); // @witness(cover.edge_split_partner_cut)
 }
 
 /// Whether `point` lies inside the closed uv polygon `corners`.
@@ -4461,10 +4498,20 @@ fn inside_uv_polygon(point: [f64; 2], corners: &[[f64; 2]]) -> bool {
     inside
 }
 
+/// One cut made by [`join_arc_at_edge`]: the arc's ordinal, the end ids of
+/// the cut segment in the arc's order, the segment parameter, and whether
+/// the head (the part before the cut) was kept.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ArcEdgeCut {
+    ordinal: usize,
+    segment: (u64, u64),
+    t: f64,
+    keep_head: bool,
+}
+
 /// Cuts the first arc against `partner` that crosses the edge segment
 /// `edge` (uv) within `JOIN_UV` of `on_edge`, keeping the part inside the
-/// face, and ends it at `on_edge` with `id` and `model`. Returns whether an
-/// arc was cut.
+/// face, and ends it at `on_edge` with `id` and `model`. Returns the cut.
 fn join_arc_at_edge(
     arcs: &mut [FaceArc],
     partner: (usize, u32),
@@ -4473,7 +4520,7 @@ fn join_arc_at_edge(
     on_edge: [f64; 2],
     id: u64,
     model: [f64; 3],
-) -> bool {
+) -> Option<ArcEdgeCut> {
     const JOIN_UV: f64 = 1.0e-3;
     let (e0, e1) = edge;
     let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
@@ -4506,6 +4553,12 @@ fn join_arc_at_edge(
             if keep_head == keep_tail {
                 continue;
             }
+            let cut = ArcEdgeCut {
+                ordinal: arc.origin.map_or(usize::MAX, |origin| origin.0),
+                segment: (arc.ids[i], arc.ids[i + 1]),
+                t: t.clamp(0.0, 1.0),
+                keep_head,
+            };
             if keep_head {
                 arc.points.truncate(i + 1);
                 arc.ids.truncate(i + 1);
@@ -4521,10 +4574,63 @@ fn join_arc_at_edge(
                 arc.ids.insert(0, id);
                 arc.canonical.insert(0, model);
             }
-            return true;
+            return Some(cut);
         }
     }
-    false
+    None
+}
+
+/// Applies `cut` to the copies of the same arc on `arcs` (the partner face):
+/// the segment with the same end ids is cut at the same parameter, the same
+/// side is kept, and the cut point takes `id` and `model`. Its uv on this
+/// face is the uv another arc of the face already gives `id` (one identity,
+/// one place: arc 121's copy on 0:428 ends there too), else the segment
+/// point at the cut parameter. Returns how many copies were cut.
+fn cut_partner_copies(arcs: &mut [FaceArc], cut: ArcEdgeCut, id: u64, model: [f64; 3]) -> u64 {
+    let existing = arcs.iter().find_map(|arc| {
+        arc.ids
+            .iter()
+            .position(|&other| other == id)
+            .and_then(|index| arc.points.get(index).copied())
+    });
+    let mut count = 0;
+    for arc in arcs.iter_mut() {
+        if arc.origin.map(|origin| origin.0) != Some(cut.ordinal) || arc.ids.contains(&id) {
+            continue;
+        }
+        let (a, b) = cut.segment;
+        let found = (0..arc.ids.len().saturating_sub(1)).find_map(|j| {
+            if arc.ids[j] == a && arc.ids[j + 1] == b {
+                Some((j, cut.t, cut.keep_head))
+            } else if arc.ids[j] == b && arc.ids[j + 1] == a {
+                Some((j, 1.0 - cut.t, !cut.keep_head))
+            } else {
+                None
+            }
+        });
+        let Some((j, t, keep_head)) = found else {
+            continue;
+        };
+        let (p, q) = (arc.points[j], arc.points[j + 1]);
+        let uv = existing.unwrap_or([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+        if keep_head {
+            arc.points.truncate(j + 1);
+            arc.ids.truncate(j + 1);
+            arc.canonical.truncate(j + 1);
+            arc.points.push(uv);
+            arc.ids.push(id);
+            arc.canonical.push(model);
+        } else {
+            arc.points.drain(..=j);
+            arc.ids.drain(..=j);
+            arc.canonical.drain(..=j);
+            arc.points.insert(0, uv);
+            arc.ids.insert(0, id);
+            arc.canonical.insert(0, model);
+        }
+        count += 1;
+    }
+    count
 }
 
 /// The parameter overshoot past the unit square that is rounding: a march
@@ -9759,14 +9865,52 @@ mod tests {
             0x79,
             [1.0, 2.0, 3.0],
         );
-        assert!(joined);
+        let cut = joined.expect("the arc crosses the edge near the neighbour's end");
         assert_eq!(arcs[0].ids, vec![1, 2, 0x79]);
         assert_eq!(arcs[0].points.last(), Some(&[0.0, 0.53657]));
+        assert_eq!(
+            (cut.ordinal, cut.segment, cut.keep_head),
+            (122, (2, 3), true)
+        );
+        // The copy on the partner face 0:428 is the same curve: it is cut in
+        // the same segment at the same parameter, keeps the same side, and
+        // ends on the same identity and model point; a reversed copy too.
+        let mut partner = vec![
+            FaceArc {
+                points: vec![[0.0, 0.196], [0.69, 0.184], [1.0, 0.1789]],
+                ids: vec![1, 2, 3],
+                canonical: vec![[0.0; 3]; 3],
+                partner: Some(1),
+                origin: Some((122, (1, 348))),
+                also: Vec::new(),
+            },
+            FaceArc {
+                points: vec![[1.0, 0.1789], [0.69, 0.184], [0.0, 0.196]],
+                ids: vec![3, 2, 1],
+                canonical: vec![[0.0; 3]; 3],
+                partner: Some(1),
+                origin: Some((122, (1, 348))),
+                also: Vec::new(),
+            },
+        ];
+        assert_eq!(
+            cut_partner_copies(&mut partner, cut, 0x79, [1.0, 2.0, 3.0]),
+            2
+        );
+        assert_eq!(partner[0].ids, vec![1, 2, 0x79]);
+        assert_eq!(partner[1].ids, vec![0x79, 2, 1]);
+        assert_eq!(partner[0].canonical.last(), Some(&[1.0, 2.0, 3.0]));
+        let at = partner[0].points[2];
+        assert!(
+            at[0] > 0.69 && at[0] < 1.0,
+            "the cut lies inside the segment: {at:?}"
+        );
+        assert_eq!(partner[1].points[0], at);
         // Another partner face is never joined.
         let mut other = arcs.clone();
         other[0].ids = vec![1, 2, 3];
         other[0].points[2] = [-0.036, 0.5357];
-        assert!(!join_arc_at_edge(
+        assert!(join_arc_at_edge(
             &mut other,
             (0, 429),
             ([0.0, 0.0], [0.0, 1.0]),
@@ -9774,7 +9918,8 @@ mod tests {
             [0.0, 0.53657],
             0x79,
             [1.0, 2.0, 3.0],
-        ));
+        )
+        .is_none());
     }
 
     fn run_arc(points: Vec<[f64; 2]>, ids: Vec<u64>, origin: usize) -> FaceArc {
