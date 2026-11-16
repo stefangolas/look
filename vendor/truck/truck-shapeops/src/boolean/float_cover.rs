@@ -6117,6 +6117,153 @@ fn identity_table_audit(
             at_vertex += 1;
         }
     }
+    // (5) exact planar identity (theory §2.3): seeds of a straight edge
+    // against an exactly planar facet are LPIs; their classes under exact
+    // equality against today's classes.
+    {
+        use truck_certified::formal::implicit::{same_point, ImplicitPoint, Plane};
+        let mut planes: BTreeMap<(usize, u32), Option<Plane>> = BTreeMap::new();
+        let mut plane_of = |face: (usize, u32)| -> Option<Plane> {
+            planes
+                .entry(face)
+                .or_insert_with(|| {
+                    let leaf = leaves.get(face.0)?;
+                    let vertices = leaf.boundary().vertices();
+                    let loop_ = leaf.boundary().faces().get(face.1 as usize)?.loop_();
+                    let points: Vec<P> = loop_
+                        .iter()
+                        .filter_map(|&v| vertices.get(v).copied())
+                        .collect();
+                    if points.len() < 3 {
+                        return None;
+                    }
+                    // Three vertices spanning the largest triangle from the first.
+                    let (a, mut best) = (points[0], (0usize, 0usize, 0.0f64));
+                    for i in 1..points.len() {
+                        for j in i + 1..points.len() {
+                            let (u, w) = (
+                                [
+                                    points[i][0] - a[0],
+                                    points[i][1] - a[1],
+                                    points[i][2] - a[2],
+                                ],
+                                [
+                                    points[j][0] - a[0],
+                                    points[j][1] - a[1],
+                                    points[j][2] - a[2],
+                                ],
+                            );
+                            let c = [
+                                u[1] * w[2] - u[2] * w[1],
+                                u[2] * w[0] - u[0] * w[2],
+                                u[0] * w[1] - u[1] * w[0],
+                            ];
+                            let area = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+                            if area > best.2 {
+                                best = (i, j, area);
+                            }
+                        }
+                    }
+                    if best.2 == 0.0 {
+                        return None;
+                    }
+                    let plane = Plane::through(a, points[best.0], points[best.1]);
+                    // Exactly planar: every vertex on the plane.
+                    let planar = points.iter().all(|&p| {
+                        plane.side(&ImplicitPoint::Explicit(p))
+                            == truck_certified::formal::exact::CertifiedSign::Zero
+                    });
+                    planar.then_some(plane)
+                })
+                .clone()
+        };
+        let mut lpis: Vec<(usize, ImplicitPoint, P)> = Vec::new();
+        for (index, seed) in seeds.iter().enumerate() {
+            let edge = (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi);
+            let Some((p, q)) = straight_segment(edge) else {
+                continue;
+            };
+            let Some(plane) = plane_of((seed.id.other_leaf, seed.id.other_face)) else {
+                continue;
+            };
+            let lpi = ImplicitPoint::lpi(p, q, plane);
+            let Some(approx) = lpi.approx() else {
+                continue;
+            };
+            lpis.push((index, lpi, approx));
+        }
+        // Bucket by approximate position (1e-6 cells), then decide exactly.
+        let cell = 1.0e-6;
+        let key = |p: P| {
+            [
+                (p[0] / cell).floor() as i64,
+                (p[1] / cell).floor() as i64,
+                (p[2] / cell).floor() as i64,
+            ]
+        };
+        let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+        for (slot, (_, _, approx)) in lpis.iter().enumerate() {
+            grid.entry(key(*approx)).or_default().push(slot);
+        }
+        let (mut exact_pairs, mut wrong_merges, mut missed_merges) = (0usize, 0usize, 0usize);
+        let mut wrong_rounding = 0usize;
+        let mut wrong_examples: Vec<String> = Vec::new();
+        let id_of = |index: usize| seed_ids.get(&seeds[index].id).copied();
+        // Pairs equal exactly but in different classes (missed merges).
+        for (slot, (index, lpi, approx)) in lpis.iter().enumerate() {
+            let k = key(*approx);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        let Some(list) = grid.get(&[k[0] + dx, k[1] + dy, k[2] + dz]) else {
+                            continue;
+                        };
+                        for &other in list {
+                            if other <= slot {
+                                continue;
+                            }
+                            let (other_index, other_lpi, _) = &lpis[other];
+                            if same_point(lpi, other_lpi) == Some(true) {
+                                exact_pairs += 1;
+                                if id_of(*index) != id_of(*other_index) {
+                                    missed_merges += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Pairs merged today but not exactly equal (wrong merges).
+        let mut by_id: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+        for (slot, (index, _, _)) in lpis.iter().enumerate() {
+            if let Some(id) = id_of(*index) {
+                by_id.entry(id).or_default().push(slot);
+            }
+        }
+        for (id, slots) in &by_id {
+            for (i, &a) in slots.iter().enumerate() {
+                for &b in &slots[i + 1..] {
+                    if same_point(&lpis[a].1, &lpis[b].1) == Some(false) {
+                        wrong_merges += 1;
+                        if dist(lpis[a].2, lpis[b].2) <= 1.0e-9 {
+                            wrong_rounding += 1;
+                        }
+                        if wrong_examples.len() < 6 {
+                            wrong_examples
+                                .push(format!("{id:#x}:{:.3e}", dist(lpis[a].2, lpis[b].2)));
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "IDTABLE exact planar_seeds={} of {} exact_equal_pairs={exact_pairs} wrong_merges={wrong_merges} (rounding_level={wrong_rounding}) missed_merges={missed_merges} examples={}",
+            lpis.len(),
+            seeds.len(),
+            wrong_examples.join(" ")
+        );
+    }
     eprintln!(
         "IDTABLE seeds={} classes={} multi={} spread[<=1e-9,<=1e-6,<=1e-4,<=1e-2,<=1e-1,>1e-1]={spread_bins:?} off_edge_classes={off_edge_classes} two_places={two_places} seeds_at_other_vertex={at_vertex}",
         seeds.len(),
