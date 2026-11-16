@@ -3819,24 +3819,43 @@ fn trace_face_arcs(
         arcs.extend(spikes);
     }
     out.retain(|_, arcs| !arcs.is_empty());
+    let audit = super::diag::on("LOOK_COPY_AUDIT");
+    let mut diverged: BTreeSet<usize> = BTreeSet::new();
+    let mut stage = |name: &str, out: &BTreeMap<(usize, u32), Vec<FaceArc>>, last: bool| {
+        if audit {
+            copy_audit(out, name, &mut diverged, last);
+        }
+    };
+    stage("built", &out, false);
     weld_triple_points(&mut out);
+    stage("weld_triple_points", &out, false);
     weld_coincident_arc_points(&mut out);
+    stage("weld_coincident_arc_points", &out, false);
     weld_arc_points_onto_seeds(&mut out);
+    stage("weld_arc_points_onto_seeds", &out, false);
     snap_dangling_ends_onto_shared_edges(leaves, tau_in, &mut out);
+    stage("snap_dangling_ends_onto_shared_edges", &out, false);
     let coplanar = if std::env::var_os("LOOK_NO_COPLANAR_TAGS").is_some() {
         BTreeSet::new()
     } else {
         coplanar_face_pairs(leaves)
     };
     insert_arc_t_junctions(&mut out);
+    stage("insert_arc_t_junctions", &out, false);
     snap_arc_points_onto_corners(leaves, &mut out);
+    stage("snap_arc_points_onto_corners", &out, false);
     if std::env::var_os("LOOK_NO_POINT_UNIFY").is_none() {
         unify_coincident_shared_points(&mut out);
     }
+    stage("unify_coincident_shared_points", &out, false);
     clamp_arc_points_onto_square(&mut out);
+    stage("clamp_arc_points_onto_square", &out, false);
     share_edge_splits(leaves, &mut out);
+    stage("share_edge_splits", &out, false);
     drop_coincident_runs_with(&mut out, &coplanar);
+    stage("drop_coincident_runs", &out, false);
     drop_duplicate_arcs(&mut out);
+    stage("drop_duplicate_arcs", &out, true);
     if super::diag::on("LOOK_IDENTITY_CENSUS") {
         identity_census(leaves, tau_in, &out);
     }
@@ -5280,6 +5299,73 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
             }
         }
     }
+}
+
+/// LOOK_COPY_AUDIT (debug only, decides nothing): every trace arc has a copy
+/// on each of its two faces (the copy on F has origin (ordinal, P), the copy
+/// on P has origin (ordinal, F)). One curve must carry one identity sequence
+/// on both. Per stage, prints how many ordinals have both copies with
+/// different id sets ("diverged") or a copy on one face only ("single"), and
+/// the first few ordinals this stage newly diverged. At the last stage,
+/// prints a COPYDIV line per diverged ordinal (the ids only one copy has).
+fn copy_audit(
+    out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
+    stage: &str,
+    diverged: &mut BTreeSet<usize>,
+    last: bool,
+) {
+    // ordinal -> face -> (partner, id set)
+    let mut copies: BTreeMap<usize, BTreeMap<(usize, u32), ((usize, u32), BTreeSet<u64>)>> =
+        BTreeMap::new();
+    for (&face, arcs) in out {
+        for arc in arcs {
+            let Some((ordinal, partner)) = arc.origin else {
+                continue;
+            };
+            let entry = copies
+                .entry(ordinal)
+                .or_default()
+                .entry(face)
+                .or_insert_with(|| (partner, BTreeSet::new()));
+            entry.1.extend(arc.ids.iter().copied());
+        }
+    }
+    let mut now: BTreeSet<usize> = BTreeSet::new();
+    let mut single = 0usize;
+    let mut lines: Vec<String> = Vec::new();
+    for (&ordinal, faces) in &copies {
+        if faces.len() < 2 {
+            single += 1;
+            continue;
+        }
+        let mut sets = faces.iter();
+        let (Some((fa, (_, a))), Some((fb, (_, b)))) = (sets.next(), sets.next()) else {
+            continue;
+        };
+        if a != b {
+            now.insert(ordinal);
+            let only_a: Vec<String> = a.difference(b).map(|id| format!("{id:#x}")).collect();
+            let only_b: Vec<String> = b.difference(a).map(|id| format!("{id:#x}")).collect();
+            lines.push(format!(
+                "ordinal={ordinal} faces={fa:?}/{fb:?} only_a={only_a:?} only_b={only_b:?}"
+            ));
+        }
+    }
+    let fresh: Vec<usize> = now.difference(diverged).copied().collect();
+    let healed = diverged.difference(&now).count();
+    eprintln!(
+        "COPYAUDIT stage={stage} arcs={} diverged={} single={single} new={} healed={healed} new_examples={:?}",
+        copies.len(),
+        now.len(),
+        fresh.len(),
+        fresh.iter().take(6).collect::<Vec<_>>()
+    );
+    if last {
+        for line in &lines {
+            eprintln!("COPYDIV {line}");
+        }
+    }
+    *diverged = now;
 }
 
 /// Arc-interior identities are minted per arc, so two arcs (on two faces
