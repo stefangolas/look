@@ -653,6 +653,26 @@ where
         let Some(other_uv) = project(point) else {
             return false;
         };
+        // An edge collinear with the other face's border edge (coaxial
+        // equal-radius facets share their axial edges) lies on that border
+        // to rounding: a strict domain test flickers along it and splits one
+        // coincident run into a scatter of roots (drivetrain m014: roots
+        // 0..13 of edge 2:(3,5) against 3:32). Membership takes a uv within
+        // ROOT_UV_SNAP of the square as on it.
+        let other_uv = if std::env::var_os("LOOK_NO_RUN_UV_SNAP").is_some() {
+            other_uv
+        } else {
+            let snap = |value: f64| {
+                if (-ROOT_UV_SNAP..0.0).contains(&value) {
+                    0.0
+                } else if value > 1.0 && value <= 1.0 + ROOT_UV_SNAP {
+                    1.0
+                } else {
+                    value
+                }
+            };
+            [snap(other_uv[0]), snap(other_uv[1])]
+        };
         if !inside(other_uv) {
             return false;
         }

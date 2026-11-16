@@ -3188,7 +3188,74 @@ fn trace_face_arcs(
         for (edge, group) in groups {
             let origin_point = edge
                 .and_then(|(leaf, lo, _)| leaves.get(leaf)?.boundary().vertices().get(lo).copied());
-            let (Some(origin_point), true) = (origin_point, group.len() > 1) else {
+            // The authored edge's own vertices are chord ends where a seed
+            // with a uv on the host sits at them (to rounding): the edge is
+            // known exactly, so its stretch on the host runs vertex to
+            // vertex, whatever the march along it reached. A triangle cap
+            // carried as a quad stops an edge-riding march early (drivetrain
+            // m014: leaf 3's rim edge 2-4 on coplanar facet 2:0 reached 0.7%
+            // of the facet, so 2:0 was never split at the rim).
+            let mut vertex_ends: Vec<(u64, [f64; 2], [f64; 3])> = Vec::new();
+            if let (Some((leaf, lo, hi)), true) = (
+                edge,
+                std::env::var_os("LOOK_NO_CHORD_VERTEX_ENDS").is_none(),
+            ) {
+                for vertex in [lo, hi] {
+                    let Some(point) = leaves
+                        .get(leaf)
+                        .and_then(|solid| solid.boundary().vertices().get(vertex).copied())
+                    else {
+                        continue;
+                    };
+                    let found = trace.seeds.iter().find_map(|seed| {
+                        let gap = ((seed.model[0] - point[0]).powi(2)
+                            + (seed.model[1] - point[1]).powi(2)
+                            + (seed.model[2] - point[2]).powi(2))
+                        .sqrt();
+                        if gap > SAME_POINT_ACROSS_LEAVES {
+                            return None;
+                        }
+                        let uv = seed.uv_on(host)?;
+                        let id = *seed_ids.get(&seed.id)?;
+                        let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
+                        Some((id, uv, model))
+                    });
+                    if let Some(end) = found {
+                        vertex_ends.push(end);
+                    }
+                }
+            }
+            let extends = !vertex_ends.is_empty()
+                && vertex_ends
+                    .iter()
+                    .any(|(id, _, _)| !group.iter().any(|chord| chord.ids.contains(id)));
+            if extends {
+                super::witness::event("cover", "edge_chord_vertex_end"); // @witness(cover.edge_chord_vertex_end)
+            }
+            // Both vertices of a straight authored edge on the host: the chord
+            // is that edge, vertex to vertex. Interior points from partial
+            // marches along it would split it on the host only, while the
+            // other leaf's faces keep the authored edge whole (drivetrain
+            // m014 facet 2:3: pieces at u 0.035 and 0.557).
+            let straight = edge.is_some_and(|(leaf, lo, hi)| {
+                leaves.get(leaf).is_some_and(|solid| {
+                    solid.boundary().faces().iter().any(|face| {
+                        let loop_ = face.loop_();
+                        let count = loop_.len();
+                        (0..count).any(|i| {
+                            let (a, b) = (loop_[i], loop_[(i + 1) % count]);
+                            ((a == lo && b == hi) || (a == hi && b == lo))
+                                && matches!(
+                                    face.carriers().get(i),
+                                    Some(super::nary::CarrierClass::Line)
+                                )
+                        })
+                    })
+                })
+            });
+            let whole = vertex_ends.len() == 2 && straight;
+            let (Some(origin_point), true) = (origin_point, group.len() > 1 || extends || whole)
+            else {
                 if let Some(edge) = edge {
                     let pairs = edge_pairs.entry(edge).or_default();
                     for chord in &group {
@@ -3218,6 +3285,22 @@ fn trace_face_arcs(
                         + (model[2] - origin_point[2]).powi(2))
                     .sqrt();
                     ends.push((t, id, *uv, model));
+                }
+            }
+            if whole {
+                super::witness::event("cover", "edge_chord_whole_edge"); // @witness(cover.edge_chord_whole_edge)
+                ends.clear();
+            }
+            if extends || whole {
+                for (id, uv, model) in &vertex_ends {
+                    if ends.iter().any(|end| end.1 == *id) {
+                        continue;
+                    }
+                    let t = ((model[0] - origin_point[0]).powi(2)
+                        + (model[1] - origin_point[1]).powi(2)
+                        + (model[2] - origin_point[2]).powi(2))
+                    .sqrt();
+                    ends.push((t, *id, *uv, *model));
                 }
             }
             ends.sort_by(|left, right| left.0.total_cmp(&right.0));
