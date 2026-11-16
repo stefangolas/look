@@ -416,6 +416,43 @@ fn inside_square(uv: [f64; 2]) -> bool {
     (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])
 }
 
+/// How far (parameter units) a Newton root may overshoot the unit parameter
+/// square and still be the boundary point it converged to.
+const ROOT_UV_SNAP: f64 = 1.0e-9;
+
+/// A root solved onto a face's parameter boundary lands a few ulps either
+/// side of it. Outside, the strict domain test drops it, so a crossing at a
+/// seam shared by two faces seeds only the face whose side the rounding
+/// favoured. A coordinate within `ROOT_UV_SNAP` outside `[0, 1]` is snapped
+/// onto the boundary. FloatDecided: the gap test still runs on the snapped
+/// uv.
+///
+/// A root that would snap onto a corner of the square is left as it is: the
+/// corner is the face's own authored vertex, and a seed there is a second
+/// identity for that vertex on this face only (drivetrain m020: the cone's rim
+/// vertex split its seam edge on one face, r3_incidence).
+fn snap_onto_square(uv: [f64; 2]) -> [f64; 2] {
+    let mut out = uv;
+    let mut worst = 0.0_f64;
+    for value in &mut out {
+        let over = (-*value).max(*value - 1.0);
+        if over > 0.0 && over <= ROOT_UV_SNAP {
+            worst = worst.max(over);
+            *value = value.clamp(0.0, 1.0);
+        }
+    }
+    if worst == 0.0 || std::env::var_os("LOOK_NO_UV_SNAP").is_some() {
+        return uv;
+    }
+    let on_side = |value: f64| value.abs() <= ROOT_UV_SNAP || (value - 1.0).abs() <= ROOT_UV_SNAP;
+    if on_side(out[0]) && on_side(out[1]) {
+        crate::boolean::witness::event("trace", "root_uv_snap_corner_kept"); // @witness(trace.root_uv_snap_corner_kept)
+        return uv;
+    }
+    crate::boolean::witness::margin("trace.root_uv_snap", worst, ROOT_UV_SNAP); // @witness(trace.root_uv_snap)
+    out
+}
+
 /// Determinant of a 3×3 row-major matrix.
 fn det3(m: [[f64; 3]; 3]) -> f64 {
     m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
@@ -515,6 +552,7 @@ where
             return None;
         }
         let tau = tau.clamp(0.0, 1.0);
+        let other_uv = snap_onto_square(other_uv);
         if !inside(other_uv) {
             return None;
         }
@@ -1988,6 +2026,18 @@ pub fn trace_operands(
         ); // @witness(trace.coplanar_seed_dropped)
     }
     seeds.sort_by_key(|seed| seed.id.key());
+    if std::env::var_os("LOOK_SEED_ALL").is_some() {
+        for seed in &seeds {
+            eprintln!(
+                "SEEDALL {:?} tau={:e} model={:?} uv_other={:?} incident={:?}",
+                seed.id.key(),
+                seed.tau,
+                seed.model,
+                seed.uv_other,
+                seed.uv_incident
+            );
+        }
+    }
     report.seeds = seeds.len();
     report.broadphase_misses = seeds.iter().filter(|seed| seed.broadphase_miss).count();
     report.edge_side_gap_max = seeds
@@ -3074,6 +3124,22 @@ mod tests {
             (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
             control,
         ))
+    }
+
+    /// A root a few ulps outside a seam (corner_rl m007: a groove wall edge
+    /// ending on the seam of two disc sectors) is the boundary point and is
+    /// kept; a root clearly outside the face stays outside.
+    #[test]
+    fn a_root_rounded_past_the_parameter_seam_is_snapped_onto_it() {
+        let over = 1.0 + 4.0 * f64::EPSILON;
+        assert!(!inside_square([over, 0.25]));
+        assert_eq!(snap_onto_square([over, 0.25]), [1.0, 0.25]);
+        assert_eq!(snap_onto_square([0.5, -1.0e-15]), [0.5, 0.0]);
+        // A corner is the face's own vertex: the root is left outside.
+        assert_eq!(snap_onto_square([-2.0e-16, over]), [-2.0e-16, over]);
+        assert_eq!(snap_onto_square([over, 0.0]), [over, 0.0]);
+        assert!(!inside_square(snap_onto_square([1.0 + 1.0e-6, 0.5])));
+        assert!(!inside_square(snap_onto_square([0.5, -1.0e-8])));
     }
 
     /// A spoke edge is a diagonal in face parameters. A seed on it within
