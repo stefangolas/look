@@ -3055,6 +3055,13 @@ fn match_exit_seed<'a>(
     } else {
         right_data
     };
+    if std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+        eprintln!(
+            "MATCHENTRY pair={pair:?} stop={stop:?} exit={exit_face:?} exit_uv={exit_uv:?} surface={} touching={}",
+            exit_data.surface.is_some(),
+            index.touching(exit_face).len()
+        );
+    }
     let exit_surface = exit_data.surface.as_ref()?;
     let exit_model = surface_point(exit_surface, exit_uv)?;
     // A march that rode a boundary side of the exit face (its last two points
@@ -3289,10 +3296,11 @@ fn match_exit_seed<'a>(
     if best.is_none() && std::env::var_os("LOOK_MATCH_TRACE").is_some() {
         for seed in seeds {
             let gap = distance(point3(seed.model), exit_model);
-            if gap <= tau_in {
+            if gap <= 10.0 * tau_in {
                 eprintln!(
-                    "NEARSEED pair={pair:?} exit={exit_face:?} seed={:?} gap={gap:e} incident={:?}",
+                    "NEARSEED pair={pair:?} exit={exit_face:?} exit_model={exit_model:?} seed={:?} at={:?} gap={gap:e} incident={:?}",
                     seed.id.key(),
+                    seed.model,
                     seed.uv_incident
                         .iter()
                         .map(|(key, _)| *key)
@@ -3303,6 +3311,12 @@ fn match_exit_seed<'a>(
     }
     if best.is_some_and(|(distance, _)| distance > tau_in) {
         crate::boolean::witness::event("trace", "ridden_exit_matched"); // @witness(trace.ridden_exit_matched)
+    }
+    if std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+        eprintln!(
+            "MATCHRESULT pair={pair:?} exit_model={exit_model:?} result={:?}",
+            best.map(|(gap, seed)| (gap, seed.id.key()))
+        );
     }
     best.map(|(_, seed)| seed)
 }
