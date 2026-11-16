@@ -3840,7 +3840,11 @@ fn trace_face_arcs(
     } else {
         coplanar_face_pairs(leaves)
     };
-    insert_arc_t_junctions(&mut out);
+    if std::env::var_os("LOOK_NO_COPLANAR_TJ").is_none() {
+        insert_arc_t_junctions_with(&mut out, &coplanar);
+    } else {
+        insert_arc_t_junctions(&mut out);
+    }
     stage("insert_arc_t_junctions", &out, false);
     snap_arc_points_onto_corners(leaves, &mut out);
     stage("snap_arc_points_onto_corners", &out, false);
@@ -5192,8 +5196,24 @@ fn partners_coplanar(
     }
 }
 
+/// The model gap (mm) at which an end of one arc lies on another arc of the
+/// same face whose partner face is tagged coplanar with its own: the two are
+/// one curve (the tag is the incidence reason), so the gap is chord sag
+/// (corner_rl m015 face 1:66: arc 737 against 0:255 ends at seed 0x0a on
+/// arc 1209 against 25:23; the two zig-zag across each other 24 times).
+const COPLANAR_JOIN_MM: f64 = 1.0e-3;
+
 fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    insert_arc_t_junctions_with(out, &BTreeSet::new());
+}
+
+fn insert_arc_t_junctions_with(
+    out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
+    coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
+) {
     const UV_GAP: f64 = 1.0e-9;
+    let tagged_trace = std::env::var_os("LOOK_COPLANAR_TJ_TRACE").is_some();
+    let mut tagged_ids: BTreeSet<u64> = BTreeSet::new();
     // (origin, segment index, parameter, id, model), found per face.
     // (segment endpoint ids, parameter, id, model): copies of the hit arc
     // share point identities by index, so the segment is found by its ids.
@@ -5232,7 +5252,33 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
                             + (uv[1] - a[1] - t * dy).powi(2))
                         .sqrt();
                         let key = (hit.ids[segment], hit.ids[segment + 1]);
-                        if gap <= UV_GAP && insert_keys.insert((key, id)) {
+                        let tagged = gap > UV_GAP
+                            && !coplanar.is_empty()
+                            && partners_coplanar(coplanar, hit, other)
+                            && {
+                                let (ca, cb) = (hit.canonical[segment], hit.canonical[segment + 1]);
+                                let q = [
+                                    ca[0] + t * (cb[0] - ca[0]),
+                                    ca[1] + t * (cb[1] - ca[1]),
+                                    ca[2] + t * (cb[2] - ca[2]),
+                                ];
+                                let model_gap = ((q[0] - model[0]).powi(2)
+                                    + (q[1] - model[1]).powi(2)
+                                    + (q[2] - model[2]).powi(2))
+                                .sqrt();
+                                if tagged_trace {
+                                    eprintln!(
+                                        "COPLANARTJ hit={:?} other={:?} id={id:#x} uv_gap={gap:e} model_gap={model_gap:e}",
+                                        hit.origin, other.origin
+                                    );
+                                }
+                                model_gap <= COPLANAR_JOIN_MM
+                            };
+                        if (gap <= UV_GAP || tagged) && insert_keys.insert((key, id)) {
+                            if tagged {
+                                super::witness::event("cover", "coplanar_t_junction"); // @witness(cover.coplanar_t_junction)
+                                tagged_ids.insert(id);
+                            }
                             inserts.push((key, t, id, model));
                         }
                     }
@@ -5294,6 +5340,34 @@ fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
                 for &later in by_id.get(id).into_iter().flatten() {
                     if later > current {
                         pending.insert(later);
+                    }
+                }
+            }
+        }
+    }
+    // A tagged junction's point was placed on the hit arc by its parameter,
+    // chord sag away from where the other arc ends on the same face. One
+    // identity is one place on a face: it takes the uv of the arc that ends
+    // there (suspension_rear showed a 7e-4 uv split drops both arcs).
+    if !tagged_ids.is_empty() {
+        for arcs in out.values_mut() {
+            let mut at_end: BTreeMap<u64, [f64; 2]> = BTreeMap::new();
+            for arc in arcs.iter() {
+                for end in [0usize, arc.ids.len().saturating_sub(1)] {
+                    if let (Some(&id), Some(&uv)) = (arc.ids.get(end), arc.points.get(end)) {
+                        if tagged_ids.contains(&id) {
+                            at_end.entry(id).or_insert(uv);
+                        }
+                    }
+                }
+            }
+            if at_end.is_empty() {
+                continue;
+            }
+            for arc in arcs.iter_mut() {
+                for (id, uv) in arc.ids.iter().zip(arc.points.iter_mut()) {
+                    if let Some(place) = at_end.get(id) {
+                        *uv = *place;
                     }
                 }
             }
@@ -10085,6 +10159,47 @@ mod tests {
         let tags = coplanar_face_pairs(&leaves);
         assert!(tags.contains(&((0, 1), (1, 0))));
         assert!(!tags.iter().any(|(a, b)| a.0 == 2 || b.0 == 2));
+    }
+
+    #[test]
+    fn an_arc_end_on_a_coplanar_partners_arc_joins_it_and_the_runs_merge() {
+        // corner_rl m015 face 1:66: arc 737 (against 0:255) ends at seed 0x0a
+        // a chord sag off arc 1209 (against 25:23, coplanar with 0:255). The
+        // end is inserted into 1209 at the uv where 737 ends, the two then
+        // share both ends of their common run, and the run merges.
+        let make = || {
+            let mut short = run_arc(vec![[0.2, 0.2], [0.5, 0.2]], vec![1, 2], 0);
+            short.origin = Some((0, (0, 5)));
+            let mut long = run_arc(vec![[0.2, 0.2], [0.8, 0.200_000_8]], vec![1, 3], 1);
+            long.origin = Some((1, (1, 7)));
+            let mut out = BTreeMap::new();
+            out.insert((2usize, 9u32), vec![short, long]);
+            out
+        };
+        let mut coplanar = BTreeSet::new();
+        coplanar.insert(((0usize, 5u32), (1usize, 7u32)));
+        let mut tagged = make();
+        insert_arc_t_junctions_with(&mut tagged, &coplanar);
+        let long = &tagged[&(2, 9)][1];
+        assert_eq!(long.ids, vec![1, 2, 3]);
+        assert_eq!(
+            long.points[1],
+            [0.5, 0.2],
+            "the end's own uv, not the interpolated one"
+        );
+        drop_coincident_runs_with(&mut tagged, &coplanar);
+        let arcs = &tagged[&(2, 9)];
+        assert!(
+            arcs.iter()
+                .filter(|arc| arc.ids.contains(&1) && arc.ids.contains(&2))
+                .count()
+                == 1,
+            "one curve from 1 to 2: {arcs:?}"
+        );
+        // Untagged (or 4e-7 uv off without the tag) nothing is inserted.
+        let mut untagged = make();
+        insert_arc_t_junctions_with(&mut untagged, &BTreeSet::new());
+        assert_eq!(untagged[&(2, 9)][1].ids, vec![1, 3]);
     }
 
     #[test]
