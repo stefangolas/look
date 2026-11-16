@@ -90,6 +90,8 @@ pub mod deck;
 pub mod envelope;
 pub mod evidence;
 pub mod exact;
+/// Exact implicit points (LPI/TPI) and predicates for planar facets.
+pub mod implicit;
 pub mod intersection;
 pub mod numeric;
 pub mod outcome;
