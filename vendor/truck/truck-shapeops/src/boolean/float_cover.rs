@@ -5196,12 +5196,15 @@ fn partners_coplanar(
     }
 }
 
-/// The model gap (mm) at which an end of one arc lies on another arc of the
-/// same face whose partner face is tagged coplanar with its own: the two are
-/// one curve (the tag is the incidence reason), so the gap is chord sag
-/// (corner_rl m015 face 1:66: arc 737 against 0:255 ends at seed 0x0a on
-/// arc 1209 against 25:23; the two zig-zag across each other 24 times).
-const COPLANAR_JOIN_MM: f64 = 1.0e-3;
+/// The gap, as a fraction of the hit segment's model length, at which an end
+/// of one arc lies on another arc of the same face whose partner face is
+/// tagged coplanar with its own: the two are one curve (the tag is the
+/// incidence reason), so the gap is chord sag, the same ratio the coplanar
+/// run merge allows (corner_rl m015 face 1:66: arc 737 against 0:255 ends at
+/// seed 0x0a on arc 1209 against 25:23; the two zig-zag across each other
+/// 24 times. corner_fl m015 face 5:10: arc 545 ends 1.1e-3 mm off arc 1991,
+/// 3e-3 of its 0.39 mm segment).
+const COPLANAR_JOIN_RATIO: f64 = COPLANAR_RUN_RATIO;
 
 fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
     insert_arc_t_junctions_with(out, &BTreeSet::new());
@@ -5268,11 +5271,16 @@ fn insert_arc_t_junctions_with(
                                 .sqrt();
                                 if tagged_trace {
                                     eprintln!(
-                                        "COPLANARTJ hit={:?} other={:?} id={id:#x} uv_gap={gap:e} model_gap={model_gap:e}",
-                                        hit.origin, other.origin
+                                        "COPLANARTJ hit={:?} other={:?} id={id:#x} uv_gap={gap:e} model_gap={model_gap:e} segment={:e}",
+                                        hit.origin, other.origin,
+                                        ((cb[0] - ca[0]).powi(2) + (cb[1] - ca[1]).powi(2) + (cb[2] - ca[2]).powi(2)).sqrt()
                                     );
                                 }
-                                model_gap <= COPLANAR_JOIN_MM
+                                let segment_length = ((cb[0] - ca[0]).powi(2)
+                                    + (cb[1] - ca[1]).powi(2)
+                                    + (cb[2] - ca[2]).powi(2))
+                                .sqrt();
+                                model_gap <= COPLANAR_JOIN_RATIO * segment_length
                             };
                         if (gap <= UV_GAP || tagged) && insert_keys.insert((key, id)) {
                             if tagged {
