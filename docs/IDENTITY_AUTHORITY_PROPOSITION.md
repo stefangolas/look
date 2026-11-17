@@ -453,3 +453,86 @@ authority.
 3. The boundary subdivision authority (R3).
 4. Realizations with residuals (R1).
 5. Registry rules C1–C4, supplementary.
+
+---
+
+## 10. Design: the boundary subdivision authority (R3), 2026-11-17
+
+This is a design, not yet implemented. It is written after per-pass
+patches failed to converge on power_unit m003 (patches v6/v7 in the
+session work directory).
+
+### 10.1 Observed failures it must cover
+
+Each case is a stretch of curve shared by two faces, subdivided
+differently on the two:
+
+| Case | Where | What differs |
+|---|---|---|
+| Coplanar overlap outline | power_unit m003, faces 0:65 / 1:58 and three other pairs | Each face draws only the *other* face's edges as imprint chords and uses its own border for the rest, so the vertex lists along the shared outline differ (`seed0 -> 0x7c816..` vs `seed0 -> 0x8c`) |
+| Cross-leaf edge-on-face | drivetrain m031, faces 6:344 / 11:60 | 6:344 has a two-point chord along leaf 6's edge; 11:60's border, which is the same stretch, is split at an arrangement vertex with no identity |
+| Same-leaf shared edge | (K6 census: rare, m017 / m029) | Handled today by share_edge_splits |
+
+### 10.2 Definitions
+
+- **Support:** a geometric segment that at least two face boundaries or
+  arcs run along. Kinds:
+  - an authored edge of a leaf;
+  - a stretch of one leaf's authored edge lying in another leaf's face
+    (edge-on-face; it shows up as an edge chord or an imprint chord);
+  - a traced curve (its two face copies).
+
+  Supports are keyed by identity, not position. An authored-edge support
+  is `(leaf, lo, hi)`. A guest-edge-on-host support is the guest edge's
+  key plus the host face. A traced curve is its origin ordinal.
+- **Subdivision of a support:** the ordered list of point identities on
+  it, from end to end. Each identity is a class of the identity table or
+  an in-plane crossing identity (v6), and is ordered by its parameter
+  along the support, computed once from the canonical coordinate.
+
+### 10.3 The rule
+
+1. **Collect.** After every arc producer has run (trace, edge chords,
+   imprint, spikes) and before the arrangement, gather every point every
+   producer placed on each support. A point is on a support if it is a
+   seed of that support's edge, or an in-plane crossing involving that
+   edge, or a point whose canonical coordinate lies on the support's
+   segment within rounding (S9a, 1e-6 mm).
+2. **Order.** Sort each support's points by the parameter of their
+   canonical coordinate. Ties within rounding are one identity (the table
+   has already merged them, or the subdivision refuses with a typed
+   error: never a silent merge).
+3. **Impose.** Rebuild every arc copy and every face border segment that
+   runs along a support from that support's subdivision. Each consumer
+   inserts the missing points at its own uv: its chart segment
+   interpolated by the canonical parameter for a border or a straight
+   chord, the inverse projection for a curved arc copy.
+4. **Freeze.** After step 3 no pass adds a point to a support (R4). A
+   later pass that would split a support is a bug, caught by check K6
+   (extended to every support kind, not only same-leaf edges).
+
+### 10.4 What it proves (restated P9)
+
+If every pair of fragments on opposite sides of a support consumes that
+support's subdivision (step 3), and R6 pairs oppositely oriented edge
+uses, then no unpaired boundary edge arises from point identity or from
+subdivision. Still excluded:
+- missing intersections (completeness, P6b; e.g. airbox's coincident
+  boundary line);
+- classification errors (R4).
+
+### 10.5 Implementation plan
+
+1. **K6 extended to all support kinds** (diagnostic first). It reports,
+   per member, which supports disagree between their consumers.
+   Acceptance: it flags the m003 outline and the m031 edge-on-face case.
+2. **Support index.** Built from the identity table plus the
+   producers' records. Each producer records which support each arc runs
+   along (today it is lost: chord origins carry only the guest face, not
+   the guest edge).
+3. **Impose and freeze** as in 10.3, behind a switch.
+4. **Test:**
+   - a synthetic coplanar overlap fixture (two coplanar quads offset
+     diagonally), whose outline must be identical on both;
+   - then power_unit m003 and drivetrain m031;
+   - then the full sweep and guard.
