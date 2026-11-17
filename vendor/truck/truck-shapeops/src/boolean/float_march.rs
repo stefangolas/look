@@ -711,7 +711,51 @@ where
             uv1: next_uv1,
             residual,
         });
-        if !inside_left(next_uv0) {
+        // A step that leaves both domains stops at the exit it reaches
+        // first: clipping only the left exit leaves the partner side outside
+        // its face (drivetrain m029: the (23, 30) march clipped on face 23's
+        // edge with face 30 at u = -0.0117, past the 29|30 border it had
+        // crossed first, and its end was later renamed to a seed 0.07 mm
+        // away on face 29).
+        let left_out = !inside_left(next_uv0);
+        let right_out = !inside_right(next_uv1);
+        let partner_first =
+            left_out && right_out && std::env::var_os("LOOK_MARCH_LEFT_EXIT_FIRST").is_none() && {
+                let left_clip = clip_step(
+                    left,
+                    right,
+                    (uv0, uv1),
+                    point,
+                    next_point,
+                    tangent,
+                    &inside_left,
+                    true,
+                    tau_in,
+                );
+                let right_clip = clip_step(
+                    left,
+                    right,
+                    (uv0, uv1),
+                    point,
+                    next_point,
+                    tangent,
+                    &inside_right,
+                    false,
+                    tau_in,
+                );
+                match (left_clip, right_clip) {
+                    (Some(l), Some(r)) => {
+                        distance(point, right.subs(r.1[0], r.1[1]))
+                            < distance(point, left.subs(l.0[0], l.0[1]))
+                    }
+                    (None, Some(_)) => true,
+                    _ => false,
+                }
+            };
+        if partner_first {
+            crate::boolean::witness::event("march", "partner_exit_first"); // @witness(march.partner_exit_first)
+        }
+        if left_out && !partner_first {
             if let Some((clipped0, clipped1, clipped_residual)) = clip_step(
                 left,
                 right,
@@ -733,7 +777,7 @@ where
             stop = MarchStop::LeftDomain;
             break;
         }
-        if !inside_right(next_uv1) {
+        if right_out {
             if std::env::var_os("LOOK_MARCH_EXIT").is_some() {
                 let gap = distance(
                     left.subs(next_uv0[0], next_uv0[1]),

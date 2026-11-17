@@ -2402,9 +2402,11 @@ pub(super) fn seed_identities_with(
     if let Ok(wanted) = std::env::var("LOOK_SEED_TRACE") {
         for (root, list) in &members {
             let identity = shared_seed_identity(*root as u64);
-            if !wanted.split(',').any(|item| {
-                u64::from_str_radix(item.trim_start_matches("0x"), 16).ok() == Some(identity)
-            }) {
+            if wanted != "all"
+                && !wanted.split(',').any(|item| {
+                    u64::from_str_radix(item.trim_start_matches("0x"), 16).ok() == Some(identity)
+                })
+            {
                 continue;
             }
             for &index in list {
