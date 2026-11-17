@@ -115,6 +115,7 @@ pub(super) struct InvariantCounts {
 pub(super) fn check_invariants<'a>(
     table: &IdentityTable,
     arcs: impl Iterator<Item = ArcView<'a>>,
+    examples: bool,
 ) -> InvariantCounts {
     use super::nassemble::{LOCAL_ID_BASE, SHARED_ARC_BASE, SHARED_ID_BASE};
     let classes: std::collections::BTreeSet<u64> = table.ids.values().copied().collect();
@@ -122,7 +123,7 @@ pub(super) fn check_invariants<'a>(
     let mut places: BTreeMap<((usize, u32), u64), [f64; 2]> = BTreeMap::new();
     let mut two_places: std::collections::BTreeSet<((usize, u32), u64)> =
         std::collections::BTreeSet::new();
-    let mut copies: BTreeMap<usize, Vec<Vec<u64>>> = BTreeMap::new();
+    let mut copies: BTreeMap<usize, Vec<((usize, u32), Vec<u64>)>> = BTreeMap::new();
     let mut seen_minted: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
     for arc in arcs {
         for (id, uv) in arc.ids.iter().zip(arc.points.iter()) {
@@ -146,32 +147,62 @@ pub(super) fn check_invariants<'a>(
                     places.insert((arc.face, id), *uv);
                 }
                 Some(existing) => {
-                    if (existing[0] - uv[0]).abs() > 1.0e-12
-                        || (existing[1] - uv[1]).abs() > 1.0e-12
+                    if ((existing[0] - uv[0]).abs() > 1.0e-12
+                        || (existing[1] - uv[1]).abs() > 1.0e-12)
+                        && two_places.insert((arc.face, id))
+                        && examples
                     {
-                        two_places.insert((arc.face, id));
+                        eprintln!(
+                            "INVARIANT_K2 face={:?} id={id:#x} at={existing:?} and={uv:?} origin={:?}",
+                            arc.face, arc.origin
+                        );
                     }
                 }
             }
         }
         if let Some(origin) = arc.origin {
-            copies.entry(origin).or_default().push(arc.ids.to_vec());
+            copies
+                .entry(origin)
+                .or_default()
+                .push((arc.face, arc.ids.to_vec()));
         }
     }
     counts.two_places = two_places.len();
-    for list in copies.values() {
-        let canonical = |ids: &Vec<u64>| {
-            let reversed: Vec<u64> = ids.iter().rev().copied().collect();
-            if reversed < *ids {
-                reversed
-            } else {
-                ids.clone()
+    // K3: copies of one traced arc live on its two faces. Pieces of one arc
+    // on the SAME face (an edge chord cut at corners) are not copies; per
+    // face the pieces are joined as a set of consecutive id pairs, and the
+    // two faces' sets must agree.
+    for (origin, list) in &copies {
+        let mut per_face: BTreeMap<(usize, u32), std::collections::BTreeSet<(u64, u64)>> =
+            BTreeMap::new();
+        for (face, ids) in list {
+            let set = per_face.entry(*face).or_default();
+            for pair in ids.windows(2) {
+                set.insert((pair[0].min(pair[1]), pair[0].max(pair[1])));
             }
+        }
+        if per_face.len() < 2 {
+            continue;
+        }
+        let mut sets = per_face.values();
+        let Some(first) = sets.next() else {
+            continue;
         };
-        if let Some(first) = list.first() {
-            let first = canonical(first);
-            if list.iter().any(|ids| canonical(ids) != first) {
-                counts.copy_mismatch += 1;
+        if sets.any(|set| set != first) {
+            counts.copy_mismatch += 1;
+            if examples {
+                eprintln!(
+                    "INVARIANT_K3 origin={origin} faces={:?}",
+                    per_face
+                        .iter()
+                        .map(|(face, set)| (
+                            *face,
+                            set.iter()
+                                .map(|(a, b)| format!("{a:#x}-{b:#x}"))
+                                .collect::<Vec<_>>()
+                        ))
+                        .collect::<Vec<_>>()
+                );
             }
         }
     }

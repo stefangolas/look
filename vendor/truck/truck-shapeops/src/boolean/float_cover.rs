@@ -4327,6 +4327,10 @@ fn trace_face_arcs(
                         points: &arc.points,
                     })
                 }),
+                std::env::var("LOOK_IDENTITY_INVARIANT_EXAMPLES")
+                    .ok()
+                    .as_deref()
+                    == Some(name),
             );
             let mark = match previous {
                 Some(before) if before != counts => " CHANGED",
