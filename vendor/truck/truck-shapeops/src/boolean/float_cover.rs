@@ -6361,6 +6361,98 @@ fn copy_audit(
 /// (drivetrain m014: leaf 3's cap-rim edge across leaf 2's coplanar wall
 /// facets 2:0 and 2:4 was marched 0.7% of the way, so those facets were
 /// never split at the rim). Pieces already carried by an arc are skipped.
+/// The uv of `point` on a planar `face` whose authored chart is affine: the
+/// map is fitted on three loop corners and must reproduce every corner to
+/// 1e-9; the result is snapped onto 0/1 within 1e-9 and must lie in the unit
+/// square. `None` for a non-planar face, a non-affine chart, or a point off
+/// the face's plane by more than [`SAME_POINT_ACROSS_LEAVES`].
+fn affine_chart_uv(leaves: &[LeafSolid], face: (usize, u32), point: [f64; 3]) -> Option<[f64; 2]> {
+    type P = [f64; 3];
+    let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: P, b: P| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let leaf = leaves.get(face.0)?;
+    let uvs = authored_loop_uv(leaf, FaceRef::new(face.0, face.1))?;
+    let vertices = leaf.boundary().vertices();
+    let corners: Vec<P> = leaf
+        .boundary()
+        .faces()
+        .get(face.1 as usize)?
+        .loop_()
+        .iter()
+        .map(|&v| vertices.get(v).copied())
+        .collect::<Option<Vec<_>>>()?;
+    if corners.len() < 3 || corners.len() != uvs.len() {
+        return None;
+    }
+    // The widest corner triangle at corner 0.
+    let o = corners[0];
+    let mut best = (1usize, 2usize, 0.0f64);
+    for i in 1..corners.len() {
+        for j in i + 1..corners.len() {
+            let c = cross(sub(corners[i], o), sub(corners[j], o));
+            if dot(c, c) > best.2 {
+                best = (i, j, dot(c, c));
+            }
+        }
+    }
+    if !(best.2 > 0.0) {
+        return None;
+    }
+    let (e1, e2) = (sub(corners[best.0], o), sub(corners[best.1], o));
+    let normal = cross(e1, e2);
+    let n2 = dot(normal, normal);
+    // Barycentric-style coordinates of x in the (e1, e2) frame.
+    let coords = |x: P| -> (f64, f64, f64) {
+        let r = sub(x, o);
+        let a = dot(cross(r, e2), normal) / n2;
+        let b = dot(cross(e1, r), normal) / n2;
+        let off = dot(r, normal) / n2.sqrt();
+        (a, b, off)
+    };
+    let (u0, u1, u2) = (uvs[0], uvs[best.0], uvs[best.1]);
+    let map = |a: f64, b: f64| {
+        [
+            u0[0] + a * (u1[0] - u0[0]) + b * (u2[0] - u0[0]),
+            u0[1] + a * (u1[1] - u0[1]) + b * (u2[1] - u0[1]),
+        ]
+    };
+    for (corner, uv) in corners.iter().zip(&uvs) {
+        let (a, b, off) = coords(*corner);
+        let m = map(a, b);
+        if off.abs() > SAME_POINT_ACROSS_LEAVES
+            || (m[0] - uv[0]).abs() > 1.0e-9
+            || (m[1] - uv[1]).abs() > 1.0e-9
+        {
+            return None;
+        }
+    }
+    let (a, b, off) = coords(point);
+    if off.abs() > SAME_POINT_ACROSS_LEAVES {
+        return None;
+    }
+    let snap = |value: f64| {
+        if value.abs() <= 1.0e-9 {
+            0.0
+        } else if (value - 1.0).abs() <= 1.0e-9 {
+            1.0
+        } else {
+            value
+        }
+    };
+    let m = map(a, b);
+    let uv = [snap(m[0]), snap(m[1])];
+    uv.iter()
+        .all(|value| (0.0..=1.0).contains(value))
+        .then_some(uv)
+}
+
 fn coplanar_imprint(
     leaves: &[LeafSolid],
     mut out: Option<&mut BTreeMap<(usize, u32), Vec<FaceArc>>>,
@@ -6403,29 +6495,51 @@ fn coplanar_imprint(
             .push(index);
     }
     let seed_at = |host: (usize, u32), point: P| -> Option<(u64, [f64; 2], P)> {
-        on_face.get(&host)?.iter().find_map(|&index| {
-            let seed = &seeds[index];
-            let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
-            if dist(model, point) > ON {
-                return None;
-            }
-            // An imprint end clipped at H's border lies on it by
-            // construction: a coordinate within 1e-9 of 0 or 1 (either side)
-            // is placed on the square side, or the arrangement keeps it
-            // 1e-12 inside and never splits the border edge there
-            // (suspension_rear m000: seed 0x11e at u = 1.2e-12 on 6:26).
-            let uv = seed.uv_on(host)?;
-            let snap = |value: f64| {
-                if value.abs() <= 1.0e-9 {
-                    0.0
-                } else if (value - 1.0).abs() <= 1.0e-9 {
-                    1.0
-                } else {
-                    value
+        on_face
+            .get(&host)?
+            .iter()
+            .find_map(|&index| {
+                let seed = &seeds[index];
+                let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
+                if dist(model, point) > ON {
+                    return None;
                 }
-            };
-            Some((*seed_ids.get(&seed.id)?, [snap(uv[0]), snap(uv[1])], model))
-        })
+                // An imprint end clipped at H's border lies on it by
+                // construction: a coordinate within 1e-9 of 0 or 1 (either side)
+                // is placed on the square side, or the arrangement keeps it
+                // 1e-12 inside and never splits the border edge there
+                // (suspension_rear m000: seed 0x11e at u = 1.2e-12 on 6:26).
+                let uv = seed.uv_on(host)?;
+                let snap = |value: f64| {
+                    if value.abs() <= 1.0e-9 {
+                        0.0
+                    } else if (value - 1.0).abs() <= 1.0e-9 {
+                        1.0
+                    } else {
+                        value
+                    }
+                };
+                Some((*seed_ids.get(&seed.id)?, [snap(uv[0]), snap(uv[1])], model))
+            })
+            .or_else(|| {
+                // A point on the host that no host-incident seed names: an
+                // edge-edge contact (two authored edges crossing on the host's
+                // border, e.g. the corners of a flush footprint; synthetic grid
+                // ff_flush d = 0) keeps one seed, incident to the other leaf's
+                // faces only. Its identity is that seed's; its host uv is the
+                // host's affine chart at the seed's model point.
+                if std::env::var_os("LOOK_NO_IMPRINT_AFFINE_END").is_some() {
+                    return None;
+                }
+                let (id, model) = seeds.iter().find_map(|seed| {
+                    let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
+                    (dist(model, point) <= ON)
+                        .then(|| seed_ids.get(&seed.id).map(|id| (*id, model)))?
+                })?;
+                let uv = affine_chart_uv(leaves, host, model)?;
+                super::witness::event("cover", "coplanar_imprint_affine_end"); // @witness(cover.coplanar_imprint_affine_end)
+                Some((id, uv, model))
+            })
     };
     let polygon = |face: (usize, u32)| -> Option<Vec<P>> {
         let leaf = leaves.get(face.0)?;
@@ -6534,6 +6648,17 @@ fn coplanar_imprint(
                             seed_at(host, pa).is_some(),
                             seed_at(host, pb).is_some()
                         );
+                        for seed in seeds {
+                            let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
+                            if dist(model, pa) <= 1.0e-3 || dist(model, pb) <= 1.0e-3 {
+                                eprintln!(
+                                    "IMPRINTSEED id={:?} model={model:?} sid={:?} incident={:?}",
+                                    seed_ids.get(&seed.id).map(|v| format!("{v:#x}")),
+                                    seed.id,
+                                    seed.uv_incident.iter().map(|(f, _)| *f).collect::<Vec<_>>()
+                                );
+                            }
+                        }
                     }
                     continue;
                 };

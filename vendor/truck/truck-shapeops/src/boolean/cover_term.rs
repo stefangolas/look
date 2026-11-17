@@ -45,7 +45,8 @@ pub fn whole_face_fragments(
         if cell.grade().is_some() {
             continue;
         }
-        let Some(entry) = decide_one( // @allow(R2-silent-loss): decide_one None means the cell is outside the strict whole-face predicate and keeps its landed typed refusal
+        let Some(entry) = decide_one(
+            // @allow(R2-silent-loss): decide_one None means the cell is outside the strict whole-face predicate and keeps its landed typed refusal
             leaves,
             contacts,
             cell.leaf(),
@@ -90,9 +91,49 @@ fn decide_one(
         if !touches {
             continue;
         }
-        if !matches!(pair.outcome(), PairOutcome::Refused(_)) {
+        if matches!(pair.outcome(), PairOutcome::Refused(_)) {
+            continue;
+        }
+        // (1') A touching pair whose contact has zero measure (a corner, an
+        // edge, or coplanar faces sharing no area) cannot split the face's
+        // interior: with no arc on the face, the face is still decided whole.
+        // Exact contact of two boxes (the synthetic grid, d = 0) failed only
+        // here. Planar convex faces only; anything else keeps its refusal.
+        let other = if pair.left().leaf() == leaf_index && pair.left().face() == face {
+            pair.right()
+        } else {
+            pair.left()
+        };
+        let zero = zero_measure_contact(leaves, (leaf_index, face), (other.leaf(), other.face()));
+        // (1'') Or the other leaf only touches the face from one side: every
+        // face of it that meets this face through its interior lies in one
+        // closed half-space of this face's plane, the same one for all of
+        // them, so the leaf's interior never reaches this face (an edge or a
+        // face resting on it; synthetic grid ef d = 0). A leaf straddling the
+        // plane there cuts the face and keeps the refusal.
+        let touching = !zero
+            && cause == "no_arcs"
+            && std::env::var_os("LOOK_NO_ONE_SIDED_TOUCH").is_none()
+            && one_sided_touch(leaves, (leaf_index, face), other.leaf());
+        if touching {
+            crate::boolean::witness::event("cover", "whole_face_one_sided_touch");
+            // @witness(cover.whole_face_one_sided_touch)
+            continue;
+        }
+        if cause != "no_arcs" || std::env::var_os("LOOK_NO_ZERO_MEASURE_CONTACT").is_some() || !zero
+        {
+            if std::env::var_os("LOOK_COVER1_TRACE").is_some() {
+                eprintln!(
+                    "COVER1 face=({leaf_index},{face}) cause={cause} detail={detail:?} pair_other=({},{}) zero_measure={}",
+                    other.leaf(),
+                    other.face(),
+                    zero_measure_contact(leaves, (leaf_index, face), (other.leaf(), other.face()))
+                );
+            }
             return None;
         }
+        crate::boolean::witness::event("cover", "whole_face_zero_measure_contact");
+        // @witness(cover.whole_face_zero_measure_contact)
     }
 
     let loop_ = authored.loop_();
@@ -173,6 +214,235 @@ fn decide_one(
     Some((decision, fragment))
 }
 
+type P3 = [f64; 3];
+
+/// An authored face as a planar convex polygon (to rounding, 1e-6 mm), with
+/// its unit normal and plane offset; `None` otherwise.
+fn planar_convex(leaves: &[LeafSolid], key: (usize, u32)) -> Option<(Vec<P3>, P3, f64)> {
+    let leaf = leaves.get(key.0)?;
+    let boundary = leaf.boundary();
+    let face = boundary.faces().get(key.1 as usize)?;
+    let points: Vec<P3> = face
+        .loop_()
+        .iter()
+        .map(|&v| boundary.vertices().get(v).copied())
+        .collect::<Option<Vec<_>>>()?;
+    if points.len() < 3 {
+        return None;
+    }
+    let mut n = [0.0f64; 3];
+    for i in 0..points.len() {
+        let (p, q) = (points[i], points[(i + 1) % points.len()]);
+        n[0] += (p[1] - q[1]) * (p[2] + q[2]);
+        n[1] += (p[2] - q[2]) * (p[0] + q[0]);
+        n[2] += (p[0] - q[0]) * (p[1] + q[1]);
+    }
+    let length = dot(n, n).sqrt();
+    if !(length > 0.0) {
+        return None;
+    }
+    let n = [n[0] / length, n[1] / length, n[2] / length];
+    let offset = dot(n, points[0]);
+    if points.iter().any(|p| (dot(n, *p) - offset).abs() > 1.0e-6) {
+        return None;
+    }
+    // Convex: every turn has the same sense as the normal.
+    let k = points.len();
+    let convex = (0..k).all(|i| {
+        let (a, b, c) = (points[i], points[(i + 1) % k], points[(i + 2) % k]);
+        dot(cross(sub(b, a), sub(c, b)), n) >= -1.0e-12
+    });
+    convex.then_some((points, n, offset))
+}
+
+fn dot(a: P3, b: P3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub(a: P3, b: P3) -> P3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: P3, b: P3) -> P3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// The parameter interval of the line `origin + t dir` inside a convex
+/// planar polygon (the line lies in the polygon's plane), or `None` if empty.
+fn line_interval(points: &[P3], normal: P3, origin: P3, dir: P3) -> Option<(f64, f64)> {
+    let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+    let k = points.len();
+    for i in 0..k {
+        let (a, b) = (points[i], points[(i + 1) % k]);
+        let inward = cross(normal, sub(b, a));
+        let num = dot(inward, sub(origin, a));
+        let den = dot(inward, dir);
+        if den.abs() <= 1.0e-15 {
+            if num < -1.0e-9 {
+                return None;
+            }
+            continue;
+        }
+        let t = -num / den;
+        if den > 0.0 {
+            lo = lo.max(t);
+        } else {
+            hi = hi.min(t);
+        }
+    }
+    (lo <= hi).then_some((lo, hi))
+}
+
+/// Whether two planar convex faces meet only in a set of zero measure: a
+/// point or a segment for transversal planes counts as zero only when the
+/// shared segment has length <= 1e-6 mm; coplanar faces count as zero only
+/// when their overlap has zero area (they share at most an edge or point).
+fn zero_measure_contact(leaves: &[LeafSolid], a: (usize, u32), b: (usize, u32)) -> bool {
+    let (Some((pa, na, oa)), Some((pb, nb, ob))) =
+        (planar_convex(leaves, a), planar_convex(leaves, b))
+    else {
+        return false;
+    };
+    let axis = cross(na, nb);
+    let sine = dot(axis, axis).sqrt();
+    if sine <= 1.0e-9 {
+        // Parallel planes: distinct planes never touch; coplanar faces touch
+        // in zero measure only if their overlap area is zero.
+        let same = if dot(na, nb) > 0.0 {
+            (oa - ob).abs()
+        } else {
+            (oa + ob).abs()
+        };
+        if same > 1.0e-6 {
+            return true;
+        }
+        // Overlap area: clip pb against pa (both convex, in pa's plane).
+        let mut poly = pb.clone();
+        let k = pa.len();
+        for i in 0..k {
+            let (p, q) = (pa[i], pa[(i + 1) % k]);
+            let inward = cross(na, sub(q, p));
+            let side = |x: P3| dot(inward, sub(x, p));
+            let mut next = Vec::new();
+            for j in 0..poly.len() {
+                let (s, e) = (poly[j], poly[(j + 1) % poly.len()]);
+                let (ds, de) = (side(s), side(e));
+                if ds >= 0.0 {
+                    next.push(s);
+                }
+                if (ds >= 0.0) != (de >= 0.0) {
+                    let t = ds / (ds - de);
+                    next.push([
+                        s[0] + t * (e[0] - s[0]),
+                        s[1] + t * (e[1] - s[1]),
+                        s[2] + t * (e[2] - s[2]),
+                    ]);
+                }
+            }
+            poly = next;
+            if poly.len() < 3 {
+                return true;
+            }
+        }
+        let mut area = [0.0f64; 3];
+        for j in 0..poly.len() {
+            let c = cross(poly[j], poly[(j + 1) % poly.len()]);
+            area = [area[0] + c[0], area[1] + c[1], area[2] + c[2]];
+        }
+        return dot(area, na).abs() / 2.0 <= 1.0e-9;
+    }
+    // Transversal planes: the shared segment on their intersection line.
+    let dir = [axis[0] / sine, axis[1] / sine, axis[2] / sine];
+    // A point on both planes: solve with the line direction as third row.
+    let (n1, n2) = (na, nb);
+    let det = dot(dir, cross(n1, n2));
+    if det.abs() <= 1.0e-15 {
+        return false;
+    }
+    let origin = {
+        let t1 = cross(n2, dir);
+        let t2 = cross(dir, n1);
+        [
+            (oa * t1[0] + ob * t2[0]) / det,
+            (oa * t1[1] + ob * t2[1]) / det,
+            (oa * t1[2] + ob * t2[2]) / det,
+        ]
+    };
+    match (
+        line_interval(&pa, na, origin, dir),
+        line_interval(&pb, nb, origin, dir),
+    ) {
+        (Some((a0, a1)), Some((b0, b1))) => {
+            let (lo, hi) = (a0.max(b0), a1.min(b1));
+            if hi - lo <= 1.0e-6 {
+                return true;
+            }
+            // A shared segment on a's own boundary (b's edge lying along a's
+            // edge, e.g. a box's bottom edge on another box's top) does not
+            // enter a's interior: a is not split by it.
+            let middle = 0.5 * (lo + hi);
+            let point = [
+                origin[0] + middle * dir[0],
+                origin[1] + middle * dir[1],
+                origin[2] + middle * dir[2],
+            ];
+            let k = pa.len();
+            (0..k).any(|i| {
+                let (p, q) = (pa[i], pa[(i + 1) % k]);
+                let e = sub(q, p);
+                let e2 = dot(e, e);
+                if !(e2 > 0.0) {
+                    return false;
+                }
+                let t = (dot(sub(point, p), e) / e2).clamp(0.0, 1.0);
+                let foot = [p[0] + t * e[0], p[1] + t * e[1], p[2] + t * e[2]];
+                let gap = sub(point, foot);
+                dot(gap, gap).sqrt() <= 1.0e-6
+            })
+        }
+        _ => true,
+    }
+}
+
+/// Whether leaf `other` touches planar convex face `a` only from one side:
+/// every face of `other` is planar convex, and every one that meets `a`
+/// other than in zero measure has all its vertices in the same closed
+/// half-space of `a`'s plane (1e-6 mm), not all on the plane.
+fn one_sided_touch(leaves: &[LeafSolid], a: (usize, u32), other: usize) -> bool {
+    let Some((_, na, oa)) = planar_convex(leaves, a) else {
+        return false;
+    };
+    let Some(leaf) = leaves.get(other) else {
+        return false;
+    };
+    let mut sense = 0i8;
+    for face in 0..leaf.boundary().faces().len() {
+        let key = (other, face as u32);
+        let Some((points, _, _)) = planar_convex(leaves, key) else {
+            return false;
+        };
+        if zero_measure_contact(leaves, a, key) {
+            continue;
+        }
+        let above = points.iter().any(|p| dot(na, *p) - oa > 1.0e-6);
+        let below = points.iter().any(|p| dot(na, *p) - oa < -1.0e-6);
+        let here = match (above, below) {
+            (true, false) => 1,
+            (false, true) => -1,
+            _ => return false,
+        };
+        if sense != 0 && sense != here {
+            return false;
+        }
+        sense = here;
+    }
+    sense != 0
+}
+
 /// The stable label of the exclusion cause the decision resolved.
 fn cause_label(detail: &str) -> String {
     if detail.contains("no_arcs") {
@@ -194,4 +464,130 @@ fn cause_label(detail: &str) -> String {
 /// authored boundary the whole face lies on.
 fn incidence_bits(leaves: usize, leaf: usize) -> Vec<bool> {
     (0..leaves).map(|index| index == leaf).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boolean::nary::{CarrierClass, LeafBoundary};
+
+    fn cube(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+        let corners = vec![
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let boundary = LeafBoundary::from_parts(
+            corners,
+            quads
+                .iter()
+                .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("closed oriented box");
+        LeafSolid::from_boundary(leaf as u64, boundary)
+    }
+
+    #[test]
+    fn zero_measure_contact_separates_touching_from_overlapping() {
+        // Faces: 1 = top (z = hi), 3 = x = hi side, 5 = x = lo side.
+        // Corner touch: box 1 starts exactly at box 0's (1,1,1) corner.
+        let corner = [cube(0, [0.0; 3], [1.0; 3]), cube(1, [1.0; 3], [2.0; 3])];
+        // Box 0's top (z = 1) and box 1's bottom (face 0, z = 1) are coplanar
+        // and share only the corner point: zero measure.
+        assert!(zero_measure_contact(&corner, (0, 1), (1, 0)));
+        // Box 0's x = 1 side and box 1's x = 1 side (face 5): coplanar, one point.
+        assert!(zero_measure_contact(&corner, (0, 3), (1, 5)));
+        // Flush with a shared area: box 1 sits on half of box 0's top.
+        let flush = [
+            cube(0, [0.0; 3], [1.0; 3]),
+            cube(1, [0.5, 0.5, 1.0], [1.5, 1.5, 2.0]),
+        ];
+        assert!(
+            !zero_measure_contact(&flush, (0, 1), (1, 0)),
+            "a shared area is not zero measure"
+        );
+        // An edge of box 1 lying on box 0's top: box 1's x = lo side (face 5)
+        // meets box 0's top along a segment on face 5's own bottom edge, so
+        // face 5's interior is untouched; box 0's top IS crossed (the segment
+        // runs through its interior).
+        let edge_on = [
+            cube(0, [0.0; 3], [1.0; 3]),
+            cube(1, [0.5, 0.2, 1.0], [1.5, 0.8, 2.0]),
+        ];
+        assert!(
+            zero_measure_contact(&edge_on, (1, 5), (0, 1)),
+            "a contact on the face's own edge"
+        );
+        assert!(
+            !zero_measure_contact(&edge_on, (0, 1), (1, 5)),
+            "the same segment crosses the top's interior"
+        );
+        // Box 1 rotated 45 degrees about z with its vertical edge in box 0's
+        // x = 1 side: it touches from outside (one-sided); moved 0.1 inward
+        // it cuts the side (straddles).
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let diamond = |shift: f64| {
+            let c = 1.0 + h - shift;
+            let corners = vec![
+                [c - h, 0.5, 0.2],
+                [c, 0.5 - h, 0.2],
+                [c + h, 0.5, 0.2],
+                [c, 0.5 + h, 0.2],
+                [c - h, 0.5, 0.8],
+                [c, 0.5 - h, 0.8],
+                [c + h, 0.5, 0.8],
+                [c, 0.5 + h, 0.8],
+            ];
+            let quads = [
+                [0, 3, 2, 1],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ];
+            let boundary = LeafBoundary::from_parts(
+                corners,
+                quads
+                    .iter()
+                    .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+                    .collect(),
+            )
+            .expect("closed oriented prism");
+            LeafSolid::from_boundary(1, boundary)
+        };
+        let touch = [cube(0, [0.0; 3], [1.0; 3]), diamond(0.0)];
+        assert!(
+            one_sided_touch(&touch, (0, 3), 1),
+            "an edge resting on the face"
+        );
+        let cut = [cube(0, [0.0; 3], [1.0; 3]), diamond(0.1)];
+        assert!(
+            !one_sided_touch(&cut, (0, 3), 1),
+            "a prism cutting the face"
+        );
+        // Transversal crossing: a side of box 1 cuts box 0's top through its interior.
+        let crossing = [
+            cube(0, [0.0; 3], [1.0; 3]),
+            cube(1, [0.5, 0.2, 0.5], [1.5, 0.8, 1.5]),
+        ];
+        assert!(
+            !zero_measure_contact(&crossing, (0, 1), (1, 5)),
+            "an interior crossing is not zero measure"
+        );
+    }
 }

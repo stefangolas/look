@@ -925,9 +925,27 @@ fn coincident_leaves(
         // (within the sampling band, a G7 near-coincidence the exact rule
         // does not decide) keep the sampled rule (steering_rack m001 and
         // suspension_rear m000/m002/m003 need it).
-        if let Some(found) = exact_coincident_leaves(fragments, fragment, owner, leaves) {
+        if let Some((found, decided)) = exact_coincident_leaves(fragments, fragment, owner, leaves)
+        {
             if !found.is_empty() {
                 return found;
+            }
+            // A leaf with an exactly coplanar face was decided exactly: the
+            // sample is outside every such face, so the fragment is not on
+            // that leaf (synthetic grid ff_flush d = 0: the L-shaped part of
+            // a flush face was matched by the sampled band and lost its own
+            // bit's flip). The sampled rule decides only the other leaves.
+            if std::env::var_os("LOOK_EXACT_COINCIDENT_SOFT").is_none() {
+                let mut sampled =
+                    sampled_coincident_leaves(fragments, fragment, owner, leaves, facets);
+                let before = sampled.len();
+                sampled.retain(|(other, _)| !decided.contains(other));
+                crate::boolean::witness::event_by(
+                    "r4",
+                    "coincident_exact_negative",
+                    (before - sampled.len()) as u64,
+                ); // @witness(r4.coincident_exact_negative)
+                return sampled;
             }
         }
     }
@@ -946,7 +964,7 @@ fn exact_coincident_leaves(
     fragment: usize,
     owner: usize,
     leaves: &[LeafSolid],
-) -> Option<Vec<(usize, bool)>> {
+) -> Option<(Vec<(usize, bool)>, BTreeSet<usize>)> {
     use truck_base::cgmath64::Point2;
     use truck_base::pred::{orient2d, CertifiedPred, Orientation};
     use truck_certified::formal::exact::CertifiedSign;
@@ -1018,6 +1036,7 @@ fn exact_coincident_leaves(
         .fold(1.0f64, |m, x| m.max(x.abs()));
     let slack = 1.0e-9 * extent;
     let mut found = Vec::new();
+    let mut decided = BTreeSet::new();
     for (other, leaf) in leaves.iter().enumerate() {
         if other == owner {
             continue;
@@ -1051,6 +1070,7 @@ fn exact_coincident_leaves(
             if !points.iter().all(|&p| on_plane(p)) {
                 continue;
             }
+            decided.insert(other);
             if inside(&points) {
                 found.push((other, dot(normal, own_normal) > 0.0));
                 break;
@@ -1058,7 +1078,7 @@ fn exact_coincident_leaves(
         }
     }
     crate::boolean::witness::event_if("r4", "coincident_exact", !found.is_empty()); // @witness(r4.coincident_exact)
-    Some(found)
+    Some((found, decided))
 }
 
 /// The previous sampled rule (LOOK_SAMPLED_COINCIDENT, and the fallback for
@@ -1120,9 +1140,43 @@ fn sampled_coincident_leaves(
             }
             false
         });
-        if let Some(same) = verdict {
-            found.push((other, same));
+        let Some(same) = verdict else {
+            continue;
+        };
+        // The whole fragment must lie on that leaf's surface, not only its
+        // sample: a whole face overlapping a near-coplanar face of the other
+        // leaf only in part (synthetic grid ff_flush at a 1e-7 gap; the
+        // imprint did not pair the planes, so nothing cut the face) is not
+        // coincident. Every fragment vertex must lie within the band of the
+        // other leaf's surface (the normal test above is at the sample).
+        if std::env::var_os("LOOK_COINCIDENT_SAMPLE_ONLY").is_none() {
+            let band = facets[other].band;
+            let all_on = geometry
+                .vertices()
+                .iter()
+                .all(|vertex| super::geomap::fan_distance_within(*vertex, leaf, band).is_some());
+            if !all_on {
+                if std::env::var_os("LOOK_COINCIDENT_PARTIAL_TRACE").is_some() {
+                    let off: Vec<f64> = geometry
+                        .vertices()
+                        .iter()
+                        .map(|v| {
+                            super::geomap::fan_distance_within(*v, leaf, 1.0)
+                                .unwrap_or(f64::INFINITY)
+                        })
+                        .collect();
+                    eprintln!(
+                        "COINCPARTIAL fragment={fragment} owner={owner} face={} other={other} n={} band={:e} off={off:?}",
+                        geometry.provenance().face(),
+                        off.len(),
+                        facets[other].band
+                    );
+                }
+                crate::boolean::witness::event("r4", "coincident_sampled_partial"); // @witness(r4.coincident_sampled_partial)
+                continue;
+            }
         }
+        found.push((other, same));
     }
     found
 }
