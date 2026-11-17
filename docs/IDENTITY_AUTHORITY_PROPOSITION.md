@@ -305,3 +305,151 @@ for both landed changes.
    sound if it is applied once and transitively?
 5. Can C1–C4 plus K1–K4 be expected to catch identity disagreement in
    practice, given the checker is intra-procedural? What would you add?
+
+---
+
+## 9. Revision 1, after external review (2026-11-16)
+
+An external computational geometry review assessed this proposal: about 9/10
+architecturally, with P9 at 6/10 as stated. The points below supersede the
+corresponding parts of §§3–6. Each item records the change and its status.
+
+**R1. Identity is separate from geometric realizability (supersedes D5).**
+When two references on different carriers are merged under a snapping
+policy, no single point need lie on both. "One `pos(C)` and its inverse on
+every face" therefore hides a residual. A class `C` now has:
+- **identity**: its membership, as in D3;
+- **realizations**: for each incident face `f`, `uv(C, f)` with residual
+  `r(C, f) = ||S_f(uv(C, f)) - pos(C)||`, or a containment certificate
+  where one exists;
+- **reconciliation evidence**: why treating these realizations as one
+  topological vertex is permitted (policy, measured residuals).
+
+For certified planar classes (P5) all realizations are one exact point and
+`r = 0`.
+
+**R2. A class-level geometric invariant.** P2 is algebraic only: it proves
+the relation is an equivalence, not that a class means one place. A chain of
+merges each within `tau` (0, 0.09, 0.18 mm with `tau = 0.1`) gives a class
+wider than `tau`. Every class must satisfy
+`diam(C) = max over p, q in C of ||p - q|| <= tau_C`, with `tau_C`
+recorded, plus bounds on its maximum displacement and residuals (K5).
+- *Measured 2026-11-16* on five members (corner_fl m003, drivetrain m012 and
+  m017, suspension_front m000, power_unit m039): no class exceeds 0.1 mm.
+- That is an observation, not a guarantee; the invariant enforces it.
+
+**R3. A second authority: boundary subdivision (strengthens P9).** Shared
+endpoint identities do not imply paired boundaries:
+- one face may split an edge `(A,B),(B,C)` while the other uses `(A,C)`;
+- two edges with the same endpoints may follow different curves;
+- an edge may be claimed by the wrong number of fragments.
+
+Each shared boundary support (an authored edge, or a trace curve) gets one
+**authoritative ordered subdivision**: canonical vertices in order, the
+edges between them, and incidence and orientation metadata. Every incident
+face consumes it.
+
+*Restated P9:*
+- *Assume:*
+  - every pair of fragments on opposite sides of a shared support consumes
+    that support's authoritative subdivision;
+  - R6 pairs corresponding, oppositely oriented edge uses.
+- *Conclusion:* no unpaired boundary edge arises from disagreement in point
+  identity or boundary subdivision.
+- *Excluded:* missing intersections, wrong classification, invalid input.
+
+*Status:* **sketch**, much nearer complete than the original P9.
+Counterexample A is the observed drivetrain m017 slit shape (two copies of
+one line split differently). That explains why identity work alone kept
+leaving slits.
+
+**R4. Lifecycle: freeze, then build.** The current pipeline builds the
+table, then six cover passes re-decide identity (welds, snaps, unify). That
+is exactly the stale-revision problem. The required order is:
+1. discover references and constraints;
+2. resolve identities and validate merges;
+3. **freeze** the partition revision;
+4. build the authoritative subdivisions;
+5. arrange, classify and assemble.
+
+A later discovery must invalidate the revision explicitly and recompute what
+depends on it. No structure may silently survive an identity change (K8).
+The weld, snap and unify passes become lookups or are retired.
+
+**R5. Enforcement through types first.** An opaque `PointId` with a private
+field, constructible only by the identity module, makes "identity created
+outside the table" a compile error. The registry rules C1–C4 become a
+supplementary audit. Known gaps remain: unsafe code, serialization, and
+stale handles (K8).
+
+**R6. Separate soundness from completeness (refines P6 and P7).**
+- **P6a**, algebraic decidability: every local decision on non-degenerate
+  planar input has an exact predicate. Supported by standard results.
+- **P6b**, enumeration completeness: R2/R3 discovers every intersection and
+  incidence the arrangement needs. Specific to this implementation; open.
+- **P6c**, topological realization: arrangement and assembly consume those
+  decisions consistently. Open; it depends on R3 and R4.
+- Exact predicates do not prove that every needed predicate was evaluated.
+  The R2 seed missing on a flush cap (drivetrain m017) is a completeness
+  failure, not a soundness failure.
+- Planar additions:
+  - a construction contract: an LPI equality does not show both roots lie
+    inside their trimmed entities;
+  - undefined constructions (parallel, contained, non-unique) are separate
+    verdicts, not negative answers;
+  - the predicate closure R2–R6 needs: equality, sidedness, incidence,
+    ordering along shared edges, overlap;
+  - simulation of simplicity gives consistent tie-breaking, not CAD intent;
+    deliberately coincident faces need explicit overlap handling.
+- For curved input, each predicate returns `CertifiedYes`, `CertifiedNo`,
+  `ApproximateWithBound` or `Unresolved`. Completeness is certified per
+  search region or intersection component, not per root.
+
+**R7. Merge acceptance needs topology checks (refines P8).** Distance is
+shown not to be the deciding variable (§7: 1.3 um artefact vs 40–100 um real
+arcs). A merge in the band is accepted only if it does not:
+- collapse an edge that separates distinct cells;
+- change cyclic order around a vertex;
+- merge distinct intersection branches;
+- change connectivity or incidence multiplicity;
+- break a boundary subdivision.
+
+The class records its diameter, maximum displacement, and constraints
+discharged or violated, not only its weakest grade.
+
+Default:
+- exact construction: preserve topology (keep slivers), with optional
+  certified simplification afterwards;
+- inexact or incompatible input: an explicit reconciliation policy, with
+  realizability and topology checks.
+
+**R8. Additional runtime checks.**
+- **K5:** every class within its declared diameter, displacement and
+  residual bounds.
+- **K6:** every shared support has one ordered subdivision, used by all
+  incident faces.
+- **K7:** every assembled edge has the right incidence multiplicity and
+  opposite orientations.
+- **K8:** every stored identifier and subdivision belongs to the current
+  table revision.
+- **K9:** every merge has a recorded rule and evidence, and no class's grade
+  exceeds its evidence.
+
+**R9. Evidence categories.** Evidence is reported in three categories:
+- *construction success*;
+- *internal consistency* (manifold, volume self-consistency,
+  representation checks);
+- *geometric correctness* (agreement with an independently justified
+  Boolean result).
+
+§7 supports the first two only. Acceptance experiment for R3 and R4:
+reproduce the 13 um two-split slit, show which invariant (K4/K6) catches
+it, then show it is structurally impossible under the subdivision
+authority.
+
+**Revised implementation order:**
+1. Opaque `PointId` and freezing the table (R4, R5).
+2. Runtime checks, with K5 and K6 first.
+3. The boundary subdivision authority (R3).
+4. Realizations with residuals (R1).
+5. Registry rules C1–C4, supplementary.
