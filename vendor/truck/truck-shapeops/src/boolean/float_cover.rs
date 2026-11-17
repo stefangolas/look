@@ -1889,6 +1889,146 @@ fn subdivision_census(
     (checked, disagree)
 }
 
+/// Invariant K6, cross-leaf supports (proposition §10.5 step 1; census only,
+/// decides nothing). Every arc on a face that runs along an authored edge E
+/// of its partner leaf (an edge chord or an imprint chord) must carry the
+/// same split points as E carries on the partner's own faces within the
+/// arc's span. Returns (arcs checked, arcs whose split sets differ).
+fn cross_leaf_subdivision_census(
+    leaves: &[LeafSolid],
+    out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
+    examples: bool,
+) -> (usize, usize) {
+    type P = [f64; 3];
+    let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let dist = |a: P, b: P| dot(sub(a, b), sub(a, b)).sqrt();
+    let mut cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
+    // Split points of every authored edge on its own leaf's faces.
+    let mut edge_points: BTreeMap<(usize, usize, usize), BTreeMap<u64, P>> = BTreeMap::new();
+    for (&key, arcs) in out.iter() {
+        let Some(face) = leaves
+            .get(key.0)
+            .and_then(|leaf| leaf.boundary().faces().get(key.1 as usize))
+        else {
+            continue;
+        };
+        let loop_ = face.loop_().to_vec();
+        let n = loop_.len();
+        for i in 0..n {
+            let (a, b) = (loop_[i], loop_[(i + 1) % n]);
+            let (lo, hi) = (a.min(b), a.max(b));
+            let Some((c0, c1)) = chart_edge_corners(leaves, key, lo, hi, &mut cache) else {
+                continue;
+            };
+            let d = [c1[0] - c0[0], c1[1] - c0[1]];
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            if !(len2 > 0.0) {
+                continue;
+            }
+            for arc in arcs {
+                for ((id, uv), model) in arc
+                    .ids
+                    .iter()
+                    .zip(arc.points.iter())
+                    .zip(arc.canonical.iter())
+                {
+                    let t = ((uv[0] - c0[0]) * d[0] + (uv[1] - c0[1]) * d[1]) / len2;
+                    if !(t > 1.0e-9 && t < 1.0 - 1.0e-9) {
+                        continue;
+                    }
+                    let foot = [c0[0] + t * d[0], c0[1] + t * d[1]];
+                    if (foot[0] - uv[0]).abs() <= 1.0e-9 && (foot[1] - uv[1]).abs() <= 1.0e-9 {
+                        edge_points
+                            .entry((key.0, lo, hi))
+                            .or_default()
+                            .insert(*id, *model);
+                    }
+                }
+            }
+        }
+    }
+    let (mut checked, mut differ) = (0usize, 0usize);
+    for (&host, arcs) in out.iter() {
+        for arc in arcs {
+            let Some(partner) = arc.partner else {
+                continue;
+            };
+            if partner == host.0 || arc.canonical.len() < 2 || arc.ids.len() != arc.canonical.len()
+            {
+                continue;
+            }
+            let (p0, p1) = (arc.canonical[0], arc.canonical[arc.canonical.len() - 1]);
+            let chord = sub(p1, p0);
+            let chord2 = dot(chord, chord);
+            if !(chord2 > 0.0) {
+                continue;
+            }
+            let Some(leaf) = leaves.get(partner) else {
+                continue;
+            };
+            let vertices = leaf.boundary().vertices();
+            // The partner edge every point of the arc lies on.
+            let mut along: Option<(usize, usize)> = None;
+            'faces: for face in leaf.boundary().faces() {
+                let loop_ = face.loop_();
+                let n = loop_.len();
+                for i in 0..n {
+                    let (a, b) = (loop_[i], loop_[(i + 1) % n]);
+                    let (Some(&va), Some(&vb)) = (vertices.get(a), vertices.get(b)) else {
+                        continue;
+                    };
+                    let e = sub(vb, va);
+                    let e2 = dot(e, e);
+                    if !(e2 > 0.0) {
+                        continue;
+                    }
+                    let on = |x: &P| {
+                        let t = dot(sub(*x, va), e) / e2;
+                        (-1.0e-9..=1.0 + 1.0e-9).contains(&t)
+                            && dist(*x, [va[0] + t * e[0], va[1] + t * e[1], va[2] + t * e[2]])
+                                <= 1.0e-6
+                    };
+                    if arc.canonical.iter().all(on) {
+                        along = Some((a.min(b), a.max(b)));
+                        break 'faces;
+                    }
+                }
+            }
+            let Some((lo, hi)) = along else {
+                continue;
+            };
+            checked += 1;
+            let expected: BTreeSet<u64> = edge_points
+                .get(&(partner, lo, hi))
+                .map(|points| {
+                    points
+                        .iter()
+                        .filter(|(_, model)| {
+                            let s = dot(sub(**model, p0), chord) / chord2;
+                            s > 1.0e-9 && s < 1.0 - 1.0e-9
+                        })
+                        .map(|(id, _)| *id)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let carried: BTreeSet<u64> = arc.ids[1..arc.ids.len() - 1].iter().copied().collect();
+            let missing: Vec<&u64> = expected.difference(&carried).collect();
+            if !missing.is_empty() {
+                differ += 1;
+                if examples {
+                    eprintln!(
+                        "INVARIANT_K6X host={host:?} origin={:?} along=({partner}, {lo}, {hi}) missing={:?}",
+                        arc.origin,
+                        missing.iter().map(|id| format!("{id:#x}")).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+    (checked, differ)
+}
+
 /// The end seeds of each traced arc that the trace proved distinct: an
 /// open arc from one seed to another, farther apart than rounding. The
 /// identity table must not merge them (slice 2, cannot-link).
@@ -4601,6 +4741,15 @@ fn trace_face_arcs(
                 == Some("K6"),
         );
         eprintln!("INVARIANTS K6 shared_edges={checked} split_sets_differ={disagree}");
+        let (cross, cross_differ) = cross_leaf_subdivision_census(
+            leaves,
+            &out,
+            std::env::var("LOOK_IDENTITY_INVARIANT_EXAMPLES")
+                .ok()
+                .as_deref()
+                == Some("K6X"),
+        );
+        eprintln!("INVARIANTS K6X edge_on_face_arcs={cross} missing_splits={cross_differ}");
     }
     if super::diag::on("LOOK_IDENTITY_TABLE_AUDIT") {
         identity_table_audit(leaves, &trace.seeds, &seed_ids, &seed_models, &out);
