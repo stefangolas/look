@@ -1588,7 +1588,7 @@ fn seed_identities(
     BTreeMap<super::float_trace::SeedId, usize>,
     BTreeMap<usize, Vec<usize>>,
 ) {
-    seed_identities_with(seeds, tau_in, stats, None)
+    seed_identities_with(seeds, tau_in, stats, None, &[])
 }
 
 /// The model gap (mm) of a seed's point from a straight authored edge
@@ -1685,12 +1685,49 @@ fn exactly_planar_face(leaves: &[LeafSolid], face: (usize, u32)) -> bool {
     })
 }
 
+/// The end seeds of each traced arc that the trace proved distinct: an
+/// open arc from one seed to another, farther apart than rounding. The
+/// identity table must not merge them (slice 2, cannot-link).
+fn distinct_arc_ends(
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    arcs: &[super::float_trace::TraceArc],
+) -> Vec<(super::float_trace::SeedId, super::float_trace::SeedId)> {
+    let model: BTreeMap<super::float_trace::SeedId, [f64; 3]> =
+        seeds.iter().map(|seed| (seed.id, seed.model)).collect();
+    let mut out = Vec::new();
+    for arc in arcs {
+        let (Some(start), Some(end)) = (arc.start, arc.end) else {
+            continue;
+        };
+        if arc.closed || start == end {
+            continue;
+        }
+        let (Some(a), Some(b)) = (model.get(&start), model.get(&end)) else {
+            continue;
+        };
+        let gap = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        if gap > SAME_POINT_ACROSS_LEAVES {
+            out.push((start, end));
+        }
+    }
+    out
+}
+
+/// The rule that nominated a seed merge (identity table slice 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum UnionRule {
+    Corner,
+    SameEdgeOrVertex,
+    Round,
+}
+
 #[allow(clippy::type_complexity)]
 fn seed_identities_with(
     seeds: &[super::float_trace::EdgeFaceSeed],
     tau_in: f64,
     stats: &mut SeedConformity,
     leaves: Option<&[LeafSolid]>,
+    distinct: &[(super::float_trace::SeedId, super::float_trace::SeedId)],
 ) -> (
     BTreeMap<super::float_trace::SeedId, u64>,
     BTreeMap<super::float_trace::SeedId, [f64; 3]>,
@@ -1700,6 +1737,7 @@ fn seed_identities_with(
     let corner_trace = std::env::var_os("LOOK_CORNER_EDGE_TRACE").is_some();
     let corner_gate = std::env::var_os("LOOK_NO_CORNER_ON_EDGE").is_none();
     let mut parent: Vec<usize> = (0..seeds.len()).collect();
+    let mut nominated: Vec<(usize, usize, f64, UnionRule)> = Vec::new();
     let mut incident: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
     for (index, seed) in seeds.iter().enumerate() {
         for (key, _) in &seed.uv_incident {
@@ -1761,29 +1799,7 @@ fn seed_identities_with(
                     continue;
                 }
             }
-            let root_a = find_seed_root(&mut parent, a_index);
-            let root_b = find_seed_root(&mut parent, b_index);
-            if root_a == root_b {
-                continue;
-            }
-            if !seed_groups_agree(&mut parent, seeds, root_a, root_b) {
-                super::witness::event("cover", "seed_union_refused_two_places"); // @witness(cover.seed_union_refused_two_places)
-                continue;
-            }
-            let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
-                (root_a, root_b)
-            } else {
-                (root_b, root_a)
-            };
-            parent[drop] = keep;
-            if std::env::var_os("LOOK_SEED_UNION_TRACE").is_some() {
-                eprintln!(
-                    "UNION cross_leaf keep={:?} drop={:?} a={:?} b={:?}",
-                    seeds[keep].id, seeds[drop].id, seeds[a_index].model, seeds[b_index].model
-                );
-            }
-            stats.corners += 1;
-            stats.corner_eta_max = stats.corner_eta_max.max(distance);
+            nominated.push((a_index, b_index, distance, UnionRule::Corner));
         }
     }
     // One authored edge crossing an edge of the other leaf meets both faces
@@ -1852,31 +1868,11 @@ fn seed_identities_with(
                 } else {
                     SAME_POINT_ACROSS_LEAVES
                 };
-                if (dx * dx + dy * dy + dz * dz).sqrt() > limit {
+                let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+                if distance > limit {
                     continue;
                 }
-                let root_a = find_seed_root(&mut parent, a_index);
-                let root_b = find_seed_root(&mut parent, b_index);
-                if root_a == root_b {
-                    continue;
-                }
-                if !seed_groups_agree(&mut parent, seeds, root_a, root_b) {
-                    super::witness::event("cover", "seed_union_refused_two_places"); // @witness(cover.seed_union_refused_two_places)
-                    continue;
-                }
-                let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
-                    (root_a, root_b)
-                } else {
-                    (root_b, root_a)
-                };
-                parent[drop] = keep;
-                if std::env::var_os("LOOK_SEED_UNION_TRACE").is_some() {
-                    eprintln!(
-                        "UNION same_edge_or_vertex keep={:?} drop={:?} a={:?} b={:?}",
-                        seeds[keep].id, seeds[drop].id, seeds[a_index].model, seeds[b_index].model
-                    );
-                }
-                super::witness::event("cover", "seed_same_edge_merged"); // @witness(cover.seed_same_edge_merged)
+                nominated.push((a_index, b_index, distance, UnionRule::SameEdgeOrVertex));
             }
         }
     }
@@ -1931,38 +1927,121 @@ fn seed_identities_with(
                             if shares_vertex && same_face {
                                 continue;
                             }
-                            let root_a = find_seed_root(&mut parent, index);
-                            let root_b = find_seed_root(&mut parent, other);
-                            if root_a == root_b {
-                                continue;
-                            }
-                            if !seed_groups_agree(&mut parent, seeds, root_a, root_b) {
-                                super::witness::event("cover", "seed_round_union_refused"); // @witness(cover.seed_round_union_refused)
-                                continue;
-                            }
-                            let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
-                                (root_a, root_b)
-                            } else {
-                                (root_b, root_a)
-                            };
-                            parent[drop] = keep;
-                            if std::env::var_os("LOOK_SEED_UNION_TRACE").is_some() {
-                                eprintln!(
-                                    "UNION round keep={:?} drop={:?} a={:?} b={:?} gap={gap:e}",
-                                    seeds[keep].id, seeds[drop].id, seed.id, b.id
-                                );
-                            }
-                            super::witness::event("cover", "seed_round_union"); // @witness(cover.seed_round_union)
-                            super::witness::margin(
-                                "cover.seed_round_union",
-                                gap,
-                                SAME_POINT_ACROSS_LEAVES,
-                            );
+                            nominated.push((index, other, gap, UnionRule::Round));
                         }
                     }
                 }
             }
             grid.entry(c).or_default().push(index);
+        }
+    }
+    // Identity table slice 2 (theory doc §4): the rule passes above only
+    // nominate merges. They are applied here, most certain first:
+    // rounding-level coincidence (S9a) before any wider merge, then by
+    // increasing distance, so a rounding-level class forms before any wider
+    // snap can chain through it (drivetrain m028 builds). Optionally
+    // (LOOK_CANNOT_LINK=1), a merge joining the two end seeds of one traced
+    // arc is refused. LOOK_NO_ORDERED_UNION restores pass order (the previous
+    // behaviour).
+    let ordered = std::env::var_os("LOOK_NO_ORDERED_UNION").is_none();
+    if ordered {
+        let rank = |c: &(usize, usize, f64, UnionRule)| u8::from(c.2 > SAME_POINT_ACROSS_LEAVES);
+        nominated.sort_by(|left, right| {
+            rank(left)
+                .cmp(&rank(right))
+                .then(left.2.total_cmp(&right.2))
+                .then(left.3.cmp(&right.3))
+                .then(left.0.cmp(&right.0))
+                .then(left.1.cmp(&right.1))
+        });
+    }
+    let mut cannot: Vec<Vec<usize>> = vec![Vec::new(); seeds.len()];
+    // Cannot-links are off by default: the trace's arc between two seeds does
+    // not prove them distinct. A 1.3 um arc at a near-touching vertex
+    // (drivetrain m001, x = -2880) is an artefact whose ends must merge, the
+    // same configuration as m032's real 40-100 um arcs. LOOK_CANNOT_LINK=1
+    // turns them on for study.
+    if ordered && std::env::var_os("LOOK_CANNOT_LINK").is_some() {
+        let index_of: BTreeMap<super::float_trace::SeedId, usize> = seeds
+            .iter()
+            .enumerate()
+            .map(|(index, seed)| (seed.id, index))
+            .collect();
+        for (start, end) in distinct {
+            let (Some(&i), Some(&j)) = (index_of.get(start), index_of.get(end)) else {
+                continue;
+            };
+            if i != j {
+                cannot[i].push(j);
+                cannot[j].push(i);
+            }
+        }
+    }
+    let mut class_members: Vec<Vec<usize>> = (0..seeds.len()).map(|index| vec![index]).collect();
+    let union_trace = std::env::var_os("LOOK_SEED_UNION_TRACE").is_some();
+    for &(a_index, b_index, distance, rule) in &nominated {
+        let root_a = find_seed_root(&mut parent, a_index);
+        let root_b = find_seed_root(&mut parent, b_index);
+        if root_a == root_b {
+            continue;
+        }
+        if !seed_groups_agree(&mut parent, seeds, root_a, root_b) {
+            if rule == UnionRule::Round {
+                super::witness::event("cover", "seed_round_union_refused"); // @witness(cover.seed_round_union_refused)
+            } else {
+                super::witness::event("cover", "seed_union_refused_two_places");
+                // @witness(cover.seed_union_refused_two_places)
+            }
+            continue;
+        }
+        let mut separated = false;
+        for &member in &class_members[root_a] {
+            for &other in &cannot[member] {
+                if find_seed_root(&mut parent, other) == root_b {
+                    separated = true;
+                }
+            }
+        }
+        if separated {
+            super::witness::event("cover", "seed_union_refused_distinct"); // @witness(cover.seed_union_refused_distinct)
+            if union_trace {
+                eprintln!(
+                    "UNION refused_distinct rule={rule:?} a={:?} b={:?} distance={distance:e}",
+                    seeds[a_index].id, seeds[b_index].id
+                );
+            }
+            continue;
+        }
+        let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
+            (root_a, root_b)
+        } else {
+            (root_b, root_a)
+        };
+        parent[drop] = keep;
+        let moved = std::mem::take(&mut class_members[drop]);
+        class_members[keep].extend(moved);
+        if union_trace {
+            eprintln!(
+                "UNION {rule:?} keep={:?} drop={:?} a={:?} b={:?} distance={distance:e}",
+                seeds[keep].id, seeds[drop].id, seeds[a_index].model, seeds[b_index].model
+            );
+        }
+        match rule {
+            UnionRule::Corner => {
+                stats.corners += 1;
+                stats.corner_eta_max = stats.corner_eta_max.max(distance);
+            }
+            UnionRule::SameEdgeOrVertex => {
+                super::witness::event("cover", "seed_same_edge_merged"); // @witness(cover.seed_same_edge_merged)
+            }
+            UnionRule::Round => {
+                super::witness::event("cover", "seed_round_union"); // @witness(cover.seed_round_union)
+                super::witness::margin(
+                    "cover.seed_round_union",
+                    distance,
+                    SAME_POINT_ACROSS_LEAVES,
+                );
+            }
         }
     }
     let mut ids: BTreeMap<super::float_trace::SeedId, u64> = BTreeMap::new();
@@ -2425,6 +2504,7 @@ fn collapse_stub_marches(arcs: &mut [super::float_trace::TraceArc]) {
 fn truncate_unmatched_at_seeds(
     arcs: &[super::float_trace::TraceArc],
     seeds: &[super::float_trace::EdgeFaceSeed],
+    seed_ids: Option<&BTreeMap<super::float_trace::SeedId, u64>>,
 ) -> Vec<super::float_trace::TraceArc> {
     // An unmatched arc that a re-trace rule already drops against a matched
     // copy is left as it is, so the matched copy is the one kept (truncating
@@ -2444,7 +2524,16 @@ fn truncate_unmatched_at_seeds(
             continue;
         };
         let count = arc.left_points.len().min(arc.right_points.len());
-        if count < 3 {
+        // With the identity table, "the start or a coincident twin of it" is
+        // decided by identity, not by skipping the first segment: a one-step
+        // march that overshoots a trimmed face (a triangle's diagonal, corner
+        // m003 arc 369 passing seed (6,147-161) at 64% of its only step) is
+        // truncated too. LOOK_NO_TRUNCATE_BY_ID keeps the segment rule.
+        let start_id = seed_ids
+            .filter(|_| std::env::var_os("LOOK_NO_TRUNCATE_BY_ID").is_none())
+            .and_then(|ids| ids.get(&start).copied());
+        let first_segment = if start_id.is_some() { 0 } else { 1 };
+        if count < if start_id.is_some() { 2 } else { 3 } {
             continue;
         }
         let mut best: Option<(f64, usize, super::float_trace::SeedId, [f64; 2], [f64; 2])> = None;
@@ -2452,13 +2541,18 @@ fn truncate_unmatched_at_seeds(
             if seed.id == start {
                 continue;
             }
+            if let (Some(ids), Some(start_id)) = (seed_ids, start_id) {
+                if ids.get(&seed.id) == Some(&start_id) {
+                    continue;
+                }
+            }
             let (Some(left_uv), Some(right_uv)) = (seed.uv_on(arc.pair.0), seed.uv_on(arc.pair.1))
             else {
                 continue;
             };
-            // Skip the arc's first segment: a seed there is its own start
-            // or a coincident twin of it.
-            for k in 1..count - 1 {
+            // Without identities, skip the arc's first segment: a seed there
+            // is its own start or a coincident twin of it.
+            for k in first_segment..count - 1 {
                 let (Some(&a0), Some(&a1), Some(&b0), Some(&b1)) = (
                     arc.left_points.get(k),
                     arc.left_points.get(k + 1),
@@ -2671,8 +2765,13 @@ fn trace_face_arcs(
     conformity: &mut SeedConformity,
     edge_traces: &mut EdgeTraceCells,
 ) -> BTreeMap<(usize, u32), Vec<FaceArc>> {
-    let (seed_ids, seed_models, rep_of, members) =
-        seed_identities_with(&trace.seeds, tau_in, conformity, Some(leaves));
+    let (seed_ids, seed_models, rep_of, members) = seed_identities_with(
+        &trace.seeds,
+        tau_in,
+        conformity,
+        Some(leaves),
+        &distinct_arc_ends(&trace.seeds, &trace.arcs),
+    );
     let mut corner_cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
     let owned = super::seed_uv::owned_uv_table(
         leaves,
@@ -2682,7 +2781,7 @@ fn trace_face_arcs(
         &mut corner_cache,
         conformity,
     );
-    let mut truncated = truncate_unmatched_at_seeds(&trace.arcs, &trace.seeds);
+    let mut truncated = truncate_unmatched_at_seeds(&trace.arcs, &trace.seeds, Some(&seed_ids));
     collapse_stub_marches(&mut truncated);
     let trace_arcs: &[super::float_trace::TraceArc] = &truncated;
     let anchors = super::sliver_cell::seeded_anchors(trace_arcs);
@@ -7907,8 +8006,22 @@ pub fn float_cover(
     let mut next_run = 0usize;
     let mut pair_records = Vec::new();
     let mut fallback_ids = {
-        let (seed_ids, seed_models, _, _) =
-            seed_identities(&trace.seeds, tau_in, &mut SeedConformity::default());
+        // One identity table per evaluation (theory doc §4): the fallback
+        // names seeds exactly as trace_face_arcs does (same rules, same
+        // leaves, so the planar corner gate holds here too). A second table
+        // without the leaves merged planar seeds the cover kept apart, and a
+        // fallback end then named one point with another class's id.
+        let (seed_ids, seed_models, _, _) = if std::env::var_os("LOOK_FALLBACK_OWN_IDS").is_some() {
+            seed_identities(&trace.seeds, tau_in, &mut SeedConformity::default())
+        } else {
+            seed_identities_with(
+                &trace.seeds,
+                tau_in,
+                &mut SeedConformity::default(),
+                Some(leaves),
+                &distinct_arc_ends(&trace.seeds, &trace.arcs),
+            )
+        };
         FallbackIds {
             seed_ids,
             seed_models,
@@ -11579,6 +11692,7 @@ mod tests {
             tau_in,
             &mut SeedConformity::default(),
             Some(&leaves),
+            &[],
         );
         assert_eq!(
             ids.get(&a.id),
@@ -11591,6 +11705,7 @@ mod tests {
             tau_in,
             &mut SeedConformity::default(),
             Some(&leaves),
+            &[],
         );
         assert_ne!(
             ids.get(&a.id),
@@ -12486,9 +12601,45 @@ mod tests {
     }
 
     #[test]
+    fn a_one_step_march_is_truncated_by_identity_not_by_segment_position() {
+        // corner_fl m003 arc 369: a single march step from seed A overshoots a
+        // triangle's diagonal and passes seed B at 64% of its only segment.
+        // The old rule skipped the first segment (and arcs under 3 points) as
+        // "the start or a coincident twin of it"; with the identity table that
+        // is decided by identity, so B truncates the step, and a twin of A
+        // (same class) does not.
+        let (mut arcs, seeds) = track_rod_like();
+        let (a, b) = (seeds[0].id, seeds[1].id);
+        let step = |p: [f64; 2]| [p[0], 0.6 + 0.01 * p[0]];
+        let left = vec![[0.035, 0.44 - 0.14 * 0.035], [1.0, 0.44 - 0.14 * 1.0]];
+        arcs[0].right_points = left.iter().map(|p| step(*p)).collect();
+        arcs[0].left_points = left;
+        arcs.truncate(1);
+        let old = truncate_unmatched_at_seeds(&arcs, &seeds, None);
+        assert!(
+            old[0].unmatched,
+            "the segment rule cannot see a one-step overshoot"
+        );
+        let mut ids = BTreeMap::new();
+        ids.insert(a, 1u64);
+        ids.insert(b, 2u64);
+        let new = truncate_unmatched_at_seeds(&arcs, &seeds, Some(&ids));
+        assert_eq!(new[0].end, Some(b), "truncated at the seed it passes");
+        assert!(!new[0].unmatched);
+        assert_eq!(new[0].left_points.len(), 2);
+        // B in A's class (a twin of the start): not a truncation point.
+        ids.insert(b, 1u64);
+        let twin = truncate_unmatched_at_seeds(&arcs, &seeds, Some(&ids));
+        assert!(
+            twin[0].unmatched,
+            "a twin of the start is not where the arc ends"
+        );
+    }
+
+    #[test]
     fn an_unmatched_march_is_truncated_at_the_seed_it_passes() {
         let (arcs, seeds) = track_rod_like();
-        let out = truncate_unmatched_at_seeds(&arcs, &seeds);
+        let out = truncate_unmatched_at_seeds(&arcs, &seeds, None);
         let (a, b) = (seeds[0].id, seeds[1].id);
         assert_eq!(out[0].end, Some(b), "arc A ends at seed B");
         assert_eq!(out[1].end, Some(a), "arc B ends at seed A");
@@ -12758,7 +12909,7 @@ mod tests {
     fn a_seed_off_the_march_does_not_truncate_it() {
         let (arcs, mut seeds) = track_rod_like();
         seeds[1].uv_other[1] += 5.0e-2;
-        let out = truncate_unmatched_at_seeds(&arcs, &seeds);
+        let out = truncate_unmatched_at_seeds(&arcs, &seeds, None);
         assert!(
             out[0].unmatched && out[0].end.is_none(),
             "arc A keeps its unmatched end"
