@@ -7404,6 +7404,7 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
 
     let mut edits: BTreeMap<usize, Vec<TripleEdit>> = BTreeMap::new();
     let mut next_id = 0u64;
+    let mut welded_members: BTreeSet<usize> = BTreeSet::new();
     for members in groups.values() {
         let group: Vec<&ArcCrossing> = members.iter().filter_map(|&m| crossings.get(m)).collect();
         if group.len() < 2 {
@@ -7473,6 +7474,86 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
             applied = true;
         }
         super::witness::event_if("cover", "triple_point_welded", applied); // @witness(cover.triple_point_welded)
+        if applied {
+            welded_members.extend(members.iter().copied());
+        }
+    }
+    // Census of the crossings left unwelded (decides nothing).
+    for (index, crossing) in crossings.iter().enumerate() {
+        if welded_members.contains(&index) {
+            continue;
+        }
+        let face = crossing.face;
+        let partner_of = |ordinal: usize| -> Option<FaceKey2> {
+            out.get(&face)?
+                .iter()
+                .find(|arc| arc.origin.is_some_and(|origin| origin.0 == ordinal))
+                .and_then(|arc| arc.origin.map(|origin| origin.1))
+        };
+        let segment_dir = |ordinal: usize, segment: usize| -> Option<[f64; 2]> {
+            let arc = out
+                .get(&face)?
+                .iter()
+                .find(|arc| arc.origin.is_some_and(|origin| origin.0 == ordinal))?;
+            let (a, b) = (arc.points.get(segment)?, arc.points.get(segment + 1)?);
+            Some([b[0] - a[0], b[1] - a[1]])
+        };
+        let ((a, sa, _), (b, sb, _)) = (crossing.arcs[0], crossing.arcs[1]);
+        let (Some(pa), Some(pb)) = (partner_of(a), partner_of(b)) else {
+            super::witness::event("cover", "unwelded_no_partner"); // @witness(cover.unwelded_no_partner)
+            continue;
+        };
+        let sine = match (segment_dir(a, sa), segment_dir(b, sb)) {
+            (Some(u), Some(v)) => {
+                let (nu, nv) = (
+                    (u[0] * u[0] + u[1] * u[1]).sqrt(),
+                    (v[0] * v[0] + v[1] * v[1]).sqrt(),
+                );
+                if nu > 0.0 && nv > 0.0 {
+                    ((u[0] * v[1] - u[1] * v[0]) / (nu * nv)).abs()
+                } else {
+                    0.0
+                }
+            }
+            _ => 0.0,
+        };
+        let third = out.get(&pa).is_some_and(|arcs| {
+            arcs.iter()
+                .any(|arc| arc.origin.is_some_and(|origin| origin.1 == pb))
+        });
+        let kind = if pa.0 == pb.0 {
+            "unwelded_same_partner_leaf"
+        } else if sine < 1.0e-3 {
+            "unwelded_near_parallel"
+        } else if third {
+            "unwelded_third_exists"
+        } else {
+            "unwelded_no_third"
+        };
+        super::witness::event("cover", kind); // @witness(cover.unwelded_same_partner_leaf) @witness(cover.unwelded_near_parallel) @witness(cover.unwelded_third_exists) @witness(cover.unwelded_no_third)
+        if kind == "unwelded_third_exists" && std::env::var_os("LOOK_UNWELDED_TRACE").is_some() {
+            let mut nearest: Option<(f64, u64, FaceKey2)> = None;
+            for (key, arcs) in out.iter() {
+                for arc in arcs {
+                    for (id, model) in arc.ids.iter().zip(arc.canonical.iter()) {
+                        if !(SHARED_ID_BASE..SHARED_ARC_BASE).contains(id) {
+                            continue;
+                        }
+                        let d = ((model[0] - crossing.model[0]).powi(2)
+                            + (model[1] - crossing.model[1]).powi(2)
+                            + (model[2] - crossing.model[2]).powi(2))
+                        .sqrt();
+                        if nearest.is_none_or(|(current, ..)| d < current) {
+                            nearest = Some((d, *id, *key));
+                        }
+                    }
+                }
+            }
+            eprintln!(
+                "UNWELDED face={face:?} arcs={:?} partners=({pa:?},{pb:?}) model={:?} sine={sine:e} nearest_seed={nearest:?}",
+                crossing.arcs, crossing.model
+            );
+        }
     }
 
     // Apply per arc, highest range first; an overlapping range on one arc is
