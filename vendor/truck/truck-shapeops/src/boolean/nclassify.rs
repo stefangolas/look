@@ -920,6 +920,156 @@ fn coincident_leaves(
     leaves: &[LeafSolid],
     facets: &[FacetIndex],
 ) -> Vec<(usize, bool)> {
+    if std::env::var_os("LOOK_SAMPLED_COINCIDENT").is_none() {
+        // Exactly coplanar faces are decided exactly; nearly coplanar ones
+        // (within the sampling band, a G7 near-coincidence the exact rule
+        // does not decide) keep the sampled rule (steering_rack m001 and
+        // suspension_rear m000/m002/m003 need it).
+        if let Some(found) = exact_coincident_leaves(fragments, fragment, owner, leaves) {
+            if !found.is_empty() {
+                return found;
+            }
+        }
+    }
+    sampled_coincident_leaves(fragments, fragment, owner, leaves, facets)
+}
+
+/// Exact coincident cells (theory step 5; proposition §9 R6): a fragment of
+/// an exactly planar authored face lies on another leaf's face when that face
+/// is exactly coplanar with it (every vertex on the own plane, exact
+/// orient3d) and the fragment's interior sample is strictly inside that
+/// face's polygon (exact orient2d point-in-polygon in the shared plane). The
+/// normals' sense gives `same`. `None` when the own face is not exactly
+/// planar or has no sample (the sampled rule then decides).
+fn exact_coincident_leaves(
+    fragments: &Fragments,
+    fragment: usize,
+    owner: usize,
+    leaves: &[LeafSolid],
+) -> Option<Vec<(usize, bool)>> {
+    use truck_base::cgmath64::Point2;
+    use truck_base::pred::{orient2d, CertifiedPred, Orientation};
+    use truck_certified::formal::exact::CertifiedSign;
+    use truck_certified::formal::implicit::{ImplicitPoint, Plane};
+    let geometry = fragments.fragments().get(fragment)?.geometry()?;
+    let own_boundary = leaves.get(owner)?.boundary();
+    let own_face = own_boundary
+        .faces()
+        .get(geometry.provenance().face() as usize)?;
+    let own_points = face_points(own_boundary, own_face.loop_())?;
+    if own_points.len() < 3 {
+        return None;
+    }
+    let own_normal = unit(newell(&own_points))?;
+    // The plane through the own polygon's largest triangle from its first vertex.
+    let a = own_points[0];
+    let mut best = (1usize, 2usize, 0.0f64);
+    for i in 1..own_points.len() {
+        for j in i + 1..own_points.len() {
+            let area = norm(cross(sub(own_points[i], a), sub(own_points[j], a)));
+            if area > best.2 {
+                best = (i, j, area);
+            }
+        }
+    }
+    if !(best.2 > 0.0) {
+        return None;
+    }
+    let plane = Plane::through(a, own_points[best.0], own_points[best.1]);
+    let on_plane = |p: Point| plane.side(&ImplicitPoint::Explicit(p)) == CertifiedSign::Zero;
+    if !own_points.iter().all(|&p| on_plane(p)) {
+        return None;
+    }
+    let sample = seed_float::fragment_sample_point(geometry)?;
+    // Project to 2D by dropping the dominant normal axis.
+    let axis = (0..3)
+        .max_by(|&x, &y| own_normal[x].abs().total_cmp(&own_normal[y].abs()))
+        .unwrap_or(0);
+    let (u, v) = match axis {
+        0 => (1, 2),
+        1 => (2, 0),
+        _ => (0, 1),
+    };
+    let flat = |p: Point| Point2::new(p[u], p[v]);
+    let target = flat(sample);
+    // Strictly inside (crossing number with exact orient2d); on an edge -> no.
+    let inside = |polygon: &[Point]| -> bool {
+        let mut inside = false;
+        let n = polygon.len();
+        for k in 0..n {
+            let (pa, pb) = (flat(polygon[k]), flat(polygon[(k + 1) % n]));
+            if (pa.y > target.y) == (pb.y > target.y) {
+                continue;
+            }
+            let sign = match orient2d(pa, pb, target) {
+                CertifiedPred::Proven(Orientation::CounterClockwise) => 1,
+                CertifiedPred::Proven(Orientation::Clockwise) => -1,
+                _ => return false,
+            };
+            if (pb.y > pa.y && sign > 0) || (pb.y < pa.y && sign < 0) {
+                inside = !inside;
+            }
+        }
+        inside
+    };
+    let extent = own_points
+        .iter()
+        .flat_map(|p| p.iter())
+        .fold(1.0f64, |m, x| m.max(x.abs()));
+    let slack = 1.0e-9 * extent;
+    let mut found = Vec::new();
+    for (other, leaf) in leaves.iter().enumerate() {
+        if other == owner {
+            continue;
+        }
+        let boundary = leaf.boundary();
+        for face in boundary.faces() {
+            let Some(points) = face_points(boundary, face.loop_()) else {
+                continue;
+            };
+            if points.len() < 3 {
+                continue;
+            }
+            // Quick rejects: bounding box, then a parallel normal.
+            let in_box = (0..3).all(|k| {
+                let lo = points.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min);
+                let hi = points
+                    .iter()
+                    .map(|p| p[k])
+                    .fold(f64::NEG_INFINITY, f64::max);
+                sample[k] >= lo - slack && sample[k] <= hi + slack
+            });
+            if !in_box {
+                continue;
+            }
+            let Some(normal) = unit(newell(&points)) else {
+                continue;
+            };
+            if norm(cross(normal, own_normal)) > COINCIDENT_SINE {
+                continue;
+            }
+            if !points.iter().all(|&p| on_plane(p)) {
+                continue;
+            }
+            if inside(&points) {
+                found.push((other, dot(normal, own_normal) > 0.0));
+                break;
+            }
+        }
+    }
+    crate::boolean::witness::event_if("r4", "coincident_exact", !found.is_empty()); // @witness(r4.coincident_exact)
+    Some(found)
+}
+
+/// The previous sampled rule (LOOK_SAMPLED_COINCIDENT, and the fallback for
+/// faces that are not exactly planar).
+fn sampled_coincident_leaves(
+    fragments: &Fragments,
+    fragment: usize,
+    owner: usize,
+    leaves: &[LeafSolid],
+    facets: &[FacetIndex],
+) -> Vec<(usize, bool)> {
     let mut found = Vec::new();
     let Some(geometry) = fragments
         .fragments()
