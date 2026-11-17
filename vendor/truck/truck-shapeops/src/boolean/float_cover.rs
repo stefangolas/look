@@ -1688,7 +1688,7 @@ fn exactly_planar_face(leaves: &[LeafSolid], face: (usize, u32)) -> bool {
 /// The end seeds of each traced arc that the trace proved distinct: an
 /// open arc from one seed to another, farther apart than rounding. The
 /// identity table must not merge them (slice 2, cannot-link).
-fn distinct_arc_ends(
+pub(super) fn distinct_arc_ends(
     seeds: &[super::float_trace::EdgeFaceSeed],
     arcs: &[super::float_trace::TraceArc],
 ) -> Vec<(super::float_trace::SeedId, super::float_trace::SeedId)> {
@@ -1722,7 +1722,7 @@ enum UnionRule {
 }
 
 #[allow(clippy::type_complexity)]
-fn seed_identities_with(
+pub(super) fn seed_identities_with(
     seeds: &[super::float_trace::EdgeFaceSeed],
     tau_in: f64,
     stats: &mut SeedConformity,
@@ -2764,13 +2764,14 @@ fn trace_face_arcs(
     tau_in: f64,
     conformity: &mut SeedConformity,
     edge_traces: &mut EdgeTraceCells,
+    table: &super::identity_table::IdentityTable,
 ) -> BTreeMap<(usize, u32), Vec<FaceArc>> {
-    let (seed_ids, seed_models, rep_of, members) = seed_identities_with(
-        &trace.seeds,
-        tau_in,
-        conformity,
-        Some(leaves),
-        &distinct_arc_ends(&trace.seeds, &trace.arcs),
+    // The one identity table of this evaluation (built by the caller).
+    let (seed_ids, seed_models, rep_of, members) = (
+        table.ids.clone(),
+        table.models.clone(),
+        table.rep_of.clone(),
+        table.members.clone(),
     );
     let mut corner_cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
     let owned = super::seed_uv::owned_uv_table(
@@ -7963,6 +7964,8 @@ pub fn float_cover(
 
     let mut conformity = SeedConformity::default();
     let mut edge_trace_cells = EdgeTraceCells::new();
+    let identity_table =
+        super::identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
     let mut face_arcs: BTreeMap<(usize, u32), Vec<FaceArc>> = trace_face_arcs(
         leaves,
         &mut surfaces,
@@ -7970,6 +7973,7 @@ pub fn float_cover(
         tau_in,
         &mut conformity,
         &mut edge_trace_cells,
+        &identity_table,
     );
     let mut curve_faces: BTreeSet<(usize, u32)> = face_arcs.keys().copied().collect();
     let bad_faces = trace.bad_faces.clone();
@@ -8011,16 +8015,12 @@ pub fn float_cover(
         // leaves, so the planar corner gate holds here too). A second table
         // without the leaves merged planar seeds the cover kept apart, and a
         // fallback end then named one point with another class's id.
-        let (seed_ids, seed_models, _, _) = if std::env::var_os("LOOK_FALLBACK_OWN_IDS").is_some() {
-            seed_identities(&trace.seeds, tau_in, &mut SeedConformity::default())
+        let (seed_ids, seed_models) = if std::env::var_os("LOOK_FALLBACK_OWN_IDS").is_some() {
+            let (ids, models, _, _) =
+                seed_identities(&trace.seeds, tau_in, &mut SeedConformity::default());
+            (ids, models)
         } else {
-            seed_identities_with(
-                &trace.seeds,
-                tau_in,
-                &mut SeedConformity::default(),
-                Some(leaves),
-                &distinct_arc_ends(&trace.seeds, &trace.arcs),
-            )
+            (identity_table.ids.clone(), identity_table.models.clone())
         };
         FallbackIds {
             seed_ids,
@@ -8913,6 +8913,8 @@ pub fn slit_chains(
         }
     }
     let mut conformity = SeedConformity::default();
+    let identity_table =
+        super::identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
     let face_arcs = trace_face_arcs(
         leaves,
         &mut surfaces,
@@ -8920,10 +8922,11 @@ pub fn slit_chains(
         tau_in,
         &mut conformity,
         &mut EdgeTraceCells::new(),
+        &identity_table,
     );
 
-    let (seed_ids, _models, _rep_of, _members) =
-        seed_identities(&trace.seeds, tau_in, &mut conformity);
+    // The same table trace_face_arcs used (one authority per evaluation).
+    let seed_ids = identity_table.ids.clone();
     let mut seed_key_of_id: BTreeMap<u64, (usize, usize, usize, usize, u32, usize)> =
         BTreeMap::new();
     for (seed, identity) in &seed_ids {
@@ -9315,6 +9318,8 @@ pub fn slit_dcel_vertices(
         }
     }
     let mut conformity = SeedConformity::default();
+    let identity_table =
+        super::identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
     let face_arcs = trace_face_arcs(
         leaves,
         &mut surfaces,
@@ -9322,6 +9327,7 @@ pub fn slit_dcel_vertices(
         tau_in,
         &mut conformity,
         &mut EdgeTraceCells::new(),
+        &identity_table,
     );
 
     let mut out: Vec<SlitDcelVertex> = Vec::new();
@@ -9766,6 +9772,8 @@ pub fn gm4_identity_audit(
         }
     }
     let mut conformity = SeedConformity::default();
+    let identity_table =
+        super::identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
     let face_arcs = trace_face_arcs(
         leaves,
         &mut surfaces,
@@ -9773,10 +9781,16 @@ pub fn gm4_identity_audit(
         tau_in,
         &mut conformity,
         &mut EdgeTraceCells::new(),
+        &identity_table,
     );
 
-    let (seed_ids, seed_models, rep_of, members) =
-        seed_identities(&trace.seeds, tau_in, &mut conformity);
+    // The same table trace_face_arcs used (one authority per evaluation).
+    let (seed_ids, seed_models, rep_of, members) = (
+        identity_table.ids.clone(),
+        identity_table.models.clone(),
+        identity_table.rep_of.clone(),
+        identity_table.members.clone(),
+    );
     for (index, seed) in trace.seeds.iter().enumerate() {
         if let Some(&identity) = seed_ids.get(&seed.id) {
             audit.seed_ids.push(Gm4SeedIdentity {
@@ -11587,6 +11601,8 @@ mod tests {
         };
         let mut surfaces = BTreeMap::new();
         let mut stats = SeedConformity::default();
+        let identity_table =
+            super::super::identity_table::IdentityTable::build(&trace, &leaves, 1.0e-6, &mut stats);
         let mut face_arcs = trace_face_arcs(
             &leaves,
             &mut surfaces,
@@ -11594,6 +11610,7 @@ mod tests {
             1.0e-6,
             &mut stats,
             &mut EdgeTraceCells::new(),
+            &identity_table,
         ); // H-3: no corner union
         let arcs = face_arcs
             .remove(&(0, 0))

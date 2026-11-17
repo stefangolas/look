@@ -104,6 +104,7 @@ pub mod float_cover;
 /// step by Newton onto both surfaces. The mesh SSI only seeds the arc.
 pub mod float_march;
 pub mod float_trace;
+mod identity_table;
 pub mod geomap;
 /// GM-2B: the row-generic, layered geometry-map dump.
 pub mod geomap_rows;
