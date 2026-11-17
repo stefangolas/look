@@ -4300,10 +4300,43 @@ fn trace_face_arcs(
     }
     out.retain(|_, arcs| !arcs.is_empty());
     let audit = super::diag::on("LOOK_COPY_AUDIT");
+    let invariants = super::diag::on("LOOK_IDENTITY_INVARIANTS");
+    if invariants {
+        let (worst, over) = table.diameter_census(trace, tau_in);
+        eprintln!(
+            "INVARIANTS K5 classes={} diameter_max={worst:.3e} over_tau={over}",
+            table.members.len()
+        );
+    }
     let mut diverged: BTreeSet<usize> = BTreeSet::new();
+    let mut previous: Option<super::identity_table::InvariantCounts> = None;
     let mut stage = |name: &str, out: &BTreeMap<(usize, u32), Vec<FaceArc>>, last: bool| {
         if audit {
             copy_audit(out, name, &mut diverged, last);
+        }
+        // Runtime invariants K1-K3 after each pass (proposition §6): decides
+        // nothing; a count that rises names the pass that broke it.
+        if invariants {
+            let counts = super::identity_table::check_invariants(
+                table,
+                out.iter().flat_map(|(face, arcs)| {
+                    arcs.iter().map(move |arc| super::identity_table::ArcView {
+                        face: *face,
+                        origin: arc.origin.map(|origin| origin.0),
+                        ids: &arc.ids,
+                        points: &arc.points,
+                    })
+                }),
+            );
+            let mark = match previous {
+                Some(before) if before != counts => " CHANGED",
+                _ => "",
+            };
+            eprintln!(
+                "INVARIANTS pass={name} K1_foreign_seed_ids={} minted[arc,triple,local,fallback,other]={:?} K2_two_places={} K3_copy_mismatch={}{mark}",
+                counts.foreign_seed_ids, counts.minted, counts.two_places, counts.copy_mismatch
+            );
+            previous = Some(counts);
         }
     };
     stage("built", &out, false);
