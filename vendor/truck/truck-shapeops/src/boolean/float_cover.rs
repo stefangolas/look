@@ -4456,11 +4456,48 @@ fn trace_face_arcs(
             }
             for (id, model) in &points {
                 use truck_geometry::prelude::SearchNearestParameter;
-                let Some((u, v)) = surface.search_nearest_parameter(
-                    Point3::new(model[0], model[1], model[2]),
-                    None,
-                    20,
-                ) else {
+                let target = Point3::new(model[0], model[1], model[2]);
+                // The inversion is verified: it must evaluate back onto the
+                // point (the degenerate-chart bound). An unhinted search on a
+                // degenerate chart can stall at its start (power_unit m002:
+                // seed 0x2d placed at u = 0.5002 on fan face 0:93, 4.4 mm from
+                // its point, where its own arc has it at u = 0.7716). On a
+                // miss the search is retried from a uv this face already
+                // carries for the same id; failing that, no spike is placed.
+                let verified = |uv: (f64, f64)| {
+                    let p = surface.subs(uv.0, uv.1);
+                    ((p.x - model[0]).powi(2) + (p.y - model[1]).powi(2) + (p.z - model[2]).powi(2))
+                        .sqrt()
+                        <= DEGENERATE_CORNER_SNAP
+                };
+                let check = std::env::var_os("LOOK_NO_SPIKE_INVERSION_CHECK").is_none();
+                // The uv this face already carries for the id is its position
+                // on this face (identity by construction); on a folded chart
+                // a fresh search can find a second uv of the same point.
+                let hint = out.get(&key).and_then(|arcs| {
+                    arcs.iter().find_map(|arc| {
+                        arc.ids
+                            .iter()
+                            .position(|other| other == id)
+                            .and_then(|index| arc.points.get(index))
+                            .map(|uv| (uv[0], uv[1]))
+                    })
+                });
+                let own = hint.filter(|uv| check && verified(*uv));
+                super::witness::event_if("cover", "edge_split_spike_own_uv", own.is_some()); // @witness(cover.edge_split_spike_own_uv)
+                let first = surface.search_nearest_parameter(target, None, 20);
+                // A failed check on the fresh search is counted but not acted
+                // on: refusing those spikes left edges unsplit (corner_fl
+                // m009, R3).
+                if check && own.is_none() {
+                    super::witness::event_if(
+                        "cover",
+                        "edge_split_spike_inversion_unverified",
+                        !first.is_some_and(verified),
+                    ); // @witness(cover.edge_split_spike_inversion_unverified)
+                }
+                let found = own.or(first);
+                let Some((u, v)) = found else {
                     continue;
                 };
                 let mut on_edge = [u, v];
@@ -4656,7 +4693,39 @@ fn trace_face_arcs(
     }
     let mut diverged: BTreeSet<usize> = BTreeSet::new();
     let mut previous: Option<super::identity_table::InvariantCounts> = None;
+    // LOOK_TRACK_ID=<hex id>@<leaf>:<face>: where that id sits on that face
+    // after every pass (diagnostic: finds the pass that moves or mints it).
+    let track: Option<(u64, (usize, u32))> = std::env::var("LOOK_TRACK_ID").ok().and_then(|spec| {
+        let (id, face) = spec.split_once('@')?;
+        let (leaf, face) = face.split_once(':')?;
+        Some((
+            u64::from_str_radix(id.trim_start_matches("0x"), 16).ok()?,
+            (leaf.parse().ok()?, face.parse().ok()?),
+        ))
+    });
     let mut stage = |name: &str, out: &BTreeMap<(usize, u32), Vec<FaceArc>>, last: bool| {
+        if let Some((id, face)) = track {
+            let places: Vec<String> = out
+                .get(&face)
+                .into_iter()
+                .flatten()
+                .flat_map(|arc| {
+                    arc.ids
+                        .iter()
+                        .zip(&arc.points)
+                        .zip(&arc.canonical)
+                        .filter(|((x, _), _)| **x == id)
+                        .map(move |((_, uv), model)| {
+                            format!(
+                                "arc={:?} n={} uv={uv:?} model={model:?}",
+                                arc.origin,
+                                arc.ids.len()
+                            )
+                        })
+                })
+                .collect();
+            eprintln!("TRACKID pass={name} {places:?}");
+        }
         if audit {
             copy_audit(out, name, &mut diverged, last);
         }
