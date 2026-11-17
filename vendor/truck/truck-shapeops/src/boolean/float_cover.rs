@@ -7854,6 +7854,35 @@ fn canonical_vertices(
         }
     }
     super::witness::margin_merge("cover.find_dcel_vertex", &margins);
+    // Census (decides nothing): what passes through each DCEL vertex that no
+    // arc record or authored corner named (the future local ids).
+    for (vertex, _) in certificate.dcel.vertices.iter().enumerate() {
+        if out.contains_key(&vertex) {
+            continue;
+        }
+        let mut arcs: BTreeSet<usize> = BTreeSet::new();
+        let (mut ring, mut bridge) = (false, false);
+        for edge in &certificate.dcel.edges {
+            if edge.from != vertex && edge.to != vertex {
+                continue;
+            }
+            match edge.arc {
+                Some(arc) => {
+                    arcs.insert(arc);
+                }
+                None if edge.segment == usize::MAX => bridge = true,
+                None => ring = true,
+            }
+        }
+        let kind = match (arcs.len(), ring, bridge) {
+            (0, _, _) => "unnamed_ring_only",
+            (1, false, false) => "unnamed_single_arc",
+            (1, true, _) => "unnamed_arc_ring",
+            (1, false, true) => "unnamed_arc_bridge",
+            _ => "unnamed_arc_arc",
+        };
+        super::witness::event("cover", kind); // @witness(cover.unnamed_ring_only) @witness(cover.unnamed_single_arc) @witness(cover.unnamed_arc_ring) @witness(cover.unnamed_arc_bridge) @witness(cover.unnamed_arc_arc)
+    }
     out
 }
 
