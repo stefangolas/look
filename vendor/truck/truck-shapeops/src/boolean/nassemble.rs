@@ -184,6 +184,50 @@ pub fn dump_fragments(fragments: &Fragments, selected: &Selected) {
     }
 }
 
+/// LOOK_FRAGMENT_DUMP companion (debug only, decides nothing): each
+/// fragment's R4 signatures, one line per fragment index, written to
+/// `<LOOK_FRAGMENT_DUMP>.sig`: `minus` and `plus` as bit strings, bit i =
+/// inside leaf i on that side.
+pub fn dump_signatures(signatures: &Signatures) {
+    let Some(path) = std::env::var_os("LOOK_FRAGMENT_DUMP") else {
+        return;
+    };
+    let bits = |signature: &super::boolfn::Signature| -> String {
+        (0..signature.width())
+            .map(|i| if signature.bit(i) { '1' } else { '0' })
+            .collect()
+    };
+    let mut text = String::new();
+    for index in 0..signatures.len() {
+        let Some(signature) = signatures.get(index) else {
+            continue;
+        };
+        text.push_str(&format!(
+            "{{\"i\":{index},\"minus\":\"{}\",\"plus\":\"{}\"}}
+",
+            bits(signature.minus()),
+            bits(signature.plus())
+        ));
+    }
+    let mut target = std::path::PathBuf::from(path);
+    let name = format!(
+        "{}.sig",
+        target
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    );
+    target.set_file_name(name);
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(target)
+    {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
 /// The closed, manifold, oriented result assembled from kept fragments.
 ///
 /// The result boundary is the kept fragments' sub-loops welded by their

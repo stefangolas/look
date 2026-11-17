@@ -3304,6 +3304,7 @@ pub fn realize_nary_from_contacts(
     let signatures = nary_classify(&fragments, leaves)?;
     let selected = nary_select(f, &fragments, &signatures);
     super::nassemble::dump_fragments(&fragments, &selected);
+    super::nassemble::dump_signatures(&signatures);
     let realized = nary_assemble(&fragments, &selected)?;
     // Read-only diagnostics with no production reader: built on request.
     if std::env::var_os("LOOK_SURVEY").is_none() {
