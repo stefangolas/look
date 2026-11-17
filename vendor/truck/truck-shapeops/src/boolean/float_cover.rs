@@ -1535,6 +1535,7 @@ fn seed_groups_agree(
 ) -> bool {
     let mut positions_a: Vec<((usize, u32), [f64; 2])> = Vec::new();
     let mut positions_b: Vec<((usize, u32), [f64; 2])> = Vec::new();
+    let mut partner_a_b: Vec<(usize, (usize, u32), [f64; 3])> = Vec::new();
     for index in 0..seeds.len() {
         let root = find_seed_root(parent, index);
         let target = if root == root_a {
@@ -1545,14 +1546,105 @@ fn seed_groups_agree(
             continue;
         };
         target.extend(seeds[index].uv_incident.iter().copied());
+        if std::env::var_os("LOOK_NO_PARTNER_AGREE").is_none() {
+            for (face, _) in &seeds[index].uv_incident {
+                partner_a_b.push((root, *face, seeds[index].model));
+            }
+        }
+        // The crossed (partner) face too: a class realized there at two
+        // places is the K2 violation (proposition §9 R1: a merge must be
+        // realizable at one place on every face the class appears on).
+        if std::env::var_os("LOOK_NO_PARTNER_AGREE").is_none() {
+            let seed = &seeds[index];
+            partner_a_b.push((root, (seed.id.other_leaf, seed.id.other_face), seed.model));
+        }
     }
-    positions_a.iter().all(|(face_a, uv_a)| {
+    // Realization bound on the crossed face (proposition §9 R1, graded
+    // policy): the two groups' members on a shared crossed face are points of
+    // that face; joining them is accepted only if they lie within
+    // PARTNER_REALIZATION_BOUND of each other (Snapped). Measured: corner_fl
+    // m009's wrong merges are >= 15 um apart, drivetrain m001's required
+    // near-touch is 1.3 um. A chosen bound, not a derived one.
+    for (root_x, face_x, model_x) in &partner_a_b {
+        for (root_y, face_y, model_y) in &partner_a_b {
+            if root_x == root_y || face_x != face_y || *root_x != root_a {
+                continue;
+            }
+            let gap = ((model_x[0] - model_y[0]).powi(2)
+                + (model_x[1] - model_y[1]).powi(2)
+                + (model_x[2] - model_y[2]).powi(2))
+            .sqrt();
+            if gap > PARTNER_REALIZATION_BOUND {
+                if std::env::var_os("LOOK_AGREE_TRACE").is_some() {
+                    eprintln!(
+                        "BOUND refused a={:?} b={:?} face={face_x:?} gap={gap:e}",
+                        seeds[root_a].id, seeds[root_b].id
+                    );
+                }
+                return false;
+            }
+        }
+    }
+    let agree = positions_a.iter().all(|(face_a, uv_a)| {
         positions_b.iter().all(|(face_b, uv_b)| {
             face_a != face_b
                 || ((uv_a[0] - uv_b[0]).abs() <= 1.0e-6 && (uv_a[1] - uv_b[1]).abs() <= 1.0e-6)
         })
-    })
+    });
+    if !agree && std::env::var_os("LOOK_AGREE_TRACE").is_some() {
+        // Model distance between the two groups' members on the face where
+        // they disagree, and whether the incident-only rule refused too.
+        let incident_only = |positions: &[((usize, u32), [f64; 2])]| positions.to_vec();
+        let _ = incident_only;
+        let mut worst = 0.0f64;
+        for (ia, a) in seeds.iter().enumerate() {
+            if find_seed_root(parent, ia) != root_a {
+                continue;
+            }
+            for (ib, b) in seeds.iter().enumerate() {
+                if find_seed_root(parent, ib) != root_b {
+                    continue;
+                }
+                let d = ((a.model[0] - b.model[0]).powi(2)
+                    + (a.model[1] - b.model[1]).powi(2)
+                    + (a.model[2] - b.model[2]).powi(2))
+                .sqrt();
+                worst = worst.max(d);
+            }
+        }
+        let mut incident_disagree = false;
+        for (ia, a) in seeds.iter().enumerate() {
+            if find_seed_root(parent, ia) != root_a {
+                continue;
+            }
+            for (ib, b) in seeds.iter().enumerate() {
+                if find_seed_root(parent, ib) != root_b {
+                    continue;
+                }
+                for (fa, ua) in &a.uv_incident {
+                    for (fb, ub) in &b.uv_incident {
+                        if fa == fb
+                            && ((ua[0] - ub[0]).abs() > 1.0e-6 || (ua[1] - ub[1]).abs() > 1.0e-6)
+                        {
+                            incident_disagree = true;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "AGREE refused a={:?} b={:?} model_gap_max={worst:e} incident_rule_also={incident_disagree}",
+            seeds[root_a].id, seeds[root_b].id
+        );
+    }
+    agree
 }
+
+/// The largest model distance (mm) between two realizations of one snapped
+/// class on a shared crossed face (proposition §9 R1). A graded policy bound
+/// (Snapped), chosen between the measured required merge (1.3e-3 mm,
+/// drivetrain m001) and the measured wrong ones (>= 1.5e-2 mm, corner_fl m009).
+const PARTNER_REALIZATION_BOUND: f64 = 1.0e-2;
 
 /// The model distance (mm) at which two seeds on one authored edge against
 /// faces of two different other leaves are one point: rounding, not a
@@ -11704,6 +11796,49 @@ mod tests {
             base.dcel.faces.iter().filter(|face| face.bounded).count(),
             1,
             "base leaves the slit unsplit"
+        );
+    }
+
+    #[test]
+    fn groups_sharing_a_face_merge_only_within_the_realization_bound() {
+        // Proposition §9 R1: a snapped class must be realizable at one place
+        // on every face it appears on. Seed a (leaf 0 edge) crosses face 1:7,
+        // and seed b lies on an edge of face 1:7: both groups touch 1:7, so
+        // their model points there must be within PARTNER_REALIZATION_BOUND
+        // (corner_fl m009's wrong merges were 15-94 um apart; drivetrain
+        // m001's required one 1.3 um).
+        let seed =
+            |edge_leaf: usize, other: (usize, u32), incident: (usize, u32), model: [f64; 3]| {
+                EdgeFaceSeed {
+                    id: SeedId {
+                        edge_leaf,
+                        edge_lo: 1,
+                        edge_hi: 2,
+                        other_leaf: other.0,
+                        other_face: other.1,
+                        root: 0,
+                    },
+                    tau: 0.5,
+                    model,
+                    uv_incident: vec![(incident, [0.5, 0.0])],
+                    uv_other: [0.25, 0.25],
+                    edge_side_gap: 0.0,
+                    broadphase_miss: false,
+                    other_crossed: true,
+                }
+            };
+        let a = seed(0, (1, 7), (0, 3), [0.0, 0.0, 0.0]);
+        let near = seed(1, (0, 3), (1, 7), [1.0e-3, 0.0, 0.0]);
+        let far = seed(1, (0, 3), (1, 7), [1.5e-2, 0.0, 0.0]);
+        let mut parent = vec![0usize, 1];
+        assert!(
+            seed_groups_agree(&mut parent, &[a.clone(), near], 0, 1),
+            "1 um: one place"
+        );
+        let mut parent = vec![0usize, 1];
+        assert!(
+            !seed_groups_agree(&mut parent, &[a, far], 0, 1),
+            "15 um: two places"
         );
     }
 
