@@ -1777,6 +1777,118 @@ fn exactly_planar_face(leaves: &[LeafSolid], face: (usize, u32)) -> bool {
     })
 }
 
+/// Invariant K6 (proposition §9 R3, R8): every authored edge shared by two
+/// faces is split at the same set of point ids on both faces. Census only;
+/// decides nothing. Returns (edges checked, edges whose two faces disagree).
+/// An id splits an edge on a face when an arc point carrying it lies on the
+/// edge's chart segment (within 1e-9 uv), strictly between its corners.
+fn subdivision_census(
+    leaves: &[LeafSolid],
+    out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
+    examples: bool,
+) -> (usize, usize) {
+    let mut cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
+    // (leaf, lo, hi) -> face -> split ids
+    let mut splits: BTreeMap<(usize, usize, usize), BTreeMap<(usize, u32), BTreeSet<u64>>> =
+        BTreeMap::new();
+    let mut faces: BTreeSet<(usize, u32)> = out.keys().copied().collect();
+    // Include each face's neighbours across its authored edges (a face with
+    // no arcs still carries the edge, unsplit).
+    for &(leaf_index, face) in out.keys() {
+        let Some(leaf) = leaves.get(leaf_index) else {
+            continue;
+        };
+        let Some(authored) = leaf.boundary().faces().get(face as usize) else {
+            continue;
+        };
+        let loop_ = authored.loop_();
+        for (other_index, other) in leaf.boundary().faces().iter().enumerate() {
+            let other_loop = other.loop_();
+            let n = other_loop.len();
+            let shares = (0..n).any(|i| {
+                let (a, b) = (other_loop[i], other_loop[(i + 1) % n]);
+                let m = loop_.len();
+                (0..m).any(|j| {
+                    let (c, d) = (loop_[j], loop_[(j + 1) % m]);
+                    (a == c && b == d) || (a == d && b == c)
+                })
+            });
+            if shares {
+                faces.insert((leaf_index, other_index as u32));
+            }
+        }
+    }
+    for &key in &faces {
+        let Some(leaf) = leaves.get(key.0) else {
+            continue;
+        };
+        let Some(authored) = leaf.boundary().faces().get(key.1 as usize) else {
+            continue;
+        };
+        let loop_ = authored.loop_().to_vec();
+        let n = loop_.len();
+        for i in 0..n {
+            let (a, b) = (loop_[i], loop_[(i + 1) % n]);
+            let (lo, hi) = (a.min(b), a.max(b));
+            let entry = splits
+                .entry((key.0, lo, hi))
+                .or_default()
+                .entry(key)
+                .or_default();
+            let Some((c_lo, c_hi)) = chart_edge_corners(leaves, key, lo, hi, &mut cache) else {
+                continue;
+            };
+            let Some(arcs) = out.get(&key) else {
+                continue;
+            };
+            let d = [c_hi[0] - c_lo[0], c_hi[1] - c_lo[1]];
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            if !(len2 > 0.0) {
+                continue;
+            }
+            for arc in arcs {
+                for (id, uv) in arc.ids.iter().zip(arc.points.iter()) {
+                    let t = ((uv[0] - c_lo[0]) * d[0] + (uv[1] - c_lo[1]) * d[1]) / len2;
+                    if !(t > 1.0e-9 && t < 1.0 - 1.0e-9) {
+                        continue;
+                    }
+                    let foot = [c_lo[0] + t * d[0], c_lo[1] + t * d[1]];
+                    if (foot[0] - uv[0]).abs() <= 1.0e-9 && (foot[1] - uv[1]).abs() <= 1.0e-9 {
+                        entry.insert(*id);
+                    }
+                }
+            }
+        }
+    }
+    let (mut checked, mut disagree) = (0usize, 0usize);
+    for (edge, per_face) in &splits {
+        if per_face.len() != 2 {
+            continue;
+        }
+        checked += 1;
+        let mut sets = per_face.iter();
+        let (Some((fa, a)), Some((fb, b))) = (sets.next(), sets.next()) else {
+            continue;
+        };
+        if a != b {
+            disagree += 1;
+            if examples {
+                let only = |x: &BTreeSet<u64>, y: &BTreeSet<u64>| {
+                    x.difference(y)
+                        .map(|id| format!("{id:#x}"))
+                        .collect::<Vec<_>>()
+                };
+                eprintln!(
+                    "INVARIANT_K6 edge={edge:?} {fa:?}_only={:?} {fb:?}_only={:?}",
+                    only(a, b),
+                    only(b, a)
+                );
+            }
+        }
+    }
+    (checked, disagree)
+}
+
 /// The end seeds of each traced arc that the trace proved distinct: an
 /// open arc from one seed to another, farther apart than rounding. The
 /// identity table must not merge them (slice 2, cannot-link).
@@ -4479,6 +4591,17 @@ fn trace_face_arcs(
     stage("drop_coincident_runs", &out, false);
     drop_duplicate_arcs(&mut out);
     stage("drop_duplicate_arcs", &out, true);
+    if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
+        let (checked, disagree) = subdivision_census(
+            leaves,
+            &out,
+            std::env::var("LOOK_IDENTITY_INVARIANT_EXAMPLES")
+                .ok()
+                .as_deref()
+                == Some("K6"),
+        );
+        eprintln!("INVARIANTS K6 shared_edges={checked} split_sets_differ={disagree}");
+    }
     if super::diag::on("LOOK_IDENTITY_TABLE_AUDIT") {
         identity_table_audit(leaves, &trace.seeds, &seed_ids, &seed_models, &out);
     }
