@@ -4828,6 +4828,19 @@ fn trace_face_arcs(
         let report = super::support_audit::census(leaves, &out, examples);
         eprintln!("INVARIANTS K6S {}", report.line());
     }
+    if super::diag::on("LOOK_PLANE_OVERLAY") {
+        let overlay = super::plane_overlay::build(leaves);
+        eprintln!("INVARIANTS PLANE_OVERLAY {}", overlay.stats.line());
+        for (index, group) in overlay.groups.iter().enumerate() {
+            if let Some(refusal) = &group.refused {
+                let sides: usize = group.regions.iter().map(|region| region.sides.len()).sum();
+                eprintln!(
+                    "OVERLAY group={index} refused={refusal:?} regions={} sides={sides}",
+                    group.regions.len()
+                );
+            }
+        }
+    }
     if super::diag::on("LOOK_IDENTITY_TABLE_AUDIT") {
         identity_table_audit(leaves, &trace.seeds, &seed_ids, &seed_models, &out);
     }

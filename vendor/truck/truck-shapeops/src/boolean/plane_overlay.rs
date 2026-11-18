@@ -1,0 +1,1042 @@
+#![allow(dead_code)] // stage 1: consumers land next (section 11.6); remove then.
+//! The plane support table (proposition §11, stage 1: straight spans).
+//!
+//! One table per plane group: the leaf regions in that plane (same-leaf
+//! coplanar edges dissolved), the region boundary sides with their exact
+//! subdivision breaks, the cross-leaf events, and the region membership
+//! predicate. The consumers of §11.6 (border splits, imprint, covered, trace
+//! endpoints, classification) read this table; this file builds it and, for
+//! now, only a shadow diagnostic consumes it.
+//!
+//! Stage 1 covers straight boundary spans: a side whose admitted geometry is
+//! a chord. A side with a net is tested geometrically on the net restriction
+//! (carrier class is not straightness: a degree-1 loft cap carries Spline and
+//! is straight); a curved side refuses the group with a typed witness until
+//! the rational-span stage lands. This is deliberate: a wrong overlay is worse
+//! than a named refusal (design §11.8).
+
+use std::collections::BTreeMap;
+
+use super::nary::{LeafSolid, RationalNet};
+use super::support_audit::{face_plane, model_extent};
+
+/// The rounding band shared with the identity policy (S9a).
+pub(super) const SAME_POINT: f64 = 1.0e-6;
+
+/// One plane group's frame and contents.
+#[derive(Debug)]
+pub(super) struct Group {
+    pub(super) origin: [f64; 3],
+    pub(super) e1: [f64; 3],
+    pub(super) e2: [f64; 3],
+    pub(super) regions: Vec<Region>,
+    pub(super) events: Vec<Event>,
+    /// The plane group is refused (curved span, unmapped chart): the table is
+    /// incomplete and no consumer may read it.
+    pub(super) refused: Option<Refusal>,
+}
+
+impl Group {
+    /// The group frame's coordinates of a model point (the affine projection
+    /// every side, break and region predicate is written in).
+    pub(super) fn project(&self, point: [f64; 3]) -> [f64; 2] {
+        let d = [
+            point[0] - self.origin[0],
+            point[1] - self.origin[1],
+            point[2] - self.origin[2],
+        ];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        [dot(d, self.e1), dot(d, self.e2)]
+    }
+}
+
+/// Why one group could not be tabulated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+    CurvedSide {
+        leaf: usize,
+        face: u32,
+        lo: usize,
+        hi: usize,
+    },
+    UnmappedSide {
+        leaf: usize,
+        face: u32,
+        lo: usize,
+        hi: usize,
+    },
+}
+
+/// One leaf's planar region: the union of its coplanar faces in the plane.
+#[derive(Debug)]
+pub(super) struct Region {
+    pub(super) leaf: usize,
+    pub(super) faces: Vec<(usize, u32)>,
+    pub(super) sides: Vec<Side>,
+}
+
+impl Region {
+    /// Even-odd containment in the region's boundary (straight spans): true
+    /// inside the leaf's planar surface, false in a hole or outside. The
+    /// region's own boundary points are on the edge of the predicate; a
+    /// caller tests interior samples or sub-span midpoints, never a crossing.
+    pub(super) fn contains(&self, point: [f64; 2]) -> bool {
+        let mut inside = false;
+        for side in &self.sides {
+            let (a, b) = (side.a, side.b);
+            if (a[1] > point[1]) != (b[1] > point[1]) {
+                let x = a[0] + (point[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+                if point[0] < x {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+}
+
+/// One boundary side of a leaf region: an authored edge of the leaf, walked
+/// by one face. `edge` is the support key; both faces of the edge produce
+/// their own side with the same geometry and the same break list.
+#[derive(Debug)]
+pub(super) struct Side {
+    pub(super) face: (usize, u32),
+    pub(super) edge: (usize, usize, usize),
+    pub(super) lo: usize,
+    pub(super) hi: usize,
+    pub(super) a: [f64; 2],
+    pub(super) b: [f64; 2],
+    pub(super) breaks: Vec<Break>,
+}
+
+/// One ordered point on a side: a support endpoint or an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Name {
+    /// An authored vertex (the entity's identity until the table unifies it).
+    Vertex { leaf: usize, vertex: usize },
+    /// A crossing, keyed by the unordered support pair and its canonical
+    /// position (the same key on both sides).
+    Crossing {
+        first: (usize, usize, usize),
+        second: (usize, usize, usize),
+        at: [u64; 2],
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Break {
+    /// The parameter along the side from `a` to `b`.
+    pub(super) t: f64,
+    pub(super) name: Name,
+}
+
+/// A cross-leaf event in the plane.
+#[derive(Clone, Debug)]
+pub(super) struct Event {
+    pub(super) point: [f64; 2],
+    pub(super) kind: EventKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum EventKind {
+    Crossing {
+        first: (usize, usize, usize),
+        second: (usize, usize, usize),
+    },
+    /// An endpoint on the other side (a T-junction), named by its vertex.
+    Touch,
+    /// A collinear stretch shared by two sides of different leaves.
+    Overlap {
+        first: (usize, usize, usize),
+        second: (usize, usize, usize),
+    },
+}
+
+/// Counts for one evaluation.
+#[derive(Debug, Default)]
+pub(super) struct Stats {
+    pub(super) groups: usize,
+    pub(super) refused_groups: usize,
+    pub(super) regions: usize,
+    pub(super) sides: usize,
+    pub(super) interior_edges: usize,
+    pub(super) crossings: usize,
+    pub(super) touches: usize,
+    pub(super) overlaps: usize,
+    pub(super) name_conflicts: usize,
+}
+
+impl Stats {
+    pub(super) fn line(&self) -> String {
+        format!(
+            "groups={} refused={} regions={} sides={} interior_edges={} crossings={} \
+             touches={} overlaps={} name_conflicts={}",
+            self.groups,
+            self.refused_groups,
+            self.regions,
+            self.sides,
+            self.interior_edges,
+            self.crossings,
+            self.touches,
+            self.overlaps,
+            self.name_conflicts
+        )
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Overlay {
+    pub(super) groups: Vec<Group>,
+    pub(super) stats: Stats,
+}
+
+/// Builds the plane support table of one evaluation.
+pub(super) fn build(leaves: &[LeafSolid]) -> Overlay {
+    let extent = model_extent(leaves);
+    let mut stats = Stats::default();
+    // Face -> plane, bucketed; a bucket is split by the exact-ish coplanarity
+    // test against its representative (one decision type, one tolerance).
+    let mut planes: Vec<((usize, u32), [f64; 3], f64)> = Vec::new();
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        for face_index in 0..leaf.boundary().faces().len() {
+            let key = (leaf_index, face_index as u32);
+            if let Some((normal, offset)) = face_plane(leaves, key, extent) {
+                planes.push((key, normal, offset));
+            }
+        }
+    }
+    let mut buckets: BTreeMap<[i64; 4], Vec<usize>> = BTreeMap::new();
+    for (index, (_, normal, offset)) in planes.iter().enumerate() {
+        let key = [
+            (normal[0] * 1.0e6).round() as i64,
+            (normal[1] * 1.0e6).round() as i64,
+            (normal[2] * 1.0e6).round() as i64,
+            (offset * 1.0e3).round() as i64,
+        ];
+        buckets.entry(key).or_default().push(index);
+    }
+    let mut groups: Vec<([f64; 3], Vec<(usize, u32)>)> = Vec::new();
+    for members in buckets.values() {
+        // Greedy: each member joins the first group whose representative plane
+        // it matches within the rounding band, else opens a new group.
+        let mut local: Vec<([f64; 3], f64, Vec<(usize, u32)>)> = Vec::new();
+        for &index in members {
+            let (key, normal, offset) = planes[index];
+            let mut placed = false;
+            for (other_normal, other_offset, faces) in local.iter_mut() {
+                let parallel = normal[0] * other_normal[0]
+                    + normal[1] * other_normal[1]
+                    + normal[2] * other_normal[2];
+                if parallel >= 1.0 - 1.0e-12 && (offset - *other_offset).abs() <= 1.0e-9 * extent {
+                    faces.push(key);
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                local.push((normal, offset, vec![key]));
+            }
+        }
+        for (normal, _, faces) in local {
+            if !faces.is_empty() {
+                groups.push((normal, faces));
+            }
+        }
+    }
+    stats.groups = groups.len();
+    let mut out = Vec::with_capacity(groups.len());
+    for (normal, faces) in groups {
+        let group = build_group(leaves, normal, &faces, &mut stats);
+        out.push(group);
+    }
+    Overlay { groups: out, stats }
+}
+
+/// One plane group: frame, regions, events, subdivisions.
+fn build_group(
+    leaves: &[LeafSolid],
+    normal: [f64; 3],
+    faces: &[(usize, u32)],
+    stats: &mut Stats,
+) -> Group {
+    let (origin, e1, e2) = frame(leaves, normal, faces);
+    let frame_of = |point: [f64; 3]| -> [f64; 2] {
+        let d = [
+            point[0] - origin[0],
+            point[1] - origin[1],
+            point[2] - origin[2],
+        ];
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        [dot(d, e1), dot(d, e2)]
+    };
+    // Edge -> faces of the group carrying it (per leaf: an authored edge
+    // belongs to one leaf; the leaf index is part of the key).
+    let mut edge_faces: BTreeMap<(usize, usize, usize), Vec<(usize, u32)>> = BTreeMap::new();
+    for &(leaf_index, face_index) in faces {
+        let Some(leaf) = leaves.get(leaf_index) else {
+            continue;
+        };
+        let Some(face) = leaf.boundary().faces().get(face_index as usize) else {
+            continue;
+        };
+        let loop_ = face.loop_();
+        let count = loop_.len();
+        for index in 0..count {
+            let a = loop_[index];
+            let b = loop_[(index + 1) % count];
+            let (lo, hi) = (a.min(b), a.max(b));
+            edge_faces
+                .entry((leaf_index, lo, hi))
+                .or_default()
+                .push((leaf_index, face_index));
+        }
+    }
+    // Union the faces of one leaf across their shared (interior) edges.
+    let mut parent: Vec<usize> = (0..faces.len()).collect();
+    let index_of: BTreeMap<(usize, u32), usize> = faces
+        .iter()
+        .enumerate()
+        .map(|(index, face)| (*face, index))
+        .collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for consumers in edge_faces.values() {
+        if consumers.len() != 2 || consumers[0].0 != consumers[1].0 {
+            continue;
+        }
+        let (Some(&a), Some(&b)) = (index_of.get(&consumers[0]), index_of.get(&consumers[1]))
+        else {
+            continue;
+        };
+        let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+        if ra != rb {
+            parent[ra] = rb;
+            stats.interior_edges += 1;
+        }
+    }
+    let mut components: BTreeMap<usize, Vec<(usize, u32)>> = BTreeMap::new();
+    for (index, &face) in faces.iter().enumerate() {
+        let owner = root(&mut parent, index);
+        components.entry(owner).or_default().push(face);
+    }
+    let mut refused: Option<Refusal> = None;
+    let mut regions = Vec::with_capacity(components.len());
+    for component in components.values() {
+        let leaf = component[0].0;
+        let mut sides = Vec::new();
+        for &(leaf_index, face_index) in component {
+            let key = (leaf_index, face_index);
+            let Some(leaf) = leaves.get(leaf_index) else {
+                continue;
+            };
+            let Some(face) = leaf.boundary().faces().get(face_index as usize) else {
+                continue;
+            };
+            let vertices = leaf.boundary().vertices();
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            for index in 0..count {
+                let a = loop_[index];
+                let b = loop_[(index + 1) % count];
+                let (lo, hi) = (a.min(b), a.max(b));
+                let consumers = edge_faces.get(&(leaf_index, lo, hi));
+                let boundary = consumers.map(|list| list.len()).unwrap_or(0) != 2;
+                if !boundary {
+                    continue;
+                }
+                let (Some(&pa), Some(&pb)) = (vertices.get(a), vertices.get(b)) else {
+                    continue;
+                };
+                match side_is_straight(leaves, key, face, lo, hi) {
+                    Some(true) => {}
+                    Some(false) => {
+                        refused.get_or_insert(Refusal::CurvedSide {
+                            leaf: leaf_index,
+                            face: face_index,
+                            lo,
+                            hi,
+                        });
+                    }
+                    None => {
+                        refused.get_or_insert(Refusal::UnmappedSide {
+                            leaf: leaf_index,
+                            face: face_index,
+                            lo,
+                            hi,
+                        });
+                    }
+                }
+                sides.push(Side {
+                    face: key,
+                    edge: (leaf_index, lo, hi),
+                    lo,
+                    hi,
+                    a: frame_of(pa),
+                    b: frame_of(pb),
+                    breaks: Vec::new(),
+                });
+            }
+        }
+        if sides.is_empty() {
+            continue;
+        }
+        regions.push(Region {
+            leaf,
+            faces: component.clone(),
+            sides,
+        });
+    }
+    stats.regions += regions.len();
+    stats.sides += regions
+        .iter()
+        .map(|region| region.sides.len())
+        .sum::<usize>();
+    let mut events = Vec::new();
+    if refused.is_none() {
+        resolve_events(&mut regions, &mut events, stats);
+    } else {
+        stats.refused_groups += 1;
+    }
+    Group {
+        origin,
+        e1,
+        e2,
+        regions,
+        events,
+        refused,
+    }
+}
+
+/// The frame of one group: origin at the first vertex, e1 along the longest
+/// distinct-vertex direction, e2 = n x e1.
+fn frame(
+    leaves: &[LeafSolid],
+    normal: [f64; 3],
+    faces: &[(usize, u32)],
+) -> ([f64; 3], [f64; 3], [f64; 3]) {
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    for &(leaf_index, face_index) in faces {
+        let Some(leaf) = leaves.get(leaf_index) else {
+            continue;
+        };
+        let vertices = leaf.boundary().vertices();
+        if let Some(face) = leaf.boundary().faces().get(face_index as usize) {
+            for &index in face.loop_() {
+                if let Some(&point) = vertices.get(index) {
+                    points.push(point);
+                }
+            }
+        }
+    }
+    let origin = points.first().copied().unwrap_or([0.0; 3]);
+    let mut best = ([1.0, 0.0, 0.0], 0.0f64);
+    for (i, a) in points.iter().enumerate() {
+        for b in points.iter().skip(i + 1) {
+            let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if length > best.1 {
+                best = (d, length);
+            }
+        }
+    }
+    let e1 = if best.1 > 0.0 {
+        [best.0[0] / best.1, best.0[1] / best.1, best.0[2] / best.1]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let e2 = [
+        normal[1] * e1[2] - normal[2] * e1[1],
+        normal[2] * e1[0] - normal[0] * e1[2],
+        normal[0] * e1[1] - normal[1] * e1[0],
+    ];
+    let length = (e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2]).sqrt();
+    let e2 = if length > 0.0 {
+        [e2[0] / length, e2[1] / length, e2[2] / length]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    (origin, e1, e2)
+}
+
+/// Whether one loop side is the admitted straight chord. `None` when the
+/// face has a net the restriction cannot be read from; `Some(false)` when the
+/// net restriction deviates from the chord (a curved span, stage 2).
+fn side_is_straight(
+    leaves: &[LeafSolid],
+    key: (usize, u32),
+    face: &super::nary::LeafFace,
+    lo: usize,
+    hi: usize,
+) -> Option<bool> {
+    let Some(net) = face.net() else {
+        return Some(true);
+    };
+    let loop_ = face.loop_();
+    let count = loop_.len();
+    let uvs = net.loop_uv();
+    if uvs.len() != count {
+        return None;
+    }
+    let index = (0..count).find(|&i| {
+        let (a, b) = (loop_[i], loop_[(i + 1) % count]);
+        (a == lo && b == hi) || (a == hi && b == lo)
+    })?;
+    let uv0 = uvs[index];
+    let uv1 = uvs[(index + 1) % count];
+    let vertices = leaves
+        .get(key.0)
+        .and_then(|leaf| leaf.boundary().vertices().get(lo));
+    let other = leaves
+        .get(key.0)
+        .and_then(|leaf| leaf.boundary().vertices().get(hi));
+    let (Some(&pa), Some(&pb)) = (vertices, other) else {
+        return None;
+    };
+    let chord = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+    for t in [0.25f64, 0.5, 0.75] {
+        let uv = [
+            uv0[0] + t * (uv1[0] - uv0[0]),
+            uv0[1] + t * (uv1[1] - uv0[1]),
+        ];
+        let Some(point) = eval_net(net, uv[0], uv[1]) else {
+            return None;
+        };
+        let expect = [
+            pa[0] + t * chord[0],
+            pa[1] + t * chord[1],
+            pa[2] + t * chord[2],
+        ];
+        let gap = ((point[0] - expect[0]).powi(2)
+            + (point[1] - expect[1]).powi(2)
+            + (point[2] - expect[2]).powi(2))
+        .sqrt();
+        if gap > SAME_POINT {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// Evaluates a single-span rational tensor-product net at (u, v). `None` for
+/// a malformed net or a non-unit knot span (never re-derived from samples).
+fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
+    let (du, dv) = net.degrees();
+    let unit = |degree: usize, knots: &[f64]| {
+        knots.len() == 2 * (degree + 1)
+            && knots[..=degree].iter().all(|knot| *knot == 0.0)
+            && knots[degree + 1..].iter().all(|knot| *knot == 1.0)
+    };
+    if !unit(du, net.knots_u()) || !unit(dv, net.knots_v()) {
+        return None;
+    }
+    let points = net.points();
+    let weights = net.weights();
+    let cu = du + 1;
+    let cv = dv + 1;
+    if points.len() != cu * cv || weights.len() != points.len() {
+        return None;
+    }
+    let homogeneous: Vec<[f64; 4]> = points
+        .iter()
+        .zip(weights.iter())
+        .map(|(point, weight)| {
+            [
+                point[0] * weight,
+                point[1] * weight,
+                point[2] * weight,
+                *weight,
+            ]
+        })
+        .collect();
+    // de Casteljau in u per v-row, then in v.
+    let mut rows: Vec<[f64; 4]> = Vec::with_capacity(cv);
+    for j in 0..cv {
+        let mut row: Vec<[f64; 4]> = (0..cu).map(|i| homogeneous[i + cu * j]).collect();
+        for level in (0..du).rev() {
+            for k in 0..=level {
+                for axis in 0..4 {
+                    row[k][axis] = (1.0 - u) * row[k][axis] + u * row[k + 1][axis];
+                }
+            }
+        }
+        rows.push(row[0]);
+    }
+    let mut column = rows;
+    for level in (0..dv).rev() {
+        for k in 0..=level {
+            for axis in 0..4 {
+                column[k][axis] = (1.0 - v) * column[k][axis] + v * column[k + 1][axis];
+            }
+        }
+    }
+    let result = column[0];
+    if !(result[3].abs() > 0.0) {
+        return None;
+    }
+    let point = [
+        result[0] / result[3],
+        result[1] / result[3],
+        result[2] / result[3],
+    ];
+    point.iter().all(|value| value.is_finite()).then_some(point)
+}
+
+/// Cross-leaf events and the one subdivision per support.
+fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut Stats) {
+    // (region index, side index) -> breaks to insert
+    let mut inserts: BTreeMap<(usize, usize), Vec<Break>> = BTreeMap::new();
+    // (region, side, end) -> shared endpoint name override
+    let mut endpoint_names: BTreeMap<(usize, usize, usize), Name> = BTreeMap::new();
+    for a_region in 0..regions.len() {
+        for b_region in a_region + 1..regions.len() {
+            if regions[a_region].leaf == regions[b_region].leaf {
+                continue;
+            }
+            for a_side in 0..regions[a_region].sides.len() {
+                for b_side in 0..regions[b_region].sides.len() {
+                    if !boxes_overlap(
+                        regions[a_region].sides[a_side].a,
+                        regions[a_region].sides[a_side].b,
+                        regions[b_region].sides[b_side].a,
+                        regions[b_region].sides[b_side].b,
+                    ) {
+                        continue;
+                    }
+                    classify_pair(
+                        a_region,
+                        a_side,
+                        b_region,
+                        b_side,
+                        regions,
+                        events,
+                        &mut inserts,
+                        &mut endpoint_names,
+                        stats,
+                    );
+                }
+            }
+        }
+    }
+    // Apply: endpoint names first (they can be overridden by a shared
+    // endpoint), then the inserted breaks, sorted along the side.
+    for (region_index, region) in regions.iter_mut().enumerate() {
+        for (side_index, side) in region.sides.iter_mut().enumerate() {
+            let key = (region_index, side_index);
+            let mut list: Vec<Break> =
+                vec![
+                    Break {
+                        t: 0.0,
+                        name: endpoint_names.get(&(key.0, key.1, 0)).copied().unwrap_or(
+                            Name::Vertex {
+                                leaf: side.face.0,
+                                vertex: side.lo,
+                            },
+                        ),
+                    },
+                    Break {
+                        t: 1.0,
+                        name: endpoint_names.get(&(key.0, key.1, 1)).copied().unwrap_or(
+                            Name::Vertex {
+                                leaf: side.face.0,
+                                vertex: side.hi,
+                            },
+                        ),
+                    },
+                ];
+            if let Some(extra) = inserts.get(&key) {
+                list.extend(extra.iter().copied());
+            }
+            list.sort_by(|left, right| left.t.total_cmp(&right.t).then(left.name.cmp(&right.name)));
+            let mut deduped: Vec<Break> = Vec::with_capacity(list.len());
+            for item in list {
+                if let Some(last) = deduped.last_mut() {
+                    if (last.t - item.t).abs() <= 1.0e-12 {
+                        if last.name != item.name {
+                            stats.name_conflicts += 1;
+                        }
+                        last.name = last.name.min(item.name);
+                        continue;
+                    }
+                }
+                deduped.push(item);
+            }
+            side.breaks = deduped;
+        }
+    }
+}
+
+/// Whether two side boxes overlap (with the rounding pad).
+fn boxes_overlap(a0: [f64; 2], a1: [f64; 2], b0: [f64; 2], b1: [f64; 2]) -> bool {
+    let (ax0, ax1) = (a0[0].min(a1[0]) - SAME_POINT, a0[0].max(a1[0]) + SAME_POINT);
+    let (ay0, ay1) = (a0[1].min(a1[1]) - SAME_POINT, a0[1].max(a1[1]) + SAME_POINT);
+    let (bx0, bx1) = (b0[0].min(b1[0]) - SAME_POINT, b0[0].max(b1[0]) + SAME_POINT);
+    let (by0, by1) = (b0[1].min(b1[1]) - SAME_POINT, b0[1].max(b1[1]) + SAME_POINT);
+    ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_pair(
+    a_region: usize,
+    a_side: usize,
+    b_region: usize,
+    b_side: usize,
+    regions: &[Region],
+    events: &mut Vec<Event>,
+    inserts: &mut BTreeMap<(usize, usize), Vec<Break>>,
+    endpoint_names: &mut BTreeMap<(usize, usize, usize), Name>,
+    stats: &mut Stats,
+) {
+    let a = &regions[a_region].sides[a_side];
+    let b = &regions[b_region].sides[b_side];
+    let r = [a.b[0] - a.a[0], a.b[1] - a.a[1]];
+    let s = [b.b[0] - b.a[0], b.b[1] - b.a[1]];
+    let r2 = r[0] * r[0] + r[1] * r[1];
+    let s2 = s[0] * s[0] + s[1] * s[1];
+    if !(r2 > 0.0) || !(s2 > 0.0) {
+        return;
+    }
+    let cross = |u: [f64; 2], v: [f64; 2]| u[0] * v[1] - u[1] * v[0];
+    let denom = cross(r, s);
+    let w = [b.a[0] - a.a[0], b.a[1] - a.a[1]];
+    let scale = r2.sqrt() * s2.sqrt();
+    if denom.abs() > 1.0e-12 * scale {
+        let t = cross(w, s) / denom;
+        let u = cross(w, r) / denom;
+        let at_end = |value: f64| value.abs() <= 1.0e-9 || (value - 1.0).abs() <= 1.0e-9;
+        if !(-1.0e-9..=1.0 + 1.0e-9).contains(&t) || !(-1.0e-9..=1.0 + 1.0e-9).contains(&u) {
+            return;
+        }
+        let t = t.clamp(0.0, 1.0);
+        let u = u.clamp(0.0, 1.0);
+        let pa = [a.a[0] + t * r[0], a.a[1] + t * r[1]];
+        let pb = [b.a[0] + u * s[0], b.a[1] + u * s[1]];
+        // One canonical point: the mean (both sides read the same bits).
+        let point = [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5];
+        let (ta, tb) = (at_end(t), at_end(u));
+        if !ta && !tb {
+            let name = Name::Crossing {
+                first: a.edge.min(b.edge),
+                second: a.edge.max(b.edge),
+                at: [point[0].to_bits(), point[1].to_bits()],
+            };
+            inserts
+                .entry((a_region, a_side))
+                .or_default()
+                .push(Break { t, name });
+            inserts
+                .entry((b_region, b_side))
+                .or_default()
+                .push(Break { t: u, name });
+            events.push(Event {
+                point,
+                kind: EventKind::Crossing {
+                    first: a.edge.min(b.edge),
+                    second: a.edge.max(b.edge),
+                },
+            });
+            stats.crossings += 1;
+        } else if ta && tb {
+            // Shared endpoint: one identity for both sides (stage 1: the
+            // lower vertex; the table unifies cross-leaf vertices later).
+            let a_name = Name::Vertex {
+                leaf: a.face.0,
+                vertex: if t <= 0.5 { a.lo } else { a.hi },
+            };
+            let b_name = Name::Vertex {
+                leaf: b.face.0,
+                vertex: if u <= 0.5 { b.lo } else { b.hi },
+            };
+            let name = a_name.min(b_name);
+            let a_end = usize::from(t > 0.5);
+            let b_end = usize::from(u > 0.5);
+            endpoint_names.insert((a_region, a_side, a_end), name);
+            endpoint_names.insert((b_region, b_side, b_end), name);
+            events.push(Event {
+                point,
+                kind: EventKind::Touch,
+            });
+            stats.touches += 1;
+        } else if ta {
+            let name = Name::Vertex {
+                leaf: a.face.0,
+                vertex: if t <= 0.5 { a.lo } else { a.hi },
+            };
+            inserts
+                .entry((b_region, b_side))
+                .or_default()
+                .push(Break { t: u, name });
+            events.push(Event {
+                point,
+                kind: EventKind::Touch,
+            });
+            stats.touches += 1;
+        } else {
+            let name = Name::Vertex {
+                leaf: b.face.0,
+                vertex: if u <= 0.5 { b.lo } else { b.hi },
+            };
+            inserts
+                .entry((a_region, a_side))
+                .or_default()
+                .push(Break { t, name });
+            events.push(Event {
+                point,
+                kind: EventKind::Touch,
+            });
+            stats.touches += 1;
+        }
+        return;
+    }
+    // Parallel: a collinear stretch is an overlap (and its ends are splits).
+    // The distance from B's start to A's line is cross(w, r) / |r|.
+    if cross(w, r).abs() > SAME_POINT * r2.sqrt() + 1.0e-12 {
+        return;
+    }
+    let project_a =
+        |point: [f64; 2]| -> f64 { ((point[0] - a.a[0]) * r[0] + (point[1] - a.a[1]) * r[1]) / r2 };
+    let project_b =
+        |point: [f64; 2]| -> f64 { ((point[0] - b.a[0]) * s[0] + (point[1] - b.a[1]) * s[1]) / s2 };
+    let b0 = project_a(b.a);
+    let b1 = project_a(b.b);
+    let u0 = project_b(a.a);
+    let u1 = project_b(a.b);
+    let (lo, hi) = (b0.min(b1).max(0.0), b0.max(b1).min(1.0));
+    let overlap = hi - lo;
+    if overlap < -1.0e-9 {
+        return;
+    }
+    // Endpoints shared within rounding take one identity on both sides.
+    let a_end = |which: usize| Name::Vertex {
+        leaf: a.face.0,
+        vertex: if which == 0 { a.lo } else { a.hi },
+    };
+    let b_end = |which: usize| Name::Vertex {
+        leaf: b.face.0,
+        vertex: if which == 0 { b.lo } else { b.hi },
+    };
+    let mut share = |a_end_index: usize, b_end_index: usize| {
+        let name = a_end(a_end_index).min(b_end(b_end_index));
+        for (region, side, end) in [
+            (a_region, a_side, a_end_index),
+            (b_region, b_side, b_end_index),
+        ] {
+            let entry = endpoint_names.entry((region, side, end)).or_insert(name);
+            *entry = (*entry).min(name);
+        }
+    };
+    if b0.abs() <= 1.0e-9 && u0.abs() <= 1.0e-9 {
+        share(0, 0);
+    }
+    if b1.abs() <= 1.0e-9 && (u0 - 1.0).abs() <= 1.0e-9 {
+        share(0, 1);
+    }
+    if (b0 - 1.0).abs() <= 1.0e-9 && u1.abs() <= 1.0e-9 {
+        share(1, 0);
+    }
+    if (b1 - 1.0).abs() <= 1.0e-9 && (u1 - 1.0).abs() <= 1.0e-9 {
+        share(1, 1);
+    }
+    if overlap <= 1.0e-9 {
+        // Collinear ends meeting at a point: already an endpoint of both.
+        events.push(Event {
+            point: [a.a[0] + lo * r[0], a.a[1] + lo * r[1]],
+            kind: EventKind::Touch,
+        });
+        stats.touches += 1;
+        return;
+    }
+    // The other side's endpoints that lie strictly inside this side split it.
+    for (t, which) in [(b0, 0usize), (b1, 1usize)] {
+        if t > 1.0e-9 && t < 1.0 - 1.0e-9 {
+            inserts.entry((a_region, a_side)).or_default().push(Break {
+                t,
+                name: b_end(which),
+            });
+        }
+    }
+    for (t, which) in [(u0, 0usize), (u1, 1usize)] {
+        if t > 1.0e-9 && t < 1.0 - 1.0e-9 {
+            inserts.entry((b_region, b_side)).or_default().push(Break {
+                t,
+                name: a_end(which),
+            });
+        }
+    }
+    let first = a.edge.min(b.edge);
+    let second = a.edge.max(b.edge);
+    let middle = 0.5 * (lo + hi);
+    events.push(Event {
+        point: [a.a[0] + middle * r[0], a.a[1] + middle * r[1]],
+        kind: EventKind::Overlap { first, second },
+    });
+    stats.overlaps += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafSolid};
+
+    /// An axis-aligned box leaf from two corners.
+    fn box_leaf(leaf: u64, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+        let corners = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let boundary = LeafBoundary::from_parts(
+            corners.to_vec(),
+            quads
+                .iter()
+                .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("the test box is closed and oriented");
+        LeafSolid::from_boundary(leaf, boundary)
+    }
+
+    /// Two partial-overlap squares in one plane: two crossings, one per pair.
+    #[test]
+    fn two_partial_squares_cross_twice() {
+        let leaves = vec![
+            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0]),
+            box_leaf(1, [1.0, 1.0, 1.0], [3.0, 3.0, 2.0]),
+        ];
+        let overlay = build(&leaves);
+        let group = overlay
+            .groups
+            .iter()
+            .find(|group| group.regions.len() == 2 && group.refused.is_none())
+            .expect("one two-leaf plane group");
+        assert_eq!(
+            group.events.len(),
+            2,
+            "two boundary crossings: {:?}",
+            group.events
+        );
+        assert_eq!(
+            group
+                .events
+                .iter()
+                .filter(|event| matches!(event.kind, EventKind::Crossing { .. }))
+                .count(),
+            2
+        );
+        let regions = &group.regions;
+        assert_eq!(regions.len(), 2);
+        // Each region's touched sides carry the other's endpoint or a crossing.
+        assert!(regions
+            .iter()
+            .any(|region| region.sides.iter().any(|side| side.breaks.len() > 2)));
+    }
+
+    /// An identical square: no crossings, the overlap is a stretch on every
+    /// side; the two regions agree on their four corner identities.
+    #[test]
+    fn identical_squares_share_corners() {
+        let leaves = vec![
+            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0]),
+            box_leaf(1, [0.0, 0.0, 1.0], [2.0, 2.0, 2.0]),
+        ];
+        let overlay = build(&leaves);
+        let group = overlay
+            .groups
+            .iter()
+            .find(|group| group.regions.len() == 2 && group.refused.is_none())
+            .expect("one two-leaf plane group");
+        assert_eq!(
+            group
+                .events
+                .iter()
+                .filter(|event| matches!(event.kind, EventKind::Touch))
+                .count(),
+            8,
+            "four shared corners, two perpendicular pairs each"
+        );
+        assert_eq!(
+            group
+                .events
+                .iter()
+                .filter(|event| matches!(event.kind, EventKind::Overlap { .. }))
+                .count(),
+            4,
+            "one overlap per side"
+        );
+        for region in &group.regions {
+            for side in &region.sides {
+                assert_eq!(side.breaks.len(), 2, "no interior split: {side:?}");
+            }
+        }
+    }
+
+    /// A nested square has no events and containment reads true.
+    #[test]
+    fn a_nested_square_is_inside_and_event_free() {
+        let leaves = vec![
+            box_leaf(0, [0.0, 0.0, 0.0], [4.0, 4.0, 1.0]),
+            box_leaf(1, [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]),
+        ];
+        let overlay = build(&leaves);
+        let group = overlay
+            .groups
+            .iter()
+            .find(|group| group.regions.len() == 2 && group.refused.is_none())
+            .expect("one two-leaf plane group");
+        assert!(group.events.is_empty(), "{:?}", group.events);
+        let outer = group
+            .regions
+            .iter()
+            .find(|region| region.faces.iter().any(|face| face.0 == 0))
+            .expect("the outer region");
+        let inner = group
+            .regions
+            .iter()
+            .find(|region| region.faces.iter().any(|face| face.0 == 1))
+            .expect("the inner region");
+        assert!(outer.contains(group.project([1.5, 1.5, 1.0])));
+        assert!(inner.contains(group.project([1.5, 1.5, 1.0])));
+        assert!(!inner.contains(group.project([0.5, 0.5, 1.0])));
+        assert!(!outer.contains(group.project([5.0, 5.0, 1.0])));
+    }
+
+    /// A T-junction: the neighbour's vertex splits this side at exactly one
+    /// point.
+    #[test]
+    fn a_t_junction_splits_the_hit_side() {
+        let leaves = vec![
+            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0]),
+            box_leaf(1, [1.0, 2.0, 1.0], [3.0, 3.0, 2.0]),
+        ];
+        let overlay = build(&leaves);
+        let group = overlay
+            .groups
+            .iter()
+            .find(|group| group.regions.len() == 2 && group.refused.is_none())
+            .expect("one two-leaf plane group");
+        let hit = group
+            .regions
+            .iter()
+            .flat_map(|region| region.sides.iter())
+            .filter(|side| side.breaks.len() > 2)
+            .count();
+        assert!(hit >= 1, "one side carries the T-junction: {:?}", group);
+    }
+}

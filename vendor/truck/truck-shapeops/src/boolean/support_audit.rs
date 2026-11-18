@@ -75,7 +75,7 @@ impl Report {
 
 /// The plane of a planar face: canonical-oriented normal and offset.
 /// `None` for a non-planar face or a degenerate loop.
-fn face_plane(leaves: &[LeafSolid], face: (usize, u32), extent: f64) -> Option<([f64; 3], f64)> {
+pub(super) fn face_plane(leaves: &[LeafSolid], face: (usize, u32), extent: f64) -> Option<([f64; 3], f64)> {
     let leaf = leaves.get(face.0)?;
     let vertices = leaf.boundary().vertices();
     let authored = leaf.boundary().faces().get(face.1 as usize)?;
@@ -150,7 +150,7 @@ fn interior(
 }
 
 /// The extent of every leaf vertex (the planarity test's scale).
-fn model_extent(leaves: &[LeafSolid]) -> f64 {
+pub(super) fn model_extent(leaves: &[LeafSolid]) -> f64 {
     let mut extent = 1.0f64;
     for leaf in leaves {
         for vertex in leaf.boundary().vertices() {
