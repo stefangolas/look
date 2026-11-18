@@ -15,6 +15,7 @@
 //! ```
 
 use std::collections::BTreeMap;
+use truck_epistemics::P2Grade;
 
 use super::coincidence::SAME_POINT;
 use super::float_cover::{distinct_arc_ends, seed_identities_with, SeedConformity};
@@ -43,6 +44,9 @@ pub(super) struct IdentityTable {
     /// lowest `(leaf, vertex)` member when classes are unioned (so a shared
     /// class names one point on every face), else its own point.
     pub(super) vertex_points: BTreeMap<(usize, usize), [f64; 3]>,
+    /// Grade of each reference's point identity: exact equality, or the
+    /// largest displacement to the representative anywhere in its class.
+    pub(super) vertex_grades: BTreeMap<(usize, usize), P2Grade>,
 }
 
 /// The first identity of the authored-vertex class sub-namespace (inside the
@@ -70,6 +74,7 @@ impl IdentityTable {
             &distinct_arc_ends(&trace.seeds, &trace.arcs),
         );
         let (vertex_ids, vertex_points) = authored_vertex_classes(leaves);
+        let vertex_grades = authored_vertex_grades(leaves, &vertex_ids, &vertex_points);
         IdentityTable {
             ids,
             models,
@@ -77,6 +82,7 @@ impl IdentityTable {
             members,
             vertex_ids,
             vertex_points,
+            vertex_grades,
         }
     }
 
@@ -134,13 +140,11 @@ pub(super) fn authored_vertex_classes(
     BTreeMap<(usize, usize), u64>,
     BTreeMap<(usize, usize), [f64; 3]>,
 ) {
-    // The S9a cross-leaf union is an experiment until R6 distinguishes a
-    // point contact from a cut contact: the union of two solids meeting at
-    // one corner names that corner one id, and the assembly's vertex-based
-    // component count then sees one open complex (synthetic grid `vv`). Off
-    // by default: every reference keeps its own leaf-local vertex id, which
-    // is exactly the pre-table behaviour.
-    authored_vertex_classes_with(leaves, std::env::var_os("LOOK_VERTEX_CLASSES").is_some())
+    // R6 validates each edge-connected shell, so point identity can be
+    // shared without conflating shells. Keep an explicit diagnostic OFF
+    // switch for comparisons with the pre-table path.
+    let union = std::env::var("LOOK_VERTEX_CLASSES").as_deref() != Ok("0");
+    authored_vertex_classes_with(leaves, union)
 }
 
 /// [`authored_vertex_classes`] with the union decision explicit (tests).
@@ -169,6 +173,7 @@ pub(super) fn authored_vertex_classes_with(
         return (ids, points);
     }
     let mut parent: Vec<usize> = (0..vertices.len()).collect();
+    let mut members: Vec<Vec<usize>> = (0..vertices.len()).map(|i| vec![i]).collect();
     fn root(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
             parent[i] = parent[parent[i]];
@@ -208,10 +213,31 @@ pub(super) fn authored_vertex_classes_with(
                             + (point[2] - q[2]).powi(2))
                         .sqrt();
                         if gap <= SAME_POINT {
-                            let (left, right) =
+                            let (mut left, mut right) =
                                 (root(&mut parent, index), root(&mut parent, other));
                             if left != right {
-                                parent[left] = right;
+                                // Pairwise proximity is not transitive. An
+                                // accepted class must retain every authored
+                                // leaf's distinct vertices and its full
+                                // diameter must fit the rounding band.
+                                let compatible = members[left].iter().all(|&a| {
+                                    members[right].iter().all(|&b| {
+                                        vertices[a].0 != vertices[b].0
+                                            && point_gap(vertices[a].2, vertices[b].2) <= SAME_POINT
+                                    })
+                                });
+                                if !compatible {
+                                    super::witness::event("identity", "vertex_class_union_refused"); // @witness(identity.vertex_class_union_refused)
+                                    continue;
+                                }
+                                // Keep the lowest reference as representative,
+                                // independent of the union tree's history.
+                                if right < left {
+                                    std::mem::swap(&mut left, &mut right);
+                                }
+                                parent[right] = left;
+                                let moved = std::mem::take(&mut members[right]);
+                                members[left].extend(moved);
                             }
                         }
                     }
@@ -250,6 +276,46 @@ pub(super) fn authored_vertex_classes_with(
         }
     }
     (ids, points)
+}
+
+fn point_gap(p: [f64; 3], q: [f64; 3]) -> f64 {
+    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+}
+
+fn authored_vertex_grades(
+    leaves: &[LeafSolid],
+    ids: &BTreeMap<(usize, usize), u64>,
+    points: &BTreeMap<(usize, usize), [f64; 3]>,
+) -> BTreeMap<(usize, usize), P2Grade> {
+    let mut max_gap: BTreeMap<u64, f64> = BTreeMap::new();
+    for (leaf, solid) in leaves.iter().enumerate() {
+        for (vertex, &point) in solid.boundary().vertices().iter().enumerate() {
+            let key = (leaf, vertex);
+            let representative = points[&key];
+            // hypot preserves tiny nonzero displacements: squaring first
+            // could underflow to zero and incorrectly report exact equality.
+            let gap = (point[0] - representative[0])
+                .hypot(point[1] - representative[1])
+                .hypot(point[2] - representative[2]);
+            let maximum = max_gap.entry(ids[&key]).or_default();
+            *maximum = maximum.max(gap);
+        }
+    }
+    for &eta in max_gap.values().filter(|&&eta| eta > 0.0) {
+        super::witness::margin("identity.authored_vertex_snap", eta, SAME_POINT);
+        // @margin(identity.authored_vertex_snap)
+    }
+    ids.iter()
+        .map(|(&key, id)| {
+            let eta = max_gap[id];
+            let grade = if eta == 0.0 {
+                P2Grade::Certified
+            } else {
+                P2Grade::Snapped { eta }
+            };
+            (key, grade)
+        })
+        .collect()
 }
 
 /// One arc on one face, as the invariant checker sees it.
@@ -430,5 +496,76 @@ mod tests {
         assert!(d < VERTEX_CLASS_BASE);
         assert_ne!(c, d);
         assert_ne!(c, a);
+    }
+
+    #[test]
+    fn vertex_classes_bound_the_whole_snap_not_only_neighbour_gaps() {
+        // Each neighbouring pair is within the rounding band; the ends of
+        // the three-leaf chain are not. Transitive union must not move the
+        // last vertex 1.5 * SAME_POINT to the first one's representative.
+        let leaves: Vec<_> = (0..3)
+            .map(|i| {
+                let x = i as f64 * 0.75 * SAME_POINT;
+                box_leaf(i, [x, 0.0, 0.0], [1.0 + x, 1.0, 1.0])
+            })
+            .collect();
+        let (ids, points) = authored_vertex_classes_with(&leaves, true);
+        for (leaf, solid) in leaves.iter().enumerate() {
+            for (vertex, p) in solid.boundary().vertices().iter().enumerate() {
+                let q = points[&(leaf, vertex)];
+                let gap =
+                    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
+                assert!(
+                    gap <= SAME_POINT,
+                    "class {:x} moves {gap}",
+                    ids[&(leaf, vertex)]
+                );
+            }
+        }
+        assert_ne!(ids[&(0, 0)], ids[&(2, 0)]);
+        let grades = authored_vertex_grades(&leaves, &ids, &points);
+        assert_eq!(ids[&(0, 0)], ids[&(1, 0)]);
+        assert_eq!(
+            grades[&(0, 0)],
+            P2Grade::Snapped {
+                eta: 0.75 * SAME_POINT
+            }
+        );
+        assert_eq!(grades[&(0, 0)], grades[&(1, 0)]);
+        assert_eq!(grades[&(2, 0)], P2Grade::Certified);
+        assert_eq!(
+            (ids, points),
+            authored_vertex_classes_with(&leaves, true),
+            "class partition and representative are deterministic"
+        );
+    }
+
+    #[test]
+    fn cross_leaf_vertex_classes_never_collapse_an_authored_edge() {
+        // The other leaf's corner is close to BOTH ends of a short edge.
+        // Pairwise cross-leaf checks alone would collapse the first leaf.
+        let leaves = vec![
+            box_leaf(0, [0.0; 3], [0.75 * SAME_POINT, 1.0, 1.0]),
+            box_leaf(1, [0.375 * SAME_POINT, 0.0, 0.0], [1.0; 3]),
+        ];
+        let ids = authored_vertex_identities(&leaves);
+        for (leaf, solid) in leaves.iter().enumerate() {
+            let unique: std::collections::BTreeSet<_> = (0..solid.boundary().vertices().len())
+                .map(|vertex| ids[&(leaf, vertex)])
+                .collect();
+            assert_eq!(unique.len(), solid.boundary().vertices().len());
+        }
+    }
+
+    #[test]
+    fn a_nonzero_vertex_snap_is_never_graded_as_exact() {
+        let leaves = vec![
+            box_leaf(0, [0.0; 3], [1.0; 3]),
+            box_leaf(1, [1.0e-200, 0.0, 0.0], [1.0; 3]),
+        ];
+        let (ids, points) = authored_vertex_classes_with(&leaves, true);
+        let grades = authored_vertex_grades(&leaves, &ids, &points);
+        assert_eq!(grades[&(0, 0)], P2Grade::Snapped { eta: 1.0e-200 });
+        assert_eq!(grades[&(1, 0)], grades[&(0, 0)]);
     }
 }

@@ -4686,8 +4686,19 @@ fn trace_face_arcs(
     let invariants = super::diag::on("LOOK_IDENTITY_INVARIANTS");
     if invariants {
         let (worst, over) = table.diameter_census(trace, tau_in);
+        let vertex_eta = table
+            .vertex_grades
+            .values()
+            .filter_map(|grade| {
+                if let P2Grade::Snapped { eta } = grade {
+                    Some(*eta)
+                } else {
+                    None
+                }
+            })
+            .fold(0.0_f64, f64::max);
         eprintln!(
-            "INVARIANTS K5 classes={} diameter_max={worst:.3e} over_tau={over}",
+            "INVARIANTS K5 classes={} diameter_max={worst:.3e} over_tau={over} vertex_snap_max={vertex_eta:.3e}",
             table.members.len()
         );
     }

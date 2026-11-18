@@ -104,15 +104,10 @@ pub mod float_cover;
 /// step by Newton onto both surfaces. The mesh SSI only seeds the arc.
 pub mod float_march;
 pub mod float_trace;
-mod identity_table;
-/// Proposition §10.5 step 1: one table of supports, their consumers and their
-/// ordered split lists (diagnostic; the per-plane overlay's reader).
-mod support_audit;
-/// Proposition §11: the plane support table (stage 1, straight spans).
-mod plane_overlay;
 pub mod geomap;
 /// GM-2B: the row-generic, layered geometry-map dump.
 pub mod geomap_rows;
+mod identity_table;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;
 /// RZ-12: R6 assemble stage (stub).
@@ -121,6 +116,8 @@ pub mod nassemble;
 pub mod nclassify;
 /// RZ-12: R3 split stage (stub).
 pub mod nsplit;
+/// Proposition §11: the plane support table (stage 1, straight spans).
+mod plane_overlay;
 /// PATHFIX-1: R3 face conservation (every authored face is a regular cell, a
 /// whole-face decision, or a named refusal).
 pub mod r3_conserve;
@@ -130,8 +127,12 @@ mod seed_float;
 mod seed_uv;
 /// RZ-23: the R5-select stage implementation (replaced RZ-12's NotBuilt stub).
 pub mod select;
+mod shell_contact;
 /// RIMBEAD-1: duplicate dangling-trace detection at the arrangement seam.
 pub mod sliver_cell;
+/// Proposition §10.5 step 1: one table of supports, their consumers and their
+/// ordered split lists (diagnostic; the per-plane overlay's reader).
+mod support_audit;
 /// RZ-56: the trace-topology face census instrument (theory §17, first
 /// measurable slice). Additive and diagnostic: it reads R2's landed
 /// `Contacts` and emits per-crossed-face records plus a deterministic

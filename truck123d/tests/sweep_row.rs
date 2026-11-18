@@ -160,6 +160,18 @@ fn vertex_touch_union_retains_two_closed_shells() {
 }
 
 #[test]
+fn edge_touch_union_retains_two_closed_shells() {
+    let tree = parse_fixture(&root().join("truck123d/tests/fixtures/edge_touch_union.tree.json"))
+        .expect("recorded full-edge-contact fixture");
+    let result = realize_tree(&tree).expect("two boxes may touch along an edge");
+    let measured =
+        measure(result.assembled().expect("assembled union")).expect("measurable boundary");
+    assert!((measured["faceted_volume"].as_f64().expect("volume") - 2000.0).abs() < 1e-9);
+    assert_eq!(measured["faces"], 12);
+    assert_eq!(measured["components"], 2);
+}
+
+#[test]
 #[ignore = "measurement tier: SWEEP-1 runs this per row through sweep_rows.py"]
 fn sweep_one_row() -> Result<(), String> {
     // Recorded part trees can nest hundreds of booleans: parse and realize on

@@ -622,7 +622,16 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         }
         flags
     };
-    let boundary = match LeafBoundary::from_parts(vertices.clone(), faces.clone()) {
+    let boundary = match LeafBoundary::from_parts(vertices.clone(), faces.clone()).or_else(|| {
+        let loops: Vec<_> = faces.iter().map(|(face, _)| face.as_slice()).collect();
+        let (points, separated) = super::shell_contact::separate(&vertices, &loops)?;
+        let separated = separated
+            .into_iter()
+            .zip(&faces)
+            .map(|(face, (_, carriers))| (face, carriers.clone()))
+            .collect();
+        LeafBoundary::from_parts(points, separated)
+    }) {
         Some(boundary) => boundary,
         None => {
             // Repair, only when assembly would otherwise refuse: an authored
@@ -1494,12 +1503,12 @@ mod tests {
     }
 
     #[test]
-    fn shell_decomposition_does_not_admit_open_or_overshared_edges() {
+    fn shell_decomposition_does_not_admit_open_or_overlapping_shells() {
         let kept = [FragmentDecision::Keep { flip: false }; 12];
-        let edge_touch = two_boxes([1.0, 1.0, 0.0], &[(2, 0), (6, 4)]);
+        let edge_touch = two_boxes([0.0; 3], &[(0, 0), (4, 4)]);
         assert!(
             nary_assemble(&edge_touch, &selected(&kept)).is_err(),
-            "four faces on one topological edge remain invalid"
+            "overlapping closed boxes cannot be separated to hide edge over-use"
         );
         let point_touch = two_boxes([1.0; 3], &[(6, 0)]);
         let mut open = kept;
@@ -1507,6 +1516,31 @@ mod tests {
         assert!(
             nary_assemble(&point_touch, &selected(&open)).is_err(),
             "a closed neighbour cannot hide an open shell"
+        );
+    }
+
+    #[test]
+    fn closed_boxes_touching_along_an_edge_keep_separate_shell_incidences() {
+        let fragments = two_boxes([1.0, 1.0, 0.0], &[(2, 0), (6, 4)]);
+        let kept = [FragmentDecision::Keep { flip: false }; 12];
+        let result =
+            nary_assemble(&fragments, &selected(&kept)).expect("line contact of closed shells");
+        let boundary = result.assembled().expect("assembled boxes");
+        assert_eq!(boundary.faces().len(), 12);
+        assert_eq!(
+            boundary.vertices().len(),
+            16,
+            "distinct incidences, unchanged coordinates"
+        );
+    }
+
+    #[test]
+    fn face_contact_with_both_internal_faces_kept_still_refuses() {
+        let fragments = two_boxes([1.0, 0.0, 0.0], &[(1, 0), (2, 3), (5, 4), (6, 7)]);
+        let kept = [FragmentDecision::Keep { flip: false }; 12];
+        assert!(
+            nary_assemble(&fragments, &selected(&kept)).is_err(),
+            "a face overlap is not a line contact; selection must remove the internal faces"
         );
     }
 
