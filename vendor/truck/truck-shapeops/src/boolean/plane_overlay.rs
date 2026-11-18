@@ -15,8 +15,9 @@
 //! the rational-span stage lands. This is deliberate: a wrong overlay is worse
 //! than a named refusal (design §11.8).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::identity_table::{CROSSING_CLASS_BASE, VERTEX_CLASS_BASE};
 use super::nary::{LeafSolid, RationalNet};
 use super::support_audit::{face_plane, model_extent};
 
@@ -116,8 +117,8 @@ pub(super) struct Side {
     pub(super) a: [f64; 2],
     pub(super) b: [f64; 2],
     pub(super) breaks: Vec<Break>,
-    /// The resolved class of each break, in order.
-    pub(super) classes: Vec<usize>,
+    /// The resolved class id of each break, in order.
+    pub(super) classes: Vec<u64>,
 }
 
 /// One ordered point on a side: a support endpoint or an event.
@@ -157,6 +158,7 @@ pub(super) enum Grade {
 /// event, after the S9a vertex union.
 #[derive(Clone, Debug)]
 pub(super) struct Class {
+    pub(super) id: u64,
     pub(super) point: [f64; 2],
     pub(super) grade: Grade,
     pub(super) members: Vec<Name>,
@@ -231,6 +233,15 @@ pub(super) struct Overlay {
 
 /// Builds the plane support table of one evaluation.
 pub(super) fn build(leaves: &[LeafSolid]) -> Overlay {
+    build_with(leaves, None)
+}
+
+/// Builds the table with the identity table's authored-vertex classes when
+/// given (the authority), else with the local S9a stand-in.
+pub(super) fn build_with(
+    leaves: &[LeafSolid],
+    vertex_ids: Option<&BTreeMap<(usize, usize), u64>>,
+) -> Overlay {
     let extent = model_extent(leaves);
     let mut stats = Stats::default();
     // Face -> plane, bucketed; a bucket is split by the exact-ish coplanarity
@@ -285,7 +296,7 @@ pub(super) fn build(leaves: &[LeafSolid]) -> Overlay {
     stats.groups = groups.len();
     let mut out = Vec::with_capacity(groups.len());
     for (normal, faces) in groups {
-        let group = build_group(leaves, normal, &faces, &mut stats);
+        let group = build_group(leaves, normal, &faces, &mut stats, vertex_ids);
         out.push(group);
     }
     Overlay { groups: out, stats }
@@ -297,6 +308,7 @@ fn build_group(
     normal: [f64; 3],
     faces: &[(usize, u32)],
     stats: &mut Stats,
+    vertex_ids: Option<&BTreeMap<(usize, usize), u64>>,
 ) -> Group {
     let (origin, e1, e2) = frame(leaves, normal, faces);
     let frame_of = |point: [f64; 3]| -> [f64; 2] {
@@ -445,7 +457,7 @@ fn build_group(
         stats.refused_groups += 1;
     }
     let (classes, coincident_pairs, coincident_disagree) = if refused.is_none() {
-        resolve_names(&mut regions, stats)
+        resolve_names(&mut regions, stats, vertex_ids)
     } else {
         (Vec::new(), 0, 0)
     };
@@ -927,14 +939,17 @@ fn classify_pair(
     stats.overlaps += 1;
 }
 
-/// Resolve every break name to one identity class. Coincident authored
-/// vertices of different leaves are one class within the rounding band (S9a,
-/// `Snapped(gap)`); a crossing is its own class (`FloatDecided`); one
-/// authored vertex is `Certified`. Then check the outline-agreement
-/// invariant: two sides of different leaves lying on one segment must carry
-/// the same class sequence. This is the local stand-in for the identity
-/// table; the table replaces it.
-fn resolve_names(regions: &mut [Region], stats: &mut Stats) -> (Vec<Class>, usize, usize) {
+/// Resolve every break name to one identity class id. With the identity
+/// table's authored-vertex classes (`vertex_ids`) the table decides the
+/// vertex classes; without it the local S9a union stands in. A crossing is
+/// its own class in [`CROSSING_CLASS_BASE`]. Then check the
+/// outline-agreement invariant: two sides of different leaves lying on one
+/// segment must carry the same class sequence.
+fn resolve_names(
+    regions: &mut [Region],
+    stats: &mut Stats,
+    vertex_ids: Option<&BTreeMap<(usize, usize), u64>>,
+) -> (Vec<Class>, usize, usize) {
     // Distinct names with one point each (the point on the side at the
     // break's parameter; a name recorded at two far points is a defect).
     let mut points: BTreeMap<Name, [f64; 2]> = BTreeMap::new();
@@ -961,116 +976,165 @@ fn resolve_names(regions: &mut [Region], stats: &mut Stats) -> (Vec<Class>, usiz
         }
     }
     let names: Vec<Name> = points.keys().copied().collect();
-    let mut parent: Vec<usize> = (0..names.len()).collect();
-    fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
+    let mut by_id: BTreeMap<u64, Vec<Name>> = BTreeMap::new();
+    if let Some(table) = vertex_ids {
+        for name in &names {
+            let id = match name {
+                Name::Vertex { leaf, vertex } => table
+                    .get(&(*leaf, *vertex))
+                    .copied()
+                    .unwrap_or(((*leaf as u64) << 32) | *vertex as u64),
+                Name::Crossing { .. } => crossing_id(*name),
+            };
+            by_id.entry(id).or_default().push(*name);
         }
-        i
-    }
-    // Union coincident authored vertices of different leaves (S9a).
-    let vertices: Vec<usize> = names
-        .iter()
-        .enumerate()
-        .filter_map(|(index, name)| matches!(name, Name::Vertex { .. }).then_some(index))
-        .collect();
-    let cell = SAME_POINT.max(1.0e-9);
-    let mut grid: BTreeMap<[i64; 2], Vec<usize>> = BTreeMap::new();
-    for &index in &vertices {
-        let point = points[&names[index]];
-        let key = [
-            (point[0] / cell).floor() as i64,
-            (point[1] / cell).floor() as i64,
-        ];
-        grid.entry(key).or_default().push(index);
-    }
-    for &index in &vertices {
-        let Name::Vertex { leaf, .. } = names[index] else {
-            continue;
-        };
-        let point = points[&names[index]];
-        let key = [
-            (point[0] / cell).floor() as i64,
-            (point[1] / cell).floor() as i64,
-        ];
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                let Some(list) = grid.get(&[key[0] + dx, key[1] + dy]) else {
-                    continue;
-                };
-                for &other in list {
-                    if other <= index {
-                        continue;
-                    }
-                    let Name::Vertex {
-                        leaf: other_leaf, ..
-                    } = names[other]
-                    else {
+    } else {
+        // The local stand-in for the table's S9a union.
+        let mut parent: Vec<usize> = (0..names.len()).collect();
+        fn root(parent: &mut [usize], mut i: usize) -> usize {
+            while parent[i] != i {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
+            }
+            i
+        }
+        let vertices: Vec<usize> = names
+            .iter()
+            .enumerate()
+            .filter_map(|(index, name)| matches!(name, Name::Vertex { .. }).then_some(index))
+            .collect();
+        let cell = SAME_POINT.max(1.0e-9);
+        let mut grid: BTreeMap<[i64; 2], Vec<usize>> = BTreeMap::new();
+        for &index in &vertices {
+            let point = points[&names[index]];
+            let key = [
+                (point[0] / cell).floor() as i64,
+                (point[1] / cell).floor() as i64,
+            ];
+            grid.entry(key).or_default().push(index);
+        }
+        for &index in &vertices {
+            let Name::Vertex { leaf, .. } = names[index] else {
+                continue;
+            };
+            let point = points[&names[index]];
+            let key = [
+                (point[0] / cell).floor() as i64,
+                (point[1] / cell).floor() as i64,
+            ];
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    let Some(list) = grid.get(&[key[0] + dx, key[1] + dy]) else {
                         continue;
                     };
-                    if other_leaf == leaf {
-                        continue;
-                    }
-                    let gap = {
-                        let q = points[&names[other]];
-                        ((point[0] - q[0]).powi(2) + (point[1] - q[1]).powi(2)).sqrt()
-                    };
-                    if gap <= SAME_POINT {
-                        let (left, right) = (root(&mut parent, index), root(&mut parent, other));
-                        if left != right {
-                            parent[left] = right;
+                    for &other in list {
+                        if other <= index {
+                            continue;
+                        }
+                        let Name::Vertex {
+                            leaf: other_leaf, ..
+                        } = names[other]
+                        else {
+                            continue;
+                        };
+                        if other_leaf == leaf {
+                            continue;
+                        }
+                        let gap = {
+                            let q = points[&names[other]];
+                            ((point[0] - q[0]).powi(2) + (point[1] - q[1]).powi(2)).sqrt()
+                        };
+                        if gap <= SAME_POINT {
+                            let (left, right) =
+                                (root(&mut parent, index), root(&mut parent, other));
+                            if left != right {
+                                parent[left] = right;
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    // Classes in name order; the grade from the class's own members.
-    let mut class_of_root: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut class_of_name: BTreeMap<Name, usize> = BTreeMap::new();
-    let mut classes: Vec<Class> = Vec::new();
-    for (index, name) in names.iter().enumerate() {
-        let owner = root(&mut parent, index);
-        let id = *class_of_root.entry(owner).or_insert_with(|| {
-            classes.push(Class {
-                point: points[name],
-                grade: Grade::Certified,
-                members: Vec::new(),
-            });
-            classes.len() - 1
-        });
-        classes[id].members.push(*name);
-        class_of_name.insert(*name, id);
-    }
-    for class in classes.iter_mut() {
-        if class.members.len() < 2 {
-            class.grade = match class.members[0] {
-                Name::Crossing { .. } => Grade::FloatDecided,
-                Name::Vertex { .. } => Grade::Certified,
+        let mut roots: BTreeMap<usize, (usize, Vec<Name>)> = BTreeMap::new();
+        for (index, name) in names.iter().enumerate() {
+            let owner = root(&mut parent, index);
+            let entry = roots.entry(owner).or_insert((index, Vec::new()));
+            entry.1.push(*name);
+        }
+        let mut ordered: Vec<(usize, Vec<Name>)> = roots.into_values().collect();
+        ordered.sort_by_key(|(first, _)| *first);
+        let mut shared_ordinal = 0u64;
+        for (_, members) in ordered {
+            let all_vertices = members
+                .iter()
+                .all(|name| matches!(name, Name::Vertex { .. }));
+            let leaves: BTreeSet<usize> = members
+                .iter()
+                .filter_map(|name| match name {
+                    Name::Vertex { leaf, .. } => Some(*leaf),
+                    Name::Crossing { .. } => None,
+                })
+                .collect();
+            let id = if !all_vertices {
+                let crossing = members
+                    .iter()
+                    .find(|name| matches!(name, Name::Crossing { .. }))
+                    .copied()
+                    .unwrap_or(members[0]);
+                crossing_id(crossing)
+            } else if leaves.len() <= 1 {
+                let Name::Vertex { leaf, vertex } = members[0] else {
+                    continue;
+                };
+                ((leaf as u64) << 32) | vertex as u64
+            } else {
+                let id = VERTEX_CLASS_BASE | shared_ordinal;
+                shared_ordinal += 1;
+                id
             };
-            continue;
-        }
-        let crossing = class
-            .members
-            .iter()
-            .any(|name| matches!(name, Name::Crossing { .. }));
-        if crossing {
-            class.grade = Grade::FloatDecided;
-            continue;
-        }
-        let mut gap = 0.0f64;
-        for (i, a) in class.members.iter().enumerate() {
-            for b in class.members.iter().skip(i + 1) {
-                let (p, q) = (points[a], points[b]);
-                gap = gap.max(((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt());
+            for name in members {
+                by_id.entry(id).or_default().push(name);
             }
         }
-        class.grade = if gap > 0.0 {
-            Grade::Snapped(gap)
-        } else {
+    }
+    // One Class per id; the grade from the class's own members.
+    let mut class_of_name: BTreeMap<Name, u64> = BTreeMap::new();
+    let mut classes: Vec<Class> = Vec::new();
+    for (id, members) in &by_id {
+        let point = points[&members[0]];
+        let crossing = members
+            .iter()
+            .any(|name| matches!(name, Name::Crossing { .. }));
+        let leaves: BTreeSet<usize> = members
+            .iter()
+            .filter_map(|name| match name {
+                Name::Vertex { leaf, .. } => Some(*leaf),
+                Name::Crossing { .. } => None,
+            })
+            .collect();
+        let grade = if crossing {
+            Grade::FloatDecided
+        } else if leaves.len() <= 1 {
             Grade::Certified
+        } else {
+            let mut gap = 0.0f64;
+            for (i, a) in members.iter().enumerate() {
+                for b in members.iter().skip(i + 1) {
+                    let (p, q) = (points[a], points[b]);
+                    gap = gap.max(((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt());
+                }
+            }
+            Grade::Snapped(gap)
         };
+        for name in members {
+            class_of_name.insert(*name, *id);
+        }
+        classes.push(Class {
+            id: *id,
+            point,
+            grade,
+            members: members.clone(),
+        });
     }
     for region in regions.iter_mut() {
         for side in region.sides.iter_mut() {
@@ -1127,6 +1191,29 @@ fn resolve_names(regions: &mut [Region], stats: &mut Stats) -> (Vec<Class>, usiz
     (classes, pairs, disagree)
 }
 
+/// The deterministic shared id of one overlay crossing.
+fn crossing_id(name: Name) -> u64 {
+    let Name::Crossing { first, second, at } = name else {
+        return 0;
+    };
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for value in [
+        first.0 as u64,
+        first.1 as u64,
+        first.2 as u64,
+        second.0 as u64,
+        second.1 as u64,
+        second.2 as u64,
+        at[0],
+        at[1],
+    ] {
+        for byte in value.to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    CROSSING_CLASS_BASE | (hash & 0x00ff_ffff_ffff_ffff)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1243,6 +1330,27 @@ mod tests {
         assert_eq!(
             group.coincident_disagree, 0,
             "the two outlines carry one class sequence"
+        );
+        // With the identity table's authored-vertex classes the same outline
+        // holds, and every coincident corner is one shared class.
+        let vertex_ids = crate::boolean::identity_table::authored_vertex_identities(&leaves);
+        let with_table = build_with(&leaves, Some(&vertex_ids));
+        let group = with_table
+            .groups
+            .iter()
+            .find(|group| group.regions.len() == 2 && group.refused.is_none())
+            .expect("one two-leaf plane group with the table");
+        assert_eq!(group.coincident_pairs, 4);
+        assert_eq!(group.coincident_disagree, 0);
+        // The corner references the table put in one cross-leaf class carry
+        // its shared id (the endpoint override may leave only one reference
+        // in this group, so the class is found by its id, not its size).
+        assert!(
+            group
+                .classes
+                .iter()
+                .any(|class| class.id >= crate::boolean::identity_table::VERTEX_CLASS_BASE),
+            "the table's shared id is used"
         );
     }
 

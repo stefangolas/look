@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+use super::coincidence::SAME_POINT;
 use super::float_cover::{distinct_arc_ends, seed_identities_with, SeedConformity};
 use super::float_trace::{SeedId, TraceOutcome};
 use super::nary::LeafSolid;
@@ -33,7 +34,19 @@ pub(super) struct IdentityTable {
     pub(super) rep_of: BTreeMap<SeedId, usize>,
     /// Members (seed indices) of each class, keyed by representative.
     pub(super) members: BTreeMap<usize, Vec<usize>>,
+    /// @rep(entity=V, form=identity, role=authoritative)
+    /// Authored-vertex classes (S9a): one id per vertex; coincident vertices
+    /// of different leaves share one id.
+    pub(super) vertex_ids: BTreeMap<(usize, usize), u64>,
 }
+
+/// The first identity of the authored-vertex class sub-namespace (inside the
+/// shared range, above the fallback points and disjoint from the seed, arc
+/// and triple ranges, so no pass mistakes a vertex class for one of those).
+pub(super) const VERTEX_CLASS_BASE: u64 = 0x7480_0000_0000_0000;
+
+/// The first identity of the overlay-crossing sub-namespace (same rules).
+pub(super) const CROSSING_CLASS_BASE: u64 = 0x7500_0000_0000_0000;
 
 impl IdentityTable {
     /// Builds the table for one trace. Every caller of the cover builds it
@@ -51,11 +64,13 @@ impl IdentityTable {
             Some(leaves),
             &distinct_arc_ends(&trace.seeds, &trace.arcs),
         );
+        let vertex_ids = authored_vertex_identities(leaves);
         IdentityTable {
             ids,
             models,
             rep_of,
             members,
+            vertex_ids,
         }
     }
 
@@ -86,6 +101,101 @@ impl IdentityTable {
         }
         (worst, over)
     }
+}
+
+/// @rep(entity=V, form=identity, role=authoritative)
+/// The authored-vertex classes of one evaluation (S9a): every vertex of every
+/// leaf is a reference; coincident vertices of DIFFERENT leaves are one class
+/// within the rounding band. A vertex alone in its class keeps a leaf-local id
+/// `(leaf << 32) | vertex`; a shared class takes [`VERTEX_CLASS_BASE`] plus its
+/// ordinal in (leaf, vertex) order. The table gives one answer per vertex, so
+/// no later pass decides authored-vertex coincidence by distance.
+pub(super) fn authored_vertex_identities(leaves: &[LeafSolid]) -> BTreeMap<(usize, usize), u64> {
+    let mut vertices: Vec<(usize, usize, [f64; 3])> = Vec::new();
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        for (vertex, point) in leaf.boundary().vertices().iter().enumerate() {
+            vertices.push((leaf_index, vertex, *point));
+        }
+    }
+    let mut parent: Vec<usize> = (0..vertices.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let cell = SAME_POINT.max(1.0e-9);
+    let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+    for (index, (_, _, point)) in vertices.iter().enumerate() {
+        let key = [
+            (point[0] / cell).floor() as i64,
+            (point[1] / cell).floor() as i64,
+            (point[2] / cell).floor() as i64,
+        ];
+        grid.entry(key).or_default().push(index);
+    }
+    for (index, (leaf, _, point)) in vertices.iter().enumerate() {
+        let key = [
+            (point[0] / cell).floor() as i64,
+            (point[1] / cell).floor() as i64,
+            (point[2] / cell).floor() as i64,
+        ];
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(list) = grid.get(&[key[0] + dx, key[1] + dy, key[2] + dz]) else {
+                        continue;
+                    };
+                    for &other in list {
+                        if other <= index || vertices[other].0 == *leaf {
+                            continue;
+                        }
+                        let q = vertices[other].2;
+                        let gap = ((point[0] - q[0]).powi(2)
+                            + (point[1] - q[1]).powi(2)
+                            + (point[2] - q[2]).powi(2))
+                        .sqrt();
+                        if gap <= SAME_POINT {
+                            let (left, right) =
+                                (root(&mut parent, index), root(&mut parent, other));
+                            if left != right {
+                                parent[left] = right;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut classes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for index in 0..vertices.len() {
+        let owner = root(&mut parent, index);
+        classes.entry(owner).or_default().push(index);
+    }
+    // Members are pushed in index order; sort classes by their first member
+    // for a deterministic shared-id ordinal.
+    let mut ordered: Vec<Vec<usize>> = classes.into_values().collect();
+    ordered.sort_by_key(|members| members[0]);
+    let mut ids = BTreeMap::new();
+    let mut shared_ordinal = 0u64;
+    for members in ordered {
+        let leaves: std::collections::BTreeSet<usize> =
+            members.iter().map(|&index| vertices[index].0).collect();
+        let id = if leaves.len() > 1 {
+            let id = VERTEX_CLASS_BASE | shared_ordinal;
+            shared_ordinal += 1;
+            id
+        } else {
+            let (leaf, vertex, _) = vertices[members[0]];
+            ((leaf as u64) << 32) | vertex as u64
+        };
+        for &index in &members {
+            let (leaf, vertex, _) = vertices[index];
+            ids.insert((leaf, vertex), id);
+        }
+    }
+    ids
 }
 
 /// One arc on one face, as the invariant checker sees it.
@@ -207,4 +317,64 @@ pub(super) fn check_invariants<'a>(
         }
     }
     counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafSolid};
+
+    fn box_leaf(leaf: u64, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+        let corners = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let boundary = LeafBoundary::from_parts(
+            corners.to_vec(),
+            quads
+                .iter()
+                .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("the test box is closed and oriented");
+        LeafSolid::from_boundary(leaf, boundary)
+    }
+
+    /// Two boxes sharing one corner: that corner is one class in the shared
+    /// namespace; every other vertex keeps its leaf-local id.
+    #[test]
+    fn coincident_corners_of_two_leaves_share_one_class() {
+        let leaves = vec![
+            box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            box_leaf(1, [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]),
+        ];
+        let ids = authored_vertex_identities(&leaves);
+        let a = ids[&(0, 6)]; // (1, 1, 1)
+        let b = ids[&(1, 0)]; // (1, 1, 1)
+        assert_eq!(a, b);
+        assert!(
+            a >= VERTEX_CLASS_BASE,
+            "the shared corner takes a shared id"
+        );
+        let c = ids[&(0, 0)]; // (0, 0, 0)
+        let d = ids[&(1, 7)]; // (1, 2, 2)
+        assert!(c < VERTEX_CLASS_BASE);
+        assert!(d < VERTEX_CLASS_BASE);
+        assert_ne!(c, d);
+        assert_ne!(c, a);
+    }
 }

@@ -4829,7 +4829,7 @@ fn trace_face_arcs(
         eprintln!("INVARIANTS K6S {}", report.line());
     }
     if super::diag::on("LOOK_PLANE_OVERLAY") {
-        let overlay = super::plane_overlay::build(leaves);
+        let overlay = super::plane_overlay::build_with(leaves, Some(&table.vertex_ids));
         eprintln!("INVARIANTS PLANE_OVERLAY {}", overlay.stats.line());
         for (index, group) in overlay.groups.iter().enumerate() {
             if let Some(refusal) = &group.refused {
