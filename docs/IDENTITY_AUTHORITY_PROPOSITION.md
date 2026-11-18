@@ -536,3 +536,314 @@ subdivision. Still excluded:
      diagonally), whose outline must be identical on both;
    - then power_unit m003 and drivetrain m031;
    - then the full sweep and guard.
+
+---
+
+## 11. Design: the per-plane overlay, 2026-11-18
+
+This is a design, written before code, and checked against the known-answer
+grids of §11.9 on paper. It supplies §10's authority for one support family:
+planar faces whose planes coincide. It replaces the pairwise
+`coplanar_imprint` (`float_cover.rs:6527`), its dry run (`:3325`), the
+in-plane-crossing ids of patches v6-v10, and the sampled band in the
+coincident classification rule. The open question left by the 2026-11-18
+handoff was "the overlay needs curve-curve arrangement, or must use the
+traced curves as its edges"; §11.3 answers it (neither: the admitted leaf
+already carries exact rational net restrictions, §11.3).
+
+### 11.1 The fact that is decided five times today
+
+For one coplanar pair of faces, the same fact - which stretch of one face's
+boundary bounds the overlap, and where that stretch is split - is decided by
+five producers with different inputs (all at 521c20bc):
+
+| # | producer | input | decided as |
+|---|---|---|---|
+| 1 | trace drop (`on_own_edge`, `covered`, float_cover.rs:3313-3364) | face adjacency tags + the imprint dry run | "this arc is the face's own edge" |
+| 2 | imprint dry run (`coplanar_imprint(..., None, ...)`) | seeds + straight chords | which pair (H, G) will resolve |
+| 3 | real imprint (`coplanar_imprint(..., Some(out), ...)`) | convex host polygon + guest **chords** | all-or-nothing per footprint |
+| 4 | naming (seeds, the table, v6 in-plane crossings, affine-chart ends) | seeds, edge-pair hashes | the id of each end |
+| 5 | classification (`nclassify::exact_coincident_leaves` + sampled band) | fragment samples | the coincident leaf set |
+
+Each is locally reasonable; they disagree at the margins. Measured symptoms:
+power_unit m003's overlap outline is subdivided differently on the two faces
+(`seed0 -> 0x7c816..` vs `seed0 -> 0x8c`); drivetrain m001's crossing sits
+3.9e-4mm from a seed class whose edge pair differs; corner_fl m009 flipped
+build/refuse three times as one of the five changed; the fan-capped grid
+members refuse at d=0 because a fan diagonal crosses in-plane where no
+transverse edge pierces.
+
+The cause is structural: five deciders, five tolerances, no shared object.
+
+### 11.2 The unit: a plane group and a leaf region
+
+**Plane group.** All faces of all leaves whose charts are planar and whose
+planes coincide. Membership: exact `orient3d` on every vertex of both faces
+(`truck_certified::formal::implicit`) where the input is exact; otherwise the
+existing planarity test (normals to 1e-12, offsets to 1e-9 of the extent),
+recorded as `Snapped(offset)`; a group whose faces disagree above the
+rounding band (`SAME_POINT_ACROSS_LEAVES` = 1e-6mm) is refused with both
+faces named. Unlike `coplanar_face_pairs`, no face needs to be convex and no
+axis-aligned box overlap is required beyond the screening of §11.4.
+
+**Leaf region.** For each leaf, the faces of the group are pieces of one
+planar region: their union in the plane. Its boundary consists of the loop
+sides shared with a face of the *same leaf that is not in the group*, plus
+open leaf boundaries. A side shared by two in-group faces of the same leaf is
+INTERIOR and is dissolved. This is the point the pairwise imprint misses:
+today every authored edge is a candidate guest edge, so fan diagonals
+(interior to the cap region) are imprinted as chords and their in-plane
+crossings have no seed. A leaf may contribute several regions (disjoint
+pieces) and each may have holes (e.g. an annular cap); each component is
+oriented by the leaf's outward normal.
+
+**Support key.** An authored edge `(leaf, lo, hi)`, sorted. It is one support
+whether one or many faces of the leaf carry it, and whichever faces of other
+leaves need it. The support's curve is the same curve everywhere (§11.3).
+
+### 11.3 Boundary curves: exact, curved, and from the admitted leaf
+
+The admitted leaf representation carries, per face, an optional rational
+tensor-product net (`LeafFace::net`) and the chart parameter of each loop
+corner (`loop_uv`). A loop side's curve is the face's surface restricted to
+the uv segment between its two loop corners:
+
+- a face with a net: the exact rational restriction. Restricting a
+  tensor-product Bernstein form to a straight uv line is exact de Casteljau
+  reduction, giving a univariate rational Bernstein curve (numerator degrees
+  `du + dv`). This covers the loft caps (`cap_chart::triangle_chart`, which
+  reproduces the authored edge curve on each of the three sides) and the
+  ruled bands (`band_net`);
+- a face without a net whose side carriers are `Line`: the straight chord
+  (the admitted faceted geometry; a revolved 32-gon's sides are chords by
+  admission, whatever the carrier tag says);
+- a face without a net and a `Spline`/`Circle` side: the leaf is already
+  refused at R2 by D9 (`first_uncarried_spline_cell`); the overlay refuses
+  the group with the side named rather than re-deriving geometry from
+  samples.
+
+**The frame.** Pick one canonical 2D frame per group: origin `o` = the first
+authored vertex in `(leaf, face, vertex)` order; `e1` = the longest boundary
+direction from `o`; `e2 = n x e1`; the map `p -> ((p-o).e1, (p-o).e2)` is
+affine, so it commutes with the Bernstein basis and preserves exactness. Every
+side curve becomes a 2D rational Bernstein span. Where the group is `Snapped`,
+the normal-coordinate residual of each control point is recorded, not
+dropped silently.
+
+For a shared authored edge the two incident faces' restrictions are the same
+authored segment net by construction (cap and band both derive from the same
+`SegmentNet`, loft_nets.rs; a lathe side is a chord on both). The overlay
+checks the two consumers' controls agree within the rounding band and refuses
+the group (naming both faces) if they do not: a leaf defect is never averaged
+away.
+
+**Answer to the open question.** The traced polylines are not used. On a
+coplanar pair the tracer produces nothing (float_trace.rs:407 `coplanar_planar`
+returns "nothing to trace"), and the traced copies on other pairs carry march
+error; the 7um chord-vs-trace disagreement of corner_fl m009 is exactly that.
+The overlay arranges the admitted boundary curves themselves, which are
+exact where the leaf is exact. A generic curve-curve arrangement is still
+required (§11.4), but over curve kinds the leaf already admits: rational
+Bernstein spans, not arbitrary point clouds.
+
+### 11.4 Events
+
+An event is a point where two side curves of different leaves' region
+boundaries meet (cross, touch, or become one). Same-leaf events are not
+crossings: same-leaf sides either bound one region (no event) or are the
+region boundary's own corners (already authored vertices).
+
+**Screen.** Per-span 2D control boxes (outward-rounded, positive weights);
+overlapping boxes, bucketed, form candidate pairs. A pad of the rounding band
+is added so a touch is seen.
+
+**Solve.** In the frame, `c1(t) = c2(s)`:
+
+- line x line: exact 2x2 cross products in expansion arithmetic; the sign and
+  equality are `Certified`;
+- line x conic, conic x conic: closed-form quadratic in the frame
+  (`Snapped(residual)`);
+- line x spline, conic x spline, spline x spline: de Casteljau subdivision of
+  both curves with interval control boxes to isolate, then Newton on the 2D
+  system from the box centre. Accept when the residual is at most 1e-9 of the
+  span scale and the boxes stay isolated; otherwise `Unresolved`. The
+  subdivision/Krawczyk discipline is the one the rational carrier already
+  uses (carrier_bspline.rs); no new certified mathematics.
+- **Overlap.** Two distinct curves that stay within `COPLANAR_RUN_RATIO` of
+  each other over a stretch (collinear sides, coaxial rims seen as facets,
+  coincident spans) are detected by recursive midpoint comparison; the
+  stretch's ends are events (one curve leaves the other). Overlap ends that
+  are authored vertices are exact; otherwise they are crossings or T-junction
+  ends and are named as below.
+- **Touch.** A tangential meeting is a box pair that collapses to one point;
+  it is recorded as a touch (one vertex), never as an interval.
+
+**Dedup.** Events within the rounding band are one vertex; the refinement
+keeps the highest grade. Table classes take precedence (§11.5).
+
+### 11.5 Naming
+
+One id per overlay vertex, resolved in this order:
+
+1. an authored vertex it equals exactly (Certified);
+2. a class of the identity table within `SAME_POINT_ACROSS_LEAVES`
+   (S9a union, `Snapped` with the gap recorded); lookup is by *class*
+   (position bucket + incidence), not by the producing edge pair, so the
+   drivetrain m001 case - one point reached through two edge pairs - lands in
+   one class;
+3. a new in-plane crossing in the table builder, keyed by the unordered pair
+   of support keys plus the crossing's ordinal along the lower-key support
+   (sorted by canonical parameter), with the canonical coordinate computed
+   once here. Multiplicity is part of the key, so two spans that cross twice
+   give two vertices;
+4. for a T-junction (one support's authored endpoint in another span's
+   interior), that endpoint's own identity (1 or 2).
+
+Two *different* table classes within the band at one event are an ambiguous
+identity: the group is refused with both classes and the event named. No
+silent merge (P8b).
+
+The uv position of a vertex on each consumer face is derived once from its
+canonical coordinate (inverse of the face's chart); the residual is recorded
+(R1 of §9). Every producer that previously minted its own crossing id
+(v6-v10's edge-pair hash) reads this vertex instead.
+
+### 11.6 Subdivision, consumption, freeze
+
+**Order.** Phase A (after R2 seeds, before trace): build the group, events,
+vertices. Phase B (after trace, edge chords and spikes, before the
+arrangement): impose the subdivisions, then freeze.
+
+**Subdivision.** For each support, the ordered list of vertices on it:
+endpoints plus events, sorted by the curve parameter of the canonical
+coordinate (Newton inversion, residual recorded; a non-monotone list is a
+refusal, not a sort). For each side curve of a face in the group, the list is
+the stretch of its support's list it covers.
+
+**Consumers.** All five deciders of §11.1 read the one object:
+
+1. **Border.** Every face carrying the support - in the group or not (the
+   loft band across a cap rim) - splits that loop side at the support's list
+   (its own uv for each vertex). This generalizes `share_edge_splits` from
+   seed splits to all supports and is what keeps the non-planar neighbour
+   paired.
+2. **Imprint.** For each ordered pair of faces (H, G) in the group of
+   different leaves, each stretch of G's region boundary inside H's region
+   becomes a cut on H, as the exact curve restriction, from vertex to vertex
+   (not a chord). Both faces of a shared outline therefore consume the same
+   vertex sequence; the m003 outline has one subdivision by construction.
+3. **Trace drop.** `covered(host, partner)` reads the support index: an arc
+   on the host whose curve is a support of the host's plane group, owned by
+   the imprint from a coplanar neighbour, is dropped. One rule, no dry run.
+4. **Trace endpoints at the plane.** An arc that ends on a support at an
+   overlay event takes that event's identity. This is where m017's
+   "no seed on the coplanar cap" ends and where gridcaps3's B|C trace meets
+   three coplanar caps: the meeting point is the in-plane crossing of the two
+   cap outlines, named once.
+5. **Classification.** See §11.7.
+
+**Freeze.** After phase B no pass adds a point to a support. A later addition
+is a bug: K6X (extended to every support kind) names the support and the pass
+that split it and the member refuses. Debug builds fail their test; release
+refuses the member.
+
+### 11.7 Classification reads the plane's cells
+
+The overlay's arrangement of the region boundaries decomposes the plane into
+cells. Each cell gets one label vector: for every leaf, inside / outside /
+on-boundary (a cell whose closure touches a region boundary). A face fragment
+that lies in the plane is assigned the cell containing its interior sample
+(exact 2D point-in-cell); the coincident leaf set is the set of leaves whose
+label is not `outside`.
+
+The on-boundary tie-break (facing sense, leaf order; the rejected cutter
+growth is not revived) is unchanged; what changes is its input: one exact cell
+label instead of the sampled band and the coincident-free special case. The
+same cell label decides the overlap for union (drop both copies' coincident
+part once) and subtract, so the two directions cannot disagree.
+
+### 11.8 Grades and refusals
+
+Every event, vertex and side carries a grade from §11.4/§11.5 (Certified,
+Snapped(eta), FloatDecided), recorded with its residual. The group refuses
+with a typed, locatable witness when:
+
+- a shared side's two consumers disagree beyond rounding (leaf defect);
+- a curve pair stays unresolved after the budget;
+- two table classes collide at one event;
+- a support's subdivision cannot be ordered;
+- a side's geometry is not admitted (no net with a curved carrier, D9).
+
+The refusal names the member, the support and the two consumers. There is no
+chord fallback, no trace fallback, and no sampled band for exactly coplanar
+faces; a refusal is a construction failure, never a silent simplification.
+
+### 11.9 Check against the known-answer grids (paper, before code)
+
+The grids run the same kernel through `mem.py` and compare exact analytic
+volumes. Current status at 521c20bc (from the session log): grid.py's d=0
+column is green and near-contact at +-1e-7 partly red; gridcaps refuses every
+flush fan-cap union and builds two d=0 differences and three d=-1e-3
+differences with wrong volumes (1e-6..2e-5 rel); gridcurved's curved flush
+`shift` union builds 3.3e-4 rel wrong and `small` refuses; gridcaps3 refuses
+all.
+
+The overlay's predicted outcome, case by case:
+
+| case | overlay input | events | expected |
+|---|---|---|---|
+| grid.py `vv`, d=0 | A's +x face and B's -x face, disjoint squares meeting at one corner | one vertex event = two authored corners (equal doubles; Certified) | constructs; 2000 / 1000 |
+| `ff_flush`, d=0 | A's top and B's bottom, 5x5 overlap | two line-line crossings, `(5,0)` and `(0,5)` | constructs; 2000 / 1000 |
+| `ff_flush_rot`, d=0 | rotated footprint | two or more line-line crossings | constructs; exact |
+| `ff_side`, d=0 | A's +x and B's -x, 5x5 partial overlap | two crossings plus the extents | constructs; exact |
+| `ee_collinear`, d=0 | A's +x and B's -x sharing a collinear stretch | one overlap interval, ends at authored vertices | constructs; exact |
+| `ef`, `ve`, `generic` | no coplanar face pair (an edge touches a plane, no face lies in it) | none: not a group | transverse path unchanged |
+| near d = +-1e-7 | offset within the rounding band | group as `Snapped`; the rest as above | exact to the snap (rel <= 1e-7) |
+| near d = +-1e-5, +-1e-3 | offset above the band | no group (near-coplanar is G7) | unchanged (still the transverse path; the -1e-3 sliver reds remain) |
+| gridcaps `same_ngon`, d=0 | both fan caps; diagonals dissolved; identical polygons | none; identical supports | union 2A*10, subtract A*10 (today: refused) |
+| gridcaps `shifted`, `rotated`, `hexagon` | overlapping N-gons, straight sides | one line-line crossing pair per side pair | exact (today: refused at d=0, wrong volumes at -1e-3) |
+| gridcaps `contained` | B inside A | none; B's outline imprinted whole | exact |
+| gridcurved `same`, d=0 | identical spline sections; exact span curves | none | union and subtract exact to 1e-15 (today: 3.3e-4 wrong for `shift`, `small` refuses) |
+| gridcurved `shift`, `small` | different/degenerate spline sections | span-span crossings (or none when contained) | exact |
+| gridcaps3 `pair`, `fan` | three caps in one group; B and C overlap | side crossings among all three; the B\|C trace ends read the same events | exact (today: all refuse on the T3 conflict) |
+| remaining reds (flush subtract at -1e-7, ef, -1e-5 ee_collinear/ve) | partially not a group (above the band), partly the transverse path | not this producer | unchanged by the overlay; separate transverse item |
+
+Two predictions worth stating because they are the design's claims: (a) the
+fan-diagonal class disappears because the diagonal is not a region boundary -
+`no_seed` events on gridcaps become zero without any in-plane minting rule;
+(b) gridcaps3's T3 conflict disappears because the B|C curve's endpoint on
+the cap plane is an overlay event shared by the three cap faces and by the
+trace endpoint lookup, so no fragment pair sees two different ids there.
+
+### 11.10 Implementation order and acceptance
+
+0. **K6X for all supports** (diagnostic, as §10.5 step 1): flags m003's
+   outline and m031. Acceptance: it fires on those two and on no constructed
+   member.
+1. **Overlay module** (new file, not float_cover.rs, per the G9 size finding):
+   groups, regions, frame, curve spans, events, vertices, subdivisions, with
+   unit tests on two rectangles (crossing, identical, nested, collinear
+   overlap, vertex-on-boundary), one spline-line crossing, one spline-spline
+   crossing, and a three-region group. No consumers yet.
+2. **Grid gate**: with the overlay's consumers behind `LOOK_OVERLAY=1`, run
+   gridcaps, gridcurved, gridcaps3 and grid.py. Acceptance is the table of
+   §11.9: every d=0 coplanar case constructs with its analytic volume, and no
+   previously green cell changes. This gate comes before any F1 member.
+3. **F1 gate**: the five cell-A members (drivetrain m017/m022/m023,
+   power_unit m002/m003) construct; quickset first, then MEM_ALL (804 -> 809
+   if all five), a fresh-tag 69-row guard, and the IE audit of every volume
+   move.
+4. **Default on**: remove the pairwise imprint, the dry run and the v6-v10
+   minting; K6X on in quick builds.
+
+### 11.11 Out of scope
+
+- Cell B (airbox m000, drivetrain m031/m035/m036: edges lying in a planar
+  face with no coplanar face). §10's edge-on-face supports use the same
+  authority but a different producer; the airbox coincident boundary line is
+  a completeness gap (P6b).
+- Near-coplanar pairs in the band 1e-6..1e-3 (G7), and the transverse
+  slivers the grids still show at -1e-5 and -1e-3.
+- Input repair (cockpit m023/m024).
+- The `Snapped` policy for near-degenerate merges beyond the one declared
+  rule (S9a's point union); P8b's per-incidence policy is still open.
