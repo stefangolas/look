@@ -31,6 +31,12 @@ pub(super) struct Group {
     pub(super) e2: [f64; 3],
     pub(super) regions: Vec<Region>,
     pub(super) events: Vec<Event>,
+    /// One identity per distinct point after the S9a vertex union (the local
+    /// stand-in for the identity table; the table lands next).
+    pub(super) classes: Vec<Class>,
+    /// Coincident sides of different leaves checked, and how many disagreed.
+    pub(super) coincident_pairs: usize,
+    pub(super) coincident_disagree: usize,
     /// The plane group is refused (curved span, unmapped chart): the table is
     /// incomplete and no consumer may read it.
     pub(super) refused: Option<Refusal>,
@@ -104,9 +110,14 @@ pub(super) struct Side {
     pub(super) edge: (usize, usize, usize),
     pub(super) lo: usize,
     pub(super) hi: usize,
+    /// The loop direction of the side: the vertex at t = 0 and at t = 1.
+    pub(super) from: usize,
+    pub(super) to: usize,
     pub(super) a: [f64; 2],
     pub(super) b: [f64; 2],
     pub(super) breaks: Vec<Break>,
+    /// The resolved class of each break, in order.
+    pub(super) classes: Vec<usize>,
 }
 
 /// One ordered point on a side: a support endpoint or an event.
@@ -128,6 +139,27 @@ pub(super) struct Break {
     /// The parameter along the side from `a` to `b`.
     pub(super) t: f64,
     pub(super) name: Name,
+}
+
+/// The grade of one resolved point class (proposition D2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Grade {
+    /// One authored vertex, or an exact crossing.
+    Certified,
+    /// Coincident points of different leaves united within the rounding band;
+    /// the measured largest gap is recorded.
+    Snapped(f64),
+    /// A crossing computed in floating point (line-line stage 1).
+    FloatDecided,
+}
+
+/// One identity class of the group: the distinct points of every side and
+/// event, after the S9a vertex union.
+#[derive(Clone, Debug)]
+pub(super) struct Class {
+    pub(super) point: [f64; 2],
+    pub(super) grade: Grade,
+    pub(super) members: Vec<Name>,
 }
 
 /// A cross-leaf event in the plane.
@@ -164,13 +196,17 @@ pub(super) struct Stats {
     pub(super) touches: usize,
     pub(super) overlaps: usize,
     pub(super) name_conflicts: usize,
+    pub(super) classes: usize,
+    pub(super) coincident_pairs: usize,
+    pub(super) coincident_disagree: usize,
 }
 
 impl Stats {
     pub(super) fn line(&self) -> String {
         format!(
             "groups={} refused={} regions={} sides={} interior_edges={} crossings={} \
-             touches={} overlaps={} name_conflicts={}",
+             touches={} overlaps={} name_conflicts={} classes={} coincident_pairs={} \
+             coincident_disagree={}",
             self.groups,
             self.refused_groups,
             self.regions,
@@ -179,7 +215,10 @@ impl Stats {
             self.crossings,
             self.touches,
             self.overlaps,
-            self.name_conflicts
+            self.name_conflicts,
+            self.classes,
+            self.coincident_pairs,
+            self.coincident_disagree
         )
     }
 }
@@ -376,9 +415,12 @@ fn build_group(
                     edge: (leaf_index, lo, hi),
                     lo,
                     hi,
+                    from: a,
+                    to: b,
                     a: frame_of(pa),
                     b: frame_of(pb),
                     breaks: Vec::new(),
+                    classes: Vec::new(),
                 });
             }
         }
@@ -402,12 +444,20 @@ fn build_group(
     } else {
         stats.refused_groups += 1;
     }
+    let (classes, coincident_pairs, coincident_disagree) = if refused.is_none() {
+        resolve_names(&mut regions, stats)
+    } else {
+        (Vec::new(), 0, 0)
+    };
     Group {
         origin,
         e1,
         e2,
         regions,
         events,
+        classes,
+        coincident_pairs,
+        coincident_disagree,
         refused,
     }
 }
@@ -634,7 +684,7 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
                         name: endpoint_names.get(&(key.0, key.1, 0)).copied().unwrap_or(
                             Name::Vertex {
                                 leaf: side.face.0,
-                                vertex: side.lo,
+                                vertex: side.from,
                             },
                         ),
                     },
@@ -643,7 +693,7 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
                         name: endpoint_names.get(&(key.0, key.1, 1)).copied().unwrap_or(
                             Name::Vertex {
                                 leaf: side.face.0,
-                                vertex: side.hi,
+                                vertex: side.to,
                             },
                         ),
                     },
@@ -745,11 +795,11 @@ fn classify_pair(
             // lower vertex; the table unifies cross-leaf vertices later).
             let a_name = Name::Vertex {
                 leaf: a.face.0,
-                vertex: if t <= 0.5 { a.lo } else { a.hi },
+                vertex: if t <= 0.5 { a.from } else { a.to },
             };
             let b_name = Name::Vertex {
                 leaf: b.face.0,
-                vertex: if u <= 0.5 { b.lo } else { b.hi },
+                vertex: if u <= 0.5 { b.from } else { b.to },
             };
             let name = a_name.min(b_name);
             let a_end = usize::from(t > 0.5);
@@ -764,7 +814,7 @@ fn classify_pair(
         } else if ta {
             let name = Name::Vertex {
                 leaf: a.face.0,
-                vertex: if t <= 0.5 { a.lo } else { a.hi },
+                vertex: if t <= 0.5 { a.from } else { a.to },
             };
             inserts
                 .entry((b_region, b_side))
@@ -778,7 +828,7 @@ fn classify_pair(
         } else {
             let name = Name::Vertex {
                 leaf: b.face.0,
-                vertex: if u <= 0.5 { b.lo } else { b.hi },
+                vertex: if u <= 0.5 { b.from } else { b.to },
             };
             inserts
                 .entry((a_region, a_side))
@@ -813,11 +863,11 @@ fn classify_pair(
     // Endpoints shared within rounding take one identity on both sides.
     let a_end = |which: usize| Name::Vertex {
         leaf: a.face.0,
-        vertex: if which == 0 { a.lo } else { a.hi },
+        vertex: if which == 0 { a.from } else { a.to },
     };
     let b_end = |which: usize| Name::Vertex {
         leaf: b.face.0,
-        vertex: if which == 0 { b.lo } else { b.hi },
+        vertex: if which == 0 { b.from } else { b.to },
     };
     let mut share = |a_end_index: usize, b_end_index: usize| {
         let name = a_end(a_end_index).min(b_end(b_end_index));
@@ -875,6 +925,206 @@ fn classify_pair(
         kind: EventKind::Overlap { first, second },
     });
     stats.overlaps += 1;
+}
+
+/// Resolve every break name to one identity class. Coincident authored
+/// vertices of different leaves are one class within the rounding band (S9a,
+/// `Snapped(gap)`); a crossing is its own class (`FloatDecided`); one
+/// authored vertex is `Certified`. Then check the outline-agreement
+/// invariant: two sides of different leaves lying on one segment must carry
+/// the same class sequence. This is the local stand-in for the identity
+/// table; the table replaces it.
+fn resolve_names(regions: &mut [Region], stats: &mut Stats) -> (Vec<Class>, usize, usize) {
+    // Distinct names with one point each (the point on the side at the
+    // break's parameter; a name recorded at two far points is a defect).
+    let mut points: BTreeMap<Name, [f64; 2]> = BTreeMap::new();
+    for region in regions.iter() {
+        for side in &region.sides {
+            for item in &side.breaks {
+                let point = [
+                    side.a[0] + item.t * (side.b[0] - side.a[0]),
+                    side.a[1] + item.t * (side.b[1] - side.a[1]),
+                ];
+                match points.get(&item.name) {
+                    None => {
+                        points.insert(item.name, point);
+                    }
+                    Some(first) => {
+                        let gap =
+                            ((first[0] - point[0]).powi(2) + (first[1] - point[1]).powi(2)).sqrt();
+                        if gap > SAME_POINT {
+                            stats.name_conflicts += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let names: Vec<Name> = points.keys().copied().collect();
+    let mut parent: Vec<usize> = (0..names.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    // Union coincident authored vertices of different leaves (S9a).
+    let vertices: Vec<usize> = names
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| matches!(name, Name::Vertex { .. }).then_some(index))
+        .collect();
+    let cell = SAME_POINT.max(1.0e-9);
+    let mut grid: BTreeMap<[i64; 2], Vec<usize>> = BTreeMap::new();
+    for &index in &vertices {
+        let point = points[&names[index]];
+        let key = [
+            (point[0] / cell).floor() as i64,
+            (point[1] / cell).floor() as i64,
+        ];
+        grid.entry(key).or_default().push(index);
+    }
+    for &index in &vertices {
+        let Name::Vertex { leaf, .. } = names[index] else {
+            continue;
+        };
+        let point = points[&names[index]];
+        let key = [
+            (point[0] / cell).floor() as i64,
+            (point[1] / cell).floor() as i64,
+        ];
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let Some(list) = grid.get(&[key[0] + dx, key[1] + dy]) else {
+                    continue;
+                };
+                for &other in list {
+                    if other <= index {
+                        continue;
+                    }
+                    let Name::Vertex {
+                        leaf: other_leaf, ..
+                    } = names[other]
+                    else {
+                        continue;
+                    };
+                    if other_leaf == leaf {
+                        continue;
+                    }
+                    let gap = {
+                        let q = points[&names[other]];
+                        ((point[0] - q[0]).powi(2) + (point[1] - q[1]).powi(2)).sqrt()
+                    };
+                    if gap <= SAME_POINT {
+                        let (left, right) = (root(&mut parent, index), root(&mut parent, other));
+                        if left != right {
+                            parent[left] = right;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Classes in name order; the grade from the class's own members.
+    let mut class_of_root: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut class_of_name: BTreeMap<Name, usize> = BTreeMap::new();
+    let mut classes: Vec<Class> = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let owner = root(&mut parent, index);
+        let id = *class_of_root.entry(owner).or_insert_with(|| {
+            classes.push(Class {
+                point: points[name],
+                grade: Grade::Certified,
+                members: Vec::new(),
+            });
+            classes.len() - 1
+        });
+        classes[id].members.push(*name);
+        class_of_name.insert(*name, id);
+    }
+    for class in classes.iter_mut() {
+        if class.members.len() < 2 {
+            class.grade = match class.members[0] {
+                Name::Crossing { .. } => Grade::FloatDecided,
+                Name::Vertex { .. } => Grade::Certified,
+            };
+            continue;
+        }
+        let crossing = class
+            .members
+            .iter()
+            .any(|name| matches!(name, Name::Crossing { .. }));
+        if crossing {
+            class.grade = Grade::FloatDecided;
+            continue;
+        }
+        let mut gap = 0.0f64;
+        for (i, a) in class.members.iter().enumerate() {
+            for b in class.members.iter().skip(i + 1) {
+                let (p, q) = (points[a], points[b]);
+                gap = gap.max(((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt());
+            }
+        }
+        class.grade = if gap > 0.0 {
+            Grade::Snapped(gap)
+        } else {
+            Grade::Certified
+        };
+    }
+    for region in regions.iter_mut() {
+        for side in region.sides.iter_mut() {
+            side.classes = side
+                .breaks
+                .iter()
+                .map(|item| class_of_name[&item.name])
+                .collect();
+        }
+    }
+    stats.classes += classes.len();
+    // Outline agreement: coincident sides of different leaves carry the same
+    // class sequence along the segment (either traversal).
+    let same = |p: [f64; 2], q: [f64; 2]| {
+        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt() <= SAME_POINT
+    };
+    let mut pairs = 0usize;
+    let mut disagree = 0usize;
+    for a_region in 0..regions.len() {
+        for b_region in a_region + 1..regions.len() {
+            if regions[a_region].leaf == regions[b_region].leaf {
+                continue;
+            }
+            for a in &regions[a_region].sides {
+                for b in &regions[b_region].sides {
+                    let forward = same(a.a, b.a) && same(a.b, b.b);
+                    let reversed = same(a.a, b.b) && same(a.b, b.a);
+                    if !forward && !reversed {
+                        continue;
+                    }
+                    pairs += 1;
+                    let agree = if forward {
+                        a.classes == b.classes
+                    } else {
+                        let mut reverse = b.classes.clone();
+                        reverse.reverse();
+                        a.classes == reverse
+                    };
+                    if !agree {
+                        disagree += 1;
+                        if disagree <= 6 {
+                            eprintln!(
+                                "OVERLAYCOINCIDENT a={:?} classes={:?} b={:?} classes={:?} reversed={reversed}",
+                                a.edge, a.classes, b.edge, b.classes
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    stats.coincident_pairs += pairs;
+    stats.coincident_disagree += disagree;
+    (classes, pairs, disagree)
 }
 
 #[cfg(test)]
@@ -983,8 +1233,17 @@ mod tests {
         for region in &group.regions {
             for side in &region.sides {
                 assert_eq!(side.breaks.len(), 2, "no interior split: {side:?}");
+                assert_eq!(side.classes.len(), side.breaks.len());
             }
         }
+        assert_eq!(
+            group.coincident_pairs, 4,
+            "one coincident side pair per side"
+        );
+        assert_eq!(
+            group.coincident_disagree, 0,
+            "the two outlines carry one class sequence"
+        );
     }
 
     /// A nested square has no events and containment reads true.
