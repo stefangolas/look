@@ -105,6 +105,9 @@ pub mod float_cover;
 pub mod float_march;
 pub mod float_trace;
 mod identity_table;
+/// Proposition §10.5 step 1: one table of supports, their consumers and their
+/// ordered split lists (diagnostic; the per-plane overlay's reader).
+mod support_audit;
 pub mod geomap;
 /// GM-2B: the row-generic, layered geometry-map dump.
 pub mod geomap_rows;

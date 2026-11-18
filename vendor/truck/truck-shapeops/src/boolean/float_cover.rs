@@ -1407,20 +1407,20 @@ pub(super) fn in_trim_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
 
 /// One per-face arc polyline with its cross-operand canonical identities.
 #[derive(Clone, Debug, Default)]
-struct FaceArc {
-    points: Vec<[f64; 2]>,
-    ids: Vec<u64>,
-    canonical: Vec<[f64; 3]>,
+pub(super) struct FaceArc {
+    pub(super) points: Vec<[f64; 2]>,
+    pub(super) ids: Vec<u64>,
+    pub(super) canonical: Vec<[f64; 3]>,
     /// The other leaf of the arc's producing pair (TRACE-1), when known.
-    partner: Option<usize>,
+    pub(super) partner: Option<usize>,
     /// The trace arc ordinal and the face on the arc's other side, for a
     /// traced arc (the triple-point weld pairs the two copies of one arc).
-    origin: Option<(usize, (usize, u32))>,
+    pub(super) origin: Option<(usize, (usize, u32))>,
     /// Other leaves this arc also stands for, per 1-cell (keyed by its sorted
     /// end identities): coincident copies of the same curve against those
     /// leaves were merged into it (drop_coincident_runs). Crossing such a
     /// 1-cell crosses every one of those leaves.
-    also: Vec<((u64, u64), usize)>,
+    pub(super) also: Vec<((u64, u64), usize)>,
 }
 
 fn bits3(point: [f64; 3]) -> [u64; 3] {
@@ -4821,6 +4821,12 @@ fn trace_face_arcs(
                 == Some("K6X"),
         );
         eprintln!("INVARIANTS K6X edge_on_face_arcs={cross} missing_splits={cross_differ}");
+        let examples = std::env::var("LOOK_IDENTITY_INVARIANT_EXAMPLES")
+            .ok()
+            .as_deref()
+            == Some("K6S");
+        let report = super::support_audit::census(leaves, &out, examples);
+        eprintln!("INVARIANTS K6S {}", report.line());
     }
     if super::diag::on("LOOK_IDENTITY_TABLE_AUDIT") {
         identity_table_audit(leaves, &trace.seeds, &seed_ids, &seed_models, &out);
