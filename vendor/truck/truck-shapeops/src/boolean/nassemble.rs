@@ -13,8 +13,8 @@
 //! incidence audit re-proves that every undirected 1-cell is used exactly twice
 //! with opposite orientation; the assembled complex is then handed to the
 //! landed chi/homology gate (`gates/homology.rs`). A boundary that is not
-//! closed, manifold and oriented - or whose homology profile is not one closed
-//! orientable surface - refuses typed as `AssemblyNonManifold`, never as an
+//! closed, manifold and oriented - or whose edge-connected shells do not each
+//! have a closed orientable surface profile - refuses as `AssemblyNonManifold`, never as an
 //! annotated pass.
 //!
 //! RZ-40 de-branching: assembly consumes only the carrier-agnostic
@@ -729,7 +729,10 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
 ///
 /// The gate consumes a `Shell`; the assembly builds the same finite complex
 /// with shared edge objects (so the gate sees each 1-cell once, not once per
-/// incident face) and the boundary's own vertex identities.
+/// incident face) and the boundary's own vertex identities. A point identity
+/// may belong to two closed shells: validate each edge-connected shell, not
+/// the homology of their vertex-glued union. Shared edges remain shared and
+/// an edge with more than two incident faces still fails the unchanged gate.
 fn homology_passes(boundary: &LeafBoundary) -> bool {
     let vertices: Vec<Vertex<[f64; 3]>> = boundary
         .vertices()
@@ -765,7 +768,11 @@ fn homology_passes(boundary: &LeafBoundary) -> bool {
         shell.push(Face::new_unchecked(vec![Wire::from(wire_edges)], ()));
     }
     let gate_started = std::time::Instant::now();
-    let verdict = crate::gates::homology::chi_homology_gate(&shell).is_ok();
+    let components = shell.connected_components();
+    let verdict = !components.is_empty()
+        && components
+            .iter()
+            .all(|component| crate::gates::homology::chi_homology_gate(component).is_ok());
     if !verdict && std::env::var_os("LOOK_ASSEMBLY_TRACE").is_some() {
         let diagnosis = truck_topology::manifold::diagnose(&shell);
         eprintln!(
@@ -1430,6 +1437,77 @@ mod tests {
         )
         .expect("an audited cell geometry");
         Fragment::certified(Signature::from_bits(&[true]), geometry)
+    }
+
+    fn two_boxes(offset: [f64; 3], shared: &[(usize, usize)]) -> Fragments {
+        let corners = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ];
+        let loops = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let mut fragments = Vec::new();
+        for leaf in 0..2 {
+            let coords: Vec<_> = corners
+                .iter()
+                .map(|p| std::array::from_fn(|axis| p[axis] + leaf as f64 * offset[axis]))
+                .collect();
+            let mut ids: Vec<u64> = (0..8)
+                .map(|v| super::SHARED_ID_BASE + (leaf * 8 + v) as u64)
+                .collect();
+            if leaf == 1 {
+                for &(a, b) in shared {
+                    ids[b] = super::SHARED_ID_BASE + a as u64;
+                }
+            }
+            for (face, loop_) in loops.iter().enumerate() {
+                fragments.push(certified_fragment(leaf, face as u32, &coords, loop_, &ids));
+            }
+        }
+        Fragments::new(fragments)
+    }
+
+    #[test]
+    fn closed_boxes_may_share_a_vertex_without_sharing_a_shell() {
+        let kept = [FragmentDecision::Keep { flip: false }; 12];
+        for (offset, shared) in [([1.0; 3], vec![(6, 0)]), ([2.0; 3], vec![])] {
+            let fragments = two_boxes(offset, &shared);
+            let result = nary_assemble(&fragments, &selected(&kept))
+                .expect("each edge-connected shell is closed");
+            assert_eq!(
+                result.assembled().expect("assembled boxes").faces().len(),
+                12
+            );
+        }
+    }
+
+    #[test]
+    fn shell_decomposition_does_not_admit_open_or_overshared_edges() {
+        let kept = [FragmentDecision::Keep { flip: false }; 12];
+        let edge_touch = two_boxes([1.0, 1.0, 0.0], &[(2, 0), (6, 4)]);
+        assert!(
+            nary_assemble(&edge_touch, &selected(&kept)).is_err(),
+            "four faces on one topological edge remain invalid"
+        );
+        let point_touch = two_boxes([1.0; 3], &[(6, 0)]);
+        let mut open = kept;
+        open[11] = FragmentDecision::Discard;
+        assert!(
+            nary_assemble(&point_touch, &selected(&open)).is_err(),
+            "a closed neighbour cannot hide an open shell"
+        );
     }
 
     #[test]

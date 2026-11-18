@@ -8,13 +8,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
+use truck123d::realize::realize_tree;
+use truck123d::{BooleanNode, ModeValue, TreeNode};
 use truck_epistemics::realize::stage_trace;
 use truck_shapeops::boolean::nary::LeafBoundary;
 use truck_shapeops::boolean::nassemble::triangulate_loop;
 use truck_shapeops::boolean::witness;
-use truck123d::realize::realize_tree;
-use truck123d::{BooleanNode, ModeValue, TreeNode};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -109,10 +109,9 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
             high[axis] = high[axis].max(vertex[axis]);
         }
     }
-    // Connected pieces (faces joined through shared vertex ids). The R6 gate
-    // accepts several closed pieces (a cavity, disjoint bodies); the sweep
-    // records the count so an unexpected extra piece shows up as a change.
-    let mut parent: Vec<usize> = (0..vertices.len()).collect();
+    // Edge-connected shells, matching R6: two closed boxes touching at one
+    // vertex remain two shells even when they share that point's identity.
+    let mut parent: Vec<usize> = (0..boundary.faces().len()).collect();
     fn find(parent: &mut [usize], mut index: usize) -> usize {
         while parent[index] != index {
             parent[index] = parent[parent[index]];
@@ -120,21 +119,19 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
         }
         index
     }
-    let mut used = vec![false; vertices.len()];
-    for face in boundary.faces() {
+    let mut edge_faces = std::collections::BTreeMap::new();
+    for (face_index, face) in boundary.faces().iter().enumerate() {
         let loop_ = face.loop_();
-        if let Some(&first) = loop_.first() {
-            for &index in loop_ {
-                if index < parent.len() && first < parent.len() {
-                    used[index] = true;
-                    let (a, b) = (find(&mut parent, first), find(&mut parent, index));
-                    parent[a] = b;
-                }
+        for (&from, &to) in loop_.iter().zip(loop_.iter().cycle().skip(1)) {
+            let edge = (from.min(to), from.max(to));
+            if let Some(other) = edge_faces.insert(edge, face_index) {
+                let (a, b) = (find(&mut parent, other), find(&mut parent, face_index));
+                parent[a] = b;
             }
         }
     }
     let components = (0..parent.len())
-        .filter(|&index| used[index] && find(&mut parent, index) == index)
+        .filter(|&index| find(&mut parent, index) == index)
         .count();
     Ok(json!({
         "faces": boundary.faces().len(),
@@ -146,6 +143,20 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
         "surface_area": area,
         "bbox": [low, high],
     }))
+}
+
+#[test]
+fn vertex_touch_union_retains_two_closed_shells() {
+    // Recorded grid.py vv/union/d=0, the real R6 regression when authored
+    // vertex classes identify the common corner. Also runs without the flag.
+    let tree = parse_fixture(&root().join("truck123d/tests/fixtures/vertex_touch_union.tree.json"))
+        .expect("recorded vertex-contact fixture");
+    let result = realize_tree(&tree).expect("two closed boxes may share a corner");
+    let boundary = result.assembled().expect("an assembled union");
+    let measured = measure(boundary).expect("measurable box boundary");
+    assert!((measured["faceted_volume"].as_f64().expect("numeric volume") - 2000.0).abs() < 1e-9);
+    assert_eq!(measured["faces"], 12);
+    assert_eq!(measured["components"], 2);
 }
 
 #[test]
