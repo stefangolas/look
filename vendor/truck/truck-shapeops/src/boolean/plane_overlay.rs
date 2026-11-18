@@ -548,14 +548,19 @@ fn side_is_straight(
         let (a, b) = (loop_[i], loop_[(i + 1) % count]);
         (a == lo && b == hi) || (a == hi && b == lo)
     })?;
+    // Follow the loop direction: the uv parameter runs from loop_[index] to
+    // loop_[index + 1], which may be (hi, lo). Ordering the chord by the
+    // sorted pair compared t against 1 - t on every hi->lo side and refused
+    // straight spans as curved (the gridcaps fan caps).
+    let (ka, kb) = (loop_[index], loop_[(index + 1) % count]);
     let uv0 = uvs[index];
     let uv1 = uvs[(index + 1) % count];
     let vertices = leaves
         .get(key.0)
-        .and_then(|leaf| leaf.boundary().vertices().get(lo));
+        .and_then(|leaf| leaf.boundary().vertices().get(ka));
     let other = leaves
         .get(key.0)
-        .and_then(|leaf| leaf.boundary().vertices().get(hi));
+        .and_then(|leaf| leaf.boundary().vertices().get(kb));
     let (Some(&pa), Some(&pb)) = (vertices, other) else {
         return None;
     };
@@ -578,6 +583,16 @@ fn side_is_straight(
             + (point[2] - expect[2]).powi(2))
         .sqrt();
         if gap > SAME_POINT {
+            if std::env::var_os("LOOK_OVERLAY_TRACE").is_some() {
+                eprintln!(
+                    "OVERLAYSPAN curved face={key:?} side=({lo},{hi}) degrees={:?} \
+                     knots=({:?},{:?}) uv0={uv0:?} uv1={uv1:?} t={t} gap={gap:.6e} \
+                     point={point:?} expect={expect:?}",
+                    net.degrees(),
+                    net.knots_u(),
+                    net.knots_v()
+                );
+            }
             return Some(false);
         }
     }
