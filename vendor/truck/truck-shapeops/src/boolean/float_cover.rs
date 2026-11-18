@@ -61,7 +61,7 @@ pub enum FloatResidualKind {
     NoArcs,
     /// The exact marcher stopped without resolving a dangling end.
     March,
-    /// A traced arc left through a trim edge with no matching edge–face point.
+    /// A traced arc left through a trim edge with no matching edgeâ€“face point.
     UnmatchedExit,
     /// A traced arc reached a near-tangent contact.
     Singular,
@@ -223,7 +223,7 @@ pub struct FloatCoverReport {
     pub max_owntrimfar_distance: f64,
     /// The largest remaining (d) interior distance.
     pub max_interior_distance: f64,
-    /// Edge–face points found.
+    /// Edgeâ€“face points found.
     pub seeds: usize,
     /// Per-seed degree histogram (`degree -> count`).
     pub degree_hist: BTreeMap<usize, usize>,
@@ -891,7 +891,7 @@ fn march_certified_seed(
     combine_certified_halves(&forward, &backward)
 }
 
-/// The model-space distance from `point` to the segment `a`–`b`.
+/// The model-space distance from `point` to the segment `a`â€“`b`.
 fn point_to_segment_distance(point: Point3, a: Point3, b: Point3) -> f64 {
     let abx = b.x - a.x;
     let aby = b.y - a.y;
@@ -1552,14 +1552,14 @@ fn seed_groups_agree(
             }
         }
         // The crossed (partner) face too: a class realized there at two
-        // places is the K2 violation (proposition §9 R1: a merge must be
+        // places is the K2 violation (proposition Â§9 R1: a merge must be
         // realizable at one place on every face the class appears on).
         if std::env::var_os("LOOK_NO_PARTNER_AGREE").is_none() {
             let seed = &seeds[index];
             partner_a_b.push((root, (seed.id.other_leaf, seed.id.other_face), seed.model));
         }
     }
-    // Realization bound on the crossed face (proposition §9 R1, graded
+    // Realization bound on the crossed face (proposition Â§9 R1, graded
     // policy): the two groups' members on a shared crossed face are points of
     // that face; joining them is accepted only if they lie within
     // PARTNER_REALIZATION_BOUND of each other (Snapped). Measured: corner_fl
@@ -1641,7 +1641,7 @@ fn seed_groups_agree(
 }
 
 /// The largest model distance (mm) between two realizations of one snapped
-/// class on a shared crossed face (proposition §9 R1). A graded policy bound
+/// class on a shared crossed face (proposition Â§9 R1). A graded policy bound
 /// (Snapped), chosen between the measured required merge (1.3e-3 mm,
 /// drivetrain m001) and the measured wrong ones (>= 1.5e-2 mm, corner_fl m009).
 const PARTNER_REALIZATION_BOUND: f64 = 1.0e-2;
@@ -1662,10 +1662,10 @@ fn find_seed_root(parent: &mut [usize], mut index: usize) -> usize {
     index
 }
 
-/// Unifies edge–edge corners (S2) and assigns one shared identity per point of
+/// Unifies edgeâ€“edge corners (S2) and assigns one shared identity per point of
 /// `Z` on the 1-skeleton.
 ///
-/// Two seeds are an edge–edge corner only when their leaves differ and their
+/// Two seeds are an edgeâ€“edge corner only when their leaves differ and their
 /// other faces are mutually incident to the partner seed's edge. Identity is a
 /// product-space incidence test plus the recorded `tau_in` snap, never a
 /// model-space proximity merge. The representative is the smaller `SeedId::key`.
@@ -1724,7 +1724,7 @@ fn seed_gap_to_edge(
 
 /// Whether a face's authored polygon is exactly planar: every vertex
 /// exactly on the plane of the largest triangle from its first vertex
-/// (theory doc §2, truck_certified::formal::implicit).
+/// (theory doc Â§2, truck_certified::formal::implicit).
 fn exactly_planar_face(leaves: &[LeafSolid], face: (usize, u32)) -> bool {
     use truck_certified::formal::implicit::{ImplicitPoint, Plane};
     let Some(leaf) = leaves.get(face.0) else {
@@ -1777,7 +1777,7 @@ fn exactly_planar_face(leaves: &[LeafSolid], face: (usize, u32)) -> bool {
     })
 }
 
-/// Invariant K6 (proposition §9 R3, R8): every authored edge shared by two
+/// Invariant K6 (proposition Â§9 R3, R8): every authored edge shared by two
 /// faces is split at the same set of point ids on both faces. Census only;
 /// decides nothing. Returns (edges checked, edges whose two faces disagree).
 /// An id splits an edge on a face when an arc point carrying it lies on the
@@ -1889,7 +1889,7 @@ fn subdivision_census(
     (checked, disagree)
 }
 
-/// Invariant K6, cross-leaf supports (proposition §10.5 step 1; census only,
+/// Invariant K6, cross-leaf supports (proposition Â§10.5 step 1; census only,
 /// decides nothing). Every arc on a face that runs along an authored edge E
 /// of its partner leaf (an edge chord or an imprint chord) must carry the
 /// same split points as E carries on the partner's own faces within the
@@ -2127,7 +2127,7 @@ pub(super) fn seed_identities_with(
                         a.id, b.id
                     );
                 }
-                // Theory §2.3 on planar input: two seeds of straight edges
+                // Theory Â§2.3 on planar input: two seeds of straight edges
                 // against exactly planar facets are LPIs, the same point only
                 // if equal, which f64 shows as rounding-level coincidence.
                 // Beyond rounding (the audit's genuine 0.016-0.06 mm wrong
@@ -2279,7 +2279,7 @@ pub(super) fn seed_identities_with(
             grid.entry(c).or_default().push(index);
         }
     }
-    // Identity table slice 2 (theory doc §4): the rule passes above only
+    // Identity table slice 2 (theory doc Â§4): the rule passes above only
     // nominate merges. They are applied here, most certain first:
     // rounding-level coincidence (S9a) before any wider merge, then by
     // increasing distance, so a rounding-level class forms before any wider
@@ -4729,7 +4729,7 @@ fn trace_face_arcs(
         if audit {
             copy_audit(out, name, &mut diverged, last);
         }
-        // Runtime invariants K1-K3 after each pass (proposition §6): decides
+        // Runtime invariants K1-K3 after each pass (proposition Â§6): decides
         // nothing; a count that rises names the pass that broke it.
         if invariants {
             let counts = super::identity_table::check_invariants(
@@ -6985,7 +6985,7 @@ fn identity_table_audit(
             at_vertex += 1;
         }
     }
-    // (5) exact planar identity (theory §2.3): seeds of a straight edge
+    // (5) exact planar identity (theory Â§2.3): seeds of a straight edge
     // against an exactly planar facet are LPIs; their classes under exact
     // equality against today's classes.
     {
@@ -7530,8 +7530,8 @@ struct TripleEdit {
 /// Welds triple points across faces (I5 for 3-surface vertices).
 ///
 /// A point where faces `a`, `b`, `c` of three operands meet lies on three
-/// trace arcs: `k1 = a∩b`, `k2 = a∩c`, `k3 = b∩c`. Face `a`'s arrangement
-/// sees it as `k1 × k2`, face `b` as `k1 × k3`, face `c` as `k2 × k3`. Each
+/// trace arcs: `k1 = aâˆ©b`, `k2 = aâˆ©c`, `k3 = bâˆ©c`. Face `a`'s arrangement
+/// sees it as `k1 Ã— k2`, face `b` as `k1 Ã— k3`, face `c` as `k2 Ã— k3`. Each
 /// face computes that crossing from its own chords, so the three copies differ
 /// by chord sag and each would get a face-private LOCAL id: the trace 1-cells
 /// incident to it can never weld in R6 (ladder/02: 48 of 45470 trace cells,
@@ -8104,6 +8104,7 @@ fn canonical_vertices(
     reference: FaceRef,
     certificate: &crate::face_arrangement::FaceArrangementCertificate,
     arc_records: &[Option<(Vec<u64>, Vec<[f64; 3]>)>],
+    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
 ) -> BTreeMap<usize, (u64, [f64; 3])> {
     let mut out = BTreeMap::new();
     let dcel_index = DcelVertexIndex::new(&certificate.dcel.vertices);
@@ -8142,7 +8143,14 @@ fn canonical_vertices(
                     continue;
                 };
                 if let Some(dcel) = dcel_index.find(&certificate.dcel.vertices, *uv, &mut margins) {
-                    out.insert(dcel, (vertex as u64, *coordinate));
+                    // The identity table's class id and one position (S9a):
+                    // coincident corners of two leaves are one identity with
+                    // one coordinate (gridcaps flush unions).
+                    let (identity, position) = authored
+                        .get(&bits3(*coordinate))
+                        .copied()
+                        .unwrap_or((vertex as u64, *coordinate));
+                    out.insert(dcel, (identity, position));
                 } else {
                     super::witness::event("cover", "authored_vertex_missed"); // @witness(cover.authored_vertex_missed)
                 }
@@ -8202,6 +8210,34 @@ fn cell_vertex_key(
     Some(key)
 }
 
+/// The authored-vertex map of one leaf by exact coordinate bits: the identity
+/// table's class id (S9a) and the class's one model position. A shared class
+/// whose members differ by rounding must name the same point on both leaves,
+/// so consumers read the class position, never the member's own coordinate.
+fn authored_vertex_map(
+    leaf_solid: &LeafSolid,
+    leaf: usize,
+    table: &super::identity_table::IdentityTable,
+) -> BTreeMap<[u64; 3], (u64, [f64; 3])> {
+    leaf_solid.boundary().vertices().iter().enumerate().fold(
+        BTreeMap::new(),
+        |mut map, (index, point)| {
+            let id = table
+                .vertex_ids
+                .get(&(leaf, index))
+                .copied()
+                .unwrap_or((leaf as u64) << 32 | index as u64);
+            let position = table
+                .vertex_points
+                .get(&(leaf, index))
+                .copied()
+                .unwrap_or(*point);
+            map.entry(bits3(*point)).or_insert((id, position));
+            map
+        },
+    )
+}
+
 /// The canonical identity/coordinate of one cell vertex under the float path's
 /// identity namespaces (I-ID): a coordinate bit-equal to an authored vertex
 /// keeps that authored id; a coordinate bit-equal to a trace canonical point
@@ -8210,7 +8246,7 @@ fn cell_vertex_key(
 fn canonical_cell_identity(
     coordinate: [f64; 3],
     position: usize,
-    authored: &BTreeMap<[u64; 3], u64>,
+    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
     bits_to_vertex: &BTreeMap<[u64; 3], usize>,
     canonical: &BTreeMap<usize, (u64, [f64; 3])>,
     leaf: usize,
@@ -8218,8 +8254,11 @@ fn canonical_cell_identity(
     on_boundary: bool,
 ) -> (u64, [f64; 3]) {
     let bits = bits3(coordinate);
-    if let Some(&identity) = authored.get(&bits) {
-        return (identity, coordinate);
+    if let Some(&(identity, point)) = authored.get(&bits) {
+        // The authored vertex class's one position (S9a): a shared class
+        // whose members differ by rounding names the same point on both
+        // leaves, so R6 welds the two copies by identity.
+        return (identity, point);
     }
     let (identity, point) = match bits_to_vertex.get(&bits).copied() {
         Some(vertex) => match canonical.get(&vertex) {
@@ -8257,14 +8296,7 @@ fn canonical_cell_identity(
             let named = canonical
                 .values()
                 .map(|(id, at)| (*id, distance(*at)))
-                .chain(authored.iter().map(|(bits, id)| {
-                    let at = [
-                        f64::from_bits(bits[0]),
-                        f64::from_bits(bits[1]),
-                        f64::from_bits(bits[2]),
-                    ];
-                    (*id, distance(at))
-                }))
+                .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             eprintln!(
                 "LOCALID {identity:#x} face={leaf}:{face} at={point:?} on_boundary={on_boundary} dcel_vertex={} nearest_named={:?}",
@@ -8288,7 +8320,7 @@ fn canonical_cell_identity(
 /// loop from the surviving directed edges.
 fn remap_float_cell(
     cell: &RegularLeaf,
-    authored: &BTreeMap<[u64; 3], u64>,
+    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
     bits_to_vertex: &BTreeMap<[u64; 3], usize>,
     canonical: &BTreeMap<usize, (u64, [f64; 3])>,
     partners: &BTreeMap<u64, usize>,
@@ -8625,7 +8657,7 @@ pub fn float_cover(
         }
     }
 
-    // The complete-start-set trace: edge–face seeds first, then arcs between
+    // The complete-start-set trace: edgeâ€“face seeds first, then arcs between
     // them glued by identity. No mesh SSI, no proximity joins.
     let cover_started = std::time::Instant::now();
     let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
@@ -8729,14 +8761,14 @@ pub fn float_cover(
 
     // Keep certified arcs where the certified path carries them. They are used
     // for a face the trace did not reach, and every endpoint is checked
-    // against the edge–face seeds (a disagreement is a finding, not a repair).
+    // against the edgeâ€“face seeds (a disagreement is a finding, not a repair).
     super::witness::stage_time("R3.cover.arcs_to_faces", arcs_started, "");
     let fallback_started = std::time::Instant::now();
     let mut raw_arcs: BTreeMap<(usize, u32), Vec<RawArc>> = BTreeMap::new();
     let mut next_run = 0usize;
     let mut pair_records = Vec::new();
     let mut fallback_ids = {
-        // One identity table per evaluation (theory doc §4): the fallback
+        // One identity table per evaluation (theory doc Â§4): the fallback
         // names seeds exactly as trace_face_arcs does (same rules, same
         // leaves, so the planar corner gate holds here too). A second table
         // without the leaves merged planar seeds the cover kept apart, and a
@@ -8908,8 +8940,10 @@ pub fn float_cover(
     let mut part_ns = [0u128; 5];
     // The authored vertex identity by exact coordinate depends only on the
     // leaf: built once per leaf, not once per crossed face.
-    let mut authored_by_leaf: std::collections::HashMap<usize, BTreeMap<[u64; 3], u64>> =
-        std::collections::HashMap::new();
+    let mut authored_by_leaf: std::collections::HashMap<
+        usize,
+        BTreeMap<[u64; 3], (u64, [f64; 3])>,
+    > = std::collections::HashMap::new();
     let mut slowest: (u128, usize, u32, usize) = (0, 0, 0, 0);
     let mut faces = Vec::with_capacity(crossed.len());
     for &(leaf, face) in &crossed {
@@ -9114,9 +9148,16 @@ pub fn float_cover(
                 if bounded > 1 {
                     report.faces_multi_leaf += 1;
                 }
+                // Identity table (S9a): an authored vertex keeps its class id
+                // and the class's one position, so coincident corners of two
+                // leaves are one identity with one coordinate (the gridcaps
+                // flush unions were one-sided at every shared rim edge).
+                let authored: &BTreeMap<[u64; 3], (u64, [f64; 3])> = authored_by_leaf
+                    .entry(leaf)
+                    .or_insert_with(|| authored_vertex_map(leaf_solid, leaf, &identity_table));
                 let reference = FaceRef::new(leaf, face);
                 let canonical =
-                    canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
+                    canonical_vertices(leaf_solid, reference, &certificate, &arc_records, authored);
                 let mut mark = std::time::Instant::now();
                 let patch = face_local_patch(leaf_solid, reference).ok();
                 part_ns[0] += mark.elapsed().as_nanos();
@@ -9163,17 +9204,6 @@ pub fn float_cover(
                     })
                     .unwrap_or_default();
                 part_ns[3] += mark.elapsed().as_nanos();
-                mark = std::time::Instant::now();
-                let authored: &BTreeMap<[u64; 3], u64> =
-                    authored_by_leaf.entry(leaf).or_insert_with(|| {
-                        leaf_solid.boundary().vertices().iter().enumerate().fold(
-                            BTreeMap::new(),
-                            |mut map, (index, point)| {
-                                map.entry(bits3(*point)).or_insert(index as u64);
-                                map
-                            },
-                        )
-                    });
                 let authored_directed: BTreeSet<(u64, u64)> = leaf_solid
                     .boundary()
                     .faces()
@@ -9741,7 +9771,9 @@ pub fn slit_chains(
         let Ok(certificate) = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) else {
             continue;
         };
-        let canonical = canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
+        let authored = authored_vertex_map(leaf_solid, leaf, &identity_table);
+        let canonical =
+            canonical_vertices(leaf_solid, reference, &certificate, &arc_records, &authored);
         let patch = face_local_patch(leaf_solid, reference).ok();
         let bits_to_vertex = patch
             .as_ref()
@@ -9756,14 +9788,6 @@ pub fn slit_chains(
                 map
             })
             .unwrap_or_default();
-        let authored: BTreeMap<[u64; 3], u64> =
-            leaf_solid.boundary().vertices().iter().enumerate().fold(
-                BTreeMap::new(),
-                |mut map, (index, point)| {
-                    map.entry(bits3(*point)).or_insert(index as u64);
-                    map
-                },
-            );
 
         let mut vertex_of_id: BTreeMap<u64, SlitVertex> = BTreeMap::new();
         let mut segments: BTreeSet<(u64, u64)> = BTreeSet::new();
@@ -10106,7 +10130,9 @@ pub fn slit_dcel_vertices(
             // @allow(R2-silent-loss): read-only census; unassemblable arcs yield no certificate and so no vertices
             continue;
         };
-        let canonical = canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
+        let authored = authored_vertex_map(leaf_solid, leaf, &identity_table);
+        let canonical =
+            canonical_vertices(leaf_solid, reference, &certificate, &arc_records, &authored);
         let Ok(patch) = face_local_patch(leaf_solid, reference) else {
             // @allow(R2-silent-loss): read-only census; no local patch means no eval
             continue;
@@ -10118,14 +10144,6 @@ pub fn slit_dcel_vertices(
                 bits_to_vertex.entry(bits3(point)).or_insert(index);
             }
         }
-        let authored: BTreeMap<[u64; 3], u64> =
-            leaf_solid.boundary().vertices().iter().enumerate().fold(
-                BTreeMap::new(),
-                |mut map, (index, point)| {
-                    map.entry(bits3(*point)).or_insert(index as u64);
-                    map
-                },
-            );
 
         let mut degree = vec![0usize; certificate.dcel.vertices.len()];
         let mut arc_incident = vec![false; certificate.dcel.vertices.len()];
@@ -10439,15 +10457,15 @@ enum Gm4Branch {
 fn gm4_canonical_branch(
     coordinate: [f64; 3],
     position: usize,
-    authored: &BTreeMap<[u64; 3], u64>,
+    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
     bits_to_vertex: &BTreeMap<[u64; 3], usize>,
     canonical: &BTreeMap<usize, (u64, [f64; 3])>,
     leaf: usize,
     face: u32,
 ) -> (u64, [f64; 3], Gm4Branch) {
     let bits = bits3(coordinate);
-    if let Some(&identity) = authored.get(&bits) {
-        return (identity, coordinate, Gm4Branch::Authored);
+    if let Some(&(identity, point)) = authored.get(&bits) {
+        return (identity, point, Gm4Branch::Authored);
     }
     match bits_to_vertex.get(&bits).copied() {
         Some(vertex) => match canonical.get(&vertex) {
@@ -10676,14 +10694,7 @@ pub fn gm4_identity_audit(
                 bits_to_vertex.entry(bits3(point)).or_insert(index);
             }
         }
-        let authored: BTreeMap<[u64; 3], u64> =
-            leaf_solid.boundary().vertices().iter().enumerate().fold(
-                BTreeMap::new(),
-                |mut map, (index, point)| {
-                    map.entry(bits3(*point)).or_insert(index as u64);
-                    map
-                },
-            );
+        let authored = authored_vertex_map(leaf_solid, leaf, &identity_table);
         let on_boundary: Vec<bool> = certificate
             .dcel
             .vertices
@@ -10894,7 +10905,7 @@ fn gm4_audit_remap(
     cell_ids: &[u64],
     cell_local: &[bool],
     bits_to_vertex: &BTreeMap<[u64; 3], usize>,
-    _authored: &BTreeMap<[u64; 3], u64>,
+    _authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
     _canonical: &BTreeMap<usize, (u64, [f64; 3])>,
     on_boundary: &[bool],
     reverse: bool,
@@ -12398,7 +12409,7 @@ mod tests {
 
     #[test]
     fn groups_sharing_a_face_merge_only_within_the_realization_bound() {
-        // Proposition §9 R1: a snapped class must be realizable at one place
+        // Proposition Â§9 R1: a snapped class must be realizable at one place
         // on every face it appears on. Seed a (leaf 0 edge) crosses face 1:7,
         // and seed b lies on an edge of face 1:7: both groups touch 1:7, so
         // their model points there must be within PARTNER_REALIZATION_BOUND
@@ -12441,7 +12452,7 @@ mod tests {
 
     #[test]
     fn a_planar_corner_merges_only_to_rounding() {
-        // Theory doc §2.3: two seeds of straight edges against exactly planar
+        // Theory doc Â§2.3: two seeds of straight edges against exactly planar
         // facets are LPIs, one point only if equal. corner_fl m009 /
         // suspension_rear m006: the 0.1 mm corner snap merged planar seeds
         // 0.016-0.03 mm apart. Box faces are exactly planar, so the corner
@@ -12710,7 +12721,13 @@ mod tests {
                 vec![[0.5, 0.0, 0.0], [0.5, 0.7, 0.0]], // H-3: arc image
             )),
         ];
-        let _ = canonical_vertices(&leaf, FaceRef::new(0, 0), &certificate, &arc_records);
+        let _ = canonical_vertices(
+            &leaf,
+            FaceRef::new(0, 0),
+            &certificate,
+            &arc_records,
+            &BTreeMap::new(),
+        );
 
         // cell_vertex_key: an empty coordinate map loses every seed vertex.
         let cell = triangle_cell([10, 20, 30], P2Grade::FloatDecided);
@@ -12737,10 +12754,10 @@ mod tests {
         // remap_float_cell: collapsing two loop vertices fires the slit drop
         // and the raw-cell fallback.
         let slit = triangle_cell([10, 20, 30], P2Grade::FloatDecided);
-        let mut authored: BTreeMap<[u64; 3], u64> = BTreeMap::new();
-        authored.insert(bits3([0.0, 0.0, 0.0]), 1); // H-3: collapse head
-        authored.insert(bits3([1.0, 0.0, 0.0]), 2); // H-3: middle identity
-        authored.insert(bits3([0.0, 1.0, 0.0]), 1); // H-3: collapse tail onto head
+        let mut authored: BTreeMap<[u64; 3], (u64, [f64; 3])> = BTreeMap::new();
+        authored.insert(bits3([0.0, 0.0, 0.0]), (1, [0.0, 0.0, 0.0])); // H-3: collapse head
+        authored.insert(bits3([1.0, 0.0, 0.0]), (2, [1.0, 0.0, 0.0])); // H-3: middle identity
+        authored.insert(bits3([0.0, 1.0, 0.0]), (1, [0.0, 0.0, 0.0])); // H-3: collapse tail onto head
         let _ = remap_float_cell(
             &slit,
             &authored,
@@ -13038,7 +13055,7 @@ mod tests {
         let horizontal = |y: f64| vec![[0.0, y], [0.3, y], [0.6, y], [1.0, y]];
         let vertical = |x: f64| vec![[x, 0.0], [x, 0.3], [x, 0.7], [x, 1.0]];
         let mut out = BTreeMap::new();
-        // k1 = A∩B (ordinal 1), k2 = A∩C (2), k3 = B∩C (3).
+        // k1 = Aâˆ©B (ordinal 1), k2 = Aâˆ©C (2), k3 = Bâˆ©C (3).
         out.insert(
             a,
             vec![arc(1, b, horizontal(0.5)), arc(2, c, vertical(0.45))],
@@ -13120,7 +13137,7 @@ mod tests {
         let horizontal = || vec![[0.0, 0.5], [0.3, 0.5], [0.6, 0.5], [1.0, 0.5]];
         let vertical = |x: f64| vec![[x, 0.0], [x, 0.3], [x, 0.7], [x, 1.0]];
         let mut out = BTreeMap::new();
-        // 1 = A∩B (the chord), 2 = A∩C, 3 = B∩C, 4 = A∩D, 5 = B∩D.
+        // 1 = Aâˆ©B (the chord), 2 = Aâˆ©C, 3 = Bâˆ©C, 4 = Aâˆ©D, 5 = Bâˆ©D.
         out.insert(
             a,
             vec![

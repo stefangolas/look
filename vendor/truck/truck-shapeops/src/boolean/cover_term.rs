@@ -23,6 +23,8 @@
 //! unchanged. The three votes are the per-axis parity over every other leaf,
 //! which is the census's independent fan oracle.
 
+use std::collections::BTreeMap;
+
 use truck_epistemics::P2Grade;
 
 use super::boolfn::Signature;
@@ -39,6 +41,10 @@ pub fn whole_face_fragments(
     leaves: &[LeafSolid],
     contacts: &Contacts,
 ) -> Vec<(WholeFaceDecision, Fragment)> {
+    // The identity table's authored-vertex classes (S9a): the whole face's
+    // corners are references like any other consumer's, so two leaves that
+    // meet at a corner name it one shared identity (the gridcaps flush rim).
+    let (vertex_ids, vertex_points) = super::identity_table::authored_vertex_classes(leaves);
     let mut decided = Vec::new();
     for cell in contacts.cover().excluded() {
         // A cell the band producer already graded is not this rule's remainder.
@@ -49,6 +55,7 @@ pub fn whole_face_fragments(
             // @allow(R2-silent-loss): decide_one None means the cell is outside the strict whole-face predicate and keeps its landed typed refusal
             leaves,
             contacts,
+            (&vertex_ids, &vertex_points),
             cell.leaf(),
             cell.face(),
             cell.witness().detail(),
@@ -62,9 +69,15 @@ pub fn whole_face_fragments(
 
 /// The strict predicate's verdict for one excluded cell, or `None` when the
 /// cell is outside it (and therefore keeps its typed refusal).
+type VertexClasses<'a> = (
+    &'a BTreeMap<(usize, usize), u64>,
+    &'a BTreeMap<(usize, usize), [f64; 3]>,
+);
+
 fn decide_one(
     leaves: &[LeafSolid],
     contacts: &Contacts,
+    classes: VertexClasses<'_>,
     leaf_index: usize,
     face: u32,
     detail: &str,
@@ -189,12 +202,24 @@ fn decide_one(
     let votes = [Some(combined[0]), Some(combined[1]), Some(combined[2])];
     let decision = WholeFaceDecision::decided(leaf_index, face, cause, sample, votes)?;
 
-    // Identity by construction: the face's own authored loop and vertex ids.
+    // Identity by construction: the face's own authored loop, named through
+    // the identity table's classes (S9a) and each class's one position.
+    let (vertex_ids, vertex_points) = classes;
     let mut ids = Vec::with_capacity(loop_.len());
     let mut vertices = Vec::with_capacity(loop_.len());
     for &vertex in loop_ {
-        ids.push(vertex as u64);
-        vertices.push(*boundary.vertices().get(vertex)?);
+        let own = *boundary.vertices().get(vertex)?;
+        let id = vertex_ids
+            .get(&(leaf_index, vertex))
+            .copied()
+            .unwrap_or(vertex as u64);
+        ids.push(id);
+        vertices.push(
+            vertex_points
+                .get(&(leaf_index, vertex))
+                .copied()
+                .unwrap_or(own),
+        );
     }
     let loops = vec![(0..ids.len()).collect::<Vec<usize>>()];
     let sources = vec![CellSegmentSource::FaceBoundary; ids.len()];

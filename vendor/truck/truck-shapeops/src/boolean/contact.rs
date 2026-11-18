@@ -41,7 +41,7 @@
 use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, RefusalKind};
 use truck_epistemics::P2Grade;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::arrangement::exclusion::{census_pair, Tt5CensusReport};
 use super::nary::carrier_bspline::PairExclusionSystem;
@@ -153,8 +153,7 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     });
     solver_seconds += solver_started.elapsed().as_secs_f64();
     if std::env::var("LOOK_STAGE_TIMING").as_deref() == Ok("1") {
-        let mut classes: std::collections::BTreeMap<&'static str, (usize, f64)> =
-            std::collections::BTreeMap::new();
+        let mut classes: BTreeMap<&'static str, (usize, f64)> = BTreeMap::new();
         for (outcome, seconds) in &solved {
             let class = match outcome {
                 Some(PairOutcome::Certified(_)) => "certified",
@@ -271,6 +270,9 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
 
     let connected = contact_graph_connected(leaves.len(), &pairs);
     let coincident = has_coincident_leaves(leaves);
+    // The identity table's authored-vertex classes (S9a), one authority for
+    // every consumer of an authored corner.
+    let (vertex_ids, vertex_points) = super::identity_table::authored_vertex_classes(leaves);
     let mut regular: Vec<RegularLeaf> = Vec::new();
     let mut excluded: Vec<ExcludedLeaf> = Vec::new();
     let mut singular: Vec<SingularLeaf> = Vec::new();
@@ -304,7 +306,12 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
                 ));
                 continue;
             }
-            match certify_cell(leaves, leaf_index, face_index) {
+            match certify_cell(
+                leaves,
+                leaf_index,
+                face_index,
+                (&vertex_ids, &vertex_points),
+            ) {
                 CellVerdict::Regular(cell) => regular.push(cell),
                 CellVerdict::Singular(cell) => singular.push(cell),
                 CellVerdict::Excluded(cell) => excluded.push(cell),
@@ -391,6 +398,7 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
     }
     let float = super::float_cover::float_cover(leaves, pairs, &trace_state);
     let merged = super::float_cover::merge_float_cover(contacts.cover(), &float);
+    let (vertex_ids, vertex_points) = super::identity_table::authored_vertex_classes(leaves);
     let mut regular = merged.regular().to_vec();
     let mut singular = merged.singular().to_vec();
     let mut excluded = Vec::new();
@@ -409,7 +417,7 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
                     && !face.curve_evidence
             });
         if unresolved_no_curve {
-            match certify_cell_float(leaves, key.0, key.1 as usize) {
+            match certify_cell_float(leaves, key.0, key.1 as usize, (&vertex_ids, &vertex_points)) {
                 CellVerdict::Regular(cell) => {
                     regular.push(cell);
                     continue;
@@ -545,20 +553,30 @@ enum CellVerdict {
 /// Certify one trace-free authored face as a regular cell: its boundary is the
 /// authored loop (identity-incident segments), and its interior regularity is
 /// certified through the face's carrier `eval`/`enclose`/`jet` over the cell.
-fn certify_cell(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> CellVerdict {
+fn certify_cell(
+    leaves: &[LeafSolid],
+    leaf_index: usize,
+    face_index: usize,
+    classes: VertexClasses<'_>,
+) -> CellVerdict {
     // A whole-face cell is labelled from the centre sample only. Nothing here
     // contracts an interval, so it is `FloatDecided`, never `Certified`.
     let measure = face_loop_measure(leaves, leaf_index, face_index);
-    certify_cell_typed(leaves, leaf_index, face_index, measure)
+    certify_cell_typed(leaves, leaf_index, face_index, measure, classes)
 }
 
 /// Certify one whole face whose only trace evidence is the float SSI: the
 /// geometry check is the same as [`certify_cell`], but the cell is minted
 /// `FloatDecided` with the authored face-loop measure. A face restored this way
 /// is never reported as certified.
-fn certify_cell_float(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> CellVerdict {
+fn certify_cell_float(
+    leaves: &[LeafSolid],
+    leaf_index: usize,
+    face_index: usize,
+    classes: VertexClasses<'_>,
+) -> CellVerdict {
     let measure = face_loop_measure(leaves, leaf_index, face_index);
-    certify_cell_typed(leaves, leaf_index, face_index, measure)
+    certify_cell_typed(leaves, leaf_index, face_index, measure, classes)
 }
 
 /// The authored face-loop measure in model space: a fan triangulation of the
@@ -609,11 +627,17 @@ fn face_loop_measure(leaves: &[LeafSolid], leaf_index: usize, face_index: usize)
     }
 }
 
+type VertexClasses<'a> = (
+    &'a BTreeMap<(usize, usize), u64>,
+    &'a BTreeMap<(usize, usize), [f64; 3]>,
+);
+
 fn certify_cell_typed(
     leaves: &[LeafSolid],
     leaf_index: usize,
     face_index: usize,
     float_measure: f64,
+    classes: VertexClasses<'_>,
 ) -> CellVerdict {
     let Some(leaf) = leaves.get(leaf_index) else {
         return CellVerdict::Excluded(cell_excluded(
@@ -753,6 +777,10 @@ fn certify_cell_typed(
             ),
         ));
     };
+    // The identity table's authored-vertex classes (S9a): an authored corner
+    // keeps its class id and the class's one position, so the whole-face cells
+    // of two leaves meeting at that corner name one identity.
+    let (vertex_ids, vertex_points) = classes;
     let mut vertices = Vec::with_capacity(face.loop_().len());
     let mut ids = Vec::with_capacity(face.loop_().len());
     for &vertex in face.loop_() {
@@ -764,8 +792,17 @@ fn certify_cell_typed(
                 "the authored loop names a vertex outside the boundary",
             ));
         };
-        vertices.push(*point);
-        ids.push(vertex as u64);
+        let id = vertex_ids
+            .get(&(leaf_index, vertex))
+            .copied()
+            .unwrap_or(vertex as u64);
+        ids.push(id);
+        vertices.push(
+            vertex_points
+                .get(&(leaf_index, vertex))
+                .copied()
+                .unwrap_or(*point),
+        );
     }
     let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
     let mut segments = Vec::with_capacity(ids.len());
@@ -1044,7 +1081,7 @@ fn pair_outcome(leaves: &[LeafSolid], pair: FaceIncidencePair) -> Result<PairOut
     }
 }
 
-/// The data-driven §13.3 refusal: the authored recipe records interpolation
+/// The data-driven Ã‚Â§13.3 refusal: the authored recipe records interpolation
 /// samples, not the rational control net (control points, knots, weights,
 /// degree) the spline carrier evaluates, so R2 names the cell pair and the
 /// missing field and stops here. No net is ever re-derived by sampling (D9).
@@ -1867,7 +1904,7 @@ mod tests {
         // RZ-60 ORCHESTRATOR AMENDMENT (documented divergence, outcome-table row
         // "unexpected kind"): the EXPECTED class was `coincident`, but the
         // landed coincident branch keys on whole-LeafSolid equality
-        // (witness+boundary), not on a shared positive-area boundary region —
+        // (witness+boundary), not on a shared positive-area boundary region Ã¢â‚¬â€
         // so a partial-region coincidence surfaces as the pair refusal /
         // trace-crossed class instead. The divergence is the finding; the
         // shared-region coincidence vocabulary is booked as its own packet.
@@ -1877,7 +1914,7 @@ mod tests {
             LeafSolid::from_boundary(502, box_boundary([0.0, 0.0, 1.0], false)),
         ];
         let contacts = nary_contact(&leaves).expect("the stacked boxes reach R2");
-        // OBSERVED: the cover is incomplete — the shared region is never a
+        // OBSERVED: the cover is incomplete Ã¢â‚¬â€ the shared region is never a
         // complete regular cover.
         assert_eq!(
             contacts.cover().tier(),
@@ -1944,8 +1981,7 @@ mod tests {
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
         let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
         assert_eq!(check_fragments(&fragments), Ok(()));
-        let mut edge_uses: std::collections::BTreeMap<(u64, u64), Vec<bool>> =
-            std::collections::BTreeMap::new();
+        let mut edge_uses: BTreeMap<(u64, u64), Vec<bool>> = BTreeMap::new();
         let mut at_vertex_zero = 0usize;
         for cell in contacts.cover().regular() {
             if cell.ids().contains(&0) {

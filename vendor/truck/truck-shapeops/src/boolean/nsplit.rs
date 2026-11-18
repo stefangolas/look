@@ -230,6 +230,17 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
                     .iter()
                     .zip(coordinate.iter())
                     .all(|(authored, actual)| authored.to_bits() == actual.to_bits())
+            } else if let Some(vertex) = ((*id >> 32) == leaf_index as u64)
+                .then(|| (*id & 0xffff_ffff) as usize)
+                .and_then(|vertex| authored.get(vertex))
+            {
+                // The identity table's singleton class id `(leaf << 32) | v`:
+                // it names this leaf's authored vertex, whose position is the
+                // class's own (a singleton is not snapped).
+                vertex
+                    .iter()
+                    .zip(coordinate.iter())
+                    .all(|(authored, actual)| authored.to_bits() == actual.to_bits())
             } else {
                 is_shared_identity(*id) || (LOCAL_ID_BASE..SHARED_ID_BASE).contains(id)
             };

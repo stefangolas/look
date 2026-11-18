@@ -38,6 +38,11 @@ pub(super) struct IdentityTable {
     /// Authored-vertex classes (S9a): one id per vertex; coincident vertices
     /// of different leaves share one id.
     pub(super) vertex_ids: BTreeMap<(usize, usize), u64>,
+    /// @rep(entity=V, form=position, role=derived, from=V.identity)
+    /// The model position of each authored-vertex reference: its class's
+    /// lowest `(leaf, vertex)` member when classes are unioned (so a shared
+    /// class names one point on every face), else its own point.
+    pub(super) vertex_points: BTreeMap<(usize, usize), [f64; 3]>,
 }
 
 /// The first identity of the authored-vertex class sub-namespace (inside the
@@ -64,13 +69,14 @@ impl IdentityTable {
             Some(leaves),
             &distinct_arc_ends(&trace.seeds, &trace.arcs),
         );
-        let vertex_ids = authored_vertex_identities(leaves);
+        let (vertex_ids, vertex_points) = authored_vertex_classes(leaves);
         IdentityTable {
             ids,
             models,
             rep_of,
             members,
             vertex_ids,
+            vertex_points,
         }
     }
 
@@ -110,12 +116,57 @@ impl IdentityTable {
 /// `(leaf << 32) | vertex`; a shared class takes [`VERTEX_CLASS_BASE`] plus its
 /// ordinal in (leaf, vertex) order. The table gives one answer per vertex, so
 /// no later pass decides authored-vertex coincidence by distance.
+/// The test view: the S9a union always on (production reads
+/// [`authored_vertex_classes`], which honours `LOOK_VERTEX_CLASSES`).
+#[cfg(test)]
 pub(super) fn authored_vertex_identities(leaves: &[LeafSolid]) -> BTreeMap<(usize, usize), u64> {
+    authored_vertex_classes_with(leaves, true).0
+}
+
+/// The classes of [`authored_vertex_identities`] plus each class's one model
+/// position (its lowest `(leaf, vertex)` member). A shared class is Snapped
+/// within the rounding band, so every consumer must name the class's position
+/// rather than the member's own coordinate; otherwise two fragments of one
+/// class carry two coordinates and R6 refuses them.
+pub(super) fn authored_vertex_classes(
+    leaves: &[LeafSolid],
+) -> (
+    BTreeMap<(usize, usize), u64>,
+    BTreeMap<(usize, usize), [f64; 3]>,
+) {
+    // The S9a cross-leaf union is an experiment until R6 distinguishes a
+    // point contact from a cut contact: the union of two solids meeting at
+    // one corner names that corner one id, and the assembly's vertex-based
+    // component count then sees one open complex (synthetic grid `vv`). Off
+    // by default: every reference keeps its own leaf-local vertex id, which
+    // is exactly the pre-table behaviour.
+    authored_vertex_classes_with(leaves, std::env::var_os("LOOK_VERTEX_CLASSES").is_some())
+}
+
+/// [`authored_vertex_classes`] with the union decision explicit (tests).
+pub(super) fn authored_vertex_classes_with(
+    leaves: &[LeafSolid],
+    union: bool,
+) -> (
+    BTreeMap<(usize, usize), u64>,
+    BTreeMap<(usize, usize), [f64; 3]>,
+) {
     let mut vertices: Vec<(usize, usize, [f64; 3])> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for (vertex, point) in leaf.boundary().vertices().iter().enumerate() {
             vertices.push((leaf_index, vertex, *point));
         }
+    }
+    if !union {
+        let ids = vertices
+            .iter()
+            .map(|(leaf, vertex, _)| ((*leaf, *vertex), *vertex as u64))
+            .collect();
+        let points = vertices
+            .iter()
+            .map(|(leaf, vertex, point)| ((*leaf, *vertex), *point))
+            .collect();
+        return (ids, points);
     }
     let mut parent: Vec<usize> = (0..vertices.len()).collect();
     fn root(parent: &mut [usize], mut i: usize) -> usize {
@@ -178,6 +229,7 @@ pub(super) fn authored_vertex_identities(leaves: &[LeafSolid]) -> BTreeMap<(usiz
     let mut ordered: Vec<Vec<usize>> = classes.into_values().collect();
     ordered.sort_by_key(|members| members[0]);
     let mut ids = BTreeMap::new();
+    let mut points: BTreeMap<(usize, usize), [f64; 3]> = BTreeMap::new();
     let mut shared_ordinal = 0u64;
     for members in ordered {
         let leaves: std::collections::BTreeSet<usize> =
@@ -190,12 +242,14 @@ pub(super) fn authored_vertex_identities(leaves: &[LeafSolid]) -> BTreeMap<(usiz
             let (leaf, vertex, _) = vertices[members[0]];
             ((leaf as u64) << 32) | vertex as u64
         };
+        let position = vertices[members[0]].2;
         for &index in &members {
             let (leaf, vertex, _) = vertices[index];
             ids.insert((leaf, vertex), id);
+            points.insert((leaf, vertex), position);
         }
     }
-    ids
+    (ids, points)
 }
 
 /// One arc on one face, as the invariant checker sees it.
