@@ -163,8 +163,25 @@ pub fn dump_fragments(fragments: &Fragments, selected: &Selected) {
             Some(flip) => flip.to_string(),
             None => "null".to_string(),
         };
+        let loops = if std::env::var_os("LOOK_FRAGMENT_DUMP_LOOPS").is_some() {
+            let loop_ids: Vec<String> = geometry
+                .loops()
+                .iter()
+                .map(|loop_| {
+                    loop_
+                        .iter()
+                        .filter_map(|&v| geometry.ids().get(v))
+                        .map(|id| id.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .collect();
+            format!(",\"loops\":[[{}]]", loop_ids.join("],["))
+        } else {
+            String::new()
+        };
         text.push_str(&format!(
-            "{{\"i\":{index},\"leaf\":{},\"face\":{},\"area\":{area:e},\"c\":[{:e},{:e},{:e}],\"ids\":[{}],\"keep\":{decision}}}
+            "{{\"i\":{index},\"leaf\":{},\"face\":{},\"area\":{area:e},\"c\":[{:e},{:e},{:e}],\"ids\":[{}],\"keep\":{decision}{loops}}}
 ",
             provenance.leaf(),
             provenance.face(),

@@ -1207,7 +1207,7 @@ fn resolve_names(
 }
 
 /// The deterministic shared id of one overlay crossing.
-fn crossing_id(name: Name) -> u64 {
+pub(super) fn crossing_id(name: Name) -> u64 {
     let Name::Crossing { first, second, at } = name else {
         return 0;
     };

@@ -116,6 +116,7 @@ pub mod nassemble;
 pub mod nclassify;
 /// RZ-12: R3 split stage (stub).
 pub mod nsplit;
+mod plane_consume;
 /// Proposition §11: the plane support table (stage 1, straight spans).
 mod plane_overlay;
 /// PATHFIX-1: R3 face conservation (every authored face is a regular cell, a

@@ -47,6 +47,7 @@ pub(super) struct IdentityTable {
     /// Grade of each reference's point identity: exact equality, or the
     /// largest displacement to the representative anywhere in its class.
     pub(super) vertex_grades: BTreeMap<(usize, usize), P2Grade>,
+    pub(super) overlay: Option<super::plane_consume::Plan>,
 }
 
 /// The first identity of the authored-vertex class sub-namespace (inside the
@@ -75,7 +76,7 @@ impl IdentityTable {
         );
         let (vertex_ids, vertex_points) = authored_vertex_classes(leaves);
         let vertex_grades = authored_vertex_grades(leaves, &vertex_ids, &vertex_points);
-        IdentityTable {
+        let mut table = IdentityTable {
             ids,
             models,
             rep_of,
@@ -83,7 +84,12 @@ impl IdentityTable {
             vertex_ids,
             vertex_points,
             vertex_grades,
+            overlay: None,
+        };
+        if std::env::var("LOOK_OVERLAY").as_deref() == Ok("1") {
+            table.overlay = Some(super::plane_consume::Plan::build(leaves, &mut table));
         }
+        table
     }
 
     /// K5 (proposition §9 R2): the largest class diameter (max pairwise
@@ -144,7 +150,16 @@ pub(super) fn authored_vertex_classes(
     // shared without conflating shells. Keep an explicit diagnostic OFF
     // switch for comparisons with the pre-table path.
     let union = std::env::var("LOOK_VERTEX_CLASSES").as_deref() != Ok("0");
-    authored_vertex_classes_with(leaves, union)
+    let (mut ids, points) = authored_vertex_classes_with(leaves, union);
+    if std::env::var("LOOK_OVERLAY").as_deref() == Ok("1") {
+        // An imprint carries a plane group's authored vertices onto other
+        // leaves' faces, where I-ID admits only this leaf's own ids and the
+        // shared namespace. Promote every group vertex here, in the one class
+        // map every consumer builds (R2 cells, cover_term, the cover table),
+        // so the carrying and the host's own border name one identity.
+        super::plane_consume::promote_group_vertices(leaves, &mut ids);
+    }
+    (ids, points)
 }
 
 /// [`authored_vertex_classes`] with the union decision explicit (tests).

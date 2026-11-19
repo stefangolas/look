@@ -172,6 +172,68 @@ fn edge_touch_union_retains_two_closed_shells() {
 }
 
 #[test]
+#[ignore = "experimental straight-overlay gate; run with LOOK_OVERLAY=1"]
+fn partial_overlap_cap_union_has_analytic_volume() {
+    assert_eq!(std::env::var("LOOK_OVERLAY").as_deref(), Ok("1"));
+    let tree = parse_fixture(&root().join("truck123d/tests/fixtures/partial_cap_union.tree.json"))
+        .expect("recorded partial-overlap cap fixture");
+    let result = realize_tree(&tree).expect("partially overlapping flush caps must construct");
+    let measured =
+        measure(result.assembled().expect("assembled union")).expect("measurable boundary");
+    let expected = 820.0 * 2.0_f64.sqrt();
+    assert!((measured["faceted_volume"].as_f64().expect("volume") - expected).abs() < 1e-8);
+    assert_eq!(measured["components"], 1);
+}
+
+#[test]
+fn corner_fl_m009_preserves_closed_supports() {
+    // Saved production member: overlay v3 omitted trace seeds on the y=766
+    // support and refused R3. Run both normally and with LOOK_OVERLAY=1.
+    let tree = parse_fixture(&root().join("truck123d/tests/fixtures/corner_fl_m009.tree.json"))
+        .expect("recorded corner member");
+    let result = realize_tree(&tree).expect("corner member must retain closed supports");
+    let measured =
+        measure(result.assembled().expect("assembled corner")).expect("measurable corner");
+    let baseline = 73275.55925670115;
+    assert!(
+        (measured["faceted_volume"].as_f64().expect("volume") - baseline).abs() < baseline * 1e-9
+    );
+    assert_eq!(measured["components"], 2);
+}
+
+#[test]
+fn partial_edge_touch_union_splits_both_incident_faces() {
+    let tree =
+        parse_fixture(&root().join("truck123d/tests/fixtures/partial_edge_touch_union.tree.json"))
+            .expect("recorded partial edge-contact fixture");
+    let result =
+        realize_tree(&tree).expect("partial edge contact must preserve both closed shells");
+    let measured = measure(result.assembled().expect("assembled union")).expect("measurable union");
+    assert!((measured["faceted_volume"].as_f64().expect("volume") - 2000.0).abs() < 1e-9);
+    assert_eq!(measured["components"], 2);
+}
+
+#[test]
+#[ignore = "experimental straight-overlay gate; run with LOOK_OVERLAY=1"]
+fn drivetrain_m022_support_splits_agree_across_consumers() {
+    // Saved production member: the overlay placed a support's split points on
+    // one consumer (a cone/cylinder generator's chart is not affine) but not
+    // on its sibling, so R3 refused with 126 unpaired cells. Run with
+    // LOOK_OVERLAY=1. The member's own R6 assembly refusal is the stable
+    // baseline and may clear later; any R3-split refusal is this regression.
+    assert_eq!(std::env::var("LOOK_OVERLAY").as_deref(), Ok("1"));
+    let tree = parse_fixture(&root().join("truck123d/tests/fixtures/drivetrain_m022.tree.json"))
+        .expect("recorded drivetrain member");
+    if let Err(refusal) = realize_tree(&tree) {
+        assert_ne!(
+            refusal.stage().id(),
+            "R3-split",
+            "the consumers of one support must carry the same ordered splits: {refusal:?}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "measurement tier: SWEEP-1 runs this per row through sweep_rows.py"]
 fn sweep_one_row() -> Result<(), String> {
     // Recorded part trees can nest hundreds of booleans: parse and realize on
