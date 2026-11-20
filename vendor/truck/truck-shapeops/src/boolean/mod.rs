@@ -107,6 +107,8 @@ pub mod float_trace;
 pub mod geomap;
 /// GM-2B: the row-generic, layered geometry-map dump.
 pub mod geomap_rows;
+/// G1-G4: geometric identity invariants at the R3 -> R4 handoff (census).
+mod identity_census;
 mod identity_table;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;

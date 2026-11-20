@@ -4972,6 +4972,23 @@ fn trace_face_arcs(
     stage("drop_coincident_runs", &out, false);
     drop_duplicate_arcs(&mut out);
     stage("drop_duplicate_arcs", &out, true);
+    // G1-G4 (identity_census): always recorded as witness counts, so every
+    // sweep row carries them; the line and examples are diagnostics.
+    {
+        let geometric = super::identity_census::geometric_census(
+            leaves,
+            surfaces,
+            &out,
+            std::env::var("LOOK_IDENTITY_INVARIANT_EXAMPLES")
+                .ok()
+                .as_deref()
+                == Some("G"),
+        );
+        super::identity_census::record_witness(&geometric);
+        if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
+            eprintln!("INVARIANTS G {}", geometric.line());
+        }
+    }
     if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
         let (checked, disagree) = subdivision_census(
             leaves,
