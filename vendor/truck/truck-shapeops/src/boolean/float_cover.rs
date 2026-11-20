@@ -4925,7 +4925,7 @@ fn trace_face_arcs(
         }
     };
     stage("built", &out, false);
-    weld_triple_points(&mut out);
+    weld_triple_points_with(&mut out, Some(&*surfaces));
     stage("weld_triple_points", &out, false);
     weld_coincident_arc_points(&mut out);
     stage("weld_coincident_arc_points", &out, false);
@@ -8087,7 +8087,23 @@ struct TripleEdit {
 /// inserted into both copies of each arc whose two faces are in the group, at
 /// the same index range on both, so the id sequences agree. Anything that does
 /// not group cleanly is left alone and counted.
+#[cfg(test)]
 fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
+    weld_triple_points_with(out, None);
+}
+
+/// [`weld_triple_points`], with the faces' exact surfaces: a complete group's
+/// point is solved as the common point of its three surfaces and each face is
+/// placed at its own solved parameter (the chord crossings differ by chord
+/// sag, up to 0.1 mm off their surfaces in the 2026-11-20 corpus census: 6,008
+/// placements). A solve that fails, is singular, leaves a face's parameter
+/// square or moves farther than tau_in keeps the mean of the copies.
+/// LOOK_NO_TRIPLE_SOLVE=1 keeps the mean always.
+fn weld_triple_points_with(
+    out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>,
+    surfaces: Option<&BTreeMap<FaceKey2, NurbsSurface<Vector4>>>,
+) {
+    let solve = surfaces.filter(|_| std::env::var_os("LOOK_NO_TRIPLE_SOLVE").is_none());
     let started = std::time::Instant::now();
     let crossings = arc_crossings(out);
     if std::env::var("LOOK_TRIPLE_TIMING").is_ok() {
@@ -8195,6 +8211,43 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
                 // @allow(R2-semantic-default): axis < 3 always; the default is unreachable
             }
         }
+        let mut solved_uv: BTreeMap<FaceKey2, [f64; 2]> = BTreeMap::new();
+        if let (Some(surfaces), [g0, g1, g2]) = (solve, group.as_slice()) {
+            if let (Some(s0), Some(s1), Some(s2)) = (
+                surfaces.get(&g0.face),
+                surfaces.get(&g1.face),
+                surfaces.get(&g2.face),
+            ) {
+                let in_square = |uv: &[f64; 2]| {
+                    uv.iter()
+                        .all(|value| (-1.0e-9..=1.0 + 1.0e-9).contains(value))
+                };
+                match super::realization::solve_triple_point([s0, s1, s2], [g0.uv, g1.uv, g2.uv]) {
+                    Some((uvs, point))
+                        if uvs.iter().all(in_square)
+                            && ((point[0] - model[0]).powi(2)
+                                + (point[1] - model[1]).powi(2)
+                                + (point[2] - model[2]).powi(2))
+                            .sqrt()
+                                <= Policy::default_construction().tau_in =>
+                    {
+                        super::witness::event("cover", "triple_point_solved"); // @witness(cover.triple_point_solved)
+                        model = point;
+                        for (crossing, uv) in [g0, g1, g2].iter().zip(uvs) {
+                            solved_uv.insert(crossing.face, uv);
+                        }
+                    }
+                    Some(_) => {
+                        super::witness::event("cover", "triple_point_solve_rejected");
+                        // @witness(cover.triple_point_solve_rejected)
+                    }
+                    None => {
+                        super::witness::event("cover", "triple_point_solve_failed");
+                        // @witness(cover.triple_point_solve_failed)
+                    }
+                }
+            }
+        }
         let id = TRIPLE_POINT_BASE | (next_id & 0x0fff_ffff_ffff_ffff);
         next_id += 1;
         // Per arc: the members that carry it (one per face copy).
@@ -8204,7 +8257,10 @@ fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
                 carriers.entry(ordinal).or_default().push((
                     crossing.face,
                     segment as f64 + t,
-                    crossing.uv,
+                    solved_uv
+                        .get(&crossing.face)
+                        .copied()
+                        .unwrap_or(crossing.uv),
                 ));
             }
         }

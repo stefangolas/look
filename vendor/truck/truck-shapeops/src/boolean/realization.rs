@@ -334,6 +334,122 @@ pub(super) fn project_and_validate(
     })
 }
 
+/// The common point of three surfaces: Newton on the square system
+/// `S0(u0,v0) = S1(u1,v1) = S2(u2,v2)` (six equations, six unknowns) from
+/// the three faces' own estimates. Returns each face's parameter and the
+/// common point when the three images agree to `1e-9` relative to the
+/// coordinates' magnitude (a transverse triple point converges
+/// quadratically). `None` when a step is singular (two of the surfaces are
+/// tangent there), a value is non-finite, or the solve does not converge;
+/// the caller keeps its estimate. FloatDecided: the solve does not certify.
+pub(super) fn solve_triple_point(
+    surfaces: [&NurbsSurface<Vector4>; 3],
+    start: [[f64; 2]; 3],
+) -> Option<([[f64; 2]; 3], [f64; 3])> {
+    let mut x = [
+        start[0][0],
+        start[0][1],
+        start[1][0],
+        start[1][1],
+        start[2][0],
+        start[2][1],
+    ];
+    if !x.iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let point = |index: usize, x: &[f64; 6]| surfaces[index].subs(x[2 * index], x[2 * index + 1]);
+    for _ in 0..30 {
+        let (p0, p1, p2) = (point(0, &x), point(1, &x), point(2, &x));
+        let scale = 1.0f64.max(p0.x.abs()).max(p0.y.abs()).max(p0.z.abs());
+        let r = [
+            p0.x - p1.x,
+            p0.y - p1.y,
+            p0.z - p1.z,
+            p0.x - p2.x,
+            p0.y - p2.y,
+            p0.z - p2.z,
+        ];
+        if !r.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        let norm = r.iter().map(|value| value * value).sum::<f64>().sqrt();
+        if norm <= 1.0e-12 * scale {
+            let mean = [
+                (p0.x + p1.x + p2.x) / 3.0,
+                (p0.y + p1.y + p2.y) / 3.0,
+                (p0.z + p1.z + p2.z) / 3.0,
+            ];
+            return Some(([[x[0], x[1]], [x[2], x[3]], [x[4], x[5]]], mean));
+        }
+        let d = |index: usize, x: &[f64; 6]| {
+            (
+                surfaces[index].uder(x[2 * index], x[2 * index + 1]),
+                surfaces[index].vder(x[2 * index], x[2 * index + 1]),
+            )
+        };
+        let ((a_u, a_v), (b_u, b_v), (c_u, c_v)) = (d(0, &x), d(1, &x), d(2, &x));
+        // Rows 0..3: S0 - S1; rows 3..6: S0 - S2. Columns: u0 v0 u1 v1 u2 v2.
+        let mut m = [[0.0f64; 7]; 6];
+        for axis in 0..3 {
+            m[axis] = [
+                a_u[axis], a_v[axis], -b_u[axis], -b_v[axis], 0.0, 0.0, -r[axis],
+            ];
+            m[axis + 3] = [
+                a_u[axis],
+                a_v[axis],
+                0.0,
+                0.0,
+                -c_u[axis],
+                -c_v[axis],
+                -r[axis + 3],
+            ];
+        }
+        let step = gauss_solve6(m)?;
+        for (value, delta) in x.iter_mut().zip(step) {
+            *value += delta;
+        }
+        if !x.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+    }
+    None
+}
+
+/// Gaussian elimination with partial pivoting on one augmented 6x7 system.
+/// `None` when a pivot vanishes relative to the matrix scale (singular).
+fn gauss_solve6(mut m: [[f64; 7]; 6]) -> Option<[f64; 6]> {
+    let scale = m
+        .iter()
+        .flat_map(|row| row[..6].iter())
+        .fold(0.0f64, |best, value| best.max(value.abs()));
+    if !(scale > 0.0) {
+        return None;
+    }
+    for column in 0..6 {
+        let pivot =
+            (column..6).max_by(|&a, &b| m[a][column].abs().total_cmp(&m[b][column].abs()))?;
+        if m[pivot][column].abs() <= 1.0e-12 * scale {
+            return None;
+        }
+        m.swap(column, pivot);
+        for row in column + 1..6 {
+            let factor = m[row][column] / m[column][column];
+            for k in column..7 {
+                m[row][k] -= factor * m[column][k];
+            }
+        }
+    }
+    let mut x = [0.0f64; 6];
+    for row in (0..6).rev() {
+        let mut value = m[row][6];
+        for k in row + 1..6 {
+            value -= m[row][k] * x[k];
+        }
+        x[row] = value / m[row][row];
+    }
+    x.iter().all(|value| value.is_finite()).then_some(x)
+}
+
 /// Evaluates one face parameter and returns its exact image and residual to
 /// the class canonical point. Used for observations and tests; a non-finite
 /// input never passes.
@@ -832,6 +948,56 @@ mod tests {
             .is_none());
         assert_eq!(records.rejected(), 1);
         assert!(evaluate(&surface_21_7, [f64::INFINITY, raw[1]], canonical).is_none());
+    }
+
+    /// Three transverse planes meet at one point: the solve finds it from
+    /// perturbed starts and places each face exactly there. Two parallel
+    /// planes have no common point: the step is singular and the solve
+    /// reports nothing instead of inventing one.
+    #[test]
+    fn triple_point_solve_meets_three_surfaces_or_refuses() {
+        // x = 1, y = 2, z = 3, each a unit quad spanning [0, 4] in its plane.
+        let x_plane = quad_surface_from_corners([
+            [1.0, 0.0, 0.0],
+            [1.0, 4.0, 0.0],
+            [1.0, 4.0, 4.0],
+            [1.0, 0.0, 4.0],
+        ]);
+        let y_plane = quad_surface_from_corners([
+            [0.0, 2.0, 0.0],
+            [4.0, 2.0, 0.0],
+            [4.0, 2.0, 4.0],
+            [0.0, 2.0, 4.0],
+        ]);
+        let z_plane = quad_surface_from_corners([
+            [0.0, 0.0, 3.0],
+            [4.0, 0.0, 3.0],
+            [4.0, 4.0, 3.0],
+            [0.0, 4.0, 3.0],
+        ]);
+        let (uvs, point) = solve_triple_point(
+            [&x_plane, &y_plane, &z_plane],
+            [[0.4, 0.8], [0.3, 0.7], [0.2, 0.6]],
+        )
+        .expect("three transverse planes meet");
+        for (axis, expected) in [1.0, 2.0, 3.0].iter().enumerate() {
+            assert!((point[axis] - expected).abs() <= 1.0e-12, "point {point:?}");
+        }
+        for (surface, uv) in [&x_plane, &y_plane, &z_plane].iter().zip(uvs) {
+            let (_, residual) = evaluate(surface, uv, point).expect("evaluates");
+            assert!(residual <= 1.0e-12, "a face misses the point by {residual}");
+        }
+        let parallel = quad_surface_from_corners([
+            [1.5, 0.0, 0.0],
+            [1.5, 4.0, 0.0],
+            [1.5, 4.0, 4.0],
+            [1.5, 0.0, 4.0],
+        ]);
+        assert!(solve_triple_point(
+            [&x_plane, &parallel, &z_plane],
+            [[0.4, 0.8], [0.3, 0.7], [0.2, 0.6]],
+        )
+        .is_none());
     }
 
     /// A projection that leaves the authored trim, or whose image is farther
