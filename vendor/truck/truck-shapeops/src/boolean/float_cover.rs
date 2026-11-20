@@ -3863,7 +3863,8 @@ fn trace_face_arcs(
     // the other leaf crosses the host along E, the chord is a trace 1-cell.
     // Every face on one side: the other leaf only touches the host along E;
     // crossing E changes no side bit, so the host is not split there.
-    // A single edge-side face (the other side not traced) keeps the chord.
+    // A single traced edge-side face has E's other face probed from the
+    // leaf's topology (below); only when that fails is the chord kept.
     // The authored edge of the other leaf a chord follows: the loop edge of an
     // edge-side face whose two corners lie on the side its points ride.
     let edge_of = |face: (usize, u32), points: &[[f64; 2]]| -> Option<(usize, usize, usize)> {
@@ -3897,6 +3898,7 @@ fn trace_face_arcs(
     };
     let mut kept_chords: BTreeMap<(usize, u32), Vec<(Option<(usize, usize, usize)>, FaceArc)>> =
         BTreeMap::new();
+    let complete_chord_sides = std::env::var_os("LOOK_NO_CHORD_SIDE_COMPLETE").is_none();
     for (_, chord) in pending_chords {
         let host_surface = surfaces.get(&chord.host).cloned();
         let mut sides: Vec<f64> = Vec::new();
@@ -3935,6 +3937,67 @@ fn trace_face_arcs(
             let normal = host_surface.normal(u, v);
             let offset = (point - foot).dot(normal);
             if offset.is_finite() {
+                sides.push(offset);
+            }
+        }
+        // One traced side only: E's other face Q is known from the leaf's
+        // own topology, so its side is probed the same way instead of keeping
+        // the chord by default. Pieces of E traced from P and from Q end at
+        // different arc points when the marches stop unmatched, so they never
+        // share a chord key (cylinder | cone: the cone's base rim on the
+        // coaxial r = 62 wall; one-sided chords kept, R4 flipped across them).
+        if sides.len() == 1 && chord.edge_faces.len() == 1 && complete_chord_sides {
+            let completed = (|| -> Option<f64> {
+                use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
+                let (face, points) = chord.edge_faces.first()?;
+                let edge = edge_of(*face, points)?;
+                let leaf = leaves.get(edge.0)?;
+                let faces = leaf.boundary().faces();
+                let (other, segment) =
+                    faces.iter().enumerate().find_map(|(index, candidate)| {
+                        if index as u32 == face.1 {
+                            return None;
+                        }
+                        let loop_ = candidate.loop_();
+                        let count = loop_.len();
+                        (0..count)
+                            .find(|&k| {
+                                let (a, b) = (loop_[k], loop_[(k + 1) % count]);
+                                a.min(b) == edge.1 && a.max(b) == edge.2
+                            })
+                            .map(|k| (index as u32, k))
+                    })?;
+                let other_key = (edge.0, other);
+                let other_surface = surfaces.get(&other_key)?;
+                let face_surface = surfaces.get(face)?;
+                let host_surface = host_surface.as_ref()?;
+                let loop_uv = authored_loop_uv(leaf, FaceRef::new(edge.0, other))?;
+                let count = loop_uv.len();
+                let (ua, ub) = (*loop_uv.get(segment)?, *loop_uv.get((segment + 1) % count)?);
+                let (_, inward) = border_run(other_key, &[ua, ub])?;
+                let (a, b) = (points.first()?, points.last()?);
+                let mid = face_surface.subs(0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]));
+                let (u, v) = other_surface.search_nearest_parameter(
+                    mid,
+                    Some((0.5 * (ua[0] + ub[0]), 0.5 * (ua[1] + ub[1]))),
+                    20,
+                )?;
+                // The projection must land on E itself (Q passes through the
+                // chord's midpoint), within the trace's rounding.
+                if (other_surface.subs(u, v) - mid).magnitude() > 1.0e-6 {
+                    return None;
+                }
+                let point = other_surface.subs(u + 1.0e-3 * inward[0], v + 1.0e-3 * inward[1]);
+                let (hu, hv) = host_surface.search_nearest_parameter(
+                    point,
+                    Some((chord.host_mid[0], chord.host_mid[1])),
+                    20,
+                )?;
+                let offset = (point - host_surface.subs(hu, hv)).dot(host_surface.normal(hu, hv));
+                (offset.is_finite() && offset.abs() > 1.0e-9).then_some(offset)
+            })();
+            if let Some(offset) = completed {
+                super::witness::event("cover", "edge_chord_side_completed"); // @witness(cover.edge_chord_side_completed)
                 sides.push(offset);
             }
         }

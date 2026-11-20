@@ -252,53 +252,6 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         // @witness(r4.coincident_bit_free)
     }
     let mut direct_seeded = 0usize;
-    // A trace 1-cell flips the partner's bit only where the partner's
-    // boundary crosses this face. Where the partner only touches it along the
-    // cell (an edge of the partner lying in this face with both of the
-    // partner's faces there on one side: a cone's base rim on a coaxial
-    // equal-radius cylinder wall), the cell carries arcs but no crossing, and
-    // the flip would mislabel everything beyond it (cylinder | cone built at
-    // half the cylinder's volume). Each flip is checked against the two
-    // fragments' own samples (the direct test the fallback uses, with its
-    // thin/near guards); when both decide and agree, the cell is a touching
-    // contact: it is recorded as a T3 conflict, so the leaf is classified by
-    // the direct fallback instead of the propagated flip.
-    //
-    // Opt-in (LOOK_TOUCH_CHECK=1). The direct ray samples are a weaker
-    // witness than the propagated flip near curved open lofts: with the
-    // check on by default the 815-member sweep lost drivetrain m000 and
-    // sidepod_left/right m000 (2026-11-20). The exact rule (decide at the
-    // trace whether the partner's two faces at its edge lie on one side of
-    // this face) is the intended replacement.
-    let touch_check = std::env::var_os("LOOK_TOUCH_CHECK").is_some();
-    let mut direct_cache: BTreeMap<(usize, usize), Option<bool>> = BTreeMap::new();
-    let mut direct_answer = |fragment: usize, other: usize| -> Option<bool> {
-        *direct_cache.entry((fragment, other)).or_insert_with(|| {
-            let geometry = fragments.fragments()[fragment].geometry()?;
-            let sample = seed_float::fragment_sample_point(geometry)?;
-            let tau_in = truck_epistemics::Policy::default_construction().tau_in;
-            if seed_float::fragment_inradius(geometry, sample)
-                .is_none_or(|inradius| inradius < tau_in)
-            {
-                return None;
-            }
-            let leaf = leaves.get(other)?;
-            if super::geomap::fan_distance_within(sample, leaf, 10.0 * tau_in).is_some() {
-                return None;
-            }
-            // The fan test measures the other leaf's polygon mesh, which can
-            // sag a millimetre or more off a curved surface (corner m002: two
-            // samples 0.2 mm from leaf 4's surface, farther from its fan).
-            // This fragment's own trace 1-cells with that leaf lie on its
-            // exact surface: a sample within the clearance of one is not
-            // decided here either.
-            if trace_clearance(geometry, sample, other) < 10.0 * tau_in {
-                return None;
-            }
-            seed_float::point_in_solid(sample, leaf).0
-        })
-    };
-    let mut touching_cells = 0usize;
     loop {
         while let Some(fragment) = queue.pop_front() {
             let source = labels[fragment].clone();
@@ -313,70 +266,11 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 } else {
                     0
                 };
-                let mut touching: BTreeSet<usize> = BTreeSet::new();
-                if touch_check && kind == EdgeKind::Trace {
-                    for (bit, value) in source.iter().enumerate() {
-                        let flips_here = flip == Some(bit)
-                            || (bit < 128 && bit != owner && extra & (1u128 << bit) != 0);
-                        if !flips_here
-                            || value.is_none()
-                            || labels[neighbor][bit].is_some()
-                            || coincident_of[fragment].contains(&bit)
-                            || coincident_of[neighbor].contains(&bit)
-                        {
-                            continue;
-                        }
-                        let (Some(here), Some(there)) =
-                            (direct_answer(fragment, bit), direct_answer(neighbor, bit))
-                        else {
-                            continue;
-                        };
-                        if here == there {
-                            if super::diag::on("LOOK_TOUCH_TRACE") {
-                                let face_of = |index: usize| {
-                                    fragments.fragments()[index].geometry().map(|geometry| {
-                                        (
-                                            geometry.provenance().leaf(),
-                                            geometry.provenance().face(),
-                                            seed_float::fragment_sample_point(geometry),
-                                        )
-                                    })
-                                };
-                                eprintln!(
-                                    "TOUCH bit={bit} answer={here} cell=({:#x}, {:#x}) from={:?} to={:?} propagated={value:?}",
-                                    cell.0,
-                                    cell.1,
-                                    face_of(fragment),
-                                    face_of(neighbor)
-                                );
-                            }
-                            touching.insert(bit);
-                        }
-                    }
-                }
-                for &bit in &touching {
-                    touching_cells += 1;
-                    if propagation_conflict.is_none() {
-                        propagation_conflict = Some((
-                            fragment,
-                            neighbor,
-                            format!(
-                                "touching trace 1-cell ({}, {}) does not separate leaf {bit}",
-                                cell.0, cell.1
-                            ),
-                        ));
-                    }
-                    conflict_leaves.insert(owners[fragment]);
-                    conflict_leaves.insert(owners[neighbor]);
-                    conflict_bits.insert((owners[fragment], bit));
-                    conflict_bits.insert((owners[neighbor], bit));
-                }
                 let incoming: Vec<Option<bool>> = source
                     .iter()
                     .enumerate()
                     .map(|(bit, value)| {
                         if blocked(owner, kind, cell, bit)
-                            || touching.contains(&bit)
                             || coincident_of[fragment].contains(&bit)
                             || coincident_of[neighbor].contains(&bit)
                         {
@@ -474,10 +368,6 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         if !reseeded {
             break;
         }
-    }
-    if touching_cells > 0 {
-        crate::boolean::witness::event_by("r4", "touching_trace_cell", touching_cells as u64);
-        // @witness(r4.touching_trace_cell)
     }
     if direct_seeded > 0 {
         crate::boolean::witness::event_by("r4", "surface_cell_reseeded", direct_seeded as u64);
@@ -1289,54 +1179,6 @@ fn sampled_coincident_leaves(
         found.push((other, same));
     }
     found
-}
-
-/// The smallest distance from `sample` to a trace 1-cell of `geometry` whose
-/// producing pair names leaf `other` (or names no partner), in model units.
-/// Those 1-cells lie on `other`'s exact surface. `f64::INFINITY` when the
-/// fragment has none.
-fn trace_clearance(geometry: &FragmentGeometry, sample: Point, other: usize) -> f64 {
-    let vertices = geometry.vertices();
-    let sources = geometry.edge_sources();
-    let partners = geometry.edge_partners();
-    let mut index = 0usize;
-    let mut best = f64::INFINITY;
-    for loop_ in geometry.loops() {
-        let count = loop_.len();
-        for k in 0..count {
-            let edge = index;
-            index += 1;
-            if sources.get(edge) != Some(&CellSegmentSource::Trace)
-                || partners
-                    .get(edge)
-                    .copied()
-                    .flatten()
-                    .is_some_and(|partner| partner != other)
-            {
-                continue;
-            }
-            let (Some(a), Some(b)) = (
-                loop_.get(k).and_then(|&at| vertices.get(at)),
-                loop_.get((k + 1) % count).and_then(|&at| vertices.get(at)),
-            ) else {
-                continue;
-            };
-            let along = sub(*b, *a);
-            let length = dot(along, along);
-            let t = if length > 0.0 {
-                (dot(sub(sample, *a), along) / length).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let foot = [
-                a[0] + t * along[0],
-                a[1] + t * along[1],
-                a[2] + t * along[2],
-            ];
-            best = best.min(norm(sub(sample, foot)));
-        }
-    }
-    best
 }
 
 fn norm(vector: Point) -> f64 {

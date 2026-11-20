@@ -163,15 +163,16 @@ fn vertex_touch_union_retains_two_closed_shells() {
 }
 
 #[test]
-#[ignore = "touching-contact gate; run with LOOK_TOUCH_CHECK=1 (with or without LOOK_RUN_END_REFINE=1)"]
 fn cylinder_touching_cone_union_is_the_cylinder() {
     // Drivetrain m017 leaves 0 and 2: a cone whose r = 62 base rim lies on
     // the wall of a coaxial r = 62 cylinder, the cone otherwise inside it.
-    // The union is the cylinder. The rim arcs on the wall are a touching
-    // contact, not a crossing: R4 must not flip the cone's bit across them
-    // (with exact coincident-run ends it built half the cylinder,
-    // 1,856,872.8 instead of 3,599,650.5; without it R6 refuses). Holds
-    // with LOOK_TOUCH_CHECK=1, LOOK_RUN_END_REFINE set or unset.
+    // The union is the cylinder. The rim chords on the wall are a touching
+    // contact (the cone's cap and side both lie inside the wall), not a
+    // crossing, so the wall is not split there. Only the side face that
+    // traced each chord piece used to be probed, and a one-sided chord was
+    // kept: R6 refused, or with LOOK_RUN_END_REFINE=1 R4 flipped across it
+    // and built half the cylinder (1,856,872.8 instead of 3,599,650.5). Holds
+    // with LOOK_RUN_END_REFINE set or unset.
     let tree = parse_fixture(
         &root().join("truck123d/tests/fixtures/cylinder_touching_cone_union.tree.json"),
     )
