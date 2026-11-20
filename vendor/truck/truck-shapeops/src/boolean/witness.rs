@@ -324,8 +324,14 @@ mod tests {
         event("wit_unit_zzz", "event");
         event("wit_unit_aaa", "event");
         margin("wit_unit_mmm", 2.0, 1.0); // H-3: bin 2
-        let first = g_line(&snapshot());
-        let second = g_line(&snapshot());
+
+        // One snapshot rendered twice: the registry is process-global and
+        // other lib tests running the cover in parallel add events between
+        // two snapshots (test_lock only serializes the witness tests), which
+        // made a two-snapshot comparison flaky.
+        let snapshot = snapshot();
+        let first = g_line(&snapshot);
+        let second = g_line(&snapshot);
         assert_eq!(first, second);
         let aaa = first.find("wit_unit_aaa.event").expect("aaa is rendered");
         let zzz = first.find("wit_unit_zzz.event").expect("zzz is rendered");
