@@ -3222,16 +3222,7 @@ fn match_exit_seed<'a>(
         // side, so the on-edge test failed on one retry and passed on the
         // next). Overshoot up to 1e-8 is clamped, as
         // clamp_arc_points_onto_square does in the cover.
-        let clamp = |x: f64| {
-            if (-1.0e-8..0.0).contains(&x) {
-                0.0
-            } else if x > 1.0 && x <= 1.0 + 1.0e-8 {
-                1.0
-            } else {
-                x
-            }
-        };
-        let stay_clamped = [clamp(stay_uv[0]), clamp(stay_uv[1])];
+        let stay_clamped = [clamp_overshoot(stay_uv[0]), clamp_overshoot(stay_uv[1])];
         let exits_here = distance_to_square_boundary(exit_uv) <= 1.0e-9
             || !(0.0..=1.0).contains(&exit_uv[0])
             || !(0.0..=1.0).contains(&exit_uv[1]);
@@ -3333,6 +3324,20 @@ fn square_edge(uv: [f64; 2]) -> u8 {
         .min_by(|left, right| left.0.total_cmp(&right.0))
         .map(|(_, edge)| *edge)
         .unwrap_or(0)
+}
+
+/// The mirror exit's overshoot clamp: a staying-face parameter just past a
+/// square side (within 1e-8) is the side itself. The decision tests this
+/// clamped value; diagnostics that print the raw parameter are not the
+/// decision.
+pub(super) fn clamp_overshoot(value: f64) -> f64 {
+    if (-1.0e-8..0.0).contains(&value) {
+        0.0
+    } else if value > 1.0 && value <= 1.0 + 1.0e-8 {
+        1.0
+    } else {
+        value
+    }
 }
 
 #[cfg(test)]

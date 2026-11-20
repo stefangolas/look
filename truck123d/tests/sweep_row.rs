@@ -8,13 +8,16 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use serde_json::{json, Value};
-use truck123d::realize::realize_tree;
-use truck123d::{BooleanNode, ModeValue, TreeNode};
-use truck_epistemics::realize::stage_trace;
+use serde_json::{Value, json};
+use truck_epistemics::realize::{
+    Backing, Cause, ClaimVerdict, Evidence, NodeId, Refusal, RefusalKind, Stage, stage_run,
+    stage_trace,
+};
 use truck_shapeops::boolean::nary::LeafBoundary;
 use truck_shapeops::boolean::nassemble::triangulate_loop;
 use truck_shapeops::boolean::witness;
+use truck123d::realize::{SolidSet, realize_tree};
+use truck123d::{BooleanNode, ModeValue, TreeNode};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -231,6 +234,112 @@ fn drivetrain_m022_support_splits_agree_across_consumers() {
             "the consumers of one support must carry the same ordered splits: {refusal:?}"
         );
     }
+}
+
+/// The permitted m017 outcomes: construction (the target), or the stable R3
+/// incidence refusal with at most nine once-only cells. Any earlier stage, any
+/// other R3 predicate, or a larger count is a regression. The refusal's typed
+/// evidence decides this; the rendered Debug text does not.
+fn m017_outcome_violation(outcome: Result<SolidSet, Refusal>) -> Option<String> {
+    let Err(refusal) = outcome else {
+        return None;
+    };
+    if refusal.stage().id() != "R3-split" {
+        return Some(format!(
+            "m017 must construct or keep the stable R3 incidence refusal, got {}: {refusal:?}",
+            refusal.stage().id()
+        ));
+    }
+    let evidence = refusal.evidence();
+    if evidence.predicate.as_deref() != Some("r3_incidence") {
+        return Some(format!(
+            "the R3 refusal must remain the incidence contract {:?}, got {:?}: {refusal:?}",
+            Some("r3_incidence"),
+            evidence.predicate
+        ));
+    }
+    let Some(detail) = evidence
+        .causes
+        .iter()
+        .find(|cause| cause.contains("unpaired_cells count="))
+    else {
+        return Some(format!(
+            "the R3 incidence refusal names no unpaired-cell count: {refusal:?}"
+        ));
+    };
+    let Some(count) = detail
+        .split("unpaired_cells count=")
+        .nth(1)
+        .and_then(|tail| tail.split_whitespace().next())
+        .and_then(|count| count.parse::<usize>().ok())
+    else {
+        return Some(format!(
+            "the R3 incidence refusal names no parsable unpaired-cell count: {detail}"
+        ));
+    };
+    (count > 9).then(|| format!("must preserve the baseline's nine once-only cells: {detail}"))
+}
+
+#[test]
+fn drivetrain_m017_preserves_baseline_incidence() {
+    // Real production tree. Also run with LOOK_OVERLAY=1: the experiment must
+    // meet the default bar. Face 10:8's former two-places seed is covered by
+    // the overlay fixture test; this one guards the remaining triangles.
+    let tree = parse_fixture(&root().join("truck123d/tests/fixtures/drivetrain_m017.tree.json"))
+        .expect("recorded drivetrain member");
+    if let Some(violation) = m017_outcome_violation(realize_tree(&tree)) {
+        panic!("{violation}");
+    }
+}
+
+#[test]
+fn m017_outcome_checker_rejects_unexpected_refusals() {
+    // Known-bad controls: a different stage, a different R3 predicate, a
+    // missing count, or a larger count must be reported. The stable shape
+    // (R3-split, r3_incidence, nine cells) passes.
+    let refusal = |stage: Stage, predicate: &str, causes: Vec<&str>| {
+        stage_run(
+            stage,
+            &NodeId::new([7u8; 32]),
+            &(),
+            |_| {
+                Err::<(), _>(Cause::Local {
+                    backing: Backing::Inconclusive,
+                    kind: RefusalKind::ClassificationParity,
+                    leaves: Vec::new(),
+                    evidence: Evidence {
+                        residual: Some("R3-split".to_string()),
+                        predicate: Some(predicate.to_string()),
+                        causes: causes.into_iter().map(str::to_string).collect(),
+                        ..Evidence::default()
+                    },
+                    partial: None,
+                })
+            },
+            |_, _| ClaimVerdict::Proven(()),
+        )
+        .expect_err("the synthetic cause refuses")
+    };
+    let nine = "unpaired_cells count=9 histogram={1: 9} first=[]";
+    assert_eq!(
+        m017_outcome_violation(Err(refusal(Stage::R3, "r3_incidence", vec![nine]))),
+        None
+    );
+    assert!(m017_outcome_violation(Err(refusal(Stage::R4, "r3_incidence", vec![nine]))).is_some());
+    assert!(
+        m017_outcome_violation(Err(refusal(Stage::R3, "cover_complete", vec![nine]))).is_some()
+    );
+    assert!(
+        m017_outcome_violation(Err(refusal(Stage::R3, "r3_incidence", vec!["no count"]))).is_some()
+    );
+    assert!(
+        m017_outcome_violation(Err(refusal(
+            Stage::R3,
+            "r3_incidence",
+            vec!["unpaired_cells count=10 histogram={1: 10} first=[]"]
+        )))
+        .is_some()
+    );
 }
 
 #[test]

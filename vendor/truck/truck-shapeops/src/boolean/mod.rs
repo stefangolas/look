@@ -122,6 +122,9 @@ mod plane_overlay;
 /// PATHFIX-1: R3 face conservation (every authored face is a regular cell, a
 /// whole-face decision, or a named refusal).
 pub mod r3_conserve;
+/// D3/P1: one validated per-incidence realization record per identity and
+/// face, owned by the evaluation's identity table.
+mod realization;
 /// SEEDFLOAT-1: the graded three-axis point seed when no box seed applies.
 mod seed_float;
 /// EC-1: identity-keyed, role-aware arc endpoint ownership (the slit fix).

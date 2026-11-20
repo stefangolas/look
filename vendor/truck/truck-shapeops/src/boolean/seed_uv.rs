@@ -11,6 +11,13 @@
 //! the authored chart side after unification, so the exact side constraint is
 //! preserved (external report `2026-11-04_slit_causal_report.md`, Lemma 4).
 //!
+//! Each entry is a full `realization::Realization`, not a bare parameter: the
+//! exact face image, residual to the class canonical point, producer and
+//! support provenance, side-incidence state and an honest grade travel with
+//! the accepted uv. Consumers still read one parameter through `uv`; the
+//! evidence a migration step needs is kept beside it instead of being
+//! recomputed or silently dropped.
+//!
 //! ```text
 //! @rep(entity=Seed, form=owned_uv_on_face, role=authoritative)
 //! ```
@@ -20,30 +27,63 @@ use std::collections::BTreeMap;
 use truck_base::cgmath64::Vector4;
 use truck_geometry::prelude::{NurbsSurface, ParametricSurface};
 
-use super::float_cover::{chart_edge_corners, snap_endpoint_to_side, SeedConformity};
+use super::float_cover::{
+    chart_edge_corners, face_surface, face_trim, snap_endpoint_to_side, SeedConformity,
+};
 use super::float_trace::{EdgeFaceSeed, FaceKey, SeedId};
-use super::nary::LeafSolid;
+use super::nary::{FaceRef, LeafSolid};
+use super::realization::{EdgeKey, RealizationSource, Realizations};
 
-/// One owned uv per `(seed identity, face key)`.
-pub(super) type OwnedUv = BTreeMap<(u64, FaceKey), [f64; 2]>;
+/// The authored support an edge–face seed names.
+fn seed_support(seed: &EdgeFaceSeed) -> EdgeKey {
+    (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi)
+}
+
+/// The exact face surface, built at most once per face for this table.
+fn ensure_surface<'a>(
+    leaves: &[LeafSolid],
+    surfaces: &'a mut BTreeMap<FaceKey, NurbsSurface<Vector4>>,
+    key: FaceKey,
+) -> Option<&'a NurbsSurface<Vector4>> {
+    if !surfaces.contains_key(&key) {
+        let leaf = leaves.get(key.0)?;
+        if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
+            surfaces.insert(key, face.surface);
+        } else {
+            return None;
+        }
+    }
+    surfaces.get(&key)
+}
+
+/// The authored trim polygon of one face, when it has one.
+fn trim_polygon(leaves: &[LeafSolid], key: FaceKey) -> Option<Vec<[f64; 2]>> {
+    let leaf = leaves.get(key.0)?;
+    face_trim(leaf, FaceRef::new(key.0, key.1)).map(|trim| trim.polygon)
+}
 
 /// @rep(entity=Seed, form=owned_uv_on_face, role=authoritative)
-/// Builds the owned-uv table ONCE for a trace.
+/// Builds the owned realization table ONCE for a trace.
 ///
 /// An incident-role entry takes a group member's stored `uv_incident` and is
 /// snapped to the authored side. A partner-role entry takes a group member's
 /// stored `uv_other`. When a corner identity sees the same face in both roles,
 /// the incident role wins: it is the only role constrained by an exact side
-/// predicate (Lemma 4).
+/// predicate (Lemma 4). Every entry is evaluated and charged its residual even
+/// when its parameter equals the stored value; a missing surface keeps the
+/// accepted parameter but marks the record unverified rather than claiming a
+/// successful realization.
 pub(super) fn owned_uv_table(
     leaves: &[LeafSolid],
     seeds: &[EdgeFaceSeed],
     seed_ids: &BTreeMap<SeedId, u64>,
+    models: &BTreeMap<SeedId, [f64; 3]>,
     members: &BTreeMap<usize, Vec<usize>>,
+    surfaces: &mut BTreeMap<FaceKey, NurbsSurface<Vector4>>,
     cache: &mut BTreeMap<FaceKey, Option<Vec<[f64; 2]>>>,
     stats: &mut SeedConformity,
-) -> OwnedUv {
-    let mut owned = OwnedUv::new();
+) -> Realizations {
+    let mut realizations = Realizations::default();
     for group in members.values() {
         let Some(&first) = group.first() else {
             continue;
@@ -55,7 +95,7 @@ pub(super) fn owned_uv_table(
             continue;
         };
         let mut incident: BTreeMap<FaceKey, (usize, [f64; 2])> = BTreeMap::new();
-        let mut partner: BTreeMap<FaceKey, [f64; 2]> = BTreeMap::new();
+        let mut partner: BTreeMap<FaceKey, (usize, [f64; 2])> = BTreeMap::new();
         for &member in group {
             let Some(seed) = seeds.get(member) else {
                 continue;
@@ -65,49 +105,94 @@ pub(super) fn owned_uv_table(
             }
             partner
                 .entry((seed.id.other_leaf, seed.id.other_face))
-                .or_insert(seed.uv_other);
+                .or_insert((member, seed.uv_other));
         }
         for (key, (index, uv)) in incident {
+            let Some(seed) = seeds.get(index) else {
+                continue;
+            };
+            let Some(&canonical) = models.get(&seed.id) else {
+                continue;
+            };
             let mut value = uv;
-            if let Some(seed) = seeds.get(index) {
-                if let Some((c_lo, c_hi)) =
-                    chart_edge_corners(leaves, key, seed.id.edge_lo, seed.id.edge_hi, cache)
-                {
-                    snap_endpoint_to_side(&mut value, c_lo, c_hi, stats);
-                }
+            let mut established = false;
+            if let Some((c_lo, c_hi)) =
+                chart_edge_corners(leaves, key, seed.id.edge_lo, seed.id.edge_hi, cache)
+            {
+                snap_endpoint_to_side(&mut value, c_lo, c_hi, stats);
+                established = true;
             }
-            owned.insert((identity, key), value);
+            let surface = ensure_surface(leaves, surfaces, key);
+            let trim = trim_polygon(leaves, key);
+            let Some(record) = realizations.realize(
+                value,
+                canonical,
+                surface,
+                trim.as_deref(),
+                RealizationSource::SeedIncident,
+                Some(seed_support(seed)),
+                established,
+            ) else {
+                continue;
+            };
+            realizations.accept(identity, key, record);
         }
-        for (key, uv) in partner {
-            owned.entry((identity, key)).or_insert(uv);
+        for (key, (index, uv)) in partner {
+            // The incident role wins when both roles name one face: it is the
+            // only role constrained by an exact side predicate (Lemma 4).
+            if realizations.uv(identity, key).is_some() {
+                continue;
+            }
+            let Some(seed) = seeds.get(index) else {
+                continue;
+            };
+            let Some(&canonical) = models.get(&seed.id) else {
+                continue;
+            };
+            let surface = ensure_surface(leaves, surfaces, key);
+            let trim = trim_polygon(leaves, key);
+            let Some(record) = realizations.realize(
+                uv,
+                canonical,
+                surface,
+                trim.as_deref(),
+                RealizationSource::SeedPartner,
+                Some(seed_support(seed)),
+                false,
+            ) else {
+                continue;
+            };
+            realizations.accept(identity, key, record);
         }
     }
-    owned
+    realizations
 }
 
 /// @rep(entity=Seed, form=owned_uv_lookup, role=derived, from=Seed.owned_uv_on_face)
 /// The owned uv of `seed_id` on `key`, when the seed or its group names it.
 pub(super) fn owned_endpoint(
     seed_ids: &BTreeMap<SeedId, u64>,
-    owned: &OwnedUv,
+    owned: &Realizations,
     key: FaceKey,
     seed_id: SeedId,
 ) -> Option<[f64; 2]> {
     seed_ids
         .get(&seed_id)
-        .and_then(|identity| owned.get(&(*identity, key)).copied())
+        .and_then(|identity| owned.uv(*identity, key))
 }
 
 /// @rep(entity=Seed, form=uv_on_face_endpoint, role=derived, from=Seed.owned_uv_on_face)
 /// Settles one seed arc endpoint to its owned uv, recording the residual
 /// comparison when the arc's own value differed. Returns `false` when the seed
 /// has no owned value on this face and the caller must keep its own fallback.
+/// The accepted record's validity is checked even when the two parameters are
+/// equal: equality is not evidence that the face image is valid.
 pub(super) fn settle_seed_endpoint(
     key: FaceKey,
     seed_id: SeedId,
     uv: &mut [f64; 2],
     seed_ids: &BTreeMap<SeedId, u64>,
-    owned: &OwnedUv,
+    owned: &Realizations,
     seed_models: &BTreeMap<SeedId, [f64; 3]>,
     surfaces: &BTreeMap<FaceKey, NurbsSurface<Vector4>>,
     stats: &mut SeedConformity,
@@ -115,6 +200,14 @@ pub(super) fn settle_seed_endpoint(
     let Some(owned_value) = owned_endpoint(seed_ids, owned, key, seed_id) else {
         return false;
     };
+    if let Some(record) = seed_ids
+        .get(&seed_id)
+        .and_then(|identity| owned.accepted(*identity, key))
+    {
+        if !record.verified() {
+            stats.unverified_endpoints += 1;
+        }
+    }
     let arc_value = *uv;
     if let (Some(model), Some(surface)) = (seed_models.get(&seed_id), surfaces.get(&key)) {
         record_residual(owned_value, arc_value, *model, surface, stats);
@@ -125,7 +218,8 @@ pub(super) fn settle_seed_endpoint(
 
 /// @rep(entity=Seed, form=uv_residual, role=derived, from=Seed.uv_on_face_endpoint)
 /// Records the residual of the owned and per-arc images against the seed's
-/// canonical model point.
+/// canonical model point. Both images are evaluated on every call; an
+/// un-evaluable pair is counted instead of silently skipped.
 fn record_residual(
     owned: [f64; 2],
     arc: [f64; 2],
@@ -133,19 +227,24 @@ fn record_residual(
     surface: &NurbsSurface<Vector4>,
     stats: &mut SeedConformity,
 ) {
+    let (Some(owned_point), Some(arc_point)) =
+        (finite_image(surface, owned), finite_image(surface, arc))
+    else {
+        stats.residual_unverified += 1;
+        return;
+    };
+    stats.residual_checked += 1;
     if owned == arc {
         return;
     }
     stats.residual_differing += 1;
-    let owned_point = surface.subs(owned[0], owned[1]);
-    let arc_point = surface.subs(arc[0], arc[1]);
-    let owned_gap = ((owned_point.x - model[0]).powi(2)
-        + (owned_point.y - model[1]).powi(2)
-        + (owned_point.z - model[2]).powi(2))
+    let owned_gap = ((owned_point[0] - model[0]).powi(2)
+        + (owned_point[1] - model[1]).powi(2)
+        + (owned_point[2] - model[2]).powi(2))
     .sqrt();
-    let arc_gap = ((arc_point.x - model[0]).powi(2)
-        + (arc_point.y - model[1]).powi(2)
-        + (arc_point.z - model[2]).powi(2))
+    let arc_gap = ((arc_point[0] - model[0]).powi(2)
+        + (arc_point[1] - model[1]).powi(2)
+        + (arc_point[2] - model[2]).powi(2))
     .sqrt();
     if owned_gap < arc_gap {
         stats.residual_owned_better += 1;
@@ -154,6 +253,16 @@ fn record_residual(
     } else {
         stats.residual_equal += 1;
     }
+}
+
+/// The exact surface image of one parameter, or `None` when it is not finite.
+fn finite_image(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<[f64; 3]> {
+    if !uv.iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let point = surface.subs(uv[0], uv[1]);
+    (point.x.is_finite() && point.y.is_finite() && point.z.is_finite())
+        .then_some([point.x, point.y, point.z])
 }
 
 #[cfg(test)]
@@ -229,6 +338,10 @@ mod tests {
         seeds.iter().map(|seed| (seed.id, identity)).collect()
     }
 
+    fn seed_models(seeds: &[EdgeFaceSeed]) -> BTreeMap<SeedId, [f64; 3]> {
+        seeds.iter().map(|seed| (seed.id, seed.model)).collect()
+    }
+
     fn whole_group(seeds: &[EdgeFaceSeed]) -> BTreeMap<usize, Vec<usize>> {
         BTreeMap::from([(0usize, (0..seeds.len()).collect())])
     }
@@ -297,13 +410,17 @@ mod tests {
             [0.5, 0.5],                 // H-3: fixture partner uv
         )];
         let ids = identity_map(&seeds, 0xfeed);
+        let models = seed_models(&seeds);
         let mut cache = BTreeMap::new();
+        let mut surfaces = BTreeMap::new();
         let mut stats = SeedConformity::default();
         let owned = owned_uv_table(
             std::slice::from_ref(&leaf),
             &seeds,
             &ids,
+            &models,
             &whole_group(&seeds),
+            &mut surfaces,
             &mut cache,
             &mut stats,
         );
@@ -354,13 +471,17 @@ mod tests {
             [0.5, 0.5], // H-3: fixture partner uv
         )];
         let ids = identity_map(&seeds, 0xbeef);
+        let models = seed_models(&seeds);
         let mut cache = BTreeMap::new();
+        let mut surfaces = BTreeMap::new();
         let mut stats = SeedConformity::default();
         let owned = owned_uv_table(
             std::slice::from_ref(&leaf),
             &seeds,
             &ids,
+            &models,
             &whole_group(&seeds),
+            &mut surfaces,
             &mut cache,
             &mut stats,
         );
@@ -378,13 +499,17 @@ mod tests {
         let agreed = [0.5, 0.5]; // H-3: fixture agreed value
         let seeds = vec![seed(0, 0, 1, (1, 0), vec![((0, 0), agreed)], agreed)];
         let ids = identity_map(&seeds, 0xcafe);
+        let models = seed_models(&seeds);
         let mut cache = BTreeMap::new();
+        let mut surfaces = BTreeMap::new();
         let mut stats = SeedConformity::default();
         let owned = owned_uv_table(
             std::slice::from_ref(&leaf),
             &seeds,
             &ids,
+            &models,
             &whole_group(&seeds),
+            &mut surfaces,
             &mut cache,
             &mut stats,
         );

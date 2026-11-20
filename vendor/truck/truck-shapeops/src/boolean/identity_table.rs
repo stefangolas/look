@@ -15,6 +15,7 @@
 //! ```
 
 use std::collections::BTreeMap;
+
 use truck_epistemics::P2Grade;
 
 use super::coincidence::SAME_POINT;
@@ -47,6 +48,10 @@ pub(super) struct IdentityTable {
     /// Grade of each reference's point identity: exact equality, or the
     /// largest displacement to the representative anywhere in its class.
     pub(super) vertex_grades: BTreeMap<(usize, usize), P2Grade>,
+    /// One validated realization per seed identity and face: built once per
+    /// evaluation, after the overlay's aliases resolve, and read by the trace
+    /// and the overlay consumers alike (proposition D3/P1).
+    pub(super) realizations: super::realization::Realizations,
     pub(super) overlay: Option<super::plane_consume::Plan>,
 }
 
@@ -84,11 +89,30 @@ impl IdentityTable {
             vertex_ids,
             vertex_points,
             vertex_grades,
+            realizations: super::realization::Realizations::default(),
             overlay: None,
         };
         if std::env::var("LOOK_OVERLAY").as_deref() == Ok("1") {
             table.overlay = Some(super::plane_consume::Plan::build(leaves, &mut table));
         }
+        // Built once, after any overlay aliases have renamed seed classes, so
+        // every consumer reads the same post-alias placement and the residual
+        // census is accounted once.
+        let mut corner_cache = BTreeMap::new();
+        // A private surface cache: the realization records must not add faces
+        // to the caller's trace surface map (that map decides which pairs the
+        // cover traces, so populating it would change construction).
+        let mut validation_surfaces = BTreeMap::new();
+        table.realizations = super::seed_uv::owned_uv_table(
+            leaves,
+            &trace.seeds,
+            &table.ids,
+            &table.models,
+            &table.members,
+            &mut validation_surfaces,
+            &mut corner_cache,
+            stats,
+        );
         table
     }
 
