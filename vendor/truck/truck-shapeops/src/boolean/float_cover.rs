@@ -4956,7 +4956,7 @@ fn trace_face_arcs(
         union_chart_collisions(&mut out);
         stage("union_chart_collisions", &out, false);
     }
-    share_edge_splits(leaves, &mut out);
+    share_edge_splits(leaves, surfaces, &mut out);
     stage("share_edge_splits", &out, false);
     // Theory doc A2: the ends share_edge_splits creates or cuts are T-junctions
     // too. Without a second pass, an arc end lying on another arc of the face
@@ -5733,7 +5733,11 @@ fn overlay_border_splits(
     super::witness::event_by("cover", "overlay_border_unmapped", unmapped); // @witness(cover.overlay_border_unmapped)
 }
 
-fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+fn share_edge_splits(
+    leaves: &[LeafSolid],
+    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
+) {
     let is_seed = |id: u64| (SHARED_ID_BASE..SHARED_ARC_BASE).contains(&id);
     // (leaf, lo, hi) sorted -> [(id, model)]
     #[allow(clippy::type_complexity)]
@@ -5934,10 +5938,25 @@ fn share_edge_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<
                     }
                     serial += 1;
                     added += 1;
+                    // The tip is an artificial interior point with its own
+                    // position on this face, as the 0xf8 spikes have: giving
+                    // it the edge point's model point recorded one point
+                    // under two ids (identity census G4: 219 pairs in 7
+                    // members) and the tip off its own surface (G2).
+                    let tip = match surfaces.get(&(leaf_index, face)) {
+                        Some(surface) => {
+                            let point = surface.subs(inward[0], inward[1]);
+                            [point.x, point.y, point.z]
+                        }
+                        None => {
+                            super::witness::event("cover", "edge_split_tip_no_surface"); // @witness(cover.edge_split_tip_no_surface)
+                            *model
+                        }
+                    };
                     out.entry((leaf_index, face)).or_default().push(FaceArc {
                         points: vec![on_edge, inward],
                         ids: vec![*id, shared_arc_identity(0x00e8_0000 + serial, 0)],
-                        canonical: vec![*model, *model],
+                        canonical: vec![*model, tip],
                         partner: None,
                         origin: None,
                         also: Vec::new(),
