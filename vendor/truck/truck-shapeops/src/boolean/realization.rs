@@ -701,6 +701,78 @@ mod tests {
         );
     }
 
+    /// The m017 triangle's true event is the crossing of the two prisms' cap
+    /// edges in the shared cap plane y = 86: edge 23:(59,61) (23:28's v = 1
+    /// side) meets edge 21:(17,19) (21:7's v = 1 side) at X, computed here in
+    /// exact rationals from the authored quads. Each edge lies flat in the
+    /// other leaf's coplanar cap over a run, and the run ends at X. The root
+    /// finder must place each run end at X to rounding, not at the last
+    /// sample (tau = 22/33 put the seed 7.3e-3 mm off X), and must not drop
+    /// it. "To rounding" is the run predicate's own: it takes a parameter
+    /// within 1e-9 past the trim side as on it, which leaves ~1e-8 mm, inside
+    /// the S9a 1e-6 mm coincidence band; the band asserted is 1e-7 mm.
+    #[test]
+    fn m017_coplanar_cap_run_ends_land_on_the_edge_edge_event() {
+        use crate::boolean::float_trace::edge_face_roots;
+        let fixture = fixture();
+        let face_21_7 = face(&fixture, 21, 7);
+        let face_21_39 = face(&fixture, 21, 39);
+        let face_23_28 = face(&fixture, 23, 28);
+        let face_23_60 = face(&fixture, 23, 60);
+        // X from the authored profile lines (x, z) of the two walls (both
+        // walls are extrusions along y; the caps lie in y = 86). The f64
+        // solve agrees with an exact rational solve to 1e-13 mm.
+        let quad = |face: &Value, index: usize| point(&face["quad"][index]);
+        let (a0, a1) = (quad(face_21_7, 0), quad(face_21_7, 1));
+        let (b0, b1) = (quad(face_23_28, 0), quad(face_23_28, 1));
+        let (dx, dz) = (a1[0] - a0[0], a1[2] - a0[2]);
+        let (ex, ez) = (b1[0] - b0[0], b1[2] - b0[2]);
+        let det = dx * ez - dz * ex;
+        let t = ((b0[0] - a0[0]) * ez - (b0[2] - a0[2]) * ex) / det;
+        let s = ((b0[0] - a0[0]) * dz - (b0[2] - a0[2]) * dx) / det;
+        let x = [a0[0] + t * dx, 86.0, a0[2] + t * dz];
+        let cases = [
+            (face_23_28, face_21_39, s, "edge 23:(59,61) in cap 21:39"),
+            (face_21_7, face_23_60, t, "edge 21:(17,19) in cap 23:60"),
+        ];
+        for (edge_face, cap, expected_tau, what) in cases {
+            let edge_surface = surface(edge_face);
+            let cap_surface = surface(cap);
+            let cap_trim = trim(cap);
+            let roots = edge_face_roots(
+                &edge_surface,
+                [0.0, 1.0],
+                [1.0, 1.0],
+                &cap_surface,
+                |uv| in_trim_polygon(uv, &cap_trim),
+                |point| {
+                    cap_surface
+                        .search_nearest_parameter(point, None, 20)
+                        .map(Into::into)
+                },
+                0.1,
+            );
+            let at_x = roots.iter().find(|root| {
+                (root.2[0] - x[0])
+                    .hypot(root.2[1] - x[1])
+                    .hypot(root.2[2] - x[2])
+                    <= 1.0e-7
+            });
+            let Some(root) = at_x else {
+                panic!("{what}: no root at X {x:?}; roots {roots:?}");
+            };
+            assert_close(root.0, expected_tau, 1.0e-7, what);
+            // No root sits at a sample of the run near X instead.
+            assert!(
+                roots
+                    .iter()
+                    .all(|other| other == root
+                        || (other.2[0] - x[0]).hypot(other.2[2] - x[2]) > 1.0e-2),
+                "{what}: a sample-grid run end survives beside X: {roots:?}"
+            );
+        }
+    }
+
     /// Observations stay separate from accepted placements; equal UV values
     /// do not bypass evaluation, and non-finite input is never verified.
     #[test]

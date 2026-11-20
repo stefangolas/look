@@ -672,21 +672,6 @@ where
         &roots_profile::SOLVE_NS,
         solve_started.elapsed().as_nanos() as u64,
     );
-    roots.sort_by(|left, right| left.0.total_cmp(&right.0));
-    let before_dedup = roots.len();
-    roots.dedup_by(|left, right| {
-        let gap = (left.0 - right.0).abs();
-        crate::boolean::witness::margin("trace.root_tau_dedup", gap, ROOT_TAU_TOL); // @witness(trace.root_tau_dedup)
-        gap <= ROOT_TAU_TOL
-    });
-    let deduped = before_dedup.saturating_sub(roots.len());
-    crate::boolean::witness::event_by("trace", "root_tau_dedup", deduped as u64); // @witness(trace.root_tau_dedup)
-                                                                                  // An edge that lies on the other surface over a stretch is a "root"
-                                                                                  // everywhere along it; the multi-start solve returns a scatter of such
-                                                                                  // points, each of which would start its own march along the same curve.
-                                                                                  // A stretch is coincident when the edge between two consecutive roots
-                                                                                  // stays within tau_in of the other face (probed at 1/4, 1/2, 3/4); only
-                                                                                  // the two ends of a coincident run are kept, so one march rides it.
     let on_other = |tau: f64| -> bool {
         let Some(point) = surface_point(edge, edge_point(tau)) else {
             return false;
@@ -724,6 +709,98 @@ where
         surface_point(other, other_uv)
             .is_some_and(|other_point| distance(point, other_point) <= COINCIDENT_EDGE_GAP)
     };
+    // A coincident run ends where the edge leaves the other face (its trim
+    // or its surface), which is generally between two samples. The
+    // multi-start solve returns a root at every sample of the run, so the run
+    // end used to be the last in-run SAMPLE: drivetrain m017's cap edge
+    // 23:(59,61) lying in the coplanar cap 21:39 ended at tau = 22/33 instead
+    // of the trim crossing at 0.66954, 7.3e-3 mm off the true edge-edge event
+    // (where the traced 21:7 end sits to 4.6e-13 mm), and a last sample more
+    // than a quarter step inside the run was dropped as interior, losing the
+    // event entirely (edge 21:(17,19) in cap 23:60). Each run of at least two
+    // samples is cut at its end by bisection on the same "lies on" test, to
+    // rounding. FloatDecided, as the samples were.
+    //
+    // Opt-in (LOOK_RUN_END_REFINE=1; always on in unit tests) until R4 stops
+    // flipping parity across a touching contact: with exact run ends, a cone
+    // whose r = 62 base rim lies in a coaxial r = 62 cylinder's wall gets
+    // consistent arcs along that rim, R4 propagates a flip across them, and
+    // cylinder | cone constructs at half the cylinder's volume instead of
+    // refusing (2026-11-20). The 815-member sweep gains nothing wrong with it
+    // on, but a refusal must not become a wrong solid.
+    if run_end_refine_enabled() {
+        let on: Vec<bool> = samples.iter().map(|(tau, _, _)| on_other(*tau)).collect();
+        let mut refined = 0u64;
+        for index in 0..EDGE_SAMPLES {
+            if on[index] == on[index + 1] {
+                continue;
+            }
+            let (inner, outer) = if on[index] {
+                (index, index + 1)
+            } else {
+                (index + 1, index)
+            };
+            let behind = if inner > outer {
+                inner.checked_add(1)
+            } else {
+                inner.checked_sub(1)
+            };
+            if !behind
+                .and_then(|behind| on.get(behind))
+                .copied()
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let (mut lo, mut hi) = (samples[inner].0, samples[outer].0);
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if mid == lo || mid == hi {
+                    break;
+                }
+                if on_other(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let Some(point) = surface_point(edge, edge_point(lo)) else {
+                continue;
+            };
+            let Some(other_uv) = project(point).map(snap_onto_square) else {
+                continue;
+            };
+            if !inside(other_uv) {
+                continue;
+            }
+            let Some(other_point) = surface_point(other, other_uv) else {
+                continue;
+            };
+            let gap = distance(point, other_point);
+            if gap.is_finite() && gap <= tau_in {
+                roots.push((lo, other_uv, [point.x, point.y, point.z], gap));
+                refined += 1;
+            }
+        }
+        crate::boolean::witness::event_by("trace", "coincident_run_end_refined", refined);
+        // @witness(trace.coincident_run_end_refined)
+    }
+    roots.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let before_dedup = roots.len();
+    roots.dedup_by(|left, right| {
+        let gap = (left.0 - right.0).abs();
+        crate::boolean::witness::margin("trace.root_tau_dedup", gap, ROOT_TAU_TOL); // @witness(trace.root_tau_dedup)
+        gap <= ROOT_TAU_TOL
+    });
+    let deduped = before_dedup.saturating_sub(roots.len());
+    crate::boolean::witness::event_by("trace", "root_tau_dedup", deduped as u64); // @witness(trace.root_tau_dedup)
+
+    // An edge that lies on the other surface over a stretch is a "root"
+    // everywhere along it; the multi-start solve returns a scatter of such
+    // points, each of which would start its own march along the same curve.
+    // A stretch is coincident when the edge between two consecutive roots
+    // stays within tau_in of the other face (probed at 1/4, 1/2, 3/4); only
+    // the two ends of a coincident run are kept, so one march rides it.
     // The edge's own ends bound a run too: a root whose span to the edge's
     // start (or end) lies on the other face is interior to a run that ends
     // at the edge's vertex, which is not a root of this edge.
@@ -781,6 +858,12 @@ where
         ); // @witness(trace.coincident_run_interior_dropped)
     }
     roots
+}
+
+/// Whether coincident-run ends are cut at their true boundary (see
+/// `edge_face_roots`). Opt-in outside unit tests.
+fn run_end_refine_enabled() -> bool {
+    cfg!(test) || std::env::var_os("LOOK_RUN_END_REFINE").is_some()
 }
 
 /// The sampled Theorem 9.1 test: whether some direction `d` has a consistent
