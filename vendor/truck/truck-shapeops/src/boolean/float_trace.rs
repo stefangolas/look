@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3, Vector4};
 use truck_base::newton::{self, CalcOutput};
-use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
+use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter, D2};
 
 use super::float_cover::{face_surface, face_trim, in_trim_polygon, FaceTrim};
 use super::float_march::{march_intersection, MarchOutcome, MarchPoint, MarchStop};
@@ -562,7 +562,7 @@ pub fn edge_face_roots<S0, S1>(
 ) -> Vec<EdgeFaceRoot>
 where
     S0: ParametricSurface3D,
-    S1: ParametricSurface3D,
+    S1: ParametricSurface3D + SearchNearestParameter<D2, Point = Point3>,
 {
     let delta = [to[0] - from[0], to[1] - from[1]];
     let edge_point = |tau: f64| [from[0] + tau * delta[0], from[1] + tau * delta[1]];
@@ -672,35 +672,34 @@ where
         &roots_profile::SOLVE_NS,
         solve_started.elapsed().as_nanos() as u64,
     );
-    let on_other = |tau: f64| -> bool {
-        let Some(point) = surface_point(edge, edge_point(tau)) else {
-            return false;
+    let no_run_uv_snap = std::env::var_os("LOOK_NO_RUN_UV_SNAP").is_some();
+    let run_snap = |uv: [f64; 2]| -> [f64; 2] {
+        if no_run_uv_snap {
+            return uv;
+        }
+        let snap = |value: f64| {
+            if (-ROOT_UV_SNAP..0.0).contains(&value) {
+                0.0
+            } else if value > 1.0 && value <= 1.0 + ROOT_UV_SNAP {
+                1.0
+            } else {
+                value
+            }
         };
-        let Some(other_uv) = project(point) else {
-            return false;
-        };
+        [snap(uv[0]), snap(uv[1])]
+    };
+    let on_other_uv = |tau: f64| -> Option<[f64; 2]> {
+        let point = surface_point(edge, edge_point(tau))?;
+        let other_uv = project(point)?;
         // An edge collinear with the other face's border edge (coaxial
         // equal-radius facets share their axial edges) lies on that border
         // to rounding: a strict domain test flickers along it and splits one
         // coincident run into a scatter of roots (drivetrain m014: roots
         // 0..13 of edge 2:(3,5) against 3:32). Membership takes a uv within
         // ROOT_UV_SNAP of the square as on it.
-        let other_uv = if std::env::var_os("LOOK_NO_RUN_UV_SNAP").is_some() {
-            other_uv
-        } else {
-            let snap = |value: f64| {
-                if (-ROOT_UV_SNAP..0.0).contains(&value) {
-                    0.0
-                } else if value > 1.0 && value <= 1.0 + ROOT_UV_SNAP {
-                    1.0
-                } else {
-                    value
-                }
-            };
-            [snap(other_uv[0]), snap(other_uv[1])]
-        };
+        let other_uv = run_snap(other_uv);
         if !inside(other_uv) {
-            return false;
+            return None;
         }
         // "Lies on", not "is near": a coincident edge sits on the other
         // surface to rounding (1e-12 mm on the engine cover); tau_in (0.1 mm)
@@ -708,7 +707,10 @@ where
         // flush stay end on the monocoque) and drop crossings it needs.
         surface_point(other, other_uv)
             .is_some_and(|other_point| distance(point, other_point) <= COINCIDENT_EDGE_GAP)
+            .then_some(other_uv)
     };
+    let on_other = |tau: f64| -> bool { on_other_uv(tau).is_some() };
+
     // A coincident run ends where the edge leaves the other face (its trim
     // or its surface), which is generally between two samples. The
     // multi-start solve returns a root at every sample of the run, so the run
@@ -752,13 +754,55 @@ where
             {
                 continue;
             }
+            // Each step projects from the last in-run parameter (a local
+            // Newton solve) instead of the full presearch: the run predicate
+            // through `project` made this bisection the dominant R3 cost
+            // (drivetrain m012: 40,971 refinements, seed roots 70 -> 159 s).
+            // A step the hinted solve does not show on falls back to `on_other`. The
+            // bracket runs to rounding: two runs meeting at one boundary
+            // (a coplanar cap split into faces) must end at one point, and a
+            // 1e-9 mm stop left them apart (m012 R3/87, m017 R6).
+            // The uv that witnessed "on" at `lo`: the root takes it, so its
+            // trim membership is the test that accepted it (re-projecting the
+            // end point flips in and out of the trim at the last bit).
+            let Some(mut hint) = on_other_uv(samples[inner].0) else {
+                continue;
+            };
             let (mut lo, mut hi) = (samples[inner].0, samples[outer].0);
             for _ in 0..80 {
                 let mid = 0.5 * (lo + hi);
                 if mid == lo || mid == hi {
                     break;
                 }
-                if on_other(mid) {
+                let hinted = surface_point(edge, edge_point(mid)).and_then(|point| {
+                    let (u, v) =
+                        other.search_nearest_parameter(point, Some((hint[0], hint[1])), 20)?;
+                    let uv = run_snap([u, v]);
+                    let on = inside(uv)
+                        && surface_point(other, uv).is_some_and(|other_point| {
+                            distance(point, other_point) <= COINCIDENT_EDGE_GAP
+                        });
+                    Some((on, uv))
+                });
+                // A hinted "on" is a witness (a surface point inside the trim
+                // within the run gap). A hinted "off" is not: the local solve
+                // can stall on a degenerate chart (m017's triangle cap 21:39
+                // left the seed at tau = 22/33), so it is confirmed by the
+                // full predicate.
+                let on = match hinted {
+                    Some((true, uv)) => {
+                        hint = uv;
+                        true
+                    }
+                    Some((false, _)) | None => match on_other_uv(mid) {
+                        Some(uv) => {
+                            hint = uv;
+                            true
+                        }
+                        None => false,
+                    },
+                };
+                if on {
                     lo = mid;
                 } else {
                     hi = mid;
@@ -767,12 +811,7 @@ where
             let Some(point) = surface_point(edge, edge_point(lo)) else {
                 continue;
             };
-            let Some(other_uv) = project(point).map(snap_onto_square) else {
-                continue;
-            };
-            if !inside(other_uv) {
-                continue;
-            }
+            let other_uv = snap_onto_square(hint);
             let Some(other_point) = surface_point(other, other_uv) else {
                 continue;
             };
