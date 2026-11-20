@@ -234,7 +234,12 @@ fn corner_fl_m009_preserves_closed_supports() {
     let result = realize_tree(&tree).expect("corner member must retain closed supports");
     let measured =
         measure(result.assembled().expect("assembled corner")).expect("measurable corner");
-    let baseline = 73275.55925670115;
+    // Re-pinned 2026-11-20 (was 73275.55925670115, +4.8e-9 relative):
+    // exact coincident-run ends became the default and moved this member's
+    // ten seeds that sat up to 7.2e-3 mm off their own surfaces (identity
+    // census G2) onto them; outcome, 608 faces and 2 components unchanged.
+    // LOOK_NO_RUN_END_REFINE=1 reproduces the old value.
+    let baseline = 73275.55961167919;
     assert!(
         (measured["faceted_volume"].as_f64().expect("volume") - baseline).abs() < baseline * 1e-9
     );
@@ -274,7 +279,9 @@ fn drivetrain_m022_support_splits_agree_across_consumers() {
 }
 
 /// The permitted m017 outcomes: construction (the target), or the stable R3
-/// incidence refusal with at most nine once-only cells. Any earlier stage, any
+/// incidence refusal with at most three once-only cells (ratcheted from nine
+/// when exact coincident-run ends became the default, 2026-11-20: the six
+/// cells of the y = +86 triangle family closed; three remain at y = -86). Any earlier stage, any
 /// other R3 predicate, or a larger count is a regression. The refusal's typed
 /// evidence decides this; the rendered Debug text does not.
 fn m017_outcome_violation(outcome: Result<SolidSet, Refusal>) -> Option<String> {
@@ -314,7 +321,7 @@ fn m017_outcome_violation(outcome: Result<SolidSet, Refusal>) -> Option<String> 
             "the R3 incidence refusal names no parsable unpaired-cell count: {detail}"
         ));
     };
-    (count > 9).then(|| format!("must preserve the baseline's nine once-only cells: {detail}"))
+    (count > 3).then(|| format!("must not exceed the baseline's three once-only cells: {detail}"))
 }
 
 #[test]
@@ -333,7 +340,7 @@ fn drivetrain_m017_preserves_baseline_incidence() {
 fn m017_outcome_checker_rejects_unexpected_refusals() {
     // Known-bad controls: a different stage, a different R3 predicate, a
     // missing count, or a larger count must be reported. The stable shape
-    // (R3-split, r3_incidence, nine cells) passes.
+    // (R3-split, r3_incidence, three cells) passes; the old nine does not.
     let refusal = |stage: Stage, predicate: &str, causes: Vec<&str>| {
         stage_run(
             stage,
@@ -357,14 +364,14 @@ fn m017_outcome_checker_rejects_unexpected_refusals() {
         )
         .expect_err("the synthetic cause refuses")
     };
-    let nine = "unpaired_cells count=9 histogram={1: 9} first=[]";
+    let three = "unpaired_cells count=3 histogram={1: 3} first=[]";
     assert_eq!(
-        m017_outcome_violation(Err(refusal(Stage::R3, "r3_incidence", vec![nine]))),
+        m017_outcome_violation(Err(refusal(Stage::R3, "r3_incidence", vec![three]))),
         None
     );
-    assert!(m017_outcome_violation(Err(refusal(Stage::R4, "r3_incidence", vec![nine]))).is_some());
+    assert!(m017_outcome_violation(Err(refusal(Stage::R4, "r3_incidence", vec![three]))).is_some());
     assert!(
-        m017_outcome_violation(Err(refusal(Stage::R3, "cover_complete", vec![nine]))).is_some()
+        m017_outcome_violation(Err(refusal(Stage::R3, "cover_complete", vec![three]))).is_some()
     );
     assert!(
         m017_outcome_violation(Err(refusal(Stage::R3, "r3_incidence", vec!["no count"]))).is_some()
@@ -373,7 +380,7 @@ fn m017_outcome_checker_rejects_unexpected_refusals() {
         m017_outcome_violation(Err(refusal(
             Stage::R3,
             "r3_incidence",
-            vec!["unpaired_cells count=10 histogram={1: 10} first=[]"]
+            vec!["unpaired_cells count=4 histogram={1: 4} first=[]"]
         )))
         .is_some()
     );

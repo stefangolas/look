@@ -723,15 +723,30 @@ where
     // samples is cut at its end by bisection on the same "lies on" test, to
     // rounding. FloatDecided, as the samples were.
     //
-    // Opt-in (LOOK_RUN_END_REFINE=1; always on in unit tests) until R4 stops
-    // flipping parity across a touching contact: with exact run ends, a cone
-    // whose r = 62 base rim lies in a coaxial r = 62 cylinder's wall gets
-    // consistent arcs along that rim, R4 propagates a flip across them, and
-    // cylinder | cone constructs at half the cylinder's volume instead of
-    // refusing (2026-11-20). The 815-member sweep gains nothing wrong with it
-    // on, but a refusal must not become a wrong solid.
+    // Default on (LOOK_NO_RUN_END_REFINE=1 = the old sample ends). It was
+    // opt-in while exact ends let R4 flip parity across a touching contact
+    // (cylinder | cone built at half the cylinder's volume); the cover's chord
+    // side test now probes E's untraced face (eb8852ef) and that case is a
+    // default-on known-answer test.
     if run_end_refine_enabled() {
-        let on: Vec<bool> = samples.iter().map(|(tau, _, _)| on_other(*tau)).collect();
+        // The run predicate at every sample, from the projections the
+        // sampling loop already made (the same test as `on_other`: the
+        // snapped uv inside the trim and the edge point within the run gap
+        // of its image). Re-projecting here doubled seed root-solving.
+        let on: Vec<bool> = samples
+            .iter()
+            .map(|(tau, uv, _)| {
+                uv.is_some_and(|uv| {
+                    let uv = run_snap(uv);
+                    inside(uv)
+                        && surface_point(edge, edge_point(*tau)).is_some_and(|point| {
+                            surface_point(other, uv).is_some_and(|other_point| {
+                                distance(point, other_point) <= COINCIDENT_EDGE_GAP
+                            })
+                        })
+                })
+            })
+            .collect();
         let mut refined = 0u64;
         for index in 0..EDGE_SAMPLES {
             if on[index] == on[index + 1] {
@@ -900,9 +915,10 @@ where
 }
 
 /// Whether coincident-run ends are cut at their true boundary (see
-/// `edge_face_roots`). Opt-in outside unit tests.
+/// `edge_face_roots`). Default on; `LOOK_NO_RUN_END_REFINE` keeps the sample
+/// ends (always on in unit tests).
 fn run_end_refine_enabled() -> bool {
-    cfg!(test) || std::env::var_os("LOOK_RUN_END_REFINE").is_some()
+    cfg!(test) || std::env::var_os("LOOK_NO_RUN_END_REFINE").is_none()
 }
 
 /// The sampled Theorem 9.1 test: whether some direction `d` has a consistent
