@@ -79,7 +79,12 @@ fn r4_flips_the_named_partner_bit_on_a_three_leaf_row() {
     let leaves = vec![
         LeafSolid::from_boundary(50, box_boundary([-1.0, -1.0, 0.0], [1.0, 1.0, 2.0])),
         LeafSolid::from_boundary(51, box_boundary([10.0, 10.0, 10.0], [11.0, 11.0, 11.0])),
-        LeafSolid::from_boundary(52, box_boundary([20.0, 20.0, 20.0], [21.0, 21.0, 21.0])),
+        // Leaf 2 really crosses at the trace: it holds the first fragment
+        // (z = 0) and not the second (z up to 1). R4 checks a trace flip
+        // against the fragments' own samples, so a partner placed far from
+        // its own trace (as this test once did, at 20..21) is a touching
+        // cell, not a crossing, and is classified directly.
+        LeafSolid::from_boundary(52, box_boundary([-1.0, -1.0, -1.0], [2.0, 2.0, 0.2])),
     ];
     let coords = [
         [0.0, 0.0, 0.0],

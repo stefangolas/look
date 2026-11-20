@@ -163,6 +163,42 @@ fn vertex_touch_union_retains_two_closed_shells() {
 }
 
 #[test]
+#[ignore = "touching-contact gate; run with LOOK_TOUCH_CHECK=1 (with or without LOOK_RUN_END_REFINE=1)"]
+fn cylinder_touching_cone_union_is_the_cylinder() {
+    // Drivetrain m017 leaves 0 and 2: a cone whose r = 62 base rim lies on
+    // the wall of a coaxial r = 62 cylinder, the cone otherwise inside it.
+    // The union is the cylinder. The rim arcs on the wall are a touching
+    // contact, not a crossing: R4 must not flip the cone's bit across them
+    // (with exact coincident-run ends it built half the cylinder,
+    // 1,856,872.8 instead of 3,599,650.5; without it R6 refuses). Holds
+    // with LOOK_TOUCH_CHECK=1, LOOK_RUN_END_REFINE set or unset.
+    let tree = parse_fixture(
+        &root().join("truck123d/tests/fixtures/cylinder_touching_cone_union.tree.json"),
+    )
+    .expect("recorded cylinder/cone fixture");
+    let TreeNode::Boolean {
+        boolean: BooleanNode { a: cylinder, .. },
+        ..
+    } = &tree
+    else {
+        panic!("the fixture is one union");
+    };
+    let alone = realize_tree(cylinder).expect("the cylinder alone builds");
+    let expected = measure(alone.assembled().expect("an assembled cylinder"))
+        .expect("measurable cylinder")["faceted_volume"]
+        .as_f64()
+        .expect("volume");
+    let result = realize_tree(&tree).expect("the touching union builds");
+    let measured =
+        measure(result.assembled().expect("assembled union")).expect("measurable boundary");
+    let volume = measured["faceted_volume"].as_f64().expect("volume");
+    assert!(
+        (volume - expected).abs() <= expected * 1e-9,
+        "union volume {volume} is not the cylinder's {expected}"
+    );
+}
+
+#[test]
 fn edge_touch_union_retains_two_closed_shells() {
     let tree = parse_fixture(&root().join("truck123d/tests/fixtures/edge_touch_union.tree.json"))
         .expect("recorded full-edge-contact fixture");
