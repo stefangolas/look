@@ -4766,6 +4766,49 @@ fn trace_face_arcs(
                                 .search_nearest_parameter(target, Some(hint), 50)
                                 .filter(|uv| verified(*uv))
                         });
+                        // Still missing: the point lies on E, the image of this
+                        // face's uv segment, so a 1D search along the segment
+                        // (65 samples, then golden section around the best)
+                        // cannot stall on a degenerate chart as a 2D one can.
+                        let retry = retry.or_else(|| {
+                            let at = |t: f64| {
+                                (
+                                    uv_a[0] + t * (uv_b[0] - uv_a[0]),
+                                    uv_a[1] + t * (uv_b[1] - uv_a[1]),
+                                )
+                            };
+                            let gap = |t: f64| {
+                                let (u, v) = at(t);
+                                let p = surface.subs(u, v);
+                                (p.x - model[0]).powi(2)
+                                    + (p.y - model[1]).powi(2)
+                                    + (p.z - model[2]).powi(2)
+                            };
+                            let samples = 64usize;
+                            let step = 1.0 / samples as f64;
+                            let best = (0..=samples)
+                                .map(|k| k as f64 * step)
+                                .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))?;
+                            let (mut lo_t, mut hi_t) =
+                                ((best - step).max(0.0), (best + step).min(1.0));
+                            let phi = 0.5 * (5.0f64.sqrt() - 1.0);
+                            for _ in 0..80 {
+                                let x1 = hi_t - phi * (hi_t - lo_t);
+                                let x2 = lo_t + phi * (hi_t - lo_t);
+                                if gap(x1) <= gap(x2) {
+                                    hi_t = x2;
+                                } else {
+                                    lo_t = x1;
+                                }
+                            }
+                            let found = Some(at(0.5 * (lo_t + hi_t))).filter(|uv| verified(*uv));
+                            super::witness::event_if(
+                                "cover",
+                                "edge_split_spike_segment_search",
+                                found.is_some(),
+                            ); // @witness(cover.edge_split_spike_segment_search)
+                            found
+                        });
                         super::witness::event_if(
                             "cover",
                             "edge_split_spike_side_retry",
