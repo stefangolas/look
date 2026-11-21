@@ -4818,7 +4818,54 @@ fn trace_face_arcs(
                     } else {
                         first
                     };
-                let found = own.or(first);
+                // LOOK_CURVED_CHORD: a split point lies on E, the image of this
+                // face's uv segment for E, so it is placed by a 1D search along
+                // that segment first. An unconstrained search can return a
+                // second, interior uv of the same point on a folded chart
+                // (power_unit m002 face 0:93: v = 0.1946 for a point of its
+                // v = 0 side), and forcing it onto the side then keeps the
+                // wrong u (3.2 mm off).
+                let on_segment = if curved_chord && check {
+                    let at = |t: f64| {
+                        (
+                            uv_a[0] + t * (uv_b[0] - uv_a[0]),
+                            uv_a[1] + t * (uv_b[1] - uv_a[1]),
+                        )
+                    };
+                    let gap = |t: f64| {
+                        let (u, v) = at(t);
+                        let p = surface.subs(u, v);
+                        (p.x - model[0]).powi(2)
+                            + (p.y - model[1]).powi(2)
+                            + (p.z - model[2]).powi(2)
+                    };
+                    let samples = 64usize;
+                    let step = 1.0 / samples as f64;
+                    let best = (0..=samples)
+                        .map(|k| k as f64 * step)
+                        .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))
+                        .unwrap_or(0.5);
+                    let (mut lo_t, mut hi_t) = ((best - step).max(0.0), (best + step).min(1.0));
+                    let phi = 0.5 * (5.0f64.sqrt() - 1.0);
+                    for _ in 0..80 {
+                        let x1 = hi_t - phi * (hi_t - lo_t);
+                        let x2 = lo_t + phi * (hi_t - lo_t);
+                        if gap(x1) <= gap(x2) {
+                            hi_t = x2;
+                        } else {
+                            lo_t = x1;
+                        }
+                    }
+                    Some(at(0.5 * (lo_t + hi_t))).filter(|uv| verified(*uv))
+                } else {
+                    None
+                };
+                super::witness::event_if(
+                    "cover",
+                    "edge_split_spike_on_segment",
+                    on_segment.is_some(),
+                ); // @witness(cover.edge_split_spike_on_segment)
+                let found = on_segment.or(own).or(first);
                 let Some((u, v)) = found else {
                     continue;
                 };
