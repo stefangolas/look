@@ -4982,6 +4982,12 @@ fn trace_face_arcs(
         }
     };
     stage("built", &out, false);
+    if let Some(plan) = table.overlay.as_ref() {
+        if std::env::var_os("LOOK_NO_SUPPORT_STRETCH").is_none() {
+            overlay_support_stretch(leaves, plan, &owned, &mut out);
+            stage("overlay_support_stretch", &out, false);
+        }
+    }
     weld_triple_points_with(&mut out, Some(&*surfaces));
     stage("weld_triple_points", &out, false);
     weld_coincident_arc_points(&mut out);
@@ -5917,6 +5923,94 @@ fn place_on_incident_sides(
         }
     }
     super::witness::event_by("cover", "incident_side_placed", placed); // @witness(cover.incident_side_placed)
+}
+
+/// Section 11.6 consumer 3/4 for traced arcs that run along a plane-group
+/// support (see `Plan::along_support`): every copy of such an arc takes the
+/// support's named points as its interior, so both coincident copies of the
+/// plane and the faces across the support read one vertex sequence. All
+/// copies of one trace ordinal change together or none does (K3): a copy
+/// whose face cannot chart a node keeps every copy as traced.
+fn overlay_support_stretch(
+    leaves: &[LeafSolid],
+    plan: &super::plane_consume::Plan,
+    owned: &super::realization::Realizations,
+    out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
+) {
+    let mut copies: BTreeMap<usize, Vec<((usize, u32), usize)>> = BTreeMap::new();
+    for (face, arcs) in out.iter() {
+        for (index, arc) in arcs.iter().enumerate() {
+            if let Some((ordinal, _)) = arc.origin {
+                if arc.points.len() >= 2 && arc.canonical.len() == arc.points.len() {
+                    copies.entry(ordinal).or_default().push((*face, index));
+                }
+            }
+        }
+    }
+    let mut replaced = 0u64;
+    let mut unchartable = 0u64;
+    for list in copies.values() {
+        let Some(&(face0, index0)) = list.first() else {
+            continue;
+        };
+        let Some(arc0) = out.get(&face0).and_then(|arcs| arcs.get(index0)) else {
+            continue;
+        };
+        let Some(inner) = plan.along_support(leaves, &arc0.canonical) else {
+            continue;
+        };
+        let interior: Vec<u64> = arc0.ids[1..arc0.ids.len() - 1].to_vec();
+        if interior == inner.iter().map(|(id, _)| *id).collect::<Vec<_>>() {
+            continue;
+        }
+        let mut updates: Vec<((usize, u32), usize, Vec<[f64; 2]>)> = Vec::new();
+        let mut ok = true;
+        for &(face, index) in list {
+            let mut uvs = Vec::with_capacity(inner.len());
+            for &(id, point) in &inner {
+                match plan.chart_uv(owned, leaves, face, id, point) {
+                    Some(uv) => uvs.push(uv),
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                break;
+            }
+            updates.push((face, index, uvs));
+        }
+        if !ok {
+            unchartable += 1;
+            continue;
+        }
+        for (face, index, uvs) in updates {
+            let Some(arc) = out.get_mut(&face).and_then(|arcs| arcs.get_mut(index)) else {
+                continue;
+            };
+            let count = arc.ids.len();
+            let (first_id, last_id) = (arc.ids[0], arc.ids[count - 1]);
+            let (first_uv, last_uv) = (arc.points[0], arc.points[count - 1]);
+            let (first_p, last_p) = (arc.canonical[0], arc.canonical[count - 1]);
+            arc.ids = std::iter::once(first_id)
+                .chain(inner.iter().map(|(id, _)| *id))
+                .chain(std::iter::once(last_id))
+                .collect();
+            arc.points = std::iter::once(first_uv)
+                .chain(uvs)
+                .chain(std::iter::once(last_uv))
+                .collect();
+            arc.canonical = std::iter::once(first_p)
+                .chain(inner.iter().map(|(_, p)| *p))
+                .chain(std::iter::once(last_p))
+                .collect();
+        }
+        replaced += 1;
+    }
+    super::witness::event_by("cover", "overlay_support_stretch", replaced); // @witness(cover.overlay_support_stretch)
+    super::witness::event_by("cover", "overlay_support_unchartable", unchartable);
+    // @witness(cover.overlay_support_unchartable)
 }
 
 fn share_edge_splits(

@@ -697,6 +697,68 @@ impl Plan {
         result
     }
 
+    /// Section 11.6 consumer 3/4 for arcs off the group: when every point of a
+    /// traced arc lies on one straight region-boundary support (within `ON`),
+    /// the support's named points strictly between the arc's two ends, in
+    /// order from the first end. The arc and the coincident copy kept by R4
+    /// then share one vertex sequence along the support (drivetrain m022: the
+    /// wall was cut along the bolt cap's traced points while R4 kept the
+    /// cone cap's copy bounded by its rim support). `None` when no support,
+    /// or more than one, carries the whole arc.
+    pub(super) fn along_support(
+        &self,
+        leaves: &[LeafSolid],
+        canonical: &[Point],
+    ) -> Option<Vec<(u64, Point)>> {
+        let (Some(&first), Some(&last)) = (canonical.first(), canonical.last()) else {
+            return None;
+        };
+        let mut found: Option<Vec<(u64, Point)>> = None;
+        for (&(leaf_index, lo, hi), list) in &self.supports {
+            let vertices = leaves.get(leaf_index)?.boundary().vertices();
+            let (Some(a), Some(b)) = (vertices.get(lo), vertices.get(hi)) else {
+                continue;
+            };
+            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let length = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+            if !(length > 0.0) {
+                continue;
+            }
+            let param = |p: Point| {
+                ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / length
+            };
+            let on = |p: Point| {
+                let t = param(p);
+                let foot = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
+                (-1.0e-9..=1.0 + 1.0e-9).contains(&t) && gap(foot, p) <= ON
+            };
+            if !canonical.iter().all(|&p| on(p)) {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            let (t0, t1) = (param(first), param(last));
+            let (low, high) = (t0.min(t1), t0.max(t1));
+            let mut inner: Vec<(f64, u64, Point)> = list
+                .iter()
+                .map(|&(id, point)| (param(point), id, point))
+                .filter(|(t, _, point)| {
+                    *t > low + 1.0e-12
+                        && *t < high - 1.0e-12
+                        && gap(*point, first) > ON
+                        && gap(*point, last) > ON
+                })
+                .collect();
+            inner.sort_by(|x, y| x.0.total_cmp(&y.0));
+            if t0 > t1 {
+                inner.reverse();
+            }
+            found = Some(inner.into_iter().map(|(_, id, p)| (id, p)).collect());
+        }
+        found
+    }
+
     /// The one ordered split list per region-boundary support (authored edge).
     pub(super) fn support_nodes(&self) -> &BTreeMap<Edge, Vec<(u64, Point)>> {
         &self.supports
