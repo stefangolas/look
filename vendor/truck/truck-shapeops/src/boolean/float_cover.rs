@@ -3223,7 +3223,9 @@ fn trace_face_arcs(
         edge_faces: Vec<((usize, u32), Vec<[f64; 2]>)>,
     }
     let mut pending_chords: BTreeMap<((usize, u32), u64, u64), PendingChord> = BTreeMap::new();
-    let curved_chord = std::env::var_os("LOOK_CURVED_CHORD").is_some();
+    // Exact curved edge chords are the default (owner, 2026-11-21: the more
+    // correct representation wins); LOOK_NO_CURVED_CHORD=1 restores the chord.
+    let curved_chord = std::env::var_os("LOOK_NO_CURVED_CHORD").is_none();
     let square_side = |points: &[[f64; 2]]| -> Option<usize> {
         let on = |point: &[f64; 2], side: usize| match side {
             0 => point[0].abs() <= 1.0e-9,
