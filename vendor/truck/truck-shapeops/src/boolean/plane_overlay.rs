@@ -528,7 +528,7 @@ fn frame(
 /// Whether one loop side is the admitted straight chord. `None` when the
 /// face has a net the restriction cannot be read from; `Some(false)` when the
 /// net restriction deviates from the chord (a curved span, stage 2).
-fn side_is_straight(
+pub(super) fn side_is_straight(
     leaves: &[LeafSolid],
     key: (usize, u32),
     face: &super::nary::LeafFace,

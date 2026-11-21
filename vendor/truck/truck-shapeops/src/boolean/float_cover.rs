@@ -1743,18 +1743,36 @@ fn seed_gap_to_edge(
     edge: (usize, usize, usize),
 ) -> Option<f64> {
     let leaf = leaves.get(edge.0)?;
-    let straight = leaf.boundary().faces().iter().any(|face| {
-        let loop_ = face.loop_();
-        let count = loop_.len();
-        (0..count).any(|i| {
-            let (x, y) = (loop_[i], loop_[(i + 1) % count]);
-            ((x == edge.1 && y == edge.2) || (x == edge.2 && y == edge.1))
-                && matches!(
-                    face.carriers().get(i),
-                    Some(super::nary::CarrierClass::Line)
-                )
-        })
-    });
+    // Straight by carrier (Line) or by geometry: a degree-1 loft's edges
+    // carry Spline and are straight (the plane overlay's side test). By
+    // carrier alone, flat loft prisms 1e-3 apart (gridcaps d = -1e-3) had
+    // their cap/side crossings corner-snapped across the gap within tau_in
+    // and built wrong volumes. LOOK_CARRIER_STRAIGHT_ONLY=1 = carrier only.
+    let geometric = std::env::var_os("LOOK_CARRIER_STRAIGHT_ONLY").is_none();
+    let straight = leaf
+        .boundary()
+        .faces()
+        .iter()
+        .enumerate()
+        .any(|(face_index, face)| {
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            (0..count).any(|i| {
+                let (x, y) = (loop_[i], loop_[(i + 1) % count]);
+                ((x == edge.1 && y == edge.2) || (x == edge.2 && y == edge.1))
+                    && (matches!(
+                        face.carriers().get(i),
+                        Some(super::nary::CarrierClass::Line)
+                    ) || (geometric
+                        && super::plane_overlay::side_is_straight(
+                            leaves,
+                            (edge.0, face_index as u32),
+                            face,
+                            edge.1,
+                            edge.2,
+                        ) == Some(true)))
+            })
+        });
     if !straight {
         return None;
     }
