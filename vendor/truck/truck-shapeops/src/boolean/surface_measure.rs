@@ -157,8 +157,15 @@ fn invert(
 ) -> ((f64, f64), bool) {
     let target = truck_base::cgmath64::Point3::new(point[0], point[1], point[2]);
     let mut best: Option<((f64, f64), f64)> = None;
+    // A uv outside the face's [0, 1]^2 domain is the surface's extension,
+    // not the face (drivetrain m031 face 442: u = -1.07, v = 1.55 passed
+    // near its points and flipped the face's flux); such candidates are
+    // rejected and the in-domain dense sample decides.
+    let in_domain = |uv: (f64, f64)| {
+        (-1.0e-9..=1.0 + 1.0e-9).contains(&uv.0) && (-1.0e-9..=1.0 + 1.0e-9).contains(&uv.1)
+    };
     let consider = |best: &mut Option<((f64, f64), f64)>, uv: Option<(f64, f64)>| {
-        if let Some(uv) = uv {
+        if let Some(uv) = uv.filter(|uv| in_domain(*uv)) {
             let g = gap(surface, uv, point);
             if best.is_none_or(|(_, current)| g < current) {
                 *best = Some((uv, g));
@@ -306,8 +313,53 @@ pub fn surface_volume(
             }
         }
         let flat: Vec<[f64; 3]> = uvs.iter().map(|uv| [uv[0], uv[1], 0.0]).collect();
+        let mut face_flux = 0.0;
         for [i, j, k] in super::nassemble::triangulate_loop(&flat) {
-            total += triangle_integral(&surface, uvs[i], uvs[j], uvs[k]);
+            face_flux += triangle_integral(&surface, uvs[i], uvs[j], uvs[k]);
+        }
+        total += face_flux;
+        if std::env::var("LOOK_SURFACE_UVS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            == Some(face_index)
+        {
+            for (k, (uv, p)) in uvs.iter().zip(points.iter()).enumerate() {
+                let su = surface.uder(uv[0], uv[1]);
+                let sv = surface.vder(uv[0], uv[1]);
+                let jac = ((su.y * sv.z - su.z * sv.y).powi(2)
+                    + (su.z * sv.x - su.x * sv.z).powi(2)
+                    + (su.x * sv.y - su.y * sv.x).powi(2))
+                .sqrt();
+                eprintln!(
+                    "SURFUV face={face_index} k={k} uv=({:.6},{:.6}) jac={jac:.3e} p={p:?}",
+                    uv[0], uv[1]
+                );
+            }
+        }
+        if std::env::var_os("LOOK_SURFACE_FACES").is_some() {
+            let mut faceted = 0.0;
+            for [i, j, k] in super::nassemble::triangulate_loop(&points) {
+                let (a, b, c) = (points[i], points[j], points[k]);
+                faceted += (a[0] * (b[1] * c[2] - b[2] * c[1])
+                    + a[1] * (b[2] * c[0] - b[0] * c[2])
+                    + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                    / 2.0;
+            }
+            let uv_area: f64 = (0..uvs.len())
+                .map(|k| {
+                    let (p, q) = (uvs[k], uvs[(k + 1) % uvs.len()]);
+                    p[0] * q[1] - q[0] * p[1]
+                })
+                .sum::<f64>()
+                * 0.5;
+            eprintln!(
+                "SURFFACE face={face_index} source={:?} n={} flux3={:.6} faceted3={:.6} diff={:.6} uv_area={uv_area:.6}",
+                source.get(&(face_index as u32)),
+                points.len(),
+                face_flux,
+                faceted,
+                face_flux - faceted
+            );
         }
     }
     // Close the surface: the two faces of a shared edge image it in their own
