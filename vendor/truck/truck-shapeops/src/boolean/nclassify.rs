@@ -95,6 +95,60 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let (adjacency, authored_edges, trace_edges, unpaired_cells) = fragment_graph(fragments);
     if leaf_count > 2 {
         if let Some((fragment, detail)) = partnerless_trace_refusal(&adjacency) {
+            // LOOK_PARTNERLESS_TRACE (diagnostic): the fragment, its face and
+            // every boundary 1-cell with its source and partner.
+            if super::diag::on("LOOK_PARTNERLESS_TRACE") {
+                let wanted = detail
+                    .split("first_cell=(")
+                    .nth(1)
+                    .and_then(|tail| tail.split(')').next())
+                    .map(|pair| {
+                        pair.split(", ")
+                            .filter_map(|x| x.trim().parse::<u64>().ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                if wanted.len() == 2 {
+                    for (index, frag) in fragments.fragments().iter().enumerate() {
+                        let Some(geometry) = frag.geometry() else {
+                            continue;
+                        };
+                        for (k, (a, b)) in geometry.edges().iter().enumerate() {
+                            let (lo, hi) = ((*a).min(*b), (*a).max(*b));
+                            if lo == wanted[0].min(wanted[1]) && hi == wanted[0].max(wanted[1]) {
+                                eprintln!(
+                                    "PARTNERCELL fragment={index} face={}:{} source={:?} partner={:?} loop_edges={}",
+                                    geometry.provenance().leaf(),
+                                    geometry.provenance().face(),
+                                    geometry.edge_sources().get(k),
+                                    geometry.edge_partners().get(k),
+                                    geometry.edges().len()
+                                );
+                            }
+                        }
+                    }
+                }
+                if let Some(geometry) = fragments
+                    .fragments()
+                    .get(fragment)
+                    .and_then(|f| f.geometry())
+                {
+                    let edges = geometry.edges();
+                    eprintln!(
+                        "PARTNERLESS fragment={fragment} face={}:{} edges={}",
+                        geometry.provenance().leaf(),
+                        geometry.provenance().face(),
+                        edges.len()
+                    );
+                    for (index, (a, b)) in edges.iter().enumerate() {
+                        eprintln!(
+                            "PARTNERLESS   {a:#x}->{b:#x} source={:?} partner={:?}",
+                            geometry.edge_sources().get(index),
+                            geometry.edge_partners().get(index)
+                        );
+                    }
+                }
+            }
             return Err(seed_uncertified(fragment, &detail));
         }
     }
