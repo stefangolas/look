@@ -606,7 +606,11 @@ def _grip(side):
         # three finger contours: the section swells at the fingers, pinches between
         f = 1.0 + 0.036 * math.cos(2 * math.pi * (3.0 * t - 0.12))
         g = 1.0 - 0.14 * t * t  # slims toward the top of the grip
-        return surfaces.rounded_plate_pts(30.0 * f * g, 58.0 * f, 13.0)
+        width = 30.0 * f * g
+        # The corner radius must stay below half the width: near the top the
+        # grip slims to ~25.7 mm, under 2 x 13 mm, and the two corner arcs
+        # crossed (a self-intersecting section; the loft is not a solid).
+        return surfaces.rounded_plate_pts(width, 58.0 * f, min(13.0, 0.45 * width))
 
     return _sweep([at(i / (n - 1)) for i in range(n)], sec, up=_W_N)
 
