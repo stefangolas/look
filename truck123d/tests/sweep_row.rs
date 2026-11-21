@@ -79,6 +79,59 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
             points.push(*point);
         }
         let face_triangles = triangulate_loop(&points);
+        // LOOK_MEASURE_DUMP (diagnostic, decides nothing): per face, the
+        // triangulated area against the loop's exact (Newell) area. A
+        // mismatch is a triangulation that does not tile its polygon.
+        if std::env::var_os("LOOK_MEASURE_DUMP").is_some() {
+            let mut newell = [0.0_f64; 3]; // H-3: accumulator start
+            for (position, a) in points.iter().enumerate() {
+                let b = points[(position + 1) % points.len()];
+                newell[0] += (a[1] - b[1]) * (a[2] + b[2]);
+                newell[1] += (a[2] - b[2]) * (a[0] + b[0]);
+                newell[2] += (a[0] - b[0]) * (a[1] + b[1]);
+            }
+            let polygon_area =
+                0.5 * (newell[0].powi(2) + newell[1].powi(2) + newell[2].powi(2)).sqrt();
+            let triangle_area: f64 = face_triangles
+                .iter()
+                .map(|[i, j, k]| {
+                    let (a, b, c) = (points[*i], points[*j], points[*k]);
+                    let (u, v) = (
+                        [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                        [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+                    );
+                    0.5 * ((u[1] * v[2] - u[2] * v[1]).powi(2)
+                        + (u[2] * v[0] - u[0] * v[2]).powi(2)
+                        + (u[0] * v[1] - u[1] * v[0]).powi(2))
+                    .sqrt()
+                })
+                .sum();
+            let centre = points.iter().fold([0.0_f64; 3], |sum, p| {
+                [sum[0] + p[0], sum[1] + p[1], sum[2] + p[2]]
+            });
+            let count = points.len().max(1) as f64;
+            let signed: f64 = face_triangles
+                .iter()
+                .map(|[i, j, k]| {
+                    let (a, b, c) = (points[*i], points[*j], points[*k]);
+                    (a[0] * (b[1] * c[2] - b[2] * c[1])
+                        + a[1] * (b[2] * c[0] - b[0] * c[2])
+                        + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                        / 6.0
+                })
+                .sum();
+            eprintln!(
+                "MEASURE face n={} polygon_area={polygon_area:.9} triangle_area={triangle_area:.9} diff={:.3e} newell=[{:.4},{:.4},{:.4}] volume={signed:.9} centre=[{:.3},{:.3},{:.3}]",
+                points.len(),
+                triangle_area - polygon_area,
+                newell[0] / 2.0,
+                newell[1] / 2.0,
+                newell[2] / 2.0,
+                centre[0] / count,
+                centre[1] / count,
+                centre[2] / count
+            );
+        }
         degenerate += usize::from(face_triangles.is_empty());
         triangles += face_triangles.len();
         for [i, j, k] in face_triangles {

@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use truck_base::cgmath64::Vector4;
 use truck_geometry::prelude::{NurbsSurface, ParametricSurface};
 
-use super::float_cover::{face_trim, in_trim_polygon, point_segment_gap_uv, FaceArc};
+use super::float_cover::{face_trim, trim_side, FaceArc, TrimSide};
 use super::nary::{FaceRef, LeafSolid};
 
 /// The amended S9a coincidence band (mm): points this close are one point.
@@ -155,18 +155,13 @@ pub(super) fn record_witness(counts: &GeometricCounts) {
     event_by("identity", "g4_spike_pairs", spike_pairs as u64); // @witness(identity.g4_spike_pairs)
 }
 
-/// Where one uv sits against one trim polygon: 0 inside, 1 on the boundary
-/// (within 1e-9 in uv of a segment), 2 outside.
+/// Where one uv sits against one trim polygon: 0 inside, 1 on the boundary,
+/// 2 outside (the shared [`trim_side`] primitive).
 pub(super) fn trim_membership(uv: [f64; 2], polygon: &[[f64; 2]]) -> usize {
-    let count = polygon.len();
-    if (0..count).any(|index| {
-        point_segment_gap_uv(uv, polygon[index], polygon[(index + 1) % count]) <= 1.0e-9
-    }) {
-        1
-    } else if in_trim_polygon(uv, polygon) {
-        0
-    } else {
-        2
+    match trim_side(uv, polygon) {
+        TrimSide::Inside => 0,
+        TrimSide::Boundary => 1,
+        TrimSide::Outside => 2,
     }
 }
 

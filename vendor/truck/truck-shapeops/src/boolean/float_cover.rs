@@ -1395,6 +1395,45 @@ pub(super) fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<FaceTrim> {
     Some(FaceTrim { polygon })
 }
 
+/// Where a uv point lies against an authored trim: inside, on its boundary
+/// (within `TRIM_BOUNDARY_UV` of a segment), or outside. The one membership
+/// test: the parity test alone decides a point on a trim side by its last
+/// bit (refined run ends were dropped that way), so the boundary is decided
+/// first and explicitly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TrimSide {
+    /// Strictly inside the polygon.
+    Inside,
+    /// On a polygon side, within `TRIM_BOUNDARY_UV`.
+    Boundary,
+    /// Outside the polygon.
+    Outside,
+}
+
+/// The boundary band of [`trim_side`] in parameter units (the band the
+/// existing border tests use).
+pub(super) const TRIM_BOUNDARY_UV: f64 = 1.0e-9;
+
+/// Classifies `point` against `polygon` (see [`TrimSide`]).
+pub(super) fn trim_side(point: [f64; 2], polygon: &[[f64; 2]]) -> TrimSide {
+    let count = polygon.len();
+    if (0..count).any(|index| {
+        point_segment_gap_uv(point, polygon[index], polygon[(index + 1) % count])
+            <= TRIM_BOUNDARY_UV
+    }) {
+        TrimSide::Boundary
+    } else if in_trim_polygon(point, polygon) {
+        TrimSide::Inside
+    } else {
+        TrimSide::Outside
+    }
+}
+
+/// Whether `point` lies on the closed trim (inside or on its boundary).
+pub(super) fn in_closed_trim(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+    trim_side(point, polygon) != TrimSide::Outside
+}
+
 /// Whether a uv point is inside the authored trim polygon.
 pub(super) fn in_trim_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
     let mut inside = false;
