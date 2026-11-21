@@ -5027,6 +5027,10 @@ fn trace_face_arcs(
     }
     drop_coincident_runs_with(&mut out, &coplanar);
     stage("drop_coincident_runs", &out, false);
+    if std::env::var_os("LOOK_NO_INCIDENT_SIDES").is_none() {
+        place_on_incident_sides(leaves, surfaces, &trace.seeds, &seed_ids, &mut out);
+        stage("place_on_incident_sides", &out, false);
+    }
     drop_duplicate_arcs(&mut out);
     stage("drop_duplicate_arcs", &out, true);
     // G1-G4 (identity_census): always recorded as witness counts, so every
@@ -5788,6 +5792,131 @@ fn overlay_border_splits(
     }
     super::witness::event_by("cover", "overlay_border_split", added); // @witness(cover.overlay_border_split)
     super::witness::event_by("cover", "overlay_border_unmapped", unmapped); // @witness(cover.overlay_border_unmapped)
+}
+
+/// Incidence decided once, read by every placement: a seed lies on its own
+/// authored edge by construction, and on an authored side of the face it
+/// crosses when its crossing is on that face's trim boundary (the closed
+/// trim's `Boundary`, within TRIM_BOUNDARY_UV). Every placement of that
+/// identity on a face carrying such an edge as a side is put exactly on the
+/// side's uv segment. Only identities with that incidence move, never by
+/// distance alone (a distance-based side snap broke gridcaps3 fan and the
+/// hexagon d=0 union). The motivating case: gridcaps3 fan with the closed
+/// trim placed seed 0x..03 1.4e-9 in uv off cap triangle 2:11's side; the
+/// arrangement's ring test (POINT_TOL 1e-12) missed it and minted a second
+/// vertex at the same point.
+fn place_on_incident_sides(
+    leaves: &[LeafSolid],
+    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
+    out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
+) {
+    let edge_key = |leaf: usize, a: usize, b: usize| (leaf, a.min(b), a.max(b));
+    let mut on_edges: BTreeMap<u64, BTreeSet<(usize, usize, usize)>> = BTreeMap::new();
+    for seed in seeds {
+        let Some(&id) = seed_ids.get(&seed.id) else {
+            continue;
+        };
+        let set = on_edges.entry(id).or_default();
+        set.insert(edge_key(
+            seed.id.edge_leaf,
+            seed.id.edge_lo,
+            seed.id.edge_hi,
+        ));
+        let (leaf_index, face) = (seed.id.other_leaf, seed.id.other_face);
+        let Some(leaf) = leaves.get(leaf_index) else {
+            continue;
+        };
+        let Some(authored) = leaf.boundary().faces().get(face as usize) else {
+            continue;
+        };
+        let loop_ = authored.loop_();
+        let count = loop_.len();
+        let Some(corners) = authored_loop_uv(leaf, FaceRef::new(leaf_index, face)) else {
+            continue;
+        };
+        if count < 3 || corners.len() != count {
+            continue;
+        }
+        for i in 0..count {
+            if point_segment_gap_uv(seed.uv_other, corners[i], corners[(i + 1) % count])
+                <= TRIM_BOUNDARY_UV
+            {
+                set.insert(edge_key(leaf_index, loop_[i], loop_[(i + 1) % count]));
+            }
+        }
+    }
+    let mut placed = 0u64;
+    for (&(leaf_index, face), arcs) in out.iter_mut() {
+        let Some(leaf) = leaves.get(leaf_index) else {
+            continue;
+        };
+        let Some(authored) = leaf.boundary().faces().get(face as usize) else {
+            continue;
+        };
+        let loop_ = authored.loop_();
+        let count = loop_.len();
+        let Some(corners) = authored_loop_uv(leaf, FaceRef::new(leaf_index, face)) else {
+            continue;
+        };
+        if count < 3 || corners.len() != count {
+            continue;
+        }
+        let surface = surfaces.get(&(leaf_index, face));
+        for arc in arcs.iter_mut() {
+            for ((id, uv), canonical) in arc
+                .ids
+                .iter()
+                .zip(arc.points.iter_mut())
+                .zip(arc.canonical.iter())
+            {
+                let Some(edges) = on_edges.get(id) else {
+                    continue;
+                };
+                for i in 0..count {
+                    let key = edge_key(leaf_index, loop_[i], loop_[(i + 1) % count]);
+                    if !edges.contains(&key) {
+                        continue;
+                    }
+                    let (a, b) = (corners[i], corners[(i + 1) % count]);
+                    let gap = point_segment_gap_uv(*uv, a, b);
+                    // The same side in this chart (a seam can carry a vertex
+                    // twice); already exact stays.
+                    if gap == 0.0 || gap > 1.0e-6 {
+                        continue;
+                    }
+                    let d = [b[0] - a[0], b[1] - a[1]];
+                    let d2 = d[0] * d[0] + d[1] * d[1];
+                    if !(d2 > 0.0) {
+                        continue;
+                    }
+                    let t = (((uv[0] - a[0]) * d[0] + (uv[1] - a[1]) * d[1]) / d2).clamp(0.0, 1.0);
+                    let moved = [a[0] + t * d[0], a[1] + t * d[1]];
+                    // The placement must still realize its point: the moved
+                    // image within S9a of the identity's canonical point (a
+                    // uv move of up to 1e-6 on a large face is not rounding;
+                    // drivetrain m024/m029 each moved a seed off its point).
+                    let realizes = surface.is_some_and(|surface| {
+                        let image = surface.subs(moved[0], moved[1]);
+                        ((image.x - canonical[0]).powi(2)
+                            + (image.y - canonical[1]).powi(2)
+                            + (image.z - canonical[2]).powi(2))
+                        .sqrt()
+                            <= SAME_POINT_ACROSS_LEAVES
+                    });
+                    if !realizes {
+                        super::witness::event("cover", "incident_side_not_realized"); // @witness(cover.incident_side_not_realized)
+                        break;
+                    }
+                    *uv = moved;
+                    placed += 1;
+                    break;
+                }
+            }
+        }
+    }
+    super::witness::event_by("cover", "incident_side_placed", placed); // @witness(cover.incident_side_placed)
 }
 
 fn share_edge_splits(

@@ -1189,13 +1189,12 @@ struct FaceData {
 
 impl FaceData {
     fn inside(&self) -> impl Fn([f64; 2]) -> bool + '_ {
-        // LOOK_CLOSED_TRIM=1: the closed trim, where a point on a trim side
-        // belongs to the face (the strict parity test decides it by its last
-        // bit). Opt-in: on the known-answer set it fixes gridcaps hexagon
-        // d=0 union (wrong -> exact) and same_ngon d=-1e-3 subtract
-        // (refused -> exact) but loses gridcaps3 fan union/subtract (exact ->
-        // refused: a newly kept boundary seed enters one loop twice).
-        let strict = std::env::var_os("LOOK_CLOSED_TRIM").is_none();
+        // The closed trim (default): a point on a trim side belongs to the
+        // face; the strict parity test decided it by its last bit.
+        // LOOK_STRICT_TRIM=1 restores the strict test. It was opt-in until
+        // place_on_incident_sides put boundary seeds exactly on the sides
+        // they lie on (gridcaps3 fan refused without it).
+        let strict = std::env::var_os("LOOK_STRICT_TRIM").is_some();
         move |uv| match self.trim.as_ref() {
             Some(trim) if strict => in_trim_polygon(uv, &trim.polygon),
             Some(trim) => super::float_cover::in_closed_trim(uv, &trim.polygon),
