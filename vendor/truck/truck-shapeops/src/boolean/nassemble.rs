@@ -986,6 +986,8 @@ pub struct RealizeSurvey {
     pub float_decided: usize,
     /// Kept fragment count.
     pub kept: usize,
+    /// The surface-aware volume of the result (`LOOK_SURFACE_VOLUME=1`).
+    pub surface: Option<super::surface_measure::SurfaceVolume>,
     /// Dropped fragment count.
     pub dropped: usize,
     /// Kept-and-flipped fragment count.
@@ -999,8 +1001,9 @@ pub fn realize_survey(
     leaves: &[LeafSolid],
     _signatures: &Signatures,
     selected: &Selected,
-    assembled: Option<&LeafBoundary>,
+    realized: &Realized,
 ) -> RealizeSurvey {
+    let assembled = realized.assembled();
     let census = classify_census(fragments, leaves);
     let kept_map: BTreeMap<usize, bool> = selected.kept().collect();
     let mut survey = RealizeSurvey::default();
@@ -1137,6 +1140,13 @@ pub fn realize_survey(
 
     if let Some(boundary) = assembled {
         survey.result = result_survey(boundary);
+        if std::env::var_os("LOOK_SURFACE_VOLUME").is_some() {
+            survey.surface = Some(super::surface_measure::surface_volume(
+                leaves,
+                boundary,
+                realized.provenance(),
+            ));
+        }
     }
     survey.skin_volume = leaves.first().map(leaf_volume).unwrap_or(0.0);
     survey.cavity_volume = leaves.get(1).map(leaf_volume).unwrap_or(0.0);

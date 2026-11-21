@@ -3316,7 +3316,7 @@ pub fn realize_nary_from_contacts(
         leaves,
         &signatures,
         &selected,
-        realized.assembled(),
+        &realized,
     );
     super::witness::stage_time("R6.survey", survey_started, "");
     Ok(realized.with_survey(survey))

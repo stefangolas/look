@@ -485,6 +485,15 @@ fn sweep_one_row_inner() -> Result<(), String> {
                 Some(boundary) => measure(boundary)?,
                 None => json!({"assembled": false}),
             };
+            // LOOK_SURVEY=1 LOOK_SURFACE_VOLUME=1: the surface-aware volume
+            // (each face integrated on its source surface) and its evidence.
+            if let [member] = set.members() {
+                if let Some(surface) = member.realized().survey().and_then(|s| s.surface) {
+                    record["result"]["surface_volume"] = json!(surface.volume);
+                    record["result"]["surface_unverified"] = json!(surface.unverified);
+                    record["result"]["surface_unmapped"] = json!(surface.unmapped);
+                }
+            }
             // A grouped row realizes as independent members: measure each, so
             // the row's total volume can be compared with a reference.
             if set.len() > 1 {

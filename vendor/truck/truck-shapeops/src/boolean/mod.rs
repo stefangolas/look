@@ -119,6 +119,8 @@ pub mod nclassify;
 /// RZ-12: R3 split stage (stub).
 pub mod nsplit;
 mod plane_consume;
+/// A surface-aware volume of an assembled result (diagnostic).
+pub mod surface_measure;
 /// Proposition §11: the plane support table (stage 1, straight spans).
 mod plane_overlay;
 /// PATHFIX-1: R3 face conservation (every authored face is a regular cell, a

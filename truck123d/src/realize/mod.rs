@@ -516,7 +516,7 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
             &leaves,
             &signatures,
             &selected,
-            realized.assembled(),
+            &realized,
         );
         Ok(realized.with_survey(survey))
     })?;
