@@ -5037,6 +5037,10 @@ fn trace_face_arcs(
         place_on_incident_sides(leaves, surfaces, &trace.seeds, &seed_ids, &mut out);
         stage("place_on_incident_sides", &out, false);
     }
+    if std::env::var_os("LOOK_NO_PLACEMENT_UNIFY").is_none() {
+        unify_face_placements(surfaces, &mut out);
+        stage("unify_face_placements", &out, false);
+    }
     drop_duplicate_arcs(&mut out);
     stage("drop_duplicate_arcs", &out, true);
     // G1-G4 (identity_census): always recorded as witness counts, so every
@@ -5923,6 +5927,121 @@ fn place_on_incident_sides(
         }
     }
     super::witness::event_by("cover", "incident_side_placed", placed); // @witness(cover.incident_side_placed)
+}
+
+/// One identity, one place per face. An identity is one point, so on one
+/// face every placement of it should be a uv whose image is that point. A
+/// trace arc can carry an identity it marched through at the tracer's uv while
+/// another arc (an overlay imprint line, an exact chart) places it where the
+/// surface actually realizes the point (corner_fl m015 face 19:26: seed 0x2a
+/// at u 0.328651 on traced arc 2173, 1.45e-3 mm off its point, and at
+/// u 0.328568 on the imprint line, exact; the arrangement minted a local
+/// vertex where the two copies cross and R4 saw one cell with two partners).
+/// A placement whose image misses the identity's point by more than S9a moves
+/// to the nearest (in uv) placement on the same face that realizes it within
+/// S9a. Placements that all realize the point (a seam carrying a vertex
+/// twice) never move; with no realizing placement nothing moves.
+fn unify_face_placements(
+    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
+) {
+    let trace = super::diag::on("LOOK_PLACEMENT_TRACE");
+    let mut moved = 0u64;
+    let mut unrealized = 0u64;
+    for (&face, arcs) in out.iter_mut() {
+        let Some(surface) = surfaces.get(&face) else {
+            continue;
+        };
+        let miss = |uv: [f64; 2], point: [f64; 3]| {
+            let image = surface.subs(uv[0], uv[1]);
+            ((image.x - point[0]).powi(2)
+                + (image.y - point[1]).powi(2)
+                + (image.z - point[2]).powi(2))
+            .sqrt()
+        };
+        // id -> [(arc, index, uv, point)]
+        let mut places: BTreeMap<u64, Vec<(usize, usize, [f64; 2], [f64; 3])>> = BTreeMap::new();
+        for (a, arc) in arcs.iter().enumerate() {
+            if arc.canonical.len() != arc.points.len() || arc.ids.len() != arc.points.len() {
+                continue;
+            }
+            for (k, ((id, uv), point)) in arc
+                .ids
+                .iter()
+                .zip(arc.points.iter())
+                .zip(arc.canonical.iter())
+                .enumerate()
+            {
+                places.entry(*id).or_default().push((a, k, *uv, *point));
+            }
+        }
+        let mut updates: Vec<(usize, usize, [f64; 2])> = Vec::new();
+        for (id, list) in &places {
+            let first = list[0].2;
+            if list.iter().all(|entry| entry.2 == first) {
+                continue;
+            }
+            let misses: Vec<f64> = list.iter().map(|entry| miss(entry.2, entry.3)).collect();
+            if trace {
+                let parts: Vec<String> = list
+                    .iter()
+                    .zip(misses.iter())
+                    .map(|(entry, m)| {
+                        format!(
+                            "arc{}[{}] uv=({:.12},{:.12}) miss={:.3e}",
+                            entry.0, entry.1, entry.2[0], entry.2[1], m
+                        )
+                    })
+                    .collect();
+                eprintln!(
+                    "PLACEMENT face={}:{} id={id:#x} {}",
+                    face.0,
+                    face.1,
+                    parts.join(" ")
+                );
+            }
+            let realizing: Vec<usize> = (0..list.len())
+                .filter(|&i| misses[i] <= SAME_POINT_ACROSS_LEAVES)
+                .collect();
+            for i in 0..list.len() {
+                if misses[i] <= SAME_POINT_ACROSS_LEAVES {
+                    continue;
+                }
+                let uv = list[i].2;
+                let best = realizing
+                    .iter()
+                    .copied()
+                    .filter(|&j| {
+                        // The same point: the identities' coordinates agree.
+                        let (p, q) = (list[i].3, list[j].3);
+                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
+                            .sqrt()
+                            <= SAME_POINT_ACROSS_LEAVES
+                    })
+                    .min_by(|&x, &y| {
+                        let d = |j: usize| {
+                            let w = list[j].2;
+                            (w[0] - uv[0]).powi(2) + (w[1] - uv[1]).powi(2)
+                        };
+                        d(x).total_cmp(&d(y))
+                    });
+                match best {
+                    Some(j) => {
+                        updates.push((list[i].0, list[i].1, list[j].2));
+                        moved += 1;
+                    }
+                    None => unrealized += 1,
+                }
+            }
+        }
+        for (a, k, uv) in updates {
+            if let Some(slot) = arcs.get_mut(a).and_then(|arc| arc.points.get_mut(k)) {
+                *slot = uv;
+            }
+        }
+    }
+    super::witness::event_by("cover", "placement_unified", moved); // @witness(cover.placement_unified)
+    super::witness::event_by("cover", "placement_unrealized", unrealized); // @witness(cover.placement_unrealized)
 }
 
 /// Section 11.6 consumer 3/4 for traced arcs that run along a plane-group
