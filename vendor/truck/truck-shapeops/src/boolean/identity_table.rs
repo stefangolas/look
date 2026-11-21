@@ -92,7 +92,7 @@ impl IdentityTable {
             realizations: super::realization::Realizations::default(),
             overlay: None,
         };
-        if std::env::var("LOOK_OVERLAY").as_deref() == Ok("1") {
+        if super::plane_consume::overlay_on() {
             table.overlay = Some(super::plane_consume::Plan::build(leaves, &mut table));
         }
         // Built once, after any overlay aliases have renamed seed classes, so
@@ -175,7 +175,7 @@ pub(super) fn authored_vertex_classes(
     // switch for comparisons with the pre-table path.
     let union = std::env::var("LOOK_VERTEX_CLASSES").as_deref() != Ok("0");
     let (mut ids, points) = authored_vertex_classes_with(leaves, union);
-    if std::env::var("LOOK_OVERLAY").as_deref() == Ok("1") {
+    if super::plane_consume::overlay_on() {
         // An imprint carries a plane group's authored vertices onto other
         // leaves' faces, where I-ID admits only this leaf's own ids and the
         // shared namespace. Promote every group vertex here, in the one class

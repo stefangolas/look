@@ -1,4 +1,5 @@
-//! Experimental straight-plane consumers, enabled only by LOOK_OVERLAY=1.
+//! Straight-plane consumers. On by default since 2026-11-21 (809/815 F1
+//! members, known-answer set 0 wrong); `LOOK_OVERLAY=0` turns them off.
 //!
 //! Region outlines are geometric cuts. Authored fan diagonals are only chart
 //! seams: their intersections subdivide an outline, but never become cuts.
@@ -6,6 +7,12 @@
 //! in this first consumer are FloatDecided; the normal construction gates remain.
 
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The per-plane overlay switch, read by every gate: on unless
+/// `LOOK_OVERLAY=0`.
+pub(super) fn overlay_on() -> bool {
+    std::env::var("LOOK_OVERLAY").as_deref() != Ok("0")
+}
 
 use truck_base::cgmath64::Vector4;
 use truck_epistemics::P2Grade;

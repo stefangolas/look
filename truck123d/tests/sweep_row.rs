@@ -265,9 +265,8 @@ fn edge_touch_union_retains_two_closed_shells() {
 }
 
 #[test]
-#[ignore = "experimental straight-overlay gate; run with LOOK_OVERLAY=1"]
 fn partial_overlap_cap_union_has_analytic_volume() {
-    assert_eq!(std::env::var("LOOK_OVERLAY").as_deref(), Ok("1"));
+    // Needs the per-plane overlay (default on; LOOK_OVERLAY=0 turns it off).
     let tree = parse_fixture(&root().join("truck123d/tests/fixtures/partial_cap_union.tree.json"))
         .expect("recorded partial-overlap cap fixture");
     let result = realize_tree(&tree).expect("partially overlapping flush caps must construct");
@@ -281,7 +280,7 @@ fn partial_overlap_cap_union_has_analytic_volume() {
 #[test]
 fn corner_fl_m009_preserves_closed_supports() {
     // Saved production member: overlay v3 omitted trace seeds on the y=766
-    // support and refused R3. Run both normally and with LOOK_OVERLAY=1.
+    // support and refused R3. Run both by default and with LOOK_OVERLAY=0.
     let tree = parse_fixture(&root().join("truck123d/tests/fixtures/corner_fl_m009.tree.json"))
         .expect("recorded corner member");
     let result = realize_tree(&tree).expect("corner member must retain closed supports");
@@ -312,23 +311,22 @@ fn partial_edge_touch_union_splits_both_incident_faces() {
 }
 
 #[test]
-#[ignore = "experimental straight-overlay gate; run with LOOK_OVERLAY=1"]
-fn drivetrain_m022_support_splits_agree_across_consumers() {
-    // Saved production member: the overlay placed a support's split points on
-    // one consumer (a cone/cylinder generator's chart is not affine) but not
-    // on its sibling, so R3 refused with 126 unpaired cells. Run with
-    // LOOK_OVERLAY=1. The member's own R6 assembly refusal is the stable
-    // baseline and may clear later; any R3-split refusal is this regression.
-    assert_eq!(std::env::var("LOOK_OVERLAY").as_deref(), Ok("1"));
+fn drivetrain_m022_constructs_with_support_splits() {
+    // Saved production member. History: the overlay once placed a support's
+    // split points on one consumer (a cone/cylinder generator's chart is not
+    // affine) but not on its sibling (R3, 126 unpaired cells); later the
+    // member refused R6. Since the overlay default (2026-11-21) it
+    // constructs; the volume is the fast-exe sweep value (IE exact per the
+    // known-answer m022 repro).
     let tree = parse_fixture(&root().join("truck123d/tests/fixtures/drivetrain_m022.tree.json"))
         .expect("recorded drivetrain member");
-    if let Err(refusal) = realize_tree(&tree) {
-        assert_ne!(
-            refusal.stage().id(),
-            "R3-split",
-            "the consumers of one support must carry the same ordered splits: {refusal:?}"
-        );
-    }
+    let result = realize_tree(&tree).expect("drivetrain m022 must construct");
+    let measured =
+        measure(result.assembled().expect("assembled member")).expect("measurable member");
+    let baseline = 437637.84044901596;
+    assert!(
+        (measured["faceted_volume"].as_f64().expect("volume") - baseline).abs() < baseline * 1e-9
+    );
 }
 
 /// The permitted m017 outcomes: construction (the target), or the stable R3
@@ -379,7 +377,7 @@ fn m017_outcome_violation(outcome: Result<SolidSet, Refusal>) -> Option<String> 
 
 #[test]
 fn drivetrain_m017_preserves_baseline_incidence() {
-    // Real production tree. Also run with LOOK_OVERLAY=1: the experiment must
+    // Real production tree. Also run with LOOK_OVERLAY=0: both paths must
     // meet the default bar. Face 10:8's former two-places seed is covered by
     // the overlay fixture test; this one guards the remaining triangles.
     let tree = parse_fixture(&root().join("truck123d/tests/fixtures/drivetrain_m017.tree.json"))
