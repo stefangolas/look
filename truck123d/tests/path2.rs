@@ -44,7 +44,9 @@ fn arc(start: Option<SeedId>, end: Option<SeedId>, unmatched: bool) -> TraceArc 
 /// unchanged by the count.
 #[test]
 fn a_reused_seed_anchor_is_counted_not_changed() {
-    let _guard = TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     witness::reset();
     let first = arc(Some(seed(0)), None, false);
     let second = arc(Some(seed(0)), None, false);
@@ -69,7 +71,9 @@ fn a_reused_seed_anchor_is_counted_not_changed() {
 /// the decision.
 #[test]
 fn a_non_retracing_arc_is_kept() {
-    let _guard = TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     witness::reset();
     let anchored = arc(Some(seed(0)), Some(seed(1)), false);
     let far = TraceArc {

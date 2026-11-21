@@ -75,7 +75,11 @@ impl Report {
 
 /// The plane of a planar face: canonical-oriented normal and offset.
 /// `None` for a non-planar face or a degenerate loop.
-pub(super) fn face_plane(leaves: &[LeafSolid], face: (usize, u32), extent: f64) -> Option<([f64; 3], f64)> {
+pub(super) fn face_plane(
+    leaves: &[LeafSolid],
+    face: (usize, u32),
+    extent: f64,
+) -> Option<([f64; 3], f64)> {
     let leaf = leaves.get(face.0)?;
     let vertices = leaf.boundary().vertices();
     let authored = leaf.boundary().faces().get(face.1 as usize)?;

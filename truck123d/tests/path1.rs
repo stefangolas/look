@@ -2,11 +2,11 @@
 
 #![deny(clippy::unwrap_used)]
 
-use truck_epistemics::realize::{CauseInfo, RefusalKind};
 use truck_epistemics::P2Grade;
+use truck_epistemics::realize::{CauseInfo, RefusalKind};
 use truck_shapeops::boolean::contact::nary_contact;
 use truck_shapeops::boolean::nary::{
-    CarrierClass, Contacts, ExhaustivenessTier, ExcludedLeaf, IntersectionCover, LeafBoundary,
+    CarrierClass, Contacts, ExcludedLeaf, ExhaustivenessTier, IntersectionCover, LeafBoundary,
     LeafSolid, TraceFailure,
 };
 use truck_shapeops::boolean::nsplit::nary_split;

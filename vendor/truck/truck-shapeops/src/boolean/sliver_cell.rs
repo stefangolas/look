@@ -42,12 +42,14 @@ pub fn seeded_anchors(arcs: &[TraceArc]) -> Anchors {
         if arc.unmatched {
             continue;
         }
-        if let Some(start) = arc.start { // @allow(R2-if-let-drop): a missing start means the arc reached no start seed and contributes no anchor; the arc keeps its typed stop
+        if let Some(start) = arc.start {
+            // @allow(R2-if-let-drop): a missing start means the arc reached no start seed and contributes no anchor; the arc keeps its typed stop
             let slot = anchors.entry((arc.pair.0, arc.pair.1, start)).or_default();
             crate::boolean::witness::event_if("cover", "anchor_reused", !slot.is_empty()); // @witness(cover.anchor_reused)
             slot.push(index);
         }
-        if let Some(end) = arc.end { // @allow(R2-if-let-drop): a missing end means the exit matched no seed; the unmatched exit is a typed residual elsewhere
+        if let Some(end) = arc.end {
+            // @allow(R2-if-let-drop): a missing end means the exit matched no seed; the unmatched exit is a typed residual elsewhere
             let slot = anchors.entry((arc.pair.0, arc.pair.1, end)).or_default();
             crate::boolean::witness::event_if("cover", "anchor_reused", !slot.is_empty()); // @witness(cover.anchor_reused)
             slot.push(index);
@@ -153,7 +155,8 @@ fn match_points(candidate: &[[f64; 2]], anchored: &[[f64; 2]], far_at_start: boo
 fn polyline_distance(point: [f64; 2], polyline: &[[f64; 2]]) -> f64 {
     let mut best = f64::INFINITY;
     for pair in polyline.windows(2) {
-        let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else { // @allow(R2-silent-loss): windows(2) yields exactly two elements, so this else is unreachable
+        let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else {
+            // @allow(R2-silent-loss): windows(2) yields exactly two elements, so this else is unreachable
             continue;
         };
         best = best.min(segment_distance(point, a, b));

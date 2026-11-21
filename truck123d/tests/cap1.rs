@@ -17,9 +17,9 @@
 
 use std::collections::BTreeMap;
 
-use truck123d::realize::leaf::{earclip_balanced, earclip_checked};
 use truck_shapeops::boolean::cap_chart::triangle_chart;
 use truck_shapeops::boolean::nary::RationalNet;
+use truck123d::realize::leaf::{earclip_balanced, earclip_checked};
 
 fn ellipse_ring(count: usize, rx: f64, ry: f64) -> Vec<(f64, f64)> {
     (0..count)
@@ -70,7 +70,11 @@ fn cap1_balanced_cap_has_no_hub() {
     let poly = ellipse_ring(27, 10.0, 6.0);
     let balanced = earclip_balanced(&poly).expect("the ellipse ring triangulates");
     let fan = earclip_checked(&poly).expect("the ellipse ring triangulates as a fan");
-    assert_eq!(balanced.len(), 25, "a 27-gon triangulates into 25 triangles");
+    assert_eq!(
+        balanced.len(),
+        25,
+        "a 27-gon triangulates into 25 triangles"
+    );
     assert_eq!(fan.len(), 25, "the checked clip also emits 25 triangles");
     let balanced_valence = max_valence(&balanced);
     let fan_valence = max_valence(&fan);
@@ -102,7 +106,10 @@ fn cap1_balanced_cap_covers_the_ring() {
         let hi = edge.1;
         let is_ring = hi == lo + 1 || (lo == 0 && hi == poly.len() - 1);
         if !is_ring {
-            assert_eq!(*uses, 2, "diagonal {edge:?} is used by exactly two triangles");
+            assert_eq!(
+                *uses, 2,
+                "diagonal {edge:?} is used by exactly two triangles"
+            );
         }
     }
     let ring_area = signed_area(&poly).abs();
@@ -139,7 +146,11 @@ fn homogeneous(controls: &[[f64; 3]], weights: &[f64]) -> Vec<[f64; 4]> {
 }
 
 fn dehomogenize(value: [f64; 4]) -> [f64; 3] {
-    [value[0] / value[3], value[1] / value[3], value[2] / value[3]]
+    [
+        value[0] / value[3],
+        value[1] / value[3],
+        value[2] / value[3],
+    ]
 }
 
 fn eval_curve(controls: &[[f64; 3]], weights: &[f64], t: f64) -> [f64; 3] {
@@ -260,8 +271,14 @@ fn cap1_every_rim_edge_of_an_ear_carries_its_curve() {
     }
     let ab_bulge = distance(eval_net(&net, 0.5, 0.0), lerp(a, b, 0.5));
     let bc_bulge = distance(eval_net(&net, 1.0, 0.5), lerp(b, c, 0.5));
-    assert!(ab_bulge > 0.5, "the a -> b edge is the curve, not its chord");
-    assert!(bc_bulge > 0.5, "the b -> c edge is the curve, not its chord");
+    assert!(
+        ab_bulge > 0.5,
+        "the a -> b edge is the curve, not its chord"
+    );
+    assert!(
+        bc_bulge > 0.5,
+        "the b -> c edge is the curve, not its chord"
+    );
 }
 
 #[test]

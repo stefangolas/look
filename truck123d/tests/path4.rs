@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use truck_shapeops::boolean::arrangement::Point2;
 use truck_shapeops::boolean::witness;
-use truck_shapeops::face_arrangement::{assemble_float_owned, ArcDraft};
+use truck_shapeops::face_arrangement::{ArcDraft, assemble_float_owned};
 
 /// Serializes the witness test in this binary (it shares the registry).
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -28,7 +28,9 @@ fn draft(run: usize, vertices: Vec<Point2>) -> ArcDraft {
 /// second build is the same arrangement.
 #[test]
 fn near_coincident_vertices_are_named_and_neutral() {
-    let _guard = TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     witness::reset();
     let domain: [Point2; 2] = [[0.0, 0.0], [1.0, 1.0]]; // H-3: unit-square domain
     // Two arcs share an endpoint and one repeats a vertex one ulp away; the
@@ -41,9 +43,9 @@ fn near_coincident_vertices_are_named_and_neutral() {
         draft(
             1,
             vec![
-                [0.25, 0.25],                              // H-3: shared endpoint
-                [0.5 + 1.0e-14, 0.5],                      // H-3: one-ulp near point
-                [0.75, 0.75],                              // H-3: shared endpoint
+                [0.25, 0.25],         // H-3: shared endpoint
+                [0.5 + 1.0e-14, 0.5], // H-3: one-ulp near point
+                [0.75, 0.75],         // H-3: shared endpoint
             ],
         ),
     ];
