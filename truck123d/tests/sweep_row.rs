@@ -492,6 +492,7 @@ fn sweep_one_row_inner() -> Result<(), String> {
                     record["result"]["surface_volume"] = json!(surface.volume);
                     record["result"]["surface_unverified"] = json!(surface.unverified);
                     record["result"]["surface_unmapped"] = json!(surface.unmapped);
+                    record["result"]["surface_open_edges"] = json!(surface.open_edges);
                 }
             }
             // A grouped row realizes as independent members: measure each, so

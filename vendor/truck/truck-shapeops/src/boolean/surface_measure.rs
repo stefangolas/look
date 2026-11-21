@@ -38,6 +38,9 @@ pub struct SurfaceVolume {
     pub unverified: usize,
     /// Faces with no provenance row or no source surface (measured faceted).
     pub unmapped: usize,
+    /// Edges not used exactly twice in opposite directions (no strip; the
+    /// surface is open there and the volume is suspect).
+    pub open_edges: usize,
 }
 
 const INVERSION_TOL: f64 = 1.0e-6;
@@ -206,6 +209,8 @@ pub fn surface_volume(
     let mut surfaces: BTreeMap<(usize, u32), Option<NurbsSurface<Vector4>>> = BTreeMap::new();
     let vertices = boundary.vertices();
     let mut total = 0.0;
+    // Every directed use of an undirected edge, with that face's image of it.
+    let mut uses: BTreeMap<(usize, usize), Vec<(usize, usize, EdgeImage)>> = BTreeMap::new();
     for (face_index, face) in boundary.faces().iter().enumerate() {
         let points: Vec<[f64; 3]> = face
             .loop_()
@@ -224,8 +229,19 @@ pub fn surface_volume(
                 })
                 .clone()
         });
+        let ring = face.loop_();
         let Some(surface) = surface else {
             out.unmapped += 1;
+            for k in 0..ring.len() {
+                let (from, to) = (ring[k], ring[(k + 1) % ring.len()]);
+                if let (Some(&a), Some(&b)) = (vertices.get(from), vertices.get(to)) {
+                    uses.entry((from.min(to), from.max(to))).or_default().push((
+                        from,
+                        to,
+                        EdgeImage::Segment(a, b),
+                    ));
+                }
+            }
             // The faceted contribution (3x, to share the 1/3 below).
             for [i, j, k] in super::nassemble::triangulate_loop(&points) {
                 let (a, b, c) = (points[i], points[j], points[k]);
@@ -248,11 +264,143 @@ pub fn surface_volume(
         }
         // The uv loop is planar: its ear clip is unambiguous and keeps the
         // loop's winding.
+        if ring.len() == uvs.len() {
+            for k in 0..ring.len() {
+                let (from, to) = (ring[k], ring[(k + 1) % ring.len()]);
+                uses.entry((from.min(to), from.max(to))).or_default().push((
+                    from,
+                    to,
+                    EdgeImage::Chart(surface.clone(), uvs[k], uvs[(k + 1) % uvs.len()]),
+                ));
+            }
+        }
         let flat: Vec<[f64; 3]> = uvs.iter().map(|uv| [uv[0], uv[1], 0.0]).collect();
         for [i, j, k] in super::nassemble::triangulate_loop(&flat) {
             total += triangle_integral(&surface, uvs[i], uvs[j], uvs[k]);
         }
     }
+    // Close the surface: the two faces of a shared edge image it in their own
+    // charts; the ruled strip between the two images, oriented so its boundary
+    // cancels both faces' edge pieces, makes the union closed. A strip is
+    // zero where both images coincide (straight edges on affine charts).
+    for list in uses.values() {
+        let [(a, b, first), (c, d, second)] = list.as_slice() else {
+            out.open_edges += 1;
+            continue;
+        };
+        if !(c == b && d == a) {
+            out.open_edges += 1;
+            continue;
+        }
+        total += strip_integral(first, second);
+    }
     out.volume = total / 3.0;
     out
+}
+
+/// One face's image of an edge between two consecutive loop vertices.
+#[derive(Clone)]
+enum EdgeImage {
+    /// The face surface on the uv segment from the first vertex's uv to the
+    /// second's.
+    Chart(NurbsSurface<Vector4>, [f64; 2], [f64; 2]),
+    /// A straight 3D segment (an unmapped face).
+    Segment([f64; 3], [f64; 3]),
+}
+
+impl EdgeImage {
+    /// The point and derivative at `t` in [0, 1], from the use's first vertex.
+    fn at(&self, t: f64) -> ([f64; 3], [f64; 3]) {
+        match self {
+            EdgeImage::Chart(surface, p, q) => {
+                let (du, dv) = (q[0] - p[0], q[1] - p[1]);
+                let (u, v) = (p[0] + t * du, p[1] + t * dv);
+                let x = surface.subs(u, v);
+                let su = surface.uder(u, v);
+                let sv = surface.vder(u, v);
+                (
+                    [x.x, x.y, x.z],
+                    [
+                        su.x * du + sv.x * dv,
+                        su.y * du + sv.y * dv,
+                        su.z * du + sv.z * dv,
+                    ],
+                )
+            }
+            EdgeImage::Segment(a, b) => (
+                [
+                    a[0] + t * (b[0] - a[0]),
+                    a[1] + t * (b[1] - a[1]),
+                    a[2] + t * (b[2] - a[2]),
+                ],
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+            ),
+        }
+    }
+}
+
+/// The flux of the position field through the ruled strip
+/// r(s, t) = (1 - s) g1(t) + s g2(t), with g1 the first use's image (a -> b)
+/// and g2 the second use's image reversed (it runs b -> a), normal
+/// r_s x r_t: the unit square's counter-clockwise boundary runs g2 forward
+/// and g1 backward, cancelling the two faces' boundary pieces.
+fn strip_integral(first: &EdgeImage, second: &EdgeImage) -> f64 {
+    // Gauss-Legendre: 2 points in s (the integrand is quadratic in s),
+    // 8 points in t on halved intervals until two levels agree.
+    const S2: [(f64, f64); 2] = [
+        (0.211_324_865_405_187_1, 0.5),
+        (0.788_675_134_594_812_9, 0.5),
+    ];
+    const G8: [(f64, f64); 8] = [
+        (0.019_855_071_751_231_8, 0.050_614_268_145_188_1),
+        (0.101_666_761_293_186_6, 0.111_190_517_226_687_2),
+        (0.237_233_795_041_835_5, 0.156_853_322_938_943_6),
+        (0.408_282_678_752_175_1, 0.181_341_891_689_181_1),
+        (0.591_717_321_247_824_9, 0.181_341_891_689_181_1),
+        (0.762_766_204_958_164_5, 0.156_853_322_938_943_6),
+        (0.898_333_238_706_813_4, 0.111_190_517_226_687_2),
+        (0.980_144_928_248_768_2, 0.050_614_268_145_188_1),
+    ];
+    let integrand = |t: f64| -> f64 {
+        let (g1, d1) = first.at(t);
+        let (g2r, d2r) = second.at(1.0 - t);
+        let d2 = [-d2r[0], -d2r[1], -d2r[2]];
+        let rs = [g2r[0] - g1[0], g2r[1] - g1[1], g2r[2] - g1[2]];
+        let mut sum = 0.0;
+        for (s, w) in S2 {
+            let r = [g1[0] + s * rs[0], g1[1] + s * rs[1], g1[2] + s * rs[2]];
+            let rt = [
+                (1.0 - s) * d1[0] + s * d2[0],
+                (1.0 - s) * d1[1] + s * d2[1],
+                (1.0 - s) * d1[2] + s * d2[2],
+            ];
+            let n = [
+                rs[1] * rt[2] - rs[2] * rt[1],
+                rs[2] * rt[0] - rs[0] * rt[2],
+                rs[0] * rt[1] - rs[1] * rt[0],
+            ];
+            sum += w * (r[0] * n[0] + r[1] * n[1] + r[2] * n[2]);
+        }
+        sum
+    };
+    let interval = |lo: f64, hi: f64| -> f64 {
+        G8.iter()
+            .map(|(x, w)| w * integrand(lo + x * (hi - lo)))
+            .sum::<f64>()
+            * (hi - lo)
+    };
+    let mut pieces = 1usize;
+    let mut previous = interval(0.0, 1.0);
+    while pieces < 64 {
+        pieces *= 2;
+        let step = 1.0 / pieces as f64;
+        let next: f64 = (0..pieces)
+            .map(|k| interval(k as f64 * step, (k + 1) as f64 * step))
+            .sum();
+        if (next - previous).abs() <= 1.0e-12 * next.abs().max(1.0) {
+            return next;
+        }
+        previous = next;
+    }
+    previous
 }
