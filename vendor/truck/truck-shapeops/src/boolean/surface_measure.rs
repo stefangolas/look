@@ -188,6 +188,30 @@ fn invert(
             }
         }
     }
+    if best.is_none_or(|(_, g)| g > INVERSION_TOL) {
+        // A dense sample of the chart, then a search from the nearest sample
+        // (a stalled Newton start on a curved band misses by up to ~1 mm).
+        let n = 32usize;
+        let mut nearest: Option<((f64, f64), f64)> = None;
+        for i in 0..=n {
+            for j in 0..=n {
+                let uv = (i as f64 / n as f64, j as f64 / n as f64);
+                let g = gap(surface, uv, point);
+                if nearest.is_none_or(|(_, current)| g < current) {
+                    nearest = Some((uv, g));
+                }
+            }
+        }
+        if let Some((uv, g)) = nearest {
+            if best.is_none_or(|(_, current)| g < current) {
+                best = Some((uv, g));
+            }
+            consider(
+                &mut best,
+                surface.search_nearest_parameter(target, Some(uv), 50),
+            );
+        }
+    }
     match best {
         Some((uv, g)) => (uv, g <= INVERSION_TOL),
         None => ((0.5, 0.5), false),
@@ -258,6 +282,13 @@ pub fn surface_volume(
             let (uv, verified) = invert(&surface, *point, hint);
             if !verified {
                 out.unverified += 1;
+                if std::env::var_os("LOOK_SURFACE_TRACE").is_some() {
+                    eprintln!(
+                        "SURFMISS face={face_index} source={:?} point={point:?} uv={uv:?} gap={:.3e}",
+                        source.get(&(face_index as u32)),
+                        gap(&surface, uv, *point)
+                    );
+                }
             }
             hint = Some(uv);
             uvs.push([uv.0, uv.1]);
