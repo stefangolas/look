@@ -4231,10 +4231,15 @@ fn trace_face_arcs(
                 if let Some(edge) = edge {
                     let pairs = edge_pairs.entry(edge).or_default();
                     for chord in &group {
-                        // A kept curved chord (LOOK_CURVED_CHORD) flips the host
-                        // bit on each of its 1-cells; a plain chord has one.
-                        for pair in chord.ids.windows(2) {
-                            pairs.insert((pair[0].min(pair[1]), pair[0].max(pair[1])));
+                        // A kept curved chord (LOOK_CURVED_CHORD) changes geometry
+                        // and splits only, never flip semantics: E's faces get the
+                        // same end-to-end pair as a plain chord. Flipping every
+                        // piece swapped the leaf-0 bits of two fragments on
+                        // power_unit m002 face 5:30 (chord 367, host 0:64);
+                        // with the end pair, which no longer names a 1-cell once
+                        // E is split, the member constructs as without the flag.
+                        if let (Some(&a), Some(&b)) = (chord.ids.first(), chord.ids.last()) {
+                            pairs.insert((a.min(b), a.max(b)));
                         }
                     }
                 }
