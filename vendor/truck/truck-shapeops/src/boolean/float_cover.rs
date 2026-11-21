@@ -4737,6 +4737,44 @@ fn trace_face_arcs(
                         !first.is_some_and(verified),
                     ); // @witness(cover.edge_split_spike_inversion_unverified)
                 }
+                // LOOK_CURVED_CHORD: a fresh search that misses its point is
+                // retried from E's own uv segment at the point's chord-length
+                // fraction between E's two vertices (a degenerate fan chart
+                // near its apex stalls an unhinted search).
+                let first =
+                    if curved_chord && check && own.is_none() && !first.is_some_and(verified) {
+                        let vertices = leaf.boundary().vertices();
+                        let from = vertices.get(loop_[position]).copied();
+                        let to = vertices.get(loop_[(position + 1) % count]).copied();
+                        let retry = from.zip(to).and_then(|(from, to)| {
+                            let d = |p: [f64; 3]| {
+                                ((p[0] - model[0]).powi(2)
+                                    + (p[1] - model[1]).powi(2)
+                                    + (p[2] - model[2]).powi(2))
+                                .sqrt()
+                            };
+                            let (da, db) = (d(from), d(to));
+                            if !(da + db > 0.0) {
+                                return None;
+                            }
+                            let t = da / (da + db);
+                            let hint = (
+                                uv_a[0] + t * (uv_b[0] - uv_a[0]),
+                                uv_a[1] + t * (uv_b[1] - uv_a[1]),
+                            );
+                            surface
+                                .search_nearest_parameter(target, Some(hint), 50)
+                                .filter(|uv| verified(*uv))
+                        });
+                        super::witness::event_if(
+                            "cover",
+                            "edge_split_spike_side_retry",
+                            retry.is_some(),
+                        ); // @witness(cover.edge_split_spike_side_retry)
+                        retry.or(first)
+                    } else {
+                        first
+                    };
                 let found = own.or(first);
                 let Some((u, v)) = found else {
                     continue;
