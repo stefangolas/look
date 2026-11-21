@@ -3223,6 +3223,7 @@ fn trace_face_arcs(
         edge_faces: Vec<((usize, u32), Vec<[f64; 2]>)>,
     }
     let mut pending_chords: BTreeMap<((usize, u32), u64, u64), PendingChord> = BTreeMap::new();
+    let curved_chord = std::env::var_os("LOOK_CURVED_CHORD").is_some();
     let square_side = |points: &[[f64; 2]]| -> Option<usize> {
         let on = |point: &[f64; 2], side: usize| match side {
             0 => point[0].abs() <= 1.0e-9,
@@ -3829,13 +3830,48 @@ fn trace_face_arcs(
                 } else {
                     left_points.clone()
                 };
-                ends(&mut left_points);
-                ends(&mut right_points);
-                if canonical.len() > 2 {
-                    canonical = vec![canonical[0], canonical[canonical.len() - 1]];
-                }
-                if ids.len() > 2 {
-                    ids = vec![ids[0], ids[ids.len() - 1]];
+                // LOOK_CURVED_CHORD (opt-in): a curved E keeps its interior
+                // points, moved exactly onto E (the edge-side face evaluated on
+                // its side) and inverted onto the host; the chord-split pass
+                // below then splits E at the same ids on every face of E.
+                let curved = if curved_chord {
+                    let (host_side, edge_side_points) = if side == 1 {
+                        (&left_points, &right_points)
+                    } else {
+                        (&right_points, &left_points)
+                    };
+                    exact_curved_chord(
+                        surfaces.get(&host),
+                        surfaces.get(&partner),
+                        host_side,
+                        edge_side_points,
+                        square_side(edge_side_points),
+                        &canonical,
+                        &ids,
+                    )
+                } else {
+                    None
+                };
+                super::witness::event_if("cover", "edge_arc_curved_kept", curved.is_some()); // @witness(cover.edge_arc_curved_kept)
+                if let Some((host_uv, edge_uv, models, kept)) = curved {
+                    if side == 1 {
+                        left_points = host_uv;
+                        right_points = edge_uv;
+                    } else {
+                        right_points = host_uv;
+                        left_points = edge_uv;
+                    }
+                    canonical = models;
+                    ids = kept;
+                } else {
+                    ends(&mut left_points);
+                    ends(&mut right_points);
+                    if canonical.len() > 2 {
+                        canonical = vec![canonical[0], canonical[canonical.len() - 1]];
+                    }
+                    if ids.len() > 2 {
+                        ids = vec![ids[0], ids[ids.len() - 1]];
+                    }
                 }
                 super::witness::event("cover", "edge_arc_chord"); // @witness(cover.edge_arc_chord)
                 let key = (
@@ -4195,8 +4231,10 @@ fn trace_face_arcs(
                 if let Some(edge) = edge {
                     let pairs = edge_pairs.entry(edge).or_default();
                     for chord in &group {
-                        if let (Some(&a), Some(&b)) = (chord.ids.first(), chord.ids.last()) {
-                            pairs.insert((a.min(b), a.max(b)));
+                        // A kept curved chord (LOOK_CURVED_CHORD) flips the host
+                        // bit on each of its 1-cells; a plain chord has one.
+                        for pair in chord.ids.windows(2) {
+                            pairs.insert((pair[0].min(pair[1]), pair[0].max(pair[1])));
                         }
                     }
                 }
@@ -5927,6 +5965,89 @@ fn place_on_incident_sides(
         }
     }
     super::witness::event_by("cover", "incident_side_placed", placed); // @witness(cover.incident_side_placed)
+}
+
+/// LOOK_CURVED_CHORD: the interior of an edge-side arc along a curved
+/// authored edge E, exact on E. Each interior point's edge-side uv is put on
+/// its square side and evaluated on the edge-side face (the point of E); its
+/// host uv is the verified inversion of that point from the march's host uv.
+/// `None` (keep the chord) when E is straight to S9a, the side is not a
+/// square side, or any inversion misses.
+#[allow(clippy::type_complexity)]
+fn exact_curved_chord(
+    host: Option<&NurbsSurface<Vector4>>,
+    edge: Option<&NurbsSurface<Vector4>>,
+    host_points: &[[f64; 2]],
+    edge_points: &[[f64; 2]],
+    side: Option<usize>,
+    canonical: &[[f64; 3]],
+    ids: &[u64],
+) -> Option<(Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>, Vec<u64>)> {
+    use truck_geometry::prelude::SearchNearestParameter;
+    let (host, edge, side) = (host?, edge?, side?);
+    let n = ids.len();
+    if n <= 2 || host_points.len() != n || edge_points.len() != n || canonical.len() != n {
+        return None;
+    }
+    let (a, b) = (canonical[0], canonical[n - 1]);
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if !(d2 > 0.0) {
+        return None;
+    }
+    let off_chord = |p: [f64; 3]| {
+        let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / d2)
+            .clamp(0.0, 1.0);
+        ((p[0] - a[0] - t * d[0]).powi(2)
+            + (p[1] - a[1] - t * d[1]).powi(2)
+            + (p[2] - a[2] - t * d[2]).powi(2))
+        .sqrt()
+    };
+    if !canonical[1..n - 1]
+        .iter()
+        .any(|p| off_chord(*p) > SAME_POINT_ACROSS_LEAVES)
+    {
+        return None;
+    }
+    let mut host_uv = vec![host_points[0]];
+    let mut edge_uv = vec![edge_points[0]];
+    let mut models = vec![a];
+    let mut kept = vec![ids[0]];
+    for i in 1..n - 1 {
+        let mut uv = edge_points[i];
+        match side {
+            0 => uv[0] = 0.0,
+            1 => uv[0] = 1.0,
+            2 => uv[1] = 0.0,
+            _ => uv[1] = 1.0,
+        }
+        let p = edge.subs(uv[0], uv[1]);
+        let model = [p.x, p.y, p.z];
+        let last = models[models.len() - 1];
+        let step = ((model[0] - last[0]).powi(2)
+            + (model[1] - last[1]).powi(2)
+            + (model[2] - last[2]).powi(2))
+        .sqrt();
+        if step <= SAME_POINT_ACROSS_LEAVES {
+            continue;
+        }
+        let hint = (host_points[i][0], host_points[i][1]);
+        let (u, v) = host.search_nearest_parameter(p, Some(hint), 20)?;
+        let q = host.subs(u, v);
+        let miss = ((q.x - p.x).powi(2) + (q.y - p.y).powi(2) + (q.z - p.z).powi(2)).sqrt();
+        if miss > SAME_POINT_ACROSS_LEAVES {
+            return None;
+        }
+        host_uv.push([u, v]);
+        edge_uv.push(uv);
+        models.push(model);
+        kept.push(ids[i]);
+    }
+    host_uv.push(host_points[n - 1]);
+    edge_uv.push(edge_points[n - 1]);
+    models.push(b);
+    kept.push(ids[n - 1]);
+    Some((host_uv, edge_uv, models, kept))
 }
 
 /// One identity, one place per face. An identity is one point, so on one
