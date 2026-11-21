@@ -119,6 +119,9 @@ pub(super) struct Side {
     pub(super) breaks: Vec<Break>,
     /// The resolved class id of each break, in order.
     pub(super) classes: Vec<u64>,
+    /// The names of the side's two ends (t = 0, t = 1): the authored
+    /// vertices, or a curve sample for a piece of a curved side.
+    pub(super) ends: [Name; 2],
 }
 
 /// One ordered point on a side: a support endpoint or an event.
@@ -133,6 +136,9 @@ pub(super) enum Name {
         second: (usize, usize, usize),
         at: [u64; 2],
     },
+    /// The k-th interior sample of a curved support (LOOK_OVERLAY_CURVED),
+    /// counted along the edge from its lower vertex index.
+    Sample { edge: (usize, usize, usize), k: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -201,6 +207,9 @@ pub(super) struct Stats {
     pub(super) classes: usize,
     pub(super) coincident_pairs: usize,
     pub(super) coincident_disagree: usize,
+    /// LOOK_OVERLAY_CURVED: curved sides sampled, and their interior samples.
+    pub(super) curved_sides: usize,
+    pub(super) samples: usize,
 }
 
 impl Stats {
@@ -208,7 +217,7 @@ impl Stats {
         format!(
             "groups={} refused={} regions={} sides={} interior_edges={} crossings={} \
              touches={} overlaps={} name_conflicts={} classes={} coincident_pairs={} \
-             coincident_disagree={}",
+             coincident_disagree={} curved_sides={} samples={}",
             self.groups,
             self.refused_groups,
             self.regions,
@@ -220,7 +229,9 @@ impl Stats {
             self.name_conflicts,
             self.classes,
             self.coincident_pairs,
-            self.coincident_disagree
+            self.coincident_disagree,
+            self.curved_sides,
+            self.samples
         )
     }
 }
@@ -403,7 +414,52 @@ fn build_group(
                 let (Some(&pa), Some(&pb)) = (vertices.get(a), vertices.get(b)) else {
                     continue;
                 };
-                match side_is_straight(leaves, key, face, lo, hi) {
+                let vertex_end = |vertex: usize| Name::Vertex {
+                    leaf: leaf_index,
+                    vertex,
+                };
+                let straight = side_is_straight(leaves, key, face, lo, hi);
+                // LOOK_OVERLAY_CURVED: a curved side becomes straight pieces
+                // between named samples of its exact net restriction.
+                let pieces = match straight {
+                    Some(false) if curved_on() => side_samples(leaves, key, face, lo, hi),
+                    _ => None,
+                };
+                if let Some(points) = pieces {
+                    let n = points.len() - 1;
+                    let name = |i: usize| -> Name {
+                        if i == 0 {
+                            vertex_end(a)
+                        } else if i == n {
+                            vertex_end(b)
+                        } else {
+                            let k = if a == lo { i } else { n - i };
+                            Name::Sample {
+                                edge: (leaf_index, lo, hi),
+                                k: k as u32,
+                            }
+                        }
+                    };
+                    stats.curved_sides += 1;
+                    stats.samples += n.saturating_sub(1);
+                    for i in 0..n {
+                        sides.push(Side {
+                            face: key,
+                            edge: (leaf_index, lo, hi),
+                            lo,
+                            hi,
+                            from: a,
+                            to: b,
+                            a: frame_of(points[i]),
+                            b: frame_of(points[i + 1]),
+                            breaks: Vec::new(),
+                            classes: Vec::new(),
+                            ends: [name(i), name(i + 1)],
+                        });
+                    }
+                    continue;
+                }
+                match straight {
                     Some(true) => {}
                     Some(false) => {
                         refused.get_or_insert(Refusal::CurvedSide {
@@ -433,6 +489,7 @@ fn build_group(
                     b: frame_of(pb),
                     breaks: Vec::new(),
                     classes: Vec::new(),
+                    ends: [vertex_end(a), vertex_end(b)],
                 });
             }
         }
@@ -599,6 +656,97 @@ pub(super) fn side_is_straight(
     Some(true)
 }
 
+/// The curved-span switch (stage 2, opt-in): `LOOK_OVERLAY_CURVED=1`.
+pub(super) fn curved_on() -> bool {
+    std::env::var("LOOK_OVERLAY_CURVED").as_deref() == Ok("1")
+}
+
+/// The faceting tolerance of a sampled curved support (mm): every sample
+/// chord stays within it of the exact curve at its midpoint. FloatDecided.
+pub(super) const CURVE_TOL: f64 = 1.0e-3;
+
+/// Samples `f` on [0, 1] uniformly, doubling the count until every chord's
+/// midpoint deviation is at most `tol`; `None` when `f` fails or the count
+/// would exceed `max_segments` (a refusal, never a coarser polyline).
+pub(super) fn adaptive_samples(
+    f: &dyn Fn(f64) -> Option<[f64; 3]>,
+    tol: f64,
+    max_segments: usize,
+) -> Option<Vec<[f64; 3]>> {
+    let off = |p: [f64; 3], a: [f64; 3], b: [f64; 3]| {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        let t = if dd > 0.0 {
+            (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / dd)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        ((p[0] - a[0] - t * d[0]).powi(2)
+            + (p[1] - a[1] - t * d[1]).powi(2)
+            + (p[2] - a[2] - t * d[2]).powi(2))
+        .sqrt()
+    };
+    let mut n = 1usize;
+    while n <= max_segments {
+        let points: Vec<[f64; 3]> = (0..=n)
+            .map(|k| f(k as f64 / n as f64))
+            .collect::<Option<_>>()?;
+        let mut fine = true;
+        for k in 0..n {
+            let mid = f((k as f64 + 0.5) / n as f64)?;
+            if off(mid, points[k], points[k + 1]) > tol {
+                fine = false;
+                break;
+            }
+        }
+        if fine {
+            return Some(points);
+        }
+        n *= 2;
+    }
+    None
+}
+
+/// The exact net restriction of one loop side, sampled (see
+/// `adaptive_samples`), ordered along the loop from `loop_[i]` to
+/// `loop_[i + 1]`; the end points are the authored vertices exactly.
+fn side_samples(
+    leaves: &[LeafSolid],
+    key: (usize, u32),
+    face: &super::nary::LeafFace,
+    lo: usize,
+    hi: usize,
+) -> Option<Vec<[f64; 3]>> {
+    let net = face.net()?;
+    let loop_ = face.loop_();
+    let count = loop_.len();
+    let uvs = net.loop_uv();
+    if uvs.len() != count {
+        return None;
+    }
+    let index = (0..count).find(|&i| {
+        let (a, b) = (loop_[i], loop_[(i + 1) % count]);
+        (a == lo && b == hi) || (a == hi && b == lo)
+    })?;
+    let (ka, kb) = (loop_[index], loop_[(index + 1) % count]);
+    let (uv0, uv1) = (uvs[index], uvs[(index + 1) % count]);
+    let vertices = leaves.get(key.0)?.boundary().vertices();
+    let (pa, pb) = (*vertices.get(ka)?, *vertices.get(kb)?);
+    let f = |t: f64| {
+        eval_net(
+            net,
+            uv0[0] + t * (uv1[0] - uv0[0]),
+            uv0[1] + t * (uv1[1] - uv0[1]),
+        )
+    };
+    let mut points = adaptive_samples(&f, CURVE_TOL, 512)?;
+    let n = points.len() - 1;
+    points[0] = pa;
+    points[n] = pb;
+    Some(points)
+}
+
 /// Evaluates a single-span rational tensor-product net at (u, v). `None` for
 /// a malformed net or a non-unit knot span (never re-derived from samples).
 fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
@@ -704,27 +852,22 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
     for (region_index, region) in regions.iter_mut().enumerate() {
         for (side_index, side) in region.sides.iter_mut().enumerate() {
             let key = (region_index, side_index);
-            let mut list: Vec<Break> =
-                vec![
-                    Break {
-                        t: 0.0,
-                        name: endpoint_names.get(&(key.0, key.1, 0)).copied().unwrap_or(
-                            Name::Vertex {
-                                leaf: side.face.0,
-                                vertex: side.from,
-                            },
-                        ),
-                    },
-                    Break {
-                        t: 1.0,
-                        name: endpoint_names.get(&(key.0, key.1, 1)).copied().unwrap_or(
-                            Name::Vertex {
-                                leaf: side.face.0,
-                                vertex: side.to,
-                            },
-                        ),
-                    },
-                ];
+            let mut list: Vec<Break> = vec![
+                Break {
+                    t: 0.0,
+                    name: endpoint_names
+                        .get(&(key.0, key.1, 0))
+                        .copied()
+                        .unwrap_or(side.ends[0]),
+                },
+                Break {
+                    t: 1.0,
+                    name: endpoint_names
+                        .get(&(key.0, key.1, 1))
+                        .copied()
+                        .unwrap_or(side.ends[1]),
+                },
+            ];
             if let Some(extra) = inserts.get(&key) {
                 list.extend(extra.iter().copied());
             }
@@ -820,14 +963,8 @@ fn classify_pair(
         } else if ta && tb {
             // Shared endpoint: one identity for both sides (stage 1: the
             // lower vertex; the table unifies cross-leaf vertices later).
-            let a_name = Name::Vertex {
-                leaf: a.face.0,
-                vertex: if t <= 0.5 { a.from } else { a.to },
-            };
-            let b_name = Name::Vertex {
-                leaf: b.face.0,
-                vertex: if u <= 0.5 { b.from } else { b.to },
-            };
+            let a_name = a.ends[if t <= 0.5 { 0 } else { 1 }];
+            let b_name = b.ends[if u <= 0.5 { 0 } else { 1 }];
             let name = a_name.min(b_name);
             let a_end = usize::from(t > 0.5);
             let b_end = usize::from(u > 0.5);
@@ -839,10 +976,7 @@ fn classify_pair(
             });
             stats.touches += 1;
         } else if ta {
-            let name = Name::Vertex {
-                leaf: a.face.0,
-                vertex: if t <= 0.5 { a.from } else { a.to },
-            };
+            let name = a.ends[if t <= 0.5 { 0 } else { 1 }];
             inserts
                 .entry((b_region, b_side))
                 .or_default()
@@ -853,10 +987,7 @@ fn classify_pair(
             });
             stats.touches += 1;
         } else {
-            let name = Name::Vertex {
-                leaf: b.face.0,
-                vertex: if u <= 0.5 { b.from } else { b.to },
-            };
+            let name = b.ends[if u <= 0.5 { 0 } else { 1 }];
             inserts
                 .entry((a_region, a_side))
                 .or_default()
@@ -888,14 +1019,8 @@ fn classify_pair(
         return;
     }
     // Endpoints shared within rounding take one identity on both sides.
-    let a_end = |which: usize| Name::Vertex {
-        leaf: a.face.0,
-        vertex: if which == 0 { a.from } else { a.to },
-    };
-    let b_end = |which: usize| Name::Vertex {
-        leaf: b.face.0,
-        vertex: if which == 0 { b.from } else { b.to },
-    };
+    let a_end = |which: usize| a.ends[if which == 0 { 0 } else { 1 }];
+    let b_end = |which: usize| b.ends[if which == 0 { 0 } else { 1 }];
     let mut share = |a_end_index: usize, b_end_index: usize| {
         let name = a_end(a_end_index).min(b_end(b_end_index));
         for (region, side, end) in [
@@ -999,7 +1124,7 @@ fn resolve_names(
                     .get(&(*leaf, *vertex))
                     .copied()
                     .unwrap_or(((*leaf as u64) << 32) | *vertex as u64),
-                Name::Crossing { .. } => crossing_id(*name),
+                Name::Crossing { .. } | Name::Sample { .. } => crossing_id(*name),
             };
             by_id.entry(id).or_default().push(*name);
         }
@@ -1087,13 +1212,13 @@ fn resolve_names(
                 .iter()
                 .filter_map(|name| match name {
                     Name::Vertex { leaf, .. } => Some(*leaf),
-                    Name::Crossing { .. } => None,
+                    Name::Crossing { .. } | Name::Sample { .. } => None,
                 })
                 .collect();
             let id = if !all_vertices {
                 let crossing = members
                     .iter()
-                    .find(|name| matches!(name, Name::Crossing { .. }))
+                    .find(|name| matches!(name, Name::Crossing { .. } | Name::Sample { .. }))
                     .copied()
                     .unwrap_or(members[0]);
                 crossing_id(crossing)
@@ -1119,12 +1244,12 @@ fn resolve_names(
         let point = points[&members[0]];
         let crossing = members
             .iter()
-            .any(|name| matches!(name, Name::Crossing { .. }));
+            .any(|name| matches!(name, Name::Crossing { .. } | Name::Sample { .. }));
         let leaves: BTreeSet<usize> = members
             .iter()
             .filter_map(|name| match name {
                 Name::Vertex { leaf, .. } => Some(*leaf),
-                Name::Crossing { .. } => None,
+                Name::Crossing { .. } | Name::Sample { .. } => None,
             })
             .collect();
         let grade = if crossing {
@@ -1208,8 +1333,12 @@ fn resolve_names(
 
 /// The deterministic shared id of one overlay crossing.
 pub(super) fn crossing_id(name: Name) -> u64 {
-    let Name::Crossing { first, second, at } = name else {
-        return 0;
+    let (first, second, at) = match name {
+        Name::Crossing { first, second, at } => (first, second, at),
+        // A sample: its own edge twice and the ordinal, tagged so it never
+        // equals a crossing key.
+        Name::Sample { edge, k } => (edge, edge, [u64::from(k), 0x5a4d_504c_4500_0000]),
+        Name::Vertex { .. } => return 0,
     };
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for value in [
@@ -1263,6 +1392,39 @@ mod tests {
         )
         .expect("the test box is closed and oriented");
         LeafSolid::from_boundary(leaf, boundary)
+    }
+
+    /// A straight segment needs no interior sample.
+    #[test]
+    fn adaptive_samples_keep_a_line_whole() {
+        let f = |t: f64| Some([t * 10.0, 2.0 * t, 0.0]);
+        let points = adaptive_samples(&f, CURVE_TOL, 512).expect("a line samples");
+        assert_eq!(points.len(), 2);
+    }
+
+    /// A circular arc is sampled until every chord's sagitta is within the
+    /// tolerance, and no finer than one doubling past it.
+    #[test]
+    fn adaptive_samples_bound_a_circular_sagitta() {
+        let radius = 50.0f64;
+        let sweep = 1.0f64; // radians
+        let f = |t: f64| {
+            let angle = sweep * t;
+            Some([radius * angle.cos(), radius * angle.sin(), 0.0])
+        };
+        let points = adaptive_samples(&f, CURVE_TOL, 512).expect("an arc samples");
+        let n = points.len() - 1;
+        let sagitta = |segments: usize| radius * (1.0 - (sweep / (2.0 * segments as f64)).cos());
+        assert!(sagitta(n) <= CURVE_TOL, "n={n} sagitta={}", sagitta(n));
+        assert!(sagitta(n / 2) > CURVE_TOL, "n={n} is finer than needed");
+        assert!(n.is_power_of_two());
+    }
+
+    /// Past the segment cap the sampler refuses rather than coarsen.
+    #[test]
+    fn adaptive_samples_refuse_past_the_cap() {
+        let f = |t: f64| Some([t, (40.0 * t).sin(), 0.0]);
+        assert!(adaptive_samples(&f, 1.0e-12, 8).is_none());
     }
 
     /// Two partial-overlap squares in one plane: two crossings, one per pair.

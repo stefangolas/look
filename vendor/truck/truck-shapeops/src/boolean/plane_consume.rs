@@ -431,7 +431,7 @@ impl Plan {
                 if class
                     .members
                     .iter()
-                    .any(|n| matches!(n, Name::Crossing { .. }))
+                    .any(|n| matches!(n, Name::Crossing { .. } | Name::Sample { .. }))
                 {
                     let p = lift(class.point);
                     if !points.iter().any(|node| gap(node.point, p) <= ON) {
