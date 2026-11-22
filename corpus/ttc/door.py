@@ -4699,10 +4699,14 @@ def _spline_rational_net(points, periodic=False, tangents=None):
         from OCP.GeomAbs import GeomAbs_CurveType
 
         # The authored end tangents (hypercar chassis tub bands) shape the
-        # curve: without them the recorded net was the no-tangent curve and
-        # the section areas came out ~6% off build123d's.
+        # curve: without them the recorded net is the no-tangent curve and
+        # the chassis tub section areas are ~6% off build123d's. OPT-IN
+        # (DOOR_TANGENT_NET=1) until ProfileEdge carries the tangents and every
+        # kernel consumer interpolates with them: a tangent-true net beside
+        # a samples-only interpolant elsewhere is one curve represented twice
+        # (chassis/aero seeds 1-58 mm off the face nets).
         extra = {}
-        if tangents is not None:
+        if tangents is not None and os.environ.get("DOOR_TANGENT_NET"):
             extra["tangents"] = [[float(c) for c in _point3(t)] for t in tangents]
         occ_edge = occ.Edge.make_spline(
             [[float(c) for c in point] for point in points],
@@ -4812,6 +4816,8 @@ def _wire_profile_edges(shape):
     # A section built as a half plus its mirror lists both halves the same
     # way (hypercar chassis tub: the facts volume came out 36% high); the
     # rows are chained into one ring (points and nets reversed exactly).
+    if os.environ.get("DOOR_NO_LOFT_RING"):
+        return [_edge3(edge) for edge in edges]
     return _ring_order([_edge3(edge) for edge in edges])
 
 
@@ -5484,7 +5490,7 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
     if not isinstance(shape, Face):
         _refuse("Face extrusion is not yet a kernel-engine row")
     contours = getattr(shape, "contours", [shape.edges])
-    normal = getattr(shape, "_normal", None)
+    normal = None if os.environ.get("DOOR_NO_FACE_NORMAL") else getattr(shape, "_normal", None)
     if normal is not None:
         oriented = [_oriented_ring(ring, normal) for ring in contours]
         if oriented != [list(ring) for ring in contours]:
@@ -5870,7 +5876,17 @@ def _mirror_edge(edge, axis):
         )
     if edge.kind in ("line", "spline"):
         points = [_reflect_point(axis, p.to_tuple()) for p in edge.points]
-        return Edge(edge.kind, points, options=edge.options)
+        options = edge.options
+        if options and options.get("tangents") is not None:
+            # Tangents are directions: they reflect with the points (they were
+            # copied unreflected, so a mirrored half kept the original half's
+            # end slopes: hypercar aero/chassis sections once tangents shaped
+            # the recorded nets).
+            options = dict(options)
+            options["tangents"] = tuple(
+                _reflect_point(axis, _point3(t)) for t in options["tangents"]
+            )
+        return Edge(edge.kind, points, options=options)
     _refuse(f"a mirror of a {edge.kind} edge carrier is not a kernel-engine row")
     return None
 
