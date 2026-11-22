@@ -1855,9 +1855,8 @@ def make_hull(*args, **kwargs):
 class _Align:
     """build123d ``Align`` -- placement metadata (MIN/CENTER/MAX).
 
-    Pure pass-through metadata: the value is recorded with the construction row
-    and never changes the measured geometry, so the name is answered exactly
-    (the corpus passes it as an ``align=`` keyword).
+    The primitives (Box, Cylinder, Cone) shift by it as build123d does
+    (`_aligned`); the corpus passes it as an ``align=`` keyword.
     """
 
     __slots__ = ()
@@ -3630,9 +3629,44 @@ class _BoundingBox:
         self.max = mx
 
 
-def Box(length, width, height, mode=None, **kwargs):
-    """build123d ``Box(length, width, height)`` (centered on the origin)."""
-    return _Part(
+def _aligned(part, extents, align, axis="z"):
+    """build123d ``align=``: shift the primitive so each axis of its bounding
+    box sits at MIN/CENTER/MAX of the origin (MIN puts the box's low face on
+    the origin plane). The shift is applied to the unrotated primitive and
+    then turned with its axis rotation, as build123d does. ``None`` or all
+    CENTER keeps the centered primitive byte-identical."""
+    if align is None:
+        return part
+    if isinstance(align, str):
+        align = (align, align, align)
+    align = tuple(align) + (Align.CENTER,) * (3 - len(tuple(align)))
+    offset = []
+    for value, extent in zip(align[:3], extents):
+        if value == Align.MIN:
+            offset.append(0.5 * extent)
+        elif value == Align.MAX:
+            offset.append(-0.5 * extent)
+        elif value in (Align.CENTER, None):
+            offset.append(0.0)
+        else:
+            _refuse("an align value outside MIN/CENTER/MAX is not a kernel-engine row")
+    if not any(offset):
+        return part
+    ox, oy, oz = offset
+    if axis == "y":  # rotation (90, 0, 0): local z -> -y, local y -> z
+        ox, oy, oz = ox, -oz, oy
+    elif axis == "x":  # rotation (0, 90, 0): local z -> x, local x -> -z
+        ox, oy, oz = oz, oy, -ox
+    part._x += ox
+    part._y += oy
+    part._z += oz
+    return part
+
+
+def Box(length, width, height, mode=None, align=None, **kwargs):
+    """build123d ``Box(length, width, height)`` (centered on the origin unless
+    ``align`` says otherwise)."""
+    part = _Part(
         {
             "kind": "box",
             "length": _num(length),
@@ -3640,6 +3674,7 @@ def Box(length, width, height, mode=None, **kwargs):
             "height": _num(height),
         }
     )
+    return _aligned(part, (_num(length), _num(width), _num(height)), align)
 
 
 def _cylinder_axis(rotation):
@@ -3659,15 +3694,19 @@ def _cylinder_axis(rotation):
 
 
 def Cylinder(radius, height, rotation=(0, 0, 0), mode=None, align=None, **kwargs):
-    """build123d ``Cylinder(radius, height)`` (centered, z-axis by default)."""
-    return _Part(
+    """build123d ``Cylinder(radius, height)`` (centered, z-axis by default;
+    ``align`` shifts it)."""
+    axis = _cylinder_axis(rotation)
+    part = _Part(
         {
             "kind": "cylinder",
             "radius": _num(radius),
             "height": _num(height),
-            "axis": _cylinder_axis(rotation),
+            "axis": axis,
         }
     )
+    d = 2.0 * _num(radius)
+    return _aligned(part, (d, d, _num(height)), align, axis)
 
 
 def Sphere(radius, mode=None, **kwargs):
@@ -3680,10 +3719,10 @@ def Cone(bottom_radius, top_radius, height, mode=None, align=None, **kwargs):
     frustum solid (centered on the origin, z axis by default).
 
     The canonical SolidSpec carrier: the exact volume and extrema are analytic.
-    A zero top radius is the full cone. ``align`` is placement metadata carried
-    verbatim and never changes the measured geometry.
+    A zero top radius is the full cone. ``align`` shifts it as build123d does
+    (bounding box of the larger radius).
     """
-    return _Part(
+    part = _Part(
         {
             "kind": "cone",
             "bottom_radius": _num(bottom_radius),
@@ -3691,6 +3730,8 @@ def Cone(bottom_radius, top_radius, height, mode=None, align=None, **kwargs):
             "height": _num(height),
         }
     )
+    d = 2.0 * max(_num(bottom_radius), _num(top_radius))
+    return _aligned(part, (d, d, _num(height)), align)
 
 
 def Torus(major_radius, minor_radius, major_angle=360.0, mode=None, **kwargs):
