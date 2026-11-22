@@ -17,7 +17,8 @@ import sys
 import time
 
 DOOR_DIR = r"C:\Users\stefa\look\corpus\ttc"
-SRC = r"C:\Users\stefa\look\corpus\ttc\trees\f1\src"
+# RECORD_SRC: another tree's src (hypercar, falcon_heavy); F1 by default.
+SRC = os.environ.get("RECORD_SRC", r"C:\Users\stefa\look\corpus\ttc\trees\f1\src")
 sys.path.insert(0, DOOR_DIR)
 import door  # noqa: E402
 
