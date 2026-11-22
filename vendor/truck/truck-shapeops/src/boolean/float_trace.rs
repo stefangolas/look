@@ -2850,6 +2850,32 @@ pub fn trace_operands(
                 crate::boolean::witness::event("trace", "border_run_stall_dropped"); // @witness(trace.border_run_stall_dropped)
                 continue;
             }
+            // A SINGULAR start (parallel normals) on the border of BOTH faces'
+            // charts is a tangent boundary touch: two faces continuing one
+            // surface across their shared edge (coaxial lofts of equal radius
+            // meeting end to end; gridshell coaxial_pair), touching only along
+            // that edge. There is no transversal curve to trace; it is not a
+            // residual that condemns both faces. Chart borders: the unit
+            // square's sides and a triangle chart's diagonal u = v.
+            // `LOOK_NO_TANGENT_TOUCH_DROP=1` = old residual.
+            let on_border = |uv: [f64; 2]| {
+                const EPS: f64 = 1.0e-9;
+                uv[0].abs() <= EPS
+                    || (uv[0] - 1.0).abs() <= EPS
+                    || uv[1].abs() <= EPS
+                    || (uv[1] - 1.0).abs() <= EPS
+                    || (uv[0] - uv[1]).abs() <= EPS
+            };
+            if singular
+                && !success
+                && marched.points.len() <= 1
+                && on_border(start.uv_left)
+                && on_border(start.uv_right)
+                && std::env::var_os("LOOK_NO_TANGENT_TOUCH_DROP").is_none()
+            {
+                crate::boolean::witness::event("trace", "tangent_boundary_touch_dropped"); // @witness(trace.tangent_boundary_touch_dropped)
+                continue;
+            }
             let residual_kind = if unmatched {
                 Some(TraceResidualKind::UnmatchedExit)
             } else if singular {

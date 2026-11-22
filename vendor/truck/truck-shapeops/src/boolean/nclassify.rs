@@ -1466,6 +1466,13 @@ fn exact_coincident_leaves(
                     Some(answer) => answer,
                     None => inside(&points),
                 };
+            if super::diag::on("LOOK_COINCIDENT_TRACE") {
+                eprintln!(
+                    "COINCIDENTFACE owner={owner} fragment={fragment} other={other}:{face_index} sample={sample:?} curved={:?} polygon={} inside={inside_face}",
+                    curved_net_inside(leaves, (other, face_index as u32), sample, slack),
+                    inside(&points)
+                );
+            }
             if inside_face {
                 found.push((other, dot(normal, own_normal) > 0.0));
                 break;
@@ -1487,7 +1494,6 @@ fn curved_net_inside(
     sample: Point,
     slack: f64,
 ) -> Option<bool> {
-    use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
     if std::env::var_os("LOOK_POLYGON_COINCIDENT").is_some() {
         return None;
     }
@@ -1502,26 +1508,43 @@ fn curved_net_inside(
     if !curved {
         return None;
     }
+    // The face is planar here: its region is the polygon of its sides
+    // sampled through the net (a cap triangle chart may be degenerate at a
+    // corner, so inverting the sample through the chart is not reliable).
     let uvs = net.loop_uv().to_vec();
-    let surface = super::float_cover::face_surface(leaf, super::nary::FaceRef::new(key.0, key.1))
-        .ok()?
-        .surface;
-    let target = Point3::new(sample[0], sample[1], sample[2]);
-    let (u, v) = surface.search_nearest_parameter(target, None, 40)?;
-    let q = surface.subs(u, v);
-    let scale = 1.0 + sample.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-    let gap =
-        ((q.x - sample[0]).powi(2) + (q.y - sample[1]).powi(2) + (q.z - sample[2]).powi(2)).sqrt();
-    if gap > slack + 1.0e-9 * scale {
-        return Some(false);
-    }
-    // even-odd in the chart's uv loop (straight uv sides)
-    let mut inside = false;
+    const PER_SIDE: usize = 64;
+    let mut boundary: Vec<Point> = Vec::with_capacity(uvs.len() * PER_SIDE);
     for i in 0..uvs.len() {
         let (a, b) = (uvs[i], uvs[(i + 1) % uvs.len()]);
-        if (a[1] > v) != (b[1] > v) {
-            let x = a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-            if x > u {
+        for k in 0..PER_SIDE {
+            let t = k as f64 / PER_SIDE as f64;
+            boundary.push(super::plane_overlay::eval_net(
+                net,
+                a[0] + t * (b[0] - a[0]),
+                a[1] + t * (b[1] - a[1]),
+            )?);
+        }
+    }
+    let normal = unit(newell(&boundary))?;
+    let d = dot(normal, boundary[0]);
+    let scale = 1.0 + sample.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    if (dot(normal, sample) - d).abs() > slack + 1.0e-9 * scale {
+        return Some(false);
+    }
+    let drop = (0..3)
+        .max_by(|x, y| normal[*x].abs().total_cmp(&normal[*y].abs()))
+        .unwrap_or(2);
+    let (ax, ay) = match drop {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    let mut inside = false;
+    for i in 0..boundary.len() {
+        let (a, b) = (boundary[i], boundary[(i + 1) % boundary.len()]);
+        if (a[ay] > sample[ay]) != (b[ay] > sample[ay]) {
+            let x = a[ax] + (sample[ay] - a[ay]) / (b[ay] - a[ay]) * (b[ax] - a[ax]);
+            if x > sample[ax] {
                 inside = !inside;
             }
         }

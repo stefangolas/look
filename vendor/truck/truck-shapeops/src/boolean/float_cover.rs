@@ -5072,7 +5072,57 @@ fn trace_face_arcs(
                 let next = (index + 1) % count;
                 let (lo, hi) = (loop_[index], loop_[next]);
                 let (ua, ub) = (*loop_uv.get(index)?, *loop_uv.get(next)?);
-                if uv_gap(a_uv, ua, ub) <= 1.0e-6 && uv_gap(b_uv, ua, ub) <= 1.0e-6 {
+                // EVERY point on the segment, not only the ends: a curved
+                // arc can leave a straight border edge and come back to it
+                // (gridshell body_shell: the inner rim crosses outer cap
+                // triangle 0:98's diagonal twice; its ends-only test dropped
+                // the rim's host chord, R6 non-manifold).
+                // `LOOK_BORDER_CHORD_ENDS_ONLY=1` = old.
+                // The chord leaves the edge: it is on this face only if it
+                // leaves INTO the face (body_shell: the inner rim bulges into
+                // outer cap triangle 0:98 and cuts it). A chord bulging
+                // outward is not on this face (glazing 1:313-315: kept, its
+                // cells were used 4x) and goes as before.
+                let inside_loop = |p: [f64; 2]| {
+                    let mut inside = false;
+                    for i in 0..loop_uv.len() {
+                        let (a, b) = (loop_uv[i], loop_uv[(i + 1) % loop_uv.len()]);
+                        if (a[1] > p[1]) != (b[1] > p[1]) {
+                            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+                            if x > p[0] {
+                                inside = !inside;
+                            }
+                        }
+                    }
+                    inside
+                };
+                // OPT-IN (LOOK_BORDER_CHORD_INTERIOR=1): it fixes gridshell
+                // body_shell but sends glazing to R3; the incidence authority
+                // decides this once (docs/INCIDENCE_AUTHORITY_PLAN.md).
+                let all_on = std::env::var_os("LOOK_BORDER_CHORD_INTERIOR").is_none()
+                    // interior points: march noise along a border stays far
+                    // under 1e-4 in uv; a curve that leaves the edge does not
+                    || chord.points.iter().all(|p| uv_gap(*p, ua, ub) <= 1.0e-4)
+                    || !chord
+                        .points
+                        .iter()
+                        .filter(|p| uv_gap(**p, ua, ub) > 1.0e-4)
+                        .all(|p| inside_loop(*p));
+                if uv_gap(a_uv, ua, ub) <= 1.0e-6
+                    && uv_gap(b_uv, ua, ub) <= 1.0e-6
+                    && !all_on
+                    && super::diag::on("LOOK_BORDER_CHORD_TRACE")
+                {
+                    let worst = chord.points.iter().map(|p| uv_gap(*p, ua, ub)).fold(0.0f64, f64::max);
+                    eprintln!(
+                        "BORDERCHORD host={host:?} n={} worst_uv={worst:e} origin={:?} ends={:x?}/{:x?}",
+                        chord.points.len(),
+                        chord.origin,
+                        chord.ids.first(),
+                        chord.ids.last()
+                    );
+                }
+                if uv_gap(a_uv, ua, ub) <= 1.0e-6 && uv_gap(b_uv, ua, ub) <= 1.0e-6 && all_on {
                     Some((lo, hi, point(lo)?, point(hi)?))
                 } else {
                     None
@@ -5312,6 +5362,26 @@ fn trace_face_arcs(
                     to_start / (to_start + to_finish)
                 }
             };
+            // The 2D nearest-point search can land off the side on a cap
+            // triangle chart (gridshell coaxial_pair: cap 0:62 lost a seed its
+            // band neighbour carried); the edge's own uv side is searched in
+            // 1D when the 2D answer is off the surface.
+            let mut t = t;
+            {
+                let at = surface.subs(uv_a[0] + t * dx, uv_a[1] + t * dy);
+                let miss = ((at.x - model[0]).powi(2)
+                    + (at.y - model[1]).powi(2)
+                    + (at.z - model[2]).powi(2))
+                .sqrt();
+                if miss > 1.0e-6 && std::env::var_os("LOOK_NO_CURVED_EDGE_PARAM").is_none() {
+                    let (found, gap) = side_param(surface, uv_a, uv_b, model);
+                    if gap < miss {
+                        t = found;
+                        super::witness::event("cover", "border_spike_side_param");
+                        // @witness(cover.border_spike_side_param)
+                    }
+                }
+            }
             if t <= 1.0e-9 || t >= 1.0 - 1.0e-9 {
                 continue;
             }
