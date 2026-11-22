@@ -2658,6 +2658,38 @@ def _certified_bbox_carrier(bbox):
     return occ.Box(length, width, height).transform_geometry(matrix)
 
 
+def _mirrored_extrusion_pair(a, b):
+    """``extrude(f, -d) + extrude(f, d)`` is exactly ``extrude(f, d,
+    both=True)``: one profile swept both ways from its plane (aero splitter
+    bands, the body underfloor prism, lighting bars). Recorded as the single
+    symmetric prism, not a union of two solids that share their whole base
+    cap (a coincident-face boolean the recipe never meant). Exact recipe
+    identity; ``None`` when the pair is anything else."""
+    if type(a) is not _Part or type(b) is not _Part:
+        return None
+    sa, sb = a._solid, b._solid
+    if not (isinstance(sa, dict) and isinstance(sb, dict)):
+        return None
+    if sa.get("kind") not in ("prism", "trim_prism", "section_prism") or sa.get("kind") != sb.get("kind"):
+        return None
+    if sa.get("both") or sb.get("both"):
+        return None
+    da, db = sa.get("amount"), sb.get("amount")
+    if not (isinstance(da, float) and isinstance(db, float)) or da == 0.0 or da != -db:
+        return None
+    if {k: v for k, v in sa.items() if k != "amount"} != {k: v for k, v in sb.items() if k != "amount"}:
+        return None
+    place = lambda p: (p._x, p._y, p._z, p._rz, p._rot, p._mirror)
+    if place(a) != place(b):
+        return None
+    out = a._copy()
+    solid = dict(sa)
+    solid["amount"] = abs(da)
+    solid["both"] = True
+    out._solid = solid
+    return out
+
+
 class _Shape:
     """The base of every placed construction row: one placed solid (a part)
     or a compound of child rows. All geometry lives behind the native
@@ -2852,6 +2884,9 @@ class _Shape:
         return self._boolean(other, "subtract", verb="cut")
 
     def __add__(self, other):
+        mirrored = _mirrored_extrusion_pair(self, other)
+        if mirrored is not None:
+            return mirrored
         return self._boolean(other, "union", verb="fuse")
 
     def __and__(self, other):
