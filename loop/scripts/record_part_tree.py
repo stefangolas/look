@@ -16,7 +16,12 @@ import os
 import sys
 import time
 
-DOOR_DIR = os.environ.get("RECORD_DOOR", r"C:\Users\stefa\look\corpus\ttc")
+# The door of THIS tree by default (a worktree's script must not silently
+# record with another checkout's door); RECORD_DOOR overrides.
+DOOR_DIR = os.environ.get(
+    "RECORD_DOOR",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "corpus", "ttc"),
+)
 # RECORD_SRC: another tree's src (hypercar, falcon_heavy); F1 by default.
 SRC = os.environ.get("RECORD_SRC", r"C:\Users\stefa\look\corpus\ttc\trees\f1\src")
 sys.path.insert(0, DOOR_DIR)
