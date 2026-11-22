@@ -2115,65 +2115,6 @@ fn cross_leaf_missing_splits(
     (checked, found)
 }
 
-/// Producer for K6X (design §10, edge-on-face supports): an arc on a host
-/// face that runs along an authored edge E of its partner leaf takes every
-/// split point E carries on the partner's own faces inside the arc's span.
-/// Without them the two sides of one line are subdivided differently and the
-/// host's 1-cells along E have no partner cells (hypercar body: 138 such
-/// arcs, 30 missing splits; glazing 3/2). Each point goes into the arc
-/// segment its model point projects into (uv interpolated on that segment,
-/// model point kept exactly as E's split carries it).
-/// `LOOK_NO_CROSS_SPLITS=1` = off.
-fn insert_cross_leaf_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
-    let (_checked, missing) = cross_leaf_missing_splits(leaves, out, false);
-    let mut inserted = 0u64;
-    for (host, arc_index, points) in missing {
-        let Some(arc) = out.get_mut(&host).and_then(|arcs| arcs.get_mut(arc_index)) else {
-            continue;
-        };
-        for (id, model) in points {
-            if arc.ids.contains(&id) {
-                continue;
-            }
-            // The segment whose model chord the point projects into best.
-            let mut best: Option<(f64, usize, f64)> = None;
-            for k in 0..arc.canonical.len().saturating_sub(1) {
-                let (a, b) = (arc.canonical[k], arc.canonical[k + 1]);
-                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-                let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                if !(d2 > 0.0) {
-                    continue;
-                }
-                let t = ((model[0] - a[0]) * d[0]
-                    + (model[1] - a[1]) * d[1]
-                    + (model[2] - a[2]) * d[2])
-                    / d2;
-                let t = t.clamp(0.0, 1.0);
-                let q = [a[0] + t * d[0], a[1] + t * d[1], a[2] + t * d[2]];
-                let gap = ((q[0] - model[0]).powi(2)
-                    + (q[1] - model[1]).powi(2)
-                    + (q[2] - model[2]).powi(2))
-                .sqrt();
-                if best.is_none_or(|(g, _, _)| gap < g) {
-                    best = Some((gap, k, t));
-                }
-            }
-            let Some((gap, k, t)) = best else {
-                continue;
-            };
-            if !(gap <= 1.0e-6) || !(t > 0.0 && t < 1.0) {
-                continue;
-            }
-            let (a, b) = (arc.points[k], arc.points[k + 1]);
-            let uv = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-            arc.points.insert(k + 1, uv);
-            arc.ids.insert(k + 1, id);
-            arc.canonical.insert(k + 1, model);
-            inserted += 1;
-        }
-    }
-    super::witness::event_by("cover", "cross_leaf_split_inserted", inserted); // @witness(cover.cross_leaf_split_inserted)
-}
 
 /// The end seeds of each traced arc that the trace proved distinct: an
 /// open arc from one seed to another, farther apart than rounding. The
@@ -6014,10 +5955,6 @@ fn trace_face_arcs(
     }
     share_edge_splits(leaves, surfaces, &mut out);
     stage("share_edge_splits", &out, false);
-    if std::env::var_os("LOOK_NO_CROSS_SPLITS").is_none() {
-        insert_cross_leaf_splits(leaves, &mut out);
-        stage("insert_cross_leaf_splits", &out, false);
-    }
     // Theory doc A2: the ends share_edge_splits creates or cuts are T-junctions
     // too. Without a second pass, an arc end lying on another arc of the face
     // (drivetrain m017 face 11:19: ends 0x545/0x546 within 1e-16 uv of an
