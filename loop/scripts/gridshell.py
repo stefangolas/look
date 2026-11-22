@@ -223,6 +223,101 @@ CASES["mirror_sub_half"] = (b("subtract", loft(outer), loft_lr(outer, True)), ex
 shell = b("subtract", loft(body_out), loft(body_in))
 win_p = box(20.0, 60.0, 30.0, 70.0, -15.0, 15.0)
 win_m = box(20.0, 60.0, -70.0, -30.0, -15.0, 15.0)
+
+# --- bumpy rims (2026-11-22 session 2b): a symmetric section whose arcs next
+# to the bottom dip bulge inward across the cap's fan diagonal (hypercar
+# glazing x = -1240). Exact rational circular arcs; exact area by Green's
+# theorem (Gauss-Legendre on each arc).
+BARE = False
+
+
+def arc_seg(x, p, q, sag):
+    """Circular arc in plane x from p=(y,z) to q, bulging `sag` to the LEFT
+    of p->q (exact rational quadratic, NQ interior samples)."""
+    (py, pz), (qy, qz) = p, q
+    cy, cz = 0.5 * (py + qy), 0.5 * (pz + qz)
+    dy, dz = qy - py, qz - pz
+    c = 0.5 * math.hypot(dy, dz)
+    ny, nz = -dz / (2 * c), dy / (2 * c)  # unit left normal
+    alpha = 2 * math.atan2(abs(sag), c)  # half the arc angle
+    sign = 1.0 if sag >= 0 else -1.0
+    d = c * math.tan(alpha)
+    a3, b3 = [x, py, pz], [x, qy, qz]
+    corner = [x, cy + sign * d * ny, cz + sign * d * nz]
+    w = math.cos(alpha)
+    pts = []
+    for i in range(NQ + 1):
+        u = i / NQ
+        b0, b1, b2 = (1 - u) ** 2, 2 * u * (1 - u) * w, u * u
+        den = b0 + b1 + b2
+        pts.append([(b0 * a3[j] + b1 * corner[j] + b2 * b3[j]) / den for j in range(3)])
+    pts[0], pts[-1] = a3, b3
+    if BARE:
+        pts = [a3, b3]  # one long curved ring segment (glazing-like caps)
+    return {"kind": "spline", "points": pts,
+            "net": {"degree": 2, "control_points": [a3, corner, b3], "weights": [1.0, w, 1.0],
+                    "knots": [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    "knot_multiplicities": [[0.0, 3], [1.0, 3]]}}
+
+
+def seg_area(seg):
+    """Exact (1/2) int (y dz - z dy) of one rational quadratic arc."""
+    cp, w = seg["net"]["control_points"], seg["net"]["weights"]
+    nodes, weights = [], []
+    # 20-point Gauss-Legendre on [0, 1]
+    import numpy as np
+    xg, wg = np.polynomial.legendre.leggauss(20)
+    total = 0.0
+    for xi, wi in zip(xg, wg):
+        u = 0.5 * (xi + 1)
+        bs = [(1 - u) ** 2, 2 * u * (1 - u), u * u]
+        dbs = [-2 * (1 - u), 2 - 4 * u, 2 * u]
+        W = sum(b * ww for b, ww in zip(bs, w)); dW = sum(b * ww for b, ww in zip(dbs, w))
+        P = [sum(b * ww * c[k] for b, ww, c in zip(bs, w, cp)) for k in (1, 2)]
+        dP = [sum(b * ww * c[k] for b, ww, c in zip(dbs, w, cp)) for k in (1, 2)]
+        y, z = P[0] / W, P[1] / W
+        dy = (dP[0] * W - P[0] * dW) / W ** 2
+        dz = (dP[1] * W - P[1] * dW) / W ** 2
+        total += 0.5 * wi * 0.5 * (y * dz - z * dy)
+    return total
+
+
+def bumpy(x, k, cz=30.0):
+    """The bumpy section scaled by k about (0, cz), counter-clockwise in (y, z)."""
+    s = lambda p: (k * p[0], cz + k * (p[1] - cz))
+    P = [(0.0, 0.0), (25.0, 12.0), (45.0, 40.0), (0.0, 60.0), (-45.0, 40.0), (-25.0, 12.0)]
+    # sagitta (left of travel = interior for CCW): the two arcs at the dip
+    # bulge INTO the section, across the fan diagonal from the dip
+    sags = [5.0, -4.0, -8.0, -8.0, -4.0, 5.0]
+    return [arc_seg(x, s(P[i]), s(P[(i + 1) % 6]), k * sags[i]) for i in range(6)]
+
+
+def bumpy_area(k):
+    return sum(seg_area(sg) for sg in bumpy(0.0, k))
+
+
+def loft_sections(sections):
+    return {"part": {"solid": {"kind": "loft", "closed": False, "sections": sections},
+                     "x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0}}
+
+
+A_out, A_in = bumpy_area(1.0), bumpy_area(0.8)
+for BARE, tag in ((False, ""), (True, "_bare")):
+    bump_out = loft_sections([bumpy(0.0, 1.0), bumpy(L, 1.0)])
+    bump_in = loft_sections([bumpy(0.0, 0.8), bumpy(L, 0.8)])
+    CASES["bumpy_solid" + tag] = (bump_out, exact(A_out * L))
+    CASES["bumpy_shell" + tag] = (b("subtract", bump_out, bump_in), exact((A_out - A_in) * L))
+BARE = False
+# triangulation invariance: the same shell with its rings started at each
+# vertex (a different ear order, a different valid cap triangulation)
+BARE = True
+for rot in range(1, 6):
+    ro = lambda sec: sec[rot:] + sec[:rot]
+    o = loft_sections([ro(bumpy(0.0, 1.0)), ro(bumpy(L, 1.0))])
+    i_ = loft_sections([ro(bumpy(0.0, 0.8)), ro(bumpy(L, 0.8))])
+    CASES[f"bumpy_shell_rot{rot}"] = (b("subtract", o, i_), exact((A_out - A_in) * L))
+BARE = False
+
 RELATIONS = {
     # name -> (tree_a, tree_b, kind): kind "equal" (|a-b| <= 1e-6 rel)
     "window_mirror": (b("intersect", shell, win_p), b("intersect", shell, win_m), "equal"),
