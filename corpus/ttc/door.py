@@ -1999,7 +1999,7 @@ def _edge_ends(edge):
     return a.to_tuple(), b.to_tuple()
 
 
-def _oriented_ring(edges):
+def _wire_walk(edges):
     """``(edge, reversed, length)`` in ring order: each edge is walked from
     the end the previous one stopped at (within the S9a scale)."""
     out = []
@@ -2197,7 +2197,7 @@ class Wire:
     def position_at(self, t):
         """The point at normalized arc length ``t`` along the wire, walking a
         closed loop in ring order (each edge oriented by the running end)."""
-        ring = _oriented_ring(self.edges)
+        ring = _wire_walk(self.edges)
         total = sum(length for _edge, _rev, length in ring)
         target = (_num(t) % 1.0) * total if total > 0.0 else 0.0
         run = 0.0
@@ -2217,7 +2217,7 @@ class Face:
     boundary points (data), so a face placed by an authoring frame sits at its
     world location and ``extrude``/``loft``/``revolve`` read it from there."""
 
-    __slots__ = ("edges", "wire", "label", "color", "_occ", "contours")
+    __slots__ = ("edges", "wire", "label", "color", "_occ", "contours", "_normal")
 
     def __init__(self, obj=None, *args, **kwargs):
         self.label = ""
@@ -2230,6 +2230,7 @@ class Face:
             self.wire = obj.wire
             self.edges = list(obj.edges)
             self.contours = [list(ring) for ring in obj.contours]
+            self._normal = getattr(obj, "_normal", None)
             return
         elif obj is None and args and isinstance(args[0], Wire):
             self.wire = args[0]
@@ -2249,6 +2250,7 @@ class Face:
         # planar profile boolean replaces `contours` with the outer + hole
         # rings (the multi-contour section).
         self.contours = [self.edges]
+        self._normal = _local_xy_normal(self.edges)
 
     def wires(self):
         """build123d ``Face.wires()``: the outer contour then each hole."""
@@ -2318,6 +2320,7 @@ class Face:
         if mode == "subtract" and len(outer) == 1 and len(inner) == 1:
             scalloped = _region_minus_circle(outer[0], inner[0])
             if scalloped is not None:
+                scalloped._normal = getattr(self, "_normal", None)
                 return scalloped
         if mode == "subtract" and len(outer) >= 2 and len(inner) == 1:
             # A further cut of a section that already has holes (the corpus's
@@ -2336,6 +2339,7 @@ class Face:
                 result.edges = list(outer[0])
                 result.wire = Wire(result.edges)
                 result.contours = outer + [list(inner[0])]
+                result._normal = getattr(self, "_normal", None)
                 return result
             planes = [_contour_plane(ring) for ring in outer + inner]
             if all(plane is not None for plane in planes):
@@ -2345,7 +2349,8 @@ class Face:
                     and abs(abs(d) - abs(d0)) <= 1e-9 * (1.0 + abs(d0))
                     for (n, d) in planes[1:]
                 ):
-                    return _PrismBoolean(outer + inner, mode)
+                    n = getattr(self, "_normal", None)
+                    return _PrismBoolean([_oriented_ring(r, n) for r in outer + inner], mode)
         if len(outer) != 1 or len(inner) != 1:
             _refuse(
                 "a planar profile boolean of a multi-contour sketch is not a "
@@ -2367,6 +2372,7 @@ class Face:
             result.edges = list(outer[0])
             result.wire = Wire(result.edges)
             result.contours = [list(outer[0]), list(inner[0])]
+            result._normal = getattr(self, "_normal", None)
             return result
         # The widened route: a coplanar crossing/outside cut, or any fuse /
         # intersect, is recorded as the prism BooleanOp. Non-coplanar or
@@ -2395,7 +2401,8 @@ class Face:
                 carrier="face_boolean",
                 phase="admission",
             )
-        return _PrismBoolean([outer[0], inner[0]], mode)
+        n = getattr(self, "_normal", None)
+        return _PrismBoolean([_oriented_ring(outer[0], n), _oriented_ring(inner[0], n)], mode)
 
     def __sub__(self, other):
         return self._profile_boolean(other, "cut")
@@ -2713,6 +2720,58 @@ def _slab_cover_ring(contours):
     return [_edge3(Line(corners[k], corners[(k + 1) % 4])) for k in range(4)]
 
 
+def _local_xy_normal(edges):
+    """build123d's face normal for a face made in the local XY plane: +z
+    regardless of the wire's winding (make_face on Plane.XY extrudes up for
+    a clockwise polyline too). ``None`` when the edges do not lie in z = 0
+    (the normal is then the ring's own, as before)."""
+    pts = _contour_samples(edges) if edges else []
+    if pts and all(abs(p[2]) <= 1e-12 for p in pts):
+        return (0.0, 0.0, 1.0)
+    return None
+
+
+def _reverse_edge(edge):
+    """One recorded edge traversed the other way (exact)."""
+    if edge.kind == "line":
+        return Line(edge.p1, edge.p0)
+    if edge.kind == "spline":
+        options = dict(edge.options or {})
+        t = options.get("tangents")
+        if t is not None:
+            options["tangents"] = tuple(
+                tuple(-c for c in _point3(v)) for v in (t[1], t[0])
+            )
+        return Edge("spline", list(reversed(edge.points)), options=options)
+    if edge.kind == "arc":
+        n = edge.normal.to_tuple()
+        return Edge.make_arc(edge.center, edge.radius, tuple(-c for c in n), edge.x_dir,
+                             -edge.end_angle, -edge.start_angle)
+    if edge.kind == "circle":
+        out = Edge.__new__(Edge)
+        for slot in Edge.__slots__ if hasattr(Edge, "__slots__") else ():
+            if hasattr(edge, slot):
+                setattr(out, slot, getattr(edge, slot))
+        out.normal = Vector(*(-c for c in edge.normal.to_tuple()))
+        return out
+    return edge
+
+
+def _oriented_ring(ring, normal):
+    """``ring`` in the winding whose Newell normal agrees with the face
+    normal ``normal`` (build123d extrudes along the face normal, the kernel
+    along the ring's own normal). Unchanged when ``normal`` is ``None`` or
+    the ring has no plane."""
+    if normal is None or not ring:
+        return list(ring)
+    plane = _contour_plane(ring)
+    if plane is None:
+        return list(ring)
+    if _vdot(plane[0], normal) >= 0.0:
+        return list(ring)
+    return [_reverse_edge(edge) for edge in reversed(ring)]
+
+
 def _contours_disjoint(a, b):
     """Two contours of one plane bound disjoint regions: exact for two recorded
     circles (centre distance beyond the radius sum); otherwise neither ring
@@ -2882,6 +2941,8 @@ def _place_face(frame, face):
     placed.edges = _place_edges(frame, face.edges)
     placed.wire = Wire(placed.edges)
     placed.contours = [_place_edges(frame, ring) for ring in face.contours]
+    normal = getattr(face, "_normal", None)
+    placed._normal = None if normal is None else frame._map_dir(normal)
     return placed
 
 
@@ -2921,6 +2982,7 @@ def make_face(*objs, **kwargs):
     face.edges = list(contours[0])
     face.wire = Wire(face.edges)
     face.contours = [list(ring) for ring in contours]
+    face._normal = _local_xy_normal(face.edges)
     return face
 
 
@@ -3091,6 +3153,25 @@ def _certified_bbox_carrier(bbox):
     return occ.Box(length, width, height).transform_geometry(matrix)
 
 
+def _reversed_net(net):
+    """A recorded B-spline net traversed the other way, exactly: control
+    points and weights reversed, knots reflected about the parameter range
+    (the same curve, parameter t -> a + b - t)."""
+    out = dict(net)
+    out["control_points"] = list(reversed(net.get("control_points") or []))
+    if net.get("weights") is not None:
+        out["weights"] = list(reversed(net["weights"]))
+    knots = net.get("knots") or []
+    if knots:
+        a, b = knots[0], knots[-1]
+        out["knots"] = [a + b - k for k in reversed(knots)]
+    mults = net.get("knot_multiplicities") or []
+    if mults:
+        a, b = mults[0][0], mults[-1][0]
+        out["knot_multiplicities"] = [[a + b - v, m] for v, m in reversed(mults)]
+    return out
+
+
 def _ring_order(records):
     """Recorded line/spline edge rows chained into one boundary ring: each
     next row starts (or, reversed, ends) exactly where the ring stands. A
@@ -3110,7 +3191,8 @@ def _ring_order(records):
             out["a"], out["b"] = row["b"], row["a"]
         else:
             out["points"] = list(reversed(row["points"]))
-            out.pop("net", None)  # a net is directional; the samples define it
+            if row.get("net"):
+                out["net"] = _reversed_net(row["net"])
         return out
 
     if not records or any(r["kind"] not in ("line", "spline") for r in records):
@@ -3780,7 +3862,8 @@ class _PrismBoolean(_Part):
         if isinstance(other, _PrismBoolean):
             other_contours = other._contours
         else:
-            other_contours = other.contours
+            n = getattr(other, "_normal", None)
+            other_contours = [_oriented_ring(r, n) for r in other.contours]
         if mode == self._mode:
             out._contours = self._contours + [
                 list(ring) for ring in other_contours
@@ -4589,7 +4672,7 @@ def _axis_frame(unit, reference):
 # ---------------------------------------------------------------------------
 
 
-def _spline_rational_net(points, periodic=False):
+def _spline_rational_net(points, periodic=False, tangents=None):
     """The rational control net OCC authors for a spline through ``points``.
 
     The recorded sample list is the spline's defining data; OCC's authoring
@@ -4615,9 +4698,16 @@ def _spline_rational_net(points, periodic=False):
         from OCP.BRepAdaptor import BRepAdaptor_Curve
         from OCP.GeomAbs import GeomAbs_CurveType
 
+        # The authored end tangents (hypercar chassis tub bands) shape the
+        # curve: without them the recorded net was the no-tangent curve and
+        # the section areas came out ~6% off build123d's.
+        extra = {}
+        if tangents is not None:
+            extra["tangents"] = [[float(c) for c in _point3(t)] for t in tangents]
         occ_edge = occ.Edge.make_spline(
             [[float(c) for c in point] for point in points],
             periodic=bool(periodic),
+            **extra,
         )
         adaptor = BRepAdaptor_Curve(occ_edge.wrapped)
         if adaptor.GetType() != GeomAbs_CurveType.GeomAbs_BSplineCurve:
@@ -4702,6 +4792,7 @@ def _edge3(edge):
     net = _spline_rational_net(
         [p.to_tuple() for p in edge.points],
         bool(edge.options.get("periodic")),
+        edge.options.get("tangents"),
     )
     if net is not None:
         record["net"] = net
@@ -4718,7 +4809,10 @@ def _wire_profile_edges(shape):
     edges = shape.edges
     if not edges:
         _refuse("a profile needs a boundary with at least one edge")
-    return [_edge3(edge) for edge in edges]
+    # A section built as a half plus its mirror lists both halves the same
+    # way (hypercar chassis tub: the facts volume came out 36% high); the
+    # rows are chained into one ring (points and nets reversed exactly).
+    return _ring_order([_edge3(edge) for edge in edges])
 
 
 # ---------------------------------------------------------------------------
@@ -5390,6 +5484,17 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
     if not isinstance(shape, Face):
         _refuse("Face extrusion is not yet a kernel-engine row")
     contours = getattr(shape, "contours", [shape.edges])
+    normal = getattr(shape, "_normal", None)
+    if normal is not None:
+        oriented = [_oriented_ring(ring, normal) for ring in contours]
+        if oriented != [list(ring) for ring in contours]:
+            shape = Face.__new__(Face)
+            shape.label, shape.color, shape._occ = "", None, None
+            shape.edges = oriented[0]
+            shape.wire = Wire(shape.edges)
+            shape.contours = oriented
+            shape._normal = normal
+            contours = oriented
     if len(contours) > 1:
         return _extrude_multi_contour(contours, amount, both)
     if sum(1 for edge in shape.edges if edge.kind == "spline") > 1:

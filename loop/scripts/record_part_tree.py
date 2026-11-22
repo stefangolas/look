@@ -78,6 +78,8 @@ def node_facts(node):
                 # source drops it (hypercar hinge: parts wholly outboard of
                 # the |y| = 850 clip).
                 optimistic["empty_intersect"] = optimistic.get("empty_intersect", 0) + 1
+                if os.environ.get("RECORD_DEBUG"):
+                    print("EMPTY_INTERSECT a", fa, "b", fb, file=sys.stderr)
                 return {"solid_count": 0, "volume": 0.0, "volume_bracket": [0.0, 0.0], "bbox": [amn, amn]}
             v = min(fa["volume"], fb["volume"]) * 0.5
         optimistic["boolean"] += 1
@@ -201,10 +203,14 @@ def boolean_solids(self):
     """build123d `shape.solids()` on a boolean result: empty when record-mode
     facts prove it empty (disjoint intersect), else the result itself."""
     try:
-        if node_facts(self._node()).get("solid_count", 1) == 0:
+        facts_here = node_facts(self._node())
+        if os.environ.get("RECORD_DEBUG"):
+            print("BOOLEAN_SOLIDS", facts_here, file=sys.stderr)
+        if facts_here.get("solid_count", 1) == 0:
             return []
-    except Exception:
-        pass
+    except Exception as exc:
+        if os.environ.get("RECORD_DEBUG"):
+            print("BOOLEAN_SOLIDS_EXC", repr(exc)[:300], file=sys.stderr)
     return [self]
 
 
