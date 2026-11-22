@@ -232,8 +232,33 @@ fn spline_spans(points: &[P3], net: &SplineNet) -> Option<Vec<CurveNet>> {
     {
         return None;
     }
-    let curve = BSplineCurve::new(KnotVec::from(knots), homogeneous(net)?);
-    let pieces = curve.bezier_decomposition();
+    let mut curve = BSplineCurve::new(KnotVec::from(knots), homogeneous(net)?);
+    let mut pieces = curve.bezier_decomposition();
+    if pieces.len() + 1 < points.len() {
+        // OCC interpolates few samples with fewer spans than sample gaps (3
+        // samples -> one quadratic span: hypercar chassis tub band 9). The
+        // interior samples lie ON the curve; split there exactly (knot
+        // insertion to C0 at each sample's own parameter, found by inversion
+        // and verified on the curve), never by resampling.
+        let degree = net.degree;
+        let interior: Vec<f64> = points[1..points.len() - 1]
+            .iter()
+            .map(|p| invert_on_curve(&curve, *p))
+            .collect::<Option<Vec<f64>>>()?;
+        if interior.windows(2).any(|w| !(w[0] < w[1])) {
+            return None;
+        }
+        let existing: Vec<f64> = curve.knot_vec().iter().copied().collect();
+        for t in interior {
+            let present = existing.iter().filter(|k| **k == t).count();
+            for _ in present..degree {
+                curve.add_knot(t);
+            }
+        }
+        pieces = curve.bezier_decomposition();
+        truck_shapeops::boolean::witness::event("leaf", "spline_net_split_at_samples");
+        // @witness(leaf.spline_net_split_at_samples)
+    }
     if pieces.len() + 1 != points.len() {
         return None;
     }
@@ -260,6 +285,63 @@ fn spline_spans(points: &[P3], net: &SplineNet) -> Option<Vec<CurveNet>> {
         out.push(span);
     }
     Some(out)
+}
+
+/// The parameter of a recorded sample on its own interpolating curve: the
+/// nearest of a dense parameter scan refined by Newton on |C(t) - p|^2, and
+/// accepted only when the curve passes through the sample within the S9a
+/// rounding scale (1e-6 mm).
+fn invert_on_curve(curve: &BSplineCurve<Vector4>, p: P3) -> Option<f64> {
+    use truck_geometry::prelude::ParametricCurve;
+    let knots = curve.knot_vec();
+    let (t0, t1) = (knots[0], knots[knots.len() - 1]);
+    let eval = |t: f64| -> Option<(P3, P3)> {
+        let h = curve.subs(t);
+        let d = curve.der(t);
+        if !(h[3].abs() > 0.0) {
+            return None;
+        }
+        let w = h[3];
+        let pt = [h[0] / w, h[1] / w, h[2] / w];
+        let dp = [
+            (d[0] - pt[0] * d[3]) / w,
+            (d[1] - pt[1] * d[3]) / w,
+            (d[2] - pt[2] * d[3]) / w,
+        ];
+        Some((pt, dp))
+    };
+    let dist2 = |a: P3| (a[0] - p[0]).powi(2) + (a[1] - p[1]).powi(2) + (a[2] - p[2]).powi(2);
+    const N: usize = 512;
+    let mut best = (f64::INFINITY, t0);
+    for k in 0..=N {
+        let t = t0 + (t1 - t0) * k as f64 / N as f64;
+        let (pt, _) = eval(t)?;
+        let d = dist2(pt);
+        if d < best.0 {
+            best = (d, t);
+        }
+    }
+    let mut t = best.1;
+    for _ in 0..50 {
+        let (pt, dp) = eval(t)?;
+        let r = [pt[0] - p[0], pt[1] - p[1], pt[2] - p[2]];
+        let g = r[0] * dp[0] + r[1] * dp[1] + r[2] * dp[2];
+        let h = dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2];
+        if !(h > 0.0) {
+            break;
+        }
+        let next = (t - g / h).clamp(t0, t1);
+        if (next - t).abs() <= 1e-15 * (1.0 + t.abs()) {
+            t = next;
+            break;
+        }
+        t = next;
+    }
+    let (pt, _) = eval(t)?;
+    if dist2(pt).sqrt() > 1.0e-6 || !(t > t0 && t < t1) {
+        return None;
+    }
+    Some(t)
 }
 
 /// The expanded knot vector of one recorded net: the recorded list when it is

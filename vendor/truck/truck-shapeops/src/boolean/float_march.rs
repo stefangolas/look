@@ -214,6 +214,19 @@ fn floor_report<S0, S1>(
     if !crate::boolean::diag::on("LOOK_MARCH_FLOOR") {
         return;
     }
+    // The two charts' corner images: a folded chart (a corner outside the
+    // face's trim, Jacobian vanishing inside) shows here.
+    let corners = |f: &dyn Fn(f64, f64) -> Point3| {
+        [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(u, v)| {
+            let p = f(u, v);
+            [p.x, p.y, p.z]
+        })
+    };
+    eprintln!(
+        "MARCHFLOOR corners left={:?} right={:?}",
+        corners(&|u, v| left.subs(u, v)),
+        corners(&|u, v| right.subs(u, v))
+    );
     let (u0, v0) = (left.uder(uv0[0], uv0[1]), left.vder(uv0[0], uv0[1]));
     let (u1, v1) = (right.uder(uv1[0], uv1[1]), right.vder(uv1[0], uv1[1]));
     let (n0, n1) = (u0.cross(v0), u1.cross(v1));
