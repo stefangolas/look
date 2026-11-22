@@ -8,16 +8,16 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
+use truck123d::realize::{realize_tree, SolidSet};
+use truck123d::{BooleanNode, ModeValue, TreeNode};
 use truck_epistemics::realize::{
-    Backing, Cause, ClaimVerdict, Evidence, NodeId, Refusal, RefusalKind, Stage, stage_run,
-    stage_trace,
+    stage_run, stage_trace, Backing, Cause, ClaimVerdict, Evidence, NodeId, Refusal, RefusalKind,
+    Stage,
 };
 use truck_shapeops::boolean::nary::LeafBoundary;
 use truck_shapeops::boolean::nassemble::triangulate_loop;
 use truck_shapeops::boolean::witness;
-use truck123d::realize::{SolidSet, realize_tree};
-use truck123d::{BooleanNode, ModeValue, TreeNode};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -70,7 +70,9 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
     let mut degenerate = 0usize;
     let mut volume = 0.0_f64; // H-3: accumulator start
     let mut area = 0.0_f64; // H-3: accumulator start
+    let mut face_volumes: Vec<(f64, [f64; 3])> = Vec::with_capacity(boundary.faces().len());
     for face in boundary.faces() {
+        let before = volume;
         let mut points = Vec::with_capacity(face.loop_().len());
         for index in face.loop_() {
             let point = vertices
@@ -156,6 +158,15 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
             area += 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             // H-3: tetrahedron volume
         }
+        let count = points.len().max(1) as f64;
+        let centre = points.iter().fold([0.0_f64; 3], |sum, p| {
+            [
+                sum[0] + p[0] / count,
+                sum[1] + p[1] / count,
+                sum[2] + p[2] / count,
+            ]
+        });
+        face_volumes.push((volume - before, centre));
     }
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
@@ -189,6 +200,31 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
     let components = (0..parent.len())
         .filter(|&index| find(&mut parent, index) == index)
         .count();
+    // LOOK_COMPONENT_VOLUMES (diagnostic): volume and mean face centre per
+    // edge-connected shell.
+    if std::env::var_os("LOOK_COMPONENT_VOLUMES").is_some() {
+        let mut per: std::collections::BTreeMap<usize, (f64, [f64; 3], usize)> =
+            std::collections::BTreeMap::new();
+        for (face_index, (v, c)) in face_volumes.iter().enumerate() {
+            let root = find(&mut parent, face_index);
+            let entry = per.entry(root).or_insert((0.0, [0.0; 3], 0));
+            entry.0 += v;
+            for axis in 0..3 {
+                entry.1[axis] += c[axis];
+            }
+            entry.2 += 1;
+        }
+        for (root, (v, c, n)) in per {
+            let n = n as f64;
+            eprintln!(
+                "COMPONENT root={root} faces={} volume={v:.3} centre=[{:.1},{:.1},{:.1}]",
+                n as usize,
+                c[0] / n,
+                c[1] / n,
+                c[2] / n
+            );
+        }
+    }
     Ok(json!({
         "faces": boundary.faces().len(),
         "components": components,
@@ -449,14 +485,12 @@ fn m017_outcome_checker_rejects_unexpected_refusals() {
     assert!(
         m017_outcome_violation(Err(refusal(Stage::R3, "r3_incidence", vec!["no count"]))).is_some()
     );
-    assert!(
-        m017_outcome_violation(Err(refusal(
-            Stage::R3,
-            "r3_incidence",
-            vec!["unpaired_cells count=4 histogram={1: 4} first=[]"]
-        )))
-        .is_some()
-    );
+    assert!(m017_outcome_violation(Err(refusal(
+        Stage::R3,
+        "r3_incidence",
+        vec!["unpaired_cells count=4 histogram={1: 4} first=[]"]
+    )))
+    .is_some());
 }
 
 #[test]

@@ -80,6 +80,35 @@ pub(crate) fn choose_seed(
             eprintln!(
                 "SEEDCOMPARE leaf={owner} other={other_index} surface={surface:?} fan={fan:?}"
             );
+            let boundary = other.boundary();
+            for axis in 0..3 {
+                let mut direction = [0.0; 3];
+                direction[axis] = 1.0;
+                let (mut total_s, mut total_f) = (0usize, 0usize);
+                let mut diffs = Vec::new();
+                for (face_index, face) in boundary.faces().iter().enumerate() {
+                    let loop_ = face.loop_();
+                    let pts: Vec<Point> = loop_
+                        .iter()
+                        .filter_map(|&i| boundary.vertices().get(i).copied())
+                        .collect();
+                    let mut fan = 0usize;
+                    for at in 1..pts.len().saturating_sub(1) {
+                        if ray_hits_triangle(seed.sample, direction, pts[0], pts[at], pts[at + 1]) {
+                            fan += 1;
+                        }
+                    }
+                    let surf = net_ray_hits(face, seed.sample, direction).unwrap_or(fan);
+                    total_s += surf;
+                    total_f += fan;
+                    if surf != fan {
+                        diffs.push((face_index, surf, fan, loop_.len()));
+                    }
+                }
+                eprintln!(
+                    "SEEDFACES axis={axis} surface_total={total_s} fan_total={total_f} diffs={diffs:?}"
+                );
+            }
         }
     }
     eprintln!(
