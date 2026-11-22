@@ -6092,6 +6092,8 @@ fn trace_face_arcs(
         }
     };
     stage("built", &out, false);
+    // P2 shadow (incidence authority plan): the arcs as built, before any pass.
+    let built_snapshot = super::diag::on("LOOK_INCIDENCE_SHADOW").then(|| out.clone());
     if let Some(plan) = table.overlay.as_ref() {
         if std::env::var_os("LOOK_NO_SUPPORT_STRETCH").is_none() {
             overlay_support_stretch(leaves, plan, &owned, &mut out);
@@ -6172,6 +6174,12 @@ fn trace_face_arcs(
         super::identity_census::record_witness(&geometric);
         if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
             eprintln!("INVARIANTS G {}", geometric.line());
+        }
+    }
+    if super::diag::on("LOOK_INCIDENCE_SHADOW") {
+        eprintln!("{}", super::incidence::shadow_census(leaves));
+        if let Some(built) = built_snapshot.as_ref() {
+            eprintln!("{}", super::incidence::split_census(leaves, built, &out));
         }
     }
     if super::diag::on("LOOK_IDENTITY_INVARIANTS") {

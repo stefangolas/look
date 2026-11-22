@@ -150,7 +150,7 @@ fn gap(surface: &NurbsSurface<Vector4>, uv: (f64, f64), point: [f64; 3]) -> f64 
 
 /// The uv of `point` on `surface`: hinted search first, then unhinted, then a
 /// 5x5 grid of hints; the best candidate and whether it verified.
-fn invert(
+pub(super) fn invert(
     surface: &NurbsSurface<Vector4>,
     point: [f64; 3],
     hint: Option<(f64, f64)>,

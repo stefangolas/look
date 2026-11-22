@@ -109,6 +109,7 @@ pub mod geomap;
 pub mod geomap_rows;
 /// G1-G4: geometric identity invariants at the R3 -> R4 handoff (census).
 mod identity_census;
+mod incidence;
 mod identity_table;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;

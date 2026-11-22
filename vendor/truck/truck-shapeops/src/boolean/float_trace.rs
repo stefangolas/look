@@ -1438,7 +1438,7 @@ fn corrected_loop_uv(
 
 /// The closest point on one authored edge to a model point, searched on the
 /// edge segment itself (never on the unbounded surface extension).
-fn closest_on_edge<S: ParametricSurface3D>(
+pub(super) fn closest_on_edge<S: ParametricSurface3D>(
     surface: &S,
     from: [f64; 2],
     to: [f64; 2],
