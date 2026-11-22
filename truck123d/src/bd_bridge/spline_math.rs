@@ -5265,6 +5265,9 @@ pub(crate) fn reflect_solid(solid: &SolidSpec, axis: &str) -> Result<SolidSpec, 
             closed: *closed,
             reconcile: *reconcile,
         },
+        // A reflected screw sweep flips its handedness; the test helper does not
+        // author it.
+        SolidSpec::ScrewSweep { .. } => return Err(Refusal::Empty),
         SolidSpec::Member {
             profile,
             stations,
@@ -5641,5 +5644,37 @@ fn polygon_centroid(verts: &[[f64; 3]], normal: [f64; 3]) -> [f64; 3] {
         [c[0] / w, c[1] / w, c[2] / w]
     } else {
         p0
+    }
+}
+
+#[cfg(test)]
+mod screw_sweep_tests {
+    use super::*;
+
+    /// Known answer: a circle of radius `a` swept (Frenet) along a helix of
+    /// radius `r` is a tube of volume `pi a^2 L`, `L` the helix length.
+    #[test]
+    fn a_circle_screw_sweep_has_the_tube_volume() {
+        for &(pitch, height, r, a, sign) in &[
+            (10.0_f64, 40.0_f64, 34.5_f64, 5.9_f64, 1.0_f64), // H-3: hypercar spring scale
+            (8.0, 24.0, 20.0, 2.0, -1.0),                     // H-3: left-handed
+        ] {
+            let lead = sign * pitch / std::f64::consts::TAU;
+            let turn = sign * std::f64::consts::TAU * height / pitch;
+            // The Frenet start section: centred at (r, 0, 0), normal along
+            // the helix tangent (0, r, lead) at theta = 0 (sign folded in).
+            let t = [0.0, sign * r, lead * sign];
+            let n = (t[1] * t[1] + t[2] * t[2]).sqrt();
+            let section = vec![ProfileEdge::Circle {
+                center: [r, 0.0, 0.0],
+                radius: a,
+                normal: [0.0, t[1] / n, t[2] / n],
+            }];
+            let v = screw_sweep_volume(&section, [0.0; 3], [0.0, 0.0, 1.0], lead, turn)
+                .expect("a tube volume");
+            let length = turn.abs() * r.hypot(lead);
+            let exact = std::f64::consts::PI * a * a * length;
+            assert!((v - exact).abs() <= 1.0e-12 * exact, "{v} vs {exact}"); // H-3: rounding
+        }
     }
 }
