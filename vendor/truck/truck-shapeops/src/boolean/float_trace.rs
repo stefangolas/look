@@ -2833,6 +2833,23 @@ pub fn trace_operands(
                 *degree.entry(seed).or_insert(0) += 1;
             }
             let usable = success && left_points.len() >= 2 && right_points.len() >= 2;
+            // A march that stalls (step floor) while running ALONG one face's
+            // border is an authored edge of that face lying in the other face
+            // (edge-on-face), not a transversal curve: the edge-chord producer
+            // carries that contact from the edge's own seeds, and the stall is
+            // the corrector losing the side at a domain clip. It is not a
+            // residual that condemns both faces (hypercar body 1:748 x 14:24,
+            // glazing 0:313 x 1:279: every partner uv on v = 1).
+            // `LOOK_NO_BORDER_RUN_DROP=1` = old residual.
+            if !success
+                && stop == MarchStop::StepFloor
+                && marched.points.len() >= 2
+                && (border_run(&left_points) || border_run(&right_points))
+                && std::env::var_os("LOOK_NO_BORDER_RUN_DROP").is_none()
+            {
+                crate::boolean::witness::event("trace", "border_run_stall_dropped"); // @witness(trace.border_run_stall_dropped)
+                continue;
+            }
             let residual_kind = if unmatched {
                 Some(TraceResidualKind::UnmatchedExit)
             } else if singular {
@@ -3902,4 +3919,15 @@ mod tests {
             assert_eq!(checked, 13 * 13 * 4);
         }
     }
+}
+
+/// Every point of a march lies on one side of the unit parameter square.
+fn border_run(points: &[[f64; 2]]) -> bool {
+    const EPS: f64 = 1.0e-9;
+    !points.is_empty()
+        && (0..2).any(|axis| {
+            [0.0, 1.0]
+                .iter()
+                .any(|side| points.iter().all(|p| (p[axis] - side).abs() <= EPS))
+        })
 }

@@ -161,16 +161,29 @@ fn trim_prism(
     prism(&boundary, &[], amount, both)
 }
 
+/// The extrusion slab along the profile normal, as build123d reads the
+/// amount: `both` is symmetric in |amount|; a negative amount extrudes in the
+/// opposite direction (the same convention as the bridge's offset rings).
+fn slab(amount: f64, both: bool) -> (f64, f64) {
+    if both {
+        (-amount.abs(), amount.abs())
+    } else if amount > 0.0 {
+        (0.0, amount)
+    } else {
+        (amount, 0.0)
+    }
+}
+
 fn prism(
     outer: &[ProfileEdge],
     holes: &[Vec<ProfileEdge>],
     amount: f64,
     both: bool,
 ) -> Result<LeafBuilt, Cause> {
-    if !(amount > 0.0) {
+    if !(amount.is_finite() && amount != 0.0) {
         return Err(refuse(
             RefusalKind::ProfileCollapse,
-            "prism has a non-positive extrusion amount",
+            "prism has a zero or non-finite extrusion amount",
         ));
     }
     let outer_ring = profile_ring(outer);
@@ -194,11 +207,7 @@ fn prism(
     }
     let q: Vec<(f64, f64)> = op.iter().map(|p| plane.project(*p)).collect();
 
-    let (off0, off1) = if both {
-        (-amount, amount)
-    } else {
-        (0.0, amount)
-    };
+    let (off0, off1) = slab(amount, both);
 
     let mut k = AuthoredK::default();
     k.record_run_reversals(&run_reversals);
@@ -330,11 +339,7 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
     let (op, _) = profile_points(outer);
     let plane = plane_of(&op)?;
     let w = dot(sub(p, plane.origin), plane.n);
-    let (wlo, whi) = if both {
-        (-amount, amount)
-    } else {
-        (0.0, amount)
-    };
+    let (wlo, whi) = slab(amount, both);
     if w < wlo || w > whi {
         return Some(false);
     }
@@ -427,8 +432,7 @@ pub(crate) fn profile_ring(edges: &[ProfileEdge]) -> ProfileRing {
     let mut first: Option<P3> = None;
     let mut end: Option<P3> = None;
     let mut chained = true;
-    for edge in edges {
-        let (mut run, geom) = edge_points(edge);
+    for (mut run, geom) in station_points(edges) {
         if run.is_empty() {
             run_reversals.push(false);
             chained = false;
@@ -692,8 +696,7 @@ fn star_shaped(pts: &[P3]) -> bool {
 
 fn raw_runs(edges: &[ProfileEdge]) -> Vec<Run> {
     let mut runs = Vec::new();
-    for (original, edge) in edges.iter().enumerate() {
-        let (pts, geom) = edge_points(edge);
+    for (original, (pts, geom)) in station_points(edges).into_iter().enumerate() {
         if pts.is_empty() {
             continue;
         }
@@ -714,8 +717,7 @@ fn assemble_recorded(edges: &[ProfileEdge]) -> (RingState, bool) {
     let mut first: Option<P3> = None;
     let mut end: Option<P3> = None;
     let mut chained = true;
-    for (original, edge) in edges.iter().enumerate() {
-        let (mut pts, geom) = edge_points(edge);
+    for (original, (mut pts, geom)) in station_points(edges).into_iter().enumerate() {
         if pts.is_empty() {
             chained = false;
             continue;
@@ -1396,6 +1398,84 @@ fn edge_points(edge: &ProfileEdge) -> (Vec<P3>, EdgeGeom) {
             (pts, EdgeGeom::Conic)
         }
     }
+}
+
+/// The sampled runs of one station or profile, with each ARC's computed
+/// endpoints welded onto an authored endpoint of another edge of the same
+/// station when they coincide within the S9a rounding scale (owner amendment
+/// 2026-11-15: points within 1e-6 mm are one point, graded Snapped). An arc
+/// is recorded by centre, frame and angles, so its endpoints are recomputed
+/// with sin/cos and miss the neighbouring line's exact endpoint by ulps;
+/// without the weld the chaining relation (exact identity) never closes a
+/// rounded-polygon station. Line/spline endpoints are authored exactly and are
+/// never moved; only arc ends move, and only onto an authored point.
+fn station_points(edges: &[ProfileEdge]) -> Vec<(Vec<P3>, EdgeGeom)> {
+    const S9A: f64 = 1.0e-6;
+    let mut runs: Vec<(Vec<P3>, EdgeGeom)> = edges.iter().map(edge_points).collect();
+    let is_arc: Vec<bool> = edges
+        .iter()
+        .map(|edge| matches!(edge, ProfileEdge::Arc { .. }))
+        .collect();
+    if !is_arc.iter().any(|a| *a) {
+        return runs;
+    }
+    let anchors: Vec<P3> = runs
+        .iter()
+        .zip(&is_arc)
+        .filter(|(_, arc)| !**arc)
+        .flat_map(|((pts, _), _)| pts.first().into_iter().chain(pts.last()).copied())
+        .collect();
+    let mut snapped = false;
+    for (r, (pts, _)) in runs.iter_mut().enumerate() {
+        if !is_arc[r] || pts.len() < 2 {
+            continue;
+        }
+        let last = pts.len() - 1;
+        for idx in [0, last] {
+            let p = pts[idx];
+            let best = anchors
+                .iter()
+                .map(|a| (norm(sub(*a, p)), *a))
+                .filter(|(d, _)| *d <= S9A)
+                .min_by(|x, y| x.0.total_cmp(&y.0));
+            if let Some((d, a)) = best {
+                if d > 0.0 {
+                    pts[idx] = a;
+                    snapped = true;
+                }
+            }
+        }
+    }
+    // Arc-to-arc seams (no authored point there): the later arc's end takes
+    // the earlier arc's computed point, so the chain closes by identity.
+    let ends: Vec<(usize, P3)> = runs
+        .iter()
+        .enumerate()
+        .filter(|(r, (pts, _))| is_arc[*r] && !pts.is_empty())
+        .flat_map(|(r, (pts, _))| [(r, pts[0]), (r, pts[pts.len() - 1])])
+        .collect();
+    for (r, (pts, _)) in runs.iter_mut().enumerate() {
+        if !is_arc[r] || pts.len() < 2 {
+            continue;
+        }
+        let last = pts.len() - 1;
+        for idx in [0, last] {
+            let p = pts[idx];
+            if let Some((_, a)) = ends
+                .iter()
+                .filter(|(o, q)| *o < r && *q != p && norm(sub(*q, p)) <= S9A)
+                .min_by(|x, y| norm(sub(x.1, p)).total_cmp(&norm(sub(y.1, p))))
+            {
+                pts[idx] = *a;
+                snapped = true;
+            }
+        }
+    }
+    if snapped {
+        truck_shapeops::boolean::witness::event("leaf", "arc_end_snapped_s9a");
+        // @witness(leaf.arc_end_snapped_s9a)
+    }
+    runs
 }
 
 fn norm2(a: P3) -> f64 {

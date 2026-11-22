@@ -1060,6 +1060,13 @@ class Plane(_Frame):
         self.name = None
         _Frame.__init__(self, o, x_axis, y_axis, z_axis)
 
+    @property
+    def location(self):
+        """build123d ``Plane.location``: the plane's frame as a Location."""
+        loc = Location.__new__(Location)
+        _Frame.__init__(loc, self.o, self.x_dir, self.y_dir, self.z_dir)
+        return loc
+
     def rotated(self, euler_deg):
         """``Plane.rotated((rx, ry, rz))`` -- rotate the frame about the world
         axes by the given Euler degrees (the corpus documents world-axis
@@ -1352,6 +1359,16 @@ class Edge:
 
     def __matmul__(self, t):
         return self.position_at(t)
+
+    def __mod__(self, t):
+        """build123d ``edge % t``: the UNIT tangent at ``t`` (``tangent_at``
+        returns the recorded derivative; build123d normalizes)."""
+        d = self.tangent_at(t)
+        m = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+        if not m > 0.0:
+            _refuse("the tangent of this path carrier vanishes")
+            return d
+        return Vector(d.x / m, d.y / m, d.z / m)
 
     def __add__(self, other):
         if isinstance(other, Wire):
@@ -2031,6 +2048,33 @@ class Face:
             )
         outer = [list(ring) for ring in self.contours]
         inner = [list(ring) for ring in other.contours]
+        if mode == "subtract" and len(outer) >= 2 and len(inner) == 1:
+            # A further cut of a section that already has holes (the corpus's
+            # `RectangleRounded - Circle` repeated per bolt hole). A tool ring
+            # strictly inside the outer ring and disjoint from every existing
+            # hole is one more hole of the same landed multi-contour section;
+            # any other placement records the prism BooleanOp over all the
+            # contours (prism(outer) minus prism(each ring)).
+            if _contour_encloses(outer[0], inner[0]) and all(
+                _contours_disjoint(hole, inner[0]) for hole in outer[1:]
+            ):
+                result = Face.__new__(Face)
+                result.label = ""
+                result.color = None
+                result._occ = None
+                result.edges = list(outer[0])
+                result.wire = Wire(result.edges)
+                result.contours = outer + [list(inner[0])]
+                return result
+            planes = [_contour_plane(ring) for ring in outer + inner]
+            if all(plane is not None for plane in planes):
+                (n0, d0) = planes[0]
+                if all(
+                    abs(abs(_vdot(n0, n)) - 1.0) <= 1e-9
+                    and abs(abs(d) - abs(d0)) <= 1e-9 * (1.0 + abs(d0))
+                    for (n, d) in planes[1:]
+                ):
+                    return _PrismBoolean(outer + inner, mode)
         if len(outer) != 1 or len(inner) != 1:
             _refuse(
                 "a planar profile boolean of a multi-contour sketch is not a "
@@ -2235,6 +2279,21 @@ def _contour_encloses(outer, inner):
         if not _contour_contains(outer, point):
             return False
     return True
+
+
+def _contours_disjoint(a, b):
+    """Two contours of one plane bound disjoint regions: exact for two recorded
+    circles (centre distance beyond the radius sum); otherwise neither ring
+    has a sample inside the other (the same sampled standard as
+    `_contour_encloses`)."""
+    if (len(a) == 1 and len(b) == 1 and a[0].kind == "circle"
+            and b[0].kind == "circle"):
+        ca, cb = a[0].center.to_tuple(), b[0].center.to_tuple()
+        gap = math.sqrt(sum((ca[i] - cb[i]) ** 2 for i in range(3)))
+        return gap > _num(a[0].radius) + _num(b[0].radius)
+    if any(_contour_contains(a, p) for p in _contour_samples(b)):
+        return False
+    return not any(_contour_contains(b, p) for p in _contour_samples(a))
 
 
 def _contour_plane(ring):
@@ -3220,13 +3279,27 @@ class _PrismBoolean(_Part):
         out._mode = mode
         return out
 
+    def _solid_operand(self, other):
+        # An EXTRUDED region row is a solid: a boolean with another solid
+        # (suspension_front: the rocker plate + its pivot boss cylinder) is
+        # the ordinary solid boolean, not a further planar-region fold.
+        return self._amount is not None and not isinstance(other, Face) and not (
+            isinstance(other, _PrismBoolean) and other._amount is None
+        )
+
     def __sub__(self, other):
+        if self._solid_operand(other):
+            return _Part.__sub__(self, other)
         return self._extend(other, "subtract")
 
     def __add__(self, other):
+        if self._solid_operand(other):
+            return _Part.__add__(self, other)
         return self._extend(other, "union")
 
     def __and__(self, other):
+        if self._solid_operand(other):
+            return _Part.__and__(self, other)
         return self._extend(other, "intersect")
 
     def _node(self):

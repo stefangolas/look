@@ -35,8 +35,12 @@ pub const TURN_MAX: f64 = 0.5;
 pub const SINGULAR_SIN: f64 = 1.0e-6;
 /// The Newton trials of one corrector call.
 pub const NEWTON_TRIALS: usize = 20;
-/// The largest number of accepted steps of one march.
-pub const MAX_STEPS: usize = 2000;
+/// The largest number of accepted steps of one march. With the step capped
+/// at [`H_MAX`] this bounds a march's length at `MAX_STEPS * H_MAX`; 2000
+/// (1 m) stopped real arcs on vehicle-scale bodies (the hypercar underfloor
+/// prism's 4 m plane-plane lines), so the budget is 10 m of arc. A march
+/// still ends on its trim domains, a met arc or a closed loop long before.
+pub const MAX_STEPS: usize = 20_000;
 /// The bisection count used to clip a step at a domain boundary.
 const BOUNDARY_BISECTIONS: usize = 48;
 

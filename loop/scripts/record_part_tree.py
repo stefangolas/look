@@ -16,7 +16,7 @@ import os
 import sys
 import time
 
-DOOR_DIR = r"C:\Users\stefa\look\corpus\ttc"
+DOOR_DIR = os.environ.get("RECORD_DOOR", r"C:\Users\stefa\look\corpus\ttc")
 # RECORD_SRC: another tree's src (hypercar, falcon_heavy); F1 by default.
 SRC = os.environ.get("RECORD_SRC", r"C:\Users\stefa\look\corpus\ttc\trees\f1\src")
 sys.path.insert(0, DOOR_DIR)
@@ -183,6 +183,49 @@ def frame_mul(self, other):
 
 
 door._Frame.__mul__ = frame_mul
+
+# Placing a compound whose children include boolean results (brakes:
+# compound_from_instances over prototypes holding `band - drill` booleans):
+# a boolean child is placed by the same frame push; parts and nested
+# compounds keep the door's own placement copy.
+
+
+def placed(child, loc):
+    if isinstance(child, door._BooleanResult):
+        return frame_mul(loc, child)
+    if isinstance(child, door.Compound):
+        out = door.Compound(label=child.label)
+        out.color = child.color
+        out._children = [placed(c, loc) for c in child._children]
+        return out
+    out = child._copy()
+    door._locate_in_place(out, loc)
+    return out
+
+
+def leaves_or_booleans(self):
+    out = []
+    for child in self._children:
+        if isinstance(child, door.Compound):
+            out.extend(child._leaves_or_booleans())
+        else:
+            out.append(child)
+    return out
+
+
+real_locate = door.Compound.locate
+
+
+def compound_locate(self, loc):
+    if isinstance(loc, door._Frame) and any(
+            isinstance(c, door._BooleanResult) for c in self._leaves_or_booleans()):
+        pushed["placements"] += 1
+        return placed(self, loc)
+    return real_locate(self, loc)
+
+
+door.Compound._leaves_or_booleans = leaves_or_booleans
+door.Compound.locate = compound_locate
 
 # build123d `Plane(origin=p)` is the XY plane at p (z_dir defaults to +Z).
 real_plane_init = door.Plane.__init__
