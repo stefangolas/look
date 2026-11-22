@@ -1455,6 +1455,26 @@ class Edge:
         obj.end_angle = _num(end_angle)
         return obj
 
+    @property
+    def length(self):
+        """The exact length of a line, arc or circle carrier."""
+        if self.kind == "line":
+            return _vlen(_vsub(self.p1.to_tuple(), self.p0.to_tuple()))
+        if self.kind == "arc":
+            return self.radius * math.radians(abs(self.end_angle - self.start_angle))
+        if self.kind == "circle":
+            return 2.0 * math.pi * self.radius
+        _refuse("the length of this curve carrier is not a kernel-engine row")
+        return 0.0
+
+    def _arc_point(self, t):
+        a = math.radians(self.start_angle + t * (self.end_angle - self.start_angle))
+        n = _vnormalize(self.normal.to_tuple())
+        x = _vnormalize(self.x_dir.to_tuple())
+        y = _vcross(n, x)
+        c = self.center.to_tuple()
+        return Vector(*(c[i] + self.radius * (math.cos(a) * x[i] + math.sin(a) * y[i]) for i in range(3)))
+
     def position_at(self, t):
         """The curve at parameter ``t`` as recorded data.
 
@@ -1478,6 +1498,8 @@ class Edge:
         if self.kind == "spline":
             points, tangents = _spline_interpolation(self)
             return Vector(*_path_point(points, t, tangents))
+        if self.kind == "arc":
+            return self._arc_point(t)
         _refuse("this path carrier has no recorded interpolation")
         return self.p0
 
@@ -1843,13 +1865,139 @@ def FilletPolyline(*points, radius, close=False, **kwargs):
 
 
 def make_hull(*args, **kwargs):
-    """build123d ``make_hull(edges)`` -- a convex-hull construction.
+    """build123d ``make_hull(edges)`` over coplanar CIRCLES: the convex hull
+    of the disks, bounded by exact outer bitangent segments and the circle
+    arcs between their tangent points (suspension_rear lobe plates). Any
+    other input refuses typed."""
+    edges = []
+    for arg in args:
+        if isinstance(arg, (list, tuple)):
+            edges.extend(arg)
+        elif isinstance(arg, Wire):
+            edges.extend(arg.edges)
+        else:
+            edges.append(arg)
+    if not edges or any(getattr(e, "kind", None) != "circle" for e in edges):
+        _refuse("make_hull: a convex hull of anything but coplanar circles is not a kernel-engine row")
+    n = _vnormalize(edges[0].normal.to_tuple())
+    origin = edges[0].center.to_tuple()
+    frame = _Plane2D(origin, n)
+    disks = []
+    for e in edges:
+        if abs(abs(_vdot(_vnormalize(e.normal.to_tuple()), n)) - 1.0) > 1e-12 or abs(
+            _vdot(_vsub(e.center.to_tuple(), origin), n)
+        ) > 1e-9 * (1.0 + _vlen(origin)):
+            _refuse("make_hull: the circles are not coplanar")
+        disks.append((frame.to2(e.center.to_tuple()), _num(e.radius)))
+    loop = _disk_hull(disks)
+    out = []
+    for item in loop:
+        if item[0] == "line":
+            out.append(Line(frame.to3(item[1]), frame.to3(item[2])))
+        else:
+            _, c, r, a0, a1 = item
+            out.append(Edge.make_arc(frame.to3(c), r, n, frame.ex, math.degrees(a0), math.degrees(a1)))
+    return make_face(Wire(out))
 
-    TIER B: the convex-hull operation is a new construction class the landed
-    executor does not carry, so the name refuses TYPED naming the open
-    carrier.
-    """
-    _refuse("make_hull: a convex-hull construction is not a kernel-engine row")
+
+def _edge_ends(edge):
+    a, b = edge.position_at(0.0), edge.position_at(1.0)
+    return a.to_tuple(), b.to_tuple()
+
+
+def _oriented_ring(edges):
+    """``(edge, reversed, length)`` in ring order: each edge is walked from
+    the end the previous one stopped at (within the S9a scale)."""
+    out = []
+    at = None
+    for i, edge in enumerate(edges):
+        a, b = _edge_ends(edge)
+        if at is None:
+            nxt = _edge_ends(edges[1]) if len(edges) > 1 else (b, a)
+            rev = min(_vlen(_vsub(a, nxt[0])), _vlen(_vsub(a, nxt[1]))) < min(
+                _vlen(_vsub(b, nxt[0])), _vlen(_vsub(b, nxt[1])))
+        else:
+            rev = _vlen(_vsub(b, at)) < _vlen(_vsub(a, at))
+        out.append((edge, rev, edge.length))
+        at = a if rev else b
+    return out
+
+
+class _Plane2D:
+    """A deterministic in-plane frame for planar-region arithmetic."""
+
+    def __init__(self, origin, normal):
+        self.o = tuple(origin)
+        self.n = tuple(normal)
+        self.ex = _perp_any(self.n)
+        self.ey = _vnormalize(_vcross(self.n, self.ex))
+
+    def to2(self, p):
+        d = _vsub(p, self.o)
+        return (_vdot(d, self.ex), _vdot(d, self.ey))
+
+    def to3(self, q):
+        return tuple(self.o[i] + q[0] * self.ex[i] + q[1] * self.ey[i] for i in range(3))
+
+
+def _disk_hull(disks):
+    """The CCW boundary of the convex hull of disks ``(center2, r)``:
+    ``("line", p, q)`` outer bitangents and ``("arc", c, r, a0, a1)`` CCW
+    arcs (radians, a1 > a0). Brute force over ordered pairs (the corpus
+    hulls 3-6 lobes): the bitangent i->j with outward normal m satisfies
+    m.(cj - ci) = ri - rj, and is on the hull iff every disk lies on its
+    inner side."""
+    kept = []
+    for i, (ci, ri) in enumerate(disks):
+        inside = any(
+            j != i and math.hypot(ci[0] - cj[0], ci[1] - cj[1]) + ri <= rj + 1e-12
+            and (math.hypot(ci[0] - cj[0], ci[1] - cj[1]) + ri < rj or j < i)
+            for j, (cj, rj) in enumerate(disks)
+        )
+        if not inside:
+            kept.append((ci, ri))
+    if len(kept) == 1:
+        (c, r), = kept
+        return [("arc", c, r, 0.0, math.pi), ("arc", c, r, math.pi, 2.0 * math.pi)]
+    scale = max(1.0, max(abs(c[0]) + abs(c[1]) + r for c, r in kept))
+    tangents = {}
+    for i, (ci, ri) in enumerate(kept):
+        for j, (cj, rj) in enumerate(kept):
+            if i == j:
+                continue
+            dx, dy = cj[0] - ci[0], cj[1] - ci[1]
+            dist = math.hypot(dx, dy)
+            if dist <= abs(ri - rj):
+                continue
+            alpha = math.atan2(dy, dx) - math.acos((ri - rj) / dist)
+            m = (math.cos(alpha), math.sin(alpha))
+            level = m[0] * ci[0] + m[1] * ci[1] + ri
+            if all(m[0] * ck[0] + m[1] * ck[1] + rk <= level + 1e-9 * scale for ck, rk in kept):
+                tangents[i] = (j, alpha)
+    if len(tangents) < 2:
+        _refuse("make_hull: the disk hull is degenerate")
+    start = next(iter(tangents))
+    loop, at, seen = [], start, set()
+    while at not in seen:
+        seen.add(at)
+        j, alpha = tangents[at]
+        ci, ri = kept[at]
+        cj, rj = kept[j]
+        p = (ci[0] + ri * math.cos(alpha), ci[1] + ri * math.sin(alpha))
+        q = (cj[0] + rj * math.cos(alpha), cj[1] + rj * math.sin(alpha))
+        loop.append(("line", p, q))
+        if j not in tangents:
+            _refuse("make_hull: the disk hull does not close")
+        beta = tangents[j][1]
+        a0, a1 = alpha, beta
+        while a1 <= a0:
+            a1 += 2.0 * math.pi
+        if a1 - a0 > 1e-12:
+            loop.append(("arc", cj, rj, a0, a1))
+        at = j
+    if at != start:
+        _refuse("make_hull: the disk hull does not close")
+    return loop
 
 
 class _Align:
@@ -1944,6 +2092,28 @@ class Wire:
     def __repr__(self):
         return f"Wire({len(self.edges)} edges)"
 
+    @property
+    def length(self):
+        """The exact total length (line/arc edges)."""
+        return sum(edge.length for edge in self.edges)
+
+    def __matmul__(self, t):
+        return self.position_at(t)
+
+    def position_at(self, t):
+        """The point at normalized arc length ``t`` along the wire, walking a
+        closed loop in ring order (each edge oriented by the running end)."""
+        ring = _oriented_ring(self.edges)
+        total = sum(length for _edge, _rev, length in ring)
+        target = (_num(t) % 1.0) * total if total > 0.0 else 0.0
+        run = 0.0
+        for edge, rev, length in ring:
+            if run + length >= target or edge is ring[-1][0]:
+                local = 0.0 if length == 0.0 else (target - run) / length
+                return edge.position_at(1.0 - local if rev else local)
+            run += length
+        return ring[0][0].position_at(0.0)
+
 
 class Face:
     """build123d ``Face``: a planar region bounded by one wire (data only).
@@ -1985,6 +2155,10 @@ class Face:
         # planar profile boolean replaces `contours` with the outer + hole
         # rings (the multi-contour section).
         self.contours = [self.edges]
+
+    def wires(self):
+        """build123d ``Face.wires()``: the outer contour then each hole."""
+        return [Wire(list(ring)) for ring in self.contours]
 
     def faces(self):
         """The face selection of a recorded planar region.
@@ -2047,6 +2221,10 @@ class Face:
             )
         outer = [list(ring) for ring in self.contours]
         inner = [list(ring) for ring in other.contours]
+        if mode == "subtract" and len(outer) == 1 and len(inner) == 1:
+            scalloped = _region_minus_circle(outer[0], inner[0])
+            if scalloped is not None:
+                return scalloped
         if mode == "subtract" and len(outer) >= 2 and len(inner) == 1:
             # A further cut of a section that already has holes (the corpus's
             # `RectangleRounded - Circle` repeated per bolt hole). A tool ring
@@ -2278,6 +2456,140 @@ def _contour_encloses(outer, inner):
         if not _contour_contains(outer, point):
             return False
     return True
+
+
+def _region_minus_circle(ring, tool):
+    """A single-contour planar region (line/arc boundary) minus one CIRCLE
+    that crosses the boundary at exactly two points: the boundary outside the
+    circle plus the circle arc inside the region (suspension_rear scallops
+    cut into a lobe hull). Exact intersections (line x circle quadratic,
+    circle x circle). ``None`` for any other configuration (the caller's
+    landed routes then answer)."""
+    if len(tool) != 1 or tool[0].kind != "circle" or not ring:
+        return None
+    if any(edge.kind not in ("line", "arc") for edge in ring):
+        return None
+    circle = tool[0]
+    n = _vnormalize(circle.normal.to_tuple())
+    frame = _Plane2D(circle.center.to_tuple(), n)
+    R = _num(circle.radius)
+    hits = []  # (edge index, local t, point2)
+    for k, edge in enumerate(ring):
+        for t in _circle_crossings(edge, frame, R):
+            hits.append((k, t))
+    if len(hits) != 2:
+        return None
+    hits.sort()
+    (k0, t0), (k1, t1) = hits
+    p0 = ring[k0].position_at(t0).to_tuple()
+    p1 = ring[k1].position_at(t1).to_tuple()
+    # The loop from hit0 to hit1 (forward) and from hit1 back to hit0.
+    if k0 == k1:
+        # Both crossings on one edge (a scallop cut into one hull side).
+        head, rest = _split_edge(ring[k0], t0)
+        middle, tail = _split_edge(rest, (t1 - t0) / (1.0 - t0))
+        forward = [middle]
+        backward = [tail] + list(ring[k0 + 1:]) + list(ring[:k0]) + [head]
+    else:
+        pieces0 = _split_edge(ring[k0], t0)
+        pieces1 = _split_edge(ring[k1], t1)
+        forward = [pieces0[1]] + list(ring[k0 + 1:k1]) + [pieces1[0]]
+        backward = [pieces1[1]] + list(ring[k1 + 1:]) + list(ring[:k0]) + [pieces0[0]]
+    center2 = (0.0, 0.0)
+
+    def outside(edges):
+        probe = edges[len(edges) // 2].position_at(0.5).to_tuple()
+        q = frame.to2(probe)
+        return math.hypot(q[0], q[1]) > R
+
+    keep = forward if outside(forward) else backward
+    if outside(forward) == outside(backward):
+        return None
+    a0 = math.atan2(*reversed(frame.to2(p0)))
+    a1 = math.atan2(*reversed(frame.to2(p1)))
+    ends = sorted([a0, a1])
+    lo, hi = ends
+    cand = [(lo, hi), (hi, lo + 2.0 * math.pi)]
+    arc = None
+    for s0, s1 in cand:
+        mid = 0.5 * (s0 + s1)
+        probe = frame.to3((R * math.cos(mid), R * math.sin(mid)))
+        if _contour_contains(ring, probe):
+            arc = Edge.make_arc(frame.to3(center2), R, n, frame.ex, math.degrees(s0), math.degrees(s1))
+            break
+    if arc is None:
+        return None
+    face = make_face(Wire(keep + [arc]))
+    return face
+
+
+def _circle_crossings(edge, frame, R):
+    """Parameters in (0, 1) where a line/arc edge crosses the circle of
+    radius ``R`` about ``frame``'s origin (in the frame's plane)."""
+    out = []
+    if edge.kind == "line":
+        a = frame.to2(edge.p0.to_tuple())
+        b = frame.to2(edge.p1.to_tuple())
+        d = (b[0] - a[0], b[1] - a[1])
+        qa = d[0] * d[0] + d[1] * d[1]
+        qb = 2.0 * (a[0] * d[0] + a[1] * d[1])
+        qc = a[0] * a[0] + a[1] * a[1] - R * R
+        disc = qb * qb - 4.0 * qa * qc
+        if qa > 0.0 and disc > 0.0:
+            for sgn in (-1.0, 1.0):
+                t = (-qb + sgn * math.sqrt(disc)) / (2.0 * qa)
+                if 1e-12 < t < 1.0 - 1e-12:
+                    out.append(t)
+        return out
+    # arc: circle-circle intersection, then the arc's own angle span
+    c = frame.to2(edge.center.to_tuple())
+    r = edge.radius
+    d = math.hypot(c[0], c[1])
+    if d == 0.0 or d > R + r or d < abs(R - r):
+        return out
+    a = (R * R - r * r + d * d) / (2.0 * d)
+    h2 = R * R - a * a
+    if h2 <= 0.0:
+        return out
+    h = math.sqrt(h2)
+    ux, uy = c[0] / d, c[1] / d
+    for sgn in (-1.0, 1.0):
+        x = a * ux - sgn * h * uy
+        y = a * uy + sgn * h * ux
+        p3 = frame.to3((x, y))
+        t = _arc_param(edge, p3)
+        if t is not None and 1e-12 < t < 1.0 - 1e-12:
+            out.append(t)
+    return out
+
+
+def _arc_param(edge, p):
+    """The normalized parameter of a point on an arc edge, or ``None``."""
+    n = _vnormalize(edge.normal.to_tuple())
+    x = _vnormalize(edge.x_dir.to_tuple())
+    y = _vcross(n, x)
+    d = _vsub(p, edge.center.to_tuple())
+    ang = math.degrees(math.atan2(_vdot(d, y), _vdot(d, x)))
+    s0, s1 = edge.start_angle, edge.end_angle
+    while ang < s0:
+        ang += 360.0
+    while ang > s0 + 360.0:
+        ang -= 360.0
+    if s1 == s0:
+        return None
+    t = (ang - s0) / (s1 - s0)
+    return t if 0.0 <= t <= 1.0 else None
+
+
+def _split_edge(edge, t):
+    """A line/arc edge split at parameter ``t``: (head, tail)."""
+    if edge.kind == "line":
+        m = edge.position_at(t)
+        return Line(edge.p0, m), Line(m, edge.p1)
+    mid = edge.start_angle + t * (edge.end_angle - edge.start_angle)
+    head = Edge.make_arc(edge.center, edge.radius, edge.normal, edge.x_dir, edge.start_angle, mid)
+    tail = Edge.make_arc(edge.center, edge.radius, edge.normal, edge.x_dir, mid, edge.end_angle)
+    return head, tail
 
 
 def _contours_disjoint(a, b):
@@ -5011,6 +5323,8 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     kernel certifies the seam identity), and a chain that does not close
     refuses typed naming the seam."""
     edge = _path_edge(path)
+    if isinstance(section, (list, tuple)):
+        return _multisection_circle_sweep(section, edge, kwargs)
     loop = _section_loop(section)
     stations, directions = _station_data(edge)
     reference = _section_reference(loop, _vnormalize(directions[0]))
@@ -5028,6 +5342,72 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
         sections[-1] = sections[0]
         closed = True
     return _loft_row(sections, closed)
+
+
+def _multisection_circle_sweep(sections, edge, options):
+    """build123d ``sweep([circle faces...], path, multisection=True)`` with
+    CIRCULAR sections centred on the path (suspension_rear anti-roll bar):
+    a tube whose radius varies along the path. A circle is frame-free, so
+    the tube is recorded as the loft of circles at dense stations of the
+    exact path interpolant (8 per authored path span, plus every authored
+    section), each normal to the path tangent, with the radius piecewise
+    linear between the authored sections by path parameter. FloatDecided:
+    OCC blends the sections by its own law between them. Any non-circle
+    section refuses typed."""
+    if not options.get("multisection"):
+        _refuse("a sweep over a section list needs multisection=True")
+    if edge.kind != "spline" and edge.kind != "line":
+        _refuse("a path outside the recorded line/spline edge carrier is not a kernel-engine row")
+    circles = []
+    for face in sections:
+        if not isinstance(face, Face) or len(face.edges) != 1 or face.edges[0].kind != "circle":
+            _refuse("a multisection sweep of non-circular sections is not a kernel-engine row")
+        circles.append(face.edges[0])
+    if edge.kind == "line":
+        pts = [edge.p0.to_tuple(), edge.p1.to_tuple()]
+        tangents = None
+    else:
+        pts, tangents = _spline_interpolation(edge)
+    dense = 8 * max(1, len(pts) - 1)
+    params = sorted(set([i / dense for i in range(dense + 1)]))
+    def at(t):
+        return edge.position_at(t).to_tuple()
+    def tangent(t):
+        return _vnormalize(edge.tangent_at(t).to_tuple())
+    keyed = []
+    for c in circles:
+        center = c.center.to_tuple()
+        best = min(range(4 * dense + 1), key=lambda k: _vlen(_vsub(at(k / (4.0 * dense)), center)))
+        t = best / (4.0 * dense)
+        if _vlen(_vsub(at(t), center)) > 1e-3 * (1.0 + _num(c.radius)) and t not in (0.0, 1.0):
+            # refine by golden search on the bracket
+            lo, hi = max(0.0, t - 1.0 / (4 * dense)), min(1.0, t + 1.0 / (4 * dense))
+            for _ in range(60):
+                m1, m2 = lo + (hi - lo) * 0.382, lo + (hi - lo) * 0.618
+                if _vlen(_vsub(at(m1), center)) < _vlen(_vsub(at(m2), center)):
+                    hi = m2
+                else:
+                    lo = m1
+            t = 0.5 * (lo + hi)
+        keyed.append((t, _num(c.radius)))
+    keyed.sort()
+    params = sorted(set(params + [t for t, _ in keyed]))
+    def radius(t):
+        if t <= keyed[0][0]:
+            return keyed[0][1]
+        for (t0, r0), (t1, r1) in zip(keyed, keyed[1:]):
+            if t <= t1:
+                return r0 if t1 == t0 else r0 + (r1 - r0) * (t - t0) / (t1 - t0)
+        return keyed[-1][1]
+    rows = []
+    for t in params:
+        rows.append([{
+            "kind": "circle",
+            "center": list(at(t)),
+            "radius": radius(t),
+            "normal": list(tangent(t)),
+        }])
+    return _loft_row(rows, False)
 
 
 @_authoring_build("loft")
