@@ -53,6 +53,22 @@ pub(super) struct IdentityTable {
     /// and the overlay consumers alike (proposition D3/P1).
     pub(super) realizations: super::realization::Realizations,
     pub(super) overlay: Option<super::plane_consume::Plan>,
+    /// Per face: the stretches of its authored boundary that another leaf's
+    /// authored edge shares (a border-of-both arc), each with the station
+    /// decisions of the four-face test. Read at cell rebuild: a boundary
+    /// 1-cell on a crossing stretch is a trace 1-cell of the other leaf.
+    pub(super) shared_edges: BTreeMap<(usize, u32), Vec<SharedEdgeStretch>>,
+}
+
+/// One shared stretch on one face (see `IdentityTable::shared_edges`).
+#[derive(Clone, Debug)]
+pub(super) struct SharedEdgeStretch {
+    /// The other leaf, whose side bit a crossing stretch flips.
+    pub(super) other_leaf: usize,
+    /// Model points along the shared curve (the arc's canonical points).
+    pub(super) points: Vec<[f64; 3]>,
+    /// Per point: Some(true) cross, Some(false) touch, None undecided.
+    pub(super) cross: Vec<Option<bool>>,
 }
 
 /// The first identity of the authored-vertex class sub-namespace (inside the
@@ -91,6 +107,7 @@ impl IdentityTable {
             vertex_grades,
             realizations: super::realization::Realizations::default(),
             overlay: None,
+            shared_edges: BTreeMap::new(),
         };
         if super::plane_consume::overlay_on() {
             table.overlay = Some(super::plane_consume::Plan::build(leaves, &mut table));

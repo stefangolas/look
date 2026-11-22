@@ -3164,6 +3164,479 @@ fn chord_ratio(candidate: &[[f64; 2]], anchored: &[[f64; 2]]) -> Option<f64> {
     Some(largest)
 }
 
+/// The authored loop segment of `face` a uv point lies on (within 1e-9 in
+/// uv): its edge `(leaf, lo, hi)`, the segment's two uvs, and the unit uv
+/// direction into the face from it (toward the loop's uv centroid).
+fn border_segment_at(
+    leaf: &LeafSolid,
+    face: (usize, u32),
+    uv: [f64; 2],
+) -> Option<((usize, usize, usize), [f64; 2], [f64; 2], [f64; 2])> {
+    let loop_ = leaf
+        .boundary()
+        .faces()
+        .get(face.1 as usize)?
+        .loop_()
+        .to_vec();
+    let loop_uv = authored_loop_uv(leaf, FaceRef::new(face.0, face.1))?;
+    let count = loop_.len();
+    if count < 3 || loop_uv.len() != count {
+        return None;
+    }
+    let centre = loop_uv.iter().fold([0.0, 0.0], |sum, p| {
+        [sum[0] + p[0] / count as f64, sum[1] + p[1] / count as f64]
+    });
+    (0..count).find_map(|index| {
+        let next = (index + 1) % count;
+        let (a, b) = (loop_uv[index], loop_uv[next]);
+        if point_segment_gap_uv(uv, a, b) > 1.0e-9 {
+            return None;
+        }
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length = (dx * dx + dy * dy).sqrt();
+        if !(length > 0.0) {
+            return None;
+        }
+        let mut inward = [-dy / length, dx / length];
+        let mid = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+        if (centre[0] - mid[0]) * inward[0] + (centre[1] - mid[1]) * inward[1] < 0.0 {
+            inward = [-inward[0], -inward[1]];
+        }
+        let (lo, hi) = (loop_[index], loop_[next]);
+        Some(((face.0, lo.min(hi), lo.max(hi)), a, b, inward))
+    })
+}
+
+/// The face of `edge.0` across authored edge `edge` from `face`, with that
+/// edge's two uvs on it and the unit uv direction into it.
+fn face_across_edge(
+    leaf: &LeafSolid,
+    face: u32,
+    edge: (usize, usize, usize),
+) -> Option<(u32, [f64; 2], [f64; 2], [f64; 2])> {
+    let faces = leaf.boundary().faces();
+    let (other, segment) = faces.iter().enumerate().find_map(|(index, candidate)| {
+        if index as u32 == face {
+            return None;
+        }
+        let loop_ = candidate.loop_();
+        let count = loop_.len();
+        (0..count)
+            .find(|&k| {
+                let (a, b) = (loop_[k], loop_[(k + 1) % count]);
+                a.min(b) == edge.1 && a.max(b) == edge.2
+            })
+            .map(|k| (index as u32, k))
+    })?;
+    let loop_uv = authored_loop_uv(leaf, FaceRef::new(edge.0, other))?;
+    let count = loop_uv.len();
+    let (a, b) = (*loop_uv.get(segment)?, *loop_uv.get((segment + 1) % count)?);
+    let mid = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length = (dx * dx + dy * dy).sqrt();
+    if !(length > 0.0) {
+        return None;
+    }
+    let centre = loop_uv.iter().fold([0.0, 0.0], |sum, p| {
+        [sum[0] + p[0] / count as f64, sum[1] + p[1] / count as f64]
+    });
+    let mut inward = [-dy / length, dx / length];
+    if (centre[0] - mid[0]) * inward[0] + (centre[1] - mid[1]) * inward[1] < 0.0 {
+        inward = [-inward[0], -inward[1]];
+    }
+    Some((other, a, b, inward))
+}
+
+/// The outcome of the four-face test at one station of a shared edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SharedEdgeStation {
+    /// The two leaves' face pairs alternate around the edge: each leaf's
+    /// boundary separates the other leaf's two faces there.
+    Cross,
+    /// Each leaf's two faces lie in one sector of the other leaf's pair.
+    Touch,
+    /// A direction could not be formed, or two directions coincide in angle
+    /// (tangent faces): no decision.
+    Ambiguous,
+}
+
+/// A point of a shared edge where the four-face outcome changes (a third
+/// surface pair's transversal curve meets the edge there).
+#[derive(Clone, Copy, Debug)]
+struct SharedEdgeSwitch {
+    /// The station before it.
+    station: usize,
+    /// Its model point (exactly on the edge: face A evaluated on its border).
+    model: [f64; 3],
+    /// Its uv on face A, face B, A's face across, B's face across.
+    uv: [[f64; 2]; 4],
+}
+
+/// An arc on the border of BOTH its faces lies on an authored edge E0 of
+/// each face's leaf (two leaves sharing a boundary curve). Around the shared
+/// curve meet four faces: the arc's two faces and, per leaf, the face across
+/// its edge. In the plane normal to the curve each face leaves in one
+/// direction (its uv stepped 1e-3 inward from the edge). The other leaf's
+/// side bit differs between a leaf's two faces iff exactly one of the other
+/// leaf's two directions lies between them: the cyclic order alternates
+/// leaf/other/leaf/other. That needs no face orientation, and it is symmetric:
+/// when the leaves cross, both leaves' bits flip across their edges.
+/// Returns, per arc point, the station outcome (ends: the decision at the
+/// nearest interior point), with the two faces across.
+#[allow(clippy::too_many_arguments)]
+fn shared_edge_stations(
+    leaves: &[LeafSolid],
+    surfaces: &mut BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    pair: ((usize, u32), (usize, u32)),
+    left: &[[f64; 2]],
+    right: &[[f64; 2]],
+    canonical: &[[f64; 3]],
+) -> Option<(
+    Vec<SharedEdgeStation>,
+    [(usize, u32); 2],
+    Vec<SharedEdgeSwitch>,
+)> {
+    use truck_geometry::prelude::SearchNearestParameter;
+    let count = canonical.len();
+    if count < 2 || left.len() != count || right.len() != count {
+        return None;
+    }
+    // Each side: the arc face, the face across, with per-point uvs/inwards.
+    let mid = count / 2;
+    let mut across: [(usize, u32); 2] = [(0, 0); 2];
+    let mut across_segment: [([f64; 2], [f64; 2], [f64; 2]); 2] =
+        [([0.0; 2], [0.0; 2], [0.0; 2]); 2];
+    for (side, (face, points)) in [(pair.0, left), (pair.1, right)].into_iter().enumerate() {
+        let leaf = leaves.get(face.0)?;
+        let (edge, _, _, _) = border_segment_at(leaf, face, points[mid])?;
+        let (other, a, b, inward) = face_across_edge(leaf, face.1, edge)?;
+        across[side] = (face.0, other);
+        across_segment[side] = (a, b, inward);
+    }
+    for key in [pair.0, pair.1, across[0], across[1]] {
+        if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
+            let leaf = leaves.get(key.0)?;
+            if let Ok(found) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
+                slot.insert(found.surface);
+            }
+        }
+    }
+    let (s0, s1) = (surfaces.get(&pair.0)?, surfaces.get(&pair.1)?);
+    let (q0, q1) = (surfaces.get(&across[0])?, surfaces.get(&across[1])?);
+    let step = 1.0e-3;
+    let direction_on = |surface: &NurbsSurface<Vector4>,
+                        uv: [f64; 2],
+                        inward: [f64; 2],
+                        origin: Point3,
+                        tangent: truck_base::cgmath64::Vector3|
+     -> Option<truck_base::cgmath64::Vector3> {
+        let probe = surface.subs(uv[0] + step * inward[0], uv[1] + step * inward[1]);
+        let d = probe - origin;
+        let d = d - tangent * d.dot(tangent);
+        let length = d.magnitude();
+        (length.is_finite() && length > 1.0e-12).then(|| d / length)
+    };
+    // The uv on a face across of a model point: verified to 1e-6 mm AND on
+    // the edge's own uv segment (1e-6 in uv). A search can land on a second
+    // uv of the same point off the segment, where the inward step points the
+    // wrong way (airbox m000 edge 6: two stations read 180 degrees off).
+    // Hinted from the previous station first, then from 11 segment points.
+    let invert = |surface: &NurbsSurface<Vector4>,
+                  (a, b, _): ([f64; 2], [f64; 2], [f64; 2]),
+                  target: Point3,
+                  previous: Option<[f64; 2]>|
+     -> Option<[f64; 2]> {
+        let accept = |hint: (f64, f64)| -> Option<[f64; 2]> {
+            let (u, v) = surface.search_nearest_parameter(target, Some(hint), 30)?;
+            let on_point = (surface.subs(u, v) - target).magnitude() <= 1.0e-6;
+            let on_segment = point_segment_gap_uv([u, v], a, b) <= 1.0e-6;
+            (on_point && on_segment).then_some([u, v])
+        };
+        if let Some(found) = previous.and_then(|p| accept((p[0], p[1]))) {
+            return Some(found);
+        }
+        (0..=10).find_map(|k| {
+            let s = k as f64 / 10.0;
+            accept((a[0] + s * (b[0] - a[0]), a[1] + s * (b[1] - a[1])))
+        })
+    };
+    // The four-face outcome at one point of E: `uv_a`, `uv_b` are the point
+    // on the two arc faces, `hints` the previous uvs on the faces across.
+    let evaluate = |origin: Point3,
+                    tangent: truck_base::cgmath64::Vector3,
+                    uv_a: [f64; 2],
+                    uv_b: [f64; 2],
+                    hints: &mut [Option<[f64; 2]>; 2],
+                    trace: Option<usize>|
+     -> Option<SharedEdgeStation> {
+        let mut dirs = Vec::with_capacity(4);
+        for (side, (face, uv)) in [(pair.0, uv_a), (pair.1, uv_b)].into_iter().enumerate() {
+            let surface = if side == 0 { s0 } else { s1 };
+            let leaf = leaves.get(face.0)?;
+            let points = if side == 0 { left } else { right };
+            let (_, _, _, inward) = border_segment_at(leaf, face, uv)
+                .or_else(|| border_segment_at(leaf, face, points[mid]))?;
+            dirs.push((side, direction_on(surface, uv, inward, origin, tangent)?));
+            let q = if side == 0 { q0 } else { q1 };
+            let found = invert(q, across_segment[side], origin, hints[side])?;
+            hints[side] = Some(found);
+            dirs.push((
+                side,
+                direction_on(q, found, across_segment[side].2, origin, tangent)?,
+            ));
+        }
+        let e1 = dirs[0].1;
+        let e2 = tangent.cross(e1);
+        let mut angles: Vec<(f64, usize)> = dirs
+            .iter()
+            .map(|(side, d)| (d.dot(e2).atan2(d.dot(e1)), *side))
+            .collect();
+        angles.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let gap_min = (0..4)
+            .map(|k| {
+                let next = if k == 3 {
+                    angles[0].0 + std::f64::consts::TAU
+                } else {
+                    angles[k + 1].0
+                };
+                next - angles[k].0
+            })
+            .fold(f64::INFINITY, f64::min);
+        let alternates = (0..4).all(|k| angles[k].1 != angles[(k + 1) % 4].1);
+        if let Some(index) = trace {
+            if super::diag::face("LOOK_BB_ANGLES", pair.0 .0, pair.0 .1)
+                && super::diag::face("LOOK_BB_ANGLES", pair.1 .0, pair.1 .1)
+            {
+                let raw: Vec<(usize, f64)> = dirs
+                    .iter()
+                    .map(|(side, d)| (*side, d.dot(e2).atan2(d.dot(e1)).to_degrees()))
+                    .collect();
+                eprintln!("BBANGLE {pair:?} i={index} [A,QA,B,QB]={raw:.4?} gap_min={gap_min:.3e} alt={alternates}");
+            }
+        }
+        if !(gap_min > 1.0e-6) {
+            return Some(SharedEdgeStation::Ambiguous);
+        }
+        Some(if alternates {
+            SharedEdgeStation::Cross
+        } else {
+            SharedEdgeStation::Touch
+        })
+    };
+    let tangent_at = |i: usize, j: usize| -> Option<truck_base::cgmath64::Vector3> {
+        let (p, q) = (canonical[i], canonical[j]);
+        let t = truck_base::cgmath64::Vector3::new(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+        let length = t.magnitude();
+        (length > 0.0).then(|| t / length)
+    };
+    let mut hints: [Option<[f64; 2]>; 2] = [None, None];
+    let mut stations = vec![SharedEdgeStation::Ambiguous; count];
+    for index in 0..count {
+        let station = (|| -> Option<SharedEdgeStation> {
+            let tangent = tangent_at(index.saturating_sub(1), (index + 1).min(count - 1))?;
+            let c = canonical[index];
+            let origin = Point3::new(c[0], c[1], c[2]);
+            evaluate(
+                origin,
+                tangent,
+                left[index],
+                right[index],
+                &mut hints,
+                Some(index),
+            )
+        })();
+        stations[index] = station.unwrap_or(SharedEdgeStation::Ambiguous);
+    }
+    // Switch points: between two consecutive decided interior stations that
+    // disagree, the point of E where the outcome changes, by bisection along
+    // the arc face A's border uv (a point of E exactly). The face B uv is its
+    // verified inversion on B's own border segment.
+    let mut switches: Vec<SharedEdgeSwitch> = Vec::new();
+    let leaf_b = leaves.get(pair.1 .0)?;
+    for index in 1..count.saturating_sub(2) {
+        let (here, there) = (stations[index], stations[index + 1]);
+        if here == SharedEdgeStation::Ambiguous
+            || there == SharedEdgeStation::Ambiguous
+            || here == there
+        {
+            continue;
+        }
+        let found = (|| -> Option<SharedEdgeSwitch> {
+            let tangent = tangent_at(index, index + 1)?;
+            let (_, ba, bb, _) = border_segment_at(leaf_b, pair.1, right[index])?;
+            let mut local = hints;
+            let (mut lo, mut hi) = (0.0f64, 1.0f64);
+            let mut best: Option<(Point3, [f64; 2], [f64; 2], [Option<[f64; 2]>; 2])> = None;
+            for _ in 0..42 {
+                let t = 0.5 * (lo + hi);
+                let uv_a = [
+                    left[index][0] + t * (left[index + 1][0] - left[index][0]),
+                    left[index][1] + t * (left[index + 1][1] - left[index][1]),
+                ];
+                let origin = s0.subs(uv_a[0], uv_a[1]);
+                let hint_b = [
+                    right[index][0] + t * (right[index + 1][0] - right[index][0]),
+                    right[index][1] + t * (right[index + 1][1] - right[index][1]),
+                ];
+                let uv_b = invert(s1, (ba, bb, [0.0; 2]), origin, Some(hint_b))?;
+                let outcome = evaluate(origin, tangent, uv_a, uv_b, &mut local, None)?;
+                if outcome == SharedEdgeStation::Ambiguous {
+                    break;
+                }
+                if outcome == here {
+                    lo = t;
+                } else {
+                    hi = t;
+                }
+                best = Some((origin, uv_a, uv_b, local));
+            }
+            let (origin, uv_a, uv_b, across_uv) = best?;
+            Some(SharedEdgeSwitch {
+                station: index,
+                model: [origin.x, origin.y, origin.z],
+                uv: [uv_a, uv_b, across_uv[0]?, across_uv[1]?],
+            })
+        })();
+        super::witness::event_if("cover", "shared_edge_switch_unresolved", found.is_none()); // @witness(cover.shared_edge_switch_unresolved)
+        if let Some(switch) = found {
+            switches.push(switch);
+        }
+    }
+    Some((stations, across, switches))
+}
+
+/// The uv on segment [a, b] of a face whose image is `target`: 65 samples
+/// along the segment, then golden section; verified to 1e-6 mm.
+fn invert_on_uv_segment(
+    surface: &NurbsSurface<Vector4>,
+    a: [f64; 2],
+    b: [f64; 2],
+    target: [f64; 3],
+) -> Option<[f64; 2]> {
+    let at = |t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+    let gap = |t: f64| {
+        let uv = at(t);
+        let p = surface.subs(uv[0], uv[1]);
+        (p.x - target[0]).powi(2) + (p.y - target[1]).powi(2) + (p.z - target[2]).powi(2)
+    };
+    let samples = 64usize;
+    let step = 1.0 / samples as f64;
+    let best = (0..=samples)
+        .map(|k| k as f64 * step)
+        .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))?;
+    let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
+    let phi = 0.5 * (5.0f64.sqrt() - 1.0);
+    for _ in 0..90 {
+        let x1 = hi - phi * (hi - lo);
+        let x2 = lo + phi * (hi - lo);
+        if gap(x1) <= gap(x2) {
+            hi = x2;
+        } else {
+            lo = x1;
+        }
+    }
+    let t = 0.5 * (lo + hi);
+    (gap(t).sqrt() <= 1.0e-6).then(|| at(t))
+}
+
+/// Position of a model point along a polyline: (arc length to its nearest
+/// point, distance to it).
+fn polyline_position(points: &[[f64; 3]], p: [f64; 3]) -> Option<(f64, f64)> {
+    let mut best: Option<(f64, f64)> = None;
+    let mut walked = 0.0;
+    for w in points.windows(2) {
+        let d = [w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]];
+        let length2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        let length = length2.sqrt();
+        let r = [p[0] - w[0][0], p[1] - w[0][1], p[2] - w[0][2]];
+        let t = if length2 > 0.0 {
+            ((r[0] * d[0] + r[1] * d[1] + r[2] * d[2]) / length2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let gap =
+            ((r[0] - t * d[0]).powi(2) + (r[1] - t * d[1]).powi(2) + (r[2] - t * d[2]).powi(2))
+                .sqrt();
+        if best.is_none_or(|(_, g)| gap < g) {
+            best = Some((walked + t * length, gap));
+        }
+        walked += length;
+    }
+    best
+}
+
+/// A boundary 1-cell from `a` to `b` on a face with shared-edge stretches:
+/// the other leaf whose bit it flips, when both ends lie on one stretch
+/// (1e-3 mm: the stretch is a polyline of exact points, its chords sag) and
+/// every decided station strictly inside the cell's span (the corner
+/// stations excluded; the nearest interior station when none falls inside)
+/// is a crossing. Any touching station there, on any stretch, means no flip.
+fn shared_edge_flip(
+    stretches: &[super::identity_table::SharedEdgeStretch],
+    a: [f64; 3],
+    b: [f64; 3],
+) -> Option<usize> {
+    const ON_STRETCH: f64 = 1.0e-3;
+    let (mut crossing, mut touching) = (None, false);
+    for stretch in stretches {
+        let count = stretch.points.len();
+        if count < 3 || stretch.cross.len() != count {
+            continue;
+        }
+        let (Some((sa, ga)), Some((sb, gb))) = (
+            polyline_position(&stretch.points, a),
+            polyline_position(&stretch.points, b),
+        ) else {
+            continue;
+        };
+        if ga > ON_STRETCH || gb > ON_STRETCH || (sa - sb).abs() <= 1.0e-9 {
+            continue;
+        }
+        let (lo, hi) = (sa.min(sb), sa.max(sb));
+        let mut station_s = Vec::with_capacity(count);
+        let mut walked = 0.0;
+        for (index, point) in stretch.points.iter().enumerate() {
+            if index > 0 {
+                let q = stretch.points[index - 1];
+                walked += ((point[0] - q[0]).powi(2)
+                    + (point[1] - q[1]).powi(2)
+                    + (point[2] - q[2]).powi(2))
+                .sqrt();
+            }
+            station_s.push(walked);
+        }
+        let mut inside: Vec<Option<bool>> = (1..count - 1)
+            .filter(|&i| station_s[i] > lo + 1.0e-9 && station_s[i] < hi - 1.0e-9)
+            .map(|i| stretch.cross[i])
+            .collect();
+        if inside.is_empty() {
+            let mid = 0.5 * (lo + hi);
+            if let Some(i) = (1..count - 1).min_by(|&i, &j| {
+                (station_s[i] - mid)
+                    .abs()
+                    .total_cmp(&(station_s[j] - mid).abs())
+            }) {
+                inside.push(stretch.cross[i]);
+            }
+        }
+        if inside.iter().any(|c| *c == Some(false)) {
+            touching = true;
+        } else if inside.iter().any(|c| *c == Some(true)) {
+            crossing = Some(stretch.other_leaf);
+        }
+    }
+    super::witness::event_if(
+        "cover",
+        "shared_edge_cell_mixed",
+        touching && crossing.is_some(),
+    ); // @witness(cover.shared_edge_cell_mixed)
+    if touching {
+        None
+    } else {
+        crossing
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 /// Per face of the other leaf: the boundary 1-cells (unordered identity
 /// pairs) along an authored edge E that the host's chords split, with the
@@ -3223,6 +3696,14 @@ fn trace_face_arcs(
         edge_faces: Vec<((usize, u32), Vec<[f64; 2]>)>,
     }
     let mut pending_chords: BTreeMap<((usize, u32), u64, u64), PendingChord> = BTreeMap::new();
+    // Switch points on shared edges (see `shared_edge_stations`): the four
+    // faces, the two leaves' edges, the point. Resolved after every arc is
+    // placed, below.
+    let mut shared_switches: Vec<(
+        [(usize, u32); 4],
+        [(usize, usize, usize); 2],
+        SharedEdgeSwitch,
+    )> = Vec::new();
     // Exact curved edge chords are the default (owner, 2026-11-21: the more
     // correct representation wins); LOOK_NO_CURVED_CHORD=1 restores the chord.
     let curved_chord = std::env::var_os("LOOK_NO_CURVED_CHORD").is_none();
@@ -3777,6 +4258,114 @@ fn trace_face_arcs(
         // face into slivers (airbox 51019 unpaired cells -> 7, drivetrain
         // m012 219177 -> 771, suspension_rear m002 83556 -> 7).
         if on_border(arc.pair.0, &arc.left_points) && on_border(arc.pair.1, &arc.right_points) {
+            // The shared curve still decides side bits: where the leaves
+            // cross along it (four-face test), each leaf's boundary 1-cells
+            // on it flip the other leaf's bit on both of that leaf's faces
+            // (recorded here, applied at cell rebuild). Point contacts (a
+            // curve shorter than 1e-6 mm) carry no stretch.
+            let span: f64 = canonical
+                .windows(2)
+                .map(|w| {
+                    ((w[1][0] - w[0][0]).powi(2)
+                        + (w[1][1] - w[0][1]).powi(2)
+                        + (w[1][2] - w[0][2]).powi(2))
+                    .sqrt()
+                })
+                .sum();
+            let flip_on = std::env::var_os("LOOK_NO_SHARED_EDGE_FLIP").is_none();
+            let found = if (flip_on || std::env::var_os("LOOK_BB_TRACE").is_some())
+                && span > 1.0e-6
+                && canonical.len() >= 3
+            {
+                shared_edge_stations(
+                    leaves,
+                    surfaces,
+                    arc.pair,
+                    &left_points,
+                    &right_points,
+                    &canonical,
+                )
+            } else {
+                None
+            };
+            if flip_on {
+                if let Some((stations, across, switches)) = &found {
+                    let cross: Vec<Option<bool>> = stations
+                        .iter()
+                        .map(|s| match s {
+                            SharedEdgeStation::Cross => Some(true),
+                            SharedEdgeStation::Touch => Some(false),
+                            SharedEdgeStation::Ambiguous => None,
+                        })
+                        .collect();
+                    let any_cross = cross.iter().any(|c| *c == Some(true));
+                    super::witness::event_if("cover", "shared_edge_crossing", any_cross); // @witness(cover.shared_edge_crossing)
+                    if any_cross && !switches.is_empty() {
+                        let edges = (
+                            leaves.get(arc.pair.0 .0).and_then(|leaf| {
+                                border_segment_at(
+                                    leaf,
+                                    arc.pair.0,
+                                    left_points[left_points.len() / 2],
+                                )
+                            }),
+                            leaves.get(arc.pair.1 .0).and_then(|leaf| {
+                                border_segment_at(
+                                    leaf,
+                                    arc.pair.1,
+                                    right_points[right_points.len() / 2],
+                                )
+                            }),
+                        );
+                        if let (Some(e0), Some(e1)) = edges {
+                            for switch in switches {
+                                shared_switches.push((
+                                    [arc.pair.0, arc.pair.1, across[0], across[1]],
+                                    [e0.0, e1.0],
+                                    *switch,
+                                ));
+                            }
+                        }
+                    }
+                    if any_cross {
+                        for (face, other_leaf) in [
+                            (arc.pair.0, arc.pair.1 .0),
+                            (across[0], arc.pair.1 .0),
+                            (arc.pair.1, arc.pair.0 .0),
+                            (across[1], arc.pair.0 .0),
+                        ] {
+                            table.shared_edges.entry(face).or_default().push(
+                                super::identity_table::SharedEdgeStretch {
+                                    other_leaf,
+                                    points: canonical.clone(),
+                                    cross: cross.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            if std::env::var_os("LOOK_BB_TRACE").is_some() {
+                let summary: String = match &found {
+                    Some((stations, _, _)) => stations
+                        .iter()
+                        .map(|s| match s {
+                            SharedEdgeStation::Cross => 'X',
+                            SharedEdgeStation::Touch => 't',
+                            SharedEdgeStation::Ambiguous => '?',
+                        })
+                        .collect(),
+                    None => "none".into(),
+                };
+                eprintln!(
+                    "BBTRACE {ordinal} pair={:?} across={:?} n={} ids={:x?}..{:x?} stations={summary}",
+                    arc.pair,
+                    found.as_ref().map(|f| f.1),
+                    canonical.len(),
+                    ids.first(),
+                    ids.last()
+                );
+            }
             super::witness::event("cover", "border_both_arc_dropped"); // @witness(cover.border_both_arc_dropped)
             arc_fate(ordinal, arc, "dropped:border_both");
             continue;
@@ -4642,6 +5231,140 @@ fn trace_face_arcs(
     // endpoint into the face's ring like any arc end, and the spike is a slit
     // the cell remap drops, so E is split at the same identities on both
     // leaves and no trace 1-cell is added.
+    // A switch point P on a shared edge is where a transversal curve of two
+    // of the four faces meets the edge; the march along that curve stalls
+    // just short of P, where the two faces become tangent (airbox m000: arc
+    // 123, lip 1:126 x duct 0:6, ends 2e-8 in uv inside both faces and is
+    // dropped as a slit, so neither leaf's edge is split where the crossing
+    // starts). By construction P takes the identity of that curve's end
+    // nearest to it (within 1e-3 mm), the curve ends exactly at P on every
+    // face carrying it, and both leaves' edges are split at P on all four
+    // faces (the spike pass below). No curve end near P: no split.
+    let mut placed_switches: Vec<[f64; 3]> = Vec::new();
+    for (faces, edges, switch) in &shared_switches {
+        let p = switch.model;
+        let gap = |q: [f64; 3]| {
+            ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt()
+        };
+        if placed_switches
+            .iter()
+            .any(|q| gap(*q) <= SAME_POINT_ACROSS_LEAVES)
+        {
+            continue;
+        }
+        // The curve: a kept arc between two of the four faces whose end is
+        // nearest P (within 1 mm) and lies on that face's edge segment to
+        // 1e-6 in uv (the stalled march hugs the edge).
+        let mut nearest: Option<(u64, f64, usize, [f64; 2])> = None;
+        for (slot, face) in faces.iter().enumerate() {
+            let Some(leaf) = leaves.get(face.0) else {
+                continue;
+            };
+            let Some((_, sa, sb, _)) = border_segment_at(leaf, *face, switch.uv[slot]) else {
+                continue;
+            };
+            for arc in out.get(face).map(|arcs| arcs.as_slice()).unwrap_or(&[]) {
+                let Some((_, partner)) = arc.origin else {
+                    continue;
+                };
+                if !faces.contains(&partner) {
+                    continue;
+                }
+                let count = arc.canonical.len();
+                for index in [0, count.saturating_sub(1)] {
+                    let (Some(q), Some(&id), Some(&uv)) = (
+                        arc.canonical.get(index),
+                        arc.ids.get(index),
+                        arc.points.get(index),
+                    ) else {
+                        continue;
+                    };
+                    let d = gap(*q);
+                    if std::env::var_os("LOOK_BB_TRACE").is_some() && d <= 1.0 {
+                        eprintln!(
+                            "BBNEAR p={p:?} face={face:?} id={id:#x} d={d:.3e} seg_gap={:.3e}",
+                            point_segment_gap_uv(uv, sa, sb)
+                        );
+                    }
+                    if d <= 1.0
+                        && point_segment_gap_uv(uv, sa, sb) <= 1.0e-6
+                        && nearest.is_none_or(|(_, best, _, _)| d < best)
+                    {
+                        nearest = Some((id, d, slot, uv));
+                    }
+                }
+            }
+        }
+        let Some((id, distance, arc_slot, arc_uv)) = nearest else {
+            super::witness::event("cover", "shared_edge_switch_no_curve"); // @witness(cover.shared_edge_switch_no_curve)
+            continue;
+        };
+        // P': the curve end projected onto E on the arc's face (uv closest
+        // point of the edge segment, evaluated), then placed on all four
+        // faces by a 1D search along each face's own segment for E.
+        let placed = (|| -> Option<([f64; 3], [[f64; 2]; 4])> {
+            let mut uvs = [[0.0; 2]; 4];
+            let face = faces[arc_slot];
+            let leaf = leaves.get(face.0)?;
+            let (_, sa, sb, _) = border_segment_at(leaf, face, switch.uv[arc_slot])?;
+            let (dx, dy) = (sb[0] - sa[0], sb[1] - sa[1]);
+            let length2 = dx * dx + dy * dy;
+            if !(length2 > 0.0) {
+                return None;
+            }
+            let t =
+                (((arc_uv[0] - sa[0]) * dx + (arc_uv[1] - sa[1]) * dy) / length2).clamp(0.0, 1.0);
+            let on_edge = [sa[0] + t * dx, sa[1] + t * dy];
+            let point = surfaces.get(&face)?.subs(on_edge[0], on_edge[1]);
+            let model = [point.x, point.y, point.z];
+            for (slot, other) in faces.iter().enumerate() {
+                if slot == arc_slot {
+                    uvs[slot] = on_edge;
+                    continue;
+                }
+                let leaf = leaves.get(other.0)?;
+                let (_, oa, ob, _) = border_segment_at(leaf, *other, switch.uv[slot])?;
+                uvs[slot] = invert_on_uv_segment(surfaces.get(other)?, oa, ob, model)?;
+            }
+            Some((model, uvs))
+        })();
+        let Some((model, uvs)) = placed else {
+            super::witness::event("cover", "shared_edge_switch_unplaced"); // @witness(cover.shared_edge_switch_unplaced)
+            continue;
+        };
+        if std::env::var_os("LOOK_BB_TRACE").is_some() {
+            eprintln!(
+                "BBSWITCH faces={faces:?} edges={edges:?} station={} p={p:?} id={id:#x} gap={distance:.3e} placed={model:?}",
+                switch.station
+            );
+        }
+        super::witness::event("cover", "shared_edge_switch_placed"); // @witness(cover.shared_edge_switch_placed)
+        placed_switches.push(p);
+        let p = model;
+        for (slot, face) in faces.iter().enumerate() {
+            let Some(arcs) = out.get_mut(face) else {
+                continue;
+            };
+            for arc in arcs.iter_mut() {
+                for index in 0..arc.ids.len() {
+                    if arc.ids[index] == id {
+                        if let Some(c) = arc.canonical.get_mut(index) {
+                            *c = p;
+                        }
+                        if let Some(uv) = arc.points.get_mut(index) {
+                            *uv = uvs[slot];
+                        }
+                    }
+                }
+            }
+        }
+        for edge in edges {
+            let list = edge_points.entry(*edge).or_default();
+            if !list.iter().any(|(existing, _)| *existing == id) {
+                list.push((id, p));
+            }
+        }
+    }
     let mut spike_serial: u64 = 0;
     for ((leaf_index, lo, hi), points) in edge_points {
         let Some(leaf) = leaves.get(leaf_index) else {
@@ -9631,6 +10354,7 @@ fn remap_float_cell(
     conformity: &mut SeedConformity,
     edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
     also_by_pair: &BTreeMap<(u64, u64), u128>,
+    shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
     let loops = cell.loops().to_vec();
     let mut ids = Vec::with_capacity(cell.vertices().len());
@@ -9805,6 +10529,33 @@ fn remap_float_cell(
             let edge_trace = edge_traces
                 .and_then(|cells| cells.get(&(id.min(to_id), id.max(to_id))).copied())
                 .filter(|_| source == CellSegmentSource::FaceBoundary);
+            // A boundary 1-cell on a stretch shared with another leaf's
+            // authored edge, where the two leaves cross (four-face test).
+            let edge_trace = edge_trace.or_else(|| {
+                let stretches = shared_edges?;
+                if source != CellSegmentSource::FaceBoundary {
+                    return None;
+                }
+                let (a, b) = (*vertices.get(from)?, *vertices.get(to)?);
+                let found = shared_edge_flip(stretches, a, b);
+                if super::diag::face("LOOK_SHARED_TRACE", leaf, face) {
+                    let positions: Vec<_> = stretches
+                        .iter()
+                        .map(|st| {
+                            (
+                                st.other_leaf,
+                                polyline_position(&st.points, a),
+                                polyline_position(&st.points, b),
+                            )
+                        })
+                        .collect();
+                    eprintln!(
+                        "SHAREDCELL {leaf}:{face} {id:#x}->{to_id:#x} a={a:?} b={b:?} found={found:?} pos={positions:?}"
+                    );
+                }
+                super::witness::event_if("cover", "shared_edge_retagged", found.is_some()); // @witness(cover.shared_edge_retagged)
+                found
+            });
             let (source, partner) = match edge_trace {
                 Some(host_leaf) => {
                     super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
@@ -10655,6 +11406,7 @@ pub fn float_cover(
                             &mut conformity,
                             edge_trace_cells.get(&(leaf, face)),
                             &also_by_pair,
+                            identity_table.shared_edges.get(&(leaf, face)),
                         )
                         .map(|cell| cell.with_seed(seed))
                     })
@@ -14112,6 +14864,7 @@ mod tests {
             &mut SeedConformity::default(),
             None,
             &BTreeMap::new(),
+            None,
         );
 
         // remap_float_cell: collapsing two loop vertices fires the slit drop
@@ -14135,6 +14888,7 @@ mod tests {
             &mut SeedConformity::default(),
             None,
             &BTreeMap::new(),
+            None,
         );
 
         // certified_fallback: an empty chain still records the fallback call.

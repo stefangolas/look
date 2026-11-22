@@ -329,6 +329,28 @@ fn drivetrain_m022_constructs_with_support_splits() {
     );
 }
 
+#[test]
+fn airbox_m000_constructs_across_shared_rim_edges() {
+    // Saved production member. The duct's rim and the lip's station form a
+    // ring of 40 authored edges shared by both leaves (each a border-of-both
+    // arc). Along rim edge 6 (and its mirror, edge 33) the lip face passes
+    // through the duct face: the leaves cross on part of the edge and touch
+    // on the rest, and the transversal arc between the two faces stalls
+    // 0.155 mm short of the switch point. Before the four-face shared-edge
+    // test the arc was dropped, no 1-cell flipped, and R6 refused (edge used
+    // 3x at the rim corner). The volume is the release sweep value
+    // (2026-11-21; inclusion-exclusion ratio_to_tau_area 0.058).
+    let tree = parse_fixture(&root().join("truck123d/tests/fixtures/airbox_m000.tree.json"))
+        .expect("recorded airbox member");
+    let result = realize_tree(&tree).expect("airbox m000 must construct");
+    let measured =
+        measure(result.assembled().expect("assembled member")).expect("measurable member");
+    let baseline = 2190683.462624345;
+    assert!(
+        (measured["faceted_volume"].as_f64().expect("volume") - baseline).abs() < baseline * 1e-9
+    );
+}
+
 /// The permitted m017 outcomes: construction (the target), or the stable R3
 /// incidence refusal with at most three once-only cells (ratcheted from nine
 /// when exact coincident-run ends became the default, 2026-11-20: the six
