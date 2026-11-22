@@ -3908,6 +3908,61 @@ fn trace_face_arcs(
                 })
             })
     };
+    // A CURVED host meets the partner's plane along its own edge E when E is
+    // shared with a neighbour G coplanar with the partner (a loft band whose
+    // end-station ring lies in another leaf's coplanar cap). The planar rule
+    // above cannot see it (since faces are planar only when their net is:
+    // net_on_plane, hypercar aero regressed without this); every host-uv
+    // point of the arc must lie on E's uv side, so a band crossing the plane
+    // elsewhere keeps its arc. `LOOK_NO_CURVED_OWN_EDGE=1` = off.
+    let curved_own = std::env::var_os("LOOK_NO_CURVED_OWN_EDGE").is_none();
+    let mut loop_uv_cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
+    let mut on_own_curved_edge =
+        |host: (usize, u32), partner: (usize, u32), uv: &[[f64; 2]]| -> bool {
+            if !curved_own || uv.len() < 2 {
+                return false;
+            }
+            let Some(neighbours) = face_neighbours.get(&host) else {
+                return false;
+            };
+            let Some(leaf) = leaves.get(host.0) else {
+                return false;
+            };
+            let faces = leaf.boundary().faces();
+            let Some(face) = faces.get(host.1 as usize) else {
+                return false;
+            };
+            let corners = loop_uv_cache
+                .entry(host)
+                .or_insert_with(|| authored_loop_uv(leaf, FaceRef::new(host.0, host.1)))
+                .clone();
+            let Some(corners) = corners else {
+                return false;
+            };
+            let loop_ = face.loop_();
+            if corners.len() != loop_.len() {
+                return false;
+            }
+            (0..loop_.len()).any(|i| {
+                let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
+                let shared_with_coplanar = neighbours.iter().any(|&g| {
+                    let g_loop = faces.get(g as usize).map(|f| f.loop_()).unwrap_or(&[]);
+                    let n = g_loop.len();
+                    (0..n).any(|k| {
+                        let (x, y) = (g_loop[k], g_loop[(k + 1) % n]);
+                        (x == a && y == b) || (x == b && y == a)
+                    }) && {
+                        let g = (host.0, g);
+                        coplanar_tags.contains(&(g.min(partner), g.max(partner)))
+                    }
+                });
+                shared_with_coplanar && {
+                    let (ua, ub) = (corners[i], corners[(i + 1) % loop_.len()]);
+                    uv.iter()
+                        .all(|p| point_segment_gap_uv(*p, ua, ub) <= 1.0e-6)
+                }
+            })
+        };
     // The partner's copy of an arc whose host copy is the host's own edge:
     // replaced by the coplanar imprint's exact chord when there is one.
     let mut replaceable: BTreeSet<((usize, u32), usize)> = BTreeSet::new();
@@ -3946,10 +4001,39 @@ fn trace_face_arcs(
             continue;
         }
         // Only the host's copy is its border; the partner's copy is a cut.
-        let own_left = on_own_edge(arc.pair.0, arc.pair.1);
-        let own_right = on_own_edge(arc.pair.1, arc.pair.0);
-        let drop_left = own_left || (own_right && covered(arc.pair.1, arc.pair.0));
-        let drop_right = own_right || (own_left && covered(arc.pair.0, arc.pair.1));
+        let (planar_left, planar_right) = (
+            on_own_edge(arc.pair.0, arc.pair.1),
+            on_own_edge(arc.pair.1, arc.pair.0),
+        );
+        // The curved rule only contributes to a FULL drop (both copies go:
+        // each is its face's own edge or covered by the imprint; hypercar
+        // aero's straight edge on band 0:25). A curved own copy whose partner
+        // copy survives is left to the edge-chord path, which also splits
+        // the edge-side face at the kept copy's points (dropping it alone
+        // left body's rear-station cells unpaired).
+        let (curved_left, curved_right) = (
+            on_own_curved_edge(arc.pair.0, arc.pair.1, &arc.left_points),
+            on_own_curved_edge(arc.pair.1, arc.pair.0, &arc.right_points),
+        );
+        let drops = |own_left: bool, own_right: bool| {
+            (
+                own_left || (own_right && covered(arc.pair.1, arc.pair.0)),
+                own_right || (own_left && covered(arc.pair.0, arc.pair.1)),
+            )
+        };
+        let (planar_drop_left, planar_drop_right) = drops(planar_left, planar_right);
+        let (curved_drop_left, curved_drop_right) =
+            drops(planar_left || curved_left, planar_right || curved_right);
+        let (drop_left, drop_right) = if curved_drop_left && curved_drop_right {
+            (true, true)
+        } else {
+            (planar_drop_left, planar_drop_right)
+        };
+        super::witness::event_if(
+            "cover",
+            "curved_own_edge_arc",
+            drop_left && drop_right && !(planar_drop_left && planar_drop_right),
+        ); // @witness(cover.curved_own_edge_arc)
         if drop_left && drop_right {
             super::witness::event("cover", "coplanar_edge_arc_dropped"); // @witness(cover.coplanar_edge_arc_dropped)
             arc_fate(ordinal, arc, "dropped:coplanar_own_edge");
