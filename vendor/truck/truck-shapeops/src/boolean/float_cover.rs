@@ -2144,10 +2144,16 @@ fn insert_cross_leaf_splits(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32
                 if !(d2 > 0.0) {
                     continue;
                 }
-                let t = ((model[0] - a[0]) * d[0] + (model[1] - a[1]) * d[1] + (model[2] - a[2]) * d[2]) / d2;
+                let t = ((model[0] - a[0]) * d[0]
+                    + (model[1] - a[1]) * d[1]
+                    + (model[2] - a[2]) * d[2])
+                    / d2;
                 let t = t.clamp(0.0, 1.0);
                 let q = [a[0] + t * d[0], a[1] + t * d[1], a[2] + t * d[2]];
-                let gap = ((q[0] - model[0]).powi(2) + (q[1] - model[1]).powi(2) + (q[2] - model[2]).powi(2)).sqrt();
+                let gap = ((q[0] - model[0]).powi(2)
+                    + (q[1] - model[1]).powi(2)
+                    + (q[2] - model[2]).powi(2))
+                .sqrt();
                 if best.is_none_or(|(g, _, _)| gap < g) {
                     best = Some((gap, k, t));
                 }
@@ -5270,9 +5276,14 @@ fn trace_face_arcs(
             // cells at R3). `LOOK_NO_SPIKE_ON_FACE_CHECK=1` = old.
             if std::env::var_os("LOOK_NO_SPIKE_ON_FACE_CHECK").is_none() {
                 let at = surface.subs(on_edge[0], on_edge[1]);
-                let miss = ((at.x - model[0]).powi(2) + (at.y - model[1]).powi(2) + (at.z - model[2]).powi(2)).sqrt();
+                let miss = ((at.x - model[0]).powi(2)
+                    + (at.y - model[1]).powi(2)
+                    + (at.z - model[2]).powi(2))
+                .sqrt();
                 // A real split point lies on the edge to rounding (S9a).
-                if !(miss <= 1.0e-6_f64.max(1.0e-9 * (model[0].abs() + model[1].abs() + model[2].abs()))) {
+                if !(miss
+                    <= 1.0e-6_f64.max(1.0e-9 * (model[0].abs() + model[1].abs() + model[2].abs())))
+                {
                     super::witness::event("cover", "border_spike_off_face_skipped"); // @witness(cover.border_spike_off_face_skipped)
                     continue;
                 }
@@ -8310,7 +8321,8 @@ fn insert_arc_t_junctions_with(
                     at += 1;
                 }
                 if hi > lo + 1 {
-                    super::witness::event("cover", "arc_t_junction_split_segment"); // @witness(cover.arc_t_junction_split_segment)
+                    super::witness::event("cover", "arc_t_junction_split_segment");
+                    // @witness(cover.arc_t_junction_split_segment)
                 }
                 arc.points.insert(at, uv);
                 arc.ids.insert(at, *id);

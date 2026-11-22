@@ -332,7 +332,10 @@ fn lathe_profile_volume(profile: &[LatheEdge]) -> Result<f64, Refusal> {
 
 /// The signed volume contribution of one spline profile edge: the exact
 /// segment-moment integral `pi * int r(u)^2 z'(u) du` over the whole edge.
-fn spline_edge_volume(points: &[[f64; 2]], tangents: Option<&[[f64; 2]; 2]>) -> Result<f64, Refusal> {
+fn spline_edge_volume(
+    points: &[[f64; 2]],
+    tangents: Option<&[[f64; 2]; 2]>,
+) -> Result<f64, Refusal> {
     let spans = spline_spans_t(points, tangents)?;
     let mut sum = 0.0;
     for span in &spans {
@@ -438,7 +441,11 @@ pub(crate) fn spline_spans_t(
             }
             cp[row] = c[row] / denom;
             for k in 0..2 {
-                let prev = if row == 0 { 0.0 } else { a[row] * dp[row - 1][k] };
+                let prev = if row == 0 {
+                    0.0
+                } else {
+                    a[row] * dp[row - 1][k]
+                };
                 dp[row][k] = (rhs[row][k] - prev) / denom;
             }
         }
@@ -5506,7 +5513,10 @@ pub(crate) fn screw_edge(
     let pt = |p: [f64; 3]| screw_point(p, origin, axis, lead, theta);
     let dir = |v: [f64; 3]| screw_dir(v, axis, theta);
     match edge {
-        ProfileEdge::Line { a, b } => ProfileEdge::Line { a: pt(*a), b: pt(*b) },
+        ProfileEdge::Line { a, b } => ProfileEdge::Line {
+            a: pt(*a),
+            b: pt(*b),
+        },
         ProfileEdge::Spline { points, net } => ProfileEdge::Spline {
             points: points.iter().map(|p| pt(*p)).collect(),
             net: net.as_ref().map(|net| {

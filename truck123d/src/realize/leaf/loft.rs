@@ -762,7 +762,9 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
         let worst = tris.iter().map(&quality).fold(f64::INFINITY, f64::min);
         if worst < CAP_CHART_MIN_SINE {
             let reclipped = maximin_earclip(&poly, &quality);
-            let better = reclipped.as_ref().map(|t| t.iter().map(&quality).fold(f64::INFINITY, f64::min));
+            let better = reclipped
+                .as_ref()
+                .map(|t| t.iter().map(&quality).fold(f64::INFINITY, f64::min));
             if std::env::var_os("LOOK_CAP_FOLD_TRACE").is_some() {
                 eprintln!(
                     "CAPFOLD ring_pts={} worst={worst:e} reclipped_worst={better:?}",
@@ -895,7 +897,8 @@ fn chart_quality(net: &RationalNet, e1: P3, e2: P3) -> f64 {
             let su = [dot([su.x, su.y, su.z], e1), dot([su.x, su.y, su.z], e2)];
             let sv = [dot([sv.x, sv.y, sv.z], e1), dot([sv.x, sv.y, sv.z], e2)];
             let jac = su[0] * sv[1] - su[1] * sv[0];
-            let lengths = (su[0] * su[0] + su[1] * su[1]).sqrt() * (sv[0] * sv[0] + sv[1] * sv[1]).sqrt();
+            let lengths =
+                (su[0] * su[0] + su[1] * su[1]).sqrt() * (sv[0] * sv[0] + sv[1] * sv[1]).sqrt();
             scale = scale.max(jac.abs());
             samples.push((jac, lengths));
         }
@@ -914,11 +917,7 @@ fn chart_quality(net: &RationalNet, e1: P3, e2: P3) -> f64 {
     // The chart's worst conditioning: the smallest |S_u x S_v| / |S_u||S_v|
     // over the samples, negative when the Jacobian changes sign (a fold).
     // Newton on a chart near 0 stalls (chassis cap 6:74: 1e-4 at the stall).
-    if pos && neg {
-        -1.0
-    } else {
-        min_sine
-    }
+    if pos && neg { -1.0 } else { min_sine }
 }
 
 /// The smallest chart-angle sine a cap ear's chart may reach before the cap
@@ -929,7 +928,10 @@ const CAP_CHART_MIN_SINE: f64 = 0.02;
 /// (convex, no other vertex inside) whose chart quality is largest. CCW ears
 /// in the plane, as earclip_balanced returns them. `None` when some step
 /// finds no admissible ear.
-fn maximin_earclip(poly: &[(f64, f64)], quality: impl Fn(&[usize; 3]) -> f64) -> Option<Vec<[usize; 3]>> {
+fn maximin_earclip(
+    poly: &[(f64, f64)],
+    quality: impl Fn(&[usize; 3]) -> f64,
+) -> Option<Vec<[usize; 3]>> {
     let n = poly.len();
     let area: f64 = (0..n)
         .map(|i| {
