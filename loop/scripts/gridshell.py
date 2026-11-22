@@ -59,6 +59,32 @@ def half(x, cy, cz, r, upper):
     return arcs + [{"kind": "line", "a": a, "b": b}]
 
 
+def mirror_rev(arc):
+    """Reflect an arc in y -> -y and reverse it (keeps the loop's orientation)."""
+    m = lambda p: [p[0], -p[1], p[2]]
+    net = dict(arc["net"])
+    net["control_points"] = [m(p) for p in reversed(net["control_points"])]
+    net["weights"] = list(reversed(net["weights"]))
+    return {"kind": "spline", "points": [m(p) for p in reversed(arc["points"])], "net": net}
+
+
+def half_lr(x, cy, cz, r, left):
+    """Vertical D-section. The left (-y) half is built from quarters 1, 2; the
+    right half is the left half MIRRORED in y (as hypercar's door mirrors
+    edges), so its points differ from the direct quarters by rounding."""
+    arcs = [quarter(x, cy, cz, r, k) for k in (1, 2)]
+    if not left:
+        arcs = [mirror_rev(arcs[1]), mirror_rev(arcs[0])]
+    a, c = arcs[-1]["points"][-1], arcs[0]["points"][0]
+    return arcs + [{"kind": "line", "a": a, "b": c}]
+
+
+def loft_lr(stations, left):
+    return {"part": {"solid": {"kind": "loft", "closed": False,
+                               "sections": [half_lr(*s, left) for s in stations]},
+                     "x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0}}
+
+
 def loft(stations):
     """stations: [(x, cy, cz, r)] -> loft part."""
     return {"part": {"solid": {"kind": "loft", "closed": False,
@@ -148,6 +174,51 @@ CASES["three_caps"] = (b("union", b("union", loft(outer), loft_half(halves, True
 CASES["caps_subtract"] = (b("subtract", loft([(0, 0, 0, R), (2 * L, 0, 0, R)]), loft_half(halves, True)),
                           minus(lofted([(0, 0, 0, R), (2 * L, 0, 0, R)]),
                                 (lofted(halves)[0] / 2, lofted(halves)[1] / 2)))
+
+# --- P0 expansion (docs/INCIDENCE_AUTHORITY_PLAN.md section 6) ----------------
+# Exact values only (the bins read the exact surface volume).
+def exact(v):
+    return (v, v)
+
+
+CYL = math.pi * R * R * L  # the outer loft, exactly
+# edge on the cylinder: the box edge y=R, z=0 lies ON the band (the y=R face is
+# tangent to it along that line)
+H = 20.0
+seg_yz = (H / 2 * math.sqrt(R * R - H * H) + R * R / 2 * math.asin(H / R))  # int_0^H sqrt(R^2-z^2)
+edge_box = box(20.0, 60.0, 0.0, R, 0.0, H)
+CASES["edge_on_cyl_int"] = (b("intersect", loft(outer), edge_box), exact(40.0 * seg_yz))
+CASES["edge_on_cyl_sub"] = (b("subtract", loft(outer), edge_box), exact(CYL - 40.0 * seg_yz))
+# near-coincident station planes: the inner tube's caps offset by d from the
+# outer's (d > 0: through hole, d < 0: closed cavity)
+for d in (1e-6, 1e-5, 1e-3, 1e-1):
+    for sgn, tag in ((1, "thru"), (-1, "cav")):
+        st = [(-sgn * d, 0.0, 0.0, 30.0), (L + sgn * d, 0.0, 0.0, 30.0)]
+        inner_len = L if sgn > 0 else L - 2 * d
+        CASES[f"cap_off_{tag}_{d:g}"] = (b("subtract", loft(outer), loft(st)),
+                                         exact(CYL - math.pi * 900.0 * inner_len))
+# partial overlap of two cylinders (lens), all three modes
+DY = 40.0
+lens = 2 * R * R * math.acos(DY / (2 * R)) - DY / 2 * math.sqrt(4 * R * R - DY * DY)
+side = [(0.0, DY, 0.0, R), (L, DY, 0.0, R)]
+CASES["lens_intersect"] = (b("intersect", loft(outer), loft(side)), exact(lens * L))
+CASES["lens_union"] = (b("union", loft(outer), loft(side)), exact(2 * CYL - lens * L))
+CASES["lens_subtract"] = (b("subtract", loft(outer), loft(side)), exact(CYL - lens * L))
+# a planar cut leaving a rim arc of more than 180 degrees
+HC = 20.0
+cap_seg = R * R * math.acos(HC / R) - HC * math.sqrt(R * R - HC * HC)
+cutter = box(-10.0, L + 10.0, -60.0, 60.0, HC, 60.0)
+CASES["arc_gt180_sub"] = (b("subtract", loft(outer), cutter), exact(CYL - cap_seg * L))
+CASES["arc_gt180_int"] = (b("intersect", loft(outer), cutter), exact(cap_seg * L))
+# three leaves on one curve: the circle x=L is both caps' rim and lies on the
+# third loft's band
+mid = [(L / 2, 0.0, 0.0, R), (3 * L / 2, 0.0, 0.0, R)]
+CASES["three_leaves"] = (b("union", b("union", loft(outer), loft(stack[2])), loft(mid)), exact(2 * CYL))
+# mirrored spline halves: left half union its mirror (coincident diameter
+# planes, opposite orientations)
+CASES["mirror_union"] = (b("union", loft_lr(outer, True), loft_lr(outer, False)), exact(CYL))
+CASES["mirror_sub_half"] = (b("subtract", loft(outer), loft_lr(outer, True)), exact(CYL / 2))
+
 # windows: a box through the body shell's wall at +y and its mirror at -y
 shell = b("subtract", loft(body_out), loft(body_in))
 win_p = box(20.0, 60.0, 30.0, 70.0, -15.0, 15.0)
@@ -160,6 +231,9 @@ RELATIONS = {
                         "equal"),
     "offset_mirror": (b("subtract", loft(outer), loft(inner_off)),
                       b("subtract", loft(outer), loft([(0.0, -15.0, 0.0, 30.0), (L, -15.0, 0.0, 30.0)])), "equal"),
+    # a mirrored half against its direct twin, each cut by the same box
+    "half_mirror": (b("intersect", loft_lr(outer, True), box(20.0, 60.0, -60.0, 0.0, -20.0, 20.0)),
+                    b("intersect", loft_lr(outer, False), box(20.0, 60.0, 0.0, 60.0, -20.0, 20.0)), "equal"),
 }
 
 # --- runner ---------------------------------------------------------------------
