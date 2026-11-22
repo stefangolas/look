@@ -349,7 +349,31 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
     }
     let scale_ = count as f64;
     let centroid = [sum[0] / scale_, sum[1] / scale_, sum[2] / scale_];
-    point_in_fragment(centroid, geometry.vertices(), geometry.loops()).then_some(centroid)
+    if point_in_fragment(centroid, geometry.vertices(), geometry.loops()) {
+        return Some(centroid);
+    }
+    // A non-convex fragment (a crescent or an L whose vertex centroid falls
+    // outside it: hypercar glazing fragment 1966 on face 1:748, isolated by
+    // blocked cells, had no sample and stayed undetermined): the centroid
+    // of an ear triangle of the outer loop that lies inside the fragment.
+    let n = outer.len();
+    for i in 0..n {
+        let (a, b, c) = (
+            geometry.vertices().get(outer[(i + n - 1) % n])?,
+            geometry.vertices().get(outer[i])?,
+            geometry.vertices().get(outer[(i + 1) % n])?,
+        );
+        let ear = [
+            (a[0] + b[0] + c[0]) / 3.0,
+            (a[1] + b[1] + c[1]) / 3.0,
+            (a[2] + b[2] + c[2]) / 3.0,
+        ];
+        if point_in_fragment(ear, geometry.vertices(), geometry.loops()) {
+            witness::event("r4", "fragment_sample_from_ear"); // @witness(r4.fragment_sample_from_ear)
+            return Some(ear);
+        }
+    }
+    None
 }
 
 /// The distance from `point` to the fragment's outer sub-loop, used to order

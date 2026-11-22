@@ -65,6 +65,23 @@ const BOUNDARY_BAND: f64 = 1.0e-9;
 /// the `Signatures` view R5 consumes unchanged.
 // @theorem T3
 pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Signatures, Cause> {
+    // The authored-cell on-surface test against the exact face surfaces is
+    // costly (~10x on large members); it runs only when the facet test's
+    // classification refuses (a curved host face is its corner quad to the
+    // facets, so an edge lying on it was missed: hypercar glazing/body).
+    let first = nary_classify_with(fragments, leaves, false);
+    if first.is_err() && std::env::var_os("LOOK_NO_EXACT_ON_SURFACE").is_none() {
+        crate::boolean::witness::event("r4", "exact_on_surface_retry"); // @witness(r4.exact_on_surface_retry)
+        return nary_classify_with(fragments, leaves, true);
+    }
+    first
+}
+
+fn nary_classify_with(
+    fragments: &Fragments,
+    leaves: &[LeafSolid],
+    exact_on_surface: bool,
+) -> Result<Signatures, Cause> {
     let leaf_count = leaves.len();
     let mut owners: Vec<usize> = Vec::with_capacity(fragments.len());
     for (index, fragment) in fragments.fragments().iter().enumerate() {
@@ -247,7 +264,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // crossing of that leaf no trace records (e.g. a cap rim on a coaxial
     // cylinder wall): that leaf's bit is not carried across it.
     let on_surface =
-        authored_cells_on_other_leaves(fragments, &owners, &adjacency, leaves, &facets);
+        authored_cells_on_other_leaves(fragments, &owners, &adjacency, leaves, &facets, exact_on_surface);
     // Further leaves a trace 1-cell also crosses: coincident copies of the
     // curve against those leaves were merged into it (R3
     // drop_coincident_runs / drop_duplicate_arcs), so crossing it crosses
@@ -629,8 +646,17 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let mut sides: Vec<FragmentSignature> = Vec::with_capacity(fragments.len());
     for (fragment, owner) in owners.iter().enumerate() {
         let mut bits: Vec<bool> = Vec::with_capacity(leaf_count);
-        for bit in &labels[fragment] {
+        for (bit_index, bit) in labels[fragment].iter().enumerate() {
             let Some(value) = *bit else {
+                if crate::boolean::diag::on("LOOK_UNDETERMINED_TRACE") {
+                    let geometry = fragments.fragments()[fragment].geometry();
+                    let sample = geometry.and_then(seed_float::fragment_sample_point);
+                    eprintln!(
+                        "UNDETERMINED fragment={fragment} owner={owner} bit={bit_index} face={:?} sample={sample:?} coincident={:?}",
+                        geometry.map(|g| (g.provenance().leaf(), g.provenance().face())),
+                        coincident_leaves(fragments, fragment, *owner, leaves, &facets)
+                    );
+                }
                 return Err(seed_uncertified(
                     fragment,
                     "T3 propagation left a side bit undetermined",
@@ -727,6 +753,7 @@ fn authored_cells_on_other_leaves(
     adjacency: &[Vec<GraphEdge>],
     leaves: &[LeafSolid],
     facets: &[FacetIndex],
+    exact_on_surface: bool,
 ) -> BTreeMap<(usize, u64, u64), Vec<usize>> {
     let mut wanted: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
     for (fragment, edges) in adjacency.iter().enumerate() {
@@ -738,6 +765,8 @@ fn authored_cells_on_other_leaves(
     }
     let mut found: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
     let mut tested: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
+    let exact = exact_on_surface;
+    let mut surfaces = SurfaceCache::default();
     for (fragment, owner) in owners.iter().enumerate() {
         let Some(geometry) = fragments.fragments()[fragment].geometry() else {
             continue;
@@ -770,10 +799,27 @@ fn authored_cells_on_other_leaves(
                     }
                     let index = &facets[other];
                     let boundary = leaf.boundary();
-                    if [a, b, mid]
+                    let near_facets = [a, b, mid]
                         .iter()
-                        .all(|point| index.any_near(boundary, *point, |_, _, _| true))
-                    {
+                        .all(|point| index.any_near(boundary, *point, |_, _, _| true));
+                    // The facets are the authored polygon loops: a curved
+                    // face (a loft band) is its corner quad there, millimetres
+                    // off the true surface, so a cell lying exactly on a
+                    // curved face of `other` was missed and its bit was not
+                    // blocked (hypercar glazing/body: R4 T3 cycle conflict
+                    // across that authored 1-cell). The exact face surfaces
+                    // decide when the facets do not.
+                    // `LOOK_NO_EXACT_ON_SURFACE=1` = facets only.
+                    let on = near_facets
+                        || (exact
+                            && [a, b, mid].iter().all(|point| {
+                                on_leaf_surface(other, leaf, *point, index.band, &mut surfaces)
+                            }));
+                    if on {
+                        if !near_facets {
+                            crate::boolean::witness::event("r4", "authored_cell_on_exact_surface");
+                            // @witness(r4.authored_cell_on_exact_surface)
+                        }
                         found.entry(key).or_default().push(other);
                     }
                 }
@@ -781,6 +827,105 @@ fn authored_cells_on_other_leaves(
         }
     }
     found
+}
+
+/// Exact face surfaces of other leaves, by (leaf, face) (`None`: no surface),
+/// each leaf's padded face boxes and enclosure (built once), and the answer
+/// per (leaf, point) (cells share their end points).
+#[derive(Default)]
+struct SurfaceCache {
+    surfaces: BTreeMap<
+        (usize, u32),
+        Option<truck_geometry::prelude::NurbsSurface<truck_base::cgmath64::Vector4>>,
+    >,
+    boxes: BTreeMap<usize, (Vec<[[f64; 3]; 2]>, [[f64; 3]; 2])>,
+    answers: BTreeMap<(usize, [u64; 3]), bool>,
+}
+
+/// Whether `point` lies on an exact face surface of `leaf` within `band`:
+/// candidate faces are those whose corner box, widened by a quarter of its
+/// size (a curved face bulges past its corners), contains the point; the
+/// nearest parameter must lie in the face's unit square.
+fn on_leaf_surface(
+    leaf_index: usize,
+    leaf: &LeafSolid,
+    point: Point,
+    band: f64,
+    cache: &mut SurfaceCache,
+) -> bool {
+    use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
+    let key = (leaf_index, point.map(f64::to_bits));
+    if let Some(answer) = cache.answers.get(&key) {
+        return *answer;
+    }
+    let (boxes, enclosure) = cache.boxes.entry(leaf_index).or_insert_with(|| {
+        let boundary = leaf.boundary();
+        let vertices = boundary.vertices();
+        let mut all = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        let boxes = boundary
+            .faces()
+            .iter()
+            .map(|face| {
+                let mut lo = [f64::INFINITY; 3];
+                let mut hi = [f64::NEG_INFINITY; 3];
+                for &v in face.loop_() {
+                    let Some(p) = vertices.get(v) else { continue };
+                    for axis in 0..3 {
+                        lo[axis] = lo[axis].min(p[axis]);
+                        hi[axis] = hi[axis].max(p[axis]);
+                    }
+                }
+                // A curved face bulges past its corners: pad by a quarter of
+                // its size.
+                let size = (0..3).map(|axis| hi[axis] - lo[axis]).fold(0.0, f64::max);
+                let pad = 0.25 * size + band;
+                for axis in 0..3 {
+                    lo[axis] -= pad;
+                    hi[axis] += pad;
+                    all[0][axis] = all[0][axis].min(lo[axis]);
+                    all[1][axis] = all[1][axis].max(hi[axis]);
+                }
+                [lo, hi]
+            })
+            .collect();
+        (boxes, all)
+    });
+    let inside = |b: &[[f64; 3]; 2]| (0..3).all(|axis| point[axis] >= b[0][axis] && point[axis] <= b[1][axis]);
+    let mut answer = false;
+    if inside(enclosure) {
+        let candidates: Vec<usize> = boxes
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| inside(b))
+            .map(|(i, _)| i)
+            .collect();
+        for face_index in candidates {
+            let face_key = (leaf_index, face_index as u32);
+            let surface = cache.surfaces.entry(face_key).or_insert_with(|| {
+                super::float_cover::face_surface(leaf, super::nary::FaceRef::new(face_key.0, face_key.1))
+                    .ok()
+                    .map(|converted| converted.surface)
+            });
+            let Some(surface) = surface.as_ref() else {
+                continue;
+            };
+            let target = Point3::new(point[0], point[1], point[2]);
+            let Some((u, v)) = surface.search_nearest_parameter(target, None, 30) else {
+                continue;
+            };
+            if !(-1.0e-9..=1.0 + 1.0e-9).contains(&u) || !(-1.0e-9..=1.0 + 1.0e-9).contains(&v) {
+                continue;
+            }
+            let q = surface.subs(u, v);
+            let d = ((q.x - point[0]).powi(2) + (q.y - point[1]).powi(2) + (q.z - point[2]).powi(2)).sqrt();
+            if d <= band {
+                answer = true;
+                break;
+            }
+        }
+    }
+    cache.answers.insert(key, answer);
+    answer
 }
 
 /// Fills each undecided bit of a fragment that lies flat on that leaf with a
