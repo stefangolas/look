@@ -2686,6 +2686,33 @@ def _split_edge(edge, t):
     return head, tail
 
 
+def _slab_cover_ring(contours):
+    """A rectangle (four recorded line edges) in the contours' common plane
+    covering all of them with a margin, oriented like the first contour (so
+    its prism sweeps the same slab). ``None`` when the contours are not
+    coplanar."""
+    plane = _contour_plane(contours[0])
+    if plane is None:
+        return None
+    n, d = plane
+    for ring in contours[1:]:
+        other = _contour_plane(ring)
+        if other is None or abs(abs(_vdot(n, other[0])) - 1.0) > 1e-9 or abs(abs(other[1]) - abs(d)) > 1e-9 * (1.0 + abs(d)):
+            return None
+    pts = [p for ring in contours for p in _contour_samples(ring)]
+    if not pts:
+        return None
+    origin = tuple(n[i] * d for i in range(3))
+    frame = _Plane2D(origin, n)
+    q = [frame.to2(p) for p in pts]
+    xs, ys = [a for a, _ in q], [b for _, b in q]
+    span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
+    m = 0.25 * span
+    lo, hi = (min(xs) - m, min(ys) - m), (max(xs) + m, max(ys) + m)
+    corners = [frame.to3(c) for c in ((lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1]))]
+    return [_edge3(Line(corners[k], corners[(k + 1) % 4])) for k in range(4)]
+
+
 def _contours_disjoint(a, b):
     """Two contours of one plane bound disjoint regions: exact for two recorded
     circles (centre distance beyond the radius sum); otherwise neither ring
@@ -3807,19 +3834,35 @@ class _PrismBoolean(_Part):
         frame = _part_frame(self)
         folds = self._folded + [(self._mode, self._contours)]
         node = None
-        for mode, contours in folds:
-            for ring in contours:
+        for fold_index, (mode, contours) in enumerate(folds):
+            # A first-fold UNION of same-slab prisms is recorded as
+            # (U P_i') & S: each P_i' swept through and past the slab, S one
+            # slab prism covering them all. Exact (the union lies inside the
+            # slab and inside S's region), and no two operands share a cap
+            # plane (a coincident-cap n-ary union otherwise: the
+            # suspension_front rocker plate's lobes and arms).
+            slab_union = fold_index == 0 and mode == "union" and len(contours) > 1
+            for ring_index, ring in enumerate(contours):
                 # Each operand is the extruded planar section recorded as the
                 # landed `section_prism` carrier (the exact boundary ring swept
                 # along its plane normal). The kernel extracts the outer prism's
                 # patch 2-cycle from the same landed prism/loft machinery.
+                # A SUBTRACT tool is swept through the whole slab and past it
+                # (both ways, three times the amount): A - B is unchanged
+                # because A lies inside the slab, and the tool no longer
+                # shares A's two cap planes (a coincident-cap boolean per hole
+                # otherwise: suspension_front's bolt-hole plates).
+                tool = (node is not None and mode == "subtract") or slab_union
                 part = _Part(
                     {
                         "kind": "section_prism",
                         "profile": [_edge3(edge) for edge in ring],
                         "holes": [],
-                        "amount": self._amount,
-                        "both": self._both,
+                        # Staggered per operand, so no two extended
+                        # operands share a cap plane either.
+                        "amount": (3.0 + 0.25 * ring_index) * abs(self._amount)
+                        if tool else self._amount,
+                        "both": True if tool else self._both,
                     }
                 )
                 if frame is not None:
@@ -3831,6 +3874,22 @@ class _PrismBoolean(_Part):
                     node = {
                         "boolean": {"mode": mode, "a": node, "b": operand}
                     }
+            if slab_union:
+                slab = _slab_cover_ring(contours)
+                if slab is None:
+                    _refuse("a planar-region union whose contours are not coplanar is not a kernel-engine row")
+                part = _Part(
+                    {
+                        "kind": "section_prism",
+                        "profile": slab,
+                        "holes": [],
+                        "amount": self._amount,
+                        "both": self._both,
+                    }
+                )
+                if frame is not None:
+                    part = _apply_frame_to_part(part, frame)
+                node = {"boolean": {"mode": "intersect", "a": node, "b": part._node()}}
         return node
 
     def _copy(self):
@@ -5240,9 +5299,17 @@ def _extrude_multi_contour(contours, amount, both):
     # authors at most one hole (the matched cap strip), and the boolean of
     # the operand prisms is the same solid exactly (suspension_front's
     # four-bolt plates).
-    if len(contours) > 2 or (len(contours) >= 2 and not all(
+    # A single hole keeps the landed annulus section only when its ring
+    # matches the outer ring's structure (the R1 cap strip pairs the rings
+    # point for point: circle in circle, or the same edge kinds in order);
+    # any other one-hole section (suspension_front's 18-gon knurl minus a
+    # circle) takes the same exact prism BooleanOp.
+    def matched(outer, hole):
+        return [e.kind for e in outer] == [e.kind for e in hole]
+
+    if len(contours) > 2 or (len(contours) >= 2 and (not all(
         _contour_encloses(contours[0], ring) for ring in contours[1:]
-    )):
+    ) or not matched(contours[0], contours[1]))):
         part = _PrismBoolean(
             [list(ring) for ring in contours], "subtract", _num(amount), both
         )
