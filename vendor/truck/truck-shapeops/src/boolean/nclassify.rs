@@ -110,8 +110,52 @@ fn nary_classify_with(
     }
 
     let (adjacency, authored_edges, trace_edges, unpaired_cells) = fragment_graph(fragments);
+    // A trace cell without a single partner but with a partner SET (the
+    // `also` mask: coincident copies against further leaves merged into it)
+    // is not partnerless: crossing it flips every leaf of the set (T3 below
+    // reads `also_flips`). Hypercar body: the end-station rim curve lies on
+    // leaves 0 and 1 (coplanar caps) and is traced on leaf 14 against both.
+    let also_cells: BTreeSet<(u64, u64)> =
+        if std::env::var_os("LOOK_NO_PARTNER_SET_CHECK").is_some() {
+            BTreeSet::new()
+        } else {
+            fragments
+                .fragments()
+                .iter()
+                .filter_map(|fragment| fragment.geometry())
+                .flat_map(|geometry| {
+                    geometry
+                        .edges()
+                        .into_iter()
+                        .zip(
+                            geometry
+                                .edge_also()
+                                .iter()
+                                .copied()
+                                .chain(std::iter::repeat(0)),
+                        )
+                        .filter(|(_, mask)| *mask != 0)
+                        .map(|((a, b), _)| (a.min(b), a.max(b)))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+    let checked: Vec<Vec<GraphEdge>> = adjacency
+        .iter()
+        .map(|edges| {
+            edges
+                .iter()
+                .copied()
+                .filter(|&(_, kind, cell, partner)| {
+                    !(kind == EdgeKind::Trace
+                        && partner.is_none()
+                        && also_cells.contains(&(cell.0.min(cell.1), cell.0.max(cell.1))))
+                })
+                .collect()
+        })
+        .collect();
     if leaf_count > 2 {
-        if let Some((fragment, detail)) = partnerless_trace_refusal(&adjacency) {
+        if let Some((fragment, detail)) = partnerless_trace_refusal(&checked) {
             // LOOK_PARTNERLESS_TRACE (diagnostic): the fragment, its face and
             // every boundary 1-cell with its source and partner.
             if super::diag::on("LOOK_PARTNERLESS_TRACE") {
@@ -567,7 +611,10 @@ fn nary_classify_with(
         // of their decided neighbours, each contributing the value its
         // adjacency implies (flipped across a trace 1-cell of that leaf); the
         // majority is taken, rounds repeat until nothing changes. A vote is
-        // order-free, unlike first-come propagation.
+        // order-free, unlike first-come propagation. Counted from the labels:
+        // a fragment with no sample point (a 3-edge sliver) is skipped by the
+        // rays without being counted (hypercar body 1:713 fragment 3258).
+        undecided = undecided.max(labels.iter().flatten().filter(|bit| bit.is_none()).count());
         if undecided > 0 {
             loop {
                 let mut assigned: Vec<(usize, usize, bool)> = Vec::new();
@@ -614,7 +661,75 @@ fn nary_classify_with(
             // below; it is not a conflict.
             undecided = fill_coincident_bits(&mut labels, fragments, &owners, leaves, &facets);
         }
+        // A fragment with no sample point (a 3-edge sliver) cannot be tested
+        // for coincidence itself: it lies flat on leaf `b` when every neighbour
+        // does, and takes the same per-side placeholder (hypercar body 1:713
+        // fragment 3258 between leaf-0-coplanar fragments).
+        // `LOOK_NO_SLIVER_COINCIDENT=1` = off.
+        if undecided > 0 && std::env::var_os("LOOK_NO_SLIVER_COINCIDENT").is_none() {
+            for fragment in 0..labels.len() {
+                let sampled = fragments.fragments()[fragment]
+                    .geometry()
+                    .and_then(seed_float::fragment_sample_point)
+                    .is_some();
+                if sampled {
+                    continue;
+                }
+                let neighbours: Vec<usize> = adjacency
+                    .get(fragment)
+                    .into_iter()
+                    .flatten()
+                    .map(|&(neighbor, _, _, _)| neighbor)
+                    .collect();
+                if neighbours.is_empty() {
+                    continue;
+                }
+                for bit in 0..leaf_count {
+                    if labels[fragment][bit].is_none()
+                        && neighbours.iter().all(|n| coincident_of[*n].contains(&bit))
+                    {
+                        labels[fragment][bit] = Some(false);
+                        crate::boolean::witness::event("r4", "sliver_coincident_inherited");
+                        // @witness(r4.sliver_coincident_inherited)
+                    }
+                }
+            }
+            undecided = labels.iter().flatten().filter(|bit| bit.is_none()).count();
+        }
         if undecided > 0 {
+            if super::diag::on("LOOK_UNDECIDED_BITS") {
+                for (fragment, row) in labels.iter().enumerate() {
+                    for (bit, value) in row.iter().enumerate() {
+                        if value.is_some() {
+                            continue;
+                        }
+                        let geometry = fragments.fragments()[fragment].geometry();
+                        let face = geometry.map(|g| (g.provenance().leaf(), g.provenance().face()));
+                        let sample = geometry.and_then(seed_float::fragment_sample_point);
+                        let near = sample.and_then(|p| {
+                            super::geomap::fan_distance_within(p, &leaves[bit], 1.0e3)
+                        });
+                        let neighbours: Vec<String> = adjacency
+                            .get(fragment)
+                            .into_iter()
+                            .flatten()
+                            .map(|&(n, kind, cell, partner)| {
+                                format!(
+                                    "{n}:{kind:?}:{partner:?}:{:?}:blocked={}:flip={:?}:own={}",
+                                    labels[n].get(bit).copied().flatten(),
+                                    blocked(owners[n], kind, cell, bit),
+                                    trace_flip(kind, partner, owners[n], leaf_count),
+                                    owners[n]
+                                )
+                            })
+                            .collect();
+                        eprintln!(
+                            "UNDECIDED fragment={fragment} face={face:?} bit={bit} sample={sample:?} dist={near:?} loop_edges={} neighbours={neighbours:?}",
+                            geometry.map_or(0, |g| g.edges().len())
+                        );
+                    }
+                }
+            }
             return Err(parity(
                 first,
                 second,
@@ -1261,7 +1376,7 @@ fn exact_coincident_leaves(
             continue;
         }
         let boundary = leaf.boundary();
-        for face in boundary.faces() {
+        for (face_index, face) in boundary.faces().iter().enumerate() {
             let Some(points) = face_points(boundary, face.loop_()) else {
                 continue;
             };
@@ -1286,11 +1401,27 @@ fn exact_coincident_leaves(
             if norm(cross(normal, own_normal)) > COINCIDENT_SINE {
                 continue;
             }
-            if !points.iter().all(|&p| on_plane(p)) {
+            if !points.iter().all(|&p| on_plane(p))
+                || !super::support_audit::net_on_plane(
+                    leaves,
+                    (other, face_index as u32),
+                    normal,
+                    dot(normal, points[0]),
+                )
+            {
                 continue;
             }
             decided.insert(other);
-            if inside(&points) {
+            // A face with a curved side is its net, not its corner polygon:
+            // between the chord and a concave rim the polygon test says
+            // inside where the face is not (hypercar body: annulus fragment
+            // 0:704 called coincident with leaf 1's cap; audit 2026-11-22 #2).
+            let inside_face =
+                match curved_net_inside(leaves, (other, face_index as u32), sample, slack) {
+                    Some(answer) => answer,
+                    None => inside(&points),
+                };
+            if inside_face {
                 found.push((other, dot(normal, own_normal) > 0.0));
                 break;
             }
@@ -1298,6 +1429,59 @@ fn exact_coincident_leaves(
     }
     crate::boolean::witness::event_if("r4", "coincident_exact", !found.is_empty()); // @witness(r4.coincident_exact)
     Some((found, decided))
+}
+
+/// Whether `sample` lies on the face `(leaf, face)` read from its net, when
+/// the face has a net with a curved side (`None` otherwise: the corner
+/// polygon is exact). The nearest chart parameter must fall inside the net's
+/// uv loop, and the surface point within `slack` (+ 1e-9 of scale).
+/// `LOOK_POLYGON_COINCIDENT=1` = corner polygon always.
+fn curved_net_inside(
+    leaves: &[LeafSolid],
+    key: (usize, u32),
+    sample: Point,
+    slack: f64,
+) -> Option<bool> {
+    use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
+    if std::env::var_os("LOOK_POLYGON_COINCIDENT").is_some() {
+        return None;
+    }
+    let leaf = leaves.get(key.0)?;
+    let face = leaf.boundary().faces().get(key.1 as usize)?;
+    let net = face.net()?;
+    let loop_ = face.loop_();
+    let curved = (0..loop_.len()).any(|i| {
+        let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
+        super::plane_overlay::side_is_straight(leaves, key, face, a.min(b), a.max(b)) == Some(false)
+    });
+    if !curved {
+        return None;
+    }
+    let uvs = net.loop_uv().to_vec();
+    let surface = super::float_cover::face_surface(leaf, super::nary::FaceRef::new(key.0, key.1))
+        .ok()?
+        .surface;
+    let target = Point3::new(sample[0], sample[1], sample[2]);
+    let (u, v) = surface.search_nearest_parameter(target, None, 40)?;
+    let q = surface.subs(u, v);
+    let scale = 1.0 + sample.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    let gap =
+        ((q.x - sample[0]).powi(2) + (q.y - sample[1]).powi(2) + (q.z - sample[2]).powi(2)).sqrt();
+    if gap > slack + 1.0e-9 * scale {
+        return Some(false);
+    }
+    // even-odd in the chart's uv loop (straight uv sides)
+    let mut inside = false;
+    for i in 0..uvs.len() {
+        let (a, b) = (uvs[i], uvs[(i + 1) % uvs.len()]);
+        if (a[1] > v) != (b[1] > v) {
+            let x = a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if x > u {
+                inside = !inside;
+            }
+        }
+    }
+    Some(inside)
 }
 
 /// The previous sampled rule (LOOK_SAMPLED_COINCIDENT, and the fallback for

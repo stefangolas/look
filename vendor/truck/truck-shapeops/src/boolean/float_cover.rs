@@ -8208,8 +8208,22 @@ fn insert_arc_t_junctions_with(
     let mut inserts: Vec<((u64, u64), f64, u64, [f64; 3])> = Vec::new();
     let mut insert_keys: std::collections::HashSet<((u64, u64), u64)> =
         std::collections::HashSet::new();
+    // A border spike (arc ordinal 0x00d0_0000 and up at its tip) is an
+    // artificial segment that only splits a border; a point inserted into it
+    // turns it into a partnerless trace 1-cell (hypercar body leaf 14: seed
+    // 0x4cc, 2.2e-6 mm from the spiked 0xf5f, was inserted into its spike).
+    let is_spike_arc = |arc: &FaceArc| {
+        arc.ids.last().is_some_and(|&id| {
+            (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id)
+                && ((id >> 24) & 0x00ff_ffff) >= 0x00d0_0000
+        })
+    };
+    let spikes_closed = std::env::var_os("LOOK_TJ_INTO_SPIKES").is_none();
     for arcs in out.values() {
         for (hit_index, hit) in arcs.iter().enumerate() {
+            if spikes_closed && is_spike_arc(hit) {
+                continue;
+            }
             for (other_index, other) in arcs.iter().enumerate() {
                 if other_index == hit_index {
                     continue;
@@ -8796,6 +8810,29 @@ fn coplanar_imprint(
                         && !plan.boundary_side(guest, ring[i], ring[(i + 1) % ring.len()])
                     {
                         continue;
+                    }
+                }
+                // A CURVED guest side is not its chord: the footprint is left
+                // to the marched trace, whose two copies are one curve with
+                // shared ids (audit 2026-11-22 #1: the chord replaced the
+                // cap's copy of the inner rim, hypercar body/glazing R6).
+                // `LOOK_IMPRINT_CURVED_CHORD=1` = old.
+                {
+                    let ring = leaves[guest.0].boundary().faces()[guest.1 as usize].loop_();
+                    let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                    let face = &leaves[guest.0].boundary().faces()[guest.1 as usize];
+                    if std::env::var_os("LOOK_IMPRINT_CURVED_CHORD").is_none()
+                        && super::plane_overlay::side_is_straight(
+                            leaves,
+                            guest,
+                            face,
+                            a.min(b),
+                            a.max(b),
+                        ) != Some(true)
+                    {
+                        super::witness::event("cover", "imprint_curved_side_left_to_trace"); // @witness(cover.imprint_curved_side_left_to_trace)
+                        unresolved = true;
+                        break;
                     }
                 }
                 let (s0, s1) = (g[i], g[(i + 1) % g.len()]);
