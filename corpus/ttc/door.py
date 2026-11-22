@@ -2658,6 +2658,49 @@ def _certified_bbox_carrier(bbox):
     return occ.Box(length, width, height).transform_geometry(matrix)
 
 
+def _ring_order(records):
+    """Recorded line/spline edge rows chained into one boundary ring: each
+    next row starts (or, reversed, ends) exactly where the ring stands. A
+    face assembled as a half plus its mirror lists both halves in the same
+    direction (interior: the floor tub and the bulkhead), and the kernel
+    chains only consecutive rows. Points are reversed, never moved; a set
+    that does not chain exactly is returned unchanged (the kernel's own
+    ring check then answers)."""
+    def ends(row):
+        if row["kind"] == "line":
+            return row["a"], row["b"]
+        return row["points"][0], row["points"][-1]
+
+    def reverse(row):
+        out = dict(row)
+        if row["kind"] == "line":
+            out["a"], out["b"] = row["b"], row["a"]
+        else:
+            out["points"] = list(reversed(row["points"]))
+            out.pop("net", None)  # a net is directional; the samples define it
+        return out
+
+    if not records or any(r["kind"] not in ("line", "spline") for r in records):
+        return records
+    remaining = list(records[1:])
+    ring = [records[0]]
+    while remaining:
+        at = ends(ring[-1])[1]
+        for k, row in enumerate(remaining):
+            a, b = ends(row)
+            if a == at:
+                ring.append(remaining.pop(k))
+                break
+            if b == at:
+                ring.append(reverse(remaining.pop(k)))
+                break
+        else:
+            return records
+    if ends(ring[-1])[1] != ends(ring[0])[0]:
+        return records
+    return ring
+
+
 def _mirrored_extrusion_pair(a, b):
     """``extrude(f, -d) + extrude(f, d)`` is exactly ``extrude(f, d,
     both=True)``: one profile swept both ways from its plane (aero splitter
@@ -4276,11 +4319,55 @@ def _lagrange_end_slope(pts, params, first):
     return out
 
 
+_PERIODIC = "periodic"
+
+
+def _cyclic_slopes(pts, params):
+    """The slopes of the PERIODIC C2 cubic through the samples (``pts`` closed:
+    last == first; chord-length parameters including the wrap chord): the
+    cyclic tridiagonal C2 system, solved by Gaussian elimination with partial
+    pivoting per component (one dense m x m system, m = sample count)."""
+    m = len(pts) - 1
+    if m < 3:
+        _refuse("DegenerateSweepPath: a periodic path needs at least three samples")
+    h = [params[i + 1] - params[i] for i in range(m)]
+    delta = [[(pts[i + 1][c] - pts[i][c]) / h[i] for c in range(3)] for i in range(m)]
+    rows = []
+    for i in range(m):
+        hp, hi = h[(i - 1) % m], h[i]
+        row = [0.0] * m
+        row[(i - 1) % m] += hi
+        row[i] += 2.0 * (hp + hi)
+        row[(i + 1) % m] += hp
+        rhs = [3.0 * (hi * delta[(i - 1) % m][c] + hp * delta[i][c]) for c in range(3)]
+        rows.append(row + rhs)
+    for col in range(m):
+        pivot = max(range(col, m), key=lambda r: abs(rows[r][col]))
+        if rows[pivot][col] == 0.0:
+            _refuse("DegenerateSweepPath: the periodic interpolation system is singular")
+        rows[col], rows[pivot] = rows[pivot], rows[col]
+        for r in range(col + 1, m):
+            f = rows[r][col] / rows[col][col]
+            if f != 0.0:
+                for k in range(col, m + 3):
+                    rows[r][k] -= f * rows[col][k]
+    x = [[0.0, 0.0, 0.0] for _ in range(m)]
+    for r in range(m - 1, -1, -1):
+        for c in range(3):
+            acc = rows[r][m + c]
+            for k in range(r + 1, m):
+                acc -= rows[r][k] * x[k][c]
+            x[r][c] = acc / rows[r][r]
+    return x + [list(x[0])]
+
+
 def _clamped_slopes(pts, params, end_tangents=None):
     """The clamped cubic slopes at every station: the interior slopes solve
     the C2 tridiagonal system, the end slopes are the Lagrange end slopes (the
     landed Lagrange interpolant) or the recorded end tangents (the landed
     Hermite interpolant)."""
+    if end_tangents == _PERIODIC:
+        return _cyclic_slopes(pts, params)
     n = len(pts)
     slopes = [[0.0, 0.0, 0.0] for _ in range(n)]
     if end_tangents is None:
@@ -4354,7 +4441,7 @@ def _path_spans(pts, end_tangents=None):
     for i in range(1, n):
         if not (params[i] > params[i - 1]):
             _refuse("DegenerateSweepPath: a repeated path station has no direction")
-    if n == 2:
+    if n == 2 and end_tangents != _PERIODIC:
         if end_tangents is not None:
             h = params[1] - params[0]
             span = [
@@ -4446,7 +4533,7 @@ def _path_directions(pts, end_tangents=None):
     n = len(pts)
     spans, params = _path_spans(pts, end_tangents)
     total = params[-1]
-    if n == 2:
+    if n == 2 and end_tangents != _PERIODIC:
         return [_span_slope(spans[0], 0.0)] * 2
     if n == 3 and end_tangents is None:
         return [_span_slope(spans[0], params[i] / total) for i in range(n)]
@@ -4492,6 +4579,24 @@ def _spline_interpolation(edge):
             continue
         if key == "periodic" and not value:
             continue
+        if key == "periodic" and value:
+            # The periodic interpolant (OCC GeomAPI_Interpolate periodic):
+            # the cyclic C2 cubic with chord-length parameters including
+            # the wrap chord. The samples are closed by repeating the
+            # first; every span, the wrap span included, is exact.
+            if tangents is not None or len(options) > 1:
+                _refuse(
+                    "a spline interpolation option is not answered exactly by "
+                    "a landed interpolant: periodic with tangents",
+                    code="E_UNSUPPORTED_ENVELOPE",
+                    verb="spline",
+                    carrier="path_spline",
+                    phase="authoring",
+                )
+            points = [point.to_tuple() for point in edge.points]
+            if points[0] != points[-1]:
+                points.append(points[0])
+            return points, _PERIODIC
         _refuse(
             "a spline interpolation option is not answered exactly by a "
             "landed interpolant: " + key,
@@ -4533,7 +4638,7 @@ def _section_loop(section):
     if len(loop) == 1 and loop[0].kind in ("circle", "ellipse"):
         return loop
     for edge in loop:
-        if edge.kind != "line":
+        if edge.kind not in ("line", "arc"):
             _refuse("a spline-trimmed section boundary is not a kernel-engine row")
     if len(loop) < 3:
         _refuse("a section needs a closed boundary with at least three edges")
@@ -4823,7 +4928,7 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
         return _Part(
             {
                 "kind": "prism",
-                "profile": [_edge3(edge) for edge in shape.edges],
+                "profile": _ring_order([_edge3(edge) for edge in shape.edges]),
                 "amount": _num(amount),
                 "both": bool(both),
             }
@@ -4911,6 +5016,17 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     reference = _section_reference(loop, _vnormalize(directions[0]))
     frames = _transport_frames(stations, directions, reference)
     sections = [_place_loop(loop, frames[0], frame) for frame in frames]
+    if edge.kind == "spline" and stations[0] == stations[-1]:
+        # A periodic path: parallel transport around the closed curve must
+        # return to its first frame (zero holonomy, e.g. a planar rim);
+        # then the last section IS the first (exact seam identity) and the
+        # row is the loop-closing loft chain (the R1 loft drops the repeated
+        # station and adds the wrap band). A twisted return refuses typed.
+        (_o0, x0, _y0, z0), (_o1, x1, _y1, z1) = frames[0], frames[-1]
+        if _vlen(_vsub(x0, x1)) > 1.0e-9 or _vlen(_vsub(z0, z1)) > 1.0e-9:
+            _refuse("a closed sweep whose transported frame does not return is not a kernel-engine row")
+        sections[-1] = sections[0]
+        closed = True
     return _loft_row(sections, closed)
 
 

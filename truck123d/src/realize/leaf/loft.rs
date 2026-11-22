@@ -561,7 +561,23 @@ fn station_rings(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Ring>, Cause> {
 }
 
 /// The authored `K` for a loft.
+/// The distinct stations of a loft chain: a CLOSED chain recorded as
+/// loop-closing (its last section exactly its first: the door's periodic
+/// sweep, the halo convention) drops the repeated station, since the closed
+/// loft adds the wrap band itself and a repeated station is a zero-length
+/// band (interior steering rim: "stations 40 and 0 have coincident
+/// centroids").
+fn distinct_stations(sections: &[Vec<ProfileEdge>], closed: bool) -> &[Vec<ProfileEdge>] {
+    match sections {
+        [first, .., last] if closed && sections.len() > 3 && first == last => {
+            &sections[..sections.len() - 1]
+        }
+        _ => sections,
+    }
+}
+
 fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<LeafBuilt, Cause> {
+    let sections = distinct_stations(sections, closed);
     let (rings, reconciliation) = reconciled_rings(sections, closed, reconcile)?;
     let n = rings.len();
     let m = rings[0].pts.len();
@@ -1121,6 +1137,7 @@ fn make_probes(rings: &[Ring], centroids: &[P3], closed: bool) -> Vec<P3> {
 /// interpolated ring in its own plane. For an open loft a point projected
 /// outside the chain parameter range is outside the solid.
 fn membership(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool, p: P3) -> Option<bool> {
+    let sections = distinct_stations(sections, closed);
     let (rings, _) = reconciled_rings(sections, closed, reconcile).ok()?;
     let n = rings.len();
     let m = rings[0].pts.len();
