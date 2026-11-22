@@ -5263,6 +5263,20 @@ fn trace_face_arcs(
                 continue;
             }
             let on_edge = [uv_a[0] + t * dx, uv_a[1] + t * dy];
+            // The spike's edge point must BE the split point on this face:
+            // a point that projects onto this face's copy of the edge from
+            // far away is not on it (glazing: edge-chord arc 76's points
+            // landed 72 mm off on face 1:314's u = 1 side, ~1000 off-surface
+            // cells at R3). `LOOK_NO_SPIKE_ON_FACE_CHECK=1` = old.
+            if std::env::var_os("LOOK_NO_SPIKE_ON_FACE_CHECK").is_none() {
+                let at = surface.subs(on_edge[0], on_edge[1]);
+                let miss = ((at.x - model[0]).powi(2) + (at.y - model[1]).powi(2) + (at.z - model[2]).powi(2)).sqrt();
+                // A real split point lies on the edge to rounding (S9a).
+                if !(miss <= 1.0e-6_f64.max(1.0e-9 * (model[0].abs() + model[1].abs() + model[2].abs()))) {
+                    super::witness::event("cover", "border_spike_off_face_skipped"); // @witness(cover.border_spike_off_face_skipped)
+                    continue;
+                }
+            }
             let centroid = {
                 let n = loop_uv.len().max(1) as f64;
                 [
