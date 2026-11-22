@@ -117,7 +117,31 @@ pub(super) fn face_plane(
     }) {
         return None;
     }
+    if !net_on_plane(leaves, face, normal, offset) {
+        return None;
+    }
     Some((normal, offset))
+}
+
+/// Whether a face's own net (if it has one) lies in the plane `n . p = d`
+/// (`n` unit), every control point within `1e-9` of the coordinate scale.
+/// A face is planar only when its SURFACE is: four coplanar corners do not
+/// make a ruled band over a curve flat (a translated loft station gives a
+/// cylinder with exactly coplanar corners). By the convex-hull property,
+/// coplanar controls imply a planar surface. A face without a net is its
+/// polygon (true).
+pub(super) fn net_on_plane(leaves: &[LeafSolid], face: (usize, u32), n: [f64; 3], d: f64) -> bool {
+    let Some(net) = leaves
+        .get(face.0)
+        .and_then(|leaf| leaf.boundary().faces().get(face.1 as usize))
+        .and_then(|authored| authored.net())
+    else {
+        return true;
+    };
+    net.points().iter().all(|p| {
+        let scale = 1.0 + p[0].abs().max(p[1].abs()).max(p[2].abs()).max(d.abs());
+        (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d).abs() <= 1.0e-9 * scale
+    })
 }
 
 /// Whether two faces of one leaf lie in one plane: the pair is interior to the

@@ -1839,10 +1839,32 @@ fn exactly_planar_face(leaves: &[LeafSolid], face: (usize, u32)) -> bool {
         return false;
     }
     let plane = Plane::through(a, points[best.0], points[best.1]);
-    points.iter().all(|&p| {
+    let flat = points.iter().all(|&p| {
         plane.side(&ImplicitPoint::Explicit(p))
             == truck_certified::formal::exact::CertifiedSign::Zero
-    })
+    });
+    flat && {
+        let (u, w) = (
+            [
+                points[best.0][0] - a[0],
+                points[best.0][1] - a[1],
+                points[best.0][2] - a[2],
+            ],
+            [
+                points[best.1][0] - a[0],
+                points[best.1][1] - a[1],
+                points[best.1][2] - a[2],
+            ],
+        );
+        let c = [
+            u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0],
+        ];
+        let len = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
+        let n = [c[0] / len, c[1] / len, c[2] / len];
+        super::support_audit::net_on_plane(leaves, face, n, n[0] * a[0] + n[1] * a[1] + n[2] * a[2])
+    }
 }
 
 /// Invariant K6 (proposition Â§9 R3, R8): every authored edge shared by two
@@ -2114,7 +2136,6 @@ fn cross_leaf_missing_splits(
     }
     (checked, found)
 }
-
 
 /// The end seeds of each traced arc that the trace proved distinct: an
 /// open arc from one seed to another, farther apart than rounding. The
@@ -3876,6 +3897,7 @@ fn trace_face_arcs(
         points
             .iter()
             .all(|p| (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d).abs() <= 1.0e-9 * extent)
+            && super::support_audit::net_on_plane(leaves, face, n, d)
     };
     let on_own_edge = |host: (usize, u32), partner: (usize, u32)| {
         planar_face(host)
@@ -6004,6 +6026,11 @@ fn trace_face_arcs(
                 == Some("K6"),
         );
         eprintln!("INVARIANTS K6 shared_edges={checked} split_sets_differ={disagree}");
+        let (net_edges, curve_differ, curve_worst, curve_examples) =
+            super::plane_overlay::edge_curve_agreement(leaves);
+        eprintln!(
+            "INVARIANTS E1 net_edges={net_edges} curves_differ={curve_differ} worst={curve_worst:.3e} examples={curve_examples:?}"
+        );
         let (cross, cross_differ) = cross_leaf_subdivision_census(
             leaves,
             &out,
@@ -6683,8 +6710,18 @@ fn overlay_border_splits(
                 if carries {
                     continue;
                 }
-                let Some(uv) = plan
-                    .chart_uv(owned, leaves, (leaf_index, face), id, model)
+                // A curved support names its point by the edge's curve
+                // parameter: the same uv on every face of the edge.
+                let by_param = plan.support_param((leaf_index, lo, hi), id).map(|t| {
+                    let t = if loop_[position] == lo { t } else { 1.0 - t };
+                    super::witness::event("cover", "overlay_border_by_param"); // @witness(cover.overlay_border_by_param)
+                    [
+                        uv_a[0] + t * (uv_b[0] - uv_a[0]),
+                        uv_a[1] + t * (uv_b[1] - uv_a[1]),
+                    ]
+                });
+                let Some(uv) = by_param
+                    .or_else(|| plan.chart_uv(owned, leaves, (leaf_index, face), id, model))
                     .or_else(|| {
                         let uv = border_chart_uv(
                             leaf,
@@ -7149,6 +7186,44 @@ fn overlay_support_stretch(
     // @witness(cover.overlay_support_unchartable)
 }
 
+/// The parameter `t` of the point of a face's uv side `uv_a -> uv_b` (the
+/// image of an authored edge, curved or straight) nearest `model`, and that
+/// distance: 64 samples, then golden section around the best. The one
+/// point-to-edge-parameter primitive for curved edges (a chord ratio is the
+/// edge's parameter only when the edge is a uniformly parameterized line).
+pub(super) fn side_param(
+    surface: &NurbsSurface<Vector4>,
+    uv_a: [f64; 2],
+    uv_b: [f64; 2],
+    model: [f64; 3],
+) -> (f64, f64) {
+    let gap = |t: f64| {
+        let p = surface.subs(
+            uv_a[0] + t * (uv_b[0] - uv_a[0]),
+            uv_a[1] + t * (uv_b[1] - uv_a[1]),
+        );
+        (p.x - model[0]).powi(2) + (p.y - model[1]).powi(2) + (p.z - model[2]).powi(2)
+    };
+    const SAMPLES: usize = 64;
+    let step = 1.0 / SAMPLES as f64;
+    let best = (0..=SAMPLES)
+        .map(|k| k as f64 * step)
+        .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))
+        .unwrap_or(0.0);
+    let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
+    let phi = 0.5 * (5.0f64.sqrt() - 1.0);
+    for _ in 0..80 {
+        let (x1, x2) = (hi - phi * (hi - lo), lo + phi * (hi - lo));
+        if gap(x1) <= gap(x2) {
+            hi = x2;
+        } else {
+            lo = x1;
+        }
+    }
+    let t = 0.5 * (lo + hi);
+    (t, gap(t).sqrt())
+}
+
 fn share_edge_splits(
     leaves: &[LeafSolid],
     surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
@@ -7293,7 +7368,30 @@ fn share_edge_splits(
                     if !(to_start + to_finish > 0.0) {
                         continue;
                     }
-                    let t = to_start / (to_start + to_finish);
+                    let mut t = to_start / (to_start + to_finish);
+                    // The chord ratio is the edge parameter only on a uniform
+                    // line: on a curved edge the uv point is found on the
+                    // edge's own image (audit 2026-11-22 item 1).
+                    if let Some(surface) = surfaces.get(&(leaf_index, face)) {
+                        let at = |t: f64| {
+                            let p = surface.subs(
+                                uv_a[0] + t * (uv_b[0] - uv_a[0]),
+                                uv_a[1] + t * (uv_b[1] - uv_a[1]),
+                            );
+                            d(&[p.x, p.y, p.z], model)
+                        };
+                        let scale = 1.0 + model[0].abs().max(model[1].abs()).max(model[2].abs());
+                        if at(t) > SAME_POINT_ACROSS_LEAVES * scale
+                            && std::env::var_os("LOOK_NO_CURVED_EDGE_PARAM").is_none()
+                        {
+                            let (found, gap) = side_param(surface, uv_a, uv_b, *model);
+                            if gap < at(t) {
+                                t = found;
+                                super::witness::event("cover", "edge_split_curve_param");
+                                // @witness(cover.edge_split_curve_param)
+                            }
+                        }
+                    }
                     if t <= 1.0e-9 || t >= 1.0 - 1.0e-9 {
                         continue;
                     }
@@ -7764,6 +7862,12 @@ pub(super) fn coplanar_face_pairs(leaves: &[LeafSolid]) -> BTreeSet<((usize, u32
             if !points
                 .iter()
                 .all(|p| (dot(n, *p) - d).abs() <= 1.0e-9 * extent)
+                || !super::support_audit::net_on_plane(
+                    leaves,
+                    (leaf_index, face_index as u32),
+                    n,
+                    d,
+                )
             {
                 continue;
             }
@@ -9289,6 +9393,8 @@ fn snap_dangling_ends_onto_shared_edges(
             continue;
         };
         let loop_ = face.loop_();
+        // This face's surface, built on first need (a curved edge's point).
+        let mut surface: Option<Option<NurbsSurface<Vector4>>> = None;
         let count = loop_.len();
         if count < 3 || loop_uv.len() != count {
             continue;
@@ -9345,6 +9451,14 @@ fn snap_dangling_ends_onto_shared_edges(
                 }
                 let model = arc.canonical[slot];
                 let mut best: Option<(f64, [f64; 2])> = None;
+                if surface.is_none() {
+                    surface = Some(
+                        leaves
+                            .get(key.0)
+                            .and_then(|leaf| face_surface(leaf, FaceRef::new(key.0, key.1)).ok())
+                            .map(|converted| converted.surface),
+                    );
+                }
                 for index in 0..count {
                     let (lo, hi) = (loop_[index], loop_[(index + 1) % count]);
                     let (Some(&pa), Some(&pb)) = (vertices.get(lo), vertices.get(hi)) else {
@@ -9365,6 +9479,32 @@ fn snap_dangling_ends_onto_shared_edges(
                         + (offset[1] - t * chord[1]).powi(2)
                         + (offset[2] - t * chord[2]).powi(2))
                     .sqrt();
+                    // On a curved edge the chord is not the edge: the point and
+                    // its parameter are taken on the edge's own uv image
+                    // (audit 2026-11-22 item 3).
+                    let (ua, ub) = (loop_uv[index], loop_uv[(index + 1) % count]);
+                    let (t, gap) = match surface.as_ref().and_then(|s| s.as_ref()) {
+                        Some(surface)
+                            if std::env::var_os("LOOK_NO_CURVED_EDGE_PARAM").is_none() =>
+                        {
+                            let p = surface
+                                .subs(ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1]));
+                            let on = ((p.x - model[0]).powi(2)
+                                + (p.y - model[1]).powi(2)
+                                + (p.z - model[2]).powi(2))
+                            .sqrt();
+                            if on <= tau_in {
+                                (t, gap.max(on))
+                            } else {
+                                let (found, g) = side_param(surface, ua, ub, model);
+                                if !(found > 1.0e-9 && found < 1.0 - 1.0e-9) {
+                                    continue;
+                                }
+                                (found, g)
+                            }
+                        }
+                        _ => (t, gap),
+                    };
                     if gap > tau_in || best.is_some_and(|(current, _)| current <= gap) {
                         continue;
                     }
@@ -9387,7 +9527,6 @@ fn snap_dangling_ends_onto_shared_edges(
                     if !across {
                         continue;
                     }
-                    let (ua, ub) = (loop_uv[index], loop_uv[(index + 1) % count]);
                     best = Some((
                         gap,
                         [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])],

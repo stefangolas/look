@@ -263,8 +263,14 @@ fn nary_classify_with(
     // An authored 1-cell lying in another leaf's boundary surface is a
     // crossing of that leaf no trace records (e.g. a cap rim on a coaxial
     // cylinder wall): that leaf's bit is not carried across it.
-    let on_surface =
-        authored_cells_on_other_leaves(fragments, &owners, &adjacency, leaves, &facets, exact_on_surface);
+    let on_surface = authored_cells_on_other_leaves(
+        fragments,
+        &owners,
+        &adjacency,
+        leaves,
+        &facets,
+        exact_on_surface,
+    );
     // Further leaves a trace 1-cell also crosses: coincident copies of the
     // curve against those leaves were merged into it (R3
     // drop_coincident_runs / drop_duplicate_arcs), so crossing it crosses
@@ -890,7 +896,9 @@ fn on_leaf_surface(
             .collect();
         (boxes, all)
     });
-    let inside = |b: &[[f64; 3]; 2]| (0..3).all(|axis| point[axis] >= b[0][axis] && point[axis] <= b[1][axis]);
+    let inside = |b: &[[f64; 3]; 2]| {
+        (0..3).all(|axis| point[axis] >= b[0][axis] && point[axis] <= b[1][axis])
+    };
     let mut answer = false;
     if inside(enclosure) {
         let candidates: Vec<usize> = boxes
@@ -902,9 +910,12 @@ fn on_leaf_surface(
         for face_index in candidates {
             let face_key = (leaf_index, face_index as u32);
             let surface = cache.surfaces.entry(face_key).or_insert_with(|| {
-                super::float_cover::face_surface(leaf, super::nary::FaceRef::new(face_key.0, face_key.1))
-                    .ok()
-                    .map(|converted| converted.surface)
+                super::float_cover::face_surface(
+                    leaf,
+                    super::nary::FaceRef::new(face_key.0, face_key.1),
+                )
+                .ok()
+                .map(|converted| converted.surface)
             });
             let Some(surface) = surface.as_ref() else {
                 continue;
@@ -917,7 +928,9 @@ fn on_leaf_surface(
                 continue;
             }
             let q = surface.subs(u, v);
-            let d = ((q.x - point[0]).powi(2) + (q.y - point[1]).powi(2) + (q.z - point[2]).powi(2)).sqrt();
+            let d =
+                ((q.x - point[0]).powi(2) + (q.y - point[1]).powi(2) + (q.z - point[2]).powi(2))
+                    .sqrt();
             if d <= band {
                 answer = true;
                 break;
@@ -1194,7 +1207,14 @@ fn exact_coincident_leaves(
     }
     let plane = Plane::through(a, own_points[best.0], own_points[best.1]);
     let on_plane = |p: Point| plane.side(&ImplicitPoint::Explicit(p)) == CertifiedSign::Zero;
-    if !own_points.iter().all(|&p| on_plane(p)) {
+    if !own_points.iter().all(|&p| on_plane(p))
+        || !super::support_audit::net_on_plane(
+            leaves,
+            (owner, geometry.provenance().face()),
+            own_normal,
+            dot(own_normal, a),
+        )
+    {
         return None;
     }
     let sample = seed_float::fragment_sample_point(geometry)?;

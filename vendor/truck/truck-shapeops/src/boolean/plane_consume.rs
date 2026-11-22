@@ -50,6 +50,11 @@ pub(super) struct Plan {
     /// point lying strictly inside that authored edge. Every face carrying
     /// the edge must name those points, not only the group's own faces.
     supports: BTreeMap<Edge, Vec<(u64, Point)>>,
+    /// The curve parameter (from `lo` to `hi`) of each point on a CURVED
+    /// support (LOOK_OVERLAY_CURVED): both faces of an authored edge restrict
+    /// to one curve with one parameterization (invariant E1), so this names
+    /// the point's uv on every face of the edge by construction.
+    support_params: BTreeMap<(Edge, u64), f64>,
     /// Every unambiguous crossing identity of the plan, one model point each,
     /// indexed once so an endpoint lookup does not rescan every face's nodes.
     /// An identity found at two model points is omitted: it must not be
@@ -460,13 +465,25 @@ impl Plan {
                     });
                 }
             }
+            // A curved support's chord is not the edge (audit 2026-11-22 item
+            // 7): its crossings with other leaves' sides are the overlay's
+            // piece crossings, already nodes from the group classes.
+            let mut piece_count = BTreeMap::<(Edge, (usize, u32)), usize>::new();
+            for side in group.regions.iter().flat_map(|region| region.sides.iter()) {
+                *piece_count.entry((side.edge, side.face)).or_default() += 1;
+            }
+            let curved_edges: BTreeSet<Edge> = piece_count
+                .into_iter()
+                .filter(|(_, count)| *count > 1)
+                .map(|((edge, _), _)| edge)
+                .collect();
             let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
             for region in &group.regions {
                 for side in &region.sides {
                     result.boundary.insert(side.edge);
                     let r = [side.b[0] - side.a[0], side.b[1] - side.a[1]];
                     for (&edge, &(a, b)) in &edges {
-                        if edge.0 == region.leaf {
+                        if edge.0 == region.leaf || curved_edges.contains(&edge) {
                             continue;
                         }
                         let s = [b[0] - a[0], b[1] - a[1]];
@@ -601,17 +618,75 @@ impl Plan {
                     .iter()
                     .map(|node| (node.id, node.point))
                     .chain(seed_nodes.iter().map(|(&id, &point)| (id, point)));
+                // A curved support (LOOK_OVERLAY_CURVED) is its sampled pieces,
+                // never its chord: a point on the chord of a curved cap rim is
+                // off the curve by the sag (hypercar body 0.55 mm and 14 mm),
+                // and spiking it onto the band sharing the rim left it unmapped.
+                // The pieces of one face, ordered from `lo` to `hi`.
+                let pieces: Vec<([f64; 2], [f64; 2])> = {
+                    let mut chosen: Option<((usize, u32), bool)> = None;
+                    let mut out = Vec::new();
+                    for side in group.regions.iter().flat_map(|region| region.sides.iter()) {
+                        if side.edge != edge || chosen.is_some_and(|(face, _)| face != side.face) {
+                            continue;
+                        }
+                        chosen = Some((side.face, side.from == lo));
+                        out.push(if side.from == lo {
+                            (side.a, side.b)
+                        } else {
+                            (side.b, side.a)
+                        });
+                    }
+                    // Pushed in loop order: from `hi` when the face runs hi -> lo.
+                    if chosen.is_some_and(|(_, forward)| !forward) {
+                        out.reverse();
+                    }
+                    out
+                };
+                let curved =
+                    pieces.len() > 1 && std::env::var_os("LOOK_NO_CURVED_SUPPORT").is_none();
                 for (id, point) in candidates {
-                    let ap = [point[0] - a[0], point[1] - a[1], point[2] - a[2]];
-                    let t = (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / length;
+                    let t = if curved {
+                        let q = group.project(point);
+                        let mut best = (f64::INFINITY, 0.0);
+                        let count = pieces.len() as f64;
+                        for (piece, (p0, p1)) in pieces.iter().enumerate() {
+                            let d = [p1[0] - p0[0], p1[1] - p0[1]];
+                            let dd = d[0] * d[0] + d[1] * d[1];
+                            let s = if dd > 0.0 {
+                                (((q[0] - p0[0]) * d[0] + (q[1] - p0[1]) * d[1]) / dd)
+                                    .clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            let foot = lift([p0[0] + s * d[0], p0[1] + s * d[1]]);
+                            let g = gap(foot, point);
+                            // Samples are uniform in the curve parameter.
+                            if g < best.0 {
+                                best = (g, (piece as f64 + s) / count);
+                            }
+                        }
+                        // Pieces are chords within CURVE_TOL of the curve.
+                        if best.0 > ON + plane_overlay::CURVE_TOL {
+                            continue;
+                        }
+                        best.1
+                    } else {
+                        let ap = [point[0] - a[0], point[1] - a[1], point[2] - a[2]];
+                        let t = (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / length;
+                        let foot = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
+                        if gap(foot, point) > ON {
+                            continue;
+                        }
+                        t
+                    };
                     if !(1.0e-9..=1.0 - 1.0e-9).contains(&t) {
                         continue;
                     }
-                    let foot = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
-                    if gap(foot, point) > ON {
-                        continue;
-                    }
                     list.push((t, id, point));
+                    if curved {
+                        result.support_params.insert((edge, id), t);
+                    }
                     if seed_nodes.contains_key(&id) {
                         support_seeds.insert(id, point);
                     }
@@ -672,13 +747,21 @@ impl Plan {
             }
             nodes.retain(|node| seen.insert(node.id));
         }
-        for list in result.supports.values_mut() {
+        let mut params = std::mem::take(&mut result.support_params);
+        for (edge, list) in result.supports.iter_mut() {
             for (id, point) in list.iter_mut() {
+                let old = *id;
                 resolve(id, point);
+                if *id != old {
+                    if let Some(t) = params.remove(&(*edge, old)) {
+                        params.insert((*edge, *id), t);
+                    }
+                }
             }
             let mut seen = BTreeSet::new();
             list.retain(|(id, _)| seen.insert(*id));
         }
+        result.support_params = params;
         // Index every unambiguous crossing identity once. A same-identity
         // two-point contradiction is omitted entirely: no endpoint may claim
         // it, and the proximity scan must not return either place.
@@ -767,6 +850,10 @@ impl Plan {
     }
 
     /// The one ordered split list per region-boundary support (authored edge).
+    /// The curve parameter of `id` on the curved support `edge`, if any.
+    pub(super) fn support_param(&self, edge: Edge, id: u64) -> Option<f64> {
+        self.support_params.get(&(edge, id)).copied()
+    }
     pub(super) fn support_nodes(&self) -> &BTreeMap<Edge, Vec<(u64, Point)>> {
         &self.supports
     }

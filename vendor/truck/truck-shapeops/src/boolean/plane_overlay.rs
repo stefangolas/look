@@ -747,6 +747,94 @@ fn side_samples(
     Some(points)
 }
 
+/// Invariant E1 (LOOK_IDENTITY_INVARIANTS): one authored edge, one curve.
+/// For every edge whose two incident faces both carry a net, the two net
+/// restrictions to the edge's side are evaluated at interior parameters and
+/// compared (§11.3: cap and band derive from the same segment net, so they
+/// must agree; a leaf defect is never averaged away). Returns (edges checked,
+/// edges whose restrictions differ by more than SAME_POINT, worst gap, the
+/// first few offenders as (leaf, lo, hi, gap)).
+pub(super) fn edge_curve_agreement(
+    leaves: &[LeafSolid],
+) -> (usize, usize, f64, Vec<(usize, usize, usize, f64)>) {
+    let mut checked = 0usize;
+    let mut differ = 0usize;
+    let mut worst = 0.0f64;
+    let mut examples = Vec::new();
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        let boundary = leaf.boundary();
+        let vertices = boundary.vertices();
+        // edge -> [(face, side index)]
+        let mut edges: BTreeMap<(usize, usize), Vec<(usize, usize)>> = BTreeMap::new();
+        for (face_index, face) in boundary.faces().iter().enumerate() {
+            let loop_ = face.loop_();
+            for i in 0..loop_.len() {
+                let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
+                edges
+                    .entry((a.min(b), a.max(b)))
+                    .or_default()
+                    .push((face_index, i));
+            }
+        }
+        // The restriction of one face side at parameter `t` from `lo` to `hi`.
+        let at = |face_index: usize, side: usize, lo: usize, t: f64| -> Option<[f64; 3]> {
+            let face = boundary.faces().get(face_index)?;
+            let net = face.net()?;
+            let loop_ = face.loop_();
+            let uvs = net.loop_uv();
+            if uvs.len() != loop_.len() {
+                return None;
+            }
+            let (mut uv0, mut uv1) = (uvs[side], uvs[(side + 1) % uvs.len()]);
+            if loop_[side] != lo {
+                std::mem::swap(&mut uv0, &mut uv1);
+            }
+            eval_net(
+                net,
+                uv0[0] + t * (uv1[0] - uv0[0]),
+                uv0[1] + t * (uv1[1] - uv0[1]),
+            )
+        };
+        for (&(lo, hi), users) in &edges {
+            let [(fa, sa), (fb, sb)] = users[..] else {
+                continue;
+            };
+            let (Some(pa), Some(pb)) = (vertices.get(lo), vertices.get(hi)) else {
+                continue;
+            };
+            let mut gap = 0.0f64;
+            let mut both = true;
+            for t in [0.125, 0.25, 0.5, 0.75, 0.875] {
+                match (at(fa, sa, lo, t), at(fb, sb, lo, t)) {
+                    (Some(x), Some(y)) => {
+                        let d =
+                            ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2) + (x[2] - y[2]).powi(2))
+                                .sqrt();
+                        gap = gap.max(d);
+                    }
+                    _ => both = false,
+                }
+            }
+            if !both {
+                continue;
+            }
+            checked += 1;
+            let scale = 1.0
+                + pa.iter()
+                    .chain(pb.iter())
+                    .fold(0.0f64, |m, x| m.max(x.abs()));
+            if gap > SAME_POINT * scale {
+                differ += 1;
+                worst = worst.max(gap);
+                if examples.len() < 6 {
+                    examples.push((leaf_index, lo, hi, gap));
+                }
+            }
+        }
+    }
+    (checked, differ, worst, examples)
+}
+
 /// Evaluates a single-span rational tensor-product net at (u, v). `None` for
 /// a malformed net or a non-unit knot span (never re-derived from samples).
 fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
