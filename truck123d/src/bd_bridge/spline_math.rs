@@ -310,8 +310,10 @@ fn lathe_profile_volume(profile: &[LatheEdge]) -> Result<f64, Refusal> {
                 let (x1, z1) = (b[0], b[1]);
                 sum += std::f64::consts::PI / 3.0 * (z1 - z0) * (x0 * x0 + x0 * x1 + x1 * x1);
             }
-            LatheEdge::Spline { points, .. } => {
-                sum += spline_edge_volume(points)?;
+            LatheEdge::Spline {
+                points, tangents, ..
+            } => {
+                sum += spline_edge_volume(points, tangents.as_ref())?;
             }
         }
     }
@@ -323,8 +325,8 @@ fn lathe_profile_volume(profile: &[LatheEdge]) -> Result<f64, Refusal> {
 
 /// The signed volume contribution of one spline profile edge: the exact
 /// segment-moment integral `pi * int r(u)^2 z'(u) du` over the whole edge.
-fn spline_edge_volume(points: &[[f64; 2]]) -> Result<f64, Refusal> {
-    let spans = spline_spans(points)?;
+fn spline_edge_volume(points: &[[f64; 2]], tangents: Option<&[[f64; 2]; 2]>) -> Result<f64, Refusal> {
+    let spans = spline_spans_t(points, tangents)?;
     let mut sum = 0.0;
     for span in &spans {
         sum += span_volume(span);
@@ -359,6 +361,115 @@ pub(crate) fn span_volume(span: &SpanPoly) -> f64 {
 }
 
 /// The reconstructed spans of the OCC interpolating curve through the samples.
+/// The spans of a lathe profile spline: the landed Lagrange interpolant
+/// (`spline_spans`) or, with recorded end tangents, the landed Hermite one --
+/// the same chord-length clamped cubic (interior slopes from the C2
+/// tridiagonal system) with the recorded end derivatives, as the door's
+/// `_clamped_slopes(end_tangents)` reconstructs it.
+pub(crate) fn spline_spans_t(
+    points: &[[f64; 2]],
+    tangents: Option<&[[f64; 2]; 2]>,
+) -> Result<Vec<SpanPoly>, Refusal> {
+    let Some(tangents) = tangents else {
+        return spline_spans(points);
+    };
+    let n = points.len();
+    if n < 2
+        || points
+            .iter()
+            .any(|p| p[0] < 0.0 || !p[0].is_finite() || !p[1].is_finite())
+        || tangents.iter().flatten().any(|c| !c.is_finite())
+    {
+        return Err(Refusal::Empty);
+    }
+    let params = chord_params(points);
+    let h: Vec<f64> = params.windows(2).map(|w| w[1] - w[0]).collect();
+    if h.iter().any(|d| !(*d > 0.0)) {
+        return Err(Refusal::Empty);
+    }
+    let mut slopes = vec![[0.0f64; 2]; n];
+    slopes[0] = tangents[0];
+    slopes[n - 1] = tangents[1];
+    let nk = n - 2;
+    if nk > 0 {
+        let delta: Vec<[f64; 2]> = (0..n - 1)
+            .map(|i| {
+                [
+                    (points[i + 1][0] - points[i][0]) / h[i],
+                    (points[i + 1][1] - points[i][1]) / h[i],
+                ]
+            })
+            .collect();
+        let (mut a, mut b, mut c) = (vec![0.0; nk], vec![0.0; nk], vec![0.0; nk]);
+        let mut rhs = vec![[0.0f64; 2]; nk];
+        for row in 0..nk {
+            let i = row + 1;
+            a[row] = h[i];
+            b[row] = 2.0 * (h[i - 1] + h[i]);
+            c[row] = h[i - 1];
+            for k in 0..2 {
+                let mut value = 3.0 * (h[i] * delta[i - 1][k] + h[i - 1] * delta[i][k]);
+                if i == 1 {
+                    value -= h[i] * slopes[0][k];
+                }
+                if i == n - 2 {
+                    value -= h[i - 1] * slopes[n - 1][k];
+                }
+                rhs[row][k] = value;
+            }
+        }
+        let mut cp = vec![0.0; nk];
+        let mut dp = vec![[0.0f64; 2]; nk];
+        for row in 0..nk {
+            let denom = if row == 0 {
+                b[0]
+            } else {
+                b[row] - a[row] * cp[row - 1]
+            };
+            if denom == 0.0 || !denom.is_finite() {
+                return Err(Refusal::Empty);
+            }
+            cp[row] = c[row] / denom;
+            for k in 0..2 {
+                let prev = if row == 0 { 0.0 } else { a[row] * dp[row - 1][k] };
+                dp[row][k] = (rhs[row][k] - prev) / denom;
+            }
+        }
+        let mut x = vec![[0.0f64; 2]; nk];
+        x[nk - 1] = dp[nk - 1];
+        for row in (0..nk.saturating_sub(1)).rev() {
+            for k in 0..2 {
+                x[row][k] = dp[row][k] - cp[row] * x[row + 1][k];
+            }
+        }
+        slopes[1..(nk + 1)].copy_from_slice(&x[..nk]);
+    }
+    let hermite = |y0: f64, y1: f64, d0: f64, d1: f64| {
+        [
+            y0,
+            d0,
+            -3.0 * y0 - 2.0 * d0 + 3.0 * y1 - d1,
+            2.0 * y0 + d0 - 2.0 * y1 + d1,
+        ]
+    };
+    Ok((0..n - 1)
+        .map(|i| SpanPoly {
+            r: hermite(
+                points[i][0],
+                points[i + 1][0],
+                h[i] * slopes[i][0],
+                h[i] * slopes[i + 1][0],
+            ),
+            z: hermite(
+                points[i][1],
+                points[i + 1][1],
+                h[i] * slopes[i][1],
+                h[i] * slopes[i + 1][1],
+            ),
+        })
+        .collect())
+}
+
 pub(crate) fn spline_spans(points: &[[f64; 2]]) -> Result<Vec<SpanPoly>, Refusal> {
     let n = points.len();
     if n < 2 {
@@ -856,8 +967,10 @@ fn lathe_profile_extents(profile: &[LatheEdge]) -> Result<([f64; 2], [f64; 2]), 
                     z_max = z_max.max(p[1]);
                 }
             }
-            LatheEdge::Spline { points, .. } => {
-                let spans = spline_spans(points)?;
+            LatheEdge::Spline {
+                points, tangents, ..
+            } => {
+                let spans = spline_spans_t(points, tangents.as_ref())?;
                 for span in &spans {
                     let r0 = span.r[0];
                     let r1 = span.r[0] + span.r[1] + span.r[2] + span.r[3];
@@ -4969,9 +5082,14 @@ fn reflect_lathe_edge(edge: &LatheEdge) -> LatheEdge {
             a: reflect(*a),
             b: reflect(*b),
         },
-        LatheEdge::Spline { points, net } => LatheEdge::Spline {
+        LatheEdge::Spline {
+            points,
+            net,
+            tangents,
+        } => LatheEdge::Spline {
             points: points.iter().map(|p| reflect(*p)).collect(),
             net: net.clone(),
+            tangents: tangents.map(|t| t.map(|[x, z]| [x, -z])),
         },
     }
 }

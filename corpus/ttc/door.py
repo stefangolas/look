@@ -2424,8 +2424,17 @@ def _place_edges(frame, edges):
             )
             continue
         pts = [frame._map_point(p.to_tuple()) for p in edge.points]
-        out.append(Edge(edge.kind, pts, options=edge.options))
+        options = edge.options
+        if options and options.get("tangents") is not None:
+            # Tangents are directions: they turn with the frame (no
+            # translation), or the placed spline keeps sketch-local slopes.
+            options = dict(options)
+            options["tangents"] = tuple(
+                frame._map_dir(_point3(t)) for t in options["tangents"]
+            )
+        out.append(Edge(edge.kind, pts, options=options))
     return out
+
 
 
 def _place_wire(frame, wire):
@@ -3836,6 +3845,75 @@ def _axis_unit(axis):
     return unit
 
 
+def _lathe_spline_tangents(edge, to_plane):
+    """The recorded ``tangents=(t0, t1)`` of a lathe profile spline, mapped
+    into the profile plane by the linear part of the point map; ``None`` for
+    ``make_spline(points)``. The kernel answers them with the landed Hermite
+    interpolant (the same clamped cubic with these end derivatives, as
+    `_clamped_slopes(end_tangents)`). Any other interpolation option
+    (periodic/parameters/per-point tangents) is not recoverable and refuses
+    typed -- never guessed."""
+    options = dict(edge.options or {})
+    tangents = options.pop("tangents", None)
+    options.pop("scale", None)
+    if options.get("periodic") is False:
+        options.pop("periodic")
+    if options:
+        _refuse("a spline-profile revolve is not a kernel-engine row")
+    if tangents is None:
+        return None
+    if (not isinstance(tangents, (tuple, list)) or len(tangents) != 2
+            or tangents[0] is None or tangents[1] is None):
+        _refuse("a spline-profile revolve is not a kernel-engine row")
+    if options_scale_false(edge):
+        return [to_plane(_point3(t)) for t in tangents]
+    # build123d make_spline(scale=True), its default: each tangent is
+    # rescaled so its length equals the derivative of the Lagrange
+    # interpolant through the samples at that end (chord parameters).
+    pts = [p.to_tuple() for p in edge.points]
+    params = _chord_params(pts)
+    out = []
+    for end, t in enumerate(tangents):
+        d = _lagrange_end_derivative(pts, params, first=(end == 0))
+        length = math.sqrt(sum(c * c for c in d))
+        t = _point3(t)
+        norm = math.sqrt(sum(c * c for c in t))
+        if not (norm > 0.0 and length > 0.0):
+            _refuse("a spline-profile revolve is not a kernel-engine row")
+        out.append(to_plane(tuple(c * length / norm for c in t)))
+    return out
+
+
+def options_scale_false(edge):
+    return (edge.options or {}).get("scale") is False
+
+
+def _lagrange_end_derivative(pts, params, first):
+    """The end derivative of the Lagrange interpolant through the (up to
+    four) end samples at their chord parameters: the scale build123d gives a
+    recorded tangent."""
+    k = min(4, len(pts))
+    if first:
+        P, T, x = pts[:k], params[:k], params[0]
+    else:
+        P, T, x = pts[-k:], params[-k:], params[-1]
+    out = [0.0, 0.0, 0.0]
+    for i in range(k):
+        # d/dx of the i-th Lagrange basis polynomial at x.
+        deriv = 0.0
+        for j in range(k):
+            if j == i:
+                continue
+            term = 1.0 / (T[i] - T[j])
+            for m in range(k):
+                if m != i and m != j:
+                    term *= (x - T[m]) / (T[i] - T[m])
+            deriv += term
+        for c in range(3):
+            out[c] += P[i][c] * deriv
+    return out
+
+
 def _legacy_z_profile(edges):
     """The legacy z-axis profile: every recorded edge point lies in the ``y =
     0`` plane and the profile coordinate pair is the recorded ``(radius x,
@@ -3853,19 +3931,22 @@ def _legacy_z_profile(edges):
                 }
             )
         elif edge.kind == "spline":
-            if edge.options:
-                # An interpolation option (tangents/periodic/parameters) is not
-                # recoverable from the recorded sample list; never guess one.
-                _refuse("a spline-profile revolve is not a kernel-engine row")
+            def legacy_vector(t):
+                if t[1] != 0.0:
+                    _refuse("a revolve profile outside the y=0 plane is not a kernel-engine row")
+                return [t[0], t[2]]
+
+            tangents = _lathe_spline_tangents(edge, legacy_vector)
             for point in edge.points:
                 if point.y != 0.0:
                     _refuse("a revolve profile outside the y=0 plane is not a kernel-engine row")
-            profile.append(
-                {
-                    "kind": "spline",
-                    "points": [[point.x, point.z] for point in edge.points],
-                }
-            )
+            row = {
+                "kind": "spline",
+                "points": [[point.x, point.z] for point in edge.points],
+            }
+            if tangents is not None:
+                row["tangents"] = tangents
+            profile.append(row)
         else:
             _refuse("this curve carrier is not a lathe profile edge")
     return profile
@@ -3896,19 +3977,20 @@ def _axis_profile(edges, unit):
                 }
             )
         elif edge.kind == "spline":
-            if edge.options:
-                # An interpolation option (tangents/periodic/parameters) is not
-                # recoverable from the recorded sample list; never guess one.
-                _refuse("a spline-profile revolve is not a kernel-engine row")
-            profile.append(
-                {
-                    "kind": "spline",
-                    "points": [
-                        _axis_point(point.to_tuple(), unit, reference)
-                        for point in edge.points
-                    ],
-                }
-            )
+            def axis_vector(t):
+                return [_vdot(_axis_perp(t, unit), reference), _vdot(t, unit)]
+
+            tangents = _lathe_spline_tangents(edge, axis_vector)
+            row = {
+                "kind": "spline",
+                "points": [
+                    _axis_point(point.to_tuple(), unit, reference)
+                    for point in edge.points
+                ],
+            }
+            if tangents is not None:
+                row["tangents"] = tangents
+            profile.append(row)
         else:
             _refuse("this curve carrier is not a lathe profile edge")
     return profile, _axis_frame(unit, reference)

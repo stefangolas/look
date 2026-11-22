@@ -1796,8 +1796,10 @@ fn profile_ring(profile: &[LatheEdge]) -> Result<Vec<[f64; 2]>, Refusal> {
                 push_ring_point(&mut ring, *a);
                 push_ring_point(&mut ring, *b);
             }
-            LatheEdge::Spline { points, .. } => {
-                for sample in spline_ring_samples(points)? {
+            LatheEdge::Spline {
+                points, tangents, ..
+            } => {
+                for sample in spline_ring_samples(points, tangents.as_ref())? {
                     push_ring_point(&mut ring, sample);
                 }
             }
@@ -1817,8 +1819,11 @@ fn profile_ring(profile: &[LatheEdge]) -> Result<Vec<[f64; 2]>, Refusal> {
 
 /// The sampled polyline of one spline profile edge: its exact samples at the
 /// reconstructed span joints plus the fixed interior subdivision of each span.
-fn spline_ring_samples(points: &[[f64; 2]]) -> Result<Vec<[f64; 2]>, Refusal> {
-    let spans = spline_spans(points)?;
+fn spline_ring_samples(
+    points: &[[f64; 2]],
+    tangents: Option<&[[f64; 2]; 2]>,
+) -> Result<Vec<[f64; 2]>, Refusal> {
+    let spans = super::spline_math::spline_spans_t(points, tangents)?;
     let mut out = Vec::new();
     out.push(points[0]);
     for (i, span) in spans.iter().enumerate() {

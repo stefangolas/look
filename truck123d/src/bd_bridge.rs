@@ -285,6 +285,12 @@ pub enum LatheEdge {
         points: Vec<[f64; 2]>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         net: Option<SplineNet>,
+        /// The recorded `tangents=(t0, t1)` end derivatives in the profile
+        /// plane (`(radius, axial)` per unit chord-length parameter): the
+        /// landed Hermite interpolant (the same clamped cubic with these end
+        /// slopes instead of the Lagrange ones). `None` = `make_spline(points)`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tangents: Option<[[f64; 2]; 2]>,
     },
 }
 
@@ -1442,9 +1448,17 @@ impl CanonicalHash for LatheEdge {
                 a.canonical_hash(state);
                 b.canonical_hash(state);
             }
-            LatheEdge::Spline { points, .. } => {
+            LatheEdge::Spline {
+                points, tangents, ..
+            } => {
                 hash_tag(state, 1);
                 points.canonical_hash(state);
+                if let Some(t) = tangents {
+                    hash_tag(state, 2);
+                    for v in t {
+                        v.canonical_hash(state);
+                    }
+                }
             }
         }
     }
@@ -4960,9 +4974,11 @@ fn lathe_edge_segments(edge: &LatheEdge) -> Result<Vec<RationalSegment>, SweptAd
             num: vec![[a[0], a[1], 0.0], [b[0], b[1], 0.0]],
             w: vec![1.0, 1.0],
         }]),
-        LatheEdge::Spline { points, .. } => {
-            let spans =
-                spline_spans(points).map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
+        LatheEdge::Spline {
+            points, tangents, ..
+        } => {
+            let spans = spline_spans_t(points, tangents.as_ref())
+                .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
             let mut out = Vec::with_capacity(spans.len());
             for span in &spans {
                 let rx = power_cubic_to_bernstein(span.r);
@@ -6958,6 +6974,7 @@ mod tests {
             LatheEdge::Spline {
                 points: inner.to_vec(),
                 net: None,
+                tangents: None,
             },
             LatheEdge::Line {
                 a: inner[3],
@@ -6966,6 +6983,7 @@ mod tests {
             LatheEdge::Spline {
                 points: outer.to_vec(),
                 net: None,
+                tangents: None,
             },
             LatheEdge::Line {
                 a: outer[3],
