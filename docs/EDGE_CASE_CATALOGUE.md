@@ -144,15 +144,28 @@ and each pushed toward a wrong fix.
 
 ## 3. What the patterns suggest doing
 
-1. **One authoritative representation per authored edge.** An edge-curve
-   table built once at R1 (the recorded net or exact conic), read by bands,
-   caps, seeds, splits and the overlay. It would have prevented A5, A10-A12
-   and D8's first defect directly, and it is the curve half of the identity
-   authority (the point half, the IdentityTable, already exists and paid off).
-2. **Recipe-derived coincidence facts (booked: identity by construction).**
-   Shared stations, mirrored halves, same-slab extrusions and coplanar caps
-   are known from the recipe. Carrying them as facts removes the distance
-   tests behind B and most of D.
+Corrected 2026-11-22 after owner review: the authorities exist; the gap is
+consumers that bypass them.
+
+1. **Audit consumers that bypass the existing edge authority.** One curve per
+   authored edge already exists at R1 (a loft ring's `segments`, read by its
+   bands and caps), and downstream the overlay's `Plan.supports` (per-edge
+   split lists) and the IdentityTable (points, shared-edge stretches) are the
+   authorities. The repeat offenders were code that re-derived edge geometry
+   instead of reading them: the samples-only spline interpolant beside
+   tangent-true nets (A11), the straight host chord before curved chords
+   (A5), recomputed arc ends (A7). The work is to find every remaining
+   re-derivation and route it to the authority, not to build a new table.
+   A12 (cap rim vs band, 14 mm) should be re-diagnosed in this light: both
+   faces are meant to read the same `segments`.
+2. **Finish identity by construction: the recipe-derived half.** Steps 1-2
+   are in place (coincident-face classes, collinear runs, shared vertex
+   classes, the IdentityTable, authored-vertex classes, the exact planar
+   path, exact coincident cells). Not built: coincidence inferred from the
+   recipe's parameters and carried as the constraint manifest (SamePoint,
+   PointOn, SameCarrier, Collinear/EdgeIn, Crosses). Booked by the owner
+   2026-11-21 as future work. The B cases are still handled by the graded
+   1e-6 rule rather than by recipe reasons.
 3. **Record-time invariants in the door.** Cheap checks that would have
    caught E1-E4, A9 and A10 at record time: options transformed with their
    points (frames and mirrors), profile rings simple and singly-covered,
@@ -162,6 +175,3 @@ and each pushed toward a wrong fix.
    anomalies (G1, G2) rather than trusting the total.
 5. **Keep the runtime invariants on in diagnosis** (K-counters, G2 residual
    bins, K6X): they located D7, D8 and F3 faster than reading code.
-
-Items 1 and 3 are the cheapest high-yield next steps; item 2 is the larger
-structural change the owner already booked.
