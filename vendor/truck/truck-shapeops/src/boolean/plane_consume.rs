@@ -584,6 +584,23 @@ impl Plan {
             // The support subdivision: every resolved point strictly inside a
             // region-boundary edge splits that authored edge on every face
             // carrying it, not only on the group's own faces.
+            // A curve sample is the overlay's own discretisation of a curved
+            // side, not an event: it never splits the authored edge on the
+            // faces sharing it (spiking every sample onto the band left
+            // hundreds of 1e-6 spikes per face, one crossing a trace that hugs
+            // the rim: hypercar body 0:745). `LOOK_SAMPLE_SUPPORTS=1` = old.
+            let sample_only: BTreeSet<u64> = if std::env::var_os("LOOK_SAMPLE_SUPPORTS").is_some() {
+                BTreeSet::new()
+            } else {
+                group
+                    .classes
+                    .iter()
+                    .filter(|class| {
+                        class.members.iter().all(|member| matches!(member, Name::Sample { .. }))
+                    })
+                    .map(|class| class.id)
+                    .collect()
+            };
             let mut support_edges = BTreeSet::new();
             for region in &group.regions {
                 for side in &region.sides {
@@ -616,6 +633,7 @@ impl Plan {
                 let mut list: Vec<(f64, u64, Point)> = Vec::new();
                 let candidates = points
                     .iter()
+                    .filter(|node| !sample_only.contains(&node.id))
                     .map(|node| (node.id, node.point))
                     .chain(seed_nodes.iter().map(|(&id, &point)| (id, point)));
                 // A curved support (LOOK_OVERLAY_CURVED) is its sampled pieces,
