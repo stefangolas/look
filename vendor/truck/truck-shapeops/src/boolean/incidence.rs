@@ -759,6 +759,158 @@ pub(super) fn shadow_census(leaves: &[LeafSolid]) -> String {
     )
 }
 
+/// What [`place_on_edges`] did, for the witness line.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct PlaceReport {
+    /// Points whose uv was set onto an edge side.
+    pub(super) moved: usize,
+    /// Placed points that were arc ends.
+    pub(super) ends: usize,
+    /// Placed points inside along-edge runs.
+    pub(super) run_points: usize,
+    /// Interior points within band of an edge but with no on-edge neighbour:
+    /// a near miss is not an incidence; left in place.
+    pub(super) isolated: usize,
+    /// Points within band of two or more edges: left in place.
+    pub(super) ambiguous: usize,
+    /// Runs whose edge parameter is not monotone along the arc: left in place.
+    pub(super) nonmonotone_runs: usize,
+    /// Candidates whose face residual |S(uv_new) - p| exceeded the band.
+    pub(super) residual_rejected: usize,
+    /// Arcs skipped because canonical and uv lengths differ.
+    pub(super) misaligned: usize,
+    /// Largest uv displacement applied, and largest accepted residual (mm).
+    pub(super) max_uv_shift: f64,
+    pub(super) max_residual: f64,
+}
+
+/// P2 switch, facts I1/I2 (opt-in LOOK_INCIDENCE_PLACE=1). Proximity alone is
+/// never taken as incidence. A point is placed on authored edge E of its own
+/// face, at `uv_on(face, t)`, only when
+/// - it is within E's rounding band of E's exact curve, interior to E, and
+///   within band of no OTHER edge of the face (else: ambiguous);
+/// - it is an arc END (an SSI arc ends on a face boundary by construction),
+///   or it lies in a run of >= 2 consecutive points on E whose parameter is
+///   monotone (the arc runs along E). An isolated interior point near E is a
+///   near miss and is left alone;
+/// - the face residual |S_f(uv_new) - p| is within E's band.
+/// Ids and canonical points are kept (the canonical point is the identity
+/// table's; only its uv on this face was marched). Every placement is a
+/// Snapped decision charged at most the band; none is certified.
+pub(super) fn place_on_edges(
+    incidence: &Incidence,
+    out: &mut BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
+) -> PlaceReport {
+    let mut report = PlaceReport::default();
+    // LOOK_INCIDENCE_PLACE=1 places arc ENDS only. `runs` / `both` also
+    // snap along-edge runs: measured 2026-11-22 to break 24 of 33 gridshell
+    // cases (R3 parity: a run's interior points become border vertices on
+    // one face only). A run is the edge itself; its correct treatment is to
+    // cut the arc at the run ends (fact I2), not to snap it. Diagnostic only.
+    let mode = std::env::var("LOOK_INCIDENCE_PLACE").unwrap_or_default();
+    let want_runs = mode == "runs" || mode == "both";
+    let want_ends = mode != "runs";
+    for (face, arcs) in out.iter_mut() {
+        let Some(region) = incidence.region(*face) else {
+            continue;
+        };
+        let curves: Vec<&EdgeCurve> = region
+            .edges()
+            .iter()
+            .filter_map(|(key, _)| incidence.edge(*key))
+            .collect();
+        for arc in arcs.iter_mut() {
+            let n = arc.points.len();
+            if arc.canonical.len() != n {
+                report.misaligned += 1;
+                continue;
+            }
+            // per point: the single qualifying edge (key, t, uv target, band)
+            let mut candidate: Vec<Option<(EdgeKey, f64, [f64; 2], f64)>> = Vec::with_capacity(n);
+            for p in &arc.canonical {
+                let mut found: Vec<(EdgeKey, f64, [f64; 2], f64)> = curves
+                    .iter()
+                    .filter_map(|curve| {
+                        let band = curve.band();
+                        let sp = curve.support_of(*p, band)?;
+                        if !(sp.t() > 0.0 && sp.t() < 1.0) {
+                            return None;
+                        }
+                        let target = curve.uv_on(face.1, sp.t())?;
+                        Some((curve.key(), sp.t(), target, band))
+                    })
+                    .collect();
+                if found.len() > 1 {
+                    report.ambiguous += 1;
+                    candidate.push(None);
+                } else {
+                    candidate.push(found.pop());
+                }
+            }
+            let mut i = 0;
+            while i < n {
+                let Some((key, _, _, _)) = candidate[i] else {
+                    i += 1;
+                    continue;
+                };
+                let start = i;
+                while i + 1 < n && candidate[i + 1].is_some_and(|c| c.0 == key) {
+                    i += 1;
+                }
+                let run = start..=i;
+                let is_end = |k: usize| k == 0 || k + 1 == n;
+                let eligible: Vec<usize> = if i > start {
+                    let ts: Vec<f64> = run
+                        .clone()
+                        .filter_map(|k| candidate[k].map(|c| c.1))
+                        .collect();
+                    let up = ts.windows(2).all(|w| w[1] > w[0]);
+                    let down = ts.windows(2).all(|w| w[1] < w[0]);
+                    if !want_runs {
+                        Vec::new()
+                    } else if up || down {
+                        report.run_points += i - start + 1;
+                        run.collect()
+                    } else {
+                        report.nonmonotone_runs += 1;
+                        Vec::new()
+                    }
+                } else if is_end(start) && !want_ends {
+                    Vec::new()
+                } else if is_end(start) {
+                    report.ends += 1;
+                    vec![start]
+                } else {
+                    report.isolated += 1;
+                    Vec::new()
+                };
+                for k in eligible {
+                    let Some((_, _, target, band)) = candidate[k] else {
+                        continue;
+                    };
+                    let q = arr(region.surface().subs(target[0], target[1]));
+                    let residual = dist(q, arc.canonical[k]);
+                    if residual > band {
+                        report.residual_rejected += 1;
+                        continue;
+                    }
+                    let uv = &mut arc.points[k];
+                    if target != *uv {
+                        let shift =
+                            ((target[0] - uv[0]).powi(2) + (target[1] - uv[1]).powi(2)).sqrt();
+                        report.max_uv_shift = report.max_uv_shift.max(shift);
+                        report.max_residual = report.max_residual.max(residual);
+                        *uv = target;
+                        report.moved += 1;
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+    report
+}
+
 /// The K6 uv rule (`subdivision_census`): a uv point is on the side when its
 /// foot parameter is interior by 1e-9 and the foot is within 1e-9 in uv.
 fn uv_rule_on_side(uv: [f64; 2], lo: [f64; 2], hi: [f64; 2]) -> bool {
@@ -789,6 +941,8 @@ pub(super) fn split_census(
 ) -> String {
     let incidence = Incidence::build(leaves);
     let mut misaligned = 0usize;
+    // along-edge runs: [as built, final]
+    let mut runs = [0usize; 2];
     let mut lists = |arcs_by_face: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
                      per_face: bool|
      -> BTreeMap<(EdgeKey, Option<(usize, u32)>), SupportList> {
@@ -807,14 +961,42 @@ pub(super) fn split_census(
                         misaligned += 1;
                         continue;
                     }
-                    for p in &arc.canonical {
-                        if let Some(sp) = curve.support_of(*p, band) {
-                            if sp.t() > 0.0 && sp.t() < 1.0 {
-                                out.entry((*key, per_face.then_some(*face)))
-                                    .or_default()
-                                    .insert(sp, band);
+                    // A run of consecutive points on the edge is the arc
+                    // running ALONG it (fact I2): only the run's ends split
+                    // the edge; its interior points are the edge itself.
+                    let on: Vec<Option<SupportPoint>> = arc
+                        .canonical
+                        .iter()
+                        .map(|p| curve.support_of(*p, band))
+                        .collect();
+                    let n = on.len();
+                    let mut i = 0;
+                    while i < n {
+                        if on[i].is_none() {
+                            i += 1;
+                            continue;
+                        }
+                        let start = i;
+                        while i + 1 < n && on[i + 1].is_some() {
+                            i += 1;
+                        }
+                        if i > start {
+                            runs[per_face as usize] += 1;
+                        }
+                        let mut ends = vec![start];
+                        if i > start {
+                            ends.push(i);
+                        }
+                        for end in ends {
+                            if let Some(sp) = on[end].clone() {
+                                if sp.t() > 0.0 && sp.t() < 1.0 {
+                                    out.entry((*key, per_face.then_some(*face)))
+                                        .or_default()
+                                        .insert(sp, band);
+                                }
                             }
                         }
+                        i += 1;
                     }
                 }
             }
@@ -828,6 +1010,8 @@ pub(super) fn split_census(
     };
     let (mut table_points, mut table_edges) = (0usize, 0usize);
     let (mut missing, mut extra_moved, mut extra_new) = (0usize, 0usize, 0usize);
+    // misses on a face the passes left with no arcs (an uncut face)
+    let mut missing_on_whole = 0usize;
     let mut sides_differ = 0usize;
     let mut examples: Vec<String> = Vec::new();
     let mut edges: Vec<EdgeKey> = table.keys().map(|(key, _)| *key).collect();
@@ -853,8 +1037,15 @@ pub(super) fn split_census(
             for q in authority.points() {
                 if !near(have, q.point(), band) {
                     missing += 1;
+                    let arcs = fin.get(&face).map_or(0, Vec::len);
+                    if arcs == 0 {
+                        missing_on_whole += 1;
+                    }
                     if examples.len() < 6 {
-                        examples.push(format!("missing {key:?} on {face:?} t={:.6}", q.t()));
+                        examples.push(format!(
+                            "missing {key:?} on {face:?} t={:.6} face_arcs={arcs}",
+                            q.t()
+                        ));
                     }
                 }
             }
@@ -923,12 +1114,14 @@ pub(super) fn split_census(
         }
     }
     format!(
-        "INCIDENCE P2-I6 table_edges={table_edges} table_points={table_points} missing={missing} extra_moved={extra_moved} extra_new={extra_new} sides_differ={sides_differ} final_on_both={both} uv_only={uv_only} d3_only={d3_only} d3_only_uvgap={} misaligned={misaligned} examples={examples:?}",
+        "INCIDENCE P2-I6 table_edges={table_edges} table_points={table_points} missing={missing} missing_on_whole={missing_on_whole} extra_moved={extra_moved} extra_new={extra_new} sides_differ={sides_differ} final_on_both={both} uv_only={uv_only} d3_only={d3_only} d3_only_uvgap={} misaligned={misaligned} runs_built={} runs_final={} examples={examples:?}",
         d3_only_uv_gap
             .iter()
             .map(|n| n.to_string())
             .collect::<Vec<_>>()
-            .join("/")
+            .join("/"),
+        runs[0],
+        runs[1],
     )
 }
 

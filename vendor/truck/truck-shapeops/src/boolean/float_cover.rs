@@ -6094,6 +6094,19 @@ fn trace_face_arcs(
     stage("built", &out, false);
     // P2 shadow (incidence authority plan): the arcs as built, before any pass.
     let built_snapshot = super::diag::on("LOOK_INCIDENCE_SHADOW").then(|| out.clone());
+    // P2 switch (opt-in): the incidence authority places on-edge points and
+    // decides which edge an arc end splits.
+    let incidence = std::env::var_os("LOOK_INCIDENCE_PLACE")
+        .is_some()
+        .then(|| super::incidence::Incidence::build(leaves));
+    if let Some(incidence) = incidence.as_ref() {
+        let report = super::incidence::place_on_edges(incidence, &mut out);
+        super::witness::event_by("cover", "incidence_place", report.moved as u64); // @witness(cover.incidence_place)
+        if super::diag::on("LOOK_INCIDENCE_SHADOW") {
+            eprintln!("INCIDENCE PLACE {report:?}");
+        }
+        stage("incidence_place", &out, false);
+    }
     if let Some(plan) = table.overlay.as_ref() {
         if std::env::var_os("LOOK_NO_SUPPORT_STRETCH").is_none() {
             overlay_support_stretch(leaves, plan, &owned, &mut out);
@@ -6131,7 +6144,7 @@ fn trace_face_arcs(
         union_chart_collisions(&mut out);
         stage("union_chart_collisions", &out, false);
     }
-    share_edge_splits(leaves, surfaces, &mut out);
+    share_edge_splits(leaves, surfaces, incidence.as_ref(), &mut out);
     stage("share_edge_splits", &out, false);
     // Theory doc A2: the ends share_edge_splits creates or cuts are T-junctions
     // too. Without a second pass, an arc end lying on another arc of the face
@@ -7393,6 +7406,7 @@ pub(super) fn side_param(
 fn share_edge_splits(
     leaves: &[LeafSolid],
     surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    incidence: Option<&super::incidence::Incidence>,
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
 ) {
     let is_seed = |id: u64| (SHARED_ID_BASE..SHARED_ARC_BASE).contains(&id);
@@ -7443,12 +7457,38 @@ fn share_edge_splits(
                 if (is_seed(id) && !imprint) || !super::nassemble::is_shared_identity(id) {
                     continue;
                 }
-                let Some(segment) = (0..count).find(|&i| {
-                    point_segment_gap_uv(uv, corners[i], corners[(i + 1) % count]) <= 1.0e-9
-                }) else {
-                    continue;
+                // P2 switch (opt-in): the authority decides which authored
+                // edge the end lies on, from the exact curve in 3D.
+                let (a, b) = if let Some(incidence) = incidence {
+                    let probe = |key: super::incidence::EdgeKey| {
+                        incidence.edge(key).map_or(0.0, |curve| curve.band())
+                    };
+                    let band = (0..count)
+                        .map(|i| {
+                            probe(super::incidence::EdgeKey::new(
+                                leaf_index,
+                                loop_[i],
+                                loop_[(i + 1) % count],
+                            ))
+                        })
+                        .fold(0.0f64, f64::max);
+                    let Some((key, projection)) =
+                        incidence.on_border((leaf_index, face), model, band)
+                    else {
+                        continue;
+                    };
+                    if !(projection.t > 0.0 && projection.t < 1.0) {
+                        continue;
+                    }
+                    (key.lo, key.hi)
+                } else {
+                    let Some(segment) = (0..count).find(|&i| {
+                        point_segment_gap_uv(uv, corners[i], corners[(i + 1) % count]) <= 1.0e-9
+                    }) else {
+                        continue;
+                    };
+                    (loop_[segment], loop_[(segment + 1) % count])
                 };
-                let (a, b) = (loop_[segment], loop_[(segment + 1) % count]);
                 splits
                     .entry((leaf_index, a.min(b), a.max(b)))
                     .or_default()
@@ -7535,6 +7575,21 @@ fn share_edge_splits(
                         continue;
                     }
                     let mut t = to_start / (to_start + to_finish);
+                    let exact = incidence
+                        .and_then(|incidence| {
+                            incidence.edge(super::incidence::EdgeKey::new(leaf_index, lo, hi))
+                        })
+                        .map(|curve| {
+                            let t_lo = curve.project(*model).t;
+                            if from_vertex == lo {
+                                t_lo
+                            } else {
+                                1.0 - t_lo
+                            }
+                        });
+                    if let Some(exact) = exact {
+                        t = exact;
+                    }
                     // The chord ratio is the edge parameter only on a uniform
                     // line: on a curved edge the uv point is found on the
                     // edge's own image (audit 2026-11-22 item 1).
