@@ -762,6 +762,20 @@ pub(crate) fn solid_mesh(
         SolidSpec::Member {
             profile, stations, ..
         } => member_mesh(&member_sections(profile, stations)?),
+        SolidSpec::ScrewSweep {
+            section,
+            origin,
+            axis,
+            lead,
+            turn,
+        } => solid_mesh(
+            &SolidSpec::Loft {
+                sections: screw_stations(section, *origin, *axis, *lead, *turn),
+                closed: false,
+                reconcile: false,
+            },
+            deflection,
+        ),
     }
 }
 

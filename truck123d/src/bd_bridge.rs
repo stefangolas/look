@@ -542,6 +542,27 @@ pub enum SolidSpec {
         #[serde(default = "default_loft_reconcile")]
         reconcile: bool,
     },
+    /// `sweep(section, Helix(...), is_frenet=True)`: the SCREW sweep. The
+    /// Frenet frame of a helix is invariant under the helix's screw motion, so
+    /// the swept solid is exactly the start section moved by
+    /// `M(theta) = Rot(axis, theta)` then `lead * theta` along `axis`, for
+    /// `theta` in `[0, turn]` (`lead = pitch / 2 pi`; a left-handed helix
+    /// has negative `turn` and `lead`, the advance `lead * turn` stays
+    /// positive). The record is exact; the facts arm integrates it exactly
+    /// (rigid-motion flux); R1 realizes it through the loft over screw images
+    /// of the section (graded chorded, as the spline lathe is).
+    ScrewSweep {
+        /// The closed section at `theta = 0`, in the part-local frame.
+        section: Vec<ProfileEdge>,
+        /// A point on the screw axis.
+        origin: [f64; 3],
+        /// The unit screw axis.
+        axis: [f64; 3],
+        /// Axial advance per radian of turn.
+        lead: f64,
+        /// The total signed turn, in radians.
+        turn: f64,
+    },
     /// A plate-section structural member: one closed planar plate profile (the
     /// corpus `blade_profile` / `rounded_plate_pts` section) placed by each
     /// recorded station frame and swept along the station chain. This is the
@@ -1165,7 +1186,9 @@ fn solid_carrier_class(solid: &SolidSpec) -> CarrierClass {
                 CarrierClass::Canonical
             }
         }
-        SolidSpec::Loft { .. } | SolidSpec::Member { .. } => CarrierClass::Swept,
+        SolidSpec::Loft { .. } | SolidSpec::Member { .. } | SolidSpec::ScrewSweep { .. } => {
+            CarrierClass::Swept
+        }
     }
 }
 
@@ -1640,6 +1663,20 @@ impl CanonicalHash for SolidSpec {
                 profile.canonical_hash(state);
                 stations.canonical_hash(state);
                 ruled.canonical_hash(state);
+            }
+            SolidSpec::ScrewSweep {
+                section,
+                origin,
+                axis,
+                lead,
+                turn,
+            } => {
+                hash_tag(state, 12);
+                section.canonical_hash(state);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                hash_f64(state, *lead);
+                hash_f64(state, *turn);
             }
         }
     }

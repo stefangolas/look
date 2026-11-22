@@ -123,6 +123,7 @@ fn solid_variant_name(solid: &SolidSpec) -> &'static str {
         SolidSpec::TrimPrism { .. } => "TrimPrism",
         SolidSpec::Loft { .. } => "Loft",
         SolidSpec::Member { .. } => "Member",
+        SolidSpec::ScrewSweep { .. } => "ScrewSweep",
     }
 }
 

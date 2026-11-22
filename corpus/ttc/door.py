@@ -986,6 +986,8 @@ class _Frame:
             return _place_wire(self, other)
         if isinstance(other, Edge):
             return _place_edges(self, [other])[0]
+        if isinstance(other, _HelixPath):
+            return other._placed(self)
         if other is None:
             return None
         if isinstance(other, _SkipMarker) and other.refusal is not None:
@@ -1725,14 +1727,106 @@ def Rectangle(width, height, rotation=0.0, **kwargs):
     return face
 
 
-def Helix(*args, **kwargs):
-    """build123d ``Helix(pitch, height, radius)`` -- a helical path carrier.
+def Helix(pitch, height, radius, center=(0.0, 0.0, 0.0), direction=(0.0, 0.0, 1.0),
+          cone_angle=0.0, lefthand=False, **kwargs):
+    """build123d ``Helix(pitch, height, radius)`` -- the exact helical path
+    carrier: starts at ``center + radius * x`` and climbs ``pitch`` along
+    ``direction`` per turn for ``height``. A conical helix (``cone_angle``)
+    refuses typed."""
+    if _num(cone_angle) != 0.0:
+        _refuse("Helix: a conical helix is not a kernel-engine row")
+    if not (_num(pitch) > 0.0 and _num(height) > 0.0 and _num(radius) > 0.0):
+        _refuse("Helix: pitch, height and radius must be positive")
+    axis = _vnormalize(_point3(direction))
+    return _HelixPath(_point3(center), axis, _perp_x_for_axis(axis), _num(radius),
+                      _num(pitch), _num(height), bool(lefthand))
 
-    TIER B: the path carrier needs a helical sweep extension the landed
-    executor does not carry, so the name refuses TYPED naming the open
-    carrier (never an AttributeError).
-    """
-    _refuse("Helix: a helical path carrier is not a kernel-engine row")
+
+def _perp_x_for_axis(axis):
+    """build123d's angle-zero direction of a helix about ``axis``: +x for the
+    default z axis, otherwise a deterministic perpendicular."""
+    if axis == (0.0, 0.0, 1.0):
+        return (1.0, 0.0, 0.0)
+    return _perp_any(axis)
+
+
+class _HelixPath:
+    """The exact helix path ``P(theta) = o + r (cos t x + s sin t y) +
+    (pitch t / 2 pi) a`` (``y = a x x``, ``s = -1`` left-handed), with
+    ``theta`` in ``[0, 2 pi height / pitch]``. Speed is constant, so the
+    normalized parameter of ``@``/``%`` is the arc-length one."""
+
+    kind = "helix"
+
+    def __init__(self, o, a, x, r, pitch, height, lefthand):
+        self.o, self.a, self.x = tuple(o), tuple(a), tuple(x)
+        self.r, self.pitch, self.height, self.lefthand = r, pitch, height, lefthand
+
+    @property
+    def turn(self):
+        return 2.0 * math.pi * self.height / self.pitch
+
+    def _y(self):
+        return _vcross(self.a, self.x)
+
+    def position_at(self, t):
+        th = _num(t) * self.turn
+        sgn = -1.0 if self.lefthand else 1.0
+        y = self._y()
+        k = self.pitch * th / (2.0 * math.pi)
+        return Vector(*(self.o[i] + self.r * (math.cos(th) * self.x[i] + sgn * math.sin(th) * y[i])
+                        + k * self.a[i] for i in range(3)))
+
+    def tangent_at(self, t):
+        th = _num(t) * self.turn
+        sgn = -1.0 if self.lefthand else 1.0
+        y = self._y()
+        k = self.pitch / (2.0 * math.pi)
+        return Vector(*(self.turn * (self.r * (-math.sin(th) * self.x[i] + sgn * math.cos(th) * y[i])
+                                     + k * self.a[i]) for i in range(3)))
+
+    def __matmul__(self, t):
+        return self.position_at(t)
+
+    def __mod__(self, t):
+        d = self.tangent_at(t)
+        m = d.length
+        return Vector(d.x / m, d.y / m, d.z / m)
+
+    @property
+    def length(self):
+        return self.turn * math.hypot(self.r, self.pitch / (2.0 * math.pi))
+
+    def _placed(self, frame):
+        return _HelixPath(frame._map_point(self.o), frame._map_dir(self.a),
+                          frame._map_dir(self.x), self.r, self.pitch, self.height,
+                          self.lefthand)
+
+    def edge(self):
+        return self
+
+
+def _screw_sweep_row(section, helix, options):
+    """``sweep(section, helix, is_frenet=True)`` as the exact screw sweep
+    row. The Frenet frame of a helix is invariant under the helix's screw
+    motion, so the swept solid is the start section moved by that motion
+    (kernel ``ScrewSweep``). A non-Frenet sweep (parallel transport twists
+    against the screw) refuses typed."""
+    if not options.get("is_frenet"):
+        _refuse("a non-Frenet sweep along a helix is not a kernel-engine row")
+    if not isinstance(section, Face):
+        _refuse("a section outside the recorded Face carrier is not a kernel-engine row")
+    if len(section.contours) != 1:
+        _refuse("a multi-contour helical sweep section is not a kernel-engine row")
+    sgn = -1.0 if helix.lefthand else 1.0
+    return _Part({
+        "kind": "screw_sweep",
+        "section": [_edge3(edge) for edge in section.edges],
+        "origin": list(helix.o),
+        "axis": list(helix.a),
+        "lead": sgn * helix.pitch / (2.0 * math.pi),
+        "turn": sgn * helix.turn,
+    })
 
 
 def _fillet_arc(prev, cur, nxt, radius):
@@ -5142,9 +5236,13 @@ def _extrude_multi_contour(contours, amount, both):
     `prism(outer) - prism(hole_1) - ...`, which the kernel certifies through
     the landed funnel. No 2D clipping happens here."""
 
-    if len(contours) >= 2 and not all(
+    # Two or more holes also take the prism BooleanOp: the R1 section prism
+    # authors at most one hole (the matched cap strip), and the boolean of
+    # the operand prisms is the same solid exactly (suspension_front's
+    # four-bolt plates).
+    if len(contours) > 2 or (len(contours) >= 2 and not all(
         _contour_encloses(contours[0], ring) for ring in contours[1:]
-    ):
+    )):
         part = _PrismBoolean(
             [list(ring) for ring in contours], "subtract", _num(amount), both
         )
@@ -5322,6 +5420,8 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     when the recorded station chain returns exactly to its first section (the
     kernel certifies the seam identity), and a chain that does not close
     refuses typed naming the seam."""
+    if isinstance(path, _HelixPath):
+        return _screw_sweep_row(section, path, kwargs)
     edge = _path_edge(path)
     if isinstance(section, (list, tuple)):
         return _multisection_circle_sweep(section, edge, kwargs)

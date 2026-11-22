@@ -169,6 +169,13 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             stations,
             ruled,
         } => member_volume_bracket(profile, stations, *ruled).map(|(value, _, _)| value),
+        SolidSpec::ScrewSweep {
+            section,
+            origin,
+            axis,
+            lead,
+            turn,
+        } => screw_sweep_volume(section, *origin, *axis, *lead, *turn),
     }
 }
 
@@ -923,6 +930,17 @@ pub(crate) fn solid_local_bbox(solid: &SolidSpec) -> Result<[[f64; 3]; 2], Refus
             }
             Ok([min, max])
         }
+        SolidSpec::ScrewSweep {
+            section,
+            origin,
+            axis,
+            lead,
+            turn,
+        } => solid_local_bbox(&SolidSpec::Loft {
+            sections: screw_stations(section, *origin, *axis, *lead, *turn),
+            closed: false,
+            reconcile: false,
+        }),
         SolidSpec::Member {
             profile, stations, ..
         } => {
@@ -5432,4 +5450,196 @@ fn part_world_bbox_hull(part: &PartSpec) -> Result<[[f64; 3]; 2], Refusal> {
         }
     }
     Ok([min, max])
+}
+
+// ---------------------------------------------------------------------------
+// Screw sweep (exact helix sweep): M(theta) = Rot(axis, theta) + lead theta axis.
+// ---------------------------------------------------------------------------
+
+/// The direction `v` turned by `theta` about the unit `axis` (Rodrigues).
+pub(crate) fn screw_dir(v: [f64; 3], axis: [f64; 3], theta: f64) -> [f64; 3] {
+    let (s, c) = theta.sin_cos();
+    let k = axis;
+    let kxv = [
+        k[1] * v[2] - k[2] * v[1],
+        k[2] * v[0] - k[0] * v[2],
+        k[0] * v[1] - k[1] * v[0],
+    ];
+    let kv = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+    [
+        v[0] * c + kxv[0] * s + k[0] * kv * (1.0 - c),
+        v[1] * c + kxv[1] * s + k[1] * kv * (1.0 - c),
+        v[2] * c + kxv[2] * s + k[2] * kv * (1.0 - c),
+    ]
+}
+
+/// The point `p` moved by the screw motion `M(theta)`.
+pub(crate) fn screw_point(
+    p: [f64; 3],
+    origin: [f64; 3],
+    axis: [f64; 3],
+    lead: f64,
+    theta: f64,
+) -> [f64; 3] {
+    let d = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+    let r = screw_dir(d, axis, theta);
+    let t = lead * theta;
+    [
+        origin[0] + r[0] + t * axis[0],
+        origin[1] + r[1] + t * axis[1],
+        origin[2] + r[2] + t * axis[2],
+    ]
+}
+
+/// One section edge moved by `M(theta)`: a rigid motion maps every recorded
+/// carrier exactly (points, centres, frames, rational control nets).
+pub(crate) fn screw_edge(
+    edge: &ProfileEdge,
+    origin: [f64; 3],
+    axis: [f64; 3],
+    lead: f64,
+    theta: f64,
+) -> ProfileEdge {
+    let pt = |p: [f64; 3]| screw_point(p, origin, axis, lead, theta);
+    let dir = |v: [f64; 3]| screw_dir(v, axis, theta);
+    match edge {
+        ProfileEdge::Line { a, b } => ProfileEdge::Line { a: pt(*a), b: pt(*b) },
+        ProfileEdge::Spline { points, net } => ProfileEdge::Spline {
+            points: points.iter().map(|p| pt(*p)).collect(),
+            net: net.as_ref().map(|net| {
+                let mut moved = net.clone();
+                moved.control_points = net.control_points.iter().map(|p| pt(*p)).collect();
+                moved
+            }),
+        },
+        ProfileEdge::Circle {
+            center,
+            radius,
+            normal,
+        } => ProfileEdge::Circle {
+            center: pt(*center),
+            radius: *radius,
+            normal: dir(*normal),
+        },
+        ProfileEdge::Ellipse {
+            center,
+            x_radius,
+            y_radius,
+            normal,
+            x_dir,
+        } => ProfileEdge::Ellipse {
+            center: pt(*center),
+            x_radius: *x_radius,
+            y_radius: *y_radius,
+            normal: dir(*normal),
+            x_dir: dir(*x_dir),
+        },
+        ProfileEdge::Arc {
+            center,
+            radius,
+            normal,
+            x_dir,
+            start_angle,
+            end_angle,
+        } => ProfileEdge::Arc {
+            center: pt(*center),
+            radius: *radius,
+            normal: dir(*normal),
+            x_dir: dir(*x_dir),
+            start_angle: *start_angle,
+            end_angle: *end_angle,
+        },
+    }
+}
+
+/// Stations per full turn of the realized (chorded) screw sweep.
+pub(crate) const SCREW_STATIONS_PER_TURN: usize = 32;
+
+/// The screw images of the section at the realized stations, `theta = 0` to
+/// `turn` (both ends included).
+pub(crate) fn screw_stations(
+    section: &[ProfileEdge],
+    origin: [f64; 3],
+    axis: [f64; 3],
+    lead: f64,
+    turn: f64,
+) -> Vec<Vec<ProfileEdge>> {
+    let steps = ((turn.abs() / std::f64::consts::TAU) * SCREW_STATIONS_PER_TURN as f64)
+        .ceil()
+        .max(1.0) as usize;
+    (0..=steps)
+        .map(|k| {
+            let theta = turn * k as f64 / steps as f64;
+            section
+                .iter()
+                .map(|edge| screw_edge(edge, origin, axis, lead, theta))
+                .collect()
+        })
+        .collect()
+}
+
+/// The exact volume of a screw sweep: for a rigid motion of a planar section
+/// the swept volume rate is `A (v_c . n)` (the rotation term integrates to
+/// zero about the section centroid `c`), and for a screw motion both `v_c`
+/// and `n` turn together, so `V = A |turn (v_c . n)|` with
+/// `v_c = axis x (c - origin) + lead axis`. Exact for a sweep that does not
+/// overlap itself (adjacent turns apart), which the corpus coils and threads
+/// are.
+pub(crate) fn screw_sweep_volume(
+    section: &[ProfileEdge],
+    origin: [f64; 3],
+    axis: [f64; 3],
+    lead: f64,
+    turn: f64,
+) -> Result<f64, Refusal> {
+    if !(turn.is_finite() && lead.is_finite()) || turn == 0.0 {
+        return Err(Refusal::Empty);
+    }
+    let lp = profile_loop(section)?;
+    let c = match &lp.circle {
+        Some(_) => match section {
+            [ProfileEdge::Circle { center, .. }] => *center,
+            _ => polygon_centroid(&lp.verts, lp.normal),
+        },
+        None => polygon_centroid(&lp.verts, lp.normal),
+    };
+    let d = [c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]];
+    let v = [
+        axis[1] * d[2] - axis[2] * d[1] + lead * axis[0],
+        axis[2] * d[0] - axis[0] * d[2] + lead * axis[1],
+        axis[0] * d[1] - axis[1] * d[0] + lead * axis[2],
+    ];
+    let vn = v[0] * lp.normal[0] + v[1] * lp.normal[1] + v[2] * lp.normal[2];
+    let volume = lp.area * (turn * vn).abs();
+    if !(volume.is_finite() && volume > 0.0) {
+        return Err(Refusal::Empty);
+    }
+    Ok(volume)
+}
+
+/// The area centroid of a planar polygon (fan from the first vertex,
+/// weighted by the signed areas against `normal`).
+fn polygon_centroid(verts: &[[f64; 3]], normal: [f64; 3]) -> [f64; 3] {
+    let p0 = verts[0];
+    let (mut c, mut w) = ([0.0f64; 3], 0.0f64);
+    for i in 1..verts.len().saturating_sub(1) {
+        let (a, b) = (verts[i], verts[i + 1]);
+        let u = [a[0] - p0[0], a[1] - p0[1], a[2] - p0[2]];
+        let v = [b[0] - p0[0], b[1] - p0[1], b[2] - p0[2]];
+        let cr = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let wi = cr[0] * normal[0] + cr[1] * normal[1] + cr[2] * normal[2];
+        for k in 0..3 {
+            c[k] += wi * (p0[k] + a[k] + b[k]) / 3.0;
+        }
+        w += wi;
+    }
+    if w.abs() > 0.0 {
+        [c[0] / w, c[1] / w, c[2] / w]
+    } else {
+        p0
+    }
 }

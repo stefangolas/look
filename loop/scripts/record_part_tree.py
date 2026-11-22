@@ -66,8 +66,15 @@ def node_facts(node):
             v = fa["volume"] * 0.999
             box = [amn, amx]
         else:
-            v = min(fa["volume"], fb["volume"]) * 0.5
             box = [[max(x, y) for x, y in zip(amn, bmn)], [min(x, y) for x, y in zip(amx, bmx)]]
+            if any(lo > hi for lo, hi in zip(*box)) or not fa.get("solid_count", 1) or not fb.get("solid_count", 1):
+                # Disjoint operand boxes prove the intersection empty (as
+                # OCC answers it): no solids, so `if shape.solids()` in the
+                # source drops it (hypercar hinge: parts wholly outboard of
+                # the |y| = 850 clip).
+                optimistic["empty_intersect"] = optimistic.get("empty_intersect", 0) + 1
+                return {"solid_count": 0, "volume": 0.0, "volume_bracket": [0.0, 0.0], "bbox": [amn, amn]}
+            v = min(fa["volume"], fb["volume"]) * 0.5
         optimistic["boolean"] += 1
         return {"solid_count": 1, "volume": v, "volume_bracket": [v, v], "bbox": box}
     if isinstance(node, dict) and "group" in node and contains_boolean(node):
@@ -183,6 +190,20 @@ def frame_mul(self, other):
 
 
 door._Frame.__mul__ = frame_mul
+
+
+def boolean_solids(self):
+    """build123d `shape.solids()` on a boolean result: empty when record-mode
+    facts prove it empty (disjoint intersect), else the result itself."""
+    try:
+        if node_facts(self._node()).get("solid_count", 1) == 0:
+            return []
+    except Exception:
+        pass
+    return [self]
+
+
+door._BooleanResult.solids = boolean_solids
 
 # Placing a compound whose children include boolean results (brakes:
 # compound_from_instances over prototypes holding `band - drill` booleans):

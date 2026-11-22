@@ -481,7 +481,8 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
         | SolidSpec::Prism { .. }
         | SolidSpec::SectionPrism { .. }
         | SolidSpec::TrimPrism { .. }
-        | SolidSpec::Member { .. } => Err(refuse(
+        | SolidSpec::Member { .. }
+        | SolidSpec::ScrewSweep { .. } => Err(refuse(
             RefusalKind::ProfileCollapse,
             "loft builder dispatched a non-loft recipe",
         )),
@@ -508,7 +509,8 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
         | SolidSpec::Prism { .. }
         | SolidSpec::SectionPrism { .. }
         | SolidSpec::TrimPrism { .. }
-        | SolidSpec::Member { .. } => return None,
+        | SolidSpec::Member { .. }
+        | SolidSpec::ScrewSweep { .. } => return None,
     };
     membership(sections, closed, reconcile, p)
 }
@@ -561,6 +563,46 @@ fn station_rings(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Ring>, Cause> {
 }
 
 /// The authored `K` for a loft.
+/// The screw sweep (exact helix sweep) realized through the loft over the
+/// screw images of its section (`SCREW_STATIONS_PER_TURN` per turn): every
+/// station vertex lies exactly on the screw solid's boundary, the bands
+/// between them are ruled (graded chorded, like the spline lathe).
+pub(crate) fn build_screw(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
+    let SolidSpec::ScrewSweep {
+        section,
+        origin,
+        axis,
+        lead,
+        turn,
+    } = spec
+    else {
+        return Err(refuse(
+            RefusalKind::ProfileCollapse,
+            "screw builder dispatched a non-screw recipe",
+        ));
+    };
+    let stations = crate::bd_bridge::screw_stations(section, *origin, *axis, *lead, *turn);
+    truck_shapeops::boolean::witness::event("leaf", "screw_sweep_chorded");
+    // @witness(leaf.screw_sweep_chorded)
+    loft(&stations, false, false)
+}
+
+/// The screw sweep's membership, on the same realized stations.
+pub(crate) fn contains_screw(spec: &SolidSpec, p: P3) -> Option<bool> {
+    let SolidSpec::ScrewSweep {
+        section,
+        origin,
+        axis,
+        lead,
+        turn,
+    } = spec
+    else {
+        return None;
+    };
+    let stations = crate::bd_bridge::screw_stations(section, *origin, *axis, *lead, *turn);
+    membership(&stations, false, false, p)
+}
+
 /// The distinct stations of a loft chain: a CLOSED chain recorded as
 /// loop-closing (its last section exactly its first: the door's periodic
 /// sweep, the halo convention) drops the repeated station, since the closed

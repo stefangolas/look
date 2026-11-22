@@ -177,7 +177,8 @@ fn solid_membership(spec: &SolidSpec, p: [f64; 3]) -> Result<bool, NotBuilt> {
         | SolidSpec::SectionPrism { .. }
         | SolidSpec::TrimPrism { .. }
         | SolidSpec::Loft { .. }
-        | SolidSpec::Member { .. } => Err(not_built()),
+        | SolidSpec::Member { .. }
+        | SolidSpec::ScrewSweep { .. } => Err(not_built()),
     }
 }
 

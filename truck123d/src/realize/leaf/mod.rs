@@ -1144,6 +1144,7 @@ pub(crate) fn build_local(recipe: &Recipe) -> Result<LeafBuilt, Cause> {
                 | SolidSpec::TrimPrism { .. } => prism::build(spec),
                 SolidSpec::Member { .. } => member::build(spec),
                 SolidSpec::Loft { .. } => loft::build(spec),
+                SolidSpec::ScrewSweep { .. } => loft::build_screw(spec),
             }
         }
         Recipe::Filleted { base, edges, r } => fillet::build(base, edges, *r),
@@ -1240,6 +1241,7 @@ fn solid_contains(spec: &crate::bd_bridge::SolidSpec, p: P3) -> Option<bool> {
         }
         SolidSpec::Member { .. } => member::contains(spec, p)?,
         SolidSpec::Loft { .. } => loft::contains(spec, p)?,
+        SolidSpec::ScrewSweep { .. } => loft::contains_screw(spec, p)?,
     };
     Some(contained)
 }
