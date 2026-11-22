@@ -707,7 +707,36 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
             (dot(d, e1), dot(d, e2))
         })
         .collect();
-    for tri in earclip_balanced(&poly)? {
+    let chart = |tri: &[usize; 3]| cap_triangle_chart(src, tri);
+    let quality = |tri: &[usize; 3]| chart(tri).map_or(-1.0, |net| chart_quality(&net, e1, e2));
+    let mut tris = earclip_balanced(&poly)?;
+    // A ruled cap chart can fold, or come within a fraction of a degree of
+    // folding, inside its UV triangle when the rim tangent at the ear's apex
+    // leaves near or past the ear's chord (hypercar chassis cap 6:74: the
+    // march step-floors there). Only then the cap is re-clipped by greedy
+    // maximin ears, and the result is used only when its worst ear is better.
+    // `LOOK_NO_CAP_FOLD_RECLIP=1` = old.
+    if std::env::var_os("LOOK_NO_CAP_FOLD_RECLIP").is_none() {
+        let worst = tris.iter().map(&quality).fold(f64::INFINITY, f64::min);
+        if worst < CAP_CHART_MIN_SINE {
+            let reclipped = maximin_earclip(&poly, &quality);
+            let better = reclipped.as_ref().map(|t| t.iter().map(&quality).fold(f64::INFINITY, f64::min));
+            if std::env::var_os("LOOK_CAP_FOLD_TRACE").is_some() {
+                eprintln!(
+                    "CAPFOLD ring_pts={} worst={worst:e} reclipped_worst={better:?}",
+                    src.pts.len()
+                );
+            }
+            if let (Some(t), Some(b)) = (reclipped, better) {
+                if b > worst {
+                    truck_shapeops::boolean::witness::event("leaf", "cap_fold_reclipped");
+                    // @witness(leaf.cap_fold_reclipped)
+                    tris = t;
+                }
+            }
+        }
+    }
+    for tri in tris {
         let [a, b, c] = [tri[0], tri[1], tri[2]];
         let ab = cap_edge(src, a, b);
         let bc = cap_edge(src, b, c);
@@ -750,6 +779,168 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
         );
     }
     Ok(())
+}
+
+/// The exact planar chart of one cap ear (as `cap` builds it).
+fn cap_triangle_chart(src: &Ring, tri: &[usize; 3]) -> Option<RationalNet> {
+    let [a, b, c] = *tri;
+    let edge = |x: usize, y: usize| cap_edge(src, x, y);
+    let (ab, bc, ca) = (edge(a, b), edge(b, c), edge(c, a));
+    let parts = |curve: &Option<CurveNet>| -> (Vec<[f64; 3]>, Vec<f64>) {
+        match curve {
+            Some(curve) => (curve.controls.clone(), curve.weights.clone()),
+            None => (Vec::new(), Vec::new()),
+        }
+    };
+    let ((abc, abw), (bcc, bcw), (cac, caw)) = (parts(&ab), parts(&bc), parts(&ca));
+    cap_chart::triangle_chart(
+        src.pts[a], src.pts[b], src.pts[c], &abc, &abw, &bcc, &bcw, &cac, &caw,
+    )
+}
+
+/// Whether a cap chart's Jacobian changes sign over its UV triangle
+/// `u >= v` (sampled on an 11 x 11 lattice inside the triangle; the plane's
+/// in-plane frame `e1, e2` measures the oriented area element).
+fn chart_quality(net: &RationalNet, e1: P3, e2: P3) -> f64 {
+    use truck_geometry::prelude::*;
+    let (du, dv) = net.degrees();
+    let (ku, kv) = (net.knots_u().to_vec(), net.knots_v().to_vec());
+    let (nu, nv) = (ku.len() - du - 1, kv.len() - dv - 1);
+    let (points, weights) = (net.points(), net.weights());
+    if points.len() != nu * nv {
+        return f64::INFINITY;
+    }
+    let control: Vec<Vec<Vector4>> = (0..nu)
+        .map(|i| {
+            (0..nv)
+                .map(|j| {
+                    let (p, w) = (points[i + nu * j], weights[i + nu * j]);
+                    Vector4::new(p[0] * w, p[1] * w, p[2] * w, w)
+                })
+                .collect()
+        })
+        .collect();
+    let surface = NurbsSurface::new(BSplineSurface::new(
+        (KnotVec::from(ku), KnotVec::from(kv)),
+        control,
+    ));
+    let (mut pos, mut neg) = (false, false);
+    let mut scale = 0.0f64;
+    let mut samples = Vec::new();
+    const N: usize = 10;
+    // The lattice plus rows hugging the three edges (a fold can sit within
+    // 1e-2 of the `a -> b` edge: chassis cap 6:74 at v = 0.0045).
+    let mut uv: Vec<(f64, f64)> = Vec::new();
+    for i in 1..N {
+        let u = i as f64 / N as f64;
+        for j in 0..i {
+            uv.push((u, (j as f64 + 0.5) / N as f64 * u));
+        }
+        for f in [0.0, 1.0e-3, 1.0e-2] {
+            uv.push((u, f * u));
+            uv.push((u, (1.0 - f) * u));
+        }
+    }
+    for j in 1..N {
+        let v = j as f64 / N as f64;
+        for f in [0.0, 1.0e-3, 1.0e-2] {
+            uv.push((1.0 - f * (1.0 - v), v));
+        }
+    }
+    for (u, v) in uv {
+        {
+            let (su, sv) = (surface.uder(u, v), surface.vder(u, v));
+            let su = [dot([su.x, su.y, su.z], e1), dot([su.x, su.y, su.z], e2)];
+            let sv = [dot([sv.x, sv.y, sv.z], e1), dot([sv.x, sv.y, sv.z], e2)];
+            let jac = su[0] * sv[1] - su[1] * sv[0];
+            let lengths = (su[0] * su[0] + su[1] * su[1]).sqrt() * (sv[0] * sv[0] + sv[1] * sv[1]).sqrt();
+            scale = scale.max(jac.abs());
+            samples.push((jac, lengths));
+        }
+    }
+    let mut min_sine = f64::INFINITY;
+    for (jac, lengths) in samples {
+        if jac > 1.0e-9 * scale {
+            pos = true;
+        } else if jac < -1.0e-9 * scale {
+            neg = true;
+        }
+        if lengths > 0.0 {
+            min_sine = min_sine.min(jac.abs() / lengths);
+        }
+    }
+    // The chart's worst conditioning: the smallest |S_u x S_v| / |S_u||S_v|
+    // over the samples, negative when the Jacobian changes sign (a fold).
+    // Newton on a chart near 0 stalls (chassis cap 6:74: 1e-4 at the stall).
+    if pos && neg {
+        -1.0
+    } else {
+        min_sine
+    }
+}
+
+/// The smallest chart-angle sine a cap ear's chart may reach before the cap
+/// is re-clipped (see `chart_folds`).
+const CAP_CHART_MIN_SINE: f64 = 0.02;
+
+/// Ear clipping of a simple polygon that always clips the admissible ear
+/// (convex, no other vertex inside) whose chart quality is largest. CCW ears
+/// in the plane, as earclip_balanced returns them. `None` when some step
+/// finds no admissible ear.
+fn maximin_earclip(poly: &[(f64, f64)], quality: impl Fn(&[usize; 3]) -> f64) -> Option<Vec<[usize; 3]>> {
+    let n = poly.len();
+    let area: f64 = (0..n)
+        .map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum();
+    let mut idx: Vec<usize> = (0..n).collect();
+    if area < 0.0 {
+        idx.reverse();
+    }
+    let orient = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    };
+    let inside = |p: (f64, f64), a, b, c| {
+        orient(a, b, p) > 0.0 && orient(b, c, p) > 0.0 && orient(c, a, p) > 0.0
+    };
+    let min_angle = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        let angle = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+            let (u, v) = ((q.0 - p.0, q.1 - p.1), (r.0 - p.0, r.1 - p.1));
+            (u.0 * v.1 - u.1 * v.0).abs().atan2(u.0 * v.0 + u.1 * v.1)
+        };
+        angle(a, b, c).min(angle(b, c, a)).min(angle(c, a, b))
+    };
+    let mut out = Vec::with_capacity(n.saturating_sub(2));
+    while idx.len() > 3 {
+        let m = idx.len();
+        let mut best: Option<(f64, usize, [usize; 3])> = None;
+        for i in 0..m {
+            let (ia, ib, ic) = (idx[(i + m - 1) % m], idx[i], idx[(i + 1) % m]);
+            let (a, b, c) = (poly[ia], poly[ib], poly[ic]);
+            if orient(a, b, c) <= 0.0
+                || idx
+                    .iter()
+                    .any(|&k| k != ia && k != ib && k != ic && inside(poly[k], a, b, c))
+            {
+                continue;
+            }
+            let tri = [ia, ib, ic];
+            // Chart quality up to the floor first, then the balanced ear
+            // clip's own key (smallest triangle angle): above the floor the
+            // order is earclip_balanced's.
+            let q = quality(&tri).min(CAP_CHART_MIN_SINE) * 1.0e3 + min_angle(a, b, c);
+            if best.is_none_or(|(bq, _, _)| q > bq) {
+                best = Some((q, i, tri));
+            }
+        }
+        let (_, i, tri) = best?;
+        out.push(tri);
+        idx.remove(i);
+    }
+    out.push([idx[0], idx[1], idx[2]]);
+    Some(out)
 }
 
 /// The per-edge consistency certificate: every authored edge is a distinct
