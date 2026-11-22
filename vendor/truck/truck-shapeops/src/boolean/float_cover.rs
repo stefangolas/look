@@ -8165,29 +8165,67 @@ fn insert_arc_t_junctions_with(
                 .flatten()
                 .copied()
                 .collect();
+            // Ids this pass inserted into this arc: a segment already split by
+            // an earlier junction is the run from `from` to `to` with only
+            // these between (powertrain block face 0:64: junctions e4, e5, e6
+            // all on one segment of arc 19; keyed by the original pair, only
+            // the first applied and e4 was dropped, leaving two copies of one
+            // line). `LOOK_NO_SPLIT_SEGMENT_TJ=1` = old (direct pair only).
+            let mut added: std::collections::HashSet<u64> = std::collections::HashSet::new();
+            let split_runs = std::env::var_os("LOOK_NO_SPLIT_SEGMENT_TJ").is_none();
             while let Some(current) = pending.pop_first() {
                 let ((from, to), t, id, model) = &inserts[current];
                 if arc.ids.contains(id) {
                     continue;
                 }
-                let Some(segment) = (0..arc.ids.len().saturating_sub(1)).find(|&index| {
+                let direct = (0..arc.ids.len().saturating_sub(1)).find(|&index| {
                     (arc.ids[index] == *from && arc.ids[index + 1] == *to)
                         || (arc.ids[index] == *to && arc.ids[index + 1] == *from)
-                }) else {
+                });
+                let run = direct.map(|segment| (segment, segment + 1)).or_else(|| {
+                    if !split_runs {
+                        return None;
+                    }
+                    (0..arc.ids.len()).find_map(|i| {
+                        if arc.ids[i] != *from && arc.ids[i] != *to {
+                            return None;
+                        }
+                        let other = if arc.ids[i] == *from { *to } else { *from };
+                        let mut j = i + 1;
+                        while j < arc.ids.len() && added.contains(&arc.ids[j]) {
+                            j += 1;
+                        }
+                        (j < arc.ids.len() && j > i + 1 && arc.ids[j] == other).then_some((i, j))
+                    })
+                });
+                let Some((lo, hi)) = run else {
                     continue;
                 };
                 // The parameter is measured from `from`; a reversed copy
                 // runs the segment the other way.
-                let t = if arc.ids[segment] == *from {
-                    *t
-                } else {
-                    1.0 - *t
-                };
-                let (a, b) = (arc.points[segment], arc.points[segment + 1]);
+                let t = if arc.ids[lo] == *from { *t } else { 1.0 - *t };
+                let (a, b) = (arc.points[lo], arc.points[hi]);
                 let uv = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-                arc.points.insert(segment + 1, uv);
-                arc.ids.insert(segment + 1, *id);
-                arc.canonical.insert(segment + 1, *model);
+                // Place it among the junctions already in the run by their
+                // parameter along the original segment.
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let length2 = (dx * dx + dy * dy).max(f64::MIN_POSITIVE);
+                let mut at = lo + 1;
+                while at < hi {
+                    let p = arc.points[at];
+                    let s = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2;
+                    if s > t {
+                        break;
+                    }
+                    at += 1;
+                }
+                if hi > lo + 1 {
+                    super::witness::event("cover", "arc_t_junction_split_segment"); // @witness(cover.arc_t_junction_split_segment)
+                }
+                arc.points.insert(at, uv);
+                arc.ids.insert(at, *id);
+                arc.canonical.insert(at, *model);
+                added.insert(*id);
                 for &later in by_id.get(id).into_iter().flatten() {
                     if later > current {
                         pending.insert(later);
