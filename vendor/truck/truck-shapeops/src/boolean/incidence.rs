@@ -624,6 +624,128 @@ impl Incidence {
         self.regions.get(&face)
     }
 
+    /// Fact I2: whether the uv polyline `points` on `face` runs along edge
+    /// `key` of that face: every point, evaluated on the face's exact surface,
+    /// within the edge's band of its curve, the parameter monotone, and at
+    /// least one point interior to the edge (two vertices alone are not a
+    /// run). Proximity of a whole monotone run, not of one point.
+    pub(super) fn run_along(&self, face: (usize, u32), key: EdgeKey, points: &[[f64; 2]]) -> bool {
+        if points.len() < 2 {
+            return false;
+        }
+        let (Some(region), Some(curve)) = (self.regions.get(&face), self.edges.get(&key)) else {
+            return false;
+        };
+        if !region.edges.iter().any(|(k, _)| *k == key) {
+            return false;
+        }
+        // diagnostic: LOOK_INCIDENCE_I2_BAND scales the identity band
+        let factor = std::env::var("LOOK_INCIDENCE_I2_BAND")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(1.0);
+        let band = curve.band() * factor;
+        let mut ts = Vec::with_capacity(points.len());
+        for uv in points {
+            let p = arr(region.surface.subs(uv[0], uv[1]));
+            let projection = curve.project(p);
+            if projection.gap > band {
+                return false;
+            }
+            ts.push(projection.t);
+        }
+        let up = ts.windows(2).all(|w| w[1] > w[0]);
+        let down = ts.windows(2).all(|w| w[1] < w[0]);
+        (up || down) && ts.iter().any(|t| *t > 0.0 && *t < 1.0)
+    }
+
+    /// Fact I2 for a chord whose ends lie on edge `key` of `face`: whether
+    /// it CUTS the face, i.e. some point is off the edge's exact curve by
+    /// more than a tight band (the trace's accuracy, not the identity band:
+    /// at 1e-5 mm a real feature sits inside the identity band) and lies
+    /// inside the face's trim. A chord that only bulges outward is not on
+    /// this face; one that stays on the curve is the edge itself.
+    pub(super) fn chord_cuts(&self, face: (usize, u32), key: EdgeKey, points: &[[f64; 2]]) -> bool {
+        let (Some(region), Some(curve)) = (self.regions.get(&face), self.edges.get(&key)) else {
+            return false;
+        };
+        let factor = std::env::var("LOOK_INCIDENCE_CHORD_BAND")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(1.0e-3);
+        let band = curve.band() * factor;
+        // per point: 0 on the edge, 1 off and inside the trim, 2 off and outside
+        let states: Vec<u8> = points
+            .iter()
+            .map(|uv| {
+                let p = arr(region.surface.subs(uv[0], uv[1]));
+                if curve.project(p).gap <= band {
+                    0
+                } else if region.uv_in_trim(*uv) {
+                    1
+                } else {
+                    2
+                }
+            })
+            .collect();
+        if super::diag::on("LOOK_BORDER_CHORD_TRACE") {
+            let count = |k: u8| states.iter().filter(|s| **s == k).count();
+            let changes = states.windows(2).filter(|w| w[0] != w[1]).count();
+            let worst = points
+                .iter()
+                .map(|uv| curve.project(arr(region.surface.subs(uv[0], uv[1]))).gap)
+                .fold(0.0f64, f64::max);
+            let other_faces: Vec<u32> = curve.sides().iter().map(|s| s.face).collect();
+            eprintln!(
+                "CHORDCUTS face={face:?} edge={key:?} faces_of_edge={other_faces:?} straight={} on={} in={} out={} changes={changes} worst_gap_mm={worst:.3e} plane={:?} corners={:?} uv0={:?} uvmid={:?} uvlast={:?} pmid={:?}",
+                curve.is_straight(),
+                count(0),
+                count(1),
+                count(2),
+                region.plane(),
+                region.corners_uv(),
+                points.first(),
+                points.get(points.len() / 2),
+                points.last(),
+                points
+                    .get(points.len() / 2)
+                    .map(|uv| arr(region.surface.subs(uv[0], uv[1])))
+            );
+            let corner3: Vec<[f64; 3]> = region
+                .corners_uv()
+                .iter()
+                .map(|uv| arr(region.surface.subs(uv[0], uv[1])))
+                .collect();
+            // winding of the chord midpoint against the face's TRUE boundary
+            // (its edge curves, sampled), in the (y, z) plane
+            if let Some(pm) = points
+                .get(points.len() / 2)
+                .map(|uv| arr(region.surface.subs(uv[0], uv[1])))
+            {
+                let mut ring: Vec<[f64; 2]> = Vec::new();
+                for (k, forward) in region.edges() {
+                    if let Some(c) = self.edges.get(k) {
+                        for j in 0..64 {
+                            let t = j as f64 / 64.0;
+                            let q = c.eval(if *forward { t } else { 1.0 - t });
+                            ring.push([q[1], q[2]]);
+                        }
+                    }
+                }
+                let inside = uv_in_polygon(&ring, [pm[1], pm[2]]);
+                let rim: Vec<[f64; 2]> = ring.iter().step_by(16).copied().collect();
+                eprintln!("CHORDWIND face={face:?} pmid_inside_true_boundary={inside} ring_samples={rim:?}");
+            }
+            let mid_uv = [0.5, 0.25];
+            eprintln!(
+                "CHORDFACE face={face:?} edges={:?} corner3={corner3:?} chart_mid={:?}",
+                region.edges(),
+                arr(region.surface.subs(mid_uv[0], mid_uv[1]))
+            );
+        }
+        states.contains(&1)
+    }
+
     /// The loop edge of `face` that `p` lies on (within `band_mm`), with its
     /// parameter: the nearest such edge.
     pub(super) fn on_border(

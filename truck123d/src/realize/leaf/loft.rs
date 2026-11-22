@@ -38,10 +38,10 @@ use truck_geometry::nurbs::{BSplineCurve, KnotVec};
 use truck_shapeops::boolean::{cap_chart, nary::RationalNet};
 
 use super::{
-    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_balanced, earclip_checked, orient_outward,
-    prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
-    reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
-    refuse,
+    earclip_balanced, earclip_checked, orient_outward,
+    prism::{profile_ring, reconcile_sections, ProfileRing, ReconciledRing},
+    reconcile::{apply_reconciliation_shifts, loft_refuse, reconcile_refuse, LoftRefusal, Ring},
+    refuse, AuthoredK, EdgeGeom, LeafBuilt, P3,
 };
 
 /// One authored 1-D carrier span in homogeneous form: the Euclidean control
@@ -750,7 +750,26 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
         })
         .collect();
     let chart = |tri: &[usize; 3]| cap_triangle_chart(src, tri);
-    let quality = |tri: &[usize; 3]| chart(tri).map_or(-1.0, |net| chart_quality(&net, e1, e2));
+    // The ring polygon is the CHORDS between rim vertices; a curved rim edge
+    // can bulge across an ear's diagonal, and the ear's exact face (bounded
+    // by the curve) then overlaps its neighbour ear: two faces of one leaf
+    // covering the same area (hypercar glazing inner cap x = -1240, faces
+    // 313/314: rim 295-296 rises to z = 691 where diagonal 293-296 is at
+    // 672). Such an ear is inadmissible (quality -1), so the maximin re-clip
+    // below picks a triangulation whose diagonals cross no rim curve.
+    // `LOOK_NO_CAP_RIM_CROSS=1` = old.
+    let rim_cross = std::env::var_os("LOOK_NO_CAP_RIM_CROSS").is_none();
+    let rims: Vec<Vec<(f64, f64)>> = (0..src.pts.len())
+        .map(|i| rim_samples(src, i, o, e1, e2))
+        .collect();
+    let crosses = |tri: &[usize; 3]| rim_cross && ear_diagonal_crosses_rim(tri, &rims);
+    let quality = |tri: &[usize; 3]| {
+        if crosses(tri) {
+            -1.0
+        } else {
+            chart(tri).map_or(-1.0, |net| chart_quality(&net, e1, e2))
+        }
+    };
     let mut tris = earclip_balanced(&poly)?;
     // A ruled cap chart can fold, or come within a fraction of a degree of
     // folding, inside its UV triangle when the rim tangent at the ear's apex
@@ -761,7 +780,25 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
     if std::env::var_os("LOOK_NO_CAP_FOLD_RECLIP").is_none() {
         let worst = tris.iter().map(&quality).fold(f64::INFINITY, f64::min);
         if worst < CAP_CHART_MIN_SINE {
-            let reclipped = maximin_earclip(&poly, &quality);
+            let mut reclipped = maximin_earclip(&poly, &quality);
+            // Every triangulation, not only ear-clip orders: the exact
+            // maximin over all triangulations whose diagonals lie inside the
+            // TRUE (curved) rim and cross no rim curve.
+            // Only when the ear-clip orders leave a crossing or fold (worst <= 0),
+            // and for rings of at most 64 points (O(n^3) chart evaluations;
+            // g6_mixed_loft_nets went 4 s -> 36 s with it unconditional).
+            let ear_worst = reclipped.as_ref().map_or(f64::NEG_INFINITY, |t| {
+                t.iter().map(&quality).fold(f64::INFINITY, f64::min)
+            });
+            if rim_cross && ear_worst <= 0.0 && poly.len() <= 64 {
+                if let Some(dp) = maximin_triangulation(&poly, &rims, &quality) {
+                    let q =
+                        |t: &Vec<[usize; 3]>| t.iter().map(&quality).fold(f64::INFINITY, f64::min);
+                    if reclipped.as_ref().is_none_or(|r| q(&dp) > q(r)) {
+                        reclipped = Some(dp);
+                    }
+                }
+            }
             let better = reclipped
                 .as_ref()
                 .map(|t| t.iter().map(&quality).fold(f64::INFINITY, f64::min));
@@ -779,6 +816,18 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
                 }
             }
         }
+    }
+    if std::env::var_os("LOOK_CAP_FOLD_TRACE").is_some() {
+        let n = src.pts.len() as f64;
+        let centre = src.pts.iter().fold([0.0; 3], |acc, p| {
+            [acc[0] + p[0] / n, acc[1] + p[1] / n, acc[2] + p[2] / n]
+        });
+        let left = tris.iter().filter(|t| crosses(t)).count();
+        let worst = tris.iter().map(&quality).fold(f64::INFINITY, f64::min);
+        eprintln!(
+            "CAPFINAL centre=[{:.1},{:.1},{:.1}] ring_pts={} crossing_ears={left} worst={worst:.3e} tris={tris:?}",
+            centre[0], centre[1], centre[2], src.pts.len()
+        );
     }
     for tri in tris {
         let [a, b, c] = [tri[0], tri[1], tri[2]];
@@ -823,6 +872,195 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
         );
     }
     Ok(())
+}
+
+/// The rim segment `i -> i + 1` of a cap ring as a 2-D polyline in the cap
+/// frame: its exact rational span sampled at 48 parameter steps (the chord for
+/// a straight or missing net).
+fn rim_samples(src: &Ring, i: usize, o: P3, e1: P3, e2: P3) -> Vec<(f64, f64)> {
+    let m = src.pts.len();
+    let to2 = |p: P3| {
+        let d = sub(p, o);
+        (dot(d, e1), dot(d, e2))
+    };
+    let (a, b) = (src.pts[i], src.pts[(i + 1) % m]);
+    let Some(curve) = src.segments.get(i).and_then(SegmentNet::curve) else {
+        return vec![to2(a), to2(b)];
+    };
+    if curve.degree() < 2 {
+        return vec![to2(a), to2(b)];
+    }
+    const N: usize = 48;
+    let mut out = Vec::with_capacity(N + 1);
+    out.push(to2(a));
+    for k in 1..N {
+        let s = k as f64 / N as f64;
+        // de Casteljau on the homogeneous controls
+        let mut h: Vec<[f64; 4]> = curve
+            .controls
+            .iter()
+            .zip(&curve.weights)
+            .map(|(p, w)| [p[0] * w, p[1] * w, p[2] * w, *w])
+            .collect();
+        for level in (1..h.len()).rev() {
+            for j in 0..level {
+                for axis in 0..4 {
+                    h[j][axis] = (1.0 - s) * h[j][axis] + s * h[j + 1][axis];
+                }
+            }
+        }
+        let w = h[0][3];
+        if w.is_finite() && w != 0.0 {
+            out.push(to2([h[0][0] / w, h[0][1] / w, h[0][2] / w]));
+        }
+    }
+    out.push(to2(b));
+    out
+}
+
+/// The triangulation of the cap polygon (rim vertices only) that maximizes
+/// the worst ear quality, over ALL triangulations (interval dynamic
+/// programming, O(n^3) quality calls, memoized). A diagonal is admissible
+/// when it crosses no rim curve and its midpoint lies inside the true
+/// (sampled) rim. Triangles are CCW in the cap frame, as earclip returns.
+/// `None` when no admissible triangulation exists.
+fn maximin_triangulation(
+    poly: &[(f64, f64)],
+    rims: &[Vec<(f64, f64)>],
+    quality: impl Fn(&[usize; 3]) -> f64,
+) -> Option<Vec<[usize; 3]>> {
+    let n = poly.len();
+    if n < 3 || rims.len() != n {
+        return None;
+    }
+    let area: f64 = (0..n)
+        .map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum();
+    // work in CCW order
+    let idx: Vec<usize> = if area < 0.0 {
+        (0..n).rev().collect()
+    } else {
+        (0..n).collect()
+    };
+    let ring: Vec<(f64, f64)> = rims
+        .iter()
+        .flat_map(|r| r[..r.len() - 1].iter().copied())
+        .collect();
+    let inside_ring = |p: (f64, f64)| {
+        let mut inside = false;
+        for i in 0..ring.len() {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            if (a.1 > p.1) != (b.1 > p.1) {
+                let x = a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0);
+                if p.0 < x {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    };
+    let orient = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    };
+    let adjacent = |i: usize, j: usize| (i + 1) % n == j || (j + 1) % n == i;
+    let mut diag_ok = vec![vec![false; n]; n];
+    for a in 0..n {
+        for b in a + 1..n {
+            let (i, j) = (idx[a], idx[b]);
+            let ok = adjacent(i, j) || {
+                let (p, q) = (poly[i], poly[j]);
+                let mid = (0.5 * (p.0 + q.0), 0.5 * (p.1 + q.1));
+                inside_ring(mid) && !ear_diagonal_crosses_rim(&[i, j, j], rims)
+            };
+            diag_ok[a][b] = ok;
+            diag_ok[b][a] = ok;
+        }
+    }
+    let mut memo: HashMap<[usize; 3], f64> = HashMap::new();
+    let mut q3 = |t: [usize; 3]| *memo.entry(t).or_insert_with(|| quality(&t));
+    // best[a][b]: best worst-quality of triangulating the sub-polygon a..b
+    let mut best = vec![vec![f64::NEG_INFINITY; n]; n];
+    let mut choice = vec![vec![usize::MAX; n]; n];
+    for a in 0..n - 1 {
+        best[a][a + 1] = f64::INFINITY;
+    }
+    for len in 2..n {
+        for a in 0..n - len {
+            let b = a + len;
+            if !diag_ok[a][b] {
+                continue;
+            }
+            for k in a + 1..b {
+                if !diag_ok[a][k] || !diag_ok[k][b] {
+                    continue;
+                }
+                let (pa, pk, pb) = (poly[idx[a]], poly[idx[k]], poly[idx[b]]);
+                if orient(pa, pk, pb) <= 0.0 {
+                    continue;
+                }
+                let sub = best[a][k].min(best[k][b]);
+                if sub == f64::NEG_INFINITY {
+                    continue;
+                }
+                let value = sub.min(q3([idx[a], idx[k], idx[b]]));
+                if value > best[a][b] {
+                    best[a][b] = value;
+                    choice[a][b] = k;
+                }
+            }
+        }
+    }
+    if choice[0][n - 1] == usize::MAX {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n - 2);
+    let mut stack = vec![(0usize, n - 1)];
+    while let Some((a, b)) = stack.pop() {
+        if b < a + 2 {
+            continue;
+        }
+        let k = choice[a][b];
+        if k == usize::MAX {
+            return None;
+        }
+        out.push([idx[a], idx[k], idx[b]]);
+        stack.push((a, k));
+        stack.push((k, b));
+    }
+    Some(out)
+}
+
+/// Whether a straight diagonal of the ear `tri` (a side that is not a rim
+/// segment) properly crosses any rim polyline. Touching at a shared rim
+/// vertex is not a crossing (strict orientation tests).
+fn ear_diagonal_crosses_rim(tri: &[usize; 3], rims: &[Vec<(f64, f64)>]) -> bool {
+    let m = rims.len();
+    let orient = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    };
+    let proper = |p: (f64, f64), q: (f64, f64), r: (f64, f64), s: (f64, f64)| {
+        let (d1, d2) = (orient(p, q, r), orient(p, q, s));
+        let (d3, d4) = (orient(r, s, p), orient(r, s, q));
+        ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+            && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    };
+    (0..3).any(|k| {
+        let (i, j) = (tri[k], tri[(k + 1) % 3]);
+        if (i + 1) % m == j || (j + 1) % m == i {
+            return false; // a rim side, not a diagonal
+        }
+        let (Some(p), Some(q)) = (
+            rims.get(i).and_then(|r| r.first()),
+            rims.get(j).and_then(|r| r.first()),
+        ) else {
+            return false;
+        };
+        rims.iter()
+            .any(|rim| rim.windows(2).any(|w| proper(*p, *q, w[0], w[1])))
+    })
 }
 
 /// The exact planar chart of one cap ear (as `cap` builds it).
@@ -917,7 +1155,11 @@ fn chart_quality(net: &RationalNet, e1: P3, e2: P3) -> f64 {
     // The chart's worst conditioning: the smallest |S_u x S_v| / |S_u||S_v|
     // over the samples, negative when the Jacobian changes sign (a fold).
     // Newton on a chart near 0 stalls (chassis cap 6:74: 1e-4 at the stall).
-    if pos && neg { -1.0 } else { min_sine }
+    if pos && neg {
+        -1.0
+    } else {
+        min_sine
+    }
 }
 
 /// The smallest chart-angle sine a cap ear's chart may reach before the cap
@@ -1549,7 +1791,7 @@ mod tests {
     use std::path::PathBuf;
     use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
     use truck_shapeops::boolean::contact::nary_contact;
-    use truck_shapeops::boolean::trace_census::{EndpointClass, census};
+    use truck_shapeops::boolean::trace_census::{census, EndpointClass};
 
     fn placement() -> Placement {
         let value = serde_json::json!({
@@ -2386,8 +2628,8 @@ mod tests {
         leaf: &truck_shapeops::boolean::nary::LeafSolid,
         chord_faces: &[usize],
     ) -> (f64, f64) {
-        use truck_shapeops::boolean::nary::CarrierClass;
         use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
+        use truck_shapeops::boolean::nary::CarrierClass;
         let faces = leaf.boundary().faces();
         let vertices = leaf.boundary().vertices();
         let mut max_deviation = 0.0f64;
@@ -2973,15 +3215,15 @@ mod tests {
         use truck_shapeops::boolean::arrangement::exclusion::ResidueCause;
         use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
         use truck_shapeops::boolean::cert_check::{
-            ArrangementStage, check_face_arrangement, check_merged_face_arrangement,
+            check_face_arrangement, check_merged_face_arrangement, ArrangementStage,
         };
         use truck_shapeops::boolean::nary::{
-            CertifiedTraceChain, Contacts, ExhaustivenessTier, FaceIncidencePair, FaceRef,
-            realize_nary_from_contacts,
+            realize_nary_from_contacts, CertifiedTraceChain, Contacts, ExhaustivenessTier,
+            FaceIncidencePair, FaceRef,
         };
         use truck_shapeops::face_arrangement::{
-            LADDER_BUDGETS, REAL_PAIR_SUBDIVISIONS, census_real_pair, ladder_real_pair,
-            merge_pair_arrangements, resolve_pair_arrangement,
+            census_real_pair, ladder_real_pair, merge_pair_arrangements, resolve_pair_arrangement,
+            LADDER_BUDGETS, REAL_PAIR_SUBDIVISIONS,
         };
 
         let skin = corpus_part("mono_skin.json").solid;
@@ -3293,12 +3535,10 @@ mod tests {
             "L3: the merged cover carries regular leaves"
         );
         assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
-        assert!(
-            cover
-                .excluded()
-                .iter()
-                .any(|cell| cell.witness().detail().contains("excised hole"))
-        );
+        assert!(cover
+            .excluded()
+            .iter()
+            .any(|cell| cell.witness().detail().contains("excised hole")));
         assert!(
             cover.excluded().iter().all(|cell| cell.grade().is_some()),
             "G-1: every p0 excised hole carries its graded resolution"

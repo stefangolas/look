@@ -3764,6 +3764,14 @@ fn trace_face_arcs(
     // point lies within 1e-9 in uv of one authored loop segment. Returns the
     // authored edge and the unit uv direction into the face from it. Used
     // only where `square_side` finds no side.
+    // P2 switch, fact I2 (opt-in LOOK_INCIDENCE_I2=1): when the 1e-9 uv test
+    // misses, the incidence authority decides in 3D whether the run lies
+    // along a loop segment's edge (every point within the edge's band of its
+    // exact curve, parameter monotone). Marched uv drifts 1e-8..1e-4 off the
+    // side (P2-I6 census d3_only) and the uv test cannot see it.
+    let i2_on = std::env::var_os("LOOK_INCIDENCE_I2").is_some();
+    let chord_on = std::env::var_os("LOOK_INCIDENCE_CHORD").is_some();
+    let incidence_i2 = (i2_on || chord_on).then(|| super::incidence::Incidence::build(leaves));
     let border_run =
         |face: (usize, u32), points: &[[f64; 2]]| -> Option<((usize, usize, usize), [f64; 2])> {
             if points.len() < 2 {
@@ -3790,6 +3798,16 @@ fn trace_face_arcs(
                 if !points
                     .iter()
                     .all(|point| point_segment_gap_uv(*point, a, b) <= 1.0e-9)
+                    && !incidence_i2
+                        .as_ref()
+                        .filter(|_| i2_on)
+                        .is_some_and(|incidence| {
+                            incidence.run_along(
+                                face,
+                                super::incidence::EdgeKey::new(face.0, loop_[index], loop_[next]),
+                                points,
+                            )
+                        })
                 {
                     return None;
                 }
@@ -5099,7 +5117,21 @@ fn trace_face_arcs(
                 // OPT-IN (LOOK_BORDER_CHORD_INTERIOR=1): it fixes gridshell
                 // body_shell but sends glazing to R3; the incidence authority
                 // decides this once (docs/INCIDENCE_AUTHORITY_PLAN.md).
-                let all_on = std::env::var_os("LOOK_BORDER_CHORD_INTERIOR").is_none()
+                // P2 switch, fact I2 (opt-in LOOK_INCIDENCE_CHORD=1): the
+                // authority decides in 3D. The chord cuts the face iff some
+                // point is off E's exact curve (beyond a tight band) AND
+                // inside the face's trim; otherwise it lies along E.
+                let authority = incidence_i2.as_ref().filter(|_| chord_on).map(|incidence| {
+                    !incidence.chord_cuts(
+                        host,
+                        super::incidence::EdgeKey::new(host.0, lo, hi),
+                        &chord.points,
+                    )
+                });
+                let all_on = if let Some(along) = authority {
+                    along
+                } else {
+                    std::env::var_os("LOOK_BORDER_CHORD_INTERIOR").is_none()
                     // interior points: march noise along a border stays far
                     // under 1e-4 in uv; a curve that leaves the edge does not
                     || chord.points.iter().all(|p| uv_gap(*p, ua, ub) <= 1.0e-4)
@@ -5107,7 +5139,8 @@ fn trace_face_arcs(
                         .points
                         .iter()
                         .filter(|p| uv_gap(**p, ua, ub) > 1.0e-4)
-                        .all(|p| inside_loop(*p));
+                        .all(|p| inside_loop(*p))
+                };
                 if uv_gap(a_uv, ua, ub) <= 1.0e-6
                     && uv_gap(b_uv, ua, ub) <= 1.0e-6
                     && !all_on
