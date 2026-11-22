@@ -837,7 +837,7 @@ pub(super) fn edge_curve_agreement(
 
 /// Evaluates a single-span rational tensor-product net at (u, v). `None` for
 /// a malformed net or a non-unit knot span (never re-derived from samples).
-fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
+pub(crate) fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
     let (du, dv) = net.degrees();
     let unit = |degree: usize, knots: &[f64]| {
         knots.len() == 2 * (degree + 1)

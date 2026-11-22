@@ -303,8 +303,19 @@ fn ray_membership_direction(point: Point, leaf: &LeafSolid, direction: [f64; 3])
         witness::event_by("perf_ray", "triangles", triangles as u64);
     }
     let mut hits = 0usize;
+    let surface_rays = std::env::var_os("LOOK_FAN_RAYS").is_none();
     for face in boundary.faces() {
         let loop_ = face.loop_();
+        // A face with a net is its surface, not its corner fan: a loft band
+        // spans a whole spline segment, millimetres off its chord quad
+        // (hypercar glazing: both sides of leaf 2's face 284 were "outside"
+        // leaf 1 by rays against its fan; audit 2026-11-22 #3).
+        if surface_rays {
+            if let Some(count) = net_ray_hits(face, point, direction) {
+                hits += count;
+                continue;
+            }
+        }
         let Some(&first) = loop_.first() else {
             continue;
         };
@@ -324,6 +335,139 @@ fn ray_membership_direction(point: Point, leaf: &LeafSolid, direction: [f64; 3])
         }
     }
     Some(hits % 2 == 1)
+}
+
+/// Grid resolution per side of a netted face's ray mesh. Sides are sampled
+/// uniformly in the chart, so two faces sharing an edge (one curve, one
+/// parameterization: invariant E1) produce the same edge vertices.
+const NET_RAY_GRID: usize = 12;
+
+/// Ray crossings of one netted face's surface mesh, or `None` when the face
+/// has no usable net (the caller uses its corner fan). Faces whose control
+/// box the ray misses count zero without being meshed.
+fn net_ray_hits(face: &super::nary::LeafFace, point: Point, direction: [f64; 3]) -> Option<usize> {
+    let net = face.net()?;
+    let uvs = net.loop_uv();
+    if uvs.len() < 3 || uvs.len() != face.loop_().len() {
+        return None;
+    }
+    // Control box (convex hull property), padded.
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in net.points() {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let pad = 1.0e-6
+        * (1.0
+            + lo.iter()
+                .chain(hi.iter())
+                .fold(0.0f64, |m, x| m.max(x.abs())));
+    let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
+    for k in 0..3 {
+        let (a, b) = (lo[k] - pad, hi[k] + pad);
+        if direction[k].abs() < 1.0e-300 {
+            if point[k] < a || point[k] > b {
+                return Some(0);
+            }
+            continue;
+        }
+        let (mut ta, mut tb) = ((a - point[k]) / direction[k], (b - point[k]) / direction[k]);
+        if ta > tb {
+            std::mem::swap(&mut ta, &mut tb);
+        }
+        t0 = t0.max(ta);
+        t1 = t1.min(tb);
+        if t0 > t1 {
+            return Some(0);
+        }
+    }
+    let eval = |uv: [f64; 2]| super::plane_overlay::eval_net(net, uv[0], uv[1]);
+    let lerp =
+        |a: [f64; 2], b: [f64; 2], t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+    let n = NET_RAY_GRID;
+    let mut hits = 0usize;
+    // Triangulated uv cells: a quad as a bilinear grid, any other loop as a
+    // fan of triangles from its first corner, each a barycentric grid.
+    let mut tri = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> Option<()> {
+        let at = |i: usize, j: usize| {
+            // a + i/n (b - a) + j/n (c - b), 0 <= j <= i <= n
+            let p = lerp(a, b, i as f64 / n as f64);
+            let q = [
+                p[0] + (j as f64 / n as f64) * (c[0] - b[0]),
+                p[1] + (j as f64 / n as f64) * (c[1] - b[1]),
+            ];
+            q
+        };
+        let mut rows: Vec<Vec<Point>> = Vec::with_capacity(n + 1);
+        for i in 0..=n {
+            let row: Option<Vec<Point>> = (0..=i).map(|j| eval(at(i, j))).collect();
+            rows.push(row?);
+        }
+        for i in 0..n {
+            for j in 0..=i {
+                if ray_hits_triangle(
+                    point,
+                    direction,
+                    rows[i][j],
+                    rows[i + 1][j],
+                    rows[i + 1][j + 1],
+                ) {
+                    hits += 1;
+                }
+                if j < i
+                    && ray_hits_triangle(
+                        point,
+                        direction,
+                        rows[i][j],
+                        rows[i + 1][j + 1],
+                        rows[i][j + 1],
+                    )
+                {
+                    hits += 1;
+                }
+            }
+        }
+        Some(())
+    };
+    if uvs.len() == 4 {
+        // Bilinear grid: sides sampled uniformly, as the fan grids are.
+        let (a, b, c, d) = (uvs[0], uvs[1], uvs[2], uvs[3]);
+        let at = |i: usize, j: usize| {
+            let (s, t) = (i as f64 / n as f64, j as f64 / n as f64);
+            let p = lerp(a, b, s);
+            let q = lerp(d, c, s);
+            lerp(p, q, t)
+        };
+        let mut grid: Vec<Vec<Point>> = Vec::with_capacity(n + 1);
+        for i in 0..=n {
+            let row: Option<Vec<Point>> = (0..=n).map(|j| eval(at(i, j))).collect();
+            grid.push(row?);
+        }
+        for i in 0..n {
+            for j in 0..n {
+                let (p00, p10, p11, p01) = (
+                    grid[i][j],
+                    grid[i + 1][j],
+                    grid[i + 1][j + 1],
+                    grid[i][j + 1],
+                );
+                if ray_hits_triangle(point, direction, p00, p10, p11) {
+                    hits += 1;
+                }
+                if ray_hits_triangle(point, direction, p00, p11, p01) {
+                    hits += 1;
+                }
+            }
+        }
+        return Some(hits);
+    }
+    for k in 1..uvs.len() - 1 {
+        tri(uvs[0], uvs[k], uvs[k + 1])?;
+    }
+    Some(hits)
 }
 
 /// An interior sample of a fragment: its R2 seed when it lies inside the

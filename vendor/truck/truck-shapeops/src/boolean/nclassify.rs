@@ -140,6 +140,48 @@ fn nary_classify_with(
                 })
                 .collect()
         };
+    // Two sides of one trace cell naming different partners (two coincident
+    // traces against leaves that share a surface there, merged into one
+    // cell): crossing it crosses both, a partner set (audit 2026-11-22 #5;
+    // hypercar glazing 2:354, partners 3 and 4). `merge_partners` keeps
+    // `None` for the single partner; the set is carried as `also`.
+    let disagreeing: BTreeMap<(usize, u64, u64), u128> =
+        if std::env::var_os("LOOK_NO_PARTNER_DISAGREE_SET").is_some() {
+            BTreeMap::new()
+        } else {
+            let mut seen: BTreeMap<(usize, u64, u64), BTreeSet<usize>> = BTreeMap::new();
+            for fragment in fragments.fragments() {
+                let Some(geometry) = fragment.geometry() else {
+                    continue;
+                };
+                let owner = geometry.provenance().leaf();
+                for ((a, b), partner) in geometry
+                    .edges()
+                    .into_iter()
+                    .zip(geometry.edge_partners().iter().copied())
+                {
+                    if let Some(partner) = partner {
+                        seen.entry((owner, a.min(b), a.max(b)))
+                            .or_default()
+                            .insert(partner);
+                    }
+                }
+            }
+            seen.into_iter()
+                .filter(|(_, partners)| partners.len() > 1)
+                .map(|(key, partners)| {
+                    let mask = partners
+                        .iter()
+                        .filter(|p| **p < 128)
+                        .fold(0u128, |m, p| m | (1u128 << p));
+                    (key, mask)
+                })
+                .collect()
+        };
+    let also_cells: BTreeSet<(u64, u64)> = also_cells
+        .into_iter()
+        .chain(disagreeing.keys().map(|&(_, a, b)| (a, b)))
+        .collect();
     let checked: Vec<Vec<GraphEdge>> = adjacency
         .iter()
         .map(|edges| {
@@ -335,6 +377,9 @@ fn nary_classify_with(
                     .or_default() |= mask;
             }
         }
+    }
+    for (&key, &mask) in &disagreeing {
+        *also_flips.entry(key).or_default() |= mask;
     }
     if !also_flips.is_empty() {
         crate::boolean::witness::event_by("r4", "partner_set_cells", also_flips.len() as u64);

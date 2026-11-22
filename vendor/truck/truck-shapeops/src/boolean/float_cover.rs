@@ -5999,6 +5999,10 @@ fn trace_face_arcs(
     }
     drop_duplicate_arcs(&mut out);
     stage("drop_duplicate_arcs", &out, true);
+    if std::env::var_os("LOOK_NO_ARC_COPY_SYNC").is_none() {
+        sync_arc_copies(&mut out);
+        stage("sync_arc_copies", &out, false);
+    }
     // G1-G4 (identity_census): always recorded as witness counts, so every
     // sweep row carries them; the line and examples are diagnostics.
     {
@@ -8193,6 +8197,119 @@ const COPLANAR_JOIN_RATIO: f64 = COPLANAR_RUN_RATIO;
 
 fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
     insert_arc_t_junctions_with(out, &BTreeSet::new());
+}
+
+/// One arc, one subdivision: the copies of a trace arc on different faces
+/// share their point ids by index, so a point inserted between two of the
+/// arc's own consecutive ids on one copy (a seed on an edge the arc runs
+/// along, a T-junction) belongs between the same two ids on every copy that
+/// still has them adjacent. Missing it on one copy mints a second crossing
+/// next to it (hypercar glazing 0:288: seed 0xcf, a triple point of the cap
+/// plane, leaf 1's ring edge and leaf 2, was on arcs 126/130's band and
+/// leaf-2 copies but not their cap copies; the cap minted a local vertex
+/// 1.8e-4 mm away). Each inserted point is placed on the copy's segment at
+/// its model point's projection parameter. `LOOK_NO_ARC_COPY_SYNC=1` = off.
+fn sync_arc_copies(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    let ordinal = |id: u64| -> Option<u64> {
+        let arc = (id >> 24) & 0x00ff_ffff;
+        ((SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id) && arc < 0x00d0_0000).then_some(arc)
+    };
+    // (own id before, own id after) -> inserted (id, model) in order
+    let mut gaps: BTreeMap<(u64, u64), Vec<(u64, [f64; 3])>> = BTreeMap::new();
+    for arcs in out.values() {
+        for arc in arcs {
+            let n = arc.ids.len();
+            if n < 3 || arc.canonical.len() != n {
+                continue;
+            }
+            let mut i = 0usize;
+            while i < n {
+                let Some(own) = ordinal(arc.ids[i]) else {
+                    i += 1;
+                    continue;
+                };
+                let mut j = i + 1;
+                while j < n && ordinal(arc.ids[j]) != Some(own) {
+                    j += 1;
+                }
+                if j < n && j > i + 1 {
+                    let inserted: Vec<(u64, [f64; 3])> =
+                        (i + 1..j).map(|k| (arc.ids[k], arc.canonical[k])).collect();
+                    let key = (arc.ids[i], arc.ids[j]);
+                    let entry = gaps.entry(key).or_default();
+                    for item in inserted {
+                        if !entry.iter().any(|(id, _)| *id == item.0) {
+                            entry.push(item);
+                        }
+                    }
+                }
+                i = j;
+            }
+        }
+    }
+    if gaps.is_empty() {
+        return;
+    }
+    let mut synced = 0u64;
+    for arcs in out.values_mut() {
+        for arc in arcs.iter_mut() {
+            let n = arc.ids.len();
+            if n < 2 || arc.canonical.len() != n || arc.points.len() != n {
+                continue;
+            }
+            let mut k = 0usize;
+            while k + 1 < arc.ids.len() {
+                let (a, b) = (arc.ids[k], arc.ids[k + 1]);
+                let found = gaps
+                    .get(&(a, b))
+                    .map(|list| (list.clone(), false))
+                    .or_else(|| gaps.get(&(b, a)).map(|list| (list.clone(), true)));
+                let Some((mut list, reversed)) = found else {
+                    k += 1;
+                    continue;
+                };
+                list.retain(|(id, _)| !arc.ids.contains(id));
+                if list.is_empty() {
+                    k += 1;
+                    continue;
+                }
+                let (pa, pb) = (arc.canonical[k], arc.canonical[k + 1]);
+                let (ua, ub) = (arc.points[k], arc.points[k + 1]);
+                let d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+                let dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                let mut placed: Vec<(f64, u64, [f64; 3])> = list
+                    .iter()
+                    .map(|(id, m)| {
+                        let t = if dd > 0.0 {
+                            (((m[0] - pa[0]) * d[0]
+                                + (m[1] - pa[1]) * d[1]
+                                + (m[2] - pa[2]) * d[2])
+                                / dd)
+                                .clamp(1.0e-9, 1.0 - 1.0e-9)
+                        } else {
+                            0.5
+                        };
+                        (t, *id, *m)
+                    })
+                    .collect();
+                placed.sort_by(|x, y| x.0.total_cmp(&y.0));
+                let _ = reversed;
+                let count = placed.len();
+                for (offset, (t, id, m)) in placed.into_iter().enumerate() {
+                    let at = k + 1 + offset;
+                    arc.ids.insert(at, id);
+                    arc.canonical.insert(at, m);
+                    arc.points.insert(
+                        at,
+                        [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])],
+                    );
+                    synced += 1;
+                }
+                k += count + 1;
+            }
+        }
+    }
+    super::witness::event_by("cover", "arc_copy_synced", synced); // @witness(cover.arc_copy_synced)
 }
 
 fn insert_arc_t_junctions_with(
