@@ -4775,6 +4775,24 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
     contours = getattr(shape, "contours", [shape.edges])
     if len(contours) > 1:
         return _extrude_multi_contour(contours, amount, both)
+    if sum(1 for edge in shape.edges if edge.kind == "spline") > 1:
+        # Several spline runs (lighting: a lens band = top spline, end line,
+        # bottom spline, end line). Concatenating their samples into ONE
+        # trim curve interpolated them as a single spline across the end
+        # lines, and the end lines were recorded again as the profile, so the
+        # ring retraced itself (R1 "cap ring is not a simple polygon"). The
+        # ordered edge list is the boundary; each spline keeps its own
+        # samples and net (the landed spline-profile prism).
+        if not all(edge.kind in ("line", "spline") for edge in shape.edges):
+            _refuse("this profile edge carrier is not a kernel-engine row")
+        return _Part(
+            {
+                "kind": "prism",
+                "profile": [_edge3(edge) for edge in shape.edges],
+                "amount": _num(amount),
+                "both": bool(both),
+            }
+        )
     profile = []
     lines = []
     spline_points = []
