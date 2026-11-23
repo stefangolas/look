@@ -1197,6 +1197,8 @@ pub(super) fn cross_leaf_edge_splits(
     // edge boxes from 9 curve samples, padded by 1% of the span
     let curves: Vec<&EdgeCurve> = incidence.edges.values().collect();
     let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+    // per edge: its padded box, the cheap rejection before a projection
+    let mut boxes: Vec<([f64; 3], [f64; 3])> = vec![([0.0; 3], [0.0; 3]); curves.len()];
     for (index, curve) in curves.iter().enumerate() {
         let samples: Vec<[f64; 3]> = (0..=8).map(|k| curve.eval(k as f64 / 8.0)).collect();
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -1207,6 +1209,10 @@ pub(super) fn cross_leaf_edge_splits(
             }
         }
         let pad = 0.01 * dist(curve.lo_point, curve.hi_point) + curve.band();
+        boxes[index] = (
+            [lo[0] - pad, lo[1] - pad, lo[2] - pad],
+            [hi[0] + pad, hi[1] + pad, hi[2] + pad],
+        );
         let (a, b) = (
             key_of([lo[0] - pad, lo[1] - pad, lo[2] - pad]),
             key_of([hi[0] + pad, hi[1] + pad, hi[2] + pad]),
@@ -1252,6 +1258,10 @@ pub(super) fn cross_leaf_edge_splits(
         for &index in list {
             let curve = curves[index];
             if curve.key.leaf == face.0 {
+                continue;
+            }
+            let (lo, hi) = boxes[index];
+            if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
                 continue;
             }
             let projection = curve.project(p);

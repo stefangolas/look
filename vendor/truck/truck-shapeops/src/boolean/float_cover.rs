@@ -6180,9 +6180,17 @@ fn trace_face_arcs(
     share_edge_splits(leaves, surfaces, incidence.as_ref(), &mut out);
     stage("share_edge_splits", &out, false);
     if std::env::var_os("LOOK_NO_INCIDENCE_XSPLIT").is_none() {
-        let authority = super::incidence::Incidence::build(leaves);
+        // one authority per cover: the chord rule's build when it ran
+        let built;
+        let authority = match incidence_i2.as_ref() {
+            Some(shared) => shared,
+            None => {
+                built = super::incidence::Incidence::build(leaves);
+                &built
+            }
+        };
         let (candidates, added) =
-            super::incidence::cross_leaf_edge_splits(&authority, leaves, &mut out);
+            super::incidence::cross_leaf_edge_splits(authority, leaves, &mut out);
         super::witness::event_by("cover", "xsplit_candidates", candidates as u64); // @witness(cover.xsplit_candidates)
         super::witness::event_by("cover", "xsplit_added", added as u64); // @witness(cover.xsplit_added)
         stage("cross_leaf_edge_splits", &out, false);
