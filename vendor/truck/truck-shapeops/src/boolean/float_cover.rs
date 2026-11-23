@@ -3984,10 +3984,13 @@ fn trace_face_arcs(
     // The partner's copy of an arc whose host copy is the host's own edge:
     // replaced by the coplanar imprint's exact chord when there is one.
     let mut replaceable: BTreeSet<((usize, u32), usize)> = BTreeSet::new();
+    let mut imprint_bow = ImprintBow::default();
     let imprint_plan = if std::env::var_os("LOOK_NO_COPLANAR_IMPRINT").is_none() {
         coplanar_imprint(
             leaves,
             None,
+            &mut imprint_bow,
+            Some(&mut *surfaces),
             &replaceable,
             &trace.seeds,
             &seed_ids,
@@ -4669,6 +4672,22 @@ fn trace_face_arcs(
                     }
                 }
                 super::witness::event("cover", "edge_arc_chord"); // @witness(cover.edge_arc_chord)
+                                                                  // LOOK_EDGE_CHORD_TRACE=<ordinals> (debug only): the host copy
+                                                                  // as it leaves this site.
+                if super::diag::number("LOOK_EDGE_CHORD_TRACE", ordinal as u64) {
+                    let host_points = if side == 1 {
+                        &left_points
+                    } else {
+                        &right_points
+                    };
+                    for (index, id) in ids.iter().enumerate() {
+                        eprintln!(
+                            "EDGECHORD {ordinal} host={host:?} i={index} id={id:#x} uv={:?} p={:?}",
+                            host_points.get(index),
+                            canonical.get(index)
+                        );
+                    }
+                }
                 let key = (
                     host,
                     ids[0].min(ids[ids.len() - 1]),
@@ -4927,6 +4946,14 @@ fn trace_face_arcs(
     // Every chord endpoint per authored edge E, for splitting E on the
     // other leaf's faces below.
     let mut edge_points: BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>> = BTreeMap::new();
+    // Imprint chords subdivided on a bowing host chart split the guest's
+    // authored edge at the same ids (see [`ImprintBow`]).
+    for (edge, points) in &imprint_bow.edges {
+        edge_points
+            .entry(*edge)
+            .or_default()
+            .extend(points.iter().copied());
+    }
     let mut edge_hosts: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
     // The id pairs of every chord emitted on a host, per authored edge E: the
     // stretches of E that lie on the host, and only those, flip the host bit.
@@ -6082,6 +6109,8 @@ fn trace_face_arcs(
         coplanar_imprint(
             leaves,
             Some(&mut out),
+            &mut imprint_bow,
+            None,
             &replaceable,
             &trace.seeds,
             &seed_ids,
@@ -6298,12 +6327,48 @@ fn trace_face_arcs(
         if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
             eprintln!("INVARIANTS G {}", geometric.line());
         }
+        // G5 segment realization (decides nothing). Opt-in (`LOOK_G5=1`): up
+        // to 4 s on a 185k-segment hypercar brakes member.
+        if std::env::var_os("LOOK_G5").is_some() {
+            let started = std::time::Instant::now();
+            let built_g5;
+            let authority = match incidence_i2.as_ref().or(incidence.as_ref()) {
+                Some(shared) => shared,
+                None => {
+                    built_g5 = super::incidence::Incidence::build(leaves);
+                    &built_g5
+                }
+            };
+            let segments = super::identity_census::segment_census(
+                authority,
+                leaves,
+                surfaces,
+                &out,
+                std::env::var("LOOK_IDENTITY_INVARIANT_EXAMPLES")
+                    .ok()
+                    .as_deref()
+                    == Some("G5"),
+            );
+            super::identity_census::record_segment_witness(&segments);
+            if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
+                eprintln!(
+                    "INVARIANTS {} ms={}",
+                    segments.line(),
+                    started.elapsed().as_millis()
+                );
+            }
+        }
     }
     if super::diag::on("LOOK_INCIDENCE_SHADOW") {
         eprintln!("{}", super::incidence::shadow_census(leaves));
         if let Some(built) = built_snapshot.as_ref() {
             eprintln!("{}", super::incidence::split_census(leaves, built, &out));
         }
+        let authority = super::incidence::Incidence::build(leaves);
+        eprintln!(
+            "{}",
+            super::incidence::edge_copy_census(&authority, leaves, &out)
+        );
     }
     if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
         let (checked, disagree) = subdivision_census(
@@ -7239,9 +7304,8 @@ fn insert_named_on_edge(
             .min_by(|a, b| {
                 let da = edge.subs(a[0], a[1]);
                 let db = edge.subs(b[0], b[1]);
-                let d = |q: Point3| {
-                    (q.x - p[0]).powi(2) + (q.y - p[1]).powi(2) + (q.z - p[2]).powi(2)
-                };
+                let d =
+                    |q: Point3| (q.x - p[0]).powi(2) + (q.y - p[1]).powi(2) + (q.z - p[2]).powi(2);
                 d(da).total_cmp(&d(db))
             })
             .copied()
@@ -7537,6 +7601,17 @@ fn overlay_support_stretch(
         };
         let interior: Vec<u64> = arc0.ids[1..arc0.ids.len() - 1].to_vec();
         if interior == inner.iter().map(|(id, _)| *id).collect::<Vec<_>>() {
+            continue;
+        }
+        // An imprint chord subdivided on a bowing chart (ImprintBow) already
+        // carries the overlay's nodes; its bow points split E's faces too, so
+        // dropping them here leaves the host with one segment where E's faces
+        // have several (hypercar brakes face 0:1, R6).
+        if interior.iter().any(|id| {
+            (*id >> 60) == 0x5
+                && ((*id >> 24) & 0x00ff_ffff) >= 0x00c8_0000
+                && ((*id >> 24) & 0x00ff_ffff) < 0x00d0_0000
+        }) {
             continue;
         }
         let mut updates: Vec<((usize, u32), usize, Vec<[f64; 2]>)> = Vec::new();
@@ -9218,9 +9293,72 @@ pub(super) fn border_chart_uv(
         .then_some(uv)
 }
 
+/// Interior points of coplanar imprint chords whose host chart bows.
+///
+/// A straight guest side imprinted on a host with a non-affine chart (a cap
+/// triangle with curved rim sides) is not the uv segment between its ends:
+/// that segment bows off the 3D line (gridshell capcut_bare: 1.2 mm on the
+/// outer cap, where it crossed the inner rim at an unnamed vertex). The
+/// planning pass places points ON the line (named seeds on it, then
+/// bisection until the chart's uv midpoint is within the identity band of
+/// the 3D midpoint) and the guest's authored edge is split at the same ids on
+/// every face of it. Opt-in (`LOOK_IMPRINT_BOW=1`): it fixes gridshell
+/// capcut_bare but refuses hypercar brakes (R6), so it is not yet default.
+#[derive(Default)]
+struct ImprintBow {
+    /// (host, start id, end id) -> interior (id, host uv, model), in order.
+    chords: BTreeMap<((usize, u32), u64, u64), Vec<(u64, [f64; 2], [f64; 3])>>,
+    /// The guest's authored edge -> the new interior points on it.
+    edges: BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>>,
+}
+
+/// Bisects the host chart's image of the 3D segment a-b until the chart's uv
+/// midpoint lies within `tol` of the 3D midpoint; pushes the interior points
+/// in order. `false` when an inversion misses the line (nothing usable).
+#[allow(clippy::type_complexity)]
+fn imprint_bow_split(
+    surface: &NurbsSurface<Vector4>,
+    a: (u64, [f64; 2], [f64; 3]),
+    b: (u64, [f64; 2], [f64; 3]),
+    tol: f64,
+    depth: u32,
+    next_id: &mut dyn FnMut() -> u64,
+    out: &mut Vec<(u64, [f64; 2], [f64; 3])>,
+) -> bool {
+    use truck_geometry::prelude::SearchNearestParameter;
+    let mid = [
+        0.5 * (a.2[0] + b.2[0]),
+        0.5 * (a.2[1] + b.2[1]),
+        0.5 * (a.2[2] + b.2[2]),
+    ];
+    let uv = [0.5 * (a.1[0] + b.1[0]), 0.5 * (a.1[1] + b.1[1])];
+    let gap = |q: Point3| {
+        ((q.x - mid[0]).powi(2) + (q.y - mid[1]).powi(2) + (q.z - mid[2]).powi(2)).sqrt()
+    };
+    if gap(surface.subs(uv[0], uv[1])) <= tol || depth == 0 {
+        return true;
+    }
+    let target = Point3::new(mid[0], mid[1], mid[2]);
+    let Some((u, v)) = surface.search_nearest_parameter(target, Some((uv[0], uv[1])), 20) else {
+        return false;
+    };
+    if gap(surface.subs(u, v)) > SAME_POINT_ACROSS_LEAVES {
+        return false;
+    }
+    let m = (next_id(), [u, v], mid);
+    if !imprint_bow_split(surface, a, m, tol, depth - 1, next_id, out) {
+        return false;
+    }
+    out.push(m);
+    imprint_bow_split(surface, m, b, tol, depth - 1, next_id, out)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn coplanar_imprint(
     leaves: &[LeafSolid],
     mut out: Option<&mut BTreeMap<(usize, u32), Vec<FaceArc>>>,
+    bow: &mut ImprintBow,
+    mut surfaces: Option<&mut BTreeMap<(usize, u32), NurbsSurface<Vector4>>>,
     replaceable: &BTreeSet<((usize, u32), usize)>,
     seeds: &[super::float_trace::EdgeFaceSeed],
     seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
@@ -9359,7 +9497,12 @@ fn coplanar_imprint(
             // All or nothing per footprint: a partly imprinted footprint
             // leaves a chord dangling inside H (a slit; suspension_rear m000
             // face 7:9).
-            let mut pieces: Vec<((u64, [f64; 2], P), (u64, [f64; 2], P))> = Vec::new();
+            #[allow(clippy::type_complexity)]
+            let mut pieces: Vec<(
+                (u64, [f64; 2], P),
+                (u64, [f64; 2], P),
+                (usize, usize, usize),
+            )> = Vec::new();
             let mut unresolved = false;
             for i in 0..g.len() {
                 if let Some((plan, _)) = overlay {
@@ -9468,17 +9611,182 @@ fn coplanar_imprint(
                     continue;
                 };
                 if start.0 != end.0 {
-                    pieces.push((start, end));
+                    let ring = leaves[guest.0].boundary().faces()[guest.1 as usize].loop_();
+                    let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                    pieces.push((start, end, (guest.0, a.min(b), a.max(b))));
                 }
             }
             if unresolved || pieces.is_empty() {
                 continue;
             }
             resolved.insert((host, guest));
+            // Planning pass: subdivide the chords a bowing host chart would
+            // carry off the line (see [`ImprintBow`]).
+            if let (Some(surfaces), true) = (
+                surfaces.as_deref_mut(),
+                std::env::var_os("LOOK_IMPRINT_BOW").is_some(),
+            ) {
+                if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(host) {
+                    if let Ok(face) = face_surface(&leaves[host.0], FaceRef::new(host.0, host.1)) {
+                        slot.insert(face.surface);
+                    }
+                }
+                if let Some(surface) = surfaces.get(&host) {
+                    for (start, end, edge) in &pieces {
+                        let key = (host, start.0, end.0);
+                        if bow.chords.contains_key(&key) {
+                            continue;
+                        }
+                        let (pa, pb) = (start.2, end.2);
+                        let mid = [
+                            0.5 * (pa[0] + pb[0]),
+                            0.5 * (pa[1] + pb[1]),
+                            0.5 * (pa[2] + pb[2]),
+                        ];
+                        let q = surface
+                            .subs(0.5 * (start.1[0] + end.1[0]), 0.5 * (start.1[1] + end.1[1]));
+                        if dist([q.x, q.y, q.z], mid) <= ON {
+                            continue;
+                        }
+                        // The overlay's own nodes on the line, when it plans
+                        // the host; otherwise the named seeds ON the line,
+                        // strictly between the ends.
+                        let planned = overlay.map(|(plan, owned)| {
+                            let arc = plan.subdivide(owned, leaves, host, *start, *end);
+                            (0..arc.ids.len())
+                                .map(|k| (arc.ids[k], arc.points[k], arc.canonical[k]))
+                                .collect::<Vec<_>>()
+                        });
+                        let d = sub(pb, pa);
+                        let dd = dot(d, d);
+                        let mut nodes: Vec<(f64, (u64, [f64; 2], P))> = Vec::new();
+                        for seed in seeds {
+                            let Some(&id) = seed_ids.get(&seed.id) else {
+                                continue;
+                            };
+                            if id == start.0 || id == end.0 || nodes.iter().any(|n| n.1 .0 == id) {
+                                continue;
+                            }
+                            let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
+                            let t = dot(sub(model, pa), d) / dd;
+                            if !(1.0e-9..1.0 - 1.0e-9).contains(&t) {
+                                continue;
+                            }
+                            let foot = [pa[0] + t * d[0], pa[1] + t * d[1], pa[2] + t * d[2]];
+                            if dist(foot, model) > ON {
+                                continue;
+                            }
+                            let uv = seed.uv_on(host).or_else(|| {
+                                use truck_geometry::prelude::SearchNearestParameter;
+                                let hint = [
+                                    start.1[0] + t * (end.1[0] - start.1[0]),
+                                    start.1[1] + t * (end.1[1] - start.1[1]),
+                                ];
+                                let (u, v) = surface.search_nearest_parameter(
+                                    Point3::new(model[0], model[1], model[2]),
+                                    Some((hint[0], hint[1])),
+                                    20,
+                                )?;
+                                let r = surface.subs(u, v);
+                                (dist([r.x, r.y, r.z], model) <= ON).then_some([u, v])
+                            });
+                            // The overlay names a point it has a node at: one
+                            // point, one name (hypercar brakes: seed 0x20 beside
+                            // the overlay's node at the same point, R6).
+                            let named = overlay
+                                .and_then(|(plan, owned)| plan.lookup(owned, leaves, host, model))
+                                .or_else(|| uv.map(|uv| (id, uv, model)));
+                            if let Some(node) = named {
+                                if node.0 != start.0
+                                    && node.0 != end.0
+                                    && !nodes
+                                        .iter()
+                                        .any(|n| n.1 .0 == node.0 || dist(n.1 .2, node.2) <= ON)
+                                    && dist(node.2, pa) > ON
+                                    && dist(node.2, pb) > ON
+                                {
+                                    nodes.push((t, node));
+                                }
+                            }
+                        }
+                        nodes.sort_by(|x, y| x.0.total_cmp(&y.0));
+                        // Overlay nodes and named seeds together, ordered along
+                        // the line (one id once).
+                        for node in planned.unwrap_or_default() {
+                            if node.0 == start.0
+                                || node.0 == end.0
+                                || dist(node.2, pa) <= ON
+                                || dist(node.2, pb) <= ON
+                            {
+                                continue;
+                            }
+                            // An overlay node replaces a seed copy of its point.
+                            nodes.retain(|n| n.1 .0 != node.0 && dist(n.1 .2, node.2) > ON);
+                            let t = dot(sub(node.2, pa), d) / dd;
+                            nodes.push((t, node));
+                        }
+                        nodes.sort_by(|x, y| x.0.total_cmp(&y.0));
+                        let mut chain = vec![*start];
+                        chain.extend(nodes.into_iter().map(|n| n.1));
+                        chain.push(*end);
+                        let scale = 1.0
+                            + pa.iter()
+                                .chain(pb.iter())
+                                .fold(0.0f64, |m, x| m.max(x.abs()));
+                        let ordinal = 0x00c8_0000 + bow.chords.len() as u64;
+                        let mut index = 0u64;
+                        let mut next_id = || {
+                            index += 1;
+                            shared_arc_identity(ordinal, index)
+                        };
+                        let mut interior: Vec<(u64, [f64; 2], P)> = Vec::new();
+                        let mut fresh: Vec<(u64, P)> = Vec::new();
+                        let mut ok = true;
+                        for (k, pair) in chain.windows(2).enumerate() {
+                            if k > 0 {
+                                interior.push(pair[0]);
+                            }
+                            let before = interior.len();
+                            if !imprint_bow_split(
+                                surface,
+                                pair[0],
+                                pair[1],
+                                ON * scale,
+                                10,
+                                &mut next_id,
+                                &mut interior,
+                            ) {
+                                ok = false;
+                                break;
+                            }
+                            fresh.extend(interior[before..].iter().map(|p| (p.0, p.2)));
+                        }
+                        if !ok {
+                            super::witness::event("cover", "imprint_chart_bow_unplaced"); // @witness(cover.imprint_chart_bow_unplaced)
+                            continue;
+                        }
+                        if fresh.is_empty() {
+                            continue;
+                        }
+                        super::witness::event("cover", "imprint_chart_bow"); // @witness(cover.imprint_chart_bow)
+                        super::witness::event_by("cover", "imprint_bow_points", fresh.len() as u64); // @witness(cover.imprint_bow_points)
+                                                                                                     // Every interior point, named ones too: a seed on the
+                                                                                                     // line that E's faces do not carry would be a vertex on
+                                                                                                     // the host copy only (gridshell capcut: seed 0x215).
+                        let list = bow.edges.entry(*edge).or_default();
+                        for point in interior.iter().map(|p| (p.0, p.2)) {
+                            if !list.iter().any(|existing| existing.0 == point.0) {
+                                list.push(point);
+                            }
+                        }
+                        bow.chords.insert(key, interior);
+                    }
+                }
+            }
             let Some(out) = out.as_deref_mut() else {
                 continue;
             };
-            for (start, end) in pieces {
+            for (start, end, _) in pieces {
                 let same_ends = |arc: &FaceArc| {
                     let ends = (arc.ids.first().copied(), arc.ids.last().copied());
                     ends == (Some(start.0), Some(end.0)) || ends == (Some(end.0), Some(start.0))
@@ -9534,18 +9842,63 @@ fn coplanar_imprint(
                     })
                 });
                 if carried {
+                    // The copy already carrying the pair reads the same
+                    // subdivision E's faces were split at (one list, every
+                    // copy: hypercar brakes face 0:1, ids 0x07-0x29 kept as
+                    // one segment while leaf 14's faces took 0x5000c8..).
+                    if let (Some(interior), Some(arcs)) =
+                        (bow.chords.get(&(host, start.0, end.0)), out.get_mut(&host))
+                    {
+                        let mut spliced = 0u64;
+                        for arc in arcs.iter_mut() {
+                            let n = arc.ids.len().min(arc.points.len()).min(arc.canonical.len());
+                            let Some(k) = (1..n).find(|&k| {
+                                (arc.ids[k - 1] == start.0 && arc.ids[k] == end.0)
+                                    || (arc.ids[k - 1] == end.0 && arc.ids[k] == start.0)
+                            }) else {
+                                continue;
+                            };
+                            let forward = arc.ids[k - 1] == start.0;
+                            let mut chain: Vec<(u64, [f64; 2], P)> = interior.clone();
+                            if !forward {
+                                chain.reverse();
+                            }
+                            for (offset, point) in chain.into_iter().enumerate() {
+                                arc.ids.insert(k + offset, point.0);
+                                arc.points.insert(k + offset, point.1);
+                                arc.canonical.insert(k + offset, point.2);
+                            }
+                            spliced += 1;
+                        }
+                        super::witness::event_by("cover", "imprint_bow_spliced", spliced);
+                        // @witness(cover.imprint_bow_spliced)
+                    }
                     continue;
                 }
                 serial += 1;
                 added += 1;
-                let mut arc = overlay
-                    .map(|(plan, owned)| plan.subdivide(owned, leaves, host, start, end))
-                    .unwrap_or_else(|| FaceArc {
-                        points: vec![start.1, end.1],
-                        ids: vec![start.0, end.0],
-                        canonical: vec![start.2, end.2],
+                let bowed = bow.chords.get(&(host, start.0, end.0)).map(|interior| {
+                    let mut chain = vec![start];
+                    chain.extend(interior.iter().copied());
+                    chain.push(end);
+                    FaceArc {
+                        points: chain.iter().map(|p| p.1).collect(),
+                        ids: chain.iter().map(|p| p.0).collect(),
+                        canonical: chain.iter().map(|p| p.2).collect(),
                         ..FaceArc::default()
-                    });
+                    }
+                });
+                let mut arc = match bowed {
+                    Some(arc) => arc,
+                    None => overlay
+                        .map(|(plan, owned)| plan.subdivide(owned, leaves, host, start, end))
+                        .unwrap_or_else(|| FaceArc {
+                            points: vec![start.1, end.1],
+                            ids: vec![start.0, end.0],
+                            canonical: vec![start.2, end.2],
+                            ..FaceArc::default()
+                        }),
+                };
                 arc.partner = Some(guest.0);
                 arc.origin = Some((0x00c0_0000 + serial, guest));
                 out.entry(host).or_default().push(arc);
@@ -15039,6 +15392,8 @@ mod tests {
         let plan = coplanar_imprint(
             &leaves,
             Some(&mut out),
+            &mut ImprintBow::default(),
+            None,
             &BTreeSet::new(),
             &seeds,
             &ids,
@@ -15062,6 +15417,8 @@ mod tests {
         let plan = coplanar_imprint(
             &leaves,
             Some(&mut empty),
+            &mut ImprintBow::default(),
+            None,
             &BTreeSet::new(),
             &[],
             &BTreeMap::new(),

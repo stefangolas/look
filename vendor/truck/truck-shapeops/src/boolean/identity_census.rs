@@ -349,6 +349,220 @@ pub(super) fn geometric_census(
     counts
 }
 
+/// The G5 segment counts of one cover.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct SegmentCounts {
+    /// Segments checked (consecutive id pairs of every placed arc copy,
+    /// spike stubs excluded).
+    pub(super) segments: usize,
+    /// G5-edge: segments with both ends on one authored edge curve E.
+    pub(super) edge_segments: usize,
+    /// G5-edge: of those, the ones whose chart midpoint image is off E by
+    /// more than twice E's own sag over the segment plus the identity band
+    /// (the copy is not E: a bowing chart chord, a wrong side).
+    pub(super) edge_over: usize,
+    /// G5-edge: the largest excess (mm).
+    pub(super) edge_max: f64,
+    /// G5-pair: id pairs carried by two or more copies.
+    pub(super) pairs: usize,
+    /// G5-pair: pairs whose copies' midpoint images disagree by more than the
+    /// band plus twice the closest copy's own sag (one segment, two curves).
+    pub(super) pair_over: usize,
+    /// G5-pair: the largest excess (mm).
+    pub(super) pair_max: f64,
+}
+
+impl SegmentCounts {
+    pub(super) fn line(&self) -> String {
+        format!(
+            "G5_segments={} G5_edge_segments={} G5_edge_over={} G5_edge_max={:.3e} \
+             G5_pairs={} G5_pair_over={} G5_pair_max={:.3e}",
+            self.segments,
+            self.edge_segments,
+            self.edge_over,
+            self.edge_max,
+            self.pairs,
+            self.pair_over,
+            self.pair_max
+        )
+    }
+}
+
+/// G5 segment realization (decides nothing): a point invariant (G1-G4) cannot
+/// see a SEGMENT drawn as the wrong curve. Two failure shapes, both seen as
+/// R6 refusals after the fact (gridshell capcut_bare 2026-11-23):
+/// * a straight segment of a non-affine chart is not the 3D line between its
+///   ends (a cutter line imprinted on a curved-sided cap bowed 1.2 mm and met
+///   the inner rim at an unnamed vertex) -> G5-edge;
+/// * one id pair drawn as different curves on different faces, or a point on
+///   the curve carried by one face's copy only -> G5-pair.
+pub(super) fn segment_census(
+    incidence: &super::incidence::Incidence,
+    leaves: &[LeafSolid],
+    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
+    examples: bool,
+) -> SegmentCounts {
+    let mut counts = SegmentCounts::default();
+    let extent = super::support_audit::model_extent(leaves).max(1.0);
+    let cell = extent / 128.0;
+    let key_of = |p: [f64; 3]| {
+        (
+            (p[0] / cell).floor() as i64,
+            (p[1] / cell).floor() as i64,
+            (p[2] / cell).floor() as i64,
+        )
+    };
+    // Edge curves bucketed by samples no farther apart than one cell.
+    let curves: Vec<&super::incidence::EdgeCurve> = incidence.edge_curves().collect();
+    let mut grid: BTreeMap<(i64, i64, i64), Vec<usize>> = BTreeMap::new();
+    for (index, curve) in curves.iter().enumerate() {
+        let coarse: Vec<[f64; 3]> = (0..=8).map(|k| curve.eval(k as f64 / 8.0)).collect();
+        let length: f64 = coarse.windows(2).map(|w| distance(w[0], w[1])).sum();
+        let n = ((length / cell).ceil() as usize * 2).clamp(8, 512);
+        let mut keys: BTreeSet<(i64, i64, i64)> = BTreeSet::new();
+        for k in 0..=n {
+            keys.insert(key_of(curve.eval(k as f64 / n as f64)));
+        }
+        for key in keys {
+            grid.entry(key).or_default().push(index);
+        }
+    }
+    let near = |p: [f64; 3]| -> BTreeSet<usize> {
+        let (x, y, z) = key_of(p);
+        let mut found = BTreeSet::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    if let Some(list) = grid.get(&(x + dx, y + dy, z + dz)) {
+                        found.extend(list.iter().copied());
+                    }
+                }
+            }
+        }
+        found
+    };
+    let scale_of = |a: [f64; 3], b: [f64; 3]| {
+        1.0 + a.iter().chain(b.iter()).fold(0.0f64, |m, x| m.max(x.abs()))
+    };
+    // id pair -> (face, midpoint image, own sag)
+    let mut copies: BTreeMap<(u64, u64), Vec<((usize, u32), [f64; 3], f64)>> = BTreeMap::new();
+    let mut worst: Vec<(f64, &str, (usize, u32), u64, u64)> = Vec::new();
+    for (face, arcs) in out {
+        let Some(surface) = surfaces
+            .get(face)
+            .or_else(|| incidence.region(*face).map(|region| region.surface()))
+        else {
+            continue;
+        };
+        for arc in arcs {
+            let n = arc.ids.len().min(arc.points.len()).min(arc.canonical.len());
+            for i in 1..n {
+                let (ia, ib) = (arc.ids[i - 1], arc.ids[i]);
+                if ia == ib || id_kind(ia) == 2 || id_kind(ib) == 2 {
+                    continue;
+                }
+                let (a, b) = (arc.canonical[i - 1], arc.canonical[i]);
+                let (ua, ub) = (arc.points[i - 1], arc.points[i]);
+                if !(ua.iter().chain(ub.iter()).all(|x| x.is_finite())) {
+                    continue;
+                }
+                counts.segments += 1;
+                let image = surface.subs(0.5 * (ua[0] + ub[0]), 0.5 * (ua[1] + ub[1]));
+                let m = [image.x, image.y, image.z];
+                let chord_mid = [
+                    0.5 * (a[0] + b[0]),
+                    0.5 * (a[1] + b[1]),
+                    0.5 * (a[2] + b[2]),
+                ];
+                let band = COINCIDENCE_BAND * scale_of(a, b);
+                copies.entry((ia.min(ib), ia.max(ib))).or_default().push((
+                    *face,
+                    m,
+                    distance(m, chord_mid),
+                ));
+                // G5-edge
+                let mut on_edge = false;
+                let mut excess = 0.0f64;
+                let mut detail = String::new();
+                for index in near(a) {
+                    let curve = curves[index];
+                    let pa = curve.project(a);
+                    if pa.gap > band {
+                        continue;
+                    }
+                    let pb = curve.project(b);
+                    if pb.gap > band || (pa.t - pb.t).abs() <= 1.0e-12 {
+                        continue;
+                    }
+                    on_edge = true;
+                    let sag = distance(curve.eval(0.5 * (pa.t + pb.t)), chord_mid);
+                    let off = curve.project(m).gap;
+                    if off - 2.0 * sag - band > excess {
+                        excess = off - 2.0 * sag - band;
+                        if examples {
+                            detail = format!(
+                                "edge={:?} straight={} t=[{:.6},{:.6}] a={a:?} b={b:?} uv=[{ua:?},{ub:?}] mid_img={m:?} off={off:.3e} sag={sag:.3e}",
+                                curve.key(),
+                                curve.is_straight(),
+                                pa.t,
+                                pb.t
+                            );
+                        }
+                    }
+                }
+                if on_edge {
+                    counts.edge_segments += 1;
+                    if excess > 0.0 {
+                        counts.edge_over += 1;
+                        counts.edge_max = counts.edge_max.max(excess);
+                        if examples {
+                            worst.push((excess, "edge", *face, ia, ib));
+                            eprintln!("G5DETAIL face={face:?} ids={ia:#x}-{ib:#x} {detail}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for ((ia, ib), list) in &copies {
+        if list.len() < 2 {
+            continue;
+        }
+        counts.pairs += 1;
+        let own = list.iter().map(|c| c.2).fold(f64::INFINITY, f64::min);
+        let mut spread = 0.0f64;
+        for x in 0..list.len() {
+            for y in x + 1..list.len() {
+                spread = spread.max(distance(list[x].1, list[y].1));
+            }
+        }
+        let band = COINCIDENCE_BAND * scale_of(list[0].1, list[0].1);
+        let excess = spread - 2.0 * own - band;
+        if excess > 0.0 {
+            counts.pair_over += 1;
+            counts.pair_max = counts.pair_max.max(excess);
+            if examples {
+                worst.push((excess, "pair", list[0].0, *ia, *ib));
+            }
+        }
+    }
+    if examples {
+        worst.sort_by(|x, y| y.0.total_cmp(&x.0));
+        for (excess, kind, face, ia, ib) in worst.iter().take(12) {
+            eprintln!("G5 {kind} face={face:?} ids={ia:#x}-{ib:#x} excess={excess:.3e}");
+        }
+    }
+    counts
+}
+
+/// Records the G5 counts as witness events.
+pub(super) fn record_segment_witness(counts: &SegmentCounts) {
+    use super::witness::event_by;
+    event_by("identity", "g5_edge_over", counts.edge_over as u64); // @witness(identity.g5_edge_over)
+    event_by("identity", "g5_pair_over", counts.pair_over as u64); // @witness(identity.g5_pair_over)
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,

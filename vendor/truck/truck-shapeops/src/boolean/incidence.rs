@@ -616,6 +616,11 @@ impl Incidence {
         self.edges.get(&key)
     }
 
+    /// Every built (non-refused) edge curve, in key order.
+    pub(super) fn edge_curves(&self) -> impl Iterator<Item = &EdgeCurve> {
+        self.edges.values()
+    }
+
     pub(super) fn refusal(&self, key: EdgeKey) -> Option<&EdgeRefusal> {
         self.refused.get(&key)
     }
@@ -1567,6 +1572,231 @@ pub(super) fn split_census(
     )
 }
 
+/// The producer of one arc copy, from its origin ordinal (for attribution).
+fn producer_of(arc: &super::float_cover::FaceArc) -> usize {
+    match arc.origin.map(|(ordinal, _)| ordinal as u64) {
+        None => 5,
+        Some(o) if o < 0x00c0_0000 => 0, // trace arc / edge chord
+        Some(o) if o < 0x00c8_0000 => 1, // coplanar imprint
+        Some(o) if o < 0x00d0_0000 => 2, // imprint bow
+        Some(o) if o < 0x00f0_0000 => 3, // spikes, point splits
+        Some(_) => 4,                    // other serial producers
+    }
+}
+
+/// Producer names, aligned with [`producer_of`].
+const PRODUCER_NAMES: [&str; 6] = ["trace", "imprint", "bow", "spike", "other", "unowned"];
+
+/// P2 shadow, fact I6 over EVERY copy of an authored edge (LOOK_INCIDENCE_SHADOW):
+/// [`split_census`] reads E's own faces only; a stretch of E also lies on
+/// another leaf's face wherever the leaves touch along it (an imprint chord,
+/// an edge chord, a coincident rim), and that copy must carry the same split
+/// points. One list per E: every arc point on E, on any face (runs along E
+/// and single crossings). A copy is E's own face (span 0..1) or a run of
+/// consecutive arc points on E on any face (its t span). A list point inside
+/// a copy's span that the copy does not carry is a missing split: the R6
+/// shape of gridshell capcut_bare and hypercar brakes (2026-11-23). Decides
+/// nothing.
+pub(super) fn edge_copy_census(
+    incidence: &Incidence,
+    leaves: &[LeafSolid],
+    fin: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
+) -> String {
+    let extent = super::support_audit::model_extent(leaves);
+    let cell = (extent / 64.0).max(1.0e-3);
+    let key_of = |p: [f64; 3]| {
+        [
+            (p[0] / cell).floor() as i64,
+            (p[1] / cell).floor() as i64,
+            (p[2] / cell).floor() as i64,
+        ]
+    };
+    let curves: Vec<&EdgeCurve> = incidence.edges.values().collect();
+    let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+    let mut boxes: Vec<([f64; 3], [f64; 3])> = vec![([0.0; 3], [0.0; 3]); curves.len()];
+    for (index, curve) in curves.iter().enumerate() {
+        let samples: Vec<[f64; 3]> = (0..=8).map(|k| curve.eval(k as f64 / 8.0)).collect();
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in &samples {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let pad = 0.01 * dist(curve.lo_point, curve.hi_point) + curve.band();
+        boxes[index] = (
+            [lo[0] - pad, lo[1] - pad, lo[2] - pad],
+            [hi[0] + pad, hi[1] + pad, hi[2] + pad],
+        );
+        let (a, b) = (key_of(boxes[index].0), key_of(boxes[index].1));
+        let cells = (b[0] - a[0] + 1) * (b[1] - a[1] + 1) * (b[2] - a[2] + 1);
+        if !(1..=4096).contains(&cells) {
+            continue;
+        }
+        for x in a[0]..=b[0] {
+            for y in a[1]..=b[1] {
+                for z in a[2]..=b[2] {
+                    grid.entry([x, y, z]).or_default().push(index);
+                }
+            }
+        }
+    }
+    // the edges a point lies on (interior or end), with its parameter
+    let on_edges = |p: [f64; 3]| -> Vec<(usize, f64)> {
+        let mut found = Vec::new();
+        let Some(list) = grid.get(&key_of(p)) else {
+            return found;
+        };
+        for &index in list {
+            let (lo, hi) = boxes[index];
+            if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
+                continue;
+            }
+            let curve = curves[index];
+            let projection = curve.project(p);
+            if projection.gap <= curve.band() {
+                found.push((index, projection.t));
+            }
+        }
+        found
+    };
+    // per edge: the list (t, point, id); per edge: its copies
+    // (face, span, carried points, producer)
+    type Copy = ((usize, u32), (f64, f64), Vec<[f64; 3]>, usize);
+    let mut lists: BTreeMap<usize, Vec<(f64, [f64; 3], u64)>> = BTreeMap::new();
+    let mut copies: BTreeMap<usize, Vec<Copy>> = BTreeMap::new();
+    let mut own: BTreeMap<(usize, (usize, u32)), Vec<[f64; 3]>> = BTreeMap::new();
+    for (face, arcs) in fin {
+        for arc in arcs {
+            let n = arc.ids.len().min(arc.canonical.len());
+            let hits: Vec<Vec<(usize, f64)>> = (0..n).map(|k| on_edges(arc.canonical[k])).collect();
+            for k in 0..n {
+                for &(index, t) in &hits[k] {
+                    let curve = curves[index];
+                    if t > 0.0 && t < 1.0 {
+                        lists
+                            .entry(index)
+                            .or_default()
+                            .push((t, arc.canonical[k], arc.ids[k]));
+                    }
+                    if curve.key.leaf == face.0
+                        && curve.sides().iter().any(|side| side.face == face.1)
+                    {
+                        own.entry((index, *face))
+                            .or_default()
+                            .push(arc.canonical[k]);
+                    }
+                }
+            }
+            // runs: consecutive points on the same edge
+            let mut k = 0;
+            while k + 1 < n {
+                for &(index, t0) in &hits[k] {
+                    if !hits[k + 1].iter().any(|(i, _)| *i == index) {
+                        continue;
+                    }
+                    // a run starts here only if the previous point is off E
+                    if k > 0 && hits[k - 1].iter().any(|(i, _)| *i == index) {
+                        continue;
+                    }
+                    let mut end = k + 1;
+                    while end + 1 < n && hits[end + 1].iter().any(|(i, _)| *i == index) {
+                        end += 1;
+                    }
+                    let t1 = hits[end]
+                        .iter()
+                        .find(|(i, _)| *i == index)
+                        .map_or(t0, |(_, t)| *t);
+                    let curve = curves[index];
+                    // E's own faces are counted whole below
+                    if curve.key.leaf == face.0
+                        && curve.sides().iter().any(|side| side.face == face.1)
+                    {
+                        continue;
+                    }
+                    copies.entry(index).or_default().push((
+                        *face,
+                        (t0.min(t1), t0.max(t1)),
+                        arc.canonical[k..=end].to_vec(),
+                        producer_of(arc),
+                    ));
+                }
+                k += 1;
+            }
+        }
+    }
+    for ((index, face), points) in own {
+        copies
+            .entry(index)
+            .or_default()
+            .push((face, (0.0, 1.0), points, 6));
+    }
+    let mut edges_with_foreign = 0usize;
+    let (mut foreign_copies, mut own_copies) = (0usize, 0usize);
+    let (mut missing_foreign, mut missing_own) = (0usize, 0usize);
+    let mut missing_by_producer = [0usize; 7];
+    let mut examples: Vec<String> = Vec::new();
+    for (index, list) in &copies {
+        let curve = curves[*index];
+        let band = curve.band();
+        let Some(points) = lists.get(index) else {
+            continue;
+        };
+        if list.iter().any(|c| c.3 != 6) {
+            edges_with_foreign += 1;
+        } else {
+            // only E's own faces carry it: split_census covers that
+            continue;
+        }
+        // the edge's list, merged by distance
+        let mut merged: Vec<(f64, [f64; 3], u64)> = Vec::new();
+        for &(t, p, id) in points {
+            if !merged.iter().any(|q| dist(q.1, p) <= band) {
+                merged.push((t, p, id));
+            }
+        }
+        for (face, (t0, t1), carried, producer) in list {
+            if *producer == 6 {
+                own_copies += 1;
+            } else {
+                foreign_copies += 1;
+            }
+            for (t, p, id) in &merged {
+                // strictly inside the span (by the band in 3D)
+                if !(*t > *t0 && *t < *t1) {
+                    continue;
+                }
+                if dist(*p, curve.eval(*t0)) <= band || dist(*p, curve.eval(*t1)) <= band {
+                    continue;
+                }
+                if carried.iter().any(|q| dist(*q, *p) <= band) {
+                    continue;
+                }
+                if *producer == 6 {
+                    missing_own += 1;
+                } else {
+                    missing_foreign += 1;
+                }
+                missing_by_producer[*producer] += 1;
+                if examples.len() < 8 {
+                    examples.push(format!(
+                        "{:?} on {face:?} by {} t={t:.6} id={id:#x} span=[{t0:.4},{t1:.4}]",
+                        curve.key,
+                        if *producer == 6 {
+                            "own"
+                        } else {
+                            PRODUCER_NAMES[*producer]
+                        }
+                    ));
+                }
+            }
+        }
+    }
+    format!(
+        "INCIDENCE P2-COPIES edges_with_foreign_copies={edges_with_foreign} foreign_copies={foreign_copies} own_copies={own_copies} missing_foreign={missing_foreign} missing_own={missing_own} missing_by[trace,imprint,bow,spike,other,unowned,own]={missing_by_producer:?} examples={examples:?}"
+    )
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
@@ -1609,6 +1839,88 @@ mod tests {
         // the v = 0 side: the quarter circle in x = 0
         let eval = move |t: f64| arr(s.subs(t, 0.0));
         (surface, eval)
+    }
+
+    fn stacked_box(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+        use super::super::nary::{CarrierClass, LeafBoundary};
+        let corners = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let boundary = LeafBoundary::from_parts(
+            corners.to_vec(),
+            quads
+                .iter()
+                .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("the synthetic box is closed and oriented");
+        LeafSolid::from_boundary(leaf as u64, boundary)
+    }
+
+    /// The copy census can fail: box 1 stands on box 0's top face, so box 1's
+    /// bottom edge 0-1 ((2,2,10)-(8,2,10)) has a foreign copy on face 0:1.
+    /// Box 1's own side face 2 carries a split at x = 3.5; the host copy
+    /// that skips it is one missing foreign split, the one that carries it
+    /// is none.
+    #[test]
+    fn copy_census_counts_a_split_missing_on_a_foreign_copy() {
+        use super::super::float_cover::FaceArc;
+        let leaves = vec![
+            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+            stacked_box(1, [2.0, 2.0, 10.0], [8.0, 8.0, 20.0]),
+        ];
+        let incidence = Incidence::build(&leaves);
+        assert!(incidence.edge(EdgeKey::new(1, 0, 1)).is_some());
+        let (a, x, b) = (
+            0x4000_0000_0000_0001u64,
+            0x4000_0000_0000_0002,
+            0x4000_0000_0000_0003,
+        );
+        let host = |carry: bool| {
+            let mut points = vec![[2.0, 2.0, 10.0]];
+            let mut ids = vec![a];
+            if carry {
+                points.push([3.5, 2.0, 10.0]);
+                ids.push(x);
+            }
+            points.push([8.0, 2.0, 10.0]);
+            ids.push(b);
+            FaceArc {
+                points: points.iter().map(|p| [p[0] / 10.0, p[1] / 10.0]).collect(),
+                ids,
+                canonical: points,
+                origin: Some((7, (1, 0))),
+                ..FaceArc::default()
+            }
+        };
+        let spike = FaceArc {
+            points: vec![[0.25, 0.0], [0.25, 1.0e-6]],
+            ids: vec![x, 0x5000_00d0_0000_0001],
+            canonical: vec![[3.5, 2.0, 10.0], [3.5, 2.0 + 1.0e-3, 10.0]],
+            ..FaceArc::default()
+        };
+        for (carry, expected) in [(false, "missing_foreign=1 "), (true, "missing_foreign=0 ")] {
+            let mut fin: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+            fin.entry((0, 1)).or_default().push(host(carry));
+            fin.entry((1, 2)).or_default().push(spike.clone());
+            let line = edge_copy_census(&incidence, &leaves, &fin);
+            assert!(line.contains(expected), "carry={carry}: {line}");
+        }
     }
 
     #[test]
