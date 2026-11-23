@@ -392,6 +392,17 @@ for tag, hf, xs in (("int", h_int, [-20.0, 40.0, 120.0]), ("cap", h_cap, [-20.0,
     CASES[f"kink_{tag}_shell"] = (b("subtract", b("subtract", loft(body_out), loft(body_in)), cutter),
                                   exact(cut_volume(body_out, hs_out) - cut_volume(body_in, [hf(st[0]) for st in body_in])))
 
+# the prism's END FACE in the cap plane (hypercar body m0: the underfloor
+# profile starts at station 2300, so its vertical side is coplanar with
+# both loft caps): three leaves' faces in one plane, the kink edge in it.
+for tag, hf, xs in (("face", h_cap, [0.0, 40.0, 120.0]), ("face2", h_int, [0.0, 40.0, 120.0])):
+    cutter = xz_prism([(x, hf(x)) for x in xs] + [(120.0, -100.0), (0.0, -100.0)])
+    CASES[f"kink_cap{tag}_solid"] = (b("subtract", loft(body_out), cutter),
+                                     exact(cut_volume(body_out, [hf(st[0]) for st in body_out])))
+    CASES[f"kink_cap{tag}_shell"] = (b("subtract", b("subtract", loft(body_out), loft(body_in)), cutter),
+                                     exact(cut_volume(body_out, [hf(st[0]) for st in body_out])
+                                           - cut_volume(body_in, [hf(st[0]) for st in body_in])))
+
 RELATIONS = {
     # name -> (tree_a, tree_b, kind): kind "equal" (|a-b| <= 1e-6 rel)
     "window_mirror": (b("intersect", shell, win_p), b("intersect", shell, win_m), "equal"),
