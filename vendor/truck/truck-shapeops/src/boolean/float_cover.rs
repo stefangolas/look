@@ -4121,13 +4121,44 @@ fn trace_face_arcs(
             }
             _ => None,
         };
+        if super::diag::number("LOOK_RETRACE_TRACE", ordinal as u64) {
+            let show = |seed: Option<super::float_trace::SeedId>| {
+                seed.map(|seed| {
+                    (
+                        format!("{:?}", seed.key()),
+                        seed_ids.get(&seed).map(|id| format!("{id:#x}")),
+                        seed_models.get(&seed).copied(),
+                    )
+                })
+            };
+            eprintln!(
+                "RETRACE arc={ordinal} pair={:?} start={:?} end={:?}",
+                arc.pair,
+                show(arc.start),
+                show(arc.end)
+            );
+        }
         if let Some(key) = endpoints {
             let duplicate = kept_by_endpoints.get(&key).and_then(|kept: &Vec<usize>| {
                 kept.iter().find_map(|&index| {
                     let anchored = trace_arcs.get(index)?;
                     let left = chord_ratio(&arc.left_points, &anchored.left_points)?;
                     let right = chord_ratio(&arc.right_points, &anchored.right_points)?;
-                    let ratio = left.max(right);
+                    // Both copies are the same 3D points on both faces; the
+                    // ratio is chart-relative (a wide planar chart makes the
+                    // marched steps tiny in uv, inflating it: gridshell
+                    // capcut_bare band 1.3e-2 vs plane 2.0e-1). Two different
+                    // curves between the same seeds (halves of a loop) differ
+                    // on BOTH charts, so one chart agreeing suffices.
+                    // `LOOK_NO_RETRACE_EITHER=1` = old (both charts).
+                    let ratio = if std::env::var_os("LOOK_NO_RETRACE_EITHER").is_none() {
+                        left.min(right)
+                    } else {
+                        left.max(right)
+                    };
+                    if super::diag::number("LOOK_RETRACE_TRACE", ordinal as u64) {
+                        eprintln!("RETRACE arc={ordinal} vs {index}: left={left:.3e} right={right:.3e} bound={INTERIOR_RETRACE_RATIO:e}");
+                    }
                     (ratio <= INTERIOR_RETRACE_RATIO).then_some(ratio)
                 })
             });
@@ -4587,6 +4618,36 @@ fn trace_face_arcs(
                     None
                 };
                 super::witness::event_if("cover", "edge_arc_curved_kept", curved.is_some()); // @witness(cover.edge_arc_curved_kept)
+                                                                                             // Named points ON E between the kept points become vertices of
+                                                                                             // the host copy too (gridshell capcut_bare: the cutter's exact
+                                                                                             // crossing with the inner rim lies on E but between two marched
+                                                                                             // points; the polyline missed it by 4e-4 and the cutter line
+                                                                                             // met it at an unnamed vertex). `LOOK_NO_EDGE_SEED_INSERT=1`.
+                let curved = match curved {
+                    Some(mut chord) if std::env::var_os("LOOK_NO_EDGE_SEED_INSERT").is_none() => {
+                        if let (Some(host_surface), Some(edge_surface), Some(edge_side)) = (
+                            surfaces.get(&host),
+                            surfaces.get(&partner),
+                            square_side(&chord.1),
+                        ) {
+                            let mut named: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
+                            for (seed, id) in seed_ids.iter() {
+                                if let Some(model) = seed_models.get(seed) {
+                                    named.entry(*id).or_insert(*model);
+                                }
+                            }
+                            insert_named_on_edge(
+                                host_surface,
+                                edge_surface,
+                                edge_side,
+                                &mut chord,
+                                named.into_iter(),
+                            );
+                        }
+                        Some(chord)
+                    }
+                    other => other,
+                };
                 if let Some((host_uv, edge_uv, models, kept)) = curved {
                     if side == 1 {
                         left_points = host_uv;
@@ -7135,6 +7196,99 @@ fn place_on_incident_sides(
 /// `None` (keep the chord) when E is straight to S9a, the side is not a
 /// square side, or any inversion misses.
 #[allow(clippy::type_complexity)]
+/// Inserts every named point lying exactly on E (the edge-side face's
+/// `side`, within SAME_POINT_ACROSS_LEAVES) strictly between the chord's
+/// ends into the kept polyline (host uv, edge uv, model, id), ordered by its
+/// parameter along E.
+#[allow(clippy::type_complexity)]
+fn insert_named_on_edge(
+    host: &NurbsSurface<Vector4>,
+    edge: &NurbsSurface<Vector4>,
+    side: usize,
+    chord: &mut (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>, Vec<u64>),
+    named: impl Iterator<Item = (u64, [f64; 3])>,
+) {
+    use truck_geometry::prelude::SearchNearestParameter;
+    let (host_uv, edge_uv, models, kept) = chord;
+    let n = models.len();
+    if n < 2 {
+        return;
+    }
+    let along = if side < 2 { 1 } else { 0 };
+    let fixed = match side {
+        0 | 2 => 0.0,
+        _ => 1.0,
+    };
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for m in models.iter() {
+        for k in 0..3 {
+            lo[k] = lo[k].min(m[k] - 1.0e-3);
+            hi[k] = hi[k].max(m[k] + 1.0e-3);
+        }
+    }
+    let (w0, w1) = (edge_uv[0][along], edge_uv[n - 1][along]);
+    let (wmin, wmax) = (w0.min(w1), w0.max(w1));
+    let mut added = 0u64;
+    for (id, p) in named {
+        if kept.contains(&id) || !(0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]) {
+            continue;
+        }
+        let hint = edge_uv
+            .iter()
+            .min_by(|a, b| {
+                let da = edge.subs(a[0], a[1]);
+                let db = edge.subs(b[0], b[1]);
+                let d = |q: Point3| {
+                    (q.x - p[0]).powi(2) + (q.y - p[1]).powi(2) + (q.z - p[2]).powi(2)
+                };
+                d(da).total_cmp(&d(db))
+            })
+            .copied()
+            .unwrap_or(edge_uv[0]);
+        let point = Point3::new(p[0], p[1], p[2]);
+        let Some((u, v)) = edge.search_nearest_parameter(point, Some((hint[0], hint[1])), 20)
+        else {
+            continue;
+        };
+        let mut uv = [u, v];
+        uv[1 - along] = fixed;
+        let w = uv[along];
+        if !(w > wmin && w < wmax) {
+            continue;
+        }
+        let q = edge.subs(uv[0], uv[1]);
+        if ((q.x - p[0]).powi(2) + (q.y - p[1]).powi(2) + (q.z - p[2]).powi(2)).sqrt()
+            > SAME_POINT_ACROSS_LEAVES
+        {
+            continue;
+        }
+        let at = (1..n).find(|&i| {
+            let (a, b) = (edge_uv[i - 1][along], edge_uv[i][along]);
+            (a.min(b)..=a.max(b)).contains(&w)
+        });
+        let Some(at) = at else {
+            continue;
+        };
+        let h = host_uv[at - 1];
+        let Some((hu, hv)) = host.search_nearest_parameter(point, Some((h[0], h[1])), 20) else {
+            continue;
+        };
+        let r = host.subs(hu, hv);
+        if ((r.x - p[0]).powi(2) + (r.y - p[1]).powi(2) + (r.z - p[2]).powi(2)).sqrt()
+            > SAME_POINT_ACROSS_LEAVES
+        {
+            continue;
+        }
+        host_uv.insert(at, [hu, hv]);
+        edge_uv.insert(at, uv);
+        models.insert(at, p);
+        kept.insert(at, id);
+        added += 1;
+    }
+    super::witness::event_by("cover", "edge_seed_inserted", added); // @witness(cover.edge_seed_inserted)
+}
+
 fn exact_curved_chord(
     host: Option<&NurbsSurface<Vector4>>,
     edge: Option<&NurbsSurface<Vector4>>,
