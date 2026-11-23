@@ -494,6 +494,110 @@ fn snap_onto_square(uv: [f64; 2]) -> [f64; 2] {
     out
 }
 
+/// A root near (not on) a side of the other face's square, where the edge
+/// also meets that side's curve EXACTLY, is that edge-edge point. A band
+/// tangent to the edge's plane along its own authored edge E (F1 power_unit
+/// m012 knot 10) gives an ill-conditioned root ~sqrt(eps) * scale off E
+/// (2.6e-6 mm at |p| ~ 2300) that marches a spurious arc along E. The
+/// restricted problem (edge parameter, side parameter) is solved by
+/// Gauss-Newton; it is taken only when it satisfies all three equations to
+/// 1e-9 of the coordinate scale (the incidence witness: the point is on both
+/// curves) and lies within sqrt(eps) * (1 + |p|) of the root (ROOT_SIDE_MOVE).
+/// `LOOK_NO_ROOT_ONTO_SIDE=1` = off.
+/// sqrt(f64::EPSILON): the conditioning of a tangent (double) root.
+const ROOT_SIDE_MOVE: f64 = 1.5e-8;
+
+fn root_onto_side<S0, S1>(
+    edge: &S0,
+    edge_point: &impl Fn(f64) -> [f64; 2],
+    delta: [f64; 2],
+    other: &S1,
+    tau: f64,
+    uv: [f64; 2],
+    point: Point3,
+) -> Option<EdgeFaceRoot>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    const NEAR_SIDE: f64 = 1.0e-3;
+    if std::env::var_os("LOOK_NO_ROOT_ONTO_SIDE").is_some() {
+        return None;
+    }
+    let scale = 1.0 + point.x.abs().max(point.y.abs()).max(point.z.abs());
+    let mut best: Option<(f64, EdgeFaceRoot)> = None;
+    for axis in 0..2 {
+        for side in [0.0, 1.0] {
+            let off = (uv[axis] - side).abs();
+            if off <= ROOT_UV_SNAP || off > NEAR_SIDE {
+                continue;
+            }
+            // unknowns: edge tau, the free coordinate w on the side
+            let (mut t, mut w) = (tau, uv[1 - axis]);
+            let at = |w: f64| if axis == 0 { [side, w] } else { [w, side] };
+            let mut ok = false;
+            for _ in 0..30 {
+                let e = edge_point(t);
+                let de = edge.ders(1, e[0], e[1]);
+                let p = de[0][0];
+                let dp = de[1][0] * delta[0] + de[0][1] * delta[1];
+                let q = at(w);
+                let dq = other.ders(1, q[0], q[1]);
+                let r = p - dq[0][0];
+                let dw = if axis == 0 { dq[0][1] } else { dq[1][0] };
+                // J = [dp, -dw]; normal equations
+                let (a, b, c) = (dp.dot(dp), -dp.dot(dw), dw.dot(dw));
+                let (g0, g1) = (dp.dot(r), -dw.dot(r));
+                let det = a * c - b * b;
+                if !(det.abs() > 0.0) || !det.is_finite() {
+                    break;
+                }
+                let step_t = (c * g0 - b * g1) / det;
+                let step_w = (a * g1 - b * g0) / det;
+                t -= step_t;
+                w -= step_w;
+                // convergence only; acceptance is the residual test below
+                if step_t.abs() <= 1.0e-12 && step_w.abs() <= 1.0e-12 {
+                    ok = true;
+                    break;
+                }
+            }
+            if !ok || !(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&w) {
+                continue;
+            }
+            let e = edge_point(t);
+            let p = surface_point(edge, e)?;
+            let q = at(w);
+            let o = surface_point(other, q)?;
+            let residual = distance(p, o);
+            let moved = distance(p, point);
+            // A tangent root's error is ~sqrt(eps) * scale; a root farther
+            // from the side point is a distinct root (airbox m000: 1.5e-3 mm,
+            // 8.8e-7 relative, merged wrongly at a 1e-6 bound).
+            // moved == 0: the root already IS the side point in 3D and only
+            // its uv differs (a degenerate chart near that side, airbox
+            // m000 x = -1629); there is nothing to correct.
+            if residual > 1.0e-9 * scale || moved > ROOT_SIDE_MOVE * scale || !(moved > 0.0) {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(m, _)| moved < *m) {
+                best = Some((moved, (t, q, [p.x, p.y, p.z], residual)));
+            }
+        }
+    }
+    let (moved, root) = best?;
+    if std::env::var_os("LOOK_ROOT_ONTO_SIDE_TRACE").is_some() {
+        eprintln!(
+            "ROOTSIDE moved={moved:.3e} scale={scale:.1} rel={:.3e} at={:?}",
+            moved / scale,
+            root.2
+        );
+    }
+    crate::boolean::witness::event("trace", "root_onto_side"); // @witness(trace.root_onto_side)
+    crate::boolean::witness::margin("trace.root_onto_side", moved, ROOT_SIDE_MOVE * scale);
+    Some(root)
+}
+
 /// Determinant of a 3×3 row-major matrix.
 fn det3(m: [[f64; 3]; 3]) -> f64 {
     m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
@@ -602,6 +706,10 @@ where
         let gap = distance(point, other_point);
         if !gap.is_finite() || gap > tau_in {
             return None;
+        }
+        if let Some(on_side) = root_onto_side(edge, &edge_point, delta, other, tau, other_uv, point)
+        {
+            return Some(on_side);
         }
         Some((tau, other_uv, [point.x, point.y, point.z], gap))
     };
@@ -2395,6 +2503,7 @@ pub fn trace_operands(
     }
     let mut closed_model_points: Vec<Vec<Point3>> = Vec::new();
     let mut deferred_starts: Vec<((FaceKey, FaceKey), [f64; 3])> = Vec::new();
+    let mut deferred_singular: Vec<((FaceKey, FaceKey), SeedId, TraceResidual)> = Vec::new();
     crate::boolean::witness::stage_time(
         "R3.trace.group_and_interior",
         interior_started,
@@ -2876,6 +2985,41 @@ pub fn trace_operands(
                 crate::boolean::witness::event("trace", "tangent_boundary_touch_dropped"); // @witness(trace.tangent_boundary_touch_dropped)
                 continue;
             }
+            // A SINGULAR start that cannot take a step at a seed (a band
+            // tangent to the partner along the authored edge the seed lies
+            // on) is decided after every pair is traced: when a traced arc of
+            // the SAME pair starts or ends at the SAME seed (the seed chord
+            // along that edge), the curve network carries the contact and
+            // the faces are not condemned (gridshell sliver5_edge_only; F1
+            // power_unit m012 knot 10). Identity, not distance.
+            // `LOOK_NO_SINGULAR_DEFER=1` = old residual.
+            if singular
+                && !success
+                && marched.points.len() <= 1
+                && std::env::var_os("LOOK_NO_SINGULAR_DEFER").is_none()
+            {
+                if let Some(seed) = start.seed {
+                    deferred_singular.push((
+                        pair,
+                        seed,
+                        TraceResidual {
+                            kind: TraceResidualKind::Singular,
+                            distance: Some(marched.eta),
+                            detail: format!(
+                                "{}:{} x {}:{} trace stopped {} after {} points, eta {:.6e}",
+                                pair.0 .0,
+                                pair.0 .1,
+                                pair.1 .0,
+                                pair.1 .1,
+                                typed_stop,
+                                marched.points.len(),
+                                marched.eta
+                            ),
+                        },
+                    ));
+                    continue;
+                }
+            }
             let residual_kind = if unmatched {
                 Some(TraceResidualKind::UnmatchedExit)
             } else if singular {
@@ -3030,6 +3174,26 @@ pub fn trace_operands(
                     .collect::<Vec<_>>()
             );
         }
+        // Two seeds at one point are one point (H-3, below): an edge-edge
+        // crossing seeded from both edges (the band's own edge E against the
+        // face, and the face's edge against the band, root_onto_side) must
+        // not make the pair look odd. `LOOK_NO_FREE_SEED_DEDUP=1` = old.
+        let free: Vec<&EdgeFaceSeed> = if std::env::var_os("LOOK_NO_FREE_SEED_DEDUP").is_none() {
+            let mut kept: Vec<&EdgeFaceSeed> = Vec::new();
+            for seed in free {
+                if kept
+                    .iter()
+                    .any(|k| distance(point3(k.model), point3(seed.model)) <= 1.0e-6 * tau_in)
+                {
+                    crate::boolean::witness::event("trace", "free_seed_coincident"); // @witness(trace.free_seed_coincident)
+                    continue;
+                }
+                kept.push(seed);
+            }
+            kept
+        } else {
+            free
+        };
         let [a, b] = free.as_slice() else {
             crate::boolean::witness::event_if(
                 "trace",
@@ -3121,6 +3285,40 @@ pub fn trace_operands(
             loop_started.elapsed().as_secs_f64()
         ),
     );
+    let seed_model: BTreeMap<SeedId, [f64; 3]> = seeds.iter().map(|s| (s.id, s.model)).collect();
+    for (pair, seed, residual) in deferred_singular {
+        // The same seed, or a seed at the same point (H-3 coincidence).
+        let at = seed_model.get(&seed).copied();
+        let same = |other: Option<SeedId>| {
+            other.is_some_and(|other| {
+                other == seed
+                    || at
+                        .zip(seed_model.get(&other))
+                        .is_some_and(|(p, q)| distance(point3(p), point3(*q)) <= 1.0e-6 * tau_in)
+            })
+        };
+        let covered = outcome
+            .arcs
+            .iter()
+            .any(|arc| arc.pair == pair && (same(arc.start) || same(arc.end)));
+        if covered {
+            crate::boolean::witness::event("trace", "singular_start_covered"); // @witness(trace.singular_start_covered)
+        } else {
+            crate::boolean::witness::event("trace", "singular_start_condemns"); // @witness(trace.singular_start_condemns)
+            outcome
+                .per_face_residuals
+                .entry(pair.0)
+                .or_default()
+                .push(residual.clone());
+            outcome
+                .per_face_residuals
+                .entry(pair.1)
+                .or_default()
+                .push(residual);
+            outcome.bad_faces.insert(pair.0);
+            outcome.bad_faces.insert(pair.1);
+        }
+    }
     for (pair, model) in deferred_starts {
         let covered = outcome.arcs.iter().any(|arc| {
             [arc.pair.0, arc.pair.1]

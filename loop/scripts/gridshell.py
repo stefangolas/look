@@ -403,6 +403,205 @@ for tag, hf, xs in (("face", h_cap, [0.0, 40.0, 120.0]), ("face2", h_int, [0.0, 
                                      exact(cut_volume(body_out, [hf(st[0]) for st in body_out])
                                            - cut_volume(body_in, [hf(st[0]) for st in body_in])))
 
+# flat side of S-arcs (F1 power_unit m012, 2026-11-22): a profile whose knots
+# P0, P1, P2 are collinear on z = 0, joined by arcs of sag +s / -s, so each
+# band bulges off the line's plane between knots and crosses it along the
+# knot generators. Fins are boxes whose top face lies in that plane.
+def flat_s(x, s=0.7):
+    P = [(-20.0, 0.0), (0.0, 0.0), (20.0, 0.0), (20.0, 30.0), (-20.0, 30.0)]
+    sags = [s, -s, 2.0, 3.0, 2.0]
+    return [arc_seg(x, P[i], P[(i + 1) % 5], sags[i]) for i in range(5)]
+
+
+A_flat = sum(seg_area(sg) for sg in flat_s(0.0))
+SEG_flat = abs(seg_area(flat_s(0.0)[1]))  # P1 -> P2 bulge below z = 0 (chord term 0)
+flat_loft = loft_sections([flat_s(0.0), flat_s(L)])
+CASES["flat_s_solid"] = (flat_loft, exact(A_flat * L))
+# fin across the middle and end knots (y in [-10, 30]), below the plane
+CASES["flat_s_union"] = (b("union", flat_loft, box(10.0, 30.0, -10.0, 30.0, -10.0, 0.0)),
+                         exact(A_flat * L + 20.0 * 40.0 * 10.0 - 20.0 * SEG_flat))
+# fin covering all three knots
+CASES["flat_s_union_full"] = (b("union", flat_loft, box(10.0, 30.0, -30.0, 30.0, -10.0, 0.0)),
+                              exact(A_flat * L + 20.0 * 60.0 * 10.0 - 20.0 * SEG_flat))
+# the bulge cut away by a box below the plane
+CASES["flat_s_sub"] = (b("subtract", flat_loft, box(10.0, 30.0, -10.0, 30.0, -5.0, 0.0)),
+                       exact(A_flat * L - 20.0 * SEG_flat))
+# two fins (two leaves on one plane, m012 has ten)
+CASES["flat_s_union2"] = (b("union", b("union", flat_loft, box(10.0, 30.0, -10.0, 30.0, -10.0, 0.0)),
+                                box(50.0, 70.0, -10.0, 30.0, -10.0, 0.0)),
+                          exact(A_flat * L + 2 * (20.0 * 40.0 * 10.0 - 20.0 * SEG_flat)))
+
+# the flat_s family rotated 45 degrees about x (m012's plane is at 45 deg)
+def rot_x(seg, ang):
+    c, s_ = math.cos(ang), math.sin(ang)
+    f = lambda p: [p[0], c * p[1] - s_ * p[2], s_ * p[1] + c * p[2]]
+    out = dict(seg, points=[f(p) for p in seg["points"]])
+    out["net"] = dict(seg["net"], control_points=[f(p) for p in seg["net"]["control_points"]])
+    return out
+
+
+def rbox(x0, x1, y0, y1, z0, z1, ang):
+    """box() rotated by `ang` about the x axis (local frame, then rotated)."""
+    c, s_ = math.cos(ang), math.sin(ang)
+    pts = [[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]
+    prof = [{"kind": "line", "a": pts[i], "b": pts[(i + 1) % 4]} for i in range(4)]
+    return {"part": {"solid": {"kind": "prism", "profile": prof, "amount": z1 - z0, "both": False},
+                     "x": 0.0, "y": -s_ * z0, "z": c * z0, "rz": 0.0,
+                     "rotation": {"x_dir": [1.0, 0.0, 0.0], "y_dir": [0.0, c, s_], "z_dir": [0.0, -s_, c]}}}
+
+
+for deg in (45,):
+    a_ = math.radians(deg)
+    rl = loft_sections([[rot_x(sg, a_) for sg in flat_s(0.0)], [rot_x(sg, a_) for sg in flat_s(L)]])
+    CASES[f"flat_s{deg}_solid"] = (rl, exact(A_flat * L))
+    CASES[f"flat_s{deg}_box"] = (rbox(10.0, 30.0, -10.0, 30.0, -10.0, 0.0, a_), exact(20.0 * 40.0 * 10.0))
+    CASES[f"flat_s{deg}_union"] = (b("union", rl, rbox(10.0, 30.0, -10.0, 30.0, -10.0, 0.0, a_)),
+                                   exact(A_flat * L + 20.0 * 40.0 * 10.0 - 20.0 * SEG_flat))
+    CASES[f"flat_s{deg}_sub"] = (b("subtract", rl, rbox(10.0, 30.0, -10.0, 30.0, -5.0, 0.0, a_)),
+                                 exact(A_flat * L - 20.0 * SEG_flat))
+
+# fins on the INTERIOR side (m012: the fin's cap lies in the flat plane and
+# the fin runs into the pipe): box y in [-10, 10], z in [0, 10]. Arc P0->P1
+# (sag +s) bulges up through the box for y in [-10, 0]: that sliver of the
+# box is outside the loft.
+def flat_clip_area(s=0.7, c=10.0, y0=-10.0, y1=0.0):
+    import numpy as np
+    r = (c * c + s * s) / (2 * s)
+    xg, wg = np.polynomial.legendre.leggauss(60)
+    ys = 0.5 * (y1 - y0) * xg + 0.5 * (y1 + y0)
+    h = np.sqrt(r * r - (ys + 10.0) ** 2) - (r - s)
+    return float(0.5 * (y1 - y0) * (wg * h).sum())
+
+
+CLIP_flat = flat_clip_area()
+CASES["flat_s_in_union"] = (b("union", flat_loft, box(10.0, 30.0, -10.0, 10.0, 0.0, 10.0)),
+                            exact(A_flat * L + 20.0 * CLIP_flat))
+CASES["flat_s_in_sub"] = (b("subtract", flat_loft, box(10.0, 30.0, -10.0, 10.0, 0.0, 10.0)),
+                          exact(A_flat * L - (20.0 * 20.0 * 10.0 - 20.0 * CLIP_flat)))
+CASES["flat_s_in_int"] = (b("intersect", flat_loft, box(10.0, 30.0, -10.0, 10.0, 0.0, 10.0)),
+                          exact(20.0 * 20.0 * 10.0 - 20.0 * CLIP_flat))
+# the fin straddling the end station (m012's fin crosses the pipe's cap plane)
+CASES["flat_s_in_end"] = (b("union", flat_loft, box(-10.0, 10.0, -10.0, 10.0, 0.0, 10.0)),
+                          exact(A_flat * L + 10.0 * 20.0 * 10.0 + 10.0 * CLIP_flat))
+
+# tangent line contact (m012 knot 10, 2026-11-22): the profile's bottom is a
+# circle of radius RT whose apex touches z = 0 from below at y = 0, so the
+# plane z = 0 is TANGENT to the band along a generator. Split at the apex
+# (two arcs: the generator is an authored edge) or one arc (a face interior).
+RT = 100.0
+HT = RT - math.sqrt(RT * RT - 400.0)  # reset per radius below
+
+
+def touch(x, split):
+    def sag_of(p, q):
+        c = 0.5 * math.hypot(q[0] - p[0], q[1] - p[1])
+        return RT - math.sqrt(RT * RT - c * c)
+    P0, P1, P2 = (-20.0, -HT), (0.0, 0.0), (20.0, -HT)
+    bottom = ([arc_seg(x, P0, P1, sag_of(P0, P1)), arc_seg(x, P1, P2, sag_of(P1, P2))] if split
+              else [arc_seg(x, P0, P2, sag_of(P0, P2))])
+    return bottom + [arc_seg(x, P2, (20.0, 30.0), 2.0), arc_seg(x, (20.0, 30.0), (-20.0, 30.0), 3.0),
+                     arc_seg(x, (-20.0, 30.0), P0, 2.0)]
+
+
+def below_apex_area(y0, y1):
+    import numpy as np
+    xg, wg = np.polynomial.legendre.leggauss(60)
+    ys = 0.5 * (y1 - y0) * xg + 0.5 * (y1 + y0)
+    return float(0.5 * (y1 - y0) * (wg * (RT - np.sqrt(RT * RT - ys * ys))).sum())
+
+
+for RT, rtag in ((100.0, ""), (2000.0, "_flat"), (20000.0, "_flat2")):
+  HT = RT - math.sqrt(RT * RT - 400.0)
+  for split, tag0 in ((True, "edge"), (False, "face")):
+      tag = tag0 + rtag
+      A_t = sum(seg_area(sg) for sg in touch(0.0, split))
+      tl = loft_sections([touch(0.0, split), touch(L, split)])
+      CASES[f"touch_{tag}_solid"] = (tl, exact(A_t * L))
+      # box above the plane: inside the loft, its bottom face touching the band
+      CASES[f"touch_{tag}_in_union"] = (b("union", tl, box(10.0, 30.0, -10.0, 10.0, 0.0, 10.0)), exact(A_t * L))
+      CASES[f"touch_{tag}_in_sub"] = (b("subtract", tl, box(10.0, 30.0, -10.0, 10.0, 0.0, 10.0)),
+                                      exact(A_t * L - 4000.0))
+      # box below the plane: its top face touches the band from outside
+      CASES[f"touch_{tag}_out_union"] = (b("union", tl, box(10.0, 30.0, -10.0, 10.0, -10.0, 0.0)),
+                                         exact(A_t * L + 4000.0 - 20.0 * below_apex_area(-10.0, 10.0)))
+
+# sliver at a knot (m012 root cause, 2026-11-22): the left arc touches z = 0
+# at the edge P1 = (0, 0) from below; the right arc leaves P1 tilted up by
+# theta, rises above z = 0 and recrosses it at y = w (m012: w = 0.0913 mm,
+# depth 5e-5 mm). A box flush on z = 0 from inside gains the sliver.
+def sliver_profile(x, w, R=100.0):
+    th = math.asin(w / (2 * R))
+    c_ = (R * math.sin(th), -R * math.cos(th))  # right circle centre
+    z2 = c_[1] + math.sqrt(R * R - (20.0 - c_[0]) ** 2)
+    P0, P1, P2 = (-20.0, -(R - math.sqrt(R * R - 400.0))), (0.0, 0.0), (20.0, z2)
+    sag = lambda p, q: R - math.sqrt(R * R - 0.25 * ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2))
+    return [arc_seg(x, P0, P1, sag(P0, P1)), arc_seg(x, P1, P2, sag(P1, P2)),
+            arc_seg(x, P2, (20.0, 30.0), 2.0), arc_seg(x, (20.0, 30.0), (-20.0, 30.0), 3.0),
+            arc_seg(x, (-20.0, 30.0), P0, 2.0)], c_
+
+
+def sliver_area(w, R=100.0):
+    import numpy as np
+    _, c_ = sliver_profile(0.0, w, R)
+    xg, wg = np.polynomial.legendre.leggauss(60)
+    ys = 0.5 * w * (xg + 1)
+    return float(0.5 * w * (wg * (c_[1] + np.sqrt(R * R - (ys - c_[0]) ** 2))).sum())
+
+
+for w, wtag in ((0.0913, ""), (1.0, "_wide"), (5.0, "_wider")):
+    secs = sliver_profile(0.0, w)[0]
+    A_s = sum(seg_area(sg) for sg in secs)
+    sl = loft_sections([secs, sliver_profile(L, w)[0]])
+    CASES[f"sliver{wtag}_solid"] = (sl, exact(A_s * L))
+    CASES[f"sliver{wtag}_in_union"] = (b("union", sl, box(10.0, 30.0, -10.0, 10.0, 0.0, 10.0)),
+                                       exact(A_s * L + 20.0 * sliver_area(w)))
+
+# controls (w = 5): the box spans only the edge crossing, or only the trace
+_sec5 = sliver_profile(0.0, 5.0)[0]
+_A5 = sum(seg_area(sg) for sg in _sec5)
+_sl5 = loft_sections([_sec5, sliver_profile(L, 5.0)[0]])
+
+
+def _sliver_part(y0, y1, w=5.0, R=100.0):
+    import numpy as np
+    _, c_ = sliver_profile(0.0, w, R)
+    a, b_ = max(y0, 0.0), min(y1, w)
+    if b_ <= a:
+        return 0.0
+    xg, wg = np.polynomial.legendre.leggauss(60)
+    ys = 0.5 * (b_ - a) * xg + 0.5 * (a + b_)
+    return float(0.5 * (b_ - a) * (wg * (c_[1] + np.sqrt(R * R - (ys - c_[0]) ** 2))).sum())
+
+
+CASES["sliver5_edge_only"] = (b("union", _sl5, box(10.0, 30.0, -10.0, 2.0, 0.0, 10.0)),
+                              exact(_A5 * L + 20.0 * _sliver_part(-10.0, 2.0)))
+CASES["sliver5_trace_only"] = (b("union", _sl5, box(10.0, 30.0, 2.0, 10.0, 0.0, 10.0)),
+                               exact(_A5 * L + 20.0 * _sliver_part(2.0, 10.0)))
+
+# the m012 sliver at m012's coordinates (|p| ~ 2300: the identity band
+# SAME_POINT * (1 + |p|) is ~2.3e-3 mm there, above the 5e-5 mm depth)
+def shifted(tree, d):
+    import copy
+    t = copy.deepcopy(tree)
+    def walk(n):
+        if "boolean" in n:
+            walk(n["boolean"]["a"]); walk(n["boolean"]["b"])
+        else:
+            part = n["part"]
+            for k, dk in zip("xyz", d):
+                part[k] = part.get(k, 0.0) + dk
+    walk(t)
+    return t
+
+
+for w, wtag in ((0.0913, ""), (1.0, "_wide")):
+    secs = sliver_profile(0.0, w)[0]
+    A_s = sum(seg_area(sg) for sg in secs)
+    sl = loft_sections([secs, sliver_profile(L, w)[0]])
+    tree = b("union", sl, box(10.0, 30.0, -10.0, 10.0, 0.0, 10.0))
+    CASES[f"sliver{wtag}_far"] = (shifted(tree, (-2300.0, 170.0, 311.0)), exact(A_s * L + 20.0 * sliver_area(w)))
+    CASES[f"sliver{wtag}_far_solid"] = (shifted(sl, (-2300.0, 170.0, 311.0)), exact(A_s * L))
+
 RELATIONS = {
     # name -> (tree_a, tree_b, kind): kind "equal" (|a-b| <= 1e-6 rel)
     "window_mirror": (b("intersect", shell, win_p), b("intersect", shell, win_m), "equal"),

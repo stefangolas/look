@@ -978,9 +978,22 @@ fn authored_cells_on_other_leaves(
                     }
                     let index = &facets[other];
                     let boundary = leaf.boundary();
-                    let near_facets = [a, b, mid]
-                        .iter()
-                        .all(|point| index.any_near(boundary, *point, |_, _, _| true));
+                    let near_facets = [a, b, mid].iter().all(|point| {
+                        index.any_near(boundary, *point, |face_index, p, q, r| {
+                            // A facet of a curved-net face is its chord,
+                            // not its surface (the exact test below
+                            // decides those). `LOOK_NO_COINCIDENT_NET=1`.
+                            std::env::var_os("LOOK_NO_COINCIDENT_NET").is_some()
+                                || unit(cross(sub(q, p), sub(r, p))).is_some_and(|n| {
+                                    super::support_audit::net_on_plane(
+                                        leaves,
+                                        (other, face_index as u32),
+                                        n,
+                                        dot(n, p),
+                                    )
+                                })
+                        })
+                    });
                     // The facets are the authored polygon loops: a curved
                     // face (a loft band) is its corner quad there, millimetres
                     // off the true surface, so a cell lying exactly on a
@@ -1246,7 +1259,7 @@ impl FacetIndex {
         &self,
         boundary: &LeafBoundary,
         point: Point,
-        mut visit: impl FnMut(Point, Point, Point) -> bool,
+        mut visit: impl FnMut(usize, Point, Point, Point) -> bool,
     ) -> bool {
         if self.grid.is_empty() || !self.lo[0].is_finite() {
             return false;
@@ -1273,7 +1286,7 @@ impl FacetIndex {
                     continue;
                 };
                 if point_near_triangle(point, first, second, third, self.band)
-                    && visit(first, second, third)
+                    && visit(face_index, first, second, third)
                 {
                     return true;
                 }
@@ -1615,11 +1628,25 @@ fn sampled_coincident_leaves(
         }
         let boundary = leaf.boundary();
         let mut verdict: Option<bool> = None;
-        facets[other].any_near(boundary, sample, |first, second, third| {
+        facets[other].any_near(boundary, sample, |face_index, first, second, third| {
             let Some(normal) = unit(cross(sub(second, first), sub(third, first))) else {
                 return false;
             };
-            if norm(cross(normal, own_normal)) <= COINCIDENT_SINE {
+            // A facet of a face whose net is curved is a chord of it, not
+            // its surface: four coplanar corners (a band between two
+            // generators lying in one plane, F1 power_unit m012 knots 10/11)
+            // make a facet flat in a plane the band bulges off by 0.7 mm.
+            // Such a facet is never coincident with a planar fragment.
+            // `LOOK_NO_COINCIDENT_NET=1` = old.
+            if norm(cross(normal, own_normal)) <= COINCIDENT_SINE
+                && (std::env::var_os("LOOK_NO_COINCIDENT_NET").is_some()
+                    || super::support_audit::net_on_plane(
+                        leaves,
+                        (other, face_index as u32),
+                        normal,
+                        dot(normal, first),
+                    ))
+            {
                 verdict = Some(dot(normal, own_normal) > 0.0);
             }
             false
