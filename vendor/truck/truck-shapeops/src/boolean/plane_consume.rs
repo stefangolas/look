@@ -686,7 +686,17 @@ impl Plan {
                 // a piece up to CURVE_TOL off the rim, so the other face's
                 // copy of the rim missed it (hypercar body m0 vertex 1734,
                 // r = 42.9992 on the r = 43 rim). `LOOK_NO_CURVED_EXACT=1` = old.
-                let curve = if curved && exact_curved {
+                // Stage 1 (one chord piece) on a curved edge: points ON the
+                // exact curve (within ON, never moved) are supports too; the
+                // chord alone admitted only the ends, so a crossing exactly on
+                // a curved rim imprinted from a coplanar cap never split it
+                // (gridshell capcut_flat_bare: the cutter line met the inner
+                // rim's chord at an unnamed vertex 0.14 mm from the exact
+                // crossing). `LOOK_NO_DEFAULT_CURVE_SUPPORT=1` = old.
+                let default_curve = !curved
+                    && pieces.len() == 1
+                    && std::env::var_os("LOOK_NO_DEFAULT_CURVE_SUPPORT").is_none();
+                let curve = if (curved && exact_curved) || default_curve {
                     incidence
                         .get_or_insert_with(|| super::incidence::Incidence::build(leaves))
                         .edge(super::incidence::EdgeKey::new(leaf_index, lo, hi))
@@ -699,7 +709,12 @@ impl Plan {
                 for (id, point) in candidates {
                     if let Some(curve) = &curve {
                         let projection = curve.project(point);
-                        if projection.gap > ON + plane_overlay::CURVE_TOL {
+                        let admit = if curved {
+                            ON + plane_overlay::CURVE_TOL
+                        } else {
+                            ON
+                        };
+                        if projection.gap > admit {
                             continue;
                         }
                         let t = projection.t;
@@ -708,7 +723,7 @@ impl Plan {
                         }
                         // Seeds keep their table coordinates (they are
                         // shared with traces); only overlay nodes move.
-                        let on_curve = if seed_nodes.contains_key(&id) {
+                        let on_curve = if seed_nodes.contains_key(&id) || !curved {
                             point
                         } else {
                             projection.point

@@ -624,7 +624,9 @@ RELATIONS = {
 for BARE, btag in ((True, "_bare"), (False, "")):
     _o = loft_sections([bumpy(0.0, 1.0), bumpy(L, 1.0)])
     _i = loft_sections([bumpy(0.0, 0.8), bumpy(L, 0.8)])
-    for h0, h1, ctag in ((20.0, 12.0, ""), (20.0, 20.0, "_flat")):
+    # h1 = 12 passes exactly through the bumpy ring vertex (25, 12) at x = L
+    # (cutter edge through the loft's longitudinal edge): kept as "_vtx".
+    for h0, h1, ctag in ((20.0, 15.0, ""), (20.0, 20.0, "_flat"), (20.0, 12.0, "_vtx")):
         _c = xz_prism([(0.0, h0), (L, h1), (L, -100.0), (0.0, -100.0)])
         RELATIONS[f"capcut{ctag}{btag}"] = (b("subtract", b("subtract", _o, _i), _c),
                                             ("diff", b("subtract", _o, _c), b("subtract", _i, _c)), "equal")

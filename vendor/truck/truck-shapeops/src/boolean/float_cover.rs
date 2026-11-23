@@ -7164,12 +7164,33 @@ fn exact_curved_chord(
             + (p[2] - a[2] - t * d[2]).powi(2))
         .sqrt()
     };
-    if !canonical[1..n - 1]
-        .iter()
-        .any(|p| off_chord(*p) > SAME_POINT_ACROSS_LEAVES)
+    // A straight E collapses to its ends only when the host's uv chord IS
+    // the 3D chord: on a non-affine host chart (a cap triangle with curved
+    // rim sides) the uv segment between the ends bows off E (gridshell
+    // capcut_flat_bare: 0.125 mm at the midpoint, the cutter line then met
+    // the inner rim at an unnamed vertex). `LOOK_NO_CHART_BOW=1` = old.
+    let bows = std::env::var_os("LOOK_NO_CHART_BOW").is_none() && {
+        let (ua, ub) = (host_points[0], host_points[n - 1]);
+        let mid = host.subs(0.5 * (ua[0] + ub[0]), 0.5 * (ua[1] + ub[1]));
+        let chord_mid = [
+            0.5 * (a[0] + b[0]),
+            0.5 * (a[1] + b[1]),
+            0.5 * (a[2] + b[2]),
+        ];
+        ((mid.x - chord_mid[0]).powi(2)
+            + (mid.y - chord_mid[1]).powi(2)
+            + (mid.z - chord_mid[2]).powi(2))
+        .sqrt()
+            > SAME_POINT_ACROSS_LEAVES
+    };
+    if !bows
+        && !canonical[1..n - 1]
+            .iter()
+            .any(|p| off_chord(*p) > SAME_POINT_ACROSS_LEAVES)
     {
         return None;
     }
+    super::witness::event_if("cover", "edge_chord_chart_bow", bows); // @witness(cover.edge_chord_chart_bow)
     let mut host_uv = vec![host_points[0]];
     let mut edge_uv = vec![edge_points[0]];
     let mut models = vec![a];
