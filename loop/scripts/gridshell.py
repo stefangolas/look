@@ -616,6 +616,20 @@ RELATIONS = {
                     b("intersect", loft_lr(outer, False), box(20.0, 60.0, 0.0, 60.0, -20.0, 20.0)), "equal"),
 }
 
+# hypercar body m0 reduction (2026-11-23): shell - cutter refuses R6 while
+# each skin - cutter constructs. The cutter spans exactly the loft's x range
+# with vertical faces IN both end-cap planes and kinks at the stations; the
+# rings are few long curved spans (BARE bumpy), so chord sag is mm-scale.
+# (O - I) - C has the volume of (O - C) - (I - C) since I is inside O.
+for BARE, btag in ((True, "_bare"), (False, "")):
+    _o = loft_sections([bumpy(0.0, 1.0), bumpy(L, 1.0)])
+    _i = loft_sections([bumpy(0.0, 0.8), bumpy(L, 0.8)])
+    for h0, h1, ctag in ((20.0, 12.0, ""), (20.0, 20.0, "_flat")):
+        _c = xz_prism([(0.0, h0), (L, h1), (L, -100.0), (0.0, -100.0)])
+        RELATIONS[f"capcut{ctag}{btag}"] = (b("subtract", b("subtract", _o, _i), _c),
+                                            ("diff", b("subtract", _o, _c), b("subtract", _i, _c)), "equal")
+BARE = False
+
 # --- runner ---------------------------------------------------------------------
 args = sys.argv[1:]
 exe = args[0]
