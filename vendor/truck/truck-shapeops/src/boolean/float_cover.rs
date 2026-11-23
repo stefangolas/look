@@ -3770,7 +3770,7 @@ fn trace_face_arcs(
     // exact curve, parameter monotone). Marched uv drifts 1e-8..1e-4 off the
     // side (P2-I6 census d3_only) and the uv test cannot see it.
     let i2_on = std::env::var_os("LOOK_INCIDENCE_I2").is_some();
-    let chord_on = std::env::var_os("LOOK_INCIDENCE_CHORD").is_some();
+    let chord_on = std::env::var_os("LOOK_NO_INCIDENCE_CHORD").is_none();
     let incidence_i2 = (i2_on || chord_on).then(|| super::incidence::Incidence::build(leaves));
     let border_run =
         |face: (usize, u32), points: &[[f64; 2]]| -> Option<((usize, usize, usize), [f64; 2])> {
@@ -5117,7 +5117,7 @@ fn trace_face_arcs(
                 // OPT-IN (LOOK_BORDER_CHORD_INTERIOR=1): it fixes gridshell
                 // body_shell but sends glazing to R3; the incidence authority
                 // decides this once (docs/INCIDENCE_AUTHORITY_PLAN.md).
-                // P2 switch, fact I2 (opt-in LOOK_INCIDENCE_CHORD=1): the
+                // P2 switch, fact I2 (default on 2026-11-22; LOOK_NO_INCIDENCE_CHORD=1 = old): the
                 // authority decides in 3D. The chord cuts the face iff some
                 // point is off E's exact curve (beyond a tight band) AND
                 // inside the face's trim; otherwise it lies along E.
