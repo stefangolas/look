@@ -109,8 +109,8 @@ pub mod geomap;
 pub mod geomap_rows;
 /// G1-G4: geometric identity invariants at the R3 -> R4 handoff (census).
 mod identity_census;
-mod incidence;
 mod identity_table;
+mod incidence;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;
 /// RZ-12: R6 assemble stage (stub).
@@ -120,8 +120,6 @@ pub mod nclassify;
 /// RZ-12: R3 split stage (stub).
 pub mod nsplit;
 mod plane_consume;
-/// A surface-aware volume of an assembled result (diagnostic).
-pub mod surface_measure;
 /// Proposition §11: the plane support table (stage 1, straight spans).
 mod plane_overlay;
 /// PATHFIX-1: R3 face conservation (every authored face is a regular cell, a
@@ -142,6 +140,8 @@ pub mod sliver_cell;
 /// Proposition §10.5 step 1: one table of supports, their consumers and their
 /// ordered split lists (diagnostic; the per-plane overlay's reader).
 mod support_audit;
+/// A surface-aware volume of an assembled result (diagnostic).
+pub mod surface_measure;
 /// RZ-56: the trace-topology face census instrument (theory §17, first
 /// measurable slice). Additive and diagnostic: it reads R2's landed
 /// `Contacts` and emits per-crossed-face records plus a deterministic

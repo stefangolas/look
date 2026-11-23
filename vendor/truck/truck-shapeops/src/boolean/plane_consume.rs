@@ -395,6 +395,9 @@ impl Plan {
         let overlay = plane_overlay::build_with(leaves, Some(&table.vertex_ids));
         let mut result = Self::default();
         let mut resolved_aliases = BTreeMap::<u64, (u64, Point)>::new();
+        // The exact edge curves, built on first use by a curved support.
+        let exact_curved = std::env::var_os("LOOK_NO_CURVED_EXACT").is_none();
+        let mut incidence: Option<super::incidence::Incidence> = None;
         for group in overlay.groups {
             if group.refused.is_some()
                 || group
@@ -569,6 +572,16 @@ impl Plan {
                     node.grade = P2Grade::FloatDecided;
                     super::witness::event("cover", "overlay_seed_join");
                 } else {
+                    if std::env::var_os("LOOK_SEED_JOIN_TRACE").is_some() && !near.is_empty() {
+                        eprintln!(
+                            "SEEDJOIN ambiguous node {:#x} at {:?}: {:?}",
+                            node.id,
+                            node.point,
+                            near.iter()
+                                .map(|(id, p)| (format!("{id:#x}"), gap(*p, node.point)))
+                                .collect::<Vec<_>>()
+                        );
+                    }
                     super::witness::event("cover", "overlay_seed_join_ambiguous");
                 }
             }
@@ -596,7 +609,10 @@ impl Plan {
                     .classes
                     .iter()
                     .filter(|class| {
-                        class.members.iter().all(|member| matches!(member, Name::Sample { .. }))
+                        class
+                            .members
+                            .iter()
+                            .all(|member| matches!(member, Name::Sample { .. }))
                     })
                     .map(|class| class.id)
                     .collect()
@@ -616,6 +632,7 @@ impl Plan {
                 .map(|(seed, point)| (table.ids[seed], *point))
                 .collect();
             let mut support_seeds = BTreeMap::new();
+            let mut moved = BTreeMap::<u64, Point>::new();
             for edge in support_edges {
                 let (leaf_index, lo, hi) = edge;
                 let Some(leaf) = leaves.get(leaf_index) else {
@@ -663,7 +680,50 @@ impl Plan {
                 };
                 let curved =
                     pieces.len() > 1 && std::env::var_os("LOOK_NO_CURVED_SUPPORT").is_none();
+                // A curved support names its points by the exact curve
+                // parameter (EdgeCurve::project), and the point moves onto
+                // the curve: the chord-piece foot left a crossing computed on
+                // a piece up to CURVE_TOL off the rim, so the other face's
+                // copy of the rim missed it (hypercar body m0 vertex 1734,
+                // r = 42.9992 on the r = 43 rim). `LOOK_NO_CURVED_EXACT=1` = old.
+                let curve = if curved && exact_curved {
+                    incidence
+                        .get_or_insert_with(|| super::incidence::Incidence::build(leaves))
+                        .edge(super::incidence::EdgeKey::new(leaf_index, lo, hi))
+                        .filter(|curve| !curve.is_straight())
+                        .cloned()
+                } else {
+                    None
+                };
+                let candidates: Vec<(u64, Point)> = candidates.collect();
                 for (id, point) in candidates {
+                    if let Some(curve) = &curve {
+                        let projection = curve.project(point);
+                        if projection.gap > ON + plane_overlay::CURVE_TOL {
+                            continue;
+                        }
+                        let t = projection.t;
+                        if !(1.0e-9..=1.0 - 1.0e-9).contains(&t) {
+                            continue;
+                        }
+                        // Seeds keep their table coordinates (they are
+                        // shared with traces); only overlay nodes move.
+                        let on_curve = if seed_nodes.contains_key(&id) {
+                            point
+                        } else {
+                            projection.point
+                        };
+                        super::witness::event("cover", "overlay_curved_exact"); // @witness(cover.overlay_curved_exact)
+                        if gap(on_curve, point) > ON {
+                            moved.insert(id, on_curve);
+                        }
+                        list.push((t, id, on_curve));
+                        result.support_params.insert((edge, id), t);
+                        if seed_nodes.contains_key(&id) {
+                            support_seeds.insert(id, on_curve);
+                        }
+                        continue;
+                    }
                     let t = if curved {
                         let q = group.project(point);
                         let mut best = (f64::INFINITY, 0.0);
@@ -719,6 +779,23 @@ impl Plan {
                     .entry(edge)
                     .or_default()
                     .extend(list.into_iter().map(|(_, id, p)| (id, p)));
+            }
+            // Every copy of a moved identity takes the curve point: the
+            // group's nodes and every support list that names it.
+            if !moved.is_empty() {
+                super::witness::event_by("cover", "overlay_curved_moved", moved.len() as u64); // @witness(cover.overlay_curved_moved)
+                for node in &mut points {
+                    if let Some(&p) = moved.get(&node.id) {
+                        node.point = p;
+                    }
+                }
+                for list in result.supports.values_mut() {
+                    for (id, p) in list.iter_mut() {
+                        if let Some(&q) = moved.get(id) {
+                            *p = q;
+                        }
+                    }
+                }
             }
             let mut seen: BTreeSet<_> = points.iter().map(|node| node.id).collect();
             for (id, point) in support_seeds {

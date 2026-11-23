@@ -138,10 +138,22 @@ pub(super) fn net_on_plane(leaves: &[LeafSolid], face: (usize, u32), n: [f64; 3]
     else {
         return true;
     };
-    net.points().iter().all(|p| {
+    let ok = net.points().iter().all(|p| {
         let scale = 1.0 + p[0].abs().max(p[1].abs()).max(p[2].abs()).max(d.abs());
         (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d).abs() <= 1.0e-9 * scale
-    })
+    });
+    if !ok && std::env::var_os("LOOK_NET_PLANE_TRACE").is_some() {
+        let worst = net
+            .points()
+            .iter()
+            .map(|p| (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d).abs())
+            .fold(0.0, f64::max);
+        eprintln!(
+            "NETPLANE off face={face:?} worst={worst:.3e} d={d:.6} n={n:?} controls={}",
+            net.points().len()
+        );
+    }
+    ok
 }
 
 /// Whether two faces of one leaf lie in one plane: the pair is interior to the

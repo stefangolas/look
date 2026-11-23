@@ -3311,13 +3311,8 @@ pub fn realize_nary_from_contacts(
         return Ok(realized);
     }
     let survey_started = std::time::Instant::now();
-    let survey = super::nassemble::realize_survey(
-        &fragments,
-        leaves,
-        &signatures,
-        &selected,
-        &realized,
-    );
+    let survey =
+        super::nassemble::realize_survey(&fragments, leaves, &signatures, &selected, &realized);
     super::witness::stage_time("R6.survey", survey_started, "");
     Ok(realized.with_survey(survey))
 }
