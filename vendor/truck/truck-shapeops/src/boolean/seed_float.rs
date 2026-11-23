@@ -754,17 +754,6 @@ fn net_ray_hits(face: &super::nary::LeafFace, point: Point, direction: [f64; 3])
 /// An interior sample of a fragment: its R2 seed when it lies inside the
 /// sub-loop, otherwise the outer sub-loop centroid when that is inside.
 pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point> {
-    // P3 sample authority (opt-in LOOK_SAMPLE_INTERIOR=1; regressed glazing and F1 suspension_front m044 / suspension_rear m067 to R6 as default, 2026-11-22): the most interior
-    // candidate (largest inradius) of the seed, the vertex centroid and every
-    // interior ear centroid. A vertex average crowds toward a densely split
-    // edge (hypercar body underfloor kink edge in a cap plane: the prism
-    // face's centroid fell within the cap's clearance band, was voted from
-    // its neighbour across the kink and kept although outside the shell).
-    if std::env::var_os("LOOK_SAMPLE_INTERIOR").is_some() {
-        if let Some(best) = most_interior_sample(geometry) {
-            return Some(best);
-        }
-    }
     if let Some(seed) = geometry.seed() {
         if point_in_fragment(seed, geometry.vertices(), geometry.loops()) {
             return Some(seed);
@@ -843,10 +832,12 @@ fn on_surface_sample(
 }
 
 /// The candidate interior point of a fragment farthest from its outer
-/// sub-loop: the R2 seed, the vertex centroid, every ear centroid, and the
+/// sub-loop (R4's direct fallback samples with it; as the general sample it
+/// regressed glazing and F1 suspension_front m044 / suspension_rear m067,
+/// 2026-11-22): the R2 seed, the vertex centroid, every ear centroid, and the
 /// midpoint of each candidate pair (cheap, deterministic), kept only when
 /// inside the fragment.
-fn most_interior_sample(geometry: &FragmentGeometry) -> Option<Point> {
+pub(crate) fn most_interior_sample(geometry: &FragmentGeometry) -> Option<Point> {
     let outer = geometry.loops().first()?;
     let vertices = geometry.vertices();
     let n = outer.len();

@@ -584,7 +584,20 @@ fn nary_classify_with(
                 continue;
             }
             let geometry = fragments.fragments()[fragment].geometry();
-            let Some(sample) = geometry.and_then(seed_float::fragment_sample_point) else {
+            // The direct fallback asks each fragment on its own: its sample
+            // must be its most interior point, not a vertex average that a
+            // densely split edge drags into the other leaf's clearance band
+            // (gridshell kink_cap_shell: a prism face outside the shell was
+            // voted "inside" from across its kink edge). The fragment's
+            // inradius then gates thin/near as before.
+            // LOOK_NO_FALLBACK_INTERIOR=1 = old.
+            let interior = std::env::var_os("LOOK_NO_FALLBACK_INTERIOR").is_none();
+            let Some(sample) = geometry.and_then(|geometry| {
+                interior
+                    .then(|| seed_float::most_interior_sample(geometry))
+                    .flatten()
+                    .or_else(|| seed_float::fragment_sample_point(geometry))
+            }) else {
                 undecided += 1;
                 continue;
             };
