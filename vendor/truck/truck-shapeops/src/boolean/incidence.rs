@@ -1171,6 +1171,178 @@ pub(super) fn exact_face_ray_hits(
     Some(hits.len())
 }
 
+/// Fact I6 across leaves (default; LOOK_NO_INCIDENCE_XSPLIT=1 = off): an arc END with a
+/// shared identity, on a face of one leaf, that lies on an authored edge E of
+/// ANOTHER leaf (within a tight band of E's exact curve, interior to E) splits
+/// E on every face of E: each face of E lacking that identity gets a spike
+/// (the edge point at `uv_on(face, t)` and a tip 1e-6 inward in uv), as
+/// `share_edge_splits` does within a leaf. Measured case: gridshell
+/// kink_capface_solid, a chord along a prism's kink edge E on the coplanar
+/// cap is cut at the cap's fan diagonal; the prism's faces of E were never
+/// split there (K6, R6). Returns (candidate ends, spikes added).
+pub(super) fn cross_leaf_edge_splits(
+    incidence: &Incidence,
+    leaves: &[LeafSolid],
+    out: &mut BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
+) -> (usize, usize) {
+    let extent = super::support_audit::model_extent(leaves);
+    let cell = (extent / 64.0).max(1.0e-3);
+    let key_of = |p: [f64; 3]| {
+        [
+            (p[0] / cell).floor() as i64,
+            (p[1] / cell).floor() as i64,
+            (p[2] / cell).floor() as i64,
+        ]
+    };
+    // edge boxes from 9 curve samples, padded by 1% of the span
+    let curves: Vec<&EdgeCurve> = incidence.edges.values().collect();
+    let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+    for (index, curve) in curves.iter().enumerate() {
+        let samples: Vec<[f64; 3]> = (0..=8).map(|k| curve.eval(k as f64 / 8.0)).collect();
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in &samples {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let pad = 0.01 * dist(curve.lo_point, curve.hi_point) + curve.band();
+        let (a, b) = (
+            key_of([lo[0] - pad, lo[1] - pad, lo[2] - pad]),
+            key_of([hi[0] + pad, hi[1] + pad, hi[2] + pad]),
+        );
+        // a curve spanning too many cells is skipped (never expected here)
+        let cells = (b[0] - a[0] + 1) * (b[1] - a[1] + 1) * (b[2] - a[2] + 1);
+        if !(1..=4096).contains(&cells) {
+            continue;
+        }
+        for x in a[0]..=b[0] {
+            for y in a[1]..=b[1] {
+                for z in a[2]..=b[2] {
+                    grid.entry([x, y, z]).or_default().push(index);
+                }
+            }
+        }
+    }
+    // candidate ends: (face it lies on, id, model point)
+    let mut ends: Vec<((usize, u32), u64, [f64; 3])> = Vec::new();
+    for (face, arcs) in out.iter() {
+        for arc in arcs {
+            let n = arc.ids.len();
+            if n == 0 || arc.canonical.len() != n {
+                continue;
+            }
+            for k in [0, n - 1] {
+                let id = arc.ids[k];
+                if super::nassemble::is_shared_identity(id) {
+                    ends.push((*face, id, arc.canonical[k]));
+                }
+            }
+        }
+    }
+    ends.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    ends.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    let mut spikes: Vec<((usize, u32), super::float_cover::FaceArc)> = Vec::new();
+    let mut serial = 0u64;
+    let candidates = ends.len();
+    for (face, id, p) in ends {
+        let Some(list) = grid.get(&key_of(p)) else {
+            continue;
+        };
+        for &index in list {
+            let curve = curves[index];
+            if curve.key.leaf == face.0 {
+                continue;
+            }
+            let projection = curve.project(p);
+            if projection.gap > 1.0e-3 * curve.band() {
+                continue;
+            }
+            // interior to E: away from both vertices by the identity band
+            if dist(p, curve.lo_point) <= curve.band() || dist(p, curve.hi_point) <= curve.band() {
+                continue;
+            }
+            // Only a TRANSVERSAL crossing: when the host face has an own edge
+            // through p that runs along E there (coincident rims of coaxial
+            // lofts sharing a cap plane), the split is a sameness fact (I3),
+            // not a crossing; measured: spiking it broke gridshell coaxial_*
+            // and three_caps, F1 airbox m000, hypercar aero and brakes.
+            let along = incidence.region(face).is_some_and(|host| {
+                host.edges().iter().any(|(own, _)| {
+                    let Some(own_curve) = incidence.edge(*own) else {
+                        return false;
+                    };
+                    let at = own_curve.project(p);
+                    if at.gap > own_curve.band() {
+                        return false;
+                    }
+                    [-0.05, 0.05].iter().any(|dt| {
+                        let t = (at.t + dt).clamp(0.0, 1.0);
+                        t != at.t && curve.project(own_curve.eval(t)).gap <= curve.band()
+                    })
+                })
+            });
+            if along {
+                continue;
+            }
+            for side in curve.sides() {
+                let target = (curve.key.leaf, side.face);
+                // already split there: by this identity, or by a point at the
+                // same place under another identity (that is a K1/K2 identity
+                // question, not a missing split; a second vertex there
+                // breaks the face)
+                let carries = out.get(&target).is_some_and(|arcs| {
+                    arcs.iter().any(|arc| {
+                        arc.ids.contains(&id)
+                            || arc.canonical.iter().any(|q| dist(*q, p) <= curve.band())
+                    })
+                }) || spikes
+                    .iter()
+                    .any(|(f, arc)| *f == target && arc.ids.contains(&id));
+                if carries {
+                    continue;
+                }
+                let Some(region) = incidence.region(target) else {
+                    continue;
+                };
+                let uv = side.uv(projection.t);
+                let corners = region.corners_uv();
+                let n = corners.len() as f64;
+                let centre = corners
+                    .iter()
+                    .fold([0.0, 0.0], |acc, c| [acc[0] + c[0] / n, acc[1] + c[1] / n]);
+                let (dx, dy) = (centre[0] - uv[0], centre[1] - uv[1]);
+                let norm = (dx * dx + dy * dy).sqrt();
+                if !(norm > 0.0) {
+                    continue;
+                }
+                let inward = [uv[0] + 1.0e-6 * dx / norm, uv[1] + 1.0e-6 * dy / norm];
+                let tip = arr(region.surface().subs(inward[0], inward[1]));
+                serial += 1;
+                spikes.push((
+                    target,
+                    super::float_cover::FaceArc {
+                        points: vec![uv, inward],
+                        ids: vec![
+                            id,
+                            super::nassemble::shared_arc_identity(0x00e9_0000 + serial, 0),
+                        ],
+                        canonical: vec![p, tip],
+                        partner: None,
+                        origin: None,
+                        also: Vec::new(),
+                    },
+                ));
+            }
+        }
+    }
+    let added = spikes.len();
+    for (face, arc) in spikes {
+        out.entry(face).or_default().push(arc);
+    }
+    (candidates, added)
+}
+
 /// The K6 uv rule (`subdivision_census`): a uv point is on the side when its
 /// foot parameter is interior by 1e-9 and the foot is within 1e-9 in uv.
 fn uv_rule_on_side(uv: [f64; 2], lo: [f64; 2], hi: [f64; 2]) -> bool {

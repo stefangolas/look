@@ -6179,6 +6179,14 @@ fn trace_face_arcs(
     }
     share_edge_splits(leaves, surfaces, incidence.as_ref(), &mut out);
     stage("share_edge_splits", &out, false);
+    if std::env::var_os("LOOK_NO_INCIDENCE_XSPLIT").is_none() {
+        let authority = super::incidence::Incidence::build(leaves);
+        let (candidates, added) =
+            super::incidence::cross_leaf_edge_splits(&authority, leaves, &mut out);
+        super::witness::event_by("cover", "xsplit_candidates", candidates as u64); // @witness(cover.xsplit_candidates)
+        super::witness::event_by("cover", "xsplit_added", added as u64); // @witness(cover.xsplit_added)
+        stage("cross_leaf_edge_splits", &out, false);
+    }
     // Theory doc A2: the ends share_edge_splits creates or cuts are T-junctions
     // too. Without a second pass, an arc end lying on another arc of the face
     // (drivetrain m017 face 11:19: ends 0x545/0x546 within 1e-16 uv of an
