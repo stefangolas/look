@@ -318,6 +318,80 @@ for rot in range(1, 6):
     CASES[f"bumpy_shell_rot{rot}"] = (b("subtract", o, i_), exact((A_out - A_in) * L))
 BARE = False
 
+# slab panels (hypercar body m9 minimal case 2026-11-22: (outer - inner) &
+# box refuses R6 while outer & box and inner & box construct): a box whose
+# vertical edges pierce BOTH skins of a shell
+def seg(r, d):
+    return r * r * math.acos(d / r) - d * math.sqrt(r * r - d * d)
+
+
+ring_in = [(0.0, 0.0, 0.0, 40.0), (L, 0.0, 0.0, 40.0)]
+ring_shell = b("subtract", loft(outer), loft(ring_in))
+for d in (10.0, 0.0, 25.0):
+    slab_box = box(20.0, 60.0, -100.0, -d, -100.0, 100.0)
+    CASES[f"shell_slab_{d:g}"] = (b("intersect", ring_shell, slab_box), exact(40.0 * (seg(R, d) - seg(40.0, d))))
+# the slab also cut by a plane through the shell along x (pierces both skins
+# along z too): box y <= -10 and z <= 20
+slab2 = box(20.0, 60.0, -100.0, -10.0, -100.0, 20.0)
+CORNER = b("intersect", ring_shell, slab2)
+
+# kinked underfloor cutter (hypercar body m0/m15, 2026-11-22): a prism whose
+# XZ profile kinks exactly at the loft's station planes, extruded across y;
+# each kink line crosses the station ring edge (edge-edge points).
+def xz_prism(pts, half_width=200.0):
+    """Prism of the XZ polygon `pts` [(x, z)], extruded both ways along y."""
+    prof = [{"kind": "line", "a": [pts[i][0], 0.0, pts[i][1]], "b": [pts[(i + 1) % len(pts)][0], 0.0, pts[(i + 1) % len(pts)][1]]}
+            for i in range(len(pts))]
+    return {"part": {"solid": {"kind": "prism", "profile": prof, "amount": half_width, "both": True},
+                     "x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0}}
+
+
+def above_line_area(r, h):
+    """Area of the disc of radius r (centre z=0) above z = h."""
+    if h >= r:
+        return 0.0
+    if h <= -r:
+        return math.pi * r * r
+    return seg(r, h) if h >= 0 else math.pi * r * r - seg(r, -h)
+
+
+def cut_volume(stations, heights):
+    """Exact volume of the ruled circular loft above the piecewise-linear
+    z = h(x) (kinks at the stations): Gauss-Legendre per span."""
+    import numpy as np
+    xg, wg = np.polynomial.legendre.leggauss(40)
+    total = 0.0
+    for (x0, _, _, r0), (x1, _, _, r1), h0, h1 in zip(stations, stations[1:], heights, heights[1:]):
+        for xi, wi in zip(xg, wg):
+            f = 0.5 * (xi + 1)
+            total += 0.5 * (x1 - x0) * wi * above_line_area(r0 + f * (r1 - r0), h0 + f * (h1 - h0))
+    return total
+
+
+kink_h = [-10.0, 5.0, -20.0]  # at body_out's stations x = 0, 40, 100
+kink_cutter = xz_prism([(-20.0, -10.0 - 15.0 / 40.0 * 20.0), (0.0, -10.0), (40.0, 5.0), (100.0, -20.0),
+                        (120.0, -20.0 - 25.0 / 60.0 * 20.0), (120.0, -100.0), (-20.0, -100.0)])
+CASES["kink_solid"] = (b("subtract", loft(body_out), kink_cutter), exact(cut_volume(body_out, kink_h)))
+CASES["kink_shell"] = (b("subtract", b("subtract", loft(body_out), loft(body_in)), kink_cutter),
+                       exact(cut_volume(body_out, kink_h) - cut_volume(body_in, kink_h)))
+
+# the two classes separated: a kink at the INTERIOR station only (profile
+# straight through both caps), and a kink lying in the end-cap plane only.
+def piecewise(xs, hs):
+    return lambda x: next(h0 + (x - x0) / (x1 - x0) * (h1 - h0)
+                          for x0, x1, h0, h1 in zip(xs, xs[1:], hs, hs[1:]) if x0 <= x <= x1)
+
+
+h_int = piecewise([-20.0, 40.0, 120.0], [-12.0, 5.0, -24.0])   # kink at x=40 only
+h_cap = piecewise([-20.0, 0.0, 120.0], [-24.0, -10.0, -22.0])  # kink at x=0 (cap) only
+for tag, hf, xs in (("int", h_int, [-20.0, 40.0, 120.0]), ("cap", h_cap, [-20.0, 0.0, 120.0])):
+    cutter = xz_prism([(x, hf(x)) for x in xs] + [(120.0, -100.0), (-20.0, -100.0)])
+    hs_out = [hf(st[0]) for st in body_out]
+    # cut_volume needs h linear on each loft span: true when kinks lie at stations
+    CASES[f"kink_{tag}_solid"] = (b("subtract", loft(body_out), cutter), exact(cut_volume(body_out, hs_out)))
+    CASES[f"kink_{tag}_shell"] = (b("subtract", b("subtract", loft(body_out), loft(body_in)), cutter),
+                                  exact(cut_volume(body_out, hs_out) - cut_volume(body_in, [hf(st[0]) for st in body_in])))
+
 RELATIONS = {
     # name -> (tree_a, tree_b, kind): kind "equal" (|a-b| <= 1e-6 rel)
     "window_mirror": (b("intersect", shell, win_p), b("intersect", shell, win_m), "equal"),
@@ -327,6 +401,7 @@ RELATIONS = {
     "offset_mirror": (b("subtract", loft(outer), loft(inner_off)),
                       b("subtract", loft(outer), loft([(0.0, -15.0, 0.0, 30.0), (L, -15.0, 0.0, 30.0)])), "equal"),
     # a mirrored half against its direct twin, each cut by the same box
+    "slab_additive": (CORNER, ("diff", b("intersect", loft(outer), slab2), b("intersect", loft(ring_in), slab2)), "equal"),
     "half_mirror": (b("intersect", loft_lr(outer, True), box(20.0, 60.0, -60.0, 0.0, -20.0, 20.0)),
                     b("intersect", loft_lr(outer, False), box(20.0, 60.0, 0.0, 60.0, -20.0, 20.0)), "equal"),
 }

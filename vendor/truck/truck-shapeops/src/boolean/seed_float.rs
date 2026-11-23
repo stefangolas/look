@@ -58,7 +58,7 @@ pub(crate) fn choose_seed(
     if let Some(fragment) = chosen {
         return Some((fragment, false, true));
     }
-    let seed = component_seed(component, fragments, other?).or_else(|| {
+    let seed = component_seed(component, fragments, other?, owner_leaf).or_else(|| {
         on_boundary_seed(
             component,
             fragments,
@@ -123,7 +123,9 @@ pub(crate) fn component_seed(
     component: &[usize],
     fragments: &Fragments,
     other: &LeafSolid,
+    owner_leaf: Option<&LeafSolid>,
 ) -> Option<FloatSeed> {
+    let on_surface = std::env::var_os("LOOK_NO_SAMPLE_ON_SURFACE").is_none();
     let mut candidates: Vec<(f64, usize, Point)> = Vec::new();
     for &fragment in component {
         let Some(geometry) = fragments.get(fragment).and_then(|item| item.geometry()) else {
@@ -132,7 +134,25 @@ pub(crate) fn component_seed(
         let Some(sample) = fragment_sample_point(geometry) else {
             continue;
         };
+        // P3 membership authority (default on; LOOK_NO_SAMPLE_ON_SURFACE=1 = old): the
+        // question is whether the FRAGMENT is inside the other leaf, so the
+        // sample must lie on the fragment's exact surface. A polygon
+        // (centroid / ear) sample of a large curved fragment sits off the
+        // surface by the chord sag: hypercar body (outer - inner) & box, the
+        // outer skin's sample was 21.7 mm inside the outer surface and so
+        // 7.9 mm inside the 14 mm inset skin -> the outer skin dropped (R6).
         let inradius = fragment_inradius(geometry, sample).unwrap_or(0.0); // H-3: missing inradius sorts last
+        let sample = if on_surface {
+            match owner_leaf.and_then(|leaf| on_surface_sample(leaf, geometry, sample, inradius)) {
+                Some(projected) => projected,
+                None => {
+                    witness::event("r4.membership", "sample_not_projected"); // @witness(r4.membership)
+                    sample
+                }
+            }
+        } else {
+            sample
+        };
         candidates.push((inradius, fragment, sample));
     }
     candidates.sort_by(|left, right| right.0.total_cmp(&left.0).then(left.1.cmp(&right.1)));
@@ -438,7 +458,8 @@ fn ray_membership_direction(point: Point, leaf: &LeafSolid, direction: [f64; 3])
                     .net()
                     .is_some_and(|net| net.loop_uv().len() == face.loop_().len())
         });
-    for face in boundary.faces() {
+    let exact_on = std::env::var_os("LOOK_MEMBERSHIP_EXACT").is_some();
+    for (face_index, face) in boundary.faces().iter().enumerate() {
         let loop_ = face.loop_();
         // A face with a net is its surface, not its corner fan: a loft band
         // spans a whole spline segment, millimetres off its chord quad
@@ -446,6 +467,30 @@ fn ray_membership_direction(point: Point, leaf: &LeafSolid, direction: [f64; 3])
         // leaf 1 by rays against its fan; audit 2026-11-22 #3).
         if surface_rays {
             if let Some(count) = net_ray_hits(face, point, direction) {
+                // P3 membership authority (opt-in LOOK_MEMBERSHIP_EXACT=1):
+                // where the two stand-ins disagree on this face (its 12x12
+                // mesh and its corner fan), the exact surface decides. A thin
+                // shell's sample can sit inside a coarse mesh's sag (hypercar
+                // body (outer - inner) & box: an outer-skin point counted
+                // inside the 14 mm inset skin on all three axes).
+                if exact_on {
+                    let fan = fan_hits(boundary, face, point, direction);
+                    if fan != count {
+                        witness::event("r4.membership", "exact_arbitrated"); // @witness(r4.membership)
+                        match super::incidence::exact_face_ray_hits(
+                            leaf, face_index, point, direction,
+                        ) {
+                            Some(exact) => {
+                                hits += exact;
+                                continue;
+                            }
+                            None => {
+                                witness::event("r4.membership", "exact_undecided"); // @witness(r4.membership)
+                                return None;
+                            }
+                        }
+                    }
+                }
                 hits += count;
                 continue;
             }
@@ -469,6 +514,30 @@ fn ray_membership_direction(point: Point, leaf: &LeafSolid, direction: [f64; 3])
         }
     }
     Some(hits % 2 == 1)
+}
+
+/// Ray crossings of one face's corner fan.
+fn fan_hits(
+    boundary: &LeafBoundary,
+    face: &super::nary::LeafFace,
+    point: Point,
+    direction: [f64; 3],
+) -> usize {
+    let loop_ = face.loop_();
+    let Some(&first) = loop_.first().and_then(|&i| boundary.vertices().get(i)) else {
+        return 0;
+    };
+    (1..loop_.len().saturating_sub(1))
+        .filter(|&at| {
+            match (
+                loop_.get(at).and_then(|&i| boundary.vertices().get(i)),
+                loop_.get(at + 1).and_then(|&i| boundary.vertices().get(i)),
+            ) {
+                (Some(&b), Some(&c)) => ray_hits_triangle(point, direction, first, b, c),
+                _ => false,
+            }
+        })
+        .count()
 }
 
 thread_local! {
@@ -685,6 +754,17 @@ fn net_ray_hits(face: &super::nary::LeafFace, point: Point, direction: [f64; 3])
 /// An interior sample of a fragment: its R2 seed when it lies inside the
 /// sub-loop, otherwise the outer sub-loop centroid when that is inside.
 pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point> {
+    // P3 sample authority (opt-in LOOK_SAMPLE_INTERIOR=1; regressed glazing and F1 suspension_front m044 / suspension_rear m067 to R6 as default, 2026-11-22): the most interior
+    // candidate (largest inradius) of the seed, the vertex centroid and every
+    // interior ear centroid. A vertex average crowds toward a densely split
+    // edge (hypercar body underfloor kink edge in a cap plane: the prism
+    // face's centroid fell within the cap's clearance band, was voted from
+    // its neighbour across the kink and kept although outside the shell).
+    if std::env::var_os("LOOK_SAMPLE_INTERIOR").is_some() {
+        if let Some(best) = most_interior_sample(geometry) {
+            return Some(best);
+        }
+    }
     if let Some(seed) = geometry.seed() {
         if point_in_fragment(seed, geometry.vertices(), geometry.loops()) {
             return Some(seed);
@@ -730,6 +810,90 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
         }
     }
     None
+}
+
+/// The fragment sample moved onto the fragment's exact source surface: the
+/// inverse of `sample` on that face, accepted when the move is less than half
+/// the fragment's inradius and the moved point still lies inside the fragment.
+/// `None` when the face has no exact surface or the move is not admitted.
+fn on_surface_sample(
+    owner_leaf: &LeafSolid,
+    geometry: &FragmentGeometry,
+    sample: Point,
+    inradius: f64,
+) -> Option<Point> {
+    use truck_geometry::prelude::ParametricSurface;
+    let face = geometry.provenance().face();
+    let reference = super::nary::FaceRef::new(0, face);
+    let surface = super::float_cover::face_surface(owner_leaf, reference)
+        .ok()?
+        .surface;
+    let ((u, v), verified) = super::surface_measure::invert(&surface, sample, None);
+    let q = surface.subs(u, v);
+    let q = [q.x, q.y, q.z];
+    let moved =
+        ((q[0] - sample[0]).powi(2) + (q[1] - sample[1]).powi(2) + (q[2] - sample[2]).powi(2))
+            .sqrt();
+    let _ = verified; // the inverse is a projection, not a membership test
+    if !(moved < 0.5 * inradius) || !point_in_fragment(q, geometry.vertices(), geometry.loops()) {
+        return None;
+    }
+    witness::event("r4.membership", "sample_on_surface"); // @witness(r4.membership)
+    Some(q)
+}
+
+/// The candidate interior point of a fragment farthest from its outer
+/// sub-loop: the R2 seed, the vertex centroid, every ear centroid, and the
+/// midpoint of each candidate pair (cheap, deterministic), kept only when
+/// inside the fragment.
+fn most_interior_sample(geometry: &FragmentGeometry) -> Option<Point> {
+    let outer = geometry.loops().first()?;
+    let vertices = geometry.vertices();
+    let n = outer.len();
+    if n < 3 {
+        return None;
+    }
+    let mut candidates: Vec<Point> = Vec::new();
+    if let Some(seed) = geometry.seed() {
+        candidates.push(seed);
+    }
+    let mut sum = [0.0; 3];
+    for index in outer {
+        let p = vertices.get(*index)?;
+        for k in 0..3 {
+            sum[k] += p[k];
+        }
+    }
+    candidates.push([sum[0] / n as f64, sum[1] / n as f64, sum[2] / n as f64]);
+    for i in 0..n {
+        let (a, b, c) = (
+            vertices.get(outer[(i + n - 1) % n])?,
+            vertices.get(outer[i])?,
+            vertices.get(outer[(i + 1) % n])?,
+        );
+        candidates.push([
+            (a[0] + b[0] + c[0]) / 3.0,
+            (a[1] + b[1] + c[1]) / 3.0,
+            (a[2] + b[2] + c[2]) / 3.0,
+        ]);
+    }
+    let base = candidates.len().min(64);
+    for i in 0..base {
+        for j in i + 1..base {
+            let (p, q) = (candidates[i], candidates[j]);
+            candidates.push([
+                0.5 * (p[0] + q[0]),
+                0.5 * (p[1] + q[1]),
+                0.5 * (p[2] + q[2]),
+            ]);
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|p| point_in_fragment(*p, vertices, geometry.loops()))
+        .filter_map(|p| fragment_inradius(geometry, p).map(|r| (r, p)))
+        .max_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, p)| p)
 }
 
 /// The distance from `point` to the fragment's outer sub-loop, used to order

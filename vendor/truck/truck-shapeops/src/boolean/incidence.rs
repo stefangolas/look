@@ -1033,6 +1033,144 @@ pub(super) fn place_on_edges(
     report
 }
 
+/// P3 membership authority: the crossings of the ray `origin + t direction`
+/// (t > 0) with the EXACT surface of face `face_index` of `leaf`, inside the
+/// face's uv trim. The ray is sampled inside the surface's control box, each
+/// sample projected onto the surface, then refined by Newton on
+/// S(u, v) = origin + t d; hits are de-duplicated in model space. `None`
+/// (undecided) when the face has no exact surface or when a hit lies within
+/// 1e-9 in uv of the trim boundary (a ray through an edge counts on both
+/// faces). A tangent ray (singular Newton) contributes no hit and is not
+/// detected here: FloatDecided.
+pub(super) fn exact_face_ray_hits(
+    leaf: &LeafSolid,
+    face_index: usize,
+    origin: [f64; 3],
+    direction: [f64; 3],
+) -> Option<usize> {
+    let reference = FaceRef::new(0, face_index as u32);
+    let surface = face_surface(leaf, reference).ok()?.surface;
+    let corners = authored_loop_uv(leaf, reference)?;
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for row in surface.control_points() {
+        for c in row {
+            if c.w == 0.0 {
+                continue;
+            }
+            let p = [c.x / c.w, c.y / c.w, c.z / c.w];
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    let scale = scale_of(&[lo, hi]);
+    let pad = 1.0e-6 * scale;
+    let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
+    for k in 0..3 {
+        let (a, b) = (lo[k] - pad, hi[k] + pad);
+        if direction[k].abs() < 1.0e-300 {
+            if origin[k] < a || origin[k] > b {
+                return Some(0);
+            }
+            continue;
+        }
+        let (mut ta, mut tb) = (
+            (a - origin[k]) / direction[k],
+            (b - origin[k]) / direction[k],
+        );
+        if ta > tb {
+            std::mem::swap(&mut ta, &mut tb);
+        }
+        t0 = t0.max(ta);
+        t1 = t1.min(tb);
+    }
+    if t0 > t1 {
+        return Some(0);
+    }
+    let ray = |t: f64| {
+        [
+            origin[0] + t * direction[0],
+            origin[1] + t * direction[1],
+            origin[2] + t * direction[2],
+        ]
+    };
+    let det = |m: [[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    const STEPS: usize = 96;
+    let mut hits: Vec<[f64; 3]> = Vec::new();
+    for i in 0..=STEPS {
+        let t_start = t0 + (t1 - t0) * i as f64 / STEPS as f64;
+        let ((u0, v0), _) = super::surface_measure::invert(&surface, ray(t_start), None);
+        let (mut u, mut v, mut t) = (u0, v0, t_start);
+        let mut converged = false;
+        for _ in 0..40 {
+            let s = surface.subs(u, v);
+            let r = ray(t);
+            let res = [s.x - r[0], s.y - r[1], s.z - r[2]];
+            if (res[0] * res[0] + res[1] * res[1] + res[2] * res[2]).sqrt() <= 1.0e-10 * scale {
+                converged = true;
+                break;
+            }
+            let su = surface.uder(u, v);
+            let sv = surface.vder(u, v);
+            let m = [
+                [su.x, sv.x, -direction[0]],
+                [su.y, sv.y, -direction[1]],
+                [su.z, sv.z, -direction[2]],
+            ];
+            let d = det(m);
+            if !(d.abs() > 1.0e-14 * (1.0 + su.magnitude() * sv.magnitude())) {
+                break;
+            }
+            let rhs = [-res[0], -res[1], -res[2]];
+            let col = |c: usize| {
+                let mut copy = m;
+                for row in 0..3 {
+                    copy[row][c] = rhs[row];
+                }
+                det(copy) / d
+            };
+            let (du, dv, dt) = (col(0), col(1), col(2));
+            u += du;
+            v += dv;
+            t += dt;
+            if !(u.is_finite() && v.is_finite() && t.is_finite()) {
+                break;
+            }
+        }
+        if !converged
+            || t <= 0.0
+            || !(-1.0e-12..=1.0 + 1.0e-12).contains(&u)
+            || !(-1.0e-12..=1.0 + 1.0e-12).contains(&v)
+        {
+            continue;
+        }
+        let uv = [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)];
+        if !uv_in_polygon(&corners, uv) {
+            continue;
+        }
+        let on_trim_edge = (0..corners.len()).any(|k| {
+            super::float_cover::point_segment_gap_uv(
+                uv,
+                corners[k],
+                corners[(k + 1) % corners.len()],
+            ) <= 1.0e-9
+        });
+        if on_trim_edge {
+            return None;
+        }
+        let q = ray(t);
+        if !hits.iter().any(|h| dist(*h, q) <= 1.0e-7 * scale) {
+            hits.push(q);
+        }
+    }
+    Some(hits.len())
+}
+
 /// The K6 uv rule (`subdivision_census`): a uv point is on the side when its
 /// foot parameter is interior by 1e-9 and the foot is within 1e-9 in uv.
 fn uv_rule_on_side(uv: [f64; 2], lo: [f64; 2], hi: [f64; 2]) -> bool {
