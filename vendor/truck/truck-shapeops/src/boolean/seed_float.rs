@@ -11,12 +11,10 @@
 //! seed reaches the point test. The answer is `FloatDecided`, never certified.
 //!
 //! At most [`MAX_FLOAT_SEED_TRIALS`] fragments are tried, largest inradius
-//! first so a sample sits away from edges. A sample is accepted only when all
-//! three axis rays agree; a disagreement or an empty vote moves on.
+//! first so a sample sits away from edges. Membership is the P3 authority
+//! (`membership::point_in_leaf`); an undecided sample moves on.
 
-use super::geomap::{
-    fan_distance_within, leaf_extent, point_segment_distance, ray_hits_triangle, BOUNDARY_BAND,
-};
+use super::geomap::{leaf_extent, point_segment_distance};
 use super::nary::{FragmentGeometry, LeafBoundary, LeafSolid};
 use super::nclassify::point_in_fragment;
 use super::select::Fragments;
@@ -68,49 +66,6 @@ pub(crate) fn choose_seed(
             other_index,
         )
     })?;
-    if crate::boolean::diag::on("LOOK_SEED_COMPARE") {
-        if let Some(other) = other {
-            let surface = point_in_solid(seed.sample, other);
-            let fan = FAN_ONLY.with(|flag| {
-                flag.set(true);
-                let answer = point_in_solid(seed.sample, other);
-                flag.set(false);
-                answer
-            });
-            eprintln!(
-                "SEEDCOMPARE leaf={owner} other={other_index} surface={surface:?} fan={fan:?}"
-            );
-            let boundary = other.boundary();
-            for axis in 0..3 {
-                let mut direction = [0.0; 3];
-                direction[axis] = 1.0;
-                let (mut total_s, mut total_f) = (0usize, 0usize);
-                let mut diffs = Vec::new();
-                for (face_index, face) in boundary.faces().iter().enumerate() {
-                    let loop_ = face.loop_();
-                    let pts: Vec<Point> = loop_
-                        .iter()
-                        .filter_map(|&i| boundary.vertices().get(i).copied())
-                        .collect();
-                    let mut fan = 0usize;
-                    for at in 1..pts.len().saturating_sub(1) {
-                        if ray_hits_triangle(seed.sample, direction, pts[0], pts[at], pts[at + 1]) {
-                            fan += 1;
-                        }
-                    }
-                    let surf = net_ray_hits(face, seed.sample, direction).unwrap_or(fan);
-                    total_s += surf;
-                    total_f += fan;
-                    if surf != fan {
-                        diffs.push((face_index, surf, fan, loop_.len()));
-                    }
-                }
-                eprintln!(
-                    "SEEDFACES axis={axis} surface_total={total_s} fan_total={total_f} diffs={diffs:?}"
-                );
-            }
-        }
-    }
     eprintln!(
         "G-3A R4 float_seed: leaf={owner} other={other_index} component={component_no} fragment={} sample={:?} answer={} attempts={} rejected={} grade=FloatDecided",
         seed.fragment, seed.sample, seed.inside, seed.attempts, seed.rejected
@@ -211,7 +166,6 @@ fn on_boundary_seed(
     other_index: usize,
 ) -> Option<FloatSeed> {
     let extent = leaf_extent(std::slice::from_ref(other));
-    let band = BOUNDARY_BAND * extent;
     let delta = ON_BOUNDARY_OFFSET * extent;
     let mut tried = 0usize;
     for &fragment in component {
@@ -224,7 +178,9 @@ fn on_boundary_seed(
         let Some(sample) = fragment_sample_point(geometry) else {
             continue;
         };
-        if fan_distance_within(sample, other, band).is_none() {
+        // P3: "on the other leaf's boundary" is the authority's band on the
+        // true surface (the band its point query refuses in), not the fan's.
+        if !super::membership::on_boundary(sample, other) {
             continue;
         }
         tried += 1;
@@ -278,6 +234,14 @@ fn on_boundary_seed(
 ///   The face is inside the grown other exactly when `owner < other_index`,
 ///   so a union keeps one copy and an intersection keeps one copy.
 /// Returns `(inside, probe point)`, or `None` when a probe is undecided.
+///
+/// This convention (by grown index) and the signature rule's coincident
+/// copy (`nclassify`: the lowest-indexed leaf's copy carries the face) act
+/// on disjoint fragments: a fragment the coincidence predicate pairs has its
+/// bit set from the normals and never propagates, so this one decides only
+/// on-boundary fragments that are not coincident (touching along an edge or
+/// a point). With one symmetric predicate (P3 `membership::coincident`) the
+/// two copies of a shared face never fall under different rules.
 fn on_boundary_inside(
     sample: Point,
     normal: [f64; 3],
@@ -308,447 +272,12 @@ fn on_boundary_inside(
     Some((back_to_back || owner < other_index, probe))
 }
 
-/// The three-axis ray membership R4 reports beside its box seed.
+/// The membership R4 reports beside its box seed: the P3 authority
+/// (`membership::point_in_leaf`, exact surfaces), its one answer standing for
+/// the three votes the callers read.
 pub(crate) fn point_in_solid(label: Point, leaf: &LeafSolid) -> (Option<bool>, [Option<bool>; 3]) {
-    // A sample lying in the plane of one of this leaf's planar faces (a
-    // shared loft station: hypercar glazing node 5's seed at x=-515.0 on
-    // leaf 0, leaf 1's cap on the same plane) may lie ON this leaf's
-    // boundary (in the sag between the cap's chords and its curved rim,
-    // where the corner-fan boundary band misses it): its rays decide
-    // nothing. Undecided; a seed search tries the next fragment.
-    // `LOOK_AXIS_RAYS_IN_PLANE=1` = old.
-    if std::env::var_os("LOOK_AXIS_RAYS_IN_PLANE").is_none() && on_leaf_face_plane(label, leaf) {
-        witness::event("r4.float_seed", "in_plane_sample_undecided"); // @witness(r4.float_seed)
-        return (None, [None; 3]);
-    }
-    let rays = [
-        ray_membership_axis(label, leaf, 0),
-        ray_membership_axis(label, leaf, 1),
-        ray_membership_axis(label, leaf, 2),
-    ];
-    let values: Vec<bool> = rays.iter().filter_map(|ray| *ray).collect();
-    let agree = values
-        .first()
-        .copied()
-        .filter(|first| values.iter().all(|value| value == first));
-    // Axis rays that all ran (outside the boundary band) but disagree: one of
-    // them grazed a feature aligned with its axis (an edge lying in the
-    // ray's plane counts a hit on a triangle's edge twice or not at all).
-    // Three fixed skew directions, which no axis-aligned feature contains,
-    // decide when they agree; otherwise the point stays undecided.
-    // Surface-mesh axis rays that disagree are a leak in some face's mesh
-    // (glazing node 5, still unlocated): the corner-fan axis rays, which
-    // always close, decide when THEY agree; skew rays after that.
-    if agree.is_none()
-        && !FAN_ONLY.with(|flag| flag.get())
-        && std::env::var_os("LOOK_NO_FAN_CONSENSUS").is_none()
-    {
-        let fan = FAN_ONLY.with(|flag| {
-            flag.set(true);
-            let answer = [
-                ray_membership_axis(label, leaf, 0),
-                ray_membership_axis(label, leaf, 1),
-                ray_membership_axis(label, leaf, 2),
-            ];
-            flag.set(false);
-            answer
-        });
-        let first = fan[0];
-        if first.is_some() && fan.iter().all(|value| *value == first) {
-            witness::event("r4.float_seed", "fan_consensus_decided"); // @witness(r4.float_seed)
-            return (first, fan);
-        }
-    }
-    if agree.is_none() && rays.iter().all(Option::is_some) {
-        const SKEW: [[f64; 3]; 3] = [
-            [0.9213, 0.3374, 0.1931],
-            [0.2517, 0.8869, 0.3874],
-            [0.3592, 0.1491, 0.9213],
-        ];
-        let skew: Vec<Option<bool>> = SKEW
-            .iter()
-            .map(|direction| ray_membership_direction(label, leaf, *direction))
-            .collect();
-        let first = skew.first().copied().flatten();
-        if first.is_some() && skew.iter().all(|value| *value == first) {
-            witness::event("r4.float_seed", "skew_rays_decided"); // @witness(r4.float_seed)
-            return (first, rays);
-        }
-    }
-    (agree, rays)
-}
-
-/// Whether `point` lies in the plane of a planar face of `leaf` (its corner
-/// polygon and net within 1e-9 of scale), inside that face's padded box.
-fn on_leaf_face_plane(point: Point, leaf: &LeafSolid) -> bool {
-    let boundary = leaf.boundary();
-    let vertices = boundary.vertices();
-    let scale = 1.0 + point.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-    let tol = 1.0e-9 * scale;
-    boundary.faces().iter().any(|face| {
-        let pts: Vec<Point> = face
-            .loop_()
-            .iter()
-            .filter_map(|&v| vertices.get(v).copied())
-            .collect();
-        if pts.len() < 3 {
-            return false;
-        }
-        let inside_box = (0..3).all(|k| {
-            let lo = pts.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min);
-            let hi = pts.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max);
-            point[k] >= lo - tol && point[k] <= hi + tol
-        });
-        if !inside_box {
-            return false;
-        }
-        let mut n = [0.0f64; 3];
-        for i in 0..pts.len() {
-            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-            n[0] += (a[1] - b[1]) * (a[2] + b[2]);
-            n[1] += (a[2] - b[2]) * (a[0] + b[0]);
-            n[2] += (a[0] - b[0]) * (a[1] + b[1]);
-        }
-        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        if !(len > 0.0) {
-            return false;
-        }
-        let n = [n[0] / len, n[1] / len, n[2] / len];
-        let d = n[0] * pts[0][0] + n[1] * pts[0][1] + n[2] * pts[0][2];
-        let off = |p: &Point| (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d).abs();
-        off(&point) <= tol
-            && pts.iter().all(|p| off(p) <= tol)
-            && face
-                .net()
-                .is_none_or(|net| net.points().iter().all(|p| off(p) <= tol))
-    })
-}
-
-fn ray_membership_axis(point: Point, leaf: &LeafSolid, axis: usize) -> Option<bool> {
-    let mut direction = [0.0; 3]; // H-3: zero vector before the axis is set
-    *direction.get_mut(axis)? = 1.0; // H-3: unit axis direction
-    ray_membership_direction(point, leaf, direction)
-}
-
-fn ray_membership_direction(point: Point, leaf: &LeafSolid, direction: [f64; 3]) -> Option<bool> {
-    let boundary = leaf.boundary();
-    let band = BOUNDARY_BAND * leaf_extent(std::slice::from_ref(leaf));
-    if fan_distance_within(point, leaf, band).is_some() {
-        return None;
-    }
-    if std::env::var_os("LOOK_PERF_CENSUS").is_some() {
-        let triangles: usize = boundary
-            .faces()
-            .iter()
-            .map(|face| face.loop_().len().saturating_sub(2))
-            .sum();
-        witness::event_by("perf_ray", "queries", 1);
-        witness::event_by("perf_ray", "triangles", triangles as u64);
-    }
-    let mut hits = 0usize;
-    // Surface meshes only when EVERY face has a net: a net-less face's
-    // corner fan beside a netted face's curved surface leaves a gap the
-    // parity leaks through (glazing node 5: axis rays [T, T, F]); a mixed
-    // leaf uses corner fans throughout, which at least close.
-    let surface_rays = std::env::var_os("LOOK_FAN_RAYS").is_none()
-        && !FAN_ONLY.with(|flag| flag.get())
-        && boundary.faces().iter().all(|face| {
-            face.loop_().len() < 3
-                || face
-                    .net()
-                    .is_some_and(|net| net.loop_uv().len() == face.loop_().len())
-        });
-    let exact_on = std::env::var_os("LOOK_MEMBERSHIP_EXACT").is_some();
-    for (face_index, face) in boundary.faces().iter().enumerate() {
-        let loop_ = face.loop_();
-        // A face with a net is its surface, not its corner fan: a loft band
-        // spans a whole spline segment, millimetres off its chord quad
-        // (hypercar glazing: both sides of leaf 2's face 284 were "outside"
-        // leaf 1 by rays against its fan; audit 2026-11-22 #3).
-        if surface_rays {
-            if let Some(count) = net_ray_hits(face, point, direction) {
-                // P3 membership authority (opt-in LOOK_MEMBERSHIP_EXACT=1):
-                // where the two stand-ins disagree on this face (its 12x12
-                // mesh and its corner fan), the exact surface decides. A thin
-                // shell's sample can sit inside a coarse mesh's sag (hypercar
-                // body (outer - inner) & box: an outer-skin point counted
-                // inside the 14 mm inset skin on all three axes).
-                if exact_on {
-                    let fan = fan_hits(boundary, face, point, direction);
-                    if fan != count {
-                        witness::event("r4.membership", "exact_arbitrated"); // @witness(r4.membership)
-                        match super::incidence::exact_face_ray_hits(
-                            leaf, face_index, point, direction,
-                        ) {
-                            Some(exact) => {
-                                hits += exact;
-                                continue;
-                            }
-                            None => {
-                                witness::event("r4.membership", "exact_undecided"); // @witness(r4.membership)
-                                return None;
-                            }
-                        }
-                    }
-                }
-                hits += count;
-                continue;
-            }
-        }
-        let Some(&first) = loop_.first() else {
-            continue;
-        };
-        let Some(&first) = boundary.vertices().get(first) else {
-            continue;
-        };
-        for at in 1..loop_.len().saturating_sub(1) {
-            let (Some(&second), Some(&third)) = (
-                loop_.get(at).and_then(|&i| boundary.vertices().get(i)),
-                loop_.get(at + 1).and_then(|&i| boundary.vertices().get(i)),
-            ) else {
-                continue;
-            };
-            if ray_hits_triangle(point, direction, first, second, third) {
-                hits += 1;
-            }
-        }
-    }
-    Some(hits % 2 == 1)
-}
-
-/// Ray crossings of one face's corner fan.
-fn fan_hits(
-    boundary: &LeafBoundary,
-    face: &super::nary::LeafFace,
-    point: Point,
-    direction: [f64; 3],
-) -> usize {
-    let loop_ = face.loop_();
-    let Some(&first) = loop_.first().and_then(|&i| boundary.vertices().get(i)) else {
-        return 0;
-    };
-    (1..loop_.len().saturating_sub(1))
-        .filter(|&at| {
-            match (
-                loop_.get(at).and_then(|&i| boundary.vertices().get(i)),
-                loop_.get(at + 1).and_then(|&i| boundary.vertices().get(i)),
-            ) {
-                (Some(&b), Some(&c)) => ray_hits_triangle(point, direction, first, b, c),
-                _ => false,
-            }
-        })
-        .count()
-}
-
-thread_local! {
-    /// LOOK_SEED_COMPARE: force corner-fan rays for one comparison query.
-    static FAN_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Grid resolution per side of a netted face's ray mesh. Sides are sampled
-/// uniformly in the chart, so two faces sharing an edge (one curve, one
-/// parameterization: invariant E1) produce the same edge vertices.
-const NET_RAY_GRID: usize = 12;
-
-/// Ray crossings of one netted face's surface mesh, or `None` when the face
-/// has no usable net (the caller uses its corner fan). Faces whose control
-/// box the ray misses count zero without being meshed.
-fn net_ray_hits(face: &super::nary::LeafFace, point: Point, direction: [f64; 3]) -> Option<usize> {
-    let net = face.net()?;
-    let uvs = net.loop_uv();
-    if uvs.len() < 3 || uvs.len() != face.loop_().len() {
-        return None;
-    }
-    // Control box (convex hull property), padded.
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for p in net.points() {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
-    }
-    let pad = 1.0e-6
-        * (1.0
-            + lo.iter()
-                .chain(hi.iter())
-                .fold(0.0f64, |m, x| m.max(x.abs())));
-    let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
-    for k in 0..3 {
-        let (a, b) = (lo[k] - pad, hi[k] + pad);
-        if direction[k].abs() < 1.0e-300 {
-            if point[k] < a || point[k] > b {
-                return Some(0);
-            }
-            continue;
-        }
-        let (mut ta, mut tb) = ((a - point[k]) / direction[k], (b - point[k]) / direction[k]);
-        if ta > tb {
-            std::mem::swap(&mut ta, &mut tb);
-        }
-        t0 = t0.max(ta);
-        t1 = t1.min(tb);
-        if t0 > t1 {
-            return Some(0);
-        }
-    }
-    let eval = |uv: [f64; 2]| super::plane_overlay::eval_net(net, uv[0], uv[1]);
-    let lerp =
-        |a: [f64; 2], b: [f64; 2], t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-    let n = NET_RAY_GRID;
-    // A PLANAR netted face (a loft cap chart) is its plane bounded by its
-    // sampled sides: its chart may fold (cap charts are accepted above a
-    // quality floor), and a folded chart's mesh covers part of the region
-    // three times, flipping the parity (glazing node 5: axis rays [T,T,F]).
-    // The ray meets the plane once; the hit is tested against the boundary
-    // polygon sampled through the net at the same side parameters.
-    {
-        let mut boundary: Vec<Point> = Vec::with_capacity(uvs.len() * n);
-        for i in 0..uvs.len() {
-            let (a, b) = (uvs[i], uvs[(i + 1) % uvs.len()]);
-            for k in 0..n {
-                boundary.push(eval(lerp(a, b, k as f64 / n as f64))?);
-            }
-        }
-        let mut normal = [0.0f64; 3];
-        for i in 0..boundary.len() {
-            let (a, b) = (boundary[i], boundary[(i + 1) % boundary.len()]);
-            normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
-            normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
-            normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
-        }
-        let len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-        if len > 0.0 {
-            let normal = [normal[0] / len, normal[1] / len, normal[2] / len];
-            let d = normal[0] * boundary[0][0]
-                + normal[1] * boundary[0][1]
-                + normal[2] * boundary[0][2];
-            let scale = 1.0
-                + boundary
-                    .iter()
-                    .flat_map(|p| p.iter())
-                    .fold(0.0f64, |m, x| m.max(x.abs()));
-            let planar = net.points().iter().all(|p| {
-                (normal[0] * p[0] + normal[1] * p[1] + normal[2] * p[2] - d).abs() <= 1.0e-9 * scale
-            });
-            if planar {
-                let denom =
-                    normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2];
-                if denom.abs() < 1.0e-12 {
-                    return Some(0);
-                }
-                let t = (d - (normal[0] * point[0] + normal[1] * point[1] + normal[2] * point[2]))
-                    / denom;
-                if !(t > 0.0) {
-                    return Some(0);
-                }
-                let hit = [
-                    point[0] + t * direction[0],
-                    point[1] + t * direction[1],
-                    point[2] + t * direction[2],
-                ];
-                let drop = (0..3)
-                    .max_by(|x, y| normal[*x].abs().total_cmp(&normal[*y].abs()))
-                    .unwrap_or(2);
-                let (ax, ay) = match drop {
-                    0 => (1, 2),
-                    1 => (0, 2),
-                    _ => (0, 1),
-                };
-                let mut inside = false;
-                for i in 0..boundary.len() {
-                    let (a, b) = (boundary[i], boundary[(i + 1) % boundary.len()]);
-                    if (a[ay] > hit[ay]) != (b[ay] > hit[ay]) {
-                        let x = a[ax] + (hit[ay] - a[ay]) / (b[ay] - a[ay]) * (b[ax] - a[ax]);
-                        if x > hit[ax] {
-                            inside = !inside;
-                        }
-                    }
-                }
-                return Some(usize::from(inside));
-            }
-        }
-    }
-    let mut hits = 0usize;
-    // Triangulated uv cells: a quad as a bilinear grid, any other loop as a
-    // fan of triangles from its first corner, each a barycentric grid.
-    let mut tri = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> Option<()> {
-        let at = |i: usize, j: usize| {
-            // a + i/n (b - a) + j/n (c - b), 0 <= j <= i <= n
-            let p = lerp(a, b, i as f64 / n as f64);
-            let q = [
-                p[0] + (j as f64 / n as f64) * (c[0] - b[0]),
-                p[1] + (j as f64 / n as f64) * (c[1] - b[1]),
-            ];
-            q
-        };
-        let mut rows: Vec<Vec<Point>> = Vec::with_capacity(n + 1);
-        for i in 0..=n {
-            let row: Option<Vec<Point>> = (0..=i).map(|j| eval(at(i, j))).collect();
-            rows.push(row?);
-        }
-        for i in 0..n {
-            for j in 0..=i {
-                if ray_hits_triangle(
-                    point,
-                    direction,
-                    rows[i][j],
-                    rows[i + 1][j],
-                    rows[i + 1][j + 1],
-                ) {
-                    hits += 1;
-                }
-                if j < i
-                    && ray_hits_triangle(
-                        point,
-                        direction,
-                        rows[i][j],
-                        rows[i + 1][j + 1],
-                        rows[i][j + 1],
-                    )
-                {
-                    hits += 1;
-                }
-            }
-        }
-        Some(())
-    };
-    if uvs.len() == 4 {
-        // Bilinear grid: sides sampled uniformly, as the fan grids are.
-        let (a, b, c, d) = (uvs[0], uvs[1], uvs[2], uvs[3]);
-        let at = |i: usize, j: usize| {
-            let (s, t) = (i as f64 / n as f64, j as f64 / n as f64);
-            let p = lerp(a, b, s);
-            let q = lerp(d, c, s);
-            lerp(p, q, t)
-        };
-        let mut grid: Vec<Vec<Point>> = Vec::with_capacity(n + 1);
-        for i in 0..=n {
-            let row: Option<Vec<Point>> = (0..=n).map(|j| eval(at(i, j))).collect();
-            grid.push(row?);
-        }
-        for i in 0..n {
-            for j in 0..n {
-                let (p00, p10, p11, p01) = (
-                    grid[i][j],
-                    grid[i + 1][j],
-                    grid[i + 1][j + 1],
-                    grid[i][j + 1],
-                );
-                if ray_hits_triangle(point, direction, p00, p10, p11) {
-                    hits += 1;
-                }
-                if ray_hits_triangle(point, direction, p00, p11, p01) {
-                    hits += 1;
-                }
-            }
-        }
-        return Some(hits);
-    }
-    for k in 1..uvs.len() - 1 {
-        tri(uvs[0], uvs[k], uvs[k + 1])?;
-    }
-    Some(hits)
+    let answer = super::membership::point_in_leaf(label, leaf);
+    (answer, [answer; 3])
 }
 
 /// An interior sample of a fragment: its R2 seed when it lies inside the

@@ -10,7 +10,7 @@ use crate::boolean::nary::{
 };
 use crate::boolean::select::{Fragment, Fragments};
 
-pub(super) fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
+pub(crate) fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
     let template = tetra_boundary_for_tests();
     let Some(first) = template.faces().first() else {
         unreachable!("the tetra template has a face");

@@ -111,6 +111,8 @@ pub mod geomap_rows;
 mod identity_census;
 mod identity_table;
 mod incidence;
+mod membership;
+mod carrier;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;
 /// RZ-12: R6 assemble stage (stub).

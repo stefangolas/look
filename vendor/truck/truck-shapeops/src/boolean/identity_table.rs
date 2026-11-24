@@ -58,6 +58,15 @@ pub(super) struct IdentityTable {
     /// decisions of the four-face test. Read at cell rebuild: a boundary
     /// 1-cell on a crossing stretch is a trace 1-cell of the other leaf.
     pub(super) shared_edges: BTreeMap<(usize, u32), Vec<SharedEdgeStretch>>,
+    /// @rep(entity=E, form=incidence, role=authoritative)
+    /// The exact edge curves and face regions of the leaves (P1), built once
+    /// per evaluation; every incidence question reads this instance.
+    pub(super) incidence: std::sync::Arc<super::incidence::Incidence>,
+    /// @rep(entity=E, form=split_list, role=authoritative)
+    /// The frozen split list of every authored edge (P2, fact I6): every
+    /// named point strictly inside it, one name per point. Built after the
+    /// overlay's aliases, so it carries the final seed names.
+    pub(super) edge_lists: super::incidence::EdgeLists,
 }
 
 /// One shared stretch on one face (see `IdentityTable::shared_edges`).
@@ -88,6 +97,16 @@ impl IdentityTable {
         tau_in: f64,
         stats: &mut SeedConformity,
     ) -> Self {
+        let clock = std::time::Instant::now();
+        let timing = super::diag::on("LOOK_TABLE_TIMING");
+        let lap = |what: &str| {
+            if timing {
+                eprintln!(
+                    "TABLETIME {what} {:.1} ms",
+                    clock.elapsed().as_secs_f64() * 1e3
+                );
+            }
+        };
         let (ids, models, rep_of, members) = seed_identities_with(
             &trace.seeds,
             tau_in,
@@ -95,7 +114,9 @@ impl IdentityTable {
             Some(leaves),
             &distinct_arc_ends(&trace.seeds, &trace.arcs),
         );
+        lap("seeds");
         let (vertex_ids, vertex_points) = authored_vertex_classes(leaves);
+        lap("vertex_classes");
         let vertex_grades = authored_vertex_grades(leaves, &vertex_ids, &vertex_points);
         let mut table = IdentityTable {
             ids,
@@ -108,10 +129,14 @@ impl IdentityTable {
             realizations: super::realization::Realizations::default(),
             overlay: None,
             shared_edges: BTreeMap::new(),
+            incidence: std::sync::Arc::new(super::incidence::Incidence::build(leaves)),
+            edge_lists: super::incidence::EdgeLists::default(),
         };
+        lap("incidence");
         if super::plane_consume::overlay_on() {
             table.overlay = Some(super::plane_consume::Plan::build(leaves, &mut table));
         }
+        lap("overlay");
         // Built once, after any overlay aliases have renamed seed classes, so
         // every consumer reads the same post-alias placement and the residual
         // census is accounted once.
@@ -130,6 +155,53 @@ impl IdentityTable {
             &mut corner_cache,
             stats,
         );
+        lap("realizations");
+        table.edge_lists = super::incidence::EdgeLists::build(
+            &table.incidence,
+            leaves,
+            &trace.seeds,
+            &table.ids,
+            &table.models,
+            &table.vertex_ids,
+            &table.vertex_points,
+            &{
+                let mut sampled = super::incidence::runs_along_edges(&table.incidence, &trace.arcs);
+                // a coplanar face's sides are imprinted on its partner: the
+                // partner hosts those edges (its chart may bow along them)
+                for (a, b) in super::float_cover::coplanar_face_pairs(leaves) {
+                    for (host, guest) in [(a, b), (b, a)] {
+                        let Some(face) = leaves
+                            .get(guest.0)
+                            .and_then(|leaf| leaf.boundary().faces().get(guest.1 as usize))
+                        else {
+                            continue;
+                        };
+                        let ring = face.loop_();
+                        for i in 0..ring.len() {
+                            let key = super::incidence::EdgeKey::new(
+                                guest.0,
+                                ring[i],
+                                ring[(i + 1) % ring.len()],
+                            );
+                            sampled.entry(key).or_default().insert(host);
+                        }
+                    }
+                }
+                sampled
+            },
+            table.overlay.as_ref().map(|plan| plan.support_nodes()),
+        );
+        // One name per point (P2, I3): a trace seed class at a shared authored
+        // vertex is that vertex.
+        lap("edge_lists");
+        let renames = seed_vertex_renames(
+            &table.ids,
+            &table.models,
+            &table.vertex_ids,
+            &table.vertex_points,
+        );
+        super::witness::event_by("identity", "seed_at_vertex_renamed", renames.len() as u64); // @witness(identity.seed_at_vertex_renamed)
+        table.edge_lists.add_renames(renames);
         table
     }
 
@@ -181,7 +253,39 @@ pub(super) fn authored_vertex_identities(leaves: &[LeafSolid]) -> BTreeMap<(usiz
 /// within the rounding band, so every consumer must name the class's position
 /// rather than the member's own coordinate; otherwise two fragments of one
 /// class carry two coordinates and R6 refuses them.
+/// The authored-vertex classes of `leaves`, computed once per leaf set:
+/// contact (twice), cover_term and the table each asked for them, and each
+/// time paid the promotion (incidence, curve grid, face index), 4x per run.
+/// Memoised by the leaves' content keys (thread-local), one answer for every
+/// reader.
 pub(super) fn authored_vertex_classes(
+    leaves: &[LeafSolid],
+) -> (
+    BTreeMap<(usize, usize), u64>,
+    BTreeMap<(usize, usize), [f64; 3]>,
+) {
+    type Classes = (
+        BTreeMap<(usize, usize), u64>,
+        BTreeMap<(usize, usize), [f64; 3]>,
+    );
+    thread_local! {
+        static MEMO: std::cell::RefCell<Option<(u64, std::rc::Rc<Classes>)>> = const { std::cell::RefCell::new(None) };
+    }
+    let key = super::membership::leaf_set_key(leaves);
+    if let Some(hit) = MEMO.with(|m| {
+        m.borrow()
+            .as_ref()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone())
+    }) {
+        return (*hit).clone();
+    }
+    let computed = std::rc::Rc::new(compute_authored_vertex_classes(leaves));
+    MEMO.with(|m| *m.borrow_mut() = Some((key, computed.clone())));
+    (*computed).clone()
+}
+
+fn compute_authored_vertex_classes(
     leaves: &[LeafSolid],
 ) -> (
     BTreeMap<(usize, usize), u64>,
@@ -200,7 +304,89 @@ pub(super) fn authored_vertex_classes(
         // so the carrying and the host's own border name one identity.
         super::plane_consume::promote_group_vertices(leaves, &mut ids);
     }
+    // P2: a vertex on another leaf's boundary (inside its edge, or on its
+    // face) is named on that leaf's faces, so its class is shared - promoted
+    // here, in the one class map every consumer builds.
+    let clock = std::time::Instant::now();
+    let promoted = super::incidence::vertices_on_other_leaves(leaves);
+    if super::diag::on("LOOK_TABLE_TIMING") {
+        eprintln!(
+            "TABLETIME promote_vertices {:.1} ms",
+            clock.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    for key in promoted {
+        if let Some(id) = ids.get_mut(&key) {
+            if !super::nassemble::is_shared_identity(*id) {
+                *id |= 0x7600_0000_0000_0000;
+                super::witness::event("identity", "foreign_edge_vertex_promoted");
+                // @witness(identity.foreign_edge_vertex_promoted)
+            }
+        }
+    }
     (ids, points)
+}
+
+/// The seed classes lying at a shared authored vertex class (within
+/// [`SAME_POINT`] per unit of `1 + |coordinate|`), each renamed to that
+/// vertex's id and position. A seed within the band of two different vertex
+/// classes is ambiguous and keeps its name.
+fn seed_vertex_renames(
+    ids: &BTreeMap<SeedId, u64>,
+    models: &BTreeMap<SeedId, [f64; 3]>,
+    vertex_ids: &BTreeMap<(usize, usize), u64>,
+    vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
+) -> Vec<(u64, (u64, [f64; 3]))> {
+    const CELL: f64 = 1.0e-3;
+    let cell_of = |p: [f64; 3]| p.map(|x| (x / CELL).floor() as i64);
+    let mut grid: BTreeMap<[i64; 3], Vec<(u64, [f64; 3])>> = BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (key, &id) in vertex_ids {
+        if !super::nassemble::is_shared_identity(id) || !seen.insert(id) {
+            continue;
+        }
+        if let Some(&point) = vertex_points.get(key) {
+            grid.entry(cell_of(point)).or_default().push((id, point));
+        }
+    }
+    let mut renames = Vec::new();
+    let mut done = std::collections::BTreeSet::new();
+    for (seed, &id) in ids {
+        if !done.insert(id) {
+            continue;
+        }
+        let Some(&point) = models.get(seed) else {
+            continue;
+        };
+        let band = SAME_POINT * (1.0 + point.iter().fold(0.0f64, |m, x| m.max(x.abs())));
+        let home = cell_of(point);
+        // the search must reach the whole band: at |x| ~ 3600 the band is
+        // 3.6e-3, three cells (corner m002: seed 0x8d 3.45e-3 from vertex
+        // 0xa6 was never renamed with a one-cell reach)
+        let reach = (band / CELL).ceil() as i64;
+        let mut near: Vec<(u64, [f64; 3])> = Vec::new();
+        for dx in -reach..=reach {
+            for dy in -reach..=reach {
+                for dz in -reach..=reach {
+                    for &(vertex, q) in grid
+                        .get(&[home[0] + dx, home[1] + dy, home[2] + dz])
+                        .into_iter()
+                        .flatten()
+                    {
+                        if point_gap(point, q) <= band && !near.iter().any(|n| n.0 == vertex) {
+                            near.push((vertex, q));
+                        }
+                    }
+                }
+            }
+        }
+        match near.as_slice() {
+            [(vertex, q)] if *vertex != id => renames.push((id, (*vertex, *q))),
+            [] | [_] => {}
+            _ => super::witness::event("identity", "seed_at_two_vertices"), // @witness(identity.seed_at_two_vertices)
+        }
+    }
+    renames
 }
 
 /// [`authored_vertex_classes`] with the union decision explicit (tests).
@@ -623,5 +809,28 @@ mod tests {
         let grades = authored_vertex_grades(&leaves, &ids, &points);
         assert_eq!(grades[&(0, 0)], P2Grade::Snapped { eta: 1.0e-200 });
         assert_eq!(grades[&(1, 0)], grades[&(0, 0)]);
+    }
+
+    #[test]
+    fn a_seed_within_the_band_of_a_far_out_vertex_takes_its_name() {
+        use super::super::float_trace::SeedId;
+        let seed = SeedId {
+            edge_leaf: 1,
+            edge_lo: 0,
+            edge_hi: 1,
+            other_leaf: 0,
+            other_face: 0,
+            root: 0,
+        };
+        let vertex = [-3648.2252375135477, 860.9, 392.2230735151369];
+        let model = [-3648.223050792909, 860.9, 392.2257380419447]; // 3.45e-3 away, band 3.65e-3
+        let ids = BTreeMap::from([(seed, 0x4000_0000_0000_008d_u64)]);
+        let models = BTreeMap::from([(seed, model)]);
+        let vertex_ids = BTreeMap::from([((1usize, 7usize), 0x7600_0001_0000_00a6_u64)]);
+        let vertex_points = BTreeMap::from([((1usize, 7usize), vertex)]);
+        let renames = seed_vertex_renames(&ids, &models, &vertex_ids, &vertex_points);
+        assert_eq!(renames.len(), 1);
+        assert_eq!(renames[0].0, 0x4000_0000_0000_008d);
+        assert_eq!(renames[0].1 .0, 0x7600_0001_0000_00a6);
     }
 }

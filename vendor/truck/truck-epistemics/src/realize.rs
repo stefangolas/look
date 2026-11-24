@@ -603,6 +603,11 @@ pub fn stage_run<I, O>(
     check: impl FnOnce(&O, &I) -> ClaimVerdict<(), Violation, Reason>,
 ) -> Result<O, Refusal> {
     let started = Instant::now();
+    // LOOK_STAGE_TRACE (diagnostic only): stage entry, so a run killed by a
+    // timeout still names the stage it was in.
+    if std::env::var_os("LOOK_STAGE_TRACE").is_some() && !matches!(stage, Stage::R1) {
+        eprintln!("STAGE enter {}", stage.id());
+    }
     let output = match f(input) {
         Ok(output) => output,
         Err(cause) => {
@@ -956,13 +961,11 @@ mod tests {
         .expect_err("a wrapped cause refuses");
         assert_eq!(refusal.kind(), RefusalKind::CarrierSingularity);
         assert_eq!(refusal.backing(), Backing::Disproven);
-        assert!(
-            refusal
-                .evidence()
-                .causes
-                .iter()
-                .any(|c| c.contains("CarrierSingularity"))
-        );
+        assert!(refusal
+            .evidence()
+            .causes
+            .iter()
+            .any(|c| c.contains("CarrierSingularity")));
         assert!(refusal.to_string().contains("CarrierSingularity"));
     }
 

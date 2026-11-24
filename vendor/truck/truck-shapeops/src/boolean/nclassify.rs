@@ -65,24 +65,17 @@ const BOUNDARY_BAND: f64 = 1.0e-9;
 /// the `Signatures` view R5 consumes unchanged.
 // @theorem T3
 pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Signatures, Cause> {
-    // The authored-cell on-surface test against the exact face surfaces is
-    // costly (~10x on large members); it runs only when the facet test's
-    // classification refuses (a curved host face is its corner quad to the
-    // facets, so an edge lying on it was missed: hypercar glazing/body).
-    let first = nary_classify_with(fragments, leaves, false);
-    if first.is_err() && std::env::var_os("LOOK_NO_EXACT_ON_SURFACE").is_none() {
-        crate::boolean::witness::event("r4", "exact_on_surface_retry"); // @witness(r4.exact_on_surface_retry)
-        return nary_classify_with(fragments, leaves, true);
-    }
-    first
-}
-
-fn nary_classify_with(
-    fragments: &Fragments,
-    leaves: &[LeafSolid],
-    exact_on_surface: bool,
-) -> Result<Signatures, Cause> {
     let leaf_count = leaves.len();
+    let classify_clock = std::time::Instant::now();
+    let classify_timing = super::diag::on("LOOK_TABLE_TIMING");
+    let lap = |what: &str| {
+        if classify_timing {
+            eprintln!(
+                "CLASSIFYTIME before {what} {:.1} ms",
+                classify_clock.elapsed().as_secs_f64() * 1e3
+            );
+        }
+    };
     let mut owners: Vec<usize> = Vec::with_capacity(fragments.len());
     for (index, fragment) in fragments.fragments().iter().enumerate() {
         let Some(geometry) = fragment.geometry() else {
@@ -109,6 +102,7 @@ fn nary_classify_with(
         owners.push(owner);
     }
 
+    lap("fragment_graph");
     let (adjacency, authored_edges, trace_edges, unpaired_cells) = fragment_graph(fragments);
     // A trace cell without a single partner but with a partner SET (the
     // `also` mask: coincident copies against further leaves merged into it)
@@ -182,6 +176,7 @@ fn nary_classify_with(
         .into_iter()
         .chain(disagreeing.keys().map(|&(_, a, b)| (a, b)))
         .collect();
+    lap("partner_sets");
     let checked: Vec<Vec<GraphEdge>> = adjacency
         .iter()
         .map(|edges| {
@@ -196,6 +191,7 @@ fn nary_classify_with(
                 .collect()
         })
         .collect();
+    lap("checked");
     if leaf_count > 2 {
         if let Some((fragment, detail)) = partnerless_trace_refusal(&checked) {
             // LOOK_PARTNERLESS_TRACE (diagnostic): the fragment, its face and
@@ -256,6 +252,7 @@ fn nary_classify_with(
         }
     }
 
+    lap("leaf_count_check");
     let enclosures: Vec<Option<[[f64; 3]; 2]>> = leaves.iter().map(leaf_enclosure).collect();
     let facets: Vec<FacetIndex> = leaves.iter().map(FacetIndex::of).collect();
     let mut labels: Vec<Vec<Option<bool>>> = Vec::with_capacity(fragments.len());
@@ -267,8 +264,10 @@ fn nary_classify_with(
         labels.push(bits);
     }
 
+    lap("facets");
     let components = fragment_components(&owners, &adjacency, leaf_count);
     let mut seeds: Vec<(usize, usize, bool, bool)> = Vec::new();
+    lap("components");
     for (component_no, component) in components.iter().enumerate() {
         let Some(&first) = component.first() else {
             continue;
@@ -333,6 +332,7 @@ fn nary_classify_with(
 
     // LOOK_T3_ALL: record every T3 conflict instead of stopping at the
     // first (diagnostic; the result still refuses below).
+    lap("seeds");
     let collect_all = std::env::var_os("LOOK_T3_ALL").is_some();
     let mut conflicts: Vec<String> = Vec::new();
     let mut queue: VecDeque<usize> = seeds.iter().map(|&(fragment, _, _, _)| fragment).collect();
@@ -349,18 +349,14 @@ fn nary_classify_with(
     // An authored 1-cell lying in another leaf's boundary surface is a
     // crossing of that leaf no trace records (e.g. a cap rim on a coaxial
     // cylinder wall): that leaf's bit is not carried across it.
-    let on_surface = authored_cells_on_other_leaves(
-        fragments,
-        &owners,
-        &adjacency,
-        leaves,
-        &facets,
-        exact_on_surface,
-    );
+    lap("pre_on_surface");
+    let on_surface =
+        authored_cells_on_other_leaves(fragments, &owners, &adjacency, leaves, &facets);
     // Further leaves a trace 1-cell also crosses: coincident copies of the
     // curve against those leaves were merged into it (R3
     // drop_coincident_runs / drop_duplicate_arcs), so crossing it crosses
     // every one of them (partner set).
+    lap("on_surface");
     let mut also_flips: BTreeMap<(usize, u64, u64), u128> = BTreeMap::new();
     for (fragment, owner) in owners.iter().enumerate() {
         let Some(geometry) = fragments.fragments()[fragment].geometry() else {
@@ -398,16 +394,18 @@ fn nary_classify_with(
     // would otherwise compare a boundary bit across the footprint's edge
     // (drivetrain m012 with the coplanar imprint: T3 conflict).
     let coincident_free = std::env::var_os("LOOK_NO_COINCIDENT_FREE").is_none();
+    // Each fragment's coincident leaves, decided once: four readers below
+    // asked membership the same question per fragment (10,782 calls on the
+    // monocoque); one answer per fragment, read everywhere.
+    let coincident_all: Vec<Vec<(usize, bool)>> = owners
+        .iter()
+        .enumerate()
+        .map(|(fragment, owner)| coincident_leaves(fragments, fragment, *owner, leaves, &facets))
+        .collect();
     let coincident_of: Vec<BTreeSet<usize>> = if coincident_free {
-        owners
+        coincident_all
             .iter()
-            .enumerate()
-            .map(|(fragment, owner)| {
-                coincident_leaves(fragments, fragment, *owner, leaves, &facets)
-                    .into_iter()
-                    .map(|(other, _)| other)
-                    .collect()
-            })
+            .map(|list| list.iter().map(|(other, _)| *other).collect())
             .collect()
     } else {
         vec![BTreeSet::new(); owners.len()]
@@ -418,6 +416,7 @@ fn nary_classify_with(
         // @witness(r4.coincident_bit_free)
     }
     let mut direct_seeded = 0usize;
+    lap("pre_propagate");
     loop {
         while let Some(fragment) = queue.pop_front() {
             let source = labels[fragment].clone();
@@ -535,6 +534,7 @@ fn nary_classify_with(
             break;
         }
     }
+    lap("propagate");
     if direct_seeded > 0 {
         crate::boolean::witness::event_by("r4", "surface_cell_reseeded", direct_seeded as u64);
         // @witness(r4.surface_cell_reseeded)
@@ -717,7 +717,7 @@ fn nary_classify_with(
             // A bit the rays and the vote cannot decide on a fragment lying
             // flat on that leaf is decided per side by the coincident rule
             // below; it is not a conflict.
-            undecided = fill_coincident_bits(&mut labels, fragments, &owners, leaves, &facets);
+            undecided = fill_coincident_bits(&mut labels, &coincident_all);
         }
         // A fragment with no sample point (a 3-edge sliver) cannot be tested
         // for coincidence itself: it lies flat on leaf `b` when every neighbour
@@ -798,6 +798,7 @@ fn nary_classify_with(
             "G-3A R4 direct_fallback: {detail}; fragments of leaves {conflict_leaves:?} classified by their own samples"
         );
     }
+    lap("conflict_report");
     let mut cross_checks = 0usize;
     for &(fragment, other, expected, _) in &seeds {
         if coincident_of[fragment].contains(&other) {
@@ -820,8 +821,9 @@ fn nary_classify_with(
     }
 
     if labels.iter().flatten().any(|bit| bit.is_none()) {
-        fill_coincident_bits(&mut labels, fragments, &owners, leaves, &facets);
+        fill_coincident_bits(&mut labels, &coincident_all);
     }
+    lap("cross_checks");
     let mut sides: Vec<FragmentSignature> = Vec::with_capacity(fragments.len());
     for (fragment, owner) in owners.iter().enumerate() {
         let mut bits: Vec<bool> = Vec::with_capacity(leaf_count);
@@ -833,7 +835,7 @@ fn nary_classify_with(
                     eprintln!(
                         "UNDETERMINED fragment={fragment} owner={owner} bit={bit_index} face={:?} sample={sample:?} coincident={:?}",
                         geometry.map(|g| (g.provenance().leaf(), g.provenance().face())),
-                        coincident_leaves(fragments, fragment, *owner, leaves, &facets)
+                        coincident_all[fragment].clone()
                     );
                 }
                 return Err(seed_uncertified(
@@ -851,7 +853,7 @@ fn nary_classify_with(
         // A region two leaves share is one face of the result, so only the
         // copy on the lowest-indexed leaf carries it; every other copy gets
         // equal sides and is never selected.
-        let coincident = coincident_leaves(fragments, fragment, *owner, leaves, &facets);
+        let coincident = coincident_all[fragment].clone();
         if super::diag::on("LOOK_R4_SIDES") {
             if let Some(geometry) = fragments.fragments()[fragment].geometry() {
                 let face = geometry.provenance().face();
@@ -932,7 +934,6 @@ fn authored_cells_on_other_leaves(
     adjacency: &[Vec<GraphEdge>],
     leaves: &[LeafSolid],
     facets: &[FacetIndex],
-    exact_on_surface: bool,
 ) -> BTreeMap<(usize, u64, u64), Vec<usize>> {
     let mut wanted: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
     for (fragment, edges) in adjacency.iter().enumerate() {
@@ -944,8 +945,14 @@ fn authored_cells_on_other_leaves(
     }
     let mut found: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
     let mut tested: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
-    let exact = exact_on_surface;
-    let mut surfaces = SurfaceCache::default();
+    if wanted.is_empty() {
+        return found;
+    }
+    // Discovery once for all leaves (a face spatial index), the predicate per
+    // candidate: asking each of ~100 leaves for every cell kept corner m007's
+    // R4 here for minutes.
+    let surfaces = super::membership::SurfaceIndex::new(leaves);
+    let max_band = facets.iter().map(|f| f.band).fold(0.0f64, f64::max);
     for (fragment, owner) in owners.iter().enumerate() {
         let Some(geometry) = fragments.fragments()[fragment].geometry() else {
             continue;
@@ -972,46 +979,12 @@ fn authored_cells_on_other_leaves(
                     (a[1] + b[1]) / 2.0,
                     (a[2] + b[2]) / 2.0,
                 ];
-                for (other, leaf) in leaves.iter().enumerate() {
-                    if other == *owner {
-                        continue;
-                    }
-                    let index = &facets[other];
-                    let boundary = leaf.boundary();
-                    let near_facets = [a, b, mid].iter().all(|point| {
-                        index.any_near(boundary, *point, |face_index, p, q, r| {
-                            // A facet of a curved-net face is its chord,
-                            // not its surface (the exact test below
-                            // decides those). `LOOK_NO_COINCIDENT_NET=1`.
-                            std::env::var_os("LOOK_NO_COINCIDENT_NET").is_some()
-                                || unit(cross(sub(q, p), sub(r, p))).is_some_and(|n| {
-                                    super::support_audit::net_on_plane(
-                                        leaves,
-                                        (other, face_index as u32),
-                                        n,
-                                        dot(n, p),
-                                    )
-                                })
-                        })
-                    });
-                    // The facets are the authored polygon loops: a curved
-                    // face (a loft band) is its corner quad there, millimetres
-                    // off the true surface, so a cell lying exactly on a
-                    // curved face of `other` was missed and its bit was not
-                    // blocked (hypercar glazing/body: R4 T3 cycle conflict
-                    // across that authored 1-cell). The exact face surfaces
-                    // decide when the facets do not.
-                    // `LOOK_NO_EXACT_ON_SURFACE=1` = facets only.
-                    let on = near_facets
-                        || (exact
-                            && [a, b, mid].iter().all(|point| {
-                                on_leaf_surface(other, leaf, *point, index.band, &mut surfaces)
-                            }));
-                    if on {
-                        if !near_facets {
-                            crate::boolean::witness::event("r4", "authored_cell_on_exact_surface");
-                            // @witness(r4.authored_cell_on_exact_surface)
-                        }
+                // P3: the cell is on `other` when its ends and midpoint are
+                // on other's TRUE surface, inside a trim.
+                for other in surfaces.leaves_on(a, *owner, max_band, |leaf| facets[leaf].band) {
+                    if [b, mid].iter().all(|point| {
+                        super::membership::on_surface(*point, &leaves[other], facets[other].band)
+                    }) {
                         found.entry(key).or_default().push(other);
                     }
                 }
@@ -1021,128 +994,19 @@ fn authored_cells_on_other_leaves(
     found
 }
 
-/// Exact face surfaces of other leaves, by (leaf, face) (`None`: no surface),
-/// each leaf's padded face boxes and enclosure (built once), and the answer
-/// per (leaf, point) (cells share their end points).
-#[derive(Default)]
-struct SurfaceCache {
-    surfaces: BTreeMap<
-        (usize, u32),
-        Option<truck_geometry::prelude::NurbsSurface<truck_base::cgmath64::Vector4>>,
-    >,
-    boxes: BTreeMap<usize, (Vec<[[f64; 3]; 2]>, [[f64; 3]; 2])>,
-    answers: BTreeMap<(usize, [u64; 3]), bool>,
-}
-
-/// Whether `point` lies on an exact face surface of `leaf` within `band`:
-/// candidate faces are those whose corner box, widened by a quarter of its
-/// size (a curved face bulges past its corners), contains the point; the
-/// nearest parameter must lie in the face's unit square.
-fn on_leaf_surface(
-    leaf_index: usize,
-    leaf: &LeafSolid,
-    point: Point,
-    band: f64,
-    cache: &mut SurfaceCache,
-) -> bool {
-    use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
-    let key = (leaf_index, point.map(f64::to_bits));
-    if let Some(answer) = cache.answers.get(&key) {
-        return *answer;
-    }
-    let (boxes, enclosure) = cache.boxes.entry(leaf_index).or_insert_with(|| {
-        let boundary = leaf.boundary();
-        let vertices = boundary.vertices();
-        let mut all = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-        let boxes = boundary
-            .faces()
-            .iter()
-            .map(|face| {
-                let mut lo = [f64::INFINITY; 3];
-                let mut hi = [f64::NEG_INFINITY; 3];
-                for &v in face.loop_() {
-                    let Some(p) = vertices.get(v) else { continue };
-                    for axis in 0..3 {
-                        lo[axis] = lo[axis].min(p[axis]);
-                        hi[axis] = hi[axis].max(p[axis]);
-                    }
-                }
-                // A curved face bulges past its corners: pad by a quarter of
-                // its size.
-                let size = (0..3).map(|axis| hi[axis] - lo[axis]).fold(0.0, f64::max);
-                let pad = 0.25 * size + band;
-                for axis in 0..3 {
-                    lo[axis] -= pad;
-                    hi[axis] += pad;
-                    all[0][axis] = all[0][axis].min(lo[axis]);
-                    all[1][axis] = all[1][axis].max(hi[axis]);
-                }
-                [lo, hi]
-            })
-            .collect();
-        (boxes, all)
-    });
-    let inside = |b: &[[f64; 3]; 2]| {
-        (0..3).all(|axis| point[axis] >= b[0][axis] && point[axis] <= b[1][axis])
-    };
-    let mut answer = false;
-    if inside(enclosure) {
-        let candidates: Vec<usize> = boxes
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| inside(b))
-            .map(|(i, _)| i)
-            .collect();
-        for face_index in candidates {
-            let face_key = (leaf_index, face_index as u32);
-            let surface = cache.surfaces.entry(face_key).or_insert_with(|| {
-                super::float_cover::face_surface(
-                    leaf,
-                    super::nary::FaceRef::new(face_key.0, face_key.1),
-                )
-                .ok()
-                .map(|converted| converted.surface)
-            });
-            let Some(surface) = surface.as_ref() else {
-                continue;
-            };
-            let target = Point3::new(point[0], point[1], point[2]);
-            let Some((u, v)) = surface.search_nearest_parameter(target, None, 30) else {
-                continue;
-            };
-            if !(-1.0e-9..=1.0 + 1.0e-9).contains(&u) || !(-1.0e-9..=1.0 + 1.0e-9).contains(&v) {
-                continue;
-            }
-            let q = surface.subs(u, v);
-            let d =
-                ((q.x - point[0]).powi(2) + (q.y - point[1]).powi(2) + (q.z - point[2]).powi(2))
-                    .sqrt();
-            if d <= band {
-                answer = true;
-                break;
-            }
-        }
-    }
-    cache.answers.insert(key, answer);
-    answer
-}
-
 /// Fills each undecided bit of a fragment that lies flat on that leaf with a
 /// placeholder: the coincident rule sets both of its sides from the normals
 /// when the signatures are built. Returns the bits still undecided.
 fn fill_coincident_bits(
     labels: &mut [Vec<Option<bool>>],
-    fragments: &Fragments,
-    owners: &[usize],
-    leaves: &[LeafSolid],
-    facets: &[FacetIndex],
+    coincident_all: &[Vec<(usize, bool)>],
 ) -> usize {
     let mut filled = 0u64;
     for fragment in 0..labels.len() {
         if labels[fragment].iter().all(|bit| bit.is_some()) {
             continue;
         }
-        let coincident = coincident_leaves(fragments, fragment, owners[fragment], leaves, facets);
+        let coincident = coincident_all[fragment].clone();
         for (other, _) in coincident {
             if let Some(bit) = labels[fragment].get_mut(other) {
                 if bit.is_none() {
@@ -1251,49 +1115,6 @@ impl FacetIndex {
         }
         out
     }
-
-    /// Visits every fan triangle within the band of `point` (facets whose
-    /// box misses the point are skipped), in ascending face order; stops when
-    /// `visit` returns true. Returns whether any visit returned true.
-    fn any_near(
-        &self,
-        boundary: &LeafBoundary,
-        point: Point,
-        mut visit: impl FnMut(usize, Point, Point, Point) -> bool,
-    ) -> bool {
-        if self.grid.is_empty() || !self.lo[0].is_finite() {
-            return false;
-        }
-        let vertices = boundary.vertices();
-        let faces = boundary.faces();
-        let [x, y, z] = self.cell_of(point);
-        for &face_index in &self.grid[(x * self.cells + y) * self.cells + z] {
-            let face_index = face_index as usize;
-            let (Some(face), Some(box_)) = (faces.get(face_index), self.boxes.get(face_index))
-            else {
-                continue;
-            };
-            if (0..3).any(|axis| point[axis] < box_[0][axis] || point[axis] > box_[1][axis]) {
-                continue;
-            }
-            let loop_ = face.loop_();
-            let Some(&first) = loop_.first().and_then(|&v| vertices.get(v)) else {
-                continue;
-            };
-            for pair in loop_.windows(2).skip(1) {
-                let (Some(&second), Some(&third)) = (vertices.get(pair[0]), vertices.get(pair[1]))
-                else {
-                    continue;
-                };
-                if point_near_triangle(point, first, second, third, self.band)
-                    && visit(face_index, first, second, third)
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
 }
 
 /// The relative band within which two parallel facets are one surface.
@@ -1301,405 +1122,31 @@ const COINCIDENT_BAND: f64 = 1.0e-9;
 /// The absolute floor of that band (mm): independently placed parts carry
 /// rounding of a few ulps of their placement.
 const COINCIDENT_FLOOR: f64 = 1.0e-6;
-/// The largest sine between two facet normals still called parallel.
-const COINCIDENT_SINE: f64 = 1.0e-6;
 
 /// The other leaves a fragment lies flat on, with whether their outward
-/// normals point the same way (`true`) or opposite (`false`).
-///
-/// The fragment's interior sample must lie on a facet of the other leaf
-/// (within the band) whose normal is parallel to the fragment's own authored
-/// face normal. A curved own face has no single normal and is never
-/// coincident here. FloatDecided: the sample stands for the whole fragment.
+/// normals point the same way (`true`) or opposite (`false`): the P3
+/// authority (`membership::coincident`), one predicate on the exact
+/// surfaces and true trims for every copy, so the copies pair.
+/// FloatDecided: the fragment's sample stands for the fragment.
 fn coincident_leaves(
     fragments: &Fragments,
     fragment: usize,
     owner: usize,
     leaves: &[LeafSolid],
-    facets: &[FacetIndex],
+    _facets: &[FacetIndex],
 ) -> Vec<(usize, bool)> {
-    if std::env::var_os("LOOK_SAMPLED_COINCIDENT").is_none() {
-        // Exactly coplanar faces are decided exactly; nearly coplanar ones
-        // (within the sampling band, a G7 near-coincidence the exact rule
-        // does not decide) keep the sampled rule (steering_rack m001 and
-        // suspension_rear m000/m002/m003 need it).
-        if let Some((found, decided)) = exact_coincident_leaves(fragments, fragment, owner, leaves)
-        {
-            if !found.is_empty() {
-                return found;
-            }
-            // A leaf with an exactly coplanar face was decided exactly: the
-            // sample is outside every such face, so the fragment is not on
-            // that leaf (synthetic grid ff_flush d = 0: the L-shaped part of
-            // a flush face was matched by the sampled band and lost its own
-            // bit's flip). The sampled rule decides only the other leaves.
-            if std::env::var_os("LOOK_EXACT_COINCIDENT_SOFT").is_none() {
-                let mut sampled =
-                    sampled_coincident_leaves(fragments, fragment, owner, leaves, facets);
-                let before = sampled.len();
-                sampled.retain(|(other, _)| !decided.contains(other));
-                crate::boolean::witness::event_by(
-                    "r4",
-                    "coincident_exact_negative",
-                    (before - sampled.len()) as u64,
-                ); // @witness(r4.coincident_exact_negative)
-                return sampled;
-            }
-        }
-    }
-    sampled_coincident_leaves(fragments, fragment, owner, leaves, facets)
-}
-
-/// Exact coincident cells (theory step 5; proposition §9 R6): a fragment of
-/// an exactly planar authored face lies on another leaf's face when that face
-/// is exactly coplanar with it (every vertex on the own plane, exact
-/// orient3d) and the fragment's interior sample is strictly inside that
-/// face's polygon (exact orient2d point-in-polygon in the shared plane). The
-/// normals' sense gives `same`. `None` when the own face is not exactly
-/// planar or has no sample (the sampled rule then decides).
-fn exact_coincident_leaves(
-    fragments: &Fragments,
-    fragment: usize,
-    owner: usize,
-    leaves: &[LeafSolid],
-) -> Option<(Vec<(usize, bool)>, BTreeSet<usize>)> {
-    use truck_base::cgmath64::Point2;
-    use truck_base::pred::{orient2d, CertifiedPred, Orientation};
-    use truck_certified::formal::exact::CertifiedSign;
-    use truck_certified::formal::implicit::{ImplicitPoint, Plane};
-    let geometry = fragments.fragments().get(fragment)?.geometry()?;
-    let own_boundary = leaves.get(owner)?.boundary();
-    let own_face = own_boundary
-        .faces()
-        .get(geometry.provenance().face() as usize)?;
-    let own_points = face_points(own_boundary, own_face.loop_())?;
-    if own_points.len() < 3 {
-        return None;
-    }
-    let own_normal = unit(newell(&own_points))?;
-    // The plane through the own polygon's largest triangle from its first vertex.
-    let a = own_points[0];
-    let mut best = (1usize, 2usize, 0.0f64);
-    for i in 1..own_points.len() {
-        for j in i + 1..own_points.len() {
-            let area = norm(cross(sub(own_points[i], a), sub(own_points[j], a)));
-            if area > best.2 {
-                best = (i, j, area);
-            }
-        }
-    }
-    if !(best.2 > 0.0) {
-        return None;
-    }
-    let plane = Plane::through(a, own_points[best.0], own_points[best.1]);
-    let on_plane = |p: Point| plane.side(&ImplicitPoint::Explicit(p)) == CertifiedSign::Zero;
-    if !own_points.iter().all(|&p| on_plane(p))
-        || !super::support_audit::net_on_plane(
-            leaves,
-            (owner, geometry.provenance().face()),
-            own_normal,
-            dot(own_normal, a),
-        )
-    {
-        return None;
-    }
-    let sample = seed_float::fragment_sample_point(geometry)?;
-    // Project to 2D by dropping the dominant normal axis.
-    let axis = (0..3)
-        .max_by(|&x, &y| own_normal[x].abs().total_cmp(&own_normal[y].abs()))
-        .unwrap_or(0);
-    let (u, v) = match axis {
-        0 => (1, 2),
-        1 => (2, 0),
-        _ => (0, 1),
-    };
-    let flat = |p: Point| Point2::new(p[u], p[v]);
-    let target = flat(sample);
-    // Strictly inside (crossing number with exact orient2d); on an edge -> no.
-    let inside = |polygon: &[Point]| -> bool {
-        let mut inside = false;
-        let n = polygon.len();
-        for k in 0..n {
-            let (pa, pb) = (flat(polygon[k]), flat(polygon[(k + 1) % n]));
-            if (pa.y > target.y) == (pb.y > target.y) {
-                continue;
-            }
-            let sign = match orient2d(pa, pb, target) {
-                CertifiedPred::Proven(Orientation::CounterClockwise) => 1,
-                CertifiedPred::Proven(Orientation::Clockwise) => -1,
-                _ => return false,
-            };
-            if (pb.y > pa.y && sign > 0) || (pb.y < pa.y && sign < 0) {
-                inside = !inside;
-            }
-        }
-        inside
-    };
-    let extent = own_points
-        .iter()
-        .flat_map(|p| p.iter())
-        .fold(1.0f64, |m, x| m.max(x.abs()));
-    let slack = 1.0e-9 * extent;
-    let mut found = Vec::new();
-    let mut decided = BTreeSet::new();
-    for (other, leaf) in leaves.iter().enumerate() {
-        if other == owner {
-            continue;
-        }
-        let boundary = leaf.boundary();
-        for (face_index, face) in boundary.faces().iter().enumerate() {
-            let Some(points) = face_points(boundary, face.loop_()) else {
-                continue;
-            };
-            if points.len() < 3 {
-                continue;
-            }
-            // Quick rejects: bounding box, then a parallel normal.
-            let in_box = (0..3).all(|k| {
-                let lo = points.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min);
-                let hi = points
-                    .iter()
-                    .map(|p| p[k])
-                    .fold(f64::NEG_INFINITY, f64::max);
-                sample[k] >= lo - slack && sample[k] <= hi + slack
-            });
-            if !in_box {
-                continue;
-            }
-            let Some(normal) = unit(newell(&points)) else {
-                continue;
-            };
-            if norm(cross(normal, own_normal)) > COINCIDENT_SINE {
-                continue;
-            }
-            if !points.iter().all(|&p| on_plane(p))
-                || !super::support_audit::net_on_plane(
-                    leaves,
-                    (other, face_index as u32),
-                    normal,
-                    dot(normal, points[0]),
-                )
-            {
-                continue;
-            }
-            decided.insert(other);
-            // A face with a curved side is its net, not its corner polygon:
-            // between the chord and a concave rim the polygon test says
-            // inside where the face is not (hypercar body: annulus fragment
-            // 0:704 called coincident with leaf 1's cap; audit 2026-11-22 #2).
-            let inside_face =
-                match curved_net_inside(leaves, (other, face_index as u32), sample, slack) {
-                    Some(answer) => answer,
-                    None => inside(&points),
-                };
-            if super::diag::on("LOOK_COINCIDENT_TRACE") {
-                eprintln!(
-                    "COINCIDENTFACE owner={owner} fragment={fragment} other={other}:{face_index} sample={sample:?} curved={:?} polygon={} inside={inside_face}",
-                    curved_net_inside(leaves, (other, face_index as u32), sample, slack),
-                    inside(&points)
-                );
-            }
-            if inside_face {
-                found.push((other, dot(normal, own_normal) > 0.0));
-                break;
-            }
-        }
-    }
-    crate::boolean::witness::event_if("r4", "coincident_exact", !found.is_empty()); // @witness(r4.coincident_exact)
-    Some((found, decided))
-}
-
-/// Whether `sample` lies on the face `(leaf, face)` read from its net, when
-/// the face has a net with a curved side (`None` otherwise: the corner
-/// polygon is exact). The nearest chart parameter must fall inside the net's
-/// uv loop, and the surface point within `slack` (+ 1e-9 of scale).
-/// `LOOK_POLYGON_COINCIDENT=1` = corner polygon always.
-fn curved_net_inside(
-    leaves: &[LeafSolid],
-    key: (usize, u32),
-    sample: Point,
-    slack: f64,
-) -> Option<bool> {
-    if std::env::var_os("LOOK_POLYGON_COINCIDENT").is_some() {
-        return None;
-    }
-    let leaf = leaves.get(key.0)?;
-    let face = leaf.boundary().faces().get(key.1 as usize)?;
-    let net = face.net()?;
-    let loop_ = face.loop_();
-    let curved = (0..loop_.len()).any(|i| {
-        let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
-        super::plane_overlay::side_is_straight(leaves, key, face, a.min(b), a.max(b)) == Some(false)
-    });
-    if !curved {
-        return None;
-    }
-    // The face is planar here: its region is the polygon of its sides
-    // sampled through the net (a cap triangle chart may be degenerate at a
-    // corner, so inverting the sample through the chart is not reliable).
-    let uvs = net.loop_uv().to_vec();
-    const PER_SIDE: usize = 64;
-    let mut boundary: Vec<Point> = Vec::with_capacity(uvs.len() * PER_SIDE);
-    for i in 0..uvs.len() {
-        let (a, b) = (uvs[i], uvs[(i + 1) % uvs.len()]);
-        for k in 0..PER_SIDE {
-            let t = k as f64 / PER_SIDE as f64;
-            boundary.push(super::plane_overlay::eval_net(
-                net,
-                a[0] + t * (b[0] - a[0]),
-                a[1] + t * (b[1] - a[1]),
-            )?);
-        }
-    }
-    let normal = unit(newell(&boundary))?;
-    let d = dot(normal, boundary[0]);
-    let scale = 1.0 + sample.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-    if (dot(normal, sample) - d).abs() > slack + 1.0e-9 * scale {
-        return Some(false);
-    }
-    let drop = (0..3)
-        .max_by(|x, y| normal[*x].abs().total_cmp(&normal[*y].abs()))
-        .unwrap_or(2);
-    let (ax, ay) = match drop {
-        0 => (1, 2),
-        1 => (0, 2),
-        _ => (0, 1),
-    };
-    let mut inside = false;
-    for i in 0..boundary.len() {
-        let (a, b) = (boundary[i], boundary[(i + 1) % boundary.len()]);
-        if (a[ay] > sample[ay]) != (b[ay] > sample[ay]) {
-            let x = a[ax] + (sample[ay] - a[ay]) / (b[ay] - a[ay]) * (b[ax] - a[ax]);
-            if x > sample[ax] {
-                inside = !inside;
-            }
-        }
-    }
-    Some(inside)
-}
-
-/// The previous sampled rule (LOOK_SAMPLED_COINCIDENT, and the fallback for
-/// faces that are not exactly planar).
-fn sampled_coincident_leaves(
-    fragments: &Fragments,
-    fragment: usize,
-    owner: usize,
-    leaves: &[LeafSolid],
-    facets: &[FacetIndex],
-) -> Vec<(usize, bool)> {
-    let mut found = Vec::new();
     let Some(geometry) = fragments
         .fragments()
         .get(fragment)
         .and_then(|f| f.geometry())
     else {
-        return found;
+        return Vec::new();
     };
-    let Some(own_leaf) = leaves.get(owner) else {
-        return found;
-    };
-    let own_boundary = own_leaf.boundary();
-    let Some(own_face) = own_boundary
-        .faces()
-        .get(geometry.provenance().face() as usize)
-    else {
-        return found;
-    };
-    let Some(own_points) = face_points(own_boundary, own_face.loop_()) else {
-        return found;
-    };
-    let Some(own_normal) = unit(newell(&own_points)) else {
-        return found;
-    };
-    let own_band = facets[owner].band;
-    // A curved own face is not one plane: no single normal stands for it.
-    if own_points
-        .iter()
-        .any(|point| dot(sub(*point, own_points[0]), own_normal).abs() > own_band)
-    {
-        return found;
-    }
     let Some(sample) = seed_float::fragment_sample_point(geometry) else {
-        return found;
+        return Vec::new();
     };
-    for (other, leaf) in leaves.iter().enumerate() {
-        if other == owner {
-            continue;
-        }
-        let boundary = leaf.boundary();
-        let mut verdict: Option<bool> = None;
-        facets[other].any_near(boundary, sample, |face_index, first, second, third| {
-            let Some(normal) = unit(cross(sub(second, first), sub(third, first))) else {
-                return false;
-            };
-            // A facet of a face whose net is curved is a chord of it, not
-            // its surface: four coplanar corners (a band between two
-            // generators lying in one plane, F1 power_unit m012 knots 10/11)
-            // make a facet flat in a plane the band bulges off by 0.7 mm.
-            // Such a facet is never coincident with a planar fragment.
-            // `LOOK_NO_COINCIDENT_NET=1` = old.
-            if norm(cross(normal, own_normal)) <= COINCIDENT_SINE
-                && (std::env::var_os("LOOK_NO_COINCIDENT_NET").is_some()
-                    || super::support_audit::net_on_plane(
-                        leaves,
-                        (other, face_index as u32),
-                        normal,
-                        dot(normal, first),
-                    ))
-            {
-                verdict = Some(dot(normal, own_normal) > 0.0);
-            }
-            false
-        });
-        let Some(same) = verdict else {
-            continue;
-        };
-        // The whole fragment must lie on that leaf's surface, not only its
-        // sample: a whole face overlapping a near-coplanar face of the other
-        // leaf only in part (synthetic grid ff_flush at a 1e-7 gap; the
-        // imprint did not pair the planes, so nothing cut the face) is not
-        // coincident. Every fragment vertex must lie within the band of the
-        // other leaf's surface (the normal test above is at the sample).
-        if std::env::var_os("LOOK_COINCIDENT_SAMPLE_ONLY").is_none() {
-            let band = facets[other].band;
-            let all_on = geometry
-                .vertices()
-                .iter()
-                .all(|vertex| super::geomap::fan_distance_within(*vertex, leaf, band).is_some());
-            if !all_on {
-                if std::env::var_os("LOOK_COINCIDENT_PARTIAL_TRACE").is_some() {
-                    let off: Vec<f64> = geometry
-                        .vertices()
-                        .iter()
-                        .map(|v| {
-                            super::geomap::fan_distance_within(*v, leaf, 1.0)
-                                .unwrap_or(f64::INFINITY)
-                        })
-                        .collect();
-                    eprintln!(
-                        "COINCPARTIAL fragment={fragment} owner={owner} face={} other={other} n={} band={:e} off={off:?}",
-                        geometry.provenance().face(),
-                        off.len(),
-                        facets[other].band
-                    );
-                }
-                crate::boolean::witness::event("r4", "coincident_sampled_partial"); // @witness(r4.coincident_sampled_partial)
-                continue;
-            }
-        }
-        found.push((other, same));
-    }
-    found
-}
-
-fn norm(vector: Point) -> f64 {
-    dot(vector, vector).sqrt()
-}
-
-fn unit(vector: Point) -> Option<Point> {
-    let length = norm(vector);
-    (length > 0.0 && length.is_finite())
-        .then(|| [vector[0] / length, vector[1] / length, vector[2] / length])
+    super::membership::coincident(sample, owner, geometry.provenance().face(), leaves)
+        .unwrap_or_default()
 }
 
 /// The incident-leaf indicator `I(F)` of a fragment on `owner`.
@@ -2897,7 +2344,7 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
 }
 
 #[cfg(test)]
-mod trace1_tests;
+pub(crate) mod trace1_tests;
 
 #[cfg(test)]
 mod tests {

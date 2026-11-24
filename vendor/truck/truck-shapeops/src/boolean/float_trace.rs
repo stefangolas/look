@@ -2409,6 +2409,25 @@ pub fn trace_operands(
         trace_started,
         &format!("seeds={}", seeds.len()),
     );
+    // P5: an edge of a face the recipe certifies co-surface with the seed's
+    // other face lies ON that face (both are one carrier): every point of
+    // it is a root, so its seeds name nothing. Dropped before any reader.
+    let co_surface = crate::boolean::membership::co_surface_pairs(leaves);
+    if !co_surface.is_empty() {
+        let before = seeds.len();
+        seeds.retain(|seed| {
+            let other = (seed.id.other_leaf, seed.id.other_face);
+            !seed
+                .uv_incident
+                .iter()
+                .any(|(face, _)| co_surface.contains(&sorted_pair(*face, other)))
+        });
+        crate::boolean::witness::event_by(
+            "trace",
+            "co_surface_seed_dropped",
+            (before - seeds.len()) as u64,
+        ); // @witness(trace.co_surface_seed_dropped)
+    }
     let interior_started = std::time::Instant::now();
     // Group the boundary starts by canonical pair.
     let mut groups: BTreeMap<(FaceKey, FaceKey), Vec<PairStart>> = BTreeMap::new();
@@ -2578,6 +2597,13 @@ pub fn trace_operands(
         };
         if coplanar_planar(left_surface, right_surface) {
             crate::boolean::witness::event_by("trace", "coplanar_pair_skipped", offered as u64); // @witness(trace.coplanar_pair_skipped)
+            continue;
+        }
+        // P5: a co-surface pair (one carrier, certified from the recipe's
+        // nets) has no transversal curve: its overlap is bounded by the
+        // other faces' traces and decided by membership's co-surface rule.
+        if co_surface.contains(&pair) {
+            crate::boolean::witness::event_by("trace", "co_surface_pair_skipped", offered as u64); // @witness(trace.co_surface_pair_skipped)
             continue;
         }
         // Exact planar path: two affine planar faces (planar parallelograms

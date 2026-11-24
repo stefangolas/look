@@ -91,6 +91,12 @@ fn decide_one(
         return None;
     }
 
+    // No arc the cover carried on the face splits its interior (each is a
+    // single point, or lies on the face's own border): the contact has zero
+    // measure on the face by construction, whatever the surfaces, like (1').
+    // @allow(R2-prose-classify): stable producer-owned detail vocabulary (float_cover, arcs.is_empty())
+    let point_arcs = detail.contains(super::float_cover::NO_INTERIOR_SPLIT);
+
     let leaf = leaves.get(leaf_index)?;
     let boundary = leaf.boundary();
     let authored = boundary.faces().get(face as usize)?;
@@ -105,6 +111,11 @@ fn decide_one(
             continue;
         }
         if matches!(pair.outcome(), PairOutcome::Refused(_)) {
+            continue;
+        }
+        if point_arcs {
+            crate::boolean::witness::event("cover", "whole_face_point_arcs");
+            // @witness(cover.whole_face_point_arcs)
             continue;
         }
         // (1') A touching pair whose contact has zero measure (a corner, an
