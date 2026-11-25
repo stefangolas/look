@@ -2413,6 +2413,24 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2])
         return first;
     }
     let second = build_dcel_with(arcs, domain, boundary, &cuts);
+    if crate::boolean::dlog::on() {
+        for cut in &cuts {
+            crate::boolean::dlog::record("arrangement", "hole_cut")
+                .outcome("cut")
+                .text(|| format!("uv {:?} -> {:?}", cut.a, cut.b))
+                .emit();
+        }
+        // a cut runs between existing vertices: any vertex the rebuild adds
+        // is a point the cut created on another edge
+        for v in &second.vertices {
+            if !first.vertices.iter().any(|u| u == v) {
+                crate::boolean::dlog::record("arrangement", "hole_cut_new_vertex")
+                    .outcome("created")
+                    .text(|| format!("uv {v:?}"))
+                    .emit();
+            }
+        }
+    }
     crate::boolean::witness::event_if(
         "dcel",
         "hole_after_cut",
@@ -3215,6 +3233,29 @@ enum Hit {
 }
 
 fn intersect_segments(a: Point2, b: Point2, c: Point2, d: Point2) -> Hit {
+    // Two segments with a common endpoint p meet at p, and share another
+    // point only when exactly collinear and pointing the same way (an
+    // overlap). Intersecting their lines instead is ill-conditioned when they
+    // are nearly collinear: the denominator is rounding noise and the
+    // "crossing" lands anywhere along them.
+    let shared = if a == c {
+        Some((a, b, d))
+    } else if a == d {
+        Some((a, b, c))
+    } else if b == c {
+        Some((b, a, d))
+    } else if b == d {
+        Some((b, a, c))
+    } else {
+        None
+    };
+    if let Some((p, x, y)) = shared {
+        let (u, w) = (sub(x, p), sub(y, p));
+        if cross2(u, w) == 0.0 && dot2(u, w) > 0.0 {
+            return Hit::Overlap;
+        }
+        return Hit::Point(p);
+    }
     let da = sub(b, a);
     let db = sub(d, c);
     let denominator = cross2(da, db);
@@ -3423,6 +3464,33 @@ mod tests {
     /// two cells whose vertices are only the triangle's corners and the arc's
     /// two ends. On the unit box the same arc left a cell through the box
     /// corner `(0, 1)`, which is not a corner of the face.
+    /// Two nearly collinear segments meeting head-on at a common endpoint
+    /// meet only there. The line intersection of these two (a denominator of
+    /// 1.5e-18) lands at t = s = 6/7, an interior point of the first segment.
+    #[test]
+    fn segments_with_a_common_endpoint_meet_only_there() {
+        let a = [0.6277449868881126, 0.15404923513666607];
+        let p = [0.5067206618136015, 0.13448448974753657];
+        let c = [0.43318845715768506, 0.12259730210068426];
+        assert_eq!(intersect_segments(a, p, c, p), Hit::Point(p));
+        assert_eq!(intersect_segments(p, a, p, c), Hit::Point(p));
+        // exactly collinear, same direction: an overlap
+        assert_eq!(
+            intersect_segments([0.0, 0.0], [1.0, 0.0], [0.0, 0.0], [0.5, 0.0]),
+            Hit::Overlap
+        );
+        // exactly collinear, opposite directions: they touch at the endpoint
+        assert_eq!(
+            intersect_segments([0.0, 0.0], [1.0, 0.0], [0.0, 0.0], [-1.0, 0.0]),
+            Hit::Point([0.0, 0.0])
+        );
+        // no common endpoint: the ordinary crossing
+        assert_eq!(
+            intersect_segments([0.0, 0.0], [1.0, 1.0], [0.0, 1.0], [1.0, 0.0]),
+            Hit::Point([0.5, 0.5])
+        );
+    }
+
     #[test]
     fn a_closed_ring_inside_the_face_is_cut_into_simple_cells() {
         // H-3: unit fixture square ring in the unit square.
