@@ -145,6 +145,26 @@ cargo test --release --test gpu_smoke -- --ignored --nocapture --test-threads=1
 Do not update golden images or performance claims solely to make a test pass.
 First explain changes in framing, color, alpha, output dimensions, or adapter.
 
+## Debugging a kernel refusal
+
+Start with the decision log, not with ad hoc traces:
+
+```console
+python mem.py EXE MEMBER LOOK_DIAG=1       # in loop/scripts/session
+python diag.py refusal work/MEMBER.EXE.diag.jsonl
+python diag.py id LOG 0x1b9                # one id across every stage
+python diag.py bins LOG                    # gap per rule, in units of scale
+```
+
+`LOOK_DIAG=<path>` writes one JSON record per identity / incidence decision,
+provenance note, R3 unpaired cell, R6 bad edge and R6 repair merge, with the
+gap compared, the bound it was compared against and readable id names
+(`seed 0x1b9`, `vertex L9:0x90`). A refusal record's ids lead straight to the
+decisions that named, listed and placed them. A constructed result whose
+witness shows `r6.subtolerance_vertex_merged` went through the tau_in repair:
+check its volume before calling it fixed. New decision sites log through
+`boolean::dlog::record(..)` rather than `eprintln!`.
+
 ## Build modes: fast inner loop vs authoritative release
 
 There are two build modes and they answer different questions.
