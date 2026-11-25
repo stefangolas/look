@@ -287,11 +287,25 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
     // within the band of another lies in the same or an adjacent cell. The
     // lookup returns the first (lowest-slot) point within the band, as the
     // linear scan did.
+    // The weld is exact (1e-9 of scale), which exceeds 1e-6 at |x| above
+    // ~1000, so the cell grows with the largest coordinate.
+    let weld_cell = AUTHORED_CELL.max(
+        2.0 * super::incidence::exact_at(&[shared_points.iter().map(|(p, _)| *p).fold(
+            [0.0f64; 3],
+            |m, p| {
+                [
+                    m[0].max(p[0].abs()),
+                    m[1].max(p[1].abs()),
+                    m[2].max(p[2].abs()),
+                ]
+            },
+        )]),
+    );
     let band_cell = |point: [f64; 3]| -> [i64; 3] {
         [
-            (point[0] / AUTHORED_CELL).floor() as i64,
-            (point[1] / AUTHORED_CELL).floor() as i64,
-            (point[2] / AUTHORED_CELL).floor() as i64,
+            (point[0] / weld_cell).floor() as i64,
+            (point[1] / weld_cell).floor() as i64,
+            (point[2] / weld_cell).floor() as i64,
         ]
     };
     let mut shared_grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
@@ -314,7 +328,19 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                             + (point[1] - coordinate[1]).powi(2)
                             + (point[2] - coordinate[2]).powi(2))
                         .sqrt();
-                        if gap <= 1.0e-6 && first.is_none_or(|current| slot < current) {
+                        // R6 pairs by name; coordinates weld two shared
+                        // names only when they are exactly one point (1e-9 of
+                        // scale, Certified). Two names within the band but
+                        // not exact are the table's Snapped decision to keep
+                        // two points (the near-band policy), never re-merged
+                        // here. `LOOK_NO_W6=1`: the old absolute 1e-6.
+                        let weld =
+                            if super::incidence::reconcile_off(super::incidence::Reconcile::W6) {
+                                1.0e-6
+                            } else {
+                                super::incidence::exact_at(&[point, coordinate])
+                            };
+                        if gap <= weld && first.is_none_or(|current| slot < current) {
                             first = Some(slot);
                         }
                     }
@@ -516,6 +542,49 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
 
     super::witness::stage_time("R6.weld", weld_started, &format!("faces={}", faces.len()));
     let parts_started = std::time::Instant::now();
+    if super::dlog::on() {
+        // The decision log's form of the assembly check: every edge of the
+        // kept faces not used exactly once each way, before any repair.
+        let mut uses: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
+        for (loop_, _) in &faces {
+            let count = loop_.len();
+            for step in 0..count {
+                let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                let entry = uses.entry((a.min(b), a.max(b))).or_default();
+                entry.0 += 1;
+                entry.1 += usize::from(a < b);
+            }
+        }
+        let id_of = |global: usize| {
+            indices
+                .iter()
+                .find(|(_, &index)| index == global)
+                .map(|(key, _)| key.1)
+        };
+        for ((a, b), (count, forward)) in &uses {
+            if *count == 2 && *forward == 1 {
+                continue;
+            }
+            let mut record = super::dlog::record("R6", "bad_edge")
+                .outcome("unpaired_before_repair")
+                .text(|| {
+                    format!(
+                        "uses {count} forward {forward}; {:?} -> {:?}",
+                        vertices.get(*a),
+                        vertices.get(*b)
+                    )
+                });
+            for global in [*a, *b] {
+                if let Some(id) = id_of(global) {
+                    record = record.id(id);
+                }
+            }
+            if let Some(point) = vertices.get(*a) {
+                record = record.point(*point);
+            }
+            record.emit();
+        }
+    }
     if std::env::var_os("LOOK_ASSEMBLY_TRACE").is_some() {
         // Every undirected edge of the kept faces with its directed uses;
         // a closed oriented boundary uses each exactly once each way.
@@ -571,6 +640,18 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                     vertices.get(edge.0),
                     vertices.get(edge.1)
                 );
+                if super::provenance::on() {
+                    for global in [edge.0, edge.1] {
+                        if let Some((key, _)) = indices.iter().find(|(_, &index)| index == global) {
+                            eprintln!(
+                                "  PROV {:#x} ({}): {}",
+                                key.1,
+                                super::provenance::name(key.1),
+                                super::provenance::line(key.1)
+                            );
+                        }
+                    }
+                }
             }
         }
         for (bin, count) in &bins {
@@ -695,7 +776,13 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                         (gap <= tau_in).then_some((gap, other))
                     })
                     .min_by(|left, right| left.0.total_cmp(&right.0));
-                if let Some((_, target)) = nearest {
+                if let Some((gap, target)) = nearest {
+                    super::dlog::record("R6", "subtolerance_vertex_merged")
+                        .outcome("merged")
+                        .gap(gap, "tau_in", tau_in)
+                        .point(*point)
+                        .text(|| format!("assembly vertex {vertex} -> {target}"))
+                        .emit();
                     remap.insert(vertex, target);
                 }
             }

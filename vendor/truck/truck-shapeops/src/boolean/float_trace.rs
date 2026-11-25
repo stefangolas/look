@@ -278,10 +278,6 @@ fn surface_evals() -> u64 {
     SURFACE_EVALS.with(std::cell::Cell::get)
 }
 
-/// Two seeds of one planar pair this close (mm) are one end of its segment
-/// (the amended S9a rounding rule).
-const PLANAR_SAME_POINT: f64 = 1.0e-6;
-
 /// Whether a surface is a planar parallelogram in its own parameters: a
 /// bilinear 2x2 patch with unit weights whose corners satisfy
 /// p00 + p11 = p10 + p01. Its parameter map is then affine, so a straight
@@ -2643,7 +2639,8 @@ pub fn trace_operands(
             let mut points: Vec<&EdgeFaceSeed> = Vec::new();
             for seed in &on_pair {
                 if !points.iter().any(|kept| {
-                    distance(point3(kept.model), point3(seed.model)) <= PLANAR_SAME_POINT
+                    distance(point3(kept.model), point3(seed.model))
+                        <= super::incidence::same_point(&[kept.model, seed.model])
                 }) {
                     points.push(seed);
                 }
@@ -2805,6 +2802,9 @@ pub fn trace_operands(
             };
             let stop = marched.stop;
             let closed = stop == MarchStop::ClosedLoop;
+            // An exit whose only candidate was another pair's seed beyond
+            // the band keeps a fresh name at the march point: not unmatched.
+            let mut fresh_exit = false;
             let matched = if matches!(stop, MarchStop::LeftDomain | MarchStop::PartnerDomain) {
                 let match_started = std::time::Instant::now();
                 let found = match_exit_seed(
@@ -2816,6 +2816,7 @@ pub fn trace_operands(
                     left_data,
                     right_data,
                     tau_in,
+                    &mut fresh_exit,
                 );
                 match_ns += match_started.elapsed().as_nanos();
                 found
@@ -2837,7 +2838,13 @@ pub fn trace_operands(
                 }
             }
             let unmatched = matches!(stop, MarchStop::LeftDomain | MarchStop::PartnerDomain)
-                && matched.is_none();
+                && matched.is_none()
+                && !fresh_exit;
+            crate::boolean::witness::event_if(
+                "trace",
+                "exit_fresh_name",
+                matched.is_none() && fresh_exit,
+            ); // @witness(trace.exit_fresh_name)
             let singular = stop == MarchStop::Singular;
             if closed {
                 outcome.report.marched_closed += 1;
@@ -3207,10 +3214,10 @@ pub fn trace_operands(
         let free: Vec<&EdgeFaceSeed> = if std::env::var_os("LOOK_NO_FREE_SEED_DEDUP").is_none() {
             let mut kept: Vec<&EdgeFaceSeed> = Vec::new();
             for seed in free {
-                if kept
-                    .iter()
-                    .any(|k| distance(point3(k.model), point3(seed.model)) <= 1.0e-6 * tau_in)
-                {
+                if kept.iter().any(|k| {
+                    distance(point3(k.model), point3(seed.model))
+                        <= super::incidence::same_point_or(&[k.model, seed.model], 1.0e-6 * tau_in)
+                }) {
                     crate::boolean::witness::event("trace", "free_seed_coincident"); // @witness(trace.free_seed_coincident)
                     continue;
                 }
@@ -3238,7 +3245,9 @@ pub fn trace_operands(
         };
         // Two seeds at one point (an edge-edge crossing) are not a curve.
         // H-3: dimensionless fraction of tau_in, far below any traced step.
-        if distance(point3(a.model), point3(b.model)) <= 1.0e-6 * tau_in {
+        if distance(point3(a.model), point3(b.model))
+            <= super::incidence::same_point_or(&[a.model, b.model], 1.0e-6 * tau_in)
+        {
             crate::boolean::witness::event("trace", "chord_pair_coincident"); // @witness(trace.chord_pair_coincident)
             continue;
         }
@@ -3318,9 +3327,10 @@ pub fn trace_operands(
         let same = |other: Option<SeedId>| {
             other.is_some_and(|other| {
                 other == seed
-                    || at
-                        .zip(seed_model.get(&other))
-                        .is_some_and(|(p, q)| distance(point3(p), point3(*q)) <= 1.0e-6 * tau_in)
+                    || at.zip(seed_model.get(&other)).is_some_and(|(p, q)| {
+                        distance(point3(p), point3(*q))
+                            <= super::incidence::same_point_or(&[p, *q], 1.0e-6 * tau_in)
+                    })
             })
         };
         let covered = outcome
@@ -3440,6 +3450,21 @@ impl SeedFaceIndex {
     }
 }
 
+/// The seed a march's exit ends at.
+///
+/// A seed of the march's OWN pair (an edge-face root of one of the two faces
+/// against the other, `pair_here` / `other_here`) is the exact solution of
+/// the very curve end the march approximates: it names the end within
+/// `tau_in` (the march's reach), and the caller moves the end's uv onto the
+/// seed's on both faces, so the name has one place. A seed of ANOTHER pair
+/// (the edge-edge `neighbour` and `mirror` cases: solved against a face the
+/// march does not run on) is a different root that coincides with the exit
+/// only if the two are one point, so it names the exit only within the
+/// identity band. Beyond the band the exit keeps a fresh name at its true
+/// position (the march point), and `beyond_band` is set so the caller does
+/// not report the end as an unmatched exit. `LOOK_NO_W1=1`: cross-pair seeds
+/// within `tau_in`.
+#[allow(clippy::too_many_arguments)]
 fn match_exit_seed<'a>(
     pair: &(FaceKey, FaceKey),
     stop: MarchStop,
@@ -3449,7 +3474,11 @@ fn match_exit_seed<'a>(
     left_data: &FaceData,
     right_data: &FaceData,
     tau_in: f64,
+    beyond_band: &mut bool,
 ) -> Option<&'a EdgeFaceSeed> {
+    super::witness::event("ran", "match_exit_seed"); // @witness(ran.match_exit_seed)
+    *beyond_band = false;
+    let banded = !super::incidence::reconcile_off(super::incidence::Reconcile::W1);
     let exit_face = if stop == MarchStop::LeftDomain {
         pair.0
     } else {
@@ -3600,6 +3629,22 @@ fn match_exit_seed<'a>(
         if !(distance <= tau_in || ridden) {
             continue;
         }
+        // A cross-pair seed names the exit only within the band. An own-pair
+        // seed keeps tau_in even on another edge of the exit face: an arc that
+        // runs along one edge into a corner ends at the own-pair root on the
+        // next edge, and that root is its true end.
+        if banded
+            && !(pair_here || other_here)
+            && distance
+                > super::incidence::band_between(
+                    seed.model,
+                    [exit_model.x, exit_model.y, exit_model.z],
+                )
+        {
+            super::witness::event("trace", "exit_cross_pair_beyond_band"); // @witness(trace.exit_cross_pair_beyond_band)
+            *beyond_band = true;
+            continue;
+        }
         // A neighbour's seed (edge-edge crossing) is a last resort: any seed
         // of the pair itself wins, however much farther it is.
         let slot = if pair_here || other_here {
@@ -3680,6 +3725,19 @@ fn match_exit_seed<'a>(
                     continue;
                 }
                 let gap = distance(point3(seed.model), exit_model);
+                // The mirror seed is another pair's root: band only.
+                if banded
+                    && gap <= tau_in
+                    && gap
+                        > super::incidence::band_between(
+                            seed.model,
+                            [exit_model.x, exit_model.y, exit_model.z],
+                        )
+                {
+                    super::witness::event("trace", "exit_mirror_beyond_band"); // @witness(trace.exit_mirror_beyond_band)
+                    *beyond_band = true;
+                    continue;
+                }
                 if gap <= tau_in && best_neighbour.is_none_or(|(current, _)| gap < current) {
                     best_neighbour = Some((gap, seed));
                 }
@@ -3892,6 +3950,7 @@ mod tests {
             &data,
             &data,
             tau_in,
+            &mut false,
         );
         assert_eq!(matched.map(|seed| seed.id), Some(seed.id));
 
@@ -3907,6 +3966,7 @@ mod tests {
             &data,
             &data,
             tau_in,
+            &mut false,
         );
         assert!(
             refused.is_none(),

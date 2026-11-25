@@ -78,6 +78,7 @@ pub mod arrangement;
 /// non-degenerate chart whose three authored loop edges are the chart's three
 /// UV edges, including a recorded spline boundary).
 pub mod cap_chart;
+mod carrier;
 /// TT-2: the Gate-1 certificate checker skeleton (theory §14). An independent
 /// recompute over the landed trace chain and the exclusion-cause ledger; it
 /// reads `Contacts` and never changes the pipeline.
@@ -93,6 +94,9 @@ pub mod contact;
 pub mod cover_term;
 /// Diagnostic environment switches (debug output only).
 pub mod diag;
+/// Structured decision log (`LOOK_DIAG=<path>`, diagnostic only).
+pub(crate) mod dlog;
+mod enclosure;
 /// G-2: the float-cover producer. For each crossed face pair it converts the
 /// authored rational patches to truck NURBS, extracts the upstream Boolean SSI
 /// float curves, joins their ends to the face domain, arranges the face, and
@@ -112,7 +116,6 @@ mod identity_census;
 mod identity_table;
 mod incidence;
 mod membership;
-mod carrier;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;
 /// RZ-12: R6 assemble stage (stub).
@@ -124,12 +127,14 @@ pub mod nsplit;
 mod plane_consume;
 /// Proposition §11: the plane support table (stage 1, straight spans).
 mod plane_overlay;
+mod provenance;
 /// PATHFIX-1: R3 face conservation (every authored face is a regular cell, a
 /// whole-face decision, or a named refusal).
 pub mod r3_conserve;
 /// D3/P1: one validated per-incidence realization record per identity and
 /// face, owned by the evaluation's identity table.
 mod realization;
+mod resolution;
 /// SEEDFLOAT-1: the graded three-axis point seed when no box seed applies.
 mod seed_float;
 /// EC-1: identity-keyed, role-aware arc endpoint ownership (the slit fix).

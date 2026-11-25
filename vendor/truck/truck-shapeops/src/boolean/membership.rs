@@ -996,25 +996,62 @@ mod stats {
     }
 }
 
-/// M1: whether `p` is inside `leaf`. `None` when `p` lies within the
-/// boundary band of the leaf's true surface (inside some face's trim), when a
-/// face has no exact shape, or when no two ray directions agree.
-pub(crate) fn point_in_leaf(p: Point, leaf: &LeafSolid) -> Option<bool> {
+/// M1's answer with its evidence (incidence authority plan, P3 grade).
+/// Every decision here is FloatDecided at best: the crossings come from a
+/// Newton solve on the exact surface, started from every chart cell the ray
+/// passes, which is complete in practice but not proven.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Membership {
+    /// Inside: `agreeing` directions of the parity vote said so (2 or 3).
+    Inside { agreeing: u8 },
+    /// Outside: by the leaf box (`agreeing` = 0) or by the parity vote.
+    Outside { agreeing: u8 },
+    /// Within the boundary band of the leaf's true surface, inside a trim.
+    Boundary,
+    /// No decision: a face has no exact shape, or the directions split.
+    Unresolved(Unresolved),
+}
+
+/// Why M1 could not decide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unresolved {
+    /// A face of the leaf has no exact shape (no region).
+    NoShape,
+    /// No two directions decided and agreed.
+    SplitVote,
+}
+
+impl Membership {
+    /// The inside/outside bit, `None` on the boundary or unresolved.
+    pub(crate) fn inside(self) -> Option<bool> {
+        match self {
+            Membership::Inside { .. } => Some(true),
+            Membership::Outside { .. } => Some(false),
+            Membership::Boundary | Membership::Unresolved(_) => None,
+        }
+    }
+}
+
+/// M1 with its evidence: whether `p` is inside `leaf`.
+pub(crate) fn classify_point(p: Point, leaf: &LeafSolid) -> Membership {
     stats::bump(&stats::IN_LEAF, 1);
     let regions = regions(leaf);
     let band = BOUNDARY_BAND * regions.extent.max(1.0);
     if !regions.near(p, band) {
-        return Some(false);
+        return Membership::Outside { agreeing: 0 };
     }
     for region in &regions.faces {
-        let region = region.as_ref()?;
+        let Some(region) = region.as_ref() else {
+            super::witness::event("r4.membership", "unresolved_no_shape"); // @witness(r4.membership.unresolved_no_shape)
+            return Membership::Unresolved(Unresolved::NoShape);
+        };
         if !region.near(p, band) {
             continue;
         }
         if let Some(projection) = region.project(p) {
             if projection.gap <= band && projection.in_trim {
                 super::witness::event("r4.membership", "authority_on_boundary"); // @witness(r4.membership)
-                return None;
+                return Membership::Boundary;
             }
         }
     }
@@ -1032,16 +1069,45 @@ pub(crate) fn point_in_leaf(p: Point, leaf: &LeafSolid) -> Option<bool> {
             votes.push(inside);
         }
         if votes.len() == 2 && votes[0] == votes[1] {
-            return Some(votes[0]);
+            return if votes[0] {
+                Membership::Inside { agreeing: 2 }
+            } else {
+                Membership::Outside { agreeing: 2 }
+            };
         }
     }
-    let answer = match votes.as_slice() {
-        [a, b, c] if a == b || a == c => Some(*a),
-        [_, b, c] if b == c => Some(*b),
+    let decided = match votes.as_slice() {
+        [a, b, c] if a == b || a == c => Some((*a, if b == c { 3 } else { 2 })),
+        [_, b, c] if b == c => Some((*b, 2)),
         _ => None,
     };
-    super::witness::event_if("r4.membership", "authority_split_vote", answer.is_none()); // @witness(r4.membership)
-    answer
+    super::witness::event_if("r4.membership", "authority_split_vote", decided.is_none()); // @witness(r4.membership)
+    match decided {
+        Some((true, n)) => Membership::Inside { agreeing: n },
+        Some((false, n)) => Membership::Outside { agreeing: n },
+        None => Membership::Unresolved(Unresolved::SplitVote),
+    }
+}
+
+/// M1 as a bit: whether `p` is inside `leaf`. `None` when `p` lies within
+/// the boundary band of the leaf's true surface, when a face has no exact
+/// shape, or when no two ray directions agree ([`classify_point`] says
+/// which).
+pub(crate) fn point_in_leaf(p: Point, leaf: &LeafSolid) -> Option<bool> {
+    let answer = classify_point(p, leaf);
+    // grade evidence: decisions the first two directions did not settle
+    if let Membership::Inside { agreeing } | Membership::Outside { agreeing } = answer {
+        super::witness::event_if("r4.membership", "decided_by_third_direction", agreeing == 3);
+        // @witness(r4.membership.decided_by_third_direction)
+    }
+    if let Membership::Unresolved(why) = answer {
+        super::witness::event_if(
+            "r4.membership",
+            "unresolved_split_vote",
+            why == Unresolved::SplitVote,
+        ); // @witness(r4.membership.unresolved_split_vote)
+    }
+    answer.inside()
 }
 
 /// M2: the other leaves the fragment sample `sample` (on face `face` of leaf
@@ -1200,35 +1266,31 @@ fn surface_index(leaves: &[LeafSolid]) -> Rc<SurfaceIndex> {
     built
 }
 
-thread_local! {
-    static CO_SURFACE: RefCell<HashMap<u64, Rc<BTreeSet<((usize, u32), (usize, u32))>>>> = RefCell::new(HashMap::new());
-}
-
-/// The certified co-surface face pairs of `leaves` (cached per leaf set).
-pub(crate) fn co_surface_pairs(leaves: &[LeafSolid]) -> Rc<BTreeSet<((usize, u32), (usize, u32))>> {
-    // P5 is opt-in (LOOK_P5=1) until gridshell caps_subtract / three_leaves
-    // pass with it: with it on they still refuse (167-221 unpaired cells), and
-    // cylinders are common in the corpus, so the default stays as before P5.
-    if std::env::var_os("LOOK_P5").is_none() {
-        return Rc::new(BTreeSet::new());
+/// The certified co-surface face pairs of `leaves`, computed once per leaf
+/// set for the whole process and shared by every worker thread (carrier
+/// detection over every face is too costly to repeat per thread).
+pub(crate) fn co_surface_pairs(
+    leaves: &[LeafSolid],
+) -> std::sync::Arc<BTreeSet<((usize, u32), (usize, u32))>> {
+    super::witness::event("ran", "co_surface_pairs"); // @witness(ran.co_surface_pairs)
+    type Pairs = std::sync::Arc<BTreeSet<((usize, u32), (usize, u32))>>;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, Pairs>>> =
+        std::sync::OnceLock::new();
+    if std::env::var_os("LOOK_NO_P5").is_some() {
+        return std::sync::Arc::new(BTreeSet::new());
     }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    leaves.len().hash(&mut h);
-    for leaf in leaves {
-        fingerprint(leaf).hash(&mut h);
-    }
-    let key = h.finish();
-    if let Some(found) = CO_SURFACE.with(|c| c.borrow().get(&key).cloned()) {
+    let key = leaf_set_key(leaves);
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Some(found) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
         return found;
     }
-    let built = Rc::new(super::carrier::same_carrier_pairs(leaves));
-    CO_SURFACE.with(|c| {
-        let mut c = c.borrow_mut();
+    let built: Pairs = std::sync::Arc::new(super::carrier::same_carrier_pairs(leaves));
+    if let Ok(mut c) = cache.lock() {
         if c.len() >= 16 {
             c.clear();
         }
         c.insert(key, built.clone());
-    });
+    }
     built
 }
 
@@ -1239,6 +1301,20 @@ mod tests {
 
     fn cube(lo: Point, hi: Point) -> LeafSolid {
         LeafSolid::from_boundary(0, box_boundary(lo, hi))
+    }
+
+    #[test]
+    fn classify_point_names_its_evidence() {
+        let leaf = cube([0.0; 3], [1.0; 3]);
+        assert_eq!(
+            classify_point([0.3, 0.4, 0.6], &leaf),
+            Membership::Inside { agreeing: 2 }
+        );
+        assert_eq!(
+            classify_point([5.0, 5.0, 5.0], &leaf),
+            Membership::Outside { agreeing: 0 }
+        );
+        assert_eq!(classify_point([0.5, 0.5, 1.0], &leaf), Membership::Boundary);
     }
 
     #[test]

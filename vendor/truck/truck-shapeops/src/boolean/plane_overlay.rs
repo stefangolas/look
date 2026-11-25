@@ -507,14 +507,26 @@ fn build_group(
         .iter()
         .map(|region| region.sides.len())
         .sum::<usize>();
+    // The group's "same point" is the identity band at the group's
+    // largest model coordinate (bounded by |origin| + the frame radius), not
+    // an absolute 1e-6, so the overlay and the table measure alike.
+    let band = {
+        let radius = regions
+            .iter()
+            .flat_map(|region| region.sides.iter())
+            .flat_map(|side| [side.a, side.b])
+            .fold(0.0f64, |m, p| m.max(p[0].hypot(p[1])));
+        let reach = origin.iter().fold(0.0f64, |m, x| m.max(x.abs())) + radius;
+        super::incidence::same_point(&[[reach, 0.0, 0.0]])
+    };
     let mut events = Vec::new();
     if refused.is_none() {
-        resolve_events(&mut regions, &mut events, stats);
+        resolve_events(&mut regions, &mut events, stats, band);
     } else {
         stats.refused_groups += 1;
     }
     let (classes, coincident_pairs, coincident_disagree) = if refused.is_none() {
-        resolve_names(&mut regions, stats, vertex_ids)
+        resolve_names(&mut regions, stats, vertex_ids, band)
     } else {
         (Vec::new(), 0, 0)
     };
@@ -639,7 +651,7 @@ pub(super) fn side_is_straight(
             + (point[1] - expect[1]).powi(2)
             + (point[2] - expect[2]).powi(2))
         .sqrt();
-        if gap > SAME_POINT {
+        if gap > super::incidence::same_point(&[pa, pb]) {
             if std::env::var_os("LOOK_OVERLAY_TRACE").is_some() {
                 eprintln!(
                     "OVERLAYSPAN curved face={key:?} side=({lo},{hi}) degrees={:?} \
@@ -900,7 +912,7 @@ pub(crate) fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
 }
 
 /// Cross-leaf events and the one subdivision per support.
-fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut Stats) {
+fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut Stats, band: f64) {
     // (region index, side index) -> breaks to insert
     let mut inserts: BTreeMap<(usize, usize), Vec<Break>> = BTreeMap::new();
     // (region, side, end) -> shared endpoint name override
@@ -917,6 +929,7 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
                         regions[a_region].sides[a_side].b,
                         regions[b_region].sides[b_side].a,
                         regions[b_region].sides[b_side].b,
+                        band,
                     ) {
                         continue;
                     }
@@ -930,6 +943,7 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
                         &mut inserts,
                         &mut endpoint_names,
                         stats,
+                        band,
                     );
                 }
             }
@@ -966,6 +980,8 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
                     if (last.t - item.t).abs() <= 1.0e-12 {
                         if last.name != item.name {
                             stats.name_conflicts += 1;
+                            super::witness::event("check", "overlay_name_two_places");
+                            // @witness(check.overlay_name_two_places)
                         }
                         last.name = last.name.min(item.name);
                         continue;
@@ -979,11 +995,11 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
 }
 
 /// Whether two side boxes overlap (with the rounding pad).
-fn boxes_overlap(a0: [f64; 2], a1: [f64; 2], b0: [f64; 2], b1: [f64; 2]) -> bool {
-    let (ax0, ax1) = (a0[0].min(a1[0]) - SAME_POINT, a0[0].max(a1[0]) + SAME_POINT);
-    let (ay0, ay1) = (a0[1].min(a1[1]) - SAME_POINT, a0[1].max(a1[1]) + SAME_POINT);
-    let (bx0, bx1) = (b0[0].min(b1[0]) - SAME_POINT, b0[0].max(b1[0]) + SAME_POINT);
-    let (by0, by1) = (b0[1].min(b1[1]) - SAME_POINT, b0[1].max(b1[1]) + SAME_POINT);
+fn boxes_overlap(a0: [f64; 2], a1: [f64; 2], b0: [f64; 2], b1: [f64; 2], band: f64) -> bool {
+    let (ax0, ax1) = (a0[0].min(a1[0]) - band, a0[0].max(a1[0]) + band);
+    let (ay0, ay1) = (a0[1].min(a1[1]) - band, a0[1].max(a1[1]) + band);
+    let (bx0, bx1) = (b0[0].min(b1[0]) - band, b0[0].max(b1[0]) + band);
+    let (by0, by1) = (b0[1].min(b1[1]) - band, b0[1].max(b1[1]) + band);
     ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1
 }
 
@@ -998,6 +1014,7 @@ fn classify_pair(
     inserts: &mut BTreeMap<(usize, usize), Vec<Break>>,
     endpoint_names: &mut BTreeMap<(usize, usize, usize), Name>,
     stats: &mut Stats,
+    band: f64,
 ) {
     let a = &regions[a_region].sides[a_side];
     let b = &regions[b_region].sides[b_side];
@@ -1090,7 +1107,7 @@ fn classify_pair(
     }
     // Parallel: a collinear stretch is an overlap (and its ends are splits).
     // The distance from B's start to A's line is cross(w, r) / |r|.
-    if cross(w, r).abs() > SAME_POINT * r2.sqrt() + 1.0e-12 {
+    if cross(w, r).abs() > band * r2.sqrt() + 1.0e-12 {
         return;
     }
     let project_a =
@@ -1177,6 +1194,7 @@ fn resolve_names(
     regions: &mut [Region],
     stats: &mut Stats,
     vertex_ids: Option<&BTreeMap<(usize, usize), u64>>,
+    band: f64,
 ) -> (Vec<Class>, usize, usize) {
     // Distinct names with one point each (the point on the side at the
     // break's parameter; a name recorded at two far points is a defect).
@@ -1195,8 +1213,10 @@ fn resolve_names(
                     Some(first) => {
                         let gap =
                             ((first[0] - point[0]).powi(2) + (first[1] - point[1]).powi(2)).sqrt();
-                        if gap > SAME_POINT {
+                        if gap > band {
                             stats.name_conflicts += 1;
+                            super::witness::event("check", "overlay_name_two_places");
+                            // @witness(check.overlay_name_two_places)
                         }
                     }
                 }
@@ -1214,6 +1234,12 @@ fn resolve_names(
                     .unwrap_or(((*leaf as u64) << 32) | *vertex as u64),
                 Name::Crossing { .. } | Name::Sample { .. } => crossing_id(*name),
             };
+            if super::provenance::on() {
+                let (named, at) = (*name, points.get(name).copied());
+                super::provenance::note(id, || {
+                    format!("plane overlay: named {named:?} at plane point {at:?}")
+                });
+            }
             by_id.entry(id).or_default().push(*name);
         }
     } else {
@@ -1231,7 +1257,7 @@ fn resolve_names(
             .enumerate()
             .filter_map(|(index, name)| matches!(name, Name::Vertex { .. }).then_some(index))
             .collect();
-        let cell = SAME_POINT.max(1.0e-9);
+        let cell = band.max(1.0e-9);
         let mut grid: BTreeMap<[i64; 2], Vec<usize>> = BTreeMap::new();
         for &index in &vertices {
             let point = points[&names[index]];
@@ -1272,7 +1298,7 @@ fn resolve_names(
                             let q = points[&names[other]];
                             ((point[0] - q[0]).powi(2) + (point[1] - q[1]).powi(2)).sqrt()
                         };
-                        if gap <= SAME_POINT {
+                        if gap <= band {
                             let (left, right) =
                                 (root(&mut parent, index), root(&mut parent, other));
                             if left != right {
@@ -1376,9 +1402,8 @@ fn resolve_names(
     stats.classes += classes.len();
     // Outline agreement: coincident sides of different leaves carry the same
     // class sequence along the segment (either traversal).
-    let same = |p: [f64; 2], q: [f64; 2]| {
-        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt() <= SAME_POINT
-    };
+    let same =
+        |p: [f64; 2], q: [f64; 2]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt() <= band;
     let mut pairs = 0usize;
     let mut disagree = 0usize;
     for a_region in 0..regions.len() {

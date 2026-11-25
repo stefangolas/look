@@ -28,7 +28,11 @@ use super::plane_overlay::{self, Name};
 type Face = (usize, u32);
 type Edge = (usize, usize, usize);
 type Point = [f64; 3];
-const ON: f64 = plane_overlay::SAME_POINT;
+/// "On" (one point) in the consumer: the identity band at the points
+/// compared (W2; `LOOK_NO_W2=1`: the overlay's absolute 1e-6).
+fn on(points: &[Point]) -> f64 {
+    super::incidence::same_point(points)
+}
 /// The graded join band for a trace endpoint adopting a seed identity on the
 /// same authored support. This is the existing overlay seed-join band; it is
 /// reused, not widened.
@@ -64,7 +68,7 @@ pub(super) struct Plan {
 
 /// One face's parameter realization of an event, with its model residual.
 /// Identity and realization stay separate: two faces may realize one identity
-/// within `ON` each, so their mutual discrepancy can reach `2 * ON`.
+/// within `on` each, so their mutual discrepancy can reach twice the band.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct EndpointRealization {
     pub(super) uv: [f64; 2],
@@ -155,7 +159,7 @@ impl Plan {
     pub(super) fn crossing_at(&self, point: Point) -> Option<(u64, Point)> {
         let mut found = None;
         for &(id, event) in &self.crossings {
-            if gap(event, point) > ON {
+            if gap(event, point) > on(&[event, point]) {
                 continue;
             }
             if found.is_some_and(|(other, _)| other != id) {
@@ -225,20 +229,22 @@ impl Plan {
             if super::diag::face("LOOK_ENDPOINT_TRACE", face.0, face.1) {
                 let near: Vec<String> = nodes
                     .iter()
-                    .filter(|(_, event)| gap(*event, point) <= ON)
+                    .filter(|(_, event)| gap(*event, point) <= on(&[*event, point]))
                     .map(|(id, event)| format!("{id:#x}@{event:.9?} d={:.3e}", gap(*event, point)))
                     .collect();
                 eprintln!("ENDPOINT_TRACE face={face:?} uv={uv:?} edge={edge:?} near={near:?}");
             }
             for &(id, event) in nodes {
-                if id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE || gap(event, point) > ON {
+                if id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE
+                    || gap(event, point) > on(&[event, point])
+                {
                     continue;
                 }
                 match claims.get(&id) {
                     None => {
                         claims.insert(id, event);
                     }
-                    Some(&existing) if gap(existing, event) > ON => {
+                    Some(&existing) if gap(existing, event) > on(&[existing, event]) => {
                         return SupportLookup::Ambiguous;
                     }
                     Some(_) => {}
@@ -282,9 +288,14 @@ impl Plan {
         if trim.polygon.len() < 3 {
             return None;
         }
-        let realized =
-            super::realization::project_and_validate(surface, &trim.polygon, point, hint, ON)
-                .ok()?;
+        let realized = super::realization::project_and_validate(
+            surface,
+            &trim.polygon,
+            point,
+            hint,
+            on(&[point]),
+        )
+        .ok()?;
         Some(EndpointRealization {
             uv: realized.uv,
             residual: realized.residual,
@@ -315,7 +326,7 @@ impl Plan {
             let point = [image.x, image.y, image.z];
             let claim =
                 |claims: &mut BTreeMap<u64, Point>, id: u64, event: Point| match claims.get(&id) {
-                    Some(&existing) if gap(existing, event) > ON => false,
+                    Some(&existing) if gap(existing, event) > on(&[existing, event]) => false,
                     _ => {
                         claims.entry(id).or_insert(event);
                         true
@@ -442,7 +453,10 @@ impl Plan {
                     .any(|n| matches!(n, Name::Crossing { .. } | Name::Sample { .. }))
                 {
                     let p = lift(class.point);
-                    if !points.iter().any(|node| gap(node.point, p) <= ON) {
+                    if !points
+                        .iter()
+                        .any(|node| gap(node.point, p) <= on(&[node.point, p]))
+                    {
                         points.push(Node {
                             id: class.id,
                             point: p,
@@ -502,7 +516,10 @@ impl Plan {
                         }
                         let p = [side.a[0] + t * r[0], side.a[1] + t * r[1]];
                         let model = lift(p);
-                        if points.iter().any(|node| gap(node.point, model) <= ON) {
+                        if points
+                            .iter()
+                            .any(|node| gap(node.point, model) <= on(&[node.point, model]))
+                        {
                             continue;
                         }
                         let id = plane_overlay::crossing_id(Name::Crossing {
@@ -533,7 +550,7 @@ impl Plan {
                 let seeds: BTreeSet<_> = table
                     .models
                     .iter()
-                    .filter(|(_, p)| gap(**p, node.point) <= ON)
+                    .filter(|(_, p)| gap(**p, node.point) <= on(&[**p, node.point]))
                     .map(|(seed, _)| table.ids[seed])
                     .collect();
                 if seeds.len() == 1 {
@@ -710,9 +727,9 @@ impl Plan {
                     if let Some(curve) = &curve {
                         let projection = curve.project(point);
                         let admit = if curved {
-                            ON + plane_overlay::CURVE_TOL
+                            on(&[point]) + plane_overlay::CURVE_TOL
                         } else {
-                            ON
+                            on(&[point])
                         };
                         if projection.gap > admit {
                             continue;
@@ -729,7 +746,7 @@ impl Plan {
                             projection.point
                         };
                         super::witness::event("cover", "overlay_curved_exact"); // @witness(cover.overlay_curved_exact)
-                        if gap(on_curve, point) > ON {
+                        if gap(on_curve, point) > on(&[on_curve, point]) {
                             moved.insert(id, on_curve);
                         }
                         list.push((t, id, on_curve));
@@ -760,7 +777,7 @@ impl Plan {
                             }
                         }
                         // Pieces are chords within CURVE_TOL of the curve.
-                        if best.0 > ON + plane_overlay::CURVE_TOL {
+                        if best.0 > on(&[point]) + plane_overlay::CURVE_TOL {
                             continue;
                         }
                         best.1
@@ -768,7 +785,7 @@ impl Plan {
                         let ap = [point[0] - a[0], point[1] - a[1], point[2] - a[2]];
                         let t = (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / length;
                         let foot = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
-                        if gap(foot, point) > ON {
+                        if gap(foot, point) > on(&[foot, point]) {
                             continue;
                         }
                         t
@@ -882,7 +899,7 @@ impl Plan {
                 continue;
             }
             match crossing_points.get(&node.id) {
-                Some(&existing) if gap(existing, node.point) > ON => {
+                Some(&existing) if gap(existing, node.point) > on(&[existing, node.point]) => {
                     conflicted.insert(node.id);
                 }
                 _ => {
@@ -916,7 +933,7 @@ impl Plan {
             .nodes
             .get(&host)?
             .iter()
-            .filter(|n| gap(n.point, point) <= ON)
+            .filter(|n| gap(n.point, point) <= on(&[n.point, point]))
             .collect();
         let first = *matches.first()?;
         if matches.iter().any(|n| n.id != first.id) {
@@ -947,7 +964,7 @@ impl Plan {
                     continue;
                 }
                 let foot = std::array::from_fn(|i| start.2[i] + t * d[i]);
-                if gap(foot, node.point) <= ON {
+                if gap(foot, node.point) <= on(&[foot, node.point]) {
                     if let Some(uv) = self.chart_uv(owned, leaves, host, node.id, node.point) {
                         nodes.push((t, (node.id, uv, node.point)));
                     }

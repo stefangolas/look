@@ -299,6 +299,13 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
             unpaired.push((leaf, a, b, members.len()));
         }
     }
+    for (leaf, a, b, count) in &unpaired {
+        super::dlog::record("R3", "unpaired_cell")
+            .outcome("refusal")
+            .ids(&[*a, *b])
+            .text(|| format!("leaf {leaf}, uses {count}"))
+            .emit();
+    }
     if !unpaired.is_empty() && std::env::var_os("LOOK_UNPAIRED_TRACE").is_some() {
         // Unpaired 1-cells grouped by the source face of each member fragment.
         let mut by_face: BTreeMap<(usize, u32), usize> = BTreeMap::new();
@@ -442,6 +449,18 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
             eprintln!(
                 "UNPAIRED cell leaf={leaf} a={a:#x} b={b:#x} uses={count} members={members:?}"
             );
+            if super::provenance::on() {
+                eprintln!(
+                    "  PROV {a:#x} ({}): {}",
+                    super::provenance::name(*a),
+                    super::provenance::line(*a)
+                );
+                eprintln!(
+                    "  PROV {b:#x} ({}): {}",
+                    super::provenance::name(*b),
+                    super::provenance::line(*b)
+                );
+            }
         }
     }
     if !unpaired.is_empty() {

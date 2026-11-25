@@ -1,4 +1,5 @@
-#![allow(dead_code)] // P5: Group::chart/lift and face_carrier serve the chart overlay (step 2); remove then.
+#![allow(dead_code)]
+// groups()/Group::chart/lift: the co-surface chart overlay, kept for curved-on-curved imprint; the default path uses same_carrier_pairs.
 //! P5 (incidence authority plan, section 5): the exact carrier of each face,
 //! read from the authored net R1 produced, and the co-surface groups it
 //! implies. Two faces of different leaves on one carrier are coincident by
@@ -53,12 +54,18 @@ fn unit(a: P) -> Option<P> {
 }
 
 /// The exact carrier of one face.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Carrier {
     /// A right circular cylinder: unit axis direction (sign canonical: its
     /// largest-magnitude component positive), the axis point nearest the
     /// origin, the radius.
     Cylinder { axis: P, foot: P, radius: f64 },
+    /// A general translational band: the extrusion along unit `axis` (sign
+    /// canonical) of a profile, stored projected onto the plane through the
+    /// origin normal to the axis (control points with weights, in order).
+    /// Two bands are one surface when the axes and projected profiles are
+    /// equal (identical sections; a sub-span of the profile is not matched).
+    Translational { axis: P, profile: Vec<(P, f64)> },
 }
 
 impl Carrier {
@@ -77,6 +84,24 @@ impl Carrier {
                     && norm(sub(*foot, *foot2)) <= SAME * extent
                     && (radius - radius2).abs() <= SAME * extent
             }
+            (
+                Carrier::Translational { axis, profile },
+                Carrier::Translational {
+                    axis: axis2,
+                    profile: profile2,
+                },
+            ) => {
+                let matches = |a: &mut dyn Iterator<Item = &(P, f64)>| {
+                    profile.len() == profile2.len()
+                        && a.zip(profile2.iter()).all(|((p, w), (q, w2))| {
+                            norm(sub(*p, *q)) <= SAME * extent
+                                && (w - w2).abs() <= 1.0e-12 * w.abs().max(1.0)
+                        })
+                };
+                norm(cross(*axis, *axis2)) <= SAME
+                    && (matches(&mut profile.iter()) || matches(&mut profile.iter().rev()))
+            }
+            _ => false,
         }
     }
 }
@@ -151,14 +176,27 @@ pub(super) fn face_carrier(leaf: &LeafSolid, face: u32, extent: f64) -> Option<C
             [p.x, p.y, p.z]
         })
         .collect();
-    let (centre, radius, normal) = circle3(samples[0], samples[4], samples[8])?;
-    if !(radius > band) || norm(cross(normal, axis)) > SAME {
-        return None;
-    }
-    if samples.iter().any(|q| {
-        (norm(sub(*q, centre)) - radius).abs() > band || dot(sub(*q, centre), axis).abs() > band
-    }) {
-        return None;
+    let translational = || {
+        let profile: Vec<(P, f64)> = (0..cu)
+            .map(|i| {
+                (
+                    sub(points[i], scale(axis, dot(points[i], axis))),
+                    weights[i],
+                )
+            })
+            .collect();
+        Some(Carrier::Translational { axis, profile })
+    };
+    let Some((centre, radius, normal)) = circle3(samples[0], samples[4], samples[8]) else {
+        return translational();
+    };
+    if !(radius > band)
+        || norm(cross(normal, axis)) > SAME
+        || samples.iter().any(|q| {
+            (norm(sub(*q, centre)) - radius).abs() > band || dot(sub(*q, centre), axis).abs() > band
+        })
+    {
+        return translational();
     }
     let foot = sub(centre, scale(axis, dot(centre, axis)));
     Some(Carrier::Cylinder { axis, foot, radius })
@@ -181,7 +219,9 @@ impl Group {
     /// The chart coordinates of a model point: (axial distance along the
     /// axis from the foot, arc length from the seam, in [0, 2 pi r)).
     pub(super) fn chart(&self, p: P) -> [f64; 2] {
-        let Carrier::Cylinder { axis, foot, radius } = self.carrier;
+        let Carrier::Cylinder { axis, foot, radius } = self.carrier.clone() else {
+            return [f64::NAN; 2]; // groups are cylinders only
+        };
         let d = sub(p, foot);
         let s = dot(d, axis);
         let radial = sub(d, scale(axis, s));
@@ -192,7 +232,9 @@ impl Group {
 
     /// The model point of chart coordinates (the inverse of [`Group::chart`]).
     pub(super) fn lift(&self, c: [f64; 2]) -> P {
-        let Carrier::Cylinder { axis, foot, radius } = self.carrier;
+        let Carrier::Cylinder { axis, foot, radius } = self.carrier.clone() else {
+            return [f64::NAN; 3]; // groups are cylinders only
+        };
         let angle = self.seam + c[1] / radius;
         let other = cross(axis, self.reference);
         let radial = add(
@@ -219,7 +261,9 @@ struct Span {
 }
 
 fn face_span(leaf: &LeafSolid, face: u32, carrier: &Carrier, reference: P) -> Option<Span> {
-    let Carrier::Cylinder { axis, foot, .. } = *carrier;
+    let Carrier::Cylinder { axis, foot, .. } = carrier.clone() else {
+        return None;
+    };
     let net = leaf.boundary().faces().get(face as usize)?.net()?;
     let surface = super::float_cover::net_surface(net).ok()?;
     let (u0, u1) = (*net.knots_u().first()?, *net.knots_u().last()?);
@@ -305,7 +349,9 @@ pub(super) fn groups(leaves: &[LeafSolid]) -> Vec<Group> {
         if leaves_in.len() < 2 {
             continue;
         }
-        let Carrier::Cylinder { axis, radius, .. } = carrier;
+        let Carrier::Cylinder { axis, radius, .. } = carrier.clone() else {
+            continue; // the chart overlay is cylinder-only
+        };
         // a fixed reference direction normal to the axis
         let seed = if axis[0].abs() < 0.9 {
             [1.0, 0.0, 0.0]
@@ -401,7 +447,7 @@ pub(super) fn groups(leaves: &[LeafSolid]) -> Vec<Group> {
             };
             super::witness::event("carrier", "co_surface_group"); // @witness(carrier.co_surface_group)
             out.push(Group {
-                carrier,
+                carrier: carrier.clone(),
                 reference,
                 seam,
                 faces: members.iter().map(|i| faces[*i]).collect(),
@@ -418,19 +464,35 @@ pub(super) fn groups(leaves: &[LeafSolid]) -> Vec<Group> {
 /// a traced pair it laid garbage arcs on both borders). Which of them are
 /// actually coincident at a point is membership's trim check, not this list.
 pub(super) fn same_carrier_pairs(leaves: &[LeafSolid]) -> BTreeSet<(FaceKey, FaceKey)> {
+    super::witness::event("ran", "same_carrier_pairs"); // @witness(ran.same_carrier_pairs)
     let extent = super::support_audit::model_extent(leaves);
-    let mut classes: Vec<(Carrier, Vec<FaceKey>)> = Vec::new();
+    // a coarse bucket key (rounded axis, kind, profile length) keeps the class
+    // search near linear; equality inside a bucket is Carrier::same, exact to
+    // the recipe's rounding (a carrier on a rounding boundary of the key can
+    // land in two buckets and is then not matched: never a false match)
+    let bucket = |c: &Carrier| -> (i64, i64, i64, u8, usize) {
+        let (axis, kind, n) = match c {
+            Carrier::Cylinder { axis, .. } => (*axis, 0u8, 0usize),
+            Carrier::Translational { axis, profile } => (*axis, 1u8, profile.len()),
+        };
+        let r = |x: f64| (x * 1.0e4).round() as i64;
+        (r(axis[0]), r(axis[1]), r(axis[2]), kind, n)
+    };
+    let mut buckets: BTreeMap<(i64, i64, i64, u8, usize), Vec<(Carrier, Vec<FaceKey>)>> =
+        BTreeMap::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for face in 0..leaf.boundary().faces().len() as u32 {
             let Some(carrier) = face_carrier(leaf, face, extent) else {
                 continue;
             };
+            let classes = buckets.entry(bucket(&carrier)).or_default();
             match classes.iter_mut().find(|(c, _)| c.same(&carrier, extent)) {
                 Some((_, faces)) => faces.push((leaf_index, face)),
                 None => classes.push((carrier, vec![(leaf_index, face)])),
             }
         }
     }
+    let classes: Vec<(Carrier, Vec<FaceKey>)> = buckets.into_values().flatten().collect();
     let mut out = BTreeSet::new();
     for (_, faces) in &classes {
         for (i, a) in faces.iter().enumerate() {

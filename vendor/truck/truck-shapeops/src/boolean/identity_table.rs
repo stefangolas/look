@@ -67,6 +67,13 @@ pub(super) struct IdentityTable {
     /// named point strictly inside it, one name per point. Built after the
     /// overlay's aliases, so it carries the final seed names.
     pub(super) edge_lists: super::incidence::EdgeLists,
+    /// The certified seed classes, before any resolution-aware contraction
+    /// (`ids` holds the resolved names every consumer reads).
+    pub(super) certified_ids: BTreeMap<SeedId, u64>,
+    /// Traced arcs a contraction removed (both copies).
+    pub(super) dropped_arcs: std::collections::BTreeSet<usize>,
+    /// The committed contractions, with their bounds.
+    pub(super) contractions: Vec<super::resolution::Contraction>,
 }
 
 /// One shared stretch on one face (see `IdentityTable::shared_edges`).
@@ -115,6 +122,49 @@ impl IdentityTable {
             &distinct_arc_ends(&trace.seeds, &trace.arcs),
         );
         lap("seeds");
+        super::provenance::clear();
+        if super::provenance::on() {
+            // each class: its seeds (edge, other face) and their spread
+            let mut by_id: BTreeMap<u64, Vec<&super::float_trace::EdgeFaceSeed>> = BTreeMap::new();
+            for seed in &trace.seeds {
+                if let Some(id) = ids.get(&seed.id) {
+                    by_id.entry(*id).or_default().push(seed);
+                }
+            }
+            for (id, list) in &by_id {
+                let spread = list
+                    .iter()
+                    .flat_map(|a| {
+                        list.iter().map(move |b| {
+                            ((a.model[0] - b.model[0]).powi(2)
+                                + (a.model[1] - b.model[1]).powi(2)
+                                + (a.model[2] - b.model[2]).powi(2))
+                            .sqrt()
+                        })
+                    })
+                    .fold(0.0f64, f64::max);
+                let edges: Vec<String> = list
+                    .iter()
+                    .map(|s| {
+                        format!(
+                            "{}:{}-{}x{}:{}",
+                            s.id.edge_leaf,
+                            s.id.edge_lo,
+                            s.id.edge_hi,
+                            s.id.other_leaf,
+                            s.id.other_face
+                        )
+                    })
+                    .collect();
+                super::provenance::note(*id, || {
+                    format!(
+                        "seed class of {} [{}] spread {spread:.3e}",
+                        list.len(),
+                        edges.join(",")
+                    )
+                });
+            }
+        }
         let (vertex_ids, vertex_points) = authored_vertex_classes(leaves);
         lap("vertex_classes");
         let vertex_grades = authored_vertex_grades(leaves, &vertex_ids, &vertex_points);
@@ -131,8 +181,46 @@ impl IdentityTable {
             shared_edges: BTreeMap::new(),
             incidence: std::sync::Arc::new(super::incidence::Incidence::build(leaves)),
             edge_lists: super::incidence::EdgeLists::default(),
+            certified_ids: BTreeMap::new(),
+            dropped_arcs: std::collections::BTreeSet::new(),
+            contractions: Vec::new(),
         };
         lap("incidence");
+        // Resolution-aware contraction: the certified classes stay as they
+        // are; contracted classes resolve to one name and point, and the arcs
+        // a contraction removes are dropped by every consumer.
+        let delta = super::resolution::resolution();
+        table.certified_ids = table.ids.clone();
+        let resolution = super::resolution::resolve(
+            trace,
+            &table.ids,
+            &table.models,
+            &table.vertex_ids,
+            &table.vertex_points,
+            &table.incidence,
+            delta,
+        );
+        for (seed, class) in table.ids.iter_mut() {
+            if let Some(&(resolved, point)) = resolution.class_map.get(class) {
+                *class = resolved;
+                table.models.insert(*seed, point);
+            }
+        }
+        eprintln!(
+            "RESOLUTION delta_mm={delta:e} certified_hash={:016x} contractions={} dropped_arcs={}",
+            super::resolution::certified_hash(&table.certified_ids),
+            resolution.log.len(),
+            resolution.dropped_arcs.len()
+        );
+        for c in &resolution.log {
+            eprintln!(
+                "CONTRACTION kind={} resolved={:#x} members={:x?} arcs={:?} bound={:.3e}",
+                c.kind, c.resolved, c.members, c.arcs, c.bound
+            );
+        }
+        table.dropped_arcs = resolution.dropped_arcs.clone();
+        table.contractions = resolution.log.clone();
+
         if super::plane_consume::overlay_on() {
             table.overlay = Some(super::plane_consume::Plan::build(leaves, &mut table));
         }
@@ -156,6 +244,26 @@ impl IdentityTable {
             stats,
         );
         lap("realizations");
+        // One decision "this seed is that vertex", read by the edge lists
+        // (a seed near an edge end is dropped only when it IS that end) and
+        // by the renames below.
+        let mut vertex_renames = seed_vertex_renames(
+            leaves,
+            &table.ids,
+            &table.models,
+            &table.vertex_ids,
+            &table.vertex_points,
+            Some(&table.incidence),
+        );
+        for (class, (vertex, point)) in &resolution.vertex_map {
+            if !vertex_renames.iter().any(|(c, _)| c == class) {
+                vertex_renames.push((*class, (*vertex, *point)));
+            }
+        }
+        let at_vertex: BTreeMap<u64, u64> = vertex_renames
+            .iter()
+            .map(|(class, (vertex, _))| (*class, *vertex))
+            .collect();
         table.edge_lists = super::incidence::EdgeLists::build(
             &table.incidence,
             leaves,
@@ -190,18 +298,18 @@ impl IdentityTable {
                 sampled
             },
             table.overlay.as_ref().map(|plan| plan.support_nodes()),
+            Some(&super::incidence::run_hints(&table.incidence, &trace.arcs)),
+            Some(&at_vertex),
         );
         // One name per point (P2, I3): a trace seed class at a shared authored
         // vertex is that vertex.
         lap("edge_lists");
-        let renames = seed_vertex_renames(
-            &table.ids,
-            &table.models,
-            &table.vertex_ids,
-            &table.vertex_points,
-        );
+        let renames = vertex_renames;
         super::witness::event_by("identity", "seed_at_vertex_renamed", renames.len() as u64); // @witness(identity.seed_at_vertex_renamed)
         table.edge_lists.add_renames(renames);
+        // Every rename is known: a refused chain's loser regains its point.
+        let restored = table.edge_lists.restore_refused();
+        super::witness::event_by("identity", "refused_rename_restored", restored as u64); // @witness(identity.refused_rename_restored)
         table
     }
 
@@ -332,11 +440,81 @@ fn compute_authored_vertex_classes(
 /// vertex's id and position. A seed within the band of two different vertex
 /// classes is ambiguous and keeps its name.
 fn seed_vertex_renames(
+    leaves: &[LeafSolid],
     ids: &BTreeMap<SeedId, u64>,
     models: &BTreeMap<SeedId, [f64; 3]>,
     vertex_ids: &BTreeMap<(usize, usize), u64>,
     vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
+    incidence: Option<&super::incidence::Incidence>,
 ) -> Vec<(u64, (u64, [f64; 3]))> {
+    // The references of each vertex class, and the seeds of each seed class:
+    // a seed class is a vertex when one of its seeds has a construction
+    // reason to be it (the vertex ends the seed's own edge, or is a corner of
+    // the face the seed was solved against), within the band; otherwise only
+    // on exact coincidence.
+    let mut keys_of: BTreeMap<u64, Vec<(usize, usize)>> = BTreeMap::new();
+    for (key, id) in vertex_ids {
+        keys_of.entry(*id).or_default().push(*key);
+    }
+    let mut seeds_of: BTreeMap<u64, Vec<SeedId>> = BTreeMap::new();
+    for (seed, id) in ids {
+        seeds_of.entry(*id).or_default().push(*seed);
+    }
+    let corner_of = |leaf: usize, face: u32, vertex: usize| {
+        leaves
+            .get(leaf)
+            .and_then(|solid| solid.boundary().faces().get(face as usize))
+            .is_some_and(|f| f.loop_().contains(&vertex))
+    };
+    // A construction reason names the entity the vertex must lie on for the
+    // root to be it: a root of edge E against face F, with the vertex ending
+    // E, is that vertex exactly when the vertex lies on F; with the vertex a
+    // corner of F, when it lies on E. Near is not on: a face passing a few
+    // micrometres from the vertex crosses each edge there at its own point.
+    // The certified predicate decides; undecided keeps the reason alone.
+    let lies_on = |decision: Option<super::enclosure::Decision>| match decision {
+        Some(super::enclosure::Decision::On { .. }) => true,
+        Some(super::enclosure::Decision::Off { .. }) => {
+            super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
+            false
+        }
+        _ => {
+            super::witness::event("identity", "seed_vertex_reason_unresolved"); // @witness(identity.seed_vertex_reason_unresolved)
+            true
+        }
+    };
+    let reason = |class: u64, vertex: u64, at: [f64; 3], exact: f64| {
+        let (Some(keys), Some(seeds)) = (keys_of.get(&vertex), seeds_of.get(&class)) else {
+            return false;
+        };
+        seeds.iter().any(|s| {
+            keys.iter().any(|&(leaf, v)| {
+                if leaf == s.edge_leaf && (v == s.edge_lo || v == s.edge_hi) {
+                    let Some(incidence) = incidence else {
+                        return true;
+                    };
+                    return lies_on(
+                        incidence
+                            .region((s.other_leaf, s.other_face))
+                            .and_then(|region| region.certified_on_surface(at, exact))
+                            .map(|(decision, _)| decision),
+                    );
+                }
+                if leaf == s.other_leaf && corner_of(leaf, s.other_face, v) {
+                    let Some(incidence) = incidence else {
+                        return true;
+                    };
+                    let own = super::incidence::EdgeKey::new(s.edge_leaf, s.edge_lo, s.edge_hi);
+                    return lies_on(
+                        incidence
+                            .edge(own)
+                            .map(|curve| curve.certified_on(at, exact)),
+                    );
+                }
+                false
+            })
+        })
+    };
     const CELL: f64 = 1.0e-3;
     let cell_of = |p: [f64; 3]| p.map(|x| (x / CELL).floor() as i64);
     let mut grid: BTreeMap<[i64; 3], Vec<(u64, [f64; 3])>> = BTreeMap::new();
@@ -359,6 +537,11 @@ fn seed_vertex_renames(
             continue;
         };
         let band = SAME_POINT * (1.0 + point.iter().fold(0.0f64, |m, x| m.max(x.abs())));
+        // A seed IS a shared vertex when its root lies at it (a root at its
+        // edge's end, or a foreign vertex on its edge); evaluation shows that as
+        // coincidence to rounding: exact, 1e-9 of scale. Within the band but not
+        // exact it is a second point. `LOOK_LEGACY_INCIDENCE=1`: the band.
+        let exact = band * 1.0e-3;
         let home = cell_of(point);
         // the search must reach the whole band: at |x| ~ 3600 the band is
         // 3.6e-3, three cells (corner m002: seed 0x8d 3.45e-3 from vertex
@@ -373,7 +556,24 @@ fn seed_vertex_renames(
                         .into_iter()
                         .flatten()
                     {
-                        if point_gap(point, q) <= band && !near.iter().any(|n| n.0 == vertex) {
+                        let gap = point_gap(point, q);
+                        let by_reason = gap <= band
+                            && gap > exact
+                            && !super::incidence::legacy()
+                            && reason(id, vertex, q, exact);
+                        let is_vertex =
+                            super::incidence::legacy() && gap <= band || gap <= exact || by_reason;
+                        if gap <= 4.0 * band && gap > exact {
+                            super::dlog::record("identity", "seed_vertex")
+                                .outcome(if is_vertex { "is_vertex" } else { "kept_apart" })
+                                .id(id)
+                                .id(vertex)
+                                .gap(gap, "band", band)
+                                .point(q)
+                                .text(|| format!("construction reason certified: {by_reason}"))
+                                .emit();
+                        }
+                        if is_vertex && !near.iter().any(|n| n.0 == vertex) {
                             near.push((vertex, q));
                         }
                     }
@@ -387,6 +587,21 @@ fn seed_vertex_renames(
         }
     }
     renames
+}
+
+/// Whether two authored vertices of different leaves are one vertex:
+/// exact coincidence (1e-9 of scale); vertices that share a construction
+/// (a common station plane, a mirror) coincide to rounding. The band under
+/// `LOOK_LEGACY_INCIDENCE=1` or `LOOK_NO_W2=1` (the latter its absolute
+/// 1e-6).
+fn vertex_coincide(points: &[[f64; 3]]) -> f64 {
+    if super::incidence::legacy()
+        || super::incidence::reconcile_off(super::incidence::Reconcile::W2)
+    {
+        super::incidence::same_point(points)
+    } else {
+        super::incidence::exact_at(points)
+    }
 }
 
 /// [`authored_vertex_classes`] with the union decision explicit (tests).
@@ -423,7 +638,9 @@ pub(super) fn authored_vertex_classes_with(
         }
         i
     }
-    let cell = SAME_POINT.max(1.0e-9);
+    // The vertex classes use the band (scale-relative), as every other
+    // identity decision of the table does; LOOK_NO_W2=1: absolute 1e-6.
+    let cell = super::incidence::same_point_cell(vertices.iter().map(|v| &v.2));
     let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
     for (index, (_, _, point)) in vertices.iter().enumerate() {
         let key = [
@@ -454,7 +671,7 @@ pub(super) fn authored_vertex_classes_with(
                             + (point[1] - q[1]).powi(2)
                             + (point[2] - q[2]).powi(2))
                         .sqrt();
-                        if gap <= SAME_POINT {
+                        if gap <= vertex_coincide(&[*point, q]) {
                             let (mut left, mut right) =
                                 (root(&mut parent, index), root(&mut parent, other));
                             if left != right {
@@ -465,7 +682,8 @@ pub(super) fn authored_vertex_classes_with(
                                 let compatible = members[left].iter().all(|&a| {
                                     members[right].iter().all(|&b| {
                                         vertices[a].0 != vertices[b].0
-                                            && point_gap(vertices[a].2, vertices[b].2) <= SAME_POINT
+                                            && point_gap(vertices[a].2, vertices[b].2)
+                                                <= vertex_coincide(&[vertices[a].2, vertices[b].2])
                                     })
                                 });
                                 if !compatible {
@@ -744,10 +962,15 @@ mod tests {
     fn vertex_classes_bound_the_whole_snap_not_only_neighbour_gaps() {
         // Each neighbouring pair is within the rounding band; the ends of
         // the three-leaf chain are not. Transitive union must not move the
-        // last vertex 1.5 * SAME_POINT to the first one's representative.
+        // last vertex 1.5 * SAME_POINT to the first one's representative at
+        // the origin, where the band is SAME_POINT. The band
+        // is scale-relative, SAME_POINT * (1 + |x|): at |x| = 1 it is twice
+        // that, and the whole 1.5 * SAME_POINT chain is one point there, so a
+        // vertex's movement is bounded by the band AT that vertex.
+        let band = SAME_POINT;
         let leaves: Vec<_> = (0..3)
             .map(|i| {
-                let x = i as f64 * 0.75 * SAME_POINT;
+                let x = i as f64 * 0.75 * band;
                 box_leaf(i, [x, 0.0, 0.0], [1.0 + x, 1.0, 1.0])
             })
             .collect();
@@ -757,23 +980,25 @@ mod tests {
                 let q = points[&(leaf, vertex)];
                 let gap =
                     ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
-                assert!(
-                    gap <= SAME_POINT,
-                    "class {:x} moves {gap}",
-                    ids[&(leaf, vertex)]
-                );
+                let local = SAME_POINT
+                    * (1.0 + p.iter().chain(q.iter()).fold(0.0f64, |m, x| m.max(x.abs())));
+                assert!(gap <= local, "class {:x} moves {gap}", ids[&(leaf, vertex)]);
             }
         }
         assert_ne!(ids[&(0, 0)], ids[&(2, 0)]);
         let grades = authored_vertex_grades(&leaves, &ids, &points);
-        assert_eq!(ids[&(0, 0)], ids[&(1, 0)]);
-        assert_eq!(
-            grades[&(0, 0)],
-            P2Grade::Snapped {
-                eta: 0.75 * SAME_POINT
-            }
-        );
-        assert_eq!(grades[&(0, 0)], grades[&(1, 0)]);
+        // Vertices of different leaves are one vertex only when they coincide
+        // exactly (1e-9 of scale). 0.75 * SAME_POINT apart is within the band
+        // but not exact: two vertices, each Certified as itself. Under
+        // `LOOK_LEGACY_INCIDENCE=1` the band merges leaves 0 and 1 instead.
+        if crate::boolean::incidence::legacy() {
+            assert_eq!(ids[&(0, 0)], ids[&(1, 0)]);
+            assert_eq!(grades[&(0, 0)], P2Grade::Snapped { eta: 0.75 * band });
+        } else {
+            assert_ne!(ids[&(0, 0)], ids[&(1, 0)]);
+            assert_eq!(grades[&(0, 0)], P2Grade::Certified);
+            assert_eq!(grades[&(1, 0)], P2Grade::Certified);
+        }
         assert_eq!(grades[&(2, 0)], P2Grade::Certified);
         assert_eq!(
             (ids, points),
@@ -828,9 +1053,39 @@ mod tests {
         let models = BTreeMap::from([(seed, model)]);
         let vertex_ids = BTreeMap::from([((1usize, 7usize), 0x7600_0001_0000_00a6_u64)]);
         let vertex_points = BTreeMap::from([((1usize, 7usize), vertex)]);
-        let renames = seed_vertex_renames(&ids, &models, &vertex_ids, &vertex_points);
+        let renames = seed_vertex_renames(&[], &ids, &models, &vertex_ids, &vertex_points, None);
+        if crate::boolean::incidence::legacy() {
+            // the band rule renames a seed anywhere within the band
+            assert_eq!(renames.len(), 1);
+            assert_eq!(renames[0].0, 0x4000_0000_0000_008d);
+            assert_eq!(renames[0].1 .0, 0x7600_0001_0000_00a6);
+        } else {
+            // 3.45e-3 away is a second point, not the vertex
+            assert!(renames.is_empty());
+        }
+        // a seed at the vertex to rounding IS the vertex
+        let at = [vertex[0] + 1.0e-12, vertex[1], vertex[2]];
+        let models = BTreeMap::from([(seed, at)]);
+        let renames = seed_vertex_renames(&[], &ids, &models, &vertex_ids, &vertex_points, None);
         assert_eq!(renames.len(), 1);
-        assert_eq!(renames[0].0, 0x4000_0000_0000_008d);
         assert_eq!(renames[0].1 .0, 0x7600_0001_0000_00a6);
+        // within the band with a construction reason (the vertex ends the
+        // seed's own edge): the seed IS the vertex
+        let own = SeedId {
+            edge_leaf: 1,
+            edge_lo: 0,
+            edge_hi: 7,
+            other_leaf: 0,
+            other_face: 0,
+            root: 0,
+        };
+        let ids = BTreeMap::from([(own, 0x4000_0000_0000_008d_u64)]);
+        let models = BTreeMap::from([(own, model)]);
+        let renames = seed_vertex_renames(&[], &ids, &models, &vertex_ids, &vertex_points, None);
+        assert_eq!(
+            renames.len(),
+            1,
+            "a root at its own edge's end is that vertex"
+        );
     }
 }

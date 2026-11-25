@@ -961,11 +961,13 @@ mod tests {
         .expect_err("a wrapped cause refuses");
         assert_eq!(refusal.kind(), RefusalKind::CarrierSingularity);
         assert_eq!(refusal.backing(), Backing::Disproven);
-        assert!(refusal
-            .evidence()
-            .causes
-            .iter()
-            .any(|c| c.contains("CarrierSingularity")));
+        assert!(
+            refusal
+                .evidence()
+                .causes
+                .iter()
+                .any(|c| c.contains("CarrierSingularity"))
+        );
         assert!(refusal.to_string().contains("CarrierSingularity"));
     }
 
