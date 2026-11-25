@@ -922,7 +922,8 @@ impl SurfaceIndex {
         );
         let mut seen: Vec<(u32, u32)> = Vec::new();
         let test = |&(leaf, face): &(u32, u32)| -> bool {
-            if leaf as usize == exclude {
+            if leaf as usize == exclude || !super::interact::leaves_interact(leaf as usize, exclude)
+            {
                 return false;
             }
             let Some(Some(region)) = self

@@ -106,6 +106,7 @@ impl IdentityTable {
     ) -> Self {
         let clock = std::time::Instant::now();
         let timing = super::diag::on("LOOK_TABLE_TIMING");
+        let previous = std::cell::Cell::new(clock);
         let lap = |what: &str| {
             if timing {
                 eprintln!(
@@ -113,6 +114,12 @@ impl IdentityTable {
                     clock.elapsed().as_secs_f64() * 1e3
                 );
             }
+            // the decision log takes each phase's own duration
+            let what = what.to_string();
+            super::dlog::timed("time", "table", previous.get())
+                .text(|| what)
+                .emit();
+            previous.set(std::time::Instant::now());
         };
         let (ids, models, rep_of, members) = seed_identities_with(
             &trace.seeds,
@@ -663,7 +670,10 @@ pub(super) fn authored_vertex_classes_with(
                         continue;
                     };
                     for &other in list {
-                        if other <= index || vertices[other].0 == *leaf {
+                        if other <= index
+                            || vertices[other].0 == *leaf
+                            || !super::interact::leaves_interact(*leaf, vertices[other].0)
+                        {
                             continue;
                         }
                         let q = vertices[other].2;

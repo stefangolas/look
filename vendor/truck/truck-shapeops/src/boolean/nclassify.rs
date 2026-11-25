@@ -261,6 +261,14 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         if let Some(bit) = bits.get_mut(*owner) {
             *bit = Some(true);
         }
+        // In a shared pass, the bit of a leaf the owner does not interact
+        // with is don't-care: decided here, never seeded, propagated or
+        // compared (no member's function reads it on this fragment).
+        for (other, bit) in bits.iter_mut().enumerate() {
+            if !super::interact::leaves_interact(*owner, other) {
+                *bit = Some(false);
+            }
+        }
         labels.push(bits);
     }
 
@@ -274,7 +282,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         };
         let owner = owners[first];
         for other in 0..leaf_count {
-            if other == owner {
+            if other == owner || !super::interact::leaves_interact(owner, other) {
                 continue;
             }
             let Some(enclosure) = enclosures[other] else {
@@ -438,6 +446,8 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                         if blocked(owner, kind, cell, bit)
                             || coincident_of[fragment].contains(&bit)
                             || coincident_of[neighbor].contains(&bit)
+                            || !super::interact::leaves_interact(owner, bit)
+                            || !super::interact::leaves_interact(owners[neighbor], bit)
                         {
                             return None;
                         }

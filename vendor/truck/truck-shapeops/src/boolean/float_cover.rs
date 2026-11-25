@@ -438,6 +438,53 @@ pub(super) struct FaceSurface {
 /// exact bilinear corner net of a straight-edge quad (the same corner rule the
 /// carrier's face-local patch uses).
 pub(super) fn face_surface(leaf: &LeafSolid, face: FaceRef) -> Result<FaceSurface, String> {
+    // A pure function of the leaf (interned by its witness digest) and the
+    // face: built and L1-checked once per process, not once per call site.
+    type Cache = std::sync::Mutex<
+        std::collections::HashMap<(u64, u32, u64), Result<NurbsSurface<Vector4>, String>>,
+    >;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let key = (
+        leaf.witness(),
+        face.face(),
+        face_fingerprint(leaf, face.face()),
+    );
+    if let Some(hit) = cache.lock().ok().and_then(|map| map.get(&key).cloned()) {
+        super::witness::event("perf", "face_surface_cached"); // @witness(perf.face_surface_cached)
+        return hit.map(|surface| FaceSurface { surface });
+    }
+    let built = face_surface_uncached(leaf, face).map(|built| built.surface);
+    if let Ok(mut map) = cache.lock() {
+        map.insert(key, built.clone());
+    }
+    built.map(|surface| FaceSurface { surface })
+}
+
+/// A hash of one face's loop vertex coordinates (bits) and net presence: part
+/// of the memo key, so two leaves that share a witness value but not geometry
+/// (hand-built fixtures) never share an entry.
+fn face_fingerprint(leaf: &LeafSolid, face: u32) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |x: u64| {
+        h ^= x;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    let boundary = leaf.boundary();
+    if let Some(f) = boundary.faces().get(face as usize) {
+        eat(u64::from(f.net().is_some()));
+        for &v in f.loop_() {
+            if let Some(p) = boundary.vertices().get(v) {
+                for c in p {
+                    eat(c.to_bits());
+                }
+            }
+        }
+    }
+    h
+}
+
+fn face_surface_uncached(leaf: &LeafSolid, face: FaceRef) -> Result<FaceSurface, String> {
     let authored = leaf
         .boundary()
         .faces()
@@ -4011,6 +4058,23 @@ fn trace_face_arcs(
     );
     // The frozen split lists and the one incidence instance (P2): read-only
     // here, so a snapshot keeps them clear of the table's mutable uses.
+    // Section times of the cover's main arc loop (PASSTIME main:<name>
+    // under LOOK_TABLE_TIMING; timed records in the decision log).
+    let main_timing = super::diag::on("LOOK_TABLE_TIMING");
+    let main_clock = std::cell::Cell::new(std::time::Instant::now());
+    let main_lap = |name: &'static str| {
+        let started = main_clock.get();
+        if main_timing {
+            eprintln!(
+                "PASSTIME main:{name} {:.1} ms",
+                started.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        super::dlog::timed("time", "cover_main", started)
+            .text(|| name.to_string())
+            .emit();
+        main_clock.set(std::time::Instant::now());
+    };
     if super::diag::on("LOOK_TABLE_TIMING") {
         eprintln!("PASSTIME enter_trace_face_arcs 0 ms");
     }
@@ -4343,6 +4407,7 @@ fn trace_face_arcs(
     };
     // The names of trace exits that kept a fresh name (no seed within
     // the band); only these are joined after rule B (`arc_end_join_late`).
+    main_lap("setup");
     let mut fresh_exit_ids: BTreeSet<u64> = BTreeSet::new();
     for (ordinal, arc) in trace_arcs.iter().enumerate() {
         // An arc a resolution-aware contraction removed: both copies go.
@@ -5266,6 +5331,7 @@ fn trace_face_arcs(
     };
     let mut kept_chords: BTreeMap<(usize, u32), Vec<(Option<(usize, usize, usize)>, FaceArc)>> =
         BTreeMap::new();
+    main_lap("trace_arcs");
     let complete_chord_sides = std::env::var_os("LOOK_NO_CHORD_SIDE_COMPLETE").is_none();
     for (_, chord) in pending_chords {
         let host_surface = surfaces.get(&chord.host).cloned();
@@ -5406,6 +5472,7 @@ fn trace_face_arcs(
     // E's first vertex and each consecutive pair becomes one chord, once.
     // Every chord endpoint per authored edge E, for splitting E on the
     // other leaf's faces below.
+    main_lap("pending_chords");
     let mut edge_points: BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>> = BTreeMap::new();
     // Imprint chords subdivided on a bowing host chart split the guest's
     // authored edge at the same ids (see [`ImprintBow`]).
@@ -5599,6 +5666,7 @@ fn trace_face_arcs(
     // split at its interior endpoint(s) on both faces that share the edge
     // (the host and its neighbour across it), so both leaves name the border
     // by the same chain of identities.
+    main_lap("kept_chords");
     let mut border_points: Vec<((usize, u32), usize, usize, u64, [f64; 3])> = Vec::new();
     for (host, chord) in emitted {
         let (Some(&a_model), Some(&b_model)) = (chord.canonical.first(), chord.canonical.last())
@@ -5875,6 +5943,7 @@ fn trace_face_arcs(
             // @witness(cover.one_sided_edge_seed_split)
         }
     }
+    main_lap("border_points_collect");
     for (host, lo, hi, id, model) in border_points {
         let Some(leaf) = leaves.get(host.0) else {
             continue;
@@ -6036,6 +6105,7 @@ fn trace_face_arcs(
     // nearest to it (within 1e-3 mm), the curve ends exactly at P on every
     // face carrying it, and both leaves' edges are split at P on all four
     // faces (the spike pass below). No curve end near P: no split.
+    main_lap("border_points");
     let mut placed_switches: Vec<[f64; 3]> = Vec::new();
     for (faces, edges, switch) in &shared_switches {
         let p = switch.model;
@@ -6162,19 +6232,46 @@ fn trace_face_arcs(
         }
     }
     let mut spike_serial: u64 = 0;
+    main_lap("switches");
+    // The faces of each authored edge, per leaf, built once: ascending face
+    // order, each face's first loop position on the edge (what a scan of
+    // every face of the leaf for every listed edge found).
+    let mut adjacency: BTreeMap<
+        usize,
+        std::collections::HashMap<(usize, usize), Vec<(usize, usize)>>,
+    > = BTreeMap::new();
     for ((leaf_index, lo, hi), points) in edge_points {
         let Some(leaf) = leaves.get(leaf_index) else {
             continue;
         };
-        for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
-            let loop_ = face.loop_();
-            let count = loop_.len();
-            let Some(position) = (0..count).find(|&index| {
-                let (a, b) = (loop_[index], loop_[(index + 1) % count]);
-                (a == lo && b == hi) || (a == hi && b == lo)
-            }) else {
+        let faces_of = adjacency.entry(leaf_index).or_insert_with(|| {
+            let mut map: std::collections::HashMap<(usize, usize), Vec<(usize, usize)>> =
+                std::collections::HashMap::new();
+            for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
+                let loop_ = face.loop_();
+                let count = loop_.len();
+                let mut seen: std::collections::HashSet<(usize, usize)> =
+                    std::collections::HashSet::new();
+                for index in 0..count {
+                    let (a, b) = (loop_[index], loop_[(index + 1) % count]);
+                    let key = (a.min(b), a.max(b));
+                    if seen.insert(key) {
+                        map.entry(key).or_default().push((face_index, index));
+                    }
+                }
+            }
+            map
+        });
+        let on_edge = faces_of
+            .get(&(lo.min(hi), lo.max(hi)))
+            .cloned()
+            .unwrap_or_default();
+        for (face_index, position) in on_edge {
+            let Some(face) = leaf.boundary().faces().get(face_index) else {
                 continue;
             };
+            let loop_ = face.loop_();
+            let count = loop_.len();
             let key = (leaf_index, face_index as u32);
             let Some(loop_uv) = authored_loop_uv(leaf, FaceRef::new(key.0, key.1)) else {
                 continue;
@@ -6238,112 +6335,6 @@ fn trace_face_arcs(
                         <= DEGENERATE_CORNER_SNAP
                 };
                 let check = std::env::var_os("LOOK_NO_SPIKE_INVERSION_CHECK").is_none();
-                // The uv this face already carries for the id is its position
-                // on this face (identity by construction); on a folded chart
-                // a fresh search can find a second uv of the same point.
-                let hint = out.get(&key).and_then(|arcs| {
-                    arcs.iter().find_map(|arc| {
-                        arc.ids
-                            .iter()
-                            .position(|other| other == id)
-                            .and_then(|index| arc.points.get(index))
-                            .map(|uv| (uv[0], uv[1]))
-                    })
-                });
-                let own = hint.filter(|uv| check && verified(*uv));
-                super::witness::event_if("cover", "edge_split_spike_own_uv", own.is_some()); // @witness(cover.edge_split_spike_own_uv)
-                let first = surface.search_nearest_parameter(target, None, 20);
-                // A failed check on the fresh search is counted but not acted
-                // on: refusing those spikes left edges unsplit (corner_fl
-                // m009, R3).
-                if check && own.is_none() {
-                    super::witness::event_if(
-                        "cover",
-                        "edge_split_spike_inversion_unverified",
-                        !first.is_some_and(verified),
-                    ); // @witness(cover.edge_split_spike_inversion_unverified)
-                }
-                // LOOK_CURVED_CHORD: a fresh search that misses its point is
-                // retried from E's own uv segment at the point's chord-length
-                // fraction between E's two vertices (a degenerate fan chart
-                // near its apex stalls an unhinted search).
-                let first =
-                    if curved_chord && check && own.is_none() && !first.is_some_and(verified) {
-                        let vertices = leaf.boundary().vertices();
-                        let from = vertices.get(loop_[position]).copied();
-                        let to = vertices.get(loop_[(position + 1) % count]).copied();
-                        let retry = from.zip(to).and_then(|(from, to)| {
-                            let d = |p: [f64; 3]| {
-                                ((p[0] - model[0]).powi(2)
-                                    + (p[1] - model[1]).powi(2)
-                                    + (p[2] - model[2]).powi(2))
-                                .sqrt()
-                            };
-                            let (da, db) = (d(from), d(to));
-                            if !(da + db > 0.0) {
-                                return None;
-                            }
-                            let t = da / (da + db);
-                            let hint = (
-                                uv_a[0] + t * (uv_b[0] - uv_a[0]),
-                                uv_a[1] + t * (uv_b[1] - uv_a[1]),
-                            );
-                            surface
-                                .search_nearest_parameter(target, Some(hint), 50)
-                                .filter(|uv| verified(*uv))
-                        });
-                        // Still missing: the point lies on E, the image of this
-                        // face's uv segment, so a 1D search along the segment
-                        // (65 samples, then golden section around the best)
-                        // cannot stall on a degenerate chart as a 2D one can.
-                        let retry = retry.or_else(|| {
-                            let at = |t: f64| {
-                                (
-                                    uv_a[0] + t * (uv_b[0] - uv_a[0]),
-                                    uv_a[1] + t * (uv_b[1] - uv_a[1]),
-                                )
-                            };
-                            let gap = |t: f64| {
-                                let (u, v) = at(t);
-                                let p = surface.subs(u, v);
-                                (p.x - model[0]).powi(2)
-                                    + (p.y - model[1]).powi(2)
-                                    + (p.z - model[2]).powi(2)
-                            };
-                            let samples = 64usize;
-                            let step = 1.0 / samples as f64;
-                            let best = (0..=samples)
-                                .map(|k| k as f64 * step)
-                                .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))?;
-                            let (mut lo_t, mut hi_t) =
-                                ((best - step).max(0.0), (best + step).min(1.0));
-                            let phi = 0.5 * (5.0f64.sqrt() - 1.0);
-                            for _ in 0..80 {
-                                let x1 = hi_t - phi * (hi_t - lo_t);
-                                let x2 = lo_t + phi * (hi_t - lo_t);
-                                if gap(x1) <= gap(x2) {
-                                    hi_t = x2;
-                                } else {
-                                    lo_t = x1;
-                                }
-                            }
-                            let found = Some(at(0.5 * (lo_t + hi_t))).filter(|uv| verified(*uv));
-                            super::witness::event_if(
-                                "cover",
-                                "edge_split_spike_segment_search",
-                                found.is_some(),
-                            ); // @witness(cover.edge_split_spike_segment_search)
-                            found
-                        });
-                        super::witness::event_if(
-                            "cover",
-                            "edge_split_spike_side_retry",
-                            retry.is_some(),
-                        ); // @witness(cover.edge_split_spike_side_retry)
-                        retry.or(first)
-                    } else {
-                        first
-                    };
                 // LOOK_CURVED_CHORD: a split point lies on E, the image of this
                 // face's uv segment for E, so it is placed by a 1D search along
                 // that segment first. An unconstrained search can return a
@@ -6391,7 +6382,121 @@ fn trace_face_arcs(
                     "edge_split_spike_on_segment",
                     on_segment.is_some(),
                 ); // @witness(cover.edge_split_spike_on_segment)
-                let found = on_segment.or(own).or(first);
+                   // The fallbacks run only when the segment search found no uv
+                   // (the chosen uv is the same; they were computed for every
+                   // point).
+                let found = if on_segment.is_some() {
+                    on_segment
+                } else {
+                    // The uv this face already carries for the id is its position
+                    // on this face (identity by construction); on a folded chart
+                    // a fresh search can find a second uv of the same point.
+                    let hint = out.get(&key).and_then(|arcs| {
+                        arcs.iter().find_map(|arc| {
+                            arc.ids
+                                .iter()
+                                .position(|other| other == id)
+                                .and_then(|index| arc.points.get(index))
+                                .map(|uv| (uv[0], uv[1]))
+                        })
+                    });
+                    let own = hint.filter(|uv| check && verified(*uv));
+                    super::witness::event_if("cover", "edge_split_spike_own_uv", own.is_some()); // @witness(cover.edge_split_spike_own_uv)
+                    let first = surface.search_nearest_parameter(target, None, 20);
+                    // A failed check on the fresh search is counted but not acted
+                    // on: refusing those spikes left edges unsplit (corner_fl
+                    // m009, R3).
+                    if check && own.is_none() {
+                        super::witness::event_if(
+                            "cover",
+                            "edge_split_spike_inversion_unverified",
+                            !first.is_some_and(verified),
+                        ); // @witness(cover.edge_split_spike_inversion_unverified)
+                    }
+                    // LOOK_CURVED_CHORD: a fresh search that misses its point is
+                    // retried from E's own uv segment at the point's chord-length
+                    // fraction between E's two vertices (a degenerate fan chart
+                    // near its apex stalls an unhinted search).
+                    let first =
+                        if curved_chord && check && own.is_none() && !first.is_some_and(verified) {
+                            let vertices = leaf.boundary().vertices();
+                            let from = vertices.get(loop_[position]).copied();
+                            let to = vertices.get(loop_[(position + 1) % count]).copied();
+                            let retry = from.zip(to).and_then(|(from, to)| {
+                                let d = |p: [f64; 3]| {
+                                    ((p[0] - model[0]).powi(2)
+                                        + (p[1] - model[1]).powi(2)
+                                        + (p[2] - model[2]).powi(2))
+                                    .sqrt()
+                                };
+                                let (da, db) = (d(from), d(to));
+                                if !(da + db > 0.0) {
+                                    return None;
+                                }
+                                let t = da / (da + db);
+                                let hint = (
+                                    uv_a[0] + t * (uv_b[0] - uv_a[0]),
+                                    uv_a[1] + t * (uv_b[1] - uv_a[1]),
+                                );
+                                surface
+                                    .search_nearest_parameter(target, Some(hint), 50)
+                                    .filter(|uv| verified(*uv))
+                            });
+                            // Still missing: the point lies on E, the image of this
+                            // face's uv segment, so a 1D search along the segment
+                            // (65 samples, then golden section around the best)
+                            // cannot stall on a degenerate chart as a 2D one can.
+                            let retry = retry.or_else(|| {
+                                let at = |t: f64| {
+                                    (
+                                        uv_a[0] + t * (uv_b[0] - uv_a[0]),
+                                        uv_a[1] + t * (uv_b[1] - uv_a[1]),
+                                    )
+                                };
+                                let gap = |t: f64| {
+                                    let (u, v) = at(t);
+                                    let p = surface.subs(u, v);
+                                    (p.x - model[0]).powi(2)
+                                        + (p.y - model[1]).powi(2)
+                                        + (p.z - model[2]).powi(2)
+                                };
+                                let samples = 64usize;
+                                let step = 1.0 / samples as f64;
+                                let best = (0..=samples)
+                                    .map(|k| k as f64 * step)
+                                    .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))?;
+                                let (mut lo_t, mut hi_t) =
+                                    ((best - step).max(0.0), (best + step).min(1.0));
+                                let phi = 0.5 * (5.0f64.sqrt() - 1.0);
+                                for _ in 0..80 {
+                                    let x1 = hi_t - phi * (hi_t - lo_t);
+                                    let x2 = lo_t + phi * (hi_t - lo_t);
+                                    if gap(x1) <= gap(x2) {
+                                        hi_t = x2;
+                                    } else {
+                                        lo_t = x1;
+                                    }
+                                }
+                                let found =
+                                    Some(at(0.5 * (lo_t + hi_t))).filter(|uv| verified(*uv));
+                                super::witness::event_if(
+                                    "cover",
+                                    "edge_split_spike_segment_search",
+                                    found.is_some(),
+                                ); // @witness(cover.edge_split_spike_segment_search)
+                                found
+                            });
+                            super::witness::event_if(
+                                "cover",
+                                "edge_split_spike_side_retry",
+                                retry.is_some(),
+                            ); // @witness(cover.edge_split_spike_side_retry)
+                            retry.or(first)
+                        } else {
+                            first
+                        };
+                    own.or(first)
+                };
                 let Some((u, v)) = found else {
                     continue;
                 };
@@ -6482,6 +6587,7 @@ fn trace_face_arcs(
     // own segments: the neighbour across such a segment splits it at the
     // point too.
     let mut point_serial: u64 = 0;
+    main_lap("edge_points");
     for (key, arcs) in out.iter_mut() {
         let loop_uv = leaves
             .get(key.0)
@@ -6586,6 +6692,7 @@ fn trace_face_arcs(
     // P2/P4: one own-face splitter reads the frozen lists (split_own_faces,
     // below); the per-producer splitters (overlay border, support stretch,
     // share_edge_splits, cross-leaf splits) are gone.
+    main_lap("per_face_finish");
     out.retain(|_, arcs| !arcs.is_empty());
     let audit = super::diag::on("LOOK_COPY_AUDIT");
     let invariants = super::diag::on("LOOK_IDENTITY_INVARIANTS");
@@ -6623,6 +6730,7 @@ fn trace_face_arcs(
     // pass that never changes them under the authorities is deleted.
     let pass_effect = super::diag::on("LOOK_PASS_EFFECT");
     let mut pass_hash: Option<u64> = None;
+    main_lap("coplanar_imprint");
     let pass_timing = super::diag::on("LOOK_TABLE_TIMING");
     let mut pass_clock = std::time::Instant::now();
     // The table's lists as this cover extends them (table_point_rules adds
@@ -7150,12 +7258,50 @@ fn drop_coincident_runs_with(
     coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
 ) {
     let mut cut = 0u64;
+    let id_set = |arc: &FaceArc| {
+        arc.ids
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<u64>>()
+    };
     for arcs in out.values_mut() {
+        // per arc, its id set: a pair whose ids meet in fewer than two
+        // positions of the later arc has no run to compare (skipped before
+        // the quadratic search below)
+        let mut sets: Vec<std::collections::HashSet<u64>> = arcs.iter().map(id_set).collect();
+        // id -> the arcs (ascending) carrying it; rebuilt when a cut changes
+        // the face's arc list. Candidates for arc `index` are the earlier
+        // arcs that carry ids at >= 2 of its positions (the pairs the
+        // comparison below can act on), visited in ascending order.
+        let build_index = |sets: &[std::collections::HashSet<u64>]| {
+            let mut map: std::collections::HashMap<u64, Vec<usize>> =
+                std::collections::HashMap::new();
+            for (arc_index, set) in sets.iter().enumerate() {
+                for id in set {
+                    map.entry(*id).or_default().push(arc_index);
+                }
+            }
+            map
+        };
+        let mut by_id = build_index(&sets);
         let mut index = 1;
         while index < arcs.len() {
             let mut replaced: Option<Vec<FaceArc>> = None;
             let mut extra: Vec<(usize, Vec<(u64, u64)>, usize)> = Vec::new();
-            'earlier: for earlier in 0..index {
+            let mut hits: BTreeMap<usize, usize> = BTreeMap::new();
+            for id in &arcs[index].ids {
+                for &other in by_id.get(id).into_iter().flatten() {
+                    if other < index {
+                        *hits.entry(other).or_default() += 1;
+                    }
+                }
+            }
+            let candidates: Vec<usize> = hits
+                .into_iter()
+                .filter(|&(_, count)| count >= 2)
+                .map(|(other, _)| other)
+                .collect();
+            'earlier: for earlier in candidates {
                 let (a, b) = (&arcs[earlier], &arcs[index]);
                 let shared: Vec<usize> = (0..b.ids.len())
                     .filter(|&position| a.ids.contains(&b.ids[position]))
@@ -7240,9 +7386,12 @@ fn drop_coincident_runs_with(
             if let Some(pieces) = replaced {
                 cut += 1;
                 arcs.remove(index);
+                sets.remove(index);
                 for (offset, piece) in pieces.into_iter().enumerate() {
+                    sets.insert(index + offset, id_set(&piece));
                     arcs.insert(index + offset, piece);
                 }
+                by_id = build_index(&sets);
                 // Re-examine the pieces at `index` against every earlier arc.
                 continue;
             }
@@ -8166,7 +8315,10 @@ pub(super) fn coplanar_face_pairs(leaves: &[LeafSolid]) -> BTreeSet<((usize, u32
         for (position, &i) in members.iter().enumerate() {
             for &j in &members[position + 1..] {
                 let (a, b) = (&planes[i], &planes[j]);
-                if a.0 .0 == b.0 .0 || dot(a.1, b.1) < 1.0 - 1.0e-12 {
+                if a.0 .0 == b.0 .0
+                    || dot(a.1, b.1) < 1.0 - 1.0e-12
+                    || !super::interact::leaves_interact(a.0 .0, b.0 .0)
+                {
                     continue;
                 }
                 let pad = 1.0e-6;
@@ -9916,12 +10068,39 @@ fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
         }
     }
     points.sort_by(|left, right| left.1[0].total_cmp(&right.1[0]));
-    let mut target: BTreeMap<u64, (u64, [f64; 3])> = BTreeMap::new();
-    for (index, (id, model)) in points.iter().enumerate() {
-        for (other, other_model) in points[index + 1..].iter() {
-            if other_model[0] - model[0] > GAP {
-                break;
+    // Candidate pairs from a grid of GAP cells (a sweep in x alone compares
+    // every pair on a plane of constant x); visited in the sweep's order
+    // (index, then partner index) so chained welds resolve as before.
+    let cell = |p: [f64; 3]| p.map(|x| (x / GAP).floor() as i64);
+    let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
+        std::collections::HashMap::new();
+    for (index, (_, model)) in points.iter().enumerate() {
+        grid.entry(cell(*model)).or_default().push(index);
+    }
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for (index, (_, model)) in points.iter().enumerate() {
+        let home = cell(*model);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(members) = grid.get(&[home[0] + dx, home[1] + dy, home[2] + dz])
+                    else {
+                        continue;
+                    };
+                    for &other in members {
+                        if other > index && points[other].1[0] - model[0] <= GAP {
+                            pairs.push((index, other));
+                        }
+                    }
+                }
             }
+        }
+    }
+    pairs.sort_unstable();
+    let mut target: BTreeMap<u64, (u64, [f64; 3])> = BTreeMap::new();
+    for (index, other_index) in pairs {
+        let ((id, model), (other, other_model)) = (&points[index], &points[other_index]);
+        {
             if other == id {
                 continue;
             }
@@ -10493,6 +10672,28 @@ fn dedup_face_arc(arc: FaceArc) -> FaceArc {
 /// same correction the trace uses, so a corner id is attached to the DCEL
 /// vertex that actually carries that authored vertex.
 pub(super) fn authored_loop_uv(leaf: &LeafSolid, reference: FaceRef) -> Option<Vec<[f64; 2]>> {
+    // Pure in (leaf, face), like `face_surface`: computed once per process.
+    type Cache =
+        std::sync::Mutex<std::collections::HashMap<(u64, u32, u64), Option<Vec<[f64; 2]>>>>;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let key = (
+        leaf.witness(),
+        reference.face(),
+        face_fingerprint(leaf, reference.face()),
+    );
+    if let Some(hit) = cache.lock().ok().and_then(|map| map.get(&key).cloned()) {
+        super::witness::event("perf", "authored_loop_uv_cached"); // @witness(perf.authored_loop_uv_cached)
+        return hit;
+    }
+    let built = authored_loop_uv_uncached(leaf, reference);
+    if let Ok(mut map) = cache.lock() {
+        map.insert(key, built.clone());
+    }
+    built
+}
+
+fn authored_loop_uv_uncached(leaf: &LeafSolid, reference: FaceRef) -> Option<Vec<[f64; 2]>> {
     let face = leaf.boundary().faces().get(reference.face() as usize)?;
     let loop_ = face.loop_();
     let candidates: Vec<[f64; 2]> = if let Some(net) = face.net() {
@@ -11785,6 +11986,7 @@ pub fn float_cover(
             .map(|trim| trim.polygon)
             .unwrap_or_default();
         let ring = crate::face_arrangement::boundary_ring([[0.0, 0.0], [1.0, 1.0]], &boundary);
+        let ring_index = crate::face_arrangement::RingIndex::new(&ring);
         trim_ns += trim_started.elapsed().as_nanos();
         let arc_count = arcs.len();
         let assemble_started = std::time::Instant::now();
@@ -11899,7 +12101,7 @@ pub fn float_cover(
                     .dcel
                     .vertices
                     .iter()
-                    .map(|uv| crate::face_arrangement::on_boundary(*uv, &ring, POINT_TOL))
+                    .map(|uv| ring_index.on_boundary(*uv, POINT_TOL))
                     .collect();
                 part_ns[2] += mark.elapsed().as_nanos();
                 mark = std::time::Instant::now();

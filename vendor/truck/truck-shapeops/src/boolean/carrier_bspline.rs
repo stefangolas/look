@@ -2041,6 +2041,19 @@ fn certify_intersection(
         crate::boolean::witness::event_if("r2", "subdivision_separates", true); // @witness(r2.subdivision_separates)
         return Ok(CertifiedTraceChain::from_charts(Vec::new()));
     }
+    // Build first: a pair the quick separation did not settle is traced by R3
+    // whatever R2 finds, and a certified chart here is not read by the float
+    // path, so the root search and the full separation proof below only
+    // spend time on the construction path. They belong to a certify-as-
+    // coverage pass (`LOOK_R2_FULL_CONTACT=1` runs them here, as before).
+    if !certify_inline() && std::env::var_os("LOOK_R2_FULL_CONTACT").is_none() {
+        crate::boolean::witness::event("r2", "contact_deferred_to_trace"); // @witness(r2.contact_deferred_to_trace)
+        return Err(uncertifiable(
+            RefusalKind::Conditioning,
+            Backing::Inconclusive,
+            "contact not settled by the quick separation; traced by R3 (certification deferred, build first)",
+        ));
+    }
     let mut accepted: Vec<VerifiedRoot> = Vec::new();
     for fixed in 0..4 {
         for fixed_value in [0.0, 0.25, 0.5, 0.75, 1.0] {

@@ -115,6 +115,8 @@ pub mod geomap_rows;
 mod identity_census;
 mod identity_table;
 mod incidence;
+/// Which leaves of an n-ary computation interact (shared passes).
+pub mod interact;
 mod membership;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;

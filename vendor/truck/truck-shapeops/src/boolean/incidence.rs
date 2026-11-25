@@ -1730,6 +1730,7 @@ pub(super) fn vertices_on_other_leaves(
                 let curve = grid.curve(index);
                 let band = curve.band();
                 curve.key.leaf != leaf
+                    && super::interact::leaves_interact(curve.key.leaf, leaf)
                     && dist(point, curve.lo_point) > band
                     && dist(point, curve.hi_point) > band
             });
@@ -1748,6 +1749,30 @@ pub(super) fn vertices_on_other_leaves(
 /// steps, 0.5 rad turns); the table is finer and, unlike the trace, the same
 /// on every copy of the edge.
 pub(super) const SAMPLE_SAG: f64 = 1.0e-3;
+
+/// Cost counters of the edge-sample phase (diagnostic only; printed under
+/// `LOOK_TABLE_TIMING`): nanoseconds per sub-phase and inversion counts.
+pub(super) mod sample_cost {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    pub(crate) static CHART_NS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static HINTED_RUNS_NS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static SCANNED_RUNS_NS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static SPLIT_NS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static HOSTS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static SCANNED_HOSTS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static UV_CALLS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static UV_CACHED: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static UV_BOXED_OUT: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static UV_HINT_OK: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static UV_FALLBACK: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static UV_NONE: AtomicU64 = AtomicU64::new(0);
+    pub(crate) fn add(counter: &AtomicU64, n: u64) {
+        counter.fetch_add(n, Ordering::Relaxed);
+    }
+    pub(crate) fn take(counter: &AtomicU64) -> u64 {
+        counter.swap(0, Ordering::Relaxed)
+    }
+}
 
 /// The first arc ordinal of table samples: `shared_arc_identity(base +
 /// edge ordinal, k)`. Below the spike ordinals (0x00d0_0000), above the bow
@@ -1845,12 +1870,15 @@ fn edge_samples(
             hint: Option<[f64; 2]>,
         ) -> Option<[f64; 2]> {
             let key = (host, t.to_bits());
+            sample_cost::add(&sample_cost::UV_CALLS, 1);
             if let Some(uv) = self.uv.get(&key) {
+                sample_cost::add(&sample_cost::UV_CACHED, 1);
                 return *uv;
             }
             let p = self.curve.eval(t);
             let (lo, hi) = self.boxes[host];
             if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
+                sample_cost::add(&sample_cost::UV_BOXED_OUT, 1);
                 self.uv.insert(key, None);
                 return None;
             }
@@ -1878,15 +1906,21 @@ fn edge_samples(
                     .min_by(|a, b| dist(a.1, p).total_cmp(&dist(b.1, p)))
                     .map(|sample| sample.0)
             };
-            let uv = hint
-                .and_then(|h| {
+            let hinted = hint.and_then(|h| {
+                accept(surface.search_nearest_parameter(target, Some((h[0], h[1])), 30))
+            });
+            let uv = if hinted.is_some() {
+                sample_cost::add(&sample_cost::UV_HINT_OK, 1);
+                hinted
+            } else {
+                sample_cost::add(&sample_cost::UV_FALLBACK, 1);
+                nearest().and_then(|h| {
                     accept(surface.search_nearest_parameter(target, Some((h[0], h[1])), 30))
                 })
-                .or_else(|| {
-                    nearest().and_then(|h| {
-                        accept(surface.search_nearest_parameter(target, Some((h[0], h[1])), 30))
-                    })
-                });
+            };
+            if uv.is_none() {
+                sample_cost::add(&sample_cost::UV_NONE, 1);
+            }
             self.uv.insert(key, uv);
             uv
         }
@@ -2016,6 +2050,7 @@ fn edge_samples(
             self.split(m, b, depth - 1, out);
         }
     }
+    let chart_clock = std::time::Instant::now();
     let mut ctx = Ctx {
         curve,
         hosts,
@@ -2058,17 +2093,46 @@ fn edge_samples(
             })
             .collect(),
     };
+    sample_cost::add(
+        &sample_cost::CHART_NS,
+        chart_clock.elapsed().as_nanos() as u64,
+    );
+    sample_cost::add(&sample_cost::HOSTS, hosts.len() as u64);
     ctx.runs = (0..hosts.len())
-        .map(|host| match ctx.hinted_runs(host) {
-            Some(runs) => {
-                super::witness::event("incidence", "sample_runs_from_trace"); // @witness(incidence.sample_runs_from_trace)
-                runs
+        .map(|host| {
+            match {
+                let clock = std::time::Instant::now();
+                let hinted = ctx.hinted_runs(host);
+                sample_cost::add(
+                    &sample_cost::HINTED_RUNS_NS,
+                    clock.elapsed().as_nanos() as u64,
+                );
+                hinted
+            } {
+                Some(runs) => {
+                    super::witness::event("incidence", "sample_runs_from_trace"); // @witness(incidence.sample_runs_from_trace)
+                    runs
+                }
+                None => {
+                    let clock = std::time::Instant::now();
+                    let runs = ctx.find_runs(host);
+                    sample_cost::add(
+                        &sample_cost::SCANNED_RUNS_NS,
+                        clock.elapsed().as_nanos() as u64,
+                    );
+                    sample_cost::add(&sample_cost::SCANNED_HOSTS, 1);
+                    runs
+                }
             }
-            None => ctx.find_runs(host),
         })
         .collect();
     let mut out = Vec::new();
+    let split_clock = std::time::Instant::now();
     ctx.split(0.0, 1.0, 16, &mut out);
+    sample_cost::add(
+        &sample_cost::SPLIT_NS,
+        split_clock.elapsed().as_nanos() as u64,
+    );
     super::witness::event_by("incidence", "edge_samples", out.len() as u64); // @witness(incidence.edge_samples)
     super::witness::event_by("incidence", "edge_sampled", 1); // @witness(incidence.edge_sampled)
     out
@@ -2223,6 +2287,7 @@ impl EdgeLists {
         const RANK_SAMPLE: u8 = 3;
         let clock = std::time::Instant::now();
         let timing = super::diag::on("LOOK_TABLE_TIMING");
+        let previous = std::cell::Cell::new(clock);
         let lap = |what: &str| {
             if timing {
                 eprintln!(
@@ -2230,6 +2295,12 @@ impl EdgeLists {
                     clock.elapsed().as_secs_f64() * 1e3
                 );
             }
+            // the decision log takes each phase's own duration
+            let what = what.to_string();
+            super::dlog::timed("time", "edge_lists", previous.get())
+                .text(|| what)
+                .emit();
+            previous.set(std::time::Instant::now());
         };
         let grid = CurveGrid::new(incidence, leaves);
         let mut raw: BTreeMap<EdgeKey, Vec<(u8, EdgePoint)>> = BTreeMap::new();
@@ -2495,12 +2566,18 @@ impl EdgeLists {
             }
         }
         lap("vertices");
+        let mut slowest: Vec<(f64, EdgeKey, usize, usize, bool)> = Vec::new();
         // Curve samples of every edge a traced arc runs along (its copies on
         // other faces need interior points; one set for all of them).
-        for (ordinal, (key, host_faces)) in sampled.iter().enumerate() {
-            let Some(curve) = incidence.edge(*key) else {
-                continue;
-            };
+        // Every edge's samples are independent: computed on worker threads,
+        // consumed below in edge order (the lists are as a serial loop makes).
+        let work: Vec<(usize, &EdgeKey, &std::collections::BTreeSet<(usize, u32)>)> = sampled
+            .iter()
+            .enumerate()
+            .map(|(ordinal, (key, host_faces))| (ordinal, key, host_faces))
+            .collect();
+        let computed = super::contact::par_map(&work, |&(_, key, host_faces)| {
+            let curve = incidence.edge(*key)?;
             let (hosts, host_hints): (Vec<&FaceRegion>, Vec<&[(f64, [f64; 2])]>) = host_faces
                 .iter()
                 .filter_map(|face| {
@@ -2511,7 +2588,39 @@ impl EdgeLists {
                     Some((region, h))
                 })
                 .unzip();
+            let edge_clock = std::time::Instant::now();
             let samples = edge_samples(curve, &hosts, &host_hints);
+            Some((
+                samples,
+                hosts.len(),
+                edge_clock.elapsed().as_secs_f64() * 1e3,
+            ))
+        });
+        for (&(ordinal, key, host_faces), result) in work.iter().zip(computed) {
+            let (Some(curve), Some((samples, host_count, ms))) = (incidence.edge(*key), result)
+            else {
+                continue;
+            };
+            if timing {
+                slowest.push((
+                    ms / 1e3,
+                    *key,
+                    host_count,
+                    samples.len(),
+                    curve.is_straight(),
+                ));
+            }
+            let mut record = super::dlog::record("time", "edge_samples")
+                .edge(key.leaf, key.lo, key.hi)
+                .text(|| {
+                    format!(
+                        "hosts {host_count} samples {} straight {} ms {ms:.3}",
+                        samples.len(),
+                        curve.is_straight()
+                    )
+                });
+            record = record.ms(ms);
+            record.emit();
             // LOOK_EDGE_LIST_TRACE (debug only): which edge each sample ordinal is
             if std::env::var_os("LOOK_EDGE_LIST_TRACE").is_some() {
                 eprintln!(
@@ -2553,6 +2662,33 @@ impl EdgeLists {
             }
         }
         lap("samples");
+        if timing {
+            use sample_cost::*;
+            let ms = |c: &std::sync::atomic::AtomicU64| take(c) as f64 * 1e-6;
+            eprintln!(
+                "SAMPLECOST edges={} hosts={} scanned_hosts={} chart_ms={:.1} hinted_runs_ms={:.1} scanned_runs_ms={:.1} split_ms={:.1} uv_calls={} cached={} boxed_out={} hint_ok={} fallback={} none={}",
+                slowest.len(),
+                take(&HOSTS),
+                take(&SCANNED_HOSTS),
+                ms(&CHART_NS),
+                ms(&HINTED_RUNS_NS),
+                ms(&SCANNED_RUNS_NS),
+                ms(&SPLIT_NS),
+                take(&UV_CALLS),
+                take(&UV_CACHED),
+                take(&UV_BOXED_OUT),
+                take(&UV_HINT_OK),
+                take(&UV_FALLBACK),
+                take(&UV_NONE)
+            );
+            slowest.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (seconds, key, hosts, samples, straight) in slowest.iter().take(5) {
+                eprintln!(
+                    "SAMPLECOST slow edge {}:{}-{} {:.1} ms hosts={hosts} samples={samples} straight={straight}",
+                    key.leaf, key.lo, key.hi, seconds * 1e3
+                );
+            }
+        }
         let mut lists = EdgeLists::default();
         for (key, mut points) in raw {
             let band = incidence.edge(key).map_or(0.0, EdgeCurve::band);
@@ -3656,11 +3792,29 @@ pub(super) fn complete_foreign_runs(
         Vec<(usize, usize, Vec<([f64; 2], u64, [f64; 3])>)>,
     > = BTreeMap::new();
     let (mut replaced, mut left) = (0usize, 0usize);
+    // The copies of each trace arc, in face order then arc order (the order a
+    // scan of every arc of every face visits them), found once: a scan per
+    // run was runs x arcs.
+    let mut copies_of: BTreeMap<usize, Vec<((usize, u32), usize)>> = BTreeMap::new();
+    for (face, arcs) in out.iter() {
+        for (arc_index, arc) in arcs.iter().enumerate() {
+            if let Some((ordinal, _)) = arc.origin {
+                copies_of
+                    .entry(ordinal)
+                    .or_default()
+                    .push((*face, arc_index));
+            }
+        }
+    }
     for ((ordinal, k0, k1, id0, id1), inner) in &runs {
         let mut staged = Vec::new();
         let mut ok = true;
-        'copies: for (face, arcs) in out.iter() {
-            for (arc_index, arc) in arcs.iter().enumerate() {
+        'copies: for &(face_key, arc_index) in copies_of.get(ordinal).into_iter().flatten() {
+            let face = &face_key;
+            let Some(arc) = out.get(face).and_then(|arcs| arcs.get(arc_index)) else {
+                continue;
+            };
+            {
                 if arc.origin.map(|o| o.0) != Some(*ordinal)
                     || arc.ids.get(*k0) != Some(id0)
                     || arc.ids.get(*k1) != Some(id1)

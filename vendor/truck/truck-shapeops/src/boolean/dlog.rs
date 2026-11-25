@@ -60,6 +60,20 @@ pub(crate) struct Record {
     face: Option<(usize, u32)>,
     edge: Option<(usize, usize, usize)>,
     text: Option<String>,
+    ms: Option<f64>,
+}
+
+/// A timed record: the wall time since `started`, in milliseconds (`ms`).
+/// For phases and per-edge / per-face work, not for single decisions (the
+/// clock would cost more than they do). `diag.py time` totals them.
+pub(crate) fn timed(
+    stage: &'static str,
+    rule: &'static str,
+    started: std::time::Instant,
+) -> Record {
+    let mut record = record(stage, rule);
+    record.ms = Some(started.elapsed().as_secs_f64() * 1e3);
+    record
 }
 
 /// Starts a record of `rule` in `stage`.
@@ -76,6 +90,7 @@ pub(crate) fn record(stage: &'static str, rule: &'static str) -> Record {
         face: None,
         edge: None,
         text: None,
+        ms: None,
     }
 }
 
@@ -108,6 +123,11 @@ impl Record {
     }
     pub(crate) fn face(mut self, face: (usize, u32)) -> Self {
         self.face = Some(face);
+        self
+    }
+    /// A duration measured elsewhere (e.g. on a worker thread), in ms.
+    pub(crate) fn ms(mut self, ms: f64) -> Self {
+        self.ms = Some(ms);
         self
     }
     pub(crate) fn edge(mut self, leaf: usize, lo: usize, hi: usize) -> Self {
@@ -187,6 +207,9 @@ impl Record {
         }
         if let Some((leaf, lo, hi)) = self.edge {
             let _ = write!(line, ",\"edge\":[{leaf},{lo},{hi}]");
+        }
+        if let Some(ms) = self.ms {
+            let _ = write!(line, ",\"ms\":{}", number(ms));
         }
         if let Some(text) = &self.text {
             let _ = write!(line, ",\"text\":{}", quote(text));

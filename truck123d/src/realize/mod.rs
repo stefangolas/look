@@ -530,6 +530,176 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
     Ok(realized)
 }
 
+/// Realizes several members of one group that share leaves through ONE R2-R4
+/// pass over the union of their leaves, then R5-R6 per member with that
+/// member's Boolean function. R2-R4 do not read the function, so a member's
+/// selection is its own; its faces may also be split where another member's
+/// leaves cross them (the same set, extra edges). `None` when the shared pass
+/// refuses: the caller realizes the members one by one. A member whose own
+/// R5/R6 refuses answers `None` in its slot (realized standalone by the
+/// caller).
+fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
+    let node = node_of_csg(members.first()?);
+    let mut leaves: Vec<leaf::LeafSolid> = Vec::new();
+    let mut exprs: Vec<Expr> = Vec::new();
+    for member in members {
+        let (sub, f) = collect_uninterned(member, &node).ok()?;
+        exprs.push(shift_member_expr(f.expr(), leaves.len()));
+        leaves.extend(sub);
+    }
+    let (leaves, remap) = intern_leaves_remap(leaves, &exprs);
+    let fs: Vec<BoolFn> = exprs
+        .iter()
+        .map(|expr| BoolFn::new(remap_expr(expr, &remap)))
+        .collect();
+    // Leaves a and b interact when some member's function reads both: only
+    // those pairs are intersected, overlaid and classified against each other.
+    let mut mask = vec![vec![false; leaves.len()]; leaves.len()];
+    for f in &fs {
+        let mut used: Vec<usize> = Vec::new();
+        collect_vars(f.expr(), &mut used);
+        for &a in &used {
+            for &b in &used {
+                if let Some(slot) = mask.get_mut(a).and_then(|row| row.get_mut(b)) {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    let pairs = mask.iter().flatten().filter(|&&x| x).count();
+    eprintln!(
+        "SHARED members={} leaves={} interacting ordered pairs={pairs} (one R2-R4 pass)",
+        members.len(),
+        leaves.len()
+    );
+    let shared = truck_shapeops::boolean::interact::with_mask(mask, || {
+        let contacts = stage(Stage::R2, &node, || {
+            truck_shapeops::boolean::nary::nary_contact(&leaves)
+        })?;
+        let fragments = stage(Stage::R3, &node, || {
+            let upgraded = truck_shapeops::boolean::nary::upgrade_contacts(&leaves, &contacts);
+            truck_shapeops::boolean::nsplit::nary_split(&leaves, &upgraded)
+        })?;
+        let signatures = stage(Stage::R4, &node, || {
+            truck_shapeops::boolean::nclassify::nary_classify(&fragments, &leaves)
+        })?;
+        Ok::<_, Refusal>((fragments, signatures))
+    });
+    let (fragments, signatures) = match shared {
+        Ok(found) => found,
+        Err(refusal) => {
+            eprintln!("SHARED fallback: the shared pass refused: {refusal:?}");
+            return None;
+        }
+    };
+    let mut out = Vec::with_capacity(members.len());
+    for (member, f) in members.iter().zip(&fs) {
+        let member_node = node_of_csg(member);
+        let realized = stage(Stage::R5, &member_node, || {
+            Ok(truck_shapeops::boolean::select::nary_select(
+                f,
+                &fragments,
+                &signatures,
+            ))
+        })
+        .and_then(|selected| {
+            stage(Stage::R6, &member_node, || {
+                truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)
+            })
+        })
+        .and_then(|realized| {
+            stage(Stage::R7, &member_node, || {
+                observe::facts::facts_of_realized(&realized)
+            })?;
+            stage(Stage::R8, &member_node, || {
+                observe::mesh::tessellate_realized(&realized)
+            })?;
+            Ok(realized)
+        });
+        out.push(realized.ok());
+    }
+    Some(out)
+}
+
+/// The variables an expression reads.
+fn collect_vars(expr: &Expr, out: &mut Vec<usize>) {
+    match expr {
+        Expr::Var(i) => {
+            if !out.contains(&(*i as usize)) {
+                out.push(*i as usize);
+            }
+        }
+        Expr::Not(inner) => collect_vars(inner, out),
+        Expr::And(items) | Expr::Or(items) => {
+            for item in items {
+                collect_vars(item, out);
+            }
+        }
+    }
+}
+
+/// A member's expression with its variables moved past the leaves collected
+/// before it.
+fn shift_member_expr(expr: &Expr, offset: usize) -> Expr {
+    match expr {
+        Expr::Var(i) => Expr::Var(*i + offset as u32),
+        Expr::Not(inner) => Expr::Not(Box::new(shift_member_expr(inner, offset))),
+        Expr::And(items) => Expr::And(items.iter().map(|e| shift_member_expr(e, offset)).collect()),
+        Expr::Or(items) => Expr::Or(items.iter().map(|e| shift_member_expr(e, offset)).collect()),
+    }
+}
+
+/// [`intern_leaves`] over several members' expressions at once, returning the
+/// position remap instead of one remapped function. A digest read with both
+/// polarities anywhere stays distinct, as there.
+fn intern_leaves_remap(
+    leaves: Vec<leaf::LeafSolid>,
+    exprs: &[Expr],
+) -> (Vec<leaf::LeafSolid>, Vec<usize>) {
+    let union = Expr::Or(exprs.to_vec());
+    let polarities = variable_polarities(&union, leaves.len());
+    let mut digest_polarity: HashMap<u64, bool> = HashMap::new();
+    let mut mixed: HashSet<u64> = HashSet::new();
+    for (index, leaf) in leaves.iter().enumerate() {
+        let Some(polarity) = polarities.get(index).copied().flatten() else {
+            continue;
+        };
+        match digest_polarity.insert(leaf.witness(), polarity) {
+            Some(previous) if previous != polarity => {
+                mixed.insert(leaf.witness());
+            }
+            Some(_) | None => {}
+        }
+    }
+    let mut unique: Vec<leaf::LeafSolid> = Vec::with_capacity(leaves.len());
+    let mut seen: HashMap<u64, usize> = HashMap::new();
+    let mut remap: Vec<usize> = Vec::with_capacity(leaves.len());
+    for leaf in leaves {
+        let witness = leaf.witness();
+        if mixed.contains(&witness) {
+            remap.push(unique.len());
+            unique.push(leaf);
+            continue;
+        }
+        match seen.get(&witness).copied() {
+            Some(index) => remap.push(index),
+            None => {
+                seen.insert(witness, unique.len());
+                remap.push(unique.len());
+                unique.push(leaf);
+            }
+        }
+    }
+    (unique, remap)
+}
+
+/// The leaf digests of one member (R1 builds; cached per digest).
+fn member_digests(member: &Csg) -> Option<Vec<u64>> {
+    let node = node_of_csg(member);
+    let (leaves, _) = collect_uninterned(member, &node).ok()?;
+    Some(leaves.iter().map(leaf::LeafSolid::witness).collect())
+}
+
 /// Collects the leaves (R1) and the operator's Boolean function from a
 /// normalized subtree, interning exact duplicate leaves by their content digest
 /// (RZ-74). A [`leaf::LeafSolid`] survives once per same-polarity digest; every

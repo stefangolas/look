@@ -119,9 +119,52 @@ impl SolidSet {
 pub(crate) fn realize(csg: &Csg) -> Result<SolidSet, Refusal> {
     match csg {
         Csg::Compound { members, .. } => {
+            // Members that share many leaves (one solid cut by several
+            // regions) run R2-R4 once over the union of their leaves
+            // (`LOOK_NO_SHARED_MEMBERS=1`: every member standalone).
+            let mut flat: Vec<&Csg> = Vec::new();
+            flatten_members(members, &mut flat);
+            let groups = if std::env::var_os("LOOK_NO_SHARED_MEMBERS").is_some() {
+                Vec::new()
+            } else {
+                shared_groups(&flat)
+            };
+            let mut shared: std::collections::BTreeMap<usize, Realized> =
+                std::collections::BTreeMap::new();
+            for group in &groups {
+                let group_members: Vec<&Csg> = group.iter().map(|&i| flat[i]).collect();
+                if let Some(results) = super::realize_members_shared(&group_members) {
+                    for (&index, result) in group.iter().zip(results) {
+                        if let Some(realized) = result {
+                            shared.insert(index, realized);
+                        }
+                    }
+                }
+            }
+            // The remaining members are independent: realized on worker
+            // threads (`LOOK_MEMBER_THREADS`, default up to 4; 1 = serial),
+            // consumed in recorded order; the first refusal in that order
+            // is the answer, as in a serial walk.
+            let pending: Vec<usize> = (0..flat.len())
+                .filter(|index| !shared.contains_key(index))
+                .collect();
+            let mut alone: std::collections::BTreeMap<usize, Result<SolidSet, Refusal>> =
+                member_map(&pending, |&index| realize(flat[index]))
+                    .into_iter()
+                    .zip(&pending)
+                    .map(|(result, &index)| (index, result))
+                    .collect();
             let mut realized = Vec::new();
-            for member in members {
-                realized.extend(realize(member)?.members);
+            for (index, member) in flat.iter().enumerate() {
+                match shared.remove(&index) {
+                    Some(result) => {
+                        realized.push(SolidMember::new(super::node_of_csg(member), result));
+                    }
+                    None => match alone.remove(&index) {
+                        Some(result) => realized.extend(result?.members),
+                        None => realized.extend(realize(member)?.members),
+                    },
+                }
             }
             Ok(SolidSet::new(realized))
         }
@@ -133,6 +176,130 @@ pub(crate) fn realize(csg: &Csg) -> Result<SolidSet, Refusal> {
             )]))
         }
     }
+}
+
+/// Maps `f` over `items` on scoped worker threads, results in item order.
+fn member_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::env::var("LOOK_MEMBER_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|count| count.get())
+                .unwrap_or(1)
+                .min(4)
+        })
+        .max(1);
+    if threads == 1 || items.len() < 2 {
+        return items.iter().map(&f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut indexed: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(items.len()))
+            .map(|_| {
+                let (next, f) = (&next, &f);
+                std::thread::Builder::new()
+                    .stack_size(64 * 1024 * 1024)
+                    .spawn_scoped(scope, move || {
+                        let mut out = Vec::new();
+                        loop {
+                            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(item) = items.get(index) else {
+                                break;
+                            };
+                            out.push((index, f(item)));
+                        }
+                        out
+                    })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| match worker.map(|handle| handle.join()) {
+                Ok(Ok(out)) => out,
+                Ok(Err(panic)) => std::panic::resume_unwind(panic),
+                Err(_) => Vec::new(),
+            })
+            .collect()
+    });
+    if indexed.len() != items.len() {
+        // a worker could not be spawned: finish serially in order
+        let done: std::collections::BTreeSet<usize> = indexed.iter().map(|(i, _)| *i).collect();
+        for (index, item) in items.iter().enumerate() {
+            if !done.contains(&index) {
+                indexed.push((index, f(item)));
+            }
+        }
+    }
+    indexed.sort_by_key(|(index, _)| *index);
+    indexed.into_iter().map(|(_, result)| result).collect()
+}
+
+/// The non-compound members of a compound, depth-first in recorded order.
+fn flatten_members<'a>(members: &'a [Csg], out: &mut Vec<&'a Csg>) {
+    for member in members {
+        match member {
+            Csg::Compound { members, .. } => flatten_members(members, out),
+            Csg::Leaf { .. } | Csg::Op { .. } => out.push(member),
+        }
+    }
+}
+
+/// Groups of members (indices into `flat`) worth one shared R2-R4 pass: two
+/// members join when they share at least `SHARED_MIN` leaf digests; a group
+/// whose union exceeds `SHARED_MAX_LEAVES` leaves is not formed (its pass
+/// would be larger than the separate ones it replaces).
+fn shared_groups(flat: &[&Csg]) -> Vec<Vec<usize>> {
+    const SHARED_MIN: usize = 4;
+    const SHARED_MAX_LEAVES: usize = 64;
+    let digests: Vec<Option<std::collections::BTreeSet<u64>>> = flat
+        .iter()
+        .map(|member| match member {
+            Csg::Op { .. } => super::member_digests(member).map(|d| d.into_iter().collect()),
+            Csg::Leaf { .. } | Csg::Compound { .. } => None,
+        })
+        .collect();
+    let mut parent: Vec<usize> = (0..flat.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for a in 0..flat.len() {
+        for b in a + 1..flat.len() {
+            let (Some(da), Some(db)) = (&digests[a], &digests[b]) else {
+                continue;
+            };
+            if da.intersection(db).count() >= SHARED_MIN {
+                let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                if ra != rb {
+                    parent[rb.max(ra)] = rb.min(ra);
+                }
+            }
+        }
+    }
+    let mut groups: std::collections::BTreeMap<usize, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for i in 0..flat.len() {
+        let r = root(&mut parent, i);
+        groups.entry(r).or_default().push(i);
+    }
+    groups
+        .into_values()
+        .filter(|group| {
+            group.len() >= 2 && {
+                let union: std::collections::BTreeSet<u64> = group
+                    .iter()
+                    .filter_map(|&i| digests[i].as_ref())
+                    .flatten()
+                    .copied()
+                    .collect();
+                union.len() <= SHARED_MAX_LEAVES
+            }
+        })
+        .collect()
 }
 
 /// The members of several sets, in order (a group realized member by member).

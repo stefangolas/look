@@ -113,35 +113,54 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     let mut bbox_missing: BTreeSet<(usize, usize)> = BTreeSet::new();
     let broadphase_started = std::time::Instant::now();
     let mut solver_seconds = 0.0f64;
-    let mut candidates: Vec<(FaceRef, FaceRef)> = Vec::new();
-    for (left_leaf, left) in leaves.iter().enumerate() {
-        for (right_leaf, right) in leaves.iter().enumerate().skip(left_leaf + 1) {
-            let left_faces = left.boundary().faces().len();
-            let right_faces = right.boundary().faces().len();
-            for left_face in 0..left_faces {
-                let Some(left_box) = left.boundary().face_bbox(left_face) else {
-                    if bbox_missing.insert((left_leaf, left_face)) {
+    // Sort-and-sweep over every face box along x (a double loop over every
+    // face pair of every leaf pair was most of R2's broadphase); the pairs
+    // are then put in the double loop's order, (left leaf, right leaf, left
+    // face, right face) ascending, so the candidate list is the same.
+    let mut boxed: Vec<(usize, usize, _)> = Vec::new();
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        for face in 0..leaf.boundary().faces().len() {
+            match leaf.boundary().face_bbox(face) {
+                Some(bounds) => boxed.push((leaf_index, face, bounds)),
+                None => {
+                    if bbox_missing.insert((leaf_index, face)) {
                         super::witness::event("contact", "face_bbox_missing");
                     }
-                    continue;
-                };
-                for right_face in 0..right_faces {
-                    let Some(right_box) = right.boundary().face_bbox(right_face) else {
-                        if bbox_missing.insert((right_leaf, right_face)) {
-                            super::witness::event("contact", "face_bbox_missing");
-                        }
-                        continue;
-                    };
-                    if !boxes_touch(left_box, right_box) {
-                        continue;
-                    }
-                    let left_ref = FaceRef::new(left_leaf, left_face as u32);
-                    let right_ref = FaceRef::new(right_leaf, right_face as u32);
-                    candidates.push((left_ref, right_ref));
                 }
             }
         }
     }
+    boxed.sort_by(|a, b| a.2[0][0].total_cmp(&b.2[0][0]));
+    let mut keyed: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut active: Vec<usize> = Vec::new();
+    for (index, &(leaf, face, bounds)) in boxed.iter().enumerate() {
+        active.retain(|&other| boxed[other].2[1][0] >= bounds[0][0]);
+        for &other in &active {
+            let (other_leaf, other_face, other_bounds) = boxed[other];
+            if other_leaf == leaf
+                || !boxes_touch(bounds, other_bounds)
+                || !super::interact::leaves_interact(leaf, other_leaf)
+            {
+                continue;
+            }
+            keyed.push(if other_leaf < leaf {
+                (other_leaf, leaf, other_face, face)
+            } else {
+                (leaf, other_leaf, face, other_face)
+            });
+        }
+        active.push(index);
+    }
+    keyed.sort_unstable();
+    let candidates: Vec<(FaceRef, FaceRef)> = keyed
+        .into_iter()
+        .map(|(left_leaf, right_leaf, left_face, right_face)| {
+            (
+                FaceRef::new(left_leaf, left_face as u32),
+                FaceRef::new(right_leaf, right_face as u32),
+            )
+        })
+        .collect();
     // The certified pair solves are independent: run them on worker threads
     // and consume the outcomes in the canonical order. A pair that errors is
     // solved again here so the returned cause is the sequential one.

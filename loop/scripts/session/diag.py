@@ -8,6 +8,9 @@ usage:
                                         R6 repair merges) with its ids' histories
   python diag.py bins LOG [RULE]        gap histogram per rule x outcome, in units of
                                         scale (1 + max |coordinate|)
+  python diag.py time LOG [N]           wall time of timed records (phases, stages,
+                                        per-edge work): totals per rule and label,
+                                        and the N most expensive single records
 
 With mem.py: `python mem.py EXE MEMBER LOOK_DIAG=1` writes
 work/<member>.<exe>.diag.jsonl and prints its path.
@@ -118,6 +121,28 @@ def bins(recs, rule):
         print(f"{name:40s} {outcome:24s} " + " ".join(f"{counts.get(c, 0):8d}" for c in cols))
 
 
+def time_report(recs, limit):
+    timed = [r for r in recs if r.get("ms") is not None]
+    if not timed:
+        print("no timed records (run with LOOK_DIAG and the timed phases)")
+        return
+    groups = defaultdict(lambda: [0.0, 0, 0.0])
+    for r in timed:
+        label = r.get("text", "").split(" ")[0] if r["rule"] in ("stage", "table", "edge_lists") else ""
+        key = f"{r['stage']}.{r['rule']}" + (f" {label}" if label else "")
+        g = groups[key]
+        g[0] += r["ms"]
+        g[1] += 1
+        g[2] = max(g[2], r["ms"])
+    print(f"{'phase':52s} {'total s':>9s} {'count':>7s} {'max ms':>9s}")
+    for key, (total, count, worst) in sorted(groups.items(), key=lambda kv: -kv[1][0]):
+        print(f"{key:52s} {total / 1e3:9.2f} {count:7d} {worst:9.1f}")
+    print()
+    print(f"{limit} most expensive single records:")
+    for r in sorted(timed, key=lambda r: -r["ms"])[:limit]:
+        print(f"  {r['ms']:9.1f} ms  " + fmt(r))
+
+
 def main(argv):
     if len(argv) < 3:
         print(__doc__)
@@ -130,6 +155,8 @@ def main(argv):
         history(recs, {norm_id(x) for x in argv[3:]})
     elif cmd == "refusal":
         refusal(recs, int(argv[3]) if len(argv) > 3 else 20)
+    elif cmd == "time":
+        time_report(recs, int(argv[3]) if len(argv) > 3 else 15)
     elif cmd == "bins":
         bins(recs, argv[3] if len(argv) > 3 else None)
     else:

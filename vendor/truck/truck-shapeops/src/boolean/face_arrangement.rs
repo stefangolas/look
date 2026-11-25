@@ -859,6 +859,7 @@ pub fn lift_regular_leaves(
     let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, left) else {
         return Vec::new();
     };
+    let edge_map = dcel_edge_map(&certificate.dcel);
     let mut out = Vec::new();
     for (face_index, face) in certificate.dcel.faces.iter().enumerate() {
         if !face.bounded {
@@ -900,7 +901,7 @@ pub fn lift_regular_leaves(
                 valid = false;
                 break;
             };
-            let Some(edge) = dcel_edge_between(&certificate.dcel, vertex, to) else {
+            let Some(&edge) = edge_map.get(&(vertex.min(to), vertex.max(to))) else {
                 valid = false;
                 break;
             };
@@ -1019,6 +1020,8 @@ pub fn lift_float_leaves(
     let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, face) else {
         return Vec::new();
     };
+    let edge_map = dcel_edge_map(&certificate.dcel);
+    let boundary_index = RingIndex::new(&certificate.boundary);
     let mut out = Vec::new();
     for (face_index, dcel_face) in certificate.dcel.faces.iter().enumerate() {
         if !dcel_face.bounded || dcel_face.cycle.len() < 3 {
@@ -1053,7 +1056,7 @@ pub fn lift_float_leaves(
                     valid = false;
                     break;
                 };
-                let Some(edge) = dcel_edge_between(&certificate.dcel, vertex, to) else {
+                let Some(&edge) = edge_map.get(&(vertex.min(to), vertex.max(to))) else {
                     valid = false;
                     break;
                 };
@@ -1087,8 +1090,8 @@ pub fn lift_float_leaves(
                 // both endpoints are on the domain boundary. A bridge to a
                 // tolerance-joined vertex is not a face-boundary edge.
                 None => {
-                    on_boundary(entry.from_uv, &certificate.boundary, POINT_TOL)
-                        && on_boundary(entry.to_uv, &certificate.boundary, POINT_TOL)
+                    boundary_index.on_boundary(entry.from_uv, POINT_TOL)
+                        && boundary_index.on_boundary(entry.to_uv, POINT_TOL)
                 }
             };
             if !certified_edge {
@@ -1099,7 +1102,7 @@ pub fn lift_float_leaves(
         // is not a complete face of that arrangement: an arc may be a floating
         // (unjoined) certified piece, and a whole-domain cycle must not hide it
         // under a certified grade.
-        let represented: Vec<usize> = trim
+        let represented: std::collections::HashSet<usize> = trim
             .iter()
             .filter_map(|entry| {
                 certificate
@@ -1509,10 +1512,15 @@ fn clip_chart(
 
 /// The index of the DCEL edge between two canonical vertices (either
 /// orientation).
-fn dcel_edge_between(dcel: &PlanarDcel, from: usize, to: usize) -> Option<usize> {
-    dcel.edges.iter().position(|edge| {
-        (edge.from == from && edge.to == to) || (edge.from == to && edge.to == from)
-    })
+/// The first edge (lowest index) between each unordered vertex pair: what a
+/// scan with `dcel_edge_between` finds, built once per arrangement.
+fn dcel_edge_map(dcel: &PlanarDcel) -> std::collections::HashMap<(usize, usize), usize> {
+    let mut map = std::collections::HashMap::with_capacity(dcel.edges.len());
+    for (index, edge) in dcel.edges.iter().enumerate() {
+        map.entry((edge.from.min(edge.to), edge.from.max(edge.to)))
+            .or_insert(index);
+    }
+    map
 }
 
 /// Merges the resolved per-pair arrangements into ONE global cover (TT-6.1 B).
@@ -2393,7 +2401,20 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2])
     let mut cuts: Vec<RawSegment> = Vec::new();
     for face in first.faces.iter().filter(|face| face.bounded) {
         for hole in &face.holes {
-            match hole_cuts(&first, face, hole) {
+            let started = std::time::Instant::now();
+            let found = hole_cuts(&first, face, hole);
+            crate::boolean::dlog::timed("arrangement", "hole_cuts", started)
+                .outcome(if found.is_some() { "cut" } else { "failed" })
+                .text(|| {
+                    format!(
+                        "hole ring {} outer cycle {} edges {}",
+                        hole.len(),
+                        face.cycle.len(),
+                        first.edges.len()
+                    )
+                })
+                .emit();
+            match found {
                 Some([(a0, b0), (a1, b1)]) => {
                     for (a, b) in [(a0, b0), (a1, b1)] {
                         cuts.push(RawSegment {
@@ -2491,27 +2512,83 @@ fn hole_cuts(dcel: &PlanarDcel, face: &DcelFace, hole: &[usize]) -> Option<[(Poi
         });
         edge_clear && cut_clear
     };
-    let mut candidates: Vec<(f64, usize, usize)> = Vec::new();
-    for &h in &ring {
-        for &o in &outer {
-            if ring.contains(&o) {
-                continue;
-            }
-            if let (Some(a), Some(b)) = (point(h), point(o)) {
-                candidates.push(((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2), h, o));
-            }
+    // The candidates are every (hole vertex, outer vertex) pair in order of
+    // squared distance, then hole, then outer index; the cuts are the first
+    // clear ones. They are visited band by band (squared distance in
+    // (previous r^2, r^2], r doubling), each band gathered from a grid of the
+    // outer vertices and sorted by that key: the same order as sorting every
+    // pair, without forming the ring x outer product (28.8M pairs, ~10 s, on
+    // a 2832-vertex hole in a 10155-vertex face).
+    let ring_set: std::collections::HashSet<usize> = ring.iter().copied().collect();
+    let holes: Vec<(usize, Point2)> = ring.iter().filter_map(|&h| Some((h, point(h)?))).collect();
+    let outers: Vec<(usize, Point2)> = outer
+        .iter()
+        .filter(|o| !ring_set.contains(o))
+        .filter_map(|&o| Some((o, point(o)?)))
+        .collect();
+    if holes.is_empty() || outers.is_empty() {
+        return None;
+    }
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for (_, p) in holes.iter().chain(&outers) {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
         }
     }
-    candidates.sort_by(|left, right| {
-        left.0
-            .total_cmp(&right.0)
-            .then(left.1.cmp(&right.1))
-            .then(left.2.cmp(&right.2))
-    });
-    let &(_, h0, o0) = candidates.iter().find(|&&(_, h, o)| clear(h, o, None))?;
-    let &(_, h1, o1) = candidates
-        .iter()
-        .find(|&&(_, h, o)| h != h0 && o != o0 && clear(h, o, Some((h0, o0))))?;
+    let diagonal2 = (hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2);
+    let cell =
+        ((hi[0] - lo[0]).max(hi[1] - lo[1]) / (outers.len() as f64).sqrt()).max(f64::MIN_POSITIVE);
+    let cell_of = |p: Point2| {
+        (
+            ((p[0] - lo[0]) / cell).floor() as i64,
+            ((p[1] - lo[1]) / cell).floor() as i64,
+        )
+    };
+    let mut grid: std::collections::HashMap<(i64, i64), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (index, (_, p)) in outers.iter().enumerate() {
+        grid.entry(cell_of(*p)).or_default().push(index);
+    }
+    let first = |accept: &dyn Fn(usize, usize) -> bool| -> Option<(usize, usize)> {
+        let mut below = -1.0f64;
+        let mut radius = cell;
+        loop {
+            let r2 = radius * radius;
+            let mut band: Vec<(f64, usize, usize)> = Vec::new();
+            let span = (radius / cell).ceil() as i64;
+            for &(h, a) in &holes {
+                let (cx, cy) = cell_of(a);
+                for x in cx - span..=cx + span {
+                    for y in cy - span..=cy + span {
+                        for &index in grid.get(&(x, y)).into_iter().flatten() {
+                            let (o, b) = outers[index];
+                            let d2 = (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
+                            if d2 > below && d2 <= r2 {
+                                band.push((d2, h, o));
+                            }
+                        }
+                    }
+                }
+            }
+            band.sort_by(|left, right| {
+                left.0
+                    .total_cmp(&right.0)
+                    .then(left.1.cmp(&right.1))
+                    .then(left.2.cmp(&right.2))
+            });
+            if let Some(&(_, h, o)) = band.iter().find(|&&(_, h, o)| accept(h, o)) {
+                return Some((h, o));
+            }
+            if r2 >= diagonal2 {
+                return None;
+            }
+            below = r2;
+            radius *= 2.0;
+        }
+    };
+    let (h0, o0) = first(&|h, o| clear(h, o, None))?;
+    let (h1, o1) = first(&|h, o| h != h0 && o != o0 && clear(h, o, Some((h0, o0))))?;
     Some([(point(h0)?, point(o0)?), (point(h1)?, point(o1)?)])
 }
 
@@ -2524,6 +2601,7 @@ fn build_dcel_with(
     let section = std::time::Instant::now();
     let mut segments: Vec<RawSegment> = Vec::new();
     let ring = boundary_ring(domain, boundary);
+    let ring_index = RingIndex::new(&ring);
     let corner_count = ring.len();
     // Arc ends that lie on the outer ring. Each one is inserted as a split of
     // the ring segment it lies on (below), not left to the segment
@@ -2568,11 +2646,12 @@ fn build_dcel_with(
         };
         let tolerance = arc.tube_radius.max(POINT_TOL);
         for endpoint in [first, last] {
-            if on_boundary(endpoint, &ring, POINT_TOL) {
+            if ring_index.on_boundary(endpoint, POINT_TOL) {
                 ring_ends.push(endpoint);
                 continue;
             }
-            let target = nearest_boundary_point(endpoint, &ring);
+            crate::boolean::witness::event("dcel", "nearest_boundary_search"); // @witness(dcel.nearest_boundary_search)
+            let target = ring_index.nearest(endpoint).1;
             let distance =
                 ((target[0] - endpoint[0]).powi(2) + (target[1] - endpoint[1]).powi(2)).sqrt();
             if distance > tolerance {
@@ -2599,7 +2678,7 @@ fn build_dcel_with(
         .map(|segment| vec![(0.0, segment.a), (1.0, segment.b)])
         .collect();
     for &end in &ring_ends {
-        for index in 0..corner_count {
+        for index in ring_index.segments_within(end, POINT_TOL) {
             let Some(segment) = segments.get(index).copied() else {
                 continue;
             };
@@ -3150,14 +3229,158 @@ fn ring_nearest(point: Point2, ring: &[Point2]) -> (f64, Point2) {
     best
 }
 
+/// A closed ring's segments by grid cell, for nearest-segment queries that
+/// answer exactly what [`ring_nearest`] answers (the smallest distance; among
+/// equal distances the lowest segment index). Rings under `RING_INDEX_MIN`
+/// segments are scanned as before (a grid costs more than it saves there).
+pub(crate) struct RingIndex<'r> {
+    ring: &'r [Point2],
+    grid: Option<RingGrid>,
+}
+
+struct RingGrid {
+    lo: Point2,
+    cell: f64,
+    nx: i64,
+    ny: i64,
+    buckets: std::collections::HashMap<(i64, i64), Vec<usize>>,
+}
+
+const RING_INDEX_MIN: usize = 64;
+
+impl<'r> RingIndex<'r> {
+    pub(crate) fn new(ring: &'r [Point2]) -> Self {
+        let count = ring.len();
+        if count < RING_INDEX_MIN {
+            return Self { ring, grid: None };
+        }
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in ring {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let span = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+        if !(span > 0.0) || !span.is_finite() {
+            return Self { ring, grid: None };
+        }
+        let cell = span / (count as f64).sqrt();
+        let index_of = |v: f64, k: usize| ((v - lo[k]) / cell).floor() as i64;
+        let (nx, ny) = (index_of(hi[0], 0) + 1, index_of(hi[1], 1) + 1);
+        let mut buckets: std::collections::HashMap<(i64, i64), Vec<usize>> =
+            std::collections::HashMap::new();
+        for index in 0..count {
+            let (a, b) = (ring[index], ring[(index + 1) % count]);
+            for x in index_of(a[0].min(b[0]), 0)..=index_of(a[0].max(b[0]), 0) {
+                for y in index_of(a[1].min(b[1]), 1)..=index_of(a[1].max(b[1]), 1) {
+                    buckets.entry((x, y)).or_default().push(index);
+                }
+            }
+        }
+        Self {
+            ring,
+            grid: Some(RingGrid {
+                lo,
+                cell,
+                nx,
+                ny,
+                buckets,
+            }),
+        }
+    }
+
+    fn segment(&self, index: usize) -> (Point2, Point2) {
+        let count = self.ring.len();
+        (self.ring[index], self.ring[(index + 1) % count])
+    }
+
+    /// The same answer as [`ring_nearest`].
+    pub(crate) fn nearest(&self, point: Point2) -> (f64, Point2) {
+        let Some(grid) = &self.grid else {
+            return ring_nearest(point, self.ring);
+        };
+        let cx = ((point[0] - grid.lo[0]) / grid.cell).floor() as i64;
+        let cy = ((point[1] - grid.lo[1]) / grid.cell).floor() as i64;
+        let reach = [cx, grid.nx - 1 - cx, cy, grid.ny - 1 - cy]
+            .iter()
+            .map(|v| v.abs())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let mut best: Option<(f64, usize, Point2)> = None;
+        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut k = 0i64;
+        loop {
+            for x in cx - k..=cx + k {
+                for y in cy - k..=cy + k {
+                    if (x - cx).abs() != k && (y - cy).abs() != k {
+                        continue;
+                    }
+                    for &index in grid.buckets.get(&(x, y)).into_iter().flatten() {
+                        if !seen.insert(index) {
+                            continue;
+                        }
+                        let (a, b) = self.segment(index);
+                        let candidate = closest_on_segment(point, a, b);
+                        let offset = sub(candidate, point);
+                        let distance = dot2(offset, offset).sqrt();
+                        let better = match best {
+                            None => true,
+                            Some((d, i, _)) => distance < d || (distance == d && index < i),
+                        };
+                        if better {
+                            best = Some((distance, index, candidate));
+                        }
+                    }
+                }
+            }
+            // cells k + 1 or more rings out are at least k cells away
+            if best.is_some_and(|(d, _, _)| (k as f64) * grid.cell > d) || k > reach {
+                break;
+            }
+            k += 1;
+        }
+        match best {
+            Some((d, _, p)) => (d, p),
+            None => ring_nearest(point, self.ring),
+        }
+    }
+
+    pub(crate) fn on_boundary(&self, point: Point2, tolerance: f64) -> bool {
+        self.nearest(point).0 <= tolerance
+    }
+
+    /// The indices (ascending) of the segments whose closest point to
+    /// `point` is within `tolerance`.
+    fn segments_within(&self, point: Point2, tolerance: f64) -> Vec<usize> {
+        let within = |index: usize| {
+            let (a, b) = self.segment(index);
+            let offset = sub(closest_on_segment(point, a, b), point);
+            dot2(offset, offset).sqrt() <= tolerance
+        };
+        let Some(grid) = &self.grid else {
+            return (0..self.ring.len()).filter(|&i| within(i)).collect();
+        };
+        let reach = (tolerance / grid.cell).ceil() as i64 + 1;
+        let cx = ((point[0] - grid.lo[0]) / grid.cell).floor() as i64;
+        let cy = ((point[1] - grid.lo[1]) / grid.cell).floor() as i64;
+        let mut out: Vec<usize> = Vec::new();
+        for x in cx - reach..=cx + reach {
+            for y in cy - reach..=cy + reach {
+                out.extend(grid.buckets.get(&(x, y)).into_iter().flatten().copied());
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out.retain(|&i| within(i));
+        out
+    }
+}
+
 /// Whether `point` lies on the ring's boundary within `tolerance`.
 pub fn on_boundary(point: Point2, ring: &[Point2], tolerance: f64) -> bool {
     ring_nearest(point, ring).0 <= tolerance
-}
-
-fn nearest_boundary_point(point: Point2, ring: &[Point2]) -> Point2 {
-    crate::boolean::witness::event("dcel", "nearest_boundary_search"); // @witness(dcel.nearest_boundary_search)
-    ring_nearest(point, ring).1
 }
 
 fn cycle_points(cycle: &[usize], vertices: &[Point2]) -> Vec<Point2> {

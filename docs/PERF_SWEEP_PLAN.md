@@ -1,0 +1,204 @@
+# Performance sweep plan (2026-11-25)
+
+Status: **current**. Owner asked for one audited sweep. Every item names the
+measurement that justifies it, the mechanism, whether results stay
+identical, and how it is checked. Measurements are release builds run alone
+(`LOOK_STAGE_TIMING=1 LOOK_TABLE_TIMING=1`, `loop/scripts/session/work/funnel.py`).
+
+## Where the time is (fix3 baseline, each row alone)
+
+| set | total | largest funnels |
+|---|---|---|
+| hypercar body | 577 s | R3 arrangements 23%, cover main loop 15%, R4 conflict fallback 13%, weld 10%, drop runs 7% |
+| hypercar heavy 4 | 892 s | arrangements 20%, cover main loop 13.5%, drop runs 9.5%, R4 conflict 9.2%, weld 9.1% |
+| F1 top-20 | 260 s | R2 21.6%, trace root solves 15.5%, edge-list samples 13.3%, R4 seeds+on-surface 12%, overlay 6.6% |
+| monocoque | 10.8 s | R2 26% (2.7 s of it unproven separations), R4 28%, R1 12% |
+
+Body's arrangement (135.9 s): DCEL 76 s (timed sections 33.6 s, the rest ~42 s
+around hole handling), lift 24.2 s, post-assembly 22.8 s.
+
+## Already landed in this sweep's builds
+
+| change | result |
+|---|---|
+| weld_coincident_arc_points: 3D grid instead of an x sweep (O(m^2) on constant-x planes) | body 60.1 -> 6.7 s, identical |
+| drop_coincident_runs: id-set prefilter (O(A^2 L^2) -> O(A^2 L)) | body 42.8 -> 29.3 s, identical |
+| edge-list samples on worker threads | identical; F1 effect to be measured |
+| complete_foreign_runs: ordinal -> copies index (runs x arcs -> runs + arcs) | perf4, to be measured |
+| n-ary sharing of R2-R4 across group members sharing >= 4 leaves | perf4, to be measured on body |
+| hole_cuts edge grid | **reverted**: +10 s on brakes, 0 on body (long cuts cover the grid; the cost is elsewhere in hole handling) |
+
+## Batch A: exact (results identical by construction)
+
+A1. **R2 broadphase sort-and-sweep.** The candidate loop is a double loop over
+every face pair of every leaf pair, O(sum Fi*Fj). Monocoque: 1.6 of R2's
+2.05 s broadphase is this loop. Sweep along x over face boxes, then sort
+candidates into the canonical (left leaf, left face, right leaf, right face)
+order: same set, same order.
+
+A2. **Cover `edge_points` section** (body 39.8 s):
+- an edge -> faces adjacency per leaf (built once) replaces, for every
+  listed edge, a scan of all the leaf's faces and their loops;
+- the placement fallbacks are evaluated lazily: `on_segment.or(own).or(first)`
+  computed all three (225 surface evaluations, an arc scan and an unhinted
+  Newton) for every point; the chosen uv is the same;
+- an id -> uv index per face for the hint lookup (was a scan of all arcs).
+
+A3. **`face_surface` / `authored_loop_uv` memo** keyed by (leaf witness, face):
+both are pure functions of the leaf and face; 20+ call sites rebuild the NURBS
+and rerun the L1 identity check per call. Counter added to measure hits.
+
+A4. **`drop_coincident_runs` id -> arcs index**: candidates for arc b are the
+earlier arcs sharing >= 2 ids, found by counting hits in the index (rebuilt
+when a cut changes the face's arc list), visited in ascending order; replaces
+the remaining A^2 pair loop.
+
+A5. **Node-level parallelism for group members**: members of a compound that
+are not in a shared group are independent; realized on worker threads,
+consumed in recorded order (SolidSet order unchanged). Audit first: thread-
+local caches (membership region cache, witness capture) and the realize memo.
+
+## Batch B: needs a decision or a measurement first
+
+B1. **R2 unproven separation proofs** (owner decision open in STATE):
+monocoque 2.73 s CPU on 3222 pairs, 0 verified. Options: skip the proof for
+pairs the float trace handles anyway, or a cheap control-hull pre-test.
+First verify whether R3 consumes R2's certified charts on the production path.
+
+B2. **Certified exclusion before root solving**: m013 174,144 candidates, the
+existing 3-level box screen rejects 41k (24%, 0 violations); 102k rootless
+candidates survive and cost ~34 projections + solves each (73 s CPU). A
+certified exclusion (control-hull / Bernstein subdivision, or a Lipschitz
+bound on the distance along the edge with a global, not local, projection)
+prunes them. A missed root is wrong topology: design note + known-answer
+grid + full census before default-on.
+
+B3. **Planar fast path**: exists behind `LOOK_PLANAR_PATH=1` (default off;
+earlier correctness evaluation only). Measure its speed on m013 and the
+monocoque with no build.
+
+B4. **Hole handling** (~42 s on body): the perf4 `LOOK_DIAG` run records each
+`hole_cuts` call (time, ring, outer, edges). Fix after reading those numbers.
+
+B5. **R4 conflict fallback** (body 75 s, 17 of 26 nodes): a propagation parity
+conflict across a trace 1-cell triggers reclassification of every fragment of
+the leaf. Trace the defect with the decision log; the fix is correctness.
+
+## Batch S2 (the next sweep; owner: one batch, not atomic fixes)
+
+Status: S2-1, S2-2, S2-4 implemented in the working tree (unit suite 379
+pass, 5 known failures); S2-3 hypothesis refuted, moved to the next batch; one build,
+A/B set and census for the whole batch (perf2-perf5 + S2) before commit.
+perf5 measured (each row alone, volumes identical): body 577 -> 291 s,
+brakes 79 -> 36 s, m013 40 -> 29 s, monocoque 10.8 -> 9.3 s; F1 815/815
+and hypercar 13/13 identical to perf2.
+
+S2-1. **Co-occurrence n-ary sharing.** The shared R2-R4 pass over a group's
+leaves refused at R3 on body (coincident boundaries between different
+panels' regions, 24 OVERLAYCOINCIDENT) and cost ~21 s of R2 (379k pairs).
+Only leaf pairs that co-occur in some member's function interact: a mask
+from the members' leaf sets, applied to R2's candidates, every all-leaves
+site in R3 (plane overlay, cross-leaf vertex classes, foreign-vertex
+promotion, coplanar face pairs, edge lists), and R4 (bits of a
+non-co-occurring leaf are don't-care: not propagated, not checked). The
+per-member fallback stays. Until it lands, sharing is off by default.
+
+S2-1 design. One process-wide mask "do leaves a and b interact", set by the
+shared pass for its duration (shared groups run before the parallel
+members, so one at a time) and read through `leaves_interact(a, b)`, true
+outside a shared pass. Sites: (1) R2 candidate pairs - the R3 tracer takes
+its face pairs and partner leaves from R2's contacts, so this also masks
+the trace; (2) plane overlay coplanar groups; (3) `coplanar_face_pairs`;
+(4) `vertices_on_other_leaves`; (5) `authored_vertex_classes`; (6) R4: a
+bit of a leaf that does not interact with the fragment's owner is
+don't-care (not propagated, not checked), filled with `false` for R5 - a
+member's function never reads a leaf it does not contain, and the
+fragments it selects belong to its own leaves, whose bits against its other
+leaves are real.
+
+S2-2. **R2 certification out of the construction path.** A certified chart
+is not consumed by the float path (the pair is traced either way), so the
+certification attempt is overhead at any success rate (monocoque 2.7 s
+CPU, 0 of 3222; body shared pass 167 s CPU). Disproofs (Refused: keeps
+faces out of the cover) stay inline. The attempt moves behind a switch for
+an explicit certify-as-coverage pass (owner directive: build first,
+certify as coverage).
+Exact cut (`carrier_bspline::certify_intersection`): (1) the budgeted quick
+separation stays (success = Refused); (2) the Newton search - up to 540
+starts per pair; a found root already returns "certification deferred"
+- and (3) the unbudgeted full separation proof run only when Newton finds
+nothing are skipped: an unseparated pair goes to R3 as unresolved.
+Trade-off: pairs only the full proof separated now mark their faces as
+crossed (R3 finds no curve; some extra cover work). Default on;
+`LOOK_R2_FULL_CONTACT=1` restores (1)-(3). The A/B set decides.
+
+S2-3. **R4 propagation conflict** (body 75 s, 17 of 26 nodes): on leaf 1's
+edge 711-712 a sag sample (t = 1/32) lies just before seed 0x1ef
+(t = 0.0368); hypothesis: the sample-to-seed 1-cell is a run piece on one
+face and not on the other. Confirm on faces 1:683 / 1:746, then fix how
+samples outside a run's extent are treated.
+**Refuted (dump on perf5, body):** both faces carry identical spikes at seed
+0x1ef and sample 0xcc0138:2 (the edge is split the same on both sides), and
+no traced arc on 1:683 / 1:746 reaches that stretch. The trace 1-cell lies
+on leaf 0's faces (the seed's own edge 0:704-711; faces 0:736, 0:738,
+0:745, 0:746) running along leaf 1's edge 711-712 (a coincident run).
+Next: dump those leaf-0 faces. Moved to the next batch.
+
+S2-4. **Arrangement remainder** (body: splits 22 s, lift 24 s,
+post-assembly 23 s). Audited; all exact, implemented in the S2 tree:
+- lift (`lift_float_leaves`, `lift_regular_leaves`): `dcel_edge_between`
+  was a linear search over all edges per cell boundary step, O(E^2) per
+  face (body's big face: ~57k lookups x 28.7k edges per build). Now an
+  edge map built once (first index per unordered pair, as the scan found);
+  `represented.contains` inside `arcs.any` is a hash set.
+- every boundary test (`on_boundary`, `nearest_boundary_point`) scanned the
+  whole trim ring: once per arc endpoint and per ring end in the build,
+  once per DCEL vertex in post-assembly (big face ~28k x 10k), once per
+  boundary trim entry in lift. Now `RingIndex`: a grid of ring segments
+  answering exactly what the scan answers (smallest distance, lowest index
+  on ties); rings under 64 segments keep the scan (no setup on small faces).
+- the ring-end split loop tested every ring segment per end; now the
+  segments within tolerance from the same index, ascending.
+- not done: the second full DCEL build after hole cuts (insert the two
+  cuts incrementally); only worth it if the big face still dominates.
+
+S2-5. **Cover `trace_arcs` section** (body 33 s). Audited: the per-arc loop
+calls `face_surface` for both faces of every arc, i.e. rebuilt two NURBS
+surfaces and reran the L1 identity check per arc until the perf5 memo; no
+superlinear loop otherwise. Re-measure on perf5 before adding anything.
+
+## Batch C: one cover state with maintained indices (after this sweep)
+
+The cover's global state is `BTreeMap<(leaf, face), Vec<FaceArc>>`; most
+passes either scan it or build a private index and discard it (foreign runs:
+ordinal scan; edge_points: face scan per edge; drop runs: earlier-arc scan;
+the edge-point hint: arc scan per id; weld, triple weld, T-junctions and
+unify: one point grid each). One `CoverState` owning the arcs plus indices
+kept current as passes mutate it - id -> occurrences, ordinal -> copies,
+authored edge -> faces, one 3D point grid, per-face arc boxes - lets passes
+query instead of scan. Ordered maps only where iteration order decides a
+result; hash lookups elsewhere. The incidence authority answers from the
+same state. Lands with the pass consolidation in the cleanup phase.
+
+## Measured in this sweep
+
+- hole_cuts on body: 4 calls of a 2832-vertex hole in a 10155-vertex face
+  (28,738 edges), ~10 s each (39.6 s): the cost was forming and sorting the
+  28.8M (hole, outer) candidate pairs plus a linear `ring.contains` per pair.
+  Fixed by a banded grid search in the same key order (exact).
+
+## Deferred, with reasons
+
+- **Rigid-motion instancing**: no boolean subtree repeats with only a
+  different placement within any row (F1: 121 placed, 0 repeated; hypercar:
+  a few, 0 repeated). Repeats (F1 corners, mirrored body panels) differ in
+  leaf placements or are separate rows. Needs leaf-level rigid matching.
+- **Region of interest for big operands**: counters first (cost of untouched
+  faces per stage).
+
+## Check for every batch
+
+A/B set run alone against the previous build: hypercar body, brakes, F1
+drivetrain m013, monocoque. Then the F1 census (outcomes, volumes, hashes)
+and the hypercar comparison. A slower row in the A/B set blocks the batch
+until explained.

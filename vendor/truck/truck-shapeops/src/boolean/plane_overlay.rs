@@ -299,8 +299,47 @@ pub(super) fn build_with(
             }
         }
         for (normal, _, faces) in local {
-            if !faces.is_empty() {
+            if faces.is_empty() {
+                continue;
+            }
+            if !super::interact::masked() {
                 groups.push((normal, faces));
+                continue;
+            }
+            // In a shared pass, coplanar faces of leaves that do not interact
+            // (directly or through a leaf both meet) are separate groups:
+            // nothing relates them, and overlaying them would split and name
+            // each by the other.
+            let leaves_here: Vec<usize> = {
+                let mut v: Vec<usize> = faces.iter().map(|(leaf, _)| *leaf).collect();
+                v.sort_unstable();
+                v.dedup();
+                v
+            };
+            let mut parent: Vec<usize> = (0..leaves_here.len()).collect();
+            fn root(parent: &mut [usize], mut i: usize) -> usize {
+                while parent[i] != i {
+                    parent[i] = parent[parent[i]];
+                    i = parent[i];
+                }
+                i
+            }
+            for a in 0..leaves_here.len() {
+                for b in a + 1..leaves_here.len() {
+                    if super::interact::leaves_interact(leaves_here[a], leaves_here[b]) {
+                        let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                        parent[ra.max(rb)] = ra.min(rb);
+                    }
+                }
+            }
+            let mut split: BTreeMap<usize, Vec<(usize, u32)>> = BTreeMap::new();
+            for face in faces {
+                let position = leaves_here.binary_search(&face.0).unwrap_or(0); // @allow(R2-semantic-default): every face's leaf is in leaves_here by construction
+                let component = root(&mut parent, position);
+                split.entry(component).or_default().push(face);
+            }
+            for (_, part) in split {
+                groups.push((normal, part));
             }
         }
     }
