@@ -710,14 +710,46 @@ impl Prov {
 /// argument): provenance passes through and stays as certain as its inputs.
 /// Any other untagged method marks its result `unknown`.
 const PASS_THROUGH: &[&str] = &[
-    "clone", "copied", "cloned", "unwrap", "expect", "unwrap_or", "unwrap_or_else",
-    "unwrap_or_default", "as_ref", "as_mut", "iter", "iter_mut", "into_iter", "enumerate", "get",
-    "get_mut", "first", "last", "to_vec", "to_owned", "rev", "skip", "take", "chain", "min", "max",
+    "clone",
+    "copied",
+    "cloned",
+    "unwrap",
+    "expect",
+    "unwrap_or",
+    "unwrap_or_else",
+    "unwrap_or_default",
+    "as_ref",
+    "as_mut",
+    "iter",
+    "iter_mut",
+    "into_iter",
+    "enumerate",
+    "get",
+    "get_mut",
+    "first",
+    "last",
+    "to_vec",
+    "to_owned",
+    "rev",
+    "skip",
+    "take",
+    "chain",
+    "min",
+    "max",
     "to_bits",
 ];
 
 /// Methods that turn a difference into a distance (still difference-shaped).
-const DISTANCE_OF: &[&str] = &["abs", "sqrt", "powi", "powf", "norm", "norm2", "magnitude", "hypot"];
+const DISTANCE_OF: &[&str] = &[
+    "abs",
+    "sqrt",
+    "powi",
+    "powf",
+    "norm",
+    "norm2",
+    "magnitude",
+    "hypot",
+];
 
 /// One (entity, form) per candidate, or `None` when the name is ambiguous.
 fn unique_form(candidates: &[Form]) -> Option<Form> {
@@ -852,7 +884,10 @@ impl R2a<'_> {
                 }
                 if distance_name(&name) {
                     // `a.distance(b)`: a proximity measure between its inputs.
-                    return Prov { diff: true, ..inputs };
+                    return Prov {
+                        diff: true,
+                        ..inputs
+                    };
                 }
                 if PASS_THROUGH.contains(&name.as_str()) {
                     return inputs;
@@ -882,11 +917,17 @@ impl R2a<'_> {
                     inputs = inputs.join(self.prov(arg));
                 }
                 if distance_name(&name) {
-                    return Prov { diff: true, ..inputs };
+                    return Prov {
+                        diff: true,
+                        ..inputs
+                    };
                 }
                 if matches!(name.as_str(), "Some" | "Ok") {
                     // Wrapping a value does not change what it represents.
-                    return Prov { diff: false, ..inputs };
+                    return Prov {
+                        diff: false,
+                        ..inputs
+                    };
                 }
                 // An untagged function's result has an unestablished
                 // representation, whatever its arguments were.
@@ -990,7 +1031,14 @@ impl R2a<'_> {
 
     /// Reports every cross-producer pair (same entity, different form) between
     /// `left` and `right`, once per pair per comparison, under `rule`.
-    fn check_pairs(&mut self, left: &Forms, right: &Forms, line: usize, rule: &str, mechanism: &str) {
+    fn check_pairs(
+        &mut self,
+        left: &Forms,
+        right: &Forms,
+        line: usize,
+        rule: &str,
+        mechanism: &str,
+    ) {
         let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
         for a in left {
             for b in right {
@@ -1101,7 +1149,14 @@ impl Visit<'_> for R2a<'_> {
         self.visit_expr(&node.expr);
         let prov = self.prov(&node.expr);
         self.scopes.push(HashMap::new());
-        self.bind_pat(&node.pat, &Prov { diff: false, ..prov }, None);
+        self.bind_pat(
+            &node.pat,
+            &Prov {
+                diff: false,
+                ..prov
+            },
+            None,
+        );
         self.visit_conditional_block(&node.body);
         self.scopes.pop();
     }
@@ -1230,8 +1285,7 @@ fn is_distance_expr(expr: &Expr, vars: &HashSet<String>) -> bool {
                 || is_distance_expr(&binary.right, vars)
         }
         Expr::Path(path) => {
-            path.path.segments.len() == 1
-                && vars.contains(&path.path.segments[0].ident.to_string())
+            path.path.segments.len() == 1 && vars.contains(&path.path.segments[0].ident.to_string())
         }
         Expr::MethodCall(call) => {
             distance_name(&call.method.to_string())
@@ -2046,8 +2100,9 @@ struct CensusVisitor<'a> {
 
 /// What a pipeline loop iterates, by the words in its iterated expression and its
 /// bound names. An index loop over `0..n` names no entity and is not a filter site.
-const PIPELINE_ENTITIES: &[&str] =
-    &["arc", "cell", "seed", "fragment", "vert", "edge", "face", "pair", "segment", "trace"];
+const PIPELINE_ENTITIES: &[&str] = &[
+    "arc", "cell", "seed", "fragment", "vert", "edge", "face", "pair", "segment", "trace",
+];
 
 /// The identifiers of a loop pattern (`(i, arc)` binds `i` and `arc`).
 fn pattern_idents(pat: &syn::Pat) -> Vec<String> {
@@ -2084,7 +2139,8 @@ fn call_takes_bound(cond: &Expr, bound: &[String]) -> bool {
         fn check(&mut self, args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>) {
             for arg in args {
                 let text = expr_text(arg);
-                if text.split(|c: char| !c.is_alphanumeric() && c != '_')
+                if text
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
                     .any(|word| self.bound.iter().any(|name| name == word))
                 {
                     self.found = true;
@@ -2102,7 +2158,10 @@ fn call_takes_bound(cond: &Expr, bound: &[String]) -> bool {
             visit::visit_expr_method_call(self, node);
         }
     }
-    let mut calls = Calls { bound, found: false };
+    let mut calls = Calls {
+        bound,
+        found: false,
+    };
     calls.visit_expr(cond);
     calls.found
 }
@@ -2177,7 +2236,10 @@ impl Visit<'_> for CensusVisitor<'_> {
     }
 
     fn visit_expr_for_loop(&mut self, node: &syn::ExprForLoop) {
-        self.loops.push((pattern_idents(&node.pat), expr_text(&node.expr).to_ascii_lowercase()));
+        self.loops.push((
+            pattern_idents(&node.pat),
+            expr_text(&node.expr).to_ascii_lowercase(),
+        ));
         visit::visit_expr_for_loop(self, node);
         self.loops.pop();
     }
@@ -2191,7 +2253,9 @@ impl Visit<'_> for CensusVisitor<'_> {
             if let Some((bound, over)) = self.loops.last() {
                 let entity = PIPELINE_ENTITIES.iter().any(|word| {
                     over.contains(word)
-                        || bound.iter().any(|name| name.to_ascii_lowercase().contains(word))
+                        || bound
+                            .iter()
+                            .any(|name| name.to_ascii_lowercase().contains(word))
                 });
                 if entity && call_takes_bound(&node.cond, bound) {
                     let line = node.span().start().line;
@@ -2332,9 +2396,7 @@ fn certifying_constructor(text: &str) -> bool {
 
 fn identity_minting(text: &str) -> bool {
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    compact.contains("identity")
-        || compact.contains("canonical")
-        || compact.contains("id_fallback")
+    compact.contains("identity") || compact.contains("canonical") || compact.contains("id_fallback")
 }
 
 /// Whether a match arm actually refuses or records a witness. A word such as
@@ -2417,9 +2479,7 @@ impl Visit<'_> for PathfixVisitor<'_> {
             if let Pat::Ident(ident) = &node.pat {
                 let text = expr_text(&init.expr);
                 self.locals.insert(ident.ident.to_string(), text.clone());
-                let comparison = ["<", ">", "==", "!="]
-                    .iter()
-                    .any(|op| text.contains(op));
+                let comparison = ["<", ">", "==", "!="].iter().any(|op| text.contains(op));
                 if comparison && is_tolerance_expr(&init.expr, self.profile) {
                     self.tolerance_bools.insert(ident.ident.to_string());
                 }
@@ -2434,17 +2494,15 @@ impl Visit<'_> for PathfixVisitor<'_> {
                 if matches!(&*binding.pat, Pat::TupleStruct(_)) && in_pipeline_loop(&self.loops) {
                     let names = pattern_idents(&binding.pat);
                     let body = node.then_branch.to_token_stream().to_string();
-                    let records = ["insert", "push", "entry"].iter().any(|token| body.contains(token));
+                    let records = ["insert", "push", "entry"]
+                        .iter()
+                        .any(|token| body.contains(token));
                     let used = names.iter().any(|name| {
                         body.split(|c: char| !c.is_alphanumeric() && c != '_')
                             .any(|word| word == name)
                     });
                     if used && records {
-                        self.flag(
-                            node.span().start().line,
-                            "R2-if-let-drop",
-                            "if_let_drop",
-                        );
+                        self.flag(node.span().start().line, "R2-if-let-drop", "if_let_drop");
                     }
                 }
             }
@@ -2471,9 +2529,10 @@ impl Visit<'_> for PathfixVisitor<'_> {
 
     fn visit_expr_method_call(&mut self, node: &syn::ExprMethodCall) {
         if node.method == "contains" {
-            let literal = node.args.first().is_some_and(|arg| {
-                matches!(arg, Expr::Lit(lit) if matches!(lit.lit, Lit::Str(_)))
-            });
+            let literal = node
+                .args
+                .first()
+                .is_some_and(|arg| matches!(arg, Expr::Lit(lit) if matches!(lit.lit, Lit::Str(_))));
             let receiver = expr_text(&node.receiver).to_ascii_lowercase();
             let prose = ["detail", "failure", "cause", "message", "error", "reason"]
                 .iter()
@@ -2788,8 +2847,7 @@ fn line_allows(source: &str, line: u32, rule: &str) -> bool {
         .lines()
         .nth(line.saturating_sub(1) as usize)
         .is_some_and(|text| {
-            text.contains(&format!("@allow({rule}"))
-                || text.contains(&format!("@allow({rule}):"))
+            text.contains(&format!("@allow({rule}")) || text.contains(&format!("@allow({rule}):"))
         })
 }
 
@@ -2869,9 +2927,10 @@ fn boolean_files(root: &Path, profile: &Profile) -> Result<Vec<String>, String> 
     let mut all = Vec::new();
     walk_rs(root, "", &mut all);
     let excluded = |rel: &str| {
-        profile.boolean_excludes.iter().any(|(pattern, _reason)| {
-            glob_match(pattern, rel) || rel == pattern
-        })
+        profile
+            .boolean_excludes
+            .iter()
+            .any(|(pattern, _reason)| glob_match(pattern, rel) || rel == pattern)
     };
     let in_glob = |rel: &str| {
         profile
@@ -3025,7 +3084,6 @@ fn rule_count_path(root: &Path, rule: &str) -> PathBuf {
     root.join("loop/registry").join(format!("{rule}.count"))
 }
 
-
 /// A reported cross-producer pair with no entry in `contracts.toml` at all is
 /// a new, unrecorded pair, and fails (REP-3 fix 4). UNDECIDED entries pass
 /// this check; their sites still count against the R2-a ratchet.
@@ -3173,8 +3231,11 @@ fn allow_rule_path(root: &Path, rule: &str) -> PathBuf {
 }
 
 fn allow_file_path(root: &Path, file: &str, rule: &str) -> PathBuf {
-    root.join("loop/registry/allows")
-        .join(format!("file__{}__{}.count", census_slug(file), allow_slug(rule)))
+    root.join("loop/registry/allows").join(format!(
+        "file__{}__{}.count",
+        census_slug(file),
+        allow_slug(rule)
+    ))
 }
 
 fn allow_regressions(root: &Path, parsed: &[Parsed]) -> Result<Vec<String>, String> {
@@ -3183,7 +3244,9 @@ fn allow_regressions(root: &Path, parsed: &[Parsed]) -> Result<Vec<String>, Stri
     let mut check = |path: PathBuf, count: usize, label: String| -> Result<(), String> {
         let ceiling = if path.exists() { read_count(&path)? } else { 0 };
         if count > ceiling {
-            errors.push(format!("allow ratchet exceeded: {label} {count} > {ceiling}"));
+            errors.push(format!(
+                "allow ratchet exceeded: {label} {count} > {ceiling}"
+            ));
         }
         Ok(())
     };
@@ -3207,8 +3270,7 @@ fn allow_regressions(root: &Path, parsed: &[Parsed]) -> Result<Vec<String>, Stri
 fn write_allow_counts(root: &Path, parsed: &[Parsed]) -> Result<(), String> {
     let dir = root.join("loop/registry/allows");
     if dir.exists() {
-        fs::remove_dir_all(&dir)
-            .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
+        fs::remove_dir_all(&dir).map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
     }
     let (per_rule, per_file) = allow_entries(parsed);
     for (rule, count) in per_rule {
@@ -3285,7 +3347,10 @@ pub fn check_all(root: &Path, profile: &Profile) -> Result<Vec<String>, String> 
     );
     match read_sites(&sites_path(root))? {
         Some(baseline) => errors.extend(site_regressions(&baseline, &current)),
-        None => errors.push(format!("missing site baseline {}", sites_path(root).display())),
+        None => errors.push(format!(
+            "missing site baseline {}",
+            sites_path(root).display()
+        )),
     }
     let allow_parsed = scanned_parsed(root, profile)?;
     errors.extend(allow_regressions(root, &allow_parsed)?);
@@ -3720,7 +3785,10 @@ mod tests {
         let parsed = parse_file("fixture.rs", source.to_string()).expect("fixture parses");
         let mut findings = Vec::new();
         analyze_tag_free(&parsed, &Profile::default(), &mut findings);
-        findings.iter().filter(|finding| finding.mechanism == "filter_continue").count()
+        findings
+            .iter()
+            .filter(|finding| finding.mechanism == "filter_continue")
+            .count()
     }
 
     #[test]
@@ -3738,7 +3806,11 @@ mod tests {
                 use_arc(ordinal, arc);
             }
         }";
-        assert_eq!(filter_sites(source), 1, "the predicate drop, not the length check");
+        assert_eq!(
+            filter_sites(source),
+            1,
+            "the predicate drop, not the length check"
+        );
     }
 
     #[test]
@@ -3755,7 +3827,10 @@ mod tests {
     #[test]
     fn non_drops_are_not_filter_sites() {
         // No entity in the loop.
-        assert_eq!(filter_sites("fn f(n: N) { for i in 0..n { if skip(i) { continue; } g(i); } }"), 0);
+        assert_eq!(
+            filter_sites("fn f(n: N) { for i in 0..n { if skip(i) { continue; } g(i); } }"),
+            0
+        );
         // The branch does more than skip, so something can record the drop.
         assert_eq!(
             filter_sites(
@@ -3771,21 +3846,33 @@ mod tests {
             0
         );
         // The element isn't an argument of the condition's call.
-        assert_eq!(filter_sites("fn f(a: A) { for arc in a { if off() { continue; } g(arc); } }"), 0);
+        assert_eq!(
+            filter_sites("fn f(a: A) { for arc in a { if off() { continue; } g(arc); } }"),
+            0
+        );
     }
 
     #[test]
     fn swapping_one_site_for_another_fails_the_site_ratchet() {
-        let baseline: BTreeMap<String, usize> =
-            [("R2-a|f.rs|old_fn|form_equality".to_string(), 1)].into_iter().collect();
-        let swapped: BTreeMap<String, usize> =
-            [("R2-a|f.rs|new_fn|form_equality".to_string(), 1)].into_iter().collect();
+        let baseline: BTreeMap<String, usize> = [("R2-a|f.rs|old_fn|form_equality".to_string(), 1)]
+            .into_iter()
+            .collect();
+        let swapped: BTreeMap<String, usize> = [("R2-a|f.rs|new_fn|form_equality".to_string(), 1)]
+            .into_iter()
+            .collect();
         let regressions = site_regressions(&baseline, &swapped);
-        assert_eq!(regressions.len(), 1, "a new site fails even at an equal total");
+        assert_eq!(
+            regressions.len(),
+            1,
+            "a new site fails even at an equal total"
+        );
         assert!(regressions[0].contains("new_fn"));
         assert!(site_regressions(&baseline, &baseline).is_empty());
         let fixed: BTreeMap<String, usize> = BTreeMap::new();
-        assert!(site_regressions(&baseline, &fixed).is_empty(), "removing a site passes");
+        assert!(
+            site_regressions(&baseline, &fixed).is_empty(),
+            "removing a site passes"
+        );
     }
 
     #[test]
@@ -3794,11 +3881,19 @@ mod tests {
         let key = ("V".to_string(), "a".to_string(), "b".to_string());
         pairs.insert(
             key.clone(),
-            PairAudit { inspected: 1, reported: 1, contracted: false, known: false },
+            PairAudit {
+                inspected: 1,
+                reported: 1,
+                contracted: false,
+                known: false,
+            },
         );
         assert_eq!(uncontracted_pairs(&pairs).len(), 1, "the check can fail");
         pairs.get_mut(&key).map(|audit| audit.known = true);
-        assert!(uncontracted_pairs(&pairs).is_empty(), "an UNDECIDED entry records the pair");
+        assert!(
+            uncontracted_pairs(&pairs).is_empty(),
+            "an UNDECIDED entry records the pair"
+        );
     }
 
     /// Runs R2-a on one in-memory source (no repo tags, no contracts unless
@@ -3816,15 +3911,26 @@ mod tests {
         let mut findings = Vec::new();
         let (mut unresolved, mut inspected) = (0usize, 0usize);
         let mut pairs = PairAudits::new();
-        analyze_r2a(&parsed[0], &index, &profile, contracts, &mut findings,
-            &mut unresolved, &mut inspected, &mut pairs);
-        let (gate, advisory): (Vec<_>, Vec<_>) =
-            findings.into_iter().partition(|finding| finding.rule == "R2-a");
+        analyze_r2a(
+            &parsed[0],
+            &index,
+            &profile,
+            contracts,
+            &mut findings,
+            &mut unresolved,
+            &mut inspected,
+            &mut pairs,
+        );
+        let (gate, advisory): (Vec<_>, Vec<_>) = findings
+            .into_iter()
+            .partition(|finding| finding.rule == "R2-a");
         (gate, advisory, unresolved, pairs)
     }
 
     fn adversarial(name: &str) -> String {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/adversarial").join(name);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures/adversarial")
+            .join(name);
         std::fs::read_to_string(path).expect("fixture exists")
     }
 
@@ -3836,7 +3942,10 @@ mod tests {
     fn a01_known_plus_unknown_stays_unresolved() {
         let (gate, _, unresolved, _) = r2a_on(&adversarial("a01_unknown_mix.rs"), &[]);
         assert!(gate.is_empty());
-        assert_eq!(unresolved, 1, "an untagged call must leave the comparison unresolved");
+        assert_eq!(
+            unresolved, 1,
+            "an untagged call must leave the comparison unresolved"
+        );
     }
 
     #[test]
@@ -3851,7 +3960,11 @@ mod tests {
         let (gate, _, _, _) = r2a_on(&adversarial("a03_conditional_reassign.rs"), &[]);
         assert_eq!(gate.len(), 1);
         let (gate, _, _, _) = r2a_on(&adversarial("a03b_branch_join.rs"), &[]);
-        assert_eq!(gate.len(), 1, "x may still be the stored image after the branch");
+        assert_eq!(
+            gate.len(),
+            1,
+            "x may still be the stored image after the branch"
+        );
         assert_eq!(pair_of(&gate[0]), vec!["V.stored_image", "V.traced_image"]);
     }
 
@@ -3886,7 +3999,10 @@ mod tests {
         let (swapped, _, _, _) = r2a_on(&adversarial("a08_same_fn_swap_new.rs"), &[]);
         let base = site_counts(base.iter());
         let swapped = site_counts(swapped.iter());
-        assert_eq!(base.values().sum::<usize>(), swapped.values().sum::<usize>());
+        assert_eq!(
+            base.values().sum::<usize>(),
+            swapped.values().sum::<usize>()
+        );
         assert_eq!(site_regressions(&base, &swapped).len(), 1);
     }
 
@@ -3900,24 +4016,42 @@ mod tests {
         )];
         let (gate, _, _, pairs) = r2a_on(&adversarial("a08_same_fn_swap_base.rs"), &undecided);
         assert_eq!(gate.len(), 1, "UNDECIDED is reported, not approved");
-        assert!(uncontracted_pairs(&pairs).is_empty(), "the pair is recorded");
+        assert!(
+            uncontracted_pairs(&pairs).is_empty(),
+            "the pair is recorded"
+        );
         let baseline = BTreeMap::new();
-        assert_eq!(site_regressions(&baseline, &site_counts(gate.iter())).len(), 1,
-            "a use not in the baseline fails even though the pair is recorded");
+        assert_eq!(
+            site_regressions(&baseline, &site_counts(gate.iter())).len(),
+            1,
+            "a use not in the baseline fails even though the pair is recorded"
+        );
     }
 
     #[test]
     fn a10_renaming_locals_changes_nothing() {
         let (a, _, _, _) = r2a_on(&adversarial("a03_conditional_reassign.rs"), &[]);
         let (b, _, _, _) = r2a_on(&adversarial("a10_renamed.rs"), &[]);
-        let keys = |f: &[Finding]| f.iter().map(|x| (x.mechanism.clone(), x.forms.clone())).collect::<Vec<_>>();
+        let keys = |f: &[Finding]| {
+            f.iter()
+                .map(|x| (x.mechanism.clone(), x.forms.clone()))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(keys(&a), keys(&b));
     }
 
     #[test]
     fn an_ambiguous_name_resolves_to_no_form() {
-        let a = Form { entity: "V".into(), form: "uv".into(), from: None };
-        let b = Form { entity: "E".into(), form: "uv".into(), from: None };
+        let a = Form {
+            entity: "V".into(),
+            form: "uv".into(),
+            from: None,
+        };
+        let b = Form {
+            entity: "E".into(),
+            form: "uv".into(),
+            from: None,
+        };
         assert_eq!(unique_form(&[a.clone(), a.clone()]), Some(a.clone()));
         assert_eq!(unique_form(&[a, b]), None);
     }
@@ -4063,7 +4197,8 @@ mod tests {
 
     #[test]
     fn a_witness_word_in_an_arm_name_does_not_suppress_the_fallback() {
-        let fixture = "fn f(leaf: usize, face: u32, vertex: usize, name_with_witness: bool) -> u64 {
+        let fixture =
+            "fn f(leaf: usize, face: u32, vertex: usize, name_with_witness: bool) -> u64 {
             match lookup(vertex) {
                 Some(id) => id,
                 None => {
@@ -4101,10 +4236,7 @@ mod tests {
     }
 
     fn unique_temp_root(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "repscan_{name}_{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("repscan_{name}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).expect("temp root");
         root
@@ -4129,7 +4261,10 @@ mod tests {
             boolean_excludes: vec![("truck123d/src/csg/**".into(), String::new())],
             ..profile
         };
-        assert!(boolean_files(&root, &bad).is_err(), "an empty reason is an error");
+        assert!(
+            boolean_files(&root, &bad).is_err(),
+            "an empty reason is an error"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

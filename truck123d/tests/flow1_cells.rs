@@ -43,7 +43,7 @@ use truck_shapeops::boolean::float_trace::{
 use truck_shapeops::boolean::nary::{
     Contacts, FacePairContact, FaceRef, PairOutcome, RationalNet, upgrade_contacts,
 };
-use truck_shapeops::boolean::nassemble::{is_shared_identity, LOCAL_ID_BASE, SHARED_ID_BASE};
+use truck_shapeops::boolean::nassemble::{LOCAL_ID_BASE, SHARED_ID_BASE, is_shared_identity};
 use truck_shapeops::boolean::nclassify::{nary_classify, nary_conflict_census};
 use truck_shapeops::boolean::nsplit::nary_split;
 use truck_shapeops::boolean::select::Fragments;
@@ -522,9 +522,11 @@ fn run_csg_with_trace(csg: &Csg, coarse: bool, want_trace: bool) -> Result<Membe
                 .ok_or_else(|| "an empty compound has no member".to_string())?;
             run_csg_with_trace(last, coarse, want_trace)
         }
-        Csg::Leaf { .. } | Csg::Op { .. } => {
-            Ok(run_member_with_trace(member_leaves(csg)?, coarse, want_trace))
-        }
+        Csg::Leaf { .. } | Csg::Op { .. } => Ok(run_member_with_trace(
+            member_leaves(csg)?,
+            coarse,
+            want_trace,
+        )),
     }
 }
 
@@ -650,19 +652,13 @@ fn nearest_authored_edge_key(
         let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
         let length = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
         let t = if length > 0.0 {
-            (((point[0] - pa[0]) * ab[0]
-                + (point[1] - pa[1]) * ab[1]
-                + (point[2] - pa[2]) * ab[2])
+            (((point[0] - pa[0]) * ab[0] + (point[1] - pa[1]) * ab[1] + (point[2] - pa[2]) * ab[2])
                 / length)
                 .clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let closest = [
-            pa[0] + ab[0] * t,
-            pa[1] + ab[1] * t,
-            pa[2] + ab[2] * t,
-        ];
+        let closest = [pa[0] + ab[0] * t, pa[1] + ab[1] * t, pa[2] + ab[2] * t];
         let distance = model_distance(point, closest);
         if best.is_none_or(|(current, _)| distance < current) {
             best = Some((distance, (a, b)));
@@ -926,11 +922,7 @@ struct CellRow {
     proof_note: String,
 }
 
-fn disposition_for(
-    grade: &str,
-    verdict: &FaceVerdict,
-    has_arc: bool,
-) -> (String, String) {
+fn disposition_for(grade: &str, verdict: &FaceVerdict, has_arc: bool) -> (String, String) {
     if grade != "none" {
         return (
             "unknown:graded_exclusion_consumed_by_r3".to_string(),
@@ -1093,10 +1085,7 @@ fn unpaired_rows(
                 })
             })
             .unwrap_or_default();
-        let adjacent_partner = adjacent
-            .iter()
-            .copied()
-            .find(|face| *face != first_face);
+        let adjacent_partner = adjacent.iter().copied().find(|face| *face != first_face);
         let second_member_face = second.map(|use_| use_.face);
         let face_b = adjacent_partner
             .or(second_member_face)
@@ -1139,9 +1128,7 @@ fn unpaired_rows(
             )
         } else {
             (
-                format!(
-                    "other:on_shared={on_shared};partner_has_crossing={partner_has_crossing}"
-                ),
+                format!("other:on_shared={on_shared};partner_has_crossing={partner_has_crossing}"),
                 "unknown:other_unpaired_relation".to_string(),
             )
         };
@@ -1194,7 +1181,9 @@ fn pathfix_unpaired_csv(rows: &[UnpairedRow], leaves: &[LeafSolid], contacts: &C
     for cell in contacts.cover().regular() {
         for (index, id) in cell.ids().iter().enumerate() {
             if let Some(vertex) = cell.vertices().get(index) {
-                points.entry((cell.leaf(), *id)).or_insert((*vertex, cell.face()));
+                points
+                    .entry((cell.leaf(), *id))
+                    .or_insert((*vertex, cell.face()));
             }
         }
     }
@@ -1217,53 +1206,47 @@ fn pathfix_unpaired_csv(rows: &[UnpairedRow], leaves: &[LeafSolid], contacts: &C
             .into_iter()
             .find(|id| (*id as usize) < count)
     };
-    let nearest_authored_edge = |leaf: usize, row: &UnpairedRow| -> Option<((usize, usize), Option<u32>)> {
-        let leaf_solid = leaves.get(leaf)?;
-        let points_here = leaf_solid.boundary().vertices();
-        let anchor = [row.from_id, row.to_id]
-            .into_iter()
-            .find_map(|id| points.get(&(leaf, id)).map(|(point, _)| *point))
-            .or_else(|| {
-                authored_end(leaf, row)
-                    .and_then(|id| points_here.get(id as usize).copied())
-            })?;
-        let map = authored.get(leaf)?;
-        let mut best: Option<(f64, (usize, usize), Option<u32>)> = None;
-        for (&(a, b), faces) in map {
-            let (Some(pa), Some(pb)) = (points_here.get(a), points_here.get(b)) else {
-                continue;
-            };
-            let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-            let length = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-            let t = if length > 0.0 {
-                (((anchor[0] - pa[0]) * ab[0]
-                    + (anchor[1] - pa[1]) * ab[1]
-                    + (anchor[2] - pa[2]) * ab[2])
-                    / length)
-                    .clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let closest = [
-                pa[0] + ab[0] * t,
-                pa[1] + ab[1] * t,
-                pa[2] + ab[2] * t,
-            ];
-            let distance = model_distance(anchor, closest);
-            let partner = {
-                let mut unique = faces.clone();
-                unique.sort_unstable();
-                unique.dedup();
-                unique
-                    .into_iter()
-                    .find(|face| *face != row.face_a)
-            };
-            if best.as_ref().is_none_or(|(b, _, _)| distance < *b) {
-                best = Some((distance, (a, b), partner));
+    let nearest_authored_edge =
+        |leaf: usize, row: &UnpairedRow| -> Option<((usize, usize), Option<u32>)> {
+            let leaf_solid = leaves.get(leaf)?;
+            let points_here = leaf_solid.boundary().vertices();
+            let anchor = [row.from_id, row.to_id]
+                .into_iter()
+                .find_map(|id| points.get(&(leaf, id)).map(|(point, _)| *point))
+                .or_else(|| {
+                    authored_end(leaf, row).and_then(|id| points_here.get(id as usize).copied())
+                })?;
+            let map = authored.get(leaf)?;
+            let mut best: Option<(f64, (usize, usize), Option<u32>)> = None;
+            for (&(a, b), faces) in map {
+                let (Some(pa), Some(pb)) = (points_here.get(a), points_here.get(b)) else {
+                    continue;
+                };
+                let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+                let length = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+                let t = if length > 0.0 {
+                    (((anchor[0] - pa[0]) * ab[0]
+                        + (anchor[1] - pa[1]) * ab[1]
+                        + (anchor[2] - pa[2]) * ab[2])
+                        / length)
+                        .clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let closest = [pa[0] + ab[0] * t, pa[1] + ab[1] * t, pa[2] + ab[2] * t];
+                let distance = model_distance(anchor, closest);
+                let partner = {
+                    let mut unique = faces.clone();
+                    unique.sort_unstable();
+                    unique.dedup();
+                    unique.into_iter().find(|face| *face != row.face_a)
+                };
+                if best.as_ref().is_none_or(|(b, _, _)| distance < *b) {
+                    best = Some((distance, (a, b), partner));
+                }
             }
-        }
-        best.map(|(_, edge, partner)| (edge, partner))
-    };
+            best.map(|(_, edge, partner)| (edge, partner))
+        };
     // Pair the LOCAL identity with the SHARED identity of the same crossing.
     let mut partner_of: BTreeMap<usize, usize> = BTreeMap::new();
     for (index, row) in rows.iter().enumerate() {
@@ -1329,7 +1312,10 @@ fn pathfix_unpaired_csv(rows: &[UnpairedRow], leaves: &[LeafSolid], contacts: &C
                     (Some((_, a, _)), Some((_, b, _))) => model_distance(a, b),
                     _ => f64::INFINITY,
                 };
-                let bin = if row.uses > 2 || candidate.uses > 2 || row.classification.starts_with("shared_edge_crossing") {
+                let bin = if row.uses > 2
+                    || candidate.uses > 2
+                    || row.classification.starts_with("shared_edge_crossing")
+                {
                     "DIFFERENT_PARTNER"
                 } else if gap > tau_in {
                     "GAP_OVER_TAU"
@@ -1380,7 +1366,9 @@ fn collect_spoke_crossings(
     for cell in contacts.cover().regular() {
         for (index, id) in cell.ids().iter().enumerate() {
             if let Some(vertex) = cell.vertices().get(index) {
-                points.entry((cell.leaf(), *id)).or_insert((*vertex, cell.face()));
+                points
+                    .entry((cell.leaf(), *id))
+                    .or_insert((*vertex, cell.face()));
             }
         }
     }
@@ -1450,8 +1438,7 @@ fn collect_spoke_crossings(
         let same_edge_seed_gap = seeds
             .iter()
             .filter(|seed| {
-                seed.id.edge_leaf == row.leaf
-                    && (seed.id.edge_lo, seed.id.edge_hi) == edge
+                seed.id.edge_leaf == row.leaf && (seed.id.edge_lo, seed.id.edge_hi) == edge
             })
             .map(|seed| model_distance(seed.model, point))
             .fold(f64::INFINITY, f64::min);
@@ -1518,9 +1505,7 @@ fn pathfix_spoke_crossings_csv(
                     && model_distance(right.point, left.point) <= tau_in
             })
         };
-        let all_matched = list
-            .iter()
-            .all(|crossing| matched_pairs(crossing, list));
+        let all_matched = list.iter().all(|crossing| matched_pairs(crossing, list));
         let bin = if partners.len() > 1 {
             "PARTNER_CHANGE"
         } else if faces.len() < 2 || !all_matched && list.len() < 4 {
@@ -1675,9 +1660,7 @@ fn pathfix_edge_uv(
 }
 
 fn pathfix_bbox_near(point: [f64; 3], bbox: Box3, pad: f64) -> bool {
-    (0..3).all(|axis| {
-        point[axis] >= bbox[0][axis] - pad && point[axis] <= bbox[1][axis] + pad
-    })
+    (0..3).all(|axis| point[axis] >= bbox[0][axis] - pad && point[axis] <= bbox[1][axis] + pad)
 }
 
 #[derive(Clone)]
@@ -1785,9 +1768,7 @@ fn pathfix_model_segment_distance(point: [f64; 3], a: [f64; 3], b: [f64; 3]) -> 
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let length_sq = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
     let t = if length_sq > 0.0 {
-        (((point[0] - a[0]) * ab[0]
-            + (point[1] - a[1]) * ab[1]
-            + (point[2] - a[2]) * ab[2])
+        (((point[0] - a[0]) * ab[0] + (point[1] - a[1]) * ab[1] + (point[2] - a[2]) * ab[2])
             / length_sq)
             .clamp(0.0, 1.0)
     } else {
@@ -1906,8 +1887,7 @@ fn pathfix_local_crossings_csv(
             crossing.point,
             &incident_faces,
         );
-        let accepted: Vec<&DirectRoot> =
-            roots.iter().filter(|root| root.gap <= tau_in).collect();
+        let accepted: Vec<&DirectRoot> = roots.iter().filter(|root| root.gap <= tau_in).collect();
         let nearest = roots
             .iter()
             .min_by(|left, right| left.distance.total_cmp(&right.distance));
@@ -2061,12 +2041,12 @@ fn pathfix_local_crossings_csv(
         for hit in &hits {
             arc_faces.insert(format!(
                 "{}:{}-{}:{}",
-                hit.pair.0 .0, hit.pair.0 .1, hit.pair.1 .0, hit.pair.1 .1
+                hit.pair.0.0, hit.pair.0.1, hit.pair.1.0, hit.pair.1.1
             ));
             arc_labels.push(format!(
                 "{}->{}|start={}|stop={}|{}",
-                format!("{}:{}", hit.pair.0 .0, hit.pair.0 .1),
-                format!("{}:{}", hit.pair.1 .0, hit.pair.1 .1),
+                format!("{}:{}", hit.pair.0.0, hit.pair.0.1),
+                format!("{}:{}", hit.pair.1.0, hit.pair.1.1),
                 hit.start,
                 hit.stop,
                 if hit.endpoint { "end" } else { "interior" }
@@ -2089,15 +2069,14 @@ fn pathfix_local_crossings_csv(
         } else {
             Some(crossing.edge.1)
         };
-        let (spoke_hub, hub_distance) = match hub
-            .and_then(|vertex| leaf.boundary().vertices().get(vertex).copied())
-        {
-            Some(point) => (
-                format!("{}", hub.unwrap_or(crossing.edge.1)),
-                format!("{:.17e}", model_distance(crossing.point, point)),
-            ),
-            None => ("none".to_string(), "none".to_string()),
-        };
+        let (spoke_hub, hub_distance) =
+            match hub.and_then(|vertex| leaf.boundary().vertices().get(vertex).copied()) {
+                Some(point) => (
+                    format!("{}", hub.unwrap_or(crossing.edge.1)),
+                    format!("{:.17e}", model_distance(crossing.point, point)),
+                ),
+                None => ("none".to_string(), "none".to_string()),
+            };
         let spoke = leaf
             .boundary()
             .vertices()
@@ -2109,13 +2088,15 @@ fn pathfix_local_crossings_csv(
                 let dot = hit.tangent[0] * spoke[0]
                     + hit.tangent[1] * spoke[1]
                     + hit.tangent[2] * spoke[2];
-                let magnitude = (hit.tangent[0].powi(2)
-                    + hit.tangent[1].powi(2)
-                    + hit.tangent[2].powi(2))
-                .sqrt()
-                    * (spoke[0].powi(2) + spoke[1].powi(2) + spoke[2].powi(2)).sqrt();
+                let magnitude =
+                    (hit.tangent[0].powi(2) + hit.tangent[1].powi(2) + hit.tangent[2].powi(2))
+                        .sqrt()
+                        * (spoke[0].powi(2) + spoke[1].powi(2) + spoke[2].powi(2)).sqrt();
                 if magnitude > 0.0 {
-                    format!("{:.9e}", (dot / magnitude).abs().min(1.0).acos().to_degrees())
+                    format!(
+                        "{:.9e}",
+                        (dot / magnitude).abs().min(1.0).acos().to_degrees()
+                    )
                 } else {
                     "n/a".to_string()
                 }
@@ -2984,9 +2965,7 @@ fn provenance_csv() -> String {
 fn disposition_counts(rows: &[RowMeasurement]) -> BTreeMap<String, usize> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for cell in rows.iter().flat_map(|row| &row.cells) {
-        *counts
-            .entry(cell.verified_disposition.clone())
-            .or_insert(0) += 1;
+        *counts.entry(cell.verified_disposition.clone()).or_insert(0) += 1;
     }
     counts
 }
@@ -3111,7 +3090,11 @@ fn census1_diff(rows: &[RowMeasurement]) -> Value {
             continue;
         }
         flow_by_key.insert(
-            (cell.row.clone(), cell.leaf.to_string(), cell.face.to_string()),
+            (
+                cell.row.clone(),
+                cell.leaf.to_string(),
+                cell.face.to_string(),
+            ),
             (
                 cell.verified_disposition.as_str(),
                 cell.face_verdict.as_str(),
@@ -3295,7 +3278,9 @@ fn report_markdown(rows: &[RowMeasurement], summary: &Value) -> String {
     out.push_str("- `identity_partnerless`: the 1-cell is not on a shared authored edge and the partner face has no measured crossing.\n");
     out.push_str("- `unknown:<reason>`: the map is incomplete for that cell; the reason is in `cells.csv`.\n\n");
     out.push_str("## Data-flow map\n\n");
-    out.push_str("| fact | producer | input | output | lost | consumer |\n|---|---|---|---|---|---|\n");
+    out.push_str(
+        "| fact | producer | input | output | lost | consumer |\n|---|---|---|---|---|---|\n",
+    );
     out.push_str("| R2 pair outcome | `contact.rs:nary_contact` / `pair_outcome` | `LeafSolid` faces + `face_bbox` | `Contacts::pairs()`: typed `FacePairContact` | none for the pairs; absence is a broadphase fact, not a no-contact proof | `nary.rs:Contacts::pairs`; R3/R4 read the cover |\n");
     out.push_str("| R2 cover exclusion | `contact.rs:certify_cell` / `cell_trace_deferred` / `cell_coincident` / `cell_disconnected` | `(leaf, face)` + `TraceFailure` | `ExcludedLeaf {leaf, face, witness, grade}` | **cell/domain key**, typed failure kind, producing pair ids; the witness is prose | `nsplit.rs:ExclusionClass::of_excluded` |\n");
     out.push_str("| R3 exclusion parse | `nsplit.rs:ExclusionClass::of_excluded` | `TraceFailure::detail()` prose | `ExclusionClass` (5 variants) | unambiguous typed kind (substring parse), cell domain, pair ids | `nsplit.rs:witness_rows` |\n");
@@ -3307,18 +3292,16 @@ fn report_markdown(rows: &[RowMeasurement], summary: &Value) -> String {
     out.push_str("- **A shared-edge propagation for `identity_shared`.** The 1-cell identity is on a shared authored edge with a measured partner crossing; the pipeline's R3 incidence check still sees it as unpaired because the partner face is not in the same fragment set.\n");
     out.push_str("- **A seed-origin record for R4 cycles.** `ConflictCensus` names the conflicting 1-cell and the two roots, but not the seed rule (arc-side vs enclosure) or the enclosure answer that chose each root.\n");
     out.push_str("\n## CENSUS-1 diff\n\n");
-    let diff = summary
-        .get("census1_diff")
-        .cloned()
-        .unwrap_or(Value::Null);
-    out.push_str(&format!("```json\n{}\n```\n", serde_json::to_string_pretty(&diff).expect("diff serializes")));
+    let diff = summary.get("census1_diff").cloned().unwrap_or(Value::Null);
+    out.push_str(&format!(
+        "```json\n{}\n```\n",
+        serde_json::to_string_pretty(&diff).expect("diff serializes")
+    ));
     out.push_str("\n## Determinism\n\n");
     out.push_str(&format!(
         "```json\n{}\n```\n",
-        serde_json::to_string_pretty(
-            &summary.get("determinism").cloned().unwrap_or(Value::Null),
-        )
-        .expect("determinism serializes")
+        serde_json::to_string_pretty(&summary.get("determinism").cloned().unwrap_or(Value::Null),)
+            .expect("determinism serializes")
     ));
     out
 }
@@ -3343,9 +3326,7 @@ fn write_outputs(rows: &[RowMeasurement], determinism: &Value) -> Vec<PathBuf> {
         dir.join("summary.json"),
         dir.join("REPORT.md"),
     ];
-    let contents = vec![
-        faces, cells, unpaired, cycles, provenance, summary, report,
-    ];
+    let contents = vec![faces, cells, unpaired, cycles, provenance, summary, report];
     for (path, body) in paths.iter().zip(contents.iter()) {
         std::fs::write(path, body).expect("the flow1 artifact writes");
     }
@@ -3389,9 +3370,7 @@ fn check_reconciliation(rows: &[RowMeasurement]) -> Result<(), String> {
     }
     let cycles: usize = rows.iter().map(|row| row.cycles.len()).sum();
     if cycles != 1 {
-        return Err(format!(
-            "FLOW-1 STOP: cycles = {cycles}, CENSUS-1 says 1"
-        ));
+        return Err(format!("FLOW-1 STOP: cycles = {cycles}, CENSUS-1 says 1"));
     }
     Ok(())
 }
@@ -3750,7 +3729,11 @@ fn census_face_normal(leaf: &LeafSolid, face: u32) -> Option<([f64; 3], [f64; 3]
     let count = loop_.len() as f64;
     Some((
         [normal[0] / length, normal[1] / length, normal[2] / length],
-        [centroid[0] / count, centroid[1] / count, centroid[2] / count],
+        [
+            centroid[0] / count,
+            centroid[1] / count,
+            centroid[2] / count,
+        ],
     ))
 }
 
@@ -3761,7 +3744,10 @@ fn census_coplanar(leaf: &LeafSolid, faces: &[u32]) -> String {
     if unique.len() < 2 {
         return "single_face".to_string();
     }
-    let Some((na, ca)) = unique.first().and_then(|face| census_face_normal(leaf, *face)) else {
+    let Some((na, ca)) = unique
+        .first()
+        .and_then(|face| census_face_normal(leaf, *face))
+    else {
         return "unknown".to_string();
     };
     let mut worst_angle: f64 = 0.0;
@@ -3818,7 +3804,8 @@ fn census_use_segments(
         'outer: for loop_ in cell.loops() {
             let count = loop_.len();
             for step in 0..count {
-                let (Some(&ia), Some(&ib)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
+                let (Some(&ia), Some(&ib)) = (loop_.get(step), loop_.get((step + 1) % count))
+                else {
                     continue;
                 };
                 let (Some(&ida), Some(&idb)) = (ids.get(ia), ids.get(ib)) else {
@@ -3901,11 +3888,8 @@ fn census_arc_provenance(
             .collect();
         let mut best = (f64::INFINITY, 0usize);
         for index in 0..model_points.len() - 1 {
-            let distance = pathfix_model_segment_distance(
-                point,
-                model_points[index],
-                model_points[index + 1],
-            );
+            let distance =
+                pathfix_model_segment_distance(point, model_points[index], model_points[index + 1]);
             if distance < best.0 {
                 best = (distance, index);
             }
@@ -3927,19 +3911,29 @@ fn census_arc_provenance(
             .map(|seed| {
                 format!(
                     "seed:{}:{}:{}:{}:{}:{}",
-                    seed.edge_leaf, seed.edge_lo, seed.edge_hi, seed.other_leaf
-                        , seed.other_face, seed.root
+                    seed.edge_leaf,
+                    seed.edge_lo,
+                    seed.edge_hi,
+                    seed.other_leaf,
+                    seed.other_face,
+                    seed.root
                 )
             })
-            .unwrap_or_else(|| if arc.closed { "closed".to_string() } else { "interior".to_string() });
+            .unwrap_or_else(|| {
+                if arc.closed {
+                    "closed".to_string()
+                } else {
+                    "interior".to_string()
+                }
+            });
         faces.insert(format!(
             "{}:{}-{}:{}",
-            arc.pair.0 .0, arc.pair.0 .1, arc.pair.1 .0, arc.pair.1 .1
+            arc.pair.0.0, arc.pair.0.1, arc.pair.1.0, arc.pair.1.1
         ));
         labels.push(format!(
             "{}-{}|start={}|stop={}|{}",
-            format!("{}:{}", arc.pair.0 .0, arc.pair.0 .1),
-            format!("{}:{}", arc.pair.1 .0, arc.pair.1 .1),
+            format!("{}:{}", arc.pair.0.0, arc.pair.0.1),
+            format!("{}:{}", arc.pair.1.0, arc.pair.1.1),
             start,
             arc.stop,
             if endpoint { "end" } else { "interior" }
@@ -4077,11 +4071,9 @@ fn census_endpoint(
     };
     let nearest = census_nearest_edge(leaf, map, point);
     let (edge_text, edge_distance, incident) = match nearest.as_ref() {
-        Some((edge, distance, faces)) => (
-            format!("{}:{}", edge.0, edge.1),
-            *distance,
-            faces.clone(),
-        ),
+        Some((edge, distance, faces)) => {
+            (format!("{}:{}", edge.0, edge.1), *distance, faces.clone())
+        }
         None => (String::new(), f64::NAN, Vec::new()),
     };
     let (valence_lo, valence_hi) = match nearest.as_ref() {
@@ -4116,9 +4108,10 @@ fn census_endpoint(
     let (seed_text, seed_gap, seed_used) = match nearest_seed {
         Some((gap, seed)) => {
             let used = trace.is_some_and(|trace| {
-                trace.arcs.iter().any(|arc| {
-                    arc.start == Some(seed.id) || arc.end == Some(seed.id)
-                })
+                trace
+                    .arcs
+                    .iter()
+                    .any(|arc| arc.start == Some(seed.id) || arc.end == Some(seed.id))
             });
             (
                 format!(
@@ -4303,7 +4296,9 @@ fn census_cells(run: &MemberRun, trace: Option<&TraceOutcome>) -> Vec<CensusCell
     for cell in cover.regular() {
         for (index, id) in cell.ids().iter().enumerate() {
             if let Some(vertex) = cell.vertices().get(index) {
-                points.entry((cell.leaf(), *id)).or_insert((*vertex, cell.face()));
+                points
+                    .entry((cell.leaf(), *id))
+                    .or_insert((*vertex, cell.face()));
             }
         }
     }
@@ -4694,8 +4689,7 @@ fn census_summary_lines(name: &str, run: &MemberRun, trace: Option<&TraceOutcome
 #[test]
 #[ignore = "measurement tier: writes loop/geomap/pair1/census__<row>.csv"]
 fn pair1_census() {
-    let name = std::env::var("PAIR1_ROW")
-        .expect("PAIR-1 census needs PAIR1_ROW");
+    let name = std::env::var("PAIR1_ROW").expect("PAIR-1 census needs PAIR1_ROW");
     // Any ladder rung `f1/ladder/NN_<body>` is built directly; other rows
     // come from the fixed population.
     let ladder_rung = name
@@ -4727,10 +4721,7 @@ fn pair1_census() {
         format!("_{tag}")
     };
     let text = census_csv(spec.name, &run, trace);
-    let path = directory.join(format!(
-        "census{suffix}__{}.csv",
-        name.replace('/', "__")
-    ));
+    let path = directory.join(format!("census{suffix}__{}.csv", name.replace('/', "__")));
     std::fs::write(&path, &text).expect("the pair1 census writes");
     let summary = census_summary_lines(spec.name, &run, trace);
     let summary_path = directory.join(format!("census_summary{suffix}.csv"));
@@ -4739,9 +4730,7 @@ fn pair1_census() {
         .map(|existing| {
             existing
                 .lines()
-                .filter(|line| {
-                    !line.starts_with("row,") && !line.starts_with(&format!("{name},"))
-                })
+                .filter(|line| !line.starts_with("row,") && !line.starts_with(&format!("{name},")))
                 .map(str::to_string)
                 .collect()
         })
@@ -4798,7 +4787,9 @@ fn pair1_census() {
                 parts.next().map(str::parse::<usize>),
                 parts.next().map(str::parse::<u32>),
             ) {
-                for line in trace_arc_lines(trace, |pair| pair.0 == (leaf, face) || pair.1 == (leaf, face)) {
+                for line in trace_arc_lines(trace, |pair| {
+                    pair.0 == (leaf, face) || pair.1 == (leaf, face)
+                }) {
                     eprintln!("PAIR-1 arcs L{leaf}f{face} {line}");
                 }
             }
@@ -4838,7 +4829,10 @@ fn pair1_census() {
                         seed.id.other_face,
                         seed.id.root,
                         seed.tau,
-                        seed.uv_incident.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+                        seed.uv_incident
+                            .iter()
+                            .map(|(key, _)| *key)
+                            .collect::<Vec<_>>(),
                         (seed.id.other_leaf, seed.id.other_face)
                     );
                 }
@@ -4850,7 +4844,8 @@ fn pair1_census() {
     // seeds by index (a shared seed id's low bits are its root index).
     if let (Ok(spec), Some(trace)) = (std::env::var("PAIR1_SEED_EDGES"), trace) {
         let mut parts = spec.split(':');
-        if let (Some(Ok(leaf)), Some(list)) = (parts.next().map(str::parse::<usize>), parts.next()) {
+        if let (Some(Ok(leaf)), Some(list)) = (parts.next().map(str::parse::<usize>), parts.next())
+        {
             let wanted: Vec<usize> = list.split(',').filter_map(|v| v.parse().ok()).collect();
             for (index, seed) in trace.seeds.iter().enumerate() {
                 if seed.id.edge_leaf == leaf
@@ -4859,9 +4854,18 @@ fn pair1_census() {
                 {
                     eprintln!(
                         "PAIR-1 seed edge #{index} id=({},{},{},{},{},{}) tau={:.9e} model={:?} faces={:?}",
-                        seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi, seed.id.other_leaf,
-                        seed.id.other_face, seed.id.root, seed.tau, seed.model,
-                        seed.uv_incident.iter().map(|(key, uv)| (*key, *uv)).collect::<Vec<_>>()
+                        seed.id.edge_leaf,
+                        seed.id.edge_lo,
+                        seed.id.edge_hi,
+                        seed.id.other_leaf,
+                        seed.id.other_face,
+                        seed.id.root,
+                        seed.tau,
+                        seed.model,
+                        seed.uv_incident
+                            .iter()
+                            .map(|(key, uv)| (*key, *uv))
+                            .collect::<Vec<_>>()
                     );
                 }
             }
@@ -4872,18 +4876,35 @@ fn pair1_census() {
             if let Some(seed) = trace.seeds.get(index) {
                 eprintln!(
                     "PAIR-1 seed index #{index} id=({},{},{},{},{},{}) tau={:.9e} model={:?} faces={:?} other_uv={:?}",
-                    seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi, seed.id.other_leaf,
-                    seed.id.other_face, seed.id.root, seed.tau, seed.model,
-                    seed.uv_incident.iter().map(|(key, uv)| (*key, *uv)).collect::<Vec<_>>(),
+                    seed.id.edge_leaf,
+                    seed.id.edge_lo,
+                    seed.id.edge_hi,
+                    seed.id.other_leaf,
+                    seed.id.other_face,
+                    seed.id.root,
+                    seed.tau,
+                    seed.model,
+                    seed.uv_incident
+                        .iter()
+                        .map(|(key, uv)| (*key, *uv))
+                        .collect::<Vec<_>>(),
                     seed.uv_other
                 );
             }
         }
     }
     if let (Ok(spec), Some(trace)) = (std::env::var("PAIR1_ARC"), trace) {
-        let wanted: Vec<usize> = spec.split(',').filter_map(|item| item.parse().ok()).collect();
+        let wanted: Vec<usize> = spec
+            .split(',')
+            .filter_map(|item| item.parse().ok())
+            .collect();
         {
-            for (index, arc) in trace.arcs.iter().enumerate().filter(|(index, _)| wanted.contains(index)) {
+            for (index, arc) in trace
+                .arcs
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| wanted.contains(index))
+            {
                 eprintln!(
                     "PAIR-1 arc {index} pair={:?} start={:?} end={:?} stop={} left={:?} right={:?}",
                     arc.pair, arc.start, arc.end, arc.stop, arc.left_points, arc.right_points
@@ -4999,7 +5020,11 @@ fn cap1_local_crossings_measure() {
     ));
     std::fs::write(&path, &text).expect("the local-crossings measurement writes");
 
-    let faces: usize = run.leaves.iter().map(|leaf| leaf.boundary().faces().len()).sum();
+    let faces: usize = run
+        .leaves
+        .iter()
+        .map(|leaf| leaf.boundary().faces().len())
+        .sum();
     let rows_path = directory.join(format!("rows{suffix}.csv"));
     let fresh = !rows_path.exists();
     let mut file = std::fs::OpenOptions::new()
@@ -5091,7 +5116,8 @@ fn pathfix_spoke_crossings_measure() {
     let run = run_csg(&csg, false).expect("the rim bead row reaches R1");
     let row = measure_run(spec.name, &run);
     let contacts = run.contacts.as_ref().expect("the row reaches R2");
-    let text = pathfix_spoke_crossings_csv(&row.unpaired, &run.leaves, contacts, run.trace.as_ref());
+    let text =
+        pathfix_spoke_crossings_csv(&row.unpaired, &run.leaves, contacts, run.trace.as_ref());
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("loop/geomap/pathfix1");
@@ -5249,7 +5275,8 @@ fn parity_cycle_witness(
             uses.entry(key).or_default().push((index, trace, partner));
         }
     }
-    let mut adjacency: Vec<Vec<(usize, bool, Option<usize>, (u64, u64))>> = vec![Vec::new(); list.len()];
+    let mut adjacency: Vec<Vec<(usize, bool, Option<usize>, (u64, u64))>> =
+        vec![Vec::new(); list.len()];
     for ((_, a, b), members) in &uses {
         if members.len() != 2 || members[0].0 == members[1].0 {
             continue;
@@ -5265,7 +5292,8 @@ fn parity_cycle_witness(
         adjacency[q].push((p, trace, partner, (*a, *b)));
     }
     let skip = (cell.0.min(cell.1), cell.0.max(cell.1));
-    let mut previous: Vec<Option<(usize, bool, Option<usize>, (u64, u64))>> = vec![None; list.len()];
+    let mut previous: Vec<Option<(usize, bool, Option<usize>, (u64, u64))>> =
+        vec![None; list.len()];
     let mut seen = vec![false; list.len()];
     let mut queue = VecDeque::from([right]);
     seen[right] = true;
@@ -5328,7 +5356,10 @@ fn parity_cycle_witness(
         steps += 1;
         node = from;
     }
-    lines.push(format!("cycle length {} flips per partner {parity:?}", steps + 1));
+    lines.push(format!(
+        "cycle length {} flips per partner {parity:?}",
+        steps + 1
+    ));
     lines
 }
 
@@ -5361,7 +5392,10 @@ fn conflict_face_dump(
             let first = points.first().copied().unwrap_or([f64::NAN; 2]);
             let last = points.last().copied().unwrap_or([f64::NAN; 2]);
             if points.len() <= 12 {
-                let text: Vec<String> = points.iter().map(|p| format!("({:.9e},{:.9e})", p[0], p[1])).collect();
+                let text: Vec<String> = points
+                    .iter()
+                    .map(|p| format!("({:.9e},{:.9e})", p[0], p[1]))
+                    .collect();
                 lines.push(format!("arc {index} points {}", text.join(" ")));
             }
             lines.push(format!(
@@ -5372,7 +5406,9 @@ fn conflict_face_dump(
         }
     }
     for (index, fragment) in list.iter().enumerate() {
-        let Some(g) = fragment.geometry() else { continue };
+        let Some(g) = fragment.geometry() else {
+            continue;
+        };
         if g.provenance().leaf() != leaf || g.provenance().face() != face {
             continue;
         }
@@ -5382,8 +5418,17 @@ fn conflict_face_dump(
             .zip(g.edge_sources().iter())
             .zip(g.edge_partners().iter())
             .map(|(((a, b), s), p)| {
-                let tag = if format!("{s:?}").contains("Trace") { "T" } else { "a" };
-                format!("{}>{}{tag}{}", id_label(a), id_label(b), p.map(|p| p.to_string()).unwrap_or_default())
+                let tag = if format!("{s:?}").contains("Trace") {
+                    "T"
+                } else {
+                    "a"
+                };
+                format!(
+                    "{}>{}{tag}{}",
+                    id_label(a),
+                    id_label(b),
+                    p.map(|p| p.to_string()).unwrap_or_default()
+                )
             })
             .collect();
         lines.push(format!("fragment {index}: {}", cells.join(" ")));
@@ -5402,7 +5447,9 @@ fn trace_weld_census(fragments: &Fragments) -> Vec<String> {
     let mut cells: BTreeMap<usize, BTreeSet<(u64, u64)>> = BTreeMap::new();
     let mut traces: Vec<(usize, usize, u32, (u64, u64))> = Vec::new();
     for fragment in fragments.fragments() {
-        let Some(g) = fragment.geometry() else { continue };
+        let Some(g) = fragment.geometry() else {
+            continue;
+        };
         let leaf = g.provenance().leaf();
         for (((a, b), source), partner) in g
             .edges()
@@ -5449,7 +5496,11 @@ fn trace_weld_census(fragments: &Fragments) -> Vec<String> {
             "{}-{} {}",
             kinds[0],
             kinds[1],
-            if on_partner { "on_partner" } else { "absent_on_partner" }
+            if on_partner {
+                "on_partner"
+            } else {
+                "absent_on_partner"
+            }
         );
         *misses.entry(label).or_default() += 1;
         *by_face.entry((leaf, face)).or_default() += 1;
@@ -5474,7 +5525,9 @@ fn trace_weld_census(fragments: &Fragments) -> Vec<String> {
     let mut coords: BTreeMap<usize, Vec<([f64; 3], u64)>> = BTreeMap::new();
     let mut own: BTreeMap<(usize, u64), [f64; 3]> = BTreeMap::new();
     for fragment in fragments.fragments() {
-        let Some(g) = fragment.geometry() else { continue };
+        let Some(g) = fragment.geometry() else {
+            continue;
+        };
         let leaf = g.provenance().leaf();
         for (point, id) in g.vertices().iter().zip(g.ids().iter()) {
             coords.entry(leaf).or_default().push((*point, *id));
@@ -5487,21 +5540,32 @@ fn trace_weld_census(fragments: &Fragments) -> Vec<String> {
             if id >> 60 != 2 || probes.len() >= 25 {
                 continue;
             }
-            let Some(point) = own.get(&(*leaf, id)) else { continue };
+            let Some(point) = own.get(&(*leaf, id)) else {
+                continue;
+            };
             let mut best = (f64::INFINITY, 0u64);
             for (q, qid) in coords.get(partner).into_iter().flatten() {
-                let d = ((q[0] - point[0]).powi(2) + (q[1] - point[1]).powi(2) + (q[2] - point[2]).powi(2)).sqrt();
+                let d = ((q[0] - point[0]).powi(2)
+                    + (q[1] - point[1]).powi(2)
+                    + (q[2] - point[2]).powi(2))
+                .sqrt();
                 if d < best.0 {
                     best = (d, *qid);
                 }
             }
             probes.push(format!(
                 "probe L{leaf}f{face} {} -> partner L{partner} nearest {} d={:.3e} at {:?}",
-                id_label(id), id_label(best.1), best.0, point
+                id_label(id),
+                id_label(best.1),
+                best.0,
+                point
             ));
         }
     }
-    let mut lines = vec![format!("trace_cells={total} welded={welded} unwelded={}", total - welded)];
+    let mut lines = vec![format!(
+        "trace_cells={total} welded={welded} unwelded={}",
+        total - welded
+    )];
     lines.extend(probes);
     lines.extend(arc_arc);
     for (label, count) in &misses {

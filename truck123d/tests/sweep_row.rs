@@ -8,16 +8,16 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use serde_json::{json, Value};
-use truck123d::realize::{realize_tree, SolidSet};
-use truck123d::{BooleanNode, ModeValue, TreeNode};
+use serde_json::{Value, json};
 use truck_epistemics::realize::{
-    stage_run, stage_trace, Backing, Cause, ClaimVerdict, Evidence, NodeId, Refusal, RefusalKind,
-    Stage,
+    Backing, Cause, ClaimVerdict, Evidence, NodeId, Refusal, RefusalKind, Stage, stage_run,
+    stage_trace,
 };
 use truck_shapeops::boolean::nary::LeafBoundary;
 use truck_shapeops::boolean::nassemble::triangulate_loop;
 use truck_shapeops::boolean::witness;
+use truck123d::realize::{SolidSet, realize_tree};
+use truck123d::{BooleanNode, ModeValue, TreeNode};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -485,12 +485,14 @@ fn m017_outcome_checker_rejects_unexpected_refusals() {
     assert!(
         m017_outcome_violation(Err(refusal(Stage::R3, "r3_incidence", vec!["no count"]))).is_some()
     );
-    assert!(m017_outcome_violation(Err(refusal(
-        Stage::R3,
-        "r3_incidence",
-        vec!["unpaired_cells count=4 histogram={1: 4} first=[]"]
-    )))
-    .is_some());
+    assert!(
+        m017_outcome_violation(Err(refusal(
+            Stage::R3,
+            "r3_incidence",
+            vec!["unpaired_cells count=4 histogram={1: 4} first=[]"]
+        )))
+        .is_some()
+    );
 }
 
 #[test]

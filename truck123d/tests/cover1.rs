@@ -18,21 +18,21 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use serde_json::{json, Value};
-use truck123d::test_internals::csg::{self, Csg};
-use truck123d::test_internals::leaf;
-use truck123d::{BooleanNode, ModeValue, TreeNode};
-use truck_epistemics::realize::CauseInfo;
+use serde_json::{Value, json};
 use truck_epistemics::P2Grade;
+use truck_epistemics::realize::CauseInfo;
 use truck_shapeops::boolean::contact::nary_contact;
 use truck_shapeops::boolean::cover_term::whole_face_fragments;
 use truck_shapeops::boolean::nary::{
-    upgrade_contacts, CarrierClass, CertifiedTraceChain, Contacts, ExcludedLeaf,
-    ExhaustivenessTier, FacePairContact, FaceRef, IntersectionCover, LeafBoundary, LeafSolid,
-    PairOutcome, RegularChart, RegularLeaf, TraceFailure, UniquenessWitness,
+    CarrierClass, CertifiedTraceChain, Contacts, ExcludedLeaf, ExhaustivenessTier, FacePairContact,
+    FaceRef, IntersectionCover, LeafBoundary, LeafSolid, PairOutcome, RegularChart, RegularLeaf,
+    TraceFailure, UniquenessWitness, upgrade_contacts,
 };
 use truck_shapeops::boolean::nclassify::nary_classify;
 use truck_shapeops::boolean::nsplit::nary_split;
+use truck123d::test_internals::csg::{self, Csg};
+use truck123d::test_internals::leaf;
+use truck123d::{BooleanNode, ModeValue, TreeNode};
 
 // ---------------------------------------------------------------------------
 // Synthetic whole-face fixtures.

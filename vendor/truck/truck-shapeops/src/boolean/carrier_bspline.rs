@@ -35,10 +35,10 @@ use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::super::arrangement::exclusion::{ComponentWitness, ExclusionOracle, ResidueCause};
 use super::{
-    not_built, Carrier, CarrierClass, CarrierFamily, CarrierJet, CertifiedTraceChain, ClaimVerdict,
-    FaceIncidencePair, FaceParam, FaceRef, GraphCell, IntersectionCover, LeafSolid,
+    CARRIER_LINK, Carrier, CarrierClass, CarrierFamily, CarrierJet, CertifiedTraceChain,
+    ClaimVerdict, FaceIncidencePair, FaceParam, FaceRef, GraphCell, IntersectionCover, LeafSolid,
     ParameterizedRootWitness, RegularChart, TraceFailure, UniformKrawczykData, UniquenessWitness,
-    CARRIER_LINK,
+    not_built,
 };
 
 /// The subdivision depth used to certify the rational denominator's sign.
@@ -848,11 +848,7 @@ impl RationalPatch {
             .chain(result.du.iter())
             .chain(result.dv.iter())
             .all(|interval| iv_finite(*interval));
-        if finite {
-            Some(result)
-        } else {
-            None
-        }
+        if finite { Some(result) } else { None }
     }
 }
 
@@ -2900,9 +2896,10 @@ mod tests {
         let high = sheet([0.5, 1.5, 1.5, 2.5]);
         let low_box = low.enclose(0.0, 1.0, 0.0, 1.0).expect("box");
         let high_box = high.enclose(0.0, 1.0, 0.0, 1.0).expect("box");
-        assert!((0..3)
-            .all(|axis| low_box[0][axis] <= high_box[1][axis]
-                && high_box[0][axis] <= low_box[1][axis]));
+        assert!(
+            (0..3).all(|axis| low_box[0][axis] <= high_box[1][axis]
+                && high_box[0][axis] <= low_box[1][axis])
+        );
         assert!(subdivision_separates(&low, &high));
         assert!(subdivision_separates(&high, &low));
 
