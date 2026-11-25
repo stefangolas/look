@@ -287,7 +287,7 @@ impl SideCurve<'_> {
     /// The box of the curve over `[t0, t1]`: the surface over the uv
     /// rectangle spanned by the segment's two ends (it contains the
     /// sub-segment; for an iso side the rectangle is a line).
-    fn enclose(&self, t0: f64, t1: f64) -> Option<Aabb> {
+    pub(super) fn enclose(&self, t0: f64, t1: f64) -> Option<Aabb> {
         let (p, q) = (self.uv(t0), self.uv(t1));
         self.encloser.enclose((p[0], q[0]), (p[1], q[1]))
     }

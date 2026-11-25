@@ -167,6 +167,67 @@ calls `face_surface` for both faces of every arc, i.e. rebuilt two NURBS
 surfaces and reran the L1 identity check per arc until the perf5 memo; no
 superlinear loop otherwise. Re-measure on perf5 before adding anything.
 
+## Batch S3 (audit 2026-11-25 evening; ranked against perf8's serial body run)
+
+Rule for this batch (lessons of S1/S2: the hole_cuts grid and the
+drop_coincident_runs id index both lost on input shapes not considered):
+every item states its worst-case input and cost before it is written, and
+the A/B set includes a small-face row (brakes) and a single-solid F1 row.
+
+S3-1. **Edge-sample host pre-test** (m013: 4810 edges, 222,240 (edge, host)
+pairs, ~46 hosts per edge, up to ~98; 86% of hosts get the 65-point run
+scan; 10.5M of 14.6M inversion calls are rejected one sample at a time by
+the host's padded control box; the slowest edges scan ~98 hosts and yield
+0 samples). If the edge's bounding box misses the host's padded box, every
+sample is rejected by that same box: skip the host. Exact. Worst case: an
+edge whose box meets every host box (long diagonal edge) costs what it does
+now plus one box test per host.
+
+S3-2. **Chart samples per host face, once**: 289 surface evaluations per
+(edge, host), ~64M on m013, rebuilt for the same face on every edge. Memo
+per face region (content-keyed). Exact. Worst case: memory, 289 points per
+face of the node.
+
+S3-3. **Presearch nearest on the best axis or a 3D grid**: 51x51 grid per
+face, sorted along x and searched outward; a constant-x face (stations,
+mirror planes) makes every query a 2601-point scan. m013: 4.5M queries,
+28.5 s CPU (~6.3 us each). Sort along the face's largest-extent axis
+(trivial) or a 3D grid; both answer exactly what the scan answers (ties to
+the lowest index). Worst case for the axis fix: a face extended equally in
+all axes (no worse than today).
+
+S3-4. **Shared R4 caches**: membership region cache and surface index are
+thread-local; with member threads each worker rebuilds them (body R4 75 s
+serial -> 148 s summed under 4 threads). A process-wide content-keyed cache
+(Arc, read-mostly lock, same budget). Exact. Worst case: lock contention on
+misses (rare after warm-up).
+
+S3-5. **Arrangement segment pairs on the better axis**: `overlapping_pairs`
+sweeps along x only; long near-horizontal segments overlap everything in x.
+Sweep along the axis with the smaller total extent per face, or a 2D grid.
+Exact (same pair set, sorted). Worst case: segments long in both axes.
+
+S3-6. **Incremental cut insertion** (body's big face is built twice: before
+and after its hole cuts): insert the two cut segments into the existing
+DCEL. Only if perf8's serial run still shows the big face dominant.
+
+S3-7. **R4 conflict** (S2-3, carried; also what refuses the masked shared
+pass on body: T3 conflict, then 224 bits undecided). Dump of leaf 0's faces
+(perf8, body, serial): all points on the plane x = -2400; on face 0:736 a
+chain of traced arcs runs along leaf 1's edge 711-712 (coincident run):
+0x1fc -> sample 1 -> seed 0x4c4 -> sample 2 -> seed 0x1ef; the conflict
+cell is the last link (sample 2 at t = 1/32 -> seed 0x1ef at t = 0.0368).
+Hypothesis 2: whether crossing a run piece flips leaf 1's bit is decided per
+piece (between consecutive split points, sag samples included), from the
+host chords' coverage (`edge_pairs` in the cover's edge_points section); a
+coverage ending at sample 2 rather than at the transition seed 0x1ef flips
+the last piece on leaf 0's face and not on leaf 1's. Check: log `edge_pairs`
+/ `edge_hosts` for leaf 1 edge 711-712. Fix if confirmed: decide crossing
+vs touching once per stretch between transition seeds; samples inherit.
+
+S3-8. **Cover state (Batch C)**: design and staging; the systematic form of
+S1/S2's per-pass indices (would have prevented the drop-runs regression).
+
 ## Batch C: one cover state with maintained indices (after this sweep)
 
 The cover's global state is `BTreeMap<(leaf, face), Vec<FaceArc>>`; most

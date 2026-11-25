@@ -298,6 +298,33 @@ impl EdgeCurve {
         )
     }
 
+    /// A certified box of the whole edge (the Bernstein enclosure of its
+    /// face's surface over the uv rectangle its side spans), padded by the
+    /// band so the authored end vertices and evaluation rounding are inside.
+    /// `None` when the surface has no encloser.
+    pub(super) fn certified_box(&self) -> Option<([f64; 3], [f64; 3])> {
+        use super::enclosure::{FaceEncloser, SideCurve};
+        let encloser = self
+            .encloser
+            .get_or_init(|| FaceEncloser::new(&self.surface))
+            .as_ref()?;
+        let side = self.sides.get(self.primary)?;
+        let curve = SideCurve {
+            encloser,
+            surface: &self.surface,
+            a: side.uv(0.0),
+            b: side.uv(1.0),
+        };
+        let (lo, hi) = curve.enclose(0.0, 1.0)?;
+        let pad = self.band();
+        let mut out = ([0.0; 3], [0.0; 3]);
+        for k in 0..3 {
+            out.0[k] = lo[k].min(self.lo_point[k]).min(self.hi_point[k]) - pad;
+            out.1[k] = hi[k].max(self.lo_point[k]).max(self.hi_point[k]) + pad;
+        }
+        Some(out)
+    }
+
     /// The curve point at `t`. The ends are the authored vertices exactly
     /// (identity by index, never by evaluation).
     pub(super) fn eval(&self, t: f64) -> [f64; 3] {
@@ -595,9 +622,27 @@ pub(super) struct FaceRegion {
     netted: bool,
     /// The Bernstein encloser of `surface`, built on first certified use.
     encloser: std::sync::OnceLock<Option<super::enclosure::FaceEncloser>>,
+    /// A 17 x 17 sample of the chart (uv, point), built on first use: the
+    /// starting guesses of the edge sampler's inversions on this face.
+    chart: std::sync::OnceLock<Vec<([f64; 2], [f64; 3])>>,
 }
 
 impl FaceRegion {
+    /// The 17 x 17 chart sample, computed once per face.
+    pub(super) fn chart_samples(&self) -> &[([f64; 2], [f64; 3])] {
+        self.chart.get_or_init(|| {
+            const N: usize = 16;
+            let mut samples = Vec::with_capacity((N + 1) * (N + 1));
+            for i in 0..=N {
+                for j in 0..=N {
+                    let uv = [i as f64 / N as f64, j as f64 / N as f64];
+                    samples.push((uv, arr(self.surface.subs(uv[0], uv[1]))));
+                }
+            }
+            samples
+        })
+    }
+
     /// The certified predicate "is `p` on this face's surface within
     /// `exact`" over the trim's uv bounding box, and whether the best uv
     /// found lies in the trim (the trim test is the polygon's, exact up to
@@ -761,6 +806,7 @@ impl Incidence {
                         plane,
                         netted,
                         encloser: std::sync::OnceLock::new(),
+                        chart: std::sync::OnceLock::new(),
                     },
                 );
             }
@@ -1759,6 +1805,7 @@ pub(super) mod sample_cost {
     pub(crate) static SCANNED_RUNS_NS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static SPLIT_NS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static HOSTS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static HOSTS_SKIPPED: AtomicU64 = AtomicU64::new(0);
     pub(crate) static SCANNED_HOSTS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static UV_CALLS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static UV_CACHED: AtomicU64 = AtomicU64::new(0);
@@ -1803,7 +1850,7 @@ fn edge_samples(
         boxes: Vec<([f64; 3], [f64; 3])>,
         /// per host, a 17x17 sample of its chart: the nearest sample is the
         /// starting guess of a probe with no neighbouring guess
-        charts: Vec<Vec<([f64; 2], [f64; 3])>>,
+        charts: Vec<&'c [([f64; 2], [f64; 3])]>,
         /// per host, the trace's (edge parameter, host uv) along the run
         hints: Vec<Vec<(f64, [f64; 2])>>,
     }
@@ -2078,28 +2125,35 @@ fn edge_samples(
         hints: (0..hosts.len())
             .map(|host| hints.get(host).map_or(Vec::new(), |h| h.to_vec()))
             .collect(),
-        charts: hosts
-            .iter()
-            .map(|region| {
-                const N: usize = 16;
-                let mut samples = Vec::with_capacity((N + 1) * (N + 1));
-                for i in 0..=N {
-                    for j in 0..=N {
-                        let uv = [i as f64 / N as f64, j as f64 / N as f64];
-                        samples.push((uv, arr(region.surface().subs(uv[0], uv[1]))));
-                    }
-                }
-                samples
-            })
-            .collect(),
+        charts: hosts.iter().map(|region| region.chart_samples()).collect(),
     };
     sample_cost::add(
         &sample_cost::CHART_NS,
         chart_clock.elapsed().as_nanos() as u64,
     );
     sample_cost::add(&sample_cost::HOSTS, hosts.len() as u64);
+    // A host whose padded control box misses the edge's certified box rejects
+    // every sample by that same box (no run, no bisection work): its run list
+    // is empty without scanning.
+    let edge_box = curve.certified_box();
+    let reachable: Vec<bool> = (0..hosts.len())
+        .map(|host| {
+            let Some((elo, ehi)) = edge_box else {
+                return true;
+            };
+            let (hlo, hhi) = ctx.boxes[host];
+            (0..3).all(|k| elo[k] <= hhi[k] && hlo[k] <= ehi[k])
+        })
+        .collect();
+    sample_cost::add(
+        &sample_cost::HOSTS_SKIPPED,
+        reachable.iter().filter(|r| !**r).count() as u64,
+    );
     ctx.runs = (0..hosts.len())
         .map(|host| {
+            if !reachable[host] {
+                return Vec::new();
+            }
             match {
                 let clock = std::time::Instant::now();
                 let hinted = ctx.hinted_runs(host);
@@ -2666,9 +2720,10 @@ impl EdgeLists {
             use sample_cost::*;
             let ms = |c: &std::sync::atomic::AtomicU64| take(c) as f64 * 1e-6;
             eprintln!(
-                "SAMPLECOST edges={} hosts={} scanned_hosts={} chart_ms={:.1} hinted_runs_ms={:.1} scanned_runs_ms={:.1} split_ms={:.1} uv_calls={} cached={} boxed_out={} hint_ok={} fallback={} none={}",
+                "SAMPLECOST edges={} hosts={} skipped_by_box={} scanned_hosts={} chart_ms={:.1} hinted_runs_ms={:.1} scanned_runs_ms={:.1} split_ms={:.1} uv_calls={} cached={} boxed_out={} hint_ok={} fallback={} none={}",
                 slowest.len(),
                 take(&HOSTS),
+                take(&HOSTS_SKIPPED),
                 take(&SCANNED_HOSTS),
                 ms(&CHART_NS),
                 ms(&HINTED_RUNS_NS),

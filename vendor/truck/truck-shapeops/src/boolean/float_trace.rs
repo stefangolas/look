@@ -1381,21 +1381,52 @@ fn presearch_grid(
 #[derive(Clone)]
 struct PresearchGrid {
     points: Vec<(f64, f64, Point3)>,
-    /// Point indices sorted by x (then index).
+    /// Point indices sorted along `axis` (then index).
     order: Vec<u32>,
+    /// The coordinate axis the points spread most along (a face of constant
+    /// x would make an x sweep a scan of every point).
+    axis: usize,
+}
+
+fn coordinate(p: Point3, axis: usize) -> f64 {
+    match axis {
+        0 => p.x,
+        1 => p.y,
+        _ => p.z,
+    }
 }
 
 impl PresearchGrid {
     fn new(points: Vec<(f64, f64, Point3)>) -> Self {
+        let spread = |axis: usize| {
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for (_, _, p) in &points {
+                let c = coordinate(*p, axis);
+                if c.is_finite() {
+                    lo = lo.min(c);
+                    hi = hi.max(c);
+                }
+            }
+            if hi >= lo {
+                hi - lo
+            } else {
+                0.0
+            }
+        };
+        let axis = (0..3)
+            .max_by(|&a, &b| spread(a).total_cmp(&spread(b)).then(b.cmp(&a)))
+            .unwrap_or(0); // @allow(R2-semantic-default): 0..3 is never empty
         let mut order: Vec<u32> = (0..points.len() as u32).collect();
         order.sort_by(|&left, &right| {
-            points[left as usize]
-                .2
-                .x
-                .total_cmp(&points[right as usize].2.x)
+            coordinate(points[left as usize].2, axis)
+                .total_cmp(&coordinate(points[right as usize].2, axis))
                 .then(left.cmp(&right))
         });
-        Self { points, order }
+        Self {
+            points,
+            order,
+            axis,
+        }
     }
 
     /// Exactly [`presearch_nearest`]: the least squared distance, ties to the
@@ -1405,10 +1436,12 @@ impl PresearchGrid {
     fn nearest(&self, point: Point3) -> (f64, f64) {
         use truck_base::cgmath64::MetricSpace;
         let order = &self.order;
-        if order.is_empty() || !point.x.is_finite() {
+        let key = coordinate(point, self.axis);
+        if order.is_empty() || !key.is_finite() {
             return presearch_nearest(&self.points, point);
         }
-        let start = order.partition_point(|&index| self.points[index as usize].2.x < point.x);
+        let start = order
+            .partition_point(|&index| coordinate(self.points[index as usize].2, self.axis) < key);
         let mut best: Option<(f64, u32)> = None;
         let consider = |best: &mut Option<(f64, u32)>, index: u32| {
             let at = self.points[index as usize].2;
@@ -1423,7 +1456,7 @@ impl PresearchGrid {
             }
         };
         let gap = |index: u32| {
-            let dx = self.points[index as usize].2.x - point.x;
+            let dx = coordinate(self.points[index as usize].2, self.axis) - key;
             dx * dx
         };
         let (mut up, mut down) = (start, start);

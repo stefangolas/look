@@ -942,10 +942,18 @@ fn contact_graph_connected(leaves: usize, pairs: &[FacePairContact]) -> bool {
 /// leaves make the per-pair traces ambiguous (every face pair is the same
 /// carrier), so their cells are not certified as distinct regular leaves.
 fn has_coincident_leaves(leaves: &[LeafSolid]) -> bool {
-    leaves
-        .iter()
-        .enumerate()
-        .any(|(index, leaf)| leaves.iter().take(index).any(|earlier| earlier == leaf))
+    // In a shared pass, copies of one leaf that no member reads together (kept
+    // apart for their opposite polarities) never meet, so they are not an
+    // ambiguity; outside a pass every pair interacts.
+    leaves.iter().enumerate().any(|(index, leaf)| {
+        leaves
+            .iter()
+            .take(index)
+            .enumerate()
+            .any(|(earlier_index, earlier)| {
+                earlier == leaf && super::interact::leaves_interact(earlier_index, index)
+            })
+    })
 }
 
 /// The witness of a leaf whose authored geometry coincides with another input

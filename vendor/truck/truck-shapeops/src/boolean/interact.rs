@@ -18,19 +18,24 @@ static MASK: RwLock<Option<Arc<Vec<Vec<bool>>>>> = RwLock::new(None);
 /// Whether leaves `a` and `b` of the current computation interact (always
 /// true outside a shared pass, and for a leaf with itself).
 pub fn leaves_interact(a: usize, b: usize) -> bool {
+    match MASK.read() {
+        Ok(guard) => interacts_in(guard.as_deref().map(Vec::as_slice), a, b),
+        Err(_) => true,
+    }
+}
+
+/// The rule [`leaves_interact`] applies to a given mask (`None`: no pass).
+fn interacts_in(mask: Option<&[Vec<bool>]>, a: usize, b: usize) -> bool {
     if a == b {
         return true;
     }
-    match MASK.read() {
-        Ok(guard) => match guard.as_ref() {
-            Some(mask) => mask
-                .get(a)
-                .and_then(|row| row.get(b))
-                .copied()
-                .unwrap_or(true), // @allow(R2-semantic-default): a leaf outside the mask is not part of a shared pass, so it interacts as in any computation
-            None => true,
-        },
-        Err(_) => true,
+    match mask {
+        Some(mask) => mask
+            .get(a)
+            .and_then(|row| row.get(b))
+            .copied()
+            .unwrap_or(true), // @allow(R2-semantic-default): a leaf outside the mask is not part of a shared pass, so it interacts as in any computation
+        None => true,
     }
 }
 
@@ -61,14 +66,14 @@ pub fn with_mask<R>(mask: Vec<Vec<bool>>, f: impl FnOnce() -> R) -> R {
 mod tests {
     use super::*;
 
+    // The global mask is never set here: other tests run on parallel
+    // threads in this process and would see it.
     #[test]
-    fn the_mask_holds_only_inside_with_mask() {
-        assert!(leaves_interact(0, 1));
-        let inside = with_mask(vec![vec![true, false], vec![false, true]], || {
-            (leaves_interact(0, 1), leaves_interact(1, 1), masked())
-        });
-        assert_eq!(inside, (false, true, true));
-        assert!(leaves_interact(0, 1));
-        assert!(!masked());
+    fn the_rule_reads_the_mask_and_defaults_to_interacting() {
+        let mask = vec![vec![true, false], vec![false, true]];
+        assert!(!interacts_in(Some(&mask), 0, 1));
+        assert!(interacts_in(Some(&mask), 1, 1));
+        assert!(interacts_in(Some(&mask), 0, 7));
+        assert!(interacts_in(None, 0, 1));
     }
 }

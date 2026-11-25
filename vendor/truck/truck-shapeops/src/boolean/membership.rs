@@ -16,10 +16,8 @@
 //! The only membership rule (P3). Grade: FloatDecided (an
 //! inverter and a sampled ray search decide; nothing here is certified).
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 
 use truck_base::cgmath64::{InnerSpace, Vector4};
 use truck_geometry::prelude::{NurbsSurface, ParametricSurface};
@@ -717,19 +715,27 @@ fn fingerprint(leaf: &LeafSolid) -> u64 {
 /// m007, ~100 leaves, from 19 s to 2700 s).
 const CACHE_FACE_BUDGET: usize = 8192;
 
-thread_local! {
-    static CACHE: RefCell<(HashMap<u64, Rc<LeafRegions>>, usize)> = RefCell::new((HashMap::new(), 0));
+/// The regions of every leaf, keyed by the leaf's content fingerprint and
+/// shared by every thread (member threads each rebuilt a thread-local copy).
+type RegionCache = std::sync::Mutex<(HashMap<u64, std::sync::Arc<LeafRegions>>, usize)>;
+
+fn region_cache() -> &'static RegionCache {
+    static CACHE: std::sync::OnceLock<RegionCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new((HashMap::new(), 0)))
 }
 
-fn regions(leaf: &LeafSolid) -> Rc<LeafRegions> {
+fn regions(leaf: &LeafSolid) -> std::sync::Arc<LeafRegions> {
     let key = fingerprint(leaf);
-    if let Some(found) = CACHE.with(|cache| cache.borrow().0.get(&key).cloned()) {
+    if let Some(found) = region_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.0.get(&key).cloned())
+    {
         return found;
     }
-    let built = Rc::new(LeafRegions::build(leaf));
+    let built = std::sync::Arc::new(LeafRegions::build(leaf));
     let faces = built.faces.len().max(1);
-    CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
+    if let Ok(mut cache) = region_cache().lock() {
         if cache.1 + faces > CACHE_FACE_BUDGET && !cache.0.is_empty() {
             super::witness::event("r4.membership", "region_cache_cleared"); // @witness(r4.membership.region_cache_cleared)
             cache.0.clear();
@@ -737,7 +743,7 @@ fn regions(leaf: &LeafSolid) -> Rc<LeafRegions> {
         }
         cache.0.insert(key, built.clone());
         cache.1 += faces;
-    });
+    }
     built
 }
 
@@ -769,7 +775,7 @@ pub(crate) fn on_surface(p: Point, leaf: &LeafSolid, band: f64) -> bool {
 /// leaf in turn costs O(vertices x leaves) API calls and a box scan per
 /// leaf: corner m007 (~100 leaves) spent minutes there.
 pub(crate) struct SurfaceIndex {
-    regions: Vec<Rc<LeafRegions>>,
+    regions: Vec<std::sync::Arc<LeafRegions>>,
     cell: f64,
     cells: HashMap<[i64; 3], Vec<(u32, u32)>>,
     /// Faces whose box spans too many cells: checked on every query.
@@ -779,7 +785,7 @@ pub(crate) struct SurfaceIndex {
 impl SurfaceIndex {
     /// Builds the index of `leaves` (leaf indices as given).
     pub(crate) fn new(leaves: &[LeafSolid]) -> Self {
-        let regions: Vec<Rc<LeafRegions>> = leaves.iter().map(regions).collect();
+        let regions: Vec<std::sync::Arc<LeafRegions>> = leaves.iter().map(regions).collect();
         let mut sizes: Vec<f64> = regions
             .iter()
             .flat_map(|r| r.faces.iter().flatten())
@@ -1240,30 +1246,32 @@ pub(crate) fn leaf_set_key(leaves: &[LeafSolid]) -> u64 {
     h.finish()
 }
 
-thread_local! {
-    static INDEX: RefCell<HashMap<u64, Rc<SurfaceIndex>>> = RefCell::new(HashMap::new());
+type IndexCache = std::sync::Mutex<HashMap<u64, std::sync::Arc<SurfaceIndex>>>;
+
+fn index_cache() -> &'static IndexCache {
+    static INDEX: std::sync::OnceLock<IndexCache> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
 /// The face index of `leaves` (cached per leaf set, keyed by the leaves'
 /// content keys in order).
-fn surface_index(leaves: &[LeafSolid]) -> Rc<SurfaceIndex> {
+fn surface_index(leaves: &[LeafSolid]) -> std::sync::Arc<SurfaceIndex> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     leaves.len().hash(&mut h);
     for leaf in leaves {
         fingerprint(leaf).hash(&mut h);
     }
     let key = h.finish();
-    if let Some(found) = INDEX.with(|c| c.borrow().get(&key).cloned()) {
+    if let Some(found) = index_cache().lock().ok().and_then(|c| c.get(&key).cloned()) {
         return found;
     }
-    let built = Rc::new(SurfaceIndex::new(leaves));
-    INDEX.with(|c| {
-        let mut c = c.borrow_mut();
+    let built = std::sync::Arc::new(SurfaceIndex::new(leaves));
+    if let Ok(mut c) = index_cache().lock() {
         if c.len() >= 4 {
             c.clear();
         }
         c.insert(key, built.clone());
-    });
+    }
     built
 }
 

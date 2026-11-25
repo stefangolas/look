@@ -2122,14 +2122,28 @@ fn boxes_meet(left: [f64; 4], right: [f64; 4]) -> bool {
 /// whose boxes meet: the pairs the all-pairs loop visits, in the same order,
 /// less the pairs that cannot intersect.
 fn overlapping_pairs(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
+    // Sweep along the axis the boxes overlap least on (total extent): long
+    // segments along x made an x sweep compare every pair they span.
+    let extent = |lo: usize, hi: usize| -> f64 {
+        boxes
+            .iter()
+            .map(|b| b[hi] - b[lo])
+            .filter(|d| d.is_finite())
+            .sum()
+    };
+    let (lo, hi) = if extent(2, 3) < extent(0, 1) {
+        (2, 3)
+    } else {
+        (0, 1)
+    };
     let mut order: Vec<usize> = (0..boxes.len()).collect();
-    order.sort_by(|&left, &right| boxes[left][0].total_cmp(&boxes[right][0]));
+    order.sort_by(|&left, &right| boxes[left][lo].total_cmp(&boxes[right][lo]));
     let mut partners: Vec<Vec<usize>> = vec![Vec::new(); boxes.len()];
     for (position, &index) in order.iter().enumerate() {
         for &other in &order[position + 1..] {
-            // `other` starts at or right of `index`; once it starts beyond
-            // `index`'s right end plus the pad, so does every later one.
-            if boxes[other][0] > boxes[index][1] + box_pad(boxes[index], boxes[other]) {
+            // `other` starts at or past `index` on the sweep axis; once it
+            // starts beyond `index`'s end plus the pad, so does every later one.
+            if boxes[other][lo] > boxes[index][hi] + box_pad(boxes[index], boxes[other]) {
                 break;
             }
             if boxes_meet(boxes[index], boxes[other]) {

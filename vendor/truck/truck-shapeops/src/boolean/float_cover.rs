@@ -7269,39 +7269,21 @@ fn drop_coincident_runs_with(
         // positions of the later arc has no run to compare (skipped before
         // the quadratic search below)
         let mut sets: Vec<std::collections::HashSet<u64>> = arcs.iter().map(id_set).collect();
-        // id -> the arcs (ascending) carrying it; rebuilt when a cut changes
-        // the face's arc list. Candidates for arc `index` are the earlier
-        // arcs that carry ids at >= 2 of its positions (the pairs the
-        // comparison below can act on), visited in ascending order.
-        let build_index = |sets: &[std::collections::HashSet<u64>]| {
-            let mut map: std::collections::HashMap<u64, Vec<usize>> =
-                std::collections::HashMap::new();
-            for (arc_index, set) in sets.iter().enumerate() {
-                for id in set {
-                    map.entry(*id).or_default().push(arc_index);
-                }
-            }
-            map
-        };
-        let mut by_id = build_index(&sets);
         let mut index = 1;
         while index < arcs.len() {
             let mut replaced: Option<Vec<FaceArc>> = None;
             let mut extra: Vec<(usize, Vec<(u64, u64)>, usize)> = Vec::new();
-            let mut hits: BTreeMap<usize, usize> = BTreeMap::new();
-            for id in &arcs[index].ids {
-                for &other in by_id.get(id).into_iter().flatten() {
-                    if other < index {
-                        *hits.entry(other).or_default() += 1;
-                    }
+            'earlier: for earlier in 0..index {
+                if arcs[index]
+                    .ids
+                    .iter()
+                    .filter(|id| sets[earlier].contains(id))
+                    .take(2)
+                    .count()
+                    < 2
+                {
+                    continue;
                 }
-            }
-            let candidates: Vec<usize> = hits
-                .into_iter()
-                .filter(|&(_, count)| count >= 2)
-                .map(|(other, _)| other)
-                .collect();
-            'earlier: for earlier in candidates {
                 let (a, b) = (&arcs[earlier], &arcs[index]);
                 let shared: Vec<usize> = (0..b.ids.len())
                     .filter(|&position| a.ids.contains(&b.ids[position]))
@@ -7391,7 +7373,6 @@ fn drop_coincident_runs_with(
                     sets.insert(index + offset, id_set(&piece));
                     arcs.insert(index + offset, piece);
                 }
-                by_id = build_index(&sets);
                 // Re-examine the pieces at `index` against every earlier arc.
                 continue;
             }

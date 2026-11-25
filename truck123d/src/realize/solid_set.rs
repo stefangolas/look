@@ -120,11 +120,13 @@ pub(crate) fn realize(csg: &Csg) -> Result<SolidSet, Refusal> {
     match csg {
         Csg::Compound { members, .. } => {
             // Members that share many leaves (one solid cut by several
-            // regions) run R2-R4 once over the union of their leaves
-            // (`LOOK_NO_SHARED_MEMBERS=1`: every member standalone).
+            // regions) can run R2-R4 once over the union of their leaves.
             let mut flat: Vec<&Csg> = Vec::new();
             flatten_members(members, &mut flat);
-            let groups = if std::env::var_os("LOOK_NO_SHARED_MEMBERS").is_some() {
+            // Opt-in (`LOOK_SHARED_MEMBERS=1`) until the shared pass's R4
+            // classification holds on the rows that group (body refuses there
+            // after minutes of fallback work, then realizes per member).
+            let groups = if std::env::var_os("LOOK_SHARED_MEMBERS").is_none() {
                 Vec::new()
             } else {
                 shared_groups(&flat)
