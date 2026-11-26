@@ -3265,6 +3265,95 @@ impl Realized {
     }
 }
 
+/// Region-of-interest census (measurement only; `LOOK_ROI_CENSUS`): the
+/// leaves the result must lie inside (`BoolFn::implied_vars`), the box they
+/// share, and for every face of every other leaf whether its certified box
+/// (`face_bbox`: corner hull and control-net enclosure) misses that box, so
+/// no fragment of it can be in the result. Prints one summary line and one
+/// `ROIKEPT` line per face that survives, keyed by leaf witness and face.
+pub fn roi_census(f: &BoolFn, leaves: &[LeafSolid]) {
+    let implied = f.implied_vars();
+    let leaf_box = |leaf: &LeafSolid| -> Option<[[f64; 3]; 2]> {
+        let boundary = leaf.boundary();
+        let mut out: Option<[[f64; 3]; 2]> = None;
+        for index in 0..boundary.faces().len() {
+            let [lo, hi] = boundary.face_bbox(index)?;
+            out = Some(match out {
+                None => [lo, hi],
+                Some([a, b]) => [
+                    [a[0].min(lo[0]), a[1].min(lo[1]), a[2].min(lo[2])],
+                    [b[0].max(hi[0]), b[1].max(hi[1]), b[2].max(hi[2])],
+                ],
+            });
+        }
+        out
+    };
+    let mut region: Option<[[f64; 3]; 2]> = None;
+    for &index in &implied {
+        let Some(bounds) = leaves.get(index).and_then(leaf_box) else {
+            continue;
+        };
+        region = Some(match region {
+            None => bounds,
+            Some([a, b]) => [
+                [
+                    a[0].max(bounds[0][0]),
+                    a[1].max(bounds[0][1]),
+                    a[2].max(bounds[0][2]),
+                ],
+                [
+                    b[0].min(bounds[1][0]),
+                    b[1].min(bounds[1][1]),
+                    b[2].min(bounds[1][2]),
+                ],
+            ],
+        });
+    }
+    let mut total = 0usize;
+    let mut prunable = 0usize;
+    let mut kept_lines: Vec<String> = Vec::new();
+    let mut per_leaf: Vec<(usize, usize, usize)> = Vec::new();
+    for (index, leaf) in leaves.iter().enumerate() {
+        let boundary = leaf.boundary();
+        let faces = boundary.faces().len();
+        let mut pruned_here = 0usize;
+        for face in 0..faces {
+            total += 1;
+            // Every leaf, the implied ones included: the result lies inside
+            // the region, so a face outside it bounds none of it.
+            let outside = match (region, boundary.face_bbox(face)) {
+                (Some([rlo, rhi]), Some([lo, hi])) => {
+                    let scale = 1.0
+                        + rlo
+                            .iter()
+                            .chain(rhi.iter())
+                            .chain(lo.iter())
+                            .chain(hi.iter())
+                            .fold(0.0_f64, |acc, v| acc.max(v.abs()));
+                    let pad = 1.0e-9 * scale;
+                    (0..3).any(|k| hi[k] + pad < rlo[k] || rhi[k] + pad < lo[k])
+                }
+                _ => false,
+            };
+            if outside {
+                prunable += 1;
+                pruned_here += 1;
+            } else {
+                kept_lines.push(format!("ROIKEPT {:016x}:{face}", leaf.witness()));
+            }
+        }
+        per_leaf.push((index, faces, pruned_here));
+    }
+    eprintln!(
+        "ROICENSUS leaves={} implied={implied:?} region={region:?} faces={total} prunable={prunable} kept={} per_leaf(index,faces,pruned)={per_leaf:?}",
+        leaves.len(),
+        total - prunable
+    );
+    for line in kept_lines {
+        eprintln!("{line}");
+    }
+}
+
 /// The composed R2-R6 entry (`loop/assembly/realize.yaml`: the caller of every
 /// Boolean stage). It chains contact, split, classify, select and assemble in
 /// order; the first unbuilt stage returns its honest `NotBuilt` cause, which
@@ -3307,7 +3396,7 @@ pub fn realize_nary_from_contacts(
     super::nassemble::dump_signatures(&signatures);
     let realized = nary_assemble(&fragments, &selected)?;
     // Read-only diagnostics with no production reader: built on request.
-    if std::env::var_os("LOOK_SURVEY").is_none() {
+    if !crate::boolean::diag::on("LOOK_SURVEY") {
         return Ok(realized);
     }
     let survey_started = std::time::Instant::now();

@@ -1203,7 +1203,7 @@ pub fn lift_float_leaves(
         let Some(chart) = clip_chart(&patch, dcel_face.seed, &vertices) else {
             // @allow(R2-silent-loss): a failed clip leaves the DCEL face to its typed float residual, not a silent production decision
             crate::boolean::witness::event("lift", "float_clip_failed"); // @witness(lift.float_clip_failed)
-            if std::env::var_os("LOOK_UNPAIRED_TRACE").is_some() {
+            if crate::boolean::diag::on("LOOK_UNPAIRED_TRACE") {
                 eprintln!(
                     "CLIP failed face={:?} seed={:?} cycle_uv={:?}",
                     (face.leaf(), face.face()),

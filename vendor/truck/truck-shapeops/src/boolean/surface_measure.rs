@@ -289,7 +289,7 @@ pub fn surface_volume(
             let (uv, verified) = invert(&surface, *point, hint);
             if !verified {
                 out.unverified += 1;
-                if std::env::var_os("LOOK_SURFACE_TRACE").is_some() {
+                if crate::boolean::diag::on("LOOK_SURFACE_TRACE") {
                     eprintln!(
                         "SURFMISS face={face_index} source={:?} point={point:?} uv={uv:?} gap={:.3e}",
                         source.get(&(face_index as u32)),
@@ -336,7 +336,7 @@ pub fn surface_volume(
                 );
             }
         }
-        if std::env::var_os("LOOK_SURFACE_FACES").is_some() {
+        if crate::boolean::diag::on("LOOK_SURFACE_FACES") {
             let mut faceted = 0.0;
             for [i, j, k] in super::nassemble::triangulate_loop(&points) {
                 let (a, b, c) = (points[i], points[j], points[k]);

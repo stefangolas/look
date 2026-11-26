@@ -407,7 +407,7 @@ impl Plan {
         let mut result = Self::default();
         let mut resolved_aliases = BTreeMap::<u64, (u64, Point)>::new();
         // The exact edge curves, built on first use by a curved support.
-        let exact_curved = std::env::var_os("LOOK_NO_CURVED_EXACT").is_none();
+        let exact_curved = !crate::boolean::diag::on("LOOK_NO_CURVED_EXACT");
         let mut incidence: Option<super::incidence::Incidence> = None;
         for group in overlay.groups {
             if group.refused.is_some()
@@ -572,7 +572,7 @@ impl Plan {
                 }
                 if !seeds.is_empty()
                     || node.id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE
-                    || std::env::var_os("LOOK_NO_OVERLAY_SEED_JOIN").is_some()
+                    || crate::boolean::diag::on("LOOK_NO_OVERLAY_SEED_JOIN")
                 {
                     continue;
                 }
@@ -589,7 +589,7 @@ impl Plan {
                     node.grade = P2Grade::FloatDecided;
                     super::witness::event("cover", "overlay_seed_join");
                 } else {
-                    if std::env::var_os("LOOK_SEED_JOIN_TRACE").is_some() && !near.is_empty() {
+                    if crate::boolean::diag::on("LOOK_SEED_JOIN_TRACE") && !near.is_empty() {
                         eprintln!(
                             "SEEDJOIN ambiguous node {:#x} at {:?}: {:?}",
                             node.id,
@@ -619,7 +619,7 @@ impl Plan {
             // faces sharing it (spiking every sample onto the band left
             // hundreds of 1e-6 spikes per face, one crossing a trace that hugs
             // the rim: hypercar body 0:745). `LOOK_SAMPLE_SUPPORTS=1` = old.
-            let sample_only: BTreeSet<u64> = if std::env::var_os("LOOK_SAMPLE_SUPPORTS").is_some() {
+            let sample_only: BTreeSet<u64> = if crate::boolean::diag::on("LOOK_SAMPLE_SUPPORTS") {
                 BTreeSet::new()
             } else {
                 group
@@ -696,7 +696,7 @@ impl Plan {
                     out
                 };
                 let curved =
-                    pieces.len() > 1 && std::env::var_os("LOOK_NO_CURVED_SUPPORT").is_none();
+                    pieces.len() > 1 && !crate::boolean::diag::on("LOOK_NO_CURVED_SUPPORT");
                 // A curved support names its points by the exact curve
                 // parameter (EdgeCurve::project), and the point moves onto
                 // the curve: the chord-piece foot left a crossing computed on
@@ -712,7 +712,7 @@ impl Plan {
                 // crossing). `LOOK_NO_DEFAULT_CURVE_SUPPORT=1` = old.
                 let default_curve = !curved
                     && pieces.len() == 1
-                    && std::env::var_os("LOOK_NO_DEFAULT_CURVE_SUPPORT").is_none();
+                    && !crate::boolean::diag::on("LOOK_NO_DEFAULT_CURVE_SUPPORT");
                 let curve = if (curved && exact_curved) || default_curve {
                     incidence
                         .get_or_insert_with(|| super::incidence::Incidence::build(leaves))

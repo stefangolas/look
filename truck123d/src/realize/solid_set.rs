@@ -147,9 +147,14 @@ pub(crate) fn realize(csg: &Csg) -> Result<SolidSet, Refusal> {
             // threads (`LOOK_MEMBER_THREADS`, default up to 4; 1 = serial),
             // consumed in recorded order; the first refusal in that order
             // is the answer, as in a serial walk.
-            let pending: Vec<usize> = (0..flat.len())
+            // Dispatched largest first (by leaf count), so the longest
+            // member does not start last on one thread while the others
+            // idle; the results are keyed by member index, so the order
+            // never changes them.
+            let mut pending: Vec<usize> = (0..flat.len())
                 .filter(|index| !shared.contains_key(index))
                 .collect();
+            pending.sort_by_key(|&index| (std::cmp::Reverse(member_size(flat[index])), index));
             let mut alone: std::collections::BTreeMap<usize, Result<SolidSet, Refusal>> =
                 member_map(&pending, |&index| realize(flat[index]))
                     .into_iter()
@@ -181,6 +186,28 @@ pub(crate) fn realize(csg: &Csg) -> Result<SolidSet, Refusal> {
 }
 
 /// Maps `f` over `items` on scoped worker threads, results in item order.
+/// A member's size for scheduling: (lofted leaves, leaves). A loft carries
+/// a many-face spline net, so it outweighs any count of primitives.
+fn member_size(csg: &Csg) -> (usize, usize) {
+    match csg {
+        Csg::Leaf { recipe, .. } => {
+            let lofted = matches!(
+                recipe,
+                crate::csg::Recipe::Solid(crate::bd_bridge::SolidSpec::Loft { .. })
+            );
+            (usize::from(lofted), 1)
+        }
+        Csg::Op { args, .. } => args
+            .iter()
+            .map(member_size)
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1)),
+        Csg::Compound { members, .. } => members
+            .iter()
+            .map(member_size)
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1)),
+    }
+}
+
 fn member_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let threads = std::env::var("LOOK_MEMBER_THREADS")
         .ok()
@@ -209,7 +236,16 @@ fn member_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<
                             let Some(item) = items.get(index) else {
                                 break;
                             };
-                            out.push((index, f(item)));
+                            let started = std::time::Instant::now();
+                            let result = f(item);
+                            if std::env::var_os("LOOK_TABLE_TIMING").is_some() {
+                                eprintln!(
+                                    "MEMBERTIME index={index} ms={:.1} thread={:?}",
+                                    started.elapsed().as_secs_f64() * 1e3,
+                                    std::thread::current().id()
+                                );
+                            }
+                            out.push((index, result));
                         }
                         out
                     })

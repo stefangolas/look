@@ -137,16 +137,15 @@ fn decide_one(
         // plane there cuts the face and keeps the refusal.
         let touching = !zero
             && cause == "no_arcs"
-            && std::env::var_os("LOOK_NO_ONE_SIDED_TOUCH").is_none()
+            && !crate::boolean::diag::on("LOOK_NO_ONE_SIDED_TOUCH")
             && one_sided_touch(leaves, (leaf_index, face), other.leaf());
         if touching {
             crate::boolean::witness::event("cover", "whole_face_one_sided_touch");
             // @witness(cover.whole_face_one_sided_touch)
             continue;
         }
-        if cause != "no_arcs" || std::env::var_os("LOOK_NO_ZERO_MEASURE_CONTACT").is_some() || !zero
-        {
-            if std::env::var_os("LOOK_COVER1_TRACE").is_some() {
+        if cause != "no_arcs" || crate::boolean::diag::on("LOOK_NO_ZERO_MEASURE_CONTACT") || !zero {
+            if crate::boolean::diag::on("LOOK_COVER1_TRACE") {
                 eprintln!(
                     "COVER1 face=({leaf_index},{face}) cause={cause} detail={detail:?} pair_other=({},{}) zero_measure={}",
                     other.leaf(),

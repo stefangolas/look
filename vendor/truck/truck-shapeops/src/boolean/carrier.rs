@@ -395,7 +395,7 @@ pub(super) fn groups(leaves: &[LeafSolid]) -> Vec<Group> {
         for i in (0..faces.len()).filter(|i| overlapping[*i]) {
             components.entry(find(&mut parent, i)).or_default().push(i);
         }
-        if std::env::var_os("LOOK_CARRIER_TRACE").is_some() {
+        if crate::boolean::diag::on("LOOK_CARRIER_TRACE") {
             for (i, f) in faces.iter().enumerate() {
                 eprintln!(
                     "CARRIER r={radius:.6} face={f:?} span={:?} overlapping={}",

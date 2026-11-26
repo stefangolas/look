@@ -137,6 +137,9 @@ pub mod r3_conserve;
 /// face, owned by the evaluation's identity table.
 mod realization;
 mod resolution;
+/// Region of interest of one n-ary realization: faces certified outside the
+/// result's implied box.
+pub mod roi;
 /// SEEDFLOAT-1: the graded three-axis point seed when no box seed applies.
 mod seed_float;
 /// EC-1: identity-keyed, role-aware arc endpoint ownership (the slit fix).

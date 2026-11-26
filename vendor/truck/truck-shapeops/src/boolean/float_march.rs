@@ -737,7 +737,7 @@ where
         let left_out = !inside_left(next_uv0);
         let right_out = !inside_right(next_uv1);
         let partner_first =
-            left_out && right_out && std::env::var_os("LOOK_MARCH_LEFT_EXIT_FIRST").is_none() && {
+            left_out && right_out && !crate::boolean::diag::on("LOOK_MARCH_LEFT_EXIT_FIRST") && {
                 let left_clip = clip_step(
                     left,
                     right,
@@ -795,7 +795,7 @@ where
             break;
         }
         if right_out {
-            if std::env::var_os("LOOK_MARCH_EXIT").is_some() {
+            if crate::boolean::diag::on("LOOK_MARCH_EXIT") {
                 let gap = distance(
                     left.subs(next_uv0[0], next_uv0[1]),
                     right.subs(next_uv1[0], next_uv1[1]),

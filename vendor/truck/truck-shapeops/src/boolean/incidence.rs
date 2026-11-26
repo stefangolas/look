@@ -175,7 +175,7 @@ impl Evidence {
 pub(super) fn legacy() -> bool {
     use std::sync::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| std::env::var_os("LOOK_LEGACY_INCIDENCE").is_some())
+    *FLAG.get_or_init(|| crate::boolean::diag::on("LOOK_LEGACY_INCIDENCE"))
 }
 
 fn arr(p: Point3) -> [f64; 3] {
@@ -906,7 +906,7 @@ impl Incidence {
                 // points are graded FloatDecided, never certified.
                 if agreement > SAME_POINT * scale {
                     // LOOK_NO_DISAGREE_KEEP=1: the old refusal (A/B only)
-                    if std::env::var_os("LOOK_NO_DISAGREE_KEEP").is_some() {
+                    if crate::boolean::diag::on("LOOK_NO_DISAGREE_KEEP") {
                         out.refused
                             .insert(key, EdgeRefusal::Disagree { gap: agreement });
                         continue;
@@ -1939,7 +1939,7 @@ fn edge_samples(
         /// without hints (a coplanar guest edge: the scan decides).
         fn hinted_runs(&mut self, host: usize) -> Option<Vec<(f64, f64)>> {
             // LOOK_NO_RUN_HINTS=1: the scan decides every run (A/B only)
-            if self.hints[host].len() < 2 || std::env::var_os("LOOK_NO_RUN_HINTS").is_some() {
+            if self.hints[host].len() < 2 || crate::boolean::diag::on("LOOK_NO_RUN_HINTS") {
                 return None;
             }
             let ts: Vec<f64> = self.hints[host].iter().map(|(t, _)| *t).collect();
@@ -2754,7 +2754,7 @@ impl EdgeLists {
             record = record.ms(ms);
             record.emit();
             // LOOK_EDGE_LIST_TRACE (debug only): which edge each sample ordinal is
-            if std::env::var_os("LOOK_EDGE_LIST_TRACE").is_some() {
+            if crate::boolean::diag::on("LOOK_EDGE_LIST_TRACE") {
                 eprintln!(
                     "EDGELIST ordinal={:#x} key={key:?} straight={} samples={} own_faces={:?} hosts={host_faces:?}",
                     SAMPLE_ORDINAL_BASE + ordinal as u64,
@@ -2771,7 +2771,7 @@ impl EdgeLists {
                 // vertex.
                 let at = curve.eval(t);
                 if (dist(at, curve.lo_point) <= band || dist(at, curve.hi_point) <= band)
-                    && std::env::var_os("LOOK_NO_SAMPLE_END_GUARD").is_none()
+                    && !crate::boolean::diag::on("LOOK_NO_SAMPLE_END_GUARD")
                 {
                     continue;
                 }
@@ -2935,7 +2935,7 @@ impl EdgeLists {
     /// after every rename is known (after `add_renames`).
     /// `LOOK_NO_RESTORE_REFUSED=1`: dropped. Returns the points restored.
     pub(super) fn restore_refused(&mut self) -> usize {
-        if std::env::var_os("LOOK_NO_RESTORE_REFUSED").is_some() {
+        if crate::boolean::diag::on("LOOK_NO_RESTORE_REFUSED") {
             return 0;
         }
         let dropped = std::mem::take(&mut self.dropped);
@@ -2965,7 +2965,7 @@ impl EdgeLists {
         // band of this name's own point. Renames are transitive, so pairwise
         // collisions can chain far beyond the band. LOOK_RENAME_CHAIN=1: no
         // bound.
-        if std::env::var_os("LOOK_RENAME_CHAIN").is_none() {
+        if !crate::boolean::diag::on("LOOK_RENAME_CHAIN") {
             if let Some(origin) = self.origins.get(&id) {
                 if dist(*origin, resolved.1) > SAME_POINT * scale_of(&[*origin]) {
                     super::witness::event("incidence", "rename_chain_refused"); // @witness(incidence.rename_chain_refused)
@@ -3396,7 +3396,7 @@ pub(super) fn compare_own_copies(
     // split it: the point's uv lies on the face's side for that edge (the
     // arrangement's own test). The band version (LOOK_PAIR_BY_BAND=1) also
     // counts grazes no face splits at.
-    let by_band = std::env::var_os("LOOK_PAIR_BY_BAND").is_some();
+    let by_band = crate::boolean::diag::on("LOOK_PAIR_BY_BAND");
     let index_of: BTreeMap<EdgeKey, usize> = (0..grid.curves.len())
         .map(|i| (grid.curve(i).key, i))
         .collect();
@@ -3941,8 +3941,7 @@ pub(super) fn complete_foreign_runs(
                 // within 1e-9 of scale, or the exact edge on this copy's face), the same
                 // answer the border dropper gives. LOOK_FOREIGN_RUNS_ALL=1: every foreign
                 // copy (A/B).
-                if partner.0 == curve.key.leaf
-                    && std::env::var_os("LOOK_FOREIGN_RUNS_ALL").is_none()
+                if partner.0 == curve.key.leaf && !crate::boolean::diag::on("LOOK_FOREIGN_RUNS_ALL")
                 {
                     let Some(arc) = out.get(&copy.face).and_then(|arcs| arcs.get(arc_index)) else {
                         continue;
@@ -4258,7 +4257,7 @@ pub(super) fn table_point_rules(
             // complete_foreign_runs; a run's departure point is listed.
             // LOOK_RULE_B_ENDS_ONLY=1: ends only.
             let n = arc.ids.len();
-            let ends_only = std::env::var_os("LOOK_RULE_B_ENDS_ONLY").is_some();
+            let ends_only = crate::boolean::diag::on("LOOK_RULE_B_ENDS_ONLY");
             let ks: Vec<usize> = if ends_only {
                 vec![0, n - 1]
             } else {
@@ -4316,7 +4315,7 @@ pub(super) fn table_point_rules(
                     let evidence = if legacy() {
                         // the pre-record rule: interior points exact or on any
                         // side; ends within the band
-                        if interior && std::env::var_os("LOOK_RULE_B_GRAZES").is_none() {
+                        if interior && !crate::boolean::diag::on("LOOK_RULE_B_GRAZES") {
                             let exact = projection.gap <= 1.0e-9 * scale_of(&[p]);
                             let on_side = arc.points.get(k).is_some_and(|uv| {
                                 let corners = region.corners_uv();
@@ -4393,7 +4392,7 @@ pub(super) fn table_point_rules(
     // surface at the uv, a fresh name on every copy of the arc (copies share
     // the trace ordinal), listed on that edge so every face of the edge
     // splits there. `LOOK_NO_RULE_C=1` skips it.
-    let rule_c = std::env::var_os("LOOK_NO_RULE_C").is_none();
+    let rule_c = !crate::boolean::diag::on("LOOK_NO_RULE_C");
     let mut fresh: BTreeMap<(usize, bool), (u64, [f64; 3])> = BTreeMap::new();
     let mut serial = 0u64;
     for (face, arcs) in out.iter().filter(|_| rule_c) {
@@ -4567,7 +4566,7 @@ pub(super) fn join_arc_ends_to_lists_only(
             // trace marched through a seed of another arc and kept its own name
             // there; without the join one face splits the edge at the seed and the
             // other at the marched point.
-            let ends_only = std::env::var_os("LOOK_JOIN_ENDS_ONLY").is_some();
+            let ends_only = crate::boolean::diag::on("LOOK_JOIN_ENDS_ONLY");
             let n = arc.ids.len();
             let ks: Vec<usize> = if ends_only {
                 vec![0, n - 1]
@@ -4601,7 +4600,7 @@ pub(super) fn join_arc_ends_to_lists_only(
                     // An interior point joins a list point only where its face's
                     // boundary meets it (exact, or uv on a side): renaming a graze
                     // would move it onto the edge (as rule B's interior case).
-                    if k != 0 && k + 1 != n && std::env::var_os("LOOK_RULE_B_GRAZES").is_none() {
+                    if k != 0 && k + 1 != n && !crate::boolean::diag::on("LOOK_RULE_B_GRAZES") {
                         let exact = gap <= 1.0e-9 * scale_of(&[at]);
                         let on_side = arc.points.get(k).is_some_and(|uv| {
                             let corners = region.corners_uv();
@@ -4850,7 +4849,7 @@ pub(super) fn split_own_faces(
 /// candidate is counted by the caller, I-6).
 /// `LOOK_LEGACY_INCIDENCE=1` / `LOOK_NO_PROVENANCE_LISTS=1`: within the band.
 fn incident_elsewhere(curve: &EdgeCurve, point: [f64; 3]) -> Result<Evidence, bool> {
-    if legacy() || std::env::var_os("LOOK_NO_PROVENANCE_LISTS").is_some() {
+    if legacy() || crate::boolean::diag::on("LOOK_NO_PROVENANCE_LISTS") {
         return if curve.project(point).gap <= curve.band() {
             Ok(Evidence::Legacy)
         } else {

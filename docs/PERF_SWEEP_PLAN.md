@@ -325,6 +325,82 @@ per-call setup over ~52k arrangements, not comparisons.
   previous step's two (35% measured in a float simulation) reuses its
   value; bitwise the same interval (test, 2000 cases incl. plateaus).
 
+## Batch S8: parallel scaling (S7 committed as 4eb45fa4)
+
+perf17: body serial 217 s, but the default run (4 member threads) stays at
+~105 s. The row is 26 independent members (R0 flattens each chain to one
+n-ary node; 16 of them 10-18 s), so the ideal at 4 threads is ~55 s.
+Measured scaling: 1 -> 216 s, 2 -> 126, 4 -> 105, 6 -> 101, 8 -> 102:
+worse than a fixed serial fraction, i.e. contention on shared state.
+
+Shared state on the hot paths, all made lock-free without changing a value:
+- witness events: one global Mutex + two BTreeMap lookups per event (tens
+  of millions per row). Now one AtomicU64 shard per (site, what) per
+  thread; snapshot sums the shards, reset zeroes them (same counts).
+- diag::on/face/number: a global Mutex per query and a Vec clone. Now a
+  per-thread copy of the process cache (Arc).
+- 139 `std::env::var_os("LOOK_*").is_some()/is_none()` reads in the boolean
+  module (on Windows each takes the process PEB lock) route through the
+  cached diag lookup (no test sets one of them at runtime; LOOK_TRACE,
+  which truck123d tests toggle, is left alone).
+- face_surface / authored_loop_uv / membership regions: per-thread front
+  caches over the global memo (immutable values keyed by content; regions
+  keep the face budget per thread).
+
+## Body row: reuse like build123d (2026-11-26)
+
+### Measured
+- OCCT (build123d 0.11.1, one thread): body 27.1 s as written (smooth
+  lofts), **9.7 s with ruled lofts** (our geometry). Ours (perf18): 215 s
+  serial, 104 s at 4 member threads. Volumes: ours 290,014,149, OCC ruled
+  294,439,980 (-1.5%, an open fidelity question; OCC is non-additive here).
+- Why: `lib/body.py` builds `skin` once (shell minus cutters) and makes 16
+  panels as `skin & region`. The exported tree inlines `skin` per panel and
+  R0 flattens each panel into one 18-leaf n-ary node, so we build the shell
+  16 times: 330 leaf uses / 58 distinct; 2,639 leaf pairs / 532 distinct;
+  192 of 304 boolean ops lie in subtrees repeated across members. Same
+  pattern: aero 39/62, glazing 23/36, hinge 6/6; other rows none.
+- Region of interest census (perf19): member_k's result lies inside its
+  box; faces whose certified box misses the region bound none of it.
+  74,096 faces over the 26 members, 49,073 prunable before counting the
+  shell's own faces; with them (estimated from the inner shell's rate)
+  ~19% of faces survive overall and ~7.6% in the 16 panel members.
+- Face fast path: faces with no arcs already skip the DCEL. The ~52k DCEL
+  calls are faces with arcs; the suspected waste is spike-only faces (every
+  arc a two-point spike from an edge split). Counter ARRCAT added.
+
+### Lever A: materialization (shared prefix, build123d's model)
+Verified: `Realized` holds `assembled: Option<LeafBoundary>`, but R6 mints
+faces with `LeafBoundary::from_parts` (no nets) and `assembled_carriers`
+tags every edge Line, so a realized result is all net-less faces at level 2.
+1. IR (~200 LOC): `Csg::Shared { id, inner }` emitted by R0 for a Boolean
+   subtree repeated across members (content hash, identical placement); N1
+   flattens below it, never across it.
+2. Driver (~80 LOC): `collect_uninterned` arm realizes `inner` through
+   `realize_csg` (memo hit after the first member) and injects the result
+   as a leaf (witness derived from the subtree NodeId); falls back to
+   flattening when the conversion refuses.
+3. R6 emits leaf-grade faces (~400 LOC): carry each fragment vertex's uv
+   on its source face through lift -> FragmentGeometry -> R6; emit the
+   source face's net with `loop_uv` (polyline trims in uv, Line carriers);
+   holes bridged (one loop per face). Risk: vertex count, seams.
+4. Grades (~150 LOC): per face/edge/vertex grades on the leaf; level-2
+   consumers take the minimum instead of assuming Certified.
+5. Validation: shared vs flat on a panel fixture and on body/aero/glazing
+   (volume, census, V6).
+
+### Lever B: region of interest (per member)
+Prune faces certified disjoint from the region implied by the Boolean
+function (`BoolFn::implied_vars`), before R2. R4 must seed the remaining
+regions (the disjoint-box seed scan covers most). Measure the corrected
+census first (perf20).
+
+### Lever C: spike-only face fast path
+If ARRCAT shows spike-only faces are a large share: emit one cell (the
+authored loop with the edge points inserted by edge parameter, ids from the
+arc records, retag as `remap_float_cell` does) instead of the DCEL. A/B by
+fragment ids, loops and R4 signatures.
+
 ## Batch C: one cover state with maintained indices (after this sweep)
 
 The cover's global state is `BTreeMap<(leaf, face), Vec<FaceArc>>`; most

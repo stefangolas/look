@@ -131,6 +131,15 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
         }
     }
     boxed.sort_by(|a, b| a.2[0][0].total_cmp(&b.2[0][0]));
+    // Region of interest: a pair of two faces outside it is not traced
+    // (every pair with a face inside it is).
+    let roi_mask = super::roi::current();
+    let both_pruned = |a: (usize, usize), b: (usize, usize)| {
+        roi_mask
+            .as_ref()
+            .is_some_and(|mask| mask.pruned(a.0, a.1 as u32) && mask.pruned(b.0, b.1 as u32))
+    };
+    let mut roi_skipped = 0usize;
     let mut keyed: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut active: Vec<usize> = Vec::new();
     for (index, &(leaf, face, bounds)) in boxed.iter().enumerate() {
@@ -143,6 +152,10 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
             {
                 continue;
             }
+            if both_pruned((leaf, face), (other_leaf, other_face)) {
+                roi_skipped += 1;
+                continue;
+            }
             keyed.push(if other_leaf < leaf {
                 (other_leaf, leaf, other_face, face)
             } else {
@@ -152,6 +165,15 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
         active.push(index);
     }
     keyed.sort_unstable();
+    if roi_mask.is_some() {
+        super::witness::event_by("roi", "pairs_skipped", roi_skipped as u64); // @witness(roi.pairs_skipped)
+        if crate::boolean::diag::on("LOOK_TABLE_TIMING") {
+            eprintln!(
+                "ROI R2 pairs_kept={} pairs_skipped={roi_skipped}",
+                keyed.len()
+            );
+        }
+    }
     let candidates: Vec<(FaceRef, FaceRef)> = keyed
         .into_iter()
         .map(|(left_leaf, right_leaf, left_face, right_face)| {
@@ -204,7 +226,7 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
             Some(outcome) => outcome,
             None => pair_outcome(leaves, incidence_pair)?,
         };
-        if std::env::var_os("LOOK_R2_PAIRS").is_some() {
+        if crate::boolean::diag::on("LOOK_R2_PAIRS") {
             let (class, detail) = match &outcome {
                 PairOutcome::Certified(chain) => {
                     ("certified", format!("charts={}", chain.charts().len()))
@@ -229,7 +251,7 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
                     })
                     .unwrap_or_default()
             };
-            if std::env::var_os("LOOK_R2_PAIRS_XYZ").is_some() {
+            if crate::boolean::diag::on("LOOK_R2_PAIRS_XYZ") {
                 eprintln!(
                     "R2XYZ {}:{} {} | {}:{} {}",
                     left_ref.leaf(),

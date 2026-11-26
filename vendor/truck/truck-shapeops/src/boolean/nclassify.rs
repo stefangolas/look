@@ -104,43 +104,76 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
 
     lap("fragment_graph");
     let (adjacency, authored_edges, trace_edges, unpaired_cells) = fragment_graph(fragments);
+    // Region of interest: a fragment of a pruned face lies outside an implied
+    // leaf, so `f` is false on it; its bits are decided below and no bit is
+    // carried across a 1-cell to or from it.
+    let roi_mask = super::roi::current();
+    let pruned: Vec<bool> = fragments
+        .fragments()
+        .iter()
+        .map(|fragment| {
+            roi_mask.as_ref().is_some_and(|mask| {
+                fragment.geometry().is_some_and(|geometry| {
+                    mask.pruned(geometry.provenance().leaf(), geometry.provenance().face())
+                })
+            })
+        })
+        .collect();
+    let adjacency: Vec<Vec<GraphEdge>> = if pruned.iter().any(|flag| *flag) {
+        adjacency
+            .into_iter()
+            .enumerate()
+            .map(|(index, edges)| {
+                if pruned[index] {
+                    Vec::new()
+                } else {
+                    edges
+                        .into_iter()
+                        .filter(|(neighbor, _, _, _)| !pruned[*neighbor])
+                        .collect()
+                }
+            })
+            .collect()
+    } else {
+        adjacency
+    };
     // A trace cell without a single partner but with a partner SET (the
     // `also` mask: coincident copies against further leaves merged into it)
     // is not partnerless: crossing it flips every leaf of the set (T3 below
     // reads `also_flips`). Hypercar body: the end-station rim curve lies on
     // leaves 0 and 1 (coplanar caps) and is traced on leaf 14 against both.
-    let also_cells: BTreeSet<(u64, u64)> =
-        if std::env::var_os("LOOK_NO_PARTNER_SET_CHECK").is_some() {
-            BTreeSet::new()
-        } else {
-            fragments
-                .fragments()
-                .iter()
-                .filter_map(|fragment| fragment.geometry())
-                .flat_map(|geometry| {
-                    geometry
-                        .edges()
-                        .into_iter()
-                        .zip(
-                            geometry
-                                .edge_also()
-                                .iter()
-                                .copied()
-                                .chain(std::iter::repeat(0)),
-                        )
-                        .filter(|(_, mask)| *mask != 0)
-                        .map(|((a, b), _)| (a.min(b), a.max(b)))
-                        .collect::<Vec<_>>()
-                })
-                .collect()
-        };
+    let also_cells: BTreeSet<(u64, u64)> = if crate::boolean::diag::on("LOOK_NO_PARTNER_SET_CHECK")
+    {
+        BTreeSet::new()
+    } else {
+        fragments
+            .fragments()
+            .iter()
+            .filter_map(|fragment| fragment.geometry())
+            .flat_map(|geometry| {
+                geometry
+                    .edges()
+                    .into_iter()
+                    .zip(
+                        geometry
+                            .edge_also()
+                            .iter()
+                            .copied()
+                            .chain(std::iter::repeat(0)),
+                    )
+                    .filter(|(_, mask)| *mask != 0)
+                    .map(|((a, b), _)| (a.min(b), a.max(b)))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
     // Two sides of one trace cell naming different partners (two coincident
     // traces against leaves that share a surface there, merged into one
     // cell): crossing it crosses both, a partner set (audit 2026-11-22 #5;
     // hypercar glazing 2:354, partners 3 and 4). `merge_partners` keeps
     // `None` for the single partner; the set is carried as `also`.
     let disagreeing: BTreeMap<(usize, u64, u64), u128> =
-        if std::env::var_os("LOOK_NO_PARTNER_DISAGREE_SET").is_some() {
+        if crate::boolean::diag::on("LOOK_NO_PARTNER_DISAGREE_SET") {
             BTreeMap::new()
         } else {
             let mut seen: BTreeMap<(usize, u64, u64), BTreeSet<usize>> = BTreeMap::new();
@@ -269,6 +302,15 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 *bit = Some(false);
             }
         }
+        // A pruned fragment: outside the implied leaf its face misses (that
+        // bit is false, so `f` is false); the others are never read.
+        if pruned.get(labels.len()).copied().unwrap_or(false) {
+            for (other, bit) in bits.iter_mut().enumerate() {
+                if other != *owner {
+                    *bit = Some(false);
+                }
+            }
+        }
         labels.push(bits);
     }
 
@@ -283,6 +325,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         let Some(&first) = component.first() else {
             continue;
         };
+        if pruned.get(first).copied().unwrap_or(false) {
+            continue;
+        }
         let owner = owners[first];
         for other in 0..leaf_count {
             if other == owner || !super::interact::leaves_interact(owner, other) {
@@ -363,7 +408,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // LOOK_T3_ALL: record every T3 conflict instead of stopping at the
     // first (diagnostic; the result still refuses below).
     lap("seeds");
-    let collect_all = std::env::var_os("LOOK_T3_ALL").is_some();
+    let collect_all = crate::boolean::diag::on("LOOK_T3_ALL");
     let mut conflicts: Vec<String> = Vec::new();
     let mut queue: VecDeque<usize> = seeds.iter().map(|&(fragment, _, _, _)| fragment).collect();
     let mut propagation_conflict: Option<(usize, usize, String)> = None;
@@ -423,7 +468,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // neither carried into nor out of such a fragment by propagation, which
     // would otherwise compare a boundary bit across the footprint's edge
     // (drivetrain m012 with the coplanar imprint: T3 conflict).
-    let coincident_free = std::env::var_os("LOOK_NO_COINCIDENT_FREE").is_none();
+    let coincident_free = !crate::boolean::diag::on("LOOK_NO_COINCIDENT_FREE");
     // Each fragment's coincident leaves, decided once: four readers below
     // asked membership the same question per fragment (10,782 calls on the
     // monocoque); one answer per fragment, read everywhere.
@@ -632,7 +677,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             // voted "inside" from across its kink edge). The fragment's
             // inradius then gates thin/near as before.
             // LOOK_NO_FALLBACK_INTERIOR=1 = old.
-            let interior = std::env::var_os("LOOK_NO_FALLBACK_INTERIOR").is_none();
+            let interior = !crate::boolean::diag::on("LOOK_NO_FALLBACK_INTERIOR");
             let Some(sample) = geometry.and_then(|geometry| {
                 interior
                     .then(|| seed_float::most_interior_sample(geometry))
@@ -765,7 +810,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         // does, and takes the same per-side placeholder (hypercar body 1:713
         // fragment 3258 between leaf-0-coplanar fragments).
         // `LOOK_NO_SLIVER_COINCIDENT=1` = off.
-        if undecided > 0 && std::env::var_os("LOOK_NO_SLIVER_COINCIDENT").is_none() {
+        if undecided > 0 && !crate::boolean::diag::on("LOOK_NO_SLIVER_COINCIDENT") {
             for fragment in 0..labels.len() {
                 let sampled = fragments.fragments()[fragment]
                     .geometry()

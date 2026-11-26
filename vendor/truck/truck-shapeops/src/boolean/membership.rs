@@ -726,14 +726,36 @@ fn region_cache() -> &'static RegionCache {
 
 fn regions(leaf: &LeafSolid) -> std::sync::Arc<LeafRegions> {
     let key = fingerprint(leaf);
+    // This thread's copy first (no lock), under the same face budget.
+    type Local = (HashMap<u64, std::sync::Arc<LeafRegions>>, usize);
+    thread_local! {
+        static LOCAL: std::cell::RefCell<Local> = std::cell::RefCell::new((HashMap::new(), 0));
+    }
+    let remember = |found: &std::sync::Arc<LeafRegions>| {
+        LOCAL.with(|local| {
+            let mut local = local.borrow_mut();
+            let faces = found.faces.len().max(1);
+            if local.1 + faces > CACHE_FACE_BUDGET && !local.0.is_empty() {
+                local.0.clear();
+                local.1 = 0;
+            }
+            local.0.insert(key, found.clone());
+            local.1 += faces;
+        });
+    };
+    if let Some(found) = LOCAL.with(|local| local.borrow().0.get(&key).cloned()) {
+        return found;
+    }
     if let Some(found) = region_cache()
         .lock()
         .ok()
         .and_then(|cache| cache.0.get(&key).cloned())
     {
+        remember(&found);
         return found;
     }
     let built = std::sync::Arc::new(LeafRegions::build(leaf));
+    remember(&built);
     let faces = built.faces.len().max(1);
     if let Ok(mut cache) = region_cache().lock() {
         if cache.1 + faces > CACHE_FACE_BUDGET && !cache.0.is_empty() {
@@ -1285,7 +1307,7 @@ pub(crate) fn co_surface_pairs(
     type Pairs = std::sync::Arc<BTreeSet<((usize, u32), (usize, u32))>>;
     static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, Pairs>>> =
         std::sync::OnceLock::new();
-    if std::env::var_os("LOOK_NO_P5").is_some() {
+    if crate::boolean::diag::on("LOOK_NO_P5") {
         return std::sync::Arc::new(BTreeSet::new());
     }
     let key = leaf_set_key(leaves);

@@ -306,7 +306,7 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
             .text(|| format!("leaf {leaf}, uses {count}"))
             .emit();
     }
-    if !unpaired.is_empty() && std::env::var_os("LOOK_UNPAIRED_TRACE").is_some() {
+    if !unpaired.is_empty() && crate::boolean::diag::on("LOOK_UNPAIRED_TRACE") {
         // Unpaired 1-cells grouped by the source face of each member fragment.
         let mut by_face: BTreeMap<(usize, u32), usize> = BTreeMap::new();
         let mut once_ids = [0usize; 4];
@@ -597,7 +597,7 @@ fn witness_rows(
         if graded || whole_decided {
             continue;
         }
-        if std::env::var_os("LOOK_EXCLUDED_DETAIL").is_some() {
+        if crate::boolean::diag::on("LOOK_EXCLUDED_DETAIL") {
             eprintln!(
                 "EXCLUDED leaf={} face={} {:?}",
                 cell.leaf(),
@@ -611,7 +611,7 @@ fn witness_rows(
             .push((cell.face(), ExclusionClass::of_excluded(cell.witness())));
     }
     for cell in cover.singular() {
-        if std::env::var_os("LOOK_EXCLUDED_DETAIL").is_some() {
+        if crate::boolean::diag::on("LOOK_EXCLUDED_DETAIL") {
             eprintln!(
                 "SINGULAR leaf={} face={} {:?}",
                 cell.leaf(),

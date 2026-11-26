@@ -18,7 +18,7 @@ static LOG: OnceLock<Mutex<HashMap<u64, Vec<String>>>> = OnceLock::new();
 /// Whether provenance is recorded.
 pub(crate) fn on() -> bool {
     *ON.get_or_init(|| {
-        std::env::var_os("LOOK_PROVENANCE").is_some() || std::env::var_os("LOOK_DIAG").is_some()
+        crate::boolean::diag::on("LOOK_PROVENANCE") || crate::boolean::diag::on("LOOK_DIAG")
     })
 }
 

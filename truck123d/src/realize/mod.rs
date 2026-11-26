@@ -468,6 +468,50 @@ pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {
 
 fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
     let (leaves, f) = collect(csg, node)?;
+    if std::env::var_os("LOOK_ROI_CENSUS").is_some() {
+        truck_shapeops::boolean::nary::roi_census(&f, &leaves);
+    }
+    // Region of interest (LOOK_ROI=1): faces certified outside the box the
+    // result must lie in are not traced against each other and are decided
+    // false in R4. A refusal under the mask falls back to the full run.
+    if std::env::var_os("LOOK_ROI").is_some() {
+        if let Some(mask) = truck_shapeops::boolean::roi::compute(&f, &leaves) {
+            let pruned = mask.len();
+            let faces: usize = leaves
+                .iter()
+                .map(|leaf| leaf.boundary().faces().len())
+                .sum();
+            let started = std::time::Instant::now();
+            let attempt =
+                truck_shapeops::boolean::roi::with_mask(Some(std::sync::Arc::new(mask)), || {
+                    realize_stages(&leaves, &f, node)
+                });
+            match attempt {
+                Ok(realized) => {
+                    eprintln!(
+                        "ROI applied: pruned {pruned} of {faces} faces in {:.1} s",
+                        started.elapsed().as_secs_f64()
+                    );
+                    return Ok(realized);
+                }
+                Err(refusal) => {
+                    eprintln!(
+                        "ROI fallback: pruned {pruned} of {faces} faces refused after {:.1} s: {refusal:?}",
+                        started.elapsed().as_secs_f64()
+                    );
+                }
+            }
+        }
+    }
+    realize_stages(&leaves, &f, node)
+}
+
+/// R2-R8 of one node over its collected leaves and function.
+fn realize_stages(
+    leaves: &[leaf::LeafSolid],
+    f: &BoolFn,
+    node: &NodeId,
+) -> Result<Realized, Refusal> {
     let contacts = stage(Stage::R2, node, || {
         truck_shapeops::boolean::nary::nary_contact(&leaves)
     })?;

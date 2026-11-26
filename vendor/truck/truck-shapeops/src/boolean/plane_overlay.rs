@@ -691,7 +691,7 @@ pub(super) fn side_is_straight(
             + (point[2] - expect[2]).powi(2))
         .sqrt();
         if gap > super::incidence::same_point(&[pa, pb]) {
-            if std::env::var_os("LOOK_OVERLAY_TRACE").is_some() {
+            if crate::boolean::diag::on("LOOK_OVERLAY_TRACE") {
                 eprintln!(
                     "OVERLAYSPAN curved face={key:?} side=({lo},{hi}) degrees={:?} \
                      knots=({:?},{:?}) uv0={uv0:?} uv1={uv1:?} t={t} gap={gap:.6e} \

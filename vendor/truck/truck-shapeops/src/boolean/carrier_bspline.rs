@@ -2007,7 +2007,7 @@ pub(crate) mod certify_profile {
 /// upgraded here; certification is a separate coverage question.
 fn certify_inline() -> bool {
     static INLINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *INLINE.get_or_init(|| std::env::var_os("LOOK_R2_CERTIFY").is_some())
+    *INLINE.get_or_init(|| crate::boolean::diag::on("LOOK_R2_CERTIFY"))
 }
 
 /// Certifies the transverse contact between two seam patches, or defers a
@@ -2017,7 +2017,7 @@ fn certify_intersection(
     left: &RationalPatch,
     right: &RationalPatch,
 ) -> Result<CertifiedTraceChain, Cause> {
-    let full = certify_inline() || std::env::var_os("LOOK_R2_FULL_CONTACT").is_some();
+    let full = certify_inline() || crate::boolean::diag::on("LOOK_R2_FULL_CONTACT");
     certify_intersection_with(left, right, full, certify_inline())
 }
 

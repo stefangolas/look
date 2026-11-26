@@ -163,7 +163,7 @@ pub fn dump_fragments(fragments: &Fragments, selected: &Selected) {
             Some(flip) => flip.to_string(),
             None => "null".to_string(),
         };
-        let loops = if std::env::var_os("LOOK_FRAGMENT_DUMP_LOOPS").is_some() {
+        let loops = if crate::boolean::diag::on("LOOK_FRAGMENT_DUMP_LOOPS") {
             let loop_ids: Vec<String> = geometry
                 .loops()
                 .iter()
@@ -585,7 +585,7 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             record.emit();
         }
     }
-    if std::env::var_os("LOOK_ASSEMBLY_TRACE").is_some() {
+    if crate::boolean::diag::on("LOOK_ASSEMBLY_TRACE") {
         // Every undirected edge of the kept faces with its directed uses;
         // a closed oriented boundary uses each exactly once each way.
         let mut uses: BTreeMap<(usize, usize), Vec<(usize, bool)>> = BTreeMap::new();
@@ -886,7 +886,7 @@ fn homology_passes(boundary: &LeafBoundary) -> bool {
         && components
             .iter()
             .all(|component| crate::gates::homology::chi_homology_gate(component).is_ok());
-    if !verdict && std::env::var_os("LOOK_ASSEMBLY_TRACE").is_some() {
+    if !verdict && crate::boolean::diag::on("LOOK_ASSEMBLY_TRACE") {
         let diagnosis = truck_topology::manifold::diagnose(&shell);
         eprintln!(
             "ASSEMBLY gate: condition={:?} boundary={} irregular={} orientation={} homology={:?}",
@@ -1227,7 +1227,7 @@ pub fn realize_survey(
 
     if let Some(boundary) = assembled {
         survey.result = result_survey(boundary);
-        if std::env::var_os("LOOK_SURFACE_VOLUME").is_some() {
+        if crate::boolean::diag::on("LOOK_SURFACE_VOLUME") {
             survey.surface = Some(super::surface_measure::surface_volume(
                 leaves,
                 boundary,

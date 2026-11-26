@@ -80,7 +80,7 @@ pub(crate) fn component_seed(
     other: &LeafSolid,
     owner_leaf: Option<&LeafSolid>,
 ) -> Option<FloatSeed> {
-    let on_surface = std::env::var_os("LOOK_NO_SAMPLE_ON_SURFACE").is_none();
+    let on_surface = !crate::boolean::diag::on("LOOK_NO_SAMPLE_ON_SURFACE");
     let mut candidates: Vec<(f64, usize, Point)> = Vec::new();
     for &fragment in component {
         let Some(geometry) = fragments.get(fragment).and_then(|item| item.geometry()) else {

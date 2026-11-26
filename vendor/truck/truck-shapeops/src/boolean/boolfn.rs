@@ -111,6 +111,28 @@ impl BoolFn {
     pub fn arity(&self) -> usize {
         self.0.arity()
     }
+
+    /// The leaves the function's true set lies inside: every `i` with
+    /// `f(bits) => bits[i]`, found structurally (a variable implies itself,
+    /// a conjunction the union of its arguments', a disjunction the
+    /// intersection, a negation nothing). Sound, not complete.
+    pub fn implied_vars(&self) -> Vec<usize> {
+        fn implied(expr: &Expr) -> std::collections::BTreeSet<usize> {
+            match expr {
+                Expr::Var(i) => std::iter::once(*i as usize).collect(),
+                Expr::Not(_) => std::collections::BTreeSet::new(),
+                Expr::And(args) => args.iter().flat_map(implied).collect(),
+                Expr::Or(args) => {
+                    let mut sets = args.iter().map(implied);
+                    let Some(first) = sets.next() else {
+                        return std::collections::BTreeSet::new();
+                    };
+                    sets.fold(first, |acc, set| acc.intersection(&set).copied().collect())
+                }
+            }
+        }
+        implied(&self.0).into_iter().collect()
+    }
 }
 
 #[cfg(test)]

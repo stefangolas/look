@@ -478,7 +478,7 @@ fn snap_onto_square(uv: [f64; 2]) -> [f64; 2] {
             *value = value.clamp(0.0, 1.0);
         }
     }
-    if worst == 0.0 || std::env::var_os("LOOK_NO_UV_SNAP").is_some() {
+    if worst == 0.0 || crate::boolean::diag::on("LOOK_NO_UV_SNAP") {
         return uv;
     }
     let on_side = |value: f64| value.abs() <= ROOT_UV_SNAP || (value - 1.0).abs() <= ROOT_UV_SNAP;
@@ -517,7 +517,7 @@ where
     S1: ParametricSurface3D,
 {
     const NEAR_SIDE: f64 = 1.0e-3;
-    if std::env::var_os("LOOK_NO_ROOT_ONTO_SIDE").is_some() {
+    if crate::boolean::diag::on("LOOK_NO_ROOT_ONTO_SIDE") {
         return None;
     }
     let scale = 1.0 + point.x.abs().max(point.y.abs()).max(point.z.abs());
@@ -582,7 +582,7 @@ where
         }
     }
     let (moved, root) = best?;
-    if std::env::var_os("LOOK_ROOT_ONTO_SIDE_TRACE").is_some() {
+    if crate::boolean::diag::on("LOOK_ROOT_ONTO_SIDE_TRACE") {
         eprintln!(
             "ROOTSIDE moved={moved:.3e} scale={scale:.1} rel={:.3e} at={:?}",
             moved / scale,
@@ -776,7 +776,7 @@ where
         &roots_profile::SOLVE_NS,
         solve_started.elapsed().as_nanos() as u64,
     );
-    let no_run_uv_snap = std::env::var_os("LOOK_NO_RUN_UV_SNAP").is_some();
+    let no_run_uv_snap = crate::boolean::diag::on("LOOK_NO_RUN_UV_SNAP");
     let run_snap = |uv: [f64; 2]| -> [f64; 2] {
         if no_run_uv_snap {
             return uv;
@@ -1022,7 +1022,7 @@ where
 /// `edge_face_roots`). Default on; `LOOK_NO_RUN_END_REFINE` keeps the sample
 /// ends (always on in unit tests).
 fn run_end_refine_enabled() -> bool {
-    cfg!(test) || std::env::var_os("LOOK_NO_RUN_END_REFINE").is_none()
+    cfg!(test) || !crate::boolean::diag::on("LOOK_NO_RUN_END_REFINE")
 }
 
 /// The sampled Theorem 9.1 test: whether some direction `d` has a consistent
@@ -1298,7 +1298,7 @@ impl FaceData {
         // LOOK_STRICT_TRIM=1 restores the strict test. It was opt-in until
         // place_on_incident_sides put boundary seeds exactly on the sides
         // they lie on (gridcaps3 fan refused without it).
-        let strict = std::env::var_os("LOOK_STRICT_TRIM").is_some();
+        let strict = crate::boolean::diag::on("LOOK_STRICT_TRIM");
         move |uv| match self.trim.as_ref() {
             Some(trim) if strict => in_trim_polygon(uv, &trim.polygon),
             Some(trim) => super::float_cover::in_closed_trim(uv, &trim.polygon),
@@ -2005,7 +2005,7 @@ pub fn trace_operands(
     // never pays for fine boxes. A rejection is a proof, so the level reached
     // changes only the time, never a root. LOOK_SCREEN_SHADOW=1 solves every
     // candidate anyway and reports any rejected candidate that has roots.
-    let shadow = std::env::var_os("LOOK_SCREEN_SHADOW").is_some();
+    let shadow = crate::boolean::diag::on("LOOK_SCREEN_SHADOW");
     type Boxes = Vec<[[f64; 3]; 2]>;
     struct Screened {
         patch: Option<super::nary::carrier_bspline::RationalPatch>,
@@ -2112,7 +2112,7 @@ pub fn trace_operands(
             if rejected.is_some() && !shadow {
                 return Some((Vec::new(), rejected));
             }
-            if std::env::var_os("LOOK_PERF_CENSUS").is_some() {
+            if crate::boolean::diag::on("LOOK_PERF_CENSUS") {
                 let before = surface_evals();
                 let class = perf_pair_class(edge_surface, other_surface);
                 let roots = edge_face_roots(
@@ -2169,7 +2169,7 @@ pub fn trace_operands(
             "edge_face_screened",
             rejected.iter().sum::<usize>() as u64,
         ); // @witness(trace.edge_face_screened)
-        if std::env::var_os("LOOK_STAGE_TIMING").is_some() || shadow {
+        if crate::boolean::diag::on("LOOK_STAGE_TIMING") || shadow {
             eprintln!(
                 "SCREEN r3 candidates={} rejected_at_level1..3={rejected:?} shadow={shadow} violations={violations}",
                 distinct.len()
@@ -2275,7 +2275,7 @@ pub fn trace_operands(
                         if let Some(side_point) = surface_point(side_surface, uv) {
                             edge_side_gap =
                                 edge_side_gap.max(distance(canonical_model, side_point));
-                            if std::env::var_os("LOOK_SIDE_GAP").is_some()
+                            if crate::boolean::diag::on("LOOK_SIDE_GAP")
                                 && distance(canonical_model, side_point) > 1.0e-3
                             {
                                 let canonical_uv = edge_uv(
@@ -2369,7 +2369,7 @@ pub fn trace_operands(
         ); // @witness(trace.coplanar_seed_dropped)
     }
     seeds.sort_by_key(|seed| seed.id.key());
-    if std::env::var_os("LOOK_SEED_ALL").is_some() {
+    if crate::boolean::diag::on("LOOK_SEED_ALL") {
         for seed in &seeds {
             eprintln!(
                 "SEEDALL {:?} tau={:e} model={:?} uv_other={:?} incident={:?}",
@@ -2610,7 +2610,7 @@ pub fn trace_operands(
     // F1 sweep it keeps all 797 members but raises the A+B-U-I residual of
     // 15 members (~7e-6 -> ~2e-5 mm3, < 0.4% of tau*area); it lands as the
     // base the exact arrangement (step 4) builds on. LOOK_PLANAR_PATH=1.
-    let planar_path = std::env::var_os("LOOK_PLANAR_PATH").is_some();
+    let planar_path = crate::boolean::diag::on("LOOK_PLANAR_PATH");
     for (pair, starts) in groups {
         let offered = starts.len();
         outcome.report.starts += offered;
@@ -2737,7 +2737,7 @@ pub fn trace_operands(
                     },
                 ) {
                     crate::boolean::witness::event("trace", "planar_exact_chord"); // @witness(trace.planar_exact_chord)
-                    if std::env::var_os("LOOK_PLANAR_PATH_DUMP").is_some() {
+                    if crate::boolean::diag::on("LOOK_PLANAR_PATH_DUMP") {
                         eprintln!(
                             "PLANARPATH pair={:?} seeds={} points={} a={:?}@{:?} b={:?}@{:?} uv0={:?}->{:?} uv1={:?}->{:?}",
                             pair, on_pair.len(), points.len(), a.id.key(), a.model, b.id.key(), b.model, a0, b0, a1, b1
@@ -2800,7 +2800,7 @@ pub fn trace_operands(
                     continue;
                 }
             }
-            if std::env::var_os("LOOK_PERF_CENSUS").is_some() {
+            if crate::boolean::diag::on("LOOK_PERF_CENSUS") {
                 crate::boolean::witness::event_by(
                     "perf_march",
                     perf_pair_class(left_surface, right_surface),
@@ -3020,7 +3020,7 @@ pub fn trace_operands(
                 && stop == MarchStop::StepFloor
                 && marched.points.len() >= 2
                 && (border_run(&left_points) || border_run(&right_points))
-                && std::env::var_os("LOOK_NO_BORDER_RUN_DROP").is_none()
+                && !crate::boolean::diag::on("LOOK_NO_BORDER_RUN_DROP")
             {
                 crate::boolean::witness::event("trace", "border_run_stall_dropped"); // @witness(trace.border_run_stall_dropped)
                 continue;
@@ -3046,7 +3046,7 @@ pub fn trace_operands(
                 && marched.points.len() <= 1
                 && on_border(start.uv_left)
                 && on_border(start.uv_right)
-                && std::env::var_os("LOOK_NO_TANGENT_TOUCH_DROP").is_none()
+                && !crate::boolean::diag::on("LOOK_NO_TANGENT_TOUCH_DROP")
             {
                 crate::boolean::witness::event("trace", "tangent_boundary_touch_dropped"); // @witness(trace.tangent_boundary_touch_dropped)
                 continue;
@@ -3062,7 +3062,7 @@ pub fn trace_operands(
             if singular
                 && !success
                 && marched.points.len() <= 1
-                && std::env::var_os("LOOK_NO_SINGULAR_DEFER").is_none()
+                && !crate::boolean::diag::on("LOOK_NO_SINGULAR_DEFER")
             {
                 if let Some(seed) = start.seed {
                     deferred_singular.push((
@@ -3244,7 +3244,7 @@ pub fn trace_operands(
         // crossing seeded from both edges (the band's own edge E against the
         // face, and the face's edge against the band, root_onto_side) must
         // not make the pair look odd. `LOOK_NO_FREE_SEED_DEDUP=1` = old.
-        let free: Vec<&EdgeFaceSeed> = if std::env::var_os("LOOK_NO_FREE_SEED_DEDUP").is_none() {
+        let free: Vec<&EdgeFaceSeed> = if !crate::boolean::diag::on("LOOK_NO_FREE_SEED_DEDUP") {
             let mut kept: Vec<&EdgeFaceSeed> = Vec::new();
             for seed in free {
                 if kept.iter().any(|k| {
@@ -3529,7 +3529,7 @@ fn match_exit_seed<'a>(
     } else {
         right_data
     };
-    if std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+    if crate::boolean::diag::on("LOOK_MATCH_TRACE") {
         eprintln!(
             "MATCHENTRY pair={pair:?} stop={stop:?} exit={exit_face:?} exit_uv={exit_uv:?} surface={} touching={}",
             exit_data.surface.is_some(),
@@ -3620,7 +3620,7 @@ fn match_exit_seed<'a>(
         });
         let neighbour_here =
             partner_exits && partner_rode && incident_here && other.0 == partner_key.0;
-        if std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+        if crate::boolean::diag::on("LOOK_MATCH_TRACE") {
             if let (Some(uv), Some(_)) = (seed.uv_on(exit_face), Some(())) {
                 if let Some(seed_model) = surface_point(exit_surface, uv) {
                     let gap = distance(seed_model, exit_model);
@@ -3722,7 +3722,7 @@ fn match_exit_seed<'a>(
                 .iter()
                 .filter_map(|&i| seeds.get(i))
             {
-                if std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+                if crate::boolean::diag::on("LOOK_MATCH_TRACE") {
                     let gap = distance(point3(seed.model), exit_model);
                     if gap <= tau_in {
                         eprintln!(
@@ -3787,7 +3787,7 @@ fn match_exit_seed<'a>(
         }
         best = best_neighbour;
     }
-    if best.is_none() && std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+    if best.is_none() && crate::boolean::diag::on("LOOK_MATCH_TRACE") {
         for seed in seeds {
             let gap = distance(point3(seed.model), exit_model);
             if gap <= 10.0 * tau_in {
@@ -3806,7 +3806,7 @@ fn match_exit_seed<'a>(
     if best.is_some_and(|(distance, _)| distance > tau_in) {
         crate::boolean::witness::event("trace", "ridden_exit_matched"); // @witness(trace.ridden_exit_matched)
     }
-    if std::env::var_os("LOOK_MATCH_TRACE").is_some() {
+    if crate::boolean::diag::on("LOOK_MATCH_TRACE") {
         eprintln!(
             "MATCHRESULT pair={pair:?} exit_model={exit_model:?} result={:?}",
             best.map(|(gap, seed)| (gap, seed.id.key()))

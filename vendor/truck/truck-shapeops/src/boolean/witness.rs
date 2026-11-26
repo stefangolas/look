@@ -32,11 +32,32 @@ pub struct WitnessSnapshot {
 
 #[derive(Clone, Debug, Default)]
 struct SiteWitness {
-    events: BTreeMap<&'static str, u64>,
     margins: Option<MarginRecord>,
 }
 
 static REGISTRY: Mutex<BTreeMap<&'static str, SiteWitness>> = Mutex::new(BTreeMap::new());
+
+/// Event counters: one shard per (site, what) per thread, so counting takes
+/// no lock and no thread writes another's counter. A snapshot sums the
+/// shards; a reset zeroes them.
+type Shards = Vec<std::sync::Arc<std::sync::atomic::AtomicU64>>;
+static EVENTS: Mutex<BTreeMap<(&'static str, &'static str), Shards>> = Mutex::new(BTreeMap::new());
+
+fn events() -> std::sync::MutexGuard<'static, BTreeMap<(&'static str, &'static str), Shards>> {
+    match EVENTS.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+thread_local! {
+    /// This thread's shard per (site, what), keyed by the strings' addresses
+    /// and lengths (one literal per call site; equal text from two call
+    /// sites shares the key's registry entry through its own shard).
+    static SHARDS: std::cell::RefCell<
+        std::collections::HashMap<(usize, usize, usize, usize), std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
 
 fn registry() -> std::sync::MutexGuard<'static, BTreeMap<&'static str, SiteWitness>> {
     match REGISTRY.lock() {
@@ -115,9 +136,24 @@ pub fn event_by(site: &'static str, what: &'static str, count: u64) {
     if held(Captured::Event(site, what, count)) {
         return;
     }
-    let mut registry = registry();
-    let site = registry.entry(site).or_default();
-    *site.events.entry(what).or_insert(0) += count;
+    let key = (
+        site.as_ptr() as usize,
+        site.len(),
+        what.as_ptr() as usize,
+        what.len(),
+    );
+    SHARDS.with(|shards| {
+        let mut shards = shards.borrow_mut();
+        let shard = shards.entry(key).or_insert_with(|| {
+            let shard = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            events()
+                .entry((site, what))
+                .or_default()
+                .push(shard.clone());
+            shard
+        });
+        shard.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+    });
 }
 
 /// Records one tolerance decision. The ratio `gap / tol` lands in one of four
@@ -222,15 +258,20 @@ pub fn margin_merge(site: &'static str, local: &MarginRecord) {
 
 /// Copies the registry into deterministic order.
 pub fn snapshot() -> WitnessSnapshot {
+    let mut counts = BTreeMap::new();
+    for (key, shards) in events().iter() {
+        let count: u64 = shards
+            .iter()
+            .map(|shard| shard.load(std::sync::atomic::Ordering::Relaxed))
+            .sum();
+        if count > 0 {
+            counts.insert(*key, count);
+        }
+    }
+    let events = counts;
     let registry = registry();
-    let mut events = BTreeMap::new();
     let mut margins = BTreeMap::new();
     for (site, witness) in registry.iter() {
-        for (what, count) in &witness.events {
-            if *count > 0 {
-                events.insert((*site, *what), *count);
-            }
-        }
         if let Some(record) = &witness.margins {
             margins.insert(*site, record.clone());
         }
@@ -240,6 +281,11 @@ pub fn snapshot() -> WitnessSnapshot {
 
 /// Clears every event and margin.
 pub fn reset() {
+    for shards in events().values() {
+        for shard in shards {
+            shard.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     registry().clear();
 }
 

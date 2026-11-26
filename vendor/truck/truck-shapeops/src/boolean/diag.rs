@@ -42,14 +42,39 @@ fn parse(value: &str) -> Vec<Item> {
         .collect()
 }
 
-fn items(var: &'static str) -> Option<Vec<Item>> {
-    static CACHE: OnceLock<Mutex<BTreeMap<&'static str, Option<Vec<Item>>>>> = OnceLock::new();
+type Parsed = Option<std::sync::Arc<Vec<Item>>>;
+
+thread_local! {
+    /// This thread's copy of the process cache below, keyed by the name's
+    /// address and length: a hot-loop query takes no lock.
+    static LOCAL: std::cell::RefCell<std::collections::HashMap<(usize, usize), Parsed>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The parsed value of `var`, read from the environment once per process.
+fn items(var: &'static str) -> Parsed {
+    let key = (var.as_ptr() as usize, var.len());
+    if let Some(found) = LOCAL.with(|local| local.borrow().get(&key).cloned()) {
+        return found;
+    }
+    static CACHE: OnceLock<Mutex<BTreeMap<&'static str, Parsed>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
-    let mut cache = cache.lock().ok()?;
-    cache
-        .entry(var)
-        .or_insert_with(|| std::env::var(var).ok().map(|value| parse(&value)))
-        .clone()
+    let found = {
+        let mut cache = match cache.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        cache
+            .entry(var)
+            .or_insert_with(|| {
+                std::env::var(var)
+                    .ok()
+                    .map(|value| std::sync::Arc::new(parse(&value)))
+            })
+            .clone()
+    };
+    LOCAL.with(|local| local.borrow_mut().insert(key, found.clone()));
+    found
 }
 
 /// Whether the variable is set at all.
