@@ -68,6 +68,28 @@ pub(crate) static DCEL_STEP_NS: [std::sync::atomic::AtomicU64; 5] = [
     std::sync::atomic::AtomicU64::new(0),
 ];
 
+/// Sub-sections of the DCEL's segments-and-splits step (ns): ring and
+/// segments, ring-end inserts, candidate pairs, intersections, merge; and the
+/// number of candidate pairs tested (diagnostic, LOOK_TABLE_TIMING).
+pub(crate) static DCEL_SPLIT_NS: [std::sync::atomic::AtomicU64; 7] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+fn split_lap(index: usize, clock: &mut std::time::Instant) {
+    let now = std::time::Instant::now();
+    DCEL_SPLIT_NS[index].fetch_add(
+        now.duration_since(*clock).as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    *clock = now;
+}
+
 fn add_step(step: usize, started: std::time::Instant) {
     ASSEMBLE_STEP_NS[step].fetch_add(
         started.elapsed().as_nanos() as u64,
@@ -2138,15 +2160,34 @@ fn overlapping_pairs(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
     };
     let mut order: Vec<usize> = (0..boxes.len()).collect();
     order.sort_by(|&left, &right| boxes[left][lo].total_cmp(&boxes[right][lo]));
+    // Each box's largest finite |coordinate|, once: the pair's pad
+    // (`box_pad`) is BOX_PAD x (1 + the larger of the two), the same value.
+    let reach: Vec<f64> = boxes
+        .iter()
+        .map(|b| {
+            b.iter()
+                .filter(|value| value.is_finite())
+                .fold(0.0_f64, |acc, value| acc.max(value.abs()))
+        })
+        .collect();
+    let pad_of = |left: usize, right: usize| BOX_PAD * (1.0 + reach[left].max(reach[right]));
     let mut partners: Vec<Vec<usize>> = vec![Vec::new(); boxes.len()];
+    let mut compared = 0u64;
     for (position, &index) in order.iter().enumerate() {
         for &other in &order[position + 1..] {
+            compared += 1;
+            let pad = pad_of(index, other);
             // `other` starts at or past `index` on the sweep axis; once it
             // starts beyond `index`'s end plus the pad, so does every later one.
-            if boxes[other][lo] > boxes[index][hi] + box_pad(boxes[index], boxes[other]) {
+            if boxes[other][lo] > boxes[index][hi] + pad {
                 break;
             }
-            if boxes_meet(boxes[index], boxes[other]) {
+            let (left, right) = (boxes[index], boxes[other]);
+            let meet = !(left[1] + pad < right[0]
+                || right[1] + pad < left[0]
+                || left[3] + pad < right[2]
+                || right[3] + pad < left[2]);
+            if meet {
                 let (low, high) = if index < other {
                     (index, other)
                 } else {
@@ -2159,6 +2200,7 @@ fn overlapping_pairs(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
     for list in &mut partners {
         list.sort_unstable();
     }
+    DCEL_SPLIT_NS[6].fetch_add(compared, std::sync::atomic::Ordering::Relaxed);
     partners
 }
 
@@ -2686,6 +2728,8 @@ fn build_dcel_with(
     }
 
     segments.extend(cuts.iter().copied());
+    let mut split_clock = section;
+    split_lap(0, &mut split_clock);
 
     let mut splits: Vec<Vec<(f64, Point2)>> = segments
         .iter()
@@ -2710,11 +2754,17 @@ fn build_dcel_with(
             }
         }
     }
+    split_lap(1, &mut split_clock);
     let partners = overlapping_pairs(
         &segments
             .iter()
             .map(|segment| segment_box(segment.a, segment.b))
             .collect::<Vec<_>>(),
+    );
+    split_lap(2, &mut split_clock);
+    DCEL_SPLIT_NS[5].fetch_add(
+        partners.iter().map(Vec::len).sum::<usize>() as u64,
+        std::sync::atomic::Ordering::Relaxed,
     );
     for (first, seconds) in partners.iter().enumerate() {
         for &second in seconds {
@@ -2761,6 +2811,7 @@ fn build_dcel_with(
         }
     }
 
+    split_lap(3, &mut split_clock);
     let mut points: Vec<Point2> = Vec::new();
     for (index, _segment) in segments.iter().enumerate() {
         let Some(list) = splits.get_mut(index) else {
@@ -2786,6 +2837,7 @@ fn build_dcel_with(
         *list = merged;
         points.extend(list.iter().map(|&(_, point)| point));
     }
+    split_lap(4, &mut split_clock);
     DCEL_STEP_NS[0].fetch_add(
         section.elapsed().as_nanos() as u64,
         std::sync::atomic::Ordering::Relaxed,

@@ -276,6 +276,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let components = fragment_components(&owners, &adjacency, leaf_count);
     let mut seeds: Vec<(usize, usize, bool, bool)> = Vec::new();
     lap("components");
+    // (seeds by a disjoint box, seeds by choose_seed's own search, ns in
+    // the disjoint scan, ns in choose_seed) - LOOK_TABLE_TIMING only.
+    let mut seed_cost = (0usize, 0usize, 0u128, 0u128);
     for (component_no, component) in components.iter().enumerate() {
         let Some(&first) = component.first() else {
             continue;
@@ -291,6 +294,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     &format!("leaf {other} has no face enclosure"),
                 ));
             };
+            let scan_started = std::time::Instant::now();
             let mut chosen = None;
             for &fragment in component {
                 let Some(geometry) = fragments.fragments()[fragment].geometry() else {
@@ -307,6 +311,13 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     break;
                 }
             }
+            seed_cost.2 += scan_started.elapsed().as_nanos();
+            if chosen.is_some() {
+                seed_cost.0 += 1;
+            } else {
+                seed_cost.1 += 1;
+            }
+            let choose_started = std::time::Instant::now();
             let Some((fragment, inside, certified)) = seed_float::choose_seed(
                 chosen,
                 component,
@@ -324,6 +335,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     ),
                 ));
             };
+            seed_cost.3 += choose_started.elapsed().as_nanos();
             if let Some(bit) = labels[fragment].get_mut(other) {
                 if bit.is_some_and(|existing| existing != inside) {
                     return Err(parity(
@@ -338,6 +350,16 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         }
     }
 
+    if super::diag::on("LOOK_TABLE_TIMING") {
+        eprintln!(
+            "R4SEEDS components={} by_disjoint_box={} by_search={} scan_ms={:.1} choose_ms={:.1}",
+            components.len(),
+            seed_cost.0,
+            seed_cost.1,
+            seed_cost.2 as f64 * 1e-6,
+            seed_cost.3 as f64 * 1e-6
+        );
+    }
     // LOOK_T3_ALL: record every T3 conflict instead of stopping at the
     // first (diagnostic; the result still refuses below).
     lap("seeds");
@@ -425,12 +447,20 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     }
     let mut direct_seeded = 0usize;
     lap("pre_propagate");
+    // Outside a shared pass every pair of leaves interacts.
+    let masked = super::interact::masked();
     loop {
         while let Some(fragment) = queue.pop_front() {
             let source = labels[fragment].clone();
             let owner = owners[fragment];
             for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
                 let flip = trace_flip(kind, partner, owner, leaf_count);
+                // `blocked` for this 1-cell, looked up once for every bit.
+                let surface_block = if kind == EdgeKind::Authored {
+                    on_surface.get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
+                } else {
+                    None
+                };
                 let extra = if kind == EdgeKind::Trace {
                     also_flips
                         .get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
@@ -443,11 +473,12 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     .iter()
                     .enumerate()
                     .map(|(bit, value)| {
-                        if blocked(owner, kind, cell, bit)
+                        if surface_block.is_some_and(|leaves_on| leaves_on.contains(&bit))
                             || coincident_of[fragment].contains(&bit)
                             || coincident_of[neighbor].contains(&bit)
-                            || !super::interact::leaves_interact(owner, bit)
-                            || !super::interact::leaves_interact(owners[neighbor], bit)
+                            || (masked
+                                && (!super::interact::leaves_interact(owner, bit)
+                                    || !super::interact::leaves_interact(owners[neighbor], bit)))
                         {
                             return None;
                         }

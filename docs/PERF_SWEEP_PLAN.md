@@ -264,6 +264,28 @@ Measured on perf10 (body serial, sharing off, section timers):
   `r3_to_r6_sources_never_dispatch...` (a `CarrierClass::Line` constructor
   in nsplit), `grade_census_keeps_float_decided...` (unpaired cells at HEAD).
 
+## Batch S5 (2026-11-25 late; S4 committed as a4885f2b)
+
+perf13 body serial 289 s. perf14 (measurement) split the two big unknowns:
+
+- `arcs:endpoint_dup_check` 29.7 s = the whole of the arc loop: per arc,
+  two full O(La x Lb) `chord_ratio`s against every kept arc with the same
+  endpoint pair. The verdict is min(left, right) <= 0.05; a running max
+  above the bound can stop (`chord_ratio_up_to`, same verdict and same
+  reported ratio; tested against the full ratio on 3000 random cases).
+- Arrangement split step: `overlapping_pairs` 17.0 s for 11.5M box pairs,
+  while the 11.5M intersection tests take 77 ms. The pad was recomputed
+  from 8 coordinates per comparison (twice); now each box's reach once,
+  `BOX_PAD x (1 + max)` (bitwise the same pad). Counter `compared` (1D
+  sweep steps) added to tell sweep overshoot from real pairs.
+- R4 propagate: `blocked` looked up the 1-cell per bit; the mask lock was
+  read per bit outside a shared pass. Both hoisted (same values).
+- Counters for the next decision: R4SEEDS (seeds by disjoint box vs by
+  `choose_seed` rays, and their ms), DCELSPLIT.
+- R4 conflict 2:345 (bit 5): the fallback rays say face 345 has inside and
+  outside cells for leaf 5 (fragments 1565/1567 in, 1566 out); finding the
+  wrong flip needs a propagation trace, not the fallback's view.
+
 ## Batch C: one cover state with maintained indices (after this sweep)
 
 The cover's global state is `BTreeMap<(leaf, face), Vec<FaceArc>>`; most

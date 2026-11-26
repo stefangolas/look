@@ -3526,7 +3526,28 @@ fn tail_chord_ratio(
 /// `anchored`, each divided by the length of the anchored segment it is
 /// nearest to. `None` when the anchored polyline has no positive segment.
 fn chord_ratio(candidate: &[[f64; 2]], anchored: &[[f64; 2]]) -> Option<f64> {
+    chord_ratio_up_to(candidate, anchored, f64::INFINITY)?.ok()
+}
+
+/// [`chord_ratio`], stopping once the running largest ratio exceeds `bound`:
+/// `Ok(ratio)` (the same value) when it never does, `Err(())` when the ratio
+/// is above `bound`, `None` when [`chord_ratio`] is `None`.
+fn chord_ratio_up_to(
+    candidate: &[[f64; 2]],
+    anchored: &[[f64; 2]],
+    bound: f64,
+) -> Option<Result<f64, ()>> {
     if candidate.is_empty() || anchored.len() < 2 {
+        return None;
+    }
+    // No usable segment (each one skipped by `length <= 0.0` below): every
+    // point finds none (the `best?` below).
+    if anchored.windows(2).all(|segment| {
+        let length = ((segment[1][0] - segment[0][0]).powi(2)
+            + (segment[1][1] - segment[0][1]).powi(2))
+        .sqrt();
+        length <= 0.0
+    }) {
         return None;
     }
     let mut largest: f64 = 0.0; // H-3: initial largest ratio
@@ -3553,8 +3574,11 @@ fn chord_ratio(candidate: &[[f64; 2]], anchored: &[[f64; 2]]) -> Option<f64> {
         }
         let (distance, length) = best?;
         largest = largest.max(distance / length);
+        if largest > bound {
+            return Some(Err(()));
+        }
     }
-    Some(largest)
+    Some(Ok(largest))
 }
 
 /// The authored loop segment of `face` a uv point lies on (within 1e-9 in
@@ -4531,7 +4555,7 @@ fn trace_face_arcs(
             arc_fate(ordinal, arc, "dropped:unseeded_retrace");
             continue;
         }
-        arc_tick("endpoints");
+        arc_tick("endpoint_dup_check");
         // Two seeds at one model point (an edge of A crossing an edge of B)
         // are two SeedIds with one canonical identity; the tracer consumes
         // each, so the curve between them is marched twice. Keep the first
@@ -4567,6 +4591,27 @@ fn trace_face_arcs(
             let duplicate = kept_by_endpoints.get(&key).and_then(|kept: &Vec<usize>| {
                 kept.iter().find_map(|&index| {
                     let anchored = trace_arcs.get(index)?;
+                    let traced = super::diag::number("LOOK_RETRACE_TRACE", ordinal as u64);
+                    let either = std::env::var_os("LOOK_NO_RETRACE_EITHER").is_none();
+                    if either && !traced {
+                        // One chart within the bound decides; a side above it
+                        // cannot be the minimum, so it stops early.
+                        let left = chord_ratio_up_to(
+                            &arc.left_points,
+                            &anchored.left_points,
+                            INTERIOR_RETRACE_RATIO,
+                        )?;
+                        let right = chord_ratio_up_to(
+                            &arc.right_points,
+                            &anchored.right_points,
+                            INTERIOR_RETRACE_RATIO,
+                        )?;
+                        return match (left, right) {
+                            (Ok(left), Ok(right)) => Some(left.min(right)),
+                            (Ok(one), Err(())) | (Err(()), Ok(one)) => Some(one),
+                            (Err(()), Err(())) => None,
+                        };
+                    }
                     let left = chord_ratio(&arc.left_points, &anchored.left_points)?;
                     let right = chord_ratio(&arc.right_points, &anchored.right_points)?;
                     // Both copies are the same 3D points on both faces; the
@@ -4599,6 +4644,7 @@ fn trace_face_arcs(
             }
             kept_by_endpoints.entry(key).or_default().push(ordinal);
         }
+        arc_tick("surface_cache");
         let left_key = arc.pair.0;
         for key in [arc.pair.0, arc.pair.1] {
             if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
@@ -4612,6 +4658,7 @@ fn trace_face_arcs(
                 }
             }
         }
+        arc_tick("settle_snap");
         let mut left_points = arc.left_points.clone();
         let mut right_points = arc.right_points.clone();
         if let Some(start) = arc.start {
@@ -4714,6 +4761,7 @@ fn trace_face_arcs(
                 }
             }
         }
+        arc_tick("observe");
         // Observe the endpoint placements this producer actually saw, on each
         // face, against the class canonical point. An observation never
         // changes which parameter the consumers use; it keeps the measured
@@ -12358,6 +12406,23 @@ pub fn float_cover(
         }
     }
 
+    if super::diag::on("LOOK_TABLE_TIMING") {
+        let take = |index: usize| {
+            crate::face_arrangement::DCEL_SPLIT_NS[index]
+                .swap(0, std::sync::atomic::Ordering::Relaxed)
+        };
+        let ms = |index: usize| take(index) as f64 * 1e-6;
+        eprintln!(
+            "DCELSPLIT ring_ms={:.1} ring_ends_ms={:.1} pairs_ms={:.1} intersect_ms={:.1} merge_ms={:.1} pairs={} compared={}",
+            ms(0),
+            ms(1),
+            ms(2),
+            ms(3),
+            ms(4),
+            take(5),
+            take(6)
+        );
+    }
     super::witness::stage_time(
         "R3.cover.face_arrangements",
         faces_started,
@@ -14114,6 +14179,51 @@ fn gm4_audit_remap(
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_chord_ratio_decides_and_reports_as_the_full_ratio() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let bound = INTERIOR_RETRACE_RATIO;
+        for case in 0..3000 {
+            let n = 1 + (next() * 12.0) as usize;
+            let m = 1 + (next() * 12.0) as usize;
+            let noise = [0.0, 1.0e-4, 1.0e-2, 0.3][case % 4];
+            let base: Vec<[f64; 2]> = (0..m)
+                .map(|k| [k as f64 / m as f64, (k as f64 * 0.7).sin() * 0.1])
+                .collect();
+            let mut anchored = base.clone();
+            if case % 9 == 0 {
+                // degenerate: every segment zero length
+                anchored = vec![[0.5, 0.5]; m.max(2)];
+            }
+            let candidate: Vec<[f64; 2]> = (0..n)
+                .map(|_| {
+                    let k = (next() * m as f64) as usize % m;
+                    [
+                        base[k][0] + noise * (next() - 0.5),
+                        base[k][1] + noise * (next() - 0.5),
+                    ]
+                })
+                .collect();
+            let full = chord_ratio(&candidate, &anchored);
+            let bounded = chord_ratio_up_to(&candidate, &anchored, bound);
+            match (full, bounded) {
+                (None, None) => {}
+                (Some(full), Some(Ok(ratio))) => {
+                    assert!(full <= bound);
+                    assert_eq!(full.to_bits(), ratio.to_bits());
+                }
+                (Some(full), Some(Err(()))) => assert!(full > bound),
+                other => panic!("case {case}: {other:?}"),
+            }
+        }
+    }
     use crate::boolean::float_march::MarchPoint;
     use crate::boolean::nary::carrier_bspline::RationalPatch;
     use crate::boolean::nary::{
