@@ -529,7 +529,7 @@ fn faces_section(leaves: &[LeafSolid], tau_in: f64) -> Value {
             if let Some(uv) = uv.as_ref() {
                 if let Ok(surface) = face_surface(leaf, reference) {
                     for (corner, parameter) in uv.iter().enumerate() {
-                        if let Some(point) = eval_surface(&surface.surface, *parameter) {
+                        if let Some(point) = eval_surface(surface.surface.nurbs(), *parameter) {
                             let vertex = face
                                 .loop_()
                                 .get(corner)
@@ -554,7 +554,8 @@ fn faces_section(leaves: &[LeafSolid], tau_in: f64) -> Value {
                         parameters.push(mean_uv(uv));
                         parameters.extend(uv.iter().copied());
                         for parameter in parameters {
-                            if let Some(normal) = surface_normal(&surface.surface, parameter) {
+                            if let Some(normal) = surface_normal(surface.surface.nurbs(), parameter)
+                            {
                                 orientation_samples += 1;
                                 let alignment = normal.dot(outward);
                                 if alignment > 0.0 {
@@ -577,7 +578,7 @@ fn faces_section(leaves: &[LeafSolid], tau_in: f64) -> Value {
                         for j in 0..5 {
                             let u = 0.05 + 0.9 * (i as f64) / 4.0;
                             let v = 0.05 + 0.9 * (j as f64) / 4.0;
-                            if let Some(normal) = surface_normal(&surface.surface, [u, v]) {
+                            if let Some(normal) = surface_normal(surface.surface.nurbs(), [u, v]) {
                                 minimum = minimum.min(normal.magnitude());
                             }
                         }
@@ -983,7 +984,7 @@ fn face_orientation_agree(leaf: &LeafSolid, face_index: usize) -> Option<bool> {
     let surface = face_surface(leaf, reference).ok()?;
     let uv = face_uv_raw(face)?;
     let outward = outward_normal(boundary.vertices(), face)?;
-    let normal = surface_normal(&surface.surface, mean_uv(&uv))?;
+    let normal = surface_normal(surface.surface.nurbs(), mean_uv(&uv))?;
     Some(normal.dot(outward) > 0.0)
 }
 
@@ -1007,8 +1008,8 @@ fn edge_side_gap(
         let a = lerp_uv(edge_a, t);
         let b = lerp_uv(edge_b, t);
         let (Some(pa), Some(pb)) = (
-            eval_surface(&surface_a.surface, a),
-            eval_surface(&surface_b.surface, b),
+            eval_surface(surface_a.surface.nurbs(), a),
+            eval_surface(surface_b.surface.nurbs(), b),
         ) else {
             return None;
         };
@@ -1053,7 +1054,7 @@ fn face_uv_corrected(leaf: &LeafSolid, face_index: usize) -> Option<Vec<[f64; 2]
             if used.get(index).copied().unwrap_or(true) {
                 continue;
             }
-            let Some(point) = eval_surface(&surface, *uv) else {
+            let Some(point) = eval_surface(surface.nurbs(), *uv) else {
                 continue;
             };
             let gap = distance(point, *vertex);
@@ -2400,7 +2401,7 @@ fn surface_distance_within(point: Point, leaf: &LeafSolid, cutoff: f64) -> Optio
         }
         if let Ok(surface) = face_surface(leaf, FaceRef::new(0, face_index as u32)) {
             if let Some((u, v)) = surface.surface.search_nearest_parameter(target, None, 20) {
-                if let Some(candidate) = eval_surface(&surface.surface, [u, v]) {
+                if let Some(candidate) = eval_surface(surface.surface.nurbs(), [u, v]) {
                     let gap = distance(point, candidate);
                     if gap < minimum {
                         minimum = gap;
@@ -2545,7 +2546,7 @@ fn exact_parity(seed: Point, leaf: &LeafSolid, band: f64) -> Option<bool> {
         let reference = FaceRef::new(0, face_index as u32);
         match face_surface(leaf, reference) {
             Ok(surface) => {
-                hits += ray_surface_hits(seed, RAY_DIRECTION, &surface.surface, [lo, hi]);
+                hits += ray_surface_hits(seed, RAY_DIRECTION, surface.surface.nurbs(), [lo, hi]);
             }
             Err(_) => {
                 if ray_hits_face_fan(seed, RAY_DIRECTION, boundary.vertices(), face) {
@@ -2758,7 +2759,7 @@ pub(crate) fn surface_of(leaves: &[LeafSolid], key: (usize, u32)) -> Option<Nurb
     let leaf = leaves.get(key.0)?;
     face_surface(leaf, FaceRef::new(key.0, key.1))
         .ok()
-        .map(|surface| surface.surface)
+        .map(|surface| surface.surface.nurbs().clone())
 }
 
 pub(crate) fn eval_surface(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<Point> {

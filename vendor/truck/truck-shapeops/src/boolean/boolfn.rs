@@ -133,6 +133,103 @@ impl BoolFn {
         }
         implied(&self.0).into_iter().collect()
     }
+
+    /// Substitutes `false` for every variable in `falses`, simplifies constant
+    /// branches, and compacts the surviving variables into recorded order
+    /// (`0..kept.len()`). Returns `None` when the expression simplifies to a
+    /// constant (`true` or `false`) so callers can keep their existing path.
+    pub fn prune_false(
+        &self,
+        falses: &std::collections::BTreeSet<usize>,
+    ) -> Option<(BoolFn, Vec<usize>)> {
+        #[derive(Clone)]
+        enum Simplified {
+            Const(bool),
+            Expr(Expr),
+        }
+        fn simplify(expr: &Expr, falses: &std::collections::BTreeSet<usize>) -> Simplified {
+            match expr {
+                Expr::Var(i) => {
+                    if falses.contains(&(*i as usize)) {
+                        Simplified::Const(false)
+                    } else {
+                        Simplified::Expr(Expr::Var(*i))
+                    }
+                }
+                Expr::Not(inner) => match simplify(inner, falses) {
+                    Simplified::Const(v) => Simplified::Const(!v),
+                    Simplified::Expr(e) => Simplified::Expr(Expr::Not(Box::new(e))),
+                },
+                Expr::And(args) => {
+                    let mut kept = Vec::with_capacity(args.len());
+                    for arg in args {
+                        match simplify(arg, falses) {
+                            Simplified::Const(false) => return Simplified::Const(false),
+                            Simplified::Const(true) => {}
+                            Simplified::Expr(e) => kept.push(e),
+                        }
+                    }
+                    match kept.len() {
+                        0 => Simplified::Const(true),
+                        1 => Simplified::Expr(
+                            kept.into_iter().next().unwrap_or(Expr::And(Vec::new())),
+                        ),
+                        _ => Simplified::Expr(Expr::And(kept)),
+                    }
+                }
+                Expr::Or(args) => {
+                    let mut kept = Vec::with_capacity(args.len());
+                    for arg in args {
+                        match simplify(arg, falses) {
+                            Simplified::Const(true) => return Simplified::Const(true),
+                            Simplified::Const(false) => {}
+                            Simplified::Expr(e) => kept.push(e),
+                        }
+                    }
+                    match kept.len() {
+                        0 => Simplified::Const(false),
+                        1 => Simplified::Expr(
+                            kept.into_iter().next().unwrap_or(Expr::Or(Vec::new())),
+                        ),
+                        _ => Simplified::Expr(Expr::Or(kept)),
+                    }
+                }
+            }
+        }
+        fn collect(expr: &Expr, used: &mut std::collections::BTreeSet<usize>) {
+            match expr {
+                Expr::Var(i) => {
+                    used.insert(*i as usize);
+                }
+                Expr::Not(inner) => collect(inner, used),
+                Expr::And(args) | Expr::Or(args) => {
+                    for arg in args {
+                        collect(arg, used);
+                    }
+                }
+            }
+        }
+        fn remap(expr: &Expr, map: &std::collections::BTreeMap<usize, u32>) -> Expr {
+            match expr {
+                Expr::Var(i) => Expr::Var(map.get(&(*i as usize)).copied().unwrap_or(*i)),
+                Expr::Not(inner) => Expr::Not(Box::new(remap(inner, map))),
+                Expr::And(args) => Expr::And(args.iter().map(|a| remap(a, map)).collect()),
+                Expr::Or(args) => Expr::Or(args.iter().map(|a| remap(a, map)).collect()),
+            }
+        }
+        let Simplified::Expr(simplified) = simplify(&self.0, falses) else {
+            return None;
+        };
+        let mut used = std::collections::BTreeSet::new();
+        collect(&simplified, &mut used);
+        let kept: Vec<usize> = used.into_iter().collect();
+        let map: std::collections::BTreeMap<usize, u32> = kept
+            .iter()
+            .enumerate()
+            .map(|(new, &old)| (old, new as u32))
+            .collect();
+        Some((BoolFn::new(remap(&simplified, &map)), kept))
+    }
 }
 
 #[cfg(test)]
@@ -185,5 +282,33 @@ mod tests {
         assert_eq!(BoolFn::new(Expr::Var(3)).arity(), 4);
         assert_eq!(Signature::from_bits(&[true, false, true]).width(), 64);
         assert!(Signature::from_bits(&[true, false, true]).bit(2));
+    }
+
+    #[test]
+    fn prune_false_simplifies_and_compacts_surviving_vars() {
+        // (v0 & !v1 & !v2) & v3 with v2 = false -> (v0 & !v1) & v3 -> vars [0, 1, 3]
+        let expr = Expr::And(vec![
+            Expr::And(vec![
+                Expr::Var(0),
+                Expr::Not(Box::new(Expr::Var(1))),
+                Expr::Not(Box::new(Expr::Var(2))),
+            ]),
+            Expr::Var(3),
+        ]);
+        let f = BoolFn::new(expr);
+        let falses: std::collections::BTreeSet<usize> = [2].into_iter().collect();
+        let (pruned, kept) = f.prune_false(&falses).expect("survives");
+        assert_eq!(kept, vec![0, 1, 3]);
+        for bits in 0..8u8 {
+            let b0 = bits & 1 != 0;
+            let b1 = bits & 2 != 0;
+            let b3 = bits & 4 != 0;
+            let orig = Signature::from_bits(&[b0, b1, false, b3]);
+            let comp = Signature::from_bits(&[b0, b1, b3]);
+            assert_eq!(f.eval(&orig), pruned.eval(&comp));
+        }
+        // If an implied var is false, expression collapses to None (constant false).
+        let falses_all: std::collections::BTreeSet<usize> = [3].into_iter().collect();
+        assert!(f.prune_false(&falses_all).is_none());
     }
 }

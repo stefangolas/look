@@ -82,6 +82,72 @@ fn apart(a: [[f64; 3]; 2], b: [[f64; 3]; 2]) -> bool {
     (0..3).any(|k| a[1][k] + pad < b[0][k] || b[1][k] + pad < a[0][k])
 }
 
+/// The result of whole-leaf region-of-interest pruning: the surviving leaves
+/// (in recorded order) and the simplified Boolean function over them.
+#[derive(Debug)]
+pub struct PrunedLeaves {
+    /// Surviving leaves after dropping those outside the implied region.
+    pub leaves: Vec<LeafSolid>,
+    /// Simplified Boolean function over `leaves`.
+    pub f: BoolFn,
+    /// Number of dropped leaves.
+    pub dropped: usize,
+}
+
+/// Drops leaves whose certified bounding box is strictly disjoint from at
+/// least one leaf implied by `f`. On every point of the result and its
+/// boundary, such a leaf's membership bit is truthfully `false`, so
+/// substituting `false` into `f` and removing unread leaves preserves the exact
+/// solid. Iterates to a fixed point in case simplification exposes further
+/// implied leaves.
+pub fn prune_leaves(f: &BoolFn, leaves: &[LeafSolid]) -> Option<PrunedLeaves> {
+    let boxes: Vec<Option<[[f64; 3]; 2]>> = leaves.iter().map(leaf_box).collect();
+    let mut cur_f = f.clone();
+    let mut cur_map: Vec<usize> = (0..leaves.len()).collect();
+    loop {
+        let implied: Vec<(usize, [[f64; 3]; 2])> = cur_f
+            .implied_vars()
+            .into_iter()
+            .filter_map(|local| Some((local, (*boxes.get(*cur_map.get(local)?)?)?)))
+            .collect();
+        if implied.is_empty() {
+            break;
+        }
+        let mut falses = BTreeSet::new();
+        for (local, &orig) in cur_map.iter().enumerate() {
+            let Some(bounds) = boxes[orig] else {
+                continue;
+            };
+            if implied
+                .iter()
+                .any(|(other, other_box)| *other != local && apart(bounds, *other_box))
+            {
+                falses.insert(local);
+            }
+        }
+        if falses.is_empty() {
+            break;
+        }
+        let (next_f, kept_local) = cur_f.prune_false(&falses)?;
+        let next_map: Vec<usize> = kept_local.into_iter().map(|i| cur_map[i]).collect();
+        if next_map.len() == cur_map.len() {
+            break;
+        }
+        cur_f = next_f;
+        cur_map = next_map;
+    }
+    let dropped = leaves.len().saturating_sub(cur_map.len());
+    if dropped == 0 {
+        return None;
+    }
+    let kept_leaves = cur_map.into_iter().map(|i| leaves[i].clone()).collect();
+    Some(PrunedLeaves {
+        leaves: kept_leaves,
+        f: cur_f,
+        dropped,
+    })
+}
+
 /// The mask of `f` over `leaves`, or `None` when `f` implies no leaf with a
 /// box or nothing is pruned.
 pub fn compute(f: &BoolFn, leaves: &[LeafSolid]) -> Option<RoiMask> {

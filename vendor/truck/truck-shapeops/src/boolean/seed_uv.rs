@@ -24,9 +24,9 @@
 
 use std::collections::BTreeMap;
 
-use truck_base::cgmath64::Vector4;
-use truck_geometry::prelude::{NurbsSurface, ParametricSurface};
+use truck_geometry::prelude::ParametricSurface;
 
+use super::fast_surface::SharedSurface;
 use super::float_cover::{
     chart_edge_corners, face_surface, face_trim, snap_endpoint_to_side, SeedConformity,
 };
@@ -42,9 +42,9 @@ fn seed_support(seed: &EdgeFaceSeed) -> EdgeKey {
 /// The exact face surface, built at most once per face for this table.
 fn ensure_surface<'a>(
     leaves: &[LeafSolid],
-    surfaces: &'a mut BTreeMap<FaceKey, NurbsSurface<Vector4>>,
+    surfaces: &'a mut BTreeMap<FaceKey, SharedSurface>,
     key: FaceKey,
-) -> Option<&'a NurbsSurface<Vector4>> {
+) -> Option<&'a SharedSurface> {
     if !surfaces.contains_key(&key) {
         let leaf = leaves.get(key.0)?;
         if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
@@ -79,7 +79,7 @@ pub(super) fn owned_uv_table(
     seed_ids: &BTreeMap<SeedId, u64>,
     models: &BTreeMap<SeedId, [f64; 3]>,
     members: &BTreeMap<usize, Vec<usize>>,
-    surfaces: &mut BTreeMap<FaceKey, NurbsSurface<Vector4>>,
+    surfaces: &mut BTreeMap<FaceKey, SharedSurface>,
     cache: &mut BTreeMap<FaceKey, Option<Vec<[f64; 2]>>>,
     stats: &mut SeedConformity,
 ) -> Realizations {
@@ -194,7 +194,7 @@ pub(super) fn settle_seed_endpoint(
     seed_ids: &BTreeMap<SeedId, u64>,
     owned: &Realizations,
     seed_models: &BTreeMap<SeedId, [f64; 3]>,
-    surfaces: &BTreeMap<FaceKey, NurbsSurface<Vector4>>,
+    surfaces: &BTreeMap<FaceKey, SharedSurface>,
     stats: &mut SeedConformity,
 ) -> bool {
     let Some(owned_value) = owned_endpoint(seed_ids, owned, key, seed_id) else {
@@ -224,7 +224,7 @@ fn record_residual(
     owned: [f64; 2],
     arc: [f64; 2],
     model: [f64; 3],
-    surface: &NurbsSurface<Vector4>,
+    surface: &SharedSurface,
     stats: &mut SeedConformity,
 ) {
     let (Some(owned_point), Some(arc_point)) =
@@ -256,7 +256,7 @@ fn record_residual(
 }
 
 /// The exact surface image of one parameter, or `None` when it is not finite.
-fn finite_image(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<[f64; 3]> {
+fn finite_image(surface: &SharedSurface, uv: [f64; 2]) -> Option<[f64; 3]> {
     if !uv.iter().all(|value| value.is_finite()) {
         return None;
     }

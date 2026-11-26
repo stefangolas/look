@@ -1799,6 +1799,9 @@ pub struct FragmentGeometry {
     /// Further leaves each 1-cell also crosses (aligned with `sources`;
     /// empty means none).
     also: Vec<u128>,
+    /// Source-face parameter coordinates aligned with `vertices`, when carried
+    /// by R3 for leaf-grade assembly.
+    uvs: Vec<[f64; 2]>,
 }
 
 impl FragmentGeometry {
@@ -1846,6 +1849,7 @@ impl FragmentGeometry {
                 partners,
                 seed: None,
                 also: Vec::new(),
+                uvs: Vec::new(),
             })
         } else {
             None
@@ -1908,6 +1912,20 @@ impl FragmentGeometry {
     pub(crate) fn with_edge_also(mut self, also: Vec<u128>) -> Self {
         if also.len() == self.sources.len() && also.iter().any(|mask| *mask != 0) {
             self.also = also;
+        }
+        self
+    }
+
+    /// Source-face parameter coordinates aligned with [`Self::vertices`], when
+    /// carried by R3 for leaf-grade assembly.
+    pub fn uvs(&self) -> &[[f64; 2]] {
+        &self.uvs
+    }
+
+    /// Attach source-face parameter coordinates aligned with [`Self::vertices`].
+    pub(crate) fn with_uvs(mut self, uvs: Vec<[f64; 2]>) -> Self {
+        if uvs.len() == self.vertices.len() {
+            self.uvs = uvs;
         }
         self
     }
@@ -2066,6 +2084,9 @@ pub struct RegularLeaf {
     /// An interior seed point of this cell, when the producer knows one (the
     /// float cover carries the DCEL face seed). `None` lets R4 choose its own.
     seed: Option<[f64; 3]>,
+    /// Source-face parameter coordinates aligned with `vertices`, when carried
+    /// by the face arrangement lift.
+    uvs: Vec<[f64; 2]>,
 }
 
 impl RegularLeaf {
@@ -2189,6 +2210,7 @@ impl RegularLeaf {
                 grade,
                 measure,
                 seed: None,
+                uvs: Vec::new(),
             })
         } else {
             None
@@ -2204,6 +2226,20 @@ impl RegularLeaf {
     /// face seed, evaluated on the authored face).
     pub fn with_seed(mut self, seed: Option<[f64; 3]>) -> Self {
         self.seed = seed;
+        self
+    }
+
+    /// Source-face parameter coordinates aligned with [`Self::vertices`], when
+    /// carried by the face arrangement lift.
+    pub fn uvs(&self) -> &[[f64; 2]] {
+        &self.uvs
+    }
+
+    /// Attach source-face parameter coordinates aligned with [`Self::vertices`].
+    pub fn with_uvs(mut self, uvs: Vec<[f64; 2]>) -> Self {
+        if uvs.len() == self.vertices.len() {
+            self.uvs = uvs;
+        }
         self
     }
 

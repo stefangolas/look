@@ -19,6 +19,7 @@
 //! module owns it); `STAGES` is the link list G1 pins against the map.
 
 pub mod leaf;
+mod materialize;
 mod solid_set;
 
 pub use solid_set::{SolidMember, SolidSet};
@@ -177,7 +178,8 @@ fn realize_tree_direct(tree: &TreeNode) -> Result<SolidSet, Refusal> {
         },
         check_normalized,
     )?;
-    let realized = realize_solid_set(&csg)?;
+    let mat_ctx = materialize::build_ctx(tree, &csg);
+    let realized = materialize::with_ctx(mat_ctx, || realize_solid_set(&csg))?;
     if v6_enabled() {
         let report = v6_volume_check(tree)?;
         V6_LAST.with(|slot| *slot.borrow_mut() = Some(report));
@@ -467,43 +469,149 @@ pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {
 }
 
 fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
+    if let Some((mat_leaves, mat_f, count)) = materialize::collect_for_member(node) {
+        match realize_with_roi(&mat_leaves, &mat_f, node) {
+            Ok(realized) => return Ok(realized),
+            Err(refusal) => {
+                eprintln!(
+                    "MATERIALIZE fallback ({count} targets, {} leaves): {refusal:?}",
+                    mat_leaves.len()
+                );
+            }
+        }
+    }
     let (leaves, f) = collect(csg, node)?;
     if std::env::var_os("LOOK_ROI_CENSUS").is_some() {
         truck_shapeops::boolean::nary::roi_census(&f, &leaves);
     }
-    // Region of interest (LOOK_ROI=1): faces certified outside the box the
-    // result must lie in are not traced against each other and are decided
-    // false in R4. A refusal under the mask falls back to the full run.
-    if std::env::var_os("LOOK_ROI").is_some() {
-        if let Some(mask) = truck_shapeops::boolean::roi::compute(&f, &leaves) {
-            let pruned = mask.len();
-            let faces: usize = leaves
+    realize_with_roi(&leaves, &f, node)
+}
+
+fn realize_with_roi(
+    leaves: &[leaf::LeafSolid],
+    f: &BoolFn,
+    node: &NodeId,
+) -> Result<Realized, Refusal> {
+    // Region of interest (default on; opt-out `LOOK_NO_ROI=1`):
+    // 1. Drop whole leaves whose certified box misses an implied leaf's box
+    //    (`prune_leaves`), simplifying `f` accordingly.
+    // 2. Mask individual faces of surviving leaves that miss an implied leaf's
+    //    box (`compute`).
+    // Any refusal under pruning falls back to the full run.
+    if std::env::var_os("LOOK_NO_ROI").is_none() {
+        let leaf_pruned = truck_shapeops::boolean::roi::prune_leaves(f, leaves);
+        let (work_leaves, work_f, dropped_leaves) = match &leaf_pruned {
+            Some(pruned) => (pruned.leaves.as_slice(), &pruned.f, pruned.dropped),
+            None => (leaves, f, 0usize),
+        };
+        let mask = truck_shapeops::boolean::roi::compute(work_f, work_leaves);
+        if dropped_leaves > 0 || mask.is_some() {
+            let pruned_faces = mask.as_ref().map_or(0, |m| m.len());
+            let total_faces: usize = leaves
+                .iter()
+                .map(|leaf| leaf.boundary().faces().len())
+                .sum();
+            let surviving_faces: usize = work_leaves
                 .iter()
                 .map(|leaf| leaf.boundary().faces().len())
                 .sum();
             let started = std::time::Instant::now();
             let attempt =
-                truck_shapeops::boolean::roi::with_mask(Some(std::sync::Arc::new(mask)), || {
-                    realize_stages(&leaves, &f, node)
+                truck_shapeops::boolean::roi::with_mask(mask.map(std::sync::Arc::new), || {
+                    realize_stages(work_leaves, work_f, node)
                 });
             match attempt {
                 Ok(realized) => {
                     eprintln!(
-                        "ROI applied: pruned {pruned} of {faces} faces in {:.1} s",
+                        "ROI applied: dropped {dropped_leaves}/{} leaves, pruned {}/{} faces in {:.1} s",
+                        leaves.len(),
+                        (total_faces - surviving_faces) + pruned_faces,
+                        total_faces,
                         started.elapsed().as_secs_f64()
                     );
                     return Ok(realized);
                 }
                 Err(refusal) => {
                     eprintln!(
-                        "ROI fallback: pruned {pruned} of {faces} faces refused after {:.1} s: {refusal:?}",
+                        "ROI fallback: dropped {dropped_leaves}/{} leaves, pruned {}/{} faces refused after {:.1} s: {refusal:?}",
+                        leaves.len(),
+                        (total_faces - surviving_faces) + pruned_faces,
+                        total_faces,
                         started.elapsed().as_secs_f64()
                     );
                 }
             }
         }
     }
-    realize_stages(&leaves, &f, node)
+    realize_stages(leaves, f, node)
+}
+
+/// Realizes `(leaves, f)` through R2-R6 and upgrades the assembled boundary to
+/// a leaf-grade [`leaf::LeafSolid`] carrying exact rational nets, for use as a
+/// materialized operand in a parent Boolean.
+pub(crate) fn realize_as_leaf_solid(
+    leaves: &[leaf::LeafSolid],
+    f: &BoolFn,
+    node: &NodeId,
+) -> Result<Option<leaf::LeafSolid>, Refusal> {
+    let run = |work_leaves: &[leaf::LeafSolid],
+               work_f: &BoolFn|
+     -> Result<Option<leaf::LeafSolid>, Refusal> {
+        let contacts = stage(Stage::R2, node, || {
+            truck_shapeops::boolean::nary::nary_contact(work_leaves)
+        })?;
+        let upgraded = truck_shapeops::boolean::nary::upgrade_contacts(work_leaves, &contacts);
+        if !upgraded.cover().excluded().is_empty() || !upgraded.cover().singular().is_empty() {
+            return Ok(None);
+        }
+        let fragments = stage(Stage::R3, node, || {
+            truck_shapeops::boolean::nsplit::nary_split(work_leaves, &upgraded)
+        })?;
+        let signatures = stage(Stage::R4, node, || {
+            truck_shapeops::boolean::nclassify::nary_classify(&fragments, work_leaves)
+        })?;
+        let selected = stage(Stage::R5, node, || {
+            Ok(truck_shapeops::boolean::select::nary_select(
+                work_f,
+                &fragments,
+                &signatures,
+            ))
+        })?;
+        let realized = stage(Stage::R6, node, || {
+            truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)
+        })?;
+        Ok(truck_shapeops::boolean::nassemble::realized_to_leaf_solid(
+            &realized,
+            &fragments,
+            &selected,
+            work_leaves,
+        ))
+    };
+    if std::env::var_os("LOOK_NO_ROI").is_none() {
+        let leaf_pruned = truck_shapeops::boolean::roi::prune_leaves(f, leaves);
+        let (work_leaves, work_f, dropped) = match &leaf_pruned {
+            Some(pruned) => (pruned.leaves.as_slice(), &pruned.f, pruned.dropped),
+            None => (leaves, f, 0usize),
+        };
+        let mask = truck_shapeops::boolean::roi::compute(work_f, work_leaves);
+        if dropped > 0 || mask.is_some() {
+            if let Ok(Some(solid)) =
+                truck_shapeops::boolean::roi::with_mask(mask.map(std::sync::Arc::new), || {
+                    run(work_leaves, work_f)
+                })
+            {
+                return Ok(Some(solid));
+            }
+        }
+    }
+    run(leaves, f)
+}
+
+pub(crate) fn stage_refusal_not_built(node: &NodeId, link: &'static str) -> Refusal {
+    match stage::<()>(Stage::R0, node, || Err(not_built(link))) {
+        Err(refusal) => refusal,
+        Ok(()) => unreachable!("Err always produces Refusal"),
+    }
 }
 
 /// R2-R8 of one node over its collected leaves and function.
@@ -744,6 +852,20 @@ fn member_digests(member: &Csg) -> Option<Vec<u64>> {
     Some(leaves.iter().map(leaf::LeafSolid::witness).collect())
 }
 
+/// Collects a member's effective R1 `(leaves, f)` (interned, and whole-leaf
+/// ROI pruned when active) for exact symmetry/translation matching before
+/// subtree materialization.
+pub(crate) fn collect_effective(member: &Csg) -> Option<(Vec<leaf::LeafSolid>, BoolFn)> {
+    let node = node_of_csg(member);
+    let (leaves, f) = collect(member, &node).ok()?;
+    if std::env::var_os("LOOK_NO_ROI").is_none() {
+        if let Some(pruned) = truck_shapeops::boolean::roi::prune_leaves(&f, &leaves) {
+            return Some((pruned.leaves, pruned.f));
+        }
+    }
+    Some((leaves, f))
+}
+
 /// Collects the leaves (R1) and the operator's Boolean function from a
 /// normalized subtree, interning exact duplicate leaves by their content digest
 /// (RZ-74). A [`leaf::LeafSolid`] survives once per same-polarity digest; every
@@ -761,12 +883,16 @@ fn collect(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), R
 /// list until [`intern_leaves`] remaps it once at the top.
 fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), Refusal> {
     match csg {
-        Csg::Leaf { recipe, place, .. } => {
+        Csg::Leaf {
+            id, recipe, place, ..
+        } => {
             let leaf = stage_run(
                 Stage::R1,
                 node,
                 &(recipe, place),
-                |(recipe, place)| leaf::build_leaf(recipe, place),
+                |(recipe, place)| {
+                    materialize::get_or_build_leaf(*id, || leaf::build_leaf(recipe, place))
+                },
                 |_, _| ClaimVerdict::Proven(()),
             )?;
             Ok((vec![leaf], BoolFn::new(Expr::Var(0))))

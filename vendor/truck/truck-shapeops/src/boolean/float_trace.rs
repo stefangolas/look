@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3, Vector4};
+use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3};
 use truck_base::newton::{self, CalcOutput};
 use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter, D2};
 
@@ -278,132 +278,32 @@ fn surface_evals() -> u64 {
     SURFACE_EVALS.with(std::cell::Cell::get)
 }
 
+use super::fast_surface::SharedSurface;
+
 /// Whether a surface is a planar parallelogram in its own parameters: a
 /// bilinear 2x2 patch with unit weights whose corners satisfy
 /// p00 + p11 = p10 + p01. Its parameter map is then affine, so a straight
 /// segment in the plane is straight in (u, v).
-fn affine_planar(surface: &truck_geometry::prelude::NurbsSurface<Vector4>) -> bool {
-    let rows = surface.control_points();
-    if rows.len() != 2 || rows.iter().any(|row| row.len() != 2) {
-        return false;
-    }
-    let point = |i: usize, j: usize| -> Option<[f64; 3]> {
-        let h = rows.get(i)?.get(j)?;
-        ((h.w - 1.0).abs() <= 1.0e-12).then_some([h.x, h.y, h.z])
-    };
-    let (Some(p00), Some(p01), Some(p10), Some(p11)) =
-        (point(0, 0), point(0, 1), point(1, 0), point(1, 1))
-    else {
-        return false;
-    };
-    let scale = [p00, p01, p10, p11]
-        .iter()
-        .flat_map(|p| p.iter())
-        .fold(1.0f64, |m, v| m.max(v.abs()));
-    // Exactly planar (theory §2): the four corners pass exact orient3d.
-    // A face planar only to a tolerance keeps the march; its seeds may be
-    // corner-snapped (seed_identities), and a chord between snapped points
-    // is not the exact intersection.
-    let exactly_planar = || {
-        use truck_certified::formal::exact::CertifiedSign;
-        use truck_certified::formal::implicit::{orient3d, ImplicitPoint};
-        let e = ImplicitPoint::Explicit;
-        orient3d(&e(p00), &e(p01), &e(p10), &e(p11)) == Some(CertifiedSign::Zero)
-    };
-    (0..3).all(|k| (p00[k] + p11[k] - p10[k] - p01[k]).abs() <= 1.0e-12 * scale)
-        && surface_is_planar(surface)
-        && exactly_planar()
+fn affine_planar(surface: &SharedSurface) -> bool {
+    surface.is_affine_planar()
 }
 
-/// PERF census: whether every control point of a surface lies in one plane
-/// (then the surface lies in that plane, by the convex-hull property).
-fn surface_is_planar(surface: &truck_geometry::prelude::NurbsSurface<Vector4>) -> bool {
-    let rows = surface.control_points();
-    let points: Vec<[f64; 3]> = rows
-        .iter()
-        .flatten()
-        .filter(|h| h.w != 0.0)
-        .map(|h| [h.x / h.w, h.y / h.w, h.z / h.w])
-        .collect();
-    let Some(&origin) = points.first() else {
-        return false;
-    };
-    let scale = points
-        .iter()
-        .flat_map(|p| p.iter())
-        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
-    let mut normal = None;
-    'outer: for (i, a) in points.iter().enumerate().skip(1) {
-        for b in points.iter().skip(i + 1) {
-            let u = [a[0] - origin[0], a[1] - origin[1], a[2] - origin[2]];
-            let v = [b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]];
-            let n = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            if length > 1.0e-9 * scale * scale {
-                normal = Some([n[0] / length, n[1] / length, n[2] / length]);
-                break 'outer;
-            }
-        }
-    }
-    let Some(n) = normal else {
-        return false;
-    };
-    points.iter().all(|p| {
-        ((p[0] - origin[0]) * n[0] + (p[1] - origin[1]) * n[1] + (p[2] - origin[2]) * n[2]).abs()
-            <= 1.0e-9 * scale
-    })
+/// Whether every control point of a surface lies in one plane.
+fn surface_is_planar(surface: &SharedSurface) -> bool {
+    surface.is_planar()
 }
 
 /// The plane of a planar surface: a point, the unit normal and the
 /// coordinate scale of its control points (`None` when not planar).
-fn surface_plane(
-    surface: &truck_geometry::prelude::NurbsSurface<Vector4>,
-) -> Option<([f64; 3], [f64; 3], f64)> {
-    if !surface_is_planar(surface) {
-        return None;
-    }
-    let points: Vec<[f64; 3]> = surface
-        .control_points()
-        .iter()
-        .flatten()
-        .filter(|h| h.w != 0.0)
-        .map(|h| [h.x / h.w, h.y / h.w, h.z / h.w])
-        .collect();
-    let origin = *points.first()?;
-    let scale = points
-        .iter()
-        .flat_map(|p| p.iter())
-        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
-    for (i, a) in points.iter().enumerate().skip(1) {
-        for b in points.iter().skip(i + 1) {
-            let u = [a[0] - origin[0], a[1] - origin[1], a[2] - origin[2]];
-            let v = [b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]];
-            let n = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            if length > 1.0e-9 * scale * scale {
-                return Some((origin, [n[0] / length, n[1] / length, n[2] / length], scale));
-            }
-        }
-    }
-    None
+fn surface_plane(surface: &SharedSurface) -> Option<([f64; 3], [f64; 3], f64)> {
+    surface.plane()
 }
 
 /// Whether two surfaces are planar and lie in one plane (to the planarity
 /// test's own 1e-9 relative precision): such a pair meets in an area, not
 /// a transverse curve, so there is nothing to trace; the other leaf's edges
 /// in that plane are traced by its transverse pairs.
-fn coplanar_planar(
-    left: &truck_geometry::prelude::NurbsSurface<Vector4>,
-    right: &truck_geometry::prelude::NurbsSurface<Vector4>,
-) -> bool {
+fn coplanar_planar(left: &SharedSurface, right: &SharedSurface) -> bool {
     let (Some((origin, normal, left_scale)), Some((right_origin, right_normal, right_scale))) =
         (surface_plane(left), surface_plane(right))
     else {
@@ -424,10 +324,7 @@ fn coplanar_planar(
     offset.abs() <= 1.0e-9 * scale
 }
 
-fn perf_pair_class(
-    left: &truck_geometry::prelude::NurbsSurface<Vector4>,
-    right: &truck_geometry::prelude::NurbsSurface<Vector4>,
-) -> &'static str {
+fn perf_pair_class(left: &SharedSurface, right: &SharedSurface) -> &'static str {
     match (surface_is_planar(left), surface_is_planar(right)) {
         (true, true) => "planar_planar",
         (true, false) | (false, true) => "planar_curved",
@@ -1280,7 +1177,7 @@ const AUTHORED_EDGE_UV_TOL: f64 = 1.0e-9; // H-3: parameter-space placement slac
 
 #[derive(Clone)]
 struct FaceData {
-    surface: Option<truck_geometry::prelude::NurbsSurface<Vector4>>,
+    surface: Option<SharedSurface>,
     /// The surface evaluated once on truck's presearch grid (see
     /// [`presearch_grid`]), filled on the first projection onto this face.
     presearch: std::sync::OnceLock<PresearchGrid>,
@@ -1330,11 +1227,11 @@ impl FaceData {
     fn project(&self) -> impl Fn(Point3) -> Option<[f64; 2]> + '_ {
         move |point| {
             let surface = self.surface.as_ref()?;
-            // Exactly `search_nearest_parameter(point, None, 20)`: truck's
-            // `None` hint runs `presearch` over the evaluation range at its
-            // fixed division and passes the winner to the same Newton call.
-            // The grid is evaluated once per face instead of once per
-            // projection (R3 seed finding: 139 s of ladder/15's 147 s).
+            if surface.is_planar_fast() {
+                return surface
+                    .search_nearest_parameter(point, None, 1)
+                    .map(|(u, v)| [u, v]);
+            }
             let grid = self
                 .presearch
                 .get_or_init(|| PresearchGrid::new(presearch_grid(surface)));
@@ -1356,9 +1253,7 @@ const TRUCK_PRESEARCH_DIVISION: usize = 50;
 
 /// The points `truck_geotrait::algo::surface::presearch` evaluates, in its
 /// order: `i` over `0..=division`, then `j`, with the same parameter formula.
-fn presearch_grid(
-    surface: &truck_geometry::prelude::NurbsSurface<Vector4>,
-) -> Vec<(f64, f64, Point3)> {
+fn presearch_grid(surface: &SharedSurface) -> Vec<(f64, f64, Point3)> {
     use truck_geometry::prelude::{BoundedSurface, ParametricSurface};
     let ((u0, u1), (v0, v1)) = surface.evaluation_range();
     let division = TRUCK_PRESEARCH_DIVISION;
@@ -1532,7 +1427,7 @@ static G8_CORRECTED_LOOP_UV_DIFFERS: std::sync::atomic::AtomicUsize =
 fn corrected_loop_uv(
     leaf: &LeafSolid,
     face: u32,
-    surface: &truck_geometry::prelude::NurbsSurface<Vector4>,
+    surface: &SharedSurface,
 ) -> Option<Vec<[f64; 2]>> {
     let authored = leaf.boundary().faces().get(face as usize)?;
     let loop_ = authored.loop_();
@@ -1638,7 +1533,7 @@ pub(super) fn closest_on_edge<S: ParametricSurface3D>(
 fn edge_uv(
     leaf: &LeafSolid,
     face: u32,
-    surface: &truck_geometry::prelude::NurbsSurface<Vector4>,
+    surface: &SharedSurface,
     lo: usize,
     hi: usize,
 ) -> Option<([f64; 2], [f64; 2])> {
@@ -1700,6 +1595,105 @@ struct PairStart {
     uv_right: [f64; 2],
     model: [f64; 3],
     interior: bool,
+}
+
+/// Fast wrapper around [`edge_face_roots`] using preclassified [`SharedSurface`]
+/// geometry:
+/// - Certified segment-AABB exclusion for straight edges against any partner.
+/// - Certified convex-hull plane-side exclusion against planar partners.
+/// - Closed-form single-crossing solve for transverse straight edges against
+///   planar partners (avoiding 34 sample projections + 34 Newton solves).
+fn edge_face_roots_fast(
+    edge: &SharedSurface,
+    from: [f64; 2],
+    to: [f64; 2],
+    other: &SharedSurface,
+    inside: impl Fn([f64; 2]) -> bool,
+    project: impl Fn(Point3) -> Option<[f64; 2]>,
+    tau_in: f64,
+) -> Vec<EdgeFaceRoot> {
+    use truck_geometry::prelude::ParametricSurface;
+    if edge.is_affine_planar() {
+        let p0 = edge.subs(from[0], from[1]);
+        let p1 = edge.subs(to[0], to[1]);
+        if p0.x.is_finite()
+            && p0.y.is_finite()
+            && p0.z.is_finite()
+            && p1.x.is_finite()
+            && p1.y.is_finite()
+            && p1.z.is_finite()
+        {
+            let seg_box = [
+                [p0.x.min(p1.x), p0.y.min(p1.y), p0.z.min(p1.z)],
+                [p0.x.max(p1.x), p0.y.max(p1.y), p0.z.max(p1.z)],
+            ];
+            if !bbox_meets(seg_box, other.bbox(), tau_in) {
+                return Vec::new();
+            }
+            if other.is_planar_fast() {
+                if let Some((o, n, _)) = other.plane() {
+                    let d0 = (p0.x - o[0]) * n[0] + (p0.y - o[1]) * n[1] + (p0.z - o[2]) * n[2];
+                    let d1 = (p1.x - o[0]) * n[0] + (p1.y - o[1]) * n[1] + (p1.z - o[2]) * n[2];
+                    if (d0 > tau_in && d1 > tau_in) || (d0 < -tau_in && d1 < -tau_in) {
+                        return Vec::new();
+                    }
+                    let seg_len = distance(p0, p1);
+                    let dd = d0 - d1;
+                    // Strictly transverse straight-edge x plane crossing (neither
+                    // lying in the plane nor nearly parallel to it).
+                    if dd.abs() > 1.0e-7 * seg_len.max(1.0)
+                        && (d0.abs() > 1.0e-4 || d1.abs() > 1.0e-4)
+                    {
+                        let tau_raw = d0 / dd;
+                        if (-1.0e-9..=1.0 + 1.0e-9).contains(&tau_raw) {
+                            let tau = tau_raw.clamp(0.0, 1.0);
+                            let delta = [to[0] - from[0], to[1] - from[1]];
+                            let edge_point =
+                                |t: f64| [from[0] + t * delta[0], from[1] + t * delta[1]];
+                            let uv_e = edge_point(tau);
+                            let point = edge.subs(uv_e[0], uv_e[1]);
+                            if let Some(other_uv) = project(point) {
+                                let other_uv = snap_onto_square(other_uv);
+                                if inside(other_uv) {
+                                    let other_point = other.subs(other_uv[0], other_uv[1]);
+                                    let gap = distance(point, other_point);
+                                    if gap.is_finite() && gap <= tau_in {
+                                        if let Some(on_side) = root_onto_side(
+                                            edge,
+                                            &edge_point,
+                                            delta,
+                                            other,
+                                            tau,
+                                            other_uv,
+                                            point,
+                                        ) {
+                                            return vec![on_side];
+                                        }
+                                        return vec![(
+                                            tau,
+                                            other_uv,
+                                            [point.x, point.y, point.z],
+                                            gap,
+                                        )];
+                                    }
+                                }
+                            }
+                            if d0.abs() > tau_in && d1.abs() > tau_in {
+                                return Vec::new();
+                            }
+                        } else if d0.abs() > tau_in && d1.abs() > tau_in {
+                            return Vec::new();
+                        }
+                    }
+                }
+            }
+        }
+    } else if let Some((o, n, _)) = other.plane() {
+        if edge.plane_side_separated(o, n, tau_in) {
+            return Vec::new();
+        }
+    }
+    edge_face_roots(edge, from, to, other, inside, project, tau_in)
 }
 
 /// Runs the complete-start-set trace over every crossed face.
@@ -2022,7 +2016,7 @@ pub fn trace_operands(
     let patch_of = |key: &FaceKey| {
         data.get(key)
             .and_then(|face| face.surface.as_ref())
-            .and_then(super::nary::carrier_bspline::RationalPatch::from_bezier_nurbs)
+            .and_then(|s| super::nary::carrier_bspline::RationalPatch::from_bezier_nurbs(s.nurbs()))
     };
     let face_screens: BTreeMap<FaceKey, Screened> = distinct
         .iter()
@@ -2115,7 +2109,7 @@ pub fn trace_operands(
             if crate::boolean::diag::on("LOOK_PERF_CENSUS") {
                 let before = surface_evals();
                 let class = perf_pair_class(edge_surface, other_surface);
-                let roots = edge_face_roots(
+                let roots = edge_face_roots_fast(
                     edge_surface,
                     geom.from,
                     geom.to,
@@ -2129,7 +2123,7 @@ pub fn trace_operands(
                 crate::boolean::witness::event_by("perf_root_evals", class, spent);
                 return Some((roots, rejected));
             }
-            let roots = edge_face_roots(
+            let roots = edge_face_roots_fast(
                 edge_surface,
                 geom.from,
                 geom.to,
@@ -2567,8 +2561,23 @@ pub fn trace_operands(
     // the sequential loop below takes the precomputed march for each start
     // it does not skip and replays that march's witnesses. Same decisions,
     // same order, same witness totals as marching inside the loop.
+    // Exact planar path (default on; opt out with `LOOK_NO_PLANAR_PATH=1`).
+    // Skip speculative marching for affine-planar face pairs when active;
+    // any pair that falls back below marches on demand.
+    let planar_path = !crate::boolean::diag::on("LOOK_NO_PLANAR_PATH");
     let speculative: Vec<((FaceKey, FaceKey), usize)> = groups
         .iter()
+        .filter(|&(pair, _)| {
+            !(planar_path
+                && data
+                    .get(&pair.0)
+                    .and_then(|f| f.surface.as_ref())
+                    .is_some_and(affine_planar)
+                && data
+                    .get(&pair.1)
+                    .and_then(|f| f.surface.as_ref())
+                    .is_some_and(affine_planar))
+        })
         .flat_map(|(pair, starts)| (0..starts.len()).map(move |index| (*pair, index)))
         .collect();
     type Speculated = (MarchOutcome, Vec<crate::boolean::witness::Captured>);
@@ -2606,11 +2615,6 @@ pub fn trace_operands(
         .filter_map(|(key, value)| value.map(|value| (key, value)))
         .collect();
     let loop_started = std::time::Instant::now();
-    // Exact planar path (theory doc §8 step 3). Default off: on the full
-    // F1 sweep it keeps all 797 members but raises the A+B-U-I residual of
-    // 15 members (~7e-6 -> ~2e-5 mm3, < 0.4% of tau*area); it lands as the
-    // base the exact arrangement (step 4) builds on. LOOK_PLANAR_PATH=1.
-    let planar_path = crate::boolean::diag::on("LOOK_PLANAR_PATH");
     for (pair, starts) in groups {
         let offered = starts.len();
         outcome.report.starts += offered;
@@ -3854,6 +3858,7 @@ mod tests {
     use super::*;
     use crate::boolean::float_march::MarchPoint;
     use crate::boolean::nary::{CarrierClass, LeafBoundary, PairOutcome, TraceFailure};
+    use truck_base::cgmath64::Vector4;
     use truck_geometry::prelude::{
         BSplineSurface, KnotVec, NurbsSurface, ParametricSurface, Plane,
     };
@@ -3934,7 +3939,7 @@ mod tests {
     fn an_exit_matches_a_seed_on_its_authored_edge_and_refuses_a_partner_change() {
         let pentagon = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 0.5], [0.0, 1.0]];
         let data = FaceData {
-            surface: Some(plane_surface()),
+            surface: Some(SharedSurface::from_nurbs(plane_surface())),
             presearch: std::sync::OnceLock::new(),
             trim: Some(FaceTrim {
                 polygon: pentagon.clone(),
@@ -4230,7 +4235,7 @@ mod tests {
         let curved = NurbsSurface::new(BSplineSurface::new(knots, control));
         for surface in [curved, plane_surface()] {
             let data = FaceData {
-                surface: Some(surface.clone()),
+                surface: Some(SharedSurface::from_nurbs(surface.clone())),
                 presearch: std::sync::OnceLock::new(),
                 trim: None,
                 loop_vertices: Vec::new(),

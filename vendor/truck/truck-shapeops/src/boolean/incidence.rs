@@ -20,9 +20,9 @@
 
 use std::collections::BTreeMap;
 
-use truck_base::cgmath64::{InnerSpace, Point3, Vector3, Vector4};
+use truck_base::cgmath64::{InnerSpace, Point3, Vector3};
 use truck_epistemics::P2Grade;
-use truck_geometry::prelude::{NurbsSurface, ParametricSurface};
+use truck_geometry::prelude::ParametricSurface;
 
 use super::float_cover::{authored_loop_uv, face_surface};
 use super::nary::{FaceRef, LeafSolid};
@@ -240,7 +240,7 @@ pub(super) struct EdgeCurve {
     sides: Vec<Side>,
     /// The side the curve is evaluated on (netted first, lowest face index).
     primary: usize,
-    surface: NurbsSurface<Vector4>,
+    surface: super::fast_surface::SharedSurface,
     straight: bool,
     /// The worst E1 gap between this edge's sides (0 with one side).
     agreement: f64,
@@ -321,12 +321,12 @@ impl EdgeCurve {
         use super::enclosure::{FaceEncloser, SideCurve};
         let encloser = self
             .encloser
-            .get_or_init(|| FaceEncloser::new(&self.surface))
+            .get_or_init(|| FaceEncloser::new(self.surface.nurbs()))
             .as_ref()?;
         let side = self.sides.get(self.primary)?;
         let curve = SideCurve {
             encloser,
-            surface: &self.surface,
+            surface: self.surface.nurbs(),
             a: side.uv(0.0),
             b: side.uv(1.0),
         };
@@ -401,7 +401,7 @@ impl EdgeCurve {
         }
         let Some(encloser) = self
             .encloser
-            .get_or_init(|| super::enclosure::FaceEncloser::new(&self.surface))
+            .get_or_init(|| super::enclosure::FaceEncloser::new(self.surface.nurbs()))
             .as_ref()
         else {
             return Decision::Unresolved {
@@ -413,7 +413,7 @@ impl EdgeCurve {
         point_on_curve(
             &SideCurve {
                 encloser,
-                surface: &self.surface,
+                surface: self.surface.nurbs(),
                 a: side.uv_lo,
                 b: side.uv_hi,
             },
@@ -534,8 +534,8 @@ pub(super) fn first_least_sample(samples: usize, gap: impl Fn(f64) -> f64) -> f6
     best
 }
 
-pub(super) fn project_on_side(
-    surface: &NurbsSurface<Vector4>,
+pub(super) fn project_on_side<S: truck_geometry::prelude::ParametricSurface3D>(
+    surface: &S,
     uv_a: [f64; 2],
     uv_b: [f64; 2],
     p: [f64; 3],
@@ -668,7 +668,7 @@ pub(super) struct FaceProjection {
 #[derive(Clone, Debug)]
 pub(super) struct FaceRegion {
     face: (usize, u32),
-    surface: NurbsSurface<Vector4>,
+    surface: super::fast_surface::SharedSurface,
     corners_uv: Vec<[f64; 2]>,
     /// The loop's edges in loop order, with whether the loop runs lo -> hi.
     edges: Vec<(EdgeKey, bool)>,
@@ -708,7 +708,7 @@ impl FaceRegion {
     ) -> Option<(super::enclosure::Decision, bool)> {
         let encloser = self
             .encloser
-            .get_or_init(|| super::enclosure::FaceEncloser::new(&self.surface))
+            .get_or_init(|| super::enclosure::FaceEncloser::new(self.surface.nurbs()))
             .as_ref()?;
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for c in &self.corners_uv {
@@ -719,7 +719,7 @@ impl FaceRegion {
         }
         let (decision, uv) = super::enclosure::point_on_surface(
             encloser,
-            &self.surface,
+            self.surface.nurbs(),
             ((lo[0], hi[0]), (lo[1], hi[1])),
             p,
             exact,
@@ -730,7 +730,7 @@ impl FaceRegion {
     pub(super) fn face(&self) -> (usize, u32) {
         self.face
     }
-    pub(super) fn surface(&self) -> &NurbsSurface<Vector4> {
+    pub(super) fn surface(&self) -> &super::fast_surface::SharedSurface {
         &self.surface
     }
     pub(super) fn corners_uv(&self) -> &[[f64; 2]] {
@@ -806,7 +806,8 @@ impl Incidence {
         for (leaf_index, leaf) in leaves.iter().enumerate() {
             let boundary = leaf.boundary();
             let vertices = boundary.vertices();
-            let mut sides: BTreeMap<EdgeKey, Vec<(Side, NurbsSurface<Vector4>)>> = BTreeMap::new();
+            let mut sides: BTreeMap<EdgeKey, Vec<(Side, super::fast_surface::SharedSurface)>> =
+                BTreeMap::new();
             let mut all_keys: Vec<EdgeKey> = Vec::new();
             for (face_index, face) in boundary.faces().iter().enumerate() {
                 let reference = FaceRef::new(leaf_index, face_index as u32);
@@ -880,7 +881,7 @@ impl Incidence {
                 // netted first, then lowest face index: deterministic
                 users.sort_by_key(|(side, _)| (!side.netted, side.face));
                 let scale = scale_of(&[lo_point, hi_point]);
-                let at = |side: &Side, surface: &NurbsSurface<Vector4>, t: f64| {
+                let at = |side: &Side, surface: &super::fast_surface::SharedSurface, t: f64| {
                     let uv = side.uv(t);
                     arr(surface.subs(uv[0], uv[1]))
                 };
@@ -4898,23 +4899,23 @@ fn edges_cross_near(a: &EdgeCurve, b: &EdgeCurve, near: [f64; 3], band: f64) -> 
     }
     let (Some(ea), Some(eb)) = (
         a.encloser
-            .get_or_init(|| FaceEncloser::new(&a.surface))
+            .get_or_init(|| FaceEncloser::new(a.surface.nurbs()))
             .as_ref(),
         b.encloser
-            .get_or_init(|| FaceEncloser::new(&b.surface))
+            .get_or_init(|| FaceEncloser::new(b.surface.nurbs()))
             .as_ref(),
     ) else {
         return false;
     };
     let sa = SideCurve {
         encloser: ea,
-        surface: &a.surface,
+        surface: a.surface.nurbs(),
         a: a0,
         b: a1,
     };
     let sb = SideCurve {
         encloser: eb,
-        surface: &b.surface,
+        surface: b.surface.nurbs(),
         a: b0,
         b: b1,
     };
@@ -5271,6 +5272,8 @@ fn place_on_edge(
 )]
 mod tests {
     use super::*;
+    use truck_base::cgmath64::Vector4;
+    use truck_geometry::prelude::NurbsSurface;
 
     #[test]
     fn golden_section_matches_evaluating_every_probe() {

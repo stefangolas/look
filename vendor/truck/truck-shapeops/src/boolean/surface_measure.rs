@@ -23,8 +23,7 @@
 
 use std::collections::BTreeMap;
 
-use truck_base::cgmath64::Vector4;
-use truck_geometry::prelude::{NurbsSurface, ParametricSurface, SearchNearestParameter};
+use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
 
 use super::nary::{FaceProvenance, FaceRef, LeafBoundary, LeafSolid};
 
@@ -81,7 +80,9 @@ const RULE: [(f64, f64, f64); 7] = [
     ),
 ];
 
-fn flux(surface: &NurbsSurface<Vector4>, u: f64, v: f64) -> f64 {
+use super::fast_surface::SharedSurface;
+
+fn flux<S: truck_geometry::prelude::ParametricSurface3D>(surface: &S, u: f64, v: f64) -> f64 {
     let p = surface.subs(u, v);
     let su = surface.uder(u, v);
     let sv = surface.vder(u, v);
@@ -95,7 +96,12 @@ fn flux(surface: &NurbsSurface<Vector4>, u: f64, v: f64) -> f64 {
 
 /// The signed integral of `flux` over the uv triangle (a, b, c): positive for
 /// a counter-clockwise triangle.
-fn triangle_rule(surface: &NurbsSurface<Vector4>, a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+fn triangle_rule<S: truck_geometry::prelude::ParametricSurface3D>(
+    surface: &S,
+    a: [f64; 2],
+    b: [f64; 2],
+    c: [f64; 2],
+) -> f64 {
     let det = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     let mut sum = 0.0;
     for (s, t, w) in RULE {
@@ -106,8 +112,8 @@ fn triangle_rule(surface: &NurbsSurface<Vector4>, a: [f64; 2], b: [f64; 2], c: [
     0.5 * det * sum
 }
 
-fn quartered(
-    surface: &NurbsSurface<Vector4>,
+fn quartered<S: truck_geometry::prelude::ParametricSurface3D>(
+    surface: &S,
     a: [f64; 2],
     b: [f64; 2],
     c: [f64; 2],
@@ -126,8 +132,8 @@ fn quartered(
 
 /// The triangle integral refined until two successive levels agree to 1e-12
 /// relative (or 1e-12 absolute), at most five quarterings.
-fn triangle_integral(
-    surface: &NurbsSurface<Vector4>,
+fn triangle_integral<S: truck_geometry::prelude::ParametricSurface3D>(
+    surface: &S,
     a: [f64; 2],
     b: [f64; 2],
     c: [f64; 2],
@@ -143,18 +149,26 @@ fn triangle_integral(
     previous
 }
 
-fn gap(surface: &NurbsSurface<Vector4>, uv: (f64, f64), point: [f64; 3]) -> f64 {
+fn gap<S: truck_geometry::prelude::ParametricSurface3D>(
+    surface: &S,
+    uv: (f64, f64),
+    point: [f64; 3],
+) -> f64 {
     let q = surface.subs(uv.0, uv.1);
     ((q.x - point[0]).powi(2) + (q.y - point[1]).powi(2) + (q.z - point[2]).powi(2)).sqrt()
 }
 
 /// The uv of `point` on `surface`: hinted search first, then unhinted, then a
 /// 5x5 grid of hints; the best candidate and whether it verified.
-pub(super) fn invert(
-    surface: &NurbsSurface<Vector4>,
+pub(super) fn invert<S>(
+    surface: &S,
     point: [f64; 3],
     hint: Option<(f64, f64)>,
-) -> ((f64, f64), bool) {
+) -> ((f64, f64), bool)
+where
+    S: truck_geometry::prelude::ParametricSurface3D
+        + SearchNearestParameter<truck_geometry::prelude::D2, Point = truck_base::cgmath64::Point3>,
+{
     let target = truck_base::cgmath64::Point3::new(point[0], point[1], point[2]);
     let mut best: Option<((f64, f64), f64)> = None;
     // A uv outside the face's [0, 1]^2 domain is the surface's extension,
@@ -237,7 +251,7 @@ pub fn surface_volume(
         .iter()
         .map(|row| (row.result_face(), (row.source_leaf(), row.source_face())))
         .collect();
-    let mut surfaces: BTreeMap<(usize, u32), Option<NurbsSurface<Vector4>>> = BTreeMap::new();
+    let mut surfaces: BTreeMap<(usize, u32), Option<SharedSurface>> = BTreeMap::new();
     let vertices = boundary.vertices();
     let mut total = 0.0;
     // Every directed use of an undirected edge, with that face's image of it.
@@ -386,7 +400,7 @@ pub fn surface_volume(
 enum EdgeImage {
     /// The face surface on the uv segment from the first vertex's uv to the
     /// second's.
-    Chart(NurbsSurface<Vector4>, [f64; 2], [f64; 2]),
+    Chart(SharedSurface, [f64; 2], [f64; 2]),
     /// A straight 3D segment (an unmapped face).
     Segment([f64; 3], [f64; 3]),
 }

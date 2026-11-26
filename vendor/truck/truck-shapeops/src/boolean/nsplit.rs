@@ -124,12 +124,15 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
         ) else {
             return Err(not_built("R3-split"));
         };
-        let geometry = geometry.with_seed(cell.seed()).with_edge_also(
-            cell.segments()
-                .iter()
-                .map(|segment| segment.also())
-                .collect(),
-        );
+        let geometry = geometry
+            .with_seed(cell.seed())
+            .with_edge_also(
+                cell.segments()
+                    .iter()
+                    .map(|segment| segment.also())
+                    .collect(),
+            )
+            .with_uvs(cell.uvs().to_vec());
         let incident = Signature::from_bits(&incidence_bits(leaves.len(), cell.leaf()));
         let fragment = match cell.grade() {
             P2Grade::Certified => Fragment::certified(incident, geometry),

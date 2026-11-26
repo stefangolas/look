@@ -902,6 +902,7 @@ pub fn lift_regular_leaves(
             !face.holes.is_empty(),
         ); // @witness(dcel.certified_face_with_holes)
         let mut vertices = Vec::with_capacity(face.cycle.len());
+        let mut uvs = Vec::with_capacity(face.cycle.len());
         let mut trim = Vec::with_capacity(face.cycle.len());
         let mut valid = true;
         for (position, &vertex) in face.cycle.iter().enumerate() {
@@ -914,6 +915,7 @@ pub fn lift_regular_leaves(
                 break;
             };
             vertices.push(point);
+            uvs.push(uv);
             let next = face.cycle.get((position + 1) % face.cycle.len()).copied();
             let Some(to) = next else {
                 valid = false;
@@ -998,6 +1000,7 @@ pub fn lift_regular_leaves(
         ) else {
             continue;
         };
+        let cell = cell.with_uvs(uvs);
         out.push(ClippedRegularLeaf {
             cell,
             dcel_face: face_index,
@@ -1055,6 +1058,7 @@ pub fn lift_float_leaves(
             .collect();
         let total: usize = cycles.iter().map(|cycle| cycle.len()).sum();
         let mut vertices = Vec::with_capacity(total);
+        let mut uvs = Vec::with_capacity(total);
         let mut trim = Vec::with_capacity(total);
         let mut loop_ranges: Vec<std::ops::Range<usize>> = Vec::with_capacity(cycles.len());
         let mut valid = true;
@@ -1070,6 +1074,7 @@ pub fn lift_float_leaves(
                     break;
                 };
                 vertices.push(point);
+                uvs.push(uv);
                 let Some(to) = cycle.get((position + 1) % cycle.len()).copied() else {
                     valid = false;
                     break;
@@ -1265,7 +1270,7 @@ pub fn lift_float_leaves(
         };
         if let Some(cell) = cell {
             // @allow(R2-if-let-drop): a refused graded cell keeps its typed R2 refusal; no entity is lost from the production cover
-            out.push(cell);
+            out.push(cell.with_uvs(uvs));
         }
     }
     out

@@ -1678,7 +1678,7 @@ mod tests {
             group
                 .classes
                 .iter()
-                .any(|class| class.id >= crate::boolean::identity_table::VERTEX_CLASS_BASE),
+                .any(|class| class.id >= VERTEX_CLASS_BASE),
             "the table's shared id is used"
         );
     }

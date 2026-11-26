@@ -14,9 +14,10 @@ pub(super) fn overlay_on() -> bool {
     std::env::var("LOOK_OVERLAY").as_deref() != Ok("0")
 }
 
-use truck_base::cgmath64::Vector4;
 use truck_epistemics::P2Grade;
-use truck_geometry::prelude::{NurbsSurface, ParametricSurface};
+use truck_geometry::prelude::ParametricSurface;
+
+use super::fast_surface::SharedSurface;
 
 use super::float_cover::{
     affine_chart_uv, authored_loop_uv, face_trim, point_segment_gap_uv, FaceArc,
@@ -277,7 +278,7 @@ impl Plan {
     /// realization are never conflated.
     fn realize_on_face(
         leaves: &[LeafSolid],
-        surfaces: &BTreeMap<Face, NurbsSurface<Vector4>>,
+        surfaces: &BTreeMap<Face, SharedSurface>,
         face: Face,
         point: Point,
         hint: [f64; 2],
@@ -310,7 +311,7 @@ impl Plan {
     pub(super) fn reconcile_endpoint(
         &self,
         leaves: &[LeafSolid],
-        surfaces: &BTreeMap<Face, NurbsSurface<Vector4>>,
+        surfaces: &BTreeMap<Face, SharedSurface>,
         pair: (Face, Face),
         raw: ([f64; 2], [f64; 2]),
         prior_id: u64,

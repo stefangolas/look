@@ -967,10 +967,38 @@ pub(crate) fn revolve_profile(
     let steps = segments;
     let n_stations = if full { steps } else { steps + 1 };
 
-    // Axis vertices: one shared vertex per on-axis profile index.
+    let flat_disk_cap = |i: usize, j: usize| -> bool {
+        if !full || std::env::var_os("LOOK_EARCLIP_CAPS").is_some() {
+            return false;
+        }
+        let (xi, zi) = profile[i];
+        let (xj, zj) = profile[j];
+        ((xi == 0.0) ^ (xj == 0.0)) && zi == zj
+    };
+
+    // Axis vertices: only allocate for on-axis profile indices that belong to
+    // at least one non-flat segment (e.g. a cone apex or sphere pole); a full
+    // flat disk cap is emitted as a single planar polygon around the rim.
+    let mut axis_needed = vec![false; m];
+    for i in 0..m {
+        let j = (i + 1) % m;
+        let (xi, _) = profile[i];
+        let (xj, _) = profile[j];
+        if xi == 0.0 && xj == 0.0 {
+            continue;
+        }
+        if !flat_disk_cap(i, j) {
+            if xi == 0.0 {
+                axis_needed[i] = true;
+            }
+            if xj == 0.0 {
+                axis_needed[j] = true;
+            }
+        }
+    }
     let mut axis: Vec<Option<usize>> = vec![None; m];
     for (i, &(x, z)) in profile.iter().enumerate() {
-        if x == 0.0 {
+        if x == 0.0 && axis_needed[i] {
             axis[i] = Some(k.vertex([0.0, 0.0, z]));
         }
     }
@@ -981,9 +1009,10 @@ pub(crate) fn revolve_profile(
         let theta = (start_deg + arc_deg * (kk as f64) / (steps as f64)).to_radians();
         let (s, c) = theta.sin_cos();
         for (i, &(x, z)) in profile.iter().enumerate() {
-            row[i] = match axis[i] {
-                Some(v) => v,
-                None => k.vertex([x * c, x * s, z]),
+            row[i] = if x == 0.0 {
+                axis[i].unwrap_or(0)
+            } else {
+                k.vertex([x * c, x * s, z])
             };
         }
     }
@@ -995,6 +1024,15 @@ pub(crate) fn revolve_profile(
         let (xi, _zi) = profile[i];
         let (xj, _zj) = profile[j];
         if xi == 0.0 && xj == 0.0 {
+            continue;
+        }
+        if flat_disk_cap(i, j) {
+            let cap: Vec<usize> = if xi == 0.0 {
+                (0..steps).rev().map(|st| vid[st][j]).collect()
+            } else {
+                (0..steps).map(|st| vid[st][i]).collect()
+            };
+            k.face(&cap, &vec![EdgeGeom::Circle; steps]);
             continue;
         }
         for st in 0..steps {

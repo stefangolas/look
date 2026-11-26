@@ -838,6 +838,271 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
     Ok(Realized::from_assembly(witness, boundary, provenance))
 }
 
+/// Upgrades an assembled [`Realized`] solid into a leaf-grade [`LeafSolid`]
+/// whose faces carry exact [`super::nary::RationalNet`]s (planar polygon nets
+/// for flat faces and clipped source nets with `loop_uv` for curved faces),
+/// ready to enter a parent R2-R6 realization. Returns `None` when any non-quad
+/// face cannot be given a verified net, so callers can fall back to flattening.
+pub fn realized_to_leaf_solid(
+    realized: &Realized,
+    fragments: &Fragments,
+    selected: &Selected,
+    leaves: &[LeafSolid],
+) -> Option<LeafSolid> {
+    let boundary = realized.assembled()?;
+    let vertices = boundary.vertices();
+    let provenance = realized.provenance();
+    if provenance.len() != boundary.faces().len() {
+        return None;
+    }
+
+    // Index UV samples recorded by R3 per `(source_leaf, source_face)`.
+    let mut uv_samples: BTreeMap<(usize, u32), Vec<([f64; 3], [f64; 2])>> = BTreeMap::new();
+    for (frag_idx, _) in selected.kept() {
+        let Some(geom) = fragments.get(frag_idx).and_then(|f| f.geometry()) else {
+            continue;
+        };
+        if geom.uvs().len() != geom.vertices().len() || geom.uvs().is_empty() {
+            continue;
+        }
+        let key = (geom.provenance().leaf(), geom.provenance().face());
+        let entry = uv_samples.entry(key).or_default();
+        for (&p, &uv) in geom.vertices().iter().zip(geom.uvs().iter()) {
+            entry.push((p, uv));
+        }
+    }
+
+    let mut faces_with_nets = Vec::with_capacity(boundary.faces().len());
+    for (face, prov) in boundary.faces().iter().zip(provenance.iter()) {
+        let loop_ = face.loop_();
+        let carriers = face.carriers().to_vec();
+        let src_leaf = leaves.get(prov.source_leaf())?;
+        let src_face = src_leaf
+            .boundary()
+            .faces()
+            .get(prov.source_face() as usize)?;
+        let net = match src_face.net() {
+            Some(src_net) if is_planar_net(src_net) => {
+                if loop_.len() == 4 {
+                    None
+                } else {
+                    planar_polygon_net(vertices, loop_)
+                }
+            }
+            Some(src_net) => {
+                let key = (prov.source_leaf(), prov.source_face());
+                let samples = uv_samples.get(&key).map(|v| v.as_slice()).unwrap_or(&[]);
+                let src_verts = src_leaf.boundary().vertices();
+                let src_loop = src_face.loop_();
+                let src_loop_uv = src_net.loop_uv();
+                let mut loop_uv = Vec::with_capacity(loop_.len());
+                let mut ok = true;
+                for &vi in loop_ {
+                    let p = *vertices.get(vi)?;
+                    let scale = 1.0 + p[0].abs().max(p[1].abs()).max(p[2].abs());
+                    let tol = 1.0e-4 * scale;
+                    let mut best: Option<(f64, [f64; 2])> = None;
+                    for &(sp, uv) in samples {
+                        let d = ((sp[0] - p[0]).powi(2)
+                            + (sp[1] - p[1]).powi(2)
+                            + (sp[2] - p[2]).powi(2))
+                        .sqrt();
+                        if d <= tol && best.is_none_or(|(bd, _)| d < bd) {
+                            best = Some((d, uv));
+                        }
+                    }
+                    if best.is_none() {
+                        for (&sv, &uv) in src_loop.iter().zip(src_loop_uv.iter()) {
+                            let Some(&sp) = src_verts.get(sv) else {
+                                continue;
+                            };
+                            let d = ((sp[0] - p[0]).powi(2)
+                                + (sp[1] - p[1]).powi(2)
+                                + (sp[2] - p[2]).powi(2))
+                            .sqrt();
+                            if d <= tol && best.is_none_or(|(bd, _)| d < bd) {
+                                best = Some((d, uv));
+                            }
+                        }
+                    }
+                    match best {
+                        Some((_, uv)) if uv[0].is_finite() && uv[1].is_finite() => {
+                            loop_uv.push([uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)]);
+                        }
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    return None;
+                }
+                let (du, dv) = src_net.degrees();
+                let clipped = super::nary::RationalNet::from_parts(
+                    du,
+                    dv,
+                    src_net.knots_u().to_vec(),
+                    src_net.knots_v().to_vec(),
+                    src_net.points().to_vec(),
+                    src_net.weights().to_vec(),
+                    loop_uv,
+                )?;
+                Some(clipped)
+            }
+            None => {
+                if loop_.len() == 4 {
+                    None
+                } else {
+                    planar_polygon_net(vertices, loop_)
+                }
+            }
+        };
+        if loop_.len() != 4 && net.is_none() {
+            return None;
+        }
+        faces_with_nets.push((loop_.to_vec(), carriers, net));
+    }
+    let upgraded = LeafBoundary::from_parts_with_nets(vertices.to_vec(), faces_with_nets)?;
+    Some(LeafSolid::from_boundary(realized.witness(), upgraded))
+}
+
+fn is_planar_net(net: &super::nary::RationalNet) -> bool {
+    if net.degrees() != (1, 1) {
+        return false;
+    }
+    let pts = net.points();
+    let wts = net.weights();
+    if pts.len() != 4 || wts.len() != 4 {
+        return false;
+    }
+    if wts
+        .iter()
+        .any(|w| (*w - wts[0]).abs() > 1.0e-12 * (1.0 + wts[0].abs()))
+    {
+        return false;
+    }
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let n = cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]));
+    let len = dot(n, n).sqrt();
+    if !(len > 0.0) {
+        return false;
+    }
+    let scale = pts
+        .iter()
+        .map(|p| p[0].abs().max(p[1].abs()).max(p[2].abs()))
+        .fold(1.0_f64, f64::max);
+    let dist = dot(sub(pts[3], pts[0]), n).abs() / len;
+    dist <= 1.0e-9 * scale
+}
+
+fn planar_polygon_net(vertices: &[[f64; 3]], loop_: &[usize]) -> Option<super::nary::RationalNet> {
+    if loop_.len() < 3 {
+        return None;
+    }
+    let points: Vec<[f64; 3]> = loop_
+        .iter()
+        .map(|&index| vertices.get(index).copied())
+        .collect::<Option<_>>()?;
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let mut normal = [0.0; 3];
+    for (index, &a) in points.iter().enumerate() {
+        let b = points[(index + 1) % points.len()];
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let length = dot(normal, normal).sqrt();
+    if !(length > 0.0) {
+        return None;
+    }
+    let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
+    let origin = points[0];
+    let mut e1 = None;
+    for &p in &points[1..] {
+        let d = sub(p, origin);
+        let l = dot(d, d).sqrt();
+        if l > 1.0e-12 {
+            e1 = Some([d[0] / l, d[1] / l, d[2] / l]);
+            break;
+        }
+    }
+    let e1 = e1?;
+    let e2 = cross(normal, e1);
+    let size = points
+        .iter()
+        .map(|&p| dot(sub(p, origin), sub(p, origin)).sqrt())
+        .fold(0.0_f64, f64::max);
+    if points
+        .iter()
+        .any(|&p| dot(sub(p, origin), normal).abs() > 1.0e-6 * size.max(1.0))
+    {
+        return None;
+    }
+    let local: Vec<[f64; 2]> = points
+        .iter()
+        .map(|&p| [dot(sub(p, origin), e1), dot(sub(p, origin), e2)])
+        .collect();
+    let (mut s0, mut s1, mut t0, mut t1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for &[s, t] in &local {
+        s0 = s0.min(s);
+        s1 = s1.max(s);
+        t0 = t0.min(t);
+        t1 = t1.max(t);
+    }
+    let (ds, dt) = (s1 - s0, t1 - t0);
+    if !(ds > 0.0 && dt > 0.0) {
+        return None;
+    }
+    let corner = |s: f64, t: f64| -> [f64; 3] {
+        [
+            origin[0] + s * e1[0] + t * e2[0],
+            origin[1] + s * e1[1] + t * e2[1],
+            origin[2] + s * e1[2] + t * e2[2],
+        ]
+    };
+    let control = vec![
+        corner(s0, t0),
+        corner(s1, t0),
+        corner(s0, t1),
+        corner(s1, t1),
+    ];
+    let loop_uv: Vec<[f64; 2]> = local
+        .iter()
+        .map(|&[s, t]| {
+            [
+                ((s - s0) / ds).clamp(0.0, 1.0),
+                ((t - t0) / dt).clamp(0.0, 1.0),
+            ]
+        })
+        .collect();
+    super::nary::RationalNet::from_parts(
+        1,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        control,
+        vec![1.0; 4],
+        loop_uv,
+    )
+}
+
 /// Whether the assembled boundary clears the landed chi/homology gate.
 ///
 /// The gate consumes a `Shell`; the assembly builds the same finite complex

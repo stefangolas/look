@@ -97,6 +97,9 @@ pub mod diag;
 /// Structured decision log (`LOOK_DIAG=<path>`, diagnostic only).
 pub(crate) mod dlog;
 mod enclosure;
+/// Arc-backed preclassified surface evaluator (planar, bilinear, single-span
+/// degree <= 3x3 rational Bezier).
+mod fast_surface;
 /// G-2: the float-cover producer. For each crossed face pair it converts the
 /// authored rational patches to truck NURBS, extracts the upstream Boolean SSI
 /// float curves, joins their ends to the face domain, arranges the face, and

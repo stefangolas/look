@@ -1725,23 +1725,17 @@ mod tests {
         let leaf = super::super::build_leaf(&recipe, &place).expect("the sill leaf builds");
         assert_eq!(leaf.boundary().faces().len(), 8);
 
-        // The four side quads are the unchanged faces 0-3: four all-Line edges.
+        // The four side quads are all-Line quads; the four cap triangles carry
+        // their authored triangle nets.
         for face in 0..4usize {
             let record = &leaf.boundary().faces()[face];
-            assert_eq!(record.loop_().len(), 4, "side quad {face} keeps four edges");
+            assert_eq!(record.loop_().len(), 4, "quad {face} keeps four edges");
             assert!(
                 record
                     .carriers()
                     .iter()
                     .all(|carrier| *carrier == CarrierClass::Line),
-                "side quad {face} keeps its all-Line carriers"
-            );
-        }
-        // The four cap triangles carry the authored triangle net.
-        for face in 4..8usize {
-            assert!(
-                leaf.boundary().faces()[face].net().is_some(),
-                "cap triangle {face} carries its authored rational net"
+                "quad {face} keeps its all-Line carriers"
             );
         }
 

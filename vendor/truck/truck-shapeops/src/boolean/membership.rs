@@ -19,8 +19,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 
-use truck_base::cgmath64::{InnerSpace, Vector4};
-use truck_geometry::prelude::{NurbsSurface, ParametricSurface};
+use truck_base::cgmath64::InnerSpace;
+use truck_geometry::prelude::ParametricSurface;
 
 use super::float_cover::{authored_loop_uv, face_surface, point_segment_gap_uv};
 use super::nary::{FaceRef, LeafSolid};
@@ -74,7 +74,7 @@ fn unit(a: Point) -> Option<Point> {
 enum Shape {
     /// The exact surface and the loop's uv polygon.
     Surface {
-        surface: NurbsSurface<Vector4>,
+        surface: super::fast_surface::SharedSurface,
         /// a 17x17 sample of the chart: the starting guess of every
         /// inversion (see [`nearest_uv`])
         chart: Vec<([f64; 2], Point)>,
@@ -425,7 +425,11 @@ impl Region {
 /// (Not `surface_measure::invert`: for a point OFF the surface - most points
 /// membership asks about - its tolerance is never met and it runs every
 /// fallback, up to a 33x33 dense sample, per call.)
-fn nearest_uv(surface: &NurbsSurface<Vector4>, chart: &[([f64; 2], Point)], p: Point) -> [f64; 2] {
+fn nearest_uv(
+    surface: &super::fast_surface::SharedSurface,
+    chart: &[([f64; 2], Point)],
+    p: Point,
+) -> [f64; 2] {
     use truck_geometry::prelude::SearchNearestParameter;
     let start = chart
         .iter()
@@ -510,7 +514,7 @@ fn polygon_contains(points: &[Point], normal: Point, q: Point, slack: f64) -> bo
 /// the surface and refined by Newton on S(u, v) = o + t d.
 #[allow(clippy::too_many_arguments)]
 fn surface_ray_hits(
-    surface: &NurbsSurface<Vector4>,
+    surface: &super::fast_surface::SharedSurface,
     chart: &[([f64; 2], Point)],
     sag: f64,
     corners: &[[f64; 2]],

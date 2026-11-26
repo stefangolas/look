@@ -21,8 +21,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use truck_base::cgmath64::Vector4;
-use truck_geometry::prelude::{NurbsSurface, ParametricSurface};
+use truck_geometry::prelude::ParametricSurface;
+
+use super::fast_surface::SharedSurface;
 
 use super::float_cover::{face_trim, trim_side, FaceArc, TrimSide};
 use super::nary::{FaceRef, LeafSolid};
@@ -169,7 +170,7 @@ pub(super) fn trim_membership(uv: [f64; 2], polygon: &[[f64; 2]]) -> usize {
 /// offenders of each invariant.
 pub(super) fn geometric_census(
     leaves: &[LeafSolid],
-    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    surfaces: &BTreeMap<(usize, u32), SharedSurface>,
     out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
     examples: bool,
 ) -> GeometricCounts {
@@ -399,7 +400,7 @@ impl SegmentCounts {
 pub(super) fn segment_census(
     incidence: &super::incidence::Incidence,
     leaves: &[LeafSolid],
-    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    surfaces: &BTreeMap<(usize, u32), SharedSurface>,
     out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
     examples: bool,
 ) -> SegmentCounts {

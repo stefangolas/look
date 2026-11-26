@@ -219,7 +219,8 @@ fn contour(edges: &[LatheEdge]) -> Result<(Vec<(f64, f64)>, Vec<EdgeGeom>), Caus
         }
     }
     if chorded > 0 {
-        truck_shapeops::boolean::witness::event_by("leaf", "lathe_spline_chorded", chorded); // @witness(leaf.lathe_spline_chorded)
+        truck_shapeops::boolean::witness::event_by("leaf", "lathe_spline_chorded", chorded);
+        // @witness(leaf.lathe_spline_chorded)
     }
     if pts.len() >= 2 && pts.first() == pts.last() {
         pts.pop();

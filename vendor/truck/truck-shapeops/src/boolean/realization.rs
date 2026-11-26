@@ -23,9 +23,9 @@
 
 use std::collections::BTreeMap;
 
-use truck_base::cgmath64::{Point3, Vector4};
+use truck_base::cgmath64::Point3;
 use truck_epistemics::P2Grade;
-use truck_geometry::prelude::{NurbsSurface, ParametricSurface, SearchNearestParameter};
+use truck_geometry::prelude::SearchNearestParameter;
 
 use super::float_cover::{in_trim_polygon, point_segment_gap_uv};
 
@@ -186,11 +186,11 @@ impl Realizations {
     /// evidence of a valid realization. `canonical` is the class point the
     /// residual is charged to; `trim` is the authored trim polygon, when the
     /// face has one.
-    pub(super) fn realize(
+    pub(super) fn realize<S: truck_geometry::prelude::ParametricSurface3D>(
         &mut self,
         uv: [f64; 2],
         canonical: [f64; 3],
-        surface: Option<&NurbsSurface<Vector4>>,
+        surface: Option<&S>,
         trim: Option<&[[f64; 2]]>,
         source: RealizationSource,
         support: Option<EdgeKey>,
@@ -283,13 +283,17 @@ pub(super) fn snap01(value: f64) -> f64 {
 /// supplied hint, finite checks, the model-space residual to `point`, and
 /// authored trim membership (interior or boundary). The identity authority and
 /// the overlay resolver call this one implementation.
-pub(super) fn project_and_validate(
-    surface: &NurbsSurface<Vector4>,
+pub(super) fn project_and_validate<S>(
+    surface: &S,
     trim: &[[f64; 2]],
     point: [f64; 3],
     hint: [f64; 2],
     tolerance: f64,
-) -> Result<ProjectedUv, ProjectionRejection> {
+) -> Result<ProjectedUv, ProjectionRejection>
+where
+    S: truck_geometry::prelude::ParametricSurface3D
+        + SearchNearestParameter<truck_geometry::prelude::D2, Point = Point3>,
+{
     if !point.iter().all(|value| value.is_finite())
         || !hint.iter().all(|value| value.is_finite())
         || !tolerance.is_finite()
@@ -342,8 +346,8 @@ pub(super) fn project_and_validate(
 /// quadratically). `None` when a step is singular (two of the surfaces are
 /// tangent there), a value is non-finite, or the solve does not converge;
 /// the caller keeps its estimate. FloatDecided: the solve does not certify.
-pub(super) fn solve_triple_point(
-    surfaces: [&NurbsSurface<Vector4>; 3],
+pub(super) fn solve_triple_point<S: truck_geometry::prelude::ParametricSurface3D>(
+    surfaces: [&S; 3],
     start: [[f64; 2]; 3],
 ) -> Option<([[f64; 2]; 3], [f64; 3])> {
     let mut x = [
@@ -453,8 +457,8 @@ fn gauss_solve6(mut m: [[f64; 7]; 6]) -> Option<[f64; 6]> {
 /// Evaluates one face parameter and returns its exact image and residual to
 /// the class canonical point. Used for observations and tests; a non-finite
 /// input never passes.
-pub(super) fn evaluate(
-    surface: &NurbsSurface<Vector4>,
+pub(super) fn evaluate<S: truck_geometry::prelude::ParametricSurface3D>(
+    surface: &S,
     uv: [f64; 2],
     canonical: [f64; 3],
 ) -> Option<([f64; 3], f64)> {
@@ -485,8 +489,8 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use truck_base::cgmath64::Point3;
-    use truck_geometry::prelude::SearchNearestParameter;
+    use truck_base::cgmath64::{Point3, Vector4};
+    use truck_geometry::prelude::{NurbsSurface, SearchNearestParameter};
 
     use crate::boolean::float_cover::{net_surface, quad_surface_from_corners};
     use crate::boolean::float_trace::clamp_overshoot;
