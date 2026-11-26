@@ -8614,6 +8614,31 @@ fn recipe_census(leaves: &[LeafSolid]) {
 /// exact or within 1 ulp, with nothing between 1e-9 and 1e-3, so this is a
 /// clean separation. Keys are sorted (face, face).
 pub(super) fn coplanar_face_pairs(leaves: &[LeafSolid]) -> BTreeSet<((usize, u32), (usize, u32))> {
+    if std::env::var_os("LOOK_PLANE_OF").is_none() {
+        thread_local! {
+            static MEMO: std::cell::RefCell<Option<(u64, std::rc::Rc<BTreeSet<((usize, u32), (usize, u32))>>)>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        let key = super::membership::leaf_set_key(leaves);
+        if let Some(hit) = MEMO.with(|m| {
+            m.borrow()
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, v)| v.clone())
+        }) {
+            super::witness::event_by("cover", "coplanar_face_pairs", hit.len() as u64);
+            return (*hit).clone();
+        }
+        let computed = std::rc::Rc::new(compute_coplanar_face_pairs(leaves));
+        MEMO.with(|m| *m.borrow_mut() = Some((key, computed.clone())));
+        super::witness::event_by("cover", "coplanar_face_pairs", computed.len() as u64);
+        return (*computed).clone();
+    }
+    let out = compute_coplanar_face_pairs(leaves);
+    out
+}
+
+fn compute_coplanar_face_pairs(leaves: &[LeafSolid]) -> BTreeSet<((usize, u32), (usize, u32))> {
     type P = [f64; 3];
     let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let mut extent = 1.0f64;
@@ -8721,7 +8746,6 @@ pub(super) fn coplanar_face_pairs(leaves: &[LeafSolid]) -> BTreeSet<((usize, u32
             }
         }
     }
-    super::witness::event_by("cover", "coplanar_face_pairs", out.len() as u64); // @witness(cover.coplanar_face_pairs)
     out
 }
 

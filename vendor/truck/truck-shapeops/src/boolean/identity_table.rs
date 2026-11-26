@@ -273,8 +273,17 @@ impl IdentityTable {
             .collect();
         let (mut sampled, hints) = super::incidence::runs_and_hints(&table.incidence, &trace.arcs);
         // a coplanar face's sides are imprinted on its partner: the
-        // partner hosts those edges (its chart may bow along them)
+        // partner hosts those edges (its chart may bow along them).
+        // Skip pairs where both faces are ROI-pruned (neither participates
+        // in any kept face's arrangement).
+        let roi_mask = super::roi::current();
         for (a, b) in super::float_cover::coplanar_face_pairs(leaves) {
+            if roi_mask
+                .as_ref()
+                .is_some_and(|m| m.pruned(a.0, a.1) && m.pruned(b.0, b.1))
+            {
+                continue;
+            }
             for (host, guest) in [(a, b), (b, a)] {
                 let Some(face) = leaves
                     .get(guest.0)
@@ -384,9 +393,12 @@ pub(super) fn authored_vertex_classes(
         BTreeMap<(usize, usize), [f64; 3]>,
     );
     thread_local! {
-        static MEMO: std::cell::RefCell<Option<(u64, std::rc::Rc<Classes>)>> = const { std::cell::RefCell::new(None) };
+        static MEMO: std::cell::RefCell<Option<((u64, u64), std::rc::Rc<Classes>)>> = const { std::cell::RefCell::new(None) };
     }
-    let key = super::membership::leaf_set_key(leaves);
+    let key = (
+        super::membership::leaf_set_key(leaves),
+        super::roi::current_id(),
+    );
     if let Some(hit) = MEMO.with(|m| {
         m.borrow()
             .as_ref()

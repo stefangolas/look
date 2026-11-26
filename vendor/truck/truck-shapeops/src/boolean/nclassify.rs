@@ -102,8 +102,6 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         owners.push(owner);
     }
 
-    lap("fragment_graph");
-    let (adjacency, authored_edges, trace_edges, unpaired_cells) = fragment_graph(fragments);
     // Region of interest: a fragment of a pruned face lies outside an implied
     // leaf, so `f` is false on it; its bits are decided below and no bit is
     // carried across a 1-cell to or from it.
@@ -119,23 +117,13 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             })
         })
         .collect();
-    let adjacency: Vec<Vec<GraphEdge>> = if pruned.iter().any(|flag| *flag) {
-        adjacency
-            .into_iter()
-            .enumerate()
-            .map(|(index, edges)| {
-                if pruned[index] {
-                    Vec::new()
-                } else {
-                    edges
-                        .into_iter()
-                        .filter(|(neighbor, _, _, _)| !pruned[*neighbor])
-                        .collect()
-                }
-            })
-            .collect()
+    let any_pruned = pruned.iter().any(|&flag| flag);
+
+    lap("fragment_graph");
+    let (adjacency, authored_edges, trace_edges, unpaired_cells) = if any_pruned {
+        fragment_graph_pruned(fragments, &pruned)
     } else {
-        adjacency
+        fragment_graph(fragments)
     };
     // A trace cell without a single partner but with a partner SET (the
     // `also` mask: coincident copies against further leaves merged into it)
@@ -147,7 +135,10 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             std::collections::HashSet::new()
         } else {
             let mut set = std::collections::HashSet::new();
-            for fragment in fragments.fragments() {
+            for (index, fragment) in fragments.fragments().iter().enumerate() {
+                if pruned[index] {
+                    continue;
+                }
                 let Some(geometry) = fragment.geometry() else {
                     continue;
                 };
@@ -174,8 +165,11 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         } else {
             // (first_partner, mask_of_seen_partners_below_128, multi_flag)
             let mut seen: std::collections::HashMap<(usize, u64, u64), (usize, u128, bool)> =
-                std::collections::HashMap::with_capacity(fragments.len() * 2);
-            for fragment in fragments.fragments() {
+                std::collections::HashMap::new();
+            for (index, fragment) in fragments.fragments().iter().enumerate() {
+                if pruned[index] {
+                    continue;
+                }
                 let Some(geometry) = fragment.geometry() else {
                     continue;
                 };
@@ -313,7 +307,11 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     }
 
     lap("facets");
-    let components = fragment_components(&owners, &adjacency, leaf_count);
+    let components = if any_pruned {
+        fragment_components_pruned(&owners, &adjacency, &pruned, leaf_count)
+    } else {
+        fragment_components(&owners, &adjacency, leaf_count)
+    };
     let mut seeds: Vec<(usize, usize, bool, bool)> = Vec::new();
     lap("components");
     // (seeds by a disjoint box, seeds by choose_seed's own search, ns in
@@ -433,6 +431,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let mut also_flips: std::collections::HashMap<(usize, u64, u64), u128> =
         std::collections::HashMap::new();
     for (fragment, owner) in owners.iter().enumerate() {
+        if pruned[fragment] {
+            continue;
+        }
         let Some(geometry) = fragments.fragments()[fragment].geometry() else {
             continue;
         };
@@ -474,7 +475,13 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let coincident_all: Vec<Vec<(usize, bool)>> = owners
         .iter()
         .enumerate()
-        .map(|(fragment, owner)| coincident_leaves(fragments, fragment, *owner, leaves, &facets))
+        .map(|(fragment, owner)| {
+            if pruned[fragment] {
+                Vec::new()
+            } else {
+                coincident_leaves(fragments, fragment, *owner, leaves, &facets)
+            }
+        })
         .collect();
     let coincident_of: Vec<BTreeSet<usize>> = if coincident_free {
         coincident_all
@@ -1293,6 +1300,13 @@ pub(crate) type GraphEdge = (usize, EdgeKind, (u64, u64), Option<usize>);
 /// Builds every leaf's fragment graph: one edge per undirected 1-cell used by
 /// exactly two fragments of that leaf, plus the authored/trace/unpaired counts.
 pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
+    fragment_graph_pruned(fragments, &[])
+}
+
+fn fragment_graph_pruned(
+    fragments: &Fragments,
+    pruned: &[bool],
+) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
     type UseEntry = (usize, CellSegmentSource, Option<usize>);
     enum EdgeUse {
         One(UseEntry),
@@ -1301,9 +1315,12 @@ pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usi
     }
     let mut adjacency: Vec<Vec<GraphEdge>> = vec![Vec::new(); fragments.len()];
     let mut uses: std::collections::HashMap<(usize, u64, u64), EdgeUse> =
-        std::collections::HashMap::with_capacity(fragments.len() * 4);
+        std::collections::HashMap::new();
     let mut unpaired_cells = 0usize;
     for (index, fragment) in fragments.fragments().iter().enumerate() {
+        if pruned.get(index).copied().unwrap_or(false) {
+            continue;
+        }
         let Some(geometry) = fragment.geometry() else {
             // @allow(R2-silent-loss): a geometry-less fragment has no 1-cells to enter the graph
             continue;
@@ -1402,11 +1419,23 @@ pub(crate) fn fragment_components(
     adjacency: &[Vec<GraphEdge>],
     leaf_count: usize,
 ) -> Vec<Vec<usize>> {
+    fragment_components_pruned(owners, adjacency, &[], leaf_count)
+}
+
+fn fragment_components_pruned(
+    owners: &[usize],
+    adjacency: &[Vec<GraphEdge>],
+    pruned: &[bool],
+    leaf_count: usize,
+) -> Vec<Vec<usize>> {
     let mut visited = vec![false; owners.len()];
     let mut components = Vec::new();
     for leaf in 0..leaf_count {
         for start in 0..owners.len() {
-            if owners[start] != leaf || visited[start] {
+            if owners[start] != leaf
+                || visited[start]
+                || pruned.get(start).copied().unwrap_or(false)
+            {
                 continue;
             }
             let mut component = Vec::new();

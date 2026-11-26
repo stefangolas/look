@@ -914,6 +914,7 @@ impl FaceRegion {
             }
             let mut max_radius = 0.0f64;
             let mut sub_sag = [0.0f64; 16];
+            let mut sub_half_diag = [0.0f64; 16];
             for i in 0..N {
                 for j in 0..N {
                     let p00 = samples[i * stride + j].1;
@@ -933,9 +934,12 @@ impl FaceRegion {
                     max_radius = max_radius.max(half_diag + 2.0 * sag);
                     let bi = i / 4;
                     let bj = j / 4;
-                    sub_sag[bi * 4 + bj] = sub_sag[bi * 4 + bj].max(sag);
+                    let idx = bi * 4 + bj;
+                    sub_sag[idx] = sub_sag[idx].max(sag);
+                    sub_half_diag[idx] = sub_half_diag[idx].max(half_diag);
                 }
             }
+            let single_span = self.surface.is_single_span_fast();
             let mut sub_boxes = [([0.0; 3], [0.0; 3]); 16];
             for bi in 0..4 {
                 for bj in 0..4 {
@@ -950,8 +954,13 @@ impl FaceRegion {
                             }
                         }
                     }
-                    let pad = 4.0 * sub_sag[bi * 4 + bj] + 1.0e-5;
-                    sub_boxes[bi * 4 + bj] = (
+                    let idx = bi * 4 + bj;
+                    let pad = if single_span {
+                        4.0 * sub_sag[idx] + 1.0e-5
+                    } else {
+                        4.0 * sub_sag[idx] + 0.5 * sub_half_diag[idx] + 1.0e-5
+                    };
+                    sub_boxes[idx] = (
                         [lo[0] - pad, lo[1] - pad, lo[2] - pad],
                         [hi[0] + pad, hi[1] + pad, hi[2] + pad],
                     );
@@ -2161,14 +2170,21 @@ pub(super) fn vertices_on_other_leaves(
     lap("grid");
     let surfaces = super::membership::surface_index(leaves);
     lap("surface_index");
+    let roi_mask = super::roi::current();
     let mut found = std::collections::BTreeSet::new();
     for (leaf, solid) in leaves.iter().enumerate() {
         if leaf % 16 == 0 {
             lap(&format!("leaf {leaf}"));
         }
         for (vertex, &point) in solid.boundary().vertices().iter().enumerate() {
-            let inside_foreign = grid.on_foreign_edge_interior(point, leaf);
             let band = SAME_POINT * scale_of(&[point]);
+            if roi_mask
+                .as_ref()
+                .is_some_and(|m| m.point_outside_kept(point, band + 1.0e-4))
+            {
+                continue;
+            }
+            let inside_foreign = grid.on_foreign_edge_interior(point, leaf);
             if inside_foreign || surfaces.on_other_surface(point, leaf, band) {
                 found.insert((leaf, vertex));
             }
@@ -2363,55 +2379,42 @@ fn edge_samples(
                 let single_span = surface.is_single_span_fast();
                 let mut best_uv = None;
                 let mut best_d2 = f64::INFINITY;
-                if single_span {
-                    let mut hit_mask: u16 = 0;
-                    for (idx, &(slo, shi)) in cache.sub_boxes.iter().enumerate() {
-                        if p[0] >= slo[0] - band
-                            && p[0] <= shi[0] + band
-                            && p[1] >= slo[1] - band
-                            && p[1] <= shi[1] + band
-                            && p[2] >= slo[2] - band
-                            && p[2] <= shi[2] + band
-                        {
-                            hit_mask |= 1u16 << idx;
+                let mut hit_mask: u16 = 0;
+                for (idx, &(slo, shi)) in cache.sub_boxes.iter().enumerate() {
+                    if p[0] >= slo[0] - band
+                        && p[0] <= shi[0] + band
+                        && p[1] >= slo[1] - band
+                        && p[1] <= shi[1] + band
+                        && p[2] >= slo[2] - band
+                        && p[2] <= shi[2] + band
+                    {
+                        hit_mask |= 1u16 << idx;
+                    }
+                }
+                if hit_mask == 0 {
+                    sample_cost::add(&sample_cost::UV_NONE, 1);
+                    self.uv.insert(key, None);
+                    return None;
+                }
+                const STRIDE: usize = 17;
+                for bi in 0..4 {
+                    for bj in 0..4 {
+                        if (hit_mask & (1u16 << (bi * 4 + bj))) == 0 {
+                            continue;
                         }
-                    }
-                    if hit_mask == 0 {
-                        sample_cost::add(&sample_cost::UV_NONE, 1);
-                        self.uv.insert(key, None);
-                        return None;
-                    }
-                    const STRIDE: usize = 17;
-                    for bi in 0..4 {
-                        for bj in 0..4 {
-                            if (hit_mask & (1u16 << (bi * 4 + bj))) == 0 {
-                                continue;
-                            }
-                            for i in (bi * 4)..=(bi * 4 + 4) {
-                                let row = i * STRIDE;
-                                for j in (bj * 4)..=(bj * 4 + 4) {
-                                    let (uv_sample, q) = cache.samples[row + j];
-                                    let dx = q[0] - p[0];
-                                    let dy = q[1] - p[1];
-                                    let dz = q[2] - p[2];
-                                    let d2 = dx * dx + dy * dy + dz * dz;
-                                    if d2 < best_d2 {
-                                        best_d2 = d2;
-                                        best_uv = Some(uv_sample);
-                                    }
+                        for i in (bi * 4)..=(bi * 4 + 4) {
+                            let row = i * STRIDE;
+                            for j in (bj * 4)..=(bj * 4 + 4) {
+                                let (uv_sample, q) = cache.samples[row + j];
+                                let dx = q[0] - p[0];
+                                let dy = q[1] - p[1];
+                                let dz = q[2] - p[2];
+                                let d2 = dx * dx + dy * dy + dz * dz;
+                                if d2 < best_d2 {
+                                    best_d2 = d2;
+                                    best_uv = Some(uv_sample);
                                 }
                             }
-                        }
-                    }
-                } else {
-                    for &(uv_sample, q) in &cache.samples {
-                        let dx = q[0] - p[0];
-                        let dy = q[1] - p[1];
-                        let dz = q[2] - p[2];
-                        let d2 = dx * dx + dy * dy + dz * dz;
-                        if d2 < best_d2 {
-                            best_d2 = d2;
-                            best_uv = Some(uv_sample);
                         }
                     }
                 }
@@ -2528,7 +2531,7 @@ fn edge_samples(
             let mut clip_range: Option<(f64, f64)> = None;
             if self.curve.is_straight() {
                 let surface = self.hosts[host].surface();
-                if surface.plane().is_none() && surface.is_single_span_fast() {
+                if surface.plane().is_none() {
                     let cache = self.hosts[host].chart_cache();
                     let band = self.curve.band();
                     let a = self.curve.lo_point;
@@ -3262,10 +3265,17 @@ impl EdgeLists {
             }
         }
         lap("seeds");
+        let roi_mask = super::roi::current();
         for (&(leaf, vertex), &id) in vertex_ids {
             let Some(&point) = vertex_points.get(&(leaf, vertex)) else {
                 continue;
             };
+            if let Some(mask) = roi_mask.as_ref() {
+                let pad = SAME_POINT * scale_of(&[point]) + 1.0e-4;
+                if mask.point_outside_kept(point, pad) {
+                    continue;
+                }
+            }
             for (index, t) in grid.on_edges(point) {
                 // a vertex is an end of its own leaf's edges, never interior
                 if grid.curve(index).key.leaf == leaf {
@@ -3298,6 +3308,13 @@ impl EdgeLists {
             .collect();
         let computed = super::contact::par_map(&work, |&(_, key, host_faces)| {
             let curve = incidence.edge(*key)?;
+            if let Some(mask) = roi_mask.as_ref() {
+                let own_all_pruned = curve.sides().iter().all(|s| mask.pruned(key.leaf, s.face));
+                let hosts_all_pruned = host_faces.iter().all(|&(l, f)| mask.pruned(l, f));
+                if own_all_pruned && hosts_all_pruned {
+                    return Some((Vec::new(), 0, 0.0));
+                }
+            }
             let (hosts, host_hints): (Vec<&FaceRegion>, Vec<&[(f64, [f64; 2])]>) = host_faces
                 .iter()
                 .filter_map(|face| {

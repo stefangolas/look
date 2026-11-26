@@ -18,28 +18,62 @@
 //!   propagating them, and carries no bit across a 1-cell to a pruned
 //!   fragment.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::boolfn::BoolFn;
 use super::nary::LeafSolid;
 
+static NEXT_ROI_ID: AtomicU64 = AtomicU64::new(1);
+
 /// The pruned faces of one realization and, per pruned face, an implied
 /// leaf (not its owner) whose box it misses.
 #[derive(Debug, Default)]
 pub struct RoiMask {
+    id: u64,
     false_leaf: BTreeMap<(usize, u32), usize>,
+    pruned_set: HashSet<(usize, u32)>,
+    /// Union of all non-pruned faces' certified 3D bounding boxes.
+    kept_box: Option<[[f64; 3]; 2]>,
 }
 
 impl RoiMask {
+    /// Unique non-zero identifier of this mask instance (for memo keys).
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     /// Whether face `face` of leaf `leaf` is pruned.
     pub fn pruned(&self, leaf: usize, face: u32) -> bool {
-        self.false_leaf.contains_key(&(leaf, face))
+        self.pruned_set.contains(&(leaf, face))
     }
 
     /// The implied leaf a pruned face lies outside of.
     pub fn outside_of(&self, leaf: usize, face: u32) -> Option<usize> {
         self.false_leaf.get(&(leaf, face)).copied()
+    }
+
+    /// Union of all non-pruned faces' 3D bounding boxes.
+    pub fn kept_box(&self) -> Option<[[f64; 3]; 2]> {
+        self.kept_box
+    }
+
+    /// Whether a 3D box `[lo, hi]` is strictly disjoint from `kept_box` by more
+    /// than `pad` on at least one axis.
+    pub fn box_disjoint_from_kept(&self, lo: [f64; 3], hi: [f64; 3], pad: f64) -> bool {
+        let Some([klo, khi]) = self.kept_box else {
+            return false;
+        };
+        (0..3).any(|k| hi[k] + pad < klo[k] || khi[k] + pad < lo[k])
+    }
+
+    /// Whether a 3D point `p` is strictly outside `kept_box` padded by `pad`.
+    pub fn point_outside_kept(&self, p: [f64; 3], pad: f64) -> bool {
+        let Some([klo, khi]) = self.kept_box else {
+            return false;
+        };
+        (0..3).any(|k| p[k] + pad < klo[k] || p[k] - pad > khi[k])
     }
 
     /// The number of pruned faces.
@@ -160,10 +194,14 @@ pub fn compute(f: &BoolFn, leaves: &[LeafSolid]) -> Option<RoiMask> {
         return None;
     }
     let mut false_leaf = BTreeMap::new();
+    let mut pruned_set = HashSet::new();
+    let mut kept_box: Option<[[f64; 3]; 2]> = None;
+    let mut all_kept_boxed = true;
     for (index, leaf) in leaves.iter().enumerate() {
         let boundary = leaf.boundary();
         for face in 0..boundary.faces().len() {
             let Some(bounds) = boundary.face_bbox(face) else {
+                all_kept_boxed = false;
                 continue;
             };
             // An implied leaf other than the owner whose box the face
@@ -172,11 +210,37 @@ pub fn compute(f: &BoolFn, leaves: &[LeafSolid]) -> Option<RoiMask> {
                 .iter()
                 .find(|(other, other_box)| *other != index && apart(bounds, *other_box))
             {
-                false_leaf.insert((index, face as u32), outside);
+                let key = (index, face as u32);
+                false_leaf.insert(key, outside);
+                pruned_set.insert(key);
+            } else {
+                kept_box = Some(match kept_box {
+                    None => bounds,
+                    Some([a, b]) => [
+                        [
+                            a[0].min(bounds[0][0]),
+                            a[1].min(bounds[0][1]),
+                            a[2].min(bounds[0][2]),
+                        ],
+                        [
+                            b[0].max(bounds[1][0]),
+                            b[1].max(bounds[1][1]),
+                            b[2].max(bounds[1][2]),
+                        ],
+                    ],
+                });
             }
         }
     }
-    (!false_leaf.is_empty()).then_some(RoiMask { false_leaf })
+    if !all_kept_boxed {
+        kept_box = None;
+    }
+    (!false_leaf.is_empty()).then(|| RoiMask {
+        id: NEXT_ROI_ID.fetch_add(1, Ordering::Relaxed),
+        false_leaf,
+        pruned_set,
+        kept_box,
+    })
 }
 
 thread_local! {
@@ -202,6 +266,11 @@ pub fn with_mask<R>(mask: Option<Arc<RoiMask>>, f: impl FnOnce() -> R) -> R {
 /// The mask in force on this thread.
 pub fn current() -> Option<Arc<RoiMask>> {
     CURRENT.with(|slot| slot.borrow().clone())
+}
+
+/// Identifier of the active mask on this thread (`0` when no mask is active).
+pub fn current_id() -> u64 {
+    CURRENT.with(|slot| slot.borrow().as_ref().map_or(0, |m| m.id()))
 }
 
 /// The faces a mask prunes, for reporting.
