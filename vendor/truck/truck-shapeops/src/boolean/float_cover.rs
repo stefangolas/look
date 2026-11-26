@@ -4452,6 +4452,9 @@ fn trace_face_arcs(
             None => sections.push((name, spent)),
         }
     };
+    // (comparisons, sum of La x Lb over both charts, comparisons within
+    // the bound) of the coincident-seed retrace check.
+    let retrace_cost: std::cell::Cell<(u64, u64, u64)> = std::cell::Cell::new((0, 0, 0));
     let mut fresh_exit_ids: BTreeSet<u64> = BTreeSet::new();
     for (ordinal, arc) in trace_arcs.iter().enumerate() {
         arc_tick("checks");
@@ -4594,6 +4597,14 @@ fn trace_face_arcs(
                     let traced = super::diag::number("LOOK_RETRACE_TRACE", ordinal as u64);
                     let either = std::env::var_os("LOOK_NO_RETRACE_EITHER").is_none();
                     if either && !traced {
+                        if main_timing {
+                            let mut cost = retrace_cost.get();
+                            cost.0 += 1;
+                            cost.1 += (arc.left_points.len() * anchored.left_points.len()
+                                + arc.right_points.len() * anchored.right_points.len())
+                                as u64;
+                            retrace_cost.set(cost);
+                        }
                         // One chart within the bound decides; a side above it
                         // cannot be the minimum, so it stops early.
                         let left = chord_ratio_up_to(
@@ -4606,6 +4617,11 @@ fn trace_face_arcs(
                             &anchored.right_points,
                             INTERIOR_RETRACE_RATIO,
                         )?;
+                        if main_timing && (left.is_ok() || right.is_ok()) {
+                            let mut cost = retrace_cost.get();
+                            cost.2 += 1;
+                            retrace_cost.set(cost);
+                        }
                         return match (left, right) {
                             (Ok(left), Ok(right)) => Some(left.min(right)),
                             (Ok(one), Err(())) | (Err(()), Ok(one)) => Some(one),
@@ -5411,6 +5427,14 @@ fn trace_face_arcs(
     arc_tick("after_loop");
     for (name, spent) in arc_sections.borrow().iter() {
         eprintln!("PASSTIME arcs:{name} {spent:.1} ms");
+    }
+    if main_timing {
+        let (comparisons, products, within) = retrace_cost.get();
+        eprintln!(
+            "RETRACECOST arcs={} comparisons={comparisons} la_x_lb={products} within_bound={within} kept_keys={}",
+            trace_arcs.len(),
+            kept_by_endpoints.len()
+        );
     }
     main_lap("trace_arcs");
     let complete_chord_sides = std::env::var_os("LOOK_NO_CHORD_SIDE_COMPLETE").is_none();

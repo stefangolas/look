@@ -97,6 +97,20 @@ pub(crate) fn component_seed(
         // outer skin's sample was 21.7 mm inside the outer surface and so
         // 7.9 mm inside the 14 mm inset skin -> the outer skin dropped (R6).
         let inradius = fragment_inradius(geometry, sample).unwrap_or(0.0); // H-3: missing inradius sorts last
+        candidates.push((inradius, fragment, sample));
+    }
+    candidates.sort_by(|left, right| right.0.total_cmp(&left.0).then(left.1.cmp(&right.1)));
+
+    // The order is by the polygon sample's inradius, so only the fragments
+    // tried need their sample moved onto the surface.
+    for (rejected, (inradius, fragment, sample)) in candidates
+        .into_iter()
+        .take(MAX_FLOAT_SEED_TRIALS)
+        .enumerate()
+    {
+        let Some(geometry) = fragments.get(fragment).and_then(|item| item.geometry()) else {
+            continue;
+        };
         let sample = if on_surface {
             match owner_leaf.and_then(|leaf| on_surface_sample(leaf, geometry, sample, inradius)) {
                 Some(projected) => projected,
@@ -108,15 +122,6 @@ pub(crate) fn component_seed(
         } else {
             sample
         };
-        candidates.push((inradius, fragment, sample));
-    }
-    candidates.sort_by(|left, right| right.0.total_cmp(&left.0).then(left.1.cmp(&right.1)));
-
-    for (rejected, (_, fragment, sample)) in candidates
-        .into_iter()
-        .take(MAX_FLOAT_SEED_TRIALS)
-        .enumerate()
-    {
         witness::event("r4.float_seed", "attempts"); // @witness(r4.float_seed)
         let (answer, rays) = point_in_solid(sample, other);
         let all_axes = rays.iter().all(Option::is_some);

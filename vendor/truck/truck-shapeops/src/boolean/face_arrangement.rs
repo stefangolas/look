@@ -2144,6 +2144,185 @@ fn boxes_meet(left: [f64; 4], right: [f64; 4]) -> bool {
 /// whose boxes meet: the pairs the all-pairs loop visits, in the same order,
 /// less the pairs that cannot intersect.
 fn overlapping_pairs(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
+    let finite = boxes.iter().flatten().all(|value| value.is_finite());
+    if boxes.len() >= 256 && finite {
+        overlapping_pairs_grid(boxes)
+    } else {
+        overlapping_pairs_sweep(boxes)
+    }
+}
+
+/// [`overlapping_pairs_sweep`]'s result through a grid: the sweep visits,
+/// for each box in sweep order, the later boxes until the first one that
+/// starts beyond its end plus the pair's pad, and keeps those that meet.
+/// That stop is found exactly (the pad lies between the box's own pad and
+/// the largest pad, so only boxes starting in that sliver need the pair's
+/// pad), and the grid lists the boxes that can meet. Finite boxes only.
+fn overlapping_pairs_grid(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
+    let n = boxes.len();
+    let extent = |lo: usize, hi: usize| -> f64 {
+        boxes
+            .iter()
+            .map(|b| b[hi] - b[lo])
+            .filter(|d| d.is_finite())
+            .sum()
+    };
+    let (lo, hi) = if extent(2, 3) < extent(0, 1) {
+        (2, 3)
+    } else {
+        (0, 1)
+    };
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&left, &right| boxes[left][lo].total_cmp(&boxes[right][lo]));
+    let mut position = vec![0usize; n];
+    for (at, &index) in order.iter().enumerate() {
+        position[index] = at;
+    }
+    let reach: Vec<f64> = boxes
+        .iter()
+        .map(|b| {
+            b.iter()
+                .filter(|value| value.is_finite())
+                .fold(0.0_f64, |acc, value| acc.max(value.abs()))
+        })
+        .collect();
+    let largest = reach.iter().fold(0.0_f64, |acc, value| acc.max(*value));
+    let pad_of = |left: usize, right: usize| BOX_PAD * (1.0 + reach[left].max(reach[right]));
+    let starts: Vec<f64> = order.iter().map(|&index| boxes[index][lo]).collect();
+    // Where the sweep stops for each box (a position in `order`).
+    let stop: Vec<usize> = order
+        .iter()
+        .enumerate()
+        .map(|(at, &index)| {
+            let end = boxes[index][hi];
+            let (low_pad, high_pad) = (
+                BOX_PAD * (1.0 + reach[index]),
+                BOX_PAD * (1.0 + reach[index].max(largest)),
+            );
+            let after =
+                |limit: f64| at + 1 + starts[at + 1..].partition_point(|start| *start <= limit);
+            let (first, last) = (after(end + low_pad), after(end + high_pad));
+            (first..last)
+                .find(|&next| starts[next] > end + pad_of(index, order[next]))
+                .unwrap_or(last)
+        })
+        .collect();
+    // A grid over the boxes; a query box grown by the largest pad finds
+    // every box that can meet it.
+    let mut origin = [f64::INFINITY; 2];
+    let mut far = [f64::NEG_INFINITY; 2];
+    let mut sides: Vec<f64> = Vec::with_capacity(n);
+    for b in boxes {
+        origin = [origin[0].min(b[0]), origin[1].min(b[2])];
+        far = [far[0].max(b[1]), far[1].max(b[3])];
+        sides.push((b[1] - b[0]).max(b[3] - b[2]));
+    }
+    sides.sort_by(f64::total_cmp);
+    let span = (far[0] - origin[0]).max(far[1] - origin[1]);
+    let grow = BOX_PAD * (1.0 + largest);
+    // Cells far wider than any pad, and queries one cell wider on each side,
+    // so rounding in the grown bounds can never hide a box that meets.
+    let cell = sides[n / 2]
+        .max(span / (n as f64).sqrt())
+        .max(4.0 * grow)
+        .max(f64::MIN_POSITIVE);
+    let key = |x: f64, axis: usize| ((x - origin[axis]) / cell).floor() as i64;
+    let cells_of = |b: [f64; 4], pad: f64| {
+        (
+            key(b[0] - pad, 0),
+            key(b[1] + pad, 0),
+            key(b[2] - pad, 1),
+            key(b[3] + pad, 1),
+        )
+    };
+    const MOST_CELLS: i64 = 64;
+    let count = |(x0, x1, y0, y1): (i64, i64, i64, i64)| {
+        (x1.saturating_sub(x0).saturating_add(1))
+            .saturating_mul(y1.saturating_sub(y0).saturating_add(1))
+    };
+    let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut always: Vec<usize> = Vec::new();
+    for (index, b) in boxes.iter().enumerate() {
+        let range = cells_of(*b, 0.0);
+        if count(range) > MOST_CELLS {
+            always.push(index);
+            continue;
+        }
+        for x in range.0..=range.1 {
+            for y in range.2..=range.3 {
+                cells.entry((x, y)).or_default().push(index);
+            }
+        }
+    }
+    let mut partners: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut seen = vec![usize::MAX; n];
+    let mut compared = 0u64;
+    for (at, &index) in order.iter().enumerate() {
+        let end_at = stop[at];
+        if end_at <= at + 1 {
+            continue;
+        }
+        let mut consider = |other: usize, partners: &mut Vec<Vec<usize>>| {
+            if seen[other] == index {
+                return;
+            }
+            seen[other] = index;
+            let other_at = position[other];
+            if other_at <= at || other_at >= end_at {
+                return;
+            }
+            compared += 1;
+            let pad = pad_of(index, other);
+            let (left, right) = (boxes[index], boxes[other]);
+            let meet = !(left[1] + pad < right[0]
+                || right[1] + pad < left[0]
+                || left[3] + pad < right[2]
+                || right[3] + pad < left[2]);
+            if meet {
+                let (low, high) = if index < other {
+                    (index, other)
+                } else {
+                    (other, index)
+                };
+                partners[low].push(high);
+            }
+        };
+        let range = cells_of(boxes[index], grow);
+        let range = (
+            range.0.saturating_sub(1),
+            range.1.saturating_add(1),
+            range.2.saturating_sub(1),
+            range.3.saturating_add(1),
+        );
+        if count(range) > MOST_CELLS {
+            // A long box: the sweep's own candidates.
+            for &other in &order[at + 1..end_at] {
+                consider(other, &mut partners);
+            }
+            continue;
+        }
+        for &other in &always {
+            consider(other, &mut partners);
+        }
+        for x in range.0..=range.1 {
+            for y in range.2..=range.3 {
+                for &other in cells.get(&(x, y)).into_iter().flatten() {
+                    consider(other, &mut partners);
+                }
+            }
+        }
+    }
+    for list in &mut partners {
+        list.sort_unstable();
+    }
+    DCEL_SPLIT_NS[6].fetch_add(compared, std::sync::atomic::Ordering::Relaxed);
+    partners
+}
+
+/// The sweep form of [`overlapping_pairs`] (used for small or non-finite
+/// box sets, and as the reference of the grid form).
+fn overlapping_pairs_sweep(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
     // Sweep along the axis the boxes overlap least on (total extent): long
     // segments along x made an x sweep compare every pair they span.
     let extent = |lo: usize, hi: usize| -> f64 {
@@ -3732,6 +3911,45 @@ fn union_area_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_pairs_equal_the_sweep_pairs() {
+        let mut state = 0x1234_5678_9abc_def1u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for case in 0..40 {
+            let n = 1 + (next() * 900.0) as usize;
+            let scale = [1.0, 1.0e3, 1.0e-3, 5.0e6][case % 4];
+            let boxes: Vec<[f64; 4]> = (0..n)
+                .map(|k| {
+                    let (x, y) = (next() * scale, next() * scale);
+                    let (w, h) = match k % 6 {
+                        0 => (next() * scale, 0.0),              // long horizontal
+                        1 => (0.0, next() * scale * 0.5),        // long vertical
+                        2 => (0.0, 0.0),                         // point
+                        3 => (1.0e-10 * scale, 1.0e-10 * scale), // pad-scale
+                        _ => (next() * scale * 0.01, next() * scale * 0.01),
+                    };
+                    // shared starts (ties on the sweep axis) and touching ends
+                    let x = if k % 7 == 0 {
+                        (x * 8.0 / scale).floor() * scale / 8.0
+                    } else {
+                        x
+                    };
+                    [x, x + w, y, y + h]
+                })
+                .collect();
+            assert_eq!(
+                overlapping_pairs_grid(&boxes),
+                overlapping_pairs_sweep(&boxes),
+                "case {case} n={n}"
+            );
+        }
+    }
 
     fn make_arc(index: usize, vertices: Vec<Point2>) -> ArcCertificate {
         ArcCertificate {

@@ -286,6 +286,26 @@ perf13 body serial 289 s. perf14 (measurement) split the two big unknowns:
   outside cells for leaf 5 (fragments 1565/1567 in, 1566 out); finding the
   wrong flip needs a propagation trace, not the fallback's view.
 
+## Batch S6 (S5 committed as 35209c9e; perf15 body serial 264 s)
+
+perf15 counters: `overlapping_pairs` 4.8 s after S5 but 2.4e9 sweep steps
+for 1.15e7 pairs; R4 seeds 16.4 s, all in 188 `choose_seed` searches (the
+5024 disjoint-box seeds cost 7 ms); the retrace check still 29.6 s
+(bounding did not move it, so its cost is comparisons that stay within
+the bound for long stretches - counted now).
+
+- `component_seed` projected EVERY fragment's sample onto the surface
+  before sorting by inradius (which uses the polygon sample) and trying at
+  most 16: only the tried ones are projected now (same order, same seeds).
+- `run_hints`: the model points of an arc side only when an edge passes
+  the three-probe test (the probes are the same evaluations).
+- `overlapping_pairs_grid` (n >= 256, finite boxes): the sweep's stop per
+  box is found exactly (the pair pad lies between the box's own pad and
+  the largest pad, so only boxes starting in that sliver need the pair's
+  pad), and a 2D grid supplies the candidates before the stop. Equal to
+  the sweep on 40 adversarial random sets (test).
+- Counters: RETRACECOST (comparisons, sum La x Lb, within bound), HINTCOST.
+
 ## Batch C: one cover state with maintained indices (after this sweep)
 
 The cover's global state is `BTreeMap<(leaf, face), Vec<FaceArc>>`; most

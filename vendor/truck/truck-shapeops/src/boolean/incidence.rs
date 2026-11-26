@@ -1832,6 +1832,8 @@ pub(super) const SAMPLE_SAG: f64 = 1.0e-3;
 pub(super) mod sample_cost {
     use std::sync::atomic::{AtomicU64, Ordering};
     pub(crate) static CHART_NS: AtomicU64 = AtomicU64::new(0);
+    /// Points projected by `run_hints` on edges that passed the probe test.
+    pub(crate) static HINT_PROJECTIONS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static HINTED_RUNS_NS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static SCANNED_RUNS_NS: AtomicU64 = AtomicU64::new(0);
     pub(crate) static SPLIT_NS: AtomicU64 = AtomicU64::new(0);
@@ -2286,11 +2288,15 @@ pub(super) fn run_hints(incidence: &Incidence, arcs: &[super::float_trace::Trace
             let Some(region) = incidence.region(face) else {
                 continue;
             };
-            let model: Vec<[f64; 3]> = points
-                .iter()
-                .map(|uv| arr(region.surface().subs(uv[0], uv[1])))
-                .collect();
-            let probe = [model[0], model[model.len() / 2], model[model.len() - 1]];
+            // The model points only when an edge passes the probe test; the
+            // probes are the same evaluations.
+            let at = |uv: &[f64; 2]| arr(region.surface().subs(uv[0], uv[1]));
+            let probe = [
+                at(&points[0]),
+                at(&points[points.len() / 2]),
+                at(&points[points.len() - 1]),
+            ];
+            let model: std::cell::OnceCell<Vec<[f64; 3]>> = std::cell::OnceCell::new();
             for (key, _) in region.edges() {
                 let Some(curve) = incidence.edge(*key) else {
                     continue;
@@ -2301,6 +2307,9 @@ pub(super) fn run_hints(incidence: &Incidence, arcs: &[super::float_trace::Trace
                 {
                     continue;
                 }
+                let model = model.get_or_init(|| points.iter().map(at).collect());
+                sample_cost::HINT_PROJECTIONS
+                    .fetch_add(model.len() as u64, std::sync::atomic::Ordering::Relaxed);
                 let list = out.entry((*key, host)).or_default();
                 for (p, uv) in model.iter().zip(host_points.iter()) {
                     let projection = curve.project(*p);
@@ -2313,6 +2322,14 @@ pub(super) fn run_hints(incidence: &Incidence, arcs: &[super::float_trace::Trace
     }
     for list in out.values_mut() {
         list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    if super::diag::on("LOOK_TABLE_TIMING") {
+        eprintln!(
+            "HINTCOST arcs={} runs={} projections={}",
+            arcs.len(),
+            out.len(),
+            sample_cost::HINT_PROJECTIONS.swap(0, std::sync::atomic::Ordering::Relaxed)
+        );
     }
     out
 }
