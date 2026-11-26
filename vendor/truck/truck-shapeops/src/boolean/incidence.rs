@@ -905,19 +905,27 @@ impl FaceRegion {
                     samples.push((uv, arr(self.surface.subs(uv[0], uv[1]))));
                 }
             }
-            let mut max_step = 0.0f64;
-            for i in 0..=N {
-                for j in 0..=N {
-                    let p = samples[i * stride + j].1;
-                    if i < N {
-                        max_step = max_step.max(dist(p, samples[(i + 1) * stride + j].1));
-                    }
-                    if j < N {
-                        max_step = max_step.max(dist(p, samples[i * stride + j + 1].1));
-                    }
+            let mut max_radius = 0.0f64;
+            for i in 0..N {
+                for j in 0..N {
+                    let p00 = samples[i * stride + j].1;
+                    let p01 = samples[i * stride + j + 1].1;
+                    let p10 = samples[(i + 1) * stride + j].1;
+                    let p11 = samples[(i + 1) * stride + j + 1].1;
+                    let mean = [
+                        0.25 * (p00[0] + p01[0] + p10[0] + p11[0]),
+                        0.25 * (p00[1] + p01[1] + p10[1] + p11[1]),
+                        0.25 * (p00[2] + p01[2] + p10[2] + p11[2]),
+                    ];
+                    let c = arr(self
+                        .surface
+                        .subs((i as f64 + 0.5) / N as f64, (j as f64 + 0.5) / N as f64));
+                    let sag = dist(c, mean);
+                    let half_diag = 0.5 * dist(p00, p11).max(dist(p01, p10));
+                    max_radius = max_radius.max(half_diag + 2.0 * sag);
                 }
             }
-            (samples, max_step)
+            (samples, max_radius)
         });
         (samples.as_slice(), *step)
     }
@@ -2316,7 +2324,7 @@ fn edge_samples(
                 hinted
             } else {
                 sample_cost::add(&sample_cost::UV_FALLBACK, 1);
-                let (chart, max_step) = self.hosts[host].chart_samples_with_step();
+                let (chart, max_radius) = self.hosts[host].chart_samples_with_step();
                 let mut best_uv = None;
                 let mut best_d2 = f64::INFINITY;
                 for &(uv_sample, q) in chart {
@@ -2329,7 +2337,7 @@ fn edge_samples(
                         best_uv = Some(uv_sample);
                     }
                 }
-                let cutoff = 4.0 * max_step + band;
+                let cutoff = 1.5 * max_radius + band + 1.0e-6;
                 if surface.is_single_span_fast() && best_d2 > cutoff * cutoff {
                     None
                 } else {
@@ -2381,13 +2389,56 @@ fn edge_samples(
                         return Vec::new();
                     }
                     // On an affine-planar host, u(t) and v(t) are linear in t:
-                    // if both endpoints of the plane-slab interval land on the
-                    // host, the entire segment [t_lo, t_hi] is on the host.
-                    if surface.is_planar_fast()
-                        && self.host_uv_from(host, t_lo, None).is_some()
-                        && self.host_uv_from(host, t_hi, None).is_some()
-                    {
-                        return vec![(t_lo, t_hi)];
+                    // clip [t_lo, t_hi] against the padded UV box [0, 1]^2 in
+                    // O(1) via Liang-Barsky.
+                    if surface.is_planar_fast() {
+                        use truck_geometry::prelude::SearchNearestParameter;
+                        let pa = self.curve.eval(t_lo);
+                        let pb = self.curve.eval(t_hi);
+                        if let (Some((u0, v0)), Some((u1, v1))) = (
+                            surface.search_nearest_parameter(
+                                Point3::new(pa[0], pa[1], pa[2]),
+                                None,
+                                1,
+                            ),
+                            surface.search_nearest_parameter(
+                                Point3::new(pb[0], pb[1], pb[2]),
+                                None,
+                                1,
+                            ),
+                        ) {
+                            let clip1d =
+                                |x0: f64, x1: f64, lo_b: f64, hi_b: f64, s_lo: f64, s_hi: f64| {
+                                    let dx = x1 - x0;
+                                    if dx.abs() <= 1.0e-30 {
+                                        if x0 < lo_b || x0 > hi_b {
+                                            return None;
+                                        }
+                                        return Some((s_lo, s_hi));
+                                    }
+                                    let a = (lo_b - x0) / dx;
+                                    let b = (hi_b - x0) / dx;
+                                    let n_lo = s_lo.max(a.min(b));
+                                    let n_hi = s_hi.min(a.max(b));
+                                    (n_lo <= n_hi).then_some((n_lo, n_hi))
+                                };
+                            let eps = 1.0e-9;
+                            let clipped = clip1d(u0, u1, -eps, 1.0 + eps, 0.0, 1.0)
+                                .and_then(|(s0, s1)| clip1d(v0, v1, -eps, 1.0 + eps, s0, s1));
+                            let Some((s0, s1)) = clipped else {
+                                return Vec::new();
+                            };
+                            let c = t_lo + s0 * (t_hi - t_lo);
+                            let d = t_lo + s1 * (t_hi - t_lo);
+                            if dist(self.curve.eval(c), self.curve.eval(d)) <= band {
+                                return Vec::new();
+                            }
+                            if self.host_uv_from(host, c, None).is_some()
+                                && self.host_uv_from(host, d, None).is_some()
+                            {
+                                return vec![(c, d)];
+                            }
+                        }
                     }
                 }
             }
@@ -2555,7 +2606,8 @@ fn edge_samples(
                 return false;
             }
             if curve.is_straight() {
-                if let Some((orig, norm, _)) = hosts[host].surface().plane() {
+                let surface = hosts[host].surface();
+                if let Some((orig, norm, _)) = surface.plane() {
                     let m = pad + STRAIGHT_ROUNDING * curve.scale;
                     let da = (curve.lo_point[0] - orig[0]) * norm[0]
                         + (curve.lo_point[1] - orig[1]) * norm[1]
@@ -2564,6 +2616,17 @@ fn edge_samples(
                         + (curve.hi_point[1] - orig[1]) * norm[1]
                         + (curve.hi_point[2] - orig[2]) * norm[2];
                     if (da > m && db > m) || (da < -m && db < -m) {
+                        return false;
+                    }
+                    // An affine-planar host has zero UV chart bow: for a straight
+                    // edge lying within 0.25 * SAMPLE_SAG of the plane, the UV
+                    // midpoint maps to the exact 3D chord midpoint (within
+                    // 0.25 * SAMPLE_SAG << SAMPLE_SAG), so this host can never
+                    // trigger a bisection in `bad()`.
+                    if surface.is_planar_fast()
+                        && da.abs() <= 0.25 * SAMPLE_SAG
+                        && db.abs() <= 0.25 * SAMPLE_SAG
+                    {
                         return false;
                     }
                 }

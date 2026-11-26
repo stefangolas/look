@@ -142,41 +142,39 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // is not partnerless: crossing it flips every leaf of the set (T3 below
     // reads `also_flips`). Hypercar body: the end-station rim curve lies on
     // leaves 0 and 1 (coplanar caps) and is traced on leaf 14 against both.
-    let also_cells: BTreeSet<(u64, u64)> = if crate::boolean::diag::on("LOOK_NO_PARTNER_SET_CHECK")
-    {
-        BTreeSet::new()
-    } else {
-        fragments
-            .fragments()
-            .iter()
-            .filter_map(|fragment| fragment.geometry())
-            .flat_map(|geometry| {
-                geometry
-                    .edges()
-                    .into_iter()
-                    .zip(
-                        geometry
-                            .edge_also()
-                            .iter()
-                            .copied()
-                            .chain(std::iter::repeat(0)),
-                    )
-                    .filter(|(_, mask)| *mask != 0)
-                    .map(|((a, b), _)| (a.min(b), a.max(b)))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    };
+    let mut also_cells: std::collections::HashSet<(u64, u64)> =
+        if crate::boolean::diag::on("LOOK_NO_PARTNER_SET_CHECK") {
+            std::collections::HashSet::new()
+        } else {
+            let mut set = std::collections::HashSet::new();
+            for fragment in fragments.fragments() {
+                let Some(geometry) = fragment.geometry() else {
+                    continue;
+                };
+                let also = geometry.edge_also();
+                if also.is_empty() {
+                    continue;
+                }
+                for ((a, b), mask) in geometry.edges().into_iter().zip(also.iter().copied()) {
+                    if mask != 0 {
+                        set.insert((a.min(b), a.max(b)));
+                    }
+                }
+            }
+            set
+        };
     // Two sides of one trace cell naming different partners (two coincident
     // traces against leaves that share a surface there, merged into one
     // cell): crossing it crosses both, a partner set (audit 2026-11-22 #5;
     // hypercar glazing 2:354, partners 3 and 4). `merge_partners` keeps
     // `None` for the single partner; the set is carried as `also`.
-    let disagreeing: BTreeMap<(usize, u64, u64), u128> =
+    let disagreeing: std::collections::HashMap<(usize, u64, u64), u128> =
         if crate::boolean::diag::on("LOOK_NO_PARTNER_DISAGREE_SET") {
-            BTreeMap::new()
+            std::collections::HashMap::new()
         } else {
-            let mut seen: BTreeMap<(usize, u64, u64), BTreeSet<usize>> = BTreeMap::new();
+            // (first_partner, mask_of_seen_partners_below_128, multi_flag)
+            let mut seen: std::collections::HashMap<(usize, u64, u64), (usize, u128, bool)> =
+                std::collections::HashMap::with_capacity(fragments.len() * 2);
             for fragment in fragments.fragments() {
                 let Some(geometry) = fragment.geometry() else {
                     continue;
@@ -188,27 +186,27 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     .zip(geometry.edge_partners().iter().copied())
                 {
                     if let Some(partner) = partner {
+                        let bit = if partner < 128 { 1u128 << partner } else { 0 };
                         seen.entry((owner, a.min(b), a.max(b)))
-                            .or_default()
-                            .insert(partner);
+                            .and_modify(|e| {
+                                if e.0 != partner {
+                                    e.2 = true;
+                                }
+                                e.1 |= bit;
+                            })
+                            .or_insert((partner, bit, false));
                     }
                 }
             }
-            seen.into_iter()
-                .filter(|(_, partners)| partners.len() > 1)
-                .map(|(key, partners)| {
-                    let mask = partners
-                        .iter()
-                        .filter(|p| **p < 128)
-                        .fold(0u128, |m, p| m | (1u128 << p));
-                    (key, mask)
-                })
-                .collect()
+            let mut out = std::collections::HashMap::new();
+            for (key, (_, mask, multi)) in seen {
+                if multi {
+                    also_cells.insert((key.1, key.2));
+                    out.insert(key, mask);
+                }
+            }
+            out
         };
-    let also_cells: BTreeSet<(u64, u64)> = also_cells
-        .into_iter()
-        .chain(disagreeing.keys().map(|&(_, a, b)| (a, b)))
-        .collect();
     lap("partner_sets");
     let checked: Vec<Vec<GraphEdge>> = adjacency
         .iter()

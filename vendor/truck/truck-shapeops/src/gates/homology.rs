@@ -32,7 +32,6 @@ use truck_base::evidence::{
     Budget, Certificate, Certified, ContradictionWitness, Margin, Method, Modulus, Outcome, Prop,
     PropMap, Refusal, Truth,
 };
-use truck_topology::manifold;
 use truck_topology::shell::ShellCondition;
 use truck_topology::{Edge, EdgeID, Shell, VertexID};
 
@@ -117,12 +116,7 @@ pub struct GateReport {
 /// which is exactly the profile every regularized-boolean output shell has. A
 /// mismatch is a typed refusal, never a warning.
 pub fn chi_homology_gate<P, C, S>(complex: &Shell<P, C, S>) -> Outcome<GateReport> {
-    let diagnosis = manifold::diagnose(complex);
-    if diagnosis.shell_condition != ShellCondition::Closed
-        || !diagnosis.boundary_edges.is_empty()
-        || !diagnosis.irregular_edges.is_empty()
-        || !diagnosis.orientation_conflicts.is_empty()
-    {
+    if !coedge_pairing_valid(complex) {
         return Err(coedge_pairing_refusal());
     }
     let Some(homology) = mod2_homology(complex) else {
@@ -149,6 +143,50 @@ pub fn chi_homology_gate<P, C, S>(complex: &Shell<P, C, S>) -> Outcome<GateRepor
         },
         cert,
     ))
+}
+
+/// Fast coedge pairing audit equivalent to `manifold::diagnose`'s four
+/// hard gate conditions (`ShellCondition::Closed`, empty `boundary_edges`,
+/// empty `irregular_edges`, empty `orientation_conflicts`) without building
+/// unused per-vertex link graphs or re-running `connected_components`.
+fn coedge_pairing_valid<P, C, S>(complex: &Shell<P, C, S>) -> bool {
+    enum UseState {
+        One(usize, bool),
+        TwoValid,
+        Invalid,
+    }
+    let mut uses: HashMap<EdgeID<C>, UseState> = HashMap::new();
+    for (face_ord, face) in complex.face_iter().enumerate() {
+        let face_orientation = face.orientation();
+        for wire in face.absolute_boundaries() {
+            for edge in wire {
+                let effective_direction = edge.orientation() ^ face_orientation;
+                let entry = uses.entry(edge.id());
+                match entry {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(UseState::One(face_ord, effective_direction));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => match *slot.get() {
+                        UseState::One(first_face, first_dir)
+                            if first_face != face_ord && first_dir != effective_direction =>
+                        {
+                            *slot.get_mut() = UseState::TwoValid;
+                        }
+                        UseState::One(_, _) | UseState::TwoValid | UseState::Invalid => {
+                            *slot.get_mut() = UseState::Invalid;
+                        }
+                    },
+                }
+            }
+        }
+    }
+    if !uses
+        .values()
+        .all(|state| matches!(state, UseState::TwoValid))
+    {
+        return false;
+    }
+    complex.shell_condition() == ShellCondition::Closed
 }
 
 /// Computes χ and the Z₂ Betti numbers of one shell's finite complex.

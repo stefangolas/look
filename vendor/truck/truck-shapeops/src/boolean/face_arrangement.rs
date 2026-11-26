@@ -1044,6 +1044,12 @@ pub fn lift_float_leaves(
     let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, face) else {
         return Vec::new();
     };
+    let lifted_vertices: Vec<Option<[f64; 3]>> = certificate
+        .dcel
+        .vertices
+        .iter()
+        .map(|uv| patch.eval(uv[0], uv[1]).ok())
+        .collect();
     let edge_map = dcel_edge_map(&certificate.dcel);
     let boundary_index = RingIndex::new(&certificate.boundary);
     let mut out = Vec::new();
@@ -1068,7 +1074,7 @@ pub fn lift_float_leaves(
                     valid = false;
                     break;
                 };
-                let Ok(point) = patch.eval(uv[0], uv[1]) else {
+                let Some(point) = lifted_vertices.get(vertex).copied().flatten() else {
                     valid = false;
                     break;
                 };
@@ -2211,6 +2217,46 @@ fn overlapping_pairs_grid(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
                 .unwrap_or(last)
         })
         .collect();
+    // If the 1-D sweep window is already small, scan `order[at + 1..stop[at]]`
+    // directly without building a 2-D HashMap grid.
+    let sweep_work: usize = stop
+        .iter()
+        .enumerate()
+        .map(|(at, &end_at)| end_at.saturating_sub(at + 1))
+        .sum();
+    if sweep_work <= 16384 || sweep_work <= n * 16 {
+        let mut partners: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut compared = 0u64;
+        for (at, &index) in order.iter().enumerate() {
+            let end_at = stop[at];
+            if end_at <= at + 1 {
+                continue;
+            }
+            let left = boxes[index];
+            for &other in &order[at + 1..end_at] {
+                compared += 1;
+                let pad = pad_of(index, other);
+                let right = boxes[other];
+                let meet = !(left[1] + pad < right[0]
+                    || right[1] + pad < left[0]
+                    || left[3] + pad < right[2]
+                    || right[3] + pad < left[2]);
+                if meet {
+                    let (low, high) = if index < other {
+                        (index, other)
+                    } else {
+                        (other, index)
+                    };
+                    partners[low].push(high);
+                }
+            }
+        }
+        for list in &mut partners {
+            list.sort_unstable();
+        }
+        DCEL_SPLIT_NS[6].fetch_add(compared, std::sync::atomic::Ordering::Relaxed);
+        return partners;
+    }
     // A grid over the boxes; a query box grown by the largest pad finds
     // every box that can meet it.
     let mut origin = [f64::INFINITY; 2];
@@ -2265,6 +2311,29 @@ fn overlapping_pairs_grid(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
     for (at, &index) in order.iter().enumerate() {
         let end_at = stop[at];
         if end_at <= at + 1 {
+            continue;
+        }
+        // When the 1-D sweep window has <= 24 candidates, scanning it directly
+        // avoids >= 9 HashMap cell lookups and deduplication overhead.
+        if end_at - (at + 1) <= 24 {
+            let left = boxes[index];
+            for &other in &order[at + 1..end_at] {
+                compared += 1;
+                let pad = pad_of(index, other);
+                let right = boxes[other];
+                let meet = !(left[1] + pad < right[0]
+                    || right[1] + pad < left[0]
+                    || left[3] + pad < right[2]
+                    || right[3] + pad < left[2]);
+                if meet {
+                    let (low, high) = if index < other {
+                        (index, other)
+                    } else {
+                        (other, index)
+                    };
+                    partners[low].push(high);
+                }
+            }
             continue;
         }
         let mut consider = |other: usize, partners: &mut Vec<Vec<usize>>| {

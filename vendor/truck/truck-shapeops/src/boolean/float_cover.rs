@@ -7531,31 +7531,56 @@ fn polyline_gap_uv_within(points: &[[f64; 2]], other: &[[f64; 2]], max_gap: f64)
         }
     }
     let max_gap2 = max_gap * max_gap;
-    let point_ok = |point: [f64; 2]| -> bool {
-        for pair in other.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            let min_u = a[0].min(b[0]) - max_gap;
-            let max_u = a[0].max(b[0]) + max_gap;
-            if point[0] < min_u || point[0] > max_u {
-                continue;
+    let seg_count = other.len() - 1;
+    let seg_ok = |point: [f64; 2], s: usize| -> bool {
+        let a = other[s];
+        let b = other[s + 1];
+        let min_u = a[0].min(b[0]) - max_gap;
+        let max_u = a[0].max(b[0]) + max_gap;
+        if point[0] < min_u || point[0] > max_u {
+            return false;
+        }
+        let min_v = a[1].min(b[1]) - max_gap;
+        let max_v = a[1].max(b[1]) + max_gap;
+        if point[1] < min_v || point[1] > max_v {
+            return false;
+        }
+        point_segment_gap_uv_sq(point, a, b) <= max_gap2
+    };
+    let point_ok = |point: [f64; 2], last_seg: &mut usize| -> bool {
+        let cur = *last_seg;
+        if seg_ok(point, cur) {
+            return true;
+        }
+        let max_d = cur.max(seg_count - 1 - cur);
+        for d in 1..=max_d {
+            if cur + d < seg_count && seg_ok(point, cur + d) {
+                *last_seg = cur + d;
+                return true;
             }
-            let min_v = a[1].min(b[1]) - max_gap;
-            let max_v = a[1].max(b[1]) + max_gap;
-            if point[1] < min_v || point[1] > max_v {
-                continue;
-            }
-            if point_segment_gap_uv_sq(point, a, b) <= max_gap2 {
+            if d <= cur && seg_ok(point, cur - d) {
+                *last_seg = cur - d;
                 return true;
             }
         }
         false
     };
     let mid = points.len() / 2;
-    if !point_ok(points[mid]) {
+    let mut mid_seg = 0usize;
+    if !point_ok(points[mid], &mut mid_seg) {
         return false;
     }
-    for (idx, &point) in points.iter().enumerate() {
-        if idx != mid && !point_ok(point) {
+    // Walk outward from `mid` so `last_seg` tracks adjacent segments in O(1)
+    // along both forward and reversed coincident runs.
+    let mut seg = mid_seg;
+    for &point in &points[mid + 1..] {
+        if !point_ok(point, &mut seg) {
+            return false;
+        }
+    }
+    seg = mid_seg;
+    for &point in points[..mid].iter().rev() {
+        if !point_ok(point, &mut seg) {
             return false;
         }
     }
@@ -7570,6 +7595,7 @@ fn drop_coincident_runs_with(
     let mut hit_stamp: Vec<u32> = Vec::new();
     let mut hit_count: Vec<u32> = Vec::new();
     let mut candidates: Vec<usize> = Vec::new();
+    let mut shared: Vec<usize> = Vec::new();
     let mut stamp: u32 = 0;
     for arcs in out.values_mut() {
         // id -> the earlier arcs carrying it (each once). A cut only removes
@@ -7579,9 +7605,26 @@ fn drop_coincident_runs_with(
         // of its ids (fewer leave no run to compare).
         let mut carriers: std::collections::HashMap<u64, Vec<usize>> =
             std::collections::HashMap::new();
+        let mut first_pos_maps: Vec<Option<std::collections::HashMap<u64, usize>>> =
+            Vec::with_capacity(arcs.len());
         let admit = |carriers: &mut std::collections::HashMap<u64, Vec<usize>>,
+                     first_pos_maps: &mut Vec<Option<std::collections::HashMap<u64, usize>>>,
                      arc: &FaceArc,
                      position: usize| {
+            let map = if arc.ids.len() > 16 {
+                let mut m = std::collections::HashMap::with_capacity(arc.ids.len());
+                for (pos, id) in arc.ids.iter().enumerate() {
+                    m.entry(*id).or_insert(pos);
+                }
+                Some(m)
+            } else {
+                None
+            };
+            if position < first_pos_maps.len() {
+                first_pos_maps[position] = map;
+            } else {
+                first_pos_maps.push(map);
+            }
             for id in &arc.ids {
                 let list = carriers.entry(*id).or_default();
                 if list.last() != Some(&position) {
@@ -7590,7 +7633,7 @@ fn drop_coincident_runs_with(
             }
         };
         if let Some(first) = arcs.first() {
-            admit(&mut carriers, first, 0);
+            admit(&mut carriers, &mut first_pos_maps, first, 0);
         }
         let mut index = 1;
         while index < arcs.len() {
@@ -7628,18 +7671,9 @@ fn drop_coincident_runs_with(
                 };
             'earlier: for &earlier in &candidates {
                 let (a, b) = (&arcs[earlier], &arcs[index]);
-                let first_in_a_map: Option<std::collections::HashMap<u64, usize>> =
-                    if a.ids.len() > 16 {
-                        let mut m = std::collections::HashMap::with_capacity(a.ids.len());
-                        for (position, id) in a.ids.iter().enumerate() {
-                            m.entry(*id).or_insert(position);
-                        }
-                        Some(m)
-                    } else {
-                        None
-                    };
+                let first_in_a_map = first_pos_maps[earlier].as_ref();
                 let pos_in_a = |id: u64| -> Option<usize> {
-                    match &first_in_a_map {
+                    match first_in_a_map {
                         Some(m) => m.get(&id).copied(),
                         None => a.ids.iter().position(|&x| x == id),
                     }
@@ -7650,9 +7684,12 @@ fn drop_coincident_runs_with(
                         None => b.ids.contains(&id),
                     }
                 };
-                let shared: Vec<usize> = (0..b.ids.len())
-                    .filter(|&position| pos_in_a(b.ids[position]).is_some())
-                    .collect();
+                shared.clear();
+                for (position, &id) in b.ids.iter().enumerate() {
+                    if pos_in_a(id).is_some() {
+                        shared.push(position);
+                    }
+                }
                 for pair in shared.windows(2) {
                     let (from_b, to_b) = (pair[0], pair[1]);
                     let (Some(from_a), Some(to_a)) =
@@ -7740,7 +7777,7 @@ fn drop_coincident_runs_with(
                 // Re-examine the pieces at `index` against every earlier arc.
                 continue;
             }
-            admit(&mut carriers, &arcs[index], index);
+            admit(&mut carriers, &mut first_pos_maps, &arcs[index], index);
             index += 1;
         }
     }
