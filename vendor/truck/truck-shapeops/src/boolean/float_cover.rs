@@ -3550,6 +3550,23 @@ fn chord_ratio_up_to(
     }) {
         return None;
     }
+    let finite = candidate
+        .iter()
+        .chain(anchored.iter())
+        .all(|p| p[0].is_finite() && p[1].is_finite());
+    if anchored.len() > 64 && finite {
+        return Some(chunked_chord_ratio_up_to(candidate, anchored, bound));
+    }
+    scan_chord_ratio_up_to(candidate, anchored, bound)
+}
+
+/// The scan form of [`chord_ratio_up_to`] (every anchored segment for every
+/// point; the reference of the chunked form).
+fn scan_chord_ratio_up_to(
+    candidate: &[[f64; 2]],
+    anchored: &[[f64; 2]],
+    bound: f64,
+) -> Option<Result<f64, ()>> {
     let mut largest: f64 = 0.0; // H-3: initial largest ratio
     for point in candidate {
         let mut best: Option<(f64, f64)> = None;
@@ -3579,6 +3596,89 @@ fn chord_ratio_up_to(
         }
     }
     Some(Ok(largest))
+}
+
+/// [`chord_ratio_up_to`] for a long anchored polyline with finite points and
+/// at least one segment of positive length: each point's nearest segment is
+/// the first (lowest index) of least distance, as the scan finds it,
+/// searched by chunks of segments in order of their box's distance. A chunk
+/// is passed over only when its box is farther than the best distance by
+/// 1e-9 x (1 + the coordinate scale), far beyond the rounding of either
+/// distance, so it holds no segment the scan would pick.
+fn chunked_chord_ratio_up_to(
+    candidate: &[[f64; 2]],
+    anchored: &[[f64; 2]],
+    bound: f64,
+) -> Result<f64, ()> {
+    const CHUNK: usize = 32;
+    let scale = candidate
+        .iter()
+        .chain(anchored.iter())
+        .fold(0.0_f64, |acc, p| acc.max(p[0].abs()).max(p[1].abs()));
+    let margin = 1.0e-9 * (1.0 + scale);
+    let segments = anchored.len() - 1;
+    let chunks: Vec<(usize, usize, [f64; 4])> = (0..segments)
+        .step_by(CHUNK)
+        .map(|start| {
+            let end = (start + CHUNK).min(segments);
+            let mut b = [
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            ];
+            for p in &anchored[start..=end] {
+                b = [
+                    b[0].min(p[0]),
+                    b[1].max(p[0]),
+                    b[2].min(p[1]),
+                    b[3].max(p[1]),
+                ];
+            }
+            (start, end, b)
+        })
+        .collect();
+    let mut order: Vec<(f64, usize)> = Vec::with_capacity(chunks.len());
+    let mut largest: f64 = 0.0; // H-3: initial largest ratio
+    for point in candidate {
+        order.clear();
+        for (index, (_, _, b)) in chunks.iter().enumerate() {
+            let dx = (b[0] - point[0]).max(point[0] - b[1]).max(0.0);
+            let dy = (b[2] - point[1]).max(point[1] - b[3]).max(0.0);
+            order.push(((dx * dx + dy * dy).sqrt(), index));
+        }
+        order.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
+        // (distance, segment index, length): the least distance, then the
+        // lowest index - the scan's strict `<` keeps the first.
+        let mut best: (f64, usize, f64) = (f64::INFINITY, usize::MAX, 0.0);
+        for &(bound_distance, chunk) in &order {
+            if best.1 != usize::MAX && bound_distance > best.0 + margin {
+                break;
+            }
+            let (start, end, _) = chunks[chunk];
+            for index in start..end {
+                let (a, b) = (anchored[index], anchored[index + 1]);
+                let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+                if length <= 0.0 {
+                    continue;
+                }
+                let t = (((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1]))
+                    / (length * length))
+                    .clamp(0.0, 1.0);
+                let dx = point[0] - a[0] - t * (b[0] - a[0]);
+                let dy = point[1] - a[1] - t * (b[1] - a[1]);
+                let distance = (dx * dx + dy * dy).sqrt();
+                if distance < best.0 || (distance == best.0 && index < best.1) {
+                    best = (distance, index, length);
+                }
+            }
+        }
+        largest = largest.max(best.0 / best.2);
+        if largest > bound {
+            return Err(());
+        }
+    }
+    Ok(largest)
 }
 
 /// The authored loop segment of `face` a uv point lies on (within 1e-9 in
@@ -3940,16 +4040,7 @@ fn invert_on_uv_segment(
     let step = 1.0 / samples as f64;
     let best = super::incidence::first_least_sample(samples, gap);
     let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
-    let phi = 0.5 * (5.0f64.sqrt() - 1.0);
-    for _ in 0..90 {
-        let x1 = hi - phi * (hi - lo);
-        let x2 = lo + phi * (hi - lo);
-        if gap(x1) <= gap(x2) {
-            hi = x2;
-        } else {
-            lo = x1;
-        }
-    }
+    (lo, hi) = super::incidence::golden_section(lo, hi, 90, &gap);
     let t = 0.5 * (lo + hi);
     (gap(t).sqrt() <= 1.0e-6).then(|| at(t))
 }
@@ -6480,16 +6571,7 @@ fn trace_face_arcs(
                     let step = 1.0 / samples as f64;
                     let best = super::incidence::first_least_sample(samples, gap);
                     let (mut lo_t, mut hi_t) = ((best - step).max(0.0), (best + step).min(1.0));
-                    let phi = 0.5 * (5.0f64.sqrt() - 1.0);
-                    for _ in 0..80 {
-                        let x1 = hi_t - phi * (hi_t - lo_t);
-                        let x2 = lo_t + phi * (hi_t - lo_t);
-                        if gap(x1) <= gap(x2) {
-                            hi_t = x2;
-                        } else {
-                            lo_t = x1;
-                        }
-                    }
+                    (lo_t, hi_t) = super::incidence::golden_section(lo_t, hi_t, 80, &gap);
                     Some(at(0.5 * (lo_t + hi_t))).filter(|uv| verified(*uv))
                 } else {
                     None
@@ -6582,16 +6664,8 @@ fn trace_face_arcs(
                                 let best = super::incidence::first_least_sample(samples, gap);
                                 let (mut lo_t, mut hi_t) =
                                     ((best - step).max(0.0), (best + step).min(1.0));
-                                let phi = 0.5 * (5.0f64.sqrt() - 1.0);
-                                for _ in 0..80 {
-                                    let x1 = hi_t - phi * (hi_t - lo_t);
-                                    let x2 = lo_t + phi * (hi_t - lo_t);
-                                    if gap(x1) <= gap(x2) {
-                                        hi_t = x2;
-                                    } else {
-                                        lo_t = x1;
-                                    }
-                                }
+                                (lo_t, hi_t) =
+                                    super::incidence::golden_section(lo_t, hi_t, 80, &gap);
                                 let found =
                                     Some(at(0.5 * (lo_t + hi_t))).filter(|uv| verified(*uv));
                                 super::witness::event_if(
@@ -8141,15 +8215,7 @@ pub(super) fn side_param(
     let step = 1.0 / SAMPLES as f64;
     let best = super::incidence::first_least_sample(SAMPLES, gap);
     let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
-    let phi = 0.5 * (5.0f64.sqrt() - 1.0);
-    for _ in 0..80 {
-        let (x1, x2) = (hi - phi * (hi - lo), lo + phi * (hi - lo));
-        if gap(x1) <= gap(x2) {
-            hi = x2;
-        } else {
-            lo = x1;
-        }
-    }
+    (lo, hi) = super::incidence::golden_section(lo, hi, 80, &gap);
     let t = 0.5 * (lo + hi);
     (t, gap(t).sqrt())
 }
@@ -14203,6 +14269,71 @@ fn gm4_audit_remap(
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunked_chord_ratio_equals_the_scan() {
+        let mut state = 0x51ed_270b_27a4_f1c3u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for case in 0..200 {
+            let m = 65 + (next() * 600.0) as usize;
+            let scale = [1.0, 300.0, 1.0e-3][case % 3];
+            let anchored: Vec<[f64; 2]> = (0..m)
+                .map(|k| {
+                    let t = k as f64 / m as f64;
+                    let wobble = if case % 5 == 0 {
+                        0.0
+                    } else {
+                        (t * 9.0).sin() * 0.2
+                    };
+                    let zig = if case % 7 == 0 && k % 2 == 1 {
+                        0.3
+                    } else {
+                        0.0
+                    };
+                    if case % 11 == 0 && k % 3 == 0 && k > 0 {
+                        // repeated point: a zero-length segment
+                        [scale * (t - 1.0 / m as f64), scale * wobble]
+                    } else {
+                        [scale * t, scale * (wobble + zig)]
+                    }
+                })
+                .collect();
+            let candidate: Vec<[f64; 2]> = match case % 4 {
+                0 => anchored.clone(), // exact duplicate: ties at zero
+                1 => anchored
+                    .iter()
+                    .map(|p| {
+                        [
+                            p[0] + scale * 1.0e-4 * (next() - 0.5),
+                            p[1] + scale * 1.0e-4 * (next() - 0.5),
+                        ]
+                    })
+                    .collect(),
+                2 => (0..40)
+                    .map(|_| [scale * next(), scale * (next() - 0.5)])
+                    .collect(),
+                _ => anchored
+                    .iter()
+                    .rev()
+                    .map(|p| [p[0], p[1] + scale * 0.01])
+                    .collect(),
+            };
+            for bound in [INTERIOR_RETRACE_RATIO, f64::INFINITY, 0.0] {
+                assert_eq!(
+                    chunked_chord_ratio_up_to(&candidate, &anchored, bound).map(f64::to_bits),
+                    scan_chord_ratio_up_to(&candidate, &anchored, bound)
+                        .expect("a positive segment")
+                        .map(f64::to_bits),
+                    "case {case} bound {bound}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn bounded_chord_ratio_decides_and_reports_as_the_full_ratio() {

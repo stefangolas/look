@@ -487,6 +487,38 @@ fn is_chord(curve: impl Fn(f64) -> [f64; 3], lo: [f64; 3], hi: [f64; 3], scale: 
 /// The first of the samples `k / samples` (k = 0..=samples) with the least
 /// `gap` under `total_cmp`, each sample evaluated once: the sample
 /// `min_by(|x, y| gap(x).total_cmp(&gap(y)))` picks, at half the evaluations.
+/// `steps` golden-section steps on `[lo, hi]` toward the least `gap`
+/// (`x1 = hi - phi (hi - lo)`, `x2 = lo + phi (hi - lo)`; keep `[lo, x2]`
+/// when `gap(x1) <= gap(x2)`, else `[x1, hi]`). A probe equal bit for bit to
+/// one of the previous step's two (about a third are) reuses its value: the
+/// same interval as evaluating every probe, with fewer evaluations.
+pub(super) fn golden_section(
+    mut lo: f64,
+    mut hi: f64,
+    steps: usize,
+    gap: &impl Fn(f64) -> f64,
+) -> (f64, f64) {
+    let phi = 0.5 * (5.0f64.sqrt() - 1.0);
+    let mut known: [(u64, f64); 2] = [(f64::NAN.to_bits(), 0.0); 2];
+    let probe = |x: f64, known: &[(u64, f64); 2]| {
+        known
+            .iter()
+            .find(|(bits, _)| *bits == x.to_bits())
+            .map_or_else(|| gap(x), |(_, value)| *value)
+    };
+    for _ in 0..steps {
+        let (x1, x2) = (hi - phi * (hi - lo), lo + phi * (hi - lo));
+        let (g1, g2) = (probe(x1, &known), probe(x2, &known));
+        known = [(x1.to_bits(), g1), (x2.to_bits(), g2)];
+        if g1 <= g2 {
+            hi = x2;
+        } else {
+            lo = x1;
+        }
+    }
+    (lo, hi)
+}
+
 pub(super) fn first_least_sample(samples: usize, gap: impl Fn(f64) -> f64) -> f64 {
     let step = 1.0 / samples as f64;
     let mut best = 0.0;
@@ -516,15 +548,7 @@ pub(super) fn project_on_side(
     let step = 1.0 / SCAN as f64;
     let best = first_least_sample(SCAN, gap2);
     let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
-    let phi = 0.5 * (5.0f64.sqrt() - 1.0);
-    for _ in 0..60 {
-        let (x1, x2) = (hi - phi * (hi - lo), lo + phi * (hi - lo));
-        if gap2(x1) <= gap2(x2) {
-            hi = x2;
-        } else {
-            lo = x1;
-        }
-    }
+    (lo, hi) = golden_section(lo, hi, 60, &gap2);
     let mut t = 0.5 * (lo + hi);
     let mut g = gap2(t);
     // Newton on f(t) = (C - p) . C', C' = Su du + Sv dv,
@@ -5248,6 +5272,45 @@ fn place_on_edge(
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn golden_section_matches_evaluating_every_probe() {
+        let plain = |mut lo: f64, mut hi: f64, steps: usize, gap: &dyn Fn(f64) -> f64| {
+            let phi = 0.5 * (5.0f64.sqrt() - 1.0);
+            for _ in 0..steps {
+                let (x1, x2) = (hi - phi * (hi - lo), lo + phi * (hi - lo));
+                if gap(x1) <= gap(x2) {
+                    hi = x2;
+                } else {
+                    lo = x1;
+                }
+            }
+            (lo, hi)
+        };
+        let mut state = 0x7a3c_9e15_d2b4_6f01u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for case in 0..2000 {
+            let k = (next() * 64.0).floor();
+            let (lo, hi) = (((k - 1.0) / 64.0).max(0.0), ((k + 1.0) / 64.0).min(1.0));
+            let target = next();
+            let wiggle = next() * 40.0;
+            let gap = move |t: f64| match case % 3 {
+                0 => (t - target).powi(2),
+                1 => (t - target).powi(2) + 1.0e-3 * (t * wiggle).sin(),
+                _ => ((t - target) * 1.0e6).round().abs(), // plateaus: ties
+            };
+            for steps in [60usize, 80, 90] {
+                let (a, b) = golden_section(lo, hi, steps, &gap);
+                let (c, d) = plain(lo, hi, steps, &gap);
+                assert_eq!((a.to_bits(), b.to_bits()), (c.to_bits(), d.to_bits()));
+            }
+        }
+    }
 
     #[test]
     fn first_least_sample_picks_the_sample_min_by_picks() {

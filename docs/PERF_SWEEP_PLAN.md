@@ -306,6 +306,25 @@ the bound for long stretches - counted now).
   the sweep on 40 adversarial random sets (test).
 - Counters: RETRACECOST (comparisons, sum La x Lb, within bound), HINTCOST.
 
+## Batch S7 (S6 committed as ba19419a; perf16 body serial 247 s)
+
+perf16 counters: R4 seeds 16.4 -> 0.18 s; the retrace check makes 11,690
+comparisons, 8,819 of them true duplicates (computed in full), sum
+La x Lb = 8.0e9, so the cost is the per-point nearest-segment scan;
+`run_hints` projects 3.3M points (14 s); the pair grid's remaining 4.6 s is
+per-call setup over ~52k arrangements, not comparisons.
+
+- `chunked_chord_ratio_up_to` (anchored > 64 points, finite): chunks of 32
+  segments in order of their box's distance; the scan's pick is the
+  lexicographic least (distance, index); a chunk is passed over only when
+  its box is farther than the best by 1e-9 x (1 + coordinate scale), far
+  above the rounding of either distance. Bitwise equal to the scan on 200
+  cases x 3 bounds (exact duplicates, zero-length segments, zig-zags).
+- `golden_section` helper at all five golden-section loops (projection,
+  float_cover's 80/90-step searches): a probe bitwise equal to one of the
+  previous step's two (35% measured in a float simulation) reuses its
+  value; bitwise the same interval (test, 2000 cases incl. plateaus).
+
 ## Batch C: one cover state with maintained indices (after this sweep)
 
 The cover's global state is `BTreeMap<(leaf, face), Vec<FaceArc>>`; most
