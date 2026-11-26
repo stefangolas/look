@@ -10948,6 +10948,9 @@ fn arc_crossings(out: &BTreeMap<FaceKey2, Vec<FaceArc>>) -> Vec<ArcCrossing> {
                 Some((ordinal, arc, other, uv_box(&arc.points)))
             })
             .collect();
+        let mut b_segs: Vec<(f64, f64, f64, f64, usize, [f64; 2], [f64; 2])> = Vec::new();
+        let mut b_sweep: Vec<(f64, f64, f64, usize)> = Vec::new();
+        let mut b_hits: Vec<usize> = Vec::new();
         for (i, &(oi, ai, fi, bi)) in traced.iter().enumerate() {
             for &(oj, aj, fj, bj) in traced.iter().skip(i + 1) {
                 if fi == fj || fi == face || fj == face || !uv_boxes_meet(bi, bj) {
@@ -10955,6 +10958,35 @@ fn arc_crossings(out: &BTreeMap<FaceKey2, Vec<FaceArc>>) -> Vec<ArcCrossing> {
                 }
                 let mut triple = [face, fi, fj];
                 triple.sort_unstable();
+                b_segs.clear();
+                for (b, pb) in aj.points.windows(2).enumerate() {
+                    let (Some(&q0), Some(&q1)) = (pb.first(), pb.get(1)) else {
+                        continue;
+                    };
+                    let qx0 = q0[0].min(q1[0]);
+                    let qy0 = q0[1].min(q1[1]);
+                    let qx1 = q0[0].max(q1[0]);
+                    let qy1 = q0[1].max(q1[1]);
+                    if qx0 <= bi[2] && bi[0] <= qx1 && qy0 <= bi[3] && bi[1] <= qy1 {
+                        b_segs.push((qx0, qy0, qx1, qy1, b, q0, q1));
+                    }
+                }
+                if b_segs.is_empty() {
+                    continue;
+                }
+                let use_sweep = ai.points.len().saturating_sub(1) * b_segs.len() > 64;
+                if use_sweep {
+                    b_sweep.clear();
+                    for (idx, &(qx0, _, qx1, _, _, _, _)) in b_segs.iter().enumerate() {
+                        b_sweep.push((qx0, qx1, qx1, idx));
+                    }
+                    b_sweep.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.3.cmp(&y.3)));
+                    let mut run_max = f64::NEG_INFINITY;
+                    for entry in &mut b_sweep {
+                        run_max = run_max.max(entry.1);
+                        entry.2 = run_max;
+                    }
+                }
                 let segments_i = ai.points.windows(2).zip(ai.canonical.windows(2));
                 for (a, (pa, ca)) in segments_i.enumerate() {
                     let (Some(&p0), Some(&p1), Some(&c0), Some(&c1)) =
@@ -10962,29 +10994,77 @@ fn arc_crossings(out: &BTreeMap<FaceKey2, Vec<FaceArc>>) -> Vec<ArcCrossing> {
                     else {
                         continue;
                     };
-                    for (b, pb) in aj.points.windows(2).enumerate() {
-                        let (Some(&q0), Some(&q1)) = (pb.first(), pb.get(1)) else {
-                            continue;
-                        };
-                        let Some((t, u)) = segment_crossing(p0, p1, q0, q1) else {
-                            continue;
-                        };
-                        let inside =
-                            |x: f64| x > CROSSING_END_MARGIN && x < 1.0 - CROSSING_END_MARGIN;
-                        if !inside(t) || !inside(u) {
-                            continue;
+                    let px0 = p0[0].min(p1[0]);
+                    let py0 = p0[1].min(p1[1]);
+                    let px1 = p0[0].max(p1[0]);
+                    let py1 = p0[1].max(p1[1]);
+                    if px0 > bj[2] || bj[0] > px1 || py0 > bj[3] || bj[1] > py1 {
+                        continue;
+                    }
+                    if use_sweep {
+                        let hi = b_sweep.partition_point(|e| e.0 <= px1);
+                        b_hits.clear();
+                        for j in (0..hi).rev() {
+                            let (_, qx1, pmax, idx) = b_sweep[j];
+                            if pmax < px0 {
+                                break;
+                            }
+                            if qx1 < px0 {
+                                continue;
+                            }
+                            let (_, qy0, _, qy1, _, _, _) = b_segs[idx];
+                            if py0 <= qy1 && qy0 <= py1 {
+                                b_hits.push(idx);
+                            }
                         }
-                        crossings.push(ArcCrossing {
-                            face,
-                            triple,
-                            arcs: [(oi, a, t), (oj, b, u)],
-                            uv: [p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1])],
-                            model: [
-                                c0[0] + t * (c1[0] - c0[0]),
-                                c0[1] + t * (c1[1] - c0[1]),
-                                c0[2] + t * (c1[2] - c0[2]),
-                            ],
-                        });
+                        b_hits.sort_unstable();
+                        for &idx in &b_hits {
+                            let (_, _, _, _, b, q0, q1) = b_segs[idx];
+                            let Some((t, u)) = segment_crossing(p0, p1, q0, q1) else {
+                                continue;
+                            };
+                            let inside =
+                                |x: f64| x > CROSSING_END_MARGIN && x < 1.0 - CROSSING_END_MARGIN;
+                            if !inside(t) || !inside(u) {
+                                continue;
+                            }
+                            crossings.push(ArcCrossing {
+                                face,
+                                triple,
+                                arcs: [(oi, a, t), (oj, b, u)],
+                                uv: [p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1])],
+                                model: [
+                                    c0[0] + t * (c1[0] - c0[0]),
+                                    c0[1] + t * (c1[1] - c0[1]),
+                                    c0[2] + t * (c1[2] - c0[2]),
+                                ],
+                            });
+                        }
+                    } else {
+                        for &(qx0, qy0, qx1, qy1, b, q0, q1) in &b_segs {
+                            if px0 > qx1 || qx0 > px1 || py0 > qy1 || qy0 > py1 {
+                                continue;
+                            }
+                            let Some((t, u)) = segment_crossing(p0, p1, q0, q1) else {
+                                continue;
+                            };
+                            let inside =
+                                |x: f64| x > CROSSING_END_MARGIN && x < 1.0 - CROSSING_END_MARGIN;
+                            if !inside(t) || !inside(u) {
+                                continue;
+                            }
+                            crossings.push(ArcCrossing {
+                                face,
+                                triple,
+                                arcs: [(oi, a, t), (oj, b, u)],
+                                uv: [p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1])],
+                                model: [
+                                    c0[0] + t * (c1[0] - c0[0]),
+                                    c0[1] + t * (c1[1] - c0[1]),
+                                    c0[2] + t * (c1[2] - c0[2]),
+                                ],
+                            });
+                        }
                     }
                 }
             }

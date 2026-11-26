@@ -874,6 +874,15 @@ pub(super) struct FaceProjection {
     pub(super) in_trim: bool,
 }
 
+/// Cached 17 x 17 chart samples, maximum cell radius, and 4 x 4 sub-patch
+/// 3D bounding boxes (each covering 5 x 5 chart samples, padded by cell sag).
+#[derive(Clone, Debug)]
+struct ChartCache {
+    samples: Vec<([f64; 2], [f64; 3])>,
+    max_radius: f64,
+    sub_boxes: [([f64; 3], [f64; 3]); 16],
+}
+
 /// One authored face: exact surface and trim.
 #[derive(Clone, Debug)]
 pub(super) struct FaceRegion {
@@ -886,16 +895,14 @@ pub(super) struct FaceRegion {
     netted: bool,
     /// The Bernstein encloser of `surface`, built on first certified use.
     encloser: std::sync::OnceLock<Option<super::enclosure::FaceEncloser>>,
-    /// A 17 x 17 sample of the chart `(uv, point)` plus its maximum grid-edge
-    /// step length, built on first use: the starting guesses of the edge
-    /// sampler's inversions on this face.
-    chart: std::sync::OnceLock<(Vec<([f64; 2], [f64; 3])>, f64)>,
+    /// A 17 x 17 sample of the chart `(uv, point)`, maximum grid-edge step
+    /// length, and 4 x 4 sub-patch boxes, built on first use.
+    chart: std::sync::OnceLock<ChartCache>,
 }
 
 impl FaceRegion {
-    /// The 17 x 17 chart sample and maximum grid step, computed once per face.
-    pub(super) fn chart_samples_with_step(&self) -> (&[([f64; 2], [f64; 3])], f64) {
-        let (samples, step) = self.chart.get_or_init(|| {
+    fn chart_cache(&self) -> &ChartCache {
+        self.chart.get_or_init(|| {
             const N: usize = 16;
             let stride = N + 1;
             let mut samples = Vec::with_capacity(stride * stride);
@@ -906,6 +913,7 @@ impl FaceRegion {
                 }
             }
             let mut max_radius = 0.0f64;
+            let mut sub_sag = [0.0f64; 16];
             for i in 0..N {
                 for j in 0..N {
                     let p00 = samples[i * stride + j].1;
@@ -923,16 +931,43 @@ impl FaceRegion {
                     let sag = dist(c, mean);
                     let half_diag = 0.5 * dist(p00, p11).max(dist(p01, p10));
                     max_radius = max_radius.max(half_diag + 2.0 * sag);
+                    let bi = i / 4;
+                    let bj = j / 4;
+                    sub_sag[bi * 4 + bj] = sub_sag[bi * 4 + bj].max(sag);
                 }
             }
-            (samples, max_radius)
-        });
-        (samples.as_slice(), *step)
+            let mut sub_boxes = [([0.0; 3], [0.0; 3]); 16];
+            for bi in 0..4 {
+                for bj in 0..4 {
+                    let mut lo = [f64::INFINITY; 3];
+                    let mut hi = [f64::NEG_INFINITY; 3];
+                    for i in (bi * 4)..=(bi * 4 + 4) {
+                        for j in (bj * 4)..=(bj * 4 + 4) {
+                            let q = samples[i * stride + j].1;
+                            for k in 0..3 {
+                                lo[k] = lo[k].min(q[k]);
+                                hi[k] = hi[k].max(q[k]);
+                            }
+                        }
+                    }
+                    let pad = 4.0 * sub_sag[bi * 4 + bj] + 1.0e-5;
+                    sub_boxes[bi * 4 + bj] = (
+                        [lo[0] - pad, lo[1] - pad, lo[2] - pad],
+                        [hi[0] + pad, hi[1] + pad, hi[2] + pad],
+                    );
+                }
+            }
+            ChartCache {
+                samples,
+                max_radius,
+                sub_boxes,
+            }
+        })
     }
 
     /// The 17 x 17 chart sample, computed once per face.
     pub(super) fn chart_samples(&self) -> &[([f64; 2], [f64; 3])] {
-        self.chart_samples_with_step().0
+        self.chart_cache().samples.as_slice()
     }
 
     /// The certified predicate "is `p` on this face's surface within
@@ -2324,21 +2359,64 @@ fn edge_samples(
                 hinted
             } else {
                 sample_cost::add(&sample_cost::UV_FALLBACK, 1);
-                let (chart, max_radius) = self.hosts[host].chart_samples_with_step();
+                let cache = self.hosts[host].chart_cache();
+                let single_span = surface.is_single_span_fast();
                 let mut best_uv = None;
                 let mut best_d2 = f64::INFINITY;
-                for &(uv_sample, q) in chart {
-                    let dx = q[0] - p[0];
-                    let dy = q[1] - p[1];
-                    let dz = q[2] - p[2];
-                    let d2 = dx * dx + dy * dy + dz * dz;
-                    if d2 < best_d2 {
-                        best_d2 = d2;
-                        best_uv = Some(uv_sample);
+                if single_span {
+                    let mut hit_mask: u16 = 0;
+                    for (idx, &(slo, shi)) in cache.sub_boxes.iter().enumerate() {
+                        if p[0] >= slo[0] - band
+                            && p[0] <= shi[0] + band
+                            && p[1] >= slo[1] - band
+                            && p[1] <= shi[1] + band
+                            && p[2] >= slo[2] - band
+                            && p[2] <= shi[2] + band
+                        {
+                            hit_mask |= 1u16 << idx;
+                        }
+                    }
+                    if hit_mask == 0 {
+                        sample_cost::add(&sample_cost::UV_NONE, 1);
+                        self.uv.insert(key, None);
+                        return None;
+                    }
+                    const STRIDE: usize = 17;
+                    for bi in 0..4 {
+                        for bj in 0..4 {
+                            if (hit_mask & (1u16 << (bi * 4 + bj))) == 0 {
+                                continue;
+                            }
+                            for i in (bi * 4)..=(bi * 4 + 4) {
+                                let row = i * STRIDE;
+                                for j in (bj * 4)..=(bj * 4 + 4) {
+                                    let (uv_sample, q) = cache.samples[row + j];
+                                    let dx = q[0] - p[0];
+                                    let dy = q[1] - p[1];
+                                    let dz = q[2] - p[2];
+                                    let d2 = dx * dx + dy * dy + dz * dz;
+                                    if d2 < best_d2 {
+                                        best_d2 = d2;
+                                        best_uv = Some(uv_sample);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    for &(uv_sample, q) in &cache.samples {
+                        let dx = q[0] - p[0];
+                        let dy = q[1] - p[1];
+                        let dz = q[2] - p[2];
+                        let d2 = dx * dx + dy * dy + dz * dz;
+                        if d2 < best_d2 {
+                            best_d2 = d2;
+                            best_uv = Some(uv_sample);
+                        }
                     }
                 }
-                let cutoff = 1.5 * max_radius + band + 1.0e-6;
-                if surface.is_single_span_fast() && best_d2 > cutoff * cutoff {
+                let cutoff = 1.5 * cache.max_radius + band + 1.0e-6;
+                if single_span && best_d2 > cutoff * cutoff {
                     None
                 } else {
                     best_uv.and_then(|h| {
@@ -2443,10 +2521,66 @@ fn edge_samples(
                 }
             }
             const GRID: usize = 64;
+            // For a straight edge against a non-planar single-span host, clip
+            // [0, 1] against the 4x4 sub-patch 3D AABBs (Kay-Kajiya slab test):
+            // if the segment misses every sub-box, there is no run; otherwise
+            // only grid points within the clipped [t_lo, t_hi] need evaluation.
+            let mut clip_range: Option<(f64, f64)> = None;
+            if self.curve.is_straight() {
+                let surface = self.hosts[host].surface();
+                if surface.plane().is_none() && surface.is_single_span_fast() {
+                    let cache = self.hosts[host].chart_cache();
+                    let band = self.curve.band();
+                    let a = self.curve.lo_point;
+                    let b = self.curve.hi_point;
+                    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                    let mut min_t = f64::INFINITY;
+                    let mut max_t = f64::NEG_INFINITY;
+                    for &(slo, shi) in &cache.sub_boxes {
+                        let mut t0 = 0.0f64;
+                        let mut t1 = 1.0f64;
+                        let mut hit = true;
+                        for k in 0..3 {
+                            let lo = slo[k] - band;
+                            let hi = shi[k] + band;
+                            if d[k].abs() <= 1.0e-30 {
+                                if a[k] < lo || a[k] > hi {
+                                    hit = false;
+                                    break;
+                                }
+                            } else {
+                                let inv = 1.0 / d[k];
+                                let s0 = (lo - a[k]) * inv;
+                                let s1 = (hi - a[k]) * inv;
+                                t0 = t0.max(s0.min(s1));
+                                t1 = t1.min(s0.max(s1));
+                                if t0 > t1 {
+                                    hit = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if hit {
+                            min_t = min_t.min(t0);
+                            max_t = max_t.max(t1);
+                        }
+                    }
+                    if min_t > max_t {
+                        return Vec::new();
+                    }
+                    clip_range = Some((min_t - 1.0e-12, max_t + 1.0e-12));
+                }
+            }
             let mut hint = None;
             let on: Vec<bool> = (0..=GRID)
                 .map(|k| {
-                    let uv = self.host_uv_from(host, k as f64 / GRID as f64, hint);
+                    let tk = k as f64 / GRID as f64;
+                    if let Some((clo, chi)) = clip_range {
+                        if tk < clo || tk > chi {
+                            return false;
+                        }
+                    }
+                    let uv = self.host_uv_from(host, tk, hint);
                     if uv.is_some() {
                         hint = uv;
                     }

@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
-    Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation, stage_run,
+    stage_run, Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation,
 };
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 
@@ -140,26 +140,90 @@ fn realize_mirrored(tree: &TreeNode) -> Option<Result<SolidSet, Refusal>> {
             truck_shapeops::boolean::witness::event("realize", "mirror_after_realize"); // @witness(realize.mirror_after_realize)
             Some(Ok(reflected))
         }
-        TreeNode::Group { group, .. } => {
-            let has_mirror = group.iter().any(|member| {
-                matches!(member, TreeNode::Boolean { placement: Some(placement), .. }
-                    if pure_mirror_axis(placement).is_some())
-            });
+        TreeNode::Group {
+            group,
+            label,
+            color,
+        } => {
+            fn unwrap_group<'a>(
+                nodes: &'a [TreeNode],
+                unwrapped: &mut Vec<TreeNode>,
+                specs: &mut Vec<(Option<(usize, NodeId)>, &'a TreeNode)>,
+                has_mirror: &mut bool,
+            ) {
+                for member in nodes {
+                    match member {
+                        TreeNode::Group { group: sub, .. } => {
+                            unwrap_group(sub, unwrapped, specs, has_mirror);
+                        }
+                        TreeNode::Boolean {
+                            boolean,
+                            placement: Some(placement),
+                        } => {
+                            if let Some(axis) = pure_mirror_axis(placement) {
+                                *has_mirror = true;
+                                let orig_node = csg::normalize_tree(member)
+                                    .map(|c| node_of_csg(&c))
+                                    .unwrap_or_else(|_| node_of_tree());
+                                unwrapped.push(TreeNode::Boolean {
+                                    boolean: boolean.clone(),
+                                    placement: None,
+                                });
+                                specs.push((Some((axis, orig_node)), member));
+                            } else {
+                                unwrapped.push(member.clone());
+                                specs.push((None, member));
+                            }
+                        }
+                        _ => {
+                            unwrapped.push(member.clone());
+                            specs.push((None, member));
+                        }
+                    }
+                }
+            }
+            let mut unwrapped = Vec::with_capacity(group.len());
+            let mut specs = Vec::with_capacity(group.len());
+            let mut has_mirror = false;
+            unwrap_group(group, &mut unwrapped, &mut specs, &mut has_mirror);
             if !has_mirror {
                 return None;
             }
-            let mut sets = Vec::with_capacity(group.len());
-            for member in group {
-                let set = match realize_mirrored(member) {
-                    Some(result) => result,
-                    None => realize_tree_direct(member),
-                };
-                match set {
-                    Ok(set) => sets.push(set),
-                    Err(refusal) => return Some(Err(refusal)),
+            let unwrapped_group = TreeNode::Group {
+                group: unwrapped,
+                label: label.clone(),
+                color: color.clone(),
+            };
+            let set = match realize_tree_direct(&unwrapped_group) {
+                Ok(set) => set,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            if set.members().len() != specs.len() {
+                return None;
+            }
+            let mut out = Vec::with_capacity(specs.len());
+            for (member, (mirror_spec, orig_tree)) in set.members().iter().zip(specs) {
+                match mirror_spec {
+                    Some((axis, orig_node)) => {
+                        if let Some(reflected) =
+                            solid_set::mirrored_member(member.realized(), axis, orig_node)
+                        {
+                            truck_shapeops::boolean::witness::event(
+                                "realize",
+                                "mirror_after_realize",
+                            ); // @witness(realize.mirror_after_realize)
+                            out.push(reflected);
+                        } else {
+                            match realize_tree_direct(orig_tree) {
+                                Ok(fallback) => out.extend(fallback.members().iter().cloned()),
+                                Err(refusal) => return Some(Err(refusal)),
+                            }
+                        }
+                    }
+                    None => out.push(member.clone()),
                 }
             }
-            Some(Ok(solid_set::concat(sets)))
+            Some(Ok(solid_set::from_members(out)))
         }
         _ => None,
     }

@@ -126,25 +126,8 @@ pub(super) fn promote_group_vertices(
     leaves: &[LeafSolid],
     ids: &mut BTreeMap<(usize, usize), u64>,
 ) {
-    let overlay = plane_overlay::build_with(leaves, Some(ids));
-    for group in overlay.groups {
-        if group.refused.is_some()
-            || group
-                .regions
-                .iter()
-                .map(|r| r.leaf)
-                .collect::<BTreeSet<_>>()
-                .len()
-                < 2
-        {
-            continue;
-        }
-        let faces: BTreeSet<_> = group
-            .regions
-            .iter()
-            .flat_map(|r| r.faces.iter().copied())
-            .collect();
-        for &(leaf, face) in &faces {
+    for faces in plane_overlay::multi_leaf_group_faces(leaves) {
+        for (leaf, face) in faces {
             for &vertex in leaves[leaf].boundary().faces()[face as usize].loop_() {
                 let key = (leaf, vertex);
                 let id = ids[&key];
@@ -407,9 +390,9 @@ impl Plan {
         let overlay = plane_overlay::build_with(leaves, Some(&table.vertex_ids));
         let mut result = Self::default();
         let mut resolved_aliases = BTreeMap::<u64, (u64, Point)>::new();
-        // The exact edge curves, built on first use by a curved support.
+        // Reuse the cached incidence table on first curved-support lookup.
         let exact_curved = !crate::boolean::diag::on("LOOK_NO_CURVED_EXACT");
-        let mut incidence: Option<super::incidence::Incidence> = None;
+        let mut incidence: Option<std::sync::Arc<super::incidence::Incidence>> = None;
         for group in overlay.groups {
             if group.refused.is_some()
                 || group
@@ -428,6 +411,8 @@ impl Plan {
                 .flat_map(|r| r.faces.iter().copied())
                 .collect();
             let mut points = Vec::<Node>::new();
+            let mut point_ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
+            let mut max_coord = 1.0f64;
             // The table's group vertices are already in the shared namespace
             // (promote_group_vertices), so the plan and the whole-face cells
             // name one identity.
@@ -435,10 +420,12 @@ impl Plan {
                 for &vertex in leaves[leaf].boundary().faces()[face as usize].loop_() {
                     let key = (leaf, vertex);
                     let id = table.vertex_ids[&key];
-                    if !points.iter().any(|node| node.id == id) {
+                    if point_ids.insert(id) {
+                        let pt = table.vertex_points[&key];
+                        max_coord = max_coord.max(pt[0].abs()).max(pt[1].abs()).max(pt[2].abs());
                         points.push(Node {
                             id,
-                            point: table.vertex_points[&key],
+                            point: pt,
                             grade: table.vertex_grades[&key].clone(),
                         });
                     }
@@ -447,6 +434,44 @@ impl Plan {
             let lift = |p: [f64; 2]| -> Point {
                 std::array::from_fn(|i| group.origin[i] + p[0] * group.e1[i] + p[1] * group.e2[i])
             };
+            // Spatial hash over `points` with cell >= max `on(&[p, q])` in the
+            // group so any point within `on(&[node.point, p])` lies in the
+            // 3x3x3 neighborhood.
+            let grid_cell = (on(&[[max_coord * 2.0, 0.0, 0.0]]) * 2.0).max(1.0e-5);
+            let cell_of = |p: Point| -> [i64; 3] {
+                [
+                    (p[0] / grid_cell).floor() as i64,
+                    (p[1] / grid_cell).floor() as i64,
+                    (p[2] / grid_cell).floor() as i64,
+                ]
+            };
+            let mut point_grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
+                std::collections::HashMap::with_capacity(points.len() * 2);
+            for (idx, node) in points.iter().enumerate() {
+                point_grid.entry(cell_of(node.point)).or_default().push(idx);
+            }
+            let has_near_point = |point_grid: &std::collections::HashMap<[i64; 3], Vec<usize>>,
+                                  points: &[Node],
+                                  p: Point|
+             -> bool {
+                let c = cell_of(p);
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            if let Some(bucket) = point_grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz])
+                            {
+                                for &idx in bucket {
+                                    let q = points[idx].point;
+                                    if gap(q, p) <= on(&[q, p]) {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                false
+            };
             for class in &group.classes {
                 if class
                     .members
@@ -454,10 +479,10 @@ impl Plan {
                     .any(|n| matches!(n, Name::Crossing { .. } | Name::Sample { .. }))
                 {
                     let p = lift(class.point);
-                    if !points
-                        .iter()
-                        .any(|node| gap(node.point, p) <= on(&[node.point, p]))
-                    {
+                    if !has_near_point(&point_grid, &points, p) {
+                        let idx = points.len();
+                        point_ids.insert(class.id);
+                        point_grid.entry(cell_of(p)).or_default().push(idx);
                         points.push(Node {
                             id: class.id,
                             point: p,
@@ -490,20 +515,65 @@ impl Plan {
             for side in group.regions.iter().flat_map(|region| region.sides.iter()) {
                 *piece_count.entry((side.edge, side.face)).or_default() += 1;
             }
-            let curved_edges: BTreeSet<Edge> = piece_count
+            let curved_edges: std::collections::HashSet<Edge> = piece_count
                 .into_iter()
                 .filter(|(_, count)| *count > 1)
                 .map(|((edge, _), _)| edge)
                 .collect();
+            // Index straight edges by 2D X-interval with prefix max X1 so
+            // side x edge crossing search is O((S + E) log E + K) instead of O(S * E).
+            let straight_edges: Vec<(Edge, [f64; 2], [f64; 2], [f64; 4])> = edges
+                .into_iter()
+                .filter(|(edge, _)| !curved_edges.contains(edge))
+                .map(|(edge, (a, b))| {
+                    let bb = [
+                        a[0].min(b[0]),
+                        a[1].min(b[1]),
+                        a[0].max(b[0]),
+                        a[1].max(b[1]),
+                    ];
+                    (edge, a, b, bb)
+                })
+                .collect();
+            let mut edge_sweep: Vec<(f64, f64, f64, usize)> = straight_edges
+                .iter()
+                .enumerate()
+                .map(|(i, (_, _, _, bb))| (bb[0], bb[2], bb[2], i))
+                .collect();
+            edge_sweep.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.3.cmp(&y.3)));
+            let mut run_max = f64::NEG_INFINITY;
+            for entry in &mut edge_sweep {
+                run_max = run_max.max(entry.1);
+                entry.2 = run_max;
+            }
             let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+            let mut edge_hits: Vec<usize> = Vec::new();
             for region in &group.regions {
                 for side in &region.sides {
                     result.boundary.insert(side.edge);
                     let r = [side.b[0] - side.a[0], side.b[1] - side.a[1]];
-                    for (&edge, &(a, b)) in &edges {
-                        if edge.0 == region.leaf || curved_edges.contains(&edge) {
+                    let sx0 = side.a[0].min(side.b[0]);
+                    let sy0 = side.a[1].min(side.b[1]);
+                    let sx1 = side.a[0].max(side.b[0]);
+                    let sy1 = side.a[1].max(side.b[1]);
+                    let hi = edge_sweep.partition_point(|e| e.0 <= sx1);
+                    edge_hits.clear();
+                    for j in (0..hi).rev() {
+                        let (_, ex1, pmax, idx) = edge_sweep[j];
+                        if pmax < sx0 {
+                            break;
+                        }
+                        if ex1 < sx0 {
                             continue;
                         }
+                        let (edge, _, _, bb) = straight_edges[idx];
+                        if edge.0 != region.leaf && sy0 <= bb[3] && bb[1] <= sy1 {
+                            edge_hits.push(idx);
+                        }
+                    }
+                    edge_hits.sort_unstable();
+                    for &idx in &edge_hits {
+                        let (edge, a, b, _) = straight_edges[idx];
                         let s = [b[0] - a[0], b[1] - a[1]];
                         let w = [a[0] - side.a[0], a[1] - side.a[1]];
                         let d = cross(r, s);
@@ -517,10 +587,7 @@ impl Plan {
                         }
                         let p = [side.a[0] + t * r[0], side.a[1] + t * r[1]];
                         let model = lift(p);
-                        if points
-                            .iter()
-                            .any(|node| gap(node.point, model) <= on(&[node.point, model]))
-                        {
+                        if has_near_point(&point_grid, &points, model) {
                             continue;
                         }
                         let id = plane_overlay::crossing_id(Name::Crossing {
@@ -528,9 +595,11 @@ impl Plan {
                             second: side.edge.max(edge),
                             at: [p[0].to_bits(), p[1].to_bits()],
                         });
-                        if points.iter().any(|node| node.id == id) {
+                        if !point_ids.insert(id) {
                             continue;
                         }
+                        let p_idx = points.len();
+                        point_grid.entry(cell_of(model)).or_default().push(p_idx);
                         points.push(Node {
                             id,
                             point: model,
@@ -546,24 +615,36 @@ impl Plan {
             // minting a second point: the trace ends a curve a few microns
             // short of the exact in-plane crossing (corner_fl m009: 7e-3 mm),
             // and two ids on one point leave the faces subdivided differently.
+            let mut models_by_x: Vec<(f64, u64, Point)> = Vec::with_capacity(table.models.len());
+            let mut first_model_by_id: std::collections::HashMap<u64, Point> =
+                std::collections::HashMap::new();
+            for (seed, &p) in &table.models {
+                let id = table.ids[seed];
+                first_model_by_id.entry(id).or_insert(p);
+                models_by_x.push((p[0], id, p));
+            }
+            models_by_x.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let no_seed_join = crate::boolean::diag::on("LOOK_NO_OVERLAY_SEED_JOIN");
+            let seed_join_trace = crate::boolean::diag::on("LOOK_SEED_JOIN_TRACE");
             let mut aliases = BTreeMap::new();
             for node in &mut points {
-                let seeds: BTreeSet<_> = table
-                    .models
-                    .iter()
-                    .filter(|(_, p)| gap(**p, node.point) <= on(&[**p, node.point]))
-                    .map(|(seed, _)| table.ids[seed])
-                    .collect();
+                let tol_x = on(&[node.point]) * 2.0 + 1.0e-6;
+                let lo_i = models_by_x.partition_point(|m| m.0 < node.point[0] - tol_x);
+                let mut seeds: BTreeSet<u64> = BTreeSet::new();
+                for &(mx, sid, mp) in &models_by_x[lo_i..] {
+                    if mx > node.point[0] + tol_x {
+                        break;
+                    }
+                    if gap(mp, node.point) <= on(&[mp, node.point]) {
+                        seeds.insert(sid);
+                    }
+                }
                 if seeds.len() == 1 {
                     let old = *seeds.first().expect("one seed class");
                     if node.id & 0xff00_0000_0000_0000 == CROSSING_CLASS_BASE {
-                        if let Some((_, p)) = table
-                            .models
-                            .iter()
-                            .find(|(seed, _)| table.ids[*seed] == old)
-                        {
+                        if let Some(&p) = first_model_by_id.get(&old) {
                             node.id = old;
-                            node.point = *p;
+                            node.point = p;
                             node.grade = P2Grade::FloatDecided;
                         }
                     } else {
@@ -573,16 +654,20 @@ impl Plan {
                 }
                 if !seeds.is_empty()
                     || node.id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE
-                    || crate::boolean::diag::on("LOOK_NO_OVERLAY_SEED_JOIN")
+                    || no_seed_join
                 {
                     continue;
                 }
-                let near: BTreeMap<u64, [f64; 3]> = table
-                    .models
-                    .iter()
-                    .filter(|(_, p)| gap(**p, node.point) <= SEED_JOIN)
-                    .map(|(seed, p)| (table.ids[seed], *p))
-                    .collect();
+                let lo_j = models_by_x.partition_point(|m| m.0 < node.point[0] - SEED_JOIN);
+                let mut near: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
+                for &(mx, sid, mp) in &models_by_x[lo_j..] {
+                    if mx > node.point[0] + SEED_JOIN {
+                        break;
+                    }
+                    if gap(mp, node.point) <= SEED_JOIN {
+                        near.insert(sid, mp);
+                    }
+                }
                 if near.len() == 1 {
                     let (id, p) = near.into_iter().next().expect("one seed class");
                     node.id = id;
@@ -590,7 +675,7 @@ impl Plan {
                     node.grade = P2Grade::FloatDecided;
                     super::witness::event("cover", "overlay_seed_join");
                 } else {
-                    if crate::boolean::diag::on("LOOK_SEED_JOIN_TRACE") && !near.is_empty() {
+                    if seed_join_trace && !near.is_empty() {
                         eprintln!(
                             "SEEDJOIN ambiguous node {:#x} at {:?}: {:?}",
                             node.id,
@@ -620,25 +705,29 @@ impl Plan {
             // faces sharing it (spiking every sample onto the band left
             // hundreds of 1e-6 spikes per face, one crossing a trace that hugs
             // the rim: hypercar body 0:745). `LOOK_SAMPLE_SUPPORTS=1` = old.
-            let sample_only: BTreeSet<u64> = if crate::boolean::diag::on("LOOK_SAMPLE_SUPPORTS") {
-                BTreeSet::new()
-            } else {
-                group
-                    .classes
-                    .iter()
-                    .filter(|class| {
-                        class
-                            .members
-                            .iter()
-                            .all(|member| matches!(member, Name::Sample { .. }))
-                    })
-                    .map(|class| class.id)
-                    .collect()
-            };
+            let sample_only: std::collections::HashSet<u64> =
+                if crate::boolean::diag::on("LOOK_SAMPLE_SUPPORTS") {
+                    std::collections::HashSet::new()
+                } else {
+                    group
+                        .classes
+                        .iter()
+                        .filter(|class| {
+                            class
+                                .members
+                                .iter()
+                                .all(|member| matches!(member, Name::Sample { .. }))
+                        })
+                        .map(|class| class.id)
+                        .collect()
+                };
             let mut support_edges = BTreeSet::new();
+            let mut sides_by_edge: std::collections::HashMap<Edge, Vec<&plane_overlay::Side>> =
+                std::collections::HashMap::new();
             for region in &group.regions {
                 for side in &region.sides {
                     support_edges.insert(side.edge);
+                    sides_by_edge.entry(side.edge).or_default().push(side);
                 }
             }
             // Seeds are another producer of support points. Keep their table
@@ -649,6 +738,22 @@ impl Plan {
                 .iter()
                 .map(|(seed, point)| (table.ids[seed], *point))
                 .collect();
+            let seed_ids_set: std::collections::HashSet<u64> = seed_nodes.keys().copied().collect();
+            let all_candidates: Vec<(u64, Point)> = points
+                .iter()
+                .filter(|node| !sample_only.contains(&node.id))
+                .map(|node| (node.id, node.point))
+                .chain(seed_nodes.iter().map(|(&id, &point)| (id, point)))
+                .collect();
+            let mut cand_by_x: Vec<(f64, usize)> = all_candidates
+                .iter()
+                .enumerate()
+                .map(|(idx, &(_, pt))| (pt[0], idx))
+                .collect();
+            cand_by_x.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let no_curved_support = crate::boolean::diag::on("LOOK_NO_CURVED_SUPPORT");
+            let no_default_curve = crate::boolean::diag::on("LOOK_NO_DEFAULT_CURVE_SUPPORT");
+            let mut cand_hits: Vec<usize> = Vec::new();
             let mut support_seeds = BTreeMap::new();
             let mut moved = BTreeMap::<u64, Point>::new();
             for edge in support_edges {
@@ -666,11 +771,6 @@ impl Plan {
                     continue;
                 }
                 let mut list: Vec<(f64, u64, Point)> = Vec::new();
-                let candidates = points
-                    .iter()
-                    .filter(|node| !sample_only.contains(&node.id))
-                    .map(|node| (node.id, node.point))
-                    .chain(seed_nodes.iter().map(|(&id, &point)| (id, point)));
                 // A curved support (LOOK_OVERLAY_CURVED) is its sampled pieces,
                 // never its chord: a point on the chord of a curved cap rim is
                 // off the curve by the sag (hypercar body 0.55 mm and 14 mm),
@@ -679,16 +779,18 @@ impl Plan {
                 let pieces: Vec<([f64; 2], [f64; 2])> = {
                     let mut chosen: Option<((usize, u32), bool)> = None;
                     let mut out = Vec::new();
-                    for side in group.regions.iter().flat_map(|region| region.sides.iter()) {
-                        if side.edge != edge || chosen.is_some_and(|(face, _)| face != side.face) {
-                            continue;
+                    if let Some(edge_sides) = sides_by_edge.get(&edge) {
+                        for &side in edge_sides {
+                            if chosen.is_some_and(|(face, _)| face != side.face) {
+                                continue;
+                            }
+                            chosen = Some((side.face, side.from == lo));
+                            out.push(if side.from == lo {
+                                (side.a, side.b)
+                            } else {
+                                (side.b, side.a)
+                            });
                         }
-                        chosen = Some((side.face, side.from == lo));
-                        out.push(if side.from == lo {
-                            (side.a, side.b)
-                        } else {
-                            (side.b, side.a)
-                        });
                     }
                     // Pushed in loop order: from `hi` when the face runs hi -> lo.
                     if chosen.is_some_and(|(_, forward)| !forward) {
@@ -696,35 +798,77 @@ impl Plan {
                     }
                     out
                 };
-                let curved =
-                    pieces.len() > 1 && !crate::boolean::diag::on("LOOK_NO_CURVED_SUPPORT");
-                // A curved support names its points by the exact curve
-                // parameter (EdgeCurve::project), and the point moves onto
-                // the curve: the chord-piece foot left a crossing computed on
-                // a piece up to CURVE_TOL off the rim, so the other face's
-                // copy of the rim missed it (hypercar body m0 vertex 1734,
-                // r = 42.9992 on the r = 43 rim). `LOOK_NO_CURVED_EXACT=1` = old.
-                // Stage 1 (one chord piece) on a curved edge: points ON the
-                // exact curve (within ON, never moved) are supports too; the
-                // chord alone admitted only the ends, so a crossing exactly on
-                // a curved rim imprinted from a coplanar cap never split it
-                // (gridshell capcut_flat_bare: the cutter line met the inner
-                // rim's chord at an unnamed vertex 0.14 mm from the exact
-                // crossing). `LOOK_NO_DEFAULT_CURVE_SUPPORT=1` = old.
-                let default_curve = !curved
-                    && pieces.len() == 1
-                    && !crate::boolean::diag::on("LOOK_NO_DEFAULT_CURVE_SUPPORT");
+                let curved = pieces.len() > 1 && !no_curved_support;
+                let default_curve = !curved && pieces.len() == 1 && !no_default_curve;
                 let curve = if (curved && exact_curved) || default_curve {
                     incidence
-                        .get_or_insert_with(|| super::incidence::Incidence::build(leaves))
+                        .get_or_insert_with(|| super::incidence::Incidence::cached(leaves))
                         .edge(super::incidence::EdgeKey::new(leaf_index, lo, hi))
                         .filter(|curve| !curve.is_straight())
                         .cloned()
                 } else {
                     None
                 };
-                let candidates: Vec<(u64, Point)> = candidates.collect();
-                for (id, point) in candidates {
+                // Filter candidates by padded 3D AABB of the edge/curve via
+                // X-sorted binary search; preserve original candidate order.
+                let edge_box: Option<([f64; 3], [f64; 3])> = if let Some(curve) = &curve {
+                    curve.certified_box().map(|(lo3, hi3)| {
+                        let pad = 2.0 * on(&[lo3, hi3])
+                            + if curved {
+                                plane_overlay::CURVE_TOL
+                            } else {
+                                0.0
+                            }
+                            + 1.0e-5;
+                        (
+                            [lo3[0] - pad, lo3[1] - pad, lo3[2] - pad],
+                            [hi3[0] + pad, hi3[1] + pad, hi3[2] + pad],
+                        )
+                    })
+                } else if curved {
+                    let mut lo3 = [f64::INFINITY; 3];
+                    let mut hi3 = [f64::NEG_INFINITY; 3];
+                    for &(p0, p1) in &pieces {
+                        for q in [lift(p0), lift(p1)] {
+                            for k in 0..3 {
+                                lo3[k] = lo3[k].min(q[k]);
+                                hi3[k] = hi3[k].max(q[k]);
+                            }
+                        }
+                    }
+                    let pad = 2.0 * on(&[lo3, hi3]) + plane_overlay::CURVE_TOL + 1.0e-5;
+                    Some((
+                        [lo3[0] - pad, lo3[1] - pad, lo3[2] - pad],
+                        [hi3[0] + pad, hi3[1] + pad, hi3[2] + pad],
+                    ))
+                } else {
+                    let lo3 = [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])];
+                    let hi3 = [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])];
+                    let pad = 2.0 * on(&[*a, *b]) + 1.0e-5;
+                    Some((
+                        [lo3[0] - pad, lo3[1] - pad, lo3[2] - pad],
+                        [hi3[0] + pad, hi3[1] + pad, hi3[2] + pad],
+                    ))
+                };
+                cand_hits.clear();
+                if let Some((elo, ehi)) = edge_box {
+                    let lo_i = cand_by_x.partition_point(|c| c.0 < elo[0]);
+                    for &(cx, cidx) in &cand_by_x[lo_i..] {
+                        if cx > ehi[0] {
+                            break;
+                        }
+                        let pt = all_candidates[cidx].1;
+                        if pt[1] >= elo[1] && pt[1] <= ehi[1] && pt[2] >= elo[2] && pt[2] <= ehi[2]
+                        {
+                            cand_hits.push(cidx);
+                        }
+                    }
+                    cand_hits.sort_unstable();
+                } else {
+                    cand_hits.extend(0..all_candidates.len());
+                }
+                for &cidx in &cand_hits {
+                    let (id, point) = all_candidates[cidx];
                     if let Some(curve) = &curve {
                         let projection = curve.project(point);
                         let admit = if curved {
@@ -741,7 +885,8 @@ impl Plan {
                         }
                         // Seeds keep their table coordinates (they are
                         // shared with traces); only overlay nodes move.
-                        let on_curve = if seed_nodes.contains_key(&id) || !curved {
+                        let is_seed = seed_ids_set.contains(&id);
+                        let on_curve = if is_seed || !curved {
                             point
                         } else {
                             projection.point
@@ -752,7 +897,7 @@ impl Plan {
                         }
                         list.push((t, id, on_curve));
                         result.support_params.insert((edge, id), t);
-                        if seed_nodes.contains_key(&id) {
+                        if is_seed {
                             support_seeds.insert(id, on_curve);
                         }
                         continue;
@@ -798,7 +943,7 @@ impl Plan {
                     if curved {
                         result.support_params.insert((edge, id), t);
                     }
-                    if seed_nodes.contains_key(&id) {
+                    if seed_ids_set.contains(&id) {
                         support_seeds.insert(id, point);
                     }
                 }

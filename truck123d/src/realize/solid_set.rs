@@ -376,11 +376,6 @@ fn shared_groups(flat: &[&Csg]) -> Vec<Vec<usize>> {
         .collect()
 }
 
-/// The members of several sets, in order (a group realized member by member).
-pub(crate) fn concat(sets: Vec<SolidSet>) -> SolidSet {
-    SolidSet::new(sets.into_iter().flat_map(|set| set.members).collect())
-}
-
 /// The reflection of every member about the coordinate plane through the
 /// origin normal to `axis`: each vertex's `axis` coordinate negated (exact in
 /// floating point) and every face loop reversed, so the result is the exact
@@ -389,88 +384,173 @@ pub(crate) fn concat(sets: Vec<SolidSet>) -> SolidSet {
 pub(crate) fn mirrored(set: SolidSet, axis: usize, node: NodeId) -> Option<SolidSet> {
     let mut members = Vec::with_capacity(set.members.len());
     for member in set.members {
-        let realized = transform_realized(&member.realized, SymmetryOp::Mirror(axis))?;
+        let realized = transform_realized(&member.realized, SymmetryOp::mirror(axis))?;
         members.push(SolidMember::new(node, realized));
     }
     Some(SolidSet::new(members))
 }
 
-#[derive(Clone, Copy, Debug)]
-enum SymmetryOp {
-    Mirror(usize),
-    Translate([f64; 3]),
+/// Reflects a single realized solid about the coordinate plane normal to `axis`
+/// and wraps it as a [`SolidMember`] with `node`.
+pub(crate) fn mirrored_member(
+    realized: &Realized,
+    axis: usize,
+    node: NodeId,
+) -> Option<SolidMember> {
+    let transformed = transform_realized(realized, SymmetryOp::mirror(axis))?;
+    Some(SolidMember::new(node, transformed))
 }
 
-fn transform_point(mut p: [f64; 3], op: SymmetryOp) -> [f64; 3] {
-    match op {
-        SymmetryOp::Mirror(axis) => {
-            p[axis] = -p[axis];
-            p
+/// Builds a [`SolidSet`] from an already-ordered list of [`SolidMember`]s.
+pub(crate) fn from_members(members: Vec<SolidMember>) -> SolidSet {
+    SolidSet::new(members)
+}
+
+/// Axis-signed rigid/orthogonal isometry `p'[k] = signs[k] * p[k] + trans[k]`
+/// where each `signs[k]` is `+1.0` or `-1.0`. Covers identity, pure
+/// translations, coordinate-plane mirrors, 180-degree rotations about axes
+/// parallel to X/Y/Z, glide reflections, and point inversions.
+#[derive(Clone, Copy, Debug)]
+struct SymmetryOp {
+    signs: [f64; 3],
+    trans: [f64; 3],
+}
+
+impl SymmetryOp {
+    const fn identity() -> Self {
+        Self {
+            signs: [1.0, 1.0, 1.0],
+            trans: [0.0, 0.0, 0.0],
         }
-        SymmetryOp::Translate(d) => [p[0] + d[0], p[1] + d[1], p[2] + d[2]],
+    }
+
+    fn mirror(axis: usize) -> Self {
+        let mut signs = [1.0, 1.0, 1.0];
+        signs[axis] = -1.0;
+        Self {
+            signs,
+            trans: [0.0, 0.0, 0.0],
+        }
+    }
+
+    const fn translate(d: [f64; 3]) -> Self {
+        Self {
+            signs: [1.0, 1.0, 1.0],
+            trans: d,
+        }
+    }
+
+    fn is_identity(self) -> bool {
+        self.signs == [1.0, 1.0, 1.0] && self.trans == [0.0, 0.0, 0.0]
+    }
+
+    fn is_improper(self) -> bool {
+        self.signs[0] * self.signs[1] * self.signs[2] < 0.0
+    }
+
+    fn is_pure_translation(self) -> bool {
+        self.signs == [1.0, 1.0, 1.0]
+    }
+
+    fn pure_mirror_axis(self) -> Option<usize> {
+        if self.trans != [0.0, 0.0, 0.0] {
+            return None;
+        }
+        match self.signs {
+            [-1.0, 1.0, 1.0] => Some(0),
+            [1.0, -1.0, 1.0] => Some(1),
+            [1.0, 1.0, -1.0] => Some(2),
+            _ => None,
+        }
     }
 }
 
+fn transform_point(p: [f64; 3], op: SymmetryOp) -> [f64; 3] {
+    let mut out = [0.0; 3];
+    for k in 0..3 {
+        out[k] = if op.trans[k] == 0.0 {
+            if op.signs[k] > 0.0 {
+                p[k]
+            } else {
+                -p[k]
+            }
+        } else if op.signs[k] > 0.0 {
+            p[k] + op.trans[k]
+        } else {
+            -p[k] + op.trans[k]
+        };
+    }
+    out
+}
+
 fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
+    if op.is_identity() {
+        return Some(realized.clone());
+    }
     let boundary = realized.assembled()?;
     let vertices: Vec<[f64; 3]> = boundary
         .vertices()
         .iter()
         .map(|&v| transform_point(v, op))
         .collect();
+    let improper = op.is_improper();
     let mut faces = Vec::with_capacity(boundary.faces().len());
     for face in boundary.faces() {
         let loop_ = face.loop_();
         let carriers = face.carriers();
         let count = loop_.len();
-        match op {
-            SymmetryOp::Mirror(axis) => {
-                let reversed: Vec<usize> = loop_.iter().rev().copied().collect();
-                let reversed_carriers = (0..count)
-                    .map(|j| carriers[(count + count - 2 - j) % count])
-                    .collect();
-                let net = match face.net() {
-                    Some(net) => {
-                        let mapped =
-                            net.map_points(|p| transform_point(p, SymmetryOp::Mirror(axis)))?;
-                        let mut uv: Vec<[f64; 2]> = mapped.loop_uv().to_vec();
-                        uv.reverse();
-                        Some(truck_shapeops::boolean::nary::RationalNet::from_parts(
-                            mapped.degrees().0,
-                            mapped.degrees().1,
-                            mapped.knots_u().to_vec(),
-                            mapped.knots_v().to_vec(),
-                            mapped.points().to_vec(),
-                            mapped.weights().to_vec(),
-                            uv,
-                        )?)
-                    }
-                    None => None,
-                };
-                faces.push((reversed, reversed_carriers, net));
-            }
-            SymmetryOp::Translate(d) => {
-                let net = match face.net() {
-                    Some(net) => {
-                        Some(net.map_points(|p| transform_point(p, SymmetryOp::Translate(d)))?)
-                    }
-                    None => None,
-                };
-                faces.push((loop_.to_vec(), carriers.to_vec(), net));
-            }
+        if improper {
+            let reversed: Vec<usize> = loop_.iter().rev().copied().collect();
+            let reversed_carriers = (0..count)
+                .map(|j| carriers[(count + count - 2 - j) % count])
+                .collect();
+            let net = match face.net() {
+                Some(net) => {
+                    let mapped = net.map_points(|p| transform_point(p, op))?;
+                    let mut uv: Vec<[f64; 2]> = mapped.loop_uv().to_vec();
+                    uv.reverse();
+                    Some(truck_shapeops::boolean::nary::RationalNet::from_parts(
+                        mapped.degrees().0,
+                        mapped.degrees().1,
+                        mapped.knots_u().to_vec(),
+                        mapped.knots_v().to_vec(),
+                        mapped.points().to_vec(),
+                        mapped.weights().to_vec(),
+                        uv,
+                    )?)
+                }
+                None => None,
+            };
+            faces.push((reversed, reversed_carriers, net));
+        } else {
+            let net = match face.net() {
+                Some(net) => Some(net.map_points(|p| transform_point(p, op))?),
+                None => None,
+            };
+            faces.push((loop_.to_vec(), carriers.to_vec(), net));
         }
     }
     let transformed = LeafBoundary::from_parts_with_nets(vertices, faces)?;
-    let mix = match op {
-        SymmetryOp::Mirror(axis) => 0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(axis as u64 + 1),
-        SymmetryOp::Translate(d) => {
-            let mut h = 0x517c_c1b7_2722_0a95_u64;
-            for c in d {
-                h ^= c.to_bits();
-                h = h.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-            h
+    let mix = if let Some(axis) = op.pure_mirror_axis() {
+        0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(axis as u64 + 1)
+    } else if op.is_pure_translation() {
+        let mut h = 0x517c_c1b7_2722_0a95_u64;
+        for c in op.trans {
+            h ^= c.to_bits();
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
         }
+        h
+    } else {
+        let mut h = 0x6c62_272e_07bb_0142_u64;
+        for s in op.signs {
+            h ^= s.to_bits();
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for c in op.trans {
+            h ^= c.to_bits();
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
     };
     Some(Realized::from_assembly(
         realized.witness() ^ mix,
@@ -507,20 +587,28 @@ fn leaves_bbox(leaves: &[truck_shapeops::boolean::nary::LeafSolid]) -> Option<[[
 }
 
 fn transform_bbox(bb: [[f64; 3]; 2], op: SymmetryOp) -> [[f64; 3]; 2] {
-    match op {
-        SymmetryOp::Mirror(axis) => {
-            let mut lo = bb[0];
-            let mut hi = bb[1];
-            let (a, b) = (-bb[1][axis], -bb[0][axis]);
-            lo[axis] = a;
-            hi[axis] = b;
-            [lo, hi]
+    let mut lo = [0.0; 3];
+    let mut hi = [0.0; 3];
+    for k in 0..3 {
+        if op.signs[k] > 0.0 {
+            lo[k] = bb[0][k] + op.trans[k];
+            hi[k] = bb[1][k] + op.trans[k];
+        } else {
+            lo[k] = -bb[1][k] + op.trans[k];
+            hi[k] = -bb[0][k] + op.trans[k];
         }
-        SymmetryOp::Translate(d) => [
-            [bb[0][0] + d[0], bb[0][1] + d[1], bb[0][2] + d[2]],
-            [bb[1][0] + d[0], bb[1][1] + d[1], bb[1][2] + d[2]],
-        ],
     }
+    [lo, hi]
+}
+
+fn bbox_extents_close(a: [[f64; 3]; 2], b: [[f64; 3]; 2]) -> bool {
+    let scale = 1.0
+        + a.iter()
+            .chain(b.iter())
+            .flatten()
+            .fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    let tol = 2.0e-9 * scale;
+    (0..3).all(|k| ((a[1][k] - a[0][k]) - (b[1][k] - b[0][k])).abs() <= tol)
 }
 
 fn bbox_close(a: [[f64; 3]; 2], b: [[f64; 3]; 2]) -> bool {
@@ -721,9 +809,10 @@ fn net_matches(
                 .all(|(x, y)| ((lo + hi - x) - y).abs() <= 1.0e-12)
         }
     };
-    let orientations: &[(bool, bool)] = match op {
-        SymmetryOp::Translate(_) => &[(false, false)],
-        SymmetryOp::Mirror(_) => &[(false, false), (true, false), (false, true), (true, true)],
+    let orientations: &[(bool, bool)] = if op.is_pure_translation() {
+        &[(false, false)]
+    } else {
+        &[(false, false), (true, false), (false, true), (true, true)]
     };
     'orient: for &(rev_u, rev_v) in orientations {
         if !knots_match(ku_a, ku_b, rev_u) || !knots_match(kv_a, kv_b, rev_v) {
@@ -845,20 +934,22 @@ fn boundary_matches(a: &LeafBoundary, b: &LeafBoundary, op: SymmetryOp) -> bool 
         Vec<truck_shapeops::boolean::nary::CarrierClass>,
         [f64; 3],
     )> = Vec::new();
+    let improper = op.is_improper();
     for fa in a.faces() {
         let count = fa.loop_().len();
         let (mapped, carriers): (Vec<usize>, Vec<truck_shapeops::boolean::nary::CarrierClass>) =
-            match op {
-                SymmetryOp::Mirror(_) => (
+            if improper {
+                (
                     fa.loop_().iter().rev().map(|&v| vmap[v]).collect(),
                     (0..count)
                         .map(|j| fa.carriers()[(count + count - 2 - j) % count])
                         .collect(),
-                ),
-                SymmetryOp::Translate(_) => (
+                )
+            } else {
+                (
                     fa.loop_().iter().map(|&v| vmap[v]).collect(),
                     fa.carriers().to_vec(),
-                ),
+                )
             };
         let (canon, rot_a) = canonical_cycle(&mapped);
         let mut matched = None;
@@ -1007,23 +1098,30 @@ fn canonicalize_expr(
 
 fn find_leaf_perm(
     a: &[truck_shapeops::boolean::nary::LeafSolid],
+    a_bboxes: &[[[f64; 3]; 2]],
+    a_verts: &[usize],
     b: &[truck_shapeops::boolean::nary::LeafSolid],
+    b_bboxes: &[[[f64; 3]; 2]],
+    b_verts: &[usize],
     op: SymmetryOp,
     self_sym: &mut std::collections::HashMap<(u64, usize), bool>,
 ) -> Option<Vec<usize>> {
     if a.len() != b.len() {
         return None;
     }
+    let mirror_axis = op.pure_mirror_axis();
     let mut used = vec![false; b.len()];
     let mut perm = vec![0usize; a.len()];
     for (ia, la) in a.iter().enumerate() {
+        let tbb = transform_bbox(a_bboxes[ia], op);
+        let va = a_verts[ia];
         let mut found = None;
         for (ib, lb) in b.iter().enumerate() {
-            if used[ib] {
+            if used[ib] || b_verts[ib] != va || !bbox_close(tbb, b_bboxes[ib]) {
                 continue;
             }
-            let ok = match op {
-                SymmetryOp::Mirror(axis) if la.witness() == lb.witness() => *self_sym
+            let ok = match mirror_axis {
+                Some(axis) if la.witness() == lb.witness() => *self_sym
                     .entry((la.witness(), axis))
                     .or_insert_with(|| boundary_matches(la.boundary(), lb.boundary(), op)),
                 _ => boundary_matches(la.boundary(), lb.boundary(), op),
@@ -1049,7 +1147,10 @@ fn find_symmetry_clones(
     }
     struct Info {
         member_idx: usize,
+        node: NodeId,
         leaves: Vec<truck_shapeops::boolean::nary::LeafSolid>,
+        leaf_bboxes: Vec<[[f64; 3]; 2]>,
+        leaf_verts: Vec<usize>,
         f: truck_shapeops::boolean::boolfn::BoolFn,
         canon_f: CanonExpr,
         bbox: [[f64; 3]; 2],
@@ -1062,16 +1163,26 @@ fn find_symmetry_clones(
             infos.push(None);
             continue;
         }
+        let node = super::node_of_csg(flat[idx]);
         let info = super::collect_effective(flat[idx]).and_then(|(leaves, f)| {
             if leaves.len() < 2 {
                 return None;
             }
+            let mut leaf_bboxes = Vec::with_capacity(leaves.len());
+            let mut leaf_verts = Vec::with_capacity(leaves.len());
+            for l in &leaves {
+                leaf_bboxes.push(boundary_bbox(l.boundary())?);
+                leaf_verts.push(l.boundary().vertices().len());
+            }
             let bbox = leaves_bbox(&leaves)?;
-            let total_verts = leaves.iter().map(|l| l.boundary().vertices().len()).sum();
+            let total_verts = leaf_verts.iter().sum();
             let canon_f = canonicalize_expr(f.expr(), None);
             Some(Info {
                 member_idx: idx,
+                node,
                 leaves,
+                leaf_bboxes,
+                leaf_verts,
                 f,
                 canon_f,
                 bbox,
@@ -1082,101 +1193,130 @@ fn find_symmetry_clones(
     }
     let mut reps: Vec<usize> = Vec::new();
     let mut rep_positions: Vec<usize> = Vec::new();
+    let mut by_node: std::collections::HashMap<NodeId, usize> = std::collections::HashMap::new();
     let mut clones: Vec<(usize, usize, SymmetryOp)> = Vec::new();
     let mut self_sym: std::collections::HashMap<(u64, usize), bool> =
         std::collections::HashMap::new();
+    let mut identical_count = 0usize;
     let mut mirror_count = 0usize;
     let mut translate_count = 0usize;
+    let mut rigid_count = 0usize;
     for (pos, info_opt) in infos.iter().enumerate() {
         let member_idx = pending[pos];
         let Some(cur) = info_opt else {
             reps.push(member_idx);
             continue;
         };
+        if let Some(&rep_member) = by_node.get(&cur.node) {
+            identical_count += 1;
+            clones.push((member_idx, rep_member, SymmetryOp::identity()));
+            continue;
+        }
         let mut matched: Option<(usize, SymmetryOp)> = None;
         for &rpos in &rep_positions {
             let Some(rep) = infos[rpos].as_ref() else {
                 continue;
             };
-            if rep.leaves.len() != cur.leaves.len() || rep.total_verts != cur.total_verts {
+            if rep.leaves.len() != cur.leaves.len()
+                || rep.total_verts != cur.total_verts
+                || !bbox_extents_close(rep.bbox, cur.bbox)
+            {
                 continue;
             }
-            // Check coordinate-plane mirrors (Y first, then X, Z).
+            let scale = 1.0
+                + rep
+                    .bbox
+                    .iter()
+                    .chain(cur.bbox.iter())
+                    .flatten()
+                    .fold(0.0_f64, |acc, v| acc.max(v.abs()));
+            // Check pure coordinate-plane mirrors (Y, X, Z), then pure
+            // translation, then general axis-signed isometries (including
+            // 180-degree rotations about axes parallel to X/Y/Z and shifted
+            // mirrors).
+            let mut candidates: Vec<SymmetryOp> = Vec::with_capacity(11);
             for axis in [1usize, 0, 2] {
-                let op = SymmetryOp::Mirror(axis);
+                candidates.push(SymmetryOp::mirror(axis));
+            }
+            candidates.push(SymmetryOp::translate([
+                cur.bbox[0][0] - rep.bbox[0][0],
+                cur.bbox[0][1] - rep.bbox[0][1],
+                cur.bbox[0][2] - rep.bbox[0][2],
+            ]));
+            // Proper 180-degree rotations first, then remaining improper
+            // shifted reflections / point inversion.
+            const SIGN_PATTERNS: [[f64; 3]; 7] = [
+                [1.0, -1.0, -1.0],
+                [-1.0, 1.0, -1.0],
+                [-1.0, -1.0, 1.0],
+                [1.0, -1.0, 1.0],
+                [-1.0, 1.0, 1.0],
+                [1.0, 1.0, -1.0],
+                [-1.0, -1.0, -1.0],
+            ];
+            for signs in SIGN_PATTERNS {
+                let mut trans = [0.0; 3];
+                for k in 0..3 {
+                    let t = if signs[k] > 0.0 {
+                        cur.bbox[0][k] - rep.bbox[0][k]
+                    } else {
+                        cur.bbox[0][k] + rep.bbox[1][k]
+                    };
+                    trans[k] = if t.abs() <= 1.0e-12 * scale { 0.0 } else { t };
+                }
+                let op = SymmetryOp { signs, trans };
+                if op.pure_mirror_axis().is_some() {
+                    continue;
+                }
+                candidates.push(op);
+            }
+            for op in candidates {
                 if !bbox_close(transform_bbox(rep.bbox, op), cur.bbox) {
                     continue;
                 }
-                if let Some(perm) = find_leaf_perm(&rep.leaves, &cur.leaves, op, &mut self_sym) {
+                if let Some(perm) = find_leaf_perm(
+                    &rep.leaves,
+                    &rep.leaf_bboxes,
+                    &rep.leaf_verts,
+                    &cur.leaves,
+                    &cur.leaf_bboxes,
+                    &cur.leaf_verts,
+                    op,
+                    &mut self_sym,
+                ) {
                     if canonicalize_expr(rep.f.expr(), Some(&perm)) == cur.canon_f {
                         matched = Some((rep.member_idx, op));
                         break;
-                    } else if std::env::var_os("LOOK_SYMMETRY_DIAG").is_some() {
-                        eprintln!(
-                            "SYMDIAG m{} vs rep m{} axis={axis}: leaf perm matched but expr differed",
-                            cur.member_idx, rep.member_idx
-                        );
                     }
-                } else if std::env::var_os("LOOK_SYMMETRY_DIAG").is_some() {
-                    let mut failed = Vec::new();
-                    for (ia, la) in rep.leaves.iter().enumerate() {
-                        let any = cur
-                            .leaves
-                            .iter()
-                            .any(|lb| boundary_matches(la.boundary(), lb.boundary(), op));
-                        if !any {
-                            failed.push((
-                                ia,
-                                la.witness(),
-                                la.boundary().vertices().len(),
-                                la.boundary().faces().len(),
-                            ));
-                        }
-                    }
-                    eprintln!(
-                        "SYMDIAG m{} vs rep m{} axis={axis}: bbox+verts matched, {} rep leaves failed match: {failed:?}",
-                        cur.member_idx,
-                        rep.member_idx,
-                        failed.len()
-                    );
                 }
             }
             if matched.is_some() {
                 break;
             }
-            // Check pure translation.
-            let delta = [
-                cur.bbox[0][0] - rep.bbox[0][0],
-                cur.bbox[0][1] - rep.bbox[0][1],
-                cur.bbox[0][2] - rep.bbox[0][2],
-            ];
-            let op = SymmetryOp::Translate(delta);
-            if bbox_close(transform_bbox(rep.bbox, op), cur.bbox) {
-                if let Some(perm) = find_leaf_perm(&rep.leaves, &cur.leaves, op, &mut self_sym) {
-                    if canonicalize_expr(rep.f.expr(), Some(&perm)) == cur.canon_f {
-                        matched = Some((rep.member_idx, op));
-                        break;
-                    }
-                }
-            }
         }
         match matched {
             Some((rep_idx, op)) => {
-                match op {
-                    SymmetryOp::Mirror(_) => mirror_count += 1,
-                    SymmetryOp::Translate(_) => translate_count += 1,
+                if op.is_identity() {
+                    identical_count += 1;
+                } else if op.pure_mirror_axis().is_some() {
+                    mirror_count += 1;
+                } else if op.is_pure_translation() {
+                    translate_count += 1;
+                } else {
+                    rigid_count += 1;
                 }
                 clones.push((member_idx, rep_idx, op));
             }
             None => {
                 reps.push(member_idx);
                 rep_positions.push(pos);
+                by_node.insert(cur.node, member_idx);
             }
         }
     }
     if !clones.is_empty() {
         eprintln!(
-            "SYMMETRY reused {} of {} members ({mirror_count} mirrored, {translate_count} translated)",
+            "SYMMETRY reused {} of {} members ({identical_count} identical, {mirror_count} mirrored, {translate_count} translated, {rigid_count} signed-rigid)",
             clones.len(),
             pending.len()
         );
@@ -1189,7 +1329,7 @@ mod tests {
     use super::*;
     use crate::bd_bridge::{PartSpec, SolidSpec, TreeNode};
     use crate::csg;
-    use crate::realize::{Stage, realize_solid_set, realize_tree};
+    use crate::realize::{realize_solid_set, realize_tree, Stage};
 
     fn box_at(x: f64) -> TreeNode {
         TreeNode::Part {

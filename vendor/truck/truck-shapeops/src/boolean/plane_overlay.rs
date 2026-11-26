@@ -247,14 +247,9 @@ pub(super) fn build(leaves: &[LeafSolid]) -> Overlay {
     build_with(leaves, None)
 }
 
-/// Builds the table with the identity table's authored-vertex classes when
-/// given (the authority), else with the local S9a stand-in.
-pub(super) fn build_with(
-    leaves: &[LeafSolid],
-    vertex_ids: Option<&BTreeMap<(usize, usize), u64>>,
-) -> Overlay {
+/// Groups planar faces by coplanar plane and interaction components.
+fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)>)> {
     let extent = model_extent(leaves);
-    let mut stats = Stats::default();
     // Face -> plane, bucketed; a bucket is split by the exact-ish coplanarity
     // test against its representative (one decision type, one tolerance).
     let mut planes: Vec<((usize, u32), [f64; 3], f64)> = Vec::new();
@@ -343,6 +338,95 @@ pub(super) fn build_with(
             }
         }
     }
+    groups
+}
+
+/// Returns the face lists of every non-refused plane group spanning at least
+/// two distinct leaves, without running frame construction, event resolution,
+/// or name unification (used by vertex promotion).
+pub(super) fn multi_leaf_group_faces(leaves: &[LeafSolid]) -> Vec<Vec<(usize, u32)>> {
+    let groups = collect_plane_groups(leaves);
+    let curved = curved_on();
+    let mut out = Vec::new();
+    for (_normal, faces) in groups {
+        let Some(&(first_leaf, _)) = faces.first() else {
+            continue;
+        };
+        if faces.iter().all(|&(l, _)| l == first_leaf) {
+            continue;
+        }
+        let mut edge_counts: std::collections::HashMap<(usize, usize, usize), usize> =
+            std::collections::HashMap::with_capacity(faces.len() * 4);
+        for &(leaf_index, face_index) in &faces {
+            let Some(face) = leaves
+                .get(leaf_index)
+                .and_then(|l| l.boundary().faces().get(face_index as usize))
+            else {
+                continue;
+            };
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            for i in 0..count {
+                let a = loop_[i];
+                let b = loop_[(i + 1) % count];
+                *edge_counts
+                    .entry((leaf_index, a.min(b), a.max(b)))
+                    .or_default() += 1;
+            }
+        }
+        let mut refused = false;
+        let mut boundary_leaves: BTreeSet<usize> = BTreeSet::new();
+        'faces: for &(leaf_index, face_index) in &faces {
+            let Some(leaf) = leaves.get(leaf_index) else {
+                continue;
+            };
+            let Some(face) = leaf.boundary().faces().get(face_index as usize) else {
+                continue;
+            };
+            let vertices = leaf.boundary().vertices();
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            for i in 0..count {
+                let a = loop_[i];
+                let b = loop_[(i + 1) % count];
+                let (lo, hi) = (a.min(b), a.max(b));
+                if edge_counts.get(&(leaf_index, lo, hi)).copied().unwrap_or(0) == 2 {
+                    continue;
+                }
+                if vertices.get(a).is_none() || vertices.get(b).is_none() {
+                    continue;
+                }
+                boundary_leaves.insert(leaf_index);
+                match side_is_straight(leaves, (leaf_index, face_index), face, lo, hi) {
+                    Some(true) => {}
+                    Some(false) if curved => {
+                        if side_samples(leaves, (leaf_index, face_index), face, lo, hi).is_none() {
+                            refused = true;
+                            break 'faces;
+                        }
+                    }
+                    Some(false) | None => {
+                        refused = true;
+                        break 'faces;
+                    }
+                }
+            }
+        }
+        if !refused && boundary_leaves.len() >= 2 {
+            out.push(faces);
+        }
+    }
+    out
+}
+
+/// Builds the table with the identity table's authored-vertex classes when
+/// given (the authority), else with the local S9a stand-in.
+pub(super) fn build_with(
+    leaves: &[LeafSolid],
+    vertex_ids: Option<&BTreeMap<(usize, usize), u64>>,
+) -> Overlay {
+    let mut stats = Stats::default();
+    let groups = collect_plane_groups(leaves);
     stats.groups = groups.len();
     let mut out = Vec::with_capacity(groups.len());
     for (normal, faces) in groups {
@@ -590,6 +674,7 @@ fn frame(
     faces: &[(usize, u32)],
 ) -> ([f64; 3], [f64; 3], [f64; 3]) {
     let mut points: Vec<[f64; 3]> = Vec::new();
+    let mut seen: std::collections::HashSet<[u64; 3]> = std::collections::HashSet::new();
     for &(leaf_index, face_index) in faces {
         let Some(leaf) = leaves.get(leaf_index) else {
             continue;
@@ -598,7 +683,9 @@ fn frame(
         if let Some(face) = leaf.boundary().faces().get(face_index as usize) {
             for &index in face.loop_() {
                 if let Some(&point) = vertices.get(index) {
-                    points.push(point);
+                    if seen.insert([point[0].to_bits(), point[1].to_bits(), point[2].to_bits()]) {
+                        points.push(point);
+                    }
                 }
             }
         }
@@ -608,14 +695,19 @@ fn frame(
     for (i, a) in points.iter().enumerate() {
         for b in points.iter().skip(i + 1) {
             let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-            let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            if length > best.1 {
-                best = (d, length);
+            let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if len2 > best.1 {
+                best = (d, len2);
             }
         }
     }
-    let e1 = if best.1 > 0.0 {
-        [best.0[0] / best.1, best.0[1] / best.1, best.0[2] / best.1]
+    let best_len = best.1.sqrt();
+    let e1 = if best_len > 0.0 {
+        [
+            best.0[0] / best_len,
+            best.0[1] / best_len,
+            best.0[2] / best_len,
+        ]
     } else {
         [1.0, 0.0, 0.0]
     };
@@ -956,34 +1048,128 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
     let mut inserts: BTreeMap<(usize, usize), Vec<Break>> = BTreeMap::new();
     // (region, side, end) -> shared endpoint name override
     let mut endpoint_names: BTreeMap<(usize, usize, usize), Name> = BTreeMap::new();
+    // Precompute per-side and per-region 2D AABBs (padded by band) plus
+    // X-sorted side indices with prefix max X1 for large region pairs.
+    let mut side_boxes: Vec<Vec<[f64; 4]>> = Vec::with_capacity(regions.len());
+    let mut region_boxes: Vec<[f64; 4]> = Vec::with_capacity(regions.len());
+    let mut sorted_sides: Vec<Vec<(f64, f64, f64, usize)>> = Vec::with_capacity(regions.len());
+    for region in regions.iter() {
+        let mut sboxes = Vec::with_capacity(region.sides.len());
+        let mut rx0 = f64::INFINITY;
+        let mut ry0 = f64::INFINITY;
+        let mut rx1 = f64::NEG_INFINITY;
+        let mut ry1 = f64::NEG_INFINITY;
+        let mut ssorted = Vec::with_capacity(region.sides.len());
+        for (si, s) in region.sides.iter().enumerate() {
+            let bx0 = s.a[0].min(s.b[0]) - band;
+            let by0 = s.a[1].min(s.b[1]) - band;
+            let bx1 = s.a[0].max(s.b[0]) + band;
+            let by1 = s.a[1].max(s.b[1]) + band;
+            rx0 = rx0.min(bx0);
+            ry0 = ry0.min(by0);
+            rx1 = rx1.max(bx1);
+            ry1 = ry1.max(by1);
+            sboxes.push([bx0, by0, bx1, by1]);
+            ssorted.push((bx0, bx1, bx1, si));
+        }
+        ssorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.3.cmp(&b.3)));
+        let mut run_max = f64::NEG_INFINITY;
+        for entry in &mut ssorted {
+            run_max = run_max.max(entry.1);
+            entry.2 = run_max;
+        }
+        side_boxes.push(sboxes);
+        region_boxes.push([rx0, ry0, rx1, ry1]);
+        sorted_sides.push(ssorted);
+    }
+    let mut hits: Vec<usize> = Vec::new();
     for a_region in 0..regions.len() {
+        let rb_a = region_boxes[a_region];
         for b_region in a_region + 1..regions.len() {
             if regions[a_region].leaf == regions[b_region].leaf {
                 continue;
             }
-            for a_side in 0..regions[a_region].sides.len() {
-                for b_side in 0..regions[b_region].sides.len() {
-                    if !boxes_overlap(
-                        regions[a_region].sides[a_side].a,
-                        regions[a_region].sides[a_side].b,
-                        regions[b_region].sides[b_side].a,
-                        regions[b_region].sides[b_side].b,
-                        band,
-                    ) {
+            let rb_b = region_boxes[b_region];
+            if rb_a[0] > rb_b[2] || rb_b[0] > rb_a[2] || rb_a[1] > rb_b[3] || rb_b[1] > rb_a[3] {
+                continue;
+            }
+            let a_len = regions[a_region].sides.len();
+            let b_len = regions[b_region].sides.len();
+            if a_len * b_len <= 256 {
+                for a_side in 0..a_len {
+                    let sb_a = side_boxes[a_region][a_side];
+                    if sb_a[0] > rb_b[2]
+                        || rb_b[0] > sb_a[2]
+                        || sb_a[1] > rb_b[3]
+                        || rb_b[1] > sb_a[3]
+                    {
                         continue;
                     }
-                    classify_pair(
-                        a_region,
-                        a_side,
-                        b_region,
-                        b_side,
-                        regions,
-                        events,
-                        &mut inserts,
-                        &mut endpoint_names,
-                        stats,
-                        band,
-                    );
+                    for b_side in 0..b_len {
+                        let sb_b = side_boxes[b_region][b_side];
+                        if sb_a[0] > sb_b[2]
+                            || sb_b[0] > sb_a[2]
+                            || sb_a[1] > sb_b[3]
+                            || sb_b[1] > sb_a[3]
+                        {
+                            continue;
+                        }
+                        classify_pair(
+                            a_region,
+                            a_side,
+                            b_region,
+                            b_side,
+                            regions,
+                            events,
+                            &mut inserts,
+                            &mut endpoint_names,
+                            stats,
+                            band,
+                        );
+                    }
+                }
+            } else {
+                let b_sorted = &sorted_sides[b_region];
+                let b_sboxes = &side_boxes[b_region];
+                for a_side in 0..a_len {
+                    let sb_a = side_boxes[a_region][a_side];
+                    if sb_a[0] > rb_b[2]
+                        || rb_b[0] > sb_a[2]
+                        || sb_a[1] > rb_b[3]
+                        || rb_b[1] > sb_a[3]
+                    {
+                        continue;
+                    }
+                    let hi = b_sorted.partition_point(|e| e.0 <= sb_a[2]);
+                    hits.clear();
+                    for j in (0..hi).rev() {
+                        let (bx0, bx1, pmax, b_side) = b_sorted[j];
+                        if pmax < sb_a[0] {
+                            break;
+                        }
+                        if bx1 < sb_a[0] || bx0 > sb_a[2] {
+                            continue;
+                        }
+                        let sb_b = b_sboxes[b_side];
+                        if sb_a[1] <= sb_b[3] && sb_b[1] <= sb_a[3] {
+                            hits.push(b_side);
+                        }
+                    }
+                    hits.sort_unstable();
+                    for &b_side in &hits {
+                        classify_pair(
+                            a_region,
+                            a_side,
+                            b_region,
+                            b_side,
+                            regions,
+                            events,
+                            &mut inserts,
+                            &mut endpoint_names,
+                            stats,
+                            band,
+                        );
+                    }
                 }
             }
         }
