@@ -7482,11 +7482,95 @@ fn drop_coincident_runs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
 /// polylines differ by chord sag (the retrace ratio), not only rounding.
 const COPLANAR_RUN_RATIO: f64 = INTERIOR_RETRACE_RATIO;
 
+/// Exact squared distance from `p` to the 2-D segment `a -> b`.
+#[inline]
+fn point_segment_gap_uv_sq(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let ex = a[0] + t * dx - p[0];
+    let ey = a[1] + t * dy - p[1];
+    ex * ex + ey * ey
+}
+
+/// True iff every point of `points` lies within `max_gap` of `other` (i.e.
+/// `polyline_gap_uv(points, other) <= max_gap`), short-circuiting immediately
+/// on UV bbox separation or on the first point (testing midpoint first) whose
+/// distance to `other` exceeds `max_gap`.
+fn polyline_gap_uv_within(points: &[[f64; 2]], other: &[[f64; 2]], max_gap: f64) -> bool {
+    if points.is_empty() {
+        return true;
+    }
+    if other.len() < 2 {
+        return false;
+    }
+    let (mut olo_u, mut ohi_u, mut olo_v, mut ohi_v) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for p in other {
+        olo_u = olo_u.min(p[0]);
+        ohi_u = ohi_u.max(p[0]);
+        olo_v = olo_v.min(p[1]);
+        ohi_v = ohi_v.max(p[1]);
+    }
+    let lo_u = olo_u - max_gap;
+    let hi_u = ohi_u + max_gap;
+    let lo_v = olo_v - max_gap;
+    let hi_v = ohi_v + max_gap;
+    for p in points {
+        if p[0] < lo_u || p[0] > hi_u || p[1] < lo_v || p[1] > hi_v {
+            return false;
+        }
+    }
+    let max_gap2 = max_gap * max_gap;
+    let point_ok = |point: [f64; 2]| -> bool {
+        for pair in other.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let min_u = a[0].min(b[0]) - max_gap;
+            let max_u = a[0].max(b[0]) + max_gap;
+            if point[0] < min_u || point[0] > max_u {
+                continue;
+            }
+            let min_v = a[1].min(b[1]) - max_gap;
+            let max_v = a[1].max(b[1]) + max_gap;
+            if point[1] < min_v || point[1] > max_v {
+                continue;
+            }
+            if point_segment_gap_uv_sq(point, a, b) <= max_gap2 {
+                return true;
+            }
+        }
+        false
+    };
+    let mid = points.len() / 2;
+    if !point_ok(points[mid]) {
+        return false;
+    }
+    for (idx, &point) in points.iter().enumerate() {
+        if idx != mid && !point_ok(point) {
+            return false;
+        }
+    }
+    true
+}
+
 fn drop_coincident_runs_with(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
     coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
 ) {
     let mut cut = 0u64;
+    let mut hit_stamp: Vec<u32> = Vec::new();
+    let mut hit_count: Vec<u32> = Vec::new();
+    let mut candidates: Vec<usize> = Vec::new();
+    let mut stamp: u32 = 0;
     for arcs in out.values_mut() {
         // id -> the earlier arcs carrying it (each once). A cut only removes
         // and inserts at `index`, so an arc's position never changes once it
@@ -7512,42 +7596,72 @@ fn drop_coincident_runs_with(
         while index < arcs.len() {
             let mut replaced: Option<Vec<FaceArc>> = None;
             let mut extra: Vec<(usize, Vec<(u64, u64)>, usize)> = Vec::new();
-            let mut hits: std::collections::HashMap<usize, usize> =
-                std::collections::HashMap::new();
+            if hit_stamp.len() < index {
+                hit_stamp.resize(index, 0);
+                hit_count.resize(index, 0);
+            }
+            stamp = stamp.wrapping_add(1);
+            if stamp == 0 {
+                hit_stamp.fill(0);
+                stamp = 1;
+            }
+            candidates.clear();
             for id in &arcs[index].ids {
                 for &earlier in carriers.get(id).into_iter().flatten() {
-                    *hits.entry(earlier).or_default() += 1;
+                    if hit_stamp[earlier] != stamp {
+                        hit_stamp[earlier] = stamp;
+                        hit_count[earlier] = 1;
+                    } else {
+                        hit_count[earlier] += 1;
+                        if hit_count[earlier] == 2 {
+                            candidates.push(earlier);
+                        }
+                    }
                 }
             }
-            let mut candidates: Vec<usize> = hits
-                .into_iter()
-                .filter(|(_, count)| *count >= 2)
-                .map(|(earlier, _)| earlier)
-                .collect();
             candidates.sort_unstable();
-            'earlier: for earlier in candidates {
+            let in_b_set: Option<std::collections::HashSet<u64>> =
+                if !candidates.is_empty() && arcs[index].ids.len() > 16 {
+                    Some(arcs[index].ids.iter().copied().collect())
+                } else {
+                    None
+                };
+            'earlier: for &earlier in &candidates {
                 let (a, b) = (&arcs[earlier], &arcs[index]);
-                // a's first position of each id, and b's ids: the lookups
-                // `position` and `contains` made by scanning.
-                let mut first_in_a: std::collections::HashMap<u64, usize> =
-                    std::collections::HashMap::with_capacity(a.ids.len());
-                for (position, id) in a.ids.iter().enumerate() {
-                    first_in_a.entry(*id).or_insert(position);
-                }
-                let in_b: std::collections::HashSet<u64> = b.ids.iter().copied().collect();
+                let first_in_a_map: Option<std::collections::HashMap<u64, usize>> =
+                    if a.ids.len() > 16 {
+                        let mut m = std::collections::HashMap::with_capacity(a.ids.len());
+                        for (position, id) in a.ids.iter().enumerate() {
+                            m.entry(*id).or_insert(position);
+                        }
+                        Some(m)
+                    } else {
+                        None
+                    };
+                let pos_in_a = |id: u64| -> Option<usize> {
+                    match &first_in_a_map {
+                        Some(m) => m.get(&id).copied(),
+                        None => a.ids.iter().position(|&x| x == id),
+                    }
+                };
+                let b_contains = |id: u64| -> bool {
+                    match &in_b_set {
+                        Some(s) => s.contains(&id),
+                        None => b.ids.contains(&id),
+                    }
+                };
                 let shared: Vec<usize> = (0..b.ids.len())
-                    .filter(|&position| first_in_a.contains_key(&b.ids[position]))
+                    .filter(|&position| pos_in_a(b.ids[position]).is_some())
                     .collect();
                 for pair in shared.windows(2) {
                     let (from_b, to_b) = (pair[0], pair[1]);
-                    let (Some(&from_a), Some(&to_a)) =
-                        (first_in_a.get(&b.ids[from_b]), first_in_a.get(&b.ids[to_b]))
+                    let (Some(from_a), Some(to_a)) =
+                        (pos_in_a(b.ids[from_b]), pos_in_a(b.ids[to_b]))
                     else {
                         continue;
                     };
                     let (low_a, high_a) = (from_a.min(to_a), from_a.max(to_a));
-                    if high_a == low_a
-                        || a.ids[low_a + 1..high_a].iter().any(|id| in_b.contains(id))
+                    if high_a == low_a || a.ids[low_a + 1..high_a].iter().any(|&id| b_contains(id))
                     {
                         continue;
                     }
@@ -7560,13 +7674,15 @@ fn drop_coincident_runs_with(
                     if !(chord > 0.0) {
                         continue;
                     }
-                    let gap = polyline_gap_uv(run_b, run_a).max(polyline_gap_uv(run_a, run_b));
                     let limit = if partners_coplanar(coplanar, a, b) {
                         COPLANAR_RUN_RATIO
                     } else {
                         COINCIDENT_RUN_RATIO
                     };
-                    if gap / chord > limit {
+                    let max_gap = limit * chord;
+                    if !polyline_gap_uv_within(run_b, run_a, max_gap)
+                        || !polyline_gap_uv_within(run_a, run_b, max_gap)
+                    {
                         continue;
                     }
                     let piece = |range: std::ops::RangeInclusive<usize>| FaceArc {
@@ -7585,6 +7701,7 @@ fn drop_coincident_runs_with(
                         pieces.push(piece(to_b..=b.ids.len() - 1));
                     }
                     if crate::boolean::diag::on("LOOK_RUN_MERGE_TRACE") {
+                        let gap = polyline_gap_uv(run_b, run_a).max(polyline_gap_uv(run_a, run_b));
                         eprintln!(
                             "RUNMERGE origin={:?} vs {:?} run {:#x}..{:#x} gap/chord={:e}",
                             b.origin,
@@ -7726,37 +7843,52 @@ fn unify_coincident_shared_points(
     } else {
         1.0e-6
     };
-    let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
-    for (i, key) in keys.iter().enumerate() {
-        let p = places[key];
-        let c = [
-            (p[0] / cell).floor() as i64,
-            (p[1] / cell).floor() as i64,
-            (p[2] / cell).floor() as i64,
-        ];
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let Some(list) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else {
-                        continue;
-                    };
-                    for &j in list {
-                        let q = places[&keys[j]];
-                        let gap =
-                            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
-                                .sqrt();
-                        if gap <= coincide(p, q) {
-                            let a = census_root(&mut parent, i);
-                            let b = census_root(&mut parent, j);
-                            if a != b {
-                                parent[a] = b;
-                            }
-                        }
-                    }
+    // Tilted-axis 1D sort-and-sweep: `cell` upper-bounds `coincide(p, q)` for
+    // every pair, and Cauchy-Schwarz guarantees |p.d - q.d| <= ||p - q||.
+    const SWEEP_DIR: [f64; 3] = [0.8023039618207144, 0.4958511160448078, 0.3323251789861733];
+    let sweep_tol = cell * (1.0 + 1.0e-9) + 1.0e-15;
+    let coords: Vec<[f64; 3]> = keys.iter().map(|k| places[k]).collect();
+    let mut swept: Vec<(f64, usize)> = coords
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            (
+                p[0] * SWEEP_DIR[0] + p[1] * SWEEP_DIR[1] + p[2] * SWEEP_DIR[2],
+                i,
+            )
+        })
+        .collect();
+    swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    for a_idx in 0..swept.len() {
+        let (ti, i) = swept[a_idx];
+        let p = coords[i];
+        let limit = ti + sweep_tol;
+        for &(tj, j) in &swept[a_idx + 1..] {
+            if tj > limit {
+                break;
+            }
+            let q = coords[j];
+            let dx = p[0] - q[0];
+            if dx.abs() > cell {
+                continue;
+            }
+            let dy = p[1] - q[1];
+            if dy.abs() > cell {
+                continue;
+            }
+            let dz = p[2] - q[2];
+            if dz.abs() > cell {
+                continue;
+            }
+            let gap = (dx * dx + dy * dy + dz * dz).sqrt();
+            if gap <= coincide(p, q) {
+                let a = census_root(&mut parent, i);
+                let b = census_root(&mut parent, j);
+                if a != b {
+                    parent[a] = b;
                 }
             }
         }
-        grid.entry(c).or_default().push(i);
     }
     // The table's name wins a coincident group (P4: an overlay node the
     // table kept over a seed was renamed back to the seed here, chassis
@@ -10286,31 +10418,43 @@ fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
         }
     }
     points.sort_by(|left, right| left.1[0].total_cmp(&right.1[0]));
-    // Candidate pairs from a grid of GAP cells (a sweep in x alone compares
-    // every pair on a plane of constant x); visited in the sweep's order
-    // (index, then partner index) so chained welds resolve as before.
-    let cell = |p: [f64; 3]| p.map(|x| (x / GAP).floor() as i64);
-    let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
-        std::collections::HashMap::new();
-    for (index, (_, model)) in points.iter().enumerate() {
-        grid.entry(cell(*model)).or_default().push(index);
-    }
+    // Tilted-axis 1D sort-and-sweep: unit direction with irrational ratios so
+    // no axis-aligned plane piles up at one coordinate. By Cauchy-Schwarz,
+    // |p.d - q.d| <= ||p - q||, so scanning proj_j - proj_i <= sweep_tol has
+    // zero false negatives while avoiding 27-cell hash-grid probing.
+    const SWEEP_DIR: [f64; 3] = [0.8023039618207144, 0.4958511160448078, 0.3323251789861733];
+    let sweep_tol = GAP * (1.0 + 1.0e-9) + 1.0e-15;
+    let mut swept: Vec<(f64, usize)> = points
+        .iter()
+        .enumerate()
+        .map(|(index, (_, p))| {
+            (
+                p[0] * SWEEP_DIR[0] + p[1] * SWEEP_DIR[1] + p[2] * SWEEP_DIR[2],
+                index,
+            )
+        })
+        .collect();
+    swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut pairs: Vec<(usize, usize)> = Vec::new();
-    for (index, (_, model)) in points.iter().enumerate() {
-        let home = cell(*model);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let Some(members) = grid.get(&[home[0] + dx, home[1] + dy, home[2] + dz])
-                    else {
-                        continue;
-                    };
-                    for &other in members {
-                        if other > index && points[other].1[0] - model[0] <= GAP {
-                            pairs.push((index, other));
-                        }
-                    }
-                }
+    for i in 0..swept.len() {
+        let (ti, idx_i) = swept[i];
+        let pi = points[idx_i].1;
+        let limit = ti + sweep_tol;
+        for &(tj, idx_j) in &swept[i + 1..] {
+            if tj > limit {
+                break;
+            }
+            let pj = points[idx_j].1;
+            if (pi[0] - pj[0]).abs() <= GAP
+                && (pi[1] - pj[1]).abs() <= GAP
+                && (pi[2] - pj[2]).abs() <= GAP
+            {
+                let (lo, hi) = if idx_i < idx_j {
+                    (idx_i, idx_j)
+                } else {
+                    (idx_j, idx_i)
+                };
+                pairs.push((lo, hi));
             }
         }
     }

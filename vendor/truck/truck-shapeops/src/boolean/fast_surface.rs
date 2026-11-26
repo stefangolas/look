@@ -146,6 +146,13 @@ impl FastSurface {
         matches!(self.kind, SurfaceKind::Planar { .. })
     }
 
+    /// Whether this surface is a single-span low-degree patch (`Planar`,
+    /// `Bilinear`, or `Bezier` with degree <= 3x3).
+    #[inline]
+    pub(super) fn is_single_span_fast(&self) -> bool {
+        !matches!(self.kind, SurfaceKind::General)
+    }
+
     /// True when every control point of this surface (with positive weights)
     /// lies strictly on one side of the plane `(origin, unit_normal)` by more
     /// than `margin`. By the convex-hull property of rational B-splines with

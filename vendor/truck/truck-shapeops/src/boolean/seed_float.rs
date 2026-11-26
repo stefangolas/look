@@ -413,12 +413,41 @@ pub(crate) fn most_interior_sample(geometry: &FragmentGeometry) -> Option<Point>
             ]);
         }
     }
-    candidates
-        .into_iter()
-        .filter(|p| point_in_fragment(*p, vertices, geometry.loops()))
-        .filter_map(|p| fragment_inradius(geometry, p).map(|r| (r, p)))
-        .max_by(|x, y| x.0.total_cmp(&y.0))
-        .map(|(_, p)| p)
+    let mut edges: Vec<(Point, Point)> = Vec::with_capacity(n);
+    for index in 0..n {
+        let a = *vertices.get(*outer.get(index)?)?;
+        let b = *vertices.get(*outer.get((index + 1) % n)?)?;
+        edges.push((a, b));
+    }
+    let mut best: Option<(f64, Point)> = None;
+    for p in candidates {
+        // Early-exit inradius check: if any boundary edge is strictly closer
+        // than the current best inradius, this candidate cannot win (skipping
+        // the rest of the edges and the full `point_in_fragment` test).
+        let threshold = best.map_or(-1.0, |(r, _)| r);
+        let mut min_d = f64::INFINITY;
+        let mut pruned = false;
+        for &(a, b) in &edges {
+            let d = point_segment_distance(p, a, b);
+            if d < threshold {
+                pruned = true;
+                break;
+            }
+            if d < min_d {
+                min_d = d;
+            }
+        }
+        if pruned || !min_d.is_finite() {
+            continue;
+        }
+        if point_in_fragment(p, vertices, geometry.loops()) {
+            // Match `Iterator::max_by` tie-breaking: keep the last candidate on equal inradius.
+            if best.is_none_or(|(r, _)| min_d.total_cmp(&r).is_ge()) {
+                best = Some((min_d, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
 }
 
 /// The distance from `point` to the fragment's outer sub-loop, used to order

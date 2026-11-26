@@ -349,7 +349,8 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         }
         first.map(|slot| (shared_points[slot].1, shared_points[slot].0))
     };
-    let mut indices: BTreeMap<(Option<usize>, u64), usize> = BTreeMap::new();
+    let mut indices: std::collections::HashMap<(Option<usize>, u64), usize> =
+        std::collections::HashMap::new();
     let mut vertices: Vec<[f64; 3]> = Vec::new();
     // Shared (cross-operand) vertices already interned, by coordinate: two
     // shared identities minted for one point (a seed and a border spike at
@@ -1118,7 +1119,8 @@ fn homology_passes(boundary: &LeafBoundary) -> bool {
         .copied()
         .map(Vertex::new)
         .collect();
-    let mut edges: BTreeMap<(usize, usize), Edge<[f64; 3], ()>> = BTreeMap::new();
+    let mut edges: std::collections::HashMap<(usize, usize), Edge<[f64; 3], ()>> =
+        std::collections::HashMap::with_capacity(boundary.faces().len() * 2);
     let mut shell: Shell<[f64; 3], (), ()> = Shell::new();
     for face in boundary.faces() {
         let loop_ = face.loop_();

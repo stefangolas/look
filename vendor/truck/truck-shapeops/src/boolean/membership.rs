@@ -75,9 +75,9 @@ enum Shape {
     /// The exact surface and the loop's uv polygon.
     Surface {
         surface: super::fast_surface::SharedSurface,
-        /// a 17x17 sample of the chart: the starting guess of every
-        /// inversion (see [`nearest_uv`])
-        chart: Vec<([f64; 2], Point)>,
+        /// Lazy 17x17 sample of the chart and its sag bound, populated only on
+        /// non-planar faces that are actually projected or hit by a ray.
+        chart: std::sync::OnceLock<(Vec<([f64; 2], Point)>, f64)>,
         corners: Vec<[f64; 2]>,
         /// `(outward unit normal, offset)` when every control point lies on
         /// one plane (to rounding). Outward is `sign(uv area) * (S_u x S_v)`:
@@ -87,11 +87,7 @@ enum Shape {
         plane: Option<(Point, f64)>,
         /// `sign(uv area)`: outward is `orient * (S_u x S_v)`.
         orient: f64,
-        /// How far the surface leaves the chart's cells: the largest gap
-        /// between a cell's centre point and its corners' mean, doubled. A
-        /// ray that misses a cell's corner box padded by this misses the
-        /// patch there (the candidate filter of [`surface_ray_hits`]).
-        sag: f64,
+        scale: f64,
     },
     /// A net-less non-quad face: its plane (Newell normal of the loop, which
     /// is outward) and corner polygon.
@@ -150,65 +146,31 @@ impl Region {
                 return None;
             }
             let orient = area.signum();
-            let mut control: Vec<Point> = Vec::new();
-            for row in surface.control_points() {
-                for c in row {
-                    if c.w != 0.0 {
-                        control.push([c.x / c.w, c.y / c.w, c.z / c.w]);
-                    }
-                }
-            }
-            control.iter().for_each(|&p| grow(p));
-            // planar when every control point is on the plane through the
-            // centre with the centre's outward normal
-            let centre = surface.subs(0.5, 0.5);
-            let (su, sv) = (surface.uder(0.5, 0.5), surface.vder(0.5, 0.5));
-            let n = cross([su.x, su.y, su.z], [sv.x, sv.y, sv.z]);
-            let plane = unit(n).and_then(|n| {
-                let n = [orient * n[0], orient * n[1], orient * n[2]];
-                let offset = dot(n, [centre.x, centre.y, centre.z]);
-                control
-                    .iter()
-                    .all(|&p| (dot(n, p) - offset).abs() <= 1.0e-9 * scale)
-                    .then_some((n, offset))
+            let sbox = surface.bbox();
+            grow(sbox[0]);
+            grow(sbox[1]);
+            // Reuse FastSurface's precomputed plane, oriented to match
+            // `orient * (S_u x S_v)` at the patch centre.
+            let plane = surface.plane().and_then(|(origin, pn, _)| {
+                let (_, su, sv) = surface.eval_ders1(0.5, 0.5);
+                let raw = cross([su.x, su.y, su.z], [sv.x, sv.y, sv.z]);
+                let raw_unit = unit(raw)?;
+                let n = if dot(pn, raw_unit) * orient < 0.0 {
+                    [-pn[0], -pn[1], -pn[2]]
+                } else {
+                    pn
+                };
+                let offset = dot(n, origin);
+                Some((n, offset))
             });
-            const N: usize = 16;
-            let mut chart = Vec::with_capacity((N + 1) * (N + 1));
-            for i in 0..=N {
-                for j in 0..=N {
-                    let uv = [i as f64 / N as f64, j as f64 / N as f64];
-                    let q = surface.subs(uv[0], uv[1]);
-                    chart.push((uv, [q.x, q.y, q.z]));
-                }
-            }
-            let mut sag = 0.0f64;
-            for i in 0..N {
-                for j in 0..N {
-                    let corner = |a: usize, b: usize| chart[a * (N + 1) + b].1;
-                    let (p00, p01, p10, p11) = (
-                        corner(i, j),
-                        corner(i, j + 1),
-                        corner(i + 1, j),
-                        corner(i + 1, j + 1),
-                    );
-                    let mean = [
-                        (p00[0] + p01[0] + p10[0] + p11[0]) / 4.0,
-                        (p00[1] + p01[1] + p10[1] + p11[1]) / 4.0,
-                        (p00[2] + p01[2] + p10[2] + p11[2]) / 4.0,
-                    ];
-                    let c = surface.subs((i as f64 + 0.5) / N as f64, (j as f64 + 0.5) / N as f64);
-                    sag = sag.max(norm(sub([c.x, c.y, c.z], mean)));
-                }
-            }
-            let sag = 2.0 * sag + 1.0e-9 * scale;
             return Some(Region {
                 shape: Shape::Surface {
                     surface,
-                    chart,
+                    chart: std::sync::OnceLock::new(),
                     corners,
                     plane,
                     orient,
-                    sag,
+                    scale,
                 },
                 lo,
                 hi,
@@ -263,12 +225,12 @@ impl Region {
                 chart,
                 corners,
                 orient,
+                scale,
                 ..
             } => {
-                let [u, v] = nearest_uv(surface, chart, p);
-                let q = surface.subs(u, v);
+                let [u, v] = nearest_uv_lazy(surface, chart, *scale, p);
+                let (q, su, sv) = surface.eval_ders1(u, v);
                 let gap = norm(sub([q.x, q.y, q.z], p));
-                let (su, sv) = (surface.uder(u, v), surface.vder(u, v));
                 let normal =
                     unit(cross([su.x, su.y, su.z], [sv.x, sv.y, sv.z])).map(|n| scale3(n, *orient));
                 let uv = [u, v];
@@ -349,7 +311,7 @@ impl Region {
                 chart,
                 corners,
                 plane: Some((normal, offset)),
-                sag,
+                scale: face_scale,
                 ..
             } => {
                 let along = dot(*normal, d);
@@ -373,15 +335,41 @@ impl Region {
                 if !self.near(q, pad) {
                     return Some(0);
                 }
-                let [u, v] = nearest_uv(surface, chart, q);
+                if surface.is_planar_fast() {
+                    use truck_geometry::prelude::SearchNearestParameter;
+                    if let Some((u, v)) = surface.search_nearest_parameter(
+                        truck_base::cgmath64::Point3::new(q[0], q[1], q[2]),
+                        None,
+                        1,
+                    ) {
+                        let uv = [u, v];
+                        if (-UV_SLACK..=1.0 + UV_SLACK).contains(&u)
+                            && (-UV_SLACK..=1.0 + UV_SLACK).contains(&v)
+                        {
+                            if (0..corners.len()).any(|k| {
+                                point_segment_gap_uv(
+                                    uv,
+                                    corners[k],
+                                    corners[(k + 1) % corners.len()],
+                                ) <= UV_SLACK
+                            }) {
+                                return None;
+                            }
+                            return Some(usize::from(super::incidence::uv_in_polygon(corners, uv)));
+                        }
+                        return Some(0);
+                    }
+                }
+                let [u, v] = nearest_uv_lazy(surface, chart, *face_scale, q);
                 let r = surface.subs(u, v);
                 if norm(sub([r.x, r.y, r.z], q)) > 1.0e-9 * scale {
                     // the inverse did not land (outside the surface's own
                     // domain): the general search decides
+                    let (samples, sag) = get_chart(surface, chart, *face_scale);
                     return surface_ray_hits(
                         surface,
-                        chart,
-                        *sag,
+                        samples,
+                        sag,
                         corners,
                         origin,
                         d,
@@ -403,39 +391,95 @@ impl Region {
                 surface,
                 chart,
                 corners,
-                sag,
+                scale: face_scale,
                 ..
-            } => surface_ray_hits(
-                surface,
-                chart,
-                *sag,
-                corners,
-                origin,
-                d,
-                t0.max(0.0),
-                t1,
-                scale,
-            ),
+            } => {
+                let (samples, sag) = get_chart(surface, chart, *face_scale);
+                surface_ray_hits(
+                    surface,
+                    samples,
+                    sag,
+                    corners,
+                    origin,
+                    d,
+                    t0.max(0.0),
+                    t1,
+                    scale,
+                )
+            }
         }
     }
 }
 
-/// The chart point nearest `p`: one Newton search from the nearest chart
-/// sample, kept when it stays in the chart's domain, else that sample.
-/// (Not `surface_measure::invert`: for a point OFF the surface - most points
-/// membership asks about - its tolerance is never met and it runs every
-/// fallback, up to a 33x33 dense sample, per call.)
-fn nearest_uv(
+fn build_chart(
     surface: &super::fast_surface::SharedSurface,
-    chart: &[([f64; 2], Point)],
+    scale: f64,
+) -> (Vec<([f64; 2], Point)>, f64) {
+    const N: usize = 16;
+    let mut chart = Vec::with_capacity((N + 1) * (N + 1));
+    for i in 0..=N {
+        for j in 0..=N {
+            let uv = [i as f64 / N as f64, j as f64 / N as f64];
+            let q = surface.subs(uv[0], uv[1]);
+            chart.push((uv, [q.x, q.y, q.z]));
+        }
+    }
+    let mut sag = 0.0f64;
+    for i in 0..N {
+        for j in 0..N {
+            let corner = |a: usize, b: usize| chart[a * (N + 1) + b].1;
+            let (p00, p01, p10, p11) = (
+                corner(i, j),
+                corner(i, j + 1),
+                corner(i + 1, j),
+                corner(i + 1, j + 1),
+            );
+            let mean = [
+                (p00[0] + p01[0] + p10[0] + p11[0]) / 4.0,
+                (p00[1] + p01[1] + p10[1] + p11[1]) / 4.0,
+                (p00[2] + p01[2] + p10[2] + p11[2]) / 4.0,
+            ];
+            let c = surface.subs((i as f64 + 0.5) / N as f64, (j as f64 + 0.5) / N as f64);
+            sag = sag.max(norm(sub([c.x, c.y, c.z], mean)));
+        }
+    }
+    let sag = 2.0 * sag + 1.0e-9 * scale;
+    (chart, sag)
+}
+
+#[inline]
+fn get_chart<'a>(
+    surface: &super::fast_surface::SharedSurface,
+    cell: &'a std::sync::OnceLock<(Vec<([f64; 2], Point)>, f64)>,
+    scale: f64,
+) -> (&'a [([f64; 2], Point)], f64) {
+    let (samples, sag) = cell.get_or_init(|| build_chart(surface, scale));
+    (samples.as_slice(), *sag)
+}
+
+/// The chart point nearest `p`: closed-form O(1) on affine planar faces, else
+/// one Newton search from the lazily-built nearest chart sample.
+fn nearest_uv_lazy(
+    surface: &super::fast_surface::SharedSurface,
+    chart_cell: &std::sync::OnceLock<(Vec<([f64; 2], Point)>, f64)>,
+    scale: f64,
     p: Point,
 ) -> [f64; 2] {
     use truck_geometry::prelude::SearchNearestParameter;
+    let target = truck_base::cgmath64::Point3::new(p[0], p[1], p[2]);
+    if surface.is_planar_fast() {
+        if let Some((u, v)) = surface.search_nearest_parameter(target, None, 1) {
+            if (-1.0e-9..=1.0 + 1.0e-9).contains(&u) && (-1.0e-9..=1.0 + 1.0e-9).contains(&v) {
+                return [u, v];
+            }
+            return [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)];
+        }
+    }
+    let (chart, _) = get_chart(surface, chart_cell, scale);
     let start = chart
         .iter()
         .min_by(|a, b| norm(sub(a.1, p)).total_cmp(&norm(sub(b.1, p))))
         .map_or([0.5, 0.5], |sample| sample.0);
-    let target = truck_base::cgmath64::Point3::new(p[0], p[1], p[2]);
     surface
         .search_nearest_parameter(target, Some((start[0], start[1])), 30)
         .filter(|&(u, v)| {
@@ -580,15 +624,13 @@ fn surface_ray_hits(
         let (mut u, mut v, mut t) = (u0, v0, t_start);
         let mut converged = false;
         for _ in 0..40 {
-            let s = surface.subs(u, v);
+            let (s, su, sv) = surface.eval_ders1(u, v);
             let r = ray(t);
             let res = [s.x - r[0], s.y - r[1], s.z - r[2]];
             if norm(res) <= 1.0e-10 * scale {
                 converged = true;
                 break;
             }
-            let su = surface.uder(u, v);
-            let sv = surface.vder(u, v);
             let m = [
                 [su.x, sv.x, -d[0]],
                 [su.y, sv.y, -d[1]],
@@ -638,6 +680,10 @@ fn surface_ray_hits(
 /// Every face of one leaf, built once per distinct leaf geometry.
 struct LeafRegions {
     faces: Vec<Option<Region>>,
+    /// Tight flat AABB array parallel to `faces` for cache-friendly pre-filtering
+    /// in boundary and ray-parity scans (`(inf, -inf)` for unshaped faces).
+    boxes: Vec<(Point, Point)>,
+    all_shaped: bool,
     lo: Point,
     hi: Point,
     extent: f64,
@@ -662,10 +708,21 @@ impl LeafRegions {
         let faces: Vec<Option<Region>> = (0..leaf.boundary().faces().len())
             .map(|index| Region::build(leaf, index, scale))
             .collect();
-        for region in faces.iter().flatten() {
-            for k in 0..3 {
-                lo[k] = lo[k].min(region.lo[k]);
-                hi[k] = hi[k].max(region.hi[k]);
+        let mut boxes = Vec::with_capacity(faces.len());
+        let mut all_shaped = true;
+        for region in &faces {
+            match region {
+                Some(region) => {
+                    boxes.push((region.lo, region.hi));
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(region.lo[k]);
+                        hi[k] = hi[k].max(region.hi[k]);
+                    }
+                }
+                None => {
+                    all_shaped = false;
+                    boxes.push(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]));
+                }
             }
         }
         let extent = if lo[0].is_finite() {
@@ -675,6 +732,8 @@ impl LeafRegions {
         };
         LeafRegions {
             faces,
+            boxes,
+            all_shaped,
             lo,
             hi,
             extent,
@@ -717,7 +776,7 @@ fn fingerprint(leaf: &LeafSolid) -> u64 {
 /// below the member's leaf count clears the cache on every lookup and
 /// rebuilds every leaf's regions per point (a fixed 64-leaf cap took corner
 /// m007, ~100 leaves, from 19 s to 2700 s).
-const CACHE_FACE_BUDGET: usize = 8192;
+const CACHE_FACE_BUDGET: usize = 65536;
 
 /// The regions of every leaf, keyed by the leaf's content fingerprint and
 /// shared by every thread (member threads each rebuilt a thread-local copy).
@@ -784,13 +843,29 @@ pub(crate) fn on_boundary(p: Point, leaf: &LeafSolid) -> bool {
 /// face's trim.
 pub(crate) fn on_surface(p: Point, leaf: &LeafSolid, band: f64) -> bool {
     let regions = regions(leaf);
-    regions.near(p, band)
-        && regions.faces.iter().flatten().any(|region| {
-            region.near(p, band)
-                && region
-                    .project(p)
-                    .is_some_and(|projection| projection.gap <= band && projection.in_trim)
-        })
+    if !regions.near(p, band) {
+        return false;
+    }
+    for (i, &(lo, hi)) in regions.boxes.iter().enumerate() {
+        if p[0] < lo[0] - band
+            || p[0] > hi[0] + band
+            || p[1] < lo[1] - band
+            || p[1] > hi[1] + band
+            || p[2] < lo[2] - band
+            || p[2] > hi[2] + band
+        {
+            continue;
+        }
+        if let Some(region) = regions.faces[i].as_ref() {
+            if region
+                .project(p)
+                .is_some_and(|projection| projection.gap <= band && projection.in_trim)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// A run-scoped spatial index over every face of every leaf (discovery,
@@ -952,7 +1027,6 @@ impl SurfaceIndex {
             [key(p[0] - band), key(p[1] - band), key(p[2] - band)],
             [key(p[0] + band), key(p[1] + band), key(p[2] + band)],
         );
-        let mut seen: Vec<(u32, u32)> = Vec::new();
         let test = |&(leaf, face): &(u32, u32)| -> bool {
             if leaf as usize == exclude || !super::interact::leaves_interact(leaf as usize, exclude)
             {
@@ -973,6 +1047,10 @@ impl SurfaceIndex {
         if self.large.iter().any(test) {
             return true;
         }
+        if a == b {
+            return self.cells.get(&a).is_some_and(|list| list.iter().any(test));
+        }
+        let mut seen: Vec<(u32, u32)> = Vec::new();
         for i in a[0]..=b[0] {
             for j in a[1]..=b[1] {
                 for k in a[2]..=b[2] {
@@ -1065,6 +1143,20 @@ impl Membership {
     }
 }
 
+/// Conservative pre-filter slab test using precomputed reciprocals.
+#[inline]
+fn ray_box_fast(origin: Point, inv_d: Point, lo: Point, hi: Point, pad: f64) -> bool {
+    let mut t0 = 0.0f64;
+    let mut t1 = f64::INFINITY;
+    for k in 0..3 {
+        let ta = (lo[k] - pad - origin[k]) * inv_d[k];
+        let tb = (hi[k] + pad - origin[k]) * inv_d[k];
+        t0 = t0.max(ta.min(tb));
+        t1 = t1.min(ta.max(tb));
+    }
+    t0 <= t1
+}
+
 /// M1 with its evidence: whether `p` is inside `leaf`.
 pub(crate) fn classify_point(p: Point, leaf: &LeafSolid) -> Membership {
     stats::bump(&stats::IN_LEAF, 1);
@@ -1073,25 +1165,54 @@ pub(crate) fn classify_point(p: Point, leaf: &LeafSolid) -> Membership {
     if !regions.near(p, band) {
         return Membership::Outside { agreeing: 0 };
     }
-    for region in &regions.faces {
-        let Some(region) = region.as_ref() else {
-            super::witness::event("r4.membership", "unresolved_no_shape"); // @witness(r4.membership.unresolved_no_shape)
-            return Membership::Unresolved(Unresolved::NoShape);
-        };
-        if !region.near(p, band) {
-            continue;
+    if regions.all_shaped {
+        for (i, &(lo, hi)) in regions.boxes.iter().enumerate() {
+            if p[0] < lo[0] - band
+                || p[0] > hi[0] + band
+                || p[1] < lo[1] - band
+                || p[1] > hi[1] + band
+                || p[2] < lo[2] - band
+                || p[2] > hi[2] + band
+            {
+                continue;
+            }
+            if let Some(region) = regions.faces[i].as_ref() {
+                if let Some(projection) = region.project(p) {
+                    if projection.gap <= band && projection.in_trim {
+                        super::witness::event("r4.membership", "authority_on_boundary"); // @witness(r4.membership)
+                        return Membership::Boundary;
+                    }
+                }
+            }
         }
-        if let Some(projection) = region.project(p) {
-            if projection.gap <= band && projection.in_trim {
-                super::witness::event("r4.membership", "authority_on_boundary"); // @witness(r4.membership)
-                return Membership::Boundary;
+    } else {
+        for region in &regions.faces {
+            let Some(region) = region.as_ref() else {
+                super::witness::event("r4.membership", "unresolved_no_shape"); // @witness(r4.membership.unresolved_no_shape)
+                return Membership::Unresolved(Unresolved::NoShape);
+            };
+            if !region.near(p, band) {
+                continue;
+            }
+            if let Some(projection) = region.project(p) {
+                if projection.gap <= band && projection.in_trim {
+                    super::witness::event("r4.membership", "authority_on_boundary"); // @witness(r4.membership)
+                    return Membership::Boundary;
+                }
             }
         }
     }
+    let pre_pad = 1.01e-6 * regions.scale + 1.0e-12;
     let parity = |d: Point| -> Option<bool> {
+        let inv_d = [1.0 / d[0], 1.0 / d[1], 1.0 / d[2]];
         let mut hits = 0usize;
-        for region in regions.faces.iter().flatten() {
-            hits += region.ray_hits(p, d, regions.scale)?;
+        for (i, &(lo, hi)) in regions.boxes.iter().enumerate() {
+            if !ray_box_fast(p, inv_d, lo, hi, pre_pad) {
+                continue;
+            }
+            if let Some(region) = regions.faces[i].as_ref() {
+                hits += region.ray_hits(p, d, regions.scale)?;
+            }
         }
         Some(hits % 2 == 1)
     };
@@ -1281,7 +1402,7 @@ fn index_cache() -> &'static IndexCache {
 
 /// The face index of `leaves` (cached per leaf set, keyed by the leaves'
 /// content keys in order).
-fn surface_index(leaves: &[LeafSolid]) -> std::sync::Arc<SurfaceIndex> {
+pub(crate) fn surface_index(leaves: &[LeafSolid]) -> std::sync::Arc<SurfaceIndex> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     leaves.len().hash(&mut h);
     for leaf in leaves {

@@ -281,10 +281,25 @@ impl EdgeCurve {
         SAME_POINT * self.scale
     }
 
-    /// The box every point within the band of this curve lies in: nine
-    /// samples padded by 1% of the chord plus the band (the edge lists'
-    /// discovery box, `CurveGrid`).
+    /// The box every point within the band of this curve lies in: exact ends
+    /// for a straight edge, else nine samples padded by 1% of the chord plus
+    /// the band (the edge lists' discovery box, `CurveGrid`).
     pub(super) fn bounds(&self) -> ([f64; 3], [f64; 3]) {
+        let pad = 0.01 * dist(self.lo_point, self.hi_point) + self.band();
+        if self.straight {
+            return (
+                [
+                    self.lo_point[0].min(self.hi_point[0]) - pad,
+                    self.lo_point[1].min(self.hi_point[1]) - pad,
+                    self.lo_point[2].min(self.hi_point[2]) - pad,
+                ],
+                [
+                    self.lo_point[0].max(self.hi_point[0]) + pad,
+                    self.lo_point[1].max(self.hi_point[1]) + pad,
+                    self.lo_point[2].max(self.hi_point[2]) + pad,
+                ],
+            );
+        }
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for k in 0..=8 {
             let p = self.eval(k as f64 / 8.0);
@@ -293,7 +308,6 @@ impl EdgeCurve {
                 hi[i] = hi[i].max(p[i]);
             }
         }
-        let pad = 0.01 * dist(self.lo_point, self.hi_point) + self.band();
         (
             [lo[0] - pad, lo[1] - pad, lo[2] - pad],
             [hi[0] + pad, hi[1] + pad, hi[2] + pad],
@@ -313,11 +327,47 @@ impl EdgeCurve {
     /// within the band, so a projection could not find it within the band
     /// either.
     pub(super) fn may_reach(&self, p: [f64; 3]) -> bool {
+        if self.straight {
+            let pad = self.band() + STRAIGHT_ROUNDING * self.scale;
+            return (0..3).all(|k| {
+                let lo = self.lo_point[k].min(self.hi_point[k]) - pad;
+                let hi = self.lo_point[k].max(self.hi_point[k]) + pad;
+                p[k] >= lo && p[k] <= hi
+            });
+        }
+        // Fast O(1) convex-hull pre-check on the surface's precomputed control
+        // box before lazily building a Bernstein `FaceEncloser`.
+        let [s_lo, s_hi] = self.surface.bbox();
+        if s_lo[0].is_finite() {
+            let pad = self.band();
+            for k in 0..3 {
+                let lo = s_lo[k].min(self.lo_point[k]).min(self.hi_point[k]) - pad;
+                let hi = s_hi[k].max(self.lo_point[k]).max(self.hi_point[k]) + pad;
+                if p[k] < lo || p[k] > hi {
+                    return false;
+                }
+            }
+        }
         self.certified_box()
             .is_none_or(|(lo, hi)| (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]))
     }
 
     fn enclose_whole(&self) -> Option<([f64; 3], [f64; 3])> {
+        if self.straight {
+            let pad = self.band() + STRAIGHT_ROUNDING * self.scale;
+            return Some((
+                [
+                    self.lo_point[0].min(self.hi_point[0]) - pad,
+                    self.lo_point[1].min(self.hi_point[1]) - pad,
+                    self.lo_point[2].min(self.hi_point[2]) - pad,
+                ],
+                [
+                    self.lo_point[0].max(self.hi_point[0]) + pad,
+                    self.lo_point[1].max(self.hi_point[1]) + pad,
+                    self.lo_point[2].max(self.hi_point[2]) + pad,
+                ],
+            ));
+        }
         use super::enclosure::{FaceEncloser, SideCurve};
         let encloser = self
             .encloser
@@ -378,7 +428,11 @@ impl EdgeCurve {
             } else {
                 0.0
             };
-            let point = self.eval(t);
+            let point = if self.surface.is_affine_planar() {
+                [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]]
+            } else {
+                self.eval(t)
+            };
             return CurveProjection {
                 t,
                 point,
@@ -386,7 +440,25 @@ impl EdgeCurve {
             };
         }
         let side = self.sides[self.primary];
-        project_on_side(&self.surface, side.uv_lo, side.uv_hi, p, |t| self.eval(t))
+        project_on_side_fast(&self.surface, side.uv_lo, side.uv_hi, p)
+    }
+
+    /// Nearest curve point to `p`, warm-starting Newton from `hint_t` when
+    /// supplied and falling back to [`EdgeCurve::project`] if Newton does not
+    /// converge cleanly within `self.band()`.
+    pub(super) fn project_hinted(&self, p: [f64; 3], hint_t: Option<f64>) -> CurveProjection {
+        if self.straight {
+            return self.project(p);
+        }
+        if let Some(t0) = hint_t {
+            let side = self.sides[self.primary];
+            if let Some(proj) =
+                project_on_side_hinted(&self.surface, side.uv_lo, side.uv_hi, p, t0, self.band())
+            {
+                return proj;
+            }
+        }
+        self.project(p)
     }
 
     /// The certified predicate "is `p` on this edge within `exact`" (the
@@ -534,6 +606,144 @@ pub(super) fn first_least_sample(samples: usize, gap: impl Fn(f64) -> f64) -> f6
     best
 }
 
+/// Fast single-pass projection onto a side curve of a [`SharedSurface`].
+/// Uses single-pass `eval_ders2` in Newton and a compact scan/golden bracket
+/// for single-span low-degree patches.
+fn project_on_side_fast(
+    surface: &super::fast_surface::SharedSurface,
+    uv_a: [f64; 2],
+    uv_b: [f64; 2],
+    p: [f64; 3],
+) -> CurveProjection {
+    let (du, dv) = (uv_b[0] - uv_a[0], uv_b[1] - uv_a[1]);
+    let eval = |t: f64| -> [f64; 3] {
+        let q = surface.subs(uv_a[0] + t * du, uv_a[1] + t * dv);
+        [q.x, q.y, q.z]
+    };
+    let gap2 = |t: f64| {
+        let q = eval(t);
+        (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)
+    };
+    let (scan, golden_steps) = if surface.is_single_span_fast() {
+        (16usize, 18usize)
+    } else {
+        (SCAN, 60usize)
+    };
+    let step = 1.0 / scan as f64;
+    let best = first_least_sample(scan, gap2);
+    let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
+    (lo, hi) = golden_section(lo, hi, golden_steps, &gap2);
+    let mut t = 0.5 * (lo + hi);
+    let mut g = gap2(t);
+    let residual = |t: f64| {
+        let (u, v) = (uv_a[0] + t * du, uv_a[1] + t * dv);
+        let (c, su, sv, suu, suv, svv) = surface.eval_ders2(u, v);
+        let r = Vector3::new(c.x - p[0], c.y - p[1], c.z - p[2]);
+        let d1 = su * du + sv * dv;
+        let d2 = suu * (du * du) + suv * (2.0 * du * dv) + svv * (dv * dv);
+        (r.dot(d1), d1.dot(d1) + r.dot(d2))
+    };
+    let (mut f, mut fp) = residual(t);
+    for _ in 0..8 {
+        if !(fp > 0.0) || !f.is_finite() || f == 0.0 {
+            break;
+        }
+        let next = (t - f / fp).clamp(0.0, 1.0);
+        if next == t {
+            break;
+        }
+        let gn = gap2(next);
+        let (fn_, fpn) = residual(next);
+        if !(fn_.abs() < f.abs()) || !(gn <= g * (1.0 + 1.0e-9) + 1.0e-30) {
+            break;
+        }
+        t = next;
+        g = gn;
+        f = fn_;
+        fp = fpn;
+    }
+    CurveProjection {
+        t,
+        point: eval(t),
+        gap: g.sqrt(),
+    }
+}
+
+/// Warm-started Newton projection onto a side curve from `hint_t`. Returns
+/// `Some` only when Newton settles cleanly to a stationary point (or domain
+/// endpoint) within `band`, else `None` so the caller falls back to the full
+/// global scan + golden section.
+fn project_on_side_hinted(
+    surface: &super::fast_surface::SharedSurface,
+    uv_a: [f64; 2],
+    uv_b: [f64; 2],
+    p: [f64; 3],
+    hint_t: f64,
+    band: f64,
+) -> Option<CurveProjection> {
+    let (du, dv) = (uv_b[0] - uv_a[0], uv_b[1] - uv_a[1]);
+    let mut t = hint_t.clamp(0.0, 1.0);
+    let band2 = band * band;
+    let mut last_g = f64::INFINITY;
+    for _ in 0..8 {
+        let (u, v) = (uv_a[0] + t * du, uv_a[1] + t * dv);
+        let (c, su, sv, suu, suv, svv) = surface.eval_ders2(u, v);
+        let rx = c.x - p[0];
+        let ry = c.y - p[1];
+        let rz = c.z - p[2];
+        let g = rx * rx + ry * ry + rz * rz;
+        let d1 = su * du + sv * dv;
+        let d1_sq = d1.dot(d1);
+        let f = rx * d1.x + ry * d1.y + rz * d1.z;
+        last_g = g;
+        let stationary =
+            f.abs() <= 1.0e-11 * (d1_sq + 1.0) || (t == 0.0 && f >= 0.0) || (t == 1.0 && f <= 0.0);
+        if stationary {
+            return (g <= band2).then(|| CurveProjection {
+                t,
+                point: [c.x, c.y, c.z],
+                gap: g.sqrt(),
+            });
+        }
+        let d2 = suu * (du * du) + suv * (2.0 * du * dv) + svv * (dv * dv);
+        let fp = d1_sq + rx * d2.x + ry * d2.y + rz * d2.z;
+        if !(fp > 0.0) || !f.is_finite() {
+            return None;
+        }
+        let step = f / fp;
+        if step.abs() > 0.25 {
+            return None;
+        }
+        let next = (t - step).clamp(0.0, 1.0);
+        if (next - t).abs() <= 1.0e-14 {
+            t = next;
+            break;
+        }
+        t = next;
+    }
+    if last_g <= band2 {
+        let (u, v) = (uv_a[0] + t * du, uv_a[1] + t * dv);
+        let (c, su, sv) = surface.eval_ders1(u, v);
+        let rx = c.x - p[0];
+        let ry = c.y - p[1];
+        let rz = c.z - p[2];
+        let g = rx * rx + ry * ry + rz * rz;
+        let d1 = su * du + sv * dv;
+        let d1_sq = d1.dot(d1);
+        let f = rx * d1.x + ry * d1.y + rz * d1.z;
+        let stationary =
+            f.abs() <= 1.0e-10 * (d1_sq + 1.0) || (t == 0.0 && f >= 0.0) || (t == 1.0 && f <= 0.0);
+        if stationary && g <= band2 {
+            return Some(CurveProjection {
+                t,
+                point: [c.x, c.y, c.z],
+                gap: g.sqrt(),
+            });
+        }
+    }
+    None
+}
+
 pub(super) fn project_on_side<S: truck_geometry::prelude::ParametricSurface3D>(
     surface: &S,
     uv_a: [f64; 2],
@@ -676,25 +886,45 @@ pub(super) struct FaceRegion {
     netted: bool,
     /// The Bernstein encloser of `surface`, built on first certified use.
     encloser: std::sync::OnceLock<Option<super::enclosure::FaceEncloser>>,
-    /// A 17 x 17 sample of the chart (uv, point), built on first use: the
-    /// starting guesses of the edge sampler's inversions on this face.
-    chart: std::sync::OnceLock<Vec<([f64; 2], [f64; 3])>>,
+    /// A 17 x 17 sample of the chart `(uv, point)` plus its maximum grid-edge
+    /// step length, built on first use: the starting guesses of the edge
+    /// sampler's inversions on this face.
+    chart: std::sync::OnceLock<(Vec<([f64; 2], [f64; 3])>, f64)>,
 }
 
 impl FaceRegion {
-    /// The 17 x 17 chart sample, computed once per face.
-    pub(super) fn chart_samples(&self) -> &[([f64; 2], [f64; 3])] {
-        self.chart.get_or_init(|| {
+    /// The 17 x 17 chart sample and maximum grid step, computed once per face.
+    pub(super) fn chart_samples_with_step(&self) -> (&[([f64; 2], [f64; 3])], f64) {
+        let (samples, step) = self.chart.get_or_init(|| {
             const N: usize = 16;
-            let mut samples = Vec::with_capacity((N + 1) * (N + 1));
+            let stride = N + 1;
+            let mut samples = Vec::with_capacity(stride * stride);
             for i in 0..=N {
                 for j in 0..=N {
                     let uv = [i as f64 / N as f64, j as f64 / N as f64];
                     samples.push((uv, arr(self.surface.subs(uv[0], uv[1]))));
                 }
             }
-            samples
-        })
+            let mut max_step = 0.0f64;
+            for i in 0..=N {
+                for j in 0..=N {
+                    let p = samples[i * stride + j].1;
+                    if i < N {
+                        max_step = max_step.max(dist(p, samples[(i + 1) * stride + j].1));
+                    }
+                    if j < N {
+                        max_step = max_step.max(dist(p, samples[i * stride + j + 1].1));
+                    }
+                }
+            }
+            (samples, max_step)
+        });
+        (samples.as_slice(), *step)
+    }
+
+    /// The 17 x 17 chart sample, computed once per face.
+    pub(super) fn chart_samples(&self) -> &[([f64; 2], [f64; 3])] {
+        self.chart_samples_with_step().0
     }
 
     /// The certified predicate "is `p` on this face's surface within
@@ -947,6 +1177,28 @@ impl Incidence {
             }
         }
         out
+    }
+
+    /// Thread-local memoized [`Incidence::build`] keyed by leaf-set content,
+    /// avoiding rebuilding the exact same incidence table across
+    /// `vertices_on_other_leaves` and `IdentityTable::build`.
+    pub(super) fn cached(leaves: &[LeafSolid]) -> std::sync::Arc<Self> {
+        thread_local! {
+            static MEMO: std::cell::RefCell<Option<(u64, std::sync::Arc<Incidence>)>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        let key = super::membership::leaf_set_key(leaves);
+        if let Some(hit) = MEMO.with(|m| {
+            m.borrow()
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, v)| v.clone())
+        }) {
+            return hit;
+        }
+        let built = std::sync::Arc::new(Self::build(leaves));
+        MEMO.with(|m| *m.borrow_mut() = Some((key, built.clone())));
+        built
     }
 
     pub(super) fn edge(&self, key: EdgeKey) -> Option<&EdgeCurve> {
@@ -1725,8 +1977,10 @@ pub(super) fn edge_copy_census(
 pub(super) struct CurveGrid<'a> {
     curves: Vec<&'a EdgeCurve>,
     cell: f64,
-    cells: BTreeMap<[i64; 3], Vec<usize>>,
+    cells: std::collections::HashMap<[i64; 3], Vec<usize>>,
     boxes: Vec<([f64; 3], [f64; 3])>,
+    lo: [f64; 3],
+    hi: [f64; 3],
 }
 
 impl<'a> CurveGrid<'a> {
@@ -1734,16 +1988,23 @@ impl<'a> CurveGrid<'a> {
         let extent = super::support_audit::model_extent(leaves);
         let cell = (extent / 64.0).max(1.0e-3);
         let curves: Vec<&EdgeCurve> = incidence.edges.values().collect();
+        let n = curves.len();
         let mut grid = CurveGrid {
             curves,
             cell,
-            cells: BTreeMap::new(),
-            boxes: Vec::new(),
+            cells: std::collections::HashMap::with_capacity(n * 2),
+            boxes: Vec::with_capacity(n),
+            lo: [f64::INFINITY; 3],
+            hi: [f64::NEG_INFINITY; 3],
         };
-        for index in 0..grid.curves.len() {
+        for index in 0..n {
             let curve = grid.curves[index];
             let bounds = curve.bounds();
             grid.boxes.push(bounds);
+            for k in 0..3 {
+                grid.lo[k] = grid.lo[k].min(bounds.0[k]);
+                grid.hi[k] = grid.hi[k].max(bounds.1[k]);
+            }
             let (a, b) = (grid.key(bounds.0), grid.key(bounds.1));
             let count = (b[0] - a[0] + 1) * (b[1] - a[1] + 1) * (b[2] - a[2] + 1);
             if !(1..=4096).contains(&count) {
@@ -1758,6 +2019,11 @@ impl<'a> CurveGrid<'a> {
             }
         }
         grid
+    }
+
+    #[inline]
+    fn overlaps(&self, lo: [f64; 3], hi: [f64; 3]) -> bool {
+        (0..3).all(|k| lo[k] <= self.hi[k] && hi[k] >= self.lo[k])
     }
 
     fn key(&self, p: [f64; 3]) -> [i64; 3] {
@@ -1792,6 +2058,36 @@ impl<'a> CurveGrid<'a> {
         }
         found
     }
+
+    /// Whether `p` lies strictly inside any interacting foreign leaf's edge
+    /// (within the edge's band and farther than the band from both ends),
+    /// without allocating a hit vector or projecting onto non-interacting/own
+    /// edges.
+    pub(super) fn on_foreign_edge_interior(&self, p: [f64; 3], own_leaf: usize) -> bool {
+        let Some(list) = self.cells.get(&self.key(p)) else {
+            return false;
+        };
+        for &index in list {
+            let curve = self.curves[index];
+            if curve.key.leaf == own_leaf
+                || !super::interact::leaves_interact(curve.key.leaf, own_leaf)
+            {
+                continue;
+            }
+            let (lo, hi) = self.boxes[index];
+            if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
+                continue;
+            }
+            let band = curve.band();
+            if dist(p, curve.lo_point) <= band || dist(p, curve.hi_point) <= band {
+                continue;
+            }
+            if curve.project(p).gap <= band {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// The authored vertices that lie on ANOTHER leaf's boundary: strictly
@@ -1816,11 +2112,11 @@ pub(super) fn vertices_on_other_leaves(
             );
         }
     };
-    let incidence = Incidence::build(leaves);
+    let incidence = Incidence::cached(leaves);
     lap("incidence");
     let grid = CurveGrid::new(&incidence, leaves);
     lap("grid");
-    let surfaces = super::membership::SurfaceIndex::new(leaves);
+    let surfaces = super::membership::surface_index(leaves);
     lap("surface_index");
     let mut found = std::collections::BTreeSet::new();
     for (leaf, solid) in leaves.iter().enumerate() {
@@ -1828,17 +2124,9 @@ pub(super) fn vertices_on_other_leaves(
             lap(&format!("leaf {leaf}"));
         }
         for (vertex, &point) in solid.boundary().vertices().iter().enumerate() {
-            let inside_foreign = grid.on_edges(point).into_iter().any(|(index, _)| {
-                let curve = grid.curve(index);
-                let band = curve.band();
-                curve.key.leaf != leaf
-                    && super::interact::leaves_interact(curve.key.leaf, leaf)
-                    && dist(point, curve.lo_point) > band
-                    && dist(point, curve.hi_point) > band
-            });
+            let inside_foreign = grid.on_foreign_edge_interior(point, leaf);
             let band = SAME_POINT * scale_of(&[point]);
-            let on_face = || surfaces.on_other_surface(point, leaf, band);
-            if inside_foreign || on_face() {
+            if inside_foreign || surfaces.on_other_surface(point, leaf, band) {
                 found.insert((leaf, vertex));
             }
         }
@@ -1899,16 +2187,13 @@ fn edge_samples(
     struct Ctx<'c> {
         curve: &'c EdgeCurve,
         hosts: &'c [&'c FaceRegion],
-        uv: BTreeMap<(usize, u64), Option<[f64; 2]>>,
+        uv: std::collections::HashMap<(usize, u64), Option<[f64; 2]>>,
         /// per host, the parameter runs `[c, d]` where the edge lies on it
         runs: Vec<Vec<(f64, f64)>>,
         /// per host, its control-point box padded by the band: a point
         /// outside it is off the host without an inversion (an off-host
         /// inversion never verifies and runs every fallback of `invert`)
         boxes: Vec<([f64; 3], [f64; 3])>,
-        /// per host, a 17x17 sample of its chart: the nearest sample is the
-        /// starting guess of a probe with no neighbouring guess
-        charts: Vec<&'c [([f64; 2], [f64; 3])]>,
         /// per host, the trace's (edge parameter, host uv) along the run
         hints: Vec<Vec<(f64, [f64; 2])>>,
     }
@@ -1987,16 +2272,22 @@ fn edge_samples(
                 self.uv.insert(key, None);
                 return None;
             }
-            // "on this host within the band, and where": a hinted Newton
-            // search, then one unhinted search, each kept only in the chart's
-            // domain and within the band. (The robust `invert` runs every
-            // fallback - up to a 33x33 dense sample - whenever its far tighter
-            // tolerance is missed, which a point within the band but not to
-            // rounding always does: drivetrain m010, 17 s of sampling.)
             use truck_geometry::prelude::SearchNearestParameter;
             let surface = self.hosts[host].surface();
-            let target = Point3::new(p[0], p[1], p[2]);
             let band = self.curve.band();
+            // O(1) plane-distance rejection for any planar host face before
+            // attempting Newton or building a 17x17 chart.
+            if let Some((orig, norm, _)) = surface.plane() {
+                let d = (p[0] - orig[0]) * norm[0]
+                    + (p[1] - orig[1]) * norm[1]
+                    + (p[2] - orig[2]) * norm[2];
+                if d.abs() > band {
+                    sample_cost::add(&sample_cost::UV_BOXED_OUT, 1);
+                    self.uv.insert(key, None);
+                    return None;
+                }
+            }
+            let target = Point3::new(p[0], p[1], p[2]);
             let accept = |uv: Option<(f64, f64)>| {
                 uv.filter(|&(u, v)| {
                     (-1.0e-9..=1.0 + 1.0e-9).contains(&u)
@@ -2005,12 +2296,18 @@ fn edge_samples(
                 })
                 .map(|(u, v)| [u, v])
             };
-            let nearest = || {
-                self.charts[host]
-                    .iter()
-                    .min_by(|a, b| dist(a.1, p).total_cmp(&dist(b.1, p)))
-                    .map(|sample| sample.0)
-            };
+            // Closed-form exact O(1) projection for affine-planar hosts: never
+            // build or scan a 17x17 fallback chart.
+            if surface.is_planar_fast() {
+                let uv = accept(surface.search_nearest_parameter(target, None, 1));
+                if uv.is_some() {
+                    sample_cost::add(&sample_cost::UV_HINT_OK, 1);
+                } else {
+                    sample_cost::add(&sample_cost::UV_NONE, 1);
+                }
+                self.uv.insert(key, uv);
+                return uv;
+            }
             let hinted = hint.and_then(|h| {
                 accept(surface.search_nearest_parameter(target, Some((h[0], h[1])), 30))
             });
@@ -2019,9 +2316,27 @@ fn edge_samples(
                 hinted
             } else {
                 sample_cost::add(&sample_cost::UV_FALLBACK, 1);
-                nearest().and_then(|h| {
-                    accept(surface.search_nearest_parameter(target, Some((h[0], h[1])), 30))
-                })
+                let (chart, max_step) = self.hosts[host].chart_samples_with_step();
+                let mut best_uv = None;
+                let mut best_d2 = f64::INFINITY;
+                for &(uv_sample, q) in chart {
+                    let dx = q[0] - p[0];
+                    let dy = q[1] - p[1];
+                    let dz = q[2] - p[2];
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        best_uv = Some(uv_sample);
+                    }
+                }
+                let cutoff = 4.0 * max_step + band;
+                if surface.is_single_span_fast() && best_d2 > cutoff * cutoff {
+                    None
+                } else {
+                    best_uv.and_then(|h| {
+                        accept(surface.search_nearest_parameter(target, Some((h[0], h[1])), 30))
+                    })
+                }
             };
             if uv.is_none() {
                 sample_cost::add(&sample_cost::UV_NONE, 1);
@@ -2033,6 +2348,49 @@ fn edge_samples(
         /// points, each change of state bisected to the boundary (a host can
         /// cover a small part of a long edge: gridshell capcut_bare 1:6/1:8).
         fn find_runs(&mut self, host: usize) -> Vec<(f64, f64)> {
+            // Fast path for a straight edge against a planar host: intersect
+            // the linear signed plane distance against [-band, +band] in O(1).
+            if self.curve.is_straight() {
+                let surface = self.hosts[host].surface();
+                if let Some((orig, norm, _)) = surface.plane() {
+                    let band = self.curve.band();
+                    let a = self.curve.lo_point;
+                    let b = self.curve.hi_point;
+                    let da = (a[0] - orig[0]) * norm[0]
+                        + (a[1] - orig[1]) * norm[1]
+                        + (a[2] - orig[2]) * norm[2];
+                    let db = (b[0] - orig[0]) * norm[0]
+                        + (b[1] - orig[1]) * norm[1]
+                        + (b[2] - orig[2]) * norm[2];
+                    let dd = db - da;
+                    let (mut t_lo, mut t_hi) = (0.0f64, 1.0f64);
+                    if dd.abs() <= 1.0e-30 {
+                        if da.abs() > band {
+                            return Vec::new();
+                        }
+                    } else {
+                        let s0 = (-band - da) / dd;
+                        let s1 = (band - da) / dd;
+                        t_lo = t_lo.max(s0.min(s1));
+                        t_hi = t_hi.min(s0.max(s1));
+                        if t_lo > t_hi {
+                            return Vec::new();
+                        }
+                    }
+                    if dist(self.curve.eval(t_lo), self.curve.eval(t_hi)) <= band {
+                        return Vec::new();
+                    }
+                    // On an affine-planar host, u(t) and v(t) are linear in t:
+                    // if both endpoints of the plane-slab interval land on the
+                    // host, the entire segment [t_lo, t_hi] is on the host.
+                    if surface.is_planar_fast()
+                        && self.host_uv_from(host, t_lo, None).is_some()
+                        && self.host_uv_from(host, t_hi, None).is_some()
+                    {
+                        return vec![(t_lo, t_hi)];
+                    }
+                }
+            }
             const GRID: usize = 64;
             let mut hint = None;
             let on: Vec<bool> = (0..=GRID)
@@ -2089,20 +2447,22 @@ fn edge_samples(
             runs
         }
         fn bad(&mut self, a: f64, b: f64) -> bool {
-            let (pa, pb) = (self.curve.eval(a), self.curve.eval(b));
-            let lerp = |f: f64| {
-                [
-                    pa[0] + f * (pb[0] - pa[0]),
-                    pa[1] + f * (pb[1] - pa[1]),
-                    pa[2] + f * (pb[2] - pa[2]),
-                ]
-            };
-            let m = 0.5 * (a + b);
-            let sag = dist(self.curve.eval(m), lerp(0.5))
-                .max(dist(self.curve.eval(0.5 * (a + m)), lerp(0.25)))
-                .max(dist(self.curve.eval(0.5 * (m + b)), lerp(0.75)));
-            if sag > SAMPLE_SAG {
-                return true;
+            if !self.curve.is_straight() {
+                let (pa, pb) = (self.curve.eval(a), self.curve.eval(b));
+                let lerp = |f: f64| {
+                    [
+                        pa[0] + f * (pb[0] - pa[0]),
+                        pa[1] + f * (pb[1] - pa[1]),
+                        pa[2] + f * (pb[2] - pa[2]),
+                    ]
+                };
+                let m = 0.5 * (a + b);
+                let sag = dist(self.curve.eval(m), lerp(0.5))
+                    .max(dist(self.curve.eval(0.5 * (a + m)), lerp(0.25)))
+                    .max(dist(self.curve.eval(0.5 * (m + b)), lerp(0.75)));
+                if sag > SAMPLE_SAG {
+                    return true;
+                }
             }
             // each host's chart along the part of [a, b] that lies on it
             for host in 0..self.hosts.len() {
@@ -2156,34 +2516,25 @@ fn edge_samples(
         }
     }
     let chart_clock = std::time::Instant::now();
+    let pad = curve.band();
     let mut ctx = Ctx {
         curve,
         hosts,
-        uv: BTreeMap::new(),
+        uv: std::collections::HashMap::new(),
         runs: Vec::new(),
         boxes: hosts
             .iter()
             .map(|region| {
-                let pad = curve.band();
-                let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-                for row in region.surface().control_points() {
-                    for c in row {
-                        if c.w != 0.0 {
-                            let q = [c.x / c.w, c.y / c.w, c.z / c.w];
-                            for k in 0..3 {
-                                lo[k] = lo[k].min(q[k] - pad);
-                                hi[k] = hi[k].max(q[k] + pad);
-                            }
-                        }
-                    }
-                }
-                (lo, hi)
+                let [lo, hi] = region.surface().bbox();
+                (
+                    [lo[0] - pad, lo[1] - pad, lo[2] - pad],
+                    [hi[0] + pad, hi[1] + pad, hi[2] + pad],
+                )
             })
             .collect(),
         hints: (0..hosts.len())
             .map(|host| hints.get(host).map_or(Vec::new(), |h| h.to_vec()))
             .collect(),
-        charts: hosts.iter().map(|region| region.chart_samples()).collect(),
     };
     sample_cost::add(
         &sample_cost::CHART_NS,
@@ -2200,7 +2551,24 @@ fn edge_samples(
                 return true;
             };
             let (hlo, hhi) = ctx.boxes[host];
-            (0..3).all(|k| elo[k] <= hhi[k] && hlo[k] <= ehi[k])
+            if !(0..3).all(|k| elo[k] <= hhi[k] && hlo[k] <= ehi[k]) {
+                return false;
+            }
+            if curve.is_straight() {
+                if let Some((orig, norm, _)) = hosts[host].surface().plane() {
+                    let m = pad + STRAIGHT_ROUNDING * curve.scale;
+                    let da = (curve.lo_point[0] - orig[0]) * norm[0]
+                        + (curve.lo_point[1] - orig[1]) * norm[1]
+                        + (curve.lo_point[2] - orig[2]) * norm[2];
+                    let db = (curve.hi_point[0] - orig[0]) * norm[0]
+                        + (curve.hi_point[1] - orig[1]) * norm[1]
+                        + (curve.hi_point[2] - orig[2]) * norm[2];
+                    if (da > m && db > m) || (da < -m && db < -m) {
+                        return false;
+                    }
+                }
+            }
+            true
         })
         .collect();
     sample_cost::add(
@@ -2300,27 +2668,40 @@ pub(super) type EdgeHints = BTreeMap<(EdgeKey, (usize, u32)), Vec<(f64, [f64; 2]
 /// The hints of [`EdgeHints`], from the same arcs and the same run test as
 /// [`runs_along_edges`].
 pub(super) fn run_hints(incidence: &Incidence, arcs: &[super::float_trace::TraceArc]) -> EdgeHints {
+    runs_and_hints(incidence, arcs).1
+}
+
+/// Fused single-pass computation of both [`runs_along_edges`] and [`run_hints`],
+/// avoiding redundant surface evaluations and probe projections, and
+/// warm-starting sequential curve projections along each arc.
+pub(super) fn runs_and_hints(
+    incidence: &Incidence,
+    arcs: &[super::float_trace::TraceArc],
+) -> (
+    BTreeMap<EdgeKey, std::collections::BTreeSet<(usize, u32)>>,
+    EdgeHints,
+) {
     super::witness::event("ran", "run_hints"); // @witness(ran.run_hints)
-    let mut out: EdgeHints = BTreeMap::new();
+    let mut runs: BTreeMap<EdgeKey, std::collections::BTreeSet<(usize, u32)>> = BTreeMap::new();
+    let mut hints: EdgeHints = BTreeMap::new();
     for arc in arcs {
         for (face, points, host, host_points) in [
             (arc.pair.0, &arc.left_points, arc.pair.1, &arc.right_points),
             (arc.pair.1, &arc.right_points, arc.pair.0, &arc.left_points),
         ] {
-            if points.len() < 2 || host_points.len() != points.len() {
+            if points.len() < 2 {
                 continue;
             }
             let Some(region) = incidence.region(face) else {
                 continue;
             };
-            // The model points only when an edge passes the probe test; the
-            // probes are the same evaluations.
             let at = |uv: &[f64; 2]| arr(region.surface().subs(uv[0], uv[1]));
             let probe = [
                 at(&points[0]),
                 at(&points[points.len() / 2]),
                 at(&points[points.len() - 1]),
             ];
+            let has_host_points = host_points.len() == points.len();
             let model: std::cell::OnceCell<Vec<[f64; 3]>> = std::cell::OnceCell::new();
             for (key, _) in region.edges() {
                 let Some(curve) = incidence.edge(*key) else {
@@ -2332,31 +2713,40 @@ pub(super) fn run_hints(incidence: &Incidence, arcs: &[super::float_trace::Trace
                 {
                     continue;
                 }
+                runs.entry(*key).or_default().insert(host);
+                if !has_host_points {
+                    continue;
+                }
                 let model = model.get_or_init(|| points.iter().map(at).collect());
                 sample_cost::HINT_PROJECTIONS
                     .fetch_add(model.len() as u64, std::sync::atomic::Ordering::Relaxed);
-                let list = out.entry((*key, host)).or_default();
+                let band = curve.band();
+                let list = hints.entry((*key, host)).or_default();
+                let mut prev_t: Option<f64> = None;
                 for (p, uv) in model.iter().zip(host_points.iter()) {
-                    let projection = curve.project(*p);
-                    if projection.gap <= curve.band() {
+                    let projection = curve.project_hinted(*p, prev_t);
+                    if projection.gap <= band {
+                        prev_t = Some(projection.t);
                         list.push((projection.t, *uv));
+                    } else {
+                        prev_t = None;
                     }
                 }
             }
         }
     }
-    for list in out.values_mut() {
+    for list in hints.values_mut() {
         list.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
     if super::diag::on("LOOK_TABLE_TIMING") {
         eprintln!(
             "HINTCOST arcs={} runs={} projections={}",
             arcs.len(),
-            out.len(),
+            hints.len(),
             sample_cost::HINT_PROJECTIONS.swap(0, std::sync::atomic::Ordering::Relaxed)
         );
     }
-    out
+    (runs, hints)
 }
 
 /// One named point on an authored edge (I6): its parameter, identity and
@@ -2785,11 +3175,8 @@ impl EdgeLists {
                     RANK_SAMPLE,
                     EdgePoint {
                         t,
-                        id: super::nassemble::shared_arc_identity(
-                            SAMPLE_ORDINAL_BASE + ordinal as u64,
-                            k as u64 + 1,
-                        ),
-                        point: curve.eval(t),
+                        id: sample_id,
+                        point: at,
                     },
                 ));
             }
@@ -2847,18 +3234,18 @@ impl EdgeLists {
             let merges = |gap: f64| legacy() || gap <= exact;
             let mut merged: Vec<EdgePoint> = Vec::new();
             // The first merged point within the band, found through a grid of
-            // band-sized cells (the same point a scan of `merged` in order
-            // finds: the lowest insertion index among those within the band).
-            let cell = if band > 0.0 && band.is_finite() {
-                band
-            } else {
-                f64::INFINITY
-            };
+            // band-sized cells when the list is large (and directly by linear
+            // scan when small, avoiding HashMap allocations on short lists).
+            let use_grid = points.len() > 32 && band > 0.0 && band.is_finite();
+            let cell = if use_grid { band } else { f64::INFINITY };
             let cell_of = |p: [f64; 3]| p.map(|x| (x / cell).floor() as i64);
-            let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
-                std::collections::HashMap::new();
+            let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> = if use_grid {
+                std::collections::HashMap::with_capacity(points.len())
+            } else {
+                std::collections::HashMap::new()
+            };
             for (rank, point) in points {
-                let near = if cell.is_finite() {
+                let near = if use_grid {
                     let home = cell_of(point.point);
                     let mut first: Option<usize> = None;
                     for dx in -1..=1 {
@@ -2888,7 +3275,7 @@ impl EdgeLists {
                 let push = |merged: &mut Vec<EdgePoint>,
                             grid: &mut std::collections::HashMap<[i64; 3], Vec<usize>>,
                             point: EdgePoint| {
-                    if cell.is_finite() {
+                    if use_grid {
                         grid.entry(cell_of(point.point))
                             .or_default()
                             .push(merged.len());
@@ -3210,18 +3597,10 @@ impl<'a> EdgeCopies<'a> {
         let curves: Vec<&EdgeCurve> = grid.curves.clone();
         // Every trace arc is carried by a copy on each of its faces, so the
         // same model point is asked for again; the answer depends on the
-        // point alone.
-        let memo: std::cell::RefCell<std::collections::HashMap<[u64; 3], Vec<(usize, f64)>>> =
-            std::cell::RefCell::new(std::collections::HashMap::new());
-        let on_edges = |p: [f64; 3]| -> Vec<(usize, f64)> {
-            let key = [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
-            if let Some(found) = memo.borrow().get(&key) {
-                return found.clone();
-            }
-            let found = grid.on_edges(p);
-            memo.borrow_mut().insert(key, found.clone());
-            found
-        };
+        // point alone. Store hit lists in a flat arena keyed by bit pattern so
+        // cache hits return a slice index with zero Vec clones.
+        let mut arena: Vec<Vec<(usize, f64)>> = vec![Vec::new()]; // index 0 = empty
+        let mut memo: std::collections::HashMap<[u64; 3], usize> = std::collections::HashMap::new();
         let is_own = |index: usize, face: (usize, u32)| {
             let curve: &EdgeCurve = curves[index];
             curve.key.leaf == face.0 && curve.sides().iter().any(|side| side.face == face.1)
@@ -3229,23 +3608,50 @@ impl<'a> EdgeCopies<'a> {
         let mut lists: BTreeMap<usize, Vec<(f64, [f64; 3], u64)>> = BTreeMap::new();
         let mut copies: BTreeMap<usize, Vec<EdgeCopy>> = BTreeMap::new();
         let mut own: BTreeMap<(usize, (usize, u32)), Vec<[f64; 3]>> = BTreeMap::new();
+        let mut hits: Vec<usize> = Vec::new();
         for (face, arcs) in fin {
             for (arc_index, arc) in arcs.iter().enumerate() {
                 let n = arc.ids.len().min(arc.canonical.len());
-                // A spike tip (ordinal from 0x00d0_0000: the inward point of a
-                // border split, 1e-6 in uv) lies within the band of the
-                // border but is a drawing aid, not a split point.
-                let hits: Vec<Vec<(usize, f64)>> = (0..n)
-                    .map(|k| {
-                        if super::identity_census::id_kind(arc.ids[k]) == 2 {
-                            Vec::new()
-                        } else {
-                            on_edges(arc.canonical[k])
-                        }
-                    })
-                    .collect();
+                if n == 0 {
+                    continue;
+                }
+                let (mut alo, mut ahi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+                for p in &arc.canonical[..n] {
+                    for axis in 0..3 {
+                        alo[axis] = alo[axis].min(p[axis]);
+                        ahi[axis] = ahi[axis].max(p[axis]);
+                    }
+                }
+                if !grid.overlaps(alo, ahi) {
+                    continue;
+                }
+                hits.clear();
+                hits.reserve(n);
                 for k in 0..n {
-                    for &(index, t) in &hits[k] {
+                    if super::identity_census::id_kind(arc.ids[k]) == 2 {
+                        hits.push(0);
+                    } else {
+                        let p = arc.canonical[k];
+                        let key = [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
+                        let slot = if let Some(&slot) = memo.get(&key) {
+                            slot
+                        } else {
+                            let found = grid.on_edges(p);
+                            let slot = if found.is_empty() {
+                                0
+                            } else {
+                                let idx = arena.len();
+                                arena.push(found);
+                                idx
+                            };
+                            memo.insert(key, slot);
+                            slot
+                        };
+                        hits.push(slot);
+                    }
+                }
+                for k in 0..n {
+                    for &(index, t) in &arena[hits[k]] {
                         if t > 0.0 && t < 1.0 {
                             lists
                                 .entry(index)
@@ -3261,12 +3667,17 @@ impl<'a> EdgeCopies<'a> {
                 }
                 // runs: consecutive points on the same edge
                 for k in 0..n.saturating_sub(1) {
-                    for &(index, t0) in &hits[k] {
-                        if !hits[k + 1].iter().any(|(i, _)| *i == index) {
+                    let hk = hits[k];
+                    let hk1 = hits[k + 1];
+                    if hk == 0 || hk1 == 0 {
+                        continue;
+                    }
+                    for &(index, t0) in &arena[hk] {
+                        if !arena[hk1].iter().any(|(i, _)| *i == index) {
                             continue;
                         }
                         // a run starts here only if the previous point is off E
-                        if k > 0 && hits[k - 1].iter().any(|(i, _)| *i == index) {
+                        if k > 0 && arena[hits[k - 1]].iter().any(|(i, _)| *i == index) {
                             continue;
                         }
                         if is_own(index, *face) {
@@ -3274,10 +3685,13 @@ impl<'a> EdgeCopies<'a> {
                             continue;
                         }
                         let mut end = k + 1;
-                        while end + 1 < n && hits[end + 1].iter().any(|(i, _)| *i == index) {
+                        while end + 1 < n
+                            && hits[end + 1] != 0
+                            && arena[hits[end + 1]].iter().any(|(i, _)| *i == index)
+                        {
                             end += 1;
                         }
-                        let t1 = hits[end]
+                        let t1 = arena[hits[end]]
                             .iter()
                             .find(|(i, _)| *i == index)
                             .map_or(t0, |(_, t)| *t);
@@ -4238,54 +4652,59 @@ pub(super) fn table_point_rules(
             .iter()
             .filter_map(|(key, _)| Some((*key, incidence.edge(*key)?)))
             .collect();
-        let edge_grid = prefilter.then(|| {
-            BoxGrid::new(
-                face_edges
-                    .iter()
-                    .map(|(_, curve)| *boxes.entry(curve.key).or_insert_with(|| curve.bounds()))
-                    .collect(),
-            )
-        });
+        let face_boxes: Vec<([f64; 3], [f64; 3])> = if prefilter {
+            face_edges
+                .iter()
+                .map(|(_, curve)| *boxes.entry(curve.key).or_insert_with(|| curve.bounds()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let edge_grid =
+            (prefilter && face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
+        let ends_only = crate::boolean::diag::on("LOOK_RULE_B_ENDS_ONLY");
+        let mut picks_buf: Vec<usize> = Vec::new();
         for arc in arcs {
             if arc.ids.len() < 2 || arc.canonical.len() != arc.ids.len() {
                 continue;
             }
-            // Ends, and interior points that TOUCH an edge of the face in isolation
-            // (both neighbours off that edge): the arc meets its own face's edge
-            // there, which is a point of the edge, so the edge's other faces must
-            // split there too. Runs along an edge's interior (both neighbours also
-            // on it) are border arcs or foreign runs, handled by drop_border_arcs and
-            // complete_foreign_runs; a run's departure point is listed.
-            // LOOK_RULE_B_ENDS_ONLY=1: ends only.
             let n = arc.ids.len();
-            let ends_only = crate::boolean::diag::on("LOOK_RULE_B_ENDS_ONLY");
-            let ks: Vec<usize> = if ends_only {
-                vec![0, n - 1]
-            } else {
-                (0..n).collect()
-            };
-            for k in ks {
+            let step = if ends_only && n > 2 { n - 1 } else { 1 };
+            let mut k = 0usize;
+            while k < n {
                 let (id, p) = (arc.ids[k], arc.canonical[k]);
                 let interior = k != 0 && k + 1 != n;
-                // A point listed on ANOTHER edge is still tested here: an end on two
-                // edges (an edge-edge crossing) is a point of both. The per-edge test
-                // below decides it, never a global "already listed" skip.
                 let _ = &listed;
                 if is_tip(id) || vertex_class.contains(&id) {
+                    k += step;
                     continue;
                 }
-                // A point outside an edge's discovery box is farther than
-                // the band from it; the projection is skipped (every point x
-                // every edge of its face was R3's cost).
-                let picks: Vec<usize> = match &edge_grid {
-                    Some(grid) => grid.containing(p),
-                    None => (0..face_edges.len()).collect(),
-                };
-                for pick in picks {
+                picks_buf.clear();
+                if let Some(grid) = &edge_grid {
+                    picks_buf.extend(grid.containing(p));
+                } else if prefilter {
+                    for (idx, &(lo, hi)) in face_boxes.iter().enumerate() {
+                        if p[0] >= lo[0]
+                            && p[0] <= hi[0]
+                            && p[1] >= lo[1]
+                            && p[1] <= hi[1]
+                            && p[2] >= lo[2]
+                            && p[2] <= hi[2]
+                        {
+                            picks_buf.push(idx);
+                        }
+                    }
+                } else {
+                    picks_buf.extend(0..face_edges.len());
+                }
+                for &pick in &picks_buf {
                     let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
                     super::witness::event("considered", "table_rule_b"); // @witness(considered.table_rule_b)
                     let band = curve.band();
                     let projection = curve.project(p);
+                    if projection.gap > band {
+                        continue;
+                    }
                     // A run's interior (both neighbours on the edge) is the border-arc /
                     // foreign-run case; a run's END, where the arc departs the edge, is a
                     // point of the edge like an isolated touch.
@@ -4377,6 +4796,7 @@ pub(super) fn table_point_rules(
                         evidence,
                     ));
                 }
+                k += step;
             }
         }
     }
@@ -4543,54 +4963,63 @@ pub(super) fn join_arc_ends_to_lists_only(
             .iter()
             .filter_map(|(key, _)| Some((*key, incidence.edge(*key)?)))
             .collect();
-        let edge_grid = prefilter.then(|| {
-            BoxGrid::new(
-                face_edges
-                    .iter()
-                    .map(|(key, curve)| {
-                        if lists.points(*key).is_empty() {
-                            // never a candidate
-                            ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3])
-                        } else {
-                            *boxes.entry(curve.key).or_insert_with(|| curve.bounds())
-                        }
-                    })
-                    .collect(),
-            )
-        });
+        let face_boxes: Vec<([f64; 3], [f64; 3])> = if prefilter {
+            face_edges
+                .iter()
+                .map(|(key, curve)| {
+                    if lists.points(*key).is_empty() {
+                        ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3])
+                    } else {
+                        *boxes.entry(curve.key).or_insert_with(|| curve.bounds())
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let edge_grid =
+            (prefilter && face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
+        let ends_only = crate::boolean::diag::on("LOOK_JOIN_ENDS_ONLY");
+        let mut picks_buf: Vec<usize> = Vec::new();
         for arc in arcs {
             if arc.ids.len() < 2 || arc.canonical.len() != arc.ids.len() {
                 continue;
             }
-            // Every arc point, not only the ends (LOOK_JOIN_ENDS_ONLY=1: ends). An
-            // interior point that coincides with a list point is that point: the
-            // trace marched through a seed of another arc and kept its own name
-            // there; without the join one face splits the edge at the seed and the
-            // other at the marched point.
-            let ends_only = crate::boolean::diag::on("LOOK_JOIN_ENDS_ONLY");
             let n = arc.ids.len();
-            let ks: Vec<usize> = if ends_only {
-                vec![0, n - 1]
-            } else {
-                (0..n).collect()
-            };
-            for k in ks {
+            let step = if ends_only && n > 2 { n - 1 } else { 1 };
+            let mut k = 0usize;
+            while k < n {
                 let (id, at) = (arc.ids[k], arc.canonical[k]);
                 if listed.contains(&id)
                     || super::identity_census::id_kind(id) == 2
                     || only.is_some_and(|only| !only.contains(&id))
                 {
+                    k += step;
                     continue;
                 }
                 if k != 0 && k + 1 != n {
                     super::witness::event("considered", "join_interior_point"); // @witness(considered.join_interior_point)
                 }
                 // No list point, or outside the discovery box: no join.
-                let picks: Vec<usize> = match &edge_grid {
-                    Some(grid) => grid.containing(at),
-                    None => (0..face_edges.len()).collect(),
-                };
-                for pick in picks {
+                picks_buf.clear();
+                if let Some(grid) = &edge_grid {
+                    picks_buf.extend(grid.containing(at));
+                } else if prefilter {
+                    for (idx, &(lo, hi)) in face_boxes.iter().enumerate() {
+                        if at[0] >= lo[0]
+                            && at[0] <= hi[0]
+                            && at[1] >= lo[1]
+                            && at[1] <= hi[1]
+                            && at[2] >= lo[2]
+                            && at[2] <= hi[2]
+                        {
+                            picks_buf.push(idx);
+                        }
+                    }
+                } else {
+                    picks_buf.extend(0..face_edges.len());
+                }
+                for &pick in &picks_buf {
                     let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
                     let points = lists.points(*key);
                     let band = curve.band();
@@ -4636,6 +5065,7 @@ pub(super) fn join_arc_ends_to_lists_only(
                         }
                     }
                 }
+                k += step;
             }
         }
     }

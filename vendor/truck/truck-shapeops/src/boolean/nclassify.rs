@@ -432,7 +432,8 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // drop_coincident_runs / drop_duplicate_arcs), so crossing it crosses
     // every one of them (partner set).
     lap("on_surface");
-    let mut also_flips: BTreeMap<(usize, u64, u64), u128> = BTreeMap::new();
+    let mut also_flips: std::collections::HashMap<(usize, u64, u64), u128> =
+        std::collections::HashMap::new();
     for (fragment, owner) in owners.iter().enumerate() {
         let Some(geometry) = fragments.fragments()[fragment].geometry() else {
             continue;
@@ -485,6 +486,19 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     } else {
         vec![BTreeSet::new(); owners.len()]
     };
+    let coincident_mask: Vec<u128> = if coincident_free && leaf_count <= 128 {
+        coincident_all
+            .iter()
+            .map(|list| {
+                list.iter()
+                    .filter(|(other, _)| *other < 128)
+                    .fold(0u128, |m, (other, _)| m | (1u128 << *other))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let use_coinc_mask = !coincident_mask.is_empty();
     if coincident_free {
         let count = coincident_of.iter().filter(|set| !set.is_empty()).count();
         crate::boolean::witness::event_by("r4", "coincident_bit_free", count as u64);
@@ -496,9 +510,11 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let masked = super::interact::masked();
     loop {
         while let Some(fragment) = queue.pop_front() {
-            let source = labels[fragment].clone();
             let owner = owners[fragment];
             for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
+                if neighbor == fragment {
+                    continue;
+                }
                 let flip = trace_flip(kind, partner, owner, leaf_count);
                 // `blocked` for this 1-cell, looked up once for every bit.
                 let surface_block = if kind == EdgeKind::Authored {
@@ -514,33 +530,36 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 } else {
                     0
                 };
-                let incoming: Vec<Option<bool>> = source
-                    .iter()
-                    .enumerate()
-                    .map(|(bit, value)| {
-                        if surface_block.is_some_and(|leaves_on| leaves_on.contains(&bit))
-                            || coincident_of[fragment].contains(&bit)
-                            || coincident_of[neighbor].contains(&bit)
-                            || (masked
-                                && (!super::interact::leaves_interact(owner, bit)
-                                    || !super::interact::leaves_interact(owners[neighbor], bit)))
-                        {
-                            return None;
-                        }
-                        let also_here = bit < 128 && bit != owner && extra & (1u128 << bit) != 0;
-                        value.map(|inside| {
-                            if flip == Some(bit) || also_here {
-                                !inside
-                            } else {
-                                inside
-                            }
-                        })
-                    })
-                    .collect();
+                let neighbor_owner = owners[neighbor];
+                let coinc_union = if use_coinc_mask {
+                    coincident_mask[fragment] | coincident_mask[neighbor]
+                } else {
+                    0
+                };
                 let mut changed = false;
-                for (bit, value) in incoming.into_iter().enumerate() {
-                    let Some(value) = value else {
+                for bit in 0..leaf_count {
+                    let Some(src_inside) = labels[fragment][bit] else {
                         continue;
+                    };
+                    let is_coinc = if use_coinc_mask {
+                        (coinc_union & (1u128 << bit)) != 0
+                    } else {
+                        coincident_of[fragment].contains(&bit)
+                            || coincident_of[neighbor].contains(&bit)
+                    };
+                    if is_coinc
+                        || surface_block.is_some_and(|leaves_on| leaves_on.contains(&bit))
+                        || (masked
+                            && (!super::interact::leaves_interact(owner, bit)
+                                || !super::interact::leaves_interact(neighbor_owner, bit)))
+                    {
+                        continue;
+                    }
+                    let also_here = bit < 128 && bit != owner && extra & (1u128 << bit) != 0;
+                    let value = if flip == Some(bit) || also_here {
+                        !src_inside
+                    } else {
+                        src_inside
                     };
                     match labels[neighbor][bit] {
                         Some(existing) if existing != value && collect_all => {
@@ -571,10 +590,10 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                                     ),
                                 ));
                             }
-                            conflict_leaves.insert(owners[fragment]);
-                            conflict_leaves.insert(owners[neighbor]);
-                            conflict_bits.insert((owners[fragment], bit));
-                            conflict_bits.insert((owners[neighbor], bit));
+                            conflict_leaves.insert(owner);
+                            conflict_leaves.insert(neighbor_owner);
+                            conflict_bits.insert((owner, bit));
+                            conflict_bits.insert((neighbor_owner, bit));
                             continue;
                         }
                         None => {
@@ -716,7 +735,17 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 // curved surface: a sample that close to the other leaf is
                 // decided by the neighbour vote, not by its rays.
                 let clearance = 10.0 * truck_epistemics::Policy::default_construction().tau_in;
-                if super::geomap::fan_distance_within(sample, leaf, clearance).is_some() {
+                let near_leaf_box = enclosures[other].is_none_or(|[lo, hi]| {
+                    sample[0] >= lo[0] - clearance
+                        && sample[0] <= hi[0] + clearance
+                        && sample[1] >= lo[1] - clearance
+                        && sample[1] <= hi[1] + clearance
+                        && sample[2] >= lo[2] - clearance
+                        && sample[2] <= hi[2] + clearance
+                });
+                if near_leaf_box
+                    && super::geomap::fan_distance_within(sample, leaf, clearance).is_some()
+                {
                     crate::boolean::witness::event("r4", "direct_fallback_near_voted"); // @witness(r4.direct_fallback_near_voted)
                     if labels[fragment][other].is_none() {
                         undecided += 1;
@@ -1020,8 +1049,8 @@ fn authored_cells_on_other_leaves(
     adjacency: &[Vec<GraphEdge>],
     leaves: &[LeafSolid],
     facets: &[FacetIndex],
-) -> BTreeMap<(usize, u64, u64), Vec<usize>> {
-    let mut wanted: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
+) -> std::collections::HashMap<(usize, u64, u64), Vec<usize>> {
+    let mut wanted: std::collections::HashSet<(usize, u64, u64)> = std::collections::HashSet::new();
     for (fragment, edges) in adjacency.iter().enumerate() {
         for &(_, kind, cell, _) in edges {
             if kind == EdgeKind::Authored {
@@ -1029,15 +1058,15 @@ fn authored_cells_on_other_leaves(
             }
         }
     }
-    let mut found: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
-    let mut tested: BTreeSet<(usize, u64, u64)> = BTreeSet::new();
+    let mut found: std::collections::HashMap<(usize, u64, u64), Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut tested: std::collections::HashSet<(usize, u64, u64)> =
+        std::collections::HashSet::with_capacity(wanted.len());
     if wanted.is_empty() {
         return found;
     }
-    // Discovery once for all leaves (a face spatial index), the predicate per
-    // candidate: asking each of ~100 leaves for every cell kept corner m007's
-    // R4 here for minutes.
-    let surfaces = super::membership::SurfaceIndex::new(leaves);
+    // Discovery once for all leaves (reusing the cached face spatial index).
+    let surfaces = super::membership::surface_index(leaves);
     let max_band = facets.iter().map(|f| f.band).fold(0.0f64, f64::max);
     for (fragment, owner) in owners.iter().enumerate() {
         let Some(geometry) = fragments.fragments()[fragment].geometry() else {
@@ -1266,9 +1295,15 @@ pub(crate) type GraphEdge = (usize, EdgeKind, (u64, u64), Option<usize>);
 /// Builds every leaf's fragment graph: one edge per undirected 1-cell used by
 /// exactly two fragments of that leaf, plus the authored/trace/unpaired counts.
 pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
+    type UseEntry = (usize, CellSegmentSource, Option<usize>);
+    enum EdgeUse {
+        One(UseEntry),
+        Two(UseEntry, UseEntry),
+        Many,
+    }
     let mut adjacency: Vec<Vec<GraphEdge>> = vec![Vec::new(); fragments.len()];
-    let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, CellSegmentSource, Option<usize>)>> =
-        BTreeMap::new();
+    let mut uses: std::collections::HashMap<(usize, u64, u64), EdgeUse> =
+        std::collections::HashMap::with_capacity(fragments.len() * 4);
     let mut unpaired_cells = 0usize;
     for (index, fragment) in fragments.fragments().iter().enumerate() {
         let Some(geometry) = fragment.geometry() else {
@@ -1291,22 +1326,32 @@ pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usi
             } else {
                 (owner, to, from)
             };
-            uses.entry(key).or_default().push((index, source, partner));
+            let entry = (index, source, partner);
+            match uses.entry(key) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(EdgeUse::One(entry));
+                }
+                std::collections::hash_map::Entry::Occupied(mut slot) => match *slot.get() {
+                    EdgeUse::One(first) => *slot.get_mut() = EdgeUse::Two(first, entry),
+                    EdgeUse::Two(_, _) | EdgeUse::Many => *slot.get_mut() = EdgeUse::Many,
+                },
+            }
         }
     }
+    let mut paired: Vec<((usize, u64, u64), UseEntry, UseEntry)> = Vec::with_capacity(uses.len());
+    for (key, members) in uses {
+        match members {
+            EdgeUse::Two(left, right) if left.0 != right.0 => paired.push((key, left, right)),
+            EdgeUse::One(_) | EdgeUse::Two(_, _) | EdgeUse::Many => unpaired_cells += 1,
+        }
+    }
+    // Sort by canonical key so adjacency order matches `BTreeMap` identically.
+    paired.sort_unstable_by_key(|(key, _, _)| *key);
     let mut authored_edges = 0usize;
     let mut trace_edges = 0usize;
-    for ((_, from, to), members) in uses {
-        let (Some(&(left, left_source, left_partner)), Some(&(right, right_source, right_partner))) =
-            (members.first(), members.get(1))
-        else {
-            unpaired_cells += 1;
-            continue;
-        };
-        if members.len() != 2 || left == right {
-            unpaired_cells += 1;
-            continue;
-        }
+    for ((_, from, to), (left, left_source, left_partner), (right, right_source, right_partner)) in
+        paired
+    {
         let kind = if left_source == CellSegmentSource::Trace
             || right_source == CellSegmentSource::Trace
         {

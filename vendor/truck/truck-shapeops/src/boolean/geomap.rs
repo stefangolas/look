@@ -2420,6 +2420,7 @@ fn fan_distance(point: Point, leaf: &LeafSolid) -> Option<f64> {
 
 pub(crate) fn fan_distance_within(point: Point, leaf: &LeafSolid, cutoff: f64) -> Option<f64> {
     let boundary = leaf.boundary();
+    let vertices = boundary.vertices();
     let mut minimum = cutoff;
     let mut found = false;
     for (face_index, face) in boundary.faces().iter().enumerate() {
@@ -2429,16 +2430,17 @@ pub(crate) fn fan_distance_within(point: Point, leaf: &LeafSolid, cutoff: f64) -
         if point_box_distance(point, [lo, hi]) > minimum {
             continue;
         }
-        let points: Vec<Point> = face
-            .loop_()
-            .iter()
-            .filter_map(|index| boundary.vertices().get(*index).copied())
-            .collect();
-        let Some(&first) = points.first() else {
+        let loop_ = face.loop_();
+        if loop_.len() < 3 {
+            continue;
+        }
+        let Some(&first) = vertices.get(loop_[0]) else {
             continue;
         };
-        for index in 1..points.len().saturating_sub(1) {
-            let (Some(&second), Some(&third)) = (points.get(index), points.get(index + 1)) else {
+        for index in 1..loop_.len() - 1 {
+            let (Some(&second), Some(&third)) =
+                (vertices.get(loop_[index]), vertices.get(loop_[index + 1]))
+            else {
                 continue;
             };
             let gap = point_triangle_distance(point, first, second, third);
