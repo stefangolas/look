@@ -247,6 +247,8 @@ pub(super) struct EdgeCurve {
     scale: f64,
     /// The Bernstein encloser of `surface`, built on first certified use.
     encloser: std::sync::OnceLock<Option<super::enclosure::FaceEncloser>>,
+    /// [`EdgeCurve::certified_box`], built on first use.
+    boxed: std::sync::OnceLock<Option<([f64; 3], [f64; 3])>>,
 }
 
 /// A point projected onto an edge curve.
@@ -303,6 +305,19 @@ impl EdgeCurve {
     /// band so the authored end vertices and evaluation rounding are inside.
     /// `None` when the surface has no encloser.
     pub(super) fn certified_box(&self) -> Option<([f64; 3], [f64; 3])> {
+        *self.boxed.get_or_init(|| self.enclose_whole())
+    }
+
+    /// Whether `p` can lie within the band of this curve: false only when
+    /// `p` is outside [`EdgeCurve::certified_box`], which holds every point
+    /// within the band, so a projection could not find it within the band
+    /// either.
+    pub(super) fn may_reach(&self, p: [f64; 3]) -> bool {
+        self.certified_box()
+            .is_none_or(|(lo, hi)| (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]))
+    }
+
+    fn enclose_whole(&self) -> Option<([f64; 3], [f64; 3])> {
         use super::enclosure::{FaceEncloser, SideCurve};
         let encloser = self
             .encloser
@@ -469,6 +484,24 @@ fn is_chord(curve: impl Fn(f64) -> [f64; 3], lo: [f64; 3], hi: [f64; 3], scale: 
 
 /// Nearest point of the surface restricted to the uv segment `uv_a -> uv_b`.
 /// `eval(t)` must return the curve point (ends exact).
+/// The first of the samples `k / samples` (k = 0..=samples) with the least
+/// `gap` under `total_cmp`, each sample evaluated once: the sample
+/// `min_by(|x, y| gap(x).total_cmp(&gap(y)))` picks, at half the evaluations.
+pub(super) fn first_least_sample(samples: usize, gap: impl Fn(f64) -> f64) -> f64 {
+    let step = 1.0 / samples as f64;
+    let mut best = 0.0;
+    let mut best_gap = f64::NAN;
+    for k in 0..=samples {
+        let x = k as f64 * step;
+        let value = gap(x);
+        if k == 0 || value.total_cmp(&best_gap).is_lt() {
+            best = x;
+            best_gap = value;
+        }
+    }
+    best
+}
+
 pub(super) fn project_on_side(
     surface: &NurbsSurface<Vector4>,
     uv_a: [f64; 2],
@@ -481,10 +514,7 @@ pub(super) fn project_on_side(
         (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)
     };
     let step = 1.0 / SCAN as f64;
-    let best = (0..=SCAN)
-        .map(|k| k as f64 * step)
-        .min_by(|x, y| gap2(*x).total_cmp(&gap2(*y)))
-        .unwrap_or(0.0);
+    let best = first_least_sample(SCAN, gap2);
     let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
     let phi = 0.5 * (5.0f64.sqrt() - 1.0);
     for _ in 0..60 {
@@ -886,6 +916,7 @@ impl Incidence {
                         agreement,
                         scale,
                         encloser: std::sync::OnceLock::new(),
+                        boxed: std::sync::OnceLock::new(),
                     },
                 );
             }
@@ -2221,7 +2252,10 @@ pub(super) fn runs_along_edges(
                 let Some(curve) = incidence.edge(*key) else {
                     continue;
                 };
-                if probe.iter().all(|p| curve.project(*p).gap <= curve.band()) {
+                if probe
+                    .iter()
+                    .all(|p| curve.may_reach(*p) && curve.project(*p).gap <= curve.band())
+                {
                     out.entry(*key).or_default().insert(host);
                 }
             }
@@ -2261,7 +2295,10 @@ pub(super) fn run_hints(incidence: &Incidence, arcs: &[super::float_trace::Trace
                 let Some(curve) = incidence.edge(*key) else {
                     continue;
                 };
-                if !probe.iter().all(|p| curve.project(*p).gap <= curve.band()) {
+                if !probe
+                    .iter()
+                    .all(|p| curve.may_reach(*p) && curve.project(*p).gap <= curve.band())
+                {
                     continue;
                 }
                 let list = out.entry((*key, host)).or_default();
@@ -2767,17 +2804,61 @@ impl EdgeLists {
             let exact = band * 1.0e-3;
             let merges = |gap: f64| legacy() || gap <= exact;
             let mut merged: Vec<EdgePoint> = Vec::new();
+            // The first merged point within the band, found through a grid of
+            // band-sized cells (the same point a scan of `merged` in order
+            // finds: the lowest insertion index among those within the band).
+            let cell = if band > 0.0 && band.is_finite() {
+                band
+            } else {
+                f64::INFINITY
+            };
+            let cell_of = |p: [f64; 3]| p.map(|x| (x / cell).floor() as i64);
+            let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
+                std::collections::HashMap::new();
             for (rank, point) in points {
-                let near = merged
-                    .iter()
-                    .find(|q| dist(q.point, point.point) <= band)
-                    .copied();
+                let near = if cell.is_finite() {
+                    let home = cell_of(point.point);
+                    let mut first: Option<usize> = None;
+                    for dx in -1..=1 {
+                        for dy in -1..=1 {
+                            for dz in -1..=1 {
+                                for &i in grid
+                                    .get(&[home[0] + dx, home[1] + dy, home[2] + dz])
+                                    .into_iter()
+                                    .flatten()
+                                {
+                                    if dist(merged[i].point, point.point) <= band
+                                        && first.is_none_or(|f| i < f)
+                                    {
+                                        first = Some(i);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    first.map(|i| merged[i])
+                } else {
+                    merged
+                        .iter()
+                        .find(|q| dist(q.point, point.point) <= band)
+                        .copied()
+                };
+                let push = |merged: &mut Vec<EdgePoint>,
+                            grid: &mut std::collections::HashMap<[i64; 3], Vec<usize>>,
+                            point: EdgePoint| {
+                    if cell.is_finite() {
+                        grid.entry(cell_of(point.point))
+                            .or_default()
+                            .push(merged.len());
+                    }
+                    merged.push(point);
+                };
                 match near {
                     Some(q) if q.id == point.id => {}
                     Some(_) if rank == RANK_SAMPLE => {}
                     Some(q) if !merges(dist(q.point, point.point)) => {
                         super::witness::event("incidence", "list_snapped_pair_kept"); // @witness(incidence.list_snapped_pair_kept)
-                        merged.push(point);
+                        push(&mut merged, &mut grid, point);
                     }
                     Some(q) => {
                         lists.conflicts += 1;
@@ -2789,7 +2870,7 @@ impl EdgeLists {
                             format!("edge list {key:?}: renamed to {winner:#x} at {gap:.3e} (band {band:.3e}, rank {rank})")
                         });
                     }
-                    None => merged.push(point),
+                    None => push(&mut merged, &mut grid, point),
                 }
             }
             merged.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -3085,7 +3166,20 @@ impl<'a> EdgeCopies<'a> {
     ) -> Self {
         let grid = CurveGrid::new(incidence, leaves);
         let curves: Vec<&EdgeCurve> = grid.curves.clone();
-        let on_edges = |p: [f64; 3]| -> Vec<(usize, f64)> { grid.on_edges(p) };
+        // Every trace arc is carried by a copy on each of its faces, so the
+        // same model point is asked for again; the answer depends on the
+        // point alone.
+        let memo: std::cell::RefCell<std::collections::HashMap<[u64; 3], Vec<(usize, f64)>>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+        let on_edges = |p: [f64; 3]| -> Vec<(usize, f64)> {
+            let key = [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
+            if let Some(found) = memo.borrow().get(&key) {
+                return found.clone();
+            }
+            let found = grid.on_edges(p);
+            memo.borrow_mut().insert(key, found.clone());
+            found
+        };
         let is_own = |index: usize, face: (usize, u32)| {
             let curve: &EdgeCurve = curves[index];
             curve.key.leaf == face.0 && curve.sides().iter().any(|side| side.face == face.1)
@@ -3760,8 +3854,24 @@ pub(super) fn complete_foreign_runs(
                                                            // inside the run, in arc order
     type RunKey = (usize, usize, usize, u64, u64);
     let mut runs: BTreeMap<RunKey, Vec<(u64, [f64; 3])>> = BTreeMap::new();
+    let lap_timing = super::diag::on("LOOK_TABLE_TIMING");
+    let lap_clock = std::cell::Cell::new(std::time::Instant::now());
+    let lap = |name: &'static str| {
+        let started = lap_clock.get();
+        if lap_timing {
+            eprintln!(
+                "PASSTIME foreign_runs:{name} {:.1} ms",
+                started.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        super::dlog::timed("time", "foreign_runs", started)
+            .text(|| name.to_string())
+            .emit();
+        lap_clock.set(std::time::Instant::now());
+    };
     {
         let found = EdgeCopies::collect(incidence, leaves, out);
+        lap("collect");
         for (index, copies) in &found.copies {
             let curve = found.curves[*index];
             let band = curve.band();
@@ -3840,6 +3950,7 @@ pub(super) fn complete_foreign_runs(
             }
         }
     }
+    lap("runs");
     let band_of = |p: [f64; 3]| SAME_POINT * scale_of(&[p]);
     // per copy (face, arc index): the runs to apply, each with its uvs
     let mut plans: BTreeMap<
@@ -3910,6 +4021,7 @@ pub(super) fn complete_foreign_runs(
         }
         replaced += 1;
     }
+    lap("stage");
     for ((face, arc_index), mut list) in plans {
         let Some(arc) = out.get_mut(&face).and_then(|arcs| arcs.get_mut(arc_index)) else {
             continue;
@@ -3940,6 +4052,7 @@ pub(super) fn complete_foreign_runs(
             arc.canonical.extend(tail_canonical);
         }
     }
+    lap("apply");
     (replaced, left)
 }
 
@@ -4076,6 +4189,22 @@ pub(super) fn table_point_rules(
         let Some(region) = incidence.region(*face) else {
             continue;
         };
+        // The face's edges once, and (with the prefilter) a grid over their
+        // discovery boxes: a point is tested against the edges whose box
+        // holds it, in loop order, as the scan of every edge did.
+        let face_edges: Vec<(EdgeKey, &EdgeCurve)> = region
+            .edges()
+            .iter()
+            .filter_map(|(key, _)| Some((*key, incidence.edge(*key)?)))
+            .collect();
+        let edge_grid = prefilter.then(|| {
+            BoxGrid::new(
+                face_edges
+                    .iter()
+                    .map(|(_, curve)| *boxes.entry(curve.key).or_insert_with(|| curve.bounds()))
+                    .collect(),
+            )
+        });
         for arc in arcs {
             if arc.ids.len() < 2 || arc.canonical.len() != arc.ids.len() {
                 continue;
@@ -4104,17 +4233,16 @@ pub(super) fn table_point_rules(
                 if is_tip(id) || vertex_class.contains(&id) {
                     continue;
                 }
-                for (key, _) in region.edges() {
-                    let Some(curve) = incidence.edge(*key) else {
-                        continue;
-                    };
+                // A point outside an edge's discovery box is farther than
+                // the band from it; the projection is skipped (every point x
+                // every edge of its face was R3's cost).
+                let picks: Vec<usize> = match &edge_grid {
+                    Some(grid) => grid.containing(p),
+                    None => (0..face_edges.len()).collect(),
+                };
+                for pick in picks {
+                    let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
                     super::witness::event("considered", "table_rule_b"); // @witness(considered.table_rule_b)
-                                                                         // A point outside the edge's discovery box is
-                                                                         // farther than the band from it; skip the projection
-                                                                         // (every point x every edge of its face was R3's cost).
-                    if prefilter && !in_bounds(&mut boxes, curve, p) {
-                        continue;
-                    }
                     let band = curve.band();
                     let projection = curve.project(p);
                     // A run's interior (both neighbours on the edge) is the border-arc /
@@ -4367,6 +4495,28 @@ pub(super) fn join_arc_ends_to_lists_only(
         let Some(region) = incidence.region(*face) else {
             continue;
         };
+        // The face's edges once, and (with the prefilter) a grid over the
+        // discovery boxes of those with list points (see table_point_rules).
+        let face_edges: Vec<(EdgeKey, &EdgeCurve)> = region
+            .edges()
+            .iter()
+            .filter_map(|(key, _)| Some((*key, incidence.edge(*key)?)))
+            .collect();
+        let edge_grid = prefilter.then(|| {
+            BoxGrid::new(
+                face_edges
+                    .iter()
+                    .map(|(key, curve)| {
+                        if lists.points(*key).is_empty() {
+                            // never a candidate
+                            ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3])
+                        } else {
+                            *boxes.entry(curve.key).or_insert_with(|| curve.bounds())
+                        }
+                    })
+                    .collect(),
+            )
+        });
         for arc in arcs {
             if arc.ids.len() < 2 || arc.canonical.len() != arc.ids.len() {
                 continue;
@@ -4394,14 +4544,14 @@ pub(super) fn join_arc_ends_to_lists_only(
                 if k != 0 && k + 1 != n {
                     super::witness::event("considered", "join_interior_point"); // @witness(considered.join_interior_point)
                 }
-                for (key, _) in region.edges() {
-                    let (Some(curve), points) = (incidence.edge(*key), lists.points(*key)) else {
-                        continue;
-                    };
-                    // No list point, or outside the discovery box: no join.
-                    if prefilter && (points.is_empty() || !in_bounds(&mut boxes, curve, at)) {
-                        continue;
-                    }
+                // No list point, or outside the discovery box: no join.
+                let picks: Vec<usize> = match &edge_grid {
+                    Some(grid) => grid.containing(at),
+                    None => (0..face_edges.len()).collect(),
+                };
+                for pick in picks {
+                    let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
+                    let points = lists.points(*key);
                     let band = curve.band();
                     let gap = curve.project(at).gap;
                     if gap > band {
@@ -4733,13 +4883,104 @@ fn edges_cross_near(a: &EdgeCurve, b: &EdgeCurve, near: [f64; 3], band: f64) -> 
 }
 
 /// Whether `p` lies in `curve`'s discovery box (cached per edge).
-fn in_bounds(
-    boxes: &mut BTreeMap<EdgeKey, ([f64; 3], [f64; 3])>,
-    curve: &EdgeCurve,
-    p: [f64; 3],
-) -> bool {
-    let (lo, hi) = *boxes.entry(curve.key).or_insert_with(|| curve.bounds());
-    (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k])
+/// Which of a set of boxes contain a point, through a uniform grid over
+/// their union: [`BoxGrid::containing`] returns exactly the indices whose box
+/// contains the point (closed bounds), in ascending order, as a scan of every
+/// box would.
+pub(super) struct BoxGrid {
+    boxes: Vec<([f64; 3], [f64; 3])>,
+    origin: [f64; 3],
+    cell: f64,
+    cells: std::collections::HashMap<[i64; 3], Vec<usize>>,
+    /// Boxes spanning too many cells (or not finite): tested on every query.
+    always: Vec<usize>,
+}
+
+impl BoxGrid {
+    pub(super) fn new(boxes: Vec<([f64; 3], [f64; 3])>) -> Self {
+        let mut origin = [f64::INFINITY; 3];
+        let mut far = [f64::NEG_INFINITY; 3];
+        for (lo, hi) in &boxes {
+            for k in 0..3 {
+                if lo[k].is_finite() && hi[k].is_finite() {
+                    origin[k] = origin[k].min(lo[k]);
+                    far[k] = far[k].max(hi[k]);
+                }
+            }
+        }
+        let extent = (0..3)
+            .map(|k| far[k] - origin[k])
+            .filter(|e| e.is_finite())
+            .fold(0.0f64, f64::max);
+        let cell = extent / (boxes.len() as f64).cbrt().max(1.0);
+        let mut grid = BoxGrid {
+            boxes,
+            origin,
+            cell,
+            cells: std::collections::HashMap::new(),
+            always: Vec::new(),
+        };
+        for index in 0..grid.boxes.len() {
+            let (lo, hi) = grid.boxes[index];
+            let (a, b) = (grid.key(lo), grid.key(hi));
+            let spans = match (a, b) {
+                (Some(a), Some(b)) if grid.cell > 0.0 => Some(
+                    (b[0].saturating_sub(a[0]).saturating_add(1))
+                        .saturating_mul(b[1].saturating_sub(a[1]).saturating_add(1))
+                        .saturating_mul(b[2].saturating_sub(a[2]).saturating_add(1)),
+                )
+                .filter(|count| (1..=512).contains(count))
+                .map(|_| (a, b)),
+                _ => None,
+            };
+            let Some((a, b)) = spans else {
+                grid.always.push(index);
+                continue;
+            };
+            for x in a[0]..=b[0] {
+                for y in a[1]..=b[1] {
+                    for z in a[2]..=b[2] {
+                        grid.cells.entry([x, y, z]).or_default().push(index);
+                    }
+                }
+            }
+        }
+        grid
+    }
+
+    fn key(&self, p: [f64; 3]) -> Option<[i64; 3]> {
+        let mut out = [0i64; 3];
+        for k in 0..3 {
+            let x = ((p[k] - self.origin[k]) / self.cell).floor();
+            if !x.is_finite() {
+                return None;
+            }
+            out[k] = x as i64;
+        }
+        Some(out)
+    }
+
+    pub(super) fn containing(&self, p: [f64; 3]) -> Vec<usize> {
+        let inside = |index: &usize| {
+            let (lo, hi) = self.boxes[*index];
+            (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k])
+        };
+        let mut out: Vec<usize> = self.always.iter().copied().filter(inside).collect();
+        // (p - origin) / cell rounds monotonically in p, so a point inside a
+        // box keys into a cell the box was registered in.
+        if let Some(key) = self.key(p).filter(|_| self.cell > 0.0) {
+            out.extend(
+                self.cells
+                    .get(&key)
+                    .into_iter()
+                    .flatten()
+                    .filter(|i| inside(i)),
+            );
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
 }
 
 /// How a run of arc points lies along an edge curve (invariant I-3).
@@ -4990,6 +5231,76 @@ fn place_on_edge(
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_least_sample_picks_the_sample_min_by_picks() {
+        let gaps: Vec<Box<dyn Fn(f64) -> f64>> = vec![
+            Box::new(|t: f64| (t - 0.3).powi(2)),
+            Box::new(|t: f64| ((t * 7.0).sin() + 1.0).floor()), // ties
+            Box::new(|t: f64| if t > 0.5 { f64::NAN } else { 1.0 - t }),
+            Box::new(|_| 2.0),
+            Box::new(|t: f64| if t == 0.25 { -0.0 } else { 0.0 }),
+        ];
+        for gap in &gaps {
+            for samples in [1usize, 7, 64] {
+                let step = 1.0 / samples as f64;
+                let expected = (0..=samples)
+                    .map(|k| k as f64 * step)
+                    .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))
+                    .expect("non-empty");
+                assert_eq!(
+                    first_least_sample(samples, gap).to_bits(),
+                    expected.to_bits()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn box_grid_finds_exactly_the_boxes_a_scan_finds() {
+        // A deterministic spread of boxes (small, long, flat, degenerate,
+        // empty), queried at points on their corners, faces and outside.
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut boxes = Vec::new();
+        for i in 0..400 {
+            let lo = [next() * 100.0, next() * 100.0, next() * 100.0];
+            let size = match i % 5 {
+                0 => [next(), next(), next()],
+                1 => [next() * 90.0, next(), next()],
+                2 => [next() * 30.0, next() * 30.0, 0.0],
+                3 => [0.0, 0.0, 0.0],
+                _ => [next() * 5.0, next() * 5.0, next() * 5.0],
+            };
+            boxes.push((lo, [lo[0] + size[0], lo[1] + size[1], lo[2] + size[2]]));
+        }
+        boxes.push(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]));
+        let grid = BoxGrid::new(boxes.clone());
+        let mut queries: Vec<[f64; 3]> = Vec::new();
+        for (lo, hi) in boxes.iter().take(400) {
+            queries.push(*lo);
+            queries.push(*hi);
+            queries.push([lo[0], hi[1], lo[2]]);
+        }
+        for _ in 0..2000 {
+            queries.push([
+                next() * 110.0 - 5.0,
+                next() * 110.0 - 5.0,
+                next() * 110.0 - 5.0,
+            ]);
+        }
+        for p in queries {
+            let scan: Vec<usize> = (0..boxes.len())
+                .filter(|&i| (0..3).all(|k| p[k] >= boxes[i].0[k] && p[k] <= boxes[i].1[k]))
+                .collect();
+            assert_eq!(grid.containing(p), scan, "at {p:?}");
+        }
+    }
 
     fn x0_seed(lo: usize, model: [f64; 3]) -> super::super::float_trace::EdgeFaceSeed {
         super::super::float_trace::EdgeFaceSeed {

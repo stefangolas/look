@@ -228,6 +228,42 @@ vs touching once per stretch between transition seeds; samples inherit.
 S3-8. **Cover state (Batch C)**: design and staging; the systematic form of
 S1/S2's per-pass indices (would have prevented the drop-runs regression).
 
+## Batch S4 (2026-11-25 night: measure once, then one batch)
+
+Measured on perf10 (body serial, sharing off, section timers):
+
+- **R4 conflict, root cause (confirmed)**: `edge_hosts` kept ONE host leaf
+  per authored edge E (last insert wins) while `edge_pairs` gathered the
+  chord pairs of every host. Leaf 1's edge 711-712 lies on hosts of leaf 0
+  (faces 733-744, 160 chords) and leaf 14 (face 25); leaf 14 came last, so
+  all 128 trace cells on 1:683/1:746 were tagged host 14 and bit 14 flipped
+  where bit 0 should. Fix: the host leaf is kept per chord pair (witness
+  `cover.edge_pair_two_host_leaves` when one pair has two). perf11 body
+  serial: direct_fallback lines 42 -> 10, "R4 until conflict_report"
+  75 s -> 6 s, volume identical. One conflict left (leaves {0,2}); the
+  shared pass still conflicts elsewhere (next: LOOK_T3_ALL on both).
+- `foreign_runs:collect` 16.4 s: `on_edges` per arc point, every point asked
+  twice (each trace arc has a copy per face). Memo per call (exact).
+- `arcs:tail` 32.8 s of `main:trace_arcs` 34 s: the per-arc emission after
+  the overlay; sub-ticks added (edge_side, both_border, edge_side_arc).
+- `edge lists: other` 23-26 s is outside `EdgeLists::build`'s laps: its
+  inputs (`runs_along_edges`, `run_hints`) project probes onto every edge
+  of the arc's face. Now laps of their own; a probe outside the edge's
+  certified box (memoized) skips the projection (exact: the box holds every
+  point within the band).
+- Rule B (`table_point_rules`, 15 s) and `join_arc_ends_to_lists` (4.8 s):
+  every arc point x every edge of its face, two map lookups per pair before
+  the box test. Per-face edge list plus `BoxGrid` (returns exactly the boxes
+  a scan finds, in order; known-answer test against the scan).
+- `drop_coincident_runs` (29-42 s): earlier-arc candidates from an id ->
+  earlier-position index grown as `index` advances (a cut only edits at
+  `index`, so earlier positions never move; same candidates, same order).
+- R2 tests: the build-first deferral and the 2026-11-14 inline-verify gate
+  are parameters of `certify_intersection_with`, so the full certifier keeps
+  its tests. Pre-existing failures left: `step_import` (fixture path),
+  `r3_to_r6_sources_never_dispatch...` (a `CarrierClass::Line` constructor
+  in nsplit), `grade_census_keeps_float_decided...` (unpaired cells at HEAD).
+
 ## Batch C: one cover state with maintained indices (after this sweep)
 
 The cover's global state is `BTreeMap<(leaf, face), Vec<FaceArc>>`; most

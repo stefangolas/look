@@ -271,6 +271,34 @@ impl IdentityTable {
             .iter()
             .map(|(class, (vertex, _))| (*class, *vertex))
             .collect();
+        let sampled = {
+            let mut sampled = super::incidence::runs_along_edges(&table.incidence, &trace.arcs);
+            // a coplanar face's sides are imprinted on its partner: the
+            // partner hosts those edges (its chart may bow along them)
+            for (a, b) in super::float_cover::coplanar_face_pairs(leaves) {
+                for (host, guest) in [(a, b), (b, a)] {
+                    let Some(face) = leaves
+                        .get(guest.0)
+                        .and_then(|leaf| leaf.boundary().faces().get(guest.1 as usize))
+                    else {
+                        continue;
+                    };
+                    let ring = face.loop_();
+                    for i in 0..ring.len() {
+                        let key = super::incidence::EdgeKey::new(
+                            guest.0,
+                            ring[i],
+                            ring[(i + 1) % ring.len()],
+                        );
+                        sampled.entry(key).or_default().insert(host);
+                    }
+                }
+            }
+            sampled
+        };
+        lap("edge_list_runs");
+        let hints = super::incidence::run_hints(&table.incidence, &trace.arcs);
+        lap("edge_list_hints");
         table.edge_lists = super::incidence::EdgeLists::build(
             &table.incidence,
             leaves,
@@ -279,33 +307,9 @@ impl IdentityTable {
             &table.models,
             &table.vertex_ids,
             &table.vertex_points,
-            &{
-                let mut sampled = super::incidence::runs_along_edges(&table.incidence, &trace.arcs);
-                // a coplanar face's sides are imprinted on its partner: the
-                // partner hosts those edges (its chart may bow along them)
-                for (a, b) in super::float_cover::coplanar_face_pairs(leaves) {
-                    for (host, guest) in [(a, b), (b, a)] {
-                        let Some(face) = leaves
-                            .get(guest.0)
-                            .and_then(|leaf| leaf.boundary().faces().get(guest.1 as usize))
-                        else {
-                            continue;
-                        };
-                        let ring = face.loop_();
-                        for i in 0..ring.len() {
-                            let key = super::incidence::EdgeKey::new(
-                                guest.0,
-                                ring[i],
-                                ring[(i + 1) % ring.len()],
-                            );
-                            sampled.entry(key).or_default().insert(host);
-                        }
-                    }
-                }
-                sampled
-            },
+            &sampled,
             table.overlay.as_ref().map(|plan| plan.support_nodes()),
-            Some(&super::incidence::run_hints(&table.incidence, &trace.arcs)),
+            Some(&hints),
             Some(&at_vertex),
         );
         // One name per point (P2, I3): a trace seed class at a shared authored

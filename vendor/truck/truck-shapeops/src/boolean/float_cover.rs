@@ -3914,9 +3914,7 @@ fn invert_on_uv_segment(
     };
     let samples = 64usize;
     let step = 1.0 / samples as f64;
-    let best = (0..=samples)
-        .map(|k| k as f64 * step)
-        .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))?;
+    let best = super::incidence::first_least_sample(samples, gap);
     let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
     let phi = 0.5 * (5.0f64.sqrt() - 1.0);
     for _ in 0..90 {
@@ -4408,8 +4406,31 @@ fn trace_face_arcs(
     // The names of trace exits that kept a fresh name (no seed within
     // the band); only these are joined after rule B (`arc_end_join_late`).
     main_lap("setup");
+    // Section totals inside the arc loop (PASSTIME arcs:<name>, with
+    // LOOK_TABLE_TIMING). A tick names the section that starts there and
+    // charges the time since the previous tick to the section that was
+    // running, so an arc that leaves the loop early charges its section.
+    let arc_clock = std::cell::Cell::new(std::time::Instant::now());
+    let arc_section: std::cell::Cell<&'static str> = std::cell::Cell::new("before_loop");
+    let arc_sections: std::cell::RefCell<Vec<(&'static str, f64)>> =
+        std::cell::RefCell::new(Vec::new());
+    let arc_tick = |name: &'static str| {
+        if !main_timing {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let spent = now.duration_since(arc_clock.get()).as_secs_f64() * 1e3;
+        arc_clock.set(now);
+        let name = arc_section.replace(name);
+        let mut sections = arc_sections.borrow_mut();
+        match sections.iter_mut().find(|(known, _)| *known == name) {
+            Some(entry) => entry.1 += spent,
+            None => sections.push((name, spent)),
+        }
+    };
     let mut fresh_exit_ids: BTreeSet<u64> = BTreeSet::new();
     for (ordinal, arc) in trace_arcs.iter().enumerate() {
+        arc_tick("checks");
         // An arc a resolution-aware contraction removed: both copies go.
         if table.dropped_arcs.contains(&ordinal) {
             super::witness::event("resolution", "arc_dropped_by_contraction"); // @witness(resolution.arc_dropped_by_contraction)
@@ -4464,6 +4485,7 @@ fn trace_face_arcs(
             "coplanar_edge_copy_dropped",
             drop_left || drop_right,
         ); // @witness(cover.coplanar_edge_copy_dropped)
+        arc_tick("retrace");
         if let Some(drop) = super::sliver_cell::retrace_drop(arc, trace_arcs, &anchors) {
             super::witness::event_by("cover", "retrace_dropped", 1); // @witness(cover.retrace_dropped)
             super::witness::margin(
@@ -4509,6 +4531,7 @@ fn trace_face_arcs(
             arc_fate(ordinal, arc, "dropped:unseeded_retrace");
             continue;
         }
+        arc_tick("endpoints");
         // Two seeds at one model point (an edge of A crossing an edge of B)
         // are two SeedIds with one canonical identity; the tracer consumes
         // each, so the curve between them is marched twice. Keep the first
@@ -4729,6 +4752,7 @@ fn trace_face_arcs(
                 }
             }
         }
+        arc_tick("canonical_ids");
         let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(left_points.len());
         if let Some(surface) = surfaces.get(&left_key) {
             // @allow(R2-if-let-drop): the surface cache is a lookup; a missing entry means no arc can be traced, recorded by the trace
@@ -4851,6 +4875,7 @@ fn trace_face_arcs(
         // the table (list collisions, `join_arc_ends_to_lists`), not by a
         // separate endpoint reconciler with its own claims and tolerance.
         // `LOOK_NO_W5=1`: the overlay reconciles endpoints here.
+        arc_tick("overlay");
         let overlay_reconciles = super::incidence::reconcile_off(super::incidence::Reconcile::W5);
         if let Some(plan) = table.overlay.as_ref().filter(|_| overlay_reconciles) {
             for index in [0, length.saturating_sub(1)] {
@@ -4899,6 +4924,7 @@ fn trace_face_arcs(
             }
         }
         // Which side (if exactly one) runs along its face's boundary.
+        arc_tick("edge_side");
         let edge_side = match (
             on_border(arc.pair.0, &arc.left_points),
             on_border(arc.pair.1, &arc.right_points),
@@ -4922,6 +4948,7 @@ fn trace_face_arcs(
         // interior arc it lies 1e-14 off the authored loop and shatters the
         // face into slivers (airbox 51019 unpaired cells -> 7, drivetrain
         // m012 219177 -> 771, suspension_rear m002 83556 -> 7).
+        arc_tick("both_border");
         if on_border(arc.pair.0, &arc.left_points) && on_border(arc.pair.1, &arc.right_points) {
             // The shared curve still decides side bits: where the leaves
             // cross along it (four-face test), each leaf's boundary 1-cells
@@ -5035,6 +5062,7 @@ fn trace_face_arcs(
             arc_fate(ordinal, arc, "dropped:border_both");
             continue;
         }
+        arc_tick("edge_side_arc");
         if let Some(side) = edge_side {
             let ends = |points: &mut Vec<[f64; 2]>| {
                 if points.len() > 2 {
@@ -5262,6 +5290,7 @@ fn trace_face_arcs(
             continue;
         }
         arc_fate(ordinal, arc, "kept:both_faces");
+        arc_tick("emit");
         if drop_left {
             replaceable.insert((arc.pair.1, ordinal));
         }
@@ -5331,6 +5360,10 @@ fn trace_face_arcs(
     };
     let mut kept_chords: BTreeMap<(usize, u32), Vec<(Option<(usize, usize, usize)>, FaceArc)>> =
         BTreeMap::new();
+    arc_tick("after_loop");
+    for (name, spent) in arc_sections.borrow().iter() {
+        eprintln!("PASSTIME arcs:{name} {spent:.1} ms");
+    }
     main_lap("trace_arcs");
     let complete_chord_sides = std::env::var_os("LOOK_NO_CHORD_SIDE_COMPLETE").is_none();
     for (_, chord) in pending_chords {
@@ -5482,16 +5515,33 @@ fn trace_face_arcs(
             .or_default()
             .extend(points.iter().copied());
     }
-    let mut edge_hosts: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
-    // The id pairs of every chord emitted on a host, per authored edge E: the
-    // stretches of E that lie on the host, and only those, flip the host bit.
-    let mut edge_pairs: BTreeMap<(usize, usize, usize), BTreeSet<(u64, u64)>> = BTreeMap::new();
+    // The id pairs of every chord emitted on a host, per authored edge E, each
+    // with its host's leaf: the stretches of E that lie on a host, and only
+    // those, flip that host's bit. One E can lie on hosts of several leaves
+    // (a rim along faces of two other bodies), so the leaf belongs to the
+    // stretch, not to E.
+    let mut edge_pairs: BTreeMap<(usize, usize, usize), BTreeMap<(u64, u64), usize>> =
+        BTreeMap::new();
+    let note_pair = |pairs: &mut BTreeMap<(u64, u64), usize>, pair: (u64, u64), leaf: usize| {
+        let kept = *pairs.entry(pair).or_insert(leaf);
+        super::witness::event_if("cover", "edge_pair_two_host_leaves", kept != leaf);
+        // @witness(cover.edge_pair_two_host_leaves)
+    };
     let mut emitted: Vec<((usize, u32), FaceArc)> = Vec::new();
     let mut spike_serial_border: u64 = 0;
     for (host, chords) in kept_chords {
         for (edge, chord) in &chords {
             if let Some(edge) = edge {
-                edge_hosts.insert(*edge, host.0);
+                // LOOK_EDGE_HOST_TRACE=<vertex,..> (debug only): which host's
+                // chord makes an authored edge a crossing of that host.
+                if super::diag::number("LOOK_EDGE_HOST_TRACE", edge.1 as u64)
+                    || super::diag::number("LOOK_EDGE_HOST_TRACE", edge.2 as u64)
+                {
+                    eprintln!(
+                        "EDGEHOST edge={edge:?} host={host:?} chord_ids={:x?} partner={:?} origin={:?}",
+                        chord.ids, chord.partner, chord.origin
+                    );
+                }
                 let list = edge_points.entry(*edge).or_default();
                 for (id, model) in chord.ids.iter().zip(chord.canonical.iter()) {
                     if !list.iter().any(|(existing, _)| existing == id) {
@@ -5589,7 +5639,7 @@ fn trace_face_arcs(
                         // with the end pair, which no longer names a 1-cell once
                         // E is split, the member constructs as without the flag.
                         if let (Some(&a), Some(&b)) = (chord.ids.first(), chord.ids.last()) {
-                            pairs.insert((a.min(b), a.max(b)));
+                            note_pair(pairs, (a.min(b), a.max(b)), host.0);
                         }
                     }
                 }
@@ -5640,10 +5690,11 @@ fn trace_face_arcs(
                     continue;
                 }
                 if let Some(edge) = edge {
-                    edge_pairs
-                        .entry(edge)
-                        .or_default()
-                        .insert((first.1.min(second.1), first.1.max(second.1)));
+                    note_pair(
+                        edge_pairs.entry(edge).or_default(),
+                        (first.1.min(second.1), first.1.max(second.1)),
+                        host.0,
+                    );
                 }
                 emitted.push((
                     host,
@@ -6309,13 +6360,10 @@ fn trace_face_arcs(
             // every 1-cell along it flips, including the pieces from E's own
             // vertices to the first chord end, or one closed crossing curve
             // (a section ring lying in an end face) would flip only in part.
-            if let (Some(host_leaf), Some(pairs)) = (
-                edge_hosts.get(&(leaf_index, lo, hi)).copied(),
-                edge_pairs.get(&(leaf_index, lo, hi)),
-            ) {
+            if let Some(pairs) = edge_pairs.get(&(leaf_index, lo, hi)) {
                 let cells = edge_traces.entry(key).or_default();
-                for pair in pairs {
-                    cells.insert(*pair, host_leaf);
+                for (pair, host_leaf) in pairs {
+                    cells.insert(*pair, *host_leaf);
                 }
             }
             for (id, model) in &points {
@@ -6358,10 +6406,7 @@ fn trace_face_arcs(
                     };
                     let samples = 64usize;
                     let step = 1.0 / samples as f64;
-                    let best = (0..=samples)
-                        .map(|k| k as f64 * step)
-                        .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))
-                        .unwrap_or(0.5);
+                    let best = super::incidence::first_least_sample(samples, gap);
                     let (mut lo_t, mut hi_t) = ((best - step).max(0.0), (best + step).min(1.0));
                     let phi = 0.5 * (5.0f64.sqrt() - 1.0);
                     for _ in 0..80 {
@@ -6462,9 +6507,7 @@ fn trace_face_arcs(
                                 };
                                 let samples = 64usize;
                                 let step = 1.0 / samples as f64;
-                                let best = (0..=samples)
-                                    .map(|k| k as f64 * step)
-                                    .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))?;
+                                let best = super::incidence::first_least_sample(samples, gap);
                                 let (mut lo_t, mut hi_t) =
                                     ((best - step).max(0.0), (best + step).min(1.0));
                                 let phi = 0.5 * (5.0f64.sqrt() - 1.0);
@@ -7258,47 +7301,67 @@ fn drop_coincident_runs_with(
     coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
 ) {
     let mut cut = 0u64;
-    let id_set = |arc: &FaceArc| {
-        arc.ids
-            .iter()
-            .copied()
-            .collect::<std::collections::HashSet<u64>>()
-    };
     for arcs in out.values_mut() {
-        // per arc, its id set: a pair whose ids meet in fewer than two
-        // positions of the later arc has no run to compare (skipped before
-        // the quadratic search below)
-        let mut sets: Vec<std::collections::HashSet<u64>> = arcs.iter().map(id_set).collect();
+        // id -> the earlier arcs carrying it (each once). A cut only removes
+        // and inserts at `index`, so an arc's position never changes once it
+        // is earlier; the index grows as `index` advances. An earlier arc is
+        // a candidate when at least two positions of the later arc carry one
+        // of its ids (fewer leave no run to compare).
+        let mut carriers: std::collections::HashMap<u64, Vec<usize>> =
+            std::collections::HashMap::new();
+        let admit = |carriers: &mut std::collections::HashMap<u64, Vec<usize>>,
+                     arc: &FaceArc,
+                     position: usize| {
+            for id in &arc.ids {
+                let list = carriers.entry(*id).or_default();
+                if list.last() != Some(&position) {
+                    list.push(position);
+                }
+            }
+        };
+        if let Some(first) = arcs.first() {
+            admit(&mut carriers, first, 0);
+        }
         let mut index = 1;
         while index < arcs.len() {
             let mut replaced: Option<Vec<FaceArc>> = None;
             let mut extra: Vec<(usize, Vec<(u64, u64)>, usize)> = Vec::new();
-            'earlier: for earlier in 0..index {
-                if arcs[index]
-                    .ids
-                    .iter()
-                    .filter(|id| sets[earlier].contains(id))
-                    .take(2)
-                    .count()
-                    < 2
-                {
-                    continue;
+            let mut hits: std::collections::HashMap<usize, usize> =
+                std::collections::HashMap::new();
+            for id in &arcs[index].ids {
+                for &earlier in carriers.get(id).into_iter().flatten() {
+                    *hits.entry(earlier).or_default() += 1;
                 }
+            }
+            let mut candidates: Vec<usize> = hits
+                .into_iter()
+                .filter(|(_, count)| *count >= 2)
+                .map(|(earlier, _)| earlier)
+                .collect();
+            candidates.sort_unstable();
+            'earlier: for earlier in candidates {
                 let (a, b) = (&arcs[earlier], &arcs[index]);
+                // a's first position of each id, and b's ids: the lookups
+                // `position` and `contains` made by scanning.
+                let mut first_in_a: std::collections::HashMap<u64, usize> =
+                    std::collections::HashMap::with_capacity(a.ids.len());
+                for (position, id) in a.ids.iter().enumerate() {
+                    first_in_a.entry(*id).or_insert(position);
+                }
+                let in_b: std::collections::HashSet<u64> = b.ids.iter().copied().collect();
                 let shared: Vec<usize> = (0..b.ids.len())
-                    .filter(|&position| a.ids.contains(&b.ids[position]))
+                    .filter(|&position| first_in_a.contains_key(&b.ids[position]))
                     .collect();
                 for pair in shared.windows(2) {
                     let (from_b, to_b) = (pair[0], pair[1]);
-                    let (Some(from_a), Some(to_a)) = (
-                        a.ids.iter().position(|id| *id == b.ids[from_b]),
-                        a.ids.iter().position(|id| *id == b.ids[to_b]),
-                    ) else {
+                    let (Some(&from_a), Some(&to_a)) =
+                        (first_in_a.get(&b.ids[from_b]), first_in_a.get(&b.ids[to_b]))
+                    else {
                         continue;
                     };
                     let (low_a, high_a) = (from_a.min(to_a), from_a.max(to_a));
                     if high_a == low_a
-                        || a.ids[low_a + 1..high_a].iter().any(|id| b.ids.contains(id))
+                        || a.ids[low_a + 1..high_a].iter().any(|id| in_b.contains(id))
                     {
                         continue;
                     }
@@ -7368,14 +7431,13 @@ fn drop_coincident_runs_with(
             if let Some(pieces) = replaced {
                 cut += 1;
                 arcs.remove(index);
-                sets.remove(index);
                 for (offset, piece) in pieces.into_iter().enumerate() {
-                    sets.insert(index + offset, id_set(&piece));
                     arcs.insert(index + offset, piece);
                 }
                 // Re-examine the pieces at `index` against every earlier arc.
                 continue;
             }
+            admit(&mut carriers, &arcs[index], index);
             index += 1;
         }
     }
@@ -8005,10 +8067,7 @@ pub(super) fn side_param(
     };
     const SAMPLES: usize = 64;
     let step = 1.0 / SAMPLES as f64;
-    let best = (0..=SAMPLES)
-        .map(|k| k as f64 * step)
-        .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))
-        .unwrap_or(0.0);
+    let best = super::incidence::first_least_sample(SAMPLES, gap);
     let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
     let phi = 0.5 * (5.0f64.sqrt() - 1.0);
     for _ in 0..80 {
@@ -11252,6 +11311,11 @@ fn remap_float_cell(
             let edge_trace = edge_traces
                 .and_then(|cells| cells.get(&(id.min(to_id), id.max(to_id))).copied())
                 .filter(|_| source == CellSegmentSource::FaceBoundary);
+            if edge_trace.is_some() && super::diag::face("LOOK_SHARED_TRACE", leaf, face) {
+                eprintln!(
+                    "EDGETRACECELL {leaf}:{face} {id:#x}->{to_id:#x} host_leaf={edge_trace:?} (chord coverage)"
+                );
+            }
             // A boundary 1-cell on a stretch shared with another leaf's
             // authored edge, where the two leaves cross (four-face test).
             let edge_trace = edge_trace.or_else(|| {

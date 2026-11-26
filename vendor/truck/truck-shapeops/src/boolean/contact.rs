@@ -1847,8 +1847,9 @@ mod tests {
                 })
                 .expect("the near-tangential pair is in the broadphase");
             // EXPECTED: never a certified claim across the positive gap; the
-            // outcome is the typed enclosure refutation or the search-budget
-            // unresolved witness (recorded by its predicate text).
+            // outcome is the typed enclosure refutation, the search-budget
+            // unresolved witness, or (build first) the pair deferred to R3's
+            // trace (recorded by its predicate text).
             assert!(
                 !pair.outcome().is_certified(),
                 "delta={delta}: a sub-tolerance gap was certified"
@@ -1864,7 +1865,10 @@ mod tests {
                     .contains("certified enclosure proves no transverse contact")
                     || failure.detail().contains(
                         "no transverse contact could be certified within the search budget"
-                    ),
+                    )
+                    || failure
+                        .detail()
+                        .contains("contact not settled by the quick separation"),
                 "delta={delta}: unexpected interval decision: {}",
                 failure.detail()
             );

@@ -2010,10 +2010,26 @@ fn certify_inline() -> bool {
     *INLINE.get_or_init(|| std::env::var_os("LOOK_R2_CERTIFY").is_some())
 }
 
-/// Certifies the transverse contact between two seam patches.
+/// Certifies the transverse contact between two seam patches, or defers a
+/// pair the quick separation leaves open to R3 (build first; see
+/// [`certify_intersection_with`]).
 fn certify_intersection(
     left: &RationalPatch,
     right: &RationalPatch,
+) -> Result<CertifiedTraceChain, Cause> {
+    let full = certify_inline() || std::env::var_os("LOOK_R2_FULL_CONTACT").is_some();
+    certify_intersection_with(left, right, full, certify_inline())
+}
+
+/// [`certify_intersection`] with the mode explicit: `full` runs the root
+/// search and the full separation proof for a pair the quick separation
+/// leaves open (otherwise that pair is deferred to R3's trace); `verify`
+/// verifies and upgrades a found root (otherwise it is FloatDecided).
+fn certify_intersection_with(
+    left: &RationalPatch,
+    right: &RationalPatch,
+    full: bool,
+    verify: bool,
 ) -> Result<CertifiedTraceChain, Cause> {
     let left_box = left.enclose(0.0, 1.0, 0.0, 1.0)?;
     let right_box = right.enclose(0.0, 1.0, 0.0, 1.0)?;
@@ -2050,7 +2066,7 @@ fn certify_intersection(
     // path, so the root search and the full separation proof below only
     // spend time on the construction path. They belong to a certify-as-
     // coverage pass (`LOOK_R2_FULL_CONTACT=1` runs them here, as before).
-    if !certify_inline() && std::env::var_os("LOOK_R2_FULL_CONTACT").is_none() {
+    if !full {
         crate::boolean::witness::event("r2", "contact_deferred_to_trace"); // @witness(r2.contact_deferred_to_trace)
         return Err(uncertifiable(
             RefusalKind::Conditioning,
@@ -2076,7 +2092,7 @@ fn certify_intersection(
                             continue;
                         };
                         certify_profile::add(&certify_profile::CANDIDATES, 1);
-                        if !certify_inline() {
+                        if !verify {
                             // A Newton root is a float contact: the pair is
                             // traced by R3 (FloatDecided), never refused here.
                             crate::boolean::witness::event("r2", "contact_float_decided"); // @witness(r2.contact_float_decided)
@@ -2805,7 +2821,8 @@ mod tests {
             1,
         )
         .expect("the vertical patch admits");
-        let charts = certify_intersection(&left, &right).expect("the crossing certifies");
+        let charts =
+            certify_intersection_with(&left, &right, true, true).expect("the crossing certifies");
         assert!(!charts.is_empty());
         let upgraded = charts.graph_cell_count();
         eprintln!(
@@ -2820,7 +2837,8 @@ mod tests {
             crate::boolean::cert_check::check_graph_cell(cell)
                 .expect("the carrier's graph cell satisfies check_graph");
         }
-        let again = certify_intersection(&left, &right).expect("the crossing certifies again");
+        let again = certify_intersection_with(&left, &right, true, true)
+            .expect("the crossing certifies again");
         assert_eq!(charts, again, "two runs carry identical GraphCells (G11)");
     }
 
