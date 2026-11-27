@@ -373,7 +373,7 @@ impl EdgeCurve {
         let (lo, hi) = if let Some(span_index) = self.surface.span_index() {
             let a = side.uv(0.0);
             let b = side.uv(1.0);
-            span_index.enclose_subbox((a[0], b[0]), (a[1], b[1]))?
+            span_index.enclose_subbox_fp((a[0], b[0]), (a[1], b[1]))?
         } else {
             let encloser = self
                 .encloser

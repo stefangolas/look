@@ -490,6 +490,14 @@ pub(super) fn unify_coincident_shared_points(
             }
             let gap = (dx * dx + dy * dy + dz * dz).sqrt();
             if gap <= coincide(p, q) {
+                // Never merge an artificial border-split spike tip (kind 2) onto a
+                // non-spike point (e.g. its own base on a tiny face at large coordinates),
+                // while still merging coincident spike tips with each other.
+                if (super::identity_census::id_kind(keys[i]) == 2)
+                    != (super::identity_census::id_kind(keys[j]) == 2)
+                {
+                    continue;
+                }
                 let a = census_root(&mut parent, i);
                 let b = census_root(&mut parent, j);
                 if a != b {
@@ -694,6 +702,9 @@ pub(super) fn table_edge_chord(
     let region = incidence.region(partner)?;
     let (key, curve) = region.edges().iter().find_map(|(key, _)| {
         let curve = incidence.edge(*key)?;
+        if !curve.may_reach(a) || !curve.may_reach(b) {
+            return None;
+        }
         let band = curve.band();
         let on = |p: [f64; 3], slack: f64| curve.project(p).gap <= slack;
         (on(a, band) && on(b, band) && on(canonical[n / 2], band.max(super::incidence::SAMPLE_SAG)))

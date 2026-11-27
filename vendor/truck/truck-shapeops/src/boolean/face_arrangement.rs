@@ -1826,7 +1826,7 @@ fn projected_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
 pub fn assemble(
     input: ArrangementInput,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
-    assemble_rows(input, None, &[], Vec::new())
+    assemble_rows(input, None, &[], Vec::new(), false)
 }
 
 /// @rep(entity=Arc, form=float_arrangement_with_ids, role=authoritative)
@@ -1862,6 +1862,32 @@ pub fn assemble_float_owned_in(
         Some(arc_keys),
         boundary,
         arc_partners,
+        false,
+    )
+}
+
+/// Float-cover arrangement assembly: identical DCEL, arcs, and signatures to
+/// [`assemble_float_owned_in`], skipping the certified-only `detect_crossings`
+/// and `emit_intersection_cover` summaries that `float_cover` never consumes.
+pub(crate) fn assemble_float_for_cover(
+    domain: [Point2; 2],
+    boundary: &[Point2],
+    arcs: Vec<ArcDraft>,
+    arc_keys: Vec<Vec<u64>>,
+    arc_partners: Vec<Option<usize>>,
+) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
+    assemble_rows(
+        ArrangementInput {
+            domain,
+            preimages: Vec::new(),
+            arcs,
+            holes: Vec::new(),
+            incidence: None,
+        },
+        Some(arc_keys),
+        boundary,
+        arc_partners,
+        true,
     )
 }
 
@@ -1871,6 +1897,7 @@ fn assemble_rows(
     arc_keys: Option<Vec<Vec<u64>>>,
     boundary: &[Point2],
     arc_partners: Vec<Option<usize>>,
+    skip_certified_summaries: bool,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
     let domain = input.domain;
     if !(domain[0][0].is_finite()
@@ -1949,7 +1976,11 @@ fn assemble_rows(
     }
 
     let step_started = std::time::Instant::now();
-    let mut crossings = detect_crossings(&arcs, &input.preimages);
+    let mut crossings = if skip_certified_summaries {
+        Vec::new()
+    } else {
+        detect_crossings(&arcs, &input.preimages)
+    };
     add_step(0, step_started);
     crossings.sort_by(|left, right| compare_points(left.point, right.point));
 
@@ -2015,8 +2046,10 @@ fn assemble_rows(
         hole_face_count,
         sign_conflicts,
     };
-    let cover = certificate.emit_intersection_cover();
-    certificate.cover = Some(cover);
+    if !skip_certified_summaries {
+        let cover = certificate.emit_intersection_cover();
+        certificate.cover = Some(cover);
+    }
     Ok(certificate)
 }
 
@@ -2559,6 +2592,22 @@ fn assign_face_preimages(
 
 fn assign_signatures(dcel: &mut PlanarDcel, arcs: &[ArcCertificate]) -> usize {
     let count = dcel.faces.len();
+    let mut adj: Vec<Vec<(usize, bool)>> = vec![Vec::new(); count];
+    for edge in &dcel.edges {
+        // @allow(R2-silent-loss): a domain-boundary edge carries no arc and therefore no cross-face signature
+        let Some(arc_idx) = edge.arc else {
+            continue;
+        };
+        let left_bounded = dcel.faces.get(edge.left_face).is_some_and(|f| f.bounded);
+        let right_bounded = dcel.faces.get(edge.right_face).is_some_and(|f| f.bounded);
+        if !left_bounded || !right_bounded || edge.left_face == edge.right_face {
+            // @allow(R2-silent-loss): an unbounded face has no material side to propagate
+            continue;
+        }
+        let flip = arcs.get(arc_idx).is_some_and(|a| a.flip);
+        adj[edge.left_face].push((edge.right_face, flip));
+        adj[edge.right_face].push((edge.left_face, flip));
+    }
     let mut assigned: Vec<Option<u8>> = vec![None; count];
     let mut conflicts = 0usize;
     for start in 0..count {
@@ -2571,29 +2620,7 @@ fn assign_signatures(dcel: &mut PlanarDcel, arcs: &[ArcCertificate]) -> usize {
         let mut queue = vec![start];
         while let Some(current) = queue.pop() {
             let current_sign = assigned.get(current).copied().flatten().unwrap_or(0);
-            for edge in &dcel.edges {
-                // @allow(R2-silent-loss): a domain-boundary edge carries no arc and therefore no cross-face signature
-                if edge.arc.is_none() {
-                    continue;
-                }
-                let bounded = |face: usize| dcel.faces.get(face).is_some_and(|face| face.bounded);
-                if !bounded(edge.left_face) || !bounded(edge.right_face) {
-                    // @allow(R2-silent-loss): an unbounded face has no material side to propagate
-                    continue;
-                }
-                let (other, flip) = if edge.left_face == current && edge.right_face != current {
-                    (
-                        edge.right_face,
-                        edge.arc.and_then(|a| arcs.get(a)).is_some_and(|a| a.flip),
-                    )
-                } else if edge.right_face == current && edge.left_face != current {
-                    (
-                        edge.left_face,
-                        edge.arc.and_then(|a| arcs.get(a)).is_some_and(|a| a.flip),
-                    )
-                } else {
-                    continue;
-                };
+            for &(other, flip) in &adj[current] {
                 let expected = current_sign ^ u8::from(flip);
                 match assigned.get(other).copied().flatten() {
                     Some(sign) => {
@@ -2648,7 +2675,12 @@ struct HalfDart {
 /// left of one hole edge is inside the containing face; the hole is attached
 /// to the smallest bounded face whose outer cycle contains that point. A
 /// face seed that falls inside one of its holes moves to that probe point.
-fn attach_holes(faces: &mut [DcelFace], vertices: &[Point2], ring: &[Point2]) {
+fn attach_holes(
+    faces: &mut [DcelFace],
+    vertices: &[Point2],
+    ring: &[Point2],
+    ring_index: &RingIndex<'_>,
+) {
     let mut attach: Vec<(usize, Vec<usize>, Point2)> = Vec::new();
     for face in faces.iter() {
         if face.bounded || face.cycle.len() < 3 {
@@ -2666,7 +2698,7 @@ fn attach_holes(faces: &mut [DcelFace], vertices: &[Point2], ring: &[Point2]) {
         let touches_domain = face.cycle.iter().any(|&vertex| {
             vertices
                 .get(vertex)
-                .is_some_and(|uv| on_boundary(*uv, ring, POINT_TOL))
+                .is_some_and(|uv| ring_index.on_boundary(*uv, POINT_TOL))
         });
         if touches_domain {
             continue;
@@ -3296,7 +3328,7 @@ fn build_dcel_with(
         std::sync::atomic::Ordering::Relaxed,
     );
     let section = std::time::Instant::now();
-    attach_holes(&mut faces, &vertices, &ring);
+    attach_holes(&mut faces, &vertices, &ring, &ring_index);
     DCEL_STEP_NS[4].fetch_add(
         section.elapsed().as_nanos() as u64,
         std::sync::atomic::Ordering::Relaxed,
@@ -3348,7 +3380,7 @@ fn dart_angle(dart: Option<&HalfDart>, vertices: &[Point2]) -> f64 {
 }
 
 /// Deduplicates 2-D points within `POINT_TOL` in sorted `(u, v)` order using a
-/// sliding window on the already-sorted output (`out` is non-decreasing in `u`).
+/// sliding window on the already-sorted output (`out` is non-decreasing in `(u, v)`).
 fn canonical_points(points: &[Point2]) -> Vec<Point2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|left, right| compare_points(*left, *right));
@@ -3361,27 +3393,52 @@ fn canonical_points(points: &[Point2]) -> Vec<Point2> {
             start += 1;
         }
         let mut far = start;
+        let mut skipped_far = 0usize;
         let mut nearest: Option<(usize, f64)> = None;
         let mut within = 0usize;
-        for (index, &vertex) in out.iter().enumerate().skip(start) {
-            let dy_abs = (vertex[1] - point[1]).abs();
-            if dy_abs > FAR_WINDOW {
-                far += 1;
-                continue;
-            }
-            margins.record((vertex[0] - point[0]).abs().max(dy_abs), POINT_TOL); // @witness(dcel.merge_margin)
-            if close_points(vertex, point) {
-                within += 1;
-                let dx = vertex[0] - point[0];
-                let dy = vertex[1] - point[1];
-                let distance = dx * dx + dy * dy;
-                match nearest {
-                    Some((_, best)) if best <= distance => {}
-                    _ => nearest = Some((index, distance)),
+        let mut check_range = |lo: usize, hi: usize| {
+            for (index, &vertex) in out[lo..hi].iter().enumerate() {
+                let index = lo + index;
+                let dy_abs = (vertex[1] - point[1]).abs();
+                if dy_abs > FAR_WINDOW {
+                    far += 1;
+                    continue;
+                }
+                margins.record((vertex[0] - point[0]).abs().max(dy_abs), POINT_TOL); // @witness(dcel.merge_margin)
+                if close_points(vertex, point) {
+                    within += 1;
+                    let dx = vertex[0] - point[0];
+                    let dy = vertex[1] - point[1];
+                    let distance = dx * dx + dy * dy;
+                    match nearest {
+                        Some((_, best)) if best <= distance => {}
+                        _ => nearest = Some((index, distance)),
+                    }
                 }
             }
+        };
+        let end = out.len();
+        if end - start <= 32 {
+            check_range(start, end);
+        } else {
+            let v_lo = point[1] - FAR_WINDOW;
+            let v_hi = point[1] + FAR_WINDOW;
+            let mut run = start;
+            while run < end {
+                let run_u = out[run][0];
+                let run_end = run + out[run..end].partition_point(|v| v[0] == run_u);
+                if run_end - run <= 16 {
+                    check_range(run, run_end);
+                } else {
+                    let s_lo = run + out[run..run_end].partition_point(|v| v[1] < v_lo);
+                    let s_hi = s_lo + out[s_lo..run_end].partition_point(|v| v[1] <= v_hi);
+                    skipped_far += (s_lo - run) + (run_end - s_hi);
+                    check_range(s_lo, s_hi);
+                }
+                run = run_end;
+            }
         }
-        margins.record_far(far as u64);
+        margins.record_far((far + skipped_far) as u64);
         if within >= 2 {
             chained += 1;
         }
@@ -3438,27 +3495,46 @@ fn vertex_index_in(
     let u_lo = point[0] - FAR_WINDOW;
     let u_hi = point[0] + FAR_WINDOW;
     let start = vertices.partition_point(|v| v[0] < u_lo);
+    let end = start + vertices[start..].partition_point(|v| v[0] <= u_hi);
     let mut checked = 0usize;
     let mut best: Option<(usize, f64)> = None;
     let tol2 = POINT_TOL * POINT_TOL;
-    for (offset, &candidate) in vertices[start..].iter().enumerate() {
-        if candidate[0] > u_hi {
-            break;
-        }
-        let dy = candidate[1] - point[1];
-        if dy.abs() > FAR_WINDOW {
-            continue;
-        }
-        checked += 1;
-        let dx = candidate[0] - point[0];
-        let distance = dx * dx + dy * dy;
-        margins.record(distance.sqrt(), POINT_TOL); // @witness(dcel.vertex_index)
-        if distance <= tol2 {
-            let index = start + offset;
-            match best {
-                Some((_, best_distance)) if best_distance <= distance => {}
-                _ => best = Some((index, distance)),
+    let mut scan = |lo: usize, hi: usize| {
+        for (offset, &candidate) in vertices[lo..hi].iter().enumerate() {
+            let dy = candidate[1] - point[1];
+            if dy.abs() > FAR_WINDOW {
+                continue;
             }
+            checked += 1;
+            let dx = candidate[0] - point[0];
+            let distance = dx * dx + dy * dy;
+            margins.record(distance.sqrt(), POINT_TOL); // @witness(dcel.vertex_index)
+            if distance <= tol2 {
+                let index = lo + offset;
+                match best {
+                    Some((_, best_distance)) if best_distance <= distance => {}
+                    _ => best = Some((index, distance)),
+                }
+            }
+        }
+    };
+    if end - start <= 32 {
+        scan(start, end);
+    } else {
+        let v_lo = point[1] - FAR_WINDOW;
+        let v_hi = point[1] + FAR_WINDOW;
+        let mut run = start;
+        while run < end {
+            let run_u = vertices[run][0];
+            let run_end = run + vertices[run..end].partition_point(|v| v[0] == run_u);
+            if run_end - run <= 16 {
+                scan(run, run_end);
+            } else {
+                let s_lo = run + vertices[run..run_end].partition_point(|v| v[1] < v_lo);
+                let s_hi = s_lo + vertices[s_lo..run_end].partition_point(|v| v[1] <= v_hi);
+                scan(s_lo, s_hi);
+            }
+            run = run_end;
         }
     }
     margins.record_far((vertices.len() - checked) as u64);
@@ -3655,7 +3731,24 @@ impl<'r> RingIndex<'r> {
     }
 
     pub(crate) fn on_boundary(&self, point: Point2, tolerance: f64) -> bool {
-        self.nearest(point).0 <= tolerance
+        let Some(grid) = &self.grid else {
+            return ring_nearest(point, self.ring).0 <= tolerance;
+        };
+        let reach = (tolerance / grid.cell).ceil().max(1.0) as i64;
+        let cx = ((point[0] - grid.lo[0]) / grid.cell).floor() as i64;
+        let cy = ((point[1] - grid.lo[1]) / grid.cell).floor() as i64;
+        for x in cx - reach..=cx + reach {
+            for y in cy - reach..=cy + reach {
+                for &index in grid.buckets.get(&(x, y)).into_iter().flatten() {
+                    let (a, b) = self.segment(index);
+                    let offset = sub(closest_on_segment(point, a, b), point);
+                    if dot2(offset, offset).sqrt() <= tolerance {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// The indices (ascending) of the segments whose closest point to

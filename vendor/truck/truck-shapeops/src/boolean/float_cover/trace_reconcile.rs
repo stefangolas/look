@@ -1468,6 +1468,21 @@ pub(super) fn interior_retrace(
                 return Some(ratio);
             }
         }
+        let ml = interior_retrace_mean_step_ratio(
+            &arc.left_points,
+            &anchored.left_points,
+            INTERIOR_RETRACE_RATIO,
+        );
+        let mr = interior_retrace_mean_step_ratio(
+            &arc.right_points,
+            &anchored.right_points,
+            INTERIOR_RETRACE_RATIO,
+        );
+        match (ml, mr) {
+            (Some(a), Some(b)) => return Some(a.min(b)),
+            (Some(one), None) | (None, Some(one)) => return Some(one),
+            (None, None) => {}
+        }
     }
     None
 }
@@ -1545,61 +1560,101 @@ pub(super) struct EdgeArcPiece {
     ids: Vec<u64>,
 }
 
-/// A seed standing in for an arc point at an authored corner of the
-/// edge-side face: its host uv, its uv on the edge-side face (the corner),
-/// its identity and its model point.
-#[derive(Clone, Copy)]
-pub(super) struct CornerSeed {
-    index: usize,
-    host_uv: [f64; 2],
-    edge_uv: [f64; 2],
-    identity: u64,
-    model: [f64; 3],
-}
-
 /// Splits an edge-side arc at the authored corners of its edge-side face
 /// that lie on it strictly between its ends and carry a seed (a seed whose
 /// uv on that face is the corner, with an identity and a uv on the host).
 /// The arc point nearest each corner is replaced by the seed. One piece when
 /// there is none, so every arc without such a corner keeps its path.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn split_edge_arc_at_corners(
     leaves: &[LeafSolid],
     (host, partner): ((usize, u32), (usize, u32)),
     side: usize,
     arc: EdgeArcPiece,
     seeds: &[super::float_trace::EdgeFaceSeed],
+    seeds_on_partner: Option<&[usize]>,
     seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
     seed_models: &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    host_surface: Option<&SharedSurface>,
+    vertex_ids: &BTreeMap<(usize, usize), u64>,
+    vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
 ) -> Vec<EdgeArcPiece> {
+    use truck_geometry::prelude::SearchNearestParameter;
     let count = arc.left.len();
-    if count < 3
+    if count < 2
         || arc.right.len() != count
         || arc.canonical.len() != count
         || arc.ids.len() != count
     {
         return vec![arc];
     }
-    let Some(corners) = leaves
-        .get(partner.0)
-        .and_then(|leaf| authored_loop_uv(leaf, FaceRef::new(partner.0, partner.1)))
-    else {
+    let Some(partner_leaf) = leaves.get(partner.0) else {
         return vec![arc];
     };
-    let edge: &[[f64; 2]] = if side == 1 { &arc.right } else { &arc.left };
+    let Some(partner_face) = partner_leaf.boundary().faces().get(partner.1 as usize) else {
+        return vec![arc];
+    };
+    let Some(corners) = authored_loop_uv(partner_leaf, FaceRef::new(partner.0, partner.1)) else {
+        return vec![arc];
+    };
+    let (host_pts, edge): (&[[f64; 2]], &[[f64; 2]]) = if side == 1 {
+        (&arc.left, &arc.right)
+    } else {
+        (&arc.right, &arc.left)
+    };
+    let (mut e_lo, mut e_hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for p in edge {
+        e_lo[0] = e_lo[0].min(p[0]);
+        e_lo[1] = e_lo[1].min(p[1]);
+        e_hi[0] = e_hi[0].max(p[0]);
+        e_hi[1] = e_hi[1].max(p[1]);
+    }
     let near =
         |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1.0e-9 && (a[1] - b[1]).abs() <= 1.0e-9;
-    let mut breaks: Vec<CornerSeed> = Vec::new();
-    for corner in corners {
+    #[derive(Clone, Copy)]
+    struct CornerBreak {
+        pos: f64,
+        host_uv: [f64; 2],
+        edge_uv: [f64; 2],
+        identity: u64,
+        model: [f64; 3],
+    }
+    let mut breaks: Vec<CornerBreak> = Vec::new();
+    for (corner_idx, corner) in corners.into_iter().enumerate() {
+        if corner[0] < e_lo[0] - 1.0e-8
+            || corner[0] > e_hi[0] + 1.0e-8
+            || corner[1] < e_lo[1] - 1.0e-8
+            || corner[1] > e_hi[1] + 1.0e-8
+        {
+            continue;
+        }
         if near(corner, edge[0]) || near(corner, edge[count - 1]) {
             continue;
         }
-        let on_arc = edge
-            .windows(2)
-            .any(|pair| point_segment_gap_uv(corner, pair[0], pair[1]) <= 1.0e-9);
-        if !on_arc {
-            continue;
+        // Locate the segment of `edge` carrying `corner` (within 1e-9 UV).
+        let mut best_seg: Option<(usize, f64, f64)> = None;
+        for seg in 0..(count - 1) {
+            let gap = point_segment_gap_uv(corner, edge[seg], edge[seg + 1]);
+            if gap <= 1.0e-9 && best_seg.is_none_or(|(_, _, bg)| gap < bg) {
+                let da = [
+                    edge[seg + 1][0] - edge[seg][0],
+                    edge[seg + 1][1] - edge[seg][1],
+                ];
+                let len2 = da[0] * da[0] + da[1] * da[1];
+                let t = if len2 > 0.0 {
+                    (((corner[0] - edge[seg][0]) * da[0] + (corner[1] - edge[seg][1]) * da[1])
+                        / len2)
+                        .clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                best_seg = Some((seg, t, gap));
+            }
         }
-        let found = seeds.iter().find_map(|seed| {
+        let Some((seg, t, _)) = best_seg else {
+            continue;
+        };
+        let check_seed = |seed: &super::float_trace::EdgeFaceSeed| {
             if !seed.uv_on(partner).is_some_and(|uv| near(uv, corner)) {
                 return None;
             }
@@ -1609,17 +1664,57 @@ pub(super) fn split_edge_arc_at_corners(
                 *seed_models.get(&seed.id)?,
                 host_uv,
             ))
+        };
+        let found = match seeds_on_partner {
+            Some(indices) => indices
+                .iter()
+                .find_map(|&idx| seeds.get(idx).and_then(check_seed)),
+            None => seeds.iter().find_map(check_seed),
+        };
+        let resolved = found.or_else(|| {
+            // M3 multi-span carrier fallback: intermediate authored vertices along
+            // a multi-span loft boundary have no interior seam edge and therefore
+            // no `EdgeFaceSeed`, yet they still split consecutive authored edges
+            // of `partner` so `table_edge_chord` can resolve each edge cleanly.
+            let hs = host_surface?;
+            let &v_idx = partner_face.loop_().get(corner_idx)?;
+            let raw_pt = partner_leaf.boundary().vertices().get(v_idx)?;
+            let identity = vertex_ids
+                .get(&(partner.0, v_idx))
+                .copied()
+                .unwrap_or(((partner.0 as u64) << 32) | (v_idx as u64));
+            let model = vertex_points
+                .get(&(partner.0, v_idx))
+                .copied()
+                .unwrap_or(*raw_pt);
+            let h0 = host_pts[seg];
+            let h1 = host_pts[seg + 1];
+            let hint = (h0[0] + t * (h1[0] - h0[0]), h0[1] + t * (h1[1] - h0[1]));
+            let target = Point3::new(model[0], model[1], model[2]);
+            let (u, v) = hs.search_nearest_parameter(target, Some(hint), 20)?;
+            let img = hs.subs(u, v);
+            let miss = ((img.x - model[0]).powi(2)
+                + (img.y - model[1]).powi(2)
+                + (img.z - model[2]).powi(2))
+            .sqrt();
+            if miss > same_point(&[model]).max(1.0e-4) {
+                return None;
+            }
+            Some((identity, model, [u, v]))
         });
-        let Some((identity, model, host_uv)) = found else {
+        let Some((identity, model, host_uv)) = resolved else {
             continue;
         };
-        let gap = |i: usize| (edge[i][0] - corner[0]).hypot(edge[i][1] - corner[1]);
-        let Some(index) = (1..count - 1).min_by(|&a, &b| gap(a).total_cmp(&gap(b))) else {
+        let pos = seg as f64 + t;
+        if pos <= 1.0e-9 || pos >= (count - 1) as f64 - 1.0e-9 {
             continue;
-        };
-        if !breaks.iter().any(|existing| existing.index == index) {
-            breaks.push(CornerSeed {
-                index,
+        }
+        if !breaks
+            .iter()
+            .any(|existing| (existing.pos - pos).abs() <= 1.0e-9 || near(existing.edge_uv, corner))
+        {
+            breaks.push(CornerBreak {
+                pos,
                 host_uv,
                 edge_uv: corner,
                 identity,
@@ -1630,36 +1725,64 @@ pub(super) fn split_edge_arc_at_corners(
     if breaks.is_empty() {
         return vec![arc];
     }
-    breaks.sort_by_key(|item| item.index);
-    let mut bounds: Vec<(usize, Option<CornerSeed>)> = vec![(0, None)];
-    bounds.extend(breaks.iter().map(|item| (item.index, Some(*item))));
-    bounds.push((count - 1, None));
+    breaks.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+    let mut bounds: Vec<(f64, Option<CornerBreak>)> = vec![(0.0, None)];
+    bounds.extend(breaks.iter().map(|item| (item.pos, Some(*item))));
+    bounds.push(((count - 1) as f64, None));
     bounds
         .windows(2)
         .map(|pair| {
-            let ((from, start), (to, end)) = (pair[0], pair[1]);
-            let mut piece = EdgeArcPiece {
-                left: arc.left[from..=to].to_vec(),
-                right: arc.right[from..=to].to_vec(),
-                canonical: arc.canonical[from..=to].to_vec(),
-                ids: arc.ids[from..=to].to_vec(),
-            };
-            let last = to - from;
-            for (position, corner) in [(0, start), (last, end)] {
-                let Some(corner) = corner else {
-                    continue;
-                };
-                let (host_points, edge_points) = if side == 1 {
-                    (&mut piece.left, &mut piece.right)
+            let ((start_pos, start_c), (end_pos, end_c)) = (pair[0], pair[1]);
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            let mut canonical = Vec::new();
+            let mut ids = Vec::new();
+            let push_corner = |c: CornerBreak,
+                               left: &mut Vec<[f64; 2]>,
+                               right: &mut Vec<[f64; 2]>,
+                               canonical: &mut Vec<[f64; 3]>,
+                               ids: &mut Vec<u64>| {
+                if side == 1 {
+                    left.push(c.host_uv);
+                    right.push(c.edge_uv);
                 } else {
-                    (&mut piece.right, &mut piece.left)
-                };
-                host_points[position] = corner.host_uv;
-                edge_points[position] = corner.edge_uv;
-                piece.canonical[position] = corner.model;
-                piece.ids[position] = corner.identity;
+                    left.push(c.edge_uv);
+                    right.push(c.host_uv);
+                }
+                canonical.push(c.model);
+                ids.push(c.identity);
+            };
+            if let Some(c) = start_c {
+                push_corner(c, &mut left, &mut right, &mut canonical, &mut ids);
+            } else {
+                left.push(arc.left[0]);
+                right.push(arc.right[0]);
+                canonical.push(arc.canonical[0]);
+                ids.push(arc.ids[0]);
             }
-            piece
+            for i in 1..(count - 1) {
+                let p = i as f64;
+                if p > start_pos + 1.0e-6 && p < end_pos - 1.0e-6 {
+                    left.push(arc.left[i]);
+                    right.push(arc.right[i]);
+                    canonical.push(arc.canonical[i]);
+                    ids.push(arc.ids[i]);
+                }
+            }
+            if let Some(c) = end_c {
+                push_corner(c, &mut left, &mut right, &mut canonical, &mut ids);
+            } else {
+                left.push(arc.left[count - 1]);
+                right.push(arc.right[count - 1]);
+                canonical.push(arc.canonical[count - 1]);
+                ids.push(arc.ids[count - 1]);
+            }
+            EdgeArcPiece {
+                left,
+                right,
+                canonical,
+                ids,
+            }
         })
         .collect()
 }
@@ -1881,14 +2004,14 @@ pub(super) fn unmatched_retrace(
     None
 }
 
-/// `chord_ratio` with an allowed overshoot tail: a point nearest the anchored
-/// arc's far end, beyond it, counts as tail when within one last-segment
-/// length of that end.
-pub(super) fn tail_chord_ratio(
+/// Trims an allowed one-step overshoot tail past `anchored`'s far end,
+/// returning the kept interior points (at least 2) or `None` if a tail point
+/// overshoots by more than one march step.
+pub(super) fn trim_overshoot_tail(
     candidate: &[[f64; 2]],
     anchored: &[[f64; 2]],
     far_is_first: bool,
-) -> Option<f64> {
+) -> Option<Vec<[f64; 2]>> {
     let (far, near_far) = if far_is_first {
         (*anchored.first()?, *anchored.get(1)?)
     } else {
@@ -1926,9 +2049,18 @@ pub(super) fn tail_chord_ratio(
         }
         kept.push(*point);
     }
-    if kept.len() < 2 {
-        return None;
-    }
+    (kept.len() >= 2).then_some(kept)
+}
+
+/// `chord_ratio` with an allowed overshoot tail: a point nearest the anchored
+/// arc's far end, beyond it, counts as tail when within one last-segment
+/// length of that end.
+pub(super) fn tail_chord_ratio(
+    candidate: &[[f64; 2]],
+    anchored: &[[f64; 2]],
+    far_is_first: bool,
+) -> Option<f64> {
+    let kept = trim_overshoot_tail(candidate, anchored, far_is_first)?;
     chord_ratio(&kept, anchored)
 }
 
@@ -2115,6 +2247,200 @@ pub(super) fn chunked_chord_ratio_up_to(
         }
     }
     Ok(largest)
+}
+
+/// Dimensionless retrace check for two marches of the SAME curve between
+/// identical canonical endpoints `(pair, id_a, id_b)` when adaptive step
+/// refinement at a multi-span bend shrinks a single segment of `anchored`
+/// far below the curve's typical step size (making raw `d / local_seg` spike
+/// even when the two polylines agree within `1e-4` of total arc length).
+/// Requires BOTH global Hausdorff proximity (`max_d <= 5e-3 * arc_len`) AND
+/// `d / max(anch_seg, cand_seg, mean_seg) <= bound` at every point.
+pub(super) fn coincident_retrace_mean_step_ratio(
+    candidate: &[[f64; 2]],
+    anchored: &[[f64; 2]],
+    bound: f64,
+) -> Option<f64> {
+    if candidate.len() < 2 || anchored.len() < 2 {
+        return None;
+    }
+    let mut arc_len = 0.0_f64;
+    let mut pos_segs = 0usize;
+    for seg in anchored.windows(2) {
+        let l = ((seg[1][0] - seg[0][0]).powi(2) + (seg[1][1] - seg[0][1]).powi(2)).sqrt();
+        if l > 0.0 && l.is_finite() {
+            arc_len += l;
+            pos_segs += 1;
+        }
+    }
+    if !(arc_len > 0.0) || pos_segs == 0 {
+        return None;
+    }
+    let mean_seg = arc_len / pos_segs as f64;
+    let max_global = 5.0e-3 * arc_len;
+    let mut largest_ratio = 0.0_f64;
+    let n = candidate.len();
+    for (ci, point) in candidate.iter().enumerate() {
+        let prev_l = if ci > 0 {
+            let p = candidate[ci - 1];
+            ((point[0] - p[0]).powi(2) + (point[1] - p[1]).powi(2)).sqrt()
+        } else {
+            0.0
+        };
+        let next_l = if ci + 1 < n {
+            let q = candidate[ci + 1];
+            ((q[0] - point[0]).powi(2) + (q[1] - point[1]).powi(2)).sqrt()
+        } else {
+            0.0
+        };
+        let cand_step = prev_l.max(next_l);
+        let mut best: Option<(f64, f64)> = None;
+        for seg in anchored.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            if length <= 0.0 {
+                continue;
+            }
+            let t = (((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1]))
+                / (length * length))
+                .clamp(0.0, 1.0);
+            let dx = point[0] - a[0] - t * (b[0] - a[0]);
+            let dy = point[1] - a[1] - t * (b[1] - a[1]);
+            let distance = (dx * dx + dy * dy).sqrt();
+            if best.is_none_or(|(d, _)| distance < d) {
+                best = Some((distance, length));
+            }
+        }
+        let (distance, length) = best?;
+        if distance > max_global {
+            return None;
+        }
+        let denom = length.max(cand_step).max(mean_seg);
+        let ratio = distance / denom;
+        if ratio > bound {
+            return None;
+        }
+        largest_ratio = largest_ratio.max(ratio);
+    }
+    Some(largest_ratio)
+}
+
+/// Dimensionless retrace check for an interior-seeded open march (`arc.start == None`)
+/// that exits at the same boundary seed as a boundary-seeded `anchored` curve of the
+/// same face pair. On long multi-span curves (`mean_seg ~ 1e-3`), two independent
+/// marches of the same curve agree to `~1e-7` almost everywhere but can differ by
+/// `0.1..0.35` of a single step at isolated knot-seam bends (`f1/engine_cover_core`
+/// `(0, 48) x (18, 0)` arcs `697..704` vs `695`). Requires:
+/// - global Hausdorff proximity `distance <= 5e-3 * arc_len` at every point,
+/// - peak step ratio `distance / max(anch_seg, cand_seg, mean_seg) <= 0.5` at every point,
+/// - at least 95% of points within `bound` (`INTERIOR_RETRACE_RATIO`, or all points when `< 20`).
+pub(super) fn interior_retrace_mean_step_ratio(
+    candidate: &[[f64; 2]],
+    anchored: &[[f64; 2]],
+    bound: f64,
+) -> Option<f64> {
+    if candidate.len() < 2 || anchored.len() < 2 {
+        return None;
+    }
+    let mut arc_len = 0.0_f64;
+    let mut pos_segs = 0usize;
+    for seg in anchored.windows(2) {
+        let l = ((seg[1][0] - seg[0][0]).powi(2) + (seg[1][1] - seg[0][1]).powi(2)).sqrt();
+        if l > 0.0 && l.is_finite() {
+            arc_len += l;
+            pos_segs += 1;
+        }
+    }
+    if !(arc_len > 0.0) || pos_segs == 0 {
+        return None;
+    }
+    let mean_seg = arc_len / pos_segs as f64;
+    let max_global = 5.0e-3 * arc_len;
+    let peak_bound = bound.max(0.5);
+    let n = candidate.len();
+    let max_outliers = n / 20;
+    let mut outliers = 0usize;
+    let mut largest_inlier = 0.0_f64;
+    let seg_count = anchored.len() - 1;
+    let mut hint: usize = 0;
+    for (ci, point) in candidate.iter().enumerate() {
+        let prev_l = if ci > 0 {
+            let p = candidate[ci - 1];
+            ((point[0] - p[0]).powi(2) + (point[1] - p[1]).powi(2)).sqrt()
+        } else {
+            0.0
+        };
+        let next_l = if ci + 1 < n {
+            let q = candidate[ci + 1];
+            ((q[0] - point[0]).powi(2) + (q[1] - point[1]).powi(2)).sqrt()
+        } else {
+            0.0
+        };
+        let cand_step = prev_l.max(next_l);
+        let seg_dist = |idx: usize| -> Option<(f64, f64)> {
+            let (a, b) = (anchored[idx], anchored[idx + 1]);
+            let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            if length <= 0.0 {
+                return None;
+            }
+            let t = (((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1]))
+                / (length * length))
+                .clamp(0.0, 1.0);
+            let dx = point[0] - a[0] - t * (b[0] - a[0]);
+            let dy = point[1] - a[1] - t * (b[1] - a[1]);
+            Some(((dx * dx + dy * dy).sqrt(), length))
+        };
+        // Fast local window around the previous point's nearest segment; fall back
+        // to full scan whenever the local best exceeds the inlier threshold.
+        let mut best: Option<(f64, f64, usize)> = None;
+        let lo = hint.saturating_sub(4);
+        let hi = (hint + 5).min(seg_count);
+        for idx in lo..hi {
+            if let Some((d, l)) = seg_dist(idx) {
+                if best.is_none_or(|(bd, _, _)| d < bd) {
+                    best = Some((d, l, idx));
+                }
+            }
+        }
+        let need_full = match best {
+            Some((d, l, _)) => {
+                let denom = l.max(cand_step).max(mean_seg);
+                d > max_global || d / denom > bound
+            }
+            None => true,
+        };
+        if need_full {
+            for idx in 0..seg_count {
+                if idx >= lo && idx < hi {
+                    continue;
+                }
+                if let Some((d, l)) = seg_dist(idx) {
+                    if best.is_none_or(|(bd, _, _)| d < bd) {
+                        best = Some((d, l, idx));
+                    }
+                }
+            }
+        }
+        let (distance, length, best_idx) = best?;
+        hint = best_idx;
+        if distance > max_global {
+            return None;
+        }
+        let denom = length.max(cand_step).max(mean_seg);
+        let ratio = distance / denom;
+        if ratio > peak_bound {
+            return None;
+        }
+        if ratio > bound {
+            outliers += 1;
+            if outliers > max_outliers {
+                return None;
+            }
+        } else {
+            largest_inlier = largest_inlier.max(ratio);
+        }
+    }
+    Some(largest_inlier)
 }
 
 /// The authored loop segment of `face` a uv point lies on (within 1e-9 in
@@ -2308,10 +2634,81 @@ pub(super) fn shared_edge_stations(
         if let Some(found) = previous.and_then(|p| accept((p[0], p[1]))) {
             return Some(found);
         }
-        (0..=10).find_map(|k| {
+        let mut samples = [(0.0_f64, (0.0_f64, 0.0_f64)); 11];
+        let mut max_step2 = 0.0_f64;
+        let mut prev_pt: Option<Point3> = None;
+        for (k, slot) in samples.iter_mut().enumerate() {
             let s = k as f64 / 10.0;
-            accept((a[0] + s * (b[0] - a[0]), a[1] + s * (b[1] - a[1])))
-        })
+            let u = a[0] + s * (b[0] - a[0]);
+            let v = a[1] + s * (b[1] - a[1]);
+            let pt = surface.subs(u, v);
+            if let Some(pp) = prev_pt {
+                let d = pt - pp;
+                max_step2 = max_step2.max(d.x * d.x + d.y * d.y + d.z * d.z);
+            }
+            prev_pt = Some(pt);
+            let dt = pt - target;
+            *slot = (dt.x * dt.x + dt.y * dt.y + dt.z * dt.z, (u, v));
+        }
+        samples.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let reach = (4.0 * max_step2.sqrt() + 1.0e-2).powi(2);
+        if samples[0].0 > reach {
+            return None;
+        }
+        samples.iter().take(3).find_map(|&(_, hint)| accept(hint))
+    };
+    let pair_loops: [Option<(Vec<[f64; 2]>, [f64; 2], [f64; 2])>; 2] = [pair.0, pair.1].map(|f| {
+        let leaf = leaves.get(f.0)?;
+        let loop_uv = authored_loop_uv(leaf, FaceRef::new(f.0, f.1))?;
+        let count = loop_uv.len();
+        if count < 3 {
+            return None;
+        }
+        let centre = loop_uv.iter().fold([0.0, 0.0], |sum, p| {
+            [sum[0] + p[0] / count as f64, sum[1] + p[1] / count as f64]
+        });
+        let mid_pt = if f == pair.0 { left[mid] } else { right[mid] };
+        let mid_inward = (0..count).find_map(|idx| {
+            let (sa, sb) = (loop_uv[idx], loop_uv[(idx + 1) % count]);
+            if point_segment_gap_uv(mid_pt, sa, sb) > 1.0e-9 {
+                return None;
+            }
+            let (dx, dy) = (sb[0] - sa[0], sb[1] - sa[1]);
+            let len = (dx * dx + dy * dy).sqrt();
+            if !(len > 0.0) {
+                return None;
+            }
+            let mut inward = [-dy / len, dx / len];
+            let m = [0.5 * (sa[0] + sb[0]), 0.5 * (sa[1] + sb[1])];
+            if (centre[0] - m[0]) * inward[0] + (centre[1] - m[1]) * inward[1] < 0.0 {
+                inward = [-inward[0], -inward[1]];
+            }
+            Some(inward)
+        })?;
+        Some((loop_uv, centre, mid_inward))
+    });
+    let cached_inward = |side: usize, uv: [f64; 2]| -> Option<[f64; 2]> {
+        let (loop_uv, centre, fallback) = pair_loops[side].as_ref()?;
+        let count = loop_uv.len();
+        (0..count)
+            .find_map(|idx| {
+                let (sa, sb) = (loop_uv[idx], loop_uv[(idx + 1) % count]);
+                if point_segment_gap_uv(uv, sa, sb) > 1.0e-9 {
+                    return None;
+                }
+                let (dx, dy) = (sb[0] - sa[0], sb[1] - sa[1]);
+                let len = (dx * dx + dy * dy).sqrt();
+                if !(len > 0.0) {
+                    return None;
+                }
+                let mut inward = [-dy / len, dx / len];
+                let m = [0.5 * (sa[0] + sb[0]), 0.5 * (sa[1] + sb[1])];
+                if (centre[0] - m[0]) * inward[0] + (centre[1] - m[1]) * inward[1] < 0.0 {
+                    inward = [-inward[0], -inward[1]];
+                }
+                Some(inward)
+            })
+            .or(Some(*fallback))
     };
     // The four-face outcome at one point of E: `uv_a`, `uv_b` are the point
     // on the two arc faces, `hints` the previous uvs on the faces across.
@@ -2323,12 +2720,9 @@ pub(super) fn shared_edge_stations(
                     trace: Option<usize>|
      -> Option<SharedEdgeStation> {
         let mut dirs = Vec::with_capacity(4);
-        for (side, (face, uv)) in [(pair.0, uv_a), (pair.1, uv_b)].into_iter().enumerate() {
+        for (side, uv) in [uv_a, uv_b].into_iter().enumerate() {
             let surface = if side == 0 { s0 } else { s1 };
-            let leaf = leaves.get(face.0)?;
-            let points = if side == 0 { left } else { right };
-            let (_, _, _, inward) = border_segment_at(leaf, face, uv)
-                .or_else(|| border_segment_at(leaf, face, points[mid]))?;
+            let inward = cached_inward(side, uv)?;
             dirs.push((side, direction_on(surface, uv, inward, origin, tangent)?));
             let q = if side == 0 { q0 } else { q1 };
             let found = invert(q, across_segment[side], origin, hints[side])?;
@@ -2646,6 +3040,17 @@ pub(super) fn trace_face_arcs(
     collapse_stub_marches(&mut truncated);
     let trace_arcs: &[super::float_trace::TraceArc] = &truncated;
     let anchors = super::sliver_cell::seeded_anchors(trace_arcs);
+    let mut seeds_by_face: rustc_hash::FxHashMap<(usize, u32), Vec<usize>> =
+        rustc_hash::FxHashMap::default();
+    for (idx, seed) in trace.seeds.iter().enumerate() {
+        for &(face, _) in &seed.uv_incident {
+            seeds_by_face.entry(face).or_default().push(idx);
+        }
+        let other = (seed.id.other_leaf, seed.id.other_face);
+        if !seed.uv_incident.iter().any(|&(f, _)| f == other) {
+            seeds_by_face.entry(other).or_default().push(idx);
+        }
+    }
     let mut kept_by_endpoints: BTreeMap<
         (
             (super::float_trace::FaceKey, super::float_trace::FaceKey),
@@ -3143,7 +3548,23 @@ pub(super) fn trace_face_arcs(
                         return match (left, right) {
                             (Ok(left), Ok(right)) => Some(left.min(right)),
                             (Ok(one), Err(())) | (Err(()), Ok(one)) => Some(one),
-                            (Err(()), Err(())) => None,
+                            (Err(()), Err(())) => {
+                                let ml = coincident_retrace_mean_step_ratio(
+                                    &arc.left_points,
+                                    &anchored.left_points,
+                                    INTERIOR_RETRACE_RATIO,
+                                );
+                                let mr = coincident_retrace_mean_step_ratio(
+                                    &arc.right_points,
+                                    &anchored.right_points,
+                                    INTERIOR_RETRACE_RATIO,
+                                );
+                                match (ml, mr) {
+                                    (Some(a), Some(b)) => Some(a.min(b)),
+                                    (Some(one), None) | (None, Some(one)) => Some(one),
+                                    (None, None) => None,
+                                }
+                            }
                         };
                     }
                     let left = chord_ratio(&arc.left_points, &anchored.left_points)?;
@@ -3163,7 +3584,27 @@ pub(super) fn trace_face_arcs(
                     if super::diag::number("LOOK_RETRACE_TRACE", ordinal as u64) {
                         eprintln!("RETRACE arc={ordinal} vs {index}: left={left:.3e} right={right:.3e} bound={INTERIOR_RETRACE_RATIO:e}");
                     }
-                    (ratio <= INTERIOR_RETRACE_RATIO).then_some(ratio)
+                    if ratio <= INTERIOR_RETRACE_RATIO {
+                        Some(ratio)
+                    } else if !crate::boolean::diag::on("LOOK_NO_RETRACE_EITHER") {
+                        let ml = coincident_retrace_mean_step_ratio(
+                            &arc.left_points,
+                            &anchored.left_points,
+                            INTERIOR_RETRACE_RATIO,
+                        );
+                        let mr = coincident_retrace_mean_step_ratio(
+                            &arc.right_points,
+                            &anchored.right_points,
+                            INTERIOR_RETRACE_RATIO,
+                        );
+                        match (ml, mr) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (Some(one), None) | (None, Some(one)) => Some(one),
+                            (None, None) => None,
+                        }
+                    } else {
+                        None
+                    }
                 })
             });
             if let Some(ratio) = duplicate {
@@ -3507,10 +3948,9 @@ pub(super) fn trace_face_arcs(
         }
         // Which side (if exactly one) runs along its face's boundary.
         arc_tick("edge_side");
-        let edge_side = match (
-            on_border(arc.pair.0, &arc.left_points),
-            on_border(arc.pair.1, &arc.right_points),
-        ) {
+        let left_on_border = on_border(arc.pair.0, &arc.left_points);
+        let right_on_border = on_border(arc.pair.1, &arc.right_points);
+        let edge_side = match (left_on_border, right_on_border) {
             (false, true) => Some(1usize),
             (true, false) => Some(0usize),
             _ => None,
@@ -3531,7 +3971,7 @@ pub(super) fn trace_face_arcs(
         // face into slivers (airbox 51019 unpaired cells -> 7, drivetrain
         // m012 219177 -> 771, suspension_rear m002 83556 -> 7).
         arc_tick("both_border");
-        if on_border(arc.pair.0, &arc.left_points) && on_border(arc.pair.1, &arc.right_points) {
+        if left_on_border && right_on_border {
             // The shared curve still decides side bits: where the leaves
             // cross along it (four-face test), each leaf's boundary 1-cells
             // on it flip the other leaf's bit on both of that leaf's faces
@@ -3680,8 +4120,14 @@ pub(super) fn trace_face_arcs(
                     ids,
                 },
                 &trace.seeds,
+                seeds_by_face.get(&partner).map(Vec::as_slice),
                 &seed_ids,
                 &seed_models,
+                surfaces
+                    .get(&host)
+                    .or_else(|| incidence_authority.region(host).map(|r| r.surface())),
+                &table.vertex_ids,
+                &table.vertex_points,
             );
             super::witness::event_if("cover", "edge_arc_split_at_corner", pieces.len() > 1); // @witness(cover.edge_arc_split_at_corner)
             for piece in pieces {
@@ -3931,15 +4377,39 @@ pub(super) fn trace_face_arcs(
             _ => (uv[1] - domain.v[1]).abs() <= 1.0e-9,
         };
         let count = loop_.len();
-        (0..count).find_map(|index| {
-            let next = (index + 1) % count;
-            if on(loop_uv.get(index)?) && on(loop_uv.get(next)?) {
-                let (a, b) = (loop_[index], loop_[next]);
-                Some((face.0, a.min(b), a.max(b)))
-            } else {
-                None
+        let on_side: Vec<((usize, usize, usize), [f64; 2], [f64; 2])> = (0..count)
+            .filter_map(|index| {
+                let next = (index + 1) % count;
+                let ua = *loop_uv.get(index)?;
+                let ub = *loop_uv.get(next)?;
+                if on(&ua) && on(&ub) {
+                    let (a, b) = (loop_[index], loop_[next]);
+                    Some(((face.0, a.min(b), a.max(b)), ua, ub))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        match on_side.as_slice() {
+            [] => None,
+            [(edge, _, _)] => Some(*edge),
+            many => {
+                // Multi-span carrier side: multiple authored edges share this
+                // domain boundary; pick the segment that actually contains
+                // `points` (preventing chords of different spans from merging).
+                let best = many
+                    .iter()
+                    .map(|&(edge, ua, ub)| {
+                        let worst = points
+                            .iter()
+                            .map(|&p| point_segment_gap_uv(p, ua, ub))
+                            .fold(0.0_f64, f64::max);
+                        (worst, edge)
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                (best.0 <= 1.0e-4).then_some(best.1)
             }
-        })
+        }
     };
     let mut kept_chords: BTreeMap<(usize, u32), Vec<(Option<(usize, usize, usize)>, FaceArc)>> =
         BTreeMap::new();
@@ -5165,12 +5635,13 @@ pub(super) fn trace_face_arcs(
                         // @witness(cover.edge_split_spike_off_side)
                     }
                 }
-                let at_corner = [uv_a, uv_b].iter().any(|corner| {
+                let at_corner = loop_uv.iter().any(|corner| {
                     (corner[0] - on_edge[0]).abs() <= 1.0e-9
                         && (corner[1] - on_edge[1]).abs() <= 1.0e-9
                 });
+                let on_this_segment = point_segment_gap_uv(on_edge, uv_a, uv_b) <= 1.0e-6;
                 let key_domain = surface.domain();
-                if at_corner || !key_domain.contains(on_edge) {
+                if at_corner || !on_this_segment || !key_domain.contains(on_edge) {
                     continue;
                 }
                 let inner_point = surface.subs(inward[0], inward[1]);

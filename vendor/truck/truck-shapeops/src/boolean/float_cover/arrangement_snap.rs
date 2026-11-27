@@ -39,13 +39,14 @@ impl DcelVertexIndex {
         order.sort_by(|&left, &right| {
             vertices[left][0]
                 .total_cmp(&vertices[right][0])
+                .then_with(|| vertices[left][1].total_cmp(&vertices[right][1]))
                 .then(left.cmp(&right))
         });
         Self { order }
     }
 
     /// The nearest vertex within POINT_TOL (ties to the lowest index), with
-    /// the same witness margins: vertices outside the u window (more than
+    /// the same witness margins: vertices outside the (u, v) window (more than
     /// twenty POINT_TOL away) are counted in the far bin.
     pub(super) fn find(
         &self,
@@ -57,26 +58,56 @@ impl DcelVertexIndex {
         let start = self
             .order
             .partition_point(|&index| vertices[index][0] < uv[0] - window);
-        let end = self
-            .order
-            .partition_point(|&index| vertices[index][0] <= uv[0] + window);
-        margins.record_far((self.order.len() - (end - start)) as u64);
+        let end = start
+            + self.order[start..].partition_point(|&index| vertices[index][0] <= uv[0] + window);
+        let mut checked = 0usize;
         let mut best: Option<(usize, f64)> = None;
-        for &index in &self.order[start..end] {
-            let candidate = vertices[index];
-            let dx = candidate[0] - uv[0];
-            let dy = candidate[1] - uv[1];
-            let distance = dx * dx + dy * dy;
-            margins.record(distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
-            if distance <= POINT_TOL * POINT_TOL {
-                match best {
-                    Some((best_index, best_distance))
-                        if best_distance < distance
-                            || (best_distance == distance && best_index < index) => {}
-                    _ => best = Some((index, distance)),
+        let tol2 = POINT_TOL * POINT_TOL;
+        let mut scan = |lo: usize, hi: usize| {
+            for &index in &self.order[lo..hi] {
+                let candidate = vertices[index];
+                let dy = candidate[1] - uv[1];
+                if dy.abs() > window {
+                    continue;
+                }
+                checked += 1;
+                let dx = candidate[0] - uv[0];
+                let distance = dx * dx + dy * dy;
+                margins.record(distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
+                if distance <= tol2 {
+                    match best {
+                        Some((best_index, best_distance))
+                            if best_distance < distance
+                                || (best_distance == distance && best_index < index) => {}
+                        _ => best = Some((index, distance)),
+                    }
                 }
             }
+        };
+        if end - start <= 32 {
+            scan(start, end);
+        } else {
+            let v_lo = uv[1] - window;
+            let v_hi = uv[1] + window;
+            let mut run = start;
+            while run < end {
+                let run_u = vertices[self.order[run]][0];
+                let run_end =
+                    run + self.order[run..end].partition_point(|&idx| vertices[idx][0] == run_u);
+                if run_end - run <= 16 {
+                    scan(run, run_end);
+                } else {
+                    let s_lo = run
+                        + self.order[run..run_end].partition_point(|&idx| vertices[idx][1] < v_lo);
+                    let s_hi = s_lo
+                        + self.order[s_lo..run_end]
+                            .partition_point(|&idx| vertices[idx][1] <= v_hi);
+                    scan(s_lo, s_hi);
+                }
+                run = run_end;
+            }
         }
+        margins.record_far((self.order.len() - checked) as u64);
         best.map(|(index, _)| index)
     }
 }
@@ -234,33 +265,45 @@ pub(super) fn canonical_vertices(
     }
     super::witness::margin_merge("cover.find_dcel_vertex", &margins);
     // Census (decides nothing): what passes through each DCEL vertex that no
-    // arc record or authored corner named (the future local ids).
-    for (vertex, _) in certificate.dcel.vertices.iter().enumerate() {
-        if out.contains_key(&vertex) {
-            continue;
+    // arc record or authored corner named (the future local ids). Single O(E)
+    // pass over edges instead of O(V_unnamed * E).
+    let n_verts = certificate.dcel.vertices.len();
+    if out.len() < n_verts {
+        let mut unnamed_info: rustc_hash::FxHashMap<usize, (Vec<usize>, bool, bool)> =
+            rustc_hash::FxHashMap::default();
+        for vertex in 0..n_verts {
+            if !out.contains_key(&vertex) {
+                unnamed_info.insert(vertex, (Vec::new(), false, false));
+            }
         }
-        let mut arcs: BTreeSet<usize> = BTreeSet::new();
-        let (mut ring, mut bridge) = (false, false);
         for edge in &certificate.dcel.edges {
-            if edge.from != vertex && edge.to != vertex {
-                continue;
-            }
-            match edge.arc {
-                Some(arc) => {
-                    arcs.insert(arc);
+            for vertex in [edge.from, edge.to] {
+                if let Some((arcs, ring, bridge)) = unnamed_info.get_mut(&vertex) {
+                    match edge.arc {
+                        Some(arc) => {
+                            if !arcs.contains(&arc) {
+                                arcs.push(arc);
+                            }
+                        }
+                        None if edge.segment == usize::MAX => *bridge = true,
+                        None => *ring = true,
+                    }
                 }
-                None if edge.segment == usize::MAX => bridge = true,
-                None => ring = true,
             }
         }
-        let kind = match (arcs.len(), ring, bridge) {
-            (0, _, _) => "unnamed_ring_only",
-            (1, false, false) => "unnamed_single_arc",
-            (1, true, _) => "unnamed_arc_ring",
-            (1, false, true) => "unnamed_arc_bridge",
-            _ => "unnamed_arc_arc",
-        };
-        super::witness::event("cover", kind); // @witness(cover.unnamed_ring_only) @witness(cover.unnamed_single_arc) @witness(cover.unnamed_arc_ring) @witness(cover.unnamed_arc_bridge) @witness(cover.unnamed_arc_arc)
+        for vertex in 0..n_verts {
+            let Some((arcs, ring, bridge)) = unnamed_info.get(&vertex) else {
+                continue;
+            };
+            let kind = match (arcs.len(), *ring, *bridge) {
+                (0, _, _) => "unnamed_ring_only",
+                (1, false, false) => "unnamed_single_arc",
+                (1, true, _) => "unnamed_arc_ring",
+                (1, false, true) => "unnamed_arc_bridge",
+                _ => "unnamed_arc_arc",
+            };
+            super::witness::event("cover", kind); // @witness(cover.unnamed_ring_only) @witness(cover.unnamed_single_arc) @witness(cover.unnamed_arc_ring) @witness(cover.unnamed_arc_bridge) @witness(cover.unnamed_arc_arc)
+        }
     }
     out
 }
@@ -1390,7 +1433,7 @@ pub fn float_cover(
                         .any(|id| super::identity_census::id_kind(*id) == 2)
             });
             let assemble_started = std::time::Instant::now();
-            let assembled = assemble_float_owned_in(
+            let assembled = crate::face_arrangement::assemble_float_for_cover(
                 [[0.0, 0.0], [1.0, 1.0]],
                 &boundary,
                 arcs,

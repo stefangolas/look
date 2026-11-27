@@ -742,7 +742,6 @@ impl SearchNearestParameter<D2> for SharedSurface {
                     newton::solve(function, Vector3::new(x, y, 0.0), trials)
                         .ok()
                         .map(|sol| (sol.x, sol.y))
-                        .or_else(|| index.nearest_uv(point, None, trials))
                 }
                 SPHint2D::Range(r0, r1) => index.nearest_uv(point, Some((r0, r1)), trials),
                 SPHint2D::None => index.nearest_uv(point, None, trials),

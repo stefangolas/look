@@ -900,6 +900,144 @@ impl SpanIndex {
         any.then_some((lo, hi))
     }
 
+    /// Fast floating-point conservative bounding box over global sub-box
+    /// `u x v` padded by `ROUNDING_PAD`, using precomputed `span.aabb` without
+    /// triggering lazy outward-rounded `inari::Interval` Böhm extraction.
+    ///
+    /// Intended for non-certifying broadphase / `EdgeCurve::may_reach` pruning
+    /// on the graded hot path; certified enclosure paths must use [`Self::enclose_subbox`].
+    pub fn enclose_subbox_fp(&self, u: (f64, f64), v: (f64, f64)) -> Option<Aabb3> {
+        let (ulo, uhi) = (u.0.min(u.1), u.0.max(u.1));
+        let (vlo, vhi) = (v.0.min(v.1), v.0.max(v.1));
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut any = false;
+        for iu in 0..self.nu {
+            let su = (self.u_breaks[iu], self.u_breaks[iu + 1]);
+            let a0 = ulo.max(su.0);
+            let a1 = uhi.min(su.1);
+            if a0 > a1 || (ulo < uhi && a0 == a1) {
+                continue;
+            }
+            for iv in 0..self.nv {
+                let sv = (self.v_breaks[iv], self.v_breaks[iv + 1]);
+                let b0 = vlo.max(sv.0);
+                let b1 = vhi.min(sv.1);
+                if b0 > b1 || (vlo < vhi && b0 == b1) {
+                    continue;
+                }
+                let span = self.span(iu, iv)?;
+                for axis in 0..3 {
+                    lo[axis] = lo[axis].min(span.aabb.0[axis]);
+                    hi[axis] = hi[axis].max(span.aabb.1[axis]);
+                }
+                any = true;
+            }
+        }
+        any.then_some((lo, hi))
+    }
+
+    /// Fast zero-allocation conservative test: does `bbox` (padded by `pad`)
+    /// overlap at least one span's outward-rounded B-spline support hull AABB?
+    /// Returns `false` only when the BVH proves complete disjointness.
+    pub fn aabb_overlaps_any_span(&self, bbox: [[f64; 3]; 2], pad: f64) -> bool {
+        let target = (
+            [bbox[0][0] - pad, bbox[0][1] - pad, bbox[0][2] - pad],
+            [bbox[1][0] + pad, bbox[1][1] + pad, bbox[1][2] + pad],
+        );
+        let overlaps = |a: Aabb3, b: Aabb3| -> bool {
+            !(a.1[0] < b.0[0]
+                || b.1[0] < a.0[0]
+                || a.1[1] < b.0[1]
+                || b.1[1] < a.0[1]
+                || a.1[2] < b.0[2]
+                || b.1[2] < a.0[2])
+        };
+        if !overlaps(self.root_aabb(), target) {
+            return false;
+        }
+        let mut stack_buf = [0usize; 64];
+        let mut sp = 1usize;
+        stack_buf[0] = self.root;
+        let mut spill: Vec<usize> = Vec::new();
+        while sp > 0 || !spill.is_empty() {
+            let node_idx = if let Some(idx) = spill.pop() {
+                idx
+            } else {
+                sp -= 1;
+                stack_buf[sp]
+            };
+            let Some(node) = self.nodes.get(node_idx) else {
+                continue;
+            };
+            if !overlaps(node.aabb, target) {
+                continue;
+            }
+            match node.kind {
+                SpanBvhKind::Leaf(_) => return true,
+                SpanBvhKind::Internal { left, right } => {
+                    for child in [left, right] {
+                        if sp < stack_buf.len() {
+                            stack_buf[sp] = child;
+                            sp += 1;
+                        } else {
+                            spill.push(child);
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Returns the union `(u_range, v_range)` of spans whose conservative
+    /// support-hull AABB overlaps `other_bbox` (`[lo, hi]`), or `None` if zero
+    /// spans overlap (instant disjointness pruning for multi-span pairs).
+    pub fn overlapping_uv_domain(&self, other_bbox: [[f64; 3]; 2]) -> Option<([f64; 2], [f64; 2])> {
+        let overlaps = |a: Aabb3, b: Aabb3| -> bool {
+            !(a.1[0] < b.0[0]
+                || b.1[0] < a.0[0]
+                || a.1[1] < b.0[1]
+                || b.1[1] < a.0[1]
+                || a.1[2] < b.0[2]
+                || b.1[2] < a.0[2])
+        };
+        let target = (other_bbox[0], other_bbox[1]);
+        if !overlaps(self.root_aabb(), target) {
+            return None;
+        }
+        let mut u_lo = f64::INFINITY;
+        let mut u_hi = f64::NEG_INFINITY;
+        let mut v_lo = f64::INFINITY;
+        let mut v_hi = f64::NEG_INFINITY;
+        let mut any = false;
+        let mut stack = vec![self.root];
+        while let Some(node_idx) = stack.pop() {
+            let Some(node) = self.nodes.get(node_idx) else {
+                continue;
+            };
+            if !overlaps(node.aabb, target) {
+                continue;
+            }
+            match node.kind {
+                SpanBvhKind::Leaf(span_idx) => {
+                    if let Some(span) = self.spans.get(span_idx) {
+                        u_lo = u_lo.min(span.u_range.0);
+                        u_hi = u_hi.max(span.u_range.1);
+                        v_lo = v_lo.min(span.v_range.0);
+                        v_hi = v_hi.max(span.v_range.1);
+                        any = true;
+                    }
+                }
+                SpanBvhKind::Internal { left, right } => {
+                    stack.push(left);
+                    stack.push(right);
+                }
+            }
+        }
+        any.then_some(([u_lo, u_hi], [v_lo, v_hi]))
+    }
+
     /// Certified cross-span first-order enclosure `(S, S_u, S_v)` over an
     /// arbitrary global parameter box `u_iv x v_iv` (§10).
     ///

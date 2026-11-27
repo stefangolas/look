@@ -1009,6 +1009,24 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
+    loop_free_in_domains(
+        left,
+        surface_domain_of(left),
+        right,
+        surface_domain_of(right),
+    )
+}
+
+fn loop_free_in_domains<S0, S1>(
+    left: &S0,
+    left_domain: UvDomain,
+    right: &S1,
+    right_domain: UvDomain,
+) -> bool
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
     let sample = |surface_normals: &[Vector3], other: &[Vector3]| -> bool {
         let mut sum = Vector3::new(0.0, 0.0, 0.0);
         let mut crosses = Vec::new();
@@ -1038,8 +1056,8 @@ where
         }
         out
     };
-    let left_normals = grid(surface_domain_of(left), &|uv| normal(left, uv));
-    let right_normals = grid(surface_domain_of(right), &|uv| normal(right, uv));
+    let left_normals = grid(left_domain, &|uv| normal(left, uv));
+    let right_normals = grid(right_domain, &|uv| normal(right, uv));
     sample(&left_normals, &right_normals)
 }
 
@@ -2016,13 +2034,14 @@ pub fn trace_operands(
     // only visits faces whose x-range can meet it. The candidates per
     // (edge, leaf) are emitted in face order, exactly as the full scan did;
     // a face without a box is still witnessed once per edge visit.
-    struct LeafBoxes {
+    struct LeafBoxes<'a> {
         boxes: Vec<Option<[[f64; 3]; 2]>>,
+        span_indices: &'a [Option<std::sync::Arc<super::carrier_spline::SpanIndex>>],
         missing: usize,
         by_low_x: Vec<(f64, usize)>,
         widest_x: f64,
     }
-    let mut leaf_boxes: BTreeMap<usize, LeafBoxes> = BTreeMap::new();
+    let mut leaf_boxes: BTreeMap<usize, LeafBoxes<'_>> = BTreeMap::new();
     for partners in partner_leaves.values() {
         for &partner_leaf in partners {
             if leaf_boxes.contains_key(&partner_leaf) {
@@ -2034,6 +2053,7 @@ pub fn trace_operands(
             let boxes: Vec<Option<[[f64; 3]; 2]>> = (0..leaf.boundary().faces().len())
                 .map(|face_index| leaf.boundary().face_bbox(face_index))
                 .collect();
+            let span_indices = leaf.boundary().face_span_indices();
             let missing = boxes.iter().filter(|bbox| bbox.is_none()).count();
             let mut by_low_x: Vec<(f64, usize)> = boxes
                 .iter()
@@ -2050,6 +2070,7 @@ pub fn trace_operands(
                 partner_leaf,
                 LeafBoxes {
                     boxes,
+                    span_indices,
                     missing,
                     by_low_x,
                     widest_x,
@@ -2085,6 +2106,11 @@ pub fn trace_operands(
                 }
                 if let Some(Some(bbox)) = cached.boxes.get(face_index) {
                     if bbox_meets(geom.bbox, *bbox, tau_in) {
+                        if let Some(Some(span_index)) = cached.span_indices.get(face_index) {
+                            if !span_index.aabb_overlaps_any_span(geom.bbox, tau_in) {
+                                continue;
+                            }
+                        }
                         hits.push(face_index);
                     }
                 }
@@ -2634,15 +2660,57 @@ pub fn trace_operands(
         else {
             return None;
         };
-        if loop_free(left_surface, right_surface) {
+        if let (Some(li), Some(ri)) = (left_surface.span_index(), right_surface.span_index()) {
+            if li.coupled_disjoint(ri) {
+                return Some(None);
+            }
+        }
+        let left_active = if let Some(li) = left_surface.span_index() {
+            let Some((u, v)) = li.overlapping_uv_domain(right_surface.bbox()) else {
+                return Some(None);
+            };
+            UvDomain { u, v }
+        } else {
+            left_surface.domain()
+        };
+        let right_active = if let Some(ri) = right_surface.span_index() {
+            let Some((u, v)) = ri.overlapping_uv_domain(left_surface.bbox()) else {
+                return Some(None);
+            };
+            UvDomain { u, v }
+        } else {
+            right_surface.domain()
+        };
+        if loop_free_in_domains(left_surface, left_active, right_surface, right_active) {
             return Some(None);
         }
+        // Keep the original global interior-seed grid (avoiding oversampling
+        // spurious retrace seeds inside a narrow active window), while skipping
+        // `project_right` on points far outside `right_surface.bbox()`.
+        let r_box = right_surface.bbox();
+        let pad = 0.25
+            * ((r_box[1][0] - r_box[0][0])
+                .max(r_box[1][1] - r_box[0][1])
+                .max(r_box[1][2] - r_box[0][2])
+                .max(1.0));
+        let proj = right_data.project();
         Some(Some(interior_seeds(
             left_surface,
             right_surface,
             left_data.inside(),
             right_data.inside(),
-            right_data.project(),
+            move |pt| {
+                if pt.x < r_box[0][0] - pad
+                    || pt.x > r_box[1][0] + pad
+                    || pt.y < r_box[0][1] - pad
+                    || pt.y > r_box[1][1] + pad
+                    || pt.z < r_box[0][2] - pad
+                    || pt.z > r_box[1][2] + pad
+                {
+                    return None;
+                }
+                proj(pt)
+            },
             tau_in,
         )))
     });

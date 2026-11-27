@@ -30,8 +30,8 @@ use super::nassemble::{
     SHARED_ARC_BASE, SHARED_ID_BASE,
 };
 use crate::face_arrangement::{
-    assemble_float_owned, assemble_float_owned_in, dcel_dup_id_total, lift_float_leaves, ArcDraft,
-    FaceArrangementRefusal, POINT_TOL,
+    assemble_float_owned, dcel_dup_id_total, lift_float_leaves, ArcDraft, FaceArrangementRefusal,
+    POINT_TOL,
 };
 use truck_base::cgmath64::{InnerSpace, Point3, Vector4};
 use truck_epistemics::{P2Grade, Policy};

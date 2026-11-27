@@ -350,29 +350,148 @@ impl ComponentRelation {
 /// `O(n*m)`, which this slice admits. No epsilon appears anywhere below
 /// [`classify_segments`], so proximity alone can neither create nor remove a
 /// contact.
-pub fn classify_components(a: &[Point2], b: &[Point2]) -> ComponentRelation {
-    let (n, m) = (a.len(), b.len());
-    let mut worst = ComponentRelation::Disjoint;
-    for i in 0..n {
-        let (a0, a1) = (a[i], a[(i + 1) % n]);
-        for j in 0..m {
-            let (b0, b1) = (b[j], b[(j + 1) % m]);
-            let relation = match classify_segments(a0, a1, b0, b1) {
-                SegmentIntersection::Empty => continue,
-                SegmentIntersection::Overlap => ComponentRelation::Overlap,
-                SegmentIntersection::Point(_) => match transversal(a0, a1, b0, b1) {
-                    true => ComponentRelation::Cross,
-                    false => ComponentRelation::Touch,
-                },
-            };
-            if relation.severity() > worst.severity() {
-                worst = relation;
+/// Axis-aligned bounding box of a 2D segment for exact sweep-line pruning.
+#[derive(Clone, Copy)]
+struct SegBox {
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    p0: Point2,
+    p1: Point2,
+    id: usize,
+}
+
+impl SegBox {
+    #[inline]
+    fn new(id: usize, p0: Point2, p1: Point2) -> Self {
+        Self {
+            min_x: p0.x.min(p1.x),
+            max_x: p0.x.max(p1.x),
+            min_y: p0.y.min(p1.y),
+            max_y: p0.y.max(p1.y),
+            p0,
+            p1,
+            id,
+        }
+    }
+
+    #[inline]
+    fn swapped_axes(self) -> Self {
+        Self {
+            min_x: self.min_y,
+            max_x: self.max_y,
+            min_y: self.min_x,
+            max_y: self.max_x,
+            p0: self.p0,
+            p1: self.p1,
+            id: self.id,
+        }
+    }
+
+    #[inline]
+    fn y_overlaps(self, other: Self) -> bool {
+        !(self.max_y < other.min_y || other.max_y < self.min_y)
+    }
+}
+
+/// Picks `true` to sweep along `y` instead of `x` when segments are relatively
+/// narrower along `y` (preventing vertical strips at constant `x` from piling
+/// into the active set).
+fn prefer_y_sweep(a: &[SegBox], b: &[SegBox]) -> bool {
+    let mut g_min_x = f64::INFINITY;
+    let mut g_max_x = f64::NEG_INFINITY;
+    let mut g_min_y = f64::INFINITY;
+    let mut g_max_y = f64::NEG_INFINITY;
+    let mut sum_dx = 0.0;
+    let mut sum_dy = 0.0;
+    for s in a.iter().chain(b.iter()) {
+        g_min_x = g_min_x.min(s.min_x);
+        g_max_x = g_max_x.max(s.max_x);
+        g_min_y = g_min_y.min(s.min_y);
+        g_max_y = g_max_y.max(s.max_y);
+        sum_dx += s.max_x - s.min_x;
+        sum_dy += s.max_y - s.min_y;
+    }
+    let span_x = (g_max_x - g_min_x).max(1.0e-30);
+    let span_y = (g_max_y - g_min_y).max(1.0e-30);
+    (sum_dy / span_y) < (sum_dx / span_x)
+}
+
+/// Exact interval sweep visiting every pair `(ea, eb)` with overlapping closed
+/// 2D bounding boxes (mathematically identical to checking all pairs, since
+/// disjoint closed AABBs cannot intersect). Dynamically selects `x` or `y` as
+/// the sweep axis to avoid worst-case piling on vertical or horizontal strips.
+fn sweep_two_segment_sets(
+    mut a: Vec<SegBox>,
+    mut b: Vec<SegBox>,
+    mut visit: impl FnMut(&SegBox, &SegBox) -> bool,
+) {
+    if a.is_empty() || b.is_empty() {
+        return;
+    }
+    if prefer_y_sweep(&a, &b) {
+        for s in &mut a {
+            *s = s.swapped_axes();
+        }
+        for s in &mut b {
+            *s = s.swapped_axes();
+        }
+    }
+    a.sort_by(|u, v| u.min_x.total_cmp(&v.min_x));
+    b.sort_by(|u, v| u.min_x.total_cmp(&v.min_x));
+    let mut active_b: Vec<usize> = Vec::new();
+    let mut next_b = 0usize;
+    for ea in &a {
+        while next_b < b.len() && b[next_b].min_x <= ea.min_x {
+            if b[next_b].max_x >= ea.min_x {
+                active_b.push(next_b);
             }
-            if worst == ComponentRelation::Overlap {
-                return worst;
+            next_b += 1;
+        }
+        active_b.retain(|&jb| b[jb].max_x >= ea.min_x);
+        for &jb in &active_b {
+            let eb = &b[jb];
+            if ea.y_overlaps(*eb) && !visit(ea, eb) {
+                return;
+            }
+        }
+        for eb in &b[next_b..] {
+            if eb.min_x > ea.max_x {
+                break;
+            }
+            if ea.y_overlaps(*eb) && !visit(ea, eb) {
+                return;
             }
         }
     }
+}
+
+/// Classifies the pairwise geometric relationship between two closed 2D
+/// boundary cycles (`Disjoint`, `Touch`, `Cross`, or `Overlap`).
+pub fn classify_components(a: &[Point2], b: &[Point2]) -> ComponentRelation {
+    let (n, m) = (a.len(), b.len());
+    let segs_a: Vec<SegBox> = (0..n)
+        .map(|i| SegBox::new(i, a[i], a[(i + 1) % n]))
+        .collect();
+    let segs_b: Vec<SegBox> = (0..m)
+        .map(|j| SegBox::new(j, b[j], b[(j + 1) % m]))
+        .collect();
+    let mut worst = ComponentRelation::Disjoint;
+    sweep_two_segment_sets(segs_a, segs_b, |ea, eb| {
+        let relation = match classify_segments(ea.p0, ea.p1, eb.p0, eb.p1) {
+            SegmentIntersection::Empty => return true,
+            SegmentIntersection::Overlap => ComponentRelation::Overlap,
+            SegmentIntersection::Point(_) => match transversal(ea.p0, ea.p1, eb.p0, eb.p1) {
+                true => ComponentRelation::Cross,
+                false => ComponentRelation::Touch,
+            },
+        };
+        if relation.severity() > worst.severity() {
+            worst = relation;
+        }
+        worst != ComponentRelation::Overlap
+    });
     worst
 }
 
@@ -887,33 +1006,43 @@ pub fn final_validity_with_holes(
     //    itself a mesh edge by (4), so this rules out a retained triangle
     //    straddling a component — the fact that licensed the representative
     //    point test, re-derived here from the complex rather than trusted.
-    let constraints: Vec<(Point2, Point2)> = expected
+    let constraint_boxes: Vec<SegBox> = expected
         .iter()
-        .map(|(i, j)| (mesh.vertices[*i], mesh.vertices[*j]))
+        .enumerate()
+        .map(|(idx, (i, j))| SegBox::new(idx, mesh.vertices[*i], mesh.vertices[*j]))
         .collect();
-    for (edge, _) in incidence.iter() {
-        let (p, q) = (mesh.vertices[edge.0], mesh.vertices[edge.1]);
-        for (a, b) in &constraints {
-            // A shared endpoint is expected wherever a mesh edge meets a
-            // constraint at a vertex; anything else is a violation.
-            match classify_segments(p, q, *a, *b) {
-                SegmentIntersection::Empty => {}
-                SegmentIntersection::Point(point) => {
-                    let endpoint = point == p || point == q;
-                    let on_constraint = point == *a || point == *b;
-                    if !(endpoint && on_constraint) {
-                        return Err(SliceExit::TriangleCrossesBoundaryConstraint);
-                    }
+    let mesh_edge_boxes: Vec<SegBox> = incidence
+        .keys()
+        .enumerate()
+        .map(|(idx, edge)| SegBox::new(idx, mesh.vertices[edge.0], mesh.vertices[edge.1]))
+        .collect();
+    let mut crossing_err: Option<SliceExit> = None;
+    sweep_two_segment_sets(mesh_edge_boxes, constraint_boxes, |em, ec| {
+        let (p, q) = (em.p0, em.p1);
+        let (a, b) = (ec.p0, ec.p1);
+        match classify_segments(p, q, a, b) {
+            SegmentIntersection::Empty => true,
+            SegmentIntersection::Point(point) => {
+                let endpoint = point == p || point == q;
+                let on_constraint = point == a || point == b;
+                if !(endpoint && on_constraint) {
+                    crossing_err = Some(SliceExit::TriangleCrossesBoundaryConstraint);
+                    return false;
                 }
-                SegmentIntersection::Overlap => {
-                    // Legal only when the mesh edge *is* that constraint.
-                    let same = (p == *a && q == *b) || (p == *b && q == *a);
-                    if !same {
-                        return Err(SliceExit::TriangleCrossesBoundaryConstraint);
-                    }
+                true
+            }
+            SegmentIntersection::Overlap => {
+                let same = (p == a && q == b) || (p == b && q == a);
+                if !same {
+                    crossing_err = Some(SliceExit::TriangleCrossesBoundaryConstraint);
+                    return false;
                 }
+                true
             }
         }
+    });
+    if let Some(err) = crossing_err {
+        return Err(err);
     }
 
     // 6. Connected, across internal edges.
@@ -953,22 +1082,79 @@ pub fn final_validity_with_holes(
         return Err(SliceExit::MeshTopologyInvalid);
     }
 
-    // 9. No retained triangle lies inside a hole, re-derived independently of
-    //    the selection that produced the complex, using exact `orient2d`
-    //    predicates so near-collinear sliver triangles are never misclassified
-    //    by floating-point centroid rounding.
-    for [a, b, c] in &mesh.triangles {
-        let (pa, pb, pc) = (mesh.vertices[*a], mesh.vertices[*b], mesh.vertices[*c]);
-        match triangle_strictly_inside_loop(pa, pb, pc, &certificate.outer) {
-            Some(true) => {}
-            Some(false) => return Err(SliceExit::MeshGeometryInvalid),
-            None => return Err(SliceExit::ContainmentUndecided),
+    // 9. No retained triangle lies outside `outer` or inside any `hole`,
+    //    re-derived independently of the selection that produced the complex.
+    //    By Steps (4), (5), and (6) the open mesh interior is connected and no
+    //    mesh edge crosses any boundary curve, so the entire connected complex
+    //    lies on one side of `outer`: verifying the largest-area triangle
+    //    (falling back through remaining triangles if undecided) settles
+    //    `outer` in O(n). For each hole, only triangles whose bounding box
+    //    overlaps the hole's bounding box can lie inside it.
+    if !mesh.triangles.is_empty() {
+        let mut by_area: Vec<(f64, usize)> = mesh
+            .triangles
+            .iter()
+            .enumerate()
+            .map(|(idx, [a, b, c])| {
+                let (pa, pb, pc) = (mesh.vertices[*a], mesh.vertices[*b], mesh.vertices[*c]);
+                let area2 = ((pb.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (pb.y - pa.y)).abs();
+                (area2, idx)
+            })
+            .collect();
+        by_area.sort_by(|u, v| v.0.total_cmp(&u.0));
+        let mut outer_decided = false;
+        for &(_, idx) in &by_area {
+            let [a, b, c] = mesh.triangles[idx];
+            let (pa, pb, pc) = (mesh.vertices[a], mesh.vertices[b], mesh.vertices[c]);
+            match triangle_strictly_inside_loop(pa, pb, pc, &certificate.outer) {
+                Some(true) => {
+                    outer_decided = true;
+                    break;
+                }
+                Some(false) => return Err(SliceExit::MeshGeometryInvalid),
+                None => {}
+            }
         }
-        for hole in &certificate.holes {
-            match triangle_strictly_inside_loop(pa, pb, pc, hole) {
-                Some(false) => {}
-                Some(true) => return Err(SliceExit::MeshGeometryInvalid),
-                None => return Err(SliceExit::ContainmentUndecided),
+        if !outer_decided {
+            return Err(SliceExit::ContainmentUndecided);
+        }
+    }
+    if !certificate.holes.is_empty() {
+        let hole_boxes: Vec<(f64, f64, f64, f64)> = certificate
+            .holes
+            .iter()
+            .map(|hole| {
+                let mut min_x = f64::INFINITY;
+                let mut max_x = f64::NEG_INFINITY;
+                let mut min_y = f64::INFINITY;
+                let mut max_y = f64::NEG_INFINITY;
+                for p in hole.cycle() {
+                    min_x = min_x.min(p.x);
+                    max_x = max_x.max(p.x);
+                    min_y = min_y.min(p.y);
+                    max_y = max_y.max(p.y);
+                }
+                (min_x, max_x, min_y, max_y)
+            })
+            .collect();
+        for [a, b, c] in &mesh.triangles {
+            let (pa, pb, pc) = (mesh.vertices[*a], mesh.vertices[*b], mesh.vertices[*c]);
+            let t_min_x = pa.x.min(pb.x).min(pc.x);
+            let t_max_x = pa.x.max(pb.x).max(pc.x);
+            let t_min_y = pa.y.min(pb.y).min(pc.y);
+            let t_max_y = pa.y.max(pb.y).max(pc.y);
+            for (hole, &(h_min_x, h_max_x, h_min_y, h_max_y)) in
+                certificate.holes.iter().zip(hole_boxes.iter())
+            {
+                if t_max_x < h_min_x || h_max_x < t_min_x || t_max_y < h_min_y || h_max_y < t_min_y
+                {
+                    continue;
+                }
+                match triangle_strictly_inside_loop(pa, pb, pc, hole) {
+                    Some(false) => {}
+                    Some(true) => return Err(SliceExit::MeshGeometryInvalid),
+                    None => return Err(SliceExit::ContainmentUndecided),
+                }
             }
         }
     }
@@ -1454,16 +1640,34 @@ fn build_boundary_loop_2d(bound_id: usize, raw: &[[f64; 2]]) -> SliceResult<Boun
         }
         cycle.push(Point2::new(x, y));
     }
+    let mut segs: Vec<SegBox> = Vec::with_capacity(n);
     for i in 0..n {
         let a = cycle[i];
         let b = cycle[(i + 1) % n];
         if a == b {
             return Err(SliceExit::DegenerateTraversal);
         }
-        for j in (i + 1)..n {
-            let c = cycle[j];
-            let d = cycle[(j + 1) % n];
+        segs.push(SegBox::new(i, a, b));
+    }
+    if prefer_y_sweep(&segs, &[]) {
+        for s in &mut segs {
+            *s = s.swapped_axes();
+        }
+    }
+    segs.sort_by(|u, v| u.min_x.total_cmp(&v.min_x));
+    let mut active: Vec<usize> = Vec::new();
+    for cur_idx in 0..n {
+        let cur = segs[cur_idx];
+        active.retain(|&prev_idx| segs[prev_idx].max_x >= cur.min_x);
+        for &prev_idx in &active {
+            let prev = segs[prev_idx];
+            if !cur.y_overlaps(prev) {
+                continue;
+            }
+            let (i, j) = (prev.id.min(cur.id), prev.id.max(cur.id));
             let adjacent = j == i + 1 || (i == 0 && j + 1 == n);
+            let (a, b) = (cycle[i], cycle[(i + 1) % n]);
+            let (c, d) = (cycle[j], cycle[(j + 1) % n]);
             match classify_segments(a, b, c, d) {
                 SegmentIntersection::Empty => {}
                 SegmentIntersection::Overlap => {
@@ -1481,6 +1685,7 @@ fn build_boundary_loop_2d(bound_id: usize, raw: &[[f64; 2]]) -> SliceResult<Boun
                 }
             }
         }
+        active.push(cur_idx);
     }
     let area = signed_area(&cycle);
     if !area.is_finite() || area == 0.0 {

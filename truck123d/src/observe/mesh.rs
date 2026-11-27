@@ -96,7 +96,7 @@ fn assembled_mesh(
         if loop_len < 3 || face.holes().iter().any(|h| h.len() < 3) {
             return Err(unmeshable_face(index, index as u32));
         }
-        if !face.has_holes() && face.outer_uv().is_empty() {
+        if !face.has_holes() {
             triangles += loop_len - 2;
         } else {
             let tris = truck_shapeops::boolean::nassemble::triangulate_leaf_face(vertices, face);
@@ -168,7 +168,7 @@ fn unmeshable_face(index: usize, id: u32) -> Cause {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::observe::facts::{CertifiedBoundary, FaceEnclosure, R6Postconditions, intern};
+    use crate::observe::facts::{intern, CertifiedBoundary, FaceEnclosure, R6Postconditions};
     use truck_epistemics::realize::CauseInfo;
 
     fn post() -> R6Postconditions {

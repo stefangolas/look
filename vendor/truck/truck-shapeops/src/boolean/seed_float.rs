@@ -338,7 +338,10 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
 /// The fragment sample moved onto the fragment's exact source surface: the
 /// inverse of `sample` on that face, accepted when the move is less than half
 /// the fragment's inradius and the moved point still lies inside the fragment.
-/// `None` when the face has no exact surface or the move is not admitted.
+/// On a curved face where the 3D polygon centroid sits far off-surface (e.g. a
+/// multi-span half-cylinder whose 3D centroid falls inside its bore), falls
+/// back to an exact 2D UV interior point lifted through `surface.subs(u, v)`.
+/// `None` when the face has no exact surface or no on-surface point is found.
 fn on_surface_sample(
     owner_leaf: &LeafSolid,
     geometry: &FragmentGeometry,
@@ -358,11 +361,109 @@ fn on_surface_sample(
         ((q[0] - sample[0]).powi(2) + (q[1] - sample[1]).powi(2) + (q[2] - sample[2]).powi(2))
             .sqrt();
     let _ = verified; // the inverse is a projection, not a membership test
-    if !(moved < 0.5 * inradius) || !point_in_fragment(q, geometry.vertices(), geometry.loops()) {
+    if moved < 0.5 * inradius && point_in_fragment(q, geometry.vertices(), geometry.loops()) {
+        witness::event("r4.membership", "sample_on_surface"); // @witness(r4.membership)
+        return Some(q);
+    }
+    if surface.is_planar_fast() {
         return None;
     }
-    witness::event("r4.membership", "sample_on_surface"); // @witness(r4.membership)
-    Some(q)
+    // Curved face fallback: sample directly in 2D parameter space so chord sag
+    // and 3D Newell-plane fold-over (>90° wraps) cannot place the sample off
+    // the surface (e.g. inside a cylinder bore).
+    if let Some(uv) = uv_interior_sample(owner_leaf, reference, geometry) {
+        let p = surface.subs(uv[0], uv[1]);
+        let p = [p.x, p.y, p.z];
+        if p.iter().all(|c| c.is_finite()) {
+            witness::event("r4.membership", "sample_on_surface"); // @witness(r4.membership)
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// An interior 2D parameter point of a fragment (strictly inside its outer UV
+/// loop and outside every hole UV loop), read from `geometry.uvs()` when
+/// carried or from the authored face's `loop_uv` for an unsplit single-loop
+/// fragment.
+fn uv_interior_sample(
+    owner_leaf: &LeafSolid,
+    reference: super::nary::FaceRef,
+    geometry: &FragmentGeometry,
+) -> Option<[f64; 2]> {
+    let uv_in_loops = |loops_uv: &[Vec<[f64; 2]>], pt: [f64; 2]| -> bool {
+        let Some(outer) = loops_uv.first() else {
+            return false;
+        };
+        let on_any_edge = loops_uv.iter().any(|ring| {
+            let m = ring.len();
+            (0..m).any(|k| {
+                super::float_cover::point_segment_gap_uv(pt, ring[k], ring[(k + 1) % m]) <= 1.0e-7
+            })
+        });
+        if on_any_edge || !super::incidence::uv_in_polygon(outer, pt) {
+            return false;
+        }
+        loops_uv[1..]
+            .iter()
+            .all(|hole| !super::incidence::uv_in_polygon(hole, pt))
+    };
+    let loops_uv: Vec<Vec<[f64; 2]>> =
+        if !geometry.uvs().is_empty() && geometry.uvs().len() == geometry.vertices().len() {
+            let uvs = geometry.uvs();
+            geometry
+                .loops()
+                .iter()
+                .map(|loop_| {
+                    loop_
+                        .iter()
+                        .filter_map(|&idx| uvs.get(idx).copied())
+                        .collect()
+                })
+                .collect()
+        } else if geometry.loops().len() == 1
+            && geometry
+                .edge_sources()
+                .iter()
+                .all(|s| *s == super::nary::CellSegmentSource::FaceBoundary)
+        {
+            let authored = super::float_cover::authored_loop_uv(owner_leaf, reference)?;
+            if authored.len() != geometry.loops()[0].len() {
+                return None;
+            }
+            vec![authored]
+        } else {
+            return None;
+        };
+    let outer = loops_uv.first()?;
+    let n = outer.len();
+    if n < 3 {
+        return None;
+    }
+    // 1. Try UV centroid of the outer loop.
+    let c = [
+        outer.iter().map(|p| p[0]).sum::<f64>() / n as f64,
+        outer.iter().map(|p| p[1]).sum::<f64>() / n as f64,
+    ];
+    if uv_in_loops(&loops_uv, c) {
+        return Some(c);
+    }
+    // 2. Try UV ear centroids of the outer loop (preferring the largest-area ear).
+    let mut best: Option<(f64, [f64; 2])> = None;
+    for i in 0..n {
+        let a = outer[(i + n - 1) % n];
+        let b = outer[i];
+        let d = outer[(i + 1) % n];
+        let area2 = ((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])).abs();
+        if !(area2 > 1.0e-14) {
+            continue;
+        }
+        let ear = [(a[0] + b[0] + d[0]) / 3.0, (a[1] + b[1] + d[1]) / 3.0];
+        if uv_in_loops(&loops_uv, ear) && best.is_none_or(|(best_a, _)| area2 > best_a) {
+            best = Some((area2, ear));
+        }
+    }
+    best.map(|(_, pt)| pt)
 }
 
 /// The candidate interior point of a fragment farthest from its outer
