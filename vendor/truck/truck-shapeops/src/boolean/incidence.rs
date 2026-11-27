@@ -369,18 +369,24 @@ impl EdgeCurve {
             ));
         }
         use super::enclosure::{FaceEncloser, SideCurve};
-        let encloser = self
-            .encloser
-            .get_or_init(|| FaceEncloser::new(self.surface.nurbs()))
-            .as_ref()?;
         let side = self.sides.get(self.primary)?;
-        let curve = SideCurve {
-            encloser,
-            surface: self.surface.nurbs(),
-            a: side.uv(0.0),
-            b: side.uv(1.0),
+        let (lo, hi) = if let Some(span_index) = self.surface.span_index() {
+            let a = side.uv(0.0);
+            let b = side.uv(1.0);
+            span_index.enclose_subbox((a[0], b[0]), (a[1], b[1]))?
+        } else {
+            let encloser = self
+                .encloser
+                .get_or_init(|| FaceEncloser::new(self.surface.nurbs()))
+                .as_ref()?;
+            let curve = SideCurve {
+                encloser,
+                surface: self.surface.nurbs(),
+                a: side.uv(0.0),
+                b: side.uv(1.0),
+            };
+            curve.enclose(0.0, 1.0)?
         };
-        let (lo, hi) = curve.enclose(0.0, 1.0)?;
         let pad = self.band();
         let mut out = ([0.0; 3], [0.0; 3]);
         for k in 0..3 {
@@ -5781,6 +5787,9 @@ pub(super) fn run_is_edge(curve: &EdgeCurve, points: &[[f64; 3]]) -> RunGrade {
     let exact = band * 1.0e-3;
     let mut grade = RunGrade::Exact;
     for p in points {
+        if !curve.may_reach(*p) {
+            return RunGrade::Off;
+        }
         let gap = curve.project(*p).gap;
         if gap > band {
             return RunGrade::Off;

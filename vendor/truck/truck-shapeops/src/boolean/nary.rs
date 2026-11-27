@@ -3456,6 +3456,113 @@ pub(crate) fn face_local_patch(
     carrier_bspline::RationalPatch::new(points, vec![1.0; 4], 1, 1)
 }
 
+/// Unified face-parameter evaluator for both single-span [`carrier_bspline::RationalPatch`]
+/// faces and Layer-1 multi-span [`super::carrier_spline::SpanIndex`] carriers (M3a/M3b).
+pub(crate) enum FacePatchEval {
+    /// Legacy single-span `[0, 1]^2` rational Bézier patch (bit-identical path).
+    Single(carrier_bspline::RationalPatch),
+    /// Multi-span clamped rational B-spline carrier backed by the leaf's cached `SpanIndex`.
+    MultiSpan(std::sync::Arc<super::carrier_spline::SpanIndex>),
+}
+
+impl FacePatchEval {
+    /// Evaluates the face surface at global parameter `(u, v)`.
+    pub(crate) fn eval(&self, u: f64, v: f64) -> Result<[f64; 3], Cause> {
+        match self {
+            Self::Single(patch) => patch.eval(u, v),
+            Self::MultiSpan(index) => {
+                if !u.is_finite() || !v.is_finite() {
+                    return Err(face_local_cause(
+                        RefusalKind::ChartExhausted,
+                        Backing::Disproven,
+                        "non-finite parameter for multi-span face evaluation",
+                    ));
+                }
+                let p = index.eval_subs(u, v);
+                if p.x.is_finite() && p.y.is_finite() && p.z.is_finite() {
+                    Ok([p.x, p.y, p.z])
+                } else {
+                    Err(face_local_cause(
+                        RefusalKind::ChartExhausted,
+                        Backing::Inconclusive,
+                        "multi-span face evaluation produced non-finite coordinates",
+                    ))
+                }
+            }
+        }
+    }
+
+    /// Evaluates `(point, du, dv)` at global parameter `(u, v)`.
+    pub(crate) fn jet(&self, u: f64, v: f64) -> Result<([f64; 3], [f64; 3], [f64; 3]), Cause> {
+        match self {
+            Self::Single(patch) => patch.jet(u, v),
+            Self::MultiSpan(index) => {
+                if !u.is_finite() || !v.is_finite() {
+                    return Err(face_local_cause(
+                        RefusalKind::ChartExhausted,
+                        Backing::Disproven,
+                        "non-finite parameter for multi-span face jet",
+                    ));
+                }
+                let (p, du, dv) = index.eval_ders1(u, v);
+                let out = ([p.x, p.y, p.z], [du.x, du.y, du.z], [dv.x, dv.y, dv.z]);
+                if out
+                    .0
+                    .iter()
+                    .chain(out.1.iter())
+                    .chain(out.2.iter())
+                    .all(|x| x.is_finite())
+                {
+                    Ok(out)
+                } else {
+                    Err(face_local_cause(
+                        RefusalKind::ChartExhausted,
+                        Backing::Inconclusive,
+                        "multi-span face jet produced non-finite derivatives",
+                    ))
+                }
+            }
+        }
+    }
+
+    /// Certified outward-rounded 3D AABB enclosure over `[u0, u1] x [v0, v1]`.
+    pub(crate) fn enclose(
+        &self,
+        u0: f64,
+        u1: f64,
+        v0: f64,
+        v1: f64,
+    ) -> Result<[[f64; 3]; 2], Cause> {
+        match self {
+            Self::Single(patch) => patch.enclose(u0, u1, v0, v1),
+            Self::MultiSpan(index) => {
+                let (lo, hi) = index.enclose_subbox((u0, u1), (v0, v1)).ok_or_else(|| {
+                    face_local_cause(
+                        RefusalKind::ChartExhausted,
+                        Backing::Inconclusive,
+                        "multi-span face subbox enclosure unavailable",
+                    )
+                })?;
+                Ok([lo, hi])
+            }
+        }
+    }
+}
+
+/// Returns a [`FacePatchEval`] for `face` on `leaf`: delegates multi-span nets
+/// to the leaf boundary's cached [`super::carrier_spline::SpanIndex`] and keeps
+/// single-span faces on [`face_local_patch`].
+pub(crate) fn face_patch_eval(leaf: &LeafSolid, face: FaceRef) -> Result<FacePatchEval, Cause> {
+    if let Some(Some(index)) = leaf
+        .boundary()
+        .face_span_indices()
+        .get(face.face() as usize)
+    {
+        return Ok(FacePatchEval::MultiSpan(std::sync::Arc::clone(index)));
+    }
+    face_local_patch(leaf, face).map(FacePatchEval::Single)
+}
+
 /// Whether one leaf face carries the given authored carrier class.
 fn face_has_class(leaf: &LeafSolid, face: FaceRef, class: CarrierClass) -> bool {
     leaf.boundary()
@@ -3485,6 +3592,13 @@ struct MixedLeafBSplineCarrier;
 
 impl Carrier for MixedLeafBSplineCarrier {
     fn eval(&self, leaf: &LeafSolid, face: FaceRef, param: FaceParam) -> Result<[f64; 3], Cause> {
+        if let Some(Some(index)) = leaf
+            .boundary()
+            .face_span_indices()
+            .get(face.face() as usize)
+        {
+            return FacePatchEval::MultiSpan(std::sync::Arc::clone(index)).eval(param[0], param[1]);
+        }
         if face_has_class(leaf, face, CarrierClass::Spline) {
             return BSPLINE_CARRIER.eval(leaf, face, param);
         }
@@ -3492,6 +3606,15 @@ impl Carrier for MixedLeafBSplineCarrier {
     }
 
     fn jet(&self, leaf: &LeafSolid, face: FaceRef, param: FaceParam) -> Result<CarrierJet, Cause> {
+        if let Some(Some(index)) = leaf
+            .boundary()
+            .face_span_indices()
+            .get(face.face() as usize)
+        {
+            let (point, du, dv) =
+                FacePatchEval::MultiSpan(std::sync::Arc::clone(index)).jet(param[0], param[1])?;
+            return Ok(CarrierJet::new(point, du, dv));
+        }
         if face_has_class(leaf, face, CarrierClass::Spline) {
             return BSPLINE_CARRIER.jet(leaf, face, param);
         }
@@ -3505,6 +3628,18 @@ impl Carrier for MixedLeafBSplineCarrier {
         face: FaceRef,
         domain: [FaceParam; 2],
     ) -> Result<[[f64; 3]; 2], Cause> {
+        if let Some(Some(index)) = leaf
+            .boundary()
+            .face_span_indices()
+            .get(face.face() as usize)
+        {
+            return FacePatchEval::MultiSpan(std::sync::Arc::clone(index)).enclose(
+                domain[0][0],
+                domain[1][0],
+                domain[0][1],
+                domain[1][1],
+            );
+        }
         if face_has_class(leaf, face, CarrierClass::Spline) {
             return BSPLINE_CARRIER.enclose(leaf, face, domain);
         }

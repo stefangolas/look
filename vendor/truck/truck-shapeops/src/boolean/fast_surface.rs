@@ -316,6 +316,19 @@ impl FastSurface {
         )
     }
 
+    /// Underlying multi-span `SpanIndex` when this surface uses
+    /// [`SurfaceKind::MultiSpanBezier`].
+    #[inline]
+    pub(super) fn span_index(&self) -> Option<&Arc<SpanIndex>> {
+        match &self.kind {
+            SurfaceKind::MultiSpanBezier { index } => Some(index),
+            SurfaceKind::Planar { .. }
+            | SurfaceKind::Bilinear { .. }
+            | SurfaceKind::Bezier { .. }
+            | SurfaceKind::General => None,
+        }
+    }
+
     /// True when every control point of this surface (with positive weights)
     /// lies strictly on one side of the plane `(origin, unit_normal)` by more
     /// than `margin`. By the convex-hull property of rational B-splines with

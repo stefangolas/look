@@ -1472,7 +1472,7 @@ pub fn float_cover(
                                         incident.join("; ")
                                     )
                                 });
-                            if let Some(point) = face_local_patch(leaf_solid, reference)
+                            if let Some(point) = face_patch_eval(leaf_solid, reference)
                                 .ok()
                                 .and_then(|patch| patch.eval(uv[0], uv[1]).ok())
                             {
@@ -1482,7 +1482,7 @@ pub fn float_cover(
                         }
                     }
                     let mut mark = std::time::Instant::now();
-                    let patch = face_local_patch(leaf_solid, reference).ok();
+                    let patch = face_patch_eval(leaf_solid, reference).ok();
                     out_res.part_ns[0] = mark.elapsed().as_nanos();
                     mark = std::time::Instant::now();
                     let bits_to_vertex = patch

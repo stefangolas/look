@@ -330,19 +330,46 @@ pub(super) fn authored_loop_uv_uncached(
         return None;
     }
     let surface = face_surface(leaf, reference).ok()?.surface;
+    let mut cand_pts: Vec<Point3> = Vec::with_capacity(candidates.len());
+    let mut exact_in_order = true;
+    for (idx, uv) in candidates.iter().enumerate() {
+        let point = surface.subs(uv[0], uv[1]);
+        cand_pts.push(point);
+        if exact_in_order {
+            let Some(&vi) = loop_.get(idx) else {
+                exact_in_order = false;
+                continue;
+            };
+            let authored = leaf.boundary().vertices().get(vi)?;
+            let target = Point3::new(authored[0], authored[1], authored[2]);
+            let gap = ((point.x - target.x).powi(2)
+                + (point.y - target.y).powi(2)
+                + (point.z - target.z).powi(2))
+            .sqrt();
+            let scale = 1.0_f64
+                .max(target.x.abs())
+                .max(target.y.abs())
+                .max(target.z.abs());
+            if gap > 1.0e-9 * scale {
+                exact_in_order = false;
+            }
+        }
+    }
+    if exact_in_order {
+        return Some(candidates);
+    }
     let mut used = vec![false; candidates.len()];
     let mut out = Vec::with_capacity(loop_.len());
     for &vertex in loop_ {
         let authored = leaf.boundary().vertices().get(vertex)?;
         let target = Point3::new(authored[0], authored[1], authored[2]);
         let mut best: Option<(f64, usize, [f64; 2])> = None;
-        for (index, uv) in candidates.iter().enumerate() {
+        for (index, (uv, &point)) in candidates.iter().zip(cand_pts.iter()).enumerate() {
             // @allow(R2-semantic-default): index comes from candidates.iter().enumerate(), so the read is always present
             if used.get(index).copied().unwrap_or(true) {
                 // @allow(R2-semantic-default): index comes from candidates.iter().enumerate(), so the read is always present
                 continue;
             }
-            let point = surface.subs(uv[0], uv[1]);
             let gap = ((point.x - target.x).powi(2)
                 + (point.y - target.y).powi(2)
                 + (point.z - target.z).powi(2))

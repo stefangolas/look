@@ -41,10 +41,10 @@ use truck_shapeops::boolean::{
 };
 
 use super::{
-    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_balanced, earclip_checked, orient_outward,
-    prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
-    reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
-    refuse,
+    earclip_balanced, earclip_checked, orient_outward,
+    prism::{profile_ring, reconcile_sections, ProfileRing, ReconciledRing},
+    reconcile::{apply_reconciliation_shifts, loft_refuse, reconcile_refuse, LoftRefusal, Ring},
+    refuse, AuthoredK, EdgeGeom, LeafBuilt, P3,
 };
 
 /// One authored 1-D carrier span in homogeneous form: the Euclidean control
@@ -507,6 +507,141 @@ fn band_net(u_segment: &SegmentNet, v_segment: &SegmentNet) -> Option<RationalNe
     )
 }
 
+/// Builds ONE exact multi-span rational control net over `[0, 1]^2` for an open
+/// `G¹`-smooth strip `sub_run` (`len >= 2`) of consecutive ring segments in one
+/// loft band (M3a).
+///
+/// The merged `u`-knot vector places `degree`-multiplicity interior knots at
+/// cumulative chord-length fractions `0 = t_0 < t_1 < ... < t_r = 1`, giving
+/// 0-ULP geometric preservation of every span's rational ruled Bézier patch
+/// while keeping parametric speed `|∂S/∂u|` smooth across skewed knots and
+/// eliminating all `r - 1` interior virtual seam edges/vertices upstream in R1.
+/// Returns `None` if any span lacks a net, elevates degenerately, or has
+/// mismatched rational join weights across `u` vs `v` (caller falls back
+/// cleanly to single-span emission).
+fn band_multispan_net(
+    ga: &Ring,
+    gc: &Ring,
+    sub_run: &[usize],
+    chord_lens: &[f64],
+) -> Option<RationalNet> {
+    let r = sub_run.len();
+    if r < 2 || chord_lens.len() != r {
+        return None;
+    }
+    let mut u_curves = Vec::with_capacity(r);
+    let mut v_curves = Vec::with_capacity(r);
+    let mut degree = 1usize;
+    for &i in sub_run {
+        let uc = ga.segments.get(i)?.curve()?;
+        let vc = gc.segments.get(i)?.curve()?;
+        degree = degree.max(uc.degree()).max(vc.degree());
+        u_curves.push(uc);
+        v_curves.push(vc);
+    }
+    for k in 0..r {
+        u_curves[k] = u_curves[k].elevated(degree)?;
+        v_curves[k] = v_curves[k].elevated(degree)?;
+    }
+
+    // Verify exact homogeneous join compatibility at every interior seam k -> k+1.
+    // Scaling BOTH u_curves[k+1] and v_curves[k+1] by the same positive scalar
+    // preserves the rational ruled surface H(u,v) = (1-v)H_a(u) + v H_c(u) exactly.
+    for k in 1..r {
+        let u_prev_p = u_curves[k - 1].controls[degree];
+        let u_cur_p = u_curves[k].controls[0];
+        let v_prev_p = v_curves[k - 1].controls[degree];
+        let v_cur_p = v_curves[k].controls[0];
+        let u_scale = 1.0
+            + u_prev_p[0]
+                .abs()
+                .max(u_prev_p[1].abs())
+                .max(u_prev_p[2].abs());
+        let v_scale = 1.0
+            + v_prev_p[0]
+                .abs()
+                .max(v_prev_p[1].abs())
+                .max(v_prev_p[2].abs());
+        if norm(sub(u_prev_p, u_cur_p)) > 1.0e-9 * u_scale
+            || norm(sub(v_prev_p, v_cur_p)) > 1.0e-9 * v_scale
+        {
+            return None;
+        }
+        let wu_ratio = u_curves[k - 1].weights[degree] / u_curves[k].weights[0];
+        let wv_ratio = v_curves[k - 1].weights[degree] / v_curves[k].weights[0];
+        if !(wu_ratio.is_finite() && wu_ratio > 0.0 && wv_ratio.is_finite() && wv_ratio > 0.0) {
+            return None;
+        }
+        if (wu_ratio - wv_ratio).abs() > 1.0e-10 * wu_ratio.max(wv_ratio) {
+            return None;
+        }
+        if (wu_ratio - 1.0).abs() > 1.0e-12 {
+            for w in &mut u_curves[k].weights {
+                *w *= wu_ratio;
+            }
+            for w in &mut v_curves[k].weights {
+                *w *= wu_ratio;
+            }
+        }
+    }
+
+    let total_u: f64 = chord_lens.iter().sum();
+    if !(total_u > 0.0 && total_u.is_finite()) {
+        return None;
+    }
+    let mut breaks = Vec::with_capacity(r + 1);
+    breaks.push(0.0_f64);
+    let mut acc = 0.0_f64;
+    for &du in &chord_lens[..r - 1] {
+        acc += du;
+        let t = (acc / total_u).clamp(0.0, 1.0);
+        if !(t > *breaks.last()? && t < 1.0) {
+            return None;
+        }
+        breaks.push(t);
+    }
+    breaks.push(1.0_f64);
+
+    let cu = r * degree + 1;
+    let mut knots_u = Vec::with_capacity(cu + degree + 1);
+    knots_u.extend(std::iter::repeat_n(0.0_f64, degree + 1));
+    for &t in &breaks[1..r] {
+        knots_u.extend(std::iter::repeat_n(t, degree));
+    }
+    knots_u.extend(std::iter::repeat_n(1.0_f64, degree + 1));
+
+    let mut points = Vec::with_capacity(cu * 2);
+    let mut weights = Vec::with_capacity(cu * 2);
+    // Row j = 0 (v = 0): station `a`
+    for k in 0..r {
+        let start_i = if k == 0 { 0 } else { 1 };
+        for i in start_i..=degree {
+            points.push(u_curves[k].controls[i]);
+            weights.push(u_curves[k].weights[i]);
+        }
+    }
+    // Row j = 1 (v = 1): station `c`
+    for k in 0..r {
+        let start_i = if k == 0 { 0 } else { 1 };
+        for i in start_i..=degree {
+            points.push(v_curves[k].controls[i]);
+            weights.push(v_curves[k].weights[i]);
+        }
+    }
+
+    // Outer loop UV: bottom natural boundary (v = 0, u = t_0..t_r) then top
+    // natural boundary (v = 1, u = t_r..t_0). Exact natural boundary restriction (§5).
+    let mut loop_uv = Vec::with_capacity(2 * r + 2);
+    for &t in &breaks {
+        loop_uv.push([t, 0.0]);
+    }
+    for &t in breaks.iter().rev() {
+        loop_uv.push([t, 1.0]);
+    }
+
+    RationalNet::from_parts(degree, 1, knots_u, line_knots(), points, weights, loop_uv)
+}
+
 /// The relative projected-area floor that makes a station's winding sign
 /// decidable (RZ-35).
 ///
@@ -704,6 +839,7 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<
         .collect();
 
     let bands = if closed { n } else { n - 1 };
+    let native_multispan = std::env::var_os("LOOK_NO_MULTISPAN_CARRIERS").is_none();
     let mut next_carrier_id: u32 = 0;
     for b in 0..bands {
         let a = &vertex_rings[b];
@@ -735,8 +871,9 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<
             })
             .collect();
         let mut carrier_tags: Vec<Option<(u32, CarrierProjection)>> = vec![None; m];
+        let mut emitted = vec![false; m];
         // Find a start index at a strip boundary (or 0 if the entire ring is
-        // one periodic strip, leaving the single wrap seam m-1 -> 0 unmerged).
+        // one periodic strip).
         let start = (0..m)
             .find(|&i| strip_keys[i] != strip_keys[(i + m - 1) % m])
             .unwrap_or(0);
@@ -759,35 +896,93 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<
                 }
             }
             if run.len() >= 2 {
-                let cid = next_carrier_id;
-                next_carrier_id += 1;
-                let mut height_sum = 0.0_f64;
-                let mut chord_lens = Vec::with_capacity(run.len());
-                for &i in &run {
-                    let j = (i + 1) % m;
-                    let du =
-                        0.5 * (norm(sub(ga.pts[j], ga.pts[i])) + norm(sub(gc.pts[j], gc.pts[i])));
-                    let dv =
-                        0.5 * (norm(sub(gc.pts[i], ga.pts[i])) + norm(sub(gc.pts[j], ga.pts[j])));
-                    chord_lens.push(du.max(1.0e-6));
-                    height_sum += dv;
-                }
-                let band_h = (height_sum / run.len() as f64).max(1.0e-6);
-                let mut u_acc = 0.0_f64;
-                for (&i, &du) in run.iter().zip(chord_lens.iter()) {
-                    let u_next = u_acc + du;
-                    carrier_tags[i] = Some((
-                        cid,
-                        CarrierProjection::SpanUv {
-                            lo: [u_acc, 0.0],
-                            hi: [u_next, band_h],
-                        },
-                    ));
-                    u_acc = u_next;
+                // Split a full closed periodic smooth ring (`run.len() == m`) into
+                // two open halves so every emitted M3a Rank-0 face has distinct
+                // start/end vertices (no self-seam slit; Rank-1 quotient is M4).
+                let sub_runs: Vec<&[usize]> = if native_multispan && run.len() == m {
+                    let half = m / 2;
+                    vec![&run[..half], &run[half..]]
+                } else {
+                    vec![&run[..]]
+                };
+                for sub_run in sub_runs {
+                    if sub_run.len() < 2 {
+                        continue;
+                    }
+                    let cid = next_carrier_id;
+                    next_carrier_id += 1;
+                    let mut height_sum = 0.0_f64;
+                    let mut chord_lens = Vec::with_capacity(sub_run.len());
+                    for &i in sub_run {
+                        let j = (i + 1) % m;
+                        let du = 0.5
+                            * (norm(sub(ga.pts[j], ga.pts[i])) + norm(sub(gc.pts[j], gc.pts[i])));
+                        let dv = 0.5
+                            * (norm(sub(gc.pts[i], ga.pts[i])) + norm(sub(gc.pts[j], ga.pts[j])));
+                        chord_lens.push(du.max(1.0e-6));
+                        height_sum += dv;
+                    }
+                    let band_h = (height_sum / sub_run.len() as f64).max(1.0e-6);
+                    if native_multispan {
+                        if let Some(ms_net) = band_multispan_net(ga, gc, sub_run, &chord_lens) {
+                            let r = sub_run.len();
+                            let end_v = (sub_run[r - 1] + 1) % m;
+                            let mut verts = Vec::with_capacity(2 * r + 2);
+                            let mut geoms = Vec::with_capacity(2 * r + 2);
+                            for &i in sub_run {
+                                verts.push(a[i]);
+                                let j = (i + 1) % m;
+                                geoms.push(if j == 0 { wrap_a } else { ga.geoms[i] });
+                            }
+                            verts.push(a[end_v]);
+                            geoms.push(EdgeGeom::Line);
+                            verts.push(c[end_v]);
+                            for &i in sub_run.iter().rev() {
+                                let j = (i + 1) % m;
+                                geoms.push(if j == 0 { wrap_c } else { gc.geoms[i] });
+                                verts.push(c[i]);
+                            }
+                            geoms.push(EdgeGeom::Line);
+                            let total_u: f64 = chord_lens.iter().sum();
+                            let tag = Some((
+                                cid,
+                                CarrierProjection::SpanUv {
+                                    lo: [0.0, 0.0],
+                                    hi: [total_u.max(1.0e-6), band_h],
+                                },
+                            ));
+                            truck_shapeops::boolean::witness::event("m3", "carriers_emitted");
+                            truck_shapeops::boolean::witness::event_by(
+                                "m3",
+                                "natural_boundary_edges",
+                                verts.len() as u64,
+                            );
+                            k.face_with_net_and_carrier(&verts, &geoms, Some(ms_net), tag);
+                            for &i in sub_run {
+                                emitted[i] = true;
+                            }
+                            continue;
+                        }
+                    }
+                    let mut u_acc = 0.0_f64;
+                    for (&i, &du) in sub_run.iter().zip(chord_lens.iter()) {
+                        let u_next = u_acc + du;
+                        carrier_tags[i] = Some((
+                            cid,
+                            CarrierProjection::SpanUv {
+                                lo: [u_acc, 0.0],
+                                hi: [u_next, band_h],
+                            },
+                        ));
+                        u_acc = u_next;
+                    }
                 }
             }
         }
         for (i, net) in band_nets.into_iter().enumerate() {
+            if emitted[i] {
+                continue;
+            }
             let j = (i + 1) % m;
             let gai = if j == 0 { wrap_a } else { ga.geoms[i] };
             let gci = if j == 0 { wrap_c } else { gc.geoms[i] };
@@ -1297,7 +1492,11 @@ fn chart_quality(net: &RationalNet, e1: P3, e2: P3) -> f64 {
     // The chart's worst conditioning: the smallest |S_u x S_v| / |S_u||S_v|
     // over the samples, negative when the Jacobian changes sign (a fold).
     // Newton on a chart near 0 stalls (chassis cap 6:74: 1e-4 at the stall).
-    if pos && neg { -1.0 } else { min_sine }
+    if pos && neg {
+        -1.0
+    } else {
+        min_sine
+    }
 }
 
 /// The smallest chart-angle sine a cap ear's chart may reach before the cap
@@ -1933,7 +2132,7 @@ mod tests {
     use std::path::PathBuf;
     use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
     use truck_shapeops::boolean::contact::nary_contact;
-    use truck_shapeops::boolean::trace_census::{EndpointClass, census};
+    use truck_shapeops::boolean::trace_census::{census, EndpointClass};
 
     fn placement() -> Placement {
         let value = serde_json::json!({
@@ -2217,7 +2416,8 @@ mod tests {
         let derived = [1.0, 0.0, 0.0];
 
         let line = vec![ProfileEdge::Line { a, b }];
-        let (nets, carriers) = segment_nets(&line, &[a, derived, b], &[EdgeGeom::Line; 3], false);
+        let (nets, carriers, _) =
+            segment_nets(&line, &[a, derived, b], &[EdgeGeom::Line; 3], false);
         assert!(matches!(nets[0], SegmentNet::Missing));
         assert!(matches!(nets[1], SegmentNet::Missing));
         assert!(matches!(nets[2], SegmentNet::Line(_)), "authored chord");
@@ -2235,7 +2435,7 @@ mod tests {
             points: vec![a, b],
             net: Some(net),
         }];
-        let (nets, _) = segment_nets(&spline, &[a, derived, b], &[EdgeGeom::Spline; 3], false);
+        let (nets, _, _) = segment_nets(&spline, &[a, derived, b], &[EdgeGeom::Spline; 3], false);
         assert!(
             matches!(nets[0], SegmentNet::Missing) && matches!(nets[1], SegmentNet::Missing),
             "a derived point inside a recorded spline span is never re-parameterized"
@@ -2770,8 +2970,8 @@ mod tests {
         leaf: &truck_shapeops::boolean::nary::LeafSolid,
         chord_faces: &[usize],
     ) -> (f64, f64) {
-        use truck_shapeops::boolean::nary::CarrierClass;
         use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
+        use truck_shapeops::boolean::nary::CarrierClass;
         let faces = leaf.boundary().faces();
         let vertices = leaf.boundary().vertices();
         let mut max_deviation = 0.0f64;
@@ -3357,15 +3557,15 @@ mod tests {
         use truck_shapeops::boolean::arrangement::exclusion::ResidueCause;
         use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
         use truck_shapeops::boolean::cert_check::{
-            ArrangementStage, check_face_arrangement, check_merged_face_arrangement,
+            check_face_arrangement, check_merged_face_arrangement, ArrangementStage,
         };
         use truck_shapeops::boolean::nary::{
-            CertifiedTraceChain, Contacts, ExhaustivenessTier, FaceIncidencePair, FaceRef,
-            realize_nary_from_contacts,
+            realize_nary_from_contacts, CertifiedTraceChain, Contacts, ExhaustivenessTier,
+            FaceIncidencePair, FaceRef,
         };
         use truck_shapeops::face_arrangement::{
-            LADDER_BUDGETS, REAL_PAIR_SUBDIVISIONS, census_real_pair, ladder_real_pair,
-            merge_pair_arrangements, resolve_pair_arrangement,
+            census_real_pair, ladder_real_pair, merge_pair_arrangements, resolve_pair_arrangement,
+            LADDER_BUDGETS, REAL_PAIR_SUBDIVISIONS,
         };
 
         let skin = corpus_part("mono_skin.json").solid;
@@ -3677,12 +3877,10 @@ mod tests {
             "L3: the merged cover carries regular leaves"
         );
         assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
-        assert!(
-            cover
-                .excluded()
-                .iter()
-                .any(|cell| cell.witness().detail().contains("excised hole"))
-        );
+        assert!(cover
+            .excluded()
+            .iter()
+            .any(|cell| cell.witness().detail().contains("excised hole")));
         assert!(
             cover.excluded().iter().all(|cell| cell.grade().is_some()),
             "G-1: every p0 excised hole carries its graded resolution"

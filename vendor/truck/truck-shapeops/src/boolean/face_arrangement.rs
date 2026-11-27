@@ -877,7 +877,7 @@ pub fn lift_regular_leaves(
     let Some(leaf) = leaves.get(left.leaf()) else {
         return Vec::new();
     };
-    let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, left) else {
+    let Ok(patch) = crate::boolean::nary::face_patch_eval(leaf, left) else {
         return Vec::new();
     };
     let edge_map = dcel_edge_map(&certificate.dcel);
@@ -1059,7 +1059,7 @@ pub fn lift_float_leaves(
     certified_runs: &[usize],
     joined_runs: &[usize],
 ) -> Vec<RegularLeaf> {
-    let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, face) else {
+    let Ok(patch) = crate::boolean::nary::face_patch_eval(leaf, face) else {
         return Vec::new();
     };
     let lifted_vertices: Vec<Option<[f64; 3]>> = certificate
@@ -1320,7 +1320,7 @@ pub fn lift_graded_band(
     let Some(leaf) = leaves.get(left.leaf()) else {
         return Vec::new();
     };
-    let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, left) else {
+    let Ok(patch) = crate::boolean::nary::face_patch_eval(leaf, left) else {
         return Vec::new();
     };
     let total_area: f64 = certificate
@@ -1515,7 +1515,7 @@ fn is_certified_face(certificate: &FaceArrangementCertificate, index: usize) -> 
 /// The regular chart of one clipped face: the owning patch's jet at the face
 /// seed, the non-singular transverse projection, and the finite cell box.
 fn clip_chart(
-    patch: &crate::boolean::nary::carrier_bspline::RationalPatch,
+    patch: &crate::boolean::nary::FacePatchEval,
     seed: Point2,
     vertices: &[[f64; 3]],
 ) -> Option<RegularChart> {

@@ -390,6 +390,7 @@ fn nary_assemble_inner(
     let mut provenance: Vec<FaceProvenance> = Vec::new();
     let mut face_flips: Vec<bool> = Vec::new();
     let mut trace_edges: rustc_hash::FxHashSet<(usize, usize)> = Default::default();
+    let mut cut_edges: rustc_hash::FxHashSet<(usize, usize)> = Default::default();
 
     let clean_loop = |mut mapped: Vec<usize>, flip: bool| -> Vec<usize> {
         if flip {
@@ -575,13 +576,21 @@ fn nary_assemble_inner(
             for lp in geometry.loops() {
                 let n = lp.len();
                 for k in 0..n {
-                    if sources.get(seg_idx) == Some(&CellSegmentSource::Trace) {
+                    let src = sources.get(seg_idx);
+                    if src == Some(&CellSegmentSource::Trace)
+                        || src == Some(&CellSegmentSource::Cut)
+                    {
                         if let (Some(ga), Some(gb)) = (
                             local_to_global.get(lp[k]).copied().flatten(),
                             local_to_global.get(lp[(k + 1) % n]).copied().flatten(),
                         ) {
                             if ga != gb {
-                                trace_edges.insert((ga.min(gb), ga.max(gb)));
+                                let edge = (ga.min(gb), ga.max(gb));
+                                if src == Some(&CellSegmentSource::Trace) {
+                                    trace_edges.insert(edge);
+                                } else {
+                                    cut_edges.insert(edge);
+                                }
                             }
                         }
                     }
@@ -954,6 +963,7 @@ fn nary_assemble_inner(
             &provenance,
             &face_flips,
             &trace_edges,
+            &cut_edges,
         )
         .unwrap_or((boundary, provenance));
         super::witness::stage_time("R6.seam_quotient", sq_started, "");
@@ -1340,6 +1350,7 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
         &boundary,
         &provenance,
         &face_flips,
+        &empty_traces,
         &empty_traces,
     )
     .unwrap_or((boundary, provenance));

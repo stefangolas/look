@@ -1520,17 +1520,48 @@ fn corrected_loop_uv(
     if candidates.len() != loop_.len() {
         return None;
     }
+    // Evaluate each candidate UV once (O(V) instead of O(V^2) surface evals).
+    let mut cand_pts: Vec<Option<Point3>> = Vec::with_capacity(candidates.len());
+    let mut exact_in_order = true;
+    for (idx, uv) in candidates.iter().enumerate() {
+        let pt = surface_point(surface, *uv);
+        cand_pts.push(pt);
+        if exact_in_order {
+            let Some(p) = pt else {
+                exact_in_order = false;
+                continue;
+            };
+            let Some(&vi) = loop_.get(idx) else {
+                exact_in_order = false;
+                continue;
+            };
+            let Some(v) = leaf.boundary().vertices().get(vi) else {
+                return None;
+            };
+            let target = Point3::new(v[0], v[1], v[2]);
+            let scale = 1.0_f64
+                .max(target.x.abs())
+                .max(target.y.abs())
+                .max(target.z.abs());
+            if distance(p, target) > 1.0e-9 * scale {
+                exact_in_order = false;
+            }
+        }
+    }
+    if exact_in_order {
+        return Some(candidates.to_vec());
+    }
     let mut used = vec![false; candidates.len()];
     let mut out = Vec::with_capacity(loop_.len());
     for &vertex_index in loop_ {
         let vertex = leaf.boundary().vertices().get(vertex_index)?;
         let target = Point3::new(vertex[0], vertex[1], vertex[2]);
         let mut best: Option<(f64, usize, [f64; 2])> = None;
-        for (index, uv) in candidates.iter().enumerate() {
+        for (index, (uv, pt)) in candidates.iter().zip(cand_pts.iter()).enumerate() {
             if used[index] {
                 continue;
             }
-            let Some(point) = surface_point(surface, *uv) else {
+            let Some(point) = *pt else {
                 continue;
             };
             let gap = distance(point, target);
@@ -1901,11 +1932,36 @@ pub fn trace_operands(
             continue;
         };
         let canonical = (leaf, canonical_face);
-        let Some(surface) = data.get(&canonical).and_then(|face| face.surface.as_ref()) else {
+        let Some(face_data) = data.get(&canonical) else {
             crate::boolean::witness::event("trace", "edge_geometry_no_surface"); // @witness(trace.edge_geometry_no_surface)
             continue;
         };
-        let Some((from, to)) = edge_uv(&leaves[leaf], canonical_face, surface, lo, hi) else {
+        let Some(surface) = face_data.surface.as_ref() else {
+            crate::boolean::witness::event("trace", "edge_geometry_no_surface"); // @witness(trace.edge_geometry_no_surface)
+            continue;
+        };
+        let cached_edge_uv = if !face_data.loop_vertices.is_empty()
+            && face_data.loop_vertices.len() == face_data.loop_uv.len()
+        {
+            let count = face_data.loop_vertices.len();
+            let mut found = None;
+            for idx in 0..count {
+                let a = face_data.loop_vertices[idx];
+                let b = face_data.loop_vertices[(idx + 1) % count];
+                if (a == lo && b == hi) || (a == hi && b == lo) {
+                    let from = face_data.loop_uv[idx];
+                    let to = face_data.loop_uv[(idx + 1) % count];
+                    found = Some(if a == lo { (from, to) } else { (to, from) });
+                    break;
+                }
+            }
+            found
+        } else {
+            None
+        };
+        let Some((from, to)) =
+            cached_edge_uv.or_else(|| edge_uv(&leaves[leaf], canonical_face, surface, lo, hi))
+        else {
             crate::boolean::witness::event("trace", "edge_geometry_uv_missing"); // @witness(trace.edge_geometry_uv_missing)
             continue;
         };

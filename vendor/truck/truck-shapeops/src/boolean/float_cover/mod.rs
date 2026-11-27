@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::float_march::{march_intersection, MarchOutcome, MarchStop};
 use super::nary::{
-    face_local_patch, CellSegment, CellSegmentSource, CertifiedTraceChain, ChainCell,
-    FacePairContact, FaceRef, IntersectionCover, LeafSolid, PairOutcome, RegularLeaf, TraceFailure,
-    CARRIER_LINK,
+    face_local_patch, face_patch_eval, CellSegment, CellSegmentSource, CertifiedTraceChain,
+    ChainCell, FacePairContact, FaceRef, IntersectionCover, LeafSolid, PairOutcome, RegularLeaf,
+    TraceFailure, CARRIER_LINK,
 };
 use super::nassemble::{
     local_vertex_identity, shared_arc_identity, shared_seed_identity, LOCAL_ID_BASE,

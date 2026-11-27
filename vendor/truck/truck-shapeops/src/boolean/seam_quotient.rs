@@ -55,6 +55,7 @@ pub(crate) fn apply_seam_quotient(
     provenance: &[FaceProvenance],
     face_flips: &[bool],
     trace_edges: &FxHashSet<(usize, usize)>,
+    cut_edges: &FxHashSet<(usize, usize)>,
 ) -> Option<(LeafBoundary, Vec<FaceProvenance>)> {
     if std::env::var_os("LOOK_NO_SEAM_QUOTIENT").is_some() {
         return None;
@@ -65,6 +66,7 @@ pub(crate) fn apply_seam_quotient(
 
     // Group assembled faces by `(source_leaf, carrier_id, flip)`.
     let mut groups: BTreeMap<(usize, CarrierId, bool), Vec<usize>> = BTreeMap::new();
+    let mut needs_uv_attach: Vec<usize> = Vec::new();
     for (fi, (prov, &flip)) in provenance.iter().zip(face_flips.iter()).enumerate() {
         let Some(src_leaf) = leaves.get(prov.source_leaf()) else {
             continue;
@@ -72,14 +74,21 @@ pub(crate) fn apply_seam_quotient(
         let Some(src_face) = src_leaf.boundary().faces().get(prov.source_face() as usize) else {
             continue;
         };
-        if let (Some(cid), Some(_dom)) = (src_face.carrier_id(), src_face.span_uv_domain()) {
+        if let (Some(cid), Some(dom)) = (src_face.carrier_id(), src_face.span_uv_domain()) {
             groups
                 .entry((prov.source_leaf(), cid, flip))
                 .or_default()
                 .push(fi);
+            if matches!(dom, CarrierProjection::SpanUv { .. })
+                && boundary.faces()[fi].outer_uv().is_empty()
+                && (boundary.faces()[fi].outer_loop().len() > 4
+                    || !boundary.faces()[fi].holes().is_empty())
+            {
+                needs_uv_attach.push(fi);
+            }
         }
     }
-    if !groups.values().any(|list| list.len() >= 2) {
+    if !groups.values().any(|list| list.len() >= 2) && needs_uv_attach.is_empty() {
         return None;
     }
 
@@ -168,8 +177,11 @@ pub(crate) fn apply_seam_quotient(
             if fi == fj {
                 continue;
             }
-            // Precondition 2: distinct computational spans & never a Trace intersection edge.
-            if provenance[fi].source_face() == provenance[fj].source_face() {
+            // Precondition 2: distinct computational spans OR a DCEL hole-cut bridge
+            // (`CellSegmentSource::Cut`) inside one carrier face, never a Trace edge.
+            if provenance[fi].source_face() == provenance[fj].source_face()
+                && !cut_edges.contains(&(a, b))
+            {
                 continue;
             }
             if trace_edges.contains(&(a, b)) {
@@ -248,7 +260,53 @@ pub(crate) fn apply_seam_quotient(
         }
     }
 
-    if total_seams_eliminated == 0 {
+    // Attach flat 2D carrier UV polygons to unmerged native multi-span curved
+    // faces (`SpanUv`) so `triangulate_leaf_face` runs certified 2D `spade` CDT
+    // instead of 3D Newell-plane projection (which folds curved C-shaped strips).
+    let mut attached_uvs: FxHashMap<usize, (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>)> =
+        FxHashMap::default();
+    for fi in needs_uv_attach {
+        if replaced[fi] {
+            continue;
+        }
+        let prov = provenance[fi];
+        let Some(src_leaf) = leaves.get(prov.source_leaf()) else {
+            continue;
+        };
+        let Some(face_uvs) = recover_group_uvs(
+            src_leaf,
+            prov.source_leaf(),
+            vertices,
+            faces,
+            provenance,
+            &[fi],
+            &uv_samples,
+        ) else {
+            continue;
+        };
+        let Some(outer_uv): Option<Vec<[f64; 2]>> = faces[fi]
+            .outer_loop()
+            .iter()
+            .map(|&v| face_uvs.get(&(fi, v)).copied())
+            .collect()
+        else {
+            continue;
+        };
+        let Some(hole_uvs): Option<Vec<Vec<[f64; 2]>>> = faces[fi]
+            .holes()
+            .iter()
+            .map(|h| h.iter().map(|&v| face_uvs.get(&(fi, v)).copied()).collect())
+            .collect()
+        else {
+            continue;
+        };
+        let area = signed_area_2d(&outer_uv);
+        if area.is_finite() && area.abs() > 1.0e-12 {
+            attached_uvs.insert(fi, (outer_uv, hole_uvs));
+        }
+    }
+
+    if total_seams_eliminated == 0 && attached_uvs.is_empty() {
         return None;
     }
 
@@ -275,14 +333,17 @@ pub(crate) fn apply_seam_quotient(
             }
         } else {
             let result_face = u32::try_from(raw_faces.len()).ok()?;
+            let (outer_uv, hole_uvs) = attached_uvs
+                .remove(&fi)
+                .unwrap_or_else(|| (face.outer_uv().to_vec(), face.hole_uvs().to_vec()));
             raw_faces.push(LeafFaceInput {
                 loop_: face.outer_loop().to_vec(),
                 carriers: face.carriers().to_vec(),
                 holes: face.holes().to_vec(),
                 hole_carriers: face.hole_carriers().to_vec(),
                 net: face.net().cloned(),
-                outer_uv: face.outer_uv().to_vec(),
-                hole_uvs: face.hole_uvs().to_vec(),
+                outer_uv,
+                hole_uvs,
                 carrier_id: face.carrier_id(),
                 span_uv_domain: face.span_uv_domain(),
             });

@@ -194,7 +194,7 @@ pub fn slit_chains(
         let authored = authored_vertex_map(leaf_solid, leaf, &identity_table);
         let canonical =
             canonical_vertices(leaf_solid, reference, &certificate, &arc_records, &authored);
-        let patch = face_local_patch(leaf_solid, reference).ok();
+        let patch = face_patch_eval(leaf_solid, reference).ok();
         let bits_to_vertex = patch
             .as_ref()
             .map(|patch| {
@@ -553,7 +553,7 @@ pub fn slit_dcel_vertices(
         let authored = authored_vertex_map(leaf_solid, leaf, &identity_table);
         let canonical =
             canonical_vertices(leaf_solid, reference, &certificate, &arc_records, &authored);
-        let Ok(patch) = face_local_patch(leaf_solid, reference) else {
+        let Ok(patch) = face_patch_eval(leaf_solid, reference) else {
             // @allow(R2-silent-loss): read-only census; no local patch means no eval
             continue;
         };
@@ -1105,7 +1105,7 @@ pub fn gm4_identity_audit(
             }
         }
 
-        let Ok(patch) = face_local_patch(leaf_solid, reference) else {
+        let Ok(patch) = face_patch_eval(leaf_solid, reference) else {
             continue;
         };
         let mut bits_to_vertex: BTreeMap<[u64; 3], usize> = BTreeMap::new();

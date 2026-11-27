@@ -862,14 +862,14 @@ impl SpanIndex {
             let su = (self.u_breaks[iu], self.u_breaks[iu + 1]);
             let a0 = ulo.max(su.0);
             let a1 = uhi.min(su.1);
-            if a0 > a1 {
+            if a0 > a1 || (ulo < uhi && a0 == a1) {
                 continue;
             }
             for iv in 0..self.nv {
                 let sv = (self.v_breaks[iv], self.v_breaks[iv + 1]);
                 let b0 = vlo.max(sv.0);
                 let b1 = vhi.min(sv.1);
-                if b0 > b1 {
+                if b0 > b1 || (vlo < vhi && b0 == b1) {
                     continue;
                 }
                 let igrid = self.interval_grid(iu, iv)?;
