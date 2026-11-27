@@ -28,6 +28,7 @@ use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3};
 use truck_base::newton::{self, CalcOutput};
 use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter, D2};
 
+use super::fast_surface::{SharedSurface, UvDomain};
 use super::float_cover::{face_surface, face_trim, FaceTrim};
 use super::float_march::{march_intersection, MarchOutcome, MarchPoint, MarchStop};
 use super::nary::{FacePairContact, FaceRef, LeafSolid};
@@ -54,7 +55,7 @@ pub type FaceKey = (usize, u32);
 
 /// Identity of one edge–face point. The undirected edge is named by its two
 /// vertex indices (`lo < hi`) and the other face by its owning leaf/face.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SeedId {
     /// The leaf owning the trim edge.
     pub edge_leaf: usize,
@@ -118,6 +119,26 @@ impl EdgeFaceSeed {
     }
 }
 
+/// Identifier of a single-authority virtual computational seam event
+/// (M3 `SeamEventLedger`, `docs/MULTI_SPAN_SPLINE_CARRIERS_BUILD_SPEC.md` §6.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SeamEventId(pub u64);
+
+/// Decoupled endpoint classification of a traced intersection curve.
+///
+/// Pre-M3, open curves terminate only at [`CurveTerminal::BoundarySeed`];
+/// M3's `SeamEventLedger` plugs in additively via [`CurveTerminal::SeamEvent`]
+/// without changing the curve-tracing pipeline shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CurveTerminal {
+    /// Physical trim-edge × face intersection seed.
+    BoundarySeed(SeedId),
+    /// Internal virtual computational seam event (M3 `SeamEventLedger`).
+    SeamEvent(SeamEventId),
+    /// Closed interior loop (no boundary terminal).
+    ClosedLoop,
+}
+
 /// One traced arc between two seeds (or a closed interior loop).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TraceArc {
@@ -139,6 +160,32 @@ pub struct TraceArc {
     pub stop: &'static str,
     /// The largest Newton residual over the arc.
     pub eta: f64,
+}
+
+impl TraceArc {
+    /// Decoupled start terminal of this curve (`ClosedLoop` for closed curves,
+    /// `BoundarySeed` when `start` is present).
+    pub const fn start_terminal(&self) -> Option<CurveTerminal> {
+        if self.closed {
+            Some(CurveTerminal::ClosedLoop)
+        } else if let Some(seed) = self.start {
+            Some(CurveTerminal::BoundarySeed(seed))
+        } else {
+            None
+        }
+    }
+
+    /// Decoupled end terminal of this curve (`ClosedLoop` for closed curves,
+    /// `BoundarySeed` when `end` is present).
+    pub const fn end_terminal(&self) -> Option<CurveTerminal> {
+        if self.closed {
+            Some(CurveTerminal::ClosedLoop)
+        } else if let Some(seed) = self.end {
+            Some(CurveTerminal::BoundarySeed(seed))
+        } else {
+            None
+        }
+    }
 }
 
 /// The cause of one typed trace residual.
@@ -278,8 +325,6 @@ fn surface_evals() -> u64 {
     SURFACE_EVALS.with(std::cell::Cell::get)
 }
 
-use super::fast_surface::SharedSurface;
-
 /// Whether a surface is a planar parallelogram in its own parameters: a
 /// bilinear 2x2 patch with unit weights whose corners satisfy
 /// p00 + p11 = p10 + p01. Its parameter map is then affine, so a straight
@@ -346,45 +391,79 @@ fn normal<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Vector3 {
     surface.uder(uv[0], uv[1]).cross(surface.vder(uv[0], uv[1]))
 }
 
-fn inside_square(uv: [f64; 2]) -> bool {
-    (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])
+/// Extracts the rectangular parameter domain `[u_min, u_max] x [v_min, v_max]`
+/// from any `ParametricSurface3D`, falling back to `UvDomain::UNIT` if unbounded.
+fn surface_domain_of<S: ParametricSurface3D>(surface: &S) -> UvDomain {
+    use std::ops::Bound;
+    let extract = |range: truck_geometry::prelude::ParameterRange| -> [f64; 2] {
+        let lo = match range.0 {
+            Bound::Included(v) | Bound::Excluded(v) => Some(v),
+            Bound::Unbounded => None,
+        };
+        let hi = match range.1 {
+            Bound::Included(v) | Bound::Excluded(v) => Some(v),
+            Bound::Unbounded => None,
+        };
+        match (lo, hi) {
+            (Some(a), Some(b)) if a.is_finite() && b.is_finite() && b > a => [a, b],
+            _ => [0.0, 1.0],
+        }
+    };
+    let (ur, vr) = surface.parameter_range();
+    UvDomain {
+        u: extract(ur),
+        v: extract(vr),
+    }
 }
 
-/// How far (parameter units) a Newton root may overshoot the unit parameter
-/// square and still be the boundary point it converged to.
+#[cfg(test)]
+fn inside_square(uv: [f64; 2]) -> bool {
+    UvDomain::UNIT.contains(uv)
+}
+
+/// How far (parameter units) a Newton root may overshoot a parameter domain
+/// and still be the boundary point it converged to.
 const ROOT_UV_SNAP: f64 = 1.0e-9;
 
 /// A root solved onto a face's parameter boundary lands a few ulps either
 /// side of it. Outside, the strict domain test drops it, so a crossing at a
 /// seam shared by two faces seeds only the face whose side the rounding
-/// favoured. A coordinate within `ROOT_UV_SNAP` outside `[0, 1]` is snapped
+/// favoured. A coordinate within `ROOT_UV_SNAP` outside `domain` is snapped
 /// onto the boundary. FloatDecided: the gap test still runs on the snapped
 /// uv.
 ///
-/// A root that would snap onto a corner of the square is left as it is: the
+/// A root that would snap onto a corner of the domain is left as it is: the
 /// corner is the face's own authored vertex, and a seed there is a second
 /// identity for that vertex on this face only (drivetrain m020: the cone's rim
 /// vertex split its seam edge on one face, r3_incidence).
-fn snap_onto_square(uv: [f64; 2]) -> [f64; 2] {
+fn snap_onto_domain(uv: [f64; 2], domain: UvDomain) -> [f64; 2] {
     let mut out = uv;
     let mut worst = 0.0_f64;
-    for value in &mut out {
-        let over = (-*value).max(*value - 1.0);
+    let axes = [domain.u, domain.v];
+    for (value, bounds) in out.iter_mut().zip(axes) {
+        let over = (bounds[0] - *value).max(*value - bounds[1]);
         if over > 0.0 && over <= ROOT_UV_SNAP {
             worst = worst.max(over);
-            *value = value.clamp(0.0, 1.0);
+            *value = value.clamp(bounds[0], bounds[1]);
         }
     }
     if worst == 0.0 || crate::boolean::diag::on("LOOK_NO_UV_SNAP") {
         return uv;
     }
-    let on_side = |value: f64| value.abs() <= ROOT_UV_SNAP || (value - 1.0).abs() <= ROOT_UV_SNAP;
-    if on_side(out[0]) && on_side(out[1]) {
+    let on_side = |value: f64, bounds: [f64; 2]| {
+        (value - bounds[0]).abs() <= ROOT_UV_SNAP || (value - bounds[1]).abs() <= ROOT_UV_SNAP
+    };
+    if on_side(out[0], domain.u) && on_side(out[1], domain.v) {
         crate::boolean::witness::event("trace", "root_uv_snap_corner_kept"); // @witness(trace.root_uv_snap_corner_kept)
         return uv;
     }
     crate::boolean::witness::margin("trace.root_uv_snap", worst, ROOT_UV_SNAP); // @witness(trace.root_uv_snap)
     out
+}
+
+#[cfg(test)]
+fn snap_onto_square(uv: [f64; 2]) -> [f64; 2] {
+    snap_onto_domain(uv, UvDomain::UNIT)
 }
 
 /// A root near (not on) a side of the other face's square, where the edge
@@ -561,6 +640,7 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D + SearchNearestParameter<D2, Point = Point3>,
 {
+    let other_domain = surface_domain_of(other);
     let delta = [to[0] - from[0], to[1] - from[1]];
     let edge_point = |tau: f64| [from[0] + tau * delta[0], from[1] + tau * delta[1]];
 
@@ -590,7 +670,7 @@ where
             return None;
         }
         let tau = tau.clamp(0.0, 1.0);
-        let other_uv = snap_onto_square(other_uv);
+        let other_uv = snap_onto_domain(other_uv, other_domain);
         if !inside(other_uv) {
             return None;
         }
@@ -827,7 +907,7 @@ where
             let Some(point) = surface_point(edge, edge_point(lo)) else {
                 continue;
             };
-            let other_uv = snap_onto_square(hint);
+            let other_uv = snap_onto_domain(hint, other_domain);
             let Some(other_point) = surface_point(other, other_uv) else {
                 continue;
             };
@@ -947,19 +1027,19 @@ where
             .iter()
             .all(|cross| cross.magnitude().is_finite() && d.dot(*cross) > 1.0e-9)
     };
-    let grid = |surface: &dyn Fn([f64; 2]) -> Vector3| {
+    let grid = |domain: UvDomain, surface: &dyn Fn([f64; 2]) -> Vector3| {
         let mut out = Vec::with_capacity(LOOP_FREE_GRID * LOOP_FREE_GRID);
         for i in 0..LOOP_FREE_GRID {
             for j in 0..LOOP_FREE_GRID {
-                let u = (i as f64 + 0.5) / LOOP_FREE_GRID as f64;
-                let v = (j as f64 + 0.5) / LOOP_FREE_GRID as f64;
-                out.push(surface([u, v]));
+                let s = (i as f64 + 0.5) / LOOP_FREE_GRID as f64;
+                let t = (j as f64 + 0.5) / LOOP_FREE_GRID as f64;
+                out.push(surface(domain.eval_normalized(s, t)));
             }
         }
         out
     };
-    let left_normals = grid(&|uv| normal(left, uv));
-    let right_normals = grid(&|uv| normal(right, uv));
+    let left_normals = grid(surface_domain_of(left), &|uv| normal(left, uv));
+    let right_normals = grid(surface_domain_of(right), &|uv| normal(right, uv));
     sample(&left_normals, &right_normals)
 }
 
@@ -997,11 +1077,14 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
+    let left_domain = surface_domain_of(left);
+    let right_domain = surface_domain_of(right);
     let mut found: Vec<InteriorSeed> = Vec::new();
     for u_index in 0..=INTERIOR_SAMPLES {
-        let u = u_index as f64 / INTERIOR_SAMPLES as f64;
-        let u = u.clamp(0.02, 0.98);
-        for v_hint in [0.5_f64, 0.25, 0.75] {
+        let u_norm = (u_index as f64 / INTERIOR_SAMPLES as f64).clamp(0.02, 0.98);
+        let u = left_domain.eval_normalized(u_norm, 0.5)[0];
+        for v_norm in [0.5_f64, 0.25, 0.75] {
+            let v_hint = left_domain.eval_normalized(u_norm, v_norm)[1];
             let Some(point) = surface_point(left, [u, v_hint]) else {
                 continue;
             };
@@ -1035,8 +1118,8 @@ where
             let Some(point) = surface_point(left, uv_left) else {
                 continue;
             };
-            if distance_to_square_boundary(uv_left) < 1.0e-7
-                || distance_to_square_boundary(uv_right) < 1.0e-7
+            if left_domain.distance_to_boundary(uv_left) < 1.0e-7
+                || right_domain.distance_to_boundary(uv_right) < 1.0e-7
             {
                 continue;
             }
@@ -1065,12 +1148,9 @@ where
     found
 }
 
+#[allow(dead_code)]
 fn distance_to_square_boundary(uv: [f64; 2]) -> f64 {
-    let mut distance = f64::INFINITY;
-    for axis in 0..2usize {
-        distance = distance.min(uv[axis].abs()).min((1.0 - uv[axis]).abs());
-    }
-    distance.max(0.0)
+    UvDomain::UNIT.distance_to_boundary(uv)
 }
 
 /// The uv distance from a point to a segment.
@@ -1178,6 +1258,7 @@ const AUTHORED_EDGE_UV_TOL: f64 = 1.0e-9; // H-3: parameter-space placement slac
 #[derive(Clone)]
 struct FaceData {
     surface: Option<SharedSurface>,
+    domain: UvDomain,
     /// The surface evaluated once on truck's presearch grid (see
     /// [`presearch_grid`]), filled on the first projection onto this face.
     presearch: std::sync::OnceLock<PresearchGrid>,
@@ -1196,10 +1277,11 @@ impl FaceData {
         // place_on_incident_sides put boundary seeds exactly on the sides
         // they lie on (gridcaps3 fan refused without it).
         let strict = crate::boolean::diag::on("LOOK_STRICT_TRIM");
+        let domain = self.domain;
         move |uv| match self.trim.as_ref() {
             Some(trim) if strict => trim.contains_strict(uv),
             Some(trim) => trim.contains_closed(uv),
-            None => inside_square(uv),
+            None => domain.contains(uv),
         }
     }
 
@@ -1578,8 +1660,10 @@ fn build_face(leaf: &LeafSolid, key: FaceKey) -> FaceData {
         }
         _ => (Vec::new(), Vec::new()),
     };
+    let domain = surface.as_ref().map_or(UvDomain::UNIT, |s| s.domain());
     FaceData {
         surface,
+        domain,
         presearch: std::sync::OnceLock::new(),
         trim,
         loop_vertices,
@@ -1653,7 +1737,7 @@ fn edge_face_roots_fast(
                             let uv_e = edge_point(tau);
                             let point = edge.subs(uv_e[0], uv_e[1]);
                             if let Some(other_uv) = project(point) {
-                                let other_uv = snap_onto_square(other_uv);
+                                let other_uv = snap_onto_domain(other_uv, other.domain());
                                 if inside(other_uv) {
                                     let other_point = other.subs(other_uv[0], other_uv[1]);
                                     let gap = distance(point, other_point);
@@ -2951,10 +3035,15 @@ pub fn trace_operands(
                                     })
                                     .collect();
                                 near.sort_by(|left, right| left.0.total_cmp(&right.0));
-                                let exit_edge = square_edge(exit_uv);
+                                let exit_domain = if exit_face == pair.0 {
+                                    left_data.domain
+                                } else {
+                                    right_data.domain
+                                };
+                                let exit_edge = exit_domain.nearest_side(exit_uv);
                                 let same: Vec<&(f64, SeedId, [f64; 2])> = near
                                     .iter()
-                                    .filter(|entry| square_edge(entry.2) == exit_edge)
+                                    .filter(|entry| exit_domain.nearest_side(entry.2) == exit_edge)
                                     .collect();
                                 eprintln!(
                                     "G-2 unmatched exit_edge={} same_edge_seeds={}",
@@ -2973,7 +3062,7 @@ pub fn trace_operands(
                                         entry.0,
                                         entry.1,
                                         entry.2,
-                                        square_edge(entry.2)
+                                        exit_domain.nearest_side(entry.2)
                                     );
                                 }
                             }
@@ -3527,12 +3616,19 @@ fn match_exit_seed<'a>(
     } else {
         last.uv1
     };
-    let edge = square_edge(exit_uv);
     let exit_data = if exit_face == pair.0 {
         left_data
     } else {
         right_data
     };
+    let partner_data = if exit_face == pair.0 {
+        right_data
+    } else {
+        left_data
+    };
+    let exit_domain = exit_data.domain;
+    let partner_domain = partner_data.domain;
+    let edge = exit_domain.nearest_side(exit_uv);
     if crate::boolean::diag::on("LOOK_MATCH_TRACE") {
         eprintln!(
             "MATCHENTRY pair={pair:?} stop={stop:?} exit={exit_face:?} exit_uv={exit_uv:?} surface={} touching={}",
@@ -3562,9 +3658,9 @@ fn match_exit_seed<'a>(
         .and_then(|index| marched.points.get(index))
         .map(side_uv);
     let riding = previous_uv.is_some_and(|previous| {
-        distance_to_square_boundary(previous) <= 1.0e-9
-            && distance_to_square_boundary(exit_uv) <= 1.0e-9
-            && square_edge(previous) == edge
+        exit_domain.distance_to_boundary(previous) <= 1.0e-9
+            && exit_domain.distance_to_boundary(exit_uv) <= 1.0e-9
+            && exit_domain.nearest_side(previous) == edge
     });
     let travel = previous_uv
         .and_then(|previous| surface_point(exit_surface, previous))
@@ -3599,9 +3695,8 @@ fn match_exit_seed<'a>(
         } else {
             last.uv0
         };
-        let partner_exits = distance_to_square_boundary(partner_uv) <= 1.0e-9
-            || !(0.0..=1.0).contains(&partner_uv[0])
-            || !(0.0..=1.0).contains(&partner_uv[1]);
+        let partner_exits = partner_domain.distance_to_boundary(partner_uv) <= 1.0e-9
+            || !partner_domain.contains(partner_uv);
         // Only for a march that rode the partner's boundary (its last two
         // partner points on one side): the coincident-edge case. A plain
         // unmatched exit keeps the existing retrace / truncation handling.
@@ -3618,9 +3713,9 @@ fn match_exit_seed<'a>(
                 }
             });
         let partner_rode = partner_previous.is_some_and(|previous| {
-            distance_to_square_boundary(previous) <= 1.0e-9
-                && distance_to_square_boundary(partner_uv) <= 1.0e-9
-                && square_edge(previous) == square_edge(partner_uv)
+            partner_domain.distance_to_boundary(previous) <= 1.0e-9
+                && partner_domain.distance_to_boundary(partner_uv) <= 1.0e-9
+                && partner_domain.nearest_side(previous) == partner_domain.nearest_side(partner_uv)
         });
         let neighbour_here =
             partner_exits && partner_rode && incident_here && other.0 == partner_key.0;
@@ -3632,7 +3727,7 @@ fn match_exit_seed<'a>(
                         eprintln!(
                             "MATCHTRACE pair={pair:?} exit={exit_face:?} seed={:?} gap={gap:e} pair_here={pair_here} other_here={other_here} neighbour_here={neighbour_here} partner_exits={partner_exits} partner_rode={partner_rode} incident_here={incident_here} uv={uv:?} exit_uv={exit_uv:?} on_edge={}",
                             seed.id.key(),
-                            if seed.id.edge_leaf == exit_face.0 { exit_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, uv) } else { distance_to_square_boundary(uv) <= 1.0e-9 && square_edge(uv) == edge }
+                            if seed.id.edge_leaf == exit_face.0 { exit_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, uv) } else { exit_domain.distance_to_boundary(uv) <= 1.0e-9 && exit_domain.nearest_side(uv) == edge }
                         );
                     }
                 }
@@ -3650,7 +3745,7 @@ fn match_exit_seed<'a>(
         let edge_ok = if seed.id.edge_leaf == exit_face.0 {
             exit_data.uv_on_authored_edge(seed.id.edge_lo, seed.id.edge_hi, uv)
         } else {
-            distance_to_square_boundary(uv) <= 1.0e-9 && square_edge(uv) == edge
+            exit_domain.distance_to_boundary(uv) <= 1.0e-9 && exit_domain.nearest_side(uv) == edge
         };
         if !edge_ok {
             continue;
@@ -3660,8 +3755,10 @@ fn match_exit_seed<'a>(
         };
         let distance = distance(seed_model, exit_model);
         let ahead = travel.is_some_and(|vector| vector.dot(seed_model - exit_model) >= 0.0);
-        let ridden =
-            riding && ahead && distance <= ride_reach && distance_to_square_boundary(uv) <= 1.0e-9;
+        let ridden = riding
+            && ahead
+            && distance <= ride_reach
+            && exit_domain.distance_to_boundary(uv) <= 1.0e-9;
         let ridden = ridden && (pair_here || other_here);
         if !(distance <= tau_in || ridden) {
             continue;
@@ -3716,10 +3813,9 @@ fn match_exit_seed<'a>(
         // side, so the on-edge test failed on one retry and passed on the
         // next). Overshoot up to 1e-8 is clamped, as
         // clamp_arc_points_onto_square does in the cover.
-        let stay_clamped = [clamp_overshoot(stay_uv[0]), clamp_overshoot(stay_uv[1])];
-        let exits_here = distance_to_square_boundary(exit_uv) <= 1.0e-9
-            || !(0.0..=1.0).contains(&exit_uv[0])
-            || !(0.0..=1.0).contains(&exit_uv[1]);
+        let stay_clamped = stay_data.domain.clamp_overshoot(stay_uv, 1.0e-8);
+        let exits_here =
+            exit_domain.distance_to_boundary(exit_uv) <= 1.0e-9 || !exit_domain.contains(exit_uv);
         if exits_here {
             for seed in index
                 .touching(stay_face)
@@ -3819,32 +3915,18 @@ fn match_exit_seed<'a>(
     best.map(|(_, seed)| seed)
 }
 
+#[allow(dead_code)]
 fn square_edge(uv: [f64; 2]) -> u8 {
-    let distances = [
-        (uv[0].abs(), 0u8),
-        ((1.0 - uv[0]).abs(), 1),
-        (uv[1].abs(), 2),
-        ((1.0 - uv[1]).abs(), 3),
-    ];
-    distances
-        .iter()
-        .min_by(|left, right| left.0.total_cmp(&right.0))
-        .map(|(_, edge)| *edge)
-        .unwrap_or(0)
+    UvDomain::UNIT.nearest_side(uv)
 }
 
 /// The mirror exit's overshoot clamp: a staying-face parameter just past a
 /// square side (within 1e-8) is the side itself. The decision tests this
 /// clamped value; diagnostics that print the raw parameter are not the
 /// decision.
+#[allow(dead_code)]
 pub(super) fn clamp_overshoot(value: f64) -> f64 {
-    if (-1.0e-8..0.0).contains(&value) {
-        0.0
-    } else if value > 1.0 && value <= 1.0 + 1.0e-8 {
-        1.0
-    } else {
-        value
-    }
+    UvDomain::clamp_axis_overshoot(value, [0.0, 1.0], 1.0e-8)
 }
 
 #[cfg(test)]
@@ -3940,6 +4022,7 @@ mod tests {
         let pentagon = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 0.5], [0.0, 1.0]];
         let data = FaceData {
             surface: Some(SharedSurface::from_nurbs(plane_surface())),
+            domain: UvDomain::UNIT,
             presearch: std::sync::OnceLock::new(),
             trim: Some(FaceTrim {
                 polygon: pentagon.clone(),
@@ -4237,6 +4320,7 @@ mod tests {
         for surface in [curved, plane_surface()] {
             let data = FaceData {
                 surface: Some(SharedSurface::from_nurbs(surface.clone())),
+                domain: UvDomain::UNIT,
                 presearch: std::sync::OnceLock::new(),
                 trim: None,
                 loop_vertices: Vec::new(),

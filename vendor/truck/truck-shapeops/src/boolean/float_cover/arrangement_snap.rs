@@ -1,0 +1,1958 @@
+//! DCEL vertex snapping, canonical cell identity remapping, `float_cover`, and `merge_float_cover`.
+
+use super::*;
+
+pub(super) fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+pub(super) fn bits3(point: [f64; 3]) -> [u64; 3] {
+    [point[0].to_bits(), point[1].to_bits(), point[2].to_bits()]
+}
+
+pub(super) fn find_dcel_vertex(vertices: &[[f64; 2]], uv: [f64; 2]) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (index, candidate) in vertices.iter().enumerate() {
+        let dx = candidate[0] - uv[0];
+        let dy = candidate[1] - uv[1];
+        let distance = dx * dx + dy * dy;
+        super::witness::margin("cover.find_dcel_vertex", distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
+        if distance <= POINT_TOL * POINT_TOL {
+            match best {
+                Some((_, best_distance)) if best_distance <= distance => {}
+                _ => best = Some((index, distance)),
+            }
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
+/// The DCEL vertices ordered by u (then index), for windowed lookups that
+/// return exactly what [`find_dcel_vertex`]'s linear scan returns.
+pub(super) struct DcelVertexIndex {
+    pub(super) order: Vec<usize>,
+}
+
+impl DcelVertexIndex {
+    pub(super) fn new(vertices: &[[f64; 2]]) -> Self {
+        let mut order: Vec<usize> = (0..vertices.len()).collect();
+        order.sort_by(|&left, &right| {
+            vertices[left][0]
+                .total_cmp(&vertices[right][0])
+                .then(left.cmp(&right))
+        });
+        Self { order }
+    }
+
+    /// The nearest vertex within POINT_TOL (ties to the lowest index), with
+    /// the same witness margins: vertices outside the u window (more than
+    /// twenty POINT_TOL away) are counted in the far bin.
+    pub(super) fn find(
+        &self,
+        vertices: &[[f64; 2]],
+        uv: [f64; 2],
+        margins: &mut super::witness::MarginRecord,
+    ) -> Option<usize> {
+        let window = 20.0 * POINT_TOL;
+        let start = self
+            .order
+            .partition_point(|&index| vertices[index][0] < uv[0] - window);
+        let end = self
+            .order
+            .partition_point(|&index| vertices[index][0] <= uv[0] + window);
+        margins.record_far((self.order.len() - (end - start)) as u64);
+        let mut best: Option<(usize, f64)> = None;
+        for &index in &self.order[start..end] {
+            let candidate = vertices[index];
+            let dx = candidate[0] - uv[0];
+            let dy = candidate[1] - uv[1];
+            let distance = dx * dx + dy * dy;
+            margins.record(distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
+            if distance <= POINT_TOL * POINT_TOL {
+                match best {
+                    Some((best_index, best_distance))
+                        if best_distance < distance
+                            || (best_distance == distance && best_index < index) => {}
+                    _ => best = Some((index, distance)),
+                }
+            }
+        }
+        best.map(|(index, _)| index)
+    }
+}
+
+/// The authored edge nearest a uv point, with the uv distance to it.
+pub(super) fn authored_edge_for(
+    leaf: &LeafSolid,
+    reference: FaceRef,
+    uv: [f64; 2],
+) -> Option<((usize, usize), f64)> {
+    let face = leaf.boundary().faces().get(reference.face() as usize)?;
+    let loop_ = face.loop_();
+    let parameters = authored_loop_uv(leaf, reference)?;
+    if loop_.is_empty() || parameters.len() != loop_.len() {
+        return None;
+    }
+    let count = loop_.len();
+    let mut best: Option<((usize, usize), f64)> = None;
+    for index in 0..count {
+        let a = parameters[index];
+        let b = parameters[(index + 1) % count];
+        let gap = point_segment_gap_uv(uv, a, b);
+        if best.is_none_or(|(_, current)| gap < current) {
+            best = Some(((loop_[index], loop_[(index + 1) % count]), gap));
+        }
+    }
+    best
+}
+
+/// The authored edge a fallback arc end lands on when no seed can give it the
+/// shared identity its neighbour uses. `None` when the end is not on an
+/// authored edge or a matching seed already covers it. A seed counts only when
+/// it names the same authored edge (on the same leaf), its partner leaf is the
+/// pair's partner, and its model point is within `tau_in` of the arc end. The
+/// edge is named, never minted from coordinates.
+pub(super) fn fallback_end_edge_without_seed(
+    leaf: &LeafSolid,
+    key: (usize, u32),
+    uv: [f64; 2],
+    end_model: [f64; 3],
+    partner_leaf: usize,
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    tau_in: f64,
+) -> Option<(usize, usize)> {
+    let (edge, distance) = authored_edge_for(leaf, FaceRef::new(key.0, key.1), uv)?;
+    if distance > POINT_TOL {
+        return None;
+    }
+    let (edge_lo, edge_hi) = if edge.0 <= edge.1 {
+        edge
+    } else {
+        (edge.1, edge.0)
+    };
+    let has_seed = seeds.iter().any(|seed| {
+        if seed.id.edge_leaf != key.0
+            || seed.id.other_leaf != partner_leaf
+            || (seed.id.edge_lo, seed.id.edge_hi) != (edge_lo, edge_hi)
+        {
+            return false;
+        }
+        let dx = seed.model[0] - end_model[0];
+        let dy = seed.model[1] - end_model[1];
+        let dz = seed.model[2] - end_model[2];
+        (dx * dx + dy * dy + dz * dz).sqrt() <= tau_in
+    });
+    if has_seed {
+        None
+    } else {
+        Some(edge)
+    }
+}
+
+/// The canonical identity/coordinate of every DCEL vertex of one face.
+pub(super) fn canonical_vertices(
+    leaf: &LeafSolid,
+    reference: FaceRef,
+    certificate: &crate::face_arrangement::FaceArrangementCertificate,
+    arc_records: &[Option<(Vec<u64>, Vec<[f64; 3]>)>],
+    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
+) -> BTreeMap<usize, (u64, [f64; 3])> {
+    let mut out = BTreeMap::new();
+    let dcel_index = DcelVertexIndex::new(&certificate.dcel.vertices);
+    let mut margins = super::witness::MarginRecord::default();
+    for (arc_index, record) in arc_records.iter().enumerate() {
+        let Some((ids, coordinates)) = record else {
+            continue;
+        };
+        let Some(arc) = certificate.arcs.get(arc_index) else {
+            continue;
+        };
+        for (index, uv) in arc.vertices.iter().enumerate() {
+            let (Some(&identity), Some(&coordinate)) = (ids.get(index), coordinates.get(index))
+            else {
+                continue;
+            };
+            if let Some(vertex) = dcel_index.find(&certificate.dcel.vertices, *uv, &mut margins) {
+                out.entry(vertex).or_insert((identity, coordinate));
+                let second = out
+                    .get(&vertex)
+                    .is_some_and(|existing| existing.0 != identity);
+                super::witness::event_if("cover", "vertex_second_identity", second);
+                // @witness(cover.vertex_second_identity)
+                if second && crate::boolean::diag::on("LOOK_IDENTITY_COLLISION") {
+                    let existing = out.get(&vertex).copied().unwrap_or((0, [0.0; 3]));
+                    let place = certificate
+                        .dcel
+                        .vertices
+                        .get(vertex)
+                        .copied()
+                        .unwrap_or([f64::NAN; 2]);
+                    let duv = (place[0] - uv[0]).hypot(place[1] - uv[1]);
+                    let dmodel = (0..3)
+                        .map(|axis| (existing.1[axis] - coordinate[axis]).powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    eprintln!(
+                        "IDENTCOLLIDE face={}:{} dcel={vertex} uv={uv:?} vertex_uv={place:?} duv={duv:e} keep={:#x}({})@{:?} drop={:#x}({})@{:?} dmodel={dmodel:e}",
+                        reference.leaf(),
+                        reference.face(),
+                        existing.0,
+                        identity_kind(existing.0),
+                        existing.1,
+                        identity,
+                        identity_kind(identity),
+                        coordinate
+                    );
+                }
+            } else {
+                super::witness::event("cover", "identity_vertex_missed"); // @witness(cover.identity_vertex_missed)
+            }
+        }
+    }
+    // Authored vertices win over an arc endpoint at the same corner: both
+    // faces of an authored edge carry the same global identity and coordinate.
+    if let Some(face) = leaf.boundary().faces().get(reference.face() as usize) {
+        if let Some(parameters) = authored_loop_uv(leaf, reference) {
+            for (&vertex, uv) in face.loop_().iter().zip(parameters.iter()) {
+                let Some(coordinate) = leaf.boundary().vertices().get(vertex) else {
+                    continue;
+                };
+                if let Some(dcel) = dcel_index.find(&certificate.dcel.vertices, *uv, &mut margins) {
+                    // The identity table's class id and one position (S9a):
+                    // coincident corners of two leaves are one identity with
+                    // one coordinate (gridcaps flush unions).
+                    let (identity, position) = authored
+                        .get(&bits3(*coordinate))
+                        .copied()
+                        .unwrap_or((vertex as u64, *coordinate));
+                    out.insert(dcel, (identity, position));
+                } else {
+                    super::witness::event("cover", "authored_vertex_missed"); // @witness(cover.authored_vertex_missed)
+                }
+            }
+        }
+    }
+    super::witness::margin_merge("cover.find_dcel_vertex", &margins);
+    // Census (decides nothing): what passes through each DCEL vertex that no
+    // arc record or authored corner named (the future local ids).
+    for (vertex, _) in certificate.dcel.vertices.iter().enumerate() {
+        if out.contains_key(&vertex) {
+            continue;
+        }
+        let mut arcs: BTreeSet<usize> = BTreeSet::new();
+        let (mut ring, mut bridge) = (false, false);
+        for edge in &certificate.dcel.edges {
+            if edge.from != vertex && edge.to != vertex {
+                continue;
+            }
+            match edge.arc {
+                Some(arc) => {
+                    arcs.insert(arc);
+                }
+                None if edge.segment == usize::MAX => bridge = true,
+                None => ring = true,
+            }
+        }
+        let kind = match (arcs.len(), ring, bridge) {
+            (0, _, _) => "unnamed_ring_only",
+            (1, false, false) => "unnamed_single_arc",
+            (1, true, _) => "unnamed_arc_ring",
+            (1, false, true) => "unnamed_arc_bridge",
+            _ => "unnamed_arc_arc",
+        };
+        super::witness::event("cover", kind); // @witness(cover.unnamed_ring_only) @witness(cover.unnamed_single_arc) @witness(cover.unnamed_arc_ring) @witness(cover.unnamed_arc_bridge) @witness(cover.unnamed_arc_arc)
+    }
+    out
+}
+
+/// The sorted DCEL vertex set of one lifted cell, keyed through the exact
+/// model-coordinate map.
+pub(super) fn cell_vertex_key(
+    cell: &RegularLeaf,
+    bits_to_vertex: &BTreeMap<[u64; 3], usize>,
+) -> Option<Vec<usize>> {
+    let mut key = Vec::with_capacity(cell.vertices().len());
+    for coordinate in cell.vertices() {
+        super::witness::event_if(
+            "cover",
+            "cell_key_miss",
+            !bits_to_vertex.contains_key(&bits3(*coordinate)),
+        ); // @witness(cover.cell_key_miss)
+        key.push(*bits_to_vertex.get(&bits3(*coordinate))?);
+    }
+    key.sort_unstable();
+    key.dedup();
+    Some(key)
+}
+
+/// The authored-vertex map of one leaf by exact coordinate bits: the identity
+/// table's class id (S9a) and the class's one model position. A shared class
+/// whose members differ by rounding must name the same point on both leaves,
+/// so consumers read the class position, never the member's own coordinate.
+pub(super) fn authored_vertex_map(
+    leaf_solid: &LeafSolid,
+    leaf: usize,
+    table: &super::identity_table::IdentityTable,
+) -> BTreeMap<[u64; 3], (u64, [f64; 3])> {
+    leaf_solid.boundary().vertices().iter().enumerate().fold(
+        BTreeMap::new(),
+        |mut map, (index, point)| {
+            let id = table
+                .vertex_ids
+                .get(&(leaf, index))
+                .copied()
+                .unwrap_or((leaf as u64) << 32 | index as u64);
+            let position = table
+                .vertex_points
+                .get(&(leaf, index))
+                .copied()
+                .unwrap_or(*point);
+            map.entry(bits3(*point)).or_insert((id, position));
+            map
+        },
+    )
+}
+
+/// The canonical identity/coordinate of one cell vertex under the float path's
+/// identity namespaces (I-ID): a coordinate bit-equal to an authored vertex
+/// keeps that authored id; a coordinate bit-equal to a trace canonical point
+/// carries the cross-operand shared id and coordinate; anything else gets the
+/// per-face local id. Identity is decided by exact bits, never a tolerance.
+pub(super) fn canonical_cell_identity(
+    coordinate: [f64; 3],
+    position: usize,
+    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
+    bits_to_vertex: &BTreeMap<[u64; 3], usize>,
+    canonical: &BTreeMap<usize, (u64, [f64; 3])>,
+    leaf: usize,
+    face: u32,
+    on_boundary: bool,
+) -> (u64, [f64; 3]) {
+    let bits = bits3(coordinate);
+    if let Some(&(identity, point)) = authored.get(&bits) {
+        // The authored vertex class's one position (S9a): a shared class
+        // whose members differ by rounding names the same point on both
+        // leaves, so R6 welds the two copies by identity.
+        return (identity, point);
+    }
+    let (identity, point) = match bits_to_vertex.get(&bits).copied() {
+        Some(vertex) => match canonical.get(&vertex) {
+            Some((identity, canonical_coordinate)) => (*identity, *canonical_coordinate),
+            None => {
+                // The DCEL vertex exists but no arc record gave it an identity.
+                super::witness::event("cover", "identity_fallback_no_record"); // @witness(cover.identity_fallback_no_record)
+                (local_vertex_identity(leaf, face, vertex), coordinate)
+            }
+        },
+        None => {
+            // The coordinate has no DCEL vertex at all; identity is per-face local.
+            super::witness::event("cover", "identity_fallback_no_vertex"); // @witness(cover.identity_fallback_no_vertex)
+            (
+                local_vertex_identity(leaf, face, 0x0f_ffff & position),
+                coordinate,
+            )
+        }
+    };
+    if (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity) {
+        // A LOCAL id minted on the authored face boundary is the defect the
+        // ladder measures; it is counted, never renamed here.
+        super::witness::event_if("cover", "local_on_authored_edge", on_boundary);
+        // @witness(cover.local_on_authored_edge)
+        if super::provenance::on() {
+            let distance = |other: [f64; 3]| {
+                ((other[0] - point[0]).powi(2)
+                    + (other[1] - point[1]).powi(2)
+                    + (other[2] - point[2]).powi(2))
+                .sqrt()
+            };
+            let named = canonical
+                .values()
+                .map(|(id, at)| (*id, distance(*at)))
+                .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            super::provenance::note(identity, || {
+                format!(
+                    "arrangement: local vertex minted on face {leaf}:{face} (on_boundary={on_boundary}); nearest named {:?}",
+                    named.map(|(id, gap)| (format!("{id:#x}"), format!("{gap:.3e}")))
+                )
+            });
+        }
+        // LOOK_LOCAL_TRACE=leaf:face (debug only): why a vertex has no name.
+        // A local id next to a named vertex is the "arrangement minted its own
+        // crossing" signature (corner m015: 1.6e-5 mm from seed 0x15).
+        if super::diag::face("LOOK_LOCAL_TRACE", leaf, face) {
+            let distance = |other: [f64; 3]| {
+                ((other[0] - point[0]).powi(2)
+                    + (other[1] - point[1]).powi(2)
+                    + (other[2] - point[2]).powi(2))
+                .sqrt()
+            };
+            let named = canonical
+                .values()
+                .map(|(id, at)| (*id, distance(*at)))
+                .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            eprintln!(
+                "LOCALID {identity:#x} face={leaf}:{face} at={point:?} on_boundary={on_boundary} dcel_vertex={} nearest_named={:?}",
+                bits_to_vertex.contains_key(&bits),
+                named.map(|(id, gap)| (format!("{id:#x}"), gap))
+            );
+        }
+    }
+    (identity, point)
+}
+
+/// Rewrites one lifted float cell so every vertex carries a unique identity:
+/// authored corners keep their global authored id, arc vertices carry the
+/// cross-operand shared id/coordinate, and everything else gets a face-local
+/// id. This removes the per-DCEL-face synthetic ids that collide across faces.
+///
+/// Canonical identities make a dangling slit visible: a DCEL face that retraces
+/// the same arc out and back (`X -> seed -> X`) yields the same id at both
+/// passes, which the cell audit forbids. Such an immediate backtrack encloses
+/// no area, so the canonical cell drops the two retraced edges and rebuilds the
+/// loop from the surviving directed edges.
+pub(super) fn remap_float_cell(
+    cell: &RegularLeaf,
+    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
+    bits_to_vertex: &BTreeMap<[u64; 3], usize>,
+    canonical: &BTreeMap<usize, (u64, [f64; 3])>,
+    partners: &BTreeMap<u64, usize>,
+    face_partner: Option<usize>,
+    on_boundary: &[bool],
+    reverse: bool,
+    leaf: usize,
+    face: u32,
+    conformity: &mut SeedConformity,
+    edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
+    also_by_pair: &BTreeMap<(u64, u64), u128>,
+    shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
+) -> Option<RegularLeaf> {
+    let loops = cell.loops().to_vec();
+    let mut ids = Vec::with_capacity(cell.vertices().len());
+    let mut vertices = Vec::with_capacity(cell.vertices().len());
+    let mut dcel_vertices: Vec<Option<usize>> = Vec::with_capacity(cell.vertices().len());
+    for (position, coordinate) in cell.vertices().iter().enumerate() {
+        let dcel_vertex = bits_to_vertex.get(&bits3(*coordinate)).copied();
+        let on_boundary_here = dcel_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+            .and_then(|vertex| on_boundary.get(vertex).copied())
+            .unwrap_or(false);
+        let (identity, point) = canonical_cell_identity(
+            *coordinate,
+            position,
+            authored,
+            bits_to_vertex,
+            canonical,
+            leaf,
+            face,
+            on_boundary_here,
+        );
+        ids.push(identity);
+        vertices.push(point);
+        dcel_vertices.push(dcel_vertex);
+    }
+    let sources: Vec<CellSegmentSource> = cell
+        .segments()
+        .iter()
+        .map(|segment| segment.source())
+        .collect();
+    // The partner the lift read off each segment's producing arc.
+    let arc_partners: Vec<Option<usize>> = cell
+        .segments()
+        .iter()
+        .map(|segment| segment.partner())
+        .collect();
+    let mut cursor = 0usize;
+    let mut loop_edges: Vec<Vec<(usize, usize, CellSegmentSource, bool, Option<usize>)>> =
+        Vec::new();
+    for loop_ in &loops {
+        let count = loop_.len();
+        let mut edges = Vec::with_capacity(count);
+        for step in 0..count {
+            let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
+                continue;
+            };
+            let arc_partner = arc_partners.get(cursor).copied().flatten();
+            let mut source = match sources.get(cursor).copied() {
+                Some(source) => source,
+                None => {
+                    super::witness::event("cover", "segment_source_missing"); // @witness(cover.segment_source_missing)
+                    CellSegmentSource::FaceBoundary
+                }
+            };
+            cursor += 1;
+            // `produced` is true only for a segment the trace actually
+            // produced: a trace 1-cell names its producing pair's other leaf.
+            let mut produced = source == CellSegmentSource::Trace;
+            // A bridge segment (arc None) joins an off-boundary arc endpoint to
+            // the nearest domain-boundary point. It is not an authored edge and
+            // must not be a same-side adjacency edge: relabel it as a trace
+            // segment so R4 excludes it. A bridge has no producing pair.
+            let endpoints_on_boundary = dcel_vertices // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+                .get(from)
+                .copied()
+                .flatten()
+                .and_then(|vertex| on_boundary.get(vertex).copied())
+                .unwrap_or(false)
+                && dcel_vertices // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+                    .get(to)
+                    .copied()
+                    .flatten()
+                    .and_then(|vertex| on_boundary.get(vertex).copied())
+                    .unwrap_or(false);
+            if source == CellSegmentSource::FaceBoundary && !endpoints_on_boundary {
+                source = CellSegmentSource::Trace;
+                produced = false;
+            }
+            edges.push((from, to, source, produced, arc_partner));
+        }
+        loop_edges.push(edges);
+    }
+    if reverse {
+        for edges in &mut loop_edges {
+            edges.reverse();
+            for edge in edges.iter_mut() {
+                std::mem::swap(&mut edge.0, &mut edge.1);
+            }
+        }
+    }
+    // Remove every immediate backtrack `X -> Y -> X` (a dangling slit). The
+    // canonical ids expose it as a repeated vertex; the two directed edges
+    // enclose no area and are not part of the cell.
+    for edges in &mut loop_edges {
+        loop {
+            let n = edges.len();
+            if n < 2 {
+                break;
+            }
+            let mut hit = None;
+            for index in 0..n {
+                let (Some(&(from, to, _, _, _)), Some(&(next_from, next_to, _, _, _))) =
+                    (edges.get(index), edges.get((index + 1) % n))
+                else {
+                    continue;
+                };
+                let backtrack = ids.get(from) == ids.get(next_to)
+                    && ids.get(to) == ids.get(next_from)
+                    && ids.get(from) != ids.get(to);
+                if backtrack {
+                    hit = Some(index);
+                    break;
+                }
+            }
+            let Some(index) = hit else { break };
+            let next = (index + 1) % n;
+            let (high, low) = if index > next {
+                (index, next)
+            } else {
+                (next, index)
+            };
+            edges.remove(high);
+            edges.remove(low);
+            conformity.slits_dropped += 1;
+            super::witness::event("cover", "slit_dropped"); // @witness(cover.slit_dropped)
+        }
+    }
+    let mut position_of: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut rebuilt_ids: Vec<u64> = Vec::new();
+    let mut rebuilt_vertices: Vec<[f64; 3]> = Vec::new();
+    let cell_uvs = cell.uvs();
+    let keep_uvs = cell_uvs.len() == vertices.len();
+    let mut rebuilt_uvs: Vec<[f64; 2]> = Vec::new();
+    let mut rebuilt_loops: Vec<Vec<usize>> = Vec::new();
+    let mut segments = Vec::new();
+    for edges in &loop_edges {
+        let mut loop_ = Vec::with_capacity(edges.len());
+        for &(from, to, source, produced, arc_partner) in edges {
+            let (Some(&id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
+                super::witness::event("cover", "cell_edge_without_id"); // @witness(cover.cell_edge_without_id)
+                continue;
+            };
+            let position = *position_of.entry(id).or_insert_with(|| {
+                let index = rebuilt_ids.len();
+                rebuilt_ids.push(id);
+                rebuilt_vertices.push(vertices[from]);
+                if keep_uvs {
+                    rebuilt_uvs.push(cell_uvs[from]);
+                }
+                index
+            });
+            loop_.push(position);
+            // A trace 1-cell names the other leaf of the arc that made it
+            // (T3's J(e)). The end vertices' identities are only a fallback:
+            // a vertex renamed to an authored or LOCAL id carries no partner,
+            // and on a face crossed by several leaves `face_partner` is None,
+            // so the old lookup left the cell partnerless (R4 SeedUncertified,
+            // f1/ladder/02: partnerless_edges=1525).
+            let partner = if produced {
+                let known = |key: &u64| {
+                    partners
+                        .get(key)
+                        .copied()
+                        .filter(|leaf| *leaf != usize::MAX)
+                };
+                let by_id = known(&id).or_else(|| known(&to_id)).or(face_partner);
+                super::witness::event_if(
+                    "cover",
+                    "trace_partner_disagrees",
+                    matches!((arc_partner, by_id), (Some(a), Some(b)) if a != b),
+                ); // @witness(cover.trace_partner_disagrees)
+                arc_partner.or(by_id)
+            } else {
+                None
+            };
+            // A boundary 1-cell along an authored edge where the other leaf
+            // crosses this face's leaf (see EdgeTraceCells) is a trace 1-cell
+            // naming the host leaf.
+            let edge_trace = edge_traces
+                .and_then(|cells| cells.get(&(id.min(to_id), id.max(to_id))).copied())
+                .filter(|_| source == CellSegmentSource::FaceBoundary);
+            if edge_trace.is_some() && super::diag::face("LOOK_SHARED_TRACE", leaf, face) {
+                eprintln!(
+                    "EDGETRACECELL {leaf}:{face} {id:#x}->{to_id:#x} host_leaf={edge_trace:?} (chord coverage)"
+                );
+            }
+            // A boundary 1-cell on a stretch shared with another leaf's
+            // authored edge, where the two leaves cross (four-face test).
+            let edge_trace = edge_trace.or_else(|| {
+                let stretches = shared_edges?;
+                if source != CellSegmentSource::FaceBoundary {
+                    return None;
+                }
+                let (a, b) = (*vertices.get(from)?, *vertices.get(to)?);
+                let found = shared_edge_flip(stretches, a, b);
+                if super::diag::face("LOOK_SHARED_TRACE", leaf, face) {
+                    let positions: Vec<_> = stretches
+                        .iter()
+                        .map(|st| {
+                            (
+                                st.other_leaf,
+                                polyline_position(&st.points, a),
+                                polyline_position(&st.points, b),
+                            )
+                        })
+                        .collect();
+                    eprintln!(
+                        "SHAREDCELL {leaf}:{face} {id:#x}->{to_id:#x} a={a:?} b={b:?} found={found:?} pos={positions:?}"
+                    );
+                }
+                super::witness::event_if("cover", "shared_edge_retagged", found.is_some()); // @witness(cover.shared_edge_retagged)
+                found
+            });
+            let (source, partner) = match edge_trace {
+                Some(host_leaf) => {
+                    super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
+                    (CellSegmentSource::Trace, Some(host_leaf))
+                }
+                None => (source, partner),
+            };
+            let also = if source == CellSegmentSource::Trace {
+                also_by_pair
+                    .get(&(id.min(to_id), id.max(to_id)))
+                    .copied()
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            segments.push(CellSegment::with_partner(id, to_id, source, partner).with_also(also));
+        }
+        rebuilt_loops.push(loop_);
+    }
+    let ids = rebuilt_ids;
+    let vertices = rebuilt_vertices;
+    let loops = rebuilt_loops;
+    super::witness::event_if(
+        "cover",
+        "rebuild_certified",
+        matches!(cell.grade(), P2Grade::Certified),
+    ); // @witness(cover.rebuild_certified)
+       // Every loop collapsed below three distinct identities: the cell's
+       // vertices all welded onto at most two points, so it encloses no area.
+    let collapsed = loops.iter().all(|loop_| {
+        let mut distinct: Vec<u64> = loop_.iter().filter_map(|&v| ids.get(v).copied()).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        distinct.len() < 3
+    });
+    let rebuild_trace = crate::boolean::diag::on("LOOK_REBUILD_TRACE")
+        .then(|| (loops.clone(), ids.clone(), vertices.clone()));
+    let rebuilt = match cell.grade() {
+        P2Grade::Certified => RegularLeaf::certified_with_cell(
+            leaf,
+            face,
+            cell.param(),
+            vertices,
+            loops,
+            ids,
+            cell.chart().clone(),
+            cell.side(),
+            segments,
+        ),
+        _ => RegularLeaf::graded_with_cell(
+            leaf,
+            face,
+            cell.param(),
+            vertices,
+            loops,
+            ids,
+            cell.chart().clone(),
+            cell.side(),
+            segments,
+            cell.grade().clone(),
+            cell.measure(),
+        ),
+    };
+    match rebuilt {
+        Some(cell) => Some(if keep_uvs {
+            cell.with_uvs(rebuilt_uvs)
+        } else {
+            cell
+        }),
+        None => {
+            if let Some((loops, ids, vertices)) = &rebuild_trace {
+                eprintln!(
+                    "REBUILD_REJECTED leaf={leaf} face={face} loops={loops:?} ids={ids:x?} vertices={vertices:?}"
+                );
+            }
+            super::witness::event("cover", "rebuild_fallback"); // @witness(cover.rebuild_fallback)
+            if collapsed {
+                // A zero-area cell is dropped; the raw cell would carry its
+                // provisional per-DCEL ids into the cover (r3_identity).
+                super::witness::event("cover", "degenerate_cell_dropped"); // @witness(cover.degenerate_cell_dropped)
+                return None;
+            }
+            conformity.rebuild_rejected += 1;
+            Some(cell.clone())
+        }
+    }
+}
+
+/// Runs the G-2 float cover over every crossed face.
+///
+/// `trace_state[leaf][face]` is R2's crossed-face marker (`1` certified, `2`
+/// unresolved); only faces with a nonzero marker are considered. The returned
+/// per-face outcomes are in ascending `(leaf, face)` order and deterministic.
+pub fn float_cover(
+    leaves: &[LeafSolid],
+    pairs: &[FacePairContact],
+    trace_state: &[Vec<u8>],
+) -> FloatCoverOutcome {
+    let tau_in = Policy::default_construction().tau_in;
+    let mut report = FloatCoverReport {
+        tau_in,
+        ..FloatCoverReport::default()
+    };
+    let mut crossed: Vec<(usize, u32)> = Vec::new();
+    for (leaf, row) in trace_state.iter().enumerate() {
+        for (face, state) in row.iter().enumerate() {
+            if *state != 0 {
+                crossed.push((leaf, face as u32));
+            }
+        }
+    }
+    crossed.sort_unstable();
+    let crossed_set: BTreeSet<(usize, u32)> = crossed.iter().copied().collect();
+    report.faces = crossed.len();
+
+    // The exact conversion census. The trace builds its own face cache; this
+    // loop keeps the L1/L5 counters and the typed conversion residuals.
+    let mut surfaces: BTreeMap<(usize, u32), SharedSurface> = BTreeMap::new();
+    let mut residuals: BTreeMap<(usize, u32), Vec<FloatResidual>> = BTreeMap::new();
+    for &(leaf, face) in &crossed {
+        let reference = FaceRef::new(leaf, face);
+        let Some(leaf_solid) = leaves.get(leaf) else {
+            report.conversion_failures += 1;
+            residuals
+                .entry((leaf, face))
+                .or_default()
+                .push(FloatResidual::new(
+                    FloatResidualKind::Patch,
+                    None,
+                    None,
+                    "the crossed face names a leaf outside the input",
+                ));
+            continue;
+        };
+        match face_surface(leaf_solid, reference) {
+            Ok(converted) => {
+                report.converted_faces += 1;
+                surfaces.insert((leaf, face), converted.surface);
+            }
+            Err(detail) => {
+                report.conversion_failures += 1;
+                residuals
+                    .entry((leaf, face))
+                    .or_default()
+                    .push(FloatResidual::new(
+                        FloatResidualKind::Patch,
+                        None,
+                        None,
+                        detail,
+                    ));
+            }
+        }
+    }
+
+    // The complete-start-set trace: edgeâ€“face seeds first, then arcs between
+    // them glued by identity. No mesh SSI, no proximity joins.
+    let cover_started = std::time::Instant::now();
+    let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
+    super::witness::stage_time("R3.cover.trace_total", cover_started, "");
+    let arcs_started = std::time::Instant::now();
+    report.seeds = trace.report.seeds;
+    report.degree_hist = trace.report.degree_hist.clone();
+    report.broadphase_misses = trace.report.broadphase_misses;
+    report.edge_side_gap_max = trace.report.edge_side_gap_max;
+    report.seeds_on_non_crossed = trace.report.seeds_on_non_crossed;
+    report.pairs_tested = trace.report.pairs_tested;
+    report.loop_free_pass = trace.report.loop_free_pass;
+    report.loop_free_fail = trace.report.loop_free_fail;
+    report.interior_seeds = trace.report.interior_seeds;
+    report.closed_curves = trace.report.closed_curves;
+    report.open_curves = trace.report.open_curves;
+    report.unmatched_exit = trace.report.unmatched_exit;
+    report.trace_max_eta = trace.report.max_eta;
+    report.trace_singular = trace.report.singular;
+    report.trace_arcs = trace.report.arcs;
+    let degrees = trace
+        .report
+        .degree_hist
+        .iter()
+        .map(|(degree, count)| format!("{degree}={count}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    eprintln!(
+        "G-2 trace: seeds={} degree_hist=[{}] broadphase_misses={} edge_side_gap_max={:.6e} \
+         seeds_on_non_crossed={} pairs_tested={} loop_free_pass={} loop_free_fail={} \
+         interior_seeds={} closed_curves={} open_curves={} unmatched_exit={} \
+         trace_max_eta={:.6e} trace_singular={} trace_arcs={} edge_samples={} loop_free_grid={}",
+        trace.report.seeds,
+        degrees,
+        trace.report.broadphase_misses,
+        trace.report.edge_side_gap_max,
+        trace.report.seeds_on_non_crossed,
+        trace.report.pairs_tested,
+        trace.report.loop_free_pass,
+        trace.report.loop_free_fail,
+        trace.report.interior_seeds,
+        trace.report.closed_curves,
+        trace.report.open_curves,
+        trace.report.unmatched_exit,
+        trace.report.max_eta,
+        trace.report.singular,
+        trace.report.arcs,
+        trace.report.edge_samples,
+        trace.report.loop_free_grid,
+    );
+    for item in &trace.report.degree_items {
+        eprintln!("G-2 trace degree: {item}");
+    }
+    if std::env::var("LOOK_G2_TRACE").as_deref() == Ok("1") {
+        for item in &trace.report.unmatched_items {
+            eprintln!("G-2 trace unmatched: {item}");
+        }
+        for item in &trace.report.singular_items {
+            eprintln!("G-2 trace singular: {item}");
+        }
+    }
+
+    let mut conformity = SeedConformity::default();
+    let mut edge_trace_cells = EdgeTraceCells::new();
+    let mut identity_table =
+        super::identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
+    let mut face_arcs: BTreeMap<(usize, u32), Vec<FaceArc>> = trace_face_arcs(
+        leaves,
+        &mut surfaces,
+        &trace,
+        tau_in,
+        &mut conformity,
+        &mut edge_trace_cells,
+        &mut identity_table,
+    );
+    eprintln!(
+        "D3 realization: accepted_unverified={} accepted_outside_trim={} rejected={} max_residual={:.6e}",
+        identity_table.realizations.unverified_accepted(),
+        identity_table.realizations.outside_trim(),
+        identity_table.realizations.rejected(),
+        identity_table.realizations.max_residual(),
+    );
+    let replaced_faces: BTreeSet<_> = if identity_table.overlay.is_some() {
+        face_arcs
+            .keys()
+            .filter(|key| !crossed_set.contains(key))
+            .copied()
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    // A support split is a construction obligation even on a face with no
+    // transverse intersection. Build that face rather than silently retaining
+    // its unsplit whole-face cell from R2.
+    crossed.extend(replaced_faces.iter().copied());
+    crossed.sort_unstable();
+    report.faces = crossed.len();
+    for &(leaf, face) in &replaced_faces {
+        match face_surface(&leaves[leaf], FaceRef::new(leaf, face)) {
+            Ok(converted) => {
+                report.converted_faces += 1;
+                surfaces.insert((leaf, face), converted.surface);
+            }
+            Err(detail) => {
+                report.conversion_failures += 1;
+                residuals
+                    .entry((leaf, face))
+                    .or_default()
+                    .push(FloatResidual::new(
+                        FloatResidualKind::Patch,
+                        None,
+                        None,
+                        detail,
+                    ));
+            }
+        }
+    }
+    let mut curve_faces: BTreeSet<(usize, u32)> = face_arcs.keys().copied().collect();
+    let bad_faces = trace.bad_faces.clone();
+    for (key, list) in &trace.per_face_residuals {
+        for residual in list {
+            let kind = match residual.kind {
+                super::float_trace::TraceResidualKind::UnmatchedExit => {
+                    FloatResidualKind::UnmatchedExit
+                }
+                super::float_trace::TraceResidualKind::Singular => FloatResidualKind::Singular,
+                super::float_trace::TraceResidualKind::OffIntersection => {
+                    FloatResidualKind::OffIntersection
+                }
+                super::float_trace::TraceResidualKind::Degenerate => FloatResidualKind::Degenerate,
+                super::float_trace::TraceResidualKind::EdgeSideGap => {
+                    FloatResidualKind::EdgeSideGap
+                }
+            };
+            residuals.entry(*key).or_default().push(FloatResidual::new(
+                kind,
+                None,
+                residual.distance,
+                residual.detail.clone(),
+            ));
+        }
+    }
+
+    // Keep certified arcs where the certified path carries them. They are used
+    // for a face the trace did not reach, and every endpoint is checked
+    // against the edgeâ€“face seeds (a disagreement is a finding, not a repair).
+    super::witness::stage_time("R3.cover.arcs_to_faces", arcs_started, "");
+    let fallback_started = std::time::Instant::now();
+    let mut raw_arcs: BTreeMap<(usize, u32), Vec<RawArc>> = BTreeMap::new();
+    let mut next_run = 0usize;
+    let mut pair_records = Vec::new();
+    let mut fallback_ids = {
+        // One identity table per evaluation (theory doc Â§4): the fallback
+        // names seeds exactly as trace_face_arcs does (same rules, same
+        // leaves, so the planar corner gate holds here too). A second table
+        // without the leaves merged planar seeds the cover kept apart, and a
+        // fallback end then named one point with another class's id.
+        let (seed_ids, seed_models) = if crate::boolean::diag::on("LOOK_FALLBACK_OWN_IDS") {
+            let (ids, models, _, _) =
+                seed_identities(&trace.seeds, tau_in, &mut SeedConformity::default());
+            (ids, models)
+        } else {
+            (identity_table.ids.clone(), identity_table.models.clone())
+        };
+        FallbackIds {
+            seed_ids,
+            seed_models,
+            ..FallbackIds::default()
+        }
+    };
+    // The face pairs the trace produced an arc for. The fallback is decided
+    // per pair: a face that has traced arcs from other pairs still needs the
+    // certified arc of a pair the trace missed (ladder/11: skin face 1024 had
+    // traced arcs, so the 0.05 mm curve of leaf 12 face 85 was kept on face
+    // 956 only and split the shared edge 1024-1025 on one side).
+    let traced_pairs: BTreeSet<((usize, u32), (usize, u32))> = trace
+        .arcs
+        .iter()
+        .map(|arc| (arc.pair.0.min(arc.pair.1), arc.pair.0.max(arc.pair.1)))
+        .collect();
+    for pair in pairs {
+        let left = pair.left();
+        let right = pair.right();
+        let left_key = (left.leaf(), left.face());
+        let right_key = (right.leaf(), right.face());
+        let left_crossed = crossed_set.contains(&left_key);
+        let right_crossed = crossed_set.contains(&right_key);
+        if !left_crossed && !right_crossed {
+            continue;
+        }
+        let certified = matches!(pair.outcome(), PairOutcome::Certified(_));
+        if !certified && !matches!(pair.outcome(), PairOutcome::Unresolved(_)) {
+            continue;
+        }
+        let mut record = FloatPairRecord {
+            pair: (left, right),
+            certified,
+            certified_override: false,
+            curves: 0,
+            arcs_kept: 0,
+            ends_joined: 0,
+            max_joined_distance: 0.0,
+            residual_ends: 0,
+            failure: None,
+        };
+        let chain = pair.outcome().chain();
+        let has_graph = chain.is_some_and(|chain| chain.graph_cell_count() > 0);
+        let pair_traced =
+            traced_pairs.contains(&(left_key.min(right_key), left_key.max(right_key)));
+        let needs_left =
+            left_crossed && !face_arcs.contains_key(&left_key) && !bad_faces.contains(&left_key);
+        let needs_right =
+            right_crossed && !face_arcs.contains_key(&right_key) && !bad_faces.contains(&right_key);
+        // A face that has traced arcs from other pairs does not take this
+        // pair's certified arc outright, but stashes it: it is kept only when
+        // it completes an edge crossing a kept fallback arc already uses.
+        fallback_ids.stash = [
+            left_crossed && !needs_left && !pair_traced && !bad_faces.contains(&left_key),
+            right_crossed && !needs_right && !pair_traced && !bad_faces.contains(&right_key),
+        ];
+        if has_graph && (needs_left || needs_right || fallback_ids.stash.iter().any(|&s| s)) {
+            if let Some(chain) = chain {
+                append_certified_fallback(
+                    chain,
+                    [left_key, right_key],
+                    [needs_left, needs_right],
+                    &crossed_set,
+                    &mut next_run,
+                    &mut raw_arcs,
+                    leaves,
+                    &surfaces,
+                    &mut residuals,
+                    &trace.seeds,
+                    (left, right),
+                    &mut record,
+                    &mut report,
+                    tau_in,
+                    &mut fallback_ids,
+                );
+            }
+        }
+
+        pair_records.push(record);
+    }
+    {
+        let mut kept_edges: BTreeSet<(usize, u32, u64)> = BTreeSet::new();
+        for (key, arcs) in &raw_arcs {
+            for arc in arcs {
+                for id in [arc.ids.first(), arc.ids.last()].into_iter().flatten() {
+                    if is_fallback_edge_id(*id) {
+                        kept_edges.insert((key.0, key.1, *id));
+                    }
+                }
+            }
+        }
+        for (key, arc) in std::mem::take(&mut fallback_ids.pending) {
+            let completes = [arc.ids.first(), arc.ids.last()]
+                .into_iter()
+                .flatten()
+                .filter(|id| is_fallback_edge_id(**id))
+                .any(|id| {
+                    kept_edges
+                        .iter()
+                        .any(|&(leaf, face, kept)| leaf == key.0 && face != key.1 && kept == *id)
+                });
+            if completes {
+                super::witness::event("cover", "fallback_pulled_for_edge"); // @witness(cover.fallback_pulled_for_edge)
+                raw_arcs.entry(key).or_default().push(arc);
+            }
+        }
+    }
+    for (key, raw) in raw_arcs {
+        for arc in raw {
+            if arc.points.len() < 2 {
+                continue;
+            }
+            report.certified_arcs_checked += 1;
+            let agrees = surfaces.get(&key).is_some_and(|surface| {
+                let ends = [arc.points.first().copied(), arc.points.last().copied()];
+                ends.into_iter().flatten().all(|uv| {
+                    surface_point(surface, uv).is_some_and(|point| {
+                        trace
+                            .seeds
+                            .iter()
+                            .filter(|seed| seed.uv_on(key).is_some())
+                            .any(|seed| {
+                                let other =
+                                    Point3::new(seed.model[0], seed.model[1], seed.model[2]);
+                                ((point.x - other.x).powi(2)
+                                    + (point.y - other.y).powi(2)
+                                    + (point.z - other.z).powi(2))
+                                .sqrt()
+                                    <= tau_in
+                            })
+                    })
+                })
+            });
+            if agrees {
+                report.certified_agreements += 1;
+            }
+            curve_faces.insert(key);
+            let partner = if arc.pair.0.leaf() == key.0 {
+                arc.pair.1.leaf()
+            } else {
+                arc.pair.0.leaf()
+            };
+            face_arcs.entry(key).or_default().push(FaceArc {
+                points: arc.points,
+                ids: arc.ids,
+                canonical: arc.canonical,
+                partner: Some(partner),
+                origin: None,
+                also: Vec::new(),
+            });
+        }
+    }
+
+    super::witness::stage_time("R3.cover.fallback", fallback_started, "");
+    let faces_started = std::time::Instant::now();
+    let (mut assemble_ns, mut lift_ns) = (0u128, 0u128);
+    // (faces, assemble ns, arcs) for [spike-only, interior-arc] faces.
+    let mut face_categories = [(0usize, 0u128, 0usize); 2];
+    let (mut trim_ns, mut pre_ns, mut post_ns) = (0u128, 0u128, 0u128);
+    let mut part_ns = [0u128; 5];
+    // The authored vertex identity by exact coordinate depends only on the
+    // leaf: built once per leaf up front so per-face arrangements run in
+    // parallel without sharing mutable state.
+    let mut authored_by_leaf: std::collections::HashMap<
+        usize,
+        BTreeMap<[u64; 3], (u64, [f64; 3])>,
+    > = std::collections::HashMap::new();
+    for &(leaf, _) in &crossed {
+        if let Some(leaf_solid) = leaves.get(leaf) {
+            authored_by_leaf
+                .entry(leaf)
+                .or_insert_with(|| authored_vertex_map(leaf_solid, leaf, &identity_table));
+        }
+    }
+    struct FaceWork {
+        leaf: usize,
+        face: u32,
+        face_residuals: Vec<FloatResidual>,
+        border_only: bool,
+        polylines: Vec<FaceArc>,
+        evidence: bool,
+        base_run: usize,
+    }
+    let mut work: Vec<FaceWork> = Vec::with_capacity(crossed.len());
+    for &(leaf, face) in &crossed {
+        let key = (leaf, face);
+        let face_residuals = residuals.remove(&key).unwrap_or_default();
+        let border_only =
+            face_arcs.get(&key).is_some_and(Vec::is_empty) && !bad_faces.contains(&key);
+        let polylines = face_arcs.remove(&key).unwrap_or_default();
+        let evidence = curve_faces.contains(&key);
+        let base_run = next_run;
+        next_run = next_run.saturating_add(polylines.len());
+        work.push(FaceWork {
+            leaf,
+            face,
+            face_residuals,
+            border_only,
+            polylines,
+            evidence,
+            base_run,
+        });
+    }
+    struct FaceWorkResult {
+        outcome: FloatFaceOutcome,
+        conformity: SeedConformity,
+        faces_failed: usize,
+        faces_restored: usize,
+        faces_excluded: usize,
+        faces_covered: usize,
+        faces_split: usize,
+        arrangements_built: usize,
+        arrangement_failures: usize,
+        dcel_faces: usize,
+        faces_multi_leaf: usize,
+        leaves_count: usize,
+        certified_leaves: usize,
+        float_leaves: usize,
+        pre_ns: u128,
+        trim_ns: u128,
+        assemble_ns: u128,
+        post_ns: u128,
+        lift_ns: u128,
+        part_ns: [u128; 5],
+        category: Option<(usize, u128, usize)>,
+        slowest: (u128, usize, u32, usize),
+    }
+    let per_face = super::contact::par_map(&work, |item| {
+        super::witness::capture(|| {
+            let face_started = std::time::Instant::now();
+            let leaf = item.leaf;
+            let face = item.face;
+            let key = (leaf, face);
+            let mut face_residuals = item.face_residuals.clone();
+            let evidence = item.evidence;
+            let mut out_res = FaceWorkResult {
+                outcome: FloatFaceOutcome {
+                    leaf,
+                    face,
+                    leaves: Vec::new(),
+                    failure: None,
+                    residuals: Vec::new(),
+                    curve_evidence: evidence,
+                },
+                conformity: SeedConformity::default(),
+                faces_failed: 0,
+                faces_restored: 0,
+                faces_excluded: 0,
+                faces_covered: 0,
+                faces_split: 0,
+                arrangements_built: 0,
+                arrangement_failures: 0,
+                dcel_faces: 0,
+                faces_multi_leaf: 0,
+                leaves_count: 0,
+                certified_leaves: 0,
+                float_leaves: 0,
+                pre_ns: 0,
+                trim_ns: 0,
+                assemble_ns: 0,
+                post_ns: 0,
+                lift_ns: 0,
+                part_ns: [0u128; 5],
+                category: None,
+                slowest: (0, 0, 0, 0),
+            };
+            if item.border_only {
+                out_res.faces_failed += 1;
+                out_res.faces_restored += 1;
+                super::witness::event("cover", "border_arcs_face_restored"); // @witness(cover.border_arcs_face_restored)
+                face_residuals.push(FloatResidual::new(
+                    FloatResidualKind::NoArcs,
+                    None,
+                    None,
+                    NO_INTERIOR_SPLIT,
+                ));
+                let failure = failure_witness(leaf, face, &face_residuals);
+                out_res.outcome.failure = Some(failure);
+                out_res.outcome.residuals = face_residuals;
+                return out_res;
+            }
+            if item.polylines.is_empty() {
+                out_res.faces_failed += 1;
+                if evidence || bad_faces.contains(&key) {
+                    out_res.faces_excluded += 1;
+                    if face_residuals.is_empty() {
+                        face_residuals.push(FloatResidual::new(
+                            FloatResidualKind::NoArcs,
+                            None,
+                            None,
+                            "the trace produced no usable arc",
+                        ));
+                    }
+                } else {
+                    out_res.faces_restored += 1;
+                    if face_residuals.is_empty() {
+                        face_residuals.push(FloatResidual::new(
+                            FloatResidualKind::NoArcs,
+                            None,
+                            None,
+                            "no float curve reached the face",
+                        ));
+                    }
+                }
+                let failure = failure_witness(leaf, face, &face_residuals);
+                out_res.outcome.failure = Some(failure);
+                out_res.outcome.residuals = face_residuals;
+                return out_res;
+            }
+            let Some(leaf_solid) = leaves.get(leaf) else {
+                out_res.faces_failed += 1;
+                out_res.faces_excluded += 1;
+                let failure = failure_witness(leaf, face, &face_residuals);
+                out_res.outcome.failure = Some(failure);
+                out_res.outcome.residuals = face_residuals;
+                return out_res;
+            };
+            if bad_faces.contains(&key) {
+                out_res.faces_failed += 1;
+                out_res.faces_excluded += 1;
+                if face_residuals.is_empty() {
+                    face_residuals.push(FloatResidual::new(
+                        FloatResidualKind::UnmatchedExit,
+                        None,
+                        None,
+                        "a traced arc on this face left without a matching seed",
+                    ));
+                }
+                let failure = failure_witness(leaf, face, &face_residuals);
+                out_res.outcome.failure = Some(failure);
+                out_res.outcome.residuals = face_residuals;
+                return out_res;
+            }
+            let mut also_by_pair: BTreeMap<(u64, u64), u128> = BTreeMap::new();
+            for polyline in &item.polylines {
+                for &(pair, leaf_also) in &polyline.also {
+                    if leaf_also < 128 {
+                        *also_by_pair.entry(pair).or_default() |= 1u128 << leaf_also;
+                    }
+                }
+            }
+            let mut arcs = Vec::new();
+            let mut arc_partners: Vec<Option<usize>> = Vec::new();
+            let mut arc_keys: Vec<Vec<u64>> = Vec::new();
+            let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
+            let mut partners_by_id: BTreeMap<u64, usize> = BTreeMap::new();
+            let mut distinct_partner: Option<usize> = None;
+            let mut partner_ambiguous = false;
+            let mut local_run = item.base_run;
+            for polyline in &item.polylines {
+                let face_arc = dedup_face_arc(polyline.clone());
+                if face_arc.points.len() < 2 {
+                    continue;
+                }
+                let ids = if face_arc.ids.len() == face_arc.points.len() {
+                    face_arc.ids.clone()
+                } else {
+                    Vec::new()
+                };
+                arc_partners.push(face_arc.partner);
+                if let Some(partner) = face_arc.partner {
+                    match distinct_partner {
+                        None => distinct_partner = Some(partner),
+                        Some(existing) if existing != partner => partner_ambiguous = true,
+                        Some(_) => {}
+                    }
+                    for id in &ids {
+                        match partners_by_id.get(id) {
+                            Some(&existing) if existing != partner && existing != usize::MAX => {
+                                super::witness::event("cover", "partner_by_id_ambiguous"); // @witness(cover.partner_by_id_ambiguous)
+                                partners_by_id.insert(*id, usize::MAX);
+                            }
+                            Some(_) => {}
+                            None => {
+                                partners_by_id.insert(*id, partner);
+                            }
+                        }
+                    }
+                }
+                let record = if face_arc.ids.len() == face_arc.points.len()
+                    && face_arc.canonical.len() == face_arc.points.len()
+                {
+                    Some((face_arc.ids, face_arc.canonical))
+                } else {
+                    None
+                };
+                arcs.push(ArcDraft {
+                    run: local_run,
+                    preimages: Vec::new(),
+                    vertices: face_arc.points,
+                    tube_radius: POINT_TOL,
+                });
+                arc_keys.push(ids);
+                arc_records.push(record);
+                local_run = local_run.saturating_add(1);
+            }
+            let face_partner = if partner_ambiguous {
+                None
+            } else {
+                distinct_partner
+            };
+            if arcs.is_empty() {
+                out_res.faces_failed += 1;
+                out_res.faces_restored += 1;
+                super::witness::event("cover", "point_arcs_face_restored"); // @witness(cover.point_arcs_face_restored)
+                face_residuals.push(FloatResidual::new(
+                    FloatResidualKind::NoArcs,
+                    None,
+                    None,
+                    NO_INTERIOR_SPLIT,
+                ));
+                let failure = failure_witness(leaf, face, &face_residuals);
+                out_res.outcome.failure = Some(failure);
+                out_res.outcome.residuals = face_residuals;
+                return out_res;
+            }
+            out_res.pre_ns = face_started.elapsed().as_nanos();
+            let trim_started = std::time::Instant::now();
+            let boundary: Vec<[f64; 2]> = face_trim(leaf_solid, FaceRef::new(leaf, face))
+                .map(|trim| trim.polygon)
+                .unwrap_or_default();
+            let ring = crate::face_arrangement::boundary_ring([[0.0, 0.0], [1.0, 1.0]], &boundary);
+            let ring_index = crate::face_arrangement::RingIndex::new(&ring);
+            out_res.trim_ns = trim_started.elapsed().as_nanos();
+            let arc_count = arcs.len();
+            let spike_only = arc_keys.iter().all(|ids| {
+                ids.len() == 2
+                    && ids
+                        .iter()
+                        .any(|id| super::identity_census::id_kind(*id) == 2)
+            });
+            let assemble_started = std::time::Instant::now();
+            let assembled = assemble_float_owned_in(
+                [[0.0, 0.0], [1.0, 1.0]],
+                &boundary,
+                arcs,
+                arc_keys,
+                arc_partners,
+            );
+            let spent = assemble_started.elapsed().as_nanos();
+            out_res.assemble_ns = spent;
+            out_res.category = Some((usize::from(!spike_only), spent, arc_count));
+            out_res.slowest = (spent, leaf, face, arc_count);
+            match assembled {
+                Ok(certificate) => {
+                    out_res.arrangements_built += 1;
+                    let bounded = certificate
+                        .dcel
+                        .faces
+                        .iter()
+                        .filter(|dcel_face| dcel_face.bounded)
+                        .count();
+                    out_res.dcel_faces += bounded;
+                    if bounded > 1 {
+                        out_res.faces_multi_leaf += 1;
+                    }
+                    let empty_authored = BTreeMap::new();
+                    let authored = authored_by_leaf.get(&leaf).unwrap_or(&empty_authored);
+                    let reference = FaceRef::new(leaf, face);
+                    let canonical = canonical_vertices(
+                        leaf_solid,
+                        reference,
+                        &certificate,
+                        &arc_records,
+                        authored,
+                    );
+                    if super::dlog::on() {
+                        let ends = |arc: usize| {
+                            arc_records
+                                .get(arc)
+                                .and_then(|r| r.as_ref())
+                                .map(|(ids, _)| {
+                                    (
+                                        ids.first().copied().unwrap_or(0),
+                                        ids.last().copied().unwrap_or(0),
+                                    )
+                                })
+                        };
+                        for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
+                            if canonical.contains_key(&index) {
+                                continue;
+                            }
+                            let incident: Vec<String> = certificate
+                                .dcel
+                                .edges
+                                .iter()
+                                .filter(|e| e.from == index || e.to == index)
+                                .map(|e| match e.arc {
+                                    Some(arc) => match ends(arc) {
+                                        Some((a, b)) => format!(
+                                            "arc {arc} seg {} ({} .. {})",
+                                            e.segment,
+                                            super::provenance::name(a),
+                                            super::provenance::name(b)
+                                        ),
+                                        None => {
+                                            format!("arc {arc} seg {} (no record)", e.segment)
+                                        }
+                                    },
+                                    None if e.segment == crate::face_arrangement::CUT_SEGMENT => {
+                                        "hole cut".to_string()
+                                    }
+                                    None => format!("boundary seg {}", e.segment),
+                                })
+                                .collect();
+                            let mut record = super::dlog::record("arrangement", "unnamed_vertex")
+                                .outcome("no_record")
+                                .face((leaf, face))
+                                .text(|| {
+                                    format!(
+                                        "dcel v{index} uv {uv:?}; edges: {}",
+                                        incident.join("; ")
+                                    )
+                                });
+                            if let Some(point) = face_local_patch(leaf_solid, reference)
+                                .ok()
+                                .and_then(|patch| patch.eval(uv[0], uv[1]).ok())
+                            {
+                                record = record.point(point);
+                            }
+                            record.emit();
+                        }
+                    }
+                    let mut mark = std::time::Instant::now();
+                    let patch = face_local_patch(leaf_solid, reference).ok();
+                    out_res.part_ns[0] = mark.elapsed().as_nanos();
+                    mark = std::time::Instant::now();
+                    let bits_to_vertex = patch
+                        .as_ref()
+                        .map(|patch| {
+                            let mut map: BTreeMap<[u64; 3], usize> = BTreeMap::new();
+                            for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
+                                if let Ok(point) = patch.eval(uv[0], uv[1]) {
+                                    map.entry(bits3(point)).or_insert(index);
+                                }
+                            }
+                            map
+                        })
+                        .unwrap_or_default();
+                    out_res.part_ns[1] = mark.elapsed().as_nanos();
+                    mark = std::time::Instant::now();
+                    let on_boundary: Vec<bool> = certificate
+                        .dcel
+                        .vertices
+                        .iter()
+                        .map(|uv| ring_index.on_boundary(*uv, POINT_TOL))
+                        .collect();
+                    out_res.part_ns[2] = mark.elapsed().as_nanos();
+                    mark = std::time::Instant::now();
+                    let face_seeds: BTreeMap<Vec<usize>, [f64; 3]> = patch
+                        .as_ref()
+                        .map(|patch| {
+                            let mut map: BTreeMap<Vec<usize>, [f64; 3]> = BTreeMap::new();
+                            for dcel_face in &certificate.dcel.faces {
+                                if !dcel_face.bounded || dcel_face.cycle.len() < 3 {
+                                    continue;
+                                }
+                                let mut key = dcel_face.cycle.clone();
+                                key.extend(dcel_face.holes.iter().flatten().copied());
+                                key.sort_unstable();
+                                key.dedup();
+                                if let Ok(seed) = patch.eval(dcel_face.seed[0], dcel_face.seed[1]) {
+                                    map.entry(key).or_insert(seed);
+                                }
+                            }
+                            map
+                        })
+                        .unwrap_or_default();
+                    out_res.part_ns[3] = mark.elapsed().as_nanos();
+                    let authored_directed: BTreeSet<(u64, u64)> = leaf_solid
+                        .boundary()
+                        .faces()
+                        .get(face as usize)
+                        .map(|face| {
+                            let loop_ = face.loop_();
+                            let count = loop_.len();
+                            (0..count)
+                                .filter_map(|step| {
+                                    let from = *loop_.get(step)?;
+                                    let to = *loop_.get((step + 1) % count)?;
+                                    Some((from as u64, to as u64))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    out_res.part_ns[4] = mark.elapsed().as_nanos();
+                    out_res.post_ns = assemble_started.elapsed().as_nanos() - spent;
+                    let lift_started = std::time::Instant::now();
+                    let raw_cells =
+                        lift_float_leaves(&certificate, leaf_solid, reference, &[], &[]);
+                    out_res.lift_ns = lift_started.elapsed().as_nanos();
+                    let by_authored_edge = raw_cells.iter().any(|cell| {
+                        let ids: Vec<u64> = cell
+                            .vertices()
+                            .iter()
+                            .enumerate()
+                            .map(|(position, coordinate)| {
+                                let on_boundary_here = bits_to_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+                                    .get(&bits3(*coordinate))
+                                    .and_then(|vertex| on_boundary.get(*vertex).copied())
+                                    .unwrap_or(false);
+                                canonical_cell_identity(
+                                    *coordinate,
+                                    position,
+                                    authored,
+                                    &bits_to_vertex,
+                                    &canonical,
+                                    leaf,
+                                    face,
+                                    on_boundary_here,
+                                )
+                                .0
+                            })
+                            .collect();
+                        cell.loops().iter().any(|loop_| {
+                            let count = loop_.len();
+                            (0..count).any(|step| {
+                                let (Some(&from), Some(&to)) =
+                                    (loop_.get(step), loop_.get((step + 1) % count))
+                                else {
+                                    return false;
+                                };
+                                let (Some(&ia), Some(&ib)) = (ids.get(from), ids.get(to)) else {
+                                    return false;
+                                };
+                                authored_directed.contains(&(ib, ia))
+                            })
+                        })
+                    });
+                    let by_loop = authored_loop_uv(leaf_solid, reference)
+                        .map(|loop_uv| crate::face_arrangement::ring_signed_area(&loop_uv) < 0.0);
+                    super::witness::event_if(
+                        "cover",
+                        "orientation_rule_disagrees",
+                        by_loop.is_some_and(|reverse| reverse != by_authored_edge),
+                    ); // @witness(cover.orientation_rule_disagrees)
+                    let reverse_orientation = by_loop.unwrap_or(by_authored_edge);
+                    if super::diag::face("LOOK_FACE_CELLS", leaf, face) {
+                        for (index, cell) in raw_cells.iter().enumerate() {
+                            eprintln!(
+                                "RAWCELL {leaf}:{face} #{index} ids={:x?} loops={:?}",
+                                cell.ids(),
+                                cell.loops()
+                            );
+                        }
+                    }
+                    let cells = raw_cells
+                        .iter()
+                        .filter_map(|cell| {
+                            let seed = cell_vertex_key(cell, &bits_to_vertex)
+                                .and_then(|key| face_seeds.get(&key).copied());
+                            remap_float_cell(
+                                cell,
+                                authored,
+                                &bits_to_vertex,
+                                &canonical,
+                                &partners_by_id,
+                                face_partner,
+                                &on_boundary,
+                                reverse_orientation,
+                                leaf,
+                                face,
+                                &mut out_res.conformity,
+                                edge_trace_cells.get(&(leaf, face)),
+                                &also_by_pair,
+                                identity_table.shared_edges.get(&(leaf, face)),
+                            )
+                            .map(|cell| cell.with_seed(seed))
+                        })
+                        .collect::<Vec<_>>();
+                    if super::diag::face("LOOK_FACE_CELLS", leaf, face) {
+                        for (index, cell) in cells.iter().enumerate() {
+                            eprintln!(
+                                "CELL {leaf}:{face} #{index} ids={:x?} loops={:?}",
+                                cell.ids(),
+                                cell.loops()
+                            );
+                        }
+                    }
+                    if cells.is_empty() {
+                        out_res.faces_failed += 1;
+                        out_res.faces_excluded += 1;
+                        face_residuals.push(FloatResidual::new(
+                            FloatResidualKind::NoFaces,
+                            None,
+                            None,
+                            "the traced arrangement produced no liftable bounded face",
+                        ));
+                        let failure = failure_witness(leaf, face, &face_residuals);
+                        out_res.outcome.failure = Some(failure);
+                        out_res.outcome.residuals = face_residuals;
+                    } else {
+                        out_res.faces_covered += 1;
+                        out_res.faces_split += 1;
+                        for cell in &cells {
+                            out_res.leaves_count += 1;
+                            if matches!(cell.grade(), P2Grade::Certified) {
+                                out_res.certified_leaves += 1;
+                            } else {
+                                out_res.float_leaves += 1;
+                            }
+                        }
+                        out_res.outcome.leaves = cells;
+                        out_res.outcome.residuals = face_residuals;
+                    }
+                }
+                Err(refusal) => {
+                    out_res.arrangement_failures += 1;
+                    face_residuals.push(FloatResidual::new(
+                        FloatResidualKind::Arrangement,
+                        None,
+                        None,
+                        format!("the float DCEL refused: {}", refusal_code(&refusal)),
+                    ));
+                    out_res.faces_failed += 1;
+                    out_res.faces_excluded += 1;
+                    let failure = failure_witness(leaf, face, &face_residuals);
+                    out_res.outcome.failure = Some(failure);
+                    out_res.outcome.residuals = face_residuals;
+                }
+            }
+            out_res
+        })
+    });
+    let mut slowest: (u128, usize, u32, usize) = (0, 0, 0, 0);
+    let mut faces = Vec::with_capacity(crossed.len());
+    for (res, captured) in per_face {
+        super::witness::replay(&captured);
+        conformity.merge(&res.conformity);
+        report.faces_failed += res.faces_failed;
+        report.faces_restored += res.faces_restored;
+        report.faces_excluded += res.faces_excluded;
+        report.faces_covered += res.faces_covered;
+        report.faces_split += res.faces_split;
+        report.arrangements_built += res.arrangements_built;
+        report.arrangement_failures += res.arrangement_failures;
+        report.dcel_faces += res.dcel_faces;
+        report.faces_multi_leaf += res.faces_multi_leaf;
+        report.leaves += res.leaves_count;
+        report.certified_leaves += res.certified_leaves;
+        report.float_leaves += res.float_leaves;
+        pre_ns += res.pre_ns;
+        trim_ns += res.trim_ns;
+        assemble_ns += res.assemble_ns;
+        post_ns += res.post_ns;
+        lift_ns += res.lift_ns;
+        for i in 0..5 {
+            part_ns[i] += res.part_ns[i];
+        }
+        if let Some((cat, spent, arc_count)) = res.category {
+            face_categories[cat].0 += 1;
+            face_categories[cat].1 += spent;
+            face_categories[cat].2 += arc_count;
+        }
+        if res.slowest.0 > slowest.0 {
+            slowest = res.slowest;
+        }
+        faces.push(res.outcome);
+    }
+
+    if super::diag::on("LOOK_TABLE_TIMING") {
+        eprintln!(
+            "ARRCAT spike_only_faces={} spike_only_ms={:.1} spike_only_arcs={} interior_faces={} interior_ms={:.1} interior_arcs={}",
+            face_categories[0].0,
+            face_categories[0].1 as f64 * 1e-6,
+            face_categories[0].2,
+            face_categories[1].0,
+            face_categories[1].1 as f64 * 1e-6,
+            face_categories[1].2
+        );
+    }
+    if super::diag::on("LOOK_TABLE_TIMING") {
+        let take = |index: usize| {
+            crate::face_arrangement::DCEL_SPLIT_NS[index]
+                .swap(0, std::sync::atomic::Ordering::Relaxed)
+        };
+        let ms = |index: usize| take(index) as f64 * 1e-6;
+        eprintln!(
+            "DCELSPLIT ring_ms={:.1} ring_ends_ms={:.1} pairs_ms={:.1} intersect_ms={:.1} merge_ms={:.1} pairs={} compared={}",
+            ms(0),
+            ms(1),
+            ms(2),
+            ms(3),
+            ms(4),
+            take(5),
+            take(6)
+        );
+    }
+    super::witness::stage_time(
+        "R3.cover.face_arrangements",
+        faces_started,
+        &format!(
+            "faces={} steps(crossings,dcel,signatures)={:?} dcel(splits,points,edges,faces,holes)={:?} parts(patch,bits,on_boundary,seeds,authored)={:?} pre_s={:.3} trim_s={:.3} post_assemble_s={:.3} assemble_s={:.3} lift_s={:.3} slowest=({:.3}s leaf {} face {} arcs {})",
+            faces.len(),
+            crate::face_arrangement::ASSEMBLE_STEP_NS
+                .iter()
+                .take(3)
+                .map(|ns| (ns.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 * 1e-6).round() / 1e3)
+                .collect::<Vec<_>>(),
+            crate::face_arrangement::DCEL_STEP_NS
+                .iter()
+                .map(|ns| (ns.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 * 1e-6).round() / 1e3)
+                .collect::<Vec<_>>(),
+            part_ns.iter().map(|ns| (*ns as f64 * 1e-6).round() / 1e3).collect::<Vec<_>>(),
+            pre_ns as f64 * 1e-9,
+            trim_ns as f64 * 1e-9,
+            post_ns as f64 * 1e-9,
+            assemble_ns as f64 * 1e-9,
+            lift_ns as f64 * 1e-9,
+            slowest.0 as f64 * 1e-9,
+            slowest.1,
+            slowest.2,
+            slowest.3
+        ),
+    );
+    let mut areas: Vec<f64> = faces
+        .iter()
+        .flat_map(|face| face.leaves.iter())
+        .map(|cell| cell.measure())
+        .filter(|area| area.is_finite())
+        .collect();
+    areas.sort_by(|left, right| left.total_cmp(right));
+    if let Some(first) = areas.first() {
+        report.leaf_min_area = *first;
+        report.leaf_max_area = *areas.last().unwrap_or(first);
+        let middle = areas.len() / 2;
+        report.leaf_median_area = if areas.len() % 2 == 0 && middle > 0 {
+            0.5 * (areas[middle - 1] + areas[middle])
+        } else {
+            areas[middle]
+        };
+        report.leaves_below_tau_in_squared =
+            areas.iter().filter(|area| **area < tau_in * tau_in).count();
+    }
+    for face in &faces {
+        for residual in &face.residuals {
+            *report
+                .residual_kinds
+                .entry(residual.kind.label())
+                .or_insert(0) += 1;
+        }
+    }
+    if std::env::var("LOOK_G2_FACES").as_deref() == Ok("1") {
+        for face in &faces {
+            if !face.residuals.is_empty() {
+                let kinds: Vec<&str> = face
+                    .residuals
+                    .iter()
+                    .map(|residual| residual.kind.label())
+                    .collect();
+                eprintln!(
+                    "G-2 face {}:{} leaves={} curve_evidence={} residuals={:?}",
+                    face.leaf,
+                    face.face,
+                    face.leaves.len(),
+                    face.curve_evidence,
+                    kinds
+                );
+            }
+        }
+    }
+    eprintln!("{}", report.summary_line());
+    eprintln!(
+        "G-3C cover: corners={} corner_eta_max={:.6e} snapped={} duv_max={:.6e} non_axis={} \
+         snap_refused={} slits_dropped={} rebuild_rejected={} dup_vertex_ids={}",
+        conformity.corners,
+        conformity.corner_eta_max,
+        conformity.snapped,
+        conformity.duv_max,
+        conformity.non_axis,
+        conformity.snap_refused,
+        conformity.slits_dropped,
+        conformity.rebuild_rejected,
+        dcel_dup_id_total(),
+    );
+    eprintln!("{}", super::witness::g_line(&super::witness::snapshot()));
+    eprintln!(
+        "EC1 residual: checked={} unverified={} unverified_endpoints={} differing={} owned_better={} arc_better={} equal={}",
+        conformity.residual_checked,
+        conformity.residual_unverified,
+        conformity.unverified_endpoints,
+        conformity.residual_differing,
+        conformity.residual_owned_better,
+        conformity.residual_arc_better,
+        conformity.residual_equal,
+    );
+    if std::env::var("LOOK_G2_PAIRS").as_deref() == Ok("1") {
+        for record in &pair_records {
+            eprintln!(
+                "G-2 pair {}:{} x {}:{} certified={} override={} curves={} arcs={} joined={} \
+                 max_joined={:.6e} residual_ends={} failure={}",
+                record.pair.0.leaf(),
+                record.pair.0.face(),
+                record.pair.1.leaf(),
+                record.pair.1.face(),
+                record.certified,
+                record.certified_override,
+                record.curves,
+                record.arcs_kept,
+                record.ends_joined,
+                record.max_joined_distance,
+                record.residual_ends,
+                record.failure.clone().unwrap_or_default(),
+            );
+        }
+    }
+    FloatCoverOutcome {
+        faces,
+        report,
+        pairs: pair_records,
+        replaced_faces,
+    }
+}
+
+/// The stable label of an arrangement refusal.
+pub(super) fn refusal_code(refusal: &FaceArrangementRefusal) -> &'static str {
+    refusal.code()
+}
+
+/// Builds a cover from a certified `Contacts` cover and the float outcomes:
+/// whole-face certified cells stay untouched, each correctly covered crossed
+/// face contributes its graded leaves, and a face whose float arrangement
+/// failed keeps a typed exclusion.
+pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) -> IntersectionCover {
+    let mut regular: Vec<RegularLeaf> = base
+        .regular()
+        .iter()
+        .filter(|cell| !float.replaced_faces.contains(&(cell.leaf(), cell.face())))
+        .cloned()
+        .collect();
+    for face in &float.faces {
+        regular.extend(face.leaves.iter().cloned());
+    }
+    let mut excluded = Vec::new();
+    for face in &float.faces {
+        if float.replaced_faces.contains(&(face.leaf, face.face)) && face.leaves.is_empty() {
+            if let Some(failure) = &face.failure {
+                excluded.push(super::nary::ExcludedLeaf::new(
+                    face.leaf,
+                    face.face,
+                    failure.clone(),
+                ));
+            }
+        }
+    }
+    let mut covered: BTreeSet<(usize, u32)> = float
+        .faces
+        .iter()
+        .filter(|face| !face.leaves.is_empty())
+        .map(|face| (face.leaf, face.face))
+        .collect();
+    for cell in base.excluded() {
+        let key = (cell.leaf(), cell.face());
+        if covered.contains(&key) {
+            continue;
+        }
+        if let Some(outcome) = float
+            .faces
+            .iter()
+            .find(|face| face.leaf == key.0 && face.face == key.1)
+        {
+            if let Some(failure) = &outcome.failure {
+                excluded.push(super::nary::ExcludedLeaf::new(
+                    key.0,
+                    key.1,
+                    failure.clone(),
+                ));
+            } else {
+                excluded.push(cell.clone());
+            }
+        } else {
+            excluded.push(cell.clone());
+        }
+    }
+    if crate::boolean::diag::on("LOOK_EXCLUDED_TRACE") {
+        for cell in &excluded {
+            eprintln!(
+                "EXCLUDED leaf={} face={} detail={}",
+                cell.leaf(),
+                cell.face(),
+                cell.witness().detail()
+            );
+        }
+    }
+    covered.clear();
+    let tier = if excluded.is_empty() {
+        super::nary::ExhaustivenessTier::Complete
+    } else {
+        super::nary::ExhaustivenessTier::Incomplete
+    };
+    IntersectionCover::from_parts_with_singular(
+        regular,
+        excluded,
+        base.singular().to_vec(),
+        base.face_incidence().to_vec(),
+        tier,
+    )
+}

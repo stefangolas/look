@@ -30,6 +30,149 @@ use truck_geometry::prelude::{
 /// reliably while running ~15x fewer points than a generic 50x50 NURBS grid.
 const BEZIER_PRESEARCH_DIV: usize = 12;
 
+/// Rectangular parameter domain `[u[0], u[1]] x [v[0], v[1]]` of a surface.
+///
+/// Replaces hardcoded `[0, 1]^2` assumptions across tracing and cover stages
+/// while remaining bit-identical to `[0, 1]^2` for single-span unit-knot nets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct UvDomain {
+    pub(super) u: [f64; 2],
+    pub(super) v: [f64; 2],
+}
+
+impl UvDomain {
+    /// Canonical unit square `[0, 1] x [0, 1]`.
+    pub(super) const UNIT: Self = Self {
+        u: [0.0, 1.0],
+        v: [0.0, 1.0],
+    };
+
+    /// Extracts `[u_min, u_max] x [v_min, v_max]` from two clamped knot vectors.
+    pub(super) fn from_knots(ku: &KnotVec, kv: &KnotVec) -> Self {
+        Self::from_slices(ku.as_slice(), kv.as_slice())
+    }
+
+    /// Extracts `[u_min, u_max] x [v_min, v_max]` from raw knot slices.
+    pub(super) fn from_slices(ku: &[f64], kv: &[f64]) -> Self {
+        let range = |knots: &[f64]| -> [f64; 2] {
+            match (knots.first().copied(), knots.last().copied()) {
+                (Some(lo), Some(hi)) if lo.is_finite() && hi.is_finite() && hi > lo => [lo, hi],
+                _ => [0.0, 1.0],
+            }
+        };
+        Self {
+            u: range(ku),
+            v: range(kv),
+        }
+    }
+
+    /// Whether `uv` lies inside or on the boundary of this rectangular domain.
+    #[inline]
+    pub(super) fn contains(self, uv: [f64; 2]) -> bool {
+        (self.u[0]..=self.u[1]).contains(&uv[0]) && (self.v[0]..=self.v[1]).contains(&uv[1])
+    }
+
+    /// Clamps `uv` into this rectangular domain.
+    #[allow(dead_code)]
+    #[inline]
+    pub(super) fn clamp(self, uv: [f64; 2]) -> [f64; 2] {
+        [
+            uv[0].clamp(self.u[0], self.u[1]),
+            uv[1].clamp(self.v[0], self.v[1]),
+        ]
+    }
+
+    /// Clamps one coordinate onto `[lo, hi]` only when it overshoots by at most `tol`.
+    #[inline]
+    pub(super) fn clamp_axis_overshoot(value: f64, bounds: [f64; 2], tol: f64) -> f64 {
+        if value < bounds[0] && bounds[0] - value <= tol {
+            bounds[0]
+        } else if value > bounds[1] && value - bounds[1] <= tol {
+            bounds[1]
+        } else {
+            value
+        }
+    }
+
+    /// Clamps both coordinates onto the domain boundary when overshooting by at most `tol`.
+    #[inline]
+    pub(super) fn clamp_overshoot(self, uv: [f64; 2], tol: f64) -> [f64; 2] {
+        [
+            Self::clamp_axis_overshoot(uv[0], self.u, tol),
+            Self::clamp_axis_overshoot(uv[1], self.v, tol),
+        ]
+    }
+
+    /// Minimum distance from `uv` to any of the four domain sides.
+    #[inline]
+    pub(super) fn distance_to_boundary(self, uv: [f64; 2]) -> f64 {
+        let du = (uv[0] - self.u[0]).abs().min((self.u[1] - uv[0]).abs());
+        let dv = (uv[1] - self.v[0]).abs().min((self.v[1] - uv[1]).abs());
+        du.min(dv).max(0.0)
+    }
+
+    /// Whether `uv` lies within `tol` of any of the four domain sides.
+    #[inline]
+    pub(super) fn on_boundary(self, uv: [f64; 2], tol: f64) -> bool {
+        (uv[0] - self.u[0]).abs() <= tol
+            || (self.u[1] - uv[0]).abs() <= tol
+            || (uv[1] - self.v[0]).abs() <= tol
+            || (self.v[1] - uv[1]).abs() <= tol
+    }
+
+    /// Index of the domain side nearest `uv`: `0 = u_min, 1 = u_max, 2 = v_min, 3 = v_max`.
+    #[inline]
+    pub(super) fn nearest_side(self, uv: [f64; 2]) -> u8 {
+        let distances = [
+            ((uv[0] - self.u[0]).abs(), 0u8),
+            ((self.u[1] - uv[0]).abs(), 1),
+            ((uv[1] - self.v[0]).abs(), 2),
+            ((self.v[1] - uv[1]).abs(), 3),
+        ];
+        distances
+            .iter()
+            .min_by(|left, right| left.0.total_cmp(&right.0))
+            .map(|(_, edge)| *edge)
+            .unwrap_or(0)
+    }
+
+    /// If every point in `points` (len >= 2) lies within `tol` of the same
+    /// domain side (`0 = u_min, 1 = u_max, 2 = v_min, 3 = v_max`), returns it.
+    pub(super) fn side_of_points(self, points: &[[f64; 2]], tol: f64) -> Option<usize> {
+        if points.len() < 2 {
+            return None;
+        }
+        let on = |point: &[f64; 2], side: usize| match side {
+            0 => (point[0] - self.u[0]).abs() <= tol,
+            1 => (point[0] - self.u[1]).abs() <= tol,
+            2 => (point[1] - self.v[0]).abs() <= tol,
+            _ => (point[1] - self.v[1]).abs() <= tol,
+        };
+        (0..4).find(|&side| points.iter().all(|point| on(point, side)))
+    }
+
+    /// Maps normalized `(s, t) in [0, 1]^2` into this domain.
+    #[inline]
+    pub(super) fn eval_normalized(self, s: f64, t: f64) -> [f64; 2] {
+        [
+            self.u[0] + s * (self.u[1] - self.u[0]),
+            self.v[0] + t * (self.v[1] - self.v[0]),
+        ]
+    }
+
+    /// Parameter range tuple compatible with `truck_geometry::algo::surface::presearch`.
+    #[inline]
+    pub(super) fn parameter_ranges(self) -> ((f64, f64), (f64, f64)) {
+        ((self.u[0], self.u[1]), (self.v[0], self.v[1]))
+    }
+
+    /// Whether this domain is exactly the unit square `[0, 1]^2`.
+    #[inline]
+    pub(super) fn is_unit(self) -> bool {
+        self.u == [0.0, 1.0] && self.v == [0.0, 1.0]
+    }
+}
+
 /// Cheaply-cloneable (`Arc`) handle to a [`FastSurface`].
 #[derive(Clone, Debug)]
 pub(super) struct SharedSurface(Arc<FastSurface>);
@@ -62,6 +205,7 @@ impl Deref for SharedSurface {
 pub(super) struct FastSurface {
     nurbs: NurbsSurface<Vector4>,
     kind: SurfaceKind,
+    domain: UvDomain,
     plane: Option<([f64; 3], [f64; 3], f64)>,
     affine_planar: bool,
     bbox: [[f64; 3]; 2],
@@ -98,16 +242,25 @@ enum SurfaceKind {
 impl FastSurface {
     fn from_nurbs(nurbs: NurbsSurface<Vector4>) -> Self {
         let bbox = control_bbox(&nurbs);
+        let (ku, kv) = nurbs.knot_vecs();
+        let domain = UvDomain::from_knots(ku, kv);
         let plane = detect_plane(&nurbs);
         let affine_planar = detect_affine_planar(&nurbs, plane.is_some());
         let kind = classify_kind(&nurbs);
         Self {
             nurbs,
             kind,
+            domain,
             plane,
             affine_planar,
             bbox,
         }
+    }
+
+    /// Rectangular parameter domain `[u_min, u_max] x [v_min, v_max]` of this surface.
+    #[inline]
+    pub(super) fn domain(&self) -> UvDomain {
+        self.domain
     }
 
     #[inline]
@@ -518,7 +671,7 @@ impl SearchNearestParameter<D2> for SharedSurface {
                     SPHint2D::None => algo::surface::presearch(
                         self,
                         point,
-                        ((0.0, 1.0), (0.0, 1.0)),
+                        self.0.domain.parameter_ranges(),
                         BEZIER_PRESEARCH_DIV,
                     ),
                 };
