@@ -1244,6 +1244,59 @@ fn seam_patch(leaf: &LeafSolid, face: FaceRef) -> Result<RationalPatch, Cause> {
     RationalPatch::new(points, vec![1.0; 4], 1, 1)
 }
 
+/// Decomposes one authored spline face into Layer-2 per-span [`RationalPatch`]
+/// objects with their global `(u_range, v_range)` knot boxes (M2).
+///
+/// Single-span nets delegate directly to [`seam_patch`]; multi-span clamped
+/// nets extract exact Bézier spans via [`super::super::carrier_spline::SpanIndex`].
+#[allow(dead_code)]
+pub(crate) fn seam_span_patches(
+    leaf: &LeafSolid,
+    face: FaceRef,
+) -> Result<Vec<((f64, f64), (f64, f64), RationalPatch)>, Cause> {
+    let boundary = leaf.boundary();
+    let authored = boundary.faces().get(face.face() as usize).ok_or_else(|| {
+        uncertifiable(
+            RefusalKind::ChartExhausted,
+            Backing::Disproven,
+            "the face index is outside the leaf boundary",
+        )
+    })?;
+    if let Some(net) = authored.net() {
+        let (du, dv) = net.degrees();
+        let is_single_span =
+            net.knots_u().len() == 2 * (du + 1) && net.knots_v().len() == 2 * (dv + 1);
+        if !is_single_span {
+            let carrier_id = authored
+                .carrier_id()
+                .unwrap_or(super::CarrierId(face.face()));
+            let index = super::super::carrier_spline::SpanIndex::from_net(carrier_id, net)
+                .ok_or_else(|| {
+                    uncertifiable(
+                        RefusalKind::ChartExhausted,
+                        Backing::Inconclusive,
+                        "multi-span spline carrier Bezier decomposition failed",
+                    )
+                })?;
+            let mut out = Vec::with_capacity(index.spans().len());
+            for span in index.spans() {
+                let patch = index.span_rational_patch(span.iu, span.iv)?;
+                out.push((span.u_range, span.v_range, patch));
+            }
+            return Ok(out);
+        }
+    }
+    let patch = seam_patch(leaf, face)?;
+    let (u_range, v_range) = authored.net().map_or(((0.0, 1.0), (0.0, 1.0)), |net| {
+        let u0 = net.knots_u().first().copied().unwrap_or(0.0);
+        let u1 = net.knots_u().last().copied().unwrap_or(1.0);
+        let v0 = net.knots_v().first().copied().unwrap_or(0.0);
+        let v1 = net.knots_v().last().copied().unwrap_or(1.0);
+        ((u0, u1), (v0, v1))
+    });
+    Ok(vec![(u_range, v_range, patch)])
+}
+
 /// Inverts a `3 x 3` matrix by Gaussian elimination with partial pivoting.
 fn invert3(matrix: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     let mut augmented = [[0.0; 6]; 3];

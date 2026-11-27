@@ -1051,8 +1051,10 @@ pub(super) fn edge_curve_agreement(
     (checked, differ, worst, examples)
 }
 
-/// Evaluates a single-span rational tensor-product net at (u, v). `None` for
-/// a malformed net or a non-unit knot span (never re-derived from samples).
+/// Evaluates a clamped rational tensor-product net at `(u, v)`.
+///
+/// Single-span `[0, 1]^2` nets keep the direct de Casteljau path; multi-span
+/// or general-domain clamped nets delegate via [`super::carrier_spline::SpanIndex`].
 pub(crate) fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
     let (du, dv) = net.degrees();
     let unit = |degree: usize, knots: &[f64]| {
@@ -1061,7 +1063,13 @@ pub(crate) fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
             && knots[degree + 1..].iter().all(|knot| *knot == 1.0)
     };
     if !unit(du, net.knots_u()) || !unit(dv, net.knots_v()) {
-        return None;
+        if !u.is_finite() || !v.is_finite() {
+            return None;
+        }
+        let index = super::carrier_spline::SpanIndex::from_net(super::nary::CarrierId(0), net)?;
+        let p = index.eval_subs(u, v);
+        let point = [p.x, p.y, p.z];
+        return point.iter().all(|value| value.is_finite()).then_some(point);
     }
     let points = net.points();
     let weights = net.weights();

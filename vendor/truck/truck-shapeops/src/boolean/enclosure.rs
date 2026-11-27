@@ -50,16 +50,79 @@ pub(super) enum Decision {
 /// One rational Bézier patch: its knot box and homogeneous coefficients,
 /// `grid[a][b]` with `a` along u (udegree + 1) and `b` along v.
 #[derive(Clone, Debug)]
-struct Patch {
-    u: (f64, f64),
-    v: (f64, f64),
-    grid: Vec<Vec<[f64; 4]>>,
+pub(super) struct BezierPatchData {
+    pub(super) u: (f64, f64),
+    pub(super) v: (f64, f64),
+    pub(super) grid: Vec<Vec<[f64; 4]>>,
+}
+
+/// Extracted rational Bézier span grid of a B-spline / NURBS surface.
+#[derive(Clone, Debug)]
+pub(super) struct BezierGrid {
+    pub(super) patches: Vec<BezierPatchData>,
+}
+
+/// Decomposes `surface` into a row-major (`iu * nv + iv`) grid of rational
+/// Bézier patches via `BSplineCurve::bezier_decomposition` along `u` then `v`.
+pub(super) fn decompose_bezier_grid(surface: &NurbsSurface<Vector4>) -> Option<BezierGrid> {
+    let bsp = surface.non_rationalized();
+    let ctrl = bsp.control_points();
+    if ctrl.is_empty() || ctrl[0].is_empty() {
+        return None;
+    }
+    let (u_knots, _) = bsp.uknot_vec().to_single_multi();
+    let (v_knots, _) = bsp.vknot_vec().to_single_multi();
+    let nu = u_knots.len().checked_sub(1)?;
+    let nv = v_knots.len().checked_sub(1)?;
+    if nu == 0 || nv == 0 {
+        return None;
+    }
+    let (rows, cols) = (ctrl.len(), ctrl[0].len());
+    // rows of the u-direction: for each v index, the curve over i
+    let mut along_u: Vec<Vec<BSplineCurve<Vector4>>> = Vec::with_capacity(cols);
+    for j in 0..cols {
+        let points: Vec<Vector4> = (0..rows).map(|i| ctrl[i][j]).collect();
+        let curve = BSplineCurve::try_new(bsp.uknot_vec().clone(), points).ok()?;
+        let pieces = curve.bezier_decomposition();
+        if pieces.len() != nu {
+            return None;
+        }
+        along_u.push(pieces);
+    }
+    let mut patches = Vec::with_capacity(nu * nv);
+    for iu in 0..nu {
+        let degree_u = along_u[0][iu].control_points().len();
+        let mut columns: Vec<Vec<BSplineCurve<Vector4>>> = Vec::with_capacity(degree_u);
+        for a in 0..degree_u {
+            let points: Vec<Vector4> = (0..cols)
+                .map(|j| along_u[j][iu].control_points().get(a).copied())
+                .collect::<Option<Vec<_>>>()?;
+            let curve = BSplineCurve::try_new(bsp.vknot_vec().clone(), points).ok()?;
+            let pieces = curve.bezier_decomposition();
+            if pieces.len() != nv {
+                return None;
+            }
+            columns.push(pieces);
+        }
+        for iv in 0..nv {
+            let grid: Vec<Vec<[f64; 4]>> = columns
+                .iter()
+                .map(|column| column[iv].control_points().iter().map(h).collect())
+                .collect();
+            patches.push(BezierPatchData {
+                u: (u_knots[iu], u_knots[iu + 1]),
+                v: (v_knots[iv], v_knots[iv + 1]),
+                grid,
+            });
+        }
+    }
+    Some(BezierGrid { patches })
 }
 
 /// The Bézier patch table of one face surface.
 #[derive(Clone, Debug)]
 pub(super) struct FaceEncloser {
-    patches: Vec<Patch>,
+    patches: Vec<BezierPatchData>,
 }
 
 fn h(v: &Vector4) -> [f64; 4] {
@@ -70,58 +133,10 @@ impl FaceEncloser {
     /// Decomposes `surface` into rational Bézier patches. `None` when the
     /// decomposition is inconsistent (piece counts differ between rows).
     pub(super) fn new(surface: &NurbsSurface<Vector4>) -> Option<Self> {
-        let bsp = surface.non_rationalized();
-        let ctrl = bsp.control_points();
-        if ctrl.is_empty() || ctrl[0].is_empty() {
-            return None;
-        }
-        let (u_knots, _) = bsp.uknot_vec().to_single_multi();
-        let (v_knots, _) = bsp.vknot_vec().to_single_multi();
-        let nu = u_knots.len().checked_sub(1)?;
-        let nv = v_knots.len().checked_sub(1)?;
-        if nu == 0 || nv == 0 {
-            return None;
-        }
-        let (rows, cols) = (ctrl.len(), ctrl[0].len());
-        // rows of the u-direction: for each v index, the curve over i
-        let mut along_u: Vec<Vec<BSplineCurve<Vector4>>> = Vec::with_capacity(cols);
-        for j in 0..cols {
-            let points: Vec<Vector4> = (0..rows).map(|i| ctrl[i][j]).collect();
-            let curve = BSplineCurve::try_new(bsp.uknot_vec().clone(), points).ok()?;
-            let pieces = curve.bezier_decomposition();
-            if pieces.len() != nu {
-                return None;
-            }
-            along_u.push(pieces);
-        }
-        let mut patches = Vec::with_capacity(nu * nv);
-        for iu in 0..nu {
-            let degree_u = along_u[0][iu].control_points().len();
-            let mut columns: Vec<Vec<BSplineCurve<Vector4>>> = Vec::with_capacity(degree_u);
-            for a in 0..degree_u {
-                let points: Vec<Vector4> = (0..cols)
-                    .map(|j| along_u[j][iu].control_points().get(a).copied())
-                    .collect::<Option<Vec<_>>>()?;
-                let curve = BSplineCurve::try_new(bsp.vknot_vec().clone(), points).ok()?;
-                let pieces = curve.bezier_decomposition();
-                if pieces.len() != nv {
-                    return None;
-                }
-                columns.push(pieces);
-            }
-            for iv in 0..nv {
-                let grid: Vec<Vec<[f64; 4]>> = columns
-                    .iter()
-                    .map(|column| column[iv].control_points().iter().map(h).collect())
-                    .collect();
-                patches.push(Patch {
-                    u: (u_knots[iu], u_knots[iu + 1]),
-                    v: (v_knots[iv], v_knots[iv + 1]),
-                    grid,
-                });
-            }
-        }
-        Some(Self { patches })
+        let grid = decompose_bezier_grid(surface)?;
+        Some(Self {
+            patches: grid.patches,
+        })
     }
 
     /// The certified box of the surface over `[u0, u1] x [v0, v1]` (the

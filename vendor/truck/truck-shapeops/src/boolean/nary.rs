@@ -495,6 +495,9 @@ struct BoundaryCache {
         std::sync::OnceLock<Result<carrier_analytic::LeafModel, carrier_analytic::AnalyticErr>>,
     >,
     slabs: std::sync::Arc<std::sync::OnceLock<Vec<Option<FaceSlab>>>>,
+    span_indices: std::sync::Arc<
+        std::sync::OnceLock<Vec<Option<std::sync::Arc<super::carrier_spline::SpanIndex>>>>,
+    >,
 }
 
 impl fmt::Debug for BoundaryCache {
@@ -807,6 +810,61 @@ impl LeafBoundary {
             hi < slab.min_d - tol || lo > slab.max_d + tol
         };
         separated(slab_a, other, face_b) || separated(slab_b, self, face_a)
+    }
+
+    /// Lazily built [`SpanIndex`] for each multi-span rational-net face.
+    /// Single-span faces store `None` so analytic and legacy single-span leaves
+    /// pay zero construction cost.
+    pub(crate) fn face_span_indices(
+        &self,
+    ) -> &[Option<std::sync::Arc<super::carrier_spline::SpanIndex>>] {
+        self.cache.span_indices.get_or_init(|| {
+            self.faces
+                .iter()
+                .enumerate()
+                .map(|(idx, face)| {
+                    let net = face.net.as_ref()?;
+                    let (du, dv) = net.degrees();
+                    let is_multispan =
+                        net.knots_u().len() > 2 * (du + 1) || net.knots_v().len() > 2 * (dv + 1);
+                    if !is_multispan {
+                        return None;
+                    }
+                    let cid = face.carrier_id.unwrap_or(CarrierId(idx as u32));
+                    super::carrier_spline::SpanIndex::from_net(cid, net).map(std::sync::Arc::new)
+                })
+                .collect()
+        })
+    }
+
+    /// Hierarchical Span-BVH + [`FaceSlab`] culling for multi-span rational-net
+    /// face pairs (M2 §9.2). Returns `true` only when both faces carry a
+    /// positive-weight multi-span [`SpanIndex`] and coupled BVH traversal proves
+    /// zero active span pairs survive.
+    pub(crate) fn faces_span_bvh_disjoint(
+        &self,
+        face_a: usize,
+        other: &LeafBoundary,
+        face_b: usize,
+    ) -> bool {
+        if !self.cache.has_spline || !other.cache.has_spline {
+            return false;
+        }
+        let Some(idx_a) = self
+            .face_span_indices()
+            .get(face_a)
+            .and_then(|o| o.as_ref())
+        else {
+            return false;
+        };
+        let Some(idx_b) = other
+            .face_span_indices()
+            .get(face_b)
+            .and_then(|o| o.as_ref())
+        else {
+            return false;
+        };
+        idx_a.coupled_disjoint(idx_b)
     }
 
     /// The boundary vertices (part-local frame; the placement is folded in by

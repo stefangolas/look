@@ -18,6 +18,8 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
+use super::carrier_spline::SpanIndex;
+use super::nary::CarrierId;
 use truck_base::cgmath64::{EuclideanSpace, InnerSpace, Matrix3, Point3, Vector3, Vector4};
 use truck_base::newton::{self, CalcOutput};
 use truck_geometry::prelude::{
@@ -236,6 +238,11 @@ enum SurfaceKind {
         origin: [f64; 3],
         cp: [[f64; 4]; 16],
     },
+    /// Multi-span clamped rational B-spline surface accelerated by a cached
+    /// Layer-1/Layer-2 Bézier span grid + hierarchical Span-BVH (§9.1).
+    MultiSpanBezier {
+        index: Arc<SpanIndex>,
+    },
     General,
 }
 
@@ -303,7 +310,10 @@ impl FastSurface {
     /// `Bilinear`, or `Bezier` with degree <= 3x3).
     #[inline]
     pub(super) fn is_single_span_fast(&self) -> bool {
-        !matches!(self.kind, SurfaceKind::General)
+        matches!(
+            self.kind,
+            SurfaceKind::Planar { .. } | SurfaceKind::Bilinear { .. } | SurfaceKind::Bezier { .. }
+        )
     }
 
     /// True when every control point of this surface (with positive weights)
@@ -390,6 +400,7 @@ impl FastSurface {
             SurfaceKind::Bezier { du, dv, origin, cp } => {
                 eval_bezier_ders1(*du, *dv, *origin, cp, u, v)
             }
+            SurfaceKind::MultiSpanBezier { index } => index.eval_ders1(u, v),
             SurfaceKind::General => (
                 self.nurbs.subs(u, v),
                 self.nurbs.uder(u, v),
@@ -424,6 +435,7 @@ impl FastSurface {
             SurfaceKind::Bezier { du, dv, origin, cp } => {
                 eval_bezier_ders2(*du, *dv, *origin, cp, u, v)
             }
+            SurfaceKind::MultiSpanBezier { index } => index.eval_ders2(u, v),
             SurfaceKind::General => (
                 self.nurbs.subs(u, v),
                 self.nurbs.uder(u, v),
@@ -455,6 +467,7 @@ impl FastSurface {
             SurfaceKind::Bezier { du, dv, origin, cp } => {
                 eval_bezier_subs(*du, *dv, *origin, cp, u, v)
             }
+            SurfaceKind::MultiSpanBezier { index } => index.eval_subs(u, v),
             SurfaceKind::General => self.nurbs.subs(u, v),
         }
     }
@@ -484,6 +497,7 @@ impl ParametricSurface for SharedSurface {
             SurfaceKind::Bezier { du, dv, origin, cp } => {
                 eval_bezier_ders1(*du, *dv, *origin, cp, u, v).1
             }
+            SurfaceKind::MultiSpanBezier { index } => index.eval_ders1(u, v).1,
             SurfaceKind::General => self.0.nurbs.uder(u, v),
         }
     }
@@ -503,6 +517,7 @@ impl ParametricSurface for SharedSurface {
             SurfaceKind::Bezier { du, dv, origin, cp } => {
                 eval_bezier_ders1(*du, *dv, *origin, cp, u, v).2
             }
+            SurfaceKind::MultiSpanBezier { index } => index.eval_ders1(u, v).2,
             SurfaceKind::General => self.0.nurbs.vder(u, v),
         }
     }
@@ -516,6 +531,7 @@ impl ParametricSurface for SharedSurface {
             SurfaceKind::Bezier { du, dv, origin, cp } => {
                 eval_bezier_ders2(*du, *dv, *origin, cp, u, v).3
             }
+            SurfaceKind::MultiSpanBezier { index } => index.eval_ders2(u, v).3,
             SurfaceKind::General => self.0.nurbs.uuder(u, v),
         }
     }
@@ -532,6 +548,7 @@ impl ParametricSurface for SharedSurface {
             SurfaceKind::Bezier { du, dv, origin, cp } => {
                 eval_bezier_ders2(*du, *dv, *origin, cp, u, v).4
             }
+            SurfaceKind::MultiSpanBezier { index } => index.eval_ders2(u, v).4,
             SurfaceKind::General => self.0.nurbs.uvder(u, v),
         }
     }
@@ -545,6 +562,7 @@ impl ParametricSurface for SharedSurface {
             SurfaceKind::Bezier { du, dv, origin, cp } => {
                 eval_bezier_ders2(*du, *dv, *origin, cp, u, v).5
             }
+            SurfaceKind::MultiSpanBezier { index } => index.eval_ders2(u, v).5,
             SurfaceKind::General => self.0.nurbs.vvder(u, v),
         }
     }
@@ -561,9 +579,9 @@ impl ParametricSurface for SharedSurface {
             _ => match &self.0.kind {
                 SurfaceKind::Planar { .. } => Vector3::new(0.0, 0.0, 0.0),
                 SurfaceKind::Bilinear { .. } => Vector3::new(0.0, 0.0, 0.0),
-                SurfaceKind::Bezier { .. } | SurfaceKind::General => {
-                    self.0.nurbs.der_mn(m, n, u, v)
-                }
+                SurfaceKind::Bezier { .. }
+                | SurfaceKind::MultiSpanBezier { .. }
+                | SurfaceKind::General => self.0.nurbs.der_mn(m, n, u, v),
             },
         }
     }
@@ -628,6 +646,7 @@ impl ParametricSurface3D for SharedSurface {
                 let (_, su, sv) = self.0.eval_ders1(u, v);
                 su.cross(sv).normalize()
             }
+            SurfaceKind::MultiSpanBezier { index } => index.normal(u, v),
             SurfaceKind::General => self.0.nurbs.normal(u, v),
         }
     }
@@ -692,6 +711,29 @@ impl SearchNearestParameter<D2> for SharedSurface {
                     .ok()
                     .map(|sol| (sol.x, sol.y))
             }
+            SurfaceKind::MultiSpanBezier { index } => match hint.into() {
+                SPHint2D::Parameter(x, y) => {
+                    let function = move |param: Vector3| {
+                        let (u, v, w) = (param.x, param.y, param.z);
+                        let (s, su, sv, suu, suv, svv) = index.eval_ders2(u, v);
+                        let uv_cross = su.cross(sv);
+                        CalcOutput {
+                            value: (s - point) + uv_cross * w,
+                            derivation: Matrix3::from_cols(
+                                su + (suu.cross(sv) + su.cross(suv)) * w,
+                                sv + (suv.cross(sv) + su.cross(svv)) * w,
+                                uv_cross,
+                            ),
+                        }
+                    };
+                    newton::solve(function, Vector3::new(x, y, 0.0), trials)
+                        .ok()
+                        .map(|sol| (sol.x, sol.y))
+                        .or_else(|| index.nearest_uv(point, None, trials))
+                }
+                SPHint2D::Range(r0, r1) => index.nearest_uv(point, Some((r0, r1)), trials),
+                SPHint2D::None => index.nearest_uv(point, None, trials),
+            },
             SurfaceKind::General => self.0.nurbs.search_nearest_parameter(point, hint, trials),
         }
     }
@@ -793,11 +835,20 @@ fn is_single_span_unit_knots(knots: &KnotVec, deg: usize) -> bool {
 
 fn classify_kind(surface: &NurbsSurface<Vector4>) -> SurfaceKind {
     let (deg_u, deg_v) = surface.degrees();
-    if deg_u == 0 || deg_v == 0 || deg_u > 3 || deg_v > 3 {
+    if deg_u == 0 || deg_v == 0 {
         return SurfaceKind::General;
     }
     let (ku, kv) = surface.knot_vecs();
-    if !is_single_span_unit_knots(ku, deg_u) || !is_single_span_unit_knots(kv, deg_v) {
+    if deg_u > 3
+        || deg_v > 3
+        || !is_single_span_unit_knots(ku, deg_u)
+        || !is_single_span_unit_knots(kv, deg_v)
+    {
+        if let Some(index) = SpanIndex::from_nurbs(CarrierId(0), surface) {
+            return SurfaceKind::MultiSpanBezier {
+                index: Arc::new(index),
+            };
+        }
         return SurfaceKind::General;
     }
     let rows = surface.control_points();
@@ -1109,38 +1160,46 @@ mod tests {
         ] {
             let p0 = nurbs.subs(u, v);
             let p1 = fast.subs(u, v);
+            let su0 = nurbs.uder(u, v);
+            let sv0 = nurbs.vder(u, v);
+            let suu0 = nurbs.uuder(u, v);
+            let suv0 = nurbs.uvder(u, v);
+            let svv0 = nurbs.vvder(u, v);
+            let p_scale = 1.0 + p0.x.abs().max(p0.y.abs()).max(p0.z.abs());
+            let d1_scale = 1.0 + su0.magnitude().max(sv0.magnitude());
+            let d2_scale = 1.0 + suu0.magnitude().max(suv0.magnitude()).max(svv0.magnitude());
             assert!(
-                (p0 - p1).magnitude() < 1.0e-12,
+                (p0 - p1).magnitude() < 1.0e-12 * p_scale,
                 "subs mismatch at ({u},{v})"
             );
             assert!(
-                (nurbs.uder(u, v) - fast.uder(u, v)).magnitude() < 1.0e-11,
+                (su0 - fast.uder(u, v)).magnitude() < 1.0e-11 * d1_scale,
                 "uder mismatch at ({u},{v})"
             );
             assert!(
-                (nurbs.vder(u, v) - fast.vder(u, v)).magnitude() < 1.0e-11,
+                (sv0 - fast.vder(u, v)).magnitude() < 1.0e-11 * d1_scale,
                 "vder mismatch at ({u},{v})"
             );
             assert!(
-                (nurbs.uuder(u, v) - fast.uuder(u, v)).magnitude() < 1.0e-10,
+                (suu0 - fast.uuder(u, v)).magnitude() < 1.0e-10 * d2_scale,
                 "uuder mismatch at ({u},{v})"
             );
             assert!(
-                (nurbs.uvder(u, v) - fast.uvder(u, v)).magnitude() < 1.0e-10,
+                (suv0 - fast.uvder(u, v)).magnitude() < 1.0e-10 * d2_scale,
                 "uvder mismatch at ({u},{v})"
             );
             assert!(
-                (nurbs.vvder(u, v) - fast.vvder(u, v)).magnitude() < 1.0e-10,
+                (svv0 - fast.vvder(u, v)).magnitude() < 1.0e-10 * d2_scale,
                 "vvder mismatch at ({u},{v})"
             );
             let d1 = fast.ders(1, u, v);
-            assert!((d1[0][0] - p0.to_vec()).magnitude() < 1.0e-12);
-            assert!((d1[1][0] - nurbs.uder(u, v)).magnitude() < 1.0e-11);
-            assert!((d1[0][1] - nurbs.vder(u, v)).magnitude() < 1.0e-11);
+            assert!((d1[0][0] - p0.to_vec()).magnitude() < 1.0e-12 * p_scale);
+            assert!((d1[1][0] - su0).magnitude() < 1.0e-11 * d1_scale);
+            assert!((d1[0][1] - sv0).magnitude() < 1.0e-11 * d1_scale);
             let d2 = fast.ders(2, u, v);
-            assert!((d2[2][0] - nurbs.uuder(u, v)).magnitude() < 1.0e-10);
-            assert!((d2[1][1] - nurbs.uvder(u, v)).magnitude() < 1.0e-10);
-            assert!((d2[0][2] - nurbs.vvder(u, v)).magnitude() < 1.0e-10);
+            assert!((d2[2][0] - suu0).magnitude() < 1.0e-10 * d2_scale);
+            assert!((d2[1][1] - suv0).magnitude() < 1.0e-10 * d2_scale);
+            assert!((d2[0][2] - svv0).magnitude() < 1.0e-10 * d2_scale);
             assert!(
                 (nurbs.normal(u, v) - fast.normal(u, v)).magnitude() < 1.0e-11,
                 "normal mismatch at ({u},{v})"
@@ -1270,5 +1329,29 @@ mod tests {
             SurfaceKind::Bezier { du: 3, dv: 3, .. }
         ));
         assert_matches_nurbs(bicubic);
+
+        // Multi-span rational (3, 3) surface with skewed knots -> MultiSpanBezier
+        let ku = KnotVec::from(vec![0.0, 0.0, 0.0, 0.0, 0.01, 0.4, 1.0, 1.0, 1.0, 1.0]);
+        let kv = KnotVec::from(vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0]);
+        let cu = ku.len() - 4;
+        let cv = kv.len() - 4;
+        let mut ms_grid = Vec::new();
+        for i in 0..cu {
+            let mut row = Vec::new();
+            for j in 0..cv {
+                let x = -800.0 + 10.0 * (i as f64);
+                let y = 200.0 + 8.0 * (j as f64);
+                let z = 150.0 + 0.3 * ((i * j) as f64).sin() + 0.1 * (i as f64);
+                let wt = 1.0 + 0.04 * ((i + j) as f64);
+                row.push(Vector4::new(x * wt, y * wt, z * wt, wt));
+            }
+            ms_grid.push(row);
+        }
+        let multispan = NurbsSurface::new(BSplineSurface::new((ku, kv), ms_grid));
+        assert!(matches!(
+            SharedSurface::from_nurbs(multispan.clone()).kind,
+            SurfaceKind::MultiSpanBezier { .. }
+        ));
+        assert_matches_nurbs(multispan);
     }
 }

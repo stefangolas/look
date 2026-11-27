@@ -79,6 +79,10 @@ pub mod arrangement;
 /// UV edges, including a recorded spline boundary).
 pub mod cap_chart;
 mod carrier;
+/// M2: Layer-1 authoritative multi-span spline carriers, dual-grid spans
+/// (fast FP + lazy outward-rounded `inari::Interval` Böhm extraction), and
+/// hierarchical Span-BVH with conservative `FaceSlab` OBB culling.
+pub mod carrier_spline;
 /// TT-2: the Gate-1 certificate checker skeleton (theory §14). An independent
 /// recompute over the landed trace chain and the exclusion-cause ledger; it
 /// reads `Contacts` and never changes the pipeline.

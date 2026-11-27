@@ -1,7 +1,11 @@
 # Multi-Span Spline Carriers and Virtual Computational Boundaries — Build Spec
 
-*Drafted 2026-11-27 on `session/cover-domain` (base HEAD `556770f5` + `perf30–32`).
-Status: **PROPOSED**; extends `docs/CSG_REALIZATION_BUILD_SPEC.md` (§16 graded
+*Drafted 2026-11-27 on `session/cover-domain` (base HEAD `556770f5` + `perf30–32`);
+revised 2026-11-27 with the M3/M4 Parsimonious Architecture Revision (P1–P9
+consolidated contracts, lazy B-spline support-hull BVH, collapsed cross-span
+regular SSI, P6 projection inheritance, coupled 6×6 triples, and negative
+certification matrix N1–N13). Status: **ACTIVE** (M0, M1, 1A–1D, and M2 landed;
+M3a next); extends `docs/CSG_REALIZATION_BUILD_SPEC.md` (§16 graded
 realization) and follows `docs/KERNEL_PARSIMONY_BUILD_SPEC.md` (§2
 correctness-preservation doctrine). Owner decisions: §14.*
 
@@ -149,7 +153,38 @@ rather than building parallel implementations (per
 | `truck-shapeops/src/boolean/fast_surface.rs` | `SharedSurface`, `FastSurface`, `SurfaceKind::{Planar, Bilinear, Bezier, General}` | `Arc`-backed zero-clone evaluator; stack Bernstein for single-span `<= 3x3`. | **Targeted Adaptation (M2)** | Add `SurfaceKind::MultiSpanBezier` (Span-BVH + stack Bernstein per span) so multi-span lofts never fall back to the 50×50 `General` grid. |
 | `truck-shapeops/src/boolean/float_march.rs` | `march_intersection`, `MarchOutcome`, `MarchStop` | Predictor-corrector exact intersection marcher along `n0 × n1`. | **Targeted Adaptation (M3)** | Add `MarchStop::VirtualSeam` / seamless span switching during march without terminating the arc. |
 | `truck-shapeops/src/boolean/ray_cert.rs` | `CertifiedCrossing`, `CrossingVerdict`, `ray_exit_t` | Outward-rounded interval ray×carrier crossing verdicts. | **Direct Reuse** | Reference pattern for certified R4 point-in-solid ray queries against multi-span Span-BVHs. |
+| `truck-shapeops/src/boolean/nclassify.rs` | `fragment_graph_and_partner_sets`, BFS parity propagation, cycle check | **Already** implements R4 graph-integration parity propagation & cycle-sum verification. | **Already Established** | Consume certified `TransitionKind::TransverseFlip` from M3b to skip redundant ray-seed fallbacks. |
+| `truck-shapeops/src/boolean/select.rs` | `nary_select` (`keep ⇔ f(σ⁻) ≠ f(σ⁺)`, `flip = f(σ⁺)`) | **Already** implements unified two-sided Boolean boundary extraction (P9). | **Already Established** | Zero new code; keep intact. |
+| `truck-certified/src/ssi.rs` | `SquareSystem3`, `krawczyk3_certificate` | Homogeneous polynomial SSI `vP - wQ = 0` + 3×3 Krawczyk. | **Already Established** | Reuse for single-span rational cells; no new polynomial system needed. |
+| `truck-certified/src/construct/{injectivity,graphdisk,normal_cone,loft_validity}.rs` | `δ = 2σ/L`, `GraphDisk`, Theorem B1 normal cone, loft validity | Certified injectivity & normal-cone machinery for curved strips turning `> 90°`. | **Direct Reuse + Extend** | Fallback when fast `InjectivityCert` (`ProjectedContraction` / `MonotoneLoft`) returns `Unverified`. |
+| `truck-certified/src/formal/rank1_annulus.rs` | Rank-1 periodic annulus topology | Solves noncontractible periodic bands cleanly on cylinder/tube quotients. | **Direct Reuse (M4)** | Pair with `quotient.rs` for periodic lofts (Case H). |
+| `truck-shapeops/src/boolean/roi.rs` | `BoolFn::implied_vars` | Captures ~90% of CSG active-zone pruning already. | **Deferred Optimization** | Full Rossignac–Voelcker active zones `Δ_i b(w)` deferred to M5. |
+| `truck-certified/src/construct/contact3.rs` | Affine 3-support contact3 | Narrow flat-offset-support triple contact only. | **Do Not Stretch** | For curved triple-surface intersections use `krawczyk::<6>` on `(S-T, S-R) = 0`. |
+| `truck-evidence/src/fid/{isotopy,one_sheet}.rs` | Isotopy bridge lemmas (`L-TUBE`, `L-FEDERER-PATCH`, `L-COVERING`, `L-SEPARATES`) | **All 4 bridge lemmas currently OPEN.** | **Reference / Honest Grade** | M3c emits `CorridorDisjoint` as a condition witness, never falsely claiming closed ambient isotopy. |
 | `truck123d/src/atlas/` | Contact atlas & volume membership engine | Independent differential test oracle. | **Oracle Only (DO NOT BORROW)** | Keep strictly decoupled from production (Parsimony §2). |
+
+### 3.1 Consolidated Mathematical Contracts (P1–P9)
+
+Rather than maintaining separate bespoke algorithms for every virtual-seam case,
+the M2–M4 pipeline composes nine explicit mathematical contracts. Partition
+independence (I-1) follows from their composition:
+
+| Contract | Mathematical Proposition & Exact Hypotheses | Evidence Consumed → Produced | Honest Grade & Inapplicability | Existing Reuse & Minimal Extension |
+|---|---|---|---|---|
+| **P1 — Carrier validity** | Authoritative clamped `RationalNet`, exact `NaturalBoundary::{UMin,UMax,VMin,VMax}` restriction, separated `(ParametricContinuity, GeometricRegularity, BoundaryProvenance)`, and sufficient `InjectivityCert`: (P1a) on convex $D_{\text{carrier}}$, $\sup_D\|I - C P DS\|_\infty \le q < 1$ with $C = \operatorname{mid}(P[DS])^{-1}$; (P1b) exact $u$-invariant $z_{ij} \equiv z_j$, $[h_v](D) > 0$, and monotone section projection $d\cdot [S_u](D) > 0$. | `RationalNet` → `SplineCarrier`, `NaturalBoundary`, `InjectivityCert` | `Certified` when contraction/monotone holds; `Unverified` on $>90^\circ$ wraps or non-monotone lofts (never blocks construction). Local certs never promoted to global (N6). | `carrier_spline.rs` + fallback `construct::{injectivity, graphdisk}`. |
+| **P2 — Enclosure soundness** | Lazy B-spline local support-hull BVH (`(du+1)×(dv+1)` window, zero eager Bézier extraction) refines lazily to per-span outward-rounded `IntervalGrid` ($P_{\text{exact}} \in [P]$). Cross-span `CrossSpanJet1` hulls global `(S, Su, Sv)` with $1/[\Delta u], 1/[\Delta v]$ scaling across overlapped spans; `SpanIntervalJet` (`D²S`) stays strictly single-span. | `SplineCarrier` + global box → `Aabb3`, `FaceSlab`, `CrossSpanJet1`, `SpanIntervalJet` | `Certified` when all weights $> 0$ & finite; `None` if weight can hit $0$. Cross-span $D^2$ forbidden across `BasisC0` / `BasisCk{1}` (N5). | `carrier_spline::SpanIndex` + `nary::FaceSlab`. |
+| **P3 — Local arc characterization** | On a regular neighborhood $X \times I$, parameterized Krawczyk $K(X,I) \subset \operatorname{int}(X)$ with affine predictor $x_c(\lambda) = x_0 + \tau_x(\lambda - \lambda_0)$ and $\|I - C[D_x F](X,I)\|_\infty \le q < 1$ certifies a unique continuous root graph $\gamma(\lambda)$ (including across smooth `C¹` virtual seams via piecewise contraction when $q < 1$). | `CrossSpanJet1` → `ArcWitness::{ParamContraction, MonotoneBoundary, FloatMarched}` | `Certified` when $K \subset \operatorname{int}(X)$ & $q < 1$; falls back to separator split on strong speed-jump `G¹` seams, or `FloatMarched` / `Unresolved` at tangencies/saddles (N7, N8, N12). | `truck-evidence/src/num/krawczyk.rs` (+~50 LOC `krawczyk_param`) + `parallelotope.rs` + `float_march.rs`. |
+| **P4 — Certified gluing** | Two segments meeting a canonical separator hyperplane $H(x)=0$ glue iff they reference the **same** single-solve `SeamEventId` of $Q=(F,H)$ with certified unique root box and opposite approach signs $\operatorname{sgn}(\nabla H \cdot \tau_{\text{in}}) = -\operatorname{sgn}(\nabla H \cdot \tau_{\text{out}})$. | Two incident `ArcWitness`es + single `SeamEventId` → glued continuous branch | `Certified` when `krawczyk::<3>` proves unique root & opposite signs; rejects overlapping multi-root boxes (N1) and same-side approach (N2). | `ssi4::Ssi3System`, `SeamEventLedger`, `CurveTerminal::SeamEvent`. |
+| **P5 — Recursive completeness** | Exhaustive partition tree `RegionProof::{Empty, Arc, CoveredByTube, Split, Exceptional, Unresolved}` over $D_S \times D_T$. `CoveredByTube(arc)` proves *no undiscovered branches* in $L \subset N$ (never single-arc leaf topology without clipping, N9). `PolarSystem4` runs **only** on unresolved residual cells (and span-locally across `C¹` seams). | `SpanIndex × SpanIndex`, tubes → `RegionProof` tree | `Certified` iff every leaf is `Empty`, `Arc`, or `CoveredByTube` (and residual cells polar-excluded); any `Exceptional`/`Unresolved` leaf keeps root incomplete (N3). | `arrangement::partition`, `closure::PolarSystem4`. |
+| **P6 — Projection inheritance** | For `DeckRank::Rank0`, if the **opposite** carrier $T$ is certified injective (`InjectivityCert`), then $\pi_S|_Z : Z \to D_S$ is a topological embedding (and symmetrically $S$ injective $\implies \pi_T|_Z$ embedded). | `InjectivityCert(T)` + 4D `ArcWitness` → simple embedded UV arc in $D_S$ | `Certified` when opposite carrier has `ProjectedContraction`/`MonotoneLoft` and `DeckRank::Rank0`; `Unverified` on periodic or self-intersecting carriers (M4 uses `CertifiedDeckLabel`). | `SplineCarrier::certify_injectivity()`. |
+| **P7 — Arrangement equivalence** | Projected arcs + physical trim loops + coupled 6×6 `krawczyk::<6>` triple-carrier roots `(S-T, S-R) = 0` build `PlanarDcel` (`DcelFace { cycle, holes }`) with pairwise corridor-disjointness witness `CorridorDisjoint` from `trace_tube` bounds. | Projected arcs, 6×6 `EventId`, `trace_tube` → `PlanarDcel`, `CorridorDisjoint` | `CorridorDisjoint` records condition witness; **never** overclaims closed ambient isotopy while `fid/isotopy.rs` bridge lemmas remain OPEN (N10). | `face_arrangement::PlanarDcel`, `arrangement::trace_tube`, `krawczyk::<6>`. |
+| **P8 — Material-label integration** | Transverse crossing direction $\mathbf{m} = (\mathbf{n}_A \times \mathbf{n}_B) \times \mathbf{n}_A$ with certified $\|\mathbf{n}_A \times \mathbf{n}_B\| > 0$ emits `TransitionKind::TransverseFlip(sign)` feeding `nclassify.rs` parity graph + cycle check. | Normal cones + `PlanarDcel` → two-sided material labels $(\sigma^-, \sigma^+)$ | `Certified` only when normal cross-product excludes $0$ AND anchor grade is `Certified`; tangencies emit `UnresolvedContact` (N11); cycle parity never upgrades anchor grade (N13). | `nclassify.rs` (already established) + `TransitionKind`. |
+| **P9 — Boolean boundary extraction** | Keep oriented face fragment iff $f(\sigma^-) \neq f(\sigma^+)$, flip iff $f(\sigma^+)$ is inside; assemble multi-loop `LeafFace`s (`outer + holes`) with `spade` CDT & `mod2_homology`. | $(\sigma^-, \sigma^+)$ + `BoolFn` → `Realized` solid | Inherits P7–P8 grades; homology & `LeafBoundary::audit` verify closed manifoldness. | `select.rs`, `nassemble.rs`, `planar_holes.rs`, `gates/homology.rs` (all already established). |
+
+#### Upstream-to-Downstream Proof Inheritance
+- **M3a → R2/R3:** `NaturalBoundary` eliminates boundary refitting, natural-edge reprojection, and self-incidence checks; `InjectivityCert` eliminates per-curve projected self-intersection proofs in M3c (P6).
+- **M2 → M3b:** `(ParametricContinuity, GeometricRegularity, BoundaryProvenance)` governs cross-span $D^1$ vs span-local $D^2$ admissibility and suppresses artificial knot vertices without re-inspecting control nets.
+- **M3b → M3c/R4:** Joint 4D `ArcWitness` eliminates 3-curve reconciliation and supplies direct chord error bounds $\frac{M h^2}{8}$; certified `TransitionKind::TransverseFlip` eliminates redundant R4 ray-casting on both sides of transverse cuts.
 
 ---
 
@@ -267,43 +302,78 @@ pub struct SplineCarrier {
 }
 ```
 
-`SpanIndex` reuses `FaceEncloser`'s Bézier decomposition along `u` then `v` to
-populate `nu * nv` `ComputationalSpan` leaves, then builds a bottom-up 2D
-binary/quad BVH over the span grid where every internal node caches:
-- outward-rounded 3D `aabb: ([f64; 3], [f64; 3])`;
-- conservative separating `slab: Option<FaceSlab>` (reusing `nary::FaceSlab`
-  whenever all descendant weights are positive);
-- outward-rounded normal cone `(axis: [f64; 3], sin_half_angle: f64)` (computed
-  from descendant `RationalPatch` interval-enclosed derivative hulls).
+`SpanIndex` implements a **lazy hierarchical numerical representation (§11)**:
+1. **Zero eager Bézier extraction:** On construction, each `(iu, iv)` leaf
+   computes its conservative 3D `aabb` and positive-weight `FaceSlab` directly
+   from the `(du + 1) × (dv + 1)` local B-spline support window of the
+   authoritative control net (the rational B-spline convex-hull property holds
+   directly without Bézier extraction).
+2. **Bottom-up 2D Span-BVH:** Internal nodes cache outward-rounded 3D `aabb` and
+   conservative `slab: Option<FaceSlab>` over descendant support hulls, so
+   disjoint carrier pairs and localized cuts prune entire subtrees with **zero**
+   Bézier extraction (`m2.span_fp_extracted == 0`).
+3. **Lazy per-span extraction on demand:** Only spans touched by evaluation,
+   narrow-phase refinement, or interval certification run local single-span Böhm
+   extraction into independent `OnceLock` caches:
+   - `fp_cache: Arc<OnceLock<Option<ExtractedFpSpan>>>` (`fp_grid`, tighter
+     `bezier_aabb` / `bezier_slab`, `FastBezier3x3`, `normal_cone`),
+   - `iv_cache: Arc<OnceLock<Option<IntervalGrid>>>` (outward-rounded
+     `inari::Interval` Böhm extraction guaranteeing $P_{\text{exact}} \in [P]$).
+4. **Cross-span first-order enclosure vs. span-scoped second-order jet (§10):**
+   - `SpanIndex::enclose_jet1_cross_span(u_iv, v_iv) -> Option<CrossSpanJet1>`
+     conservatively hulls global `(S, ∂S/∂u, ∂S/∂v)` across all overlapped
+     spans using lazy `iv_cache` and global $1/[\Delta u], 1/[\Delta v]$ chain
+     rule scaling.
+   - `SpanIndex::interval_jet(iu, iv, xi_iv, eta_iv) -> Option<SpanIntervalJet>`
+     exposes second derivatives (`duu, duv, dvv`) **strictly within a single
+     span**, preventing unsound cross-span $D^2$ hulling across `C¹`-only seams.
+5. **Exact natural boundaries & cheap injectivity certificates (§5, §7):**
+   - `NaturalBoundary::{UMin, UMax, VMin, VMax}(CarrierId)` tags exact
+     iso-parameter restrictions without refitting or reprojection.
+   - `SplineCarrier::certify_injectivity() -> InjectivityCert` tries
+     `ProjectedContraction` (P1a, preconditioned at `mid(P * [DS])^{-1}` over
+     the full convex carrier domain) and `MonotoneLoft` (P1b, exact
+     `u`-invariant coordinate rows + certified `[h_v] > 0` + monotone section
+     projection), returning `Unverified` conservatively otherwise.
 
-### 4.2 Layer 2: `ComputationalSpan`
+### 4.2 Layer 2: `ComputationalSpan` & `ExtractedFpSpan`
 
 ```rust
-/// One extracted rational Bézier span of a SplineCarrier.
-/// Ephemeral numerical substrate — never owns B-rep topology.
+/// Lazily extracted floating-point Bézier payload of one ComputationalSpan.
+#[derive(Clone, Debug)]
+pub struct ExtractedFpSpan {
+    pub fp_grid: Vec<Vec<[f64; 4]>>,
+    pub proj_points: Vec<[f64; 3]>,
+    pub all_weights_positive: bool,
+    pub bezier_aabb: ([f64; 3], [f64; 3]),
+    pub(crate) bezier_slab: Option<FaceSlab>,
+    pub fast_bezier: Option<FastBezier3x3>,
+    pub normal_cone: Option<DirCone>,
+}
+
+/// One computational span of a SplineCarrier.
+/// Built initially from local (du+1) x (dv+1) B-spline support hulls (zero
+/// eager Bézier extraction). Ephemeral numerical substrate — never owns topology.
 #[derive(Clone, Debug)]
 pub struct ComputationalSpan {
     pub carrier: CarrierId,
     pub iu: usize,
     pub iv: usize,
+    pub ku_idx: usize,
+    pub kv_idx: usize,
     /// Global carrier parameter box `[u0, u1] x [v0, v1]`.
     pub u_range: (f64, f64),
     pub v_range: (f64, f64),
-    /// Fast floating-point homogeneous control net over span-local `[0, 1]^2`
-    /// (used for fast evaluation and FloatDecided paths).
-    pub fp_grid: Vec<Vec<[f64; 4]>>,
-    /// Lazily constructed interval-enclosed homogeneous control net satisfying
-    /// `P_exact ∈ [P]`, computed via outward-rounded `inari::Interval` Böhm
-    /// knot insertion / Bézier extraction covering repeated insertions,
-    /// non-uniform knot spacing, homogeneous coordinates, derivatives, and
-    /// subsequent local restriction. Used for all Certified predicates.
-    pub interval_grid: Arc<OnceLock<Vec<Vec<[inari::Interval; 4]>>>>,
-    /// Outward-rounded 3D enclosure of this span (derived from `interval_grid`).
+    pub all_weights_positive: bool,
+    pub support_points: Vec<[f64; 3]>,
+    /// Outward-rounded 3D B-spline support-window enclosure.
     pub aabb: ([f64; 3], [f64; 3]),
-    /// Tight separating slab (when all weights > 0).
+    /// Conservative support-window separating slab (when all weights > 0).
     pub slab: Option<FaceSlab>,
-    /// Optional stack-allocated fast evaluator when du, dv <= 3.
-    pub fast_bezier: Option<FastBezier3x3>,
+    /// Lazily extracted FP Bézier payload (single-span Böhm).
+    fp_cache: Arc<OnceLock<Option<ExtractedFpSpan>>>,
+    /// Lazily extracted outward-rounded interval Bézier net `P_exact ∈ [P]`.
+    iv_cache: Arc<OnceLock<Option<IntervalGrid>>>,
 }
 ```
 
@@ -406,48 +476,71 @@ $$Z_{S,T} = \{(u, v, s, t) \in D_S \times D_T \mid F(u, v, s, t) = S(u, v) - T(s
    individual active pairs `P` in normalized `[0,1]⁴` coordinates via existing
    `RationalPatch` and `krawczyk::<N>`.
 
-### 6.2 Single-Authority Shared Seam-Event Ledger & Global Component Ledger
+### 6.2 Unified Cross-Span Regular SSI & Separator Fallback (Collapsing Cases A–E)
 
-Rather than letting adjacent computational spans independently solve a virtual
-seam and later reconcile separate isolation boxes (which is mathematically
-unsound: two distinct boxes can enclose the same root, and overlapping boxes
-do not prove root identity), every virtual-seam crossing is owned by a single
-**`SeamEventLedger`**:
+Under the 2026-11-27 architecture revision, the five previously separate
+virtual-seam special cases (**A** transverse crossing, **B** seam grazing,
+**C** 4-span / 8-cell grid corner, **D** nearby branches on a seam, and **E**
+coincident curve along a virtual seam) **collapse into one unified cross-span
+regular continuation mechanism** operating directly on global carrier coordinates
+`(u, v, s, t)` via `CrossSpanJet1`:
 
-- Each `SeamEventId` is solved **once** on the shared seam hyperplane and records:
-  1. Both authoritative carrier identities `(leaf_a, carrier_a)` and `(leaf_b, carrier_b)`;
-  2. Certified 4D root enclosure `box4: [Interval; 4]` (embedding the pinned seam coordinate);
-  3. Root uniqueness evidence (`KrawczykProof` or graded Newton witness);
-  4. Both incident computational cells `(cell_minus, cell_plus)`;
-  5. Incoming and outgoing continuation tangent/orientation witnesses;
-  6. Honest `P2Grade`.
-- Both adjacent spans consume the **same `SeamEventId`** directly — zero
-  duplicate solves and zero post-hoc box matching.
+1. **Float/Graded Hot Path (M3b-1 — Build First):** `SharedSurface::MultiSpanBezier`
+   evaluates `(S, Su, Sv, Suu, Suv, Svv)` smoothly across every smooth virtual
+   knot line in global `UvDomain`. `float_march::march_intersection` and
+   `float_trace::trace_operands` therefore march continuously across virtual
+   seams, seam grazings, and grid corners without terminating or splitting the
+   `TraceArc`, minting zero virtual `SeedId`s.
+2. **Certified Regular Continuation Across Virtual Seams (M3b-2 — Certify as Coverage):**
+   - **Parameterized Krawczyk (`krawczyk_param`, ~50 LOC in `truck-evidence/src/num/krawczyk.rs`):**
+     For a free continuation axis $\lambda \in I$ and dependent 3-vector $x \in X$
+     with affine predictor $x_c(\lambda) = x_0 + \tau_x(\lambda - \lambda_0)$,
+     certifies $K(X, I) \subset \operatorname{int}(X)$ and
+     $\|I - C[D_x F](X, I)\|_\infty \le q < 1$ over `CrossSpanJet1`, establishing
+     a unique continuous root graph $\gamma(\lambda)$ directly across one or
+     more `C¹+` virtual seams (including grazing seams and 2D/4D knot corners!)
+     by piecewise contraction (P3).
+   - **Single-Authority `SeamEventLedger` Separator Fallback (P4):** Used **only**
+     when a split is genuinely required — adaptive subdivision boundaries,
+     physical boundaries, or strong parametric speed-jump `G¹` seams where
+     $S_u(u_i^+) = \lambda S_u(u_i^-)$ prevents a single constant preconditioner
+     $C$ from contracting on both sides. Each separator root is solved **once**
+     via `Q = (F, H)` (`krawczyk::<3>`) into a single `SeamEventId` and glued
+     only with certified uniqueness and opposite approach sign
+     $\operatorname{sgn}(\nabla H \cdot \tau_{\text{in}}) = -\operatorname{sgn}(\nabla H \cdot \tau_{\text{out}})$.
+3. **Recursive Completeness Tree & Residual `PolarSystem4` (P5):**
+   Instead of a separate global 4D residual Boolean engine, `arrangement::partition`
+   builds a structural `RegionProof` tree (`Empty`, `Arc { arc_id, witness }`,
+   `CoveredByTube { arc_id }`, `Split { children }`, `Exceptional`, `Unresolved`):
+   - `CoveredByTube` certifies *completeness only* (no undiscovered branches in
+     leaf $L \subset N$); it never claims single-arc leaf topology without
+     explicit clipping (preventing re-entering-arc bugs, N9).
+   - `truck_certified::construct::bie::closure::PolarSystem4` (Theorem E) is
+     invoked **only** on unresolved residual cells (and strictly span-locally
+     where seams are `C¹`-only, since $D^2 F$ may jump across `C¹` seams, N5).
+4. **Carrier-Level Arrangements, Triple Events & R4/R5 Reuse (M3c, P6–P9):**
+   - **P6 Projection Inheritance:** When the opposite carrier has a certified
+     `InjectivityCert` (and `DeckRank::Rank0`), the projected curve $\pi_S|_Z$ is
+     automatically an embedding without per-curve self-intersection proofs.
+   - **Coupled 6×6 Triple-Carrier Events:** Unresolved 3-carrier intersections
+     use `krawczyk::<6>` directly on $(S(u,v) - T(s,t),\, S(u,v) - R(a,b)) = 0$
+     to emit one canonical `EventId` shared across all three faces.
+   - **Corridor Disjointness → `PlanarDcel`:** Reuse `face_arrangement::PlanarDcel`
+     + `attach_holes` with a `CorridorDisjoint` witness over `trace_tube` bounds
+     (honestly graded because `truck-evidence/src/fid/isotopy.rs` bridge lemmas
+     remain OPEN).
+   - **R4 / R5 Reuse:** Emit `TransitionKind::{TransverseFlip(sign), CoincidentBoundary, UnresolvedContact}`
+     directly into existing `nclassify.rs`, and keep existing `select.rs` unchanged.
 
-Similarly, branch and closed-loop completeness is established by a **Global
-Intersection-Component Ledger** combining five evidence classes (integrating
-with `arrangement.rs` and `bie` rather than overloading `PolarSystem4` alone):
-
-| Evidence Class | Role |
-|---|---|
-| **Certified empty regions** | Prove absence of intersections on pruned/excluded 4D cells |
-| **Isolated boundary & seam events** | Establish all possible branch endpoints and cross-seam links (`SeedId` + `SeamEventLedger`) |
-| **Continuation tubes** | Establish branch existence, local uniqueness, and open-branch coverage (including accounting for polar points that lie on open branches) |
-| **Polar exclusion (`PolarSystem4`)** | Eliminates undiscovered *regular* interior closed loops on cells certified root-free of `P(x)` (after excluding open-branch polar points via tube containment) |
-| **Residual-domain coverage** | Explicitly records any degenerate, tangential, non-isolated, or budget-limited regions as `Unresolved` / graded rather than overclaiming completeness |
-
-### 6.3 Handling All 8 Virtual-Seam Cases (A–H)
+### 6.3 Remaining Intrinsic Cases (F–H) & Coincident Seam Ownership
 
 | Case | Scenario | Exact Rule & Proof Obligation | Reuse Target |
 |---|---|---|---|
-| **A. Transverse seam crossing** | SSI curve crosses `u = u_i` (or `v = v_j`, `s = s_k`, `t = t_l`) transversely (`‖DF_minor‖` bounded away from 0). | Solve once on the shared seam hyperplane `u = u_i` in reduced coordinates `(v, s, t)` via N=3 Krawczyk (`Ssi3System`) or graded Newton, mint one `SeamEventId` in `SeamEventLedger` carrying both carrier identities, 4D root enclosure, uniqueness proof, incident cells, and continuation witnesses. Both outgoing `(iu-1, iv)` and incoming `(iu, iv)` spans consume that same `SeamEventId` and continue the **same** `TraceArc` (no `SeedId` / B-rep vertex). | `ssi4::Ssi3System`, `SeamEventLedger`, `float_march` |
-| **B. Grazing / tangency at virtual seam** | Curve is tangent to `u = u_i` (`du/dλ = 0` on the seam), so the 3×3 minor deleting `u` vanishes. | **Never** force a split at `u = u_i`. Either (i) switch free axis to `v`, `s`, or `t` and evaluate `F` via a **straddling de Boor / two-span chart** over `[u_i - ε, u_i + ε]` (with piecewise second-derivative bounds if the seam is only `C¹`, choosing a non-vanishing minor via `choose_free_axis`), or (ii) invoke `closure::should_escalate` to record a typed `Unresolved` / graded `FloatDecided` witness. | `ssi4::choose_free_axis`, `closure::should_escalate` |
-| **C. Grid-corner crossing** | Curve passes through `(u_i, v_j)` on `S` (4 spans meet) or simultaneous `(u_i, s_k)` on `S × T`. | Detect when a seam crossing box touches a second knot line within its isolation box. Form the minimal **corner neighborhood** (4 or 8 incident spans), solve all events on its outer perimeter, and link branches **only after** establishing local regularity (non-vanishing Jacobian), isolation uniqueness, and boundary-degree parity/completeness (a corner neighborhood may have 0, 2, 4, or singular branches — never assume 1-in/1-out without proof; escalate to `Unresolved` otherwise). | `krawczyk::<3>`, `SeamEventLedger`, `IdentityTable` |
-| **D. Multiple nearby branches on one virtual seam** | Two distinct intersection branches cross the same knot line `u = u_i` close together. | Certify **disjoint** N=3 isolation boxes `B_1 ∩ B_2 = ∅` on the seam hyperplane (bisecting until disjoint or escalating), minting distinct `SeamEventId`s in `SeamEventLedger` paired strictly by uniqueness proof and tangent sign (`sign(du/dλ)`), never by nearest-neighbor snapping. | `krawczyk::<3>`, `ssi4::minor_sign_expansion` |
-| **E. Coincident curve along a virtual seam** | An intersection curve runs *along* `u = u_i` for a positive interval `[v_a, v_b]`. | Sampled residual agreement along `u = u_i` supports **only** a `FloatDecided` / `Snapped` grade (never certified interval coincidence, which requires algebraic/symbolic or interval-identity proof). Assign ownership deterministically to the lower-index span (or carrier-level seam curve), emit **one** physical intersection arc (never two), and suppress duplicate tracing on the adjacent span. | `identity_table::SharedEdgeStretch`, `incidence.rs` |
-| **F. Closed interior loops** | An intersection component is a closed loop strictly inside `D_S × D_T` (may stay in 1 span or straddle 2–4 spans). | Handled via the **Global Intersection-Component Ledger** (§6.2): `PolarSystem4` (Theorem E) excludes undiscovered *regular* closed components on active cells and seam-straddling bands after open-branch polar roots are accounted for by continuation tubes, while degenerate/tangential/non-isolated polar regions remain explicitly tracked in the residual-domain ledger. On `FloatDecided` paths (until full M3 certification): span-local normal-cone test + interior seeding on non-monotone spans, followed by seamless cross-seam marching until closure (`closed = true`). | **`truck_certified::construct::bie::closure::PolarSystem4`**, Global Component Ledger |
+| **A–D (Collapsed)** | Transverse crossing, grazing, 4-/8-span grid corner, nearby parallel branches across virtual seams. | Handled uniformly by cross-span regular continuation (`CrossSpanJet1` + `krawczyk_param` with affine predictor); automatic fallback to single-authority `SeamEventLedger` (P4) only on speed-jump `G¹` seams or adaptive separators. Nearby branches separate naturally via disjoint Krawczyk contraction neighborhoods (N7). | `CrossSpanJet1`, `krawczyk_param`, `SeamEventLedger`, `float_march` |
+| **E. Coincident curve along a virtual seam** | An intersection curve runs *along* `u = u_i` for a positive interval `[v_a, v_b]`. | Cross-span continuation tracks the curve once in global `(u, v)` without duplicating across spans; sampled residual coincidence carries **only** `FloatDecided` / `Snapped` grade (never promoted to `Certified`). | `identity_table::SharedEdgeStretch`, `incidence.rs` |
+| **F. Closed interior loops** | An intersection component is a closed loop strictly inside `D_S × D_T` (may stay in 1 span or straddle 2–4 spans). | Handled via `RegionProof` recursive completeness (P5): `PolarSystem4` (Theorem E) excludes undiscovered *regular* closed components on residual cells (span-locally across `C¹` seams) after open-branch tubes are accounted for. On `FloatDecided` paths: span-local normal-cone test + interior seeding, followed by continuous cross-span marching until closure (`closed = true`). | **`truck_certified::construct::bie::closure::PolarSystem4`**, `RegionProof` |
 | **G. Parametric singularities (poles)** | `‖S_u × S_v‖ = 0` on a collapsed boundary (e.g., dome apex, pinched loft tip). | Explicitly tagged `ParametricSingularity` at carrier construction (checked via control-row collapse). Never treated as a virtual seam; guarded by existing pole exclusion / `cap_chart` / typed refusal if an SSI branch enters a singular neighborhood. | `cap_chart.rs`, `RefusalKind` |
-| **H. Periodic chart seams** | Closed periodic carrier (`u_min` identified with `u_max`, e.g., closed loft tube or periodic NURBS). | Tagged `PeriodicChartSeam` with `DeckRank::Rank1` (or `Rank2`). Marching across `u_max` applies integer deck displacement `δ = +1` (continuing at `u_min` with updated `CertifiedDeckLabel`), without modulo-wrapping coordinates. Note: noncontractible loops on a periodic carrier (e.g., an annular band wrapping `u` around a cylinder) have no planar "outer loop" — their face topology is defined directly on the quotient domain (`quotient.rs`, M4). | **`truck_certified::formal::quotient`** (`DeckContext`, `CertifiedDeckLabel`, `DeckSignature`) |
+| **H. Periodic chart seams** | Closed periodic carrier (`u_min` identified with `u_max`, e.g., closed loft tube or periodic NURBS). | Tagged `PeriodicChartSeam` with `DeckRank::Rank1` (or `Rank2`). Marching across `u_max` applies integer deck displacement `δ = +1` (continuing at `u_min` with updated `CertifiedDeckLabel`), without modulo-wrapping coordinates. Noncontractible loops on a periodic carrier use `quotient.rs` + `rank1_annulus.rs` directly (M4). | **`truck_certified::formal::{quotient, rank1_annulus}`** |
 
 ---
 
@@ -705,73 +798,99 @@ on the 828-row production corpus, with zero multi-week dark periods.
   - GPU smoke test passes with zero visual regressions on rendered lofted models.
   - Metamorphic harness passes on output face/edge/vertex/hole topology!
 
-### Milestone M2 — Layer-1 `SplineCarrier` + Span-BVH + `FastSurface::MultiSpanBezier` (~1 week)
-*Builds the entire Layer-1 / Layer-2 geometric & spatial substrate without yet
-changing R1 loft emission.*
-- **Scope:** New `carrier_spline.rs`, `enclosure.rs` (share `BezierGrid`),
-  `fast_surface.rs`, `carrier_bspline.rs`, `plane_overlay.rs` (`eval_net`),
-  `carrier.rs`, `contact.rs`.
+### Milestone M2 — Layer-1 `SplineCarrier` + Lazy Support-Hull Span-BVH + `FastSurface::MultiSpanBezier` (**LANDED**)
+*Builds the Layer-1 / Layer-2 geometric & spatial substrate (including §7/§10/§11
+refinements) without yet changing R1 loft emission.*
+- **Scope:** New `carrier_spline.rs`, `enclosure.rs`, `fast_surface.rs`,
+  `carrier_bspline.rs`, `plane_overlay.rs` (`eval_net`), `carrier.rs`,
+  `nary.rs`, `contact.rs`.
 - **Deliverables:**
-  1. Implement `SplineCarrier`, `SpanIndex` (reusing `FaceEncloser` Bézier
-     extraction), `ComputationalSpan`, and hierarchical Span-BVH (AABB +
-     `FaceSlab` + normal cone).
-  2. Add `SurfaceKind::MultiSpanBezier` to `fast_surface.rs` with BVH-accelerated
-     `search_nearest_parameter` and stack Bernstein evaluation (`du, dv <= 3`).
-  3. Generalize `plane_overlay::eval_net`, `carrier::face_carrier`, and
-     `carrier_bspline::seam_patch` to accept multi-span `RationalNet`s by
-     delegating per span to `RationalPatch`.
-  4. Add Span-BVH + `FaceSlab` pair culling in `contact.rs`.
+  1. `SplineCarrier`, lazy B-spline local support-hull `SpanIndex` (zero eager
+     Bézier extraction; lazy per-span `OnceLock` for both `ExtractedFpSpan` and
+     outward-rounded `IntervalGrid`), adaptive homogeneous de Casteljau slab
+     halving for thin offset shells (Case #15), `CrossSpanJet1` (§10),
+     span-scoped `SpanIntervalJet`, `NaturalBoundary` (§5), and
+     `InjectivityCert` (§7.1–7.2).
+  2. `SurfaceKind::MultiSpanBezier` in `fast_surface.rs` with BVH-accelerated
+     exact branch-and-bound `search_nearest_parameter` and stack Bernstein
+     evaluation (`du, dv <= 3`).
+  3. Generalized `plane_overlay::eval_net`, `carrier::face_carrier`, and
+     `carrier_bspline::seam_span_patches` for multi-span `RationalNet`s.
+  4. Lazy `BoundaryCache::span_indices` + `faces_span_bvh_disjoint` pair culling
+     in `contact.rs`.
 - **Exit gate:**
-  - Unit tests verifying certified enclosure agreement (`P_exact ∈ [S_deBoor] ∩ [S_Bezier]`)
-    and tight floating-point error bounds (`<= k * eps * scale`) between
-    `MultiSpanBezier`, `NurbsSurface`, and extracted single-span `RationalPatch`s
-    across uniform and `1e-4 : 1` non-uniform knot vectors (including piecewise
-    second-derivative bounds across `C¹` seams).
-  - `cargo test --locked --all-targets` green; full 828-row corpus `0` diffs.
+  - 9/9 `carrier_spline` unit tests (lazy 0-extraction pruning, cross-span
+    corner jet, positive & negative N6 injectivity certs, skewed `1e-4 : 1`
+    knots, high-degree `5×4` rational NURBS Case #16, exact analytical cylinder
+    oracle, seam regularity vs multiplicity + `C¹` piecewise `D²`, Case #15 thin
+    `0.01 mm` offset shells, BVH global `nearest_uv`), `fast_surface`,
+    `float_cover`, `nassemble`, M0/M1/G2 tests, and real-row census `0` diffs.
 
-### Milestone M3 — Native Multi-Span Lofts (R1) + Cross-Span SSI & Carrier Arrangement (R2–R4) (~2–3 weeks)
-*The main architectural payoff: smooth lofts never shatter in R1; R2–R4 shrink
-by 3–5×.*
-- **Scope:** `loft.rs`, `contact.rs`, `float_trace.rs`, `float_march.rs`,
-  `identity_table.rs`, `realization.rs`, `incidence.rs`, `float_cover.rs`.
+### Milestone M3 — Native Multi-Span Lofts (R1) + Unified Cross-Span SSI & Carrier Arrangements (R2–R4)
+*Structured strictly as independently testable vertical slices under **"Build
+first, certify as coverage"** (~1,400 new prod LOC total vs ~3,500+ in the
+pre-revision 5-seam-algorithm design).*
+- **Scope:** `loft.rs`, `truck-evidence/src/num/krawczyk.rs` (+~50 LOC
+  `krawczyk_param`), new `truck-shapeops/src/boolean/carrier_ssi.rs`,
+  `contact.rs`, `float_trace.rs`, `float_march.rs`, `identity_table.rs`,
+  `realization.rs`, `incidence.rs`, `float_cover/`, `face_arrangement.rs`,
+  `arrangement.rs`, `nclassify.rs`.
 - **Deliverables:**
-  1. **M3a (R1 Native Multi-Span Lofts):** Update `loft.rs` (`recorded_spans`,
-     `spline_spans`) to emit **one** multi-span `LeafFace` + `SplineCarrier` per
-     smooth (`C¹+`) loft strip, splitting only at `C⁰` creases or physical
-     profile vertices. (Remove `spline_net_split_at_samples` splitting for
-     smooth interior samples!)
-  2. **M3b (R2–R3 Cross-Span Virtual-Seam SSI):**
-     - Coupled Span-BVH traversal in `contact.rs` emitting active span-pair lists.
-     - Virtual-seam handoff in `float_march.rs` / `float_trace.rs` (Cases A–E:
-       transverse handoff, grazing straddle, grid corner neighborhood, nearby
-       branch separation, coincident seam ownership).
-     - `IdentityTable` / `Realizations` / `Incidence` operating in global
-       carrier `(u, v)` without minting B-rep vertices at virtual crossings.
-  3. **M3c (Carrier-Level 2D Arrangement & Certified Loop Completeness):**
-     - Run `float_cover` + `face_arrangement` directly in global carrier `(u, v)`,
-       emitting multiply-connected `DcelFace`s (with `holes`) directly.
-     - Wire `truck_certified::construct::bie::closure::PolarSystem4` (Theorem E)
-       as the certified loop-exclusion oracle for multi-span cells (Case F).
+  1. **M3a — Native Multi-Span Lofts (`loft.rs`, gated by `LOOK_NO_MULTISPAN_CARRIERS=1`):**
+     Emit **one** multi-span `RationalNet` + `LeafFace` per smooth `G¹` loft
+     strip (splitting only at genuine `CreaseC0` creases or authored profile
+     vertices, never at interior knot lines or sample points), tagging exact
+     `NaturalBoundary` provenance and computing non-blocking `InjectivityCert`.
+  2. **M3b-1 — Cross-Span Float/Graded Parity & 828-Row Corpus:**
+     Run continuous global-UV cross-span marching (`SharedSurface::MultiSpanBezier`
+     + `UvDomain`) across virtual seams, fixing any multi-span edge cases in
+     `float_trace.rs`, `incidence.rs`, `float_cover/`, `face_arrangement.rs`,
+     and `membership.rs`. Flip `LOOK_NO_MULTISPAN_CARRIERS` to opt-out once
+     828/828 rows pass with `0` outcome/volume regressions.
+  3. **M3b-2 — Unified Certified Regular SSI & Residual Polar Completeness (`carrier_ssi.rs`):**
+     Add `ParamKrawczykSystem` / `krawczyk_param` (with affine predictor
+     centering $x_c(\lambda)$), `ArcWitness`, `RegionProof` recursive
+     completeness tree, `SeamEventLedger` separator fallback for adaptive splits
+     and speed-jump `G¹` seams, and residual span-local `PolarSystem4`
+     exclusion, verified against minimal analytical SSI fixtures and negative
+     tests N1–N9, N11–N12.
+  4. **M3c — Carrier-Level Arrangements, P6 Inheritance, Coupled 6×6 Triples & R4 Transitions:**
+     - Inherit projected curve simplicity from opposite carrier's `InjectivityCert` (P6).
+     - Wire coupled 6×6 `krawczyk::<6>` (`certify_triple_carrier_root`) for
+       triple-carrier events into `arc_crossings` / `weld_triple_points`.
+     - Add pairwise `CorridorDisjoint` check over `arrangement::trace_tube`
+       feeding `PlanarDcel` (honestly graded while `fid/isotopy.rs` bridge
+       lemmas remain OPEN; N10).
+     - Emit `TransitionKind::TransverseFlip` into `nclassify.rs` (P8, N11, N13);
+       reuse `select.rs` (P9) unchanged.
 - **Exit gate:**
   - All 828 corpus rows pass (`0` outcome/volume regressions).
   - Metamorphic partition-independence test passes across R1→R8 with **zero**
     dependency on M1's post-R5 merge for native multi-span lofts.
+  - All negative-certification tests N1–N13 pass.
   - Release benchmark `B3` shows targeted 3–5× speedup on loft-heavy rows
     (`f1/monocoque`, `f1/pillar_structure`, `hypercar/body`) with zero
     regression on analytic/box rows (`falcon_heavy`, `f1/corner_fl`).
 
-### Milestone M4 — Periodic Seams, Singularities & Full Adversarial Certification (~1–2 weeks)
+### Milestone M4 — Periodic Seams, Singularities & Full Adversarial Certification
 - **Scope:** `carrier_spline.rs`, `float_trace.rs`, `face_arrangement.rs`,
-  `truck-certified/src/formal/quotient.rs` integration, full adversarial suite.
+  `truck-certified/src/formal/{quotient, rank1_annulus}.rs` integration, full
+  adversarial suite.
 - **Deliverables:**
   1. Periodic spline carriers (`DeckRank::Rank1` / `Rank2`) using
-     `DeckContext`, `CertifiedDeckLabel`, and `DeckSignature` (Case H) for
-     closed periodic lofts / periodic NURBS surfaces without coordinate
-     modulo-wrapping.
+     `DeckContext`, `CertifiedDeckLabel`, `DeckSignature`, and
+     `rank1_annulus.rs` (Case H) without modulo-wrapping coordinates.
   2. Explicit `ParametricSingularity` handling for collapsed loft tips / poles
      (Case G).
-  3. Complete 19-case adversarial test suite (§13) green.
+  3. Complete 19-case adversarial suite (§13) + N1–N13 negative matrix (§13.1)
+     green.
   4. Final 4-configuration release benchmark report & `loop/STATE.md` closeout.
+
+### Explicitly Deferred Optimizations (Post-M4 / M5)
+- **Full Rossignac–Voelcker Active Zones ($\Delta_i b(w)$):** Deferred (`roi.rs::implied_vars` already captures ~90% of pruning).
+- **Gale–Nikaidô P-matrix global univalence:** Deferred (add only if §7.1 contraction + §7.2 monotone loft + `graphdisk` miss production lofts).
+- **Alternative `ArcWitness::MonotoneBoundary` (no-loop + exact 2-root boundary count):** Deferred / optional fallback only if `krawczyk_param` stalls on wide low-curvature cells.
+- **Lossless knot removal:** Explicitly out of scope (§9.3).
 
 ---
 
@@ -810,9 +929,22 @@ Track per row: wall time (1t & 4t), peak RSS, R1–R8 stage breakdown, input fac
 count, active span-pair count, output face/edge/vertex/hole counts, `vol_rel` vs
 OCCT, and grade distribution (`Certified` / `Snapped` / `FloatDecided`).
 
+### 12.3 Lightweight Witness Instrumentation Counters
+
+Reusing `truck_shapeops::boolean::witness::event` (zero hot-path overhead when
+observer inactive):
+- **M2 lazy representation:** `m2.span_fp_extracted`, `m2.span_iv_extracted`,
+  `m2.bvh_support_pruned`, `m2.bvh_slab_pruned`.
+- **M3a authoring:** `m3.carriers_emitted`, `m3.natural_boundary_edges`,
+  `m3.injectivity_certified`.
+- **M3b–M3c SSI & arrangements:** `m3.cross_span_arcs`,
+  `m3.seam_splits_fallback`, `m3.krawczyk_param_ok`, `m3.polar_residual_calls`,
+  `m3.triple_6x6_certified`, `m3.corridor_disjoint_ok`,
+  `m3.r4_flip_inherited`, `m3.r4_ray_queries`.
+
 ---
 
-## 13. Adversarial & Metamorphic Verification Matrix (19 Cases)
+## 13. Adversarial, Analytical & Negative-Certification Verification Matrix
 
 Every case below must become an automated `cargo test` before M4 closes (cases
 1–6 land in M0/M1; cases 7–15 in M2/M3; cases 16–19 in M4):
@@ -838,6 +970,39 @@ Every case below must become an automated `cargo test` before M4 closes (cases
 | 17 | **Periodic closed loft seam crossing** (Boolean cut crossing `u_min ~ u_max`) | M4 | §6 Case H: `quotient.rs` `CertifiedDeckLabel` continuity, no modulo wrap bug |
 | 18 | **Annular band on periodic carrier** (two circumferential cuts around closed tube) | M4 | §6 Case H: rank-1 quotient face topology & `mod2_homology` |
 | 19 | **Collapsed loft tip / pole singularity** near a cut | M4 | §6 Case G: `ParametricSingularity` guard, clean topology or typed refusal |
+
+### 13.1 Negative-Certification Test Matrix (N1–N13)
+
+Every contract in §3.1 must fail *closed* (never overclaim `Certified`) on the
+following invalid proof compositions:
+
+| # | Invalid Proof Composition Attempted | Required Rejection / Honest Grade |
+|---|---|---|
+| **N1** | Two overlapping root boxes enclosing *two distinct* roots of $Q=(F,H)$ | `krawczyk::<3>` refuses `Unique` (bisects until separated or `Unresolved`); never glued. |
+| **N2** | Two branch segments approaching the same `SeamEventId` from the *same* side ($\operatorname{sgn}(\nabla H \cdot \tau)$ equal) | Glue validator returns `Err(SameSideApproach)`. |
+| **N3** | `RegionProof` tree leaving an uncovered child or budget-exhausted cell | Root completeness returns `Incomplete` / `Unresolved`, never `Certified`. |
+| **N4** | `CrossSpanJet1` / `enclose_subbox` evaluated without outward-rounded Böhm extraction | Exact analytical cylinder oracle catches under-enclosure; FP-only net forbidden on certified path. |
+| **N5** | Cross-span $D^2 F$ query across a `C¹`-only seam (discontinuous $S_{uu}$) | `interval_jet` enforces single-span scoping; cross-span $D^2$ refuses `UnsmoothSecondDerivative`. |
+| **N6** | Claiming global injectivity on a $270^\circ$ cylinder from locally injective $90^\circ$ strips | `InjectivityCert` returns `Unverified`; local certs never promoted to global (tested in M2). |
+| **N7** | Parameterized Krawczyk box containing two nearby parallel branches ($y^2 - \epsilon^2 = 0$) | $K(X, I) \not\subset \operatorname{int}(X)$ or $\|I - C D_x F\|_\infty \ge 1$; refuses `Unique`. |
+| **N8** | Treating directional monotonicity ($a^\top \tau > 0$) as single-arc uniqueness on $y^2 - \epsilon^2 = 0$ | Type system separates `MonotoneNoLoop` from `ArcWitness`. |
+| **N9** | Re-entering curve inside a tube-covered subdivision leaf $L \subset N$ | `RegionProof::CoveredByTube` discharges completeness only; never mints single-arc leaf topology without clipping. |
+| **N10** | Two individually monotone polylines whose chords cross spuriously inside overlapping corridors | `CorridorDisjoint` fails; arrangement stays `FloatDecided` (or refines until corridors separate). |
+| **N11** | Tangential contact ($S: z=0,\, T: z=y^2$) fed to `TransitionKind` | Normal cross-product interval contains $0 \implies$ `UnresolvedContact`, never `TransverseFlip`. |
+| **N12** | Saddle branch junction ($S: z=0,\, T: z=x^2-y^2$) at origin | Regular `ArcWitness` fails at $(0,0,0,0)$; escalated to `Exceptional` / `Unresolved`. |
+| **N13** | Valid `nclassify` parity graph seeded from a wrong anchor | Grade records anchor grade (`FloatDecided` vs `Certified`); cycle consistency never upgrades anchor grade. |
+
+### 13.2 Minimal Analytical SSI Test Fixtures (M3b-2 / M3c)
+
+Before testing certified SSI on full CAD lofts, M3b-2/M3c must verify exact
+analytical ground truth on seven tiny exact-B-spline fixtures:
+1. Transversal plane × plane (straight line across 3 knots);
+2. Cylinder × tilted plane (ellipse straddling 4 knots);
+3. Paraboloid $z = x^2 + y^2$ × plane $z = c$ (closed interior loop straddling 4 knots, Case #14);
+4. Two nearby parallel branches $y^2 - \epsilon^2 = 0$ (N7/N8);
+5. Tangential kiss $z = 0$ × $z = y^2$ (N11);
+6. Saddle crossing $z = 0$ × $z = x^2 - y^2$ (N12);
+7. Triple-surface meeting $x=0, y=0, z=0$ perturbed onto curved multi-span B-splines (6×6 `krawczyk::<6>`).
 
 ---
 

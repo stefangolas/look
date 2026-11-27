@@ -143,29 +143,33 @@ pub(super) fn face_carrier(leaf: &LeafSolid, face: u32, extent: f64) -> Option<C
     let (_, degree_v) = net.degrees();
     let points = net.points();
     let weights = net.weights();
-    if degree_v != 1
-        || net.knots_v().len() != 4
-        || points.len() % 2 != 0
-        || weights.len() != points.len()
-    {
+    let cv = net.knots_v().len().checked_sub(degree_v + 1)?;
+    if degree_v != 1 || cv < 2 || points.len() % cv != 0 || weights.len() != points.len() {
         return None;
     }
-    let cu = points.len() / 2;
+    let cu = points.len() / cv;
     if cu < 3 {
         return None; // a straight profile: the plane overlay's
     }
     let band = SAME * extent;
-    // the two rows are translates, weight for weight
-    let shift = sub(points[cu], points[0]);
+    // every v-row is a collinear translate of row 0, weight for weight
+    let shift = sub(points[(cv - 1) * cu], points[0]);
+    let axis_unit = unit(shift)?;
     let wmax = weights.iter().fold(0.0f64, |m, w| m.max(w.abs()));
-    for i in 0..cu {
-        if norm(sub(sub(points[cu + i], points[i]), shift)) > band
-            || (weights[cu + i] - weights[i]).abs() > 1.0e-12 * wmax
-        {
+    for j in 1..cv {
+        let row_shift = sub(points[j * cu], points[0]);
+        if norm(cross(row_shift, axis_unit)) > band {
             return None;
         }
+        for i in 0..cu {
+            if norm(sub(sub(points[j * cu + i], points[i]), row_shift)) > band
+                || (weights[j * cu + i] - weights[i]).abs() > 1.0e-12 * wmax
+            {
+                return None;
+            }
+        }
     }
-    let axis = canonical_axis(unit(shift)?);
+    let axis = canonical_axis(axis_unit);
     // the first row lies on one circle whose plane is normal to the shift
     let surface = super::float_cover::net_surface(net).ok()?;
     let (u0, u1) = (*net.knots_u().first()?, *net.knots_u().last()?);

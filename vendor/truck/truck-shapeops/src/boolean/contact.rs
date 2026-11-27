@@ -163,6 +163,13 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
             ) {
                 continue;
             }
+            if leaves[leaf].boundary().faces_span_bvh_disjoint(
+                face,
+                leaves[other_leaf].boundary(),
+                other_face,
+            ) {
+                continue;
+            }
             keyed.push(if other_leaf < leaf {
                 (other_leaf, leaf, other_face, face)
             } else {

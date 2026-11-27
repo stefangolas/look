@@ -1,0 +1,3963 @@
+#![deny(clippy::unwrap_used)]
+#![deny(clippy::wildcard_enum_match_arm)]
+
+//! Layer-1 authoritative multi-span rational B-spline surface carriers,
+//! Layer-2 ephemeral [`ComputationalSpan`] grids (lazy per-span fast FP + lazy
+//! outward-rounded `inari::Interval` Böhm extraction), and hierarchical
+//! B-spline support-hull Span-BVH with conservative [`FaceSlab`] OBB culling.
+//!
+//! Implements Milestone M2 + §7/§10/§11 architectural refinements of
+//! `docs/MULTI_SPAN_SPLINE_CARRIERS_BUILD_SPEC.md`:
+//! - §2.1 / §4.1: Strict separation of [`ParametricContinuity`],
+//!   [`GeometricRegularity`], and [`BoundaryProvenance`] so redundant
+//!   multiplicity-`p` knots on smooth splines never mint creases.
+//! - §5 / §7: Exact [`NaturalBoundary`] restriction tags and cheap sufficient
+//!   [`InjectivityCert`] certificates (projected contraction §7.1 and monotone
+//!   loft §7.2) consumable downstream by M3c projection inheritance (P6).
+//! - §10: Certified cross-span first-order enclosure [`CrossSpanJet1`]
+//!   hulling global `(S, Su, Sv)` across arbitrary span-straddling boxes, while
+//!   keeping second derivatives ([`SpanIntervalJet`]) strictly span-scoped.
+//! - §11: Lazy hierarchical numerical representation — the Span-BVH is built
+//!   directly from local `(du+1) x (dv+1)` B-spline control-point support
+//!   hulls with **zero** eager Bézier extraction; both `fp_grid` and
+//!   outward-rounded `inari::Interval` `interval_grid` ($P_{\text{exact}} \in [P]$)
+//!   are extracted lazily per span on first demand via local Böhm insertion.
+
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+use std::sync::{Arc, OnceLock};
+
+use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3, Vector4};
+use truck_base::newton::{self, CalcOutput};
+use truck_certified::formal::quotient::DeckRank;
+use truck_epistemics::realize::Cause;
+use truck_evidence::{DirCone, Interval};
+use truck_geometry::prelude::NurbsSurface;
+
+use super::enclosure::ROUNDING_PAD;
+use super::nary::carrier_bspline::RationalPatch;
+use super::nary::{CarrierId, FaceSlab, RationalNet};
+
+/// Outward-rounded 3D axis-aligned bounding box `(lo, hi)`.
+pub type Aabb3 = ([f64; 3], [f64; 3]);
+
+/// Interval homogeneous control net `[iu_local][iv_local] -> [X, Y, Z, W]`.
+pub type IntervalGrid = Vec<Vec<[Interval; 4]>>;
+
+/// Exact natural iso-parameter boundary restriction of an authoritative
+/// clamped tensor-product carrier (§5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NaturalBoundary {
+    /// Boundary curve `S(u_min, v)`.
+    UMin(CarrierId),
+    /// Boundary curve `S(u_max, v)`.
+    UMax(CarrierId),
+    /// Boundary curve `S(u, v_min)`.
+    VMin(CarrierId),
+    /// Boundary curve `S(u, v_max)`.
+    VMax(CarrierId),
+}
+
+/// Cheap sufficient carrier injectivity & regularity certificate (§7) over a
+/// convex carrier parameter domain `D`, consumable by M3c projection
+/// inheritance (P6).
+///
+/// Failure to obtain a sufficient certificate produces [`Self::Unverified`]
+/// (never blocks construction and never implies the carrier is invalid).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InjectivityCert {
+    /// §7.1 Projected contraction: fixed linear projection `P: R^3 -> R^2` and
+    /// invertible 2x2 preconditioner `C` satisfy
+    /// `sup_{x in D} ||I - C * P * DS(x)||_inf <= q_upper < 1` over the convex
+    /// carrier domain `D`, certifying global injectivity and rank-2 regularity.
+    ProjectedContraction {
+        /// Two orthonormal projection rows `[e1, e2]`.
+        proj: [[f64; 3]; 2],
+        /// Preconditioner matrix `C = (P * DS(mid))^{-1}`.
+        precond: [[f64; 2]; 2],
+        /// Certified upper bound on `||I - C * P * DS||_inf` (`< 1.0`).
+        q_upper: f64,
+    },
+    /// §7.2 Loft-specific injectivity: along unit `axis`, every `v`-row has
+    /// exact constant coordinate `z_j` with strictly monotone `h'(v) >= min_slope > 0`,
+    /// and every cross-sectional curve `u -> (X, Y)` is certified injective over `D`.
+    MonotoneLoft {
+        /// Unit longitudinal axis direction.
+        axis: [f64; 3],
+        /// Certified strictly positive lower bound on longitudinal slope.
+        min_slope: f64,
+    },
+    /// Neither cheap sufficient certificate succeeded (honest unverified state).
+    Unverified,
+}
+
+impl InjectivityCert {
+    /// Whether this certificate establishes global injectivity on the carrier's
+    /// convex parameter domain.
+    #[inline]
+    pub const fn is_certified(&self) -> bool {
+        matches!(
+            self,
+            Self::ProjectedContraction { .. } | Self::MonotoneLoft { .. }
+        )
+    }
+}
+
+/// Basis-guaranteed parametric continuity `C^(degree - mult)` across an
+/// interior knot line.
+///
+/// Governs numerical algorithm admissibility ONLY — never mints B-rep topology.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParametricContinuity {
+    /// `mult >= degree`: basis guarantees only `C^0` (first and second
+    /// derivatives must be bounded piecewise on each side).
+    BasisC0,
+    /// `mult < degree`: basis guarantees `C^order` with `order = degree - mult >= 1`.
+    /// Note: `order == 1` (`C¹`) still requires piecewise second-derivative bounds!
+    BasisCk {
+        /// Guaranteed derivative continuity order (`>= 1`).
+        order: u8,
+    },
+}
+
+/// Actual geometric regularity across an interior knot line, determined from
+/// left/right limit unit tangents/normals (never from knot multiplicity alone).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeometricRegularity {
+    /// Left and right tangent planes match (`G¹+`); redundant high-multiplicity
+    /// knots on a smooth spline classify here, not as creases.
+    SmoothG1,
+    /// Genuine geometric angle/normal jump (physical feature crease).
+    CreaseC0,
+    /// Degenerate tangent or inconclusive numeric check (handled conservatively).
+    Unresolved,
+}
+
+/// Authoritative B-rep boundary provenance of an interior knot line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoundaryProvenance {
+    /// Computational subdivision seam only; NEVER creates output B-rep topology.
+    VirtualComputationalSeam,
+    /// Authoritative feature boundary (physical profile edge or genuine `C⁰` crease).
+    PhysicalBoundary,
+}
+
+/// Certified cross-span first-order interval jet `(S, S_u, S_v)` over any
+/// global parameter box `[u_lo, u_hi] x [v_lo, v_hi]` (§10), computed by
+/// taking the componentwise convex hull over all overlapped spans' lazy
+/// outward-rounded `IntervalGrid` restrictions with global chain-rule scaling.
+#[derive(Clone, Copy, Debug)]
+pub struct CrossSpanJet1 {
+    /// Position enclosure `[S_x, S_y, S_z]`.
+    pub value: [Interval; 3],
+    /// Global first `u`-derivative enclosure.
+    pub du: [Interval; 3],
+    /// Global first `v`-derivative enclosure.
+    pub dv: [Interval; 3],
+}
+
+/// Certified span-scoped interval jet `(S, S_u, S_v, S_uu, S_uv, S_vv)` in
+/// global carrier parameter derivatives over one sub-box inside a single
+/// [`ComputationalSpan`].
+///
+/// Strictly scoped to a single span cell so second derivatives remain sound
+/// even across `C¹`-only interior knot seams where `∂²S` may jump.
+#[derive(Clone, Copy, Debug)]
+pub struct SpanIntervalJet {
+    /// Position enclosure `[S_x, S_y, S_z]`.
+    pub value: [Interval; 3],
+    /// Global first `u`-derivative enclosure.
+    pub du: [Interval; 3],
+    /// Global first `v`-derivative enclosure.
+    pub dv: [Interval; 3],
+    /// Global second `uu`-derivative enclosure (piecewise valid on this span).
+    pub duu: [Interval; 3],
+    /// Global mixed `uv`-derivative enclosure (piecewise valid on this span).
+    pub duv: [Interval; 3],
+    /// Global second `vv`-derivative enclosure (piecewise valid on this span).
+    pub dvv: [Interval; 3],
+}
+
+/// Stack-allocated, origin-shifted rational Bézier evaluator over span-local
+/// `[0, 1]^2` for degrees `1..=3 x 1..=3` (zero heap allocations).
+#[derive(Clone, Copy, Debug)]
+pub struct FastBezier3x3 {
+    du: u8,
+    dv: u8,
+    origin: [f64; 3],
+    cp: [[f64; 4]; 16],
+}
+
+impl FastBezier3x3 {
+    /// Builds a stack-allocated span evaluator if `du, dv in 1..=3` and the
+    /// homogeneous grid has matching shape.
+    pub fn from_grid(du: usize, dv: usize, grid: &[Vec<[f64; 4]>]) -> Option<Self> {
+        if du == 0 || dv == 0 || du > 3 || dv > 3 {
+            return None;
+        }
+        if grid.len() != du + 1 || grid.iter().any(|r| r.len() != dv + 1) {
+            return None;
+        }
+        let h00 = grid[0][0];
+        let origin = if h00[3] != 0.0 && h00[3].is_finite() {
+            [h00[0] / h00[3], h00[1] / h00[3], h00[2] / h00[3]]
+        } else {
+            [0.0, 0.0, 0.0]
+        };
+        let mut cp = [[0.0_f64; 4]; 16];
+        for (i, row) in grid.iter().enumerate() {
+            for (j, &h) in row.iter().enumerate() {
+                cp[i * 4 + j] = [
+                    h[0] - h[3] * origin[0],
+                    h[1] - h[3] * origin[1],
+                    h[2] - h[3] * origin[2],
+                    h[3],
+                ];
+            }
+        }
+        Some(Self {
+            du: du as u8,
+            dv: dv as u8,
+            origin,
+            cp,
+        })
+    }
+
+    /// Evaluates the surface position at span-local `(xi, eta)`.
+    #[inline(always)]
+    pub fn eval_subs(&self, xi: f64, eta: f64) -> Point3 {
+        let nu = (self.du as usize) + 1;
+        let mut rows = [[0.0_f64; 4]; 4];
+        for (i, slot) in rows.iter_mut().enumerate().take(nu) {
+            let base = i * 4;
+            let slice = [
+                self.cp[base],
+                self.cp[base + 1],
+                self.cp[base + 2],
+                self.cp[base + 3],
+            ];
+            *slot = dc0_3(self.dv, &slice, eta);
+        }
+        let h = dc0_3(self.du, &rows, xi);
+        let inv_w = 1.0 / h[3];
+        Point3::new(
+            self.origin[0] + h[0] * inv_w,
+            self.origin[1] + h[1] * inv_w,
+            self.origin[2] + h[2] * inv_w,
+        )
+    }
+
+    /// Evaluates `(S, ∂S/∂ξ, ∂S/∂η)` in span-local coordinates.
+    #[inline(always)]
+    pub fn eval_ders1_local(&self, xi: f64, eta: f64) -> (Point3, Vector3, Vector3) {
+        let nu = (self.du as usize) + 1;
+        let mut r0 = [[0.0_f64; 4]; 4];
+        let mut r1 = [[0.0_f64; 4]; 4];
+        for i in 0..nu {
+            let base = i * 4;
+            let slice = [
+                self.cp[base],
+                self.cp[base + 1],
+                self.cp[base + 2],
+                self.cp[base + 3],
+            ];
+            let (p, pv) = dc1_3(self.dv, &slice, eta);
+            r0[i] = p;
+            r1[i] = pv;
+        }
+        let (h, hu) = dc1_3(self.du, &r0, xi);
+        let hv = dc0_3(self.du, &r1, xi);
+        let inv_w = 1.0 / h[3];
+        let dx = h[0] * inv_w;
+        let dy = h[1] * inv_w;
+        let dz = h[2] * inv_w;
+        let su = Vector3::new(
+            (hu[0] - hu[3] * dx) * inv_w,
+            (hu[1] - hu[3] * dy) * inv_w,
+            (hu[2] - hu[3] * dz) * inv_w,
+        );
+        let sv = Vector3::new(
+            (hv[0] - hv[3] * dx) * inv_w,
+            (hv[1] - hv[3] * dy) * inv_w,
+            (hv[2] - hv[3] * dz) * inv_w,
+        );
+        (
+            Point3::new(
+                self.origin[0] + dx,
+                self.origin[1] + dy,
+                self.origin[2] + dz,
+            ),
+            su,
+            sv,
+        )
+    }
+
+    /// Evaluates `(S, ∂S/∂ξ, ∂S/∂η, ∂²S/∂ξ², ∂²S/∂ξ∂η, ∂²S/∂η²)` in span-local coordinates.
+    #[inline(always)]
+    pub fn eval_ders2_local(
+        &self,
+        xi: f64,
+        eta: f64,
+    ) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+        let nu = (self.du as usize) + 1;
+        let mut r0 = [[0.0_f64; 4]; 4];
+        let mut r1 = [[0.0_f64; 4]; 4];
+        let mut r2 = [[0.0_f64; 4]; 4];
+        for i in 0..nu {
+            let base = i * 4;
+            let slice = [
+                self.cp[base],
+                self.cp[base + 1],
+                self.cp[base + 2],
+                self.cp[base + 3],
+            ];
+            let (p, pv, pvv) = dc2_3(self.dv, &slice, eta);
+            r0[i] = p;
+            r1[i] = pv;
+            r2[i] = pvv;
+        }
+        let (h, hu, huu) = dc2_3(self.du, &r0, xi);
+        let (hv, huv) = dc1_3(self.du, &r1, xi);
+        let hvv = dc0_3(self.du, &r2, xi);
+        rational_ders2_from_hom(self.origin, h, hu, hv, huu, huv, hvv)
+    }
+}
+
+/// Lazily extracted floating-point Bézier payload of one [`ComputationalSpan`].
+#[derive(Clone, Debug)]
+pub struct ExtractedFpSpan {
+    /// Fast floating-point homogeneous Bézier control net `[a][b] = [wx, wy, wz, w]`.
+    pub fp_grid: Vec<Vec<[f64; 4]>>,
+    /// Tighter projected Bézier control points (present iff every Bézier weight > 0).
+    pub proj_points: Vec<[f64; 3]>,
+    /// Whether every extracted Bézier weight is strictly positive and finite.
+    pub all_weights_positive: bool,
+    /// Tighter outward-rounded Bézier AABB.
+    pub bezier_aabb: Aabb3,
+    /// Tighter conservative Bézier oriented slab.
+    pub(crate) bezier_slab: Option<FaceSlab>,
+    /// Optional stack-allocated fast evaluator when `du, dv in 1..=3`.
+    pub fast_bezier: Option<FastBezier3x3>,
+    /// Outward-rounded normal cone over this span (when non-degenerate).
+    pub normal_cone: Option<DirCone>,
+}
+
+/// One computational span of a [`SplineCarrier`].
+///
+/// Built initially from the local `(du+1) x (dv+1)` B-spline support control
+/// hull (zero Bézier extraction per §11). Both [`ExtractedFpSpan`] and the
+/// outward-rounded `inari::Interval` [`IntervalGrid`] are extracted lazily on
+/// first demand for this span only.
+#[derive(Clone, Debug)]
+pub struct ComputationalSpan {
+    /// Owning carrier identity.
+    pub carrier: CarrierId,
+    /// Span index along `u`.
+    pub iu: usize,
+    /// Span index along `v`.
+    pub iv: usize,
+    /// Last knot index `k` in `knots_u` with `knots_u[k] == u_range.0`.
+    ku_idx: usize,
+    /// Last knot index `l` in `knots_v` with `knots_v[l] == v_range.0`.
+    kv_idx: usize,
+    /// Global carrier parameter range along `u`: `(u0, u1)`.
+    pub u_range: (f64, f64),
+    /// Global carrier parameter range along `v`: `(v0, v1)`.
+    pub v_range: (f64, f64),
+    /// Polynomial degree along `u`.
+    pub du: usize,
+    /// Polynomial degree along `v`.
+    pub dv: usize,
+    /// Local B-spline support projected Euclidean points (`<= (du+1)*(dv+1)`).
+    support_points: Vec<[f64; 3]>,
+    /// Outward-rounded 3D AABB of the local B-spline support hull.
+    pub aabb: Aabb3,
+    /// Whether every local B-spline support control weight is strictly positive.
+    pub all_weights_positive: bool,
+    /// Conservative separating oriented slab from the local B-spline support hull.
+    pub(crate) slab: Option<FaceSlab>,
+    /// Lazily extracted FP Bézier grid + stack evaluator for this span only.
+    fp_cache: Arc<OnceLock<Option<ExtractedFpSpan>>>,
+    /// Lazily extracted outward-rounded `inari::Interval` Bézier grid (`P_exact ∈ [P]`).
+    iv_cache: Arc<OnceLock<Option<IntervalGrid>>>,
+}
+
+impl ComputationalSpan {
+    /// Maps global `(u, v)` to span-local `(xi, eta)` clamped to `[0, 1]^2`.
+    #[inline]
+    pub fn to_local(&self, u: f64, v: f64) -> (f64, f64) {
+        let (xi, eta) = self.to_local_unclamped(u, v);
+        (xi.clamp(0.0, 1.0), eta.clamp(0.0, 1.0))
+    }
+
+    /// Maps global `(u, v)` to unclamped span-local `(xi, eta)`.
+    ///
+    /// Used by floating-point evaluation and derivative queries so Newton
+    /// correctors stepping slightly past the outer carrier boundary see smooth,
+    /// derivative-consistent polynomial extrapolation rather than a flat wall.
+    #[inline]
+    pub fn to_local_unclamped(&self, u: f64, v: f64) -> (f64, f64) {
+        let du = self.u_range.1 - self.u_range.0;
+        let dv = self.v_range.1 - self.v_range.0;
+        let xi = if du > 0.0 {
+            (u - self.u_range.0) / du
+        } else {
+            0.0
+        };
+        let eta = if dv > 0.0 {
+            (v - self.v_range.0) / dv
+        } else {
+            0.0
+        };
+        (xi, eta)
+    }
+
+    /// Maps span-local `(xi, eta)` to global `(u, v)`.
+    #[inline]
+    pub fn to_global(&self, xi: f64, eta: f64) -> (f64, f64) {
+        (
+            self.u_range.0 + xi * (self.u_range.1 - self.u_range.0),
+            self.v_range.0 + eta * (self.v_range.1 - self.v_range.0),
+        )
+    }
+
+    /// Whether the FP Bézier grid for this span has already been extracted.
+    #[inline]
+    pub fn is_fp_extracted(&self) -> bool {
+        self.fp_cache.get().is_some()
+    }
+
+    /// Whether the interval Bézier grid for this span has already been extracted.
+    #[inline]
+    pub fn is_interval_extracted(&self) -> bool {
+        self.iv_cache.get().is_some()
+    }
+
+    /// Local B-spline support projected Euclidean control points.
+    #[inline]
+    pub fn support_control_points(&self) -> &[[f64; 3]] {
+        &self.support_points
+    }
+}
+
+/// Kind of a node in [`SpanIndex`]'s hierarchical Span-BVH.
+#[derive(Clone, Copy, Debug)]
+enum SpanBvhKind {
+    Leaf(usize),
+    Internal { left: usize, right: usize },
+}
+
+/// Node in a hierarchical binary BVH over a carrier's [`ComputationalSpan`] grid.
+#[derive(Clone, Debug)]
+struct SpanBvhNode {
+    aabb: Aabb3,
+    all_weights_positive: bool,
+    slab: Option<FaceSlab>,
+    u_range: (f64, f64),
+    v_range: (f64, f64),
+    kind: SpanBvhKind,
+}
+
+/// Authoritative B-spline control data stored on [`SpanIndex`] to drive lazy
+/// per-span local Böhm extraction in both FP and outward-rounded `Interval`.
+#[derive(Clone, Debug)]
+struct BsplineSource {
+    du: usize,
+    dv: usize,
+    knots_u: Vec<f64>,
+    knots_v: Vec<f64>,
+    /// Homogeneous floating-point control points `[i][j] = [wx, wy, wz, w]`.
+    ctrl_fp: Vec<Vec<[f64; 4]>>,
+    /// Homogeneous outward-rounded interval control points `[i][j] = [wx, wy, wz, w]`.
+    ctrl_iv: Vec<Vec<[Interval; 4]>>,
+}
+
+/// Hierarchical B-spline support-hull Span-BVH + lazy per-span FP and certified
+/// `inari::Interval` Bézier extraction (§11).
+#[derive(Clone, Debug)]
+pub struct SpanIndex {
+    carrier: CarrierId,
+    du: usize,
+    dv: usize,
+    /// Unique knot breakpoints along `u` (`len == nu + 1`).
+    u_breaks: Vec<f64>,
+    /// Unique knot breakpoints along `v` (`len == nv + 1`).
+    v_breaks: Vec<f64>,
+    nu: usize,
+    nv: usize,
+    /// Spans in canonical row-major order `iu * nv + iv`.
+    spans: Vec<ComputationalSpan>,
+    /// Flat binary BVH built directly from local B-spline support hulls (zero eager Bézier extraction).
+    nodes: Vec<SpanBvhNode>,
+    root: usize,
+    /// Authoritative B-spline net for on-demand single-span Böhm extraction.
+    source: Arc<BsplineSource>,
+}
+
+impl SpanIndex {
+    /// Builds a lazy [`SpanIndex`] directly from a [`NurbsSurface<Vector4>`]
+    /// with **zero** eager Bézier extraction.
+    pub fn from_nurbs(carrier: CarrierId, surface: &NurbsSurface<Vector4>) -> Option<Self> {
+        let bsp = surface.non_rationalized();
+        let (du, dv) = bsp.degrees();
+        let knots_u = bsp.uknot_vec().as_slice().to_vec();
+        let knots_v = bsp.vknot_vec().as_slice().to_vec();
+        let ctrl_raw = bsp.control_points();
+        let ctrl_fp: Vec<Vec<[f64; 4]>> = ctrl_raw
+            .iter()
+            .map(|row| row.iter().map(|h| [h.x, h.y, h.z, h.w]).collect())
+            .collect();
+        let ctrl_iv: Vec<Vec<[Interval; 4]>> = ctrl_fp
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|h| {
+                        [
+                            iv_point(h[0]),
+                            iv_point(h[1]),
+                            iv_point(h[2]),
+                            iv_point(h[3]),
+                        ]
+                    })
+                    .collect()
+            })
+            .collect();
+        Self::build_from_source(
+            carrier,
+            BsplineSource {
+                du,
+                dv,
+                knots_u,
+                knots_v,
+                ctrl_fp,
+                ctrl_iv,
+            },
+        )
+    }
+
+    /// Builds a lazy [`SpanIndex`] directly from an authored [`RationalNet`]
+    /// with **zero** eager Bézier extraction, enclosing input homogenization
+    /// `[P * w, w]` in outward-rounded `Interval` arithmetic.
+    pub fn from_net(carrier: CarrierId, net: &RationalNet) -> Option<Self> {
+        let (du, dv) = net.degrees();
+        let knots_u = net.knots_u().to_vec();
+        let knots_v = net.knots_v().to_vec();
+        let cu = knots_u.len().checked_sub(du + 1)?;
+        let cv = knots_v.len().checked_sub(dv + 1)?;
+        let points = net.points();
+        let weights = net.weights();
+        if points.len() != cu.checked_mul(cv)? || weights.len() != points.len() {
+            return None;
+        }
+        let mut ctrl_fp = Vec::with_capacity(cu);
+        let mut ctrl_iv = Vec::with_capacity(cu);
+        for i in 0..cu {
+            let mut row_fp = Vec::with_capacity(cv);
+            let mut row_iv = Vec::with_capacity(cv);
+            for j in 0..cv {
+                let idx = i + cu * j;
+                let p = points[idx];
+                let wf = weights[idx];
+                row_fp.push([p[0] * wf, p[1] * wf, p[2] * wf, wf]);
+                let wi = iv_point(wf);
+                row_iv.push([
+                    iv_point(p[0]) * wi,
+                    iv_point(p[1]) * wi,
+                    iv_point(p[2]) * wi,
+                    wi,
+                ]);
+            }
+            ctrl_fp.push(row_fp);
+            ctrl_iv.push(row_iv);
+        }
+        Self::build_from_source(
+            carrier,
+            BsplineSource {
+                du,
+                dv,
+                knots_u,
+                knots_v,
+                ctrl_fp,
+                ctrl_iv,
+            },
+        )
+    }
+
+    fn build_from_source(carrier: CarrierId, source: BsplineSource) -> Option<Self> {
+        let (du, dv) = (source.du, source.dv);
+        if du == 0 || dv == 0 || source.ctrl_fp.is_empty() || source.ctrl_fp[0].is_empty() {
+            return None;
+        }
+        let cu = source.ctrl_fp.len();
+        let cv = source.ctrl_fp[0].len();
+        if source.knots_u.len() != cu + du + 1 || source.knots_v.len() != cv + dv + 1 {
+            return None;
+        }
+        let u_spans = knot_span_table(&source.knots_u, du)?;
+        let v_spans = knot_span_table(&source.knots_v, dv)?;
+        let nu = u_spans.len();
+        let nv = v_spans.len();
+        if nu == 0 || nv == 0 {
+            return None;
+        }
+        let mut u_breaks = Vec::with_capacity(nu + 1);
+        u_breaks.push(u_spans[0].1);
+        for &(_, _, u1) in &u_spans {
+            u_breaks.push(u1);
+        }
+        let mut v_breaks = Vec::with_capacity(nv + 1);
+        v_breaks.push(v_spans[0].1);
+        for &(_, _, v1) in &v_spans {
+            v_breaks.push(v1);
+        }
+
+        let mut spans = Vec::with_capacity(nu * nv);
+        for (iu, &(ku_idx, u0, u1)) in u_spans.iter().enumerate() {
+            for (iv, &(kv_idx, v0, v1)) in v_spans.iter().enumerate() {
+                let (all_weights_positive, support_points, aabb) =
+                    support_window_hull(&source.ctrl_fp, ku_idx - du, ku_idx, kv_idx - dv, kv_idx);
+                let slab = if all_weights_positive {
+                    compute_support_slab(du, dv, &support_points)
+                } else {
+                    None
+                };
+                spans.push(ComputationalSpan {
+                    carrier,
+                    iu,
+                    iv,
+                    ku_idx,
+                    kv_idx,
+                    u_range: (u0, u1),
+                    v_range: (v0, v1),
+                    du,
+                    dv,
+                    support_points,
+                    aabb,
+                    all_weights_positive,
+                    slab,
+                    fp_cache: Arc::new(OnceLock::new()),
+                    iv_cache: Arc::new(OnceLock::new()),
+                });
+            }
+        }
+        let mut nodes = Vec::with_capacity(2 * spans.len());
+        let root = build_bvh_recursive(&spans, 0, nu, 0, nv, nv, &mut nodes);
+        Some(Self {
+            carrier,
+            du,
+            dv,
+            u_breaks,
+            v_breaks,
+            nu,
+            nv,
+            spans,
+            nodes,
+            root,
+            source: Arc::new(source),
+        })
+    }
+
+    /// Owning carrier identity.
+    #[inline]
+    pub fn carrier(&self) -> CarrierId {
+        self.carrier
+    }
+
+    /// Number of spans `(nu, nv)`.
+    #[inline]
+    pub fn span_counts(&self) -> (usize, usize) {
+        (self.nu, self.nv)
+    }
+
+    /// Polynomial degrees `(du, dv)`.
+    #[inline]
+    pub fn degrees(&self) -> (usize, usize) {
+        (self.du, self.dv)
+    }
+
+    /// Unique knot breakpoints along `u` (`len == nu + 1`).
+    #[inline]
+    pub fn u_breaks(&self) -> &[f64] {
+        &self.u_breaks
+    }
+
+    /// Unique knot breakpoints along `v` (`len == nv + 1`).
+    #[inline]
+    pub fn v_breaks(&self) -> &[f64] {
+        &self.v_breaks
+    }
+
+    /// All spans in canonical row-major order `iu * nv + iv`.
+    #[inline]
+    pub fn spans(&self) -> &[ComputationalSpan] {
+        &self.spans
+    }
+
+    /// Returns span `(iu, iv)`.
+    #[inline]
+    pub fn span(&self, iu: usize, iv: usize) -> Option<&ComputationalSpan> {
+        if iu < self.nu && iv < self.nv {
+            self.spans.get(iu * self.nv + iv)
+        } else {
+            None
+        }
+    }
+
+    /// Number of spans whose FP Bézier grid has actually been extracted so far (§43).
+    pub fn extracted_fp_span_count(&self) -> usize {
+        self.spans.iter().filter(|s| s.is_fp_extracted()).count()
+    }
+
+    /// Number of spans whose certified interval Bézier grid has actually been extracted so far (§43).
+    pub fn extracted_interval_span_count(&self) -> usize {
+        self.spans
+            .iter()
+            .filter(|s| s.is_interval_extracted())
+            .count()
+    }
+
+    /// Root outward-rounded AABB enclosing the entire surface (from local B-spline support hulls).
+    #[inline]
+    pub fn root_aabb(&self) -> Aabb3 {
+        self.nodes[self.root].aabb
+    }
+
+    /// Locates span indices `(iu, iv)` containing global `(u, v)` in `O(log nu + log nv)`.
+    #[inline]
+    pub fn locate_span(&self, u: f64, v: f64) -> (usize, usize) {
+        (
+            locate_axis_span(&self.u_breaks, self.nu, u),
+            locate_axis_span(&self.v_breaks, self.nv, v),
+        )
+    }
+
+    /// Lazily extracts and returns the FP Bézier payload for span `(iu, iv)` ONLY.
+    pub fn fp_span(&self, iu: usize, iv: usize) -> Option<&ExtractedFpSpan> {
+        let span = self.span(iu, iv)?;
+        span.fp_cache
+            .get_or_init(|| {
+                super::witness::event("m2", "span_fp_extracted");
+                let grid = extract_single_span_fp(&self.source, span.ku_idx, span.kv_idx)?;
+                let (all_weights_positive, proj_points, bezier_aabb) = span_hull_and_points(&grid);
+                let fast_bezier = FastBezier3x3::from_grid(self.du, self.dv, &grid);
+                let bezier_slab = if all_weights_positive {
+                    compute_span_slab(self.du, self.dv, &grid, &proj_points)
+                } else {
+                    None
+                };
+                let normal_cone = if all_weights_positive {
+                    compute_span_normal_cone_fp(&grid, span.u_range, span.v_range)
+                } else {
+                    None
+                };
+                Some(ExtractedFpSpan {
+                    fp_grid: grid,
+                    proj_points,
+                    all_weights_positive,
+                    bezier_aabb,
+                    bezier_slab,
+                    fast_bezier,
+                    normal_cone,
+                })
+            })
+            .as_ref()
+    }
+
+    /// Lazily extracts and returns the outward-rounded `inari::Interval` Bézier
+    /// enclosure grid (`P_exact ∈ [P]`) for span `(iu, iv)` ONLY via exact local
+    /// interval Böhm knot insertion.
+    pub fn interval_grid(&self, iu: usize, iv: usize) -> Option<&IntervalGrid> {
+        let span = self.span(iu, iv)?;
+        span.iv_cache
+            .get_or_init(|| {
+                super::witness::event("m2", "span_iv_extracted");
+                extract_single_span_interval(&self.source, span.ku_idx, span.kv_idx)
+            })
+            .as_ref()
+    }
+
+    /// Builds a Layer-2 single-span [`RationalPatch`] over `[0, 1]^2` for span `(iu, iv)`.
+    pub fn span_rational_patch(&self, iu: usize, iv: usize) -> Result<RationalPatch, Cause> {
+        let fp = self.fp_span(iu, iv).ok_or_else(|| Cause::Local {
+            backing: truck_epistemics::realize::Backing::Inconclusive,
+            kind: truck_epistemics::realize::RefusalKind::ChartExhausted,
+            leaves: Vec::new(),
+            evidence: truck_epistemics::realize::Evidence::default(),
+            partial: None,
+        })?;
+        rational_patch_from_grid(self.du, self.dv, &fp.fp_grid)
+    }
+
+    /// Fast floating-point evaluation of `S(u, v)` via lazy single-span extraction
+    /// + stack De Casteljau.
+    #[inline]
+    pub fn eval_subs(&self, u: f64, v: f64) -> Point3 {
+        let (iu, iv) = self.locate_span(u, v);
+        let span = &self.spans[iu * self.nv + iv];
+        let (xi, eta) = span.to_local_unclamped(u, v);
+        if let Some(fp) = self.fp_span(iu, iv) {
+            eval_fp_subs(fp, xi, eta)
+        } else {
+            Point3::new(f64::NAN, f64::NAN, f64::NAN)
+        }
+    }
+
+    /// Fast floating-point single-pass evaluation of `(S, ∂S/∂u, ∂S/∂v)`.
+    #[inline]
+    pub fn eval_ders1(&self, u: f64, v: f64) -> (Point3, Vector3, Vector3) {
+        let (iu, iv) = self.locate_span(u, v);
+        let span = &self.spans[iu * self.nv + iv];
+        let (xi, eta) = span.to_local_unclamped(u, v);
+        if let Some(fp) = self.fp_span(iu, iv) {
+            eval_fp_ders1_global(fp, span.u_range, span.v_range, xi, eta)
+        } else {
+            let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+            (Point3::new(f64::NAN, f64::NAN, f64::NAN), nan, nan)
+        }
+    }
+
+    /// Fast floating-point single-pass evaluation of
+    /// `(S, ∂S/∂u, ∂S/∂v, ∂²S/∂u², ∂²S/∂u∂v, ∂²S/∂v²)`.
+    #[inline]
+    pub fn eval_ders2(
+        &self,
+        u: f64,
+        v: f64,
+    ) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+        let (iu, iv) = self.locate_span(u, v);
+        let span = &self.spans[iu * self.nv + iv];
+        let (xi, eta) = span.to_local_unclamped(u, v);
+        if let Some(fp) = self.fp_span(iu, iv) {
+            eval_fp_ders2_global(fp, span.u_range, span.v_range, xi, eta)
+        } else {
+            let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+            (
+                Point3::new(f64::NAN, f64::NAN, f64::NAN),
+                nan,
+                nan,
+                nan,
+                nan,
+                nan,
+            )
+        }
+    }
+
+    /// Fast floating-point unit normal at `(u, v)`.
+    #[inline]
+    pub fn normal(&self, u: f64, v: f64) -> Vector3 {
+        let (_, su, sv) = self.eval_ders1(u, v);
+        su.cross(sv).normalize()
+    }
+
+    /// Certified outward-rounded 3D AABB enclosure of `S` over global
+    /// `[u0, u1] x [v0, v1]`, using lazy per-span `interval_grid` de Casteljau
+    /// restriction. Returns `None` if any restricted weight interval contains `<= 0`.
+    pub fn enclose_subbox(&self, u: (f64, f64), v: (f64, f64)) -> Option<Aabb3> {
+        let (ulo, uhi) = (u.0.min(u.1), u.0.max(u.1));
+        let (vlo, vhi) = (v.0.min(v.1), v.0.max(v.1));
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut any = false;
+        for iu in 0..self.nu {
+            let su = (self.u_breaks[iu], self.u_breaks[iu + 1]);
+            let a0 = ulo.max(su.0);
+            let a1 = uhi.min(su.1);
+            if a0 > a1 {
+                continue;
+            }
+            for iv in 0..self.nv {
+                let sv = (self.v_breaks[iv], self.v_breaks[iv + 1]);
+                let b0 = vlo.max(sv.0);
+                let b1 = vhi.min(sv.1);
+                if b0 > b1 {
+                    continue;
+                }
+                let igrid = self.interval_grid(iu, iv)?;
+                let (s0, s1) = global_to_local_interval_pair(a0, a1, su)?;
+                let (t0, t1) = global_to_local_interval_pair(b0, b1, sv)?;
+                let restricted = restrict_interval_grid(igrid, s0, s1, t0, t1)?;
+                for row in &restricted {
+                    for h in row {
+                        if !(h[3].inf() > 0.0 && h[3].sup().is_finite()) {
+                            return None;
+                        }
+                        for axis in 0..3 {
+                            let coord = h[axis] / h[3];
+                            if coord.is_empty()
+                                || !coord.inf().is_finite()
+                                || !coord.sup().is_finite()
+                            {
+                                return None;
+                            }
+                            lo[axis] = lo[axis].min(coord.inf());
+                            hi[axis] = hi[axis].max(coord.sup());
+                        }
+                    }
+                }
+                any = true;
+            }
+        }
+        any.then_some((lo, hi))
+    }
+
+    /// Certified cross-span first-order enclosure `(S, S_u, S_v)` over an
+    /// arbitrary global parameter box `u_iv x v_iv` (§10).
+    ///
+    /// Restricts and evaluates each overlapped span's lazy `interval_grid` in
+    /// global derivatives (scaled by `1 / [Δu]`, `1 / [Δv]`) and takes the
+    /// exact componentwise interval convex hull across all overlapped spans.
+    /// Does NOT cross-span hull second derivatives (use [`Self::interval_jet`]
+    /// on a single span for piecewise `D²S`).
+    pub fn enclose_jet1_cross_span(&self, u_iv: Interval, v_iv: Interval) -> Option<CrossSpanJet1> {
+        if u_iv.is_empty()
+            || v_iv.is_empty()
+            || !u_iv.inf().is_finite()
+            || !u_iv.sup().is_finite()
+            || !v_iv.inf().is_finite()
+            || !v_iv.sup().is_finite()
+        {
+            return None;
+        }
+        let mut val_acc: Option<[Interval; 3]> = None;
+        let mut du_acc: Option<[Interval; 3]> = None;
+        let mut dv_acc: Option<[Interval; 3]> = None;
+
+        for iu in 0..self.nu {
+            let su = (self.u_breaks[iu], self.u_breaks[iu + 1]);
+            let a0 = u_iv.inf().max(su.0);
+            let a1 = u_iv.sup().min(su.1);
+            if a0 > a1 {
+                continue;
+            }
+            let du_span = iv_point(su.1) - iv_point(su.0);
+            if !(du_span.inf() > 0.0) {
+                return None;
+            }
+            let (s0, s1) = global_to_local_interval_pair(a0, a1, su)?;
+
+            for iv in 0..self.nv {
+                let sv = (self.v_breaks[iv], self.v_breaks[iv + 1]);
+                let b0 = v_iv.inf().max(sv.0);
+                let b1 = v_iv.sup().min(sv.1);
+                if b0 > b1 {
+                    continue;
+                }
+                let dv_span = iv_point(sv.1) - iv_point(sv.0);
+                if !(dv_span.inf() > 0.0) {
+                    return None;
+                }
+                let (t0, t1) = global_to_local_interval_pair(b0, b1, sv)?;
+
+                let igrid = self.interval_grid(iu, iv)?;
+                let (v3, du3, dv3) =
+                    enclose_interval_jet1_on_grid(igrid, s0, s1, t0, t1, du_span, dv_span)?;
+                val_acc = Some(match val_acc {
+                    None => v3,
+                    Some(prev) => hull3(prev, v3),
+                });
+                du_acc = Some(match du_acc {
+                    None => du3,
+                    Some(prev) => hull3(prev, du3),
+                });
+                dv_acc = Some(match dv_acc {
+                    None => dv3,
+                    Some(prev) => hull3(prev, dv3),
+                });
+            }
+        }
+        Some(CrossSpanJet1 {
+            value: val_acc?,
+            du: du_acc?,
+            dv: dv_acc?,
+        })
+    }
+
+    /// Certified span-scoped interval jet `(S, Su, Sv, Suu, Suv, Svv)` over a
+    /// local parameter box `xi_iv x eta_iv ⊆ [0, 1]^2` inside a single span `(iu, iv)`.
+    ///
+    /// Returns `None` if the interval denominator can reach zero on the box.
+    pub fn interval_jet(
+        &self,
+        iu: usize,
+        iv: usize,
+        xi_iv: Interval,
+        eta_iv: Interval,
+    ) -> Option<SpanIntervalJet> {
+        let span = self.span(iu, iv)?;
+        let igrid = self.interval_grid(iu, iv)?;
+        let du_iv = iv_point(span.u_range.1) - iv_point(span.u_range.0);
+        let dv_iv = iv_point(span.v_range.1) - iv_point(span.v_range.0);
+        if !(du_iv.inf() > 0.0 && dv_iv.inf() > 0.0) {
+            return None;
+        }
+        eval_interval_jet_on_grid(igrid, xi_iv, eta_iv, du_iv, dv_iv)
+    }
+
+    /// Exact branch-and-bound nearest-parameter search over the lazy support-hull
+    /// Span-BVH (§9.1, §11).
+    ///
+    /// Pruned spans never trigger Bézier extraction. Early termination occurs
+    /// **only when** the minimum remaining AABB lower-bound distance in the queue
+    /// strictly exceeds the best verified surface-point distance.
+    pub fn nearest_uv(
+        &self,
+        point: Point3,
+        range: Option<((f64, f64), (f64, f64))>,
+        trials: usize,
+    ) -> Option<(f64, f64)> {
+        if !point.x.is_finite() || !point.y.is_finite() || !point.z.is_finite() {
+            return None;
+        }
+        let target = [point.x, point.y, point.z];
+        let mut heap: BinaryHeap<BvhQueueEntry> = BinaryHeap::new();
+        let root_node = &self.nodes[self.root];
+        if let Some(r) = range {
+            if !ranges_overlap(root_node.u_range, r.0) || !ranges_overlap(root_node.v_range, r.1) {
+                return None;
+            }
+        }
+        let root_lb = if root_node.all_weights_positive {
+            aabb_point_dist_sq(&root_node.aabb, target)
+        } else {
+            0.0
+        };
+        heap.push(BvhQueueEntry {
+            dist_sq: root_lb,
+            node_idx: self.root,
+        });
+
+        let mut best_dist_sq = f64::INFINITY;
+        let mut best_uv: Option<(f64, f64)> = None;
+
+        while let Some(entry) = heap.pop() {
+            // Sound branch-and-bound termination: every remaining node in the
+            // min-heap has support-AABB lower bound >= entry.dist_sq > best_dist_sq.
+            if entry.dist_sq > best_dist_sq {
+                break;
+            }
+            let node = &self.nodes[entry.node_idx];
+            match node.kind {
+                SpanBvhKind::Internal { left, right } => {
+                    for child_idx in [left, right] {
+                        let child = &self.nodes[child_idx];
+                        if let Some(r) = range {
+                            if !ranges_overlap(child.u_range, r.0)
+                                || !ranges_overlap(child.v_range, r.1)
+                            {
+                                continue;
+                            }
+                        }
+                        let lb = if child.all_weights_positive {
+                            aabb_point_dist_sq(&child.aabb, target)
+                        } else {
+                            0.0
+                        };
+                        if lb <= best_dist_sq {
+                            heap.push(BvhQueueEntry {
+                                dist_sq: lb,
+                                node_idx: child_idx,
+                            });
+                        }
+                    }
+                }
+                SpanBvhKind::Leaf(span_idx) => {
+                    let span = &self.spans[span_idx];
+                    let (xi_range, eta_range) = match range {
+                        Some((ur, vr)) => {
+                            let a0 = ur.0.max(span.u_range.0);
+                            let a1 = ur.1.min(span.u_range.1);
+                            let b0 = vr.0.max(span.v_range.0);
+                            let b1 = vr.1.min(span.v_range.1);
+                            if a0 > a1 || b0 > b1 {
+                                continue;
+                            }
+                            let (x0, y0) = span.to_local(a0, b0);
+                            let (x1, y1) = span.to_local(a1, b1);
+                            ((x0.min(x1), x0.max(x1)), (y0.min(y1), y0.max(y1)))
+                        }
+                        None => ((0.0, 1.0), (0.0, 1.0)),
+                    };
+                    let Some(fp) = self.fp_span(span.iu, span.iv) else {
+                        continue;
+                    };
+                    if let Some((uv, d2)) =
+                        nearest_on_span(span, fp, point, xi_range, eta_range, trials)
+                    {
+                        if d2 < best_dist_sq {
+                            best_dist_sq = d2;
+                            best_uv = Some(uv);
+                        }
+                    }
+                }
+            }
+        }
+        best_uv
+    }
+
+    /// Coupled hierarchical Span-BVH traversal against `other` using ONLY local
+    /// B-spline support AABBs and support [`FaceSlab`]s (§6.1, §9.2, §11).
+    ///
+    /// Pruned subtrees and span pairs perform **zero** Bézier extractions.
+    /// Returns surviving leaf span pairs `((iu, iv), (js, jt))` in canonical order.
+    pub fn active_span_pairs(&self, other: &SpanIndex) -> Vec<((usize, usize), (usize, usize))> {
+        let mut active = Vec::new();
+        let mut stack = vec![(self.root, other.root)];
+        while let Some((na_idx, nb_idx)) = stack.pop() {
+            let na = &self.nodes[na_idx];
+            let nb = &other.nodes[nb_idx];
+            if na.all_weights_positive && nb.all_weights_positive {
+                if aabb_disjoint(&na.aabb, &nb.aabb) {
+                    continue;
+                }
+                if let Some(slab_a) = na.slab {
+                    if slab_separates_aabb(slab_a, &nb.aabb) {
+                        continue;
+                    }
+                }
+                if let Some(slab_b) = nb.slab {
+                    if slab_separates_aabb(slab_b, &na.aabb) {
+                        continue;
+                    }
+                }
+            }
+            match (na.kind, nb.kind) {
+                (SpanBvhKind::Leaf(sa_idx), SpanBvhKind::Leaf(sb_idx)) => {
+                    let sa = &self.spans[sa_idx];
+                    let sb = &other.spans[sb_idx];
+                    if sa.all_weights_positive && sb.all_weights_positive {
+                        if let Some(slab_a) = sa.slab {
+                            if slab_separates_points(slab_a, &sb.support_points) {
+                                continue;
+                            }
+                        }
+                        if let Some(slab_b) = sb.slab {
+                            if slab_separates_points(slab_b, &sa.support_points) {
+                                continue;
+                            }
+                        }
+                    }
+                    active.push(((sa.iu, sa.iv), (sb.iu, sb.iv)));
+                }
+                (
+                    SpanBvhKind::Internal {
+                        left: la,
+                        right: ra,
+                    },
+                    SpanBvhKind::Leaf(_),
+                ) => {
+                    stack.push((ra, nb_idx));
+                    stack.push((la, nb_idx));
+                }
+                (
+                    SpanBvhKind::Leaf(_),
+                    SpanBvhKind::Internal {
+                        left: lb,
+                        right: rb,
+                    },
+                ) => {
+                    stack.push((na_idx, rb));
+                    stack.push((na_idx, lb));
+                }
+                (
+                    SpanBvhKind::Internal {
+                        left: la,
+                        right: ra,
+                    },
+                    SpanBvhKind::Internal {
+                        left: lb,
+                        right: rb,
+                    },
+                ) => {
+                    if aabb_diag_sq(&na.aabb) >= aabb_diag_sq(&nb.aabb) {
+                        stack.push((ra, nb_idx));
+                        stack.push((la, nb_idx));
+                    } else {
+                        stack.push((na_idx, rb));
+                        stack.push((na_idx, lb));
+                    }
+                }
+            }
+        }
+        active.sort_unstable();
+        active
+    }
+
+    /// Returns `true` iff hierarchical support-hull Span-BVH + lazy Bézier
+    /// [`FaceSlab`] refinement (up to [`THIN_SHELL_SUBDIV_DEPTH`] on surviving
+    /// leaf pairs per §9.2 & §11) proves that `self` and `other` are strictly
+    /// disjoint.
+    ///
+    /// Notice the progressive hierarchy:
+    /// 1. Root & internal B-spline support AABBs + support slabs (zero Bézier extraction).
+    /// 2. Surviving leaf pairs lazily extract ONLY those spans' FP Bézier nets
+    ///    and run adaptive de Casteljau slab halving.
+    pub fn coupled_disjoint(&self, other: &SpanIndex) -> bool {
+        let active = self.active_span_pairs(other);
+        if active.is_empty() {
+            return true;
+        }
+        for ((iu, iv), (js, jt)) in active {
+            let Some(fp_a) = self.fp_span(iu, iv) else {
+                return false;
+            };
+            let Some(fp_b) = other.fp_span(js, jt) else {
+                return false;
+            };
+            if !fp_a.all_weights_positive || !fp_b.all_weights_positive {
+                return false;
+            }
+            if aabb_disjoint(&fp_a.bezier_aabb, &fp_b.bezier_aabb) {
+                super::witness::event("m2", "bvh_slab_pruned");
+                continue;
+            }
+            if let Some(sa) = fp_a.bezier_slab {
+                if slab_separates_points(sa, &fp_b.proj_points) {
+                    super::witness::event("m2", "bvh_slab_pruned");
+                    continue;
+                }
+            }
+            if let Some(sb) = fp_b.bezier_slab {
+                if slab_separates_points(sb, &fp_a.proj_points) {
+                    super::witness::event("m2", "bvh_slab_pruned");
+                    continue;
+                }
+            }
+            if !subgrids_disjoint(
+                self.du,
+                self.dv,
+                &fp_a.fp_grid,
+                other.du,
+                other.dv,
+                &fp_b.fp_grid,
+                THIN_SHELL_SUBDIV_DEPTH,
+            ) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Authoritative Layer-1 multi-span rational B-spline surface carrier (§4.1).
+#[derive(Clone, Debug)]
+pub struct SplineCarrier {
+    /// Stable carrier identity within its owning `LeafBoundary`.
+    pub id: CarrierId,
+    /// Exact input rational B-spline net (never refitted or approximated).
+    pub net: RationalNet,
+    /// Unique interior knot values along `u`.
+    pub u_knots: Vec<f64>,
+    /// Unique interior knot values along `v`.
+    pub v_knots: Vec<f64>,
+    /// Basis-guaranteed parametric continuity at each interior `u` knot.
+    pub u_parametric: Vec<ParametricContinuity>,
+    /// Basis-guaranteed parametric continuity at each interior `v` knot.
+    pub v_parametric: Vec<ParametricContinuity>,
+    /// Actual geometric regularity (`SmoothG1` vs `CreaseC0`) at each interior `u` knot.
+    pub u_geometric: Vec<GeometricRegularity>,
+    /// Actual geometric regularity (`SmoothG1` vs `CreaseC0`) at each interior `v` knot.
+    pub v_geometric: Vec<GeometricRegularity>,
+    /// Authoritative boundary provenance at each interior `u` knot.
+    pub u_provenance: Vec<BoundaryProvenance>,
+    /// Authoritative boundary provenance at each interior `v` knot.
+    pub v_provenance: Vec<BoundaryProvenance>,
+    /// Periodic quotient rank (`Rank0` for open lofts; `Rank1`/`Rank2` in M4).
+    pub deck_rank: DeckRank,
+    /// Lazily built B-spline support-hull Span-BVH + lazy per-span Bézier cache.
+    span_index: Arc<OnceLock<Option<Arc<SpanIndex>>>>,
+    /// Lazily evaluated cheap carrier injectivity certificate (§7).
+    injectivity: Arc<OnceLock<InjectivityCert>>,
+}
+
+impl PartialEq for SplineCarrier {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.net == other.net
+            && self.u_knots == other.u_knots
+            && self.v_knots == other.v_knots
+            && self.u_parametric == other.u_parametric
+            && self.v_parametric == other.v_parametric
+            && self.u_geometric == other.u_geometric
+            && self.v_geometric == other.v_geometric
+            && self.u_provenance == other.u_provenance
+            && self.v_provenance == other.v_provenance
+            && self.deck_rank == other.deck_rank
+    }
+}
+
+impl SplineCarrier {
+    /// Constructs an authoritative [`SplineCarrier`] from a validated [`RationalNet`].
+    ///
+    /// Separates parametric continuity (from `(degree, mult)`), actual geometric
+    /// regularity (from left/right limit normals across each interior knot line),
+    /// and boundary provenance (never minting creases from redundant knot
+    /// multiplicity alone).
+    pub fn from_net(id: CarrierId, net: RationalNet, deck_rank: DeckRank) -> Option<Self> {
+        let index = Arc::new(SpanIndex::from_net(id, &net)?);
+        let (du, dv) = net.degrees();
+        let (u_knots, u_parametric) = interior_knot_continuities(net.knots_u(), du);
+        let (v_knots, v_parametric) = interior_knot_continuities(net.knots_v(), dv);
+        let u_geometric = classify_u_seam_regularity(&index);
+        let v_geometric = classify_v_seam_regularity(&index);
+        let u_provenance = u_geometric.iter().copied().map(provenance_of).collect();
+        let v_provenance = v_geometric.iter().copied().map(provenance_of).collect();
+        let lock = Arc::new(OnceLock::new());
+        let _ = lock.set(Some(index));
+        Some(Self {
+            id,
+            net,
+            u_knots,
+            v_knots,
+            u_parametric,
+            v_parametric,
+            u_geometric,
+            v_geometric,
+            u_provenance,
+            v_provenance,
+            deck_rank,
+            span_index: lock,
+            injectivity: Arc::new(OnceLock::new()),
+        })
+    }
+
+    /// Returns the cached [`SpanIndex`] (lazy support-hull Span-BVH + lazy per-span Bézier).
+    pub fn span_index(&self) -> Option<&Arc<SpanIndex>> {
+        self.span_index
+            .get_or_init(|| SpanIndex::from_net(self.id, &self.net).map(Arc::new))
+            .as_ref()
+    }
+
+    /// Cheap sufficient carrier injectivity & regularity certificate over the
+    /// carrier's full convex parameter domain (§7.1 Projected Contraction and
+    /// §7.2 Monotone Loft), cached lazily.
+    ///
+    /// Returns [`InjectivityCert::Unverified`] on periodic carriers (`deck_rank != Rank0`)
+    /// or whenever neither sufficient test succeeds.
+    pub fn certify_injectivity(&self) -> InjectivityCert {
+        *self.injectivity.get_or_init(|| {
+            if self.deck_rank != DeckRank::Rank0 {
+                return InjectivityCert::Unverified;
+            }
+            let Some(index) = self.span_index() else {
+                return InjectivityCert::Unverified;
+            };
+            if let Some(cert) = try_projected_contraction_cert(index) {
+                return cert;
+            }
+            if let Some(cert) = try_monotone_loft_cert(&self.net, index) {
+                return cert;
+            }
+            InjectivityCert::Unverified
+        })
+    }
+
+    /// Evaluates `S(u, v)` in global carrier coordinates.
+    pub fn eval(&self, u: f64, v: f64) -> Option<Point3> {
+        Some(self.span_index()?.eval_subs(u, v))
+    }
+
+    /// Evaluates `(S, ∂S/∂u, ∂S/∂v)` in global carrier coordinates.
+    pub fn eval_ders1(&self, u: f64, v: f64) -> Option<(Point3, Vector3, Vector3)> {
+        Some(self.span_index()?.eval_ders1(u, v))
+    }
+
+    /// Evaluates `(S, ∂S/∂u, ∂S/∂v, ∂²S/∂u², ∂²S/∂u∂v, ∂²S/∂v²)` in global carrier coordinates.
+    pub fn eval_ders2(
+        &self,
+        u: f64,
+        v: f64,
+    ) -> Option<(Point3, Vector3, Vector3, Vector3, Vector3, Vector3)> {
+        Some(self.span_index()?.eval_ders2(u, v))
+    }
+
+    /// Certified outward-rounded 3D enclosure over global `[u0, u1] x [v0, v1]`.
+    pub fn enclose_subbox(&self, u: (f64, f64), v: (f64, f64)) -> Option<Aabb3> {
+        self.span_index()?.enclose_subbox(u, v)
+    }
+
+    /// Certified cross-span first-order enclosure `(S, S_u, S_v)` over any
+    /// global box `u_iv x v_iv` (§10).
+    pub fn enclose_jet1_cross_span(&self, u_iv: Interval, v_iv: Interval) -> Option<CrossSpanJet1> {
+        self.span_index()?.enclose_jet1_cross_span(u_iv, v_iv)
+    }
+
+    /// Certified span-scoped interval jet over local `xi_iv x eta_iv ⊆ [0, 1]^2`.
+    pub fn interval_jet(
+        &self,
+        iu: usize,
+        iv: usize,
+        xi_iv: Interval,
+        eta_iv: Interval,
+    ) -> Option<SpanIntervalJet> {
+        self.span_index()?.interval_jet(iu, iv, xi_iv, eta_iv)
+    }
+
+    /// Exact branch-and-bound nearest-parameter query over the carrier's Span-BVH.
+    pub fn nearest_uv(&self, point: Point3, trials: usize) -> Option<(f64, f64)> {
+        self.span_index()?.nearest_uv(point, None, trials)
+    }
+
+    /// Delegates each span cell to a Layer-2 [`RationalPatch`] over `[0, 1]^2`.
+    pub fn span_patches(&self) -> Result<Vec<((f64, f64), (f64, f64), RationalPatch)>, Cause> {
+        let Some(index) = self.span_index() else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::with_capacity(index.spans.len());
+        for span in &index.spans {
+            out.push((
+                span.u_range,
+                span.v_range,
+                index.span_rational_patch(span.iu, span.iv)?,
+            ));
+        }
+        Ok(out)
+    }
+}
+
+// ===========================================================================
+// §7 Cheap Carrier Injectivity Certificates
+// ===========================================================================
+
+/// §7.1 Projected contraction certificate over the carrier's full convex domain
+/// `D = [u_min, u_max] x [v_min, v_max]`.
+fn try_projected_contraction_cert(index: &SpanIndex) -> Option<InjectivityCert> {
+    let u0 = *index.u_breaks.first()?;
+    let u1 = *index.u_breaks.last()?;
+    let v0 = *index.v_breaks.first()?;
+    let v1 = *index.v_breaks.last()?;
+    let u_mid = 0.5 * (u0 + u1);
+    let v_mid = 0.5 * (v0 + v1);
+    let (_, su_m, sv_m) = index.eval_ders1(u_mid, v_mid);
+    let e1_len = su_m.magnitude();
+    if !(e1_len.is_finite() && e1_len > 1.0e-12) {
+        return None;
+    }
+    let e1 = su_m / e1_len;
+    let sv_perp = sv_m - e1 * sv_m.dot(e1);
+    let e2_len = sv_perp.magnitude();
+    if !(e2_len.is_finite() && e2_len > 1.0e-12) {
+        return None;
+    }
+    let e2 = sv_perp / e2_len;
+    let proj = [[e1.x, e1.y, e1.z], [e2.x, e2.y, e2.z]];
+
+    // Certified outward-rounded derivative enclosure over the ENTIRE convex domain D.
+    let jet = index.enclose_jet1_cross_span(iv_pair(u0, u1), iv_pair(v0, v1))?;
+    let p_iv = |row: [f64; 3], v: [Interval; 3]| {
+        iv_point(row[0]) * v[0] + iv_point(row[1]) * v[1] + iv_point(row[2]) * v[2]
+    };
+    let a00 = p_iv(proj[0], jet.du);
+    let a01 = p_iv(proj[0], jet.dv);
+    let a10 = p_iv(proj[1], jet.du);
+    let a11 = p_iv(proj[1], jet.dv);
+
+    // Precondition with the inverse of the interval-midpoint projected Jacobian
+    // J_mid = mid(P * [DS]). Any invertible constant C is mathematically valid;
+    // centering on mid([A]) minimizes ||I - C * [A]||_inf even under non-uniform
+    // parametric speed variation across D.
+    let j00 = a00.mid();
+    let j01 = a01.mid();
+    let j10 = a10.mid();
+    let j11 = a11.mid();
+    let det = j00 * j11 - j01 * j10;
+    if !(det.is_finite() && det.abs() > 1.0e-15) {
+        return None;
+    }
+    let precond = [[j11 / det, -j01 / det], [-j10 / det, j00 / det]];
+
+    let c00 = iv_point(precond[0][0]);
+    let c01 = iv_point(precond[0][1]);
+    let c10 = iv_point(precond[1][0]);
+    let c11 = iv_point(precond[1][1]);
+    let one = iv_point(1.0);
+
+    // M = I - C * (P * DS)
+    let m00 = one - (c00 * a00 + c01 * a10);
+    let m01 = -(c00 * a01 + c01 * a11);
+    let m10 = -(c10 * a00 + c11 * a10);
+    let m11 = one - (c10 * a01 + c11 * a11);
+
+    let row0 = (iv_point(m00.mag()) + iv_point(m01.mag())).sup();
+    let row1 = (iv_point(m10.mag()) + iv_point(m11.mag())).sup();
+    let q_upper = row0.max(row1);
+    if q_upper.is_finite() && q_upper < 1.0 {
+        Some(InjectivityCert::ProjectedContraction {
+            proj,
+            precond,
+            q_upper,
+        })
+    } else {
+        None
+    }
+}
+
+/// §7.2 Monotone-loft injectivity certificate: checks exact `u`-invariance and
+/// strict monotonicity along a coordinate axis `k` (or its negation) across `v`,
+/// plus certified 1D cross-section injectivity along `u` over the entire domain.
+fn try_monotone_loft_cert(net: &RationalNet, index: &SpanIndex) -> Option<InjectivityCert> {
+    let (du, dv) = net.degrees();
+    let cu = net.knots_u().len().checked_sub(du + 1)?;
+    let cv = net.knots_v().len().checked_sub(dv + 1)?;
+    let pts = net.points();
+    let wts = net.weights();
+    if cv < 2 || cu < 2 || pts.len() != cu * cv || wts.iter().any(|&w| !(w > 0.0 && w.is_finite()))
+    {
+        return None;
+    }
+    let u0 = *index.u_breaks.first()?;
+    let u1 = *index.u_breaks.last()?;
+    let v0 = *index.v_breaks.first()?;
+    let v1 = *index.v_breaks.last()?;
+    let jet = index.enclose_jet1_cross_span(iv_pair(u0, u1), iv_pair(v0, v1))?;
+
+    for axis_idx in 0..3 {
+        // Exact u-invariance per v-row guarantees Z(u, v) = h(v) even for non-uniform rational weights!
+        let mut row_vals = Vec::with_capacity(cv);
+        let mut exact_planar_sections = true;
+        for j in 0..cv {
+            let z0 = pts[j * cu][axis_idx];
+            if !(0..cu).all(|i| pts[i + cu * j][axis_idx] == z0) {
+                exact_planar_sections = false;
+                break;
+            }
+            row_vals.push(z0);
+        }
+        if !exact_planar_sections {
+            continue;
+        }
+        let inc = row_vals.windows(2).all(|w| w[1] > w[0]);
+        let dec = row_vals.windows(2).all(|w| w[1] < w[0]);
+        if !inc && !dec {
+            continue;
+        }
+        // Confirm strict certified monotonicity on [h_v] over the full domain.
+        let sign = if inc { 1.0 } else { -1.0 };
+        let hv = jet.dv[axis_idx] * iv_point(sign);
+        let min_slope = hv.inf();
+        if !(min_slope > 0.0 && min_slope.is_finite()) {
+            continue;
+        }
+        // Now certify every cross-section u -> (X, Y) in the orthogonal 2D plane is injective:
+        // sufficient condition: some fixed unit direction d in the 2D section plane satisfies
+        // d · S_u(u, v) > 0 everywhere on D (strict monotonicity of projected section coordinate).
+        let (a1, a2) = match axis_idx {
+            0 => (1, 2),
+            1 => (0, 2),
+            _ => (0, 1),
+        };
+        let (_, su_m, _) = index.eval_ders1(0.5 * (u0 + u1), 0.5 * (v0 + v1));
+        let su_arr = [su_m.x, su_m.y, su_m.z];
+        let candidates = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0], {
+            let l = (su_arr[a1].powi(2) + su_arr[a2].powi(2)).sqrt();
+            if l > 1.0e-12 && l.is_finite() {
+                [su_arr[a1] / l, su_arr[a2] / l]
+            } else {
+                [1.0, 0.0]
+            }
+        }];
+        let section_injective = candidates.iter().any(|&d| {
+            let dot_iv = iv_point(d[0]) * jet.du[a1] + iv_point(d[1]) * jet.du[a2];
+            dot_iv.inf() > 0.0 && dot_iv.inf().is_finite()
+        });
+        if section_injective {
+            let mut axis = [0.0; 3];
+            axis[axis_idx] = sign;
+            return Some(InjectivityCert::MonotoneLoft { axis, min_slope });
+        }
+    }
+    None
+}
+
+// ===========================================================================
+// Seam classification helpers (§2.1)
+// ===========================================================================
+
+fn provenance_of(reg: GeometricRegularity) -> BoundaryProvenance {
+    match reg {
+        GeometricRegularity::SmoothG1 => BoundaryProvenance::VirtualComputationalSeam,
+        GeometricRegularity::CreaseC0 | GeometricRegularity::Unresolved => {
+            BoundaryProvenance::PhysicalBoundary
+        }
+    }
+}
+
+/// Extracts unique interior knot values and their basis-guaranteed
+/// [`ParametricContinuity`] using exact knot equality (never tolerance merging).
+fn interior_knot_continuities(
+    knots: &[f64],
+    degree: usize,
+) -> (Vec<f64>, Vec<ParametricContinuity>) {
+    if knots.len() <= 2 * (degree + 1) {
+        return (Vec::new(), Vec::new());
+    }
+    let interior = &knots[degree + 1..knots.len() - degree - 1];
+    let mut values = Vec::new();
+    let mut conts = Vec::new();
+    let mut i = 0;
+    while i < interior.len() {
+        let k = interior[i];
+        let mut mult = 1usize;
+        while i + mult < interior.len() && interior[i + mult] == k {
+            mult += 1;
+        }
+        values.push(k);
+        let cont = if mult >= degree {
+            ParametricContinuity::BasisC0
+        } else {
+            ParametricContinuity::BasisCk {
+                order: (degree - mult).min(u8::MAX as usize) as u8,
+            }
+        };
+        conts.push(cont);
+        i += mult;
+    }
+    (values, conts)
+}
+
+/// Builds `(last_knot_index_of_u0, u0, u1)` for every non-empty knot span in a
+/// clamped knot vector using exact knot equality.
+fn knot_span_table(knots: &[f64], degree: usize) -> Option<Vec<(usize, f64, f64)>> {
+    if knots.len() < 2 * (degree + 1) {
+        return None;
+    }
+    let end = knots.len() - degree - 1;
+    let mut spans = Vec::new();
+    let mut k = degree;
+    while k < end {
+        let u0 = knots[k];
+        while k + 1 < end && knots[k + 1] == u0 {
+            k += 1;
+        }
+        if k >= end {
+            break;
+        }
+        let u1 = knots[k + 1];
+        if !(u1 > u0 && u0.is_finite() && u1.is_finite()) {
+            return None;
+        }
+        spans.push((k, u0, u1));
+        k += 1;
+    }
+    Some(spans)
+}
+
+/// Cosine threshold for `G¹` smooth tangent-plane agreement across an interior seam.
+const G1_SMOOTH_COS: f64 = 1.0 - 1.0e-6;
+/// Cosine threshold below which an interior seam is classified as a genuine `C⁰` crease.
+const C0_CREASE_COS: f64 = 1.0 - 1.0e-5;
+
+/// Classifies actual geometric regularity across each interior `u` knot line
+/// by comparing left (`xi = 1`) and right (`xi = 0`) limit unit normals across
+/// every `v` span.
+fn classify_u_seam_regularity(index: &SpanIndex) -> Vec<GeometricRegularity> {
+    if index.nu <= 1 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(index.nu - 1);
+    for seam in 0..index.nu - 1 {
+        let mut worst_cos = 1.0_f64;
+        let mut unresolved = false;
+        for iv in 0..index.nv {
+            let (Some(left_fp), Some(right_fp)) =
+                (index.fp_span(seam, iv), index.fp_span(seam + 1, iv))
+            else {
+                unresolved = true;
+                continue;
+            };
+            let left = &index.spans[seam * index.nv + iv];
+            let right = &index.spans[(seam + 1) * index.nv + iv];
+            for &eta in &[0.15, 0.5, 0.85] {
+                let (_, lu, lv) =
+                    eval_fp_ders1_global(left_fp, left.u_range, left.v_range, 1.0, eta);
+                let (_, ru, rv) =
+                    eval_fp_ders1_global(right_fp, right.u_range, right.v_range, 0.0, eta);
+                match pair_regularity_cos(lu, lv, ru, rv) {
+                    Some(c) => worst_cos = worst_cos.min(c),
+                    None => unresolved = true,
+                }
+            }
+        }
+        out.push(regularity_from_cos(worst_cos, unresolved));
+    }
+    out
+}
+
+/// Classifies actual geometric regularity across each interior `v` knot line.
+fn classify_v_seam_regularity(index: &SpanIndex) -> Vec<GeometricRegularity> {
+    if index.nv <= 1 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(index.nv - 1);
+    for seam in 0..index.nv - 1 {
+        let mut worst_cos = 1.0_f64;
+        let mut unresolved = false;
+        for iu in 0..index.nu {
+            let (Some(left_fp), Some(right_fp)) =
+                (index.fp_span(iu, seam), index.fp_span(iu, seam + 1))
+            else {
+                unresolved = true;
+                continue;
+            };
+            let left = &index.spans[iu * index.nv + seam];
+            let right = &index.spans[iu * index.nv + (seam + 1)];
+            for &xi in &[0.15, 0.5, 0.85] {
+                let (_, lu, lv) =
+                    eval_fp_ders1_global(left_fp, left.u_range, left.v_range, xi, 1.0);
+                let (_, ru, rv) =
+                    eval_fp_ders1_global(right_fp, right.u_range, right.v_range, xi, 0.0);
+                match pair_regularity_cos(lv, lu, rv, ru) {
+                    Some(c) => worst_cos = worst_cos.min(c),
+                    None => unresolved = true,
+                }
+            }
+        }
+        out.push(regularity_from_cos(worst_cos, unresolved));
+    }
+    out
+}
+
+fn pair_regularity_cos(
+    t_cross_l: Vector3,
+    t_along_l: Vector3,
+    t_cross_r: Vector3,
+    t_along_r: Vector3,
+) -> Option<f64> {
+    let nl = t_cross_l.cross(t_along_l);
+    let nr = t_cross_r.cross(t_along_r);
+    let nl_len = nl.magnitude();
+    let nr_len = nr.magnitude();
+    if !(nl_len.is_finite() && nr_len.is_finite() && nl_len > 1.0e-12 && nr_len > 1.0e-12) {
+        return None;
+    }
+    let n_cos = (nl / nl_len).dot(nr / nr_len);
+    n_cos.is_finite().then_some(n_cos)
+}
+
+fn regularity_from_cos(worst_cos: f64, unresolved: bool) -> GeometricRegularity {
+    if worst_cos < C0_CREASE_COS {
+        GeometricRegularity::CreaseC0
+    } else if unresolved {
+        GeometricRegularity::Unresolved
+    } else if worst_cos >= G1_SMOOTH_COS {
+        GeometricRegularity::SmoothG1
+    } else {
+        GeometricRegularity::Unresolved
+    }
+}
+
+// ===========================================================================
+// Local single-span Böhm extraction (FP & outward-rounded Interval) — §11
+// ===========================================================================
+
+/// Extracts the exact `(degree + 1)` FP Bézier control points of ONE span
+/// `[u_a, u_b]` from its local support window `loc_knots` (`len == 2*degree + 2`,
+/// `loc_knots[degree] == u_a`, `loc_knots[degree + 1] == u_b`) and `loc_ctrl`
+/// (`len == degree + 1`) via exact local Böhm knot insertion (Piegl & Tiller A5.1).
+///
+/// Right-endpoint (`u_b`) insertions update only `loc_ctrl[k_ins + 1 - p ..= idx_a]`
+/// in place without needing control points past `idx_a`, handling arbitrary
+/// multi-span (`>= 3` spans) knot vectors with zero index clamping.
+fn extract_1d_local_fp(
+    mut loc_knots: Vec<f64>,
+    mut loc_ctrl: Vec<[f64; 4]>,
+    degree: usize,
+) -> Option<Vec<[f64; 4]>> {
+    if loc_ctrl.len() != degree + 1 || loc_knots.len() != 2 * degree + 2 {
+        return None;
+    }
+    let u_a = loc_knots[degree];
+    let u_b = loc_knots[degree + 1];
+    if !(u_b > u_a && u_a.is_finite() && u_b.is_finite()) {
+        return None;
+    }
+
+    // 1. Insert left endpoint `u_a` until its multiplicity reaches `degree`.
+    let m_a = loc_knots[1..=degree].iter().filter(|&&x| x == u_a).count();
+    let mut idx_a = degree;
+    for _ in m_a..degree {
+        let n = loc_ctrl.len();
+        let mut next_ctrl = Vec::with_capacity(n + 1);
+        let start = idx_a.saturating_sub(degree);
+        for i in 0..=n {
+            if i <= start {
+                next_ctrl.push(loc_ctrl[i]);
+            } else if i > idx_a {
+                next_ctrl.push(loc_ctrl[i - 1]);
+            } else {
+                let denom = loc_knots[i + degree] - loc_knots[i];
+                if !(denom > 0.0 && denom.is_finite()) {
+                    return None;
+                }
+                let alpha = (u_a - loc_knots[i]) / denom;
+                next_ctrl.push(lerp4(loc_ctrl[i - 1], loc_ctrl[i], 1.0 - alpha, alpha));
+            }
+        }
+        loc_knots.insert(idx_a + 1, u_a);
+        loc_ctrl = next_ctrl;
+        idx_a += 1;
+    }
+
+    // 2. Insert right endpoint `u_b` until its multiplicity reaches `degree`.
+    // Only control points `loc_ctrl[k_ins + 1 - degree ..= idx_a]` affect span [u_a, u_b].
+    let m_b = loc_knots[idx_a + 1..=idx_a + degree]
+        .iter()
+        .filter(|&&x| x == u_b)
+        .count();
+    for step in 0..degree.saturating_sub(m_b) {
+        let k_ins = idx_a + m_b + step;
+        let start_i = k_ins + 1 - degree;
+        for i in (start_i..=idx_a).rev() {
+            let denom = loc_knots[i + degree] - loc_knots[i];
+            if !(denom > 0.0 && denom.is_finite()) {
+                return None;
+            }
+            let alpha = (u_b - loc_knots[i]) / denom;
+            loc_ctrl[i] = lerp4(loc_ctrl[i - 1], loc_ctrl[i], 1.0 - alpha, alpha);
+        }
+        loc_knots.insert(k_ins + 1, u_b);
+    }
+
+    Some(loc_ctrl[idx_a - degree..=idx_a].to_vec())
+}
+
+/// Lazily extracts the `(du+1) x (dv+1)` FP Bézier grid for ONE span `(ku_idx, kv_idx)`.
+fn extract_single_span_fp(
+    source: &BsplineSource,
+    ku_idx: usize,
+    kv_idx: usize,
+) -> Option<Vec<Vec<[f64; 4]>>> {
+    let (du, dv) = (source.du, source.dv);
+    if ku_idx < du
+        || ku_idx + du + 1 >= source.knots_u.len()
+        || kv_idx < dv
+        || kv_idx + dv + 1 >= source.knots_v.len()
+    {
+        return None;
+    }
+    let mut along_u: Vec<Vec<[f64; 4]>> = Vec::with_capacity(dv + 1);
+    for j in (kv_idx - dv)..=kv_idx {
+        let loc_knots = source.knots_u[ku_idx - du..=ku_idx + du + 1].to_vec();
+        let loc_ctrl: Vec<[f64; 4]> = (ku_idx - du..=ku_idx)
+            .map(|i| source.ctrl_fp[i][j])
+            .collect();
+        along_u.push(extract_1d_local_fp(loc_knots, loc_ctrl, du)?);
+    }
+    let mut grid = Vec::with_capacity(du + 1);
+    for a in 0..=du {
+        let loc_knots = source.knots_v[kv_idx - dv..=kv_idx + dv + 1].to_vec();
+        let loc_ctrl: Vec<[f64; 4]> = (0..=dv).map(|jj| along_u[jj][a]).collect();
+        grid.push(extract_1d_local_fp(loc_knots, loc_ctrl, dv)?);
+    }
+    Some(grid)
+}
+
+/// Extracts the exact outward-rounded `inari::Interval` `(degree + 1)` Bézier
+/// control points (`P_exact ∈ [P]`) of ONE span `[u_a, u_b]` from its local
+/// support window via exact local interval Böhm knot insertion.
+fn extract_1d_local_interval(
+    mut loc_knots: Vec<f64>,
+    mut loc_ctrl: Vec<[Interval; 4]>,
+    degree: usize,
+) -> Option<Vec<[Interval; 4]>> {
+    if loc_ctrl.len() != degree + 1 || loc_knots.len() != 2 * degree + 2 {
+        return None;
+    }
+    let u_a = loc_knots[degree];
+    let u_b = loc_knots[degree + 1];
+    if !(u_b > u_a && u_a.is_finite() && u_b.is_finite()) {
+        return None;
+    }
+
+    // 1. Insert left endpoint `u_a` until multiplicity reaches `degree`.
+    let m_a = loc_knots[1..=degree].iter().filter(|&&x| x == u_a).count();
+    let mut idx_a = degree;
+    for _ in m_a..degree {
+        let n = loc_ctrl.len();
+        let mut next_ctrl = Vec::with_capacity(n + 1);
+        let start = idx_a.saturating_sub(degree);
+        for i in 0..=n {
+            if i <= start {
+                next_ctrl.push(loc_ctrl[i]);
+            } else if i > idx_a {
+                next_ctrl.push(loc_ctrl[i - 1]);
+            } else {
+                let denom = iv_point(loc_knots[i + degree]) - iv_point(loc_knots[i]);
+                if !(denom.inf() > 0.0) {
+                    return None;
+                }
+                let alpha = (iv_point(u_a) - iv_point(loc_knots[i])) / denom;
+                if alpha.is_empty() {
+                    return None;
+                }
+                next_ctrl.push(iv_lerp4(loc_ctrl[i - 1], loc_ctrl[i], alpha));
+            }
+        }
+        loc_knots.insert(idx_a + 1, u_a);
+        loc_ctrl = next_ctrl;
+        idx_a += 1;
+    }
+
+    // 2. Insert right endpoint `u_b` until multiplicity reaches `degree`.
+    let m_b = loc_knots[idx_a + 1..=idx_a + degree]
+        .iter()
+        .filter(|&&x| x == u_b)
+        .count();
+    for step in 0..degree.saturating_sub(m_b) {
+        let k_ins = idx_a + m_b + step;
+        let start_i = k_ins + 1 - degree;
+        for i in (start_i..=idx_a).rev() {
+            let denom = iv_point(loc_knots[i + degree]) - iv_point(loc_knots[i]);
+            if !(denom.inf() > 0.0) {
+                return None;
+            }
+            let alpha = (iv_point(u_b) - iv_point(loc_knots[i])) / denom;
+            if alpha.is_empty() {
+                return None;
+            }
+            loc_ctrl[i] = iv_lerp4(loc_ctrl[i - 1], loc_ctrl[i], alpha);
+        }
+        loc_knots.insert(k_ins + 1, u_b);
+    }
+
+    Some(loc_ctrl[idx_a - degree..=idx_a].to_vec())
+}
+
+/// Lazily extracts the outward-rounded `inari::Interval` Bézier enclosure grid
+/// (`P_exact ∈ [P]`) for ONE span `(ku_idx, kv_idx)` ONLY via local interval
+/// Böhm knot insertion.
+fn extract_single_span_interval(
+    source: &BsplineSource,
+    ku_idx: usize,
+    kv_idx: usize,
+) -> Option<IntervalGrid> {
+    let (du, dv) = (source.du, source.dv);
+    if ku_idx < du
+        || ku_idx + du + 1 >= source.knots_u.len()
+        || kv_idx < dv
+        || kv_idx + dv + 1 >= source.knots_v.len()
+    {
+        return None;
+    }
+    let mut along_u: Vec<Vec<[Interval; 4]>> = Vec::with_capacity(dv + 1);
+    for j in (kv_idx - dv)..=kv_idx {
+        let loc_knots = source.knots_u[ku_idx - du..=ku_idx + du + 1].to_vec();
+        let loc_ctrl: Vec<[Interval; 4]> = (ku_idx - du..=ku_idx)
+            .map(|i| source.ctrl_iv[i][j])
+            .collect();
+        along_u.push(extract_1d_local_interval(loc_knots, loc_ctrl, du)?);
+    }
+    let mut grid = Vec::with_capacity(du + 1);
+    for a in 0..=du {
+        let loc_knots = source.knots_v[kv_idx - dv..=kv_idx + dv + 1].to_vec();
+        let loc_ctrl: Vec<[Interval; 4]> = (0..=dv).map(|jj| along_u[jj][a]).collect();
+        grid.push(extract_1d_local_interval(loc_knots, loc_ctrl, dv)?);
+    }
+    Some(grid)
+}
+
+fn rational_patch_from_grid(
+    du: usize,
+    dv: usize,
+    grid: &[Vec<[f64; 4]>],
+) -> Result<RationalPatch, Cause> {
+    let cu = du + 1;
+    let cv = dv + 1;
+    let mut points = Vec::with_capacity(cu * cv);
+    let mut weights = Vec::with_capacity(cu * cv);
+    for j in 0..cv {
+        for row in grid.iter().take(cu) {
+            let h = row[j];
+            let w = h[3];
+            if w != 0.0 && w.is_finite() {
+                points.push([h[0] / w, h[1] / w, h[2] / w]);
+            } else {
+                points.push([f64::NAN, f64::NAN, f64::NAN]);
+            }
+            weights.push(w);
+        }
+    }
+    RationalPatch::new(points, weights, du, dv)
+}
+
+// ===========================================================================
+// Span lookup & fast De Casteljau evaluation (degree <= 3 and general degree)
+// ===========================================================================
+
+#[inline]
+fn eval_fp_subs(fp: &ExtractedFpSpan, xi: f64, eta: f64) -> Point3 {
+    if let Some(fast) = fp.fast_bezier {
+        fast.eval_subs(xi, eta)
+    } else {
+        eval_general_bezier_subs(&fp.fp_grid, xi, eta)
+    }
+}
+
+#[inline]
+fn eval_fp_ders1_global(
+    fp: &ExtractedFpSpan,
+    u_range: (f64, f64),
+    v_range: (f64, f64),
+    xi: f64,
+    eta: f64,
+) -> (Point3, Vector3, Vector3) {
+    let (p, s_xi, s_eta) = if let Some(fast) = fp.fast_bezier {
+        fast.eval_ders1_local(xi, eta)
+    } else {
+        eval_general_bezier_ders1(&fp.fp_grid, xi, eta)
+    };
+    let inv_du = 1.0 / (u_range.1 - u_range.0);
+    let inv_dv = 1.0 / (v_range.1 - v_range.0);
+    (p, s_xi * inv_du, s_eta * inv_dv)
+}
+
+#[inline]
+fn eval_fp_ders2_global(
+    fp: &ExtractedFpSpan,
+    u_range: (f64, f64),
+    v_range: (f64, f64),
+    xi: f64,
+    eta: f64,
+) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+    let (p, s_xi, s_eta, s_xixi, s_xieta, s_etaeta) = if let Some(fast) = fp.fast_bezier {
+        fast.eval_ders2_local(xi, eta)
+    } else {
+        eval_general_bezier_ders2(&fp.fp_grid, xi, eta)
+    };
+    let inv_du = 1.0 / (u_range.1 - u_range.0);
+    let inv_dv = 1.0 / (v_range.1 - v_range.0);
+    (
+        p,
+        s_xi * inv_du,
+        s_eta * inv_dv,
+        s_xixi * (inv_du * inv_du),
+        s_xieta * (inv_du * inv_dv),
+        s_etaeta * (inv_dv * inv_dv),
+    )
+}
+
+#[inline]
+fn locate_axis_span(breaks: &[f64], n_spans: usize, t: f64) -> usize {
+    if n_spans <= 1 || t <= breaks[0] {
+        return 0;
+    }
+    if t >= breaks[n_spans] {
+        return n_spans - 1;
+    }
+    let idx = breaks.partition_point(|&k| k <= t);
+    idx.saturating_sub(1).min(n_spans - 1)
+}
+
+#[inline(always)]
+fn lerp4(a: [f64; 4], b: [f64; 4], s: f64, t: f64) -> [f64; 4] {
+    [
+        s * a[0] + t * b[0],
+        s * a[1] + t * b[1],
+        s * a[2] + t * b[2],
+        s * a[3] + t * b[3],
+    ]
+}
+
+#[inline(always)]
+fn sub4(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+#[inline(always)]
+fn scale4(a: [f64; 4], k: f64) -> [f64; 4] {
+    [a[0] * k, a[1] * k, a[2] * k, a[3] * k]
+}
+
+#[inline(always)]
+fn dc0_3(deg: u8, c: &[[f64; 4]; 4], t: f64) -> [f64; 4] {
+    let s = 1.0 - t;
+    match deg {
+        1 => lerp4(c[0], c[1], s, t),
+        2 => {
+            let a0 = lerp4(c[0], c[1], s, t);
+            let a1 = lerp4(c[1], c[2], s, t);
+            lerp4(a0, a1, s, t)
+        }
+        _ => {
+            let a0 = lerp4(c[0], c[1], s, t);
+            let a1 = lerp4(c[1], c[2], s, t);
+            let a2 = lerp4(c[2], c[3], s, t);
+            let b0 = lerp4(a0, a1, s, t);
+            let b1 = lerp4(a1, a2, s, t);
+            lerp4(b0, b1, s, t)
+        }
+    }
+}
+
+#[inline(always)]
+fn dc1_3(deg: u8, c: &[[f64; 4]; 4], t: f64) -> ([f64; 4], [f64; 4]) {
+    let s = 1.0 - t;
+    match deg {
+        1 => (lerp4(c[0], c[1], s, t), sub4(c[1], c[0])),
+        2 => {
+            let a0 = lerp4(c[0], c[1], s, t);
+            let a1 = lerp4(c[1], c[2], s, t);
+            (lerp4(a0, a1, s, t), scale4(sub4(a1, a0), 2.0))
+        }
+        _ => {
+            let a0 = lerp4(c[0], c[1], s, t);
+            let a1 = lerp4(c[1], c[2], s, t);
+            let a2 = lerp4(c[2], c[3], s, t);
+            let b0 = lerp4(a0, a1, s, t);
+            let b1 = lerp4(a1, a2, s, t);
+            (lerp4(b0, b1, s, t), scale4(sub4(b1, b0), 3.0))
+        }
+    }
+}
+
+#[inline(always)]
+fn dc2_3(deg: u8, c: &[[f64; 4]; 4], t: f64) -> ([f64; 4], [f64; 4], [f64; 4]) {
+    let s = 1.0 - t;
+    match deg {
+        1 => (lerp4(c[0], c[1], s, t), sub4(c[1], c[0]), [0.0; 4]),
+        2 => {
+            let a0 = lerp4(c[0], c[1], s, t);
+            let a1 = lerp4(c[1], c[2], s, t);
+            let d0 = sub4(c[1], c[0]);
+            let d1 = sub4(c[2], c[1]);
+            (
+                lerp4(a0, a1, s, t),
+                scale4(sub4(a1, a0), 2.0),
+                scale4(sub4(d1, d0), 2.0),
+            )
+        }
+        _ => {
+            let a0 = lerp4(c[0], c[1], s, t);
+            let a1 = lerp4(c[1], c[2], s, t);
+            let a2 = lerp4(c[2], c[3], s, t);
+            let b0 = lerp4(a0, a1, s, t);
+            let b1 = lerp4(a1, a2, s, t);
+            let da0 = sub4(a1, a0);
+            let da1 = sub4(a2, a1);
+            (
+                lerp4(b0, b1, s, t),
+                scale4(sub4(b1, b0), 3.0),
+                scale4(sub4(da1, da0), 6.0),
+            )
+        }
+    }
+}
+
+#[inline(always)]
+fn rational_ders2_from_hom(
+    origin: [f64; 3],
+    h: [f64; 4],
+    hu: [f64; 4],
+    hv: [f64; 4],
+    huu: [f64; 4],
+    huv: [f64; 4],
+    hvv: [f64; 4],
+) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+    let inv_w = 1.0 / h[3];
+    let dx = h[0] * inv_w;
+    let dy = h[1] * inv_w;
+    let dz = h[2] * inv_w;
+    let sux = (hu[0] - hu[3] * dx) * inv_w;
+    let suy = (hu[1] - hu[3] * dy) * inv_w;
+    let suz = (hu[2] - hu[3] * dz) * inv_w;
+    let svx = (hv[0] - hv[3] * dx) * inv_w;
+    let svy = (hv[1] - hv[3] * dy) * inv_w;
+    let svz = (hv[2] - hv[3] * dz) * inv_w;
+    let suux = (huu[0] - 2.0 * hu[3] * sux - huu[3] * dx) * inv_w;
+    let suuy = (huu[1] - 2.0 * hu[3] * suy - huu[3] * dy) * inv_w;
+    let suuz = (huu[2] - 2.0 * hu[3] * suz - huu[3] * dz) * inv_w;
+    let suvx = (huv[0] - hu[3] * svx - hv[3] * sux - huv[3] * dx) * inv_w;
+    let suvy = (huv[1] - hu[3] * svy - hv[3] * suy - huv[3] * dy) * inv_w;
+    let suvz = (huv[2] - hu[3] * svz - hv[3] * suz - huv[3] * dz) * inv_w;
+    let svvx = (hvv[0] - 2.0 * hv[3] * svx - hvv[3] * dx) * inv_w;
+    let svvy = (hvv[1] - 2.0 * hv[3] * svy - hvv[3] * dy) * inv_w;
+    let svvz = (hvv[2] - 2.0 * hv[3] * svz - hvv[3] * dz) * inv_w;
+    (
+        Point3::new(origin[0] + dx, origin[1] + dy, origin[2] + dz),
+        Vector3::new(sux, suy, suz),
+        Vector3::new(svx, svy, svz),
+        Vector3::new(suux, suuy, suuz),
+        Vector3::new(suvx, suvy, suvz),
+        Vector3::new(svvx, svvy, svvz),
+    )
+}
+
+fn dc_general(coeffs: &[[f64; 4]], t: f64) -> ([f64; 4], [f64; 4], [f64; 4]) {
+    let n = coeffs.len();
+    if n == 0 {
+        return ([0.0; 4], [0.0; 4], [0.0; 4]);
+    }
+    if n == 1 {
+        return (coeffs[0], [0.0; 4], [0.0; 4]);
+    }
+    let deg = n - 1;
+    let s = 1.0 - t;
+    let mut work = coeffs.to_vec();
+    let mut d2 = [0.0; 4];
+    for level in (1..=deg).rev() {
+        if level == 2 {
+            let dd = sub4(sub4(work[2], work[1]), sub4(work[1], work[0]));
+            d2 = scale4(dd, (deg * (deg - 1)) as f64);
+        }
+        if level == 1 {
+            let d1 = scale4(sub4(work[1], work[0]), deg as f64);
+            let val = lerp4(work[0], work[1], s, t);
+            return (val, d1, d2);
+        }
+        for i in 0..level {
+            work[i] = lerp4(work[i], work[i + 1], s, t);
+        }
+    }
+    (work[0], [0.0; 4], d2)
+}
+
+fn eval_general_bezier_subs(grid: &[Vec<[f64; 4]>], xi: f64, eta: f64) -> Point3 {
+    let rows: Vec<[f64; 4]> = grid.iter().map(|r| dc_general(r, eta).0).collect();
+    let (h, _, _) = dc_general(&rows, xi);
+    let inv_w = 1.0 / h[3];
+    Point3::new(h[0] * inv_w, h[1] * inv_w, h[2] * inv_w)
+}
+
+fn eval_general_bezier_ders1(
+    grid: &[Vec<[f64; 4]>],
+    xi: f64,
+    eta: f64,
+) -> (Point3, Vector3, Vector3) {
+    let mut r0 = Vec::with_capacity(grid.len());
+    let mut r1 = Vec::with_capacity(grid.len());
+    for row in grid {
+        let (p, pv, _) = dc_general(row, eta);
+        r0.push(p);
+        r1.push(pv);
+    }
+    let (h, hu, _) = dc_general(&r0, xi);
+    let (hv, _, _) = dc_general(&r1, xi);
+    let inv_w = 1.0 / h[3];
+    let dx = h[0] * inv_w;
+    let dy = h[1] * inv_w;
+    let dz = h[2] * inv_w;
+    (
+        Point3::new(dx, dy, dz),
+        Vector3::new(
+            (hu[0] - hu[3] * dx) * inv_w,
+            (hu[1] - hu[3] * dy) * inv_w,
+            (hu[2] - hu[3] * dz) * inv_w,
+        ),
+        Vector3::new(
+            (hv[0] - hv[3] * dx) * inv_w,
+            (hv[1] - hv[3] * dy) * inv_w,
+            (hv[2] - hv[3] * dz) * inv_w,
+        ),
+    )
+}
+
+fn eval_general_bezier_ders2(
+    grid: &[Vec<[f64; 4]>],
+    xi: f64,
+    eta: f64,
+) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+    let mut r0 = Vec::with_capacity(grid.len());
+    let mut r1 = Vec::with_capacity(grid.len());
+    let mut r2 = Vec::with_capacity(grid.len());
+    for row in grid {
+        let (p, pv, pvv) = dc_general(row, eta);
+        r0.push(p);
+        r1.push(pv);
+        r2.push(pvv);
+    }
+    let (h, hu, huu) = dc_general(&r0, xi);
+    let (hv, huv, _) = dc_general(&r1, xi);
+    let (hvv, _, _) = dc_general(&r2, xi);
+    rational_ders2_from_hom([0.0, 0.0, 0.0], h, hu, hv, huu, huv, hvv)
+}
+
+// ===========================================================================
+// Outward-rounded `inari::Interval` helpers & span-scoped / cross-span jets
+// ===========================================================================
+
+#[inline]
+fn iv_point(x: f64) -> Interval {
+    Interval::try_from((x, x)).unwrap_or(Interval::EMPTY)
+}
+
+#[inline]
+fn iv_pair(lo: f64, hi: f64) -> Interval {
+    Interval::try_from((lo.min(hi), lo.max(hi))).unwrap_or(Interval::EMPTY)
+}
+
+#[inline]
+fn hull3(a: [Interval; 3], b: [Interval; 3]) -> [Interval; 3] {
+    [
+        a[0].convex_hull(b[0]),
+        a[1].convex_hull(b[1]),
+        a[2].convex_hull(b[2]),
+    ]
+}
+
+#[inline]
+fn iv_lerp4(a: [Interval; 4], b: [Interval; 4], t: Interval) -> [Interval; 4] {
+    let one = iv_point(1.0);
+    let s = one - t;
+    [
+        s * a[0] + t * b[0],
+        s * a[1] + t * b[1],
+        s * a[2] + t * b[2],
+        s * a[3] + t * b[3],
+    ]
+}
+
+#[inline]
+fn iv_sub4(a: [Interval; 4], b: [Interval; 4]) -> [Interval; 4] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]]
+}
+
+#[inline]
+fn iv_scale4(a: [Interval; 4], k: Interval) -> [Interval; 4] {
+    [a[0] * k, a[1] * k, a[2] * k, a[3] * k]
+}
+
+fn global_to_local_interval_pair(
+    a0: f64,
+    a1: f64,
+    span_range: (f64, f64),
+) -> Option<(Interval, Interval)> {
+    let denom = iv_point(span_range.1) - iv_point(span_range.0);
+    if !(denom.inf() > 0.0) {
+        return None;
+    }
+    let unit = iv_pair(0.0, 1.0);
+    let s0 = ((iv_point(a0) - iv_point(span_range.0)) / denom).intersection(unit);
+    let s1 = ((iv_point(a1) - iv_point(span_range.0)) / denom).intersection(unit);
+    if s0.is_empty() || s1.is_empty() {
+        return None;
+    }
+    Some((s0, s1))
+}
+
+fn split_interval_keep_left(coeffs: &mut [[Interval; 4]], t: Interval) {
+    let n = coeffs.len();
+    let mut work = coeffs.to_vec();
+    for level in 1..n {
+        for i in (level..n).rev() {
+            work[i] = iv_lerp4(work[i - 1], work[i], t);
+        }
+        coeffs[level] = work[level];
+    }
+}
+
+fn split_interval_keep_right(coeffs: &mut [[Interval; 4]], t: Interval) {
+    let n = coeffs.len();
+    for level in 1..n {
+        for i in 0..n - level {
+            coeffs[i] = iv_lerp4(coeffs[i], coeffs[i + 1], t);
+        }
+    }
+}
+
+fn restrict_interval_1d(coeffs: &mut [[Interval; 4]], t0: Interval, t1: Interval) -> Option<()> {
+    let n = coeffs.len();
+    if n < 2 {
+        return Some(());
+    }
+    if t1.sup() <= 0.0 {
+        let first = coeffs[0];
+        coeffs.iter_mut().for_each(|c| *c = first);
+        return Some(());
+    }
+    if t1.inf() < 1.0 {
+        split_interval_keep_left(coeffs, t1);
+    }
+    if t0.sup() > 0.0 && t1.inf() > 0.0 {
+        let s = (t0 / t1).intersection(iv_pair(0.0, 1.0));
+        if s.is_empty() {
+            return None;
+        }
+        split_interval_keep_right(coeffs, s);
+    }
+    Some(())
+}
+
+fn bernstein_diff_u(grid: &IntervalGrid) -> IntervalGrid {
+    let nu = grid.len();
+    let nv = grid.first().map_or(0, Vec::len);
+    if nu <= 1 || nv == 0 {
+        return vec![vec![[iv_point(0.0); 4]; nv.max(1)]];
+    }
+    let scale = iv_point((nu - 1) as f64);
+    (0..nu - 1)
+        .map(|i| {
+            (0..nv)
+                .map(|j| iv_scale4(iv_sub4(grid[i + 1][j], grid[i][j]), scale))
+                .collect()
+        })
+        .collect()
+}
+
+fn bernstein_diff_v(grid: &IntervalGrid) -> IntervalGrid {
+    let nu = grid.len();
+    let nv = grid.first().map_or(0, Vec::len);
+    if nu == 0 || nv <= 1 {
+        return vec![vec![[iv_point(0.0); 4]]; nu.max(1)];
+    }
+    let scale = iv_point((nv - 1) as f64);
+    (0..nu)
+        .map(|i| {
+            (0..nv - 1)
+                .map(|j| iv_scale4(iv_sub4(grid[i][j + 1], grid[i][j]), scale))
+                .collect()
+        })
+        .collect()
+}
+
+fn hull_interval_grid4(grid: &IntervalGrid) -> Option<[Interval; 4]> {
+    let mut acc: Option<[Interval; 4]> = None;
+    for row in grid {
+        for &c in row {
+            acc = Some(match acc {
+                None => c,
+                Some(prev) => [
+                    prev[0].convex_hull(c[0]),
+                    prev[1].convex_hull(c[1]),
+                    prev[2].convex_hull(c[2]),
+                    prev[3].convex_hull(c[3]),
+                ],
+            });
+        }
+    }
+    acc
+}
+
+/// Rational Bernstein convex hull of projected coordinates `S = P / W` and
+/// weight `W` over `[0, 1]^2`. Strictly tighter than `hull(P) / hull(W)` and
+/// completely free of interval-evaluation dependency blowup.
+fn hull_rational_grid(grid: &IntervalGrid) -> Option<([Interval; 3], Interval)> {
+    let mut s_acc: Option<[Interval; 3]> = None;
+    let mut w_acc: Option<Interval> = None;
+    for row in grid {
+        for &c in row {
+            let w = c[3];
+            if !(w.inf() > 0.0 && w.sup().is_finite()) {
+                return None;
+            }
+            let p = [c[0] / w, c[1] / w, c[2] / w];
+            if p.iter()
+                .any(|x| x.is_empty() || !x.inf().is_finite() || !x.sup().is_finite())
+            {
+                return None;
+            }
+            s_acc = Some(match s_acc {
+                None => p,
+                Some(prev) => hull3(prev, p),
+            });
+            w_acc = Some(match w_acc {
+                None => w,
+                Some(prev) => prev.convex_hull(w),
+            });
+        }
+    }
+    Some((s_acc?, w_acc?))
+}
+
+fn restrict_interval_grid(
+    grid: &IntervalGrid,
+    s0: Interval,
+    s1: Interval,
+    t0: Interval,
+    t1: Interval,
+) -> Option<IntervalGrid> {
+    let mut out = grid.clone();
+    let cv = out.first()?.len();
+    for b in 0..cv {
+        let mut col: Vec<[Interval; 4]> = out.iter().map(|row| row[b]).collect();
+        restrict_interval_1d(&mut col, s0, s1)?;
+        for (row, val) in out.iter_mut().zip(col) {
+            row[b] = val;
+        }
+    }
+    for row in &mut out {
+        restrict_interval_1d(row, t0, t1)?;
+    }
+    Some(out)
+}
+
+/// Dependency-free Bernstein convex-hull enclosure of `(S, ∂S/∂u, ∂S/∂v)` over
+/// `[s0, s1] × [t0, t1] ⊆ [0, 1]^2` via exact derivative Bézier nets and
+/// endpoint-only de Casteljau restriction.
+fn enclose_interval_jet1_on_grid(
+    grid: &IntervalGrid,
+    s0: Interval,
+    s1: Interval,
+    t0: Interval,
+    t1: Interval,
+    du_iv: Interval,
+    dv_iv: Interval,
+) -> Option<([Interval; 3], [Interval; 3], [Interval; 3])> {
+    let sub_h = restrict_interval_grid(grid, s0, s1, t0, t1)?;
+    let (value, w) = hull_rational_grid(&sub_h)?;
+
+    let du_net = bernstein_diff_u(grid);
+    let dv_net = bernstein_diff_v(grid);
+    let sub_hu = restrict_interval_grid(&du_net, s0, s1, t0, t1)?;
+    let sub_hv = restrict_interval_grid(&dv_net, s0, s1, t0, t1)?;
+    let h_xi = hull_interval_grid4(&sub_hu)?;
+    let h_eta = hull_interval_grid4(&sub_hv)?;
+
+    let inv_w = iv_point(1.0) / w;
+    let inv_du = iv_point(1.0) / du_iv;
+    let inv_dv = iv_point(1.0) / dv_iv;
+
+    let mut du = [Interval::EMPTY; 3];
+    let mut dv = [Interval::EMPTY; 3];
+    for k in 0..3 {
+        let s_xi = (h_xi[k] - h_xi[3] * value[k]) * inv_w;
+        let s_eta = (h_eta[k] - h_eta[3] * value[k]) * inv_w;
+        du[k] = s_xi * inv_du;
+        dv[k] = s_eta * inv_dv;
+        if value[k].is_empty() || du[k].is_empty() || dv[k].is_empty() {
+            return None;
+        }
+    }
+    Some((value, du, dv))
+}
+
+fn eval_interval_jet_on_grid(
+    grid: &IntervalGrid,
+    xi_iv: Interval,
+    eta_iv: Interval,
+    du_iv: Interval,
+    dv_iv: Interval,
+) -> Option<SpanIntervalJet> {
+    if xi_iv.is_empty()
+        || eta_iv.is_empty()
+        || !xi_iv.inf().is_finite()
+        || !xi_iv.sup().is_finite()
+        || !eta_iv.inf().is_finite()
+        || !eta_iv.sup().is_finite()
+    {
+        return None;
+    }
+    let s0 = iv_point(xi_iv.inf().clamp(0.0, 1.0));
+    let s1 = iv_point(xi_iv.sup().clamp(0.0, 1.0));
+    let t0 = iv_point(eta_iv.inf().clamp(0.0, 1.0));
+    let t1 = iv_point(eta_iv.sup().clamp(0.0, 1.0));
+
+    let sub_h = restrict_interval_grid(grid, s0, s1, t0, t1)?;
+    let (value, w) = hull_rational_grid(&sub_h)?;
+
+    let du_net = bernstein_diff_u(grid);
+    let dv_net = bernstein_diff_v(grid);
+    let duu_net = bernstein_diff_u(&du_net);
+    let duv_net = bernstein_diff_v(&du_net);
+    let dvv_net = bernstein_diff_v(&dv_net);
+
+    let h_xi = hull_interval_grid4(&restrict_interval_grid(&du_net, s0, s1, t0, t1)?)?;
+    let h_eta = hull_interval_grid4(&restrict_interval_grid(&dv_net, s0, s1, t0, t1)?)?;
+    let h_xixi = hull_interval_grid4(&restrict_interval_grid(&duu_net, s0, s1, t0, t1)?)?;
+    let h_xieta = hull_interval_grid4(&restrict_interval_grid(&duv_net, s0, s1, t0, t1)?)?;
+    let h_etaeta = hull_interval_grid4(&restrict_interval_grid(&dvv_net, s0, s1, t0, t1)?)?;
+    let inv_w = iv_point(1.0) / w;
+    let inv_du = iv_point(1.0) / du_iv;
+    let inv_dv = iv_point(1.0) / dv_iv;
+    let inv_du2 = inv_du * inv_du;
+    let inv_dudv = inv_du * inv_dv;
+    let inv_dv2 = inv_dv * inv_dv;
+    let two = iv_point(2.0);
+
+    let mut du = [Interval::EMPTY; 3];
+    let mut dv = [Interval::EMPTY; 3];
+    let mut duu = [Interval::EMPTY; 3];
+    let mut duv = [Interval::EMPTY; 3];
+    let mut dvv = [Interval::EMPTY; 3];
+
+    for k in 0..3 {
+        let s = value[k];
+        let s_xi = (h_xi[k] - h_xi[3] * s) * inv_w;
+        let s_eta = (h_eta[k] - h_eta[3] * s) * inv_w;
+        let s_xixi = (h_xixi[k] - two * h_xi[3] * s_xi - h_xixi[3] * s) * inv_w;
+        let s_xieta = (h_xieta[k] - h_xi[3] * s_eta - h_eta[3] * s_xi - h_xieta[3] * s) * inv_w;
+        let s_etaeta = (h_etaeta[k] - two * h_eta[3] * s_eta - h_etaeta[3] * s) * inv_w;
+
+        du[k] = s_xi * inv_du;
+        dv[k] = s_eta * inv_dv;
+        duu[k] = s_xixi * inv_du2;
+        duv[k] = s_xieta * inv_dudv;
+        dvv[k] = s_etaeta * inv_dv2;
+        if value[k].is_empty()
+            || du[k].is_empty()
+            || dv[k].is_empty()
+            || duu[k].is_empty()
+            || duv[k].is_empty()
+            || dvv[k].is_empty()
+        {
+            return None;
+        }
+    }
+    Some(SpanIntervalJet {
+        value,
+        du,
+        dv,
+        duu,
+        duv,
+        dvv,
+    })
+}
+
+// ===========================================================================
+// Support Hulls, FaceSlab OBBs, Normal Cones, Span-BVH construction & queries
+// ===========================================================================
+
+/// Computes the outward-rounded AABB and projected control points of the local
+/// `(du+1) x (dv+1)` B-spline support window (zero Bézier extraction!).
+fn support_window_hull(
+    ctrl: &[Vec<[f64; 4]>],
+    i0: usize,
+    i1: usize,
+    j0: usize,
+    j1: usize,
+) -> (bool, Vec<[f64; 3]>, Aabb3) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let mut pts = Vec::with_capacity((i1 - i0 + 1) * (j1 - j0 + 1));
+    for row in &ctrl[i0..=i1] {
+        for &h in &row[j0..=j1] {
+            if !(h[3] > 0.0 && h[3].is_finite()) {
+                return (
+                    false,
+                    Vec::new(),
+                    ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]),
+                );
+            }
+            let p = [h[0] / h[3], h[1] / h[3], h[2] / h[3]];
+            if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+                return (
+                    false,
+                    Vec::new(),
+                    ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]),
+                );
+            }
+            pts.push(p);
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    let scale = 1.0 + (0..3).fold(0.0_f64, |m, k| m.max(lo[k].abs()).max(hi[k].abs()));
+    let pad = ROUNDING_PAD * scale;
+    let aabb = (
+        [
+            (lo[0] - pad).next_down(),
+            (lo[1] - pad).next_down(),
+            (lo[2] - pad).next_down(),
+        ],
+        [
+            (hi[0] + pad).next_up(),
+            (hi[1] + pad).next_up(),
+            (hi[2] + pad).next_up(),
+        ],
+    );
+    (true, pts, aabb)
+}
+
+/// Computes a conservative oriented slab from a `(du+1) x (dv+1)` support point
+/// window using its diagonal cross product as the candidate normal (zero Bézier extraction).
+fn compute_support_slab(du: usize, dv: usize, pts: &[[f64; 3]]) -> Option<FaceSlab> {
+    let cv = dv + 1;
+    if pts.len() != (du + 1) * cv {
+        return None;
+    }
+    let p00 = pts[0];
+    let p10 = pts[du * cv];
+    let p01 = pts[dv];
+    let p11 = pts[du * cv + dv];
+    let d1 = Vector3::new(p11[0] - p00[0], p11[1] - p00[1], p11[2] - p00[2]);
+    let d2 = Vector3::new(p01[0] - p10[0], p01[1] - p10[1], p01[2] - p10[2]);
+    let mut n = d1.cross(d2);
+    if !(n.magnitude().is_finite() && n.magnitude() > 1.0e-12) {
+        let e1 = Vector3::new(p10[0] - p00[0], p10[1] - p00[1], p10[2] - p00[2]);
+        let e2 = Vector3::new(p01[0] - p00[0], p01[1] - p00[1], p01[2] - p00[2]);
+        n = e1.cross(e2);
+    }
+    let len = n.magnitude();
+    if !(len.is_finite() && len > 1.0e-15) {
+        return None;
+    }
+    let normal = [n.x / len, n.y / len, n.z / len];
+    slab_from_normal_and_points(normal, pts.iter().copied())
+}
+
+fn span_hull_and_points(grid: &[Vec<[f64; 4]>]) -> (bool, Vec<[f64; 3]>, Aabb3) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let mut pts = Vec::new();
+    for row in grid {
+        for &h in row {
+            if !(h[3] > 0.0 && h[3].is_finite()) {
+                return (
+                    false,
+                    Vec::new(),
+                    ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]),
+                );
+            }
+            let p = [h[0] / h[3], h[1] / h[3], h[2] / h[3]];
+            if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+                return (
+                    false,
+                    Vec::new(),
+                    ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]),
+                );
+            }
+            pts.push(p);
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    let scale = 1.0 + (0..3).fold(0.0_f64, |m, k| m.max(lo[k].abs()).max(hi[k].abs()));
+    let pad = ROUNDING_PAD * scale;
+    let aabb = (
+        [
+            (lo[0] - pad).next_down(),
+            (lo[1] - pad).next_down(),
+            (lo[2] - pad).next_down(),
+        ],
+        [
+            (hi[0] + pad).next_up(),
+            (hi[1] + pad).next_up(),
+            (hi[2] + pad).next_up(),
+        ],
+    );
+    (true, pts, aabb)
+}
+
+fn compute_span_slab(
+    du: usize,
+    dv: usize,
+    grid: &[Vec<[f64; 4]>],
+    proj_points: &[[f64; 3]],
+) -> Option<FaceSlab> {
+    if proj_points.is_empty() {
+        return None;
+    }
+    let (_, su, sv) = eval_general_bezier_ders1(grid, 0.5, 0.5);
+    let mut n = su.cross(sv);
+    if !(n.magnitude().is_finite() && n.magnitude() > 1.0e-12) {
+        let p00 = proj_points[0];
+        let p10 = proj_points[du * (dv + 1)];
+        let p01 = proj_points[dv];
+        let e1 = Vector3::new(p10[0] - p00[0], p10[1] - p00[1], p10[2] - p00[2]);
+        let e2 = Vector3::new(p01[0] - p00[0], p01[1] - p00[1], p01[2] - p00[2]);
+        n = e1.cross(e2);
+    }
+    let len = n.magnitude();
+    if !(len.is_finite() && len > 1.0e-15) {
+        return None;
+    }
+    let normal = [n.x / len, n.y / len, n.z / len];
+    slab_from_normal_and_points(normal, proj_points.iter().copied())
+}
+
+fn slab_from_normal_and_points(
+    normal: [f64; 3],
+    points: impl Iterator<Item = [f64; 3]>,
+) -> Option<FaceSlab> {
+    let mut min_d = f64::INFINITY;
+    let mut max_d = f64::NEG_INFINITY;
+    let mut scale = 0.0_f64;
+    let mut any = false;
+    for p in points {
+        any = true;
+        let d = p[0] * normal[0] + p[1] * normal[1] + p[2] * normal[2];
+        min_d = min_d.min(d);
+        max_d = max_d.max(d);
+        scale = scale.max(p[0].abs()).max(p[1].abs()).max(p[2].abs());
+    }
+    if !any || !min_d.is_finite() || !max_d.is_finite() {
+        return None;
+    }
+    let pad = ROUNDING_PAD * (1.0 + scale);
+    Some(FaceSlab {
+        normal,
+        min_d: (min_d - pad).next_down(),
+        max_d: (max_d + pad).next_up(),
+        scale,
+    })
+}
+
+fn compute_span_normal_cone_fp(
+    grid: &[Vec<[f64; 4]>],
+    u_range: (f64, f64),
+    v_range: (f64, f64),
+) -> Option<DirCone> {
+    let igrid: IntervalGrid = grid
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|h| {
+                    let pad = ROUNDING_PAD
+                        * (1.0 + h[0].abs().max(h[1].abs()).max(h[2].abs()).max(h[3].abs()));
+                    [
+                        iv_pair(h[0] - pad, h[0] + pad),
+                        iv_pair(h[1] - pad, h[1] + pad),
+                        iv_pair(h[2] - pad, h[2] + pad),
+                        iv_pair(h[3] - pad, h[3] + pad),
+                    ]
+                })
+                .collect()
+        })
+        .collect();
+    let zero = iv_point(0.0);
+    let one = iv_point(1.0);
+    let du_iv = iv_point(u_range.1) - iv_point(u_range.0);
+    let dv_iv = iv_point(v_range.1) - iv_point(v_range.0);
+    if !(du_iv.inf() > 0.0 && dv_iv.inf() > 0.0) {
+        return None;
+    }
+    let (_, du, dv) = enclose_interval_jet1_on_grid(&igrid, zero, one, zero, one, du_iv, dv_iv)?;
+    let nx = du[1] * dv[2] - du[2] * dv[1];
+    let ny = du[2] * dv[0] - du[0] * dv[2];
+    let nz = du[0] * dv[1] - du[1] * dv[0];
+    midpoint_cone_from_intervals([nx, ny, nz])
+}
+
+fn midpoint_cone_from_intervals(n: [Interval; 3]) -> Option<DirCone> {
+    let c = Vector3::new(n[0].mid(), n[1].mid(), n[2].mid());
+    let h = Vector3::new(n[0].wid() * 0.5, n[1].wid() * 0.5, n[2].wid() * 0.5);
+    let norm_iv =
+        |x: f64, y: f64, z: f64| (iv_point(x).sqr() + iv_point(y).sqr() + iv_point(z).sqr()).sqrt();
+    let rho = norm_iv(h.x, h.y, h.z).sup();
+    let cn = norm_iv(c.x, c.y, c.z).inf();
+    if !cn.is_finite() || !rho.is_finite() || cn <= rho {
+        return None;
+    }
+    let axis = c.normalize();
+    let half_angle = ((rho / cn).asin() * (1.0 + 8.0 * f64::EPSILON) + 8.0 * f64::EPSILON)
+        .min(std::f64::consts::PI);
+    Some(DirCone { axis, half_angle })
+}
+
+fn merge_aabb(a: &Aabb3, b: &Aabb3) -> Aabb3 {
+    (
+        [a.0[0].min(b.0[0]), a.0[1].min(b.0[1]), a.0[2].min(b.0[2])],
+        [a.1[0].max(b.1[0]), a.1[1].max(b.1[1]), a.1[2].max(b.1[2])],
+    )
+}
+
+fn build_bvh_recursive(
+    spans: &[ComputationalSpan],
+    u0: usize,
+    u1: usize,
+    v0: usize,
+    v1: usize,
+    nv_total: usize,
+    nodes: &mut Vec<SpanBvhNode>,
+) -> usize {
+    let du = u1 - u0;
+    let dv = v1 - v0;
+    if du == 1 && dv == 1 {
+        let span_idx = u0 * nv_total + v0;
+        let span = &spans[span_idx];
+        let idx = nodes.len();
+        nodes.push(SpanBvhNode {
+            aabb: span.aabb,
+            all_weights_positive: span.all_weights_positive,
+            slab: span.slab,
+            u_range: span.u_range,
+            v_range: span.v_range,
+            kind: SpanBvhKind::Leaf(span_idx),
+        });
+        return idx;
+    }
+    let (left, right) = if du >= dv {
+        let mid = u0 + du / 2;
+        let l = build_bvh_recursive(spans, u0, mid, v0, v1, nv_total, nodes);
+        let r = build_bvh_recursive(spans, mid, u1, v0, v1, nv_total, nodes);
+        (l, r)
+    } else {
+        let mid = v0 + dv / 2;
+        let l = build_bvh_recursive(spans, u0, u1, v0, mid, nv_total, nodes);
+        let r = build_bvh_recursive(spans, u0, u1, mid, v1, nv_total, nodes);
+        (l, r)
+    };
+    let nl = &nodes[left];
+    let nr = &nodes[right];
+    let all_weights_positive = nl.all_weights_positive && nr.all_weights_positive;
+    let aabb = merge_aabb(&nl.aabb, &nr.aabb);
+    let u_range = (
+        nl.u_range.0.min(nr.u_range.0),
+        nl.u_range.1.max(nr.u_range.1),
+    );
+    let v_range = (
+        nl.v_range.0.min(nr.v_range.0),
+        nl.v_range.1.max(nr.v_range.1),
+    );
+    let slab = if all_weights_positive {
+        let avg_n = match (nl.slab, nr.slab) {
+            (Some(sa), Some(sb)) => {
+                let s = [
+                    sa.normal[0] + sb.normal[0],
+                    sa.normal[1] + sb.normal[1],
+                    sa.normal[2] + sb.normal[2],
+                ];
+                let len = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+                (len > 1.0e-12 && len.is_finite()).then_some([s[0] / len, s[1] / len, s[2] / len])
+            }
+            (Some(sa), None) => Some(sa.normal),
+            (None, Some(sb)) => Some(sb.normal),
+            (None, None) => None,
+        };
+        avg_n.and_then(|n| {
+            let pts = (u0..u1).flat_map(|iu| {
+                (v0..v1)
+                    .flat_map(move |iv| spans[iu * nv_total + iv].support_points.iter().copied())
+            });
+            slab_from_normal_and_points(n, pts)
+        })
+    } else {
+        None
+    };
+    let idx = nodes.len();
+    nodes.push(SpanBvhNode {
+        aabb,
+        all_weights_positive,
+        slab,
+        u_range,
+        v_range,
+        kind: SpanBvhKind::Internal { left, right },
+    });
+    idx
+}
+
+/// Maximum recursive homogeneous de Casteljau halving depth for thin-shell
+/// slab refinement on surviving leaf span pairs (§9.2).
+const THIN_SHELL_SUBDIV_DEPTH: u8 = 4;
+
+fn split_half_1d(coeffs: &[[f64; 4]]) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
+    let n = coeffs.len();
+    let mut work = coeffs.to_vec();
+    let mut left = Vec::with_capacity(n);
+    let mut right = vec![[0.0; 4]; n];
+    left.push(work[0]);
+    right[n - 1] = work[n - 1];
+    for level in 1..n {
+        for i in 0..n - level {
+            work[i] = lerp4(work[i], work[i + 1], 0.5, 0.5);
+        }
+        left.push(work[0]);
+        right[n - 1 - level] = work[n - 1 - level];
+    }
+    (left, right)
+}
+
+fn split_grid_u(grid: &[Vec<[f64; 4]>]) -> (Vec<Vec<[f64; 4]>>, Vec<Vec<[f64; 4]>>) {
+    let cu = grid.len();
+    let cv = grid[0].len();
+    let mut left = vec![vec![[0.0; 4]; cv]; cu];
+    let mut right = vec![vec![[0.0; 4]; cv]; cu];
+    for j in 0..cv {
+        let col: Vec<[f64; 4]> = (0..cu).map(|i| grid[i][j]).collect();
+        let (l, r) = split_half_1d(&col);
+        for i in 0..cu {
+            left[i][j] = l[i];
+            right[i][j] = r[i];
+        }
+    }
+    (left, right)
+}
+
+fn split_grid_v(grid: &[Vec<[f64; 4]>]) -> (Vec<Vec<[f64; 4]>>, Vec<Vec<[f64; 4]>>) {
+    let mut left = Vec::with_capacity(grid.len());
+    let mut right = Vec::with_capacity(grid.len());
+    for row in grid {
+        let (l, r) = split_half_1d(row);
+        left.push(l);
+        right.push(r);
+    }
+    (left, right)
+}
+
+fn grid_split_axis_u(grid: &[Vec<[f64; 4]>]) -> bool {
+    let cu = grid.len();
+    let cv = grid[0].len();
+    if cu <= 2 && cv > 2 {
+        return false;
+    }
+    if cv <= 2 && cu > 2 {
+        return true;
+    }
+    let proj = |h: [f64; 4]| [h[0] / h[3], h[1] / h[3], h[2] / h[3]];
+    let d2 = |a: [f64; 3], b: [f64; 3]| {
+        (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+    };
+    let u_span = d2(proj(grid[0][0]), proj(grid[cu - 1][0]))
+        .max(d2(proj(grid[0][cv - 1]), proj(grid[cu - 1][cv - 1])));
+    let v_span = d2(proj(grid[0][0]), proj(grid[0][cv - 1]))
+        .max(d2(proj(grid[cu - 1][0]), proj(grid[cu - 1][cv - 1])));
+    u_span >= v_span
+}
+
+fn subgrids_disjoint(
+    du_a: usize,
+    dv_a: usize,
+    ga: &[Vec<[f64; 4]>],
+    du_b: usize,
+    dv_b: usize,
+    gb: &[Vec<[f64; 4]>],
+    depth: u8,
+) -> bool {
+    let (pos_a, pts_a, aabb_a) = span_hull_and_points(ga);
+    let (pos_b, pts_b, aabb_b) = span_hull_and_points(gb);
+    if !pos_a || !pos_b {
+        return false;
+    }
+    if aabb_disjoint(&aabb_a, &aabb_b) {
+        return true;
+    }
+    if let Some(slab_a) = compute_span_slab(du_a, dv_a, ga, &pts_a) {
+        if slab_separates_points(slab_a, &pts_b) {
+            return true;
+        }
+    }
+    if let Some(slab_b) = compute_span_slab(du_b, dv_b, gb, &pts_b) {
+        if slab_separates_points(slab_b, &pts_a) {
+            return true;
+        }
+    }
+    if depth == 0 {
+        return false;
+    }
+    let (a0, a1) = if grid_split_axis_u(ga) {
+        split_grid_u(ga)
+    } else {
+        split_grid_v(ga)
+    };
+    let (b0, b1) = if grid_split_axis_u(gb) {
+        split_grid_u(gb)
+    } else {
+        split_grid_v(gb)
+    };
+    for sub_a in [&a0, &a1] {
+        for sub_b in [&b0, &b1] {
+            if !subgrids_disjoint(du_a, dv_a, sub_a, du_b, dv_b, sub_b, depth - 1) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[inline]
+fn aabb_disjoint(a: &Aabb3, b: &Aabb3) -> bool {
+    a.1[0] < b.0[0]
+        || b.1[0] < a.0[0]
+        || a.1[1] < b.0[1]
+        || b.1[1] < a.0[1]
+        || a.1[2] < b.0[2]
+        || b.1[2] < a.0[2]
+}
+
+#[inline]
+fn aabb_diag_sq(a: &Aabb3) -> f64 {
+    let dx = a.1[0] - a.0[0];
+    let dy = a.1[1] - a.0[1];
+    let dz = a.1[2] - a.0[2];
+    dx * dx + dy * dy + dz * dz
+}
+
+#[inline]
+fn aabb_point_dist_sq(a: &Aabb3, p: [f64; 3]) -> f64 {
+    let mut s = 0.0;
+    for k in 0..3 {
+        let d = (a.0[k] - p[k]).max(0.0).max(p[k] - a.1[k]);
+        s += d * d;
+    }
+    s
+}
+
+#[inline]
+fn slab_separates_aabb(slab: FaceSlab, other: &Aabb3) -> bool {
+    let n = slab.normal;
+    let c = [
+        0.5 * (other.0[0] + other.1[0]),
+        0.5 * (other.0[1] + other.1[1]),
+        0.5 * (other.0[2] + other.1[2]),
+    ];
+    let e = [
+        0.5 * (other.1[0] - other.0[0]),
+        0.5 * (other.1[1] - other.0[1]),
+        0.5 * (other.1[2] - other.0[2]),
+    ];
+    let center_d = c[0] * n[0] + c[1] * n[1] + c[2] * n[2];
+    let radius = e[0] * n[0].abs() + e[1] * n[1].abs() + e[2] * n[2].abs();
+    let other_scale = (0..3).fold(0.0_f64, |m, k| {
+        m.max(other.0[k].abs()).max(other.1[k].abs())
+    });
+    let tol = 1.0e-9 * (1.0 + slab.scale.max(other_scale));
+    (center_d + radius) < slab.min_d - tol || (center_d - radius) > slab.max_d + tol
+}
+
+#[inline]
+fn slab_separates_points(slab: FaceSlab, other_pts: &[[f64; 3]]) -> bool {
+    if other_pts.is_empty() {
+        return false;
+    }
+    let n = slab.normal;
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let mut other_scale = 0.0_f64;
+    for p in other_pts {
+        let d = p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+        lo = lo.min(d);
+        hi = hi.max(d);
+        other_scale = other_scale.max(p[0].abs()).max(p[1].abs()).max(p[2].abs());
+    }
+    let tol = 1.0e-9 * (1.0 + slab.scale.max(other_scale));
+    hi < slab.min_d - tol || lo > slab.max_d + tol
+}
+
+#[inline]
+fn ranges_overlap(a: (f64, f64), b: (f64, f64)) -> bool {
+    let (a0, a1) = (a.0.min(a.1), a.0.max(a.1));
+    let (b0, b1) = (b.0.min(b.1), b.0.max(b.1));
+    a0 <= b1 && b0 <= a1
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BvhQueueEntry {
+    dist_sq: f64,
+    node_idx: usize,
+}
+
+impl PartialEq for BvhQueueEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.dist_sq.to_bits() == other.dist_sq.to_bits() && self.node_idx == other.node_idx
+    }
+}
+impl Eq for BvhQueueEntry {}
+
+impl PartialOrd for BvhQueueEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for BvhQueueEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .dist_sq
+            .total_cmp(&self.dist_sq)
+            .then_with(|| other.node_idx.cmp(&self.node_idx))
+    }
+}
+
+fn nearest_on_span(
+    span: &ComputationalSpan,
+    fp: &ExtractedFpSpan,
+    point: Point3,
+    xi_range: (f64, f64),
+    eta_range: (f64, f64),
+    trials: usize,
+) -> Option<((f64, f64), f64)> {
+    const DIV: usize = 6;
+    let mut best_xi = 0.5 * (xi_range.0 + xi_range.1);
+    let mut best_eta = 0.5 * (eta_range.0 + eta_range.1);
+    let mut best_d2 = f64::INFINITY;
+    for i in 0..=DIV {
+        let xi = xi_range.0 + (xi_range.1 - xi_range.0) * (i as f64 / DIV as f64);
+        for j in 0..=DIV {
+            let eta = eta_range.0 + (eta_range.1 - eta_range.0) * (j as f64 / DIV as f64);
+            let p = eval_fp_subs(fp, xi, eta);
+            let d2 = (p - point).magnitude2();
+            if d2.is_finite() && d2 < best_d2 {
+                best_d2 = d2;
+                best_xi = xi;
+                best_eta = eta;
+            }
+        }
+    }
+    if !best_d2.is_finite() {
+        return None;
+    }
+
+    let function = |param: Vector3| {
+        let (xi, eta, w) = (param.x, param.y, param.z);
+        let (s, s_xi, s_eta, s_xixi, s_xieta, s_etaeta) = if let Some(fast) = fp.fast_bezier {
+            fast.eval_ders2_local(xi, eta)
+        } else {
+            eval_general_bezier_ders2(&fp.fp_grid, xi, eta)
+        };
+        let cross = s_xi.cross(s_eta);
+        CalcOutput {
+            value: (s - point) + cross * w,
+            derivation: Matrix3::from_cols(
+                s_xi + (s_xixi.cross(s_eta) + s_xi.cross(s_xieta)) * w,
+                s_eta + (s_xieta.cross(s_eta) + s_xi.cross(s_etaeta)) * w,
+                cross,
+            ),
+        }
+    };
+    if let Ok(sol) = newton::solve(
+        function,
+        Vector3::new(best_xi, best_eta, 0.0),
+        trials.max(8),
+    ) {
+        if sol.x.is_finite() && sol.y.is_finite() {
+            let xi_c = sol.x.clamp(xi_range.0, xi_range.1);
+            let eta_c = sol.y.clamp(eta_range.0, eta_range.1);
+            let p = eval_fp_subs(fp, xi_c, eta_c);
+            let d2 = (p - point).magnitude2();
+            if d2.is_finite() && d2 < best_d2 {
+                best_d2 = d2;
+                best_xi = xi_c;
+                best_eta = eta_c;
+            }
+        }
+    }
+
+    let edge_starts = [
+        (best_xi, eta_range.0, true),
+        (best_xi, eta_range.1, true),
+        (xi_range.0, best_eta, false),
+        (xi_range.1, best_eta, false),
+    ];
+    for (s_xi, s_eta, vary_xi) in edge_starts {
+        let mut t = if vary_xi { s_xi } else { s_eta };
+        let (lo, hi) = if vary_xi { xi_range } else { eta_range };
+        for _ in 0..8 {
+            let (xi, eta) = if vary_xi { (t, s_eta) } else { (s_xi, t) };
+            let (s, s_xi_v, s_eta_v, s_xixi, _, s_etaeta) = if let Some(fast) = fp.fast_bezier {
+                fast.eval_ders2_local(xi, eta)
+            } else {
+                eval_general_bezier_ders2(&fp.fp_grid, xi, eta)
+            };
+            let (d1, d2_v) = if vary_xi {
+                (s_xi_v, s_xixi)
+            } else {
+                (s_eta_v, s_etaeta)
+            };
+            let diff = s - point;
+            let g = diff.dot(d1);
+            let h = d1.dot(d1) + diff.dot(d2_v);
+            if !(h > 1.0e-15 && h.is_finite() && g.is_finite()) {
+                break;
+            }
+            let next_t = (t - g / h).clamp(lo, hi);
+            if (next_t - t).abs() <= 1.0e-13 {
+                t = next_t;
+                break;
+            }
+            t = next_t;
+        }
+        let (xi, eta) = if vary_xi { (t, s_eta) } else { (s_xi, t) };
+        let p = eval_fp_subs(fp, xi, eta);
+        let d2 = (p - point).magnitude2();
+        if d2.is_finite() && d2 < best_d2 {
+            best_d2 = d2;
+            best_xi = xi;
+            best_eta = eta;
+        }
+    }
+
+    Some((span.to_global(best_xi, best_eta), best_d2))
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+mod tests {
+    use super::*;
+    use truck_geometry::prelude::{
+        BSplineCurve, BSplineSurface, KnotVec, ParametricSurface, ParametricSurface3D,
+    };
+
+    fn net_from_nurbs(nurbs: &NurbsSurface<Vector4>) -> RationalNet {
+        let bsp = nurbs.non_rationalized();
+        let (du, dv) = bsp.degrees();
+        let ku = bsp.uknot_vec().as_slice().to_vec();
+        let kv = bsp.vknot_vec().as_slice().to_vec();
+        let rows = bsp.control_points();
+        let cu = rows.len();
+        let cv = rows[0].len();
+        let mut points = vec![[0.0; 3]; cu * cv];
+        let mut weights = vec![1.0; cu * cv];
+        for i in 0..cu {
+            for j in 0..cv {
+                let h = rows[i][j];
+                let idx = i + cu * j;
+                points[idx] = [h.x / h.w, h.y / h.w, h.z / h.w];
+                weights[idx] = h.w;
+            }
+        }
+        let (u0, u1) = (*ku.first().unwrap(), *ku.last().unwrap());
+        let (v0, v1) = (*kv.first().unwrap(), *kv.last().unwrap());
+        let loop_uv = vec![
+            [u0.clamp(0.0, 1.0), v0.clamp(0.0, 1.0)],
+            [u1.clamp(0.0, 1.0), v0.clamp(0.0, 1.0)],
+            [u1.clamp(0.0, 1.0), v1.clamp(0.0, 1.0)],
+            [u0.clamp(0.0, 1.0), v1.clamp(0.0, 1.0)],
+        ];
+        RationalNet::from_parts(du, dv, ku, kv, points, weights, loop_uv).unwrap()
+    }
+
+    fn refine_nurbs_knots(
+        nurbs: &NurbsSurface<Vector4>,
+        extra_u: &[f64],
+        extra_v: &[f64],
+    ) -> NurbsSurface<Vector4> {
+        let mut bsp = nurbs.non_rationalized().clone();
+        for &u in extra_u {
+            bsp.add_uknot(u);
+        }
+        for &v in extra_v {
+            bsp.add_vknot(v);
+        }
+        NurbsSurface::new(bsp)
+    }
+
+    fn make_smooth_multispan_surface(ku: Vec<f64>, kv: Vec<f64>) -> NurbsSurface<Vector4> {
+        let du = 3usize;
+        let dv = 3usize;
+        let cu = ku.len() - du - 1;
+        let cv = kv.len() - dv - 1;
+        let mut grid = Vec::with_capacity(cu);
+        for i in 0..cu {
+            let mut row = Vec::with_capacity(cv);
+            let u = i as f64 / (cu - 1) as f64;
+            for j in 0..cv {
+                let v = j as f64 / (cv - 1) as f64;
+                let x = -1500.0 + 40.0 * u + 2.0 * (v * std::f64::consts::PI).sin();
+                let y = 320.0 + 30.0 * v + 1.5 * (u * std::f64::consts::PI).cos();
+                let z = 600.0 + 5.0 * (u * 2.0).sin() * (v * 2.0).cos() + 0.8 * u * v;
+                let w = 1.0 + 0.15 * ((i + 2 * j) as f64 / (cu + 2 * cv) as f64);
+                row.push(Vector4::new(x * w, y * w, z * w, w));
+            }
+            grid.push(row);
+        }
+        NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::from(ku), KnotVec::from(kv)),
+            grid,
+        ))
+    }
+
+    #[test]
+    fn m2_lazy_support_bvh_extracts_zero_bezier_spans_on_pruned_pairs_and_localized_queries() {
+        // 16 x 4 = 64 spans
+        let ku = KnotVec::uniform_knot(3, 16).as_slice().to_vec();
+        let kv = KnotVec::uniform_knot(3, 4).as_slice().to_vec();
+        let surf_a = make_smooth_multispan_surface(ku.clone(), kv.clone());
+        let mut bsp_b = surf_a.non_rationalized().clone();
+        for pt in bsp_b.control_points_mut() {
+            pt.z += 50.0 * pt.w; // shifted +50 mm in Z -> completely disjoint!
+        }
+        let surf_b = NurbsSurface::new(bsp_b);
+
+        let idx_a = SpanIndex::from_nurbs(CarrierId(100), &surf_a).unwrap();
+        let idx_b = SpanIndex::from_nurbs(CarrierId(101), &surf_b).unwrap();
+        assert_eq!(idx_a.span_counts(), (16, 4));
+        assert_eq!(idx_a.extracted_fp_span_count(), 0);
+        assert_eq!(idx_a.extracted_interval_span_count(), 0);
+
+        // Disjoint pair is proved disjoint at support-hull level with ZERO Bézier extraction!
+        assert!(idx_a.coupled_disjoint(&idx_b));
+        assert_eq!(idx_a.extracted_fp_span_count(), 0);
+        assert_eq!(idx_b.extracted_fp_span_count(), 0);
+        assert_eq!(idx_a.extracted_interval_span_count(), 0);
+
+        // Localized nearest_uv near corner (0.02, 0.05) touches only a small fraction of 64 spans.
+        let p = surf_a.subs(0.02, 0.05);
+        let q = p + surf_a.normal(0.02, 0.05) * 0.05;
+        let (u_got, v_got) = idx_a.nearest_uv(q, None, 24).unwrap();
+        assert!((u_got - 0.02).abs() < 1.0e-7 && (v_got - 0.05).abs() < 1.0e-7);
+        assert!(
+            idx_a.extracted_fp_span_count() < 10,
+            "localized nearest_uv extracted too many spans: {}/64",
+            idx_a.extracted_fp_span_count()
+        );
+        assert_eq!(idx_a.extracted_interval_span_count(), 0);
+    }
+
+    #[test]
+    fn m2_cross_span_jet1_encloses_values_and_derivatives_across_knot_grid_corner() {
+        let ku = vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 0.0, 0.0, 0.6, 1.0, 1.0, 1.0, 1.0];
+        let surf = make_smooth_multispan_surface(ku, kv);
+        let carrier =
+            SplineCarrier::from_net(CarrierId(102), net_from_nurbs(&surf), DeckRank::Rank0)
+                .unwrap();
+
+        // Box straddling the 4-span knot-grid corner (0.4, 0.6)!
+        let u_box = iv_pair(0.35, 0.45);
+        let v_box = iv_pair(0.55, 0.65);
+        let jet = carrier.enclose_jet1_cross_span(u_box, v_box).unwrap();
+        for &u in &[0.35, 0.39, 0.40, 0.41, 0.45] {
+            for &v in &[0.55, 0.59, 0.60, 0.61, 0.65] {
+                let p = surf.subs(u, v);
+                let su = surf.uder(u, v);
+                let sv = surf.vder(u, v);
+                for k in 0..3 {
+                    assert!(
+                        jet.value[k].contains([p.x, p.y, p.z][k]),
+                        "value[{k}] missed at ({u},{v})"
+                    );
+                    assert!(
+                        jet.du[k].contains([su.x, su.y, su.z][k]),
+                        "du[{k}] missed at ({u},{v})"
+                    );
+                    assert!(
+                        jet.dv[k].contains([sv.x, sv.y, sv.z][k]),
+                        "dv[{k}] missed at ({u},{v})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn m2_injectivity_certificates_positive_and_negative_n6() {
+        // 1. Moderately curved multi-span panel -> ProjectedContraction certified.
+        let ku = vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
+        let cu = ku.len() - 4;
+        let cv = kv.len() - 4;
+        let mut grid = Vec::new();
+        for i in 0..cu {
+            let mut row = Vec::new();
+            for j in 0..cv {
+                let u = i as f64 / (cu - 1) as f64;
+                let v = j as f64 / (cv - 1) as f64;
+                let z = 0.05 * u * u + 0.04 * v * v;
+                row.push(Vector4::new(10.0 * u, 10.0 * v, z, 1.0));
+            }
+            grid.push(row);
+        }
+        let gentle = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::from(ku), KnotVec::from(kv)),
+            grid,
+        ));
+        let c_gentle =
+            SplineCarrier::from_net(CarrierId(200), net_from_nurbs(&gentle), DeckRank::Rank0)
+                .unwrap();
+        assert!(matches!(
+            c_gentle.certify_injectivity(),
+            InjectivityCert::ProjectedContraction { q_upper, .. } if q_upper < 1.0
+        ));
+
+        // 2. Strongly flared/sheared monotone-Z multi-span loft: large u-varying
+        //    lateral shear X_v ∈ [-10, +10] defeats ProjectedContraction (q >= 1),
+        //    while exact u-invariant Z_j = 0, 5, 10 (h_v > 0) + monotone X_u > 0
+        //    certifies global injectivity via MonotoneLoft!
+        let ku_loft = KnotVec::from(vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0]);
+        let kv_z = KnotVec::from(vec![0.0, 0.0, 0.5, 1.0, 1.0]);
+        let u_vals = [0.0, 0.25, 0.75, 1.0];
+        let v_vals = [0.0, 0.5, 1.0];
+        let loft_grid: Vec<Vec<Vector4>> = u_vals
+            .iter()
+            .map(|&u| {
+                v_vals
+                    .iter()
+                    .map(|&v| {
+                        let x = 2.0 * u + 20.0 * v * (u - 0.5) + 4.0 * u;
+                        let y = 1.5 * (std::f64::consts::PI * u).sin() + 6.0 * v;
+                        let z = 10.0 * v;
+                        Vector4::new(x, y, z, 1.0)
+                    })
+                    .collect()
+            })
+            .collect();
+        let flared = NurbsSurface::new(BSplineSurface::new((ku_loft, kv_z), loft_grid));
+        let c_semi =
+            SplineCarrier::from_net(CarrierId(201), net_from_nurbs(&flared), DeckRank::Rank0)
+                .unwrap();
+        assert!(matches!(
+            c_semi.certify_injectivity(),
+            InjectivityCert::MonotoneLoft { min_slope, .. } if min_slope > 0.0
+        ));
+
+        // 3. Negative certification test N6: 270-degree cylinder wraps back on both X and Y,
+        //    so neither ProjectedContraction nor MonotoneLoft may falsely certify global injectivity.
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let ku_270 = KnotVec::from(vec![
+            0.0,
+            0.0,
+            0.0,
+            1.0 / 3.0,
+            1.0 / 3.0,
+            2.0 / 3.0,
+            2.0 / 3.0,
+            1.0,
+            1.0,
+            1.0,
+        ]);
+        let arc_270 = [
+            (5.0, 0.0, 1.0),
+            (5.0 * w, 5.0 * w, w),
+            (0.0, 5.0, 1.0),
+            (-5.0 * w, 5.0 * w, w),
+            (-5.0, 0.0, 1.0),
+            (-5.0 * w, -5.0 * w, w),
+            (0.0, -5.0, 1.0),
+        ];
+        let grid_270: Vec<Vec<Vector4>> = arc_270
+            .iter()
+            .map(|&(x, y, wt)| {
+                vec![
+                    Vector4::new(x, y, 0.0, wt),
+                    Vector4::new(x, y, 10.0 * wt, wt),
+                ]
+            })
+            .collect();
+        let cyl_270 = NurbsSurface::new(BSplineSurface::new(
+            (ku_270, KnotVec::bezier_knot(1)),
+            grid_270,
+        ));
+        let c_270 =
+            SplineCarrier::from_net(CarrierId(202), net_from_nurbs(&cyl_270), DeckRank::Rank0)
+                .unwrap();
+        assert_eq!(c_270.certify_injectivity(), InjectivityCert::Unverified);
+    }
+
+    #[test]
+    fn m2_bounded_agreement_skewed_knots_and_high_degree_rational() {
+        let ku = vec![0.0, 0.0, 0.0, 0.0, 0.0001, 0.01, 0.5, 1.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 0.0, 0.0, 0.0002, 0.7, 1.0, 1.0, 1.0, 1.0];
+        let skewed = make_smooth_multispan_surface(ku, kv);
+        let carrier =
+            SplineCarrier::from_net(CarrierId(1), net_from_nurbs(&skewed), DeckRank::Rank0)
+                .unwrap();
+        let idx = carrier.span_index().unwrap();
+        assert_eq!(idx.span_counts(), (4, 3));
+
+        for &u in &[0.0, 0.00005, 0.0001, 0.005, 0.25, 0.73, 1.0] {
+            for &v in &[0.0, 0.0001, 0.0002, 0.35, 0.85, 1.0] {
+                let p0 = skewed.subs(u, v);
+                let (p1, su1, sv1, suu1, suv1, svv1) = idx.eval_ders2(u, v);
+                let scale = 1.0 + p0.x.abs().max(p0.y.abs()).max(p0.z.abs());
+                assert!(
+                    (p0 - p1).magnitude() <= 1.0e-11 * scale,
+                    "subs mismatch at ({u},{v}): {}",
+                    (p0 - p1).magnitude()
+                );
+                let su0 = skewed.uder(u, v);
+                let sv0 = skewed.vder(u, v);
+                let d1_scale = 1.0 + su0.magnitude().max(sv0.magnitude());
+                assert!((su0 - su1).magnitude() <= 1.0e-8 * d1_scale);
+                assert!((sv0 - sv1).magnitude() <= 1.0e-8 * d1_scale);
+                if u > 0.0002 && u < 0.99 && (u - 0.01).abs() > 1e-6 && (u - 0.5).abs() > 1e-6 {
+                    let suu0 = skewed.uuder(u, v);
+                    let suv0 = skewed.uvder(u, v);
+                    let svv0 = skewed.vvder(u, v);
+                    let d2_scale =
+                        1.0 + suu0.magnitude().max(suv0.magnitude()).max(svv0.magnitude());
+                    assert!((suu0 - suu1).magnitude() <= 1.0e-6 * d2_scale);
+                    assert!((suv0 - suv1).magnitude() <= 1.0e-6 * d2_scale);
+                    assert!((svv0 - svv1).magnitude() <= 1.0e-6 * d2_scale);
+                }
+            }
+        }
+
+        // Case #16: High-degree rational NURBS (degree 5 x 4, 2 x 2 spans).
+        let ku5 = vec![
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+        ];
+        let kv4 = vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.6, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let cu = ku5.len() - 6;
+        let cv = kv4.len() - 5;
+        let mut grid = Vec::new();
+        for i in 0..cu {
+            let mut row = Vec::new();
+            for j in 0..cv {
+                let u = i as f64 / (cu - 1) as f64;
+                let v = j as f64 / (cv - 1) as f64;
+                let w = 0.8 + 0.4 * ((i + j) as f64 / (cu + cv) as f64);
+                row.push(Vector4::new(
+                    (10.0 * u) * w,
+                    (8.0 * v) * w,
+                    (2.0 * u * u - 1.5 * v * v + u * v) * w,
+                    w,
+                ));
+            }
+            grid.push(row);
+        }
+        let hi = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::from(ku5), KnotVec::from(kv4)),
+            grid,
+        ));
+        let hi_idx = SpanIndex::from_nurbs(CarrierId(2), &hi).unwrap();
+        assert_eq!(hi_idx.span_counts(), (2, 2));
+        for &(u, v) in &[(0.12, 0.23), (0.39, 0.59), (0.71, 0.82)] {
+            let p0 = hi.subs(u, v);
+            let (p1, su1, sv1, suu1, suv1, svv1) = hi_idx.eval_ders2(u, v);
+            assert!((p0 - p1).magnitude() < 1.0e-11);
+            assert!((hi.uder(u, v) - su1).magnitude() < 1.0e-10);
+            assert!((hi.vder(u, v) - sv1).magnitude() < 1.0e-10);
+            assert!((hi.uuder(u, v) - suu1).magnitude() < 1.0e-9);
+            assert!((hi.uvder(u, v) - suv1).magnitude() < 1.0e-9);
+            assert!((hi.vvder(u, v) - svv1).magnitude() < 1.0e-9);
+        }
+    }
+
+    #[test]
+    fn m2_certified_interval_enclosure_against_exact_analytical_cylinder_oracle() {
+        let r = 5.0_f64;
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let ku = KnotVec::from(vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0]);
+        let kv = KnotVec::from(vec![0.0, 0.0, 1.0, 1.0]);
+        let row_pts = [
+            (r, 0.0, 1.0),
+            (r * w, r * w, w),
+            (0.0, r, 1.0),
+            (-r * w, r * w, w),
+            (-r, 0.0, 1.0),
+        ];
+        let mut grid = Vec::new();
+        for &(x, y, wt) in &row_pts {
+            grid.push(vec![
+                Vector4::new(x, y, 0.0, wt),
+                Vector4::new(x, y, 10.0 * wt, wt),
+            ]);
+        }
+        let cyl = NurbsSurface::new(BSplineSurface::new((ku, kv), grid));
+        let refined = refine_nurbs_knots(&cyl, &[0.13, 0.25, 0.77], &[0.31]);
+        let carrier =
+            SplineCarrier::from_net(CarrierId(3), net_from_nurbs(&refined), DeckRank::Rank0)
+                .unwrap();
+        let idx = carrier.span_index().unwrap();
+
+        for iu in 0..idx.span_counts().0 {
+            for iv in 0..idx.span_counts().1 {
+                let span = idx.span(iu, iv).unwrap();
+                let xi_box = iv_pair(0.2, 0.45);
+                let eta_box = iv_pair(0.1, 0.6);
+                let jet = idx.interval_jet(iu, iv, xi_box, eta_box).unwrap();
+                let r2_iv = jet.value[0].sqr() + jet.value[1].sqr();
+                assert!(
+                    r2_iv.contains(r * r),
+                    "exact R^2=25 not in {r2_iv:?} on span ({iu},{iv})"
+                );
+                for &xi in &[0.2, 0.325, 0.45] {
+                    for &eta in &[0.1, 0.35, 0.6] {
+                        let (u, v) = span.to_global(xi, eta);
+                        let p = cyl.subs(u, v);
+                        let su = cyl.uder(u, v);
+                        let sv = cyl.vder(u, v);
+                        let suu = cyl.uuder(u, v);
+                        let suv = cyl.uvder(u, v);
+                        let svv = cyl.vvder(u, v);
+                        for k in 0..3 {
+                            assert!(jet.value[k].contains([p.x, p.y, p.z][k]));
+                            assert!(jet.du[k].contains([su.x, su.y, su.z][k]));
+                            assert!(jet.dv[k].contains([sv.x, sv.y, sv.z][k]));
+                            assert!(jet.duu[k].contains([suu.x, suu.y, suu.z][k]));
+                            assert!(jet.duv[k].contains([suv.x, suv.y, suv.z][k]));
+                            assert!(jet.dvv[k].contains([svv.x, svv.y, svv.z][k]));
+                        }
+                    }
+                }
+                let (u0, v0) = span.to_global(0.2, 0.1);
+                let (u1, v1) = span.to_global(0.45, 0.6);
+                let bx = idx.enclose_subbox((u0, u1), (v0, v1)).unwrap();
+                let mid = cyl.subs(0.5 * (u0 + u1), 0.5 * (v0 + v1));
+                assert!(bx.0[0] <= mid.x && mid.x <= bx.1[0]);
+                assert!(bx.0[1] <= mid.y && mid.y <= bx.1[1]);
+                assert!(bx.0[2] <= mid.z && mid.z <= bx.1[2]);
+            }
+        }
+    }
+
+    #[test]
+    fn m2_seam_classification_separates_multiplicity_from_creases_and_handles_c1_piecewise_d2() {
+        let ku = KnotVec::bezier_knot(3);
+        let kv = KnotVec::bezier_knot(1);
+        let pts = vec![
+            vec![
+                Vector4::new(0.0, 0.0, 0.0, 1.0),
+                Vector4::new(0.0, 0.0, 5.0, 1.0),
+            ],
+            vec![
+                Vector4::new(1.0, 2.0, 0.0, 1.0),
+                Vector4::new(1.0, 2.0, 5.0, 1.0),
+            ],
+            vec![
+                Vector4::new(2.0, 2.0, 0.0, 1.0),
+                Vector4::new(2.0, 2.0, 5.0, 1.0),
+            ],
+            vec![
+                Vector4::new(3.0, 0.0, 0.0, 1.0),
+                Vector4::new(3.0, 0.0, 5.0, 1.0),
+            ],
+        ];
+        let smooth = NurbsSurface::new(BSplineSurface::new((ku, kv), pts));
+        let multi = refine_nurbs_knots(&smooth, &[0.25, 0.5, 0.5, 0.75, 0.75, 0.75], &[]);
+        let carrier =
+            SplineCarrier::from_net(CarrierId(4), net_from_nurbs(&multi), DeckRank::Rank0).unwrap();
+        assert_eq!(carrier.u_knots, vec![0.25, 0.5, 0.75]);
+        assert_eq!(
+            carrier.u_parametric,
+            vec![
+                ParametricContinuity::BasisCk { order: 2 },
+                ParametricContinuity::BasisCk { order: 1 },
+                ParametricContinuity::BasisC0,
+            ]
+        );
+        assert_eq!(
+            carrier.u_geometric,
+            vec![
+                GeometricRegularity::SmoothG1,
+                GeometricRegularity::SmoothG1,
+                GeometricRegularity::SmoothG1,
+            ]
+        );
+        assert_eq!(
+            carrier.u_provenance,
+            vec![
+                BoundaryProvenance::VirtualComputationalSeam,
+                BoundaryProvenance::VirtualComputationalSeam,
+                BoundaryProvenance::VirtualComputationalSeam,
+            ]
+        );
+
+        // C1-only cubic spline where S_uu jumps cleanly from 0 to 8 at u = 0.5.
+        let ku_c1_full = KnotVec::from(vec![0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0]);
+        let pts_c1: Vec<Vec<Vector4>> = [
+            (0.0, 0.0),
+            (1.0 / 6.0, 0.0),
+            (1.0 / 3.0, 0.0),
+            (0.5, 0.0),
+            (2.0 / 3.0, 0.0),
+            (5.0 / 6.0, 1.0 / 3.0),
+            (1.0, 1.0),
+        ]
+        .iter()
+        .map(|&(x, z)| vec![Vector4::new(x, 0.0, z, 1.0), Vector4::new(x, 2.0, z, 1.0)])
+        .collect();
+        let surf_c1 = NurbsSurface::new(BSplineSurface::new(
+            (ku_c1_full, KnotVec::bezier_knot(1)),
+            pts_c1,
+        ));
+        let carrier_c1 =
+            SplineCarrier::from_net(CarrierId(5), net_from_nurbs(&surf_c1), DeckRank::Rank0)
+                .unwrap();
+        assert_eq!(carrier_c1.u_geometric, vec![GeometricRegularity::SmoothG1]);
+        let idx_c1 = carrier_c1.span_index().unwrap();
+        let jet_left = idx_c1
+            .interval_jet(0, 0, iv_pair(0.9, 1.0), iv_pair(0.2, 0.8))
+            .unwrap();
+        let jet_right = idx_c1
+            .interval_jet(1, 0, iv_pair(0.0, 0.1), iv_pair(0.2, 0.8))
+            .unwrap();
+        assert!(jet_left.duu[2].contains(0.0));
+        assert!(!jet_left.duu[2].contains(8.0));
+        assert!(jet_right.duu[2].contains(8.0));
+
+        // Genuine 45-degree C0 crease at u = 0.5 -> CreaseC0 + PhysicalBoundary.
+        let ku_kink = KnotVec::from(vec![0.0, 0.0, 0.5, 1.0, 1.0]);
+        let pts_kink = vec![
+            vec![
+                Vector4::new(0.0, 0.0, 0.0, 1.0),
+                Vector4::new(0.0, 2.0, 0.0, 1.0),
+            ],
+            vec![
+                Vector4::new(1.0, 0.0, 0.0, 1.0),
+                Vector4::new(1.0, 2.0, 0.0, 1.0),
+            ],
+            vec![
+                Vector4::new(2.0, 0.0, 1.0, 1.0),
+                Vector4::new(2.0, 2.0, 1.0, 1.0),
+            ],
+        ];
+        let kink = NurbsSurface::new(BSplineSurface::new(
+            (ku_kink, KnotVec::bezier_knot(1)),
+            pts_kink,
+        ));
+        let carrier_kink =
+            SplineCarrier::from_net(CarrierId(6), net_from_nurbs(&kink), DeckRank::Rank0).unwrap();
+        assert_eq!(
+            carrier_kink.u_parametric,
+            vec![ParametricContinuity::BasisC0]
+        );
+        assert_eq!(
+            carrier_kink.u_geometric,
+            vec![GeometricRegularity::CreaseC0]
+        );
+        assert_eq!(
+            carrier_kink.u_provenance,
+            vec![BoundaryProvenance::PhysicalBoundary]
+        );
+    }
+
+    #[test]
+    fn m2_case15_thin_nested_offset_shells_rejected_by_span_bvh_slab_culling() {
+        let make_arch = |radius: f64| -> NurbsSurface<Vector4> {
+            let n_u = 12usize;
+            let pts_u: Vec<Vector4> = (0..n_u)
+                .map(|i| {
+                    let theta = -0.7 + 1.4 * (i as f64 / (n_u - 1) as f64);
+                    Vector4::new(radius * theta.sin(), 0.0, radius * theta.cos(), 1.0)
+                })
+                .collect();
+            let ku = KnotVec::uniform_knot(3, n_u - 3);
+            let curve = BSplineCurve::new(ku.clone(), pts_u);
+            let ctrl: Vec<Vec<Vector4>> = curve
+                .control_points()
+                .iter()
+                .map(|p| vec![*p, Vector4::new(p.x, 40.0, p.z, 1.0)])
+                .collect();
+            NurbsSurface::new(BSplineSurface::new((ku, KnotVec::bezier_knot(1)), ctrl))
+        };
+        let outer = make_arch(100.0);
+        let inner = make_arch(99.99);
+        let idx_outer = SpanIndex::from_nurbs(CarrierId(10), &outer).unwrap();
+        let idx_inner = SpanIndex::from_nurbs(CarrierId(11), &inner).unwrap();
+        assert!(!aabb_disjoint(
+            &idx_outer.root_aabb(),
+            &idx_inner.root_aabb()
+        ));
+        assert!(
+            idx_outer.coupled_disjoint(&idx_inner),
+            "expected disjointness on 0.01 mm offset curved shells"
+        );
+        let crossing = make_arch(100.0);
+        let mut cross_bsp = crossing.non_rationalized().clone();
+        for pt in cross_bsp.control_points_mut() {
+            pt.z += 0.2 * (pt.x / 100.0);
+        }
+        let idx_cross =
+            SpanIndex::from_nurbs(CarrierId(12), &NurbsSurface::new(cross_bsp)).unwrap();
+        assert!(
+            !idx_outer.coupled_disjoint(&idx_cross),
+            "genuinely intersecting curved shells must never be culled as disjoint"
+        );
+    }
+
+    #[test]
+    fn m2_bvh_nearest_uv_finds_global_optimum_on_oscillating_multispan_surface() {
+        let ku = vec![0.0, 0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
+        let surf = make_smooth_multispan_surface(ku, kv);
+        let idx = SpanIndex::from_nurbs(CarrierId(20), &surf).unwrap();
+        for &(u_true, v_true) in &[(0.13, 0.27), (0.51, 0.62), (0.88, 0.91)] {
+            let p = surf.subs(u_true, v_true);
+            let n = surf.normal(u_true, v_true);
+            let query = p + n * 0.25;
+            let (u_got, v_got) = idx.nearest_uv(query, None, 24).unwrap();
+            assert!(
+                (u_got - u_true).abs() < 1.0e-7 && (v_got - v_true).abs() < 1.0e-7,
+                "nearest_uv mismatch: got ({u_got}, {v_got}), expected ({u_true}, {v_true})"
+            );
+        }
+    }
+
+    #[test]
+    fn m2_eval_net_and_span_patches_agree_with_nurbs_on_multispan() {
+        let ku = vec![0.0, 0.0, 0.0, 0.0, 0.3, 0.7, 1.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0];
+        let surf = make_smooth_multispan_surface(ku, kv);
+        let net = net_from_nurbs(&surf);
+        let carrier = SplineCarrier::from_net(CarrierId(30), net.clone(), DeckRank::Rank0).unwrap();
+
+        for &(u, v) in &[
+            (0.0, 0.0),
+            (0.15, 0.2),
+            (0.5, 0.6),
+            (0.92, 0.85),
+            (1.0, 1.0),
+        ] {
+            let p0 = surf.subs(u, v);
+            let p1 = crate::boolean::plane_overlay::eval_net(&net, u, v).unwrap();
+            let err =
+                ((p0.x - p1[0]).powi(2) + (p0.y - p1[1]).powi(2) + (p0.z - p1[2]).powi(2)).sqrt();
+            assert!(err < 1.0e-11, "eval_net mismatch at ({u},{v}): {err}");
+        }
+
+        let patches = carrier.span_patches().unwrap();
+        assert_eq!(patches.len(), 6);
+        for (ur, vr, patch) in patches {
+            for &(xi, eta) in &[(0.0, 0.0), (0.25, 0.75), (0.5, 0.5), (1.0, 1.0)] {
+                let u = ur.0 + xi * (ur.1 - ur.0);
+                let v = vr.0 + eta * (vr.1 - vr.0);
+                let p0 = surf.subs(u, v);
+                let p1 = patch.eval(xi, eta).unwrap();
+                let err =
+                    ((p0.x - p1[0]).powi(2) + (p0.y - p1[1]).powi(2) + (p0.z - p1[2]).powi(2))
+                        .sqrt();
+                assert!(err < 1.0e-10, "span patch mismatch at ({u},{v}): {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn m2_multispan_five_span_boehm_extraction_matches_nurbs_and_encloses() {
+        // 5 spans along u (cubic) x 4 spans along v (cubic) with non-uniform knots and
+        // non-trivial rational weights: exercises multi-insertion right-endpoint Böhm
+        // extraction where interior knots have >1 span to their right.
+        let ku = vec![
+            0.0, 0.0, 0.0, 0.0, 0.12, 0.35, 0.61, 0.84, 1.0, 1.0, 1.0, 1.0,
+        ];
+        let kv = vec![0.0, 0.0, 0.0, 0.0, 0.2, 0.55, 0.78, 1.0, 1.0, 1.0, 1.0];
+        let surf = make_smooth_multispan_surface(ku, kv);
+        let index = SpanIndex::from_nurbs(CarrierId(31), &surf).unwrap();
+        assert_eq!(index.spans().len(), 20);
+        assert_eq!(index.u_breaks().len(), 6);
+        assert_eq!(index.v_breaks().len(), 5);
+        assert_eq!(index.extracted_fp_span_count(), 0);
+        assert_eq!(index.extracted_interval_span_count(), 0);
+
+        for i in 0..=20 {
+            let u = i as f64 / 20.0;
+            for j in 0..=16 {
+                let v = j as f64 / 16.0;
+                let (p, su, sv, suu, suv, svv) = index.eval_ders2(u, v);
+                let ref_p = surf.subs(u, v);
+                let ref_su = surf.uder(u, v);
+                let ref_sv = surf.vder(u, v);
+                let ref_suu = surf.uuder(u, v);
+                let ref_suv = surf.uvder(u, v);
+                let ref_svv = surf.vvder(u, v);
+                assert!(
+                    (p - ref_p).magnitude() < 1.0e-11,
+                    "5x4 subs mismatch at ({u},{v})"
+                );
+                assert!(
+                    (su - ref_su).magnitude() < 1.0e-9,
+                    "5x4 uder mismatch at ({u},{v})"
+                );
+                assert!(
+                    (sv - ref_sv).magnitude() < 1.0e-9,
+                    "5x4 vder mismatch at ({u},{v})"
+                );
+                assert!(
+                    (suu - ref_suu).magnitude() < 1.0e-7,
+                    "5x4 uuder mismatch at ({u},{v})"
+                );
+                assert!(
+                    (suv - ref_suv).magnitude() < 1.0e-7,
+                    "5x4 uvder mismatch at ({u},{v})"
+                );
+                assert!(
+                    (svv - ref_svv).magnitude() < 1.0e-7,
+                    "5x4 vvder mismatch at ({u},{v})"
+                );
+            }
+        }
+        // Cross-span jet1 over interior spans [0.10, 0.65] x [0.18, 0.80]
+        let jet = index
+            .enclose_jet1_cross_span(iv_pair(0.10, 0.65), iv_pair(0.18, 0.80))
+            .unwrap();
+        for &u in &[0.10, 0.25, 0.35, 0.50, 0.61, 0.65] {
+            for &v in &[0.18, 0.20, 0.40, 0.55, 0.78, 0.80] {
+                let p = surf.subs(u, v);
+                let su = surf.uder(u, v);
+                let sv = surf.vder(u, v);
+                for k in 0..3 {
+                    assert!(jet.value[k].contains([p.x, p.y, p.z][k]));
+                    assert!(jet.du[k].contains([su.x, su.y, su.z][k]));
+                    assert!(jet.dv[k].contains([sv.x, sv.y, sv.z][k]));
+                }
+            }
+        }
+    }
+}
