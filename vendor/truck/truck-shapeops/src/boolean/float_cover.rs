@@ -3679,24 +3679,45 @@ fn chunked_chord_ratio_up_to(
             (start, end, b)
         })
         .collect();
-    let mut order: Vec<(f64, usize)> = Vec::with_capacity(chunks.len());
+    let mut hint_seg: usize = 0;
     let mut largest: f64 = 0.0; // H-3: initial largest ratio
     for point in candidate {
-        order.clear();
-        for (index, (_, _, b)) in chunks.iter().enumerate() {
-            let dx = (b[0] - point[0]).max(point[0] - b[1]).max(0.0);
-            let dy = (b[2] - point[1]).max(point[1] - b[3]).max(0.0);
-            order.push(((dx * dx + dy * dy).sqrt(), index));
-        }
-        order.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
         // (distance, segment index, length): the least distance, then the
         // lowest index - the scan's strict `<` keeps the first.
         let mut best: (f64, usize, f64) = (f64::INFINITY, usize::MAX, 0.0);
-        for &(bound_distance, chunk) in &order {
-            if best.1 != usize::MAX && bound_distance > best.0 + margin {
-                break;
+        // Seed `best` from the previous point's nearest segment and its
+        // immediate neighbours so the chunk scan skips distant chunks without
+        // sorting or taking square roots on them.
+        let h_lo = hint_seg.saturating_sub(1);
+        let h_hi = (hint_seg + 2).min(segments);
+        for index in h_lo..h_hi {
+            let (a, b) = (anchored[index], anchored[index + 1]);
+            let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            if length <= 0.0 {
+                continue;
             }
-            let (start, end, _) = chunks[chunk];
+            let t = (((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1]))
+                / (length * length))
+                .clamp(0.0, 1.0);
+            let dx = point[0] - a[0] - t * (b[0] - a[0]);
+            let dy = point[1] - a[1] - t * (b[1] - a[1]);
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance < best.0 || (distance == best.0 && index < best.1) {
+                best = (distance, index, length);
+            }
+        }
+        let mut limit2 = if best.1 != usize::MAX {
+            let lim = best.0 + margin;
+            lim * lim
+        } else {
+            f64::INFINITY
+        };
+        for &(start, end, b) in &chunks {
+            let dx = (b[0] - point[0]).max(point[0] - b[1]).max(0.0);
+            let dy = (b[2] - point[1]).max(point[1] - b[3]).max(0.0);
+            if best.1 != usize::MAX && dx * dx + dy * dy > limit2 {
+                continue;
+            }
             for index in start..end {
                 let (a, b) = (anchored[index], anchored[index + 1]);
                 let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
@@ -3711,8 +3732,13 @@ fn chunked_chord_ratio_up_to(
                 let distance = (dx * dx + dy * dy).sqrt();
                 if distance < best.0 || (distance == best.0 && index < best.1) {
                     best = (distance, index, length);
+                    let lim = best.0 + margin;
+                    limit2 = lim * lim;
                 }
             }
+        }
+        if best.1 != usize::MAX {
+            hint_seg = best.1;
         }
         largest = largest.max(best.0 / best.2);
         if largest > bound {
@@ -4313,7 +4339,7 @@ fn trace_face_arcs(
     // side (P2-I6 census d3_only) and the uv test cannot see it.
     let i2_on = crate::boolean::diag::on("LOOK_INCIDENCE_I2");
     let chord_on = !crate::boolean::diag::on("LOOK_NO_INCIDENCE_CHORD");
-    let incidence_i2 = (i2_on || chord_on).then(|| super::incidence::Incidence::build(leaves));
+    let incidence_i2 = (i2_on || chord_on).then(|| table.incidence.clone());
     let border_run =
         |face: (usize, u32), points: &[[f64; 2]]| -> Option<((usize, usize, usize), [f64; 2])> {
             if points.len() < 2 {
@@ -7116,28 +7142,29 @@ fn trace_face_arcs(
     // (split_own_faces places it there); elsewhere (a seed of another leaf
     // interior to this face) the reconcilers keep their job (unit test
     // u1_the_trace_owns_a_partner_seed_across_two_arcs).
-    let owned_on: BTreeSet<((usize, u32), u64)> = edge_lists
-        .edges()
-        .flat_map(|(key, points)| {
-            let faces: Vec<(usize, u32)> = table
-                .incidence
-                .edge(*key)
-                .map(|curve| {
-                    curve
-                        .sides()
-                        .iter()
-                        .map(|side| (key.leaf, side.face))
-                        // only where the table can place it (an exact region)
-                        .filter(|face| table.incidence.region(*face).is_some())
-                        .collect()
-                })
-                .unwrap_or_default();
-            points
-                .iter()
-                .flat_map(move |q| faces.clone().into_iter().map(move |face| (face, q.id)))
-        })
-        .collect();
-    let owned: BTreeSet<u64> = owned_on.iter().map(|(_, id)| *id).collect();
+    let mut owned_on: rustc_hash::FxHashSet<((usize, u32), u64)> = rustc_hash::FxHashSet::default();
+    let mut owned: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
+    let mut edge_faces_buf: Vec<(usize, u32)> = Vec::new();
+    for (key, points) in edge_lists.edges() {
+        edge_faces_buf.clear();
+        if let Some(curve) = table.incidence.edge(*key) {
+            for side in curve.sides() {
+                let face = (key.leaf, side.face);
+                if table.incidence.region(face).is_some() {
+                    edge_faces_buf.push(face);
+                }
+            }
+        }
+        if edge_faces_buf.is_empty() {
+            continue;
+        }
+        for q in points {
+            owned.insert(q.id);
+            for &face in &edge_faces_buf {
+                owned_on.insert((face, q.id));
+            }
+        }
+    }
     let coplanar = if crate::boolean::diag::on("LOOK_NO_COPLANAR_TAGS") {
         BTreeSet::new()
     } else {
@@ -7598,21 +7625,29 @@ fn drop_coincident_runs_with(
     let mut shared: Vec<usize> = Vec::new();
     let mut stamp: u32 = 0;
     for arcs in out.values_mut() {
-        // id -> the earlier arcs carrying it (each once). A cut only removes
-        // and inserts at `index`, so an arc's position never changes once it
-        // is earlier; the index grows as `index` advances. An earlier arc is
-        // a candidate when at least two positions of the later arc carry one
-        // of its ids (fewer leave no run to compare).
-        let mut carriers: std::collections::HashMap<u64, Vec<usize>> =
-            std::collections::HashMap::new();
-        let mut first_pos_maps: Vec<Option<std::collections::HashMap<u64, usize>>> =
-            Vec::with_capacity(arcs.len());
-        let admit = |carriers: &mut std::collections::HashMap<u64, Vec<usize>>,
-                     first_pos_maps: &mut Vec<Option<std::collections::HashMap<u64, usize>>>,
+        if arcs.len() < 2 {
+            continue;
+        }
+        // id -> the earlier kept arcs carrying it (each once). Processing
+        // remaining arcs from a LIFO work stack (`work`) and appending admitted
+        // arcs to `kept` preserves the exact traversal order of removing/inserting
+        // at `index` in O(1) without O(N) tail shifts.
+        let total = arcs.len();
+        let mut work: Vec<FaceArc> = std::mem::take(arcs);
+        work.reverse();
+        let mut kept: Vec<FaceArc> = Vec::with_capacity(total);
+        let mut carriers: rustc_hash::FxHashMap<u64, Vec<usize>> = rustc_hash::FxHashMap::default();
+        let mut first_pos_maps: Vec<Option<rustc_hash::FxHashMap<u64, usize>>> =
+            Vec::with_capacity(total);
+        let admit = |carriers: &mut rustc_hash::FxHashMap<u64, Vec<usize>>,
+                     first_pos_maps: &mut Vec<Option<rustc_hash::FxHashMap<u64, usize>>>,
                      arc: &FaceArc,
                      position: usize| {
             let map = if arc.ids.len() > 16 {
-                let mut m = std::collections::HashMap::with_capacity(arc.ids.len());
+                let mut m = rustc_hash::FxHashMap::with_capacity_and_hasher(
+                    arc.ids.len(),
+                    Default::default(),
+                );
                 for (pos, id) in arc.ids.iter().enumerate() {
                     m.entry(*id).or_insert(pos);
                 }
@@ -7620,11 +7655,7 @@ fn drop_coincident_runs_with(
             } else {
                 None
             };
-            if position < first_pos_maps.len() {
-                first_pos_maps[position] = map;
-            } else {
-                first_pos_maps.push(map);
-            }
+            first_pos_maps.push(map);
             for id in &arc.ids {
                 let list = carriers.entry(*id).or_default();
                 if list.last() != Some(&position) {
@@ -7632,16 +7663,17 @@ fn drop_coincident_runs_with(
                 }
             }
         };
-        if let Some(first) = arcs.first() {
-            admit(&mut carriers, &mut first_pos_maps, first, 0);
+        if let Some(first) = work.pop() {
+            admit(&mut carriers, &mut first_pos_maps, &first, 0);
+            kept.push(first);
         }
-        let mut index = 1;
-        while index < arcs.len() {
+        while let Some(b) = work.pop() {
+            let kept_len = kept.len();
             let mut replaced: Option<Vec<FaceArc>> = None;
             let mut extra: Vec<(usize, Vec<(u64, u64)>, usize)> = Vec::new();
-            if hit_stamp.len() < index {
-                hit_stamp.resize(index, 0);
-                hit_count.resize(index, 0);
+            if hit_stamp.len() < kept_len {
+                hit_stamp.resize(kept_len, 0);
+                hit_count.resize(kept_len, 0);
             }
             stamp = stamp.wrapping_add(1);
             if stamp == 0 {
@@ -7649,7 +7681,7 @@ fn drop_coincident_runs_with(
                 stamp = 1;
             }
             candidates.clear();
-            for id in &arcs[index].ids {
+            for id in &b.ids {
                 for &earlier in carriers.get(id).into_iter().flatten() {
                     if hit_stamp[earlier] != stamp {
                         hit_stamp[earlier] = stamp;
@@ -7663,14 +7695,14 @@ fn drop_coincident_runs_with(
                 }
             }
             candidates.sort_unstable();
-            let in_b_set: Option<std::collections::HashSet<u64>> =
-                if !candidates.is_empty() && arcs[index].ids.len() > 16 {
-                    Some(arcs[index].ids.iter().copied().collect())
+            let in_b_set: Option<rustc_hash::FxHashSet<u64>> =
+                if !candidates.is_empty() && b.ids.len() > 16 {
+                    Some(b.ids.iter().copied().collect())
                 } else {
                     None
                 };
             'earlier: for &earlier in &candidates {
-                let (a, b) = (&arcs[earlier], &arcs[index]);
+                let a = &kept[earlier];
                 let first_in_a_map = first_pos_maps[earlier].as_ref();
                 let pos_in_a = |id: u64| -> Option<usize> {
                     match first_in_a_map {
@@ -7711,7 +7743,7 @@ fn drop_coincident_runs_with(
                     if !(chord > 0.0) {
                         continue;
                     }
-                    let limit = if partners_coplanar(coplanar, a, b) {
+                    let limit = if partners_coplanar(coplanar, a, &b) {
                         COPLANAR_RUN_RATIO
                     } else {
                         COINCIDENT_RUN_RATIO
@@ -7760,26 +7792,26 @@ fn drop_coincident_runs_with(
                 }
             }
             for (target, pairs, leaf) in extra {
-                if let Some(kept) = arcs.get_mut(target) {
+                if let Some(kept_arc) = kept.get_mut(target) {
                     for pair in pairs {
-                        if !kept.also.contains(&(pair, leaf)) {
-                            kept.also.push((pair, leaf));
+                        if !kept_arc.also.contains(&(pair, leaf)) {
+                            kept_arc.also.push((pair, leaf));
                         }
                     }
                 }
             }
             if let Some(pieces) = replaced {
                 cut += 1;
-                arcs.remove(index);
-                for (offset, piece) in pieces.into_iter().enumerate() {
-                    arcs.insert(index + offset, piece);
+                // Push pieces in reverse so the first piece is popped next.
+                for piece in pieces.into_iter().rev() {
+                    work.push(piece);
                 }
-                // Re-examine the pieces at `index` against every earlier arc.
                 continue;
             }
-            admit(&mut carriers, &mut first_pos_maps, &arcs[index], index);
-            index += 1;
+            admit(&mut carriers, &mut first_pos_maps, &b, kept_len);
+            kept.push(b);
         }
+        *arcs = kept;
     }
     super::witness::event_by("cover", "coincident_run_cut", cut); // @witness(cover.coincident_run_cut)
 }
@@ -7801,7 +7833,7 @@ const DEGENERATE_CORNER_SNAP: f64 = 2.0e-5;
 /// (incident sides, placement unify, dangling-end snap, corner snap) changed
 /// 311 F1 members' covers by re-placing exactly those points (census auth23).
 fn with_table_points_frozen(
-    owned: &BTreeSet<((usize, u32), u64)>,
+    owned: &rustc_hash::FxHashSet<((usize, u32), u64)>,
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
     pass: impl FnOnce(&mut BTreeMap<(usize, u32), Vec<FaceArc>>),
 ) {
@@ -7846,11 +7878,11 @@ fn with_table_points_frozen(
 /// under three ids and faces 20 and 52 never pair there). Authored vertices
 /// are left to `snap_arc_points_onto_corners`.
 fn unify_coincident_shared_points(
-    owned: &BTreeSet<u64>,
+    owned: &rustc_hash::FxHashSet<u64>,
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
 ) {
     super::witness::event("ran", "unify_coincident_shared_points"); // @witness(ran.unify_coincident_shared_points)
-    let mut places: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
+    let mut places: rustc_hash::FxHashMap<u64, [f64; 3]> = rustc_hash::FxHashMap::default();
     for arcs in out.values() {
         for arc in arcs {
             for (id, model) in arc.ids.iter().zip(&arc.canonical) {
@@ -7860,7 +7892,12 @@ fn unify_coincident_shared_points(
             }
         }
     }
-    let keys: Vec<u64> = places.keys().copied().collect();
+    let mut keys: Vec<u64> = Vec::with_capacity(places.len());
+    let mut coords: Vec<[f64; 3]> = Vec::with_capacity(places.len());
+    for (&k, &p) in &places {
+        keys.push(k);
+        coords.push(p);
+    }
     let mut parent: Vec<usize> = (0..keys.len()).collect();
     // Only exactly coincident names collapse (1e-9 of scale). Two names
     // within the band but not exact are two points the table kept apart;
@@ -7876,7 +7913,7 @@ fn unify_coincident_shared_points(
     };
     let cell = if exact_mode {
         // the band cell x 1e-3 = 1e-9 x (1 + max abs x)
-        (1.0e-3 * same_point_cell(places.values())).max(1.0e-12)
+        (1.0e-3 * same_point_cell(coords.iter())).max(1.0e-12)
     } else {
         1.0e-6
     };
@@ -7884,7 +7921,6 @@ fn unify_coincident_shared_points(
     // every pair, and Cauchy-Schwarz guarantees |p.d - q.d| <= ||p - q||.
     const SWEEP_DIR: [f64; 3] = [0.8023039618207144, 0.4958511160448078, 0.3323251789861733];
     let sweep_tol = cell * (1.0 + 1.0e-9) + 1.0e-15;
-    let coords: Vec<[f64; 3]> = keys.iter().map(|k| places[k]).collect();
     let mut swept: Vec<(f64, usize)> = coords
         .iter()
         .enumerate()
@@ -7938,20 +7974,21 @@ fn unify_coincident_shared_points(
         };
         (u8::from(!owned.contains(&id)), kind, id)
     };
-    let mut representative: BTreeMap<usize, u64> = BTreeMap::new();
-    for (i, key) in keys.iter().enumerate() {
+    let mut rep_idx: Vec<usize> = vec![usize::MAX; keys.len()];
+    for (i, &key) in keys.iter().enumerate() {
         let r = census_root(&mut parent, i);
-        let entry = representative.entry(r).or_insert(*key);
-        if rank(*key) < rank(*entry) {
-            *entry = *key;
+        let cur = rep_idx[r];
+        if cur == usize::MAX || rank(key) < rank(keys[cur]) {
+            rep_idx[r] = i;
         }
     }
-    let mut rename: BTreeMap<u64, (u64, [f64; 3])> = BTreeMap::new();
-    for (i, key) in keys.iter().enumerate() {
+    let mut rename: rustc_hash::FxHashMap<u64, (u64, [f64; 3])> = rustc_hash::FxHashMap::default();
+    for (i, &key) in keys.iter().enumerate() {
         let r = census_root(&mut parent, i);
-        let rep = representative[&r];
-        if rep != *key {
-            rename.insert(*key, (rep, places[&rep]));
+        let ri = rep_idx[r];
+        let rep = keys[ri];
+        if rep != key {
+            rename.insert(key, (rep, coords[ri]));
         }
     }
     if rename.is_empty() {
@@ -8286,10 +8323,16 @@ fn unify_face_placements(
     surfaces: &BTreeMap<(usize, u32), SharedSurface>,
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
 ) {
+    enum PlaceSlot {
+        One(usize, usize, [f64; 2], [f64; 3]),
+        Many(Vec<(usize, usize, [f64; 2], [f64; 3])>),
+    }
     super::witness::event("ran", "unify_face_placements"); // @witness(ran.unify_face_placements)
     let trace = super::diag::on("LOOK_PLACEMENT_TRACE");
     let mut moved = 0u64;
     let mut unrealized = 0u64;
+    let mut places: rustc_hash::FxHashMap<u64, PlaceSlot> = rustc_hash::FxHashMap::default();
+    let mut updates: Vec<(usize, usize, [f64; 2])> = Vec::new();
     for (&face, arcs) in out.iter_mut() {
         let Some(surface) = surfaces.get(&face) else {
             continue;
@@ -8301,17 +8344,13 @@ fn unify_face_placements(
                 + (image.z - point[2]).powi(2))
             .sqrt()
         };
-        // id -> [(arc, index, uv, point)]
-        let mut places: BTreeMap<u64, Vec<(usize, usize, [f64; 2], [f64; 3])>> = BTreeMap::new();
+        // id -> [(arc, index, uv, point)]; single-occurrence ids stay inline
+        // without heap Vec allocation.
+        places.clear();
         for (a, arc) in arcs.iter().enumerate() {
             if arc.canonical.len() != arc.points.len() || arc.ids.len() != arc.points.len() {
                 continue;
             }
-            // A table spike (incidence::split_own_faces; tip id kind 2) is
-            // the table's placement of its id ON ITS EDGE: it is never moved
-            // nor counted. One id may split two edges of a sub-band sliver
-            // (chassis face 4:1195, seed 0x329 on edges e-d and f-d); one uv
-            // per id would pull the second spike off its edge into a chord.
             if arc
                 .ids
                 .iter()
@@ -8326,11 +8365,25 @@ fn unify_face_placements(
                 .zip(arc.canonical.iter())
                 .enumerate()
             {
-                places.entry(*id).or_default().push((a, k, *uv, *point));
+                match places.entry(*id) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(PlaceSlot::One(a, k, *uv, *point));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => match slot.get_mut() {
+                        PlaceSlot::One(a0, k0, uv0, p0) => {
+                            let first = (*a0, *k0, *uv0, *p0);
+                            *slot.get_mut() = PlaceSlot::Many(vec![first, (a, k, *uv, *point)]);
+                        }
+                        PlaceSlot::Many(list) => list.push((a, k, *uv, *point)),
+                    },
+                }
             }
         }
-        let mut updates: Vec<(usize, usize, [f64; 2])> = Vec::new();
-        for (id, list) in &places {
+        updates.clear();
+        for (&id, slot) in &places {
+            let PlaceSlot::Many(list) = slot else {
+                continue;
+            };
             let first = list[0].2;
             if list.iter().all(|entry| entry.2 == first) {
                 continue;
@@ -8384,7 +8437,7 @@ fn unify_face_placements(
                         updates.push((list[i].0, list[i].1, list[j].2));
                         moved += 1;
                         let (from, to, missed) = (list[i].2, list[j].2, misses[i]);
-                        super::provenance::note(*id, || {
+                        super::provenance::note(id, || {
                             format!("unify_face_placements: face {face:?} uv {from:?} -> {to:?} (missed its point by {missed:.3e})")
                         });
                     }
@@ -8392,7 +8445,7 @@ fn unify_face_placements(
                 }
             }
         }
-        for (a, k, uv) in updates {
+        for &(a, k, uv) in &updates {
             if let Some(slot) = arcs.get_mut(a).and_then(|arc| arc.points.get_mut(k)) {
                 *slot = uv;
             }
@@ -9028,12 +9081,8 @@ fn insert_arc_t_junctions_with(
     // (segment endpoint ids, parameter, id, model): copies of the hit arc
     // share point identities by index, so the segment is found by its ids.
     let mut inserts: Vec<((u64, u64), f64, u64, [f64; 3])> = Vec::new();
-    let mut insert_keys: std::collections::HashSet<((u64, u64), u64)> =
-        std::collections::HashSet::new();
-    // A border spike (arc ordinal 0x00d0_0000 and up at its tip) is an
-    // artificial segment that only splits a border; a point inserted into it
-    // turns it into a partnerless trace 1-cell (hypercar body leaf 14: seed
-    // 0x4cc, 2.2e-6 mm from the spiked 0xf5f, was inserted into its spike).
+    let mut insert_keys: rustc_hash::FxHashSet<((u64, u64), u64)> =
+        rustc_hash::FxHashSet::default();
     let is_spike_arc = |arc: &FaceArc| {
         arc.ids.last().is_some_and(|&id| {
             (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id)
@@ -9041,16 +9090,42 @@ fn insert_arc_t_junctions_with(
         })
     };
     let spikes_closed = !crate::boolean::diag::on("LOOK_TJ_INTO_SPIKES");
+    let has_coplanar = !coplanar.is_empty();
+    let mut arc_boxes: Vec<[f64; 4]> = Vec::new();
     for arcs in out.values() {
+        if arcs.len() < 2 {
+            continue;
+        }
+        arc_boxes.clear();
+        arc_boxes.reserve(arcs.len());
+        for arc in arcs {
+            let mut bb = [
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            ];
+            for p in &arc.points {
+                bb[0] = bb[0].min(p[0]);
+                bb[1] = bb[1].max(p[0]);
+                bb[2] = bb[2].min(p[1]);
+                bb[3] = bb[3].max(p[1]);
+            }
+            arc_boxes.push(bb);
+        }
         for (hit_index, hit) in arcs.iter().enumerate() {
-            if spikes_closed && is_spike_arc(hit) {
+            if hit.points.len() < 2 || (spikes_closed && is_spike_arc(hit)) {
                 continue;
             }
+            let hbb = arc_boxes[hit_index];
             for (other_index, other) in arcs.iter().enumerate() {
                 if other_index == hit_index {
                     continue;
                 }
-                for end in [0usize, other.points.len().saturating_sub(1)] {
+                let coplanar_pair = has_coplanar && partners_coplanar(coplanar, hit, other);
+                let end_last = other.points.len().saturating_sub(1);
+                let ends: &[usize] = if end_last == 0 { &[0] } else { &[0, end_last] };
+                for &end in ends {
                     let (Some(&uv), Some(&id), Some(&model)) = (
                         other.points.get(end),
                         other.ids.get(end),
@@ -9058,11 +9133,27 @@ fn insert_arc_t_junctions_with(
                     ) else {
                         continue;
                     };
+                    if !coplanar_pair
+                        && (uv[0] < hbb[0] - UV_GAP
+                            || uv[0] > hbb[1] + UV_GAP
+                            || uv[1] < hbb[2] - UV_GAP
+                            || uv[1] > hbb[3] + UV_GAP)
+                    {
+                        continue;
+                    }
                     if hit.ids.contains(&id) {
                         continue;
                     }
                     for segment in 0..hit.points.len().saturating_sub(1) {
                         let (a, b) = (hit.points[segment], hit.points[segment + 1]);
+                        if !coplanar_pair
+                            && (uv[0] < a[0].min(b[0]) - UV_GAP
+                                || uv[0] > a[0].max(b[0]) + UV_GAP
+                                || uv[1] < a[1].min(b[1]) - UV_GAP
+                                || uv[1] > a[1].max(b[1]) + UV_GAP)
+                        {
+                            continue;
+                        }
                         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                         let length2 = dx * dx + dy * dy;
                         if !(length2 > 0.0) {
@@ -9072,13 +9163,16 @@ fn insert_arc_t_junctions_with(
                         if !(t > 1.0e-6 && t < 1.0 - 1.0e-6) {
                             continue;
                         }
-                        let gap = ((uv[0] - a[0] - t * dx).powi(2)
-                            + (uv[1] - a[1] - t * dy).powi(2))
-                        .sqrt();
+                        let gx = uv[0] - a[0] - t * dx;
+                        let gy = uv[1] - a[1] - t * dy;
+                        let gap2 = gx * gx + gy * gy;
+                        if !coplanar_pair && gap2 > UV_GAP * UV_GAP {
+                            continue;
+                        }
+                        let gap = gap2.sqrt();
                         let key = (hit.ids[segment], hit.ids[segment + 1]);
                         let tagged = gap > UV_GAP
-                            && !coplanar.is_empty()
-                            && partners_coplanar(coplanar, hit, other)
+                            && coplanar_pair
                             && {
                                 let (ca, cb) = (hit.canonical[segment], hit.canonical[segment + 1]);
                                 let q = [
@@ -9129,7 +9223,7 @@ fn insert_arc_t_junctions_with(
     // ids are absent cannot match); an id an insert adds brings in the later
     // inserts that name it. Same visits, same order, same result as looping
     // over every insert for every arc.
-    let mut by_id: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    let mut by_id: rustc_hash::FxHashMap<u64, Vec<usize>> = rustc_hash::FxHashMap::default();
     for (index, ((from, to), _, _, _)) in inserts.iter().enumerate() {
         by_id.entry(*from).or_default().push(index);
         by_id.entry(*to).or_default().push(index);
@@ -10469,10 +10563,16 @@ fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
         // @witness(cover.arc_end_microstep_dropped)
     }
     let mut points: Vec<(u64, [f64; 3])> = Vec::new();
+    let mut seen_points: rustc_hash::FxHashSet<(u64, [u64; 3])> = rustc_hash::FxHashSet::default();
     for arcs in out.values() {
         for arc in arcs {
             for (id, model) in arc.ids.iter().zip(arc.canonical.iter()) {
-                if is_arc_point(*id) {
+                if is_arc_point(*id)
+                    && seen_points.insert((
+                        *id,
+                        [model[0].to_bits(), model[1].to_bits(), model[2].to_bits()],
+                    ))
+                {
                     points.push((*id, *model));
                 }
             }
@@ -10499,13 +10599,16 @@ fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     for i in 0..swept.len() {
         let (ti, idx_i) = swept[i];
-        let pi = points[idx_i].1;
+        let (id_i, pi) = points[idx_i];
         let limit = ti + sweep_tol;
         for &(tj, idx_j) in &swept[i + 1..] {
             if tj > limit {
                 break;
             }
-            let pj = points[idx_j].1;
+            let (id_j, pj) = points[idx_j];
+            if id_i == id_j {
+                continue;
+            }
             if (pi[0] - pj[0]).abs() <= GAP
                 && (pi[1] - pj[1]).abs() <= GAP
                 && (pi[2] - pj[2]).abs() <= GAP
@@ -10520,7 +10623,7 @@ fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
         }
     }
     pairs.sort_unstable();
-    let mut target: BTreeMap<u64, (u64, [f64; 3])> = BTreeMap::new();
+    let mut target: rustc_hash::FxHashMap<u64, (u64, [f64; 3])> = rustc_hash::FxHashMap::default();
     for (index, other_index) in pairs {
         let ((id, model), (other, other_model)) = (&points[index], &points[other_index]);
         {

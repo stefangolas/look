@@ -120,87 +120,15 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let any_pruned = pruned.iter().any(|&flag| flag);
 
     lap("fragment_graph");
-    let (adjacency, authored_edges, trace_edges, unpaired_cells) = if any_pruned {
-        fragment_graph_pruned(fragments, &pruned)
-    } else {
-        fragment_graph(fragments)
-    };
-    // A trace cell without a single partner but with a partner SET (the
-    // `also` mask: coincident copies against further leaves merged into it)
-    // is not partnerless: crossing it flips every leaf of the set (T3 below
-    // reads `also_flips`). Hypercar body: the end-station rim curve lies on
-    // leaves 0 and 1 (coplanar caps) and is traced on leaf 14 against both.
-    let mut also_cells: std::collections::HashSet<(u64, u64)> =
-        if crate::boolean::diag::on("LOOK_NO_PARTNER_SET_CHECK") {
-            std::collections::HashSet::new()
-        } else {
-            let mut set = std::collections::HashSet::new();
-            for (index, fragment) in fragments.fragments().iter().enumerate() {
-                if pruned[index] {
-                    continue;
-                }
-                let Some(geometry) = fragment.geometry() else {
-                    continue;
-                };
-                let also = geometry.edge_also();
-                if also.is_empty() {
-                    continue;
-                }
-                for ((a, b), mask) in geometry.edges().into_iter().zip(also.iter().copied()) {
-                    if mask != 0 {
-                        set.insert((a.min(b), a.max(b)));
-                    }
-                }
-            }
-            set
-        };
-    // Two sides of one trace cell naming different partners (two coincident
-    // traces against leaves that share a surface there, merged into one
-    // cell): crossing it crosses both, a partner set (audit 2026-11-22 #5;
-    // hypercar glazing 2:354, partners 3 and 4). `merge_partners` keeps
-    // `None` for the single partner; the set is carried as `also`.
-    let disagreeing: std::collections::HashMap<(usize, u64, u64), u128> =
-        if crate::boolean::diag::on("LOOK_NO_PARTNER_DISAGREE_SET") {
-            std::collections::HashMap::new()
-        } else {
-            // (first_partner, mask_of_seen_partners_below_128, multi_flag)
-            let mut seen: std::collections::HashMap<(usize, u64, u64), (usize, u128, bool)> =
-                std::collections::HashMap::new();
-            for (index, fragment) in fragments.fragments().iter().enumerate() {
-                if pruned[index] {
-                    continue;
-                }
-                let Some(geometry) = fragment.geometry() else {
-                    continue;
-                };
-                let owner = geometry.provenance().leaf();
-                for ((a, b), partner) in geometry
-                    .edges()
-                    .into_iter()
-                    .zip(geometry.edge_partners().iter().copied())
-                {
-                    if let Some(partner) = partner {
-                        let bit = if partner < 128 { 1u128 << partner } else { 0 };
-                        seen.entry((owner, a.min(b), a.max(b)))
-                            .and_modify(|e| {
-                                if e.0 != partner {
-                                    e.2 = true;
-                                }
-                                e.1 |= bit;
-                            })
-                            .or_insert((partner, bit, false));
-                    }
-                }
-            }
-            let mut out = std::collections::HashMap::new();
-            for (key, (_, mask, multi)) in seen {
-                if multi {
-                    also_cells.insert((key.1, key.2));
-                    out.insert(key, mask);
-                }
-            }
-            out
-        };
+    let check_partner_set = !crate::boolean::diag::on("LOOK_NO_PARTNER_SET_CHECK");
+    let check_partner_disagree = !crate::boolean::diag::on("LOOK_NO_PARTNER_DISAGREE_SET");
+    let (adjacency, authored_edges, trace_edges, unpaired_cells, also_cells, also_flips) =
+        fragment_graph_and_partner_sets(
+            fragments,
+            if any_pruned { &pruned } else { &[] },
+            check_partner_set,
+            check_partner_disagree,
+        );
     lap("partner_sets");
     let checked: Vec<Vec<GraphEdge>> = adjacency
         .iter()
@@ -428,30 +356,6 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // drop_coincident_runs / drop_duplicate_arcs), so crossing it crosses
     // every one of them (partner set).
     lap("on_surface");
-    let mut also_flips: std::collections::HashMap<(usize, u64, u64), u128> =
-        std::collections::HashMap::new();
-    for (fragment, owner) in owners.iter().enumerate() {
-        if pruned[fragment] {
-            continue;
-        }
-        let Some(geometry) = fragments.fragments()[fragment].geometry() else {
-            continue;
-        };
-        let also = geometry.edge_also();
-        if also.is_empty() {
-            continue;
-        }
-        for ((from, to), mask) in geometry.edges().into_iter().zip(also.iter().copied()) {
-            if mask != 0 {
-                *also_flips
-                    .entry((*owner, from.min(to), from.max(to)))
-                    .or_default() |= mask;
-            }
-        }
-    }
-    for (&key, &mask) in &disagreeing {
-        *also_flips.entry(key).or_default() |= mask;
-    }
     if !also_flips.is_empty() {
         crate::boolean::witness::event_by("r4", "partner_set_cells", also_flips.len() as u64);
         // @witness(r4.partner_set_cells)
@@ -1054,8 +958,8 @@ fn authored_cells_on_other_leaves(
     adjacency: &[Vec<GraphEdge>],
     leaves: &[LeafSolid],
     facets: &[FacetIndex],
-) -> std::collections::HashMap<(usize, u64, u64), Vec<usize>> {
-    let mut wanted: std::collections::HashSet<(usize, u64, u64)> = std::collections::HashSet::new();
+) -> rustc_hash::FxHashMap<(usize, u64, u64), Vec<usize>> {
+    let mut wanted: rustc_hash::FxHashSet<(usize, u64, u64)> = rustc_hash::FxHashSet::default();
     for (fragment, edges) in adjacency.iter().enumerate() {
         for &(_, kind, cell, _) in edges {
             if kind == EdgeKind::Authored {
@@ -1063,10 +967,10 @@ fn authored_cells_on_other_leaves(
             }
         }
     }
-    let mut found: std::collections::HashMap<(usize, u64, u64), Vec<usize>> =
-        std::collections::HashMap::new();
-    let mut tested: std::collections::HashSet<(usize, u64, u64)> =
-        std::collections::HashSet::with_capacity(wanted.len());
+    let mut found: rustc_hash::FxHashMap<(usize, u64, u64), Vec<usize>> =
+        rustc_hash::FxHashMap::default();
+    let mut tested: rustc_hash::FxHashSet<(usize, u64, u64)> =
+        rustc_hash::FxHashSet::with_capacity_and_hasher(wanted.len(), Default::default());
     if wanted.is_empty() {
         return found;
     }
@@ -1101,12 +1005,10 @@ fn authored_cells_on_other_leaves(
                 ];
                 // P3: the cell is on `other` when its ends and midpoint are
                 // on other's TRUE surface, inside a trim.
-                for other in surfaces.leaves_on(a, *owner, max_band, |leaf| facets[leaf].band) {
-                    if [b, mid].iter().all(|point| {
-                        super::membership::on_surface(*point, &leaves[other], facets[other].band)
-                    }) {
-                        found.entry(key).or_default().push(other);
-                    }
+                let hit = surfaces
+                    .leaves_on_segment(a, b, mid, *owner, max_band, |leaf| facets[leaf].band);
+                if !hit.is_empty() {
+                    found.insert(key, hit);
                 }
             }
         }
@@ -1300,13 +1202,28 @@ pub(crate) type GraphEdge = (usize, EdgeKind, (u64, u64), Option<usize>);
 /// Builds every leaf's fragment graph: one edge per undirected 1-cell used by
 /// exactly two fragments of that leaf, plus the authored/trace/unpaired counts.
 pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
-    fragment_graph_pruned(fragments, &[])
+    let (adjacency, authored, trace, unpaired, _, _) =
+        fragment_graph_and_partner_sets(fragments, &[], false, false);
+    (adjacency, authored, trace, unpaired)
 }
 
-fn fragment_graph_pruned(
+/// Single-pass builder for the fragment graph together with partner-set cells
+/// (`also_cells`, `also_flips`) and disagreeing-partner trace cells, avoiding
+/// repeated fragment edge allocations and redundant hash tables.
+#[allow(clippy::type_complexity)]
+fn fragment_graph_and_partner_sets(
     fragments: &Fragments,
     pruned: &[bool],
-) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
+    check_partner_set: bool,
+    check_partner_disagree: bool,
+) -> (
+    Vec<Vec<GraphEdge>>,
+    usize,
+    usize,
+    usize,
+    rustc_hash::FxHashSet<(u64, u64)>,
+    rustc_hash::FxHashMap<(usize, u64, u64), u128>,
+) {
     type UseEntry = (usize, CellSegmentSource, Option<usize>);
     enum EdgeUse {
         One(UseEntry),
@@ -1314,8 +1231,14 @@ fn fragment_graph_pruned(
         Many,
     }
     let mut adjacency: Vec<Vec<GraphEdge>> = vec![Vec::new(); fragments.len()];
-    let mut uses: std::collections::HashMap<(usize, u64, u64), EdgeUse> =
-        std::collections::HashMap::new();
+    let mut uses: rustc_hash::FxHashMap<(usize, u64, u64), EdgeUse> =
+        rustc_hash::FxHashMap::default();
+    let mut also_cells: rustc_hash::FxHashSet<(u64, u64)> = rustc_hash::FxHashSet::default();
+    let mut also_flips: rustc_hash::FxHashMap<(usize, u64, u64), u128> =
+        rustc_hash::FxHashMap::default();
+    // (first_partner, mask_of_seen_partners_below_128, multi_flag)
+    let mut seen_partners: rustc_hash::FxHashMap<(usize, u64, u64), (usize, u128, bool)> =
+        rustc_hash::FxHashMap::default();
     let mut unpaired_cells = 0usize;
     for (index, fragment) in fragments.fragments().iter().enumerate() {
         if pruned.get(index).copied().unwrap_or(false) {
@@ -1326,21 +1249,49 @@ fn fragment_graph_pruned(
             continue;
         };
         let owner = geometry.provenance().leaf();
-        for (((from, to), source), partner) in geometry
-            .edges()
-            .into_iter()
-            .zip(geometry.edge_sources().iter().copied())
-            .zip(geometry.edge_partners().iter().copied())
-        {
+        let sources = geometry.edge_sources();
+        let partners = geometry.edge_partners();
+        let also = geometry.edge_also();
+        let has_also = !also.is_empty();
+        for (edge_idx, (from, to)) in geometry.iter_edges().enumerate() {
+            let lo = from.min(to);
+            let hi = from.max(to);
+            let key = (owner, lo, hi);
+            if has_also {
+                if let Some(&mask) = also.get(edge_idx) {
+                    if mask != 0 {
+                        if check_partner_set {
+                            also_cells.insert((lo, hi));
+                        }
+                        *also_flips.entry(key).or_default() |= mask;
+                    }
+                }
+            }
+            let partner = partners.get(edge_idx).copied().flatten();
+            if check_partner_disagree {
+                if let Some(p) = partner {
+                    let bit = if p < 128 { 1u128 << p } else { 0 };
+                    seen_partners
+                        .entry(key)
+                        .and_modify(|e| {
+                            if e.0 != p {
+                                e.2 = true;
+                            }
+                            e.1 |= bit;
+                        })
+                        .or_insert((p, bit, false));
+                }
+            }
+            let Some(&source) = sources.get(edge_idx) else {
+                continue;
+            };
+            if edge_idx >= partners.len() {
+                continue;
+            }
             if from == to {
                 unpaired_cells += 1;
                 continue;
             }
-            let key = if from < to {
-                (owner, from, to)
-            } else {
-                (owner, to, from)
-            };
             let entry = (index, source, partner);
             match uses.entry(key) {
                 std::collections::hash_map::Entry::Vacant(slot) => {
@@ -1351,6 +1302,12 @@ fn fragment_graph_pruned(
                     EdgeUse::Two(_, _) | EdgeUse::Many => *slot.get_mut() = EdgeUse::Many,
                 },
             }
+        }
+    }
+    for (key, (_, mask, multi)) in seen_partners {
+        if multi {
+            also_cells.insert((key.1, key.2));
+            *also_flips.entry(key).or_default() |= mask;
         }
     }
     let mut paired: Vec<((usize, u64, u64), UseEntry, UseEntry)> = Vec::with_capacity(uses.len());
@@ -1381,7 +1338,14 @@ fn fragment_graph_pruned(
         }
         push_bidirectional(&mut adjacency, left, right, kind, (from, to), partner);
     }
-    (adjacency, authored_edges, trace_edges, unpaired_cells)
+    (
+        adjacency,
+        authored_edges,
+        trace_edges,
+        unpaired_cells,
+        also_cells,
+        also_flips,
+    )
 }
 
 /// The union of every face enclosure of one leaf: a certified enclosure of the

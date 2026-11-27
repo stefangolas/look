@@ -878,7 +878,7 @@ pub(crate) fn on_surface(p: Point, leaf: &LeafSolid, band: f64) -> bool {
 pub(crate) struct SurfaceIndex {
     regions: Vec<std::sync::Arc<LeafRegions>>,
     cell: f64,
-    cells: HashMap<[i64; 3], Vec<(u32, u32)>>,
+    cells: rustc_hash::FxHashMap<[i64; 3], Vec<(u32, u32)>>,
     /// Faces whose box spans too many cells: checked on every query.
     large: Vec<(u32, u32)>,
 }
@@ -897,7 +897,8 @@ impl SurfaceIndex {
         let extent = regions.iter().map(|r| r.extent).fold(1.0, f64::max);
         let median = sizes.get(sizes.len() / 2).copied().unwrap_or(extent);
         let cell = median.max(extent * 1.0e-4).max(1.0e-9);
-        let mut cells: HashMap<[i64; 3], Vec<(u32, u32)>> = HashMap::new();
+        let mut cells: rustc_hash::FxHashMap<[i64; 3], Vec<(u32, u32)>> =
+            rustc_hash::FxHashMap::default();
         let mut large = Vec::new();
         let key = |x: f64| (x / cell).floor() as i64;
         for (leaf, r) in regions.iter().enumerate() {
@@ -935,56 +936,146 @@ impl SurfaceIndex {
         }
     }
 
-    /// The leaves other than `exclude` with a face that `p` lies within
-    /// `band_of(leaf)` of, inside its trim: [`on_surface`] for every other
-    /// leaf at once, visiting only the faces whose box is near `p`.
-    /// `max_band` bounds every `band_of` (the discovery radius).
-    pub(crate) fn leaves_on(
+    /// Whether `p` lies within `band` of `target_leaf`'s true surface, inside
+    /// some face's trim, using the spatial grid instead of scanning all faces.
+    pub(crate) fn on_leaf(&self, target_leaf: usize, p: Point, band: f64) -> bool {
+        let Some(leaf_regions) = self.regions.get(target_leaf) else {
+            return false;
+        };
+        if !leaf_regions.near(p, band) {
+            return false;
+        }
+        let target = target_leaf as u32;
+        let test = |&(leaf, face): &(u32, u32)| -> bool {
+            if leaf != target {
+                return false;
+            }
+            let Some(Some(region)) = leaf_regions.faces.get(face as usize) else {
+                return false;
+            };
+            region.near(p, band)
+                && region
+                    .project(p)
+                    .is_some_and(|projection| projection.gap <= band && projection.in_trim)
+        };
+        if self.large.iter().any(test) {
+            return true;
+        }
+        let key = |x: f64| (x / self.cell).floor() as i64;
+        let (a, b) = (
+            [key(p[0] - band), key(p[1] - band), key(p[2] - band)],
+            [key(p[0] + band), key(p[1] + band), key(p[2] + band)],
+        );
+        if a == b {
+            return self.cells.get(&a).is_some_and(|list| list.iter().any(test));
+        }
+        for i in a[0]..=b[0] {
+            for j in a[1]..=b[1] {
+                for k in a[2]..=b[2] {
+                    if let Some(list) = self.cells.get(&[i, j, k]) {
+                        if list.iter().any(test) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// The leaves other than `exclude` on whose true surface all three points
+    /// `(a, b, mid)` lie within `band_of(leaf)`, inside a trim. Tests the face
+    /// that matched `a` first for `b` and `mid`, falling back to `on_leaf`
+    /// through the spatial grid only when the segment spans multiple faces.
+    pub(crate) fn leaves_on_segment(
         &self,
-        p: Point,
+        a: Point,
+        b: Point,
+        mid: Point,
         exclude: usize,
         max_band: f64,
         band_of: impl Fn(usize) -> f64,
     ) -> Vec<usize> {
         let key = |x: f64| (x / self.cell).floor() as i64;
-        let (a, b) = (
+        let (lo, hi) = (
             [
-                key(p[0] - max_band),
-                key(p[1] - max_band),
-                key(p[2] - max_band),
+                key(a[0] - max_band),
+                key(a[1] - max_band),
+                key(a[2] - max_band),
             ],
             [
-                key(p[0] + max_band),
-                key(p[1] + max_band),
-                key(p[2] + max_band),
+                key(a[0] + max_band),
+                key(a[1] + max_band),
+                key(a[2] + max_band),
             ],
         );
         let mut found: Vec<usize> = Vec::new();
+        let mut rejected_mask: u128 = 0;
+        let mut rejected_extra: Vec<usize> = Vec::new();
         let mut visit = |&(leaf, face): &(u32, u32)| {
             let leaf = leaf as usize;
             if leaf == exclude || found.contains(&leaf) {
                 return;
             }
-            let Some(Some(region)) = self
-                .regions
-                .get(leaf)
-                .and_then(|r| r.faces.get(face as usize))
-            else {
+            if leaf < 128 {
+                if (rejected_mask & (1u128 << leaf)) != 0 {
+                    return;
+                }
+            } else if rejected_extra.contains(&leaf) {
+                return;
+            }
+            let Some(leaf_regions) = self.regions.get(leaf) else {
                 return;
             };
             let band = band_of(leaf);
-            if region.near(p, band)
-                && region
-                    .project(p)
-                    .is_some_and(|projection| projection.gap <= band && projection.in_trim)
-            {
+            if !leaf_regions.near(b, band) || !leaf_regions.near(mid, band) {
+                if leaf < 128 {
+                    rejected_mask |= 1u128 << leaf;
+                } else {
+                    rejected_extra.push(leaf);
+                }
+                return;
+            }
+            let Some(Some(region)) = leaf_regions.faces.get(face as usize) else {
+                return;
+            };
+            if !region.near(a, band) {
+                return;
+            }
+            let on_a = region
+                .project(a)
+                .is_some_and(|projection| projection.gap <= band && projection.in_trim);
+            if !on_a {
+                return;
+            }
+            let on_face = |pt: Point| {
+                region.near(pt, band)
+                    && region
+                        .project(pt)
+                        .is_some_and(|projection| projection.gap <= band && projection.in_trim)
+            };
+            let ok_b = on_face(b) || self.on_leaf(leaf, b, band);
+            if !ok_b {
+                if leaf < 128 {
+                    rejected_mask |= 1u128 << leaf;
+                } else {
+                    rejected_extra.push(leaf);
+                }
+                return;
+            }
+            let ok_mid = on_face(mid) || self.on_leaf(leaf, mid, band);
+            if ok_mid {
                 found.push(leaf);
+            } else if leaf < 128 {
+                rejected_mask |= 1u128 << leaf;
+            } else {
+                rejected_extra.push(leaf);
             }
         };
         self.large.iter().for_each(&mut visit);
-        for i in a[0]..=b[0] {
-            for j in a[1]..=b[1] {
-                for k in a[2]..=b[2] {
+        for i in lo[0]..=hi[0] {
+            for j in lo[1]..=hi[1] {
+                for k in lo[2]..=hi[2] {
                     if let Some(list) = self.cells.get(&[i, j, k]) {
                         list.iter().for_each(&mut visit);
                     }

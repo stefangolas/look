@@ -1073,11 +1073,13 @@ pub(super) fn uv_in_polygon(polygon: &[[f64; 2]], uv: [f64; 2]) -> bool {
 /// The P1 authority: every edge curve and face region of the leaves.
 #[derive(Debug, Default)]
 pub(super) struct Incidence {
-    edges: BTreeMap<EdgeKey, EdgeCurve>,
+    edges: rustc_hash::FxHashMap<EdgeKey, usize>,
+    curves: Vec<EdgeCurve>,
     refused: BTreeMap<EdgeKey, EdgeRefusal>,
     regions: BTreeMap<(usize, u32), FaceRegion>,
     /// Faces with no exact surface or no authored loop parameters.
     unregioned: Vec<(usize, u32)>,
+    grid: std::sync::OnceLock<CurveGrid>,
 }
 
 impl Incidence {
@@ -1210,36 +1212,38 @@ impl Incidence {
                     hi_point,
                     scale,
                 );
-                out.edges.insert(
+                let curve_index = out.curves.len();
+                out.curves.push(EdgeCurve {
                     key,
-                    EdgeCurve {
-                        key,
-                        lo_point,
-                        hi_point,
-                        sides: users.iter().map(|(side, _)| *side).collect(),
-                        primary: 0,
-                        surface,
-                        straight,
-                        agreement,
-                        scale,
-                        encloser: std::sync::OnceLock::new(),
-                        boxed: std::sync::OnceLock::new(),
-                    },
-                );
+                    lo_point,
+                    hi_point,
+                    sides: users.iter().map(|(side, _)| *side).collect(),
+                    primary: 0,
+                    surface,
+                    straight,
+                    agreement,
+                    scale,
+                    encloser: std::sync::OnceLock::new(),
+                    boxed: std::sync::OnceLock::new(),
+                });
+                out.edges.insert(key, curve_index);
             }
         }
         out
     }
 
-    /// Thread-local memoized [`Incidence::build`] keyed by leaf-set content,
-    /// avoiding rebuilding the exact same incidence table across
-    /// `vertices_on_other_leaves` and `IdentityTable::build`.
+    /// Thread-local memoized [`Incidence::build`] keyed by leaf-set content
+    /// and active ROI mask id, avoiding rebuilding the exact same incidence
+    /// table across `vertices_on_other_leaves` and `IdentityTable::build`.
     pub(super) fn cached(leaves: &[LeafSolid]) -> std::sync::Arc<Self> {
         thread_local! {
-            static MEMO: std::cell::RefCell<Option<(u64, std::sync::Arc<Incidence>)>> =
+            static MEMO: std::cell::RefCell<Option<((u64, u64), std::sync::Arc<Incidence>)>> =
                 const { std::cell::RefCell::new(None) };
         }
-        let key = super::membership::leaf_set_key(leaves);
+        let key = (
+            super::membership::leaf_set_key(leaves),
+            super::roi::current_id(),
+        );
         if let Some(hit) = MEMO.with(|m| {
             m.borrow()
                 .as_ref()
@@ -1254,12 +1258,20 @@ impl Incidence {
     }
 
     pub(super) fn edge(&self, key: EdgeKey) -> Option<&EdgeCurve> {
-        self.edges.get(&key)
+        self.edges.get(&key).map(|&index| &self.curves[index])
     }
 
     /// Every built (non-refused) edge curve, in key order.
     pub(super) fn edge_curves(&self) -> impl Iterator<Item = &EdgeCurve> {
-        self.edges.values()
+        self.curves.iter()
+    }
+
+    /// The lazily constructed spatial index over this incidence table's edge
+    /// curves, built once per evaluation and shared across promotion, edge
+    /// lists, and foreign-run collection.
+    pub(super) fn curve_grid(&self, leaves: &[LeafSolid]) -> &CurveGrid {
+        self.grid
+            .get_or_init(|| CurveGrid::new(&self.curves, leaves))
     }
 
     pub(super) fn refusal(&self, key: EdgeKey) -> Option<&EdgeRefusal> {
@@ -1304,7 +1316,7 @@ impl Incidence {
             let Some(&(key, _)) = region.edges.get(i) else {
                 break;
             };
-            let Some(curve) = self.edges.get(&key) else {
+            let Some(curve) = self.edge(key) else {
                 break;
             };
             let projection = curve.project(point);
@@ -1341,7 +1353,7 @@ impl Incidence {
         if points.len() < 2 {
             return false;
         }
-        let (Some(region), Some(curve)) = (self.regions.get(&face), self.edges.get(&key)) else {
+        let (Some(region), Some(curve)) = (self.regions.get(&face), self.edge(key)) else {
             return false;
         };
         if !region.edges.iter().any(|(k, _)| *k == key) {
@@ -1374,7 +1386,7 @@ impl Incidence {
     /// inside the face's trim. A chord that only bulges outward is not on
     /// this face; one that stays on the curve is the edge itself.
     pub(super) fn chord_cuts(&self, face: (usize, u32), key: EdgeKey, points: &[[f64; 2]]) -> bool {
-        let (Some(region), Some(curve)) = (self.regions.get(&face), self.edges.get(&key)) else {
+        let (Some(region), Some(curve)) = (self.regions.get(&face), self.edge(key)) else {
             return false;
         };
         let factor = std::env::var("LOOK_INCIDENCE_CHORD_BAND")
@@ -1432,7 +1444,7 @@ impl Incidence {
             {
                 let mut ring: Vec<[f64; 2]> = Vec::new();
                 for (k, forward) in region.edges() {
-                    if let Some(c) = self.edges.get(k) {
+                    if let Some(c) = self.edge(*k) {
                         for j in 0..64 {
                             let t = j as f64 / 64.0;
                             let q = c.eval(if *forward { t } else { 1.0 - t });
@@ -1467,7 +1479,7 @@ impl Incidence {
             .edges
             .iter()
             .filter_map(|(key, _)| {
-                let curve = self.edges.get(key)?;
+                let curve = self.edge(*key)?;
                 let projection = curve.project(p);
                 (projection.gap <= band_mm).then_some((*key, projection))
             })
@@ -1488,7 +1500,7 @@ pub(super) fn shadow_census(leaves: &[LeafSolid]) -> String {
     let (mut new_better, mut old_better) = (0usize, 0usize);
     let mut worst_on_curve = 0.0f64;
     let mut examples: Vec<String> = Vec::new();
-    for curve in incidence.edges.values() {
+    for curve in incidence.edge_curves() {
         if curve.straight {
             straight += 1;
         }
@@ -1582,7 +1594,7 @@ pub(super) fn shadow_census(leaves: &[LeafSolid]) -> String {
         .count();
     format!(
         "INCIDENCE P1 edges={} straight={straight} refused_noside={} refused_e1={disagree} regions={} planes={planes} unregioned={} probes={probes} on_curve_worst={worst_on_curve:.3e} vs_side_param_worst={worst_side:.3e} vs_closest_worst={worst_closest:.3e} new_better={new_better} old_better={old_better} face_probes={face_probes} face_worst={worst_face:.3e} face_miss={face_miss} trim_miss={trim_miss} examples={examples:?}",
-        incidence.edges.len(),
+        incidence.curves.len(),
         incidence.refused.len() - disagree,
         incidence.regions.len(),
         incidence.unregioned.len(),
@@ -2025,32 +2037,30 @@ pub(super) fn edge_copy_census(
 }
 
 /// A spatial index of every built edge curve: cells of 1/64 of the model
-/// extent, each edge in every cell its padded sample box touches.
-pub(super) struct CurveGrid<'a> {
-    curves: Vec<&'a EdgeCurve>,
+/// extent, each edge in every cell its padded sample box touches. Indices
+/// refer directly into `Incidence::curves`.
+#[derive(Debug)]
+pub(super) struct CurveGrid {
     cell: f64,
-    cells: std::collections::HashMap<[i64; 3], Vec<usize>>,
+    cells: rustc_hash::FxHashMap<[i64; 3], Vec<usize>>,
     boxes: Vec<([f64; 3], [f64; 3])>,
     lo: [f64; 3],
     hi: [f64; 3],
 }
 
-impl<'a> CurveGrid<'a> {
-    pub(super) fn new(incidence: &'a Incidence, leaves: &[LeafSolid]) -> Self {
+impl CurveGrid {
+    fn new(curves: &[EdgeCurve], leaves: &[LeafSolid]) -> Self {
         let extent = super::support_audit::model_extent(leaves);
         let cell = (extent / 64.0).max(1.0e-3);
-        let curves: Vec<&EdgeCurve> = incidence.edges.values().collect();
         let n = curves.len();
         let mut grid = CurveGrid {
-            curves,
             cell,
-            cells: std::collections::HashMap::with_capacity(n * 2),
+            cells: rustc_hash::FxHashMap::with_capacity_and_hasher(n * 2, Default::default()),
             boxes: Vec::with_capacity(n),
             lo: [f64::INFINITY; 3],
             hi: [f64::NEG_INFINITY; 3],
         };
-        for index in 0..n {
-            let curve = grid.curves[index];
+        for (index, curve) in curves.iter().enumerate() {
             let bounds = curve.bounds();
             grid.boxes.push(bounds);
             for k in 0..3 {
@@ -2086,13 +2096,8 @@ impl<'a> CurveGrid<'a> {
         ]
     }
 
-    /// The curve at an index.
-    pub(super) fn curve(&self, index: usize) -> &'a EdgeCurve {
-        self.curves[index]
-    }
-
     /// Every edge `p` lies on (within the edge's band), with its parameter.
-    pub(super) fn on_edges(&self, p: [f64; 3]) -> Vec<(usize, f64)> {
+    pub(super) fn on_edges(&self, curves: &[EdgeCurve], p: [f64; 3]) -> Vec<(usize, f64)> {
         let mut found = Vec::new();
         let Some(list) = self.cells.get(&self.key(p)) else {
             return found;
@@ -2102,7 +2107,7 @@ impl<'a> CurveGrid<'a> {
             if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
                 continue;
             }
-            let curve = self.curves[index];
+            let curve = &curves[index];
             let projection = curve.project(p);
             if projection.gap <= curve.band() {
                 found.push((index, projection.t));
@@ -2115,12 +2120,17 @@ impl<'a> CurveGrid<'a> {
     /// (within the edge's band and farther than the band from both ends),
     /// without allocating a hit vector or projecting onto non-interacting/own
     /// edges.
-    pub(super) fn on_foreign_edge_interior(&self, p: [f64; 3], own_leaf: usize) -> bool {
+    pub(super) fn on_foreign_edge_interior(
+        &self,
+        curves: &[EdgeCurve],
+        p: [f64; 3],
+        own_leaf: usize,
+    ) -> bool {
         let Some(list) = self.cells.get(&self.key(p)) else {
             return false;
         };
         for &index in list {
-            let curve = self.curves[index];
+            let curve = &curves[index];
             if curve.key.leaf == own_leaf
                 || !super::interact::leaves_interact(curve.key.leaf, own_leaf)
             {
@@ -2166,7 +2176,7 @@ pub(super) fn vertices_on_other_leaves(
     };
     let incidence = Incidence::cached(leaves);
     lap("incidence");
-    let grid = CurveGrid::new(&incidence, leaves);
+    let grid = incidence.curve_grid(leaves);
     lap("grid");
     let surfaces = super::membership::surface_index(leaves);
     lap("surface_index");
@@ -2184,7 +2194,7 @@ pub(super) fn vertices_on_other_leaves(
             {
                 continue;
             }
-            let inside_foreign = grid.on_foreign_edge_interior(point, leaf);
+            let inside_foreign = grid.on_foreign_edge_interior(&incidence.curves, point, leaf);
             if inside_foreign || surfaces.on_other_surface(point, leaf, band) {
                 found.insert((leaf, vertex));
             }
@@ -3025,7 +3035,8 @@ impl EdgeLists {
                 .emit();
             previous.set(std::time::Instant::now());
         };
-        let grid = CurveGrid::new(incidence, leaves);
+        let grid = incidence.curve_grid(leaves);
+        let curves = &incidence.curves;
         let mut raw: BTreeMap<EdgeKey, Vec<(u8, EdgePoint)>> = BTreeMap::new();
         // The record's evidence per (edge, name), and the candidates the
         // certified predicate left undecided (I-6).
@@ -3045,8 +3056,8 @@ impl EdgeLists {
                     // trace arc ending at the node finds it listed on every edge there.
                     // `LOOK_NO_W5=1`: the support side only.
                     if !reconcile_off(Reconcile::W5) {
-                        for (index, t) in grid.on_edges(point) {
-                            let other = grid.curve(index);
+                        for (index, t) in grid.on_edges(curves, point) {
+                            let other = &curves[index];
                             if other.key == key
                                 || dist(point, other.lo_point) <= other.band()
                                 || dist(point, other.hi_point) <= other.band()
@@ -3157,14 +3168,14 @@ impl EdgeLists {
                 }
             })
         };
-        let mut add = |grid: &CurveGrid<'_>,
+        let mut add = |curves: &[EdgeCurve],
                        index: usize,
                        t: f64,
                        id: u64,
                        point: [f64; 3],
                        rank: u8,
                        evidence: Evidence| {
-            let curve = grid.curve(index);
+            let curve = &curves[index];
             if is_end(curve, id, point) {
                 return;
             }
@@ -3195,12 +3206,12 @@ impl EdgeLists {
                 eprintln!(
                     "SPLITTRACE seed {:?} model={point:?} on_edges={:?}",
                     seed.id,
-                    grid.on_edges(point)
+                    grid.on_edges(curves, point)
                         .iter()
-                        .map(|(i, t)| (grid.curve(*i).key, *t))
+                        .map(|(i, t)| (curves[*i].key, *t))
                         .collect::<Vec<_>>()
                 );
-                for curve in grid.curves.iter() {
+                for curve in curves.iter() {
                     let (a, b) = (curve.lo_point, curve.hi_point);
                     if dist(a, point).min(dist(b, point)) > 0.05 {
                         continue;
@@ -3223,8 +3234,8 @@ impl EdgeLists {
             // predicate puts it on that edge. Near is not incident: a root near the
             // common vertex of a fan of edges lies within the band of all of them.
             let own = EdgeKey::new(seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi);
-            for (index, t) in grid.on_edges(point) {
-                let curve = grid.curve(index);
+            for (index, t) in grid.on_edges(curves, point) {
+                let curve = &curves[index];
                 let evidence = if curve.key == own {
                     Evidence::Construction
                 } else {
@@ -3261,7 +3272,7 @@ impl EdgeLists {
                         }
                     }
                 };
-                add(&grid, index, t, id, point, RANK_SEED, evidence);
+                add(curves, index, t, id, point, RANK_SEED, evidence);
             }
         }
         lap("seeds");
@@ -3276,15 +3287,15 @@ impl EdgeLists {
                     continue;
                 }
             }
-            for (index, t) in grid.on_edges(point) {
+            for (index, t) in grid.on_edges(curves, point) {
                 // a vertex is an end of its own leaf's edges, never interior
-                if grid.curve(index).key.leaf == leaf {
+                if curves[index].key.leaf == leaf {
                     continue;
                 }
                 // A vertex of another leaf is a point of this edge only by
                 // the certified predicate (a T-junction), never because it
                 // lies within the band (a near miss stays two features).
-                let evidence = match incident_elsewhere(grid.curve(index), point) {
+                let evidence = match incident_elsewhere(&curves[index], point) {
                     Ok(evidence) => evidence,
                     Err(undecided) => {
                         unresolved += usize::from(undecided);
@@ -3292,7 +3303,7 @@ impl EdgeLists {
                         continue;
                     }
                 };
-                add(&grid, index, t, id, point, RANK_VERTEX, evidence);
+                add(curves, index, t, id, point, RANK_VERTEX, evidence);
             }
         }
         lap("vertices");
@@ -3807,14 +3818,32 @@ impl<'a> EdgeCopies<'a> {
         leaves: &[LeafSolid],
         fin: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
     ) -> Self {
-        let grid = CurveGrid::new(incidence, leaves);
-        let curves: Vec<&EdgeCurve> = grid.curves.clone();
+        Self::collect_with(incidence, leaves, fin, false)
+    }
+
+    fn collect_foreign_only(
+        incidence: &'a Incidence,
+        leaves: &[LeafSolid],
+        fin: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
+    ) -> Self {
+        Self::collect_with(incidence, leaves, fin, true)
+    }
+
+    fn collect_with(
+        incidence: &'a Incidence,
+        leaves: &[LeafSolid],
+        fin: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
+        foreign_only: bool,
+    ) -> Self {
+        let grid = incidence.curve_grid(leaves);
+        let curve_slice = &incidence.curves;
+        let curves: Vec<&EdgeCurve> = curve_slice.iter().collect();
         // Every trace arc is carried by a copy on each of its faces, so the
         // same model point is asked for again; the answer depends on the
         // point alone. Store hit lists in a flat arena keyed by bit pattern so
         // cache hits return a slice index with zero Vec clones.
         let mut arena: Vec<Vec<(usize, f64)>> = vec![Vec::new()]; // index 0 = empty
-        let mut memo: std::collections::HashMap<[u64; 3], usize> = std::collections::HashMap::new();
+        let mut memo: rustc_hash::FxHashMap<[u64; 3], usize> = rustc_hash::FxHashMap::default();
         let is_own = |index: usize, face: (usize, u32)| {
             let curve: &EdgeCurve = curves[index];
             curve.key.leaf == face.0 && curve.sides().iter().any(|side| side.face == face.1)
@@ -3826,7 +3855,7 @@ impl<'a> EdgeCopies<'a> {
         for (face, arcs) in fin {
             for (arc_index, arc) in arcs.iter().enumerate() {
                 let n = arc.ids.len().min(arc.canonical.len());
-                if n == 0 {
+                if n == 0 || (foreign_only && n < 2) {
                     continue;
                 }
                 let (mut alo, mut ahi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -3850,7 +3879,7 @@ impl<'a> EdgeCopies<'a> {
                         let slot = if let Some(&slot) = memo.get(&key) {
                             slot
                         } else {
-                            let found = grid.on_edges(p);
+                            let found = grid.on_edges(curve_slice, p);
                             let slot = if found.is_empty() {
                                 0
                             } else {
@@ -3864,18 +3893,21 @@ impl<'a> EdgeCopies<'a> {
                         hits.push(slot);
                     }
                 }
-                for k in 0..n {
-                    for &(index, t) in &arena[hits[k]] {
-                        if t > 0.0 && t < 1.0 {
-                            lists
-                                .entry(index)
-                                .or_default()
-                                .push((t, arc.canonical[k], arc.ids[k]));
-                        }
-                        if is_own(index, *face) {
-                            own.entry((index, *face))
-                                .or_default()
-                                .push(arc.canonical[k]);
+                if !foreign_only {
+                    for k in 0..n {
+                        for &(index, t) in &arena[hits[k]] {
+                            if t > 0.0 && t < 1.0 {
+                                lists.entry(index).or_default().push((
+                                    t,
+                                    arc.canonical[k],
+                                    arc.ids[k],
+                                ));
+                            }
+                            if is_own(index, *face) {
+                                own.entry((index, *face))
+                                    .or_default()
+                                    .push(arc.canonical[k]);
+                            }
                         }
                     }
                 }
@@ -3912,7 +3944,11 @@ impl<'a> EdgeCopies<'a> {
                         copies.entry(index).or_default().push(EdgeCopy {
                             face: *face,
                             span: (t0.min(t1), t0.max(t1)),
-                            carried: arc.canonical[k..=end].to_vec(),
+                            carried: if foreign_only {
+                                Vec::new()
+                            } else {
+                                arc.canonical[k..=end].to_vec()
+                            },
                             producer: producer_of(arc),
                             at: Some((arc_index, k, end)),
                         });
@@ -3920,14 +3956,16 @@ impl<'a> EdgeCopies<'a> {
                 }
             }
         }
-        for ((index, face), points) in own {
-            copies.entry(index).or_default().push(EdgeCopy {
-                face,
-                span: (0.0, 1.0),
-                carried: points,
-                producer: OWN,
-                at: None,
-            });
+        if !foreign_only {
+            for ((index, face), points) in own {
+                copies.entry(index).or_default().push(EdgeCopy {
+                    face,
+                    span: (0.0, 1.0),
+                    carried: points,
+                    producer: OWN,
+                    at: None,
+                });
+            }
         }
         EdgeCopies {
             curves,
@@ -4015,7 +4053,8 @@ pub(super) fn compare_own_copies(
     out: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
     print: usize,
 ) -> (usize, usize) {
-    let grid = CurveGrid::new(incidence, leaves);
+    let grid = incidence.curve_grid(leaves);
+    let curves = &incidence.curves;
     let shape = |id: u64| {
         super::identity_census::id_kind(id) == 2
             || (0x5000_cc00_0000_0000..0x5000_d000_0000_0000).contains(&id)
@@ -4026,9 +4065,6 @@ pub(super) fn compare_own_copies(
     // arrangement's own test). The band version (LOOK_PAIR_BY_BAND=1) also
     // counts grazes no face splits at.
     let by_band = crate::boolean::diag::on("LOOK_PAIR_BY_BAND");
-    let index_of: BTreeMap<EdgeKey, usize> = (0..grid.curves.len())
-        .map(|i| (grid.curve(i).key, i))
-        .collect();
     let mut on: BTreeMap<(usize, (usize, u32)), BTreeMap<u64, (f64, [f64; 3])>> = BTreeMap::new();
     for (face, arcs) in out {
         let region = incidence.region(*face);
@@ -4038,7 +4074,7 @@ pub(super) fn compare_own_copies(
                     continue;
                 }
                 let hits: Vec<(usize, f64)> = if by_band {
-                    grid.on_edges(*p)
+                    grid.on_edges(curves, *p)
                 } else {
                     let (Some(region), Some(uv)) = (region, arc.points.get(k)) else {
                         continue;
@@ -4057,13 +4093,13 @@ pub(super) fn compare_own_copies(
                             ) <= 1.0e-12
                         })
                         .filter_map(|(_, (key, _))| {
-                            let index = *index_of.get(key)?;
-                            Some((index, grid.curve(index).project(*p).t))
+                            let index = *incidence.edges.get(key)?;
+                            Some((index, curves[index].project(*p).t))
                         })
                         .collect()
                 };
                 for (index, t) in hits {
-                    let curve = grid.curve(index);
+                    let curve = &curves[index];
                     let own = curve.key.leaf == face.0
                         && curve.sides().iter().any(|side| side.face == face.1);
                     if !own
@@ -4084,8 +4120,7 @@ pub(super) fn compare_own_copies(
         }
     }
     let (mut checked, mut differing, mut shown) = (0usize, 0usize, 0usize);
-    for index in 0..grid.curves.len() {
-        let curve = grid.curve(index);
+    for (index, curve) in curves.iter().enumerate() {
         let faces: Vec<(usize, u32)> = curve
             .sides()
             .iter()
@@ -4391,27 +4426,45 @@ pub(super) fn check_one_place(
     out: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
     print: usize,
 ) -> usize {
+    enum PlaceSlot {
+        One([f64; 2], [f64; 3]),
+        Many(Vec<([f64; 2], [f64; 3])>),
+    }
     let (mut breaches, mut shown) = (0usize, 0usize);
+    let mut places: rustc_hash::FxHashMap<u64, PlaceSlot> = rustc_hash::FxHashMap::default();
     for (face, arcs) in out {
         let Some(region) = incidence.region(*face) else {
             continue;
         };
-        let mut places: BTreeMap<u64, Vec<([f64; 2], [f64; 3])>> = BTreeMap::new();
+        places.clear();
         for arc in arcs {
             if arc.ids.len() != arc.points.len() || arc.canonical.len() != arc.points.len() {
                 continue;
             }
             for k in 0..arc.ids.len() {
-                if super::identity_census::id_kind(arc.ids[k]) == 2 {
+                let id = arc.ids[k];
+                if super::identity_census::id_kind(id) == 2 {
                     continue;
                 }
-                places
-                    .entry(arc.ids[k])
-                    .or_default()
-                    .push((arc.points[k], arc.canonical[k]));
+                let entry = (arc.points[k], arc.canonical[k]);
+                match places.entry(id) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(PlaceSlot::One(entry.0, entry.1));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => match slot.get_mut() {
+                        PlaceSlot::One(uv0, p0) => {
+                            let first = (*uv0, *p0);
+                            *slot.get_mut() = PlaceSlot::Many(vec![first, entry]);
+                        }
+                        PlaceSlot::Many(list) => list.push(entry),
+                    },
+                }
             }
         }
-        for (id, list) in places {
+        for (&id, slot) in &places {
+            let PlaceSlot::Many(list) = slot else {
+                continue;
+            };
             let first = list[0].0;
             let spread = list
                 .iter()
@@ -4431,7 +4484,10 @@ pub(super) fn check_one_place(
             super::witness::event("cover", "one_name_two_places"); // @witness(cover.one_name_two_places)
             if shown < print {
                 shown += 1;
-                eprintln!("TWOPLACES face={face:?} id={id:#x} places={} uv_spread={spread:.3e} worst_miss={worst:.3e}", list.len());
+                eprintln!(
+                    "TWOPLACES face={face:?} id={id:#x} places={} uv_spread={spread:.3e} worst_miss={worst:.3e}",
+                    list.len()
+                );
             }
         }
     }
@@ -4447,49 +4503,58 @@ pub(super) fn check_arc_copies(
     out: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
     print: usize,
 ) -> (usize, usize) {
-    let mut copies: BTreeMap<usize, BTreeMap<(usize, u32), std::collections::BTreeSet<u64>>> =
-        BTreeMap::new();
+    let mut copies: rustc_hash::FxHashMap<usize, Vec<((usize, u32), Vec<u64>)>> =
+        rustc_hash::FxHashMap::default();
     for (face, arcs) in out {
         for arc in arcs {
             let Some((ordinal, _)) = arc.origin else {
                 continue;
             };
-            copies
-                .entry(ordinal)
-                .or_default()
-                .entry(*face)
-                .or_default()
-                .extend(
-                    arc.ids
-                        .iter()
-                        .copied()
-                        .filter(|id| super::identity_census::id_kind(*id) != 2),
-                );
+            let entry = copies.entry(ordinal).or_default();
+            let list = if let Some((_, existing)) = entry.iter_mut().find(|(f, _)| f == face) {
+                existing
+            } else {
+                entry.push((*face, Vec::with_capacity(arc.ids.len())));
+                match entry.last_mut() {
+                    Some((_, v)) => v,
+                    None => continue,
+                }
+            };
+            for &id in &arc.ids {
+                if super::identity_census::id_kind(id) != 2 {
+                    list.push(id);
+                }
+            }
         }
     }
     let (mut multi, mut differ, mut shown) = (0usize, 0usize, 0usize);
-    for (ordinal, faces) in &copies {
+    for (ordinal, mut faces) in copies {
         if faces.len() < 2 {
             continue;
         }
         multi += 1;
-        let mut sets = faces.values();
-        let Some(first) = sets.next() else {
-            continue;
-        };
-        if sets.all(|set| set == first) {
+        for (_, ids) in &mut faces {
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        let first = &faces[0].1;
+        if faces[1..].iter().all(|(_, ids)| ids == first) {
             continue;
         }
         differ += 1;
         super::witness::event("check", "i4_copies_differ"); // @witness(check.i4_copies_differ)
         if shown < print {
             shown += 1;
-            let all: std::collections::BTreeSet<u64> = faces.values().flatten().copied().collect();
+            let all: std::collections::BTreeSet<u64> = faces
+                .iter()
+                .flat_map(|(_, ids)| ids.iter().copied())
+                .collect();
             let detail: Vec<String> = faces
                 .iter()
-                .map(|(face, set)| {
+                .map(|(face, ids)| {
+                    let set: std::collections::BTreeSet<u64> = ids.iter().copied().collect();
                     let missing: Vec<String> =
-                        all.difference(set).map(|id| format!("{id:#x}")).collect();
+                        all.difference(&set).map(|id| format!("{id:#x}")).collect();
                     format!("{face:?} missing {missing:?}")
                 })
                 .collect();
@@ -4540,7 +4605,7 @@ pub(super) fn complete_foreign_runs(
         lap_clock.set(std::time::Instant::now());
     };
     {
-        let found = EdgeCopies::collect(incidence, leaves, out);
+        let found = EdgeCopies::collect_foreign_only(incidence, leaves, out);
         lap("collect");
         for (index, copies) in &found.copies {
             let curve = found.curves[*index];
@@ -4750,10 +4815,14 @@ pub(super) fn table_point_rules(
 ) -> (usize, usize) {
     super::witness::event("ran", "table_point_rules"); // @witness(ran.table_point_rules)
     let is_tip = |id: u64| super::identity_census::id_kind(id) == 2;
-    let vertex_class: std::collections::BTreeSet<u64> = vertex_ids.values().copied().collect();
+    let vertex_class: rustc_hash::FxHashSet<u64> = vertex_ids.values().copied().collect();
     // (A) vertex rule: decide the renames over all faces first
-    let mut rename: BTreeMap<u64, Option<(u64, [f64; 3])>> = BTreeMap::new();
-    let mut corner_of: BTreeMap<((usize, u32), u64), [f64; 2]> = BTreeMap::new();
+    let mut rename: rustc_hash::FxHashMap<u64, Option<(u64, [f64; 3])>> =
+        rustc_hash::FxHashMap::default();
+    let mut corner_of: rustc_hash::FxHashMap<((usize, u32), u64), [f64; 2]> =
+        rustc_hash::FxHashMap::default();
+    let mut rule_a_considered = 0u64;
+    let legacy_mode = legacy();
     for (face, arcs) in out.iter() {
         let (Some(region), Some(leaf)) = (incidence.region(*face), leaves.get(face.0)) else {
             continue;
@@ -4778,20 +4847,29 @@ pub(super) fn table_point_rules(
                 // the other arc points.
                 if is_tip(*id)
                     || vertex_class.contains(id)
-                    || (!legacy() && super::identity_census::id_kind(*id) == 0)
+                    || (!legacy_mode && super::identity_census::id_kind(*id) == 0)
                 {
                     continue;
                 }
-                super::witness::event("considered", "table_rule_a"); // @witness(considered.table_rule_a)
+                rule_a_considered += 1;
                 let band = SAME_POINT * scale_of(&[*p]);
-                let near: Vec<&(u64, [f64; 3], [f64; 2])> = corners
-                    .iter()
-                    .filter(|(_, q, _)| dist(*p, *q) <= band)
-                    .collect();
-                let decided = match near.as_slice() {
-                    [one] => Some((one.0, one.1)),
-                    [] => continue,
-                    _ => None,
+                let mut hit: Option<(u64, [f64; 3])> = None;
+                let mut multi = false;
+                for &(c_id, q, _) in &corners {
+                    if dist(*p, q) <= band {
+                        if hit.is_some() {
+                            multi = true;
+                            break;
+                        }
+                        hit = Some((c_id, q));
+                    }
+                }
+                let decided = if multi {
+                    None
+                } else if let Some(one) = hit {
+                    Some(one)
+                } else {
+                    continue;
                 };
                 match rename.get(id) {
                     None => {
@@ -4805,55 +4883,60 @@ pub(super) fn table_point_rules(
             }
         }
     }
+    if rule_a_considered > 0 {
+        super::witness::event_by("considered", "table_rule_a", rule_a_considered);
+        // @witness(considered.table_rule_a)
+    }
     let mut renamed = 0usize;
-    for (face, arcs) in out.iter_mut() {
-        for arc in arcs.iter_mut() {
-            for k in 0..arc.ids.len() {
-                let Some(Some((class, point))) = rename.get(&arc.ids[k]).copied() else {
-                    continue;
-                };
-                let old = arc.ids[k];
-                super::provenance::note(old, || {
-                    format!("table rule A: is vertex {class:#x} (on face {face:?})")
-                });
-                arc.ids[k] = class;
-                if let Some(c) = arc.canonical.get_mut(k) {
-                    *c = point;
-                }
-                if let Some(slot) = arc.points.get_mut(k) {
-                    if let Some(uv) = corner_of.get(&(*face, class)) {
-                        *slot = *uv;
-                    } else if let Some(uv) = incidence.place_uv(*face, *slot, point) {
-                        // A face without the corner (the vertex lies on
-                        // its side or interior) re-projects the uv.
-                        *slot = uv;
+    {
+        for (face, arcs) in out.iter_mut() {
+            for arc in arcs.iter_mut() {
+                for k in 0..arc.ids.len() {
+                    let Some(Some((class, point))) = rename.get(&arc.ids[k]).copied() else {
+                        continue;
+                    };
+                    let old = arc.ids[k];
+                    super::provenance::note(old, || {
+                        format!("table rule A: is vertex {class:#x} (on face {face:?})")
+                    });
+                    arc.ids[k] = class;
+                    if let Some(c) = arc.canonical.get_mut(k) {
+                        *c = point;
                     }
-                }
-                renamed += 1;
-            }
-            // a rename can make neighbours one point
-            let mut k = 1;
-            while k < arc.ids.len() {
-                if arc.ids[k] == arc.ids[k - 1] && arc.ids.len() > 2 {
-                    arc.ids.remove(k);
-                    arc.points.remove(k);
-                    if k < arc.canonical.len() {
-                        arc.canonical.remove(k);
+                    if let Some(slot) = arc.points.get_mut(k) {
+                        if let Some(uv) = corner_of.get(&(*face, class)) {
+                            *slot = *uv;
+                        } else if let Some(uv) = incidence.place_uv(*face, *slot, point) {
+                            // A face without the corner (the vertex lies on
+                            // its side or interior) re-projects the uv.
+                            *slot = uv;
+                        }
                     }
-                } else {
-                    k += 1;
+                    renamed += 1;
+                }
+                // a rename can make neighbours one point
+                let mut k = 1;
+                while k < arc.ids.len() {
+                    if arc.ids[k] == arc.ids[k - 1] && arc.ids.len() > 2 {
+                        arc.ids.remove(k);
+                        arc.points.remove(k);
+                        if k < arc.canonical.len() {
+                            arc.canonical.remove(k);
+                        }
+                    } else {
+                        k += 1;
+                    }
                 }
             }
         }
     }
     // (B) edge rule: arc ends on an own edge join its list
     let prefilter = !reconcile_off(Reconcile::W8);
-    let mut boxes: BTreeMap<EdgeKey, ([f64; 3], [f64; 3])> = BTreeMap::new();
-    let listed: std::collections::BTreeSet<u64> = lists
-        .edges()
-        .flat_map(|(_, points)| points.iter().map(|q| q.id))
-        .collect();
+    let mut boxes: rustc_hash::FxHashMap<EdgeKey, ([f64; 3], [f64; 3])> =
+        rustc_hash::FxHashMap::default();
     let mut adds: Vec<(EdgeKey, EdgePoint, f64, Evidence)> = Vec::new();
+    let mut rule_b_considered = 0u64;
+    let ends_only = crate::boolean::diag::on("LOOK_RULE_B_ENDS_ONLY");
     for (face, arcs) in out.iter() {
         let Some(region) = incidence.region(*face) else {
             continue;
@@ -4876,7 +4959,6 @@ pub(super) fn table_point_rules(
         };
         let edge_grid =
             (prefilter && face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
-        let ends_only = crate::boolean::diag::on("LOOK_RULE_B_ENDS_ONLY");
         let mut picks_buf: Vec<usize> = Vec::new();
         for arc in arcs {
             if arc.ids.len() < 2 || arc.canonical.len() != arc.ids.len() {
@@ -4888,7 +4970,6 @@ pub(super) fn table_point_rules(
             while k < n {
                 let (id, p) = (arc.ids[k], arc.canonical[k]);
                 let interior = k != 0 && k + 1 != n;
-                let _ = &listed;
                 if is_tip(id) || vertex_class.contains(&id) {
                     k += step;
                     continue;
@@ -4913,7 +4994,7 @@ pub(super) fn table_point_rules(
                 }
                 for &pick in &picks_buf {
                     let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
-                    super::witness::event("considered", "table_rule_b"); // @witness(considered.table_rule_b)
+                    rule_b_considered += 1;
                     let band = curve.band();
                     let projection = curve.project(p);
                     if projection.gap > band {
@@ -5013,6 +5094,10 @@ pub(super) fn table_point_rules(
                 k += step;
             }
         }
+    }
+    if rule_b_considered > 0 {
+        super::witness::event_by("considered", "table_rule_b", rule_b_considered);
+        // @witness(considered.table_rule_b)
     }
     let mut added = 0usize;
     for (key, point, band, evidence) in adds {

@@ -174,11 +174,20 @@ pub(super) fn geometric_census(
     out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
     examples: bool,
 ) -> GeometricCounts {
+    enum CopySlot {
+        One([f64; 3]),
+        Many(Vec<[f64; 3]>),
+    }
+    #[inline]
+    fn same_bits(a: [f64; 3], b: [f64; 3]) -> bool {
+        a[0].to_bits() == b[0].to_bits()
+            && a[1].to_bits() == b[1].to_bits()
+            && a[2].to_bits() == b[2].to_bits()
+    }
     let mut counts = GeometricCounts::default();
     // Per id: every canonical copy (deduplicated by bits) and one
-    // representative point.
-    let mut copies: BTreeMap<u64, Vec<[f64; 3]>> = BTreeMap::new();
-    let mut trims: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
+    // representative point. Most ids have one unique point, avoiding per-id Vecs.
+    let mut copies: rustc_hash::FxHashMap<u64, CopySlot> = rustc_hash::FxHashMap::default();
     let mut printed = [0usize; 4];
     type Worst = (
         f64,
@@ -189,25 +198,30 @@ pub(super) fn geometric_census(
     );
     let mut g2_worst: Vec<Worst> = Vec::new();
     for (face, arcs) in out {
-        let trim = trims
-            .entry(*face)
-            .or_insert_with(|| {
-                leaves
-                    .get(face.0)
-                    .and_then(|leaf| face_trim(leaf, FaceRef::new(face.0, face.1)))
-                    .map(|trim| trim.polygon)
-            })
-            .clone();
+        let trim: Option<Vec<[f64; 2]>> = leaves
+            .get(face.0)
+            .and_then(|leaf| face_trim(leaf, FaceRef::new(face.0, face.1)))
+            .map(|trim| trim.polygon);
         let surface = surfaces.get(face);
         for arc in arcs {
             for ((id, uv), canonical) in arc.ids.iter().zip(&arc.points).zip(&arc.canonical) {
-                let list = copies.entry(*id).or_default();
-                if !list.iter().any(|point| {
-                    point[0].to_bits() == canonical[0].to_bits()
-                        && point[1].to_bits() == canonical[1].to_bits()
-                        && point[2].to_bits() == canonical[2].to_bits()
-                }) {
-                    list.push(*canonical);
+                match copies.entry(*id) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(CopySlot::One(*canonical));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => match slot.get_mut() {
+                        CopySlot::One(first) => {
+                            if !same_bits(*first, *canonical) {
+                                let prev = *first;
+                                *slot.get_mut() = CopySlot::Many(vec![prev, *canonical]);
+                            }
+                        }
+                        CopySlot::Many(list) => {
+                            if !list.iter().any(|point| same_bits(*point, *canonical)) {
+                                list.push(*canonical);
+                            }
+                        }
+                    },
                 }
                 // G2: the exact image of this copy against its own canonical.
                 let residual = surface.and_then(|surface| {
@@ -261,88 +275,90 @@ pub(super) fn geometric_census(
         );
     }
     counts.ids = copies.len();
-    // G1: the span of one id's copies.
-    for (id, list) in &copies {
-        let mut span = 0.0f64;
-        for (index, left) in list.iter().enumerate() {
-            for right in list.iter().skip(index + 1) {
-                span = span.max(distance(*left, *right));
+    // G1: the span of one id's copies (only needed when an id has >1 distinct point).
+    let mut reps: Vec<(u64, [f64; 3])> = Vec::with_capacity(copies.len());
+    for (&id, slot) in &copies {
+        match slot {
+            CopySlot::One(point) => {
+                reps.push((id, *point));
             }
-        }
-        counts.g1_spread_max = counts.g1_spread_max.max(span);
-        if span > COINCIDENCE_BAND {
-            counts.g1_spread_over += 1;
-            if examples && printed[0] < 8 {
-                printed[0] += 1;
-                eprintln!(
-                    "INVARIANT_G1 id={id:#x} copies={} span={span:.3e}",
-                    list.len()
-                );
-            }
-        }
-    }
-    // G4: distinct ids within the band, by a uniform grid of 10x the band
-    // (so the reported minimum gap also covers near misses).
-    let cell = 10.0 * COINCIDENCE_BAND;
-    let key = |point: [f64; 3]| -> Option<[i64; 3]> {
-        let scaled = [point[0] / cell, point[1] / cell, point[2] / cell];
-        scaled
-            .iter()
-            .all(|value| value.is_finite() && value.abs() < 9.0e15)
-            .then(|| {
-                [
-                    scaled[0].floor() as i64,
-                    scaled[1].floor() as i64,
-                    scaled[2].floor() as i64,
-                ]
-            })
-    };
-    let mut grid: BTreeMap<[i64; 3], Vec<(u64, [f64; 3])>> = BTreeMap::new();
-    for (id, list) in &copies {
-        let Some(point) = list.first().copied() else {
-            continue;
-        };
-        if let Some(cell_key) = key(point) {
-            grid.entry(cell_key).or_default().push((*id, point));
-        }
-    }
-    let mut seen: BTreeSet<(u64, u64)> = BTreeSet::new();
-    for (cell_key, members) in &grid {
-        for (id, point) in members {
-            for dx in -1..=1 {
-                for dy in -1..=1 {
-                    for dz in -1..=1 {
-                        let neighbour = [cell_key[0] + dx, cell_key[1] + dy, cell_key[2] + dz];
-                        let Some(others) = grid.get(&neighbour) else {
-                            continue;
-                        };
-                        for (other, other_point) in others {
-                            if other <= id || !seen.insert((*id, *other)) {
-                                continue;
-                            }
-                            let gap = distance(*point, *other_point);
-                            if gap <= cell {
-                                counts.g4_min_gap =
-                                    Some(counts.g4_min_gap.map_or(gap, |best| best.min(gap)));
-                            }
-                            if gap <= COINCIDENCE_BAND {
-                                counts.g4_near_pairs += 1;
-                                let kinds = (id_kind(*id), id_kind(*other));
-                                let kinds = (kinds.0.min(kinds.1), kinds.0.max(kinds.1));
-                                *counts.g4_by_kind.entry(kinds).or_default() += 1;
-                                // Spike pairs are reported in the counts only:
-                                // the examples show the undecided ones.
-                                if examples && printed[3] < 8 && kinds.1 != 2 {
-                                    printed[3] += 1;
-                                    eprintln!(
-                                        "INVARIANT_G4 ids={id:#x},{other:#x} kinds={}-{} gap={gap:.3e} at={point:?}",
-                                        KIND_NAMES[kinds.0],
-                                        KIND_NAMES[kinds.1]
-                                    );
-                                }
-                            }
-                        }
+            CopySlot::Many(list) => {
+                if let Some(&first) = list.first() {
+                    reps.push((id, first));
+                }
+                let mut span = 0.0f64;
+                for (index, left) in list.iter().enumerate() {
+                    for right in list.iter().skip(index + 1) {
+                        span = span.max(distance(*left, *right));
                     }
+                }
+                counts.g1_spread_max = counts.g1_spread_max.max(span);
+                if span > COINCIDENCE_BAND {
+                    counts.g1_spread_over += 1;
+                    if examples && printed[0] < 8 {
+                        printed[0] += 1;
+                        eprintln!(
+                            "INVARIANT_G1 id={id:#x} copies={} span={span:.3e}",
+                            list.len()
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // G4: distinct ids within 10x the band, via tilted-axis 1D sort-and-sweep.
+    // Cauchy-Schwarz guarantees |p.d - q.d| <= ||p - q|| for unit d.
+    let cell = 10.0 * COINCIDENCE_BAND;
+    const SWEEP_DIR: [f64; 3] = [0.8023039618207144, 0.4958511160448078, 0.3323251789861733];
+    let sweep_tol = cell * (1.0 + 1.0e-9) + 1.0e-15;
+    let mut swept: Vec<(f64, u64, [f64; 3])> = reps
+        .into_iter()
+        .filter(|&(_, p)| {
+            p.iter()
+                .all(|value| value.is_finite() && (value / cell).abs() < 9.0e15)
+        })
+        .map(|(id, p)| {
+            (
+                p[0] * SWEEP_DIR[0] + p[1] * SWEEP_DIR[1] + p[2] * SWEEP_DIR[2],
+                id,
+                p,
+            )
+        })
+        .collect();
+    swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    for i in 0..swept.len() {
+        let (ti, id_i, p) = swept[i];
+        let limit = ti + sweep_tol;
+        for &(tj, id_j, q) in &swept[i + 1..] {
+            if tj > limit {
+                break;
+            }
+            if (p[0] - q[0]).abs() > cell
+                || (p[1] - q[1]).abs() > cell
+                || (p[2] - q[2]).abs() > cell
+            {
+                continue;
+            }
+            let gap = distance(p, q);
+            if gap <= cell {
+                counts.g4_min_gap = Some(counts.g4_min_gap.map_or(gap, |best| best.min(gap)));
+            }
+            if gap <= COINCIDENCE_BAND {
+                counts.g4_near_pairs += 1;
+                let (id, other) = if id_i < id_j {
+                    (id_i, id_j)
+                } else {
+                    (id_j, id_i)
+                };
+                let kinds = (id_kind(id), id_kind(other));
+                let kinds = (kinds.0.min(kinds.1), kinds.0.max(kinds.1));
+                *counts.g4_by_kind.entry(kinds).or_default() += 1;
+                if examples && printed[3] < 8 && kinds.1 != 2 {
+                    printed[3] += 1;
+                    eprintln!(
+                        "INVARIANT_G4 ids={id:#x},{other:#x} kinds={}-{} gap={gap:.3e} at={p:?}",
+                        KIND_NAMES[kinds.0], KIND_NAMES[kinds.1]
+                    );
                 }
             }
         }

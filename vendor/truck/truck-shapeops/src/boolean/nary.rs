@@ -1930,24 +1930,25 @@ impl FragmentGeometry {
         self
     }
 
+    /// Zero-allocation iterator over the directed 1-cell half-edges `(from, to)`
+    /// in loop order (identical sequence to [`Self::edges`]).
+    pub(crate) fn iter_edges(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let ids = &self.ids;
+        self.loops.iter().flat_map(move |loop_| {
+            let n = loop_.len();
+            (0..n).filter_map(move |k| {
+                let (&ia, &ib) = (loop_.get(k)?, loop_.get((k + 1) % n)?);
+                let (&ida, &idb) = (ids.get(ia)?, ids.get(ib)?);
+                Some((ida, idb))
+            })
+        })
+    }
+
     /// The 1-cell adjacency: one directed half-edge `(from, to)` per boundary
     /// edge, in loop order. Each undirected 1-cell must be used exactly twice,
     /// once in each direction, across neighbouring fragments of one leaf.
     pub fn edges(&self) -> Vec<(u64, u64)> {
-        let mut edges = Vec::new();
-        for loop_ in &self.loops {
-            let n = loop_.len();
-            for k in 0..n {
-                let (Some(&ia), Some(&ib)) = (loop_.get(k), loop_.get((k + 1) % n)) else {
-                    continue;
-                };
-                let (Some(&ida), Some(&idb)) = (self.ids.get(ia), self.ids.get(ib)) else {
-                    continue;
-                };
-                edges.push((ida, idb));
-            }
-        }
-        edges
+        self.iter_edges().collect()
     }
 }
 
