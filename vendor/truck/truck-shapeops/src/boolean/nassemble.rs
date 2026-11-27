@@ -962,6 +962,11 @@ pub fn realized_to_leaf_solid(
         if loop_.len() != 4 && net.is_none() {
             return None;
         }
+        let carriers = if net.as_ref().is_some_and(|n| !is_planar_net(n)) {
+            vec![super::nary::CarrierClass::Spline; loop_.len()]
+        } else {
+            carriers
+        };
         faces_with_nets.push((loop_.to_vec(), carriers, net));
     }
     let upgraded = LeafBoundary::from_parts_with_nets(vertices.to_vec(), faces_with_nets)?;
@@ -1104,6 +1109,81 @@ fn planar_polygon_net(vertices: &[[f64; 3]], loop_: &[usize]) -> Option<super::n
     )
 }
 
+/// Direct assembly of a single boolean-free leaf solid (`Expr::Var(0)`).
+/// Produces the exact same vertex ordering, face loops, carriers, provenance,
+/// homology gate validation, and witness hash as running R2-R6 with zero contacts.
+pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
+    let src = leaf.boundary();
+    let src_verts = src.vertices();
+    let src_faces = src.faces();
+    if src_faces.is_empty() {
+        return None;
+    }
+    let mut remap: Vec<usize> = vec![usize::MAX; src_verts.len()];
+    let mut vertices: Vec<[f64; 3]> = Vec::with_capacity(src_verts.len());
+    let mut faces: Vec<(Vec<usize>, Vec<super::nary::CarrierClass>)> =
+        Vec::with_capacity(src_faces.len());
+    let mut provenance: Vec<FaceProvenance> = Vec::with_capacity(src_faces.len());
+
+    for (src_face_idx, face) in src_faces.iter().enumerate() {
+        let loop_ = face.loop_();
+        let mut mapped: Vec<usize> = Vec::with_capacity(loop_.len());
+        for &v in loop_ {
+            let coord = *src_verts.get(v)?;
+            if !coord.iter().all(|c| c.is_finite()) {
+                return None;
+            }
+            let global = if remap[v] != usize::MAX {
+                remap[v]
+            } else {
+                let g = vertices.len();
+                remap[v] = g;
+                vertices.push(coord);
+                g
+            };
+            mapped.push(global);
+        }
+        mapped.dedup();
+        while mapped.len() > 1 && mapped.first() == mapped.last() {
+            mapped.pop();
+        }
+        loop {
+            let count = mapped.len();
+            if count < 3 {
+                break;
+            }
+            let tip =
+                (0..count).find(|&i| mapped[(i + count - 1) % count] == mapped[(i + 1) % count]);
+            let Some(tip) = tip else { break };
+            let after = (tip + 1) % count;
+            let (first, second) = if tip < after {
+                (tip, after)
+            } else {
+                (after, tip)
+            };
+            mapped.remove(second);
+            mapped.remove(first);
+        }
+        if mapped.len() < 3 {
+            continue;
+        }
+        let carriers = assembled_carriers(mapped.len());
+        let result_face = u32::try_from(faces.len()).ok()?;
+        let src_face_u32 = u32::try_from(src_face_idx).ok()?;
+        faces.push((mapped, carriers));
+        provenance.push(FaceProvenance::new(result_face, 0, src_face_u32));
+    }
+    if faces.is_empty() {
+        return None;
+    }
+    let boundary = LeafBoundary::from_parts(vertices, faces)?;
+    if !homology_passes(&boundary) {
+        return None;
+    }
+    let witness = assembly_witness(&boundary, &provenance);
+    Some(Realized::from_assembly(witness, boundary, provenance))
+}
+
 /// Whether the assembled boundary clears the landed chi/homology gate.
 ///
 /// The gate consumes a `Shell`; the assembly builds the same finite complex
@@ -1119,8 +1199,11 @@ fn homology_passes(boundary: &LeafBoundary) -> bool {
         .copied()
         .map(Vertex::new)
         .collect();
-    let mut edges: std::collections::HashMap<(usize, usize), Edge<[f64; 3], ()>> =
-        std::collections::HashMap::with_capacity(boundary.faces().len() * 2);
+    let mut edges: rustc_hash::FxHashMap<(usize, usize), Edge<[f64; 3], ()>> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(
+            boundary.faces().len() * 2,
+            Default::default(),
+        );
     let mut shell: Shell<[f64; 3], (), ()> = Shell::new();
     for face in boundary.faces() {
         let loop_ = face.loop_();

@@ -684,6 +684,25 @@ fn realize_stages(
     f: &BoolFn,
     node: &NodeId,
 ) -> Result<Realized, Refusal> {
+    if leaves.len() == 1
+        && matches!(f.expr(), Expr::Var(0))
+        && !leaves[0].boundary().has_uncarried_spline()
+        && std::env::var_os("LOOK_SURVEY").is_none()
+        && std::env::var_os("LOOK_FRAGMENT_DUMP").is_none()
+        && std::env::var_os("LOOK_SIGNATURE_DUMP").is_none()
+        && std::env::var_os("LOOK_NO_SINGLE_LEAF_FAST").is_none()
+    {
+        if let Some(realized) = truck_shapeops::boolean::nassemble::realize_single_leaf(&leaves[0])
+        {
+            let _facts = stage(Stage::R7, node, || {
+                observe::facts::facts_of_realized(&realized)
+            })?;
+            let _mesh = stage(Stage::R8, node, || {
+                observe::mesh::tessellate_realized(&realized)
+            })?;
+            return Ok(realized);
+        }
+    }
     let contacts = stage(Stage::R2, node, || {
         truck_shapeops::boolean::nary::nary_contact(&leaves)
     })?;
@@ -1089,6 +1108,17 @@ pub fn check_normalized(out: &Csg, input: &TreeNode) -> ClaimVerdict<(), Violati
             kind: RefusalKind::ClaimRefuted,
             detail: "R0 left an Op over an Op child; the normalized form must be flat".to_string(),
         });
+    }
+    if let (Csg::Compound { members, .. }, TreeNode::Group { group, .. }) = (out, input) {
+        if members.len() == group.len() {
+            for (member, child) in members.iter().zip(group.iter()) {
+                let verdict = check_normalized(member, child);
+                if !matches!(verdict, ClaimVerdict::Proven(())) {
+                    return verdict;
+                }
+            }
+            return ClaimVerdict::Proven(());
+        }
     }
     for point in sample_points(input) {
         let normalized = csg::eval(out, point);

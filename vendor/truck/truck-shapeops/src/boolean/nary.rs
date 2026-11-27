@@ -39,7 +39,6 @@
 //! a caller cannot forge a closed, consistently oriented leaf from raw geometry
 //! (see RZ-29's RESULT for the recorded cross-crate privacy finding).
 
-use std::collections::HashMap;
 use std::fmt;
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
@@ -357,6 +356,43 @@ impl LeafFace {
     }
 }
 
+/// A tight oriented slab enclosing a face whose geometry is exact-enclosed
+/// (planar polygon or positive-weight rational net). Every point of the face
+/// lies in `[min_d, max_d]` along unit `normal`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FaceSlab {
+    pub(crate) normal: [f64; 3],
+    pub(crate) min_d: f64,
+    pub(crate) max_d: f64,
+    pub(crate) scale: f64,
+}
+
+/// Purely derived, lazily populated caches on an immutable [`LeafBoundary`].
+/// Transparent to equality so two boundaries with identical geometry compare equal.
+#[derive(Clone, Default)]
+struct BoundaryCache {
+    has_spline: bool,
+    has_uncarried_spline: bool,
+    analytic: std::sync::Arc<
+        std::sync::OnceLock<Result<carrier_analytic::LeafModel, carrier_analytic::AnalyticErr>>,
+    >,
+    slabs: std::sync::Arc<std::sync::OnceLock<Vec<Option<FaceSlab>>>>,
+}
+
+impl fmt::Debug for BoundaryCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BoundaryCache")
+            .field("has_spline", &self.has_spline)
+            .finish()
+    }
+}
+
+impl PartialEq for BoundaryCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// The certified boundary geometry of one built leaf (R1's authored `K`,
 /// carried across the crate seam by value). The vertices and authored face
 /// loops are what R2's broadphase and R3's split consume; the digest on
@@ -375,6 +411,7 @@ pub struct LeafBoundary {
     /// rational control net nor an exact all-Line loop), so an undecidable
     /// enclosure is never silent.
     enclosure_notes: Vec<String>,
+    cache: BoundaryCache,
 }
 
 impl LeafBoundary {
@@ -413,7 +450,10 @@ impl LeafBoundary {
             vertices,
             faces: Vec::new(),
             enclosure_notes: Vec::new(),
+            cache: BoundaryCache::default(),
         };
+        let mut has_spline = false;
+        let mut has_uncarried_spline = false;
         for (loop_, carriers, net) in faces {
             if loop_.len() < 3 || carriers.len() != loop_.len() {
                 return None;
@@ -429,6 +469,12 @@ impl LeafBoundary {
                     return None;
                 }
             }
+            if carriers.contains(&CarrierClass::Spline) {
+                has_spline = true;
+                if net.is_none() {
+                    has_uncarried_spline = true;
+                }
+            }
             boundary.faces.push(LeafFace {
                 loop_,
                 carriers,
@@ -439,7 +485,137 @@ impl LeafBoundary {
             return None;
         }
         boundary.enclosure_notes = boundary.record_enclosure_notes();
+        boundary.cache.has_spline = has_spline;
+        boundary.cache.has_uncarried_spline = has_uncarried_spline;
         Some(boundary)
+    }
+
+    /// Whether any face of this boundary carries a [`CarrierClass::Spline`] edge.
+    pub fn has_spline(&self) -> bool {
+        self.cache.has_spline
+    }
+
+    /// Whether any spline-tagged face of this boundary lacks a rational control net.
+    pub fn has_uncarried_spline(&self) -> bool {
+        self.cache.has_uncarried_spline
+    }
+
+    pub(crate) fn analytic_cache(
+        &self,
+    ) -> &std::sync::OnceLock<Result<carrier_analytic::LeafModel, carrier_analytic::AnalyticErr>>
+    {
+        &self.cache.analytic
+    }
+
+    /// Lazily computed oriented slab for each face (exact-enclosed faces only).
+    pub(crate) fn face_slabs(&self) -> &[Option<FaceSlab>] {
+        self.cache.slabs.get_or_init(|| {
+            self.faces
+                .iter()
+                .map(|face| self.compute_face_slab(face))
+                .collect()
+        })
+    }
+
+    fn compute_face_slab(&self, face: &LeafFace) -> Option<FaceSlab> {
+        let exact_enclosed = match face.net.as_ref() {
+            Some(net) => {
+                !net.points().is_empty()
+                    && net.weights().len() == net.points().len()
+                    && net.weights().iter().all(|&w| w > 0.0 && w.is_finite())
+            }
+            None => face.is_line_only(),
+        };
+        if !exact_enclosed {
+            return None;
+        }
+        let loop_ = &face.loop_;
+        let n = loop_.len();
+        if n < 3 {
+            return None;
+        }
+        let mut normal = [0.0f64; 3];
+        for i in 0..n {
+            let a = *self.vertices.get(loop_[i])?;
+            let b = *self.vertices.get(loop_[(i + 1) % n])?;
+            normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+            normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+            normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+        }
+        let len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        if !(len > 1.0e-15 && len.is_finite()) {
+            return None;
+        }
+        let normal = [normal[0] / len, normal[1] / len, normal[2] / len];
+        let mut min_d = f64::INFINITY;
+        let mut max_d = f64::NEG_INFINITY;
+        let mut scale = 0.0f64;
+        let mut push_pt = |p: [f64; 3]| {
+            let d = p[0] * normal[0] + p[1] * normal[1] + p[2] * normal[2];
+            min_d = min_d.min(d);
+            max_d = max_d.max(d);
+            scale = scale.max(p[0].abs()).max(p[1].abs()).max(p[2].abs());
+        };
+        for &vi in loop_ {
+            push_pt(*self.vertices.get(vi)?);
+        }
+        if let Some(net) = face.net.as_ref() {
+            for &p in net.points() {
+                push_pt(p);
+            }
+        }
+        if !(min_d.is_finite() && max_d.is_finite()) {
+            return None;
+        }
+        Some(FaceSlab {
+            normal,
+            min_d,
+            max_d,
+            scale,
+        })
+    }
+
+    /// Conservative separating-slab test: returns `true` only when the convex
+    /// hulls of `face_a` (on `self`) and `face_b` (on `other`) are strictly
+    /// separated along either face's slab normal by more than safety slack.
+    pub(crate) fn faces_slab_disjoint(
+        &self,
+        face_a: usize,
+        other: &LeafBoundary,
+        face_b: usize,
+    ) -> bool {
+        let Some(slab_a) = self.face_slabs().get(face_a).copied().flatten() else {
+            return false;
+        };
+        let Some(slab_b) = other.face_slabs().get(face_b).copied().flatten() else {
+            return false;
+        };
+        let separated = |slab: FaceSlab, target: &LeafBoundary, target_face_idx: usize| -> bool {
+            let Some(tf) = target.faces.get(target_face_idx) else {
+                return false;
+            };
+            let n = slab.normal;
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for &vi in &tf.loop_ {
+                let Some(&p) = target.vertices.get(vi) else {
+                    return false;
+                };
+                let d = p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+                lo = lo.min(d);
+                hi = hi.max(d);
+            }
+            if let Some(net) = tf.net.as_ref() {
+                for &p in net.points() {
+                    let d = p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+                    lo = lo.min(d);
+                    hi = hi.max(d);
+                }
+            }
+            let tol = 1.0e-6 * (1.0 + slab.scale.max(slab_b.scale).max(slab_a.scale));
+            hi < slab.min_d - tol || lo > slab.max_d + tol
+        };
+        separated(slab_a, other, face_b) || separated(slab_b, self, face_a)
     }
 
     /// The boundary vertices (part-local frame; the placement is folded in by
@@ -526,7 +702,11 @@ impl LeafBoundary {
     /// The boundary-closure / orientation incidence audit: every undirected
     /// edge is used exactly twice and exactly once in each direction.
     fn audit(&self) -> bool {
-        let mut uses: HashMap<(usize, usize), (u32, u32)> = HashMap::new();
+        let mut uses: rustc_hash::FxHashMap<(usize, usize), (u32, u32)> =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(
+                self.faces.len() * 2,
+                Default::default(),
+            );
         for face in &self.faces {
             let n = face.loop_.len();
             for i in 0..n {

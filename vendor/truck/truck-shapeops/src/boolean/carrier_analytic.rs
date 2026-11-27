@@ -11,7 +11,7 @@
 //! cone, sphere or torus). All five operations are closed form over those
 //! reconstructed parameters; an unrecognised boundary refuses typed.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
@@ -190,7 +190,22 @@ fn undecided(detail: &str) -> Cause {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum LeafModel {
+pub(crate) enum AnalyticErr {
+    NonFinite(&'static str),
+    Unsupported(&'static str),
+}
+
+impl AnalyticErr {
+    fn into_cause(self) -> Cause {
+        match self {
+            AnalyticErr::NonFinite(detail) => non_finite(detail),
+            AnalyticErr::Unsupported(detail) => unsupported(detail),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LeafModel {
     Planar,
     Revolution(RevSurface),
     /// A revolved leaf whose profile is several analytic segments: each
@@ -199,12 +214,19 @@ enum LeafModel {
 }
 
 fn analyse_leaf(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
+    boundary
+        .analytic_cache()
+        .get_or_init(|| analyse_leaf_uncached(boundary))
+        .map_err(AnalyticErr::into_cause)
+}
+
+fn analyse_leaf_uncached(boundary: &LeafBoundary) -> Result<LeafModel, AnalyticErr> {
     if !boundary
         .vertices()
         .iter()
         .all(|vertex| vertex.iter().all(|value| value.is_finite()))
     {
-        return Err(non_finite("a leaf vertex is not finite"));
+        return Err(AnalyticErr::NonFinite("a leaf vertex is not finite"));
     }
     let mut has_curved = false;
     let mut has_spline = false;
@@ -218,7 +240,7 @@ fn analyse_leaf(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
         }
     }
     if has_spline {
-        return Err(unsupported(
+        return Err(AnalyticErr::Unsupported(
             "the analytic carrier does not serve spline carriers",
         ));
     }
@@ -232,7 +254,7 @@ fn analyse_leaf(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
     if box_like {
         Ok(LeafModel::Planar)
     } else {
-        Err(unsupported(
+        Err(AnalyticErr::Unsupported(
             "the analytic carrier serves the RZ-22a Box and revolved leaves",
         ))
     }
@@ -246,7 +268,7 @@ struct CircleRing {
 }
 
 fn circle_rings(boundary: &LeafBoundary) -> Vec<CircleRing> {
-    let mut adjacency: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut adjacency: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
     for face in boundary.faces() {
         let loop_ = face.loop_();
         let carriers = face.carriers();
@@ -266,7 +288,7 @@ fn circle_rings(boundary: &LeafBoundary) -> Vec<CircleRing> {
         }
     }
 
-    let mut visited: HashSet<usize> = HashSet::new();
+    let mut visited: FxHashSet<usize> = FxHashSet::default();
     let mut rings = Vec::new();
     let mut starts: Vec<usize> = adjacency.keys().copied().collect();
     starts.sort_unstable();
@@ -442,7 +464,7 @@ enum RevKind {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct RevSurface {
+pub(crate) struct RevSurface {
     kind: RevKind,
     axis: [f64; 3],
     origin: [f64; 3],
@@ -450,10 +472,12 @@ struct RevSurface {
     e2: [f64; 3],
 }
 
-fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
+fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, AnalyticErr> {
     let rings = circle_rings(boundary);
     if rings.is_empty() {
-        return Err(unsupported("the revolution leaf carries no circle ring"));
+        return Err(AnalyticErr::Unsupported(
+            "the revolution leaf carries no circle ring",
+        ));
     }
     let first_normal = rings[0].normal;
     let mut axis = [0.0; 3];
@@ -467,18 +491,21 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
         axis = add(axis, normal);
         origin = add(origin, ring.center);
     }
-    let axis =
-        normalize(axis).ok_or_else(|| unsupported("the revolution rings have no common axis"))?;
+    let axis = normalize(axis).ok_or(AnalyticErr::Unsupported(
+        "the revolution rings have no common axis",
+    ))?;
     let origin = scale(origin, 1.0 / rings.len() as f64);
 
-    let mut lateral: HashSet<usize> = HashSet::new();
+    let mut lateral: FxHashSet<usize> = FxHashSet::default();
     for ring in &rings {
         for &index in &ring.vertices {
             lateral.insert(index);
         }
     }
     if lateral.is_empty() {
-        return Err(unsupported("the revolution leaf has no lateral vertices"));
+        return Err(AnalyticErr::Unsupported(
+            "the revolution leaf has no lateral vertices",
+        ));
     }
     let mut min_ring_t = f64::INFINITY;
     let mut max_ring_t = f64::NEG_INFINITY;
@@ -515,10 +542,13 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
             break;
         }
     }
-    let reference = reference.ok_or_else(|| unsupported("the axis carries no radial vertex"))?;
-    let e1 = normalize(reference).ok_or_else(|| unsupported("the axis reference is degenerate"))?;
-    let e2 =
-        normalize(cross(axis, e1)).ok_or_else(|| unsupported("the axis frame is degenerate"))?;
+    let reference = reference.ok_or(AnalyticErr::Unsupported(
+        "the axis carries no radial vertex",
+    ))?;
+    let e1 =
+        normalize(reference).ok_or(AnalyticErr::Unsupported("the axis reference is degenerate"))?;
+    let e2 = normalize(cross(axis, e1))
+        .ok_or(AnalyticErr::Unsupported("the axis frame is degenerate"))?;
 
     let mut profile: Vec<(f64, f64)> = Vec::new();
     for &index in &lateral {
@@ -531,7 +561,9 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
         profile.push((norm(perpendicular), t));
     }
     if profile.len() < 3 {
-        return Err(unsupported("the revolution profile has too few vertices"));
+        return Err(AnalyticErr::Unsupported(
+            "the revolution profile has too few vertices",
+        ));
     }
 
     let frame = RevFrame {
@@ -540,7 +572,7 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
         e1,
         e2,
     };
-    match fit_revolution_kind(&profile, origin, axis)? {
+    match fit_revolution_kind_err(&profile, origin, axis)? {
         Some(kind) => Ok(LeafModel::Revolution(frame.with_kind(kind))),
         // A profile of several segments (a chorded spline, a stepped
         // shaft) is no single analytic family; each lateral face spans one
@@ -551,7 +583,7 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, Cause> {
 
 /// The axis frame of a revolved leaf, without a profile family.
 #[derive(Clone, Copy, Debug)]
-struct RevFrame {
+pub(crate) struct RevFrame {
     axis: [f64; 3],
     origin: [f64; 3],
     e1: [f64; 3],
@@ -584,6 +616,14 @@ fn fit_revolution_kind(
     origin: [f64; 3],
     axis: [f64; 3],
 ) -> Result<Option<RevKind>, Cause> {
+    fit_revolution_kind_err(profile, origin, axis).map_err(AnalyticErr::into_cause)
+}
+
+fn fit_revolution_kind_err(
+    profile: &[(f64, f64)],
+    origin: [f64; 3],
+    axis: [f64; 3],
+) -> Result<Option<RevKind>, AnalyticErr> {
     let min_t = profile
         .iter()
         .map(|(_, t)| *t)
@@ -601,7 +641,9 @@ fn fit_revolution_kind(
         .map(|(rho, _)| *rho)
         .fold(f64::NEG_INFINITY, f64::max);
     if !min_t.is_finite() || !max_t.is_finite() || !min_rho.is_finite() || !max_rho.is_finite() {
-        return Err(non_finite("the revolution profile is not finite"));
+        return Err(AnalyticErr::NonFinite(
+            "the revolution profile is not finite",
+        ));
     }
     let scale_hint = (max_t - min_t).max(max_rho).max(1.0);
     let tolerance = 1.0e-7 * scale_hint;

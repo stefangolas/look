@@ -39,8 +39,8 @@ mod member;
 mod prism;
 mod reconcile;
 
-pub use truck_shapeops::boolean::nary::LeafSolid;
 use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
+pub use truck_shapeops::boolean::nary::LeafSolid;
 use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary, RationalNet};
 
 /// A point in the part-local frame.
@@ -667,7 +667,7 @@ fn ray_hits_triangle(o: P3, d: P3, a: P3, b: P3, c: P3) -> bool {
 /// One family's authored output before placement: its `K`, the authored Euler
 /// characteristic, a closed-form volume bracket and the probe points (part
 /// local) at which membership is checked against the recipe's own predicate.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct LeafBuilt {
     pub(crate) k: AuthoredK,
     pub(crate) chi: i64,
@@ -1017,7 +1017,13 @@ pub(crate) fn revolve_profile(
         }
     }
 
-    let wrap = |st: usize| -> usize { if full { st % steps } else { st } };
+    let wrap = |st: usize| -> usize {
+        if full {
+            st % steps
+        } else {
+            st
+        }
+    };
 
     for i in 0..m {
         let j = (i + 1) % m;
@@ -1193,7 +1199,7 @@ pub(crate) fn build_local(recipe: &Recipe) -> Result<LeafBuilt, Cause> {
 /// det-sign-aware transform: a negative determinant reverses every face
 /// orientation).
 pub(crate) fn build_authored(recipe: &Recipe, place: &Placement) -> Result<LeafBuilt, Cause> {
-    let mut built = build_local(recipe)?;
+    let mut built = super::materialize::get_or_build_local_leaf(recipe, || build_local(recipe))?;
     let r = place.matrix().rows();
     let finite = r.iter().all(|row| row.iter().all(|c| c.is_finite()));
     if !finite {

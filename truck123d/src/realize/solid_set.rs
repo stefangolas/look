@@ -406,57 +406,86 @@ pub(crate) fn from_members(members: Vec<SolidMember>) -> SolidSet {
     SolidSet::new(members)
 }
 
-/// Axis-signed rigid/orthogonal isometry `p'[k] = signs[k] * p[k] + trans[k]`
-/// where each `signs[k]` is `+1.0` or `-1.0`. Covers identity, pure
-/// translations, coordinate-plane mirrors, 180-degree rotations about axes
-/// parallel to X/Y/Z, glide reflections, and point inversions.
+/// Orthogonal rigid/improper isometry `p' = mat * p + trans` (`det(mat) = ±1`).
+/// Preserves an axis-signed fast path (`axis_signed = Some(signs)`) so identity,
+/// pure translations, coordinate-plane mirrors, and 180-degree axis rotations
+/// execute bit-identically, while also supporting arbitrary 3D rotations.
 #[derive(Clone, Copy, Debug)]
 struct SymmetryOp {
-    signs: [f64; 3],
+    mat: [[f64; 3]; 3],
     trans: [f64; 3],
+    axis_signed: Option<[f64; 3]>,
+    improper: bool,
 }
 
 impl SymmetryOp {
     const fn identity() -> Self {
         Self {
-            signs: [1.0, 1.0, 1.0],
+            mat: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             trans: [0.0, 0.0, 0.0],
+            axis_signed: Some([1.0, 1.0, 1.0]),
+            improper: false,
+        }
+    }
+
+    fn from_signs(signs: [f64; 3], trans: [f64; 3]) -> Self {
+        Self {
+            mat: [
+                [signs[0], 0.0, 0.0],
+                [0.0, signs[1], 0.0],
+                [0.0, 0.0, signs[2]],
+            ],
+            trans,
+            axis_signed: Some(signs),
+            improper: signs[0] * signs[1] * signs[2] < 0.0,
+        }
+    }
+
+    fn rigid(mat: [[f64; 3]; 3], trans: [f64; 3], improper: bool) -> Self {
+        Self {
+            mat,
+            trans,
+            axis_signed: None,
+            improper,
         }
     }
 
     fn mirror(axis: usize) -> Self {
         let mut signs = [1.0, 1.0, 1.0];
         signs[axis] = -1.0;
-        Self {
-            signs,
-            trans: [0.0, 0.0, 0.0],
-        }
+        Self::from_signs(signs, [0.0, 0.0, 0.0])
     }
 
     const fn translate(d: [f64; 3]) -> Self {
         Self {
-            signs: [1.0, 1.0, 1.0],
+            mat: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             trans: d,
+            axis_signed: Some([1.0, 1.0, 1.0]),
+            improper: false,
         }
     }
 
     fn is_identity(self) -> bool {
-        self.signs == [1.0, 1.0, 1.0] && self.trans == [0.0, 0.0, 0.0]
+        self.axis_signed == Some([1.0, 1.0, 1.0]) && self.trans == [0.0, 0.0, 0.0]
     }
 
     fn is_improper(self) -> bool {
-        self.signs[0] * self.signs[1] * self.signs[2] < 0.0
+        self.improper
     }
 
     fn is_pure_translation(self) -> bool {
-        self.signs == [1.0, 1.0, 1.0]
+        self.axis_signed == Some([1.0, 1.0, 1.0])
+    }
+
+    fn is_axis_signed(self) -> bool {
+        self.axis_signed.is_some()
     }
 
     fn pure_mirror_axis(self) -> Option<usize> {
         if self.trans != [0.0, 0.0, 0.0] {
             return None;
         }
-        match self.signs {
+        match self.axis_signed? {
             [-1.0, 1.0, 1.0] => Some(0),
             [1.0, -1.0, 1.0] => Some(1),
             [1.0, 1.0, -1.0] => Some(2),
@@ -466,21 +495,28 @@ impl SymmetryOp {
 }
 
 fn transform_point(p: [f64; 3], op: SymmetryOp) -> [f64; 3] {
-    let mut out = [0.0; 3];
-    for k in 0..3 {
-        out[k] = if op.trans[k] == 0.0 {
-            if op.signs[k] > 0.0 {
-                p[k]
+    if let Some(signs) = op.axis_signed {
+        let mut out = [0.0; 3];
+        for k in 0..3 {
+            out[k] = if op.trans[k] == 0.0 {
+                if signs[k] > 0.0 {
+                    p[k]
+                } else {
+                    -p[k]
+                }
+            } else if signs[k] > 0.0 {
+                p[k] + op.trans[k]
             } else {
-                -p[k]
-            }
-        } else if op.signs[k] > 0.0 {
-            p[k] + op.trans[k]
-        } else {
-            -p[k] + op.trans[k]
-        };
+                -p[k] + op.trans[k]
+            };
+        }
+        return out;
     }
-    out
+    [
+        op.mat[0][0] * p[0] + op.mat[0][1] * p[1] + op.mat[0][2] * p[2] + op.trans[0],
+        op.mat[1][0] * p[0] + op.mat[1][1] * p[1] + op.mat[1][2] * p[2] + op.trans[1],
+        op.mat[2][0] * p[0] + op.mat[2][1] * p[1] + op.mat[2][2] * p[2] + op.trans[2],
+    ]
 }
 
 fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
@@ -540,11 +576,24 @@ fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
             h = h.wrapping_mul(0x0000_0100_0000_01b3);
         }
         h
-    } else {
+    } else if let Some(signs) = op.axis_signed {
         let mut h = 0x6c62_272e_07bb_0142_u64;
-        for s in op.signs {
+        for s in signs {
             h ^= s.to_bits();
             h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for c in op.trans {
+            h ^= c.to_bits();
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    } else {
+        let mut h = 0x7b5a_1d29_4f0c_83e7_u64;
+        for row in op.mat {
+            for c in row {
+                h ^= c.to_bits();
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
         }
         for c in op.trans {
             h ^= c.to_bits();
@@ -587,15 +636,31 @@ fn leaves_bbox(leaves: &[truck_shapeops::boolean::nary::LeafSolid]) -> Option<[[
 }
 
 fn transform_bbox(bb: [[f64; 3]; 2], op: SymmetryOp) -> [[f64; 3]; 2] {
-    let mut lo = [0.0; 3];
-    let mut hi = [0.0; 3];
-    for k in 0..3 {
-        if op.signs[k] > 0.0 {
-            lo[k] = bb[0][k] + op.trans[k];
-            hi[k] = bb[1][k] + op.trans[k];
-        } else {
-            lo[k] = -bb[1][k] + op.trans[k];
-            hi[k] = -bb[0][k] + op.trans[k];
+    if let Some(signs) = op.axis_signed {
+        let mut lo = [0.0; 3];
+        let mut hi = [0.0; 3];
+        for k in 0..3 {
+            if signs[k] > 0.0 {
+                lo[k] = bb[0][k] + op.trans[k];
+                hi[k] = bb[1][k] + op.trans[k];
+            } else {
+                lo[k] = -bb[1][k] + op.trans[k];
+                hi[k] = -bb[0][k] + op.trans[k];
+            }
+        }
+        return [lo, hi];
+    }
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for ix in 0..2 {
+        for iy in 0..2 {
+            for iz in 0..2 {
+                let p = transform_point([bb[ix][0], bb[iy][1], bb[iz][2]], op);
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
         }
     }
     [lo, hi]
@@ -849,7 +914,7 @@ fn boundary_matches(a: &LeafBoundary, b: &LeafBoundary, op: SymmetryOp) -> bool 
     let (Some(bba), Some(bbb)) = (boundary_bbox(a), boundary_bbox(b)) else {
         return false;
     };
-    if !bbox_close(transform_bbox(bba, op), bbb) {
+    if op.is_axis_signed() && !bbox_close(transform_bbox(bba, op), bbb) {
         return false;
     }
     let scale = 1.0
@@ -1117,7 +1182,10 @@ fn find_leaf_perm(
         let va = a_verts[ia];
         let mut found = None;
         for (ib, lb) in b.iter().enumerate() {
-            if used[ib] || b_verts[ib] != va || !bbox_close(tbb, b_bboxes[ib]) {
+            if used[ib]
+                || b_verts[ib] != va
+                || (op.is_axis_signed() && !bbox_close(tbb, b_bboxes[ib]))
+            {
                 continue;
             }
             let ok = match mirror_axis {
@@ -1136,6 +1204,60 @@ fn find_leaf_perm(
         perm[ia] = ib;
     }
     Some(perm)
+}
+
+fn first_leaf(csg: &Csg) -> Option<(&crate::csg::Recipe, &crate::csg::Placement)> {
+    match csg {
+        Csg::Leaf { recipe, place, .. } => Some((recipe, place)),
+        Csg::Op { args, .. } => args.iter().find_map(first_leaf),
+        Csg::Compound { members, .. } => members.iter().find_map(first_leaf),
+    }
+}
+
+/// Proposes an orthogonal rigid/improper isometry mapping `rep` to `cur` when
+/// their first leaves share the exact same recipe and rigid placement frames.
+fn propose_rigid_op(rep: &Csg, cur: &Csg) -> Option<SymmetryOp> {
+    let (ra, pa) = first_leaf(rep)?;
+    let (rb, pb) = first_leaf(cur)?;
+    if ra != rb {
+        return None;
+    }
+    let a = pa.matrix().rows();
+    let b = pb.matrix().rows();
+    // Verify both linear 3x3 blocks are orthogonal (R^T * R == I).
+    let is_orth = |m: &[[f64; 4]; 4]| -> bool {
+        for i in 0..3 {
+            for j in 0..3 {
+                let d = m[0][i] * m[0][j] + m[1][i] * m[1][j] + m[2][i] * m[2][j];
+                let expect = if i == j { 1.0 } else { 0.0 };
+                if (d - expect).abs() > 1.0e-7 {
+                    return false;
+                }
+            }
+        }
+        true
+    };
+    if !is_orth(&a) || !is_orth(&b) {
+        return None;
+    }
+    // M = B * A^{-1}, where A^{-1} = [A_R^T | -A_R^T * A_t].
+    let mut mat = [[0.0f64; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            mat[i][j] = b[i][0] * a[j][0] + b[i][1] * a[j][1] + b[i][2] * a[j][2];
+        }
+    }
+    let mut trans = [0.0f64; 3];
+    for i in 0..3 {
+        trans[i] = b[i][3] - (mat[i][0] * a[0][3] + mat[i][1] * a[1][3] + mat[i][2] * a[2][3]);
+    }
+    let det = mat[0][0] * (mat[1][1] * mat[2][2] - mat[1][2] * mat[2][1])
+        - mat[0][1] * (mat[1][0] * mat[2][2] - mat[1][2] * mat[2][0])
+        + mat[0][2] * (mat[1][0] * mat[2][1] - mat[1][1] * mat[2][0]);
+    if (det.abs() - 1.0).abs() > 1.0e-6 {
+        return None;
+    }
+    Some(SymmetryOp::rigid(mat, trans, det < 0.0))
 }
 
 fn find_symmetry_clones(
@@ -1217,61 +1339,66 @@ fn find_symmetry_clones(
             let Some(rep) = infos[rpos].as_ref() else {
                 continue;
             };
-            if rep.leaves.len() != cur.leaves.len()
-                || rep.total_verts != cur.total_verts
-                || !bbox_extents_close(rep.bbox, cur.bbox)
-            {
+            if rep.leaves.len() != cur.leaves.len() || rep.total_verts != cur.total_verts {
                 continue;
             }
-            let scale = 1.0
-                + rep
-                    .bbox
-                    .iter()
-                    .chain(cur.bbox.iter())
-                    .flatten()
-                    .fold(0.0_f64, |acc, v| acc.max(v.abs()));
-            // Check pure coordinate-plane mirrors (Y, X, Z), then pure
-            // translation, then general axis-signed isometries (including
-            // 180-degree rotations about axes parallel to X/Y/Z and shifted
-            // mirrors).
-            let mut candidates: Vec<SymmetryOp> = Vec::with_capacity(11);
-            for axis in [1usize, 0, 2] {
-                candidates.push(SymmetryOp::mirror(axis));
+            let mut candidates: Vec<SymmetryOp> = Vec::with_capacity(12);
+            if bbox_extents_close(rep.bbox, cur.bbox) {
+                let scale = 1.0
+                    + rep
+                        .bbox
+                        .iter()
+                        .chain(cur.bbox.iter())
+                        .flatten()
+                        .fold(0.0_f64, |acc, v| acc.max(v.abs()));
+                // Check pure coordinate-plane mirrors (Y, X, Z), then pure
+                // translation, then general axis-signed isometries (including
+                // 180-degree rotations about axes parallel to X/Y/Z and shifted
+                // mirrors).
+                for axis in [1usize, 0, 2] {
+                    candidates.push(SymmetryOp::mirror(axis));
+                }
+                candidates.push(SymmetryOp::translate([
+                    cur.bbox[0][0] - rep.bbox[0][0],
+                    cur.bbox[0][1] - rep.bbox[0][1],
+                    cur.bbox[0][2] - rep.bbox[0][2],
+                ]));
+                // Proper 180-degree rotations first, then remaining improper
+                // shifted reflections / point inversion.
+                const SIGN_PATTERNS: [[f64; 3]; 7] = [
+                    [1.0, -1.0, -1.0],
+                    [-1.0, 1.0, -1.0],
+                    [-1.0, -1.0, 1.0],
+                    [1.0, -1.0, 1.0],
+                    [-1.0, 1.0, 1.0],
+                    [1.0, 1.0, -1.0],
+                    [-1.0, -1.0, -1.0],
+                ];
+                for signs in SIGN_PATTERNS {
+                    let mut trans = [0.0; 3];
+                    for k in 0..3 {
+                        let t = if signs[k] > 0.0 {
+                            cur.bbox[0][k] - rep.bbox[0][k]
+                        } else {
+                            cur.bbox[0][k] + rep.bbox[1][k]
+                        };
+                        trans[k] = if t.abs() <= 1.0e-12 * scale { 0.0 } else { t };
+                    }
+                    let op = SymmetryOp::from_signs(signs, trans);
+                    if op.pure_mirror_axis().is_some() {
+                        continue;
+                    }
+                    candidates.push(op);
+                }
             }
-            candidates.push(SymmetryOp::translate([
-                cur.bbox[0][0] - rep.bbox[0][0],
-                cur.bbox[0][1] - rep.bbox[0][1],
-                cur.bbox[0][2] - rep.bbox[0][2],
-            ]));
-            // Proper 180-degree rotations first, then remaining improper
-            // shifted reflections / point inversion.
-            const SIGN_PATTERNS: [[f64; 3]; 7] = [
-                [1.0, -1.0, -1.0],
-                [-1.0, 1.0, -1.0],
-                [-1.0, -1.0, 1.0],
-                [1.0, -1.0, 1.0],
-                [-1.0, 1.0, 1.0],
-                [1.0, 1.0, -1.0],
-                [-1.0, -1.0, -1.0],
-            ];
-            for signs in SIGN_PATTERNS {
-                let mut trans = [0.0; 3];
-                for k in 0..3 {
-                    let t = if signs[k] > 0.0 {
-                        cur.bbox[0][k] - rep.bbox[0][k]
-                    } else {
-                        cur.bbox[0][k] + rep.bbox[1][k]
-                    };
-                    trans[k] = if t.abs() <= 1.0e-12 * scale { 0.0 } else { t };
-                }
-                let op = SymmetryOp { signs, trans };
-                if op.pure_mirror_axis().is_some() {
-                    continue;
-                }
-                candidates.push(op);
+            // General 3D rigid-rotation candidate derived from the first leaf's
+            // placement delta when the member is a rotated copy of `rep` (e.g.
+            // radial bolt/vane/engine patterns).
+            if let Some(rigid_op) = propose_rigid_op(flat[rep.member_idx], flat[cur.member_idx]) {
+                candidates.push(rigid_op);
             }
             for op in candidates {
-                if !bbox_close(transform_bbox(rep.bbox, op), cur.bbox) {
+                if op.is_axis_signed() && !bbox_close(transform_bbox(rep.bbox, op), cur.bbox) {
                     continue;
                 }
                 if let Some(perm) = find_leaf_perm(

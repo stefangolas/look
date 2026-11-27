@@ -156,6 +156,13 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
                 roi_skipped += 1;
                 continue;
             }
+            if leaves[leaf].boundary().faces_slab_disjoint(
+                face,
+                leaves[other_leaf].boundary(),
+                other_face,
+            ) {
+                continue;
+            }
             keyed.push(if other_leaf < leaf {
                 (other_leaf, leaf, other_face, face)
             } else {
@@ -1022,15 +1029,7 @@ fn cell_bbox_missing(leaf: usize, face: usize) -> ExcludedLeaf {
 fn face_family(leaves: &[LeafSolid], reference: FaceRef) -> Option<CarrierFamily> {
     let leaf = leaves.get(reference.leaf())?;
     let face = leaf.boundary().faces().get(reference.face() as usize)?;
-    if face.carriers().contains(&CarrierClass::Spline) {
-        return Some(CarrierClass::Spline.carrier_family());
-    }
-    if leaf
-        .boundary()
-        .faces()
-        .iter()
-        .any(|other| other.carriers().contains(&CarrierClass::Spline))
-    {
+    if face.carriers().contains(&CarrierClass::Spline) || leaf.boundary().has_spline() {
         return Some(CarrierClass::Spline.carrier_family());
     }
     if face.carriers().contains(&CarrierClass::Conic) {
@@ -1053,6 +1052,12 @@ fn face_family(leaves: &[LeafSolid], reference: FaceRef) -> Option<CarrierFamily
 fn first_uncarried_spline_cell(
     leaves: &[LeafSolid],
 ) -> Option<((usize, u32), Option<(usize, u32)>, CarrierClass)> {
+    if leaves
+        .iter()
+        .all(|leaf| !leaf.boundary().has_uncarried_spline())
+    {
+        return None;
+    }
     let mut first: Option<(usize, u32)> = None;
     let mut second: Option<(usize, u32)> = None;
     for (leaf_index, leaf) in leaves.iter().enumerate() {

@@ -35,6 +35,7 @@ pub(crate) struct MaterializeCtx {
     member_trees: HashMap<NodeId, TreeNode>,
     cache: Mutex<HashMap<[u8; 32], Option<LeafSolid>>>,
     leaf_cache: Mutex<HashMap<CsgNodeId, LeafSolid>>,
+    local_leaf_cache: Mutex<HashMap<[u8; 32], Arc<super::leaf::LeafBuilt>>>,
 }
 
 thread_local! {
@@ -83,6 +84,37 @@ pub(crate) fn get_or_build_leaf(
         }
     }
     Ok(leaf)
+}
+
+/// Returns a cached part-local [`super::leaf::LeafBuilt`] for `recipe` in the
+/// active `realize_tree` scope, or builds and caches it on first miss.
+/// Repeated instances of the same recipe at different placements (e.g. rotated
+/// engine nozzles or fastener rings) skip local authoring and apply their own
+/// placement directly, keeping coordinates bit-identical.
+pub(crate) fn get_or_build_local_leaf(
+    recipe: &crate::csg::Recipe,
+    build: impl FnOnce() -> Result<super::leaf::LeafBuilt, Cause>,
+) -> Result<super::leaf::LeafBuilt, Cause> {
+    let ctx = current_ctx();
+    let key = ctx.as_ref().and_then(|_| {
+        serde_json::to_vec(recipe)
+            .ok()
+            .map(|bytes| *blake3::hash(&bytes).as_bytes())
+    });
+    if let (Some(ctx), Some(key)) = (&ctx, key) {
+        if let Ok(guard) = ctx.local_leaf_cache.lock() {
+            if let Some(local) = guard.get(&key) {
+                return Ok((**local).clone());
+            }
+        }
+    }
+    let built = build()?;
+    if let (Some(ctx), Some(key)) = (&ctx, key) {
+        if let Ok(mut guard) = ctx.local_leaf_cache.lock() {
+            guard.insert(key, Arc::new(built.clone()));
+        }
+    }
+    Ok(built)
 }
 
 #[derive(Clone, Debug)]
@@ -249,6 +281,7 @@ fn select_targets(
     hashes: &HashMap<usize, [u8; 32]>,
     counts: &HashMap<[u8; 32], usize>,
     stats_by_hash: &HashMap<[u8; 32], NodeStats>,
+    min_shared_curved_count: usize,
     max_shared_curved_leaves: usize,
     targets: &mut HashSet<[u8; 32]>,
 ) {
@@ -262,6 +295,7 @@ fn select_targets(
                     hashes,
                     counts,
                     stats_by_hash,
+                    min_shared_curved_count,
                     max_shared_curved_leaves,
                     targets,
                 );
@@ -285,7 +319,7 @@ fn select_targets(
                 && (in_curved_boolean || count >= 2);
             let shared_curved_target = !is_member_root
                 && !stats.all_planar
-                && count >= 2
+                && count >= min_shared_curved_count
                 && stats.leaf_count >= 2
                 && stats.leaf_count <= max_shared_curved_leaves;
             if pure_planar_target || shared_curved_target {
@@ -301,6 +335,7 @@ fn select_targets(
                 hashes,
                 counts,
                 stats_by_hash,
+                min_shared_curved_count,
                 max_shared_curved_leaves,
                 targets,
             );
@@ -311,6 +346,7 @@ fn select_targets(
                 hashes,
                 counts,
                 stats_by_hash,
+                min_shared_curved_count,
                 max_shared_curved_leaves,
                 targets,
             );
@@ -344,8 +380,13 @@ pub(crate) fn build_ctx(tree: &TreeNode, csg: &Csg) -> Option<Arc<MaterializeCtx
             member_trees: HashMap::new(),
             cache: Mutex::new(HashMap::new()),
             leaf_cache: Mutex::new(HashMap::new()),
+            local_leaf_cache: Mutex::new(HashMap::new()),
         }));
     }
+    let min_shared_curved_count = std::env::var("LOOK_SHARE_MIN_COUNT")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(4);
     let max_shared_curved_leaves = std::env::var("LOOK_SHARE_MAX_LEAVES")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -370,6 +411,7 @@ pub(crate) fn build_ctx(tree: &TreeNode, csg: &Csg) -> Option<Arc<MaterializeCtx
         &hashes,
         &counts,
         &stats_by_hash,
+        min_shared_curved_count,
         max_shared_curved_leaves,
         &mut targets,
     );
@@ -382,6 +424,7 @@ pub(crate) fn build_ctx(tree: &TreeNode, csg: &Csg) -> Option<Arc<MaterializeCtx
         member_trees,
         cache: Mutex::new(HashMap::new()),
         leaf_cache: Mutex::new(HashMap::new()),
+        local_leaf_cache: Mutex::new(HashMap::new()),
     });
     // Pre-materialize targets shared across >= 2 occurrences before parallel
     // member dispatch so no two workers compute the same shared solid twice.

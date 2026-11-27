@@ -26,7 +26,7 @@
     clippy::indexing_slicing
 )]
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use truck_base::evidence::{
     Budget, Certificate, Certified, ContradictionWitness, Margin, Method, Modulus, Outcome, Prop,
@@ -155,7 +155,7 @@ fn coedge_pairing_valid<P, C, S>(complex: &Shell<P, C, S>) -> bool {
         TwoValid,
         Invalid,
     }
-    let mut uses: HashMap<EdgeID<C>, UseState> = HashMap::new();
+    let mut uses: HashMap<EdgeID<C>, UseState> = HashMap::default();
     for (face_ord, face) in complex.face_iter().enumerate() {
         let face_orientation = face.orientation();
         for wire in face.absolute_boundaries() {
@@ -216,7 +216,7 @@ pub fn mod2_homology<P, C, S>(shell: &Shell<P, C, S>) -> Option<HomologyData> {
     let faces = shell.face_iter().count();
 
     let mut unique_edges: Vec<Edge<P, C>> = Vec::new();
-    let mut seen_edges: HashSet<EdgeID<C>> = HashSet::new();
+    let mut seen_edges: HashSet<EdgeID<C>> = HashSet::default();
     for face in shell.face_iter() {
         for wire in face.absolute_boundaries() {
             for edge in wire.iter() {
@@ -230,7 +230,7 @@ pub fn mod2_homology<P, C, S>(shell: &Shell<P, C, S>) -> Option<HomologyData> {
     let edges = unique_edges.len();
 
     let mut unique_vertices: Vec<VertexID<P>> = Vec::new();
-    let mut seen_vertices: HashSet<VertexID<P>> = HashSet::new();
+    let mut seen_vertices: HashSet<VertexID<P>> = HashSet::default();
     for edge in &unique_edges {
         let (front, back) = edge.absolute_ends();
         for vertex in [front.id(), back.id()] {
@@ -241,11 +241,11 @@ pub fn mod2_homology<P, C, S>(shell: &Shell<P, C, S>) -> Option<HomologyData> {
     }
     let vertices = unique_vertices.len();
 
-    let mut vertex_ordinal: HashMap<VertexID<P>, usize> = HashMap::new();
+    let mut vertex_ordinal: HashMap<VertexID<P>, usize> = HashMap::default();
     for (ordinal, id) in unique_vertices.iter().enumerate() {
         vertex_ordinal.insert(*id, ordinal);
     }
-    let mut edge_ordinal: HashMap<EdgeID<C>, usize> = HashMap::new();
+    let mut edge_ordinal: HashMap<EdgeID<C>, usize> = HashMap::default();
     for (ordinal, edge) in unique_edges.iter().enumerate() {
         edge_ordinal.insert(edge.id(), ordinal);
     }
@@ -303,7 +303,7 @@ pub fn mod2_homology<P, C, S>(shell: &Shell<P, C, S>) -> Option<HomologyData> {
     // times.
     let mut edge_faces: Vec<Vec<usize>> = vec![Vec::new(); edges];
     for (face_ordinal, face) in shell.face_iter().enumerate() {
-        let mut parity: HashMap<usize, bool> = HashMap::new();
+        let mut parity: HashMap<usize, bool> = HashMap::default();
         for wire in face.absolute_boundaries() {
             for edge in wire.iter() {
                 if let Some(ordinal) = edge_ordinal.get(&edge.id()) {

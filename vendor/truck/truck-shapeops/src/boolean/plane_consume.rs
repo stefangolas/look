@@ -6,7 +6,9 @@
 //! The registry is built before any consumer reads it. All numerical decisions
 //! in this first consumer are FloatDecided; the normal construction gates remain.
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// The per-plane overlay switch, read by every gate: on unless
 /// `LOOK_OVERLAY=0`.
@@ -46,11 +48,29 @@ struct Node {
     grade: P2Grade,
 }
 
+#[derive(Clone, Debug)]
+struct GroupNodes {
+    nodes: Vec<Node>,
+    by_x: Vec<(f64, usize)>,
+}
+
+impl GroupNodes {
+    fn from_nodes(nodes: Vec<Node>) -> Self {
+        let mut by_x: Vec<(f64, usize)> = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.point[0], i))
+            .collect();
+        by_x.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        Self { nodes, by_x }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Plan {
     pub(super) faces: BTreeSet<Face>,
     boundary: BTreeSet<Edge>,
-    nodes: BTreeMap<Face, Vec<Node>>,
+    nodes: BTreeMap<Face, Arc<GroupNodes>>,
     /// One ordered split list per region-boundary support: every resolved
     /// point lying strictly inside that authored edge. Every face carrying
     /// the edge must name those points, not only the group's own faces.
@@ -61,9 +81,7 @@ pub(super) struct Plan {
     /// the point's uv on every face of the edge by construction.
     support_params: BTreeMap<(Edge, u64), f64>,
     /// Every unambiguous crossing identity of the plan, one model point each,
-    /// indexed once so an endpoint lookup does not rescan every face's nodes.
-    /// An identity found at two model points is omitted: it must not be
-    /// claimed by an endpoint.
+    /// sorted by X coordinate so endpoint lookup is O(log C).
     crossings: Vec<(u64, Point)>,
 }
 
@@ -141,8 +159,18 @@ pub(super) fn promote_group_vertices(
 
 impl Plan {
     pub(super) fn crossing_at(&self, point: Point) -> Option<(u64, Point)> {
+        if self.crossings.is_empty() {
+            return None;
+        }
+        let tol_x = on(&[point]) * 2.0 + 1.0e-5;
+        let lo = self
+            .crossings
+            .partition_point(|&(_, p)| p[0] < point[0] - tol_x);
         let mut found = None;
-        for &(id, event) in &self.crossings {
+        for &(id, event) in &self.crossings[lo..] {
+            if event[0] > point[0] + tol_x {
+                break;
+            }
             if gap(event, point) > on(&[event, point]) {
                 continue;
             }
@@ -389,17 +417,18 @@ impl Plan {
     pub(super) fn build(leaves: &[LeafSolid], table: &mut IdentityTable) -> Self {
         let overlay = plane_overlay::build_with(leaves, Some(&table.vertex_ids));
         let mut result = Self::default();
-        let mut resolved_aliases = BTreeMap::<u64, (u64, Point)>::new();
+        let mut group_entries: Vec<(Vec<Face>, Vec<Node>)> = Vec::new();
+        let mut resolved_aliases = FxHashMap::<u64, (u64, Point)>::default();
         // Reuse the cached incidence table on first curved-support lookup.
         let exact_curved = !crate::boolean::diag::on("LOOK_NO_CURVED_EXACT");
-        let mut incidence: Option<std::sync::Arc<super::incidence::Incidence>> = None;
+        let mut incidence: Option<Arc<super::incidence::Incidence>> = None;
         for group in overlay.groups {
             if group.refused.is_some()
                 || group
                     .regions
                     .iter()
                     .map(|r| r.leaf)
-                    .collect::<BTreeSet<_>>()
+                    .collect::<FxHashSet<_>>()
                     .len()
                     < 2
             {
@@ -411,7 +440,7 @@ impl Plan {
                 .flat_map(|r| r.faces.iter().copied())
                 .collect();
             let mut points = Vec::<Node>::new();
-            let mut point_ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
+            let mut point_ids: FxHashSet<u64> = FxHashSet::default();
             let mut max_coord = 1.0f64;
             // The table's group vertices are already in the shared namespace
             // (promote_group_vertices), so the plan and the whole-face cells
@@ -445,33 +474,32 @@ impl Plan {
                     (p[2] / grid_cell).floor() as i64,
                 ]
             };
-            let mut point_grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
-                std::collections::HashMap::with_capacity(points.len() * 2);
+            let mut point_grid: FxHashMap<[i64; 3], Vec<usize>> =
+                FxHashMap::with_capacity_and_hasher(points.len() * 2, Default::default());
             for (idx, node) in points.iter().enumerate() {
                 point_grid.entry(cell_of(node.point)).or_default().push(idx);
             }
-            let has_near_point = |point_grid: &std::collections::HashMap<[i64; 3], Vec<usize>>,
-                                  points: &[Node],
-                                  p: Point|
-             -> bool {
-                let c = cell_of(p);
-                for dx in -1..=1 {
-                    for dy in -1..=1 {
-                        for dz in -1..=1 {
-                            if let Some(bucket) = point_grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz])
-                            {
-                                for &idx in bucket {
-                                    let q = points[idx].point;
-                                    if gap(q, p) <= on(&[q, p]) {
-                                        return true;
+            let has_near_point =
+                |point_grid: &FxHashMap<[i64; 3], Vec<usize>>, points: &[Node], p: Point| -> bool {
+                    let c = cell_of(p);
+                    for dx in -1..=1 {
+                        for dy in -1..=1 {
+                            for dz in -1..=1 {
+                                if let Some(bucket) =
+                                    point_grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz])
+                                {
+                                    for &idx in bucket {
+                                        let q = points[idx].point;
+                                        if gap(q, p) <= on(&[q, p]) {
+                                            return true;
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                false
-            };
+                    false
+                };
             for class in &group.classes {
                 if class
                     .members
@@ -993,14 +1021,16 @@ impl Plan {
                     .filter(|p| matches!(p.grade, P2Grade::FloatDecided))
                     .count() as u64,
             ); // @witness(cover.overlay_float_nodes)
+            let mut face_list = Vec::with_capacity(faces.len());
             for face in faces {
                 result.faces.insert(face);
-                result.nodes.insert(face, points.clone());
+                face_list.push(face);
             }
+            group_entries.push((face_list, points));
         }
         // A seed shared by several plane groups can be resolved to an authored
-        // vertex in a later group. Normalize earlier references before any
-        // consumer sees the plan, so group iteration cannot retain stale ids.
+        // vertex in a later group. Normalize earlier references once per group
+        // before any consumer sees the plan, so group iteration cannot retain stale ids.
         let resolve = |id: &mut u64, point: &mut Point| {
             for _ in 0..resolved_aliases.len() {
                 let Some(&(next, model)) = resolved_aliases.get(id) else {
@@ -1013,12 +1043,33 @@ impl Plan {
                 *point = model;
             }
         };
-        for nodes in result.nodes.values_mut() {
-            let mut seen = BTreeSet::new();
-            for node in nodes.iter_mut() {
-                resolve(&mut node.id, &mut node.point);
+        let mut crossing_points: FxHashMap<u64, Point> = FxHashMap::default();
+        let mut conflicted: FxHashSet<u64> = FxHashSet::default();
+        for (face_list, mut nodes) in group_entries {
+            if !resolved_aliases.is_empty() {
+                let mut seen = FxHashSet::default();
+                for node in nodes.iter_mut() {
+                    resolve(&mut node.id, &mut node.point);
+                }
+                nodes.retain(|node| seen.insert(node.id));
             }
-            nodes.retain(|node| seen.insert(node.id));
+            for node in &nodes {
+                if node.id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE {
+                    continue;
+                }
+                match crossing_points.get(&node.id) {
+                    Some(&existing) if gap(existing, node.point) > on(&[existing, node.point]) => {
+                        conflicted.insert(node.id);
+                    }
+                    _ => {
+                        crossing_points.entry(node.id).or_insert(node.point);
+                    }
+                }
+            }
+            let shared = Arc::new(GroupNodes::from_nodes(nodes));
+            for face in face_list {
+                result.nodes.insert(face, Arc::clone(&shared));
+            }
         }
         let mut params = std::mem::take(&mut result.support_params);
         for (edge, list) in result.supports.iter_mut() {
@@ -1031,32 +1082,16 @@ impl Plan {
                     }
                 }
             }
-            let mut seen = BTreeSet::new();
+            let mut seen = FxHashSet::default();
             list.retain(|(id, _)| seen.insert(*id));
         }
         result.support_params = params;
-        // Index every unambiguous crossing identity once. A same-identity
-        // two-point contradiction is omitted entirely: no endpoint may claim
-        // it, and the proximity scan must not return either place.
-        let mut crossing_points: BTreeMap<u64, Point> = BTreeMap::new();
-        let mut conflicted: BTreeSet<u64> = BTreeSet::new();
-        for node in result.nodes.values().flatten() {
-            if node.id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE {
-                continue;
-            }
-            match crossing_points.get(&node.id) {
-                Some(&existing) if gap(existing, node.point) > on(&[existing, node.point]) => {
-                    conflicted.insert(node.id);
-                }
-                _ => {
-                    crossing_points.entry(node.id).or_insert(node.point);
-                }
-            }
-        }
-        result.crossings = crossing_points
+        let mut crossings: Vec<(u64, Point)> = crossing_points
             .into_iter()
             .filter(|(id, _)| !conflicted.contains(id))
             .collect();
+        crossings.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]).then(a.0.cmp(&b.0)));
+        result.crossings = crossings;
         result
     }
 
@@ -1075,16 +1110,24 @@ impl Plan {
         host: Face,
         point: Point,
     ) -> Option<(u64, [f64; 2], Point)> {
-        let matches: Vec<_> = self
-            .nodes
-            .get(&host)?
-            .iter()
-            .filter(|n| gap(n.point, point) <= on(&[n.point, point]))
-            .collect();
-        let first = *matches.first()?;
-        if matches.iter().any(|n| n.id != first.id) {
-            return None;
+        let group = self.nodes.get(&host)?;
+        let tol_x = on(&[point]) * 2.0 + 1.0e-5;
+        let lo = group.by_x.partition_point(|&(x, _)| x < point[0] - tol_x);
+        let mut first: Option<&Node> = None;
+        for &(x, idx) in &group.by_x[lo..] {
+            if x > point[0] + tol_x {
+                break;
+            }
+            let n = &group.nodes[idx];
+            if gap(n.point, point) <= on(&[n.point, point]) {
+                match first {
+                    None => first = Some(n),
+                    Some(prev) if prev.id != n.id => return None,
+                    Some(_) => {}
+                }
+            }
         }
+        let first = first?;
         let uv = self.chart_uv(owned, leaves, host, first.id, first.point)?;
         Some((first.id, uv, first.point))
     }
@@ -1101,18 +1144,39 @@ impl Plan {
         let d: Point = std::array::from_fn(|i| end.2[i] - start.2[i]);
         let dd: f64 = d.iter().map(|x| x * x).sum();
         if dd > 0.0 {
-            for node in self.nodes.get(&host).into_iter().flatten() {
-                let t: f64 = (0..3)
-                    .map(|i| (node.point[i] - start.2[i]) * d[i])
-                    .sum::<f64>()
-                    / dd;
-                if !(1e-9..1.0 - 1e-9).contains(&t) {
-                    continue;
-                }
-                let foot = std::array::from_fn(|i| start.2[i] + t * d[i]);
-                if gap(foot, node.point) <= on(&[foot, node.point]) {
-                    if let Some(uv) = self.chart_uv(owned, leaves, host, node.id, node.point) {
-                        nodes.push((t, (node.id, uv, node.point)));
+            if let Some(group) = self.nodes.get(&host) {
+                let pad = on(&[start.2, end.2]) * 2.0 + 1.0e-5;
+                let x_lo = start.2[0].min(end.2[0]) - pad;
+                let x_hi = start.2[0].max(end.2[0]) + pad;
+                let y_lo = start.2[1].min(end.2[1]) - pad;
+                let y_hi = start.2[1].max(end.2[1]) + pad;
+                let z_lo = start.2[2].min(end.2[2]) - pad;
+                let z_hi = start.2[2].max(end.2[2]) + pad;
+                let lo = group.by_x.partition_point(|&(x, _)| x < x_lo);
+                for &(x, idx) in &group.by_x[lo..] {
+                    if x > x_hi {
+                        break;
+                    }
+                    let node = &group.nodes[idx];
+                    if node.point[1] < y_lo
+                        || node.point[1] > y_hi
+                        || node.point[2] < z_lo
+                        || node.point[2] > z_hi
+                    {
+                        continue;
+                    }
+                    let t: f64 = (0..3)
+                        .map(|i| (node.point[i] - start.2[i]) * d[i])
+                        .sum::<f64>()
+                        / dd;
+                    if !(1e-9..1.0 - 1e-9).contains(&t) {
+                        continue;
+                    }
+                    let foot = std::array::from_fn(|i| start.2[i] + t * d[i]);
+                    if gap(foot, node.point) <= on(&[foot, node.point]) {
+                        if let Some(uv) = self.chart_uv(owned, leaves, host, node.id, node.point) {
+                            nodes.push((t, (node.id, uv, node.point)));
+                        }
                     }
                 }
             }

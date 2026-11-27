@@ -692,12 +692,85 @@ fn frame(
     }
     let origin = points.first().copied().unwrap_or([0.0; 3]);
     let mut best = ([1.0, 0.0, 0.0], 0.0f64);
-    for (i, a) in points.iter().enumerate() {
-        for b in points.iter().skip(i + 1) {
-            let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-            let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-            if len2 > best.1 {
-                best = (d, len2);
+    if points.len() <= 64 {
+        for (i, a) in points.iter().enumerate() {
+            for b in points.iter().skip(i + 1) {
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                if len2 > best.1 {
+                    best = (d, len2);
+                }
+            }
+        }
+    } else {
+        // Project into an arbitrary orthonormal basis in the plane and compute
+        // the 2D convex hull: the diameter of a planar point set is attained by
+        // a pair of hull vertices, preserving the exact longest pair in O(N log N).
+        let seed = if normal[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let u_raw = [
+            normal[1] * seed[2] - normal[2] * seed[1],
+            normal[2] * seed[0] - normal[0] * seed[2],
+            normal[0] * seed[1] - normal[1] * seed[0],
+        ];
+        let u_len = (u_raw[0] * u_raw[0] + u_raw[1] * u_raw[1] + u_raw[2] * u_raw[2]).sqrt();
+        let u_axis = [u_raw[0] / u_len, u_raw[1] / u_len, u_raw[2] / u_len];
+        let v_axis = [
+            normal[1] * u_axis[2] - normal[2] * u_axis[1],
+            normal[2] * u_axis[0] - normal[0] * u_axis[2],
+            normal[0] * u_axis[1] - normal[1] * u_axis[0],
+        ];
+        let mut pts2d: Vec<(f64, f64, usize)> = points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let rel = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+                (
+                    rel[0] * u_axis[0] + rel[1] * u_axis[1] + rel[2] * u_axis[2],
+                    rel[0] * v_axis[0] + rel[1] * v_axis[1] + rel[2] * v_axis[2],
+                    i,
+                )
+            })
+            .collect();
+        pts2d.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let cross2 = |o: (f64, f64, usize), a: (f64, f64, usize), b: (f64, f64, usize)| {
+            (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+        };
+        let mut lower: Vec<(f64, f64, usize)> = Vec::new();
+        for &pt in &pts2d {
+            while lower.len() >= 2
+                && cross2(lower[lower.len() - 2], lower[lower.len() - 1], pt) < 0.0
+            {
+                lower.pop();
+            }
+            lower.push(pt);
+        }
+        let mut upper: Vec<(f64, f64, usize)> = Vec::new();
+        for &pt in pts2d.iter().rev() {
+            while upper.len() >= 2
+                && cross2(upper[upper.len() - 2], upper[upper.len() - 1], pt) < 0.0
+            {
+                upper.pop();
+            }
+            upper.push(pt);
+        }
+        lower.pop();
+        upper.pop();
+        let mut hull: Vec<usize> = lower.into_iter().chain(upper).map(|t| t.2).collect();
+        hull.sort_unstable();
+        hull.dedup();
+        for (hi_idx, &i) in hull.iter().enumerate() {
+            let a = points[i];
+            for &j in hull.iter().skip(hi_idx + 1) {
+                let b = points[j];
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                if len2 > best.1 {
+                    best = (d, len2);
+                }
             }
         }
     }
@@ -1626,38 +1699,65 @@ fn resolve_names(
     }
     stats.classes += classes.len();
     // Outline agreement: coincident sides of different leaves carry the same
-    // class sequence along the segment (either traversal).
+    // class sequence along the segment (either traversal). Indexed by midpoint
+    // cell so large multi-hole plane groups avoid O(S^2) all-pairs checks.
     let same =
         |p: [f64; 2], q: [f64; 2]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt() <= band;
+    let mid_cell = (band * 2.0).max(1.0e-5);
+    let cell_of = |a: [f64; 2], b: [f64; 2]| -> [i64; 2] {
+        let mx = 0.5 * (a[0] + b[0]);
+        let my = 0.5 * (a[1] + b[1]);
+        [
+            (mx / mid_cell).floor() as i64,
+            (my / mid_cell).floor() as i64,
+        ]
+    };
+    let mut side_grid: rustc_hash::FxHashMap<[i64; 2], Vec<(usize, usize)>> =
+        rustc_hash::FxHashMap::default();
+    for (r_idx, region) in regions.iter().enumerate() {
+        for (s_idx, side) in region.sides.iter().enumerate() {
+            side_grid
+                .entry(cell_of(side.a, side.b))
+                .or_default()
+                .push((r_idx, s_idx));
+        }
+    }
     let mut pairs = 0usize;
     let mut disagree = 0usize;
-    for a_region in 0..regions.len() {
-        for b_region in a_region + 1..regions.len() {
-            if regions[a_region].leaf == regions[b_region].leaf {
-                continue;
-            }
-            for a in &regions[a_region].sides {
-                for b in &regions[b_region].sides {
-                    let forward = same(a.a, b.a) && same(a.b, b.b);
-                    let reversed = same(a.a, b.b) && same(a.b, b.a);
-                    if !forward && !reversed {
+    for (a_region, region) in regions.iter().enumerate() {
+        for a in &region.sides {
+            let [cx, cy] = cell_of(a.a, a.b);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    let Some(bucket) = side_grid.get(&[cx + dx, cy + dy]) else {
                         continue;
-                    }
-                    pairs += 1;
-                    let agree = if forward {
-                        a.classes == b.classes
-                    } else {
-                        let mut reverse = b.classes.clone();
-                        reverse.reverse();
-                        a.classes == reverse
                     };
-                    if !agree {
-                        disagree += 1;
-                        if disagree <= 6 {
-                            eprintln!(
-                                "OVERLAYCOINCIDENT a={:?} classes={:?} b={:?} classes={:?} reversed={reversed}",
-                                a.edge, a.classes, b.edge, b.classes
-                            );
+                    for &(b_region, b_side) in bucket {
+                        if b_region <= a_region || regions[b_region].leaf == region.leaf {
+                            continue;
+                        }
+                        let b = &regions[b_region].sides[b_side];
+                        let forward = same(a.a, b.a) && same(a.b, b.b);
+                        let reversed = same(a.a, b.b) && same(a.b, b.a);
+                        if !forward && !reversed {
+                            continue;
+                        }
+                        pairs += 1;
+                        let agree = if forward {
+                            a.classes == b.classes
+                        } else {
+                            let mut reverse = b.classes.clone();
+                            reverse.reverse();
+                            a.classes == reverse
+                        };
+                        if !agree {
+                            disagree += 1;
+                            if disagree <= 6 {
+                                eprintln!(
+                                    "OVERLAYCOINCIDENT a={:?} classes={:?} b={:?} classes={:?} reversed={reversed}",
+                                    a.edge, a.classes, b.edge, b.classes
+                                );
+                            }
                         }
                     }
                 }
