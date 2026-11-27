@@ -1964,60 +1964,71 @@ fn check_clipped_regular(pair: &PairArrangement, clipped: &ClippedRegularLeaf) -
     if !face.bounded {
         return Some("a regular leaf came from the unbounded DCEL face".to_string());
     }
-    let Some(loop_) = clipped.cell.loops().first() else {
-        return Some("a regular leaf carries no trim loop".to_string());
-    };
-    if clipped.cell.loops().len() != 1 {
-        return Some("a lifted regular leaf must carry exactly one trim loop".to_string());
+    let expected_loops = 1 + face.holes.len();
+    if clipped.cell.loops().len() != expected_loops {
+        return Some(format!(
+            "a lifted regular leaf must carry {} trim loop(s), found {}",
+            expected_loops,
+            clipped.cell.loops().len()
+        ));
     }
-    if loop_.len() != face.cycle.len() || clipped.trim.len() != loop_.len() {
-        return Some("the trim loop length disagrees with the DCEL face cycle".to_string());
+    let expected_cycles: Vec<&Vec<usize>> = std::iter::once(&face.cycle)
+        .chain(face.holes.iter())
+        .collect();
+    let total_vertices: usize = expected_cycles.iter().map(|cycle| cycle.len()).sum();
+    if clipped.trim.len() != total_vertices || clipped.cell.vertices().len() != total_vertices {
+        return Some("the trim loop length disagrees with the DCEL face cycles".to_string());
     }
-    if clipped.cell.vertices().len() != loop_.len() {
-        return Some("the clipped vertices are not the trim loop".to_string());
-    }
-    for position in 0..loop_.len() {
-        if loop_.get(position) != Some(&position) {
-            return Some("the trim loop does not index its vertices in order".to_string());
+    let mut offset = 0usize;
+    for (loop_, dcel_cycle) in clipped.cell.loops().iter().zip(expected_cycles.iter()) {
+        if loop_.len() != dcel_cycle.len() {
+            return Some("a trim loop length disagrees with its DCEL face cycle".to_string());
         }
-        let Some(entry) = clipped.trim.get(position) else {
-            return Some("the trim provenance is shorter than the loop".to_string());
-        };
-        let Some(edge) = certificate.dcel.edges.get(entry.dcel_edge) else {
-            return Some(format!(
-                "trim segment {position} names dangling DCEL edge {}",
-                entry.dcel_edge
-            ));
-        };
-        let matches = (edge.from == entry.from && edge.to == entry.to)
-            || (edge.from == entry.to && edge.to == entry.from);
-        if !matches {
-            return Some(format!(
-                "trim segment {position} does not trace its named DCEL edge"
-            ));
+        for position in 0..loop_.len() {
+            let slot = offset + position;
+            if loop_.get(position) != Some(&slot) {
+                return Some("the trim loop does not index its vertices in order".to_string());
+            }
+            let Some(entry) = clipped.trim.get(slot) else {
+                return Some("the trim provenance is shorter than the loop".to_string());
+            };
+            let Some(edge) = certificate.dcel.edges.get(entry.dcel_edge) else {
+                return Some(format!(
+                    "trim segment {slot} names dangling DCEL edge {}",
+                    entry.dcel_edge
+                ));
+            };
+            let matches = (edge.from == entry.from && edge.to == entry.to)
+                || (edge.from == entry.to && edge.to == entry.from);
+            if !matches {
+                return Some(format!(
+                    "trim segment {slot} does not trace its named DCEL edge"
+                ));
+            }
+            let Some(from_uv) = certificate.dcel.vertices.get(entry.from) else {
+                return Some(format!("trim segment {slot} names a dangling tail"));
+            };
+            let Some(to_uv) = certificate.dcel.vertices.get(entry.to) else {
+                return Some(format!("trim segment {slot} names a dangling head"));
+            };
+            if !points_close(*from_uv, entry.from_uv) || !points_close(*to_uv, entry.to_uv) {
+                return Some(format!(
+                    "trim segment {slot} carries a fabricated face parameter"
+                ));
+            }
+            if dcel_cycle.get(position) != Some(&entry.from) {
+                return Some(format!(
+                    "trim segment {slot} does not start at the DCEL cycle vertex"
+                ));
+            }
+            let next = dcel_cycle.get((position + 1) % dcel_cycle.len());
+            if next != Some(&entry.to) {
+                return Some(format!(
+                    "trim segment {slot} does not end at the next DCEL cycle vertex"
+                ));
+            }
         }
-        let Some(from_uv) = certificate.dcel.vertices.get(entry.from) else {
-            return Some(format!("trim segment {position} names a dangling tail"));
-        };
-        let Some(to_uv) = certificate.dcel.vertices.get(entry.to) else {
-            return Some(format!("trim segment {position} names a dangling head"));
-        };
-        if !points_close(*from_uv, entry.from_uv) || !points_close(*to_uv, entry.to_uv) {
-            return Some(format!(
-                "trim segment {position} carries a fabricated face parameter"
-            ));
-        }
-        if face.cycle.get(position) != Some(&entry.from) {
-            return Some(format!(
-                "trim segment {position} does not start at the DCEL cycle vertex"
-            ));
-        }
-        let next = face.cycle.get((position + 1) % face.cycle.len());
-        if next != Some(&entry.to) {
-            return Some(format!(
-                "trim segment {position} does not end at the next DCEL cycle vertex"
-            ));
-        }
+        offset += loop_.len();
     }
     None
 }

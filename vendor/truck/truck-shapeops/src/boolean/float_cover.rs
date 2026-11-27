@@ -925,12 +925,12 @@ fn march_certified_seed<S: truck_geometry::prelude::ParametricSurface3D>(
     let inside_left = |uv: [f64; 2]| {
         left_trim
             .as_ref()
-            .map_or(true, |trim| in_trim_polygon(uv, &trim.polygon))
+            .map_or(true, |trim| trim.contains_strict(uv))
     };
     let inside_right = |uv: [f64; 2]| {
         right_trim
             .as_ref()
-            .map_or(true, |trim| in_trim_polygon(uv, &trim.polygon))
+            .map_or(true, |trim| trim.contains_strict(uv))
     };
     let normal_left = left_surface
         .uder(seed_left[0], seed_left[1])
@@ -1455,14 +1455,52 @@ impl FallbackIds {
     }
 }
 
-/// The authored trim loop of one face in its own `(u, v)` coordinates.
+/// The authored trim loop(s) of one face in its own `(u, v)` coordinates:
+/// outer boundary loop plus optional interior hole loops.
 #[derive(Clone, Debug)]
 pub(super) struct FaceTrim {
     pub(super) polygon: Vec<[f64; 2]>,
+    pub(super) holes: Vec<Vec<[f64; 2]>>,
 }
 
-/// Builds the authored trim loop of one face. A face with a recorded net uses
-/// the net's `loop_uv`; a netless quad uses the unit square in loop order.
+impl FaceTrim {
+    /// Classifies `point` against this multi-loop trim: `Boundary` if within
+    /// `TRIM_BOUNDARY_UV` of any outer or hole side, `Inside` if strictly inside
+    /// `polygon` and strictly outside every hole, else `Outside`.
+    pub(super) fn side(&self, point: [f64; 2]) -> TrimSide {
+        let on_loop = |lp: &[[f64; 2]]| {
+            let count = lp.len();
+            (0..count).any(|index| {
+                point_segment_gap_uv(point, lp[index], lp[(index + 1) % count]) <= TRIM_BOUNDARY_UV
+            })
+        };
+        if on_loop(&self.polygon) || self.holes.iter().any(|h| on_loop(h)) {
+            return TrimSide::Boundary;
+        }
+        if in_trim_polygon(point, &self.polygon)
+            && !self.holes.iter().any(|h| in_trim_polygon(point, h))
+        {
+            TrimSide::Inside
+        } else {
+            TrimSide::Outside
+        }
+    }
+
+    /// Whether `point` lies strictly inside `polygon` and outside every hole.
+    pub(super) fn contains_strict(&self, point: [f64; 2]) -> bool {
+        in_trim_polygon(point, &self.polygon)
+            && !self.holes.iter().any(|h| in_trim_polygon(point, h))
+    }
+
+    /// Whether `point` lies inside or on the boundary of this multi-loop trim.
+    pub(super) fn contains_closed(&self, point: [f64; 2]) -> bool {
+        self.side(point) != TrimSide::Outside
+    }
+}
+
+/// Builds the authored trim loop(s) of one face. A face with a recorded net uses
+/// the net's `loop_uv` (plus `hole_uvs` when present); a netless quad uses the
+/// unit square in loop order.
 pub(super) fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<FaceTrim> {
     let authored = leaf.boundary().faces().get(face.face() as usize)?;
     let polygon: Vec<[f64; 2]> = if let Some(net) = authored.net() {
@@ -1475,7 +1513,8 @@ pub(super) fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<FaceTrim> {
     if polygon.len() < 3 {
         return None;
     }
-    Some(FaceTrim { polygon })
+    let holes = authored.hole_uvs().to_vec();
+    Some(FaceTrim { polygon, holes })
 }
 
 /// Where a uv point lies against an authored trim: inside, on its boundary
@@ -1510,11 +1549,6 @@ pub(super) fn trim_side(point: [f64; 2], polygon: &[[f64; 2]]) -> TrimSide {
     } else {
         TrimSide::Outside
     }
-}
-
-/// Whether `point` lies on the closed trim (inside or on its boundary).
-pub(super) fn in_closed_trim(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
-    trim_side(point, polygon) != TrimSide::Outside
 }
 
 /// Whether a uv point is inside the authored trim polygon.
@@ -15140,6 +15174,7 @@ mod tests {
                 [1.0, 1.0], // H-3: unit parameter square
                 [0.0, 1.0], // H-3: unit parameter square
             ],
+            holes: Vec::new(),
         };
         let arc = march_certified_seed(
             &left,
@@ -15209,6 +15244,7 @@ mod tests {
                 [0.6, 0.9],   // H-3: trim window corner
                 [0.4, 0.9],   // H-3: trim window corner
             ],
+            holes: Vec::new(),
         };
         let chain = certified_chain(vec![
             graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.1]]),
@@ -15300,6 +15336,7 @@ mod tests {
                 [0.6, 0.9],   // H-3: trim window corner
                 [0.4, 0.9],   // H-3: trim window corner
             ],
+            holes: Vec::new(),
         };
         let chain = certified_chain(vec![
             graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.1]]),
@@ -15342,6 +15379,7 @@ mod tests {
                 [1.0, 1.0], // H-3: unit parameter square
                 [0.0, 1.0], // H-3: unit parameter square
             ],
+            holes: Vec::new(),
         };
         let chain = certified_chain(vec![
             graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.001]]),

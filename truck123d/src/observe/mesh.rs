@@ -90,12 +90,25 @@ fn assembled_mesh(
     boundary: &truck_shapeops::boolean::nary::LeafBoundary,
 ) -> Result<(usize, bool), Cause> {
     let mut triangles = 0usize;
+    let vertices = boundary.vertices();
     for (index, face) in boundary.faces().iter().enumerate() {
         let loop_len = face.loop_().len();
-        if loop_len < 3 {
+        if loop_len < 3 || face.holes().iter().any(|h| h.len() < 3) {
             return Err(unmeshable_face(index, index as u32));
         }
-        triangles += loop_len - 2;
+        if face.holes().is_empty() {
+            triangles += loop_len - 2;
+        } else {
+            let tris = truck_shapeops::boolean::nassemble::triangulate_face(
+                vertices,
+                face.loop_(),
+                face.holes(),
+            );
+            if tris.is_empty() {
+                return Err(unmeshable_face(index, index as u32));
+            }
+            triangles += tris.len();
+        }
     }
     Ok((triangles, true))
 }

@@ -506,36 +506,32 @@ pub fn check_realized(realized: &Realized) -> Result<(), RealizedError> {
 fn check_boundary_gluing(boundary: &LeafBoundary) -> Result<(), RealizedError> {
     let mut uses: BTreeMap<(usize, usize), (u32, u32)> = BTreeMap::new();
     for (face, record) in boundary.faces().iter().enumerate() {
-        let loop_ = record.loop_();
-        if loop_.len() < 3 {
-            return Err(RealizedError::DegenerateLoop {
-                face,
-                loop_index: 0,
-            });
-        }
-        let count = loop_.len();
-        for step in 0..count {
-            let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
-                return Err(RealizedError::DegenerateLoop {
-                    face,
-                    loop_index: 0,
-                });
-            };
-            if from >= boundary.vertices().len() || to >= boundary.vertices().len() || from == to {
-                return Err(RealizedError::DegenerateLoop {
-                    face,
-                    loop_index: 0,
-                });
+        for (loop_index, loop_) in record.all_loops().enumerate() {
+            if loop_.len() < 3 {
+                return Err(RealizedError::DegenerateLoop { face, loop_index });
             }
-            let (key, forward) = if from <= to {
-                ((from, to), true)
-            } else {
-                ((to, from), false)
-            };
-            let entry = uses.entry(key).or_insert((0, 0));
-            entry.0 += 1;
-            if forward {
-                entry.1 += 1;
+            let count = loop_.len();
+            for step in 0..count {
+                let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count))
+                else {
+                    return Err(RealizedError::DegenerateLoop { face, loop_index });
+                };
+                if from >= boundary.vertices().len()
+                    || to >= boundary.vertices().len()
+                    || from == to
+                {
+                    return Err(RealizedError::DegenerateLoop { face, loop_index });
+                }
+                let (key, forward) = if from <= to {
+                    ((from, to), true)
+                } else {
+                    ((to, from), false)
+                };
+                let entry = uses.entry(key).or_insert((0, 0));
+                entry.0 += 1;
+                if forward {
+                    entry.1 += 1;
+                }
             }
         }
     }
@@ -580,29 +576,33 @@ fn realized_homology_passes(boundary: &LeafBoundary) -> bool {
     let mut edges: BTreeMap<(usize, usize), Edge<[f64; 3], ()>> = BTreeMap::new();
     let mut shell: Shell<[f64; 3], (), ()> = Shell::new();
     for record in boundary.faces() {
-        let loop_ = record.loop_();
-        let count = loop_.len();
-        let mut wire_edges: Vec<Edge<[f64; 3], ()>> = Vec::with_capacity(count);
-        let mut step = 0usize;
-        while step < count {
-            let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
-                return false;
-            };
-            let key = if from <= to { (from, to) } else { (to, from) };
-            let (Some(low), Some(high)) = (vertices.get(key.0), vertices.get(key.1)) else {
-                return false;
-            };
-            let base = edges
-                .entry(key)
-                .or_insert_with(|| Edge::new_unchecked(low, high, ()));
-            let mut edge = base.clone();
-            if from > to {
-                edge.invert();
+        let mut wires: Vec<Wire<[f64; 3], ()>> = Vec::with_capacity(1 + record.holes().len());
+        for loop_ in record.all_loops() {
+            let count = loop_.len();
+            let mut wire_edges: Vec<Edge<[f64; 3], ()>> = Vec::with_capacity(count);
+            let mut step = 0usize;
+            while step < count {
+                let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count))
+                else {
+                    return false;
+                };
+                let key = if from <= to { (from, to) } else { (to, from) };
+                let (Some(low), Some(high)) = (vertices.get(key.0), vertices.get(key.1)) else {
+                    return false;
+                };
+                let base = edges
+                    .entry(key)
+                    .or_insert_with(|| Edge::new_unchecked(low, high, ()));
+                let mut edge = base.clone();
+                if from > to {
+                    edge.invert();
+                }
+                wire_edges.push(edge);
+                step += 1;
             }
-            wire_edges.push(edge);
-            step += 1;
+            wires.push(Wire::from(wire_edges));
         }
-        shell.push(Face::new_unchecked(vec![Wire::from(wire_edges)], ()));
+        shell.push(Face::new_unchecked(wires, ()));
     }
     crate::gates::homology::chi_homology_gate(&shell).is_ok()
 }

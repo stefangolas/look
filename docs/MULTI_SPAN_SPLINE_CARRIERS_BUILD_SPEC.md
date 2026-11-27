@@ -23,10 +23,14 @@ planar hole CDT — is audited and reused directly rather than rewritten.*
    Inserting redundant knots (Böhm's algorithm) or choosing a finer/coarser
    internal span partition may affect internal computational work, never the
    output B-rep faces, edges, vertices, Euler characteristic, or geometry.
-2. **Geometry Preservation:** This is a geometry-preserving architectural
-   migration. Do not refit, approximate, resample, or alter the input rational
-   B-spline surfaces. Every computational Bézier patch is an exact algebraic
-   restriction of its parent carrier.
+2. **Geometry Preservation & Certified Extraction Enclosure:** This is a
+   geometry-preserving architectural migration. Do not refit, approximate,
+   resample, or alter the input rational B-spline surfaces. While Böhm knot
+   insertion and Bézier extraction are algebraically exact in real arithmetic,
+   floating-point implementations incur rounding; therefore fast floating-point
+   span control nets are paired with lazily constructed **interval-enclosed
+   control nets** (`P_exact ∈ [P]`) computed in outward-rounded `inari::Interval`
+   arithmetic whenever certification is requested.
 3. **Graded-Realization Honesty (`CSG_REALIZATION_BUILD_SPEC.md` §16):**
    Construction is never gated on certification. Every virtual-seam handoff,
    exclusion, and merge records an honest grade (`Certified`,
@@ -185,21 +189,59 @@ The redesign enforces a strict three-layer separation inside `truck-shapeops`
 ### 4.1 Layer 1: `SplineCarrier` & `SpanIndex`
 
 Lives in a new module `vendor/truck/truck-shapeops/src/boolean/carrier_spline.rs`
-(alongside `carrier_bspline.rs` and `enclosure.rs`):
+(alongside `carrier_bspline.rs` and `enclosure.rs`).
+
+**Critical separation of three independent seam properties:**
+Knot multiplicity alone **never** establishes a physical crease or creates
+authoritative B-rep topology. Inserting the same redundant knot `p` times into
+a smooth degree-`p` spline leaves the curve geometrically unchanged, yet gives
+`mult == p`; classifying that knot as a physical crease would directly violate
+**I-1 (Partition Independence)**. Instead, every interior knot line separates
+three independent properties:
+
+| Property | Type | Determines |
+|---|---|---|
+| **Guaranteed parametric continuity** | `ParametricContinuity` (`C^{p-m}` from `(degree, mult)`) | Which numerical algorithms and derivative bounds are admissible (e.g., `C¹` seams require piecewise 2nd-derivative bounds) |
+| **Actual geometric regularity** | `GeometricRegularity` (`SmoothG1`, `CreaseC0`, `Unresolved`) | Whether left/right unit tangents/normals actually match (`G¹`) or exhibit a genuine geometric kink (`C⁰`) |
+| **Authoritative boundary provenance** | `BoundaryProvenance` (`PhysicalBoundary`, `VirtualComputationalSeam`) | Whether a B-rep feature edge exists (from authored profile edges, genuine creases, or intersections — never from knot multiplicity alone) |
 
 ```rust
 /// Stable identity of one authoritative smooth carrier within a LeafBoundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CarrierId(pub u32);
 
-/// Continuity class across an interior knot line `u_i` or `v_j`, derived
-/// algebraically from `(degree, knot_multiplicity)`.
+/// Basis-guaranteed parametric continuity `C^(degree - mult)` across a knot line.
+/// Governs numerical algorithm admissibility ONLY — never mints topology.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KnotContinuity {
-    /// Multiplicity >= degree: genuine geometric crease (physical boundary).
-    C0Crease,
-    /// Multiplicity < degree: smooth C^k (k = degree - mult >= 1) virtual seam.
-    Smooth { order: u8 },
+pub enum ParametricContinuity {
+    /// `mult >= degree`: basis guarantees only C^0 (second/first derivatives
+    /// must be bounded piecewise on each side).
+    BasisC0,
+    /// `mult < degree`: basis guarantees C^order with `order = degree - mult >= 1`.
+    /// Note: `order == 1` still requires piecewise second-derivative bounds!
+    BasisCk { order: u8 },
+}
+
+/// Actual geometric regularity across an interior knot line, determined from
+/// left/right limit tangents/normals (never from knot multiplicity alone).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeometricRegularity {
+    /// Left and right tangent planes match (G^1+); redundant high-multiplicity
+    /// knots on a smooth spline classify here, not as creases.
+    SmoothG1,
+    /// Genuine geometric angle/normal jump (physical feature crease).
+    CreaseC0,
+    /// Degenerate tangent or inconclusive numeric check (handled conservatively).
+    Unresolved,
+}
+
+/// Authoritative B-rep boundary provenance of a knot line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoundaryProvenance {
+    /// Computational subdivision seam only; NEVER creates output B-rep topology.
+    VirtualComputationalSeam,
+    /// Authoritative feature boundary (physical profile edge or genuine C^0 crease).
+    PhysicalBoundary,
 }
 
 /// Authoritative multi-span rational B-spline surface carrier.
@@ -208,11 +250,15 @@ pub struct SplineCarrier {
     pub id: CarrierId,
     /// Exact input rational B-spline net (never refitted or approximated).
     pub net: RationalNet,
-    /// Unique interior knot values and algebraic continuity along u and v.
+    /// Unique interior knot values and separated seam classifications along u and v.
     pub u_knots: Vec<f64>,
     pub v_knots: Vec<f64>,
-    pub u_seam_continuity: Vec<KnotContinuity>,
-    pub v_seam_continuity: Vec<KnotContinuity>,
+    pub u_parametric: Vec<ParametricContinuity>,
+    pub v_parametric: Vec<ParametricContinuity>,
+    pub u_geometric: Vec<GeometricRegularity>,
+    pub v_geometric: Vec<GeometricRegularity>,
+    pub u_provenance: Vec<BoundaryProvenance>,
+    pub v_provenance: Vec<BoundaryProvenance>,
     /// Periodic quotient rank (Rank0 for open lofts; Rank1/Rank2 in M4).
     pub deck_rank: DeckRank,
     /// Lazily built Bézier extraction grid + hierarchical Span-BVH.
@@ -221,15 +267,14 @@ pub struct SplineCarrier {
 }
 ```
 
-`SpanIndex` reuses `FaceEncloser`'s exact `bezier_decomposition` along `u` then
-`v` to populate `nu * nv` `ComputationalSpan` leaves, then builds a bottom-up
-2D binary/quad BVH over the span grid where every internal node caches:
+`SpanIndex` reuses `FaceEncloser`'s Bézier decomposition along `u` then `v` to
+populate `nu * nv` `ComputationalSpan` leaves, then builds a bottom-up 2D
+binary/quad BVH over the span grid where every internal node caches:
 - outward-rounded 3D `aabb: ([f64; 3], [f64; 3])`;
 - conservative separating `slab: Option<FaceSlab>` (reusing `nary::FaceSlab`
   whenever all descendant weights are positive);
 - outward-rounded normal cone `(axis: [f64; 3], sin_half_angle: f64)` (computed
-  from descendant `RationalPatch` derivative hulls, enabling instant loop-free
-  and transversality tests per subtree!).
+  from descendant `RationalPatch` interval-enclosed derivative hulls).
 
 ### 4.2 Layer 2: `ComputationalSpan`
 
@@ -244,9 +289,16 @@ pub struct ComputationalSpan {
     /// Global carrier parameter box `[u0, u1] x [v0, v1]`.
     pub u_range: (f64, f64),
     pub v_range: (f64, f64),
-    /// Exact homogeneous control net over span-local `[0, 1]^2`.
-    pub grid: Vec<Vec<[f64; 4]>>,
-    /// Outward-rounded 3D enclosure of this span.
+    /// Fast floating-point homogeneous control net over span-local `[0, 1]^2`
+    /// (used for fast evaluation and FloatDecided paths).
+    pub fp_grid: Vec<Vec<[f64; 4]>>,
+    /// Lazily constructed interval-enclosed homogeneous control net satisfying
+    /// `P_exact ∈ [P]`, computed via outward-rounded `inari::Interval` Böhm
+    /// knot insertion / Bézier extraction covering repeated insertions,
+    /// non-uniform knot spacing, homogeneous coordinates, derivatives, and
+    /// subsequent local restriction. Used for all Certified predicates.
+    pub interval_grid: Arc<OnceLock<Vec<Vec<[inari::Interval; 4]>>>>,
+    /// Outward-rounded 3D enclosure of this span (derived from `interval_grid`).
     pub aabb: ([f64; 3], [f64; 3]),
     /// Tight separating slab (when all weights > 0).
     pub slab: Option<FaceSlab>,
@@ -259,8 +311,9 @@ Exact affine coordinate conversion (used at every Layer 1 ↔ Layer 2 boundary):
 - **Local → Global:** `u = u0 + ξ * (u1 - u0)`, `v = v0 + η * (v1 - v0)`
 - **Global → Local:** `ξ = (u - u0) / (u1 - u0)`, `η = (v - v0) / (v1 - v0)`
 - **Chain rule for derivatives:** `∂S/∂u = (∂P/∂ξ) / Δu`, `∂S/∂v = (∂P/∂η) / Δv`
-  (outward-rounded in interval arithmetic when driving Krawczyk or Polar
-  Exclusion!).
+  (computed piecewise per span using outward-rounded interval arithmetic on
+  `interval_grid` when driving Krawczyk or Polar Exclusion; second derivatives
+  are ALWAYS bounded piecewise across `C¹` seams where `∂²S` may jump).
 
 ### 4.3 Layer 3: Multi-Loop `LeafFace` & Decoupled `CarrierId`
 
@@ -289,6 +342,13 @@ pub struct LeafFace {
 }
 ```
 
+**Accessor safety rule (no silent hole dropping):** Callers must never silently
+ignore `holes`. Provide explicit `outer_loop()`, `holes()`, `all_loops()`, and
+`single_loop() -> Option<&[usize]>` (returning `None` whenever `!holes.is_empty()`),
+and audit every remaining `loop_()` consumer across `truck-shapeops` and
+`truck123d` so every site either handles `all_loops()` / `triangulate_face` or
+explicitly gates on `holes.is_empty()`.
+
 And on `LeafBoundary`:
 - `carriers: Vec<SplineCarrier>` (empty for purely analytic/planar leaves — zero
   overhead on box/cylinder/lathe leaves like `falcon_heavy`).
@@ -306,8 +366,8 @@ semantic classification — never inferred from whether a knot exists:
 | Boundary Kind | Definition | May Split SSI Trace Numerically? | Creates Output B-rep Edge/Vertex? | Can Flip Boolean Material Side? |
 |---|---|---|---|---|
 | **`PhysicalBoundary`** | Authoritative outer trim loop or inner hole loop of a `LeafFace`. | Yes (terminates arc at `SeedId`) | **Yes** | **Yes** |
-| **`VirtualKnotSeam`** | Interior knot line (`u = u_i` or `v = v_j`) with algebraic continuity `C^k, k >= 1`. | Internal span handoff only | **NEVER** | **NEVER** |
-| **`GeometricDiscontinuity`** | Interior knot line with multiplicity `>= degree` (`C⁰` crease) or authored profile break. | Yes | **Yes** (physical feature edge) | Only if also an intersection |
+| **`VirtualKnotSeam`** | Interior knot line (`u = u_i` or `v = v_j`) with `GeometricRegularity::SmoothG1` and `BoundaryProvenance::VirtualComputationalSeam` (regardless of redundant knot multiplicity!). | Internal span handoff only | **NEVER** | **NEVER** |
+| **`GeometricDiscontinuity`** | Interior knot line with genuine `GeometricRegularity::CreaseC0` (verified tangent/normal jump, never inferred from knot multiplicity alone) or authored profile break (`PhysicalBoundary`). | Yes | **Yes** (physical feature edge) | Only if also an intersection |
 | **`PeriodicChartSeam`** | Chart identification boundary on a periodic carrier (`u_min ~ u_max`). | Yes (deck shift `δ ∈ Z^r` via `quotient.rs`) | **NEVER** (unless physical) | **NEVER** |
 | **`ParametricSingularity`** | Degenerate boundary where `‖S_u × S_v‖ = 0` (pole / collapsed loft tip). | Special pole guard | Vertex/collapsed edge per source topology | N/A |
 
@@ -346,18 +406,48 @@ $$Z_{S,T} = \{(u, v, s, t) \in D_S \times D_T \mid F(u, v, s, t) = S(u, v) - T(s
    individual active pairs `P` in normalized `[0,1]⁴` coordinates via existing
    `RationalPatch` and `krawczyk::<N>`.
 
-### 6.2 Handling All 8 Virtual-Seam Cases (A–H)
+### 6.2 Single-Authority Shared Seam-Event Ledger & Global Component Ledger
+
+Rather than letting adjacent computational spans independently solve a virtual
+seam and later reconcile separate isolation boxes (which is mathematically
+unsound: two distinct boxes can enclose the same root, and overlapping boxes
+do not prove root identity), every virtual-seam crossing is owned by a single
+**`SeamEventLedger`**:
+
+- Each `SeamEventId` is solved **once** on the shared seam hyperplane and records:
+  1. Both authoritative carrier identities `(leaf_a, carrier_a)` and `(leaf_b, carrier_b)`;
+  2. Certified 4D root enclosure `box4: [Interval; 4]` (embedding the pinned seam coordinate);
+  3. Root uniqueness evidence (`KrawczykProof` or graded Newton witness);
+  4. Both incident computational cells `(cell_minus, cell_plus)`;
+  5. Incoming and outgoing continuation tangent/orientation witnesses;
+  6. Honest `P2Grade`.
+- Both adjacent spans consume the **same `SeamEventId`** directly — zero
+  duplicate solves and zero post-hoc box matching.
+
+Similarly, branch and closed-loop completeness is established by a **Global
+Intersection-Component Ledger** combining five evidence classes (integrating
+with `arrangement.rs` and `bie` rather than overloading `PolarSystem4` alone):
+
+| Evidence Class | Role |
+|---|---|
+| **Certified empty regions** | Prove absence of intersections on pruned/excluded 4D cells |
+| **Isolated boundary & seam events** | Establish all possible branch endpoints and cross-seam links (`SeedId` + `SeamEventLedger`) |
+| **Continuation tubes** | Establish branch existence, local uniqueness, and open-branch coverage (including accounting for polar points that lie on open branches) |
+| **Polar exclusion (`PolarSystem4`)** | Eliminates undiscovered *regular* interior closed loops on cells certified root-free of `P(x)` (after excluding open-branch polar points via tube containment) |
+| **Residual-domain coverage** | Explicitly records any degenerate, tangential, non-isolated, or budget-limited regions as `Unresolved` / graded rather than overclaiming completeness |
+
+### 6.3 Handling All 8 Virtual-Seam Cases (A–H)
 
 | Case | Scenario | Exact Rule & Proof Obligation | Reuse Target |
 |---|---|---|---|
-| **A. Transverse seam crossing** | SSI curve crosses `u = u_i` (or `v = v_j`, `s = s_k`, `t = t_l`) transversely (`‖DF_minor‖` bounded away from 0). | Isolate the seam crossing in 3D reduced coordinates `(v, s, t)` on the hyperplane `u = u_i` using N=3 Krawczyk (`Ssi3System`) or Newton+residual (graded). Match outgoing span `(iu-1, iv)` and incoming span `(iu, iv)` by **exact shared seam key** `(carrier, axis, knot_idx, isolation_box)`. Emit a `VirtualHandoff` record (NOT a `SeedId`) and continue the **same** `TraceArc`. | `ssi4::Ssi3System`, `float_march::march_intersection` |
-| **B. Grazing / tangency at virtual seam** | Curve is tangent to `u = u_i` (`du/dλ = 0` on the seam), so the 3×3 minor deleting `u` vanishes. | **Never** force a split at `u = u_i`. Either (i) switch free axis to `v`, `s`, or `t` and evaluate `F` via a **straddling de Boor / two-span chart** over `[u_i - ε, u_i + ε]` (choosing a non-vanishing minor via `choose_free_axis`), or (ii) invoke `closure::should_escalate` to record a typed `Unresolved` / graded `FloatDecided` witness. | `ssi4::choose_free_axis`, `closure::should_escalate` |
-| **C. Grid-corner crossing** | Curve passes through `(u_i, v_j)` on `S` (4 spans meet) or simultaneous `(u_i, s_k)` on `S × T`. | Detect when a seam crossing box touches a second knot line within its isolation box. Form the minimal **corner neighborhood** (4 or 8 incident spans), solve entry/exit on the outer perimeter of the neighborhood as one virtual cell, and link the single entering and single exiting branches across the corner with **one** internal handoff (0 topological vertices). | `krawczyk::<3>`, `IdentityTable` |
-| **D. Multiple nearby branches on one virtual seam** | Two distinct intersection branches cross the same knot line `u = u_i` close together. | Certify **disjoint** N=3 isolation boxes `B_1 ∩ B_2 = ∅` on the seam hyperplane (bisecting until disjoint or escalating). Pair branches strictly by box containment and consistent tangent sign (`sign(du/dλ)`), never by nearest-neighbor snapping. | `krawczyk::<3>`, `ssi4::minor_sign_expansion` |
-| **E. Coincident curve along a virtual seam** | An intersection curve runs *along* `u = u_i` for a positive interval `[v_a, v_b]`. | Detected when `F(u_i, v, s, t) = 0` holds across a run on the knot line (using `incidence.rs` `SharedEdgeStretch` / residual check). Assign ownership deterministically to the lower-index span (or carrier-level seam curve), emit **one** physical intersection arc (never two), and suppress duplicate tracing on the adjacent span. | `identity_table::SharedEdgeStretch`, `incidence.rs` |
-| **F. Closed interior loops** | An intersection component is a closed loop strictly inside `D_S × D_T` (may stay in 1 span or straddle 2–4 spans). | On certified paths: run **`PolarSystem4` (Theorem E)** over every active span-pair cell (and seam-straddling bands for loops that cross a virtual seam without hitting physical boundaries). Because every smooth closed loop has an extremum in `u` (or `v`, `s`, `t`), `PolarSystem4` either proves no loop exists or isolates a seed on the loop! On `FloatDecided` paths (until full M3 certification): span-local normal-cone test (`loop_free` per span) + interior seeding on non-monotone spans, followed by seamless cross-seam marching until closure (`closed = true`). | **`truck_certified::construct::bie::closure::PolarSystem4`** (exact reuse!) |
+| **A. Transverse seam crossing** | SSI curve crosses `u = u_i` (or `v = v_j`, `s = s_k`, `t = t_l`) transversely (`‖DF_minor‖` bounded away from 0). | Solve once on the shared seam hyperplane `u = u_i` in reduced coordinates `(v, s, t)` via N=3 Krawczyk (`Ssi3System`) or graded Newton, mint one `SeamEventId` in `SeamEventLedger` carrying both carrier identities, 4D root enclosure, uniqueness proof, incident cells, and continuation witnesses. Both outgoing `(iu-1, iv)` and incoming `(iu, iv)` spans consume that same `SeamEventId` and continue the **same** `TraceArc` (no `SeedId` / B-rep vertex). | `ssi4::Ssi3System`, `SeamEventLedger`, `float_march` |
+| **B. Grazing / tangency at virtual seam** | Curve is tangent to `u = u_i` (`du/dλ = 0` on the seam), so the 3×3 minor deleting `u` vanishes. | **Never** force a split at `u = u_i`. Either (i) switch free axis to `v`, `s`, or `t` and evaluate `F` via a **straddling de Boor / two-span chart** over `[u_i - ε, u_i + ε]` (with piecewise second-derivative bounds if the seam is only `C¹`, choosing a non-vanishing minor via `choose_free_axis`), or (ii) invoke `closure::should_escalate` to record a typed `Unresolved` / graded `FloatDecided` witness. | `ssi4::choose_free_axis`, `closure::should_escalate` |
+| **C. Grid-corner crossing** | Curve passes through `(u_i, v_j)` on `S` (4 spans meet) or simultaneous `(u_i, s_k)` on `S × T`. | Detect when a seam crossing box touches a second knot line within its isolation box. Form the minimal **corner neighborhood** (4 or 8 incident spans), solve all events on its outer perimeter, and link branches **only after** establishing local regularity (non-vanishing Jacobian), isolation uniqueness, and boundary-degree parity/completeness (a corner neighborhood may have 0, 2, 4, or singular branches — never assume 1-in/1-out without proof; escalate to `Unresolved` otherwise). | `krawczyk::<3>`, `SeamEventLedger`, `IdentityTable` |
+| **D. Multiple nearby branches on one virtual seam** | Two distinct intersection branches cross the same knot line `u = u_i` close together. | Certify **disjoint** N=3 isolation boxes `B_1 ∩ B_2 = ∅` on the seam hyperplane (bisecting until disjoint or escalating), minting distinct `SeamEventId`s in `SeamEventLedger` paired strictly by uniqueness proof and tangent sign (`sign(du/dλ)`), never by nearest-neighbor snapping. | `krawczyk::<3>`, `ssi4::minor_sign_expansion` |
+| **E. Coincident curve along a virtual seam** | An intersection curve runs *along* `u = u_i` for a positive interval `[v_a, v_b]`. | Sampled residual agreement along `u = u_i` supports **only** a `FloatDecided` / `Snapped` grade (never certified interval coincidence, which requires algebraic/symbolic or interval-identity proof). Assign ownership deterministically to the lower-index span (or carrier-level seam curve), emit **one** physical intersection arc (never two), and suppress duplicate tracing on the adjacent span. | `identity_table::SharedEdgeStretch`, `incidence.rs` |
+| **F. Closed interior loops** | An intersection component is a closed loop strictly inside `D_S × D_T` (may stay in 1 span or straddle 2–4 spans). | Handled via the **Global Intersection-Component Ledger** (§6.2): `PolarSystem4` (Theorem E) excludes undiscovered *regular* closed components on active cells and seam-straddling bands after open-branch polar roots are accounted for by continuation tubes, while degenerate/tangential/non-isolated polar regions remain explicitly tracked in the residual-domain ledger. On `FloatDecided` paths (until full M3 certification): span-local normal-cone test + interior seeding on non-monotone spans, followed by seamless cross-seam marching until closure (`closed = true`). | **`truck_certified::construct::bie::closure::PolarSystem4`**, Global Component Ledger |
 | **G. Parametric singularities (poles)** | `‖S_u × S_v‖ = 0` on a collapsed boundary (e.g., dome apex, pinched loft tip). | Explicitly tagged `ParametricSingularity` at carrier construction (checked via control-row collapse). Never treated as a virtual seam; guarded by existing pole exclusion / `cap_chart` / typed refusal if an SSI branch enters a singular neighborhood. | `cap_chart.rs`, `RefusalKind` |
-| **H. Periodic chart seams** | Closed periodic carrier (`u_min` identified with `u_max`, e.g., closed loft tube or periodic NURBS). | Tagged `PeriodicChartSeam` with `DeckRank::Rank1` (or `Rank2`). Marching across `u_max` applies integer deck displacement `δ = +1` (continuing at `u_min` with updated `CertifiedDeckLabel`), preserving exact global curve continuity without modulo-wrapping coordinates prior to topology resolution. | **`truck_certified::formal::quotient`** (`DeckContext`, `CertifiedDeckLabel`, `DeckSignature`) |
+| **H. Periodic chart seams** | Closed periodic carrier (`u_min` identified with `u_max`, e.g., closed loft tube or periodic NURBS). | Tagged `PeriodicChartSeam` with `DeckRank::Rank1` (or `Rank2`). Marching across `u_max` applies integer deck displacement `δ = +1` (continuing at `u_min` with updated `CertifiedDeckLabel`), without modulo-wrapping coordinates. Note: noncontractible loops on a periodic carrier (e.g., an annular band wrapping `u` around a cylinder) have no planar "outer loop" — their face topology is defined directly on the quotient domain (`quotient.rs`, M4). | **`truck_certified::formal::quotient`** (`DeckContext`, `CertifiedDeckLabel`, `DeckSignature`) |
 
 ---
 
@@ -372,14 +462,16 @@ body panel).
 - **Authoritative Layer-1 / Layer-3 coordinates:** Every trim vertex,
   `Realization::uv`, `TraceArc` sample, and 2D arrangement vertex is stored in
   **global carrier parameter space** `(u, v) ∈ [u_min, u_max] × [v_min, v_max]`.
-  This guarantees a single canonical coordinate per point across the entire
-  carrier without seam-discontinuity jumps.
+  Where the carrier parameterization is injective, this gives a single canonical
+  coordinate per point without seam jumps; singularities, folds, and periodic
+  seams require explicit multi-preimage or `CertifiedDeckLabel` handling.
 - **Layer-2 numerical coordinates:** Every Bernstein evaluation, derivative
   hull, de Casteljau restriction, and Krawczyk/Newton iteration runs in
   **span-local `[0, 1]²`** with coordinates shifted by the span control-net
   origin (`FastSurface::Bezier` already uses this origin-shift technique at
-  `fast_surface.rs:87-88`!). This eliminates catastrophic cancellation on narrow
-  spans and preserves uniform conditioning.
+  `fast_surface.rs:87-88`!). This improves numerical conditioning on narrow
+  spans (though it cannot by itself eliminate cancellation from near-singular
+  Jacobians, extreme rational weights, or nearly tangential surfaces).
 
 ### 7.2 Multiply-Connected Faces (`outer` + `holes`)
 
@@ -392,12 +484,15 @@ Required end-to-end changes (all landed in **M1**, reused unchanged by M2–M4):
 
 1. **`nary.rs` (`LeafFace`):** Add `holes: Vec<Vec<usize>>`,
    `hole_carriers: Vec<Vec<CarrierClass>>`, `hole_uvs: Vec<Vec<[f64; 2]>>`.
-   Existing callers reading `loop_()` continue working; new helpers
-   `all_loops()` / `holes()` expose inner wires.
-2. **`float_cover.rs` (`FaceTrim`):** Extend `FaceTrim { outer: Vec<[f64; 2]>,
-   holes: Vec<Vec<[f64; 2]>> }`. Update `in_trim_polygon` / `trim_side` so a
-   point is `Inside` iff it is strictly inside `outer` AND strictly outside
-   every loop in `holes`, and `Boundary` iff it lies on any outer or hole side.
+   Provide unambiguous `outer_loop()`, `holes()`, `all_loops()`, and
+   `single_loop() -> Option<&[usize]>` (returning `None` when holes are present)
+   and audit every existing `loop_()` reader so no caller can silently ignore
+   holes.
+2. **`float_cover.rs` (`FaceTrim`):** Extend `FaceTrim { polygon: Vec<[f64; 2]>,
+   holes: Vec<Vec<[f64; 2]>> }`. Update `FaceTrim::side` / `contains_strict` /
+   `contains_closed` so a point is `Inside` iff it is strictly inside `polygon`
+   AND strictly outside every loop in `holes`, and `Boundary` iff it lies on any
+   outer or hole side.
 3. **`face_arrangement.rs`:** `DcelFace` **already** carries
    `pub holes: Vec<Vec<usize>>` populated by `attach_holes` (`L3281`). Lift
    `DcelFace::holes` directly into `FragmentGeometry` (`loops()[0]` = outer,
@@ -405,48 +500,67 @@ Required end-to-end changes (all landed in **M1**, reused unchanged by M2–M4):
 4. **`nassemble.rs` (`L388`):** Stop looping `for loop_ in geometry.loops()` to
    create one `LeafFace` per loop! Instead, emit **one** `LeafFace` with
    `loop_ = mapped_loops[0]` and `holes = mapped_loops[1..]`. Update
-   `homology_passes` and `realize_single_leaf` to iterate both `loop_()` and
-   `holes()`. Note: `gates::homology::mod2_homology` **already** handles
-   multi-wire faces via deterministic virtual cross-cuts (`homology.rs:253–274`).
+   `homology_passes` and `realize_single_leaf` to iterate `all_loops()`. Note:
+   `gates::homology::mod2_homology` **already** handles multi-wire faces via
+   deterministic virtual cross-cuts (`homology.rs:253–274`).
 5. **`cert_check.rs` (`L1970`):** Relax `clipped.cell.loops().len() != 1` to
    verify `loops[0]` against `face.cycle` and `loops[1..]` against `face.holes`
    in canonical order.
-6. **Triangulation (`nassemble::triangulate_loop` & `truck123d/src/observe/mesh.rs`):**
+6. **Triangulation (`nassemble::triangulate_face` & `truck123d/src/observe/mesh.rs`):**
    Replace single-loop ear-clipping on multi-loop faces with Constrained
    Delaunay Triangulation (`spade`, already vendored in `truck-certified`),
-   validating every emitted triangulation with the exact `chi = 1 - h` and
-   boundary-edge-equality battery from `truck-certified/src/formal/planar_holes.rs`
-   (`final_validity_with_holes`). Zero bridge-edge visibility heuristics!
+   validating every emitted 2D polygonal triangulation with the exact `chi = 1 - h`
+   and boundary-edge-equality battery from
+   `truck-certified/src/formal/planar_holes.rs` (`final_validity_with_holes`).
+   Note: CDT boundary equality certifies the **polygonal trim mesh** only; 3D
+   curved-surface trimming and chordal tessellation error require separate
+   validation.
 
 ---
 
-## 8. Certified Seam Elimination (Topological Quotient)
+## 8. Certified Seam Elimination (Face-Patch Transaction)
 
-Whether executed as a **post-R5 / pre-R6 quotient pass (M1)** or directly
+Whether executed as a **post-R5 / pre-R6 quotient transaction (M1)** or directly
 prevented upstream during **native carrier arrangement (M3)**, eliminating a
-virtual seam edge `e` shared between two retained fragments `F_1, F_2` must
-satisfy five formal preconditions:
+virtual seam edge `e` shared between retained fragments `F_1, F_2` is
+implemented as a **Certified Face-Patch Transaction** rather than an ad-hoc
+Euler-check rewrite.
 
-1. **Carrier Identity:** `F_1` and `F_2` lie on the **same** authoritative
-   `CarrierId` with identical surface orientation (`flipped_1 == flipped_2`).
-2. **Signature Equivalence:** `F_1` and `F_2` have the identical R4/R5 material
-   side signature (both kept with the same flip bit).
-3. **Physical Seam Absence:** No edge of `e` is an intersection curve with
-   another operand, a `C⁰` crease, or a physical boundary of the source leaf.
-   Every interior vertex on `e` must have degree 2 in the merged boundary graph
-   (no third physical edge incident to `e`'s interior).
-4. **Certified Smoothness:** The seam `e` has `KnotContinuity::Smooth { order >= 1 }`.
-5. **Topology / Manifoldness Preservation:**
-   - If `F_1 != F_2` (two distinct 2-cells meeting along a single open chain of
-     virtual seam edges): merging removes the shared chain (`ΔF = -1`,
-     `ΔE = -k`, `ΔV = -(k - 1)` interior seam vertices → `Δχ = 0`).
-   - If `F_1 == F_2` (two virtual seam runs of the *same* face meet, e.g., an
-     annular cutout whose seam edges close around a hole): merging splits one
-     boundary cycle into an outer cycle + an inner hole cycle (`ΔF = 0`,
-     `ΔE = -k`, `ΔV = -(k - 1)`, `Δ(holes) = +1` → preserves `χ = 1 - h`!).
-   - Every quotient step is verified post-merge by checking loop simplicity,
-     containment (`outer` contains every `hole`, holes mutually exterior), and
-     closed-shell `mod2_homology`.
+### Transaction Preconditions & Invariants
+
+1. **Carrier Identity & Orientation:** `F_1` and `F_2` lie on the **same**
+   authoritative `(source_leaf, carrier_id)` with identical surface orientation
+   (`flipped_1 == flipped_2`) and identical R4/R5 material side signature.
+2. **Computational-Only Removal:** Every removed half-edge pair `(u -> v, v -> u)`
+   on `e` has `BoundaryProvenance::VirtualComputationalSeam` and
+   `GeometricRegularity::SmoothG1` (never a `Trace` intersection curve, never a
+   genuine `CreaseC0`, never a physical profile boundary). Every removed
+   interior vertex on `e` has degree 2 in the merged boundary graph and is
+   incident to no external/other-carrier face.
+3. **External Boundary Preservation:** The multiset of surviving directed
+   boundary edges equals the exact symmetric cancellation of opposite virtual
+   seam half-edges across the merged fragments (modulo valid edge coalescence).
+4. **Retained Region & Embedded Topology Preservation:** The union of the
+   retained parameter/geometric regions is unchanged (no area gain/loss, no hole
+   swallowed or invented). Walking surviving directed edges yields simple cycles
+   where every resulting connected face component has one outer cycle strictly
+   containing all its inner hole cycles (holes pairwise disjoint, mutually
+   exterior, opposite orientation to outer).
+5. **Local Manifoldness & Exact Euler Accounting:**
+   - Vertex links and edge incidence remain locally manifold (`uses == 2`,
+     `fwd == 1`, `bwd == 1` across the shell; no pinched non-manifold vertex fans
+     created).
+   - **Case 1 (`F_1 != F_2`, open chain of `k` virtual edges between distinct faces):**
+     `ΔF = -1`, `ΔE = -k`, `ΔV = -(k - 1)`, `Δh = 0` → `Δχ_shell = 0`.
+   - **Case 2 (`F_1 == F_2`, open chain of `k` virtual edges closing around a hole):**
+     `ΔF = 0`, `ΔE = -k`, `ΔV = -(k - 1)`, `Δh_face = +1`. The individual face's
+     Euler characteristic `χ_face = 1 - h_face` **decreases by 1**, while the
+     closed shell's Euler characteristic `χ_shell = V - E + Σ_f (1 - h_f)` is
+     preserved: `Δχ_shell = -(k - 1) - (-k) + (-1) = 0`.
+6. **Independent Postconditions:** After the transaction commits, shell-wide
+   `LeafBoundary::audit` (closed manifold orientation) and `mod2_homology` /
+   `chi_homology_gate` run as independent verification checks (never as
+   substitutes for the local transaction invariants above).
 
 **Why M1 builds the Quotient Pass first:** Implementing Certified Seam
 Elimination right after R5 on carrier-tagged single-span lofts exercises the
@@ -474,9 +588,9 @@ In **M2**, add `SurfaceKind::MultiSpanBezier { index: Arc<SpanIndex> }`:
   by `1/Δu`, `1/Δv` for derivatives.
 - **Nearest-parameter projection (`search_nearest_parameter`):** Priority-queue
   branch-and-bound over `SpanIndex`'s Span-BVH using exact AABB lower-bound
-  distance; only the 1–2 closest spans run local 6×6 presearch + Newton polish.
-  This makes multi-span projection **faster** than evaluating 20 separate
-  single-span faces!
+  distance. Early termination is allowed **only when** the minimum remaining
+  AABB lower-bound distance in the queue exceeds the best verified surface-point
+  upper-bound distance (guarantees exact global optimum across all spans).
 
 ### 9.2 Thin-Shell & Offset Exclusion
 
@@ -511,26 +625,30 @@ Every milestone PR/commit must uphold all ten invariants:
 - **I-1 Partition Independence:** Arbitrary redundant knot insertion on any
   multi-span carrier produces identical authoritative output topology (same face,
   edge, vertex, hole counts, Euler characteristic, and volume within `1e-12`).
-- **I-2 Geometry Preservation:** Every `ComputationalSpan` is an exact algebraic
-  restriction of its parent `SplineCarrier::net`; zero refitting or resampling.
+- **I-2 Certified Extraction Enclosure:** Every `ComputationalSpan` carries a
+  fast floating-point control net plus a lazily constructed interval-enclosed
+  control net (`P_exact ∈ [P]`) via outward-rounded Böhm extraction; zero
+  refitting or resampling.
 - **I-3 Graded Honesty:** Every decision carries an honest `P2Grade`
   (`Certified`, `Snapped`, `FloatDecided`); no float check is labeled
   `Certified`.
-- **I-4 Single Identity Authority:** `IdentityTable` remains the sole authority
-  for point identity; virtual seam crossings never mint duplicate point classes
-  or B-rep vertices.
-- **I-5 Zero Artificial Topology:** No `VirtualKnotSeam` appears as a B-rep edge
-  or vertex in any assembled `Realized` solid.
+- **I-4 Single Identity Authority:** `IdentityTable` and `SeamEventLedger`
+  remain the sole authorities for point and seam-crossing identity; virtual seam
+  crossings never mint duplicate point classes or B-rep vertices.
+- **I-5 Zero Artificial Topology:** No `VirtualKnotSeam` (including redundant
+  multiplicity-`p` knots on a smooth spline!) appears as a B-rep edge or vertex
+  in any assembled `Realized` solid.
 - **I-6 Multi-Loop Topological Soundness:** Every emitted `LeafFace` satisfies
   disjoint simple boundary loops, strict containment of every hole inside
-  `outer`, mutual exteriority of holes, `χ = 1 - h`, and closed-shell
-  `mod2_homology`.
-- **I-7 Span-Local Conditioning:** All Bernstein hull, interval derivative, and
+  `outer`, mutual exteriority of holes, exact `χ_face = 1 - h` and `Δχ_shell = 0`
+  accounting, local vertex/edge manifoldness, and closed-shell `mod2_homology`.
+- **I-7 Span-Local Conditioning:** All Bernstein hull, piecewise derivative, and
   Krawczyk solves execute on span-local `[0, 1]²` coordinates (with origin
   shift), never raw global knot intervals.
-- **I-8 Certified Loop Completeness:** Whenever certified exclusion is claimed
-  on a carrier pair, interior closed loops are excluded via `PolarSystem4`
-  (Theorem E) across all active span-pair cells and seam-straddling bands.
+- **I-8 Global Component Completeness:** Whenever certified completeness is
+  claimed on a carrier pair, it is backed by the Global Intersection-Component
+  Ledger (empty regions, `SeamEventLedger`, continuation tubes, `PolarSystem4`
+  for regular interior loops, and explicit residual-domain accounting).
 - **I-9 Determinism:** Canonical ordering of `CarrierId`, `(iu, iv)` spans,
   virtual handoffs, `holes`, and CDT triangles yields bit-identical output
   across runs and thread counts.
@@ -604,9 +722,11 @@ changing R1 loft emission.*
      delegating per span to `RationalPatch`.
   4. Add Span-BVH + `FaceSlab` pair culling in `contact.rs`.
 - **Exit gate:**
-  - Unit tests verifying bit-identical evaluation/derivatives between
+  - Unit tests verifying certified enclosure agreement (`P_exact ∈ [S_deBoor] ∩ [S_Bezier]`)
+    and tight floating-point error bounds (`<= k * eps * scale`) between
     `MultiSpanBezier`, `NurbsSurface`, and extracted single-span `RationalPatch`s
-    across uniform and `1e-4 : 1` non-uniform knot vectors.
+    across uniform and `1e-4 : 1` non-uniform knot vectors (including piecewise
+    second-derivative bounds across `C¹` seams).
   - `cargo test --locked --all-targets` green; full 828-row corpus `0` diffs.
 
 ### Milestone M3 — Native Multi-Span Lofts (R1) + Cross-Span SSI & Carrier Arrangement (R2–R4) (~2–3 weeks)
@@ -704,7 +824,7 @@ Every case below must become an automated `cargo test` before M4 closes (cases
 | 3 | **Single through-hole strictly inside one multi-span face** (cylinder piercing multi-span loft spanning 4 knot cells) | M1/M3 | I-5, I-6 `LeafFace::holes`, CDT `chi = 0`, `mod2_homology` |
 | 4 | **Multiple holes + island inside a hole** (nested cutouts on one smooth carrier) | M1/M3 | I-6 strict containment, mutual exteriority, disconnected faces sharing 1 `CarrierId` |
 | 5 | **Hole boundary touching physical outer edge at 1 point / segment** | M1/M3 | Outer loop indentation vs interior hole classification |
-| 6 | **`C⁰` crease vs `C²` interior knot on same loft** | M1/M3 | I-5 virtual `C²` seam eliminated; genuine `C⁰` crease preserved as physical edge |
+| 6 | **Genuine `C⁰` crease vs `C²` interior knot vs redundant `mult = p` knot on same loft** | M1/M3 | I-1, I-5: genuine tangent-jump `CreaseC0` preserved as physical edge; both `C²` knot and redundant `mult = p` (`SmoothG1`) knot eliminated |
 | 7 | **Transverse SSI crossing 5 consecutive virtual knot seams** | M3 | §6 Case A: 1 continuous `TraceArc`, 0 artificial vertices |
 | 8 | **SSI curve tangent / grazing a virtual knot seam** (`u = u_i`) | M3 | §6 Case B: straddling chart / free-axis switch; no split or hang |
 | 9 | **SSI curve passing directly through a 2D knot-grid corner** `(u_i, v_j)` | M3 | §6 Case C: 4-span corner neighborhood, 0 orphaned vertices |

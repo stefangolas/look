@@ -14,7 +14,7 @@ use truck_epistemics::realize::{
     stage_trace,
 };
 use truck_shapeops::boolean::nary::LeafBoundary;
-use truck_shapeops::boolean::nassemble::triangulate_loop;
+use truck_shapeops::boolean::nassemble::triangulate_face;
 use truck_shapeops::boolean::witness;
 use truck123d::realize::{SolidSet, realize_tree};
 use truck123d::{BooleanNode, ModeValue, TreeNode};
@@ -80,7 +80,7 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
                 .ok_or_else(|| format!("face vertex {index} is out of range"))?;
             points.push(*point);
         }
-        let face_triangles = triangulate_loop(&points);
+        let face_triangles = triangulate_face(vertices, face.loop_(), face.holes());
         // LOOK_MEASURE_DUMP (diagnostic, decides nothing): per face, the
         // triangulated area against the loop's exact (Newell) area. A
         // mismatch is a triangulation that does not tile its polygon.
@@ -97,7 +97,7 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
             let triangle_area: f64 = face_triangles
                 .iter()
                 .map(|[i, j, k]| {
-                    let (a, b, c) = (points[*i], points[*j], points[*k]);
+                    let (a, b, c) = (vertices[*i], vertices[*j], vertices[*k]);
                     let (u, v) = (
                         [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
                         [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
@@ -115,7 +115,7 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
             let signed: f64 = face_triangles
                 .iter()
                 .map(|[i, j, k]| {
-                    let (a, b, c) = (points[*i], points[*j], points[*k]);
+                    let (a, b, c) = (vertices[*i], vertices[*j], vertices[*k]);
                     (a[0] * (b[1] * c[2] - b[2] * c[1])
                         + a[1] * (b[2] * c[0] - b[0] * c[2])
                         + a[2] * (b[0] * c[1] - b[1] * c[0]))
@@ -123,8 +123,9 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
                 })
                 .sum();
             eprintln!(
-                "MEASURE face n={} polygon_area={polygon_area:.9} triangle_area={triangle_area:.9} diff={:.3e} newell=[{:.4},{:.4},{:.4}] volume={signed:.9} centre=[{:.3},{:.3},{:.3}]",
+                "MEASURE face n={} holes={} polygon_area={polygon_area:.9} triangle_area={triangle_area:.9} diff={:.3e} newell=[{:.4},{:.4},{:.4}] volume={signed:.9} centre=[{:.3},{:.3},{:.3}]",
                 points.len(),
+                face.holes().len(),
                 triangle_area - polygon_area,
                 newell[0] / 2.0,
                 newell[1] / 2.0,
@@ -137,7 +138,8 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
         degenerate += usize::from(face_triangles.is_empty());
         triangles += face_triangles.len();
         for [i, j, k] in face_triangles {
-            let (Some(a), Some(b), Some(c)) = (points.get(i), points.get(j), points.get(k)) else {
+            let (Some(a), Some(b), Some(c)) = (vertices.get(i), vertices.get(j), vertices.get(k))
+            else {
                 return Err("triangle index is out of range".to_string());
             };
             let cross = [
@@ -188,12 +190,13 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
     }
     let mut edge_faces = std::collections::BTreeMap::new();
     for (face_index, face) in boundary.faces().iter().enumerate() {
-        let loop_ = face.loop_();
-        for (&from, &to) in loop_.iter().zip(loop_.iter().cycle().skip(1)) {
-            let edge = (from.min(to), from.max(to));
-            if let Some(other) = edge_faces.insert(edge, face_index) {
-                let (a, b) = (find(&mut parent, other), find(&mut parent, face_index));
-                parent[a] = b;
+        for loop_ in face.all_loops() {
+            for (&from, &to) in loop_.iter().zip(loop_.iter().cycle().skip(1)) {
+                let edge = (from.min(to), from.max(to));
+                if let Some(other) = edge_faces.insert(edge, face_index) {
+                    let (a, b) = (find(&mut parent, other), find(&mut parent, face_index));
+                    parent[a] = b;
+                }
             }
         }
     }

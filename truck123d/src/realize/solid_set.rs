@@ -499,11 +499,7 @@ fn transform_point(p: [f64; 3], op: SymmetryOp) -> [f64; 3] {
         let mut out = [0.0; 3];
         for k in 0..3 {
             out[k] = if op.trans[k] == 0.0 {
-                if signs[k] > 0.0 {
-                    p[k]
-                } else {
-                    -p[k]
-                }
+                if signs[k] > 0.0 { p[k] } else { -p[k] }
             } else if signs[k] > 0.0 {
                 p[k] + op.trans[k]
             } else {
@@ -540,6 +536,22 @@ fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
             let reversed_carriers = (0..count)
                 .map(|j| carriers[(count + count - 2 - j) % count])
                 .collect();
+            let mut holes = Vec::with_capacity(face.holes().len());
+            let mut hole_carriers = Vec::with_capacity(face.hole_carriers().len());
+            for (hole, hc) in face.holes().iter().zip(face.hole_carriers().iter()) {
+                let hcount = hole.len();
+                holes.push(hole.iter().rev().copied().collect());
+                hole_carriers.push(
+                    (0..hcount)
+                        .map(|j| hc[(hcount + hcount - 2 - j) % hcount])
+                        .collect(),
+                );
+            }
+            let hole_uvs: Vec<Vec<[f64; 2]>> = face
+                .hole_uvs()
+                .iter()
+                .map(|huv| huv.iter().rev().copied().collect())
+                .collect();
             let net = match face.net() {
                 Some(net) => {
                     let mapped = net.map_points(|p| transform_point(p, op))?;
@@ -557,16 +569,32 @@ fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
                 }
                 None => None,
             };
-            faces.push((reversed, reversed_carriers, net));
+            faces.push(truck_shapeops::boolean::nary::LeafFaceInput {
+                loop_: reversed,
+                carriers: reversed_carriers,
+                holes,
+                hole_carriers,
+                net,
+                hole_uvs,
+                carrier_id: face.carrier_id(),
+            });
         } else {
             let net = match face.net() {
                 Some(net) => Some(net.map_points(|p| transform_point(p, op))?),
                 None => None,
             };
-            faces.push((loop_.to_vec(), carriers.to_vec(), net));
+            faces.push(truck_shapeops::boolean::nary::LeafFaceInput {
+                loop_: loop_.to_vec(),
+                carriers: carriers.to_vec(),
+                holes: face.holes().to_vec(),
+                hole_carriers: face.hole_carriers().to_vec(),
+                net,
+                hole_uvs: face.hole_uvs().to_vec(),
+                carrier_id: face.carrier_id(),
+            });
         }
     }
-    let transformed = LeafBoundary::from_parts_with_nets(vertices, faces)?;
+    let transformed = LeafBoundary::from_face_inputs(vertices, faces)?;
     let mix = if let Some(axis) = op.pure_mirror_axis() {
         0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(axis as u64 + 1)
     } else if op.is_pure_translation() {
@@ -1001,6 +1029,9 @@ fn boundary_matches(a: &LeafBoundary, b: &LeafBoundary, op: SymmetryOp) -> bool 
     )> = Vec::new();
     let improper = op.is_improper();
     for fa in a.faces() {
+        if !fa.holes().is_empty() {
+            return false;
+        }
         let count = fa.loop_().len();
         let (mapped, carriers): (Vec<usize>, Vec<truck_shapeops::boolean::nary::CarrierClass>) =
             if improper {
@@ -1024,6 +1055,9 @@ fn boundary_matches(a: &LeafBoundary, b: &LeafBoundary, op: SymmetryOp) -> bool 
                     continue;
                 }
                 let fb = &b.faces()[fi];
+                if !fb.holes().is_empty() {
+                    continue;
+                }
                 let carriers_ok = (0..count)
                     .all(|k| carriers[(rot_a + k) % count] == fb.carriers()[(rot_b + k) % count]);
                 if !carriers_ok {
@@ -1456,7 +1490,7 @@ mod tests {
     use super::*;
     use crate::bd_bridge::{PartSpec, SolidSpec, TreeNode};
     use crate::csg;
-    use crate::realize::{realize_solid_set, realize_tree, Stage};
+    use crate::realize::{Stage, realize_solid_set, realize_tree};
 
     fn box_at(x: f64) -> TreeNode {
         TreeNode::Part {

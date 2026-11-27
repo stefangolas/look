@@ -29,8 +29,8 @@ use truck_topology::{Edge, Face, Shell, Vertex, Wire};
 
 use super::nary::FaceProvenance;
 use super::nary::{
-    assembled_carriers, carrier_tag, CellSegmentSource, Fragments, LeafBoundary, LeafSolid,
-    Realized, Selected,
+    assembled_carriers, carrier_tag, CellSegmentSource, Fragments, LeafBoundary, LeafFaceInput,
+    LeafSolid, Realized, Selected,
 };
 use super::nclassify::classify_census;
 use super::select::Signatures;
@@ -367,8 +367,52 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             (point[2] / SHARED_CELL).floor() as i64,
         ]
     };
-    let mut faces: Vec<(Vec<usize>, Vec<super::nary::CarrierClass>)> = Vec::new();
+    let mut faces: Vec<(Vec<usize>, Vec<Vec<usize>>)> = Vec::new();
     let mut provenance: Vec<FaceProvenance> = Vec::new();
+
+    let clean_loop = |mut mapped: Vec<usize>, flip: bool| -> Vec<usize> {
+        if flip {
+            mapped.reverse();
+        }
+        // One identity twice in a row is a zero-length edge: the same
+        // vertex, so the loop keeps it once. A loop left with fewer than
+        // three vertices bounds nothing and is not a face.
+        let before = mapped.len();
+        mapped.dedup();
+        while mapped.len() > 1 && mapped.first() == mapped.last() {
+            mapped.pop();
+        }
+        if mapped.len() != before {
+            super::witness::event("r6", "zero_length_edge_dropped"); // @witness(r6.zero_length_edge_dropped)
+        }
+        // A step there and straight back (`a -> b -> a`) is a spike: it
+        // traverses one edge both ways inside one face and bounds zero
+        // area, so the loop keeps `a` once. Each removal shortens the
+        // loop, so the pass ends.
+        let mut spiked = false;
+        loop {
+            let count = mapped.len();
+            if count < 3 {
+                break;
+            }
+            let tip =
+                (0..count).find(|&i| mapped[(i + count - 1) % count] == mapped[(i + 1) % count]);
+            let Some(tip) = tip else { break };
+            let after = (tip + 1) % count;
+            let (first, second) = if tip < after {
+                (tip, after)
+            } else {
+                (after, tip)
+            };
+            mapped.remove(second);
+            mapped.remove(first);
+            spiked = true;
+        }
+        if spiked {
+            super::witness::event("r6", "spike_dropped"); // @witness(r6.spike_dropped)
+        }
+        mapped
+    };
 
     for (index, flip) in selected.kept() {
         let Some(fragment) = fragments.get(index) else {
@@ -385,6 +429,7 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         let leaf = source.leaf();
         let ids = geometry.ids();
         let coordinates = geometry.vertices();
+        let mut mapped_loops: Vec<Vec<usize>> = Vec::with_capacity(geometry.loops().len());
         for loop_ in geometry.loops() {
             let mut mapped: Vec<usize> = Vec::with_capacity(loop_.len());
             for &local in loop_ {
@@ -480,59 +525,24 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                 };
                 mapped.push(global);
             }
-            if flip {
-                mapped.reverse();
-            }
-            // One identity twice in a row is a zero-length edge: the same
-            // vertex, so the loop keeps it once. A loop left with fewer than
-            // three vertices bounds nothing and is not a face.
-            let before = mapped.len();
-            mapped.dedup();
-            while mapped.len() > 1 && mapped.first() == mapped.last() {
-                mapped.pop();
-            }
-            if mapped.len() != before {
-                super::witness::event("r6", "zero_length_edge_dropped"); // @witness(r6.zero_length_edge_dropped)
-            }
-            // A step there and straight back (`a -> b -> a`) is a spike: it
-            // traverses one edge both ways inside one face and bounds zero
-            // area, so the loop keeps `a` once. Each removal shortens the
-            // loop, so the pass ends.
-            let mut spiked = false;
-            loop {
-                let count = mapped.len();
-                if count < 3 {
-                    break;
-                }
-                let tip = (0..count)
-                    .find(|&i| mapped[(i + count - 1) % count] == mapped[(i + 1) % count]);
-                let Some(tip) = tip else { break };
-                let after = (tip + 1) % count;
-                let (first, second) = if tip < after {
-                    (tip, after)
-                } else {
-                    (after, tip)
-                };
-                mapped.remove(second);
-                mapped.remove(first);
-                spiked = true;
-            }
-            if spiked {
-                super::witness::event("r6", "spike_dropped"); // @witness(r6.spike_dropped)
-            }
-            if mapped.len() < 3 {
-                continue;
-            }
-            let carriers = assembled_carriers(mapped.len());
-            let result_face = u32::try_from(faces.len()).map_err(|_| {
-                assembly_error(format!(
-                    "assembled face index {} does not fit in u32",
-                    faces.len()
-                ))
-            })?;
-            faces.push((mapped, carriers));
-            provenance.push(FaceProvenance::new(result_face, leaf, source.face()));
+            mapped_loops.push(clean_loop(mapped, flip));
         }
+        let mut iter = mapped_loops.into_iter();
+        let Some(outer) = iter.next() else {
+            continue;
+        };
+        if outer.len() < 3 {
+            continue;
+        }
+        let holes: Vec<Vec<usize>> = iter.filter(|h| h.len() >= 3).collect();
+        let result_face = u32::try_from(faces.len()).map_err(|_| {
+            assembly_error(format!(
+                "assembled face index {} does not fit in u32",
+                faces.len()
+            ))
+        })?;
+        faces.push((outer, holes));
+        provenance.push(FaceProvenance::new(result_face, leaf, source.face()));
     }
 
     if faces.is_empty() {
@@ -547,13 +557,15 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         // The decision log's form of the assembly check: every edge of the
         // kept faces not used exactly once each way, before any repair.
         let mut uses: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
-        for (loop_, _) in &faces {
-            let count = loop_.len();
-            for step in 0..count {
-                let (a, b) = (loop_[step], loop_[(step + 1) % count]);
-                let entry = uses.entry((a.min(b), a.max(b))).or_default();
-                entry.0 += 1;
-                entry.1 += usize::from(a < b);
+        for (outer, holes) in &faces {
+            for loop_ in std::iter::once(outer).chain(holes.iter()) {
+                let count = loop_.len();
+                for step in 0..count {
+                    let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                    let entry = uses.entry((a.min(b), a.max(b))).or_default();
+                    entry.0 += 1;
+                    entry.1 += usize::from(a < b);
+                }
             }
         }
         let id_of = |global: usize| {
@@ -590,12 +602,14 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         // Every undirected edge of the kept faces with its directed uses;
         // a closed oriented boundary uses each exactly once each way.
         let mut uses: BTreeMap<(usize, usize), Vec<(usize, bool)>> = BTreeMap::new();
-        for (face_index, (loop_, _)) in faces.iter().enumerate() {
-            let count = loop_.len();
-            for step in 0..count {
-                let (a, b) = (loop_[step], loop_[(step + 1) % count]);
-                let key = (a.min(b), a.max(b));
-                uses.entry(key).or_default().push((face_index, a < b));
+        for (face_index, (outer, holes)) in faces.iter().enumerate() {
+            for loop_ in std::iter::once(outer).chain(holes.iter()) {
+                let count = loop_.len();
+                for step in 0..count {
+                    let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                    let key = (a.min(b), a.max(b));
+                    uses.entry(key).or_default().push((face_index, a < b));
+                }
             }
         }
         let mut bins: BTreeMap<String, usize> = BTreeMap::new();
@@ -659,13 +673,13 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             eprintln!("ASSEMBLY bin {bin} = {count}");
         }
         let mut per_leaf: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
-        for (face, (loop_, _)) in faces.iter().enumerate() {
+        for (face, (outer, _)) in faces.iter().enumerate() {
             let Some(leaf) = provenance.get(face).map(|p| p.source_leaf()) else {
                 continue;
             };
             let entry = per_leaf.entry(leaf).or_default();
             entry.0 += 1;
-            if loop_.iter().any(|&v| {
+            if outer.iter().any(|&v| {
                 vertices
                     .get(v)
                     .is_some_and(|p| (p[0] + 1700.0).abs() < 1.0e-6)
@@ -674,14 +688,14 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             }
         }
         eprintln!("ASSEMBLY kept faces per leaf (total, touching x=-1700): {per_leaf:?}");
-        for (face, (loop_, _)) in faces.iter().enumerate() {
-            let count = loop_.len();
+        for (face, (outer, _)) in faces.iter().enumerate() {
+            let count = outer.len();
             let mut seen: BTreeMap<(usize, usize), usize> = BTreeMap::new();
             for step in 0..count {
-                let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                let (a, b) = (outer[step], outer[(step + 1) % count]);
                 if let Some(first) = seen.insert((a.min(b), a.max(b)), step) {
                     eprintln!(
-                        "ASSEMBLY fin face={face} source={:?} n={count} edge=({a},{b}) steps={first},{step} loop={loop_:?}",
+                        "ASSEMBLY fin face={face} source={:?} n={count} edge=({a},{b}) steps={first},{step} loop={outer:?}",
                         provenance.get(face).map(|p| (p.source_leaf(), p.source_face()))
                     );
                 }
@@ -699,12 +713,14 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             let holders: Vec<String> = faces
                 .iter()
                 .enumerate()
-                .filter(|(_, (loop_, _))| loop_.contains(&vertex))
-                .map(|(face, (loop_, _))| {
+                .filter(|(_, (outer, holes))| {
+                    outer.contains(&vertex) || holes.iter().any(|h| h.contains(&vertex))
+                })
+                .map(|(face, (outer, _))| {
                     let source = provenance
                         .get(face)
                         .map(|p| (p.source_leaf(), p.source_face()));
-                    format!("{source:?} n={}", loop_.len())
+                    format!("{source:?} n={}", outer.len())
                 })
                 .collect();
             eprintln!("ASSEMBLY vertex {vertex} held by {holders:?}");
@@ -721,16 +737,35 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         }
         flags
     };
-    let boundary = match LeafBoundary::from_parts(vertices.clone(), faces.clone()).or_else(|| {
-        let loops: Vec<_> = faces.iter().map(|(face, _)| face.as_slice()).collect();
-        let (points, separated) = super::shell_contact::separate(&vertices, &loops)?;
-        let separated = separated
-            .into_iter()
-            .zip(&faces)
-            .map(|(face, (_, carriers))| (face, carriers.clone()))
-            .collect();
-        LeafBoundary::from_parts(points, separated)
-    }) {
+    let make_face_inputs = |list: &[(Vec<usize>, Vec<Vec<usize>>)]| -> Vec<LeafFaceInput> {
+        list.iter()
+            .map(|(outer, holes)| LeafFaceInput {
+                carriers: assembled_carriers(outer.len()),
+                hole_carriers: holes.iter().map(|h| assembled_carriers(h.len())).collect(),
+                loop_: outer.clone(),
+                holes: holes.clone(),
+                net: None,
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+            })
+            .collect()
+    };
+    let boundary = match LeafBoundary::from_face_inputs(vertices.clone(), make_face_inputs(&faces))
+        .or_else(|| {
+            if faces.iter().any(|(_, holes)| !holes.is_empty()) {
+                return None;
+            }
+            let loops: Vec<_> = faces.iter().map(|(outer, _)| outer.as_slice()).collect();
+            let (points, separated) = super::shell_contact::separate(&vertices, &loops)?;
+            let separated = separated
+                .into_iter()
+                .map(|face| {
+                    let carriers = assembled_carriers(face.len());
+                    (face, carriers)
+                })
+                .collect();
+            LeafBoundary::from_parts(points, separated)
+        }) {
         Some(boundary) => boundary,
         None => {
             // Repair, only when assembly would otherwise refuse: an authored
@@ -741,14 +776,16 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             // collapsed edges and faces drop out, and assembly is retried.
             let tau_in = truck_epistemics::Policy::default_construction().tau_in;
             let mut uses: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
-            for (loop_, _) in &faces {
-                let count = loop_.len();
-                for step in 0..count {
-                    let (a, b) = (loop_[step], loop_[(step + 1) % count]);
-                    let entry = uses.entry((a.min(b), a.max(b))).or_default();
-                    entry.0 += 1;
-                    if a < b {
-                        entry.1 += 1;
+            for (outer, holes) in &faces {
+                for loop_ in std::iter::once(outer).chain(holes.iter()) {
+                    let count = loop_.len();
+                    for step in 0..count {
+                        let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                        let entry = uses.entry((a.min(b), a.max(b))).or_default();
+                        entry.0 += 1;
+                        if a < b {
+                            entry.1 += 1;
+                        }
                     }
                 }
             }
@@ -793,12 +830,10 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                 ));
             }
             super::witness::event_by("r6", "subtolerance_vertex_merged", remap.len() as u64); // @witness(r6.subtolerance_vertex_merged)
-            let mut repaired_faces = Vec::with_capacity(faces.len());
-            let mut repaired_provenance = Vec::with_capacity(provenance.len());
-            for ((loop_, _), source) in faces.iter().zip(provenance.iter()) {
-                let mapped: Vec<usize> = loop_.iter().map(|v| *remap.get(v).unwrap_or(v)).collect(); // @allow(R2-semantic-default): an unmapped vertex keeps its own index
-                let mut cleaned: Vec<usize> = Vec::with_capacity(mapped.len());
-                for v in mapped {
+            let clean_remapped = |lp: &[usize]| -> Vec<usize> {
+                let mut cleaned: Vec<usize> = Vec::with_capacity(lp.len());
+                for v in lp.iter().map(|v| *remap.get(v).unwrap_or(v)) {
+                    // @allow(R2-semantic-default): an unmapped vertex keeps its own index
                     if cleaned.last() != Some(&v) {
                         cleaned.push(v);
                     }
@@ -806,15 +841,29 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                 while cleaned.len() > 1 && cleaned.first() == cleaned.last() {
                     cleaned.pop();
                 }
-                if cleaned.len() < 3 {
+                cleaned
+            };
+            let mut repaired_faces: Vec<(Vec<usize>, Vec<Vec<usize>>)> =
+                Vec::with_capacity(faces.len());
+            let mut repaired_provenance = Vec::with_capacity(provenance.len());
+            for ((outer, holes), source) in faces.iter().zip(provenance.iter()) {
+                let cleaned_outer = clean_remapped(outer);
+                if cleaned_outer.len() < 3 {
                     continue;
                 }
-                let carriers = assembled_carriers(cleaned.len());
-                repaired_faces.push((cleaned, carriers));
+                let cleaned_holes: Vec<Vec<usize>> = holes
+                    .iter()
+                    .map(|h| clean_remapped(h))
+                    .filter(|h| h.len() >= 3)
+                    .collect();
+                repaired_faces.push((cleaned_outer, cleaned_holes));
                 repaired_provenance.push(*source);
             }
             provenance = repaired_provenance;
-            match LeafBoundary::from_parts(vertices.clone(), repaired_faces) {
+            match LeafBoundary::from_face_inputs(
+                vertices.clone(),
+                make_face_inputs(&repaired_faces),
+            ) {
                 Some(boundary) => boundary,
                 None => {
                     return Err(assembly_error(
@@ -875,6 +924,9 @@ pub fn realized_to_leaf_solid(
 
     let mut faces_with_nets = Vec::with_capacity(boundary.faces().len());
     for (face, prov) in boundary.faces().iter().zip(provenance.iter()) {
+        if !face.holes().is_empty() {
+            return None;
+        }
         let loop_ = face.loop_();
         let carriers = face.carriers().to_vec();
         let src_leaf = leaves.get(prov.source_leaf())?;
@@ -1121,14 +1173,12 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
     }
     let mut remap: Vec<usize> = vec![usize::MAX; src_verts.len()];
     let mut vertices: Vec<[f64; 3]> = Vec::with_capacity(src_verts.len());
-    let mut faces: Vec<(Vec<usize>, Vec<super::nary::CarrierClass>)> =
-        Vec::with_capacity(src_faces.len());
+    let mut faces: Vec<LeafFaceInput> = Vec::with_capacity(src_faces.len());
     let mut provenance: Vec<FaceProvenance> = Vec::with_capacity(src_faces.len());
 
-    for (src_face_idx, face) in src_faces.iter().enumerate() {
-        let loop_ = face.loop_();
-        let mut mapped: Vec<usize> = Vec::with_capacity(loop_.len());
-        for &v in loop_ {
+    let mut map_loop = |lp: &[usize]| -> Option<Vec<usize>> {
+        let mut mapped: Vec<usize> = Vec::with_capacity(lp.len());
+        for &v in lp {
             let coord = *src_verts.get(v)?;
             if !coord.iter().all(|c| c.is_finite()) {
                 return None;
@@ -1164,19 +1214,40 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
             mapped.remove(second);
             mapped.remove(first);
         }
+        Some(mapped)
+    };
+
+    for (src_face_idx, face) in src_faces.iter().enumerate() {
+        let mapped = map_loop(face.loop_())?;
         if mapped.len() < 3 {
             continue;
         }
+        let mut holes = Vec::with_capacity(face.holes().len());
+        for h in face.holes() {
+            let mh = map_loop(h)?;
+            if mh.len() >= 3 {
+                holes.push(mh);
+            }
+        }
         let carriers = assembled_carriers(mapped.len());
+        let hole_carriers = holes.iter().map(|h| assembled_carriers(h.len())).collect();
         let result_face = u32::try_from(faces.len()).ok()?;
         let src_face_u32 = u32::try_from(src_face_idx).ok()?;
-        faces.push((mapped, carriers));
+        faces.push(LeafFaceInput {
+            loop_: mapped,
+            carriers,
+            holes,
+            hole_carriers,
+            net: None,
+            hole_uvs: Vec::new(),
+            carrier_id: face.carrier_id(),
+        });
         provenance.push(FaceProvenance::new(result_face, 0, src_face_u32));
     }
     if faces.is_empty() {
         return None;
     }
-    let boundary = LeafBoundary::from_parts(vertices, faces)?;
+    let boundary = LeafBoundary::from_face_inputs(vertices, faces)?;
     if !homology_passes(&boundary) {
         return None;
     }
@@ -1192,7 +1263,7 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
 /// may belong to two closed shells: validate each edge-connected shell, not
 /// the homology of their vertex-glued union. Shared edges remain shared and
 /// an edge with more than two incident faces still fails the unchanged gate.
-fn homology_passes(boundary: &LeafBoundary) -> bool {
+pub(crate) fn homology_passes(boundary: &LeafBoundary) -> bool {
     let vertices: Vec<Vertex<[f64; 3]>> = boundary
         .vertices()
         .iter()
@@ -1206,29 +1277,33 @@ fn homology_passes(boundary: &LeafBoundary) -> bool {
         );
     let mut shell: Shell<[f64; 3], (), ()> = Shell::new();
     for face in boundary.faces() {
-        let loop_ = face.loop_();
-        let count = loop_.len();
-        let mut wire_edges: Vec<Edge<[f64; 3], ()>> = Vec::with_capacity(count);
-        let mut step = 0usize;
-        while step < count {
-            let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
-                return false;
-            };
-            let key = if from <= to { (from, to) } else { (to, from) };
-            let (Some(low), Some(high)) = (vertices.get(key.0), vertices.get(key.1)) else {
-                return false;
-            };
-            let base = edges
-                .entry(key)
-                .or_insert_with(|| Edge::new_unchecked(low, high, ()));
-            let mut edge = base.clone();
-            if from > to {
-                edge.invert();
+        let mut wires: Vec<Wire<[f64; 3], ()>> = Vec::with_capacity(1 + face.holes().len());
+        for loop_ in face.all_loops() {
+            let count = loop_.len();
+            let mut wire_edges: Vec<Edge<[f64; 3], ()>> = Vec::with_capacity(count);
+            let mut step = 0usize;
+            while step < count {
+                let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count))
+                else {
+                    return false;
+                };
+                let key = if from <= to { (from, to) } else { (to, from) };
+                let (Some(low), Some(high)) = (vertices.get(key.0), vertices.get(key.1)) else {
+                    return false;
+                };
+                let base = edges
+                    .entry(key)
+                    .or_insert_with(|| Edge::new_unchecked(low, high, ()));
+                let mut edge = base.clone();
+                if from > to {
+                    edge.invert();
+                }
+                wire_edges.push(edge);
+                step += 1;
             }
-            wire_edges.push(edge);
-            step += 1;
+            wires.push(Wire::from(wire_edges));
         }
-        shell.push(Face::new_unchecked(vec![Wire::from(wire_edges)], ()));
+        shell.push(Face::new_unchecked(wires, ()));
     }
     let gate_started = std::time::Instant::now();
     let components = shell.connected_components();
@@ -1252,7 +1327,7 @@ fn homology_passes(boundary: &LeafBoundary) -> bool {
 }
 
 /// The stable FNV-1a witness of the assembled boundary and its provenance.
-fn assembly_witness(boundary: &LeafBoundary, provenance: &[FaceProvenance]) -> u64 {
+pub(crate) fn assembly_witness(boundary: &LeafBoundary, provenance: &[FaceProvenance]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut byte = |value: u8| {
         hash ^= value as u64;
@@ -1273,6 +1348,22 @@ fn assembly_witness(boundary: &LeafBoundary, provenance: &[FaceProvenance]) -> u
         }
         for &carrier in face.carriers() {
             byte(carrier_tag(carrier));
+        }
+        if !face.holes().is_empty() {
+            byte(0xfe);
+            for (hole, hole_carriers) in face.holes().iter().zip(face.hole_carriers().iter()) {
+                for part in (hole.len() as u64).to_le_bytes() {
+                    byte(part);
+                }
+                for &index in hole {
+                    for part in (index as u64).to_le_bytes() {
+                        byte(part);
+                    }
+                }
+                for &carrier in hole_carriers {
+                    byte(carrier_tag(carrier));
+                }
+            }
         }
     }
     for row in provenance {
@@ -1625,30 +1716,17 @@ fn fragment_area(vertices: &[[f64; 3]], loops: &[Vec<usize>]) -> f64 {
 /// The faceted signed volume inside one closed authored leaf.
 fn leaf_volume(leaf: &LeafSolid) -> f64 {
     let boundary = leaf.boundary();
+    let vertices = boundary.vertices();
     let mut volume = 0.0;
     for face in boundary.faces() {
-        let points: Vec<[f64; 3]> = face
-            .loop_()
-            .iter()
-            .filter_map(|index| boundary.vertices().get(*index).copied())
-            .collect();
-        volume += loop_volume(&points);
-    }
-    volume
-}
-
-fn loop_volume(points: &[[f64; 3]]) -> f64 {
-    let triangles = triangulate_loop(points);
-    let mut volume = 0.0;
-    for triangle in triangles {
-        let (Some(&a), Some(&b), Some(&c)) = (
-            points.get(triangle[0]),
-            points.get(triangle[1]),
-            points.get(triangle[2]),
-        ) else {
-            continue;
-        };
-        volume += dot(a, cross(b, c)) / 6.0;
+        for [ia, ib, ic] in triangulate_face(vertices, face.loop_(), face.holes()) {
+            let (Some(&a), Some(&b), Some(&c)) =
+                (vertices.get(ia), vertices.get(ib), vertices.get(ic))
+            else {
+                continue;
+            };
+            volume += dot(a, cross(b, c)) / 6.0;
+        }
     }
     volume
 }
@@ -1660,30 +1738,37 @@ fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
         BTreeMap::new();
     let mut face_edges: Vec<Vec<(usize, usize)>> = Vec::with_capacity(faces);
     let mut volume = 0.0;
+    let mut total_holes = 0usize;
+    let verts = boundary.vertices();
     for (face_index, face) in boundary.faces().iter().enumerate() {
-        let loop_ = face.loop_();
-        let count = loop_.len();
-        let mut keys = Vec::with_capacity(count);
-        let mut points = Vec::with_capacity(count);
-        for step in 0..count {
-            let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
-                continue;
-            };
-            let key = if from <= to { (from, to) } else { (to, from) };
-            let entry = edge_uses.entry(key).or_insert((0, 0, 0, BTreeSet::new()));
-            entry.0 += 1;
-            if from < to {
-                entry.1 += 1;
-            } else if from > to {
-                entry.2 += 1;
-            }
-            entry.3.insert(face_index);
-            keys.push(key);
-            if let Some(point) = boundary.vertices().get(from) {
-                points.push(*point);
+        total_holes += face.holes().len();
+        let mut keys = Vec::new();
+        for loop_ in face.all_loops() {
+            let count = loop_.len();
+            for step in 0..count {
+                let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count))
+                else {
+                    continue;
+                };
+                let key = if from <= to { (from, to) } else { (to, from) };
+                let entry = edge_uses.entry(key).or_insert((0, 0, 0, BTreeSet::new()));
+                entry.0 += 1;
+                if from < to {
+                    entry.1 += 1;
+                } else if from > to {
+                    entry.2 += 1;
+                }
+                entry.3.insert(face_index);
+                keys.push(key);
             }
         }
-        volume += loop_volume(&points);
+        for [ia, ib, ic] in triangulate_face(verts, face.loop_(), face.holes()) {
+            let (Some(&a), Some(&b), Some(&c)) = (verts.get(ia), verts.get(ib), verts.get(ic))
+            else {
+                continue;
+            };
+            volume += dot(a, cross(b, c)) / 6.0;
+        }
         face_edges.push(keys);
     }
     let edges = edge_uses.len();
@@ -1718,7 +1803,7 @@ fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
         .map(|index| find(&mut parent, index))
         .collect::<BTreeSet<_>>()
         .len();
-    let euler = vertices as i64 - edges as i64 + faces as i64;
+    let euler = vertices as i64 - edges as i64 + faces as i64 - total_holes as i64;
     SurveyResult {
         faces,
         edges,
@@ -1729,6 +1814,123 @@ fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
         volume,
         components,
     }
+}
+
+/// Triangulates a (possibly multiply-connected) 3D face returning triangles as
+/// global vertex indices into `vertices`, preserving `outer`'s orientation.
+///
+/// - When `holes` is empty, delegates to [`triangulate_loop`] (zero overhead,
+///   bit-identical to single-loop ear-clipping).
+/// - When `holes` is non-empty, projects onto an orthonormal plane frame from
+///   `outer`'s Newell normal and invokes the certified `spade` CDT + `chi = 1 - h`
+///   verifier [`truck_certified::formal::planar_holes::triangulate_polygon_with_holes_2d`].
+pub fn triangulate_face(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    holes: &[Vec<usize>],
+) -> Vec<[usize; 3]> {
+    if outer.len() < 3 {
+        return Vec::new();
+    }
+    if holes.is_empty() {
+        let mut pts = Vec::with_capacity(outer.len());
+        for &vi in outer {
+            let Some(&p) = vertices.get(vi) else {
+                return Vec::new();
+            };
+            pts.push(p);
+        }
+        return triangulate_loop(&pts)
+            .into_iter()
+            .map(|[a, b, c]| [outer[a], outer[b], outer[c]])
+            .collect();
+    }
+    let mut outer_pts = Vec::with_capacity(outer.len());
+    for &vi in outer {
+        let Some(&p) = vertices.get(vi) else {
+            return Vec::new();
+        };
+        outer_pts.push(p);
+    }
+    let n_vec = newell(&outer_pts);
+    let n_len = dot(n_vec, n_vec).sqrt();
+    if !(n_len > 0.0 && n_len.is_finite()) {
+        return Vec::new();
+    }
+    let normal = [n_vec[0] / n_len, n_vec[1] / n_len, n_vec[2] / n_len];
+    let origin = outer_pts[0];
+    let ref_axis = if normal[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let raw_e1 = cross(normal, ref_axis);
+    let e1_len = dot(raw_e1, raw_e1).sqrt();
+    if !(e1_len > 0.0 && e1_len.is_finite()) {
+        return Vec::new();
+    }
+    let e1 = [raw_e1[0] / e1_len, raw_e1[1] / e1_len, raw_e1[2] / e1_len];
+    let e2 = cross(normal, e1);
+
+    let project_orthonormal = |p: [f64; 3]| -> [f64; 2] {
+        let d = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+        [dot(d, e1), dot(d, e2)]
+    };
+
+    let try_cdt = |proj: &dyn Fn([f64; 3]) -> [f64; 2]| -> Option<Vec<[usize; 3]>> {
+        let mut flat_indices: Vec<usize> =
+            Vec::with_capacity(outer.len() + holes.iter().map(Vec::len).sum::<usize>());
+        let mut outer_2d: Vec<[f64; 2]> = Vec::with_capacity(outer.len());
+        for &vi in outer {
+            let p = *vertices.get(vi)?;
+            flat_indices.push(vi);
+            outer_2d.push(proj(p));
+        }
+        let mut holes_2d: Vec<Vec<[f64; 2]>> = Vec::with_capacity(holes.len());
+        for hole in holes {
+            let mut h2 = Vec::with_capacity(hole.len());
+            for &vi in hole {
+                let p = *vertices.get(vi)?;
+                flat_indices.push(vi);
+                h2.push(proj(p));
+            }
+            holes_2d.push(h2);
+        }
+        let hole_slices: Vec<&[[f64; 2]]> = holes_2d.iter().map(Vec::as_slice).collect();
+        let res = truck_certified::formal::planar_holes::triangulate_polygon_with_holes_2d(
+            &outer_2d,
+            &hole_slices,
+        )
+        .ok()?;
+        let mut out = Vec::with_capacity(res.triangles.len());
+        for [a, b, c] in res.triangles {
+            let (&ga, &gb, &gc) = (
+                flat_indices.get(a)?,
+                flat_indices.get(b)?,
+                flat_indices.get(c)?,
+            );
+            out.push([ga, gb, gc]);
+        }
+        Some(out)
+    };
+
+    if let Some(tris) = try_cdt(&project_orthonormal) {
+        return tris;
+    }
+
+    // Fallback: dominant-axis projection (same projection as triangulate_loop).
+    let components = [normal[0].abs(), normal[1].abs(), normal[2].abs()];
+    let drop_axis = (0..3)
+        .max_by(|left, right| components[*left].total_cmp(&components[*right]))
+        .unwrap_or(2);
+    let project_axis = |p: [f64; 3]| -> [f64; 2] {
+        match drop_axis {
+            0 => [p[1], p[2]],
+            1 => [p[0], p[2]],
+            _ => [p[0], p[1]],
+        }
+    };
+    try_cdt(&project_axis).unwrap_or_default()
 }
 
 /// Ear-clips a closed 3D loop in its best-fit plane.
@@ -2068,6 +2270,88 @@ mod tests {
         assert_eq!(
             cause.kind(),
             truck_epistemics::realize::RefusalKind::AssemblyNonManifold
+        );
+    }
+
+    #[test]
+    fn cube_with_square_through_hole_assembles_and_triangulates_with_cdt() {
+        // Outer 10x10x10 cube [0,10]^3 minus inner 4x4x10 square tunnel [3,7]x[3,7]x[0,10].
+        // Top (z=10) and bottom (z=0) each have 1 outer loop + 1 hole loop;
+        // 4 outer side walls + 4 inner tunnel walls = 10 faces total, V=16, E=24, H=2, chi=0.
+        let coords: Vec<[f64; 3]> = vec![
+            // 0..4: outer bottom z=0
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            // 4..8: outer top z=10
+            [0.0, 0.0, 10.0],
+            [10.0, 0.0, 10.0],
+            [10.0, 10.0, 10.0],
+            [0.0, 10.0, 10.0],
+            // 8..12: inner bottom z=0
+            [3.0, 3.0, 0.0],
+            [7.0, 3.0, 0.0],
+            [7.0, 7.0, 0.0],
+            [3.0, 7.0, 0.0],
+            // 12..16: inner top z=10
+            [3.0, 3.0, 10.0],
+            [7.0, 3.0, 10.0],
+            [7.0, 7.0, 10.0],
+            [3.0, 7.0, 10.0],
+        ];
+        let ids: Vec<u64> = (0..16).map(|v| super::SHARED_ID_BASE + v as u64).collect();
+        let make_frag = |face: u32, loops: Vec<Vec<usize>>| {
+            let geom = FragmentGeometry::from_parts(
+                FaceRef::new(0, face),
+                0,
+                coords.clone(),
+                loops,
+                ids.clone(),
+            )
+            .expect("valid fragment geometry");
+            Fragment::certified(Signature::from_bits(&[true]), geom)
+        };
+        let frags = vec![
+            // Bottom face (outward -z): outer CW in XY [0,3,2,1], hole CCW in XY [8,9,10,11]
+            make_frag(0, vec![vec![0, 3, 2, 1], vec![8, 9, 10, 11]]),
+            // Top face (outward +z): outer CCW in XY [4,5,6,7], hole CW in XY [12,15,14,13]
+            make_frag(1, vec![vec![4, 5, 6, 7], vec![12, 15, 14, 13]]),
+            // 4 outer side walls (outward normals)
+            make_frag(2, vec![vec![0, 1, 5, 4]]),
+            make_frag(3, vec![vec![1, 2, 6, 5]]),
+            make_frag(4, vec![vec![2, 3, 7, 6]]),
+            make_frag(5, vec![vec![3, 0, 4, 7]]),
+            // 4 inner tunnel walls (normals pointing INTO the tunnel, opposite to outer walls)
+            make_frag(6, vec![vec![8, 12, 13, 9]]),
+            make_frag(7, vec![vec![9, 13, 14, 10]]),
+            make_frag(8, vec![vec![10, 14, 15, 11]]),
+            make_frag(9, vec![vec![11, 15, 12, 8]]),
+        ];
+        let fragments = Fragments::new(frags);
+        let kept = [FragmentDecision::Keep { flip: false }; 10];
+        let realized = nary_assemble(&fragments, &selected(&kept))
+            .expect("genus-1 cube with through-hole assembles and passes mod2_homology");
+        let boundary = realized.assembled().expect("assembled boundary");
+        assert_eq!(
+            boundary.faces().len(),
+            10,
+            "holes must NOT be flattened into separate faces"
+        );
+        assert_eq!(boundary.faces()[0].holes().len(), 1);
+        assert_eq!(boundary.faces()[1].holes().len(), 1);
+
+        // Verify spade CDT triangulation and exact volume: 10*10*10 - 4*4*10 = 840.
+        let survey = super::result_survey(boundary);
+        assert!(survey.closed_ok);
+        assert_eq!(survey.faces, 10);
+        assert_eq!(survey.vertices, 16);
+        assert_eq!(survey.edges, 24);
+        assert_eq!(survey.euler, 0, "genus-1 torus-like solid has chi = 0");
+        assert!(
+            (survey.volume - 840.0).abs() < 1e-9,
+            "expected exact volume 840.0, got {}",
+            survey.volume
         );
     }
 }

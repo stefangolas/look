@@ -306,27 +306,106 @@ fn valid_knots(knots: &[f64], degree: usize) -> bool {
             .all(|knot| *knot == high)
 }
 
-/// One certified boundary face of a leaf: its outward-ordered vertex loop, the
-/// carrier class of each loop edge (edge `i` runs from `loop_[i]` to
-/// `loop_[i + 1]`), and the authored rational control net when R1 could author
-/// one. Two faces that share an authored edge share its vertices; identity is
-/// by vertex index (D7), never a coordinate tolerance.
+/// Stable identity of one authoritative smooth carrier within a [`LeafBoundary`].
+///
+/// Multiple topological faces (for example, single-span loft quads belonging to
+/// one smooth `C¹+` loft strip in M1, or disconnected trimmed faces sharing a
+/// carrier in M3) may carry the same `CarrierId`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CarrierId(pub u32);
+
+/// Input descriptor for minting a (possibly multi-loop or carrier-tagged) face
+/// inside [`LeafBoundary::from_face_inputs`].
+#[derive(Clone, Debug)]
+pub struct LeafFaceInput {
+    /// Outer boundary loop (CCW in face orientation): vertex indices.
+    pub loop_: Vec<usize>,
+    /// Carrier class of each outer loop edge (aligned with `loop_`).
+    pub carriers: Vec<CarrierClass>,
+    /// Interior hole loops (CW relative to outer, pairwise disjoint, strictly inside outer).
+    pub holes: Vec<Vec<usize>>,
+    /// Carrier class of each hole edge (aligned with `holes`).
+    pub hole_carriers: Vec<Vec<CarrierClass>>,
+    /// Authored rational control net, when present.
+    pub net: Option<RationalNet>,
+    /// Parameter-space UV loops for `holes`, aligned with `holes` (empty when absent).
+    pub hole_uvs: Vec<Vec<[f64; 2]>>,
+    /// Shared smooth carrier identity within the leaf, when present.
+    pub carrier_id: Option<CarrierId>,
+}
+
+/// One certified boundary face of a leaf: its outward-ordered outer vertex
+/// loop, optional interior hole loops, the carrier class of each loop edge
+/// (edge `i` runs from `loop_[i]` to `loop_[i + 1]`), the authored rational
+/// control net when R1 could author one, and an optional shared [`CarrierId`].
+/// Two faces that share an authored edge share its vertices; identity is by
+/// vertex index (D7), never a coordinate tolerance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LeafFace {
     loop_: Vec<usize>,
     carriers: Vec<CarrierClass>,
+    holes: Vec<Vec<usize>>,
+    hole_carriers: Vec<Vec<CarrierClass>>,
     net: Option<RationalNet>,
+    hole_uvs: Vec<Vec<[f64; 2]>>,
+    carrier_id: Option<CarrierId>,
 }
 
 impl LeafFace {
-    /// The certified face loop: vertex indices into the boundary's vertex list.
+    /// The certified outer face loop: vertex indices into the boundary's vertex list.
+    ///
+    /// Prefer [`Self::outer_loop`], [`Self::all_loops`], or [`Self::single_loop`]
+    /// in new code so callers cannot silently ignore [`Self::holes`].
     pub fn loop_(&self) -> &[usize] {
         &self.loop_
     }
 
-    /// The carrier class of each loop edge, in loop order.
+    /// Explicit accessor for the outer boundary loop (does not include [`Self::holes`]).
+    pub fn outer_loop(&self) -> &[usize] {
+        &self.loop_
+    }
+
+    /// Returns the single boundary loop only if the face has zero interior holes.
+    /// Callers that require a simply-connected face should use this instead of
+    /// [`Self::loop_`] so holes are never silently dropped.
+    pub fn single_loop(&self) -> Option<&[usize]> {
+        self.holes.is_empty().then_some(self.loop_.as_slice())
+    }
+
+    /// Whether this face carries one or more interior hole loops.
+    pub fn has_holes(&self) -> bool {
+        !self.holes.is_empty()
+    }
+
+    /// The carrier class of each outer loop edge, in loop order.
     pub fn carriers(&self) -> &[CarrierClass] {
         &self.carriers
+    }
+
+    /// Interior hole loops (each a vertex-index cycle oriented opposite to `loop_`).
+    pub fn holes(&self) -> &[Vec<usize>] {
+        &self.holes
+    }
+
+    /// Carrier classes of each interior hole loop, aligned with [`Self::holes`].
+    pub fn hole_carriers(&self) -> &[Vec<CarrierClass>] {
+        &self.hole_carriers
+    }
+
+    /// Parameter-space UV loops for interior holes, aligned with [`Self::holes`]
+    /// when present (empty otherwise).
+    pub fn hole_uvs(&self) -> &[Vec<[f64; 2]>] {
+        &self.hole_uvs
+    }
+
+    /// Shared smooth carrier identity within the owning leaf, when tagged.
+    pub const fn carrier_id(&self) -> Option<CarrierId> {
+        self.carrier_id
+    }
+
+    /// Iterates the outer loop followed by every interior hole loop.
+    pub fn all_loops(&self) -> impl Iterator<Item = &[usize]> {
+        std::iter::once(self.loop_.as_slice()).chain(self.holes.iter().map(Vec::as_slice))
     }
 
     /// The authored rational control net, when the recipe's data determines it.
@@ -337,7 +416,7 @@ impl LeafFace {
         self.net.as_ref()
     }
 
-    /// The number of loop half-edges.
+    /// The number of outer loop half-edges.
     pub fn len(&self) -> usize {
         self.loop_.len()
     }
@@ -347,11 +426,12 @@ impl LeafFace {
         self.loop_.is_empty()
     }
 
-    /// Whether every loop edge is a straight line. The corner hull of such a
-    /// face is its exact image.
+    /// Whether every outer and hole loop edge is a straight line. The corner
+    /// hull of such a face is its exact image.
     fn is_line_only(&self) -> bool {
         self.carriers
             .iter()
+            .chain(self.hole_carriers.iter().flatten())
             .all(|carrier| *carrier == CarrierClass::Line)
     }
 }
@@ -446,6 +526,30 @@ impl LeafBoundary {
         vertices: Vec<[f64; 3]>,
         faces: Vec<(Vec<usize>, Vec<CarrierClass>, Option<RationalNet>)>,
     ) -> Option<Self> {
+        let inputs = faces
+            .into_iter()
+            .map(|(loop_, carriers, net)| LeafFaceInput {
+                loop_,
+                carriers,
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net,
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+            })
+            .collect();
+        Self::from_face_inputs(vertices, inputs)
+    }
+
+    /// Producer-only constructor supporting multi-loop faces (`outer` + `holes`),
+    /// optional hole parameter loops, and shared [`CarrierId`] tags (M1).
+    ///
+    /// Enforces the exact same incidence audit across ALL loops (outer and hole):
+    /// every loop has at least three distinct-index half-edges in range, carriers
+    /// align with loops, and every undirected edge is used exactly twice — once
+    /// in each direction.
+    #[doc(hidden)]
+    pub fn from_face_inputs(vertices: Vec<[f64; 3]>, faces: Vec<LeafFaceInput>) -> Option<Self> {
         let mut boundary = LeafBoundary {
             vertices,
             faces: Vec::new(),
@@ -454,8 +558,23 @@ impl LeafBoundary {
         };
         let mut has_spline = false;
         let mut has_uncarried_spline = false;
-        for (loop_, carriers, net) in faces {
+        for input in faces {
+            let LeafFaceInput {
+                loop_,
+                carriers,
+                holes,
+                hole_carriers,
+                net,
+                hole_uvs,
+                carrier_id,
+            } = input;
             if loop_.len() < 3 || carriers.len() != loop_.len() {
+                return None;
+            }
+            if holes.len() != hole_carriers.len() {
+                return None;
+            }
+            if !hole_uvs.is_empty() && hole_uvs.len() != holes.len() {
                 return None;
             }
             if net
@@ -469,7 +588,24 @@ impl LeafBoundary {
                     return None;
                 }
             }
-            if carriers.contains(&CarrierClass::Spline) {
+            for (h_idx, (hole, h_carriers)) in holes.iter().zip(hole_carriers.iter()).enumerate() {
+                if hole.len() < 3 || h_carriers.len() != hole.len() {
+                    return None;
+                }
+                if !hole_uvs.is_empty() && hole_uvs[h_idx].len() != hole.len() {
+                    return None;
+                }
+                for &vertex in hole {
+                    if vertex >= boundary.vertices.len() {
+                        return None;
+                    }
+                }
+            }
+            if carriers
+                .iter()
+                .chain(hole_carriers.iter().flatten())
+                .any(|c| *c == CarrierClass::Spline)
+            {
                 has_spline = true;
                 if net.is_none() {
                     has_uncarried_spline = true;
@@ -478,7 +614,11 @@ impl LeafBoundary {
             boundary.faces.push(LeafFace {
                 loop_,
                 carriers,
+                holes,
+                hole_carriers,
                 net,
+                hole_uvs,
+                carrier_id,
             });
         }
         if boundary.faces.is_empty() || !boundary.audit() {
@@ -556,8 +696,10 @@ impl LeafBoundary {
             max_d = max_d.max(d);
             scale = scale.max(p[0].abs()).max(p[1].abs()).max(p[2].abs());
         };
-        for &vi in loop_ {
-            push_pt(*self.vertices.get(vi)?);
+        for lp in face.all_loops() {
+            for &vi in lp {
+                push_pt(*self.vertices.get(vi)?);
+            }
         }
         if let Some(net) = face.net.as_ref() {
             for &p in net.points() {
@@ -597,13 +739,15 @@ impl LeafBoundary {
             let n = slab.normal;
             let mut lo = f64::INFINITY;
             let mut hi = f64::NEG_INFINITY;
-            for &vi in &tf.loop_ {
-                let Some(&p) = target.vertices.get(vi) else {
-                    return false;
-                };
-                let d = p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
-                lo = lo.min(d);
-                hi = hi.max(d);
+            for lp in tf.all_loops() {
+                for &vi in lp {
+                    let Some(&p) = target.vertices.get(vi) else {
+                        return false;
+                    };
+                    let d = p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+                    lo = lo.min(d);
+                    hi = hi.max(d);
+                }
             }
             if let Some(net) = tf.net.as_ref() {
                 for &p in net.points() {
@@ -667,17 +811,19 @@ impl LeafBoundary {
         Some([lo, hi])
     }
 
-    /// The exact min/max hull of the face's authored loop vertices.
+    /// The exact min/max hull of the face's authored loop vertices (outer and holes).
     fn corner_hull(&self, face: &LeafFace) -> Option<[[f64; 3]; 2]> {
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
-        for &vertex in &face.loop_ {
-            let point = self.vertices.get(vertex)?;
-            for ((lo_axis, hi_axis), &coordinate) in
-                lo.iter_mut().zip(hi.iter_mut()).zip(point.iter())
-            {
-                *lo_axis = (*lo_axis).min(coordinate);
-                *hi_axis = (*hi_axis).max(coordinate);
+        for lp in face.all_loops() {
+            for &vertex in lp {
+                let point = self.vertices.get(vertex)?;
+                for ((lo_axis, hi_axis), &coordinate) in
+                    lo.iter_mut().zip(hi.iter_mut()).zip(point.iter())
+                {
+                    *lo_axis = (*lo_axis).min(coordinate);
+                    *hi_axis = (*hi_axis).max(coordinate);
+                }
             }
         }
         Some([lo, hi])
@@ -708,23 +854,25 @@ impl LeafBoundary {
                 Default::default(),
             );
         for face in &self.faces {
-            let n = face.loop_.len();
-            for i in 0..n {
-                let (Some(&a), Some(&b)) = (face.loop_.get(i), face.loop_.get((i + 1) % n)) else {
-                    return false;
-                };
-                if a == b {
-                    return false;
-                }
-                let (key, forward) = if a <= b {
-                    ((a, b), true)
-                } else {
-                    ((b, a), false)
-                };
-                let entry = uses.entry(key).or_insert((0, 0));
-                entry.0 += 1;
-                if forward {
-                    entry.1 += 1;
+            for lp in face.all_loops() {
+                let n = lp.len();
+                for i in 0..n {
+                    let (Some(&a), Some(&b)) = (lp.get(i), lp.get((i + 1) % n)) else {
+                        return false;
+                    };
+                    if a == b {
+                        return false;
+                    }
+                    let (key, forward) = if a <= b {
+                        ((a, b), true)
+                    } else {
+                        ((b, a), false)
+                    };
+                    let entry = uses.entry(key).or_insert((0, 0));
+                    entry.0 += 1;
+                    if forward {
+                        entry.1 += 1;
+                    }
                 }
             }
         }

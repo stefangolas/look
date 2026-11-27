@@ -22,8 +22,8 @@ use truck_geometry::prelude::{
 
 use super::contact::{nary_contact, upgrade_contacts};
 use super::float_cover::{
-    face_surface, face_trim, gm4_identity_audit, in_trim_polygon, slit_chains, slit_dcel_vertices,
-    Gm4IdentityAudit, SlitChainObservation, SlitDcelVertex,
+    face_surface, face_trim, gm4_identity_audit, slit_chains, slit_dcel_vertices, Gm4IdentityAudit,
+    SlitChainObservation, SlitDcelVertex,
 };
 use super::float_march::{march_intersection, MarchStop};
 use super::float_trace::{trace_operands, TraceArc, TraceOutcome};
@@ -6852,10 +6852,7 @@ fn face_inside(leaves: &[LeafSolid], key: (usize, u32)) -> impl Fn([f64; 2]) -> 
     let trim = leaves
         .get(key.0)
         .and_then(|leaf| face_trim(leaf, FaceRef::new(key.0, key.1)));
-    move |uv| {
-        trim.as_ref()
-            .is_some_and(|trim| in_trim_polygon(uv, &trim.polygon))
-    }
+    move |uv| trim.as_ref().is_some_and(|trim| trim.contains_strict(uv))
 }
 
 fn adjacent_partner_face(leaves: &[LeafSolid], key: (usize, u32), uv: [f64; 2]) -> Option<u32> {

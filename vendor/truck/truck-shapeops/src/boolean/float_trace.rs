@@ -28,7 +28,7 @@ use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3};
 use truck_base::newton::{self, CalcOutput};
 use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter, D2};
 
-use super::float_cover::{face_surface, face_trim, in_trim_polygon, FaceTrim};
+use super::float_cover::{face_surface, face_trim, FaceTrim};
 use super::float_march::{march_intersection, MarchOutcome, MarchPoint, MarchStop};
 use super::nary::{FacePairContact, FaceRef, LeafSolid};
 
@@ -1197,8 +1197,8 @@ impl FaceData {
         // they lie on (gridcaps3 fan refused without it).
         let strict = crate::boolean::diag::on("LOOK_STRICT_TRIM");
         move |uv| match self.trim.as_ref() {
-            Some(trim) if strict => in_trim_polygon(uv, &trim.polygon),
-            Some(trim) => super::float_cover::in_closed_trim(uv, &trim.polygon),
+            Some(trim) if strict => trim.contains_strict(uv),
+            Some(trim) => trim.contains_closed(uv),
             None => inside_square(uv),
         }
     }
@@ -3943,6 +3943,7 @@ mod tests {
             presearch: std::sync::OnceLock::new(),
             trim: Some(FaceTrim {
                 polygon: pentagon.clone(),
+                holes: Vec::new(),
             }),
             loop_vertices: vec![10, 11, 12, 13, 14],
             loop_uv: pentagon,

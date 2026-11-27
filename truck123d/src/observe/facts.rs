@@ -312,26 +312,45 @@ pub(crate) fn facts_of_realized(realized: &Realized) -> Result<Facts, Cause> {
 fn measure_boundary(boundary: &LeafBoundary) -> Facts {
     let mut faces = Vec::with_capacity(boundary.faces().len());
     for (index, face) in boundary.faces().iter().enumerate() {
-        let loop_ = face.loop_();
-        let mut vertices = Vec::with_capacity(loop_.len());
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
-        for vertex in loop_ {
-            let Some(point) = boundary.vertices().get(*vertex).copied() else {
-                continue;
-            };
-            for axis in 0..3 {
-                min[axis] = min[axis].min(point[axis]);
-                max[axis] = max[axis].max(point[axis]);
+        for lp in face.all_loops() {
+            for &vertex in lp {
+                let Some(point) = boundary.vertices().get(vertex).copied() else {
+                    continue;
+                };
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(point[axis]);
+                    max[axis] = max[axis].max(point[axis]);
+                }
             }
-            vertices.push(point);
         }
         let mut flux = 0.0;
-        if vertices.len() >= 3 {
-            let a = vertices[0];
-            for i in 1..vertices.len() - 1 {
-                let b = vertices[i];
-                let c = vertices[i + 1];
+        let loop_ = face.loop_();
+        if face.holes().is_empty() {
+            let mut vertices = Vec::with_capacity(loop_.len());
+            for &vertex in loop_ {
+                if let Some(point) = boundary.vertices().get(vertex).copied() {
+                    vertices.push(point);
+                }
+            }
+            if vertices.len() >= 3 {
+                let a = vertices[0];
+                for i in 1..vertices.len() - 1 {
+                    let b = vertices[i];
+                    let c = vertices[i + 1];
+                    flux += 0.5 * dot3(a, cross3(b, c));
+                }
+            }
+        } else {
+            let verts = boundary.vertices();
+            for [ia, ib, ic] in
+                truck_shapeops::boolean::nassemble::triangulate_face(verts, loop_, face.holes())
+            {
+                let (Some(&a), Some(&b), Some(&c)) = (verts.get(ia), verts.get(ib), verts.get(ic))
+                else {
+                    continue;
+                };
                 flux += 0.5 * dot3(a, cross3(b, c));
             }
         }

@@ -900,54 +900,72 @@ pub fn lift_regular_leaves(
             "certified_face_with_holes",
             !face.holes.is_empty(),
         ); // @witness(dcel.certified_face_with_holes)
-        let mut vertices = Vec::with_capacity(face.cycle.len());
-        let mut uvs = Vec::with_capacity(face.cycle.len());
-        let mut trim = Vec::with_capacity(face.cycle.len());
+        let cycles: Vec<&Vec<usize>> = std::iter::once(&face.cycle)
+            .chain(face.holes.iter())
+            .collect();
+        let total: usize = cycles.iter().map(|cycle| cycle.len()).sum();
+        let mut vertices = Vec::with_capacity(total);
+        let mut uvs = Vec::with_capacity(total);
+        let mut trim = Vec::with_capacity(total);
+        let mut loop_ranges: Vec<std::ops::Range<usize>> = Vec::with_capacity(cycles.len());
         let mut valid = true;
-        for (position, &vertex) in face.cycle.iter().enumerate() {
-            let Some(uv) = certificate.dcel.vertices.get(vertex).copied() else {
-                valid = false;
+        for cycle in &cycles {
+            let begin = vertices.len();
+            for (position, &vertex) in cycle.iter().enumerate() {
+                let Some(uv) = certificate.dcel.vertices.get(vertex).copied() else {
+                    valid = false;
+                    break;
+                };
+                let Ok(point) = patch.eval(uv[0], uv[1]) else {
+                    valid = false;
+                    break;
+                };
+                vertices.push(point);
+                uvs.push(uv);
+                let next = cycle.get((position + 1) % cycle.len()).copied();
+                let Some(to) = next else {
+                    valid = false;
+                    break;
+                };
+                let Some(to_uv) = certificate.dcel.vertices.get(to).copied() else {
+                    valid = false;
+                    break;
+                };
+                let Some(&edge) = edge_map.get(&(vertex.min(to), vertex.max(to))) else {
+                    valid = false;
+                    break;
+                };
+                trim.push(TrimProvenance {
+                    dcel_edge: edge,
+                    from: vertex,
+                    to,
+                    from_uv: uv,
+                    to_uv,
+                });
+            }
+            if !valid {
                 break;
-            };
-            let Ok(point) = patch.eval(uv[0], uv[1]) else {
-                valid = false;
-                break;
-            };
-            vertices.push(point);
-            uvs.push(uv);
-            let next = face.cycle.get((position + 1) % face.cycle.len()).copied();
-            let Some(to) = next else {
-                valid = false;
-                break;
-            };
-            let Some(to_uv) = certificate.dcel.vertices.get(to).copied() else {
-                valid = false;
-                break;
-            };
-            let Some(&edge) = edge_map.get(&(vertex.min(to), vertex.max(to))) else {
-                valid = false;
-                break;
-            };
-            trim.push(TrimProvenance {
-                dcel_edge: edge,
-                from: vertex,
-                to,
-                from_uv: uv,
-                to_uv,
-            });
+            }
+            loop_ranges.push(begin..vertices.len());
         }
-        if !valid || trim.len() != face.cycle.len() {
+        if !valid || trim.len() != total {
             continue;
         }
         let ids: Vec<u64> = (0..vertices.len())
             .map(|index| ((face_index as u64) << 32) | index as u64)
             .collect();
-        let segments = trim
-            .iter()
-            .enumerate()
-            .filter_map(|(position, entry)| {
-                let from = ids.get(position)?;
-                let to = ids.get((position + 1) % trim.len())?;
+        let mut segments = Vec::with_capacity(trim.len());
+        for range in &loop_ranges {
+            let len = range.len();
+            for offset in 0..len {
+                let pos = range.start + offset;
+                let next_pos = range.start + (offset + 1) % len;
+                let (Some(&from), Some(&to), Some(entry)) =
+                    (ids.get(pos), ids.get(next_pos), trim.get(pos))
+                else {
+                    valid = false;
+                    break;
+                };
                 let trace = certificate
                     .dcel
                     .edges
@@ -955,9 +973,9 @@ pub fn lift_regular_leaves(
                     .is_some_and(|edge| edge.arc.is_some());
                 // TRACE-1: a trace 1-cell names the other leaf of the
                 // producing pair; this cell belongs to the pair's left leaf.
-                Some(CellSegment::with_partner(
-                    *from,
-                    *to,
+                segments.push(CellSegment::with_partner(
+                    from,
+                    to,
                     if trace {
                         CellSegmentSource::Trace
                     } else {
@@ -968,13 +986,13 @@ pub fn lift_regular_leaves(
                     } else {
                         None
                     },
-                ))
-            })
-            .collect::<Vec<_>>();
-        if segments.len() != trim.len() {
+                ));
+            }
+        }
+        if !valid || segments.len() != trim.len() {
             continue;
         }
-        let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
+        let loops: Vec<Vec<usize>> = loop_ranges.into_iter().map(|r| r.collect()).collect();
         let Some(chart) = clip_chart(&patch, face.seed, &vertices) else {
             // @allow(R2-silent-loss): a failed clip means the DCEL face is not liftable; this read-only lift leaves it in the census residue
             continue;

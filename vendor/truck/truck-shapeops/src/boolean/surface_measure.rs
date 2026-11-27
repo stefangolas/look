@@ -275,21 +275,30 @@ pub fn surface_volume(
                 .clone()
         });
         let ring = face.loop_();
+        let surface = if face.has_holes() { None } else { surface };
         let Some(surface) = surface else {
             out.unmapped += 1;
-            for k in 0..ring.len() {
-                let (from, to) = (ring[k], ring[(k + 1) % ring.len()]);
-                if let (Some(&a), Some(&b)) = (vertices.get(from), vertices.get(to)) {
-                    uses.entry((from.min(to), from.max(to))).or_default().push((
-                        from,
-                        to,
-                        EdgeImage::Segment(a, b),
-                    ));
+            for lp in face.all_loops() {
+                for k in 0..lp.len() {
+                    let (from, to) = (lp[k], lp[(k + 1) % lp.len()]);
+                    if let (Some(&a), Some(&b)) = (vertices.get(from), vertices.get(to)) {
+                        uses.entry((from.min(to), from.max(to))).or_default().push((
+                            from,
+                            to,
+                            EdgeImage::Segment(a, b),
+                        ));
+                    }
                 }
             }
             // The faceted contribution (3x, to share the 1/3 below).
-            for [i, j, k] in super::nassemble::triangulate_loop(&points) {
-                let (a, b, c) = (points[i], points[j], points[k]);
+            for [i, j, k] in
+                super::nassemble::triangulate_face(vertices, face.loop_(), face.holes())
+            {
+                let (Some(&a), Some(&b), Some(&c)) =
+                    (vertices.get(i), vertices.get(j), vertices.get(k))
+                else {
+                    continue;
+                };
                 total += (a[0] * (b[1] * c[2] - b[2] * c[1])
                     + a[1] * (b[2] * c[0] - b[0] * c[2])
                     + a[2] * (b[0] * c[1] - b[1] * c[0]))
