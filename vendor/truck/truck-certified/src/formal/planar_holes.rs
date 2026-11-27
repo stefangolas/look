@@ -1226,5 +1226,111 @@ fn signed_area(cycle: &[Point2]) -> f64 {
     total / 2.0
 }
 
+// ---------------------------------------------------------------------------
+// Pure 2D multi-loop CDT entry point (shared with truck-shapeops / truck123d)
+// ---------------------------------------------------------------------------
+
+/// Result of [`triangulate_polygon_with_holes_2d`].
+///
+/// Triangle vertex indices refer to the flattened vertex array
+/// `[outer[0..], holes[0][0..], holes[1][0..], ...]` and preserve the input
+/// winding of `outer`.
+#[derive(Debug, Clone)]
+pub struct PolygonWithHoles2d {
+    /// Emitted triangles in `outer`'s traversal winding.
+    pub triangles: Vec<[usize; 3]>,
+    /// Independent validity report (`euler_characteristic == 1 - holes.len()`).
+    pub validity: HoleFinalValidityReport,
+}
+
+/// Proves a raw 2D vertex cycle is a simple closed Jordan polygon without
+/// duplicates, zero-length edges, self-crossings, or self-overlaps.
+fn build_boundary_loop_2d(bound_id: usize, raw: &[[f64; 2]]) -> SliceResult<BoundaryLoop> {
+    let n = raw.len();
+    if n < 3 {
+        return Err(SliceExit::DegenerateTraversal);
+    }
+    let mut cycle = Vec::with_capacity(n);
+    for &[x, y] in raw {
+        if !(x.is_finite() && y.is_finite()) {
+            return Err(SliceExit::MeshGeometryInvalid);
+        }
+        cycle.push(Point2::new(x, y));
+    }
+    for i in 0..n {
+        let a = cycle[i];
+        let b = cycle[(i + 1) % n];
+        if a == b {
+            return Err(SliceExit::DegenerateTraversal);
+        }
+        for j in (i + 1)..n {
+            let c = cycle[j];
+            let d = cycle[(j + 1) % n];
+            let adjacent = j == i + 1 || (i == 0 && j + 1 == n);
+            match classify_segments(a, b, c, d) {
+                SegmentIntersection::Empty => {}
+                SegmentIntersection::Overlap => {
+                    return Err(SliceExit::BoundaryComponentsOverlap);
+                }
+                SegmentIntersection::Point(pt) => {
+                    if adjacent {
+                        let shared = if j == i + 1 { b } else { a };
+                        if pt != shared {
+                            return Err(SliceExit::BoundaryComponentsCross);
+                        }
+                    } else {
+                        return Err(SliceExit::BoundaryComponentsCross);
+                    }
+                }
+            }
+        }
+    }
+    let area = signed_area(&cycle);
+    if !area.is_finite() || area == 0.0 {
+        return Err(SliceExit::MeshGeometryInvalid);
+    }
+    Ok(BoundaryLoop {
+        bound: BoundId(bound_id),
+        arrangement: SimpleJordanArrangement {
+            cycle,
+            segment_origin: Vec::new(),
+        },
+        signed_area: area,
+    })
+}
+
+/// Certifies a 2D simple polygon with zero or more disjoint interior holes,
+/// triangulates it with `spade` CDT, and validates the emitted complex via
+/// [`final_validity_with_holes`] (including `chi = 1 - holes.len()`).
+///
+/// The returned triangle vertex indices reference the flattened vertex order
+/// `[outer..., hole_0..., hole_1...]` and preserve `outer`'s traversal winding.
+pub fn triangulate_polygon_with_holes_2d(
+    outer: &[[f64; 2]],
+    holes: &[&[[f64; 2]]],
+) -> SliceResult<PolygonWithHoles2d> {
+    let outer_loop = build_boundary_loop_2d(0, outer)?;
+    let outer_clockwise = outer_loop.signed_area < 0.0;
+    let mut hole_loops = Vec::with_capacity(holes.len());
+    for (idx, hole) in holes.iter().enumerate() {
+        hole_loops.push(build_boundary_loop_2d(idx + 1, hole)?);
+    }
+    let certificate = certify_region_with_holes(outer_loop, hole_loops)?;
+    let (mesh, map) = triangulate_with_holes(&certificate)?;
+    let validity = final_validity_with_holes(&mesh, &map, &certificate)?;
+    let triangles = match outer_clockwise {
+        false => mesh.triangles,
+        true => mesh
+            .triangles
+            .into_iter()
+            .map(|[a, b, c]| [c, b, a])
+            .collect(),
+    };
+    Ok(PolygonWithHoles2d {
+        triangles,
+        validity,
+    })
+}
+
 #[cfg(test)]
 mod tests;

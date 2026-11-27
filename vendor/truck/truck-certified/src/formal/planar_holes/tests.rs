@@ -865,3 +865,58 @@ fn boundary_cycles_are_partitioned_by_component() {
     assert_eq!(map.ranges, vec![(0, 4), (4, 8)]);
     assert_eq!(map.component, vec![0, 0, 0, 0, 1, 1, 1, 1]);
 }
+
+#[test]
+fn pure_2d_cdt_handles_zero_one_two_holes_and_collinear_vertices() {
+    let outer = [
+        [0.0, 0.0],
+        [5.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+    ];
+    // 0 holes: chi = 1
+    let zero = triangulate_polygon_with_holes_2d(&outer, &[]).expect("0 holes");
+    assert_eq!(zero.validity.euler_characteristic, 1);
+    assert_eq!(zero.triangles.len(), 3);
+
+    // 1 hole (with collinear midpoint on hole edge): chi = 0
+    let hole1 = [[2.0, 2.0], [2.0, 4.0], [4.0, 4.0], [4.0, 3.0], [4.0, 2.0]];
+    let one = triangulate_polygon_with_holes_2d(&outer, &[&hole1]).expect("1 hole");
+    assert_eq!(one.validity.euler_characteristic, 0);
+    assert_eq!(one.validity.boundary_cycles, 2);
+    // All triangles have positive signed area (matching CCW outer)
+    let flat: Vec<[f64; 2]> = outer.iter().chain(hole1.iter()).copied().collect();
+    let area: f64 = one
+        .triangles
+        .iter()
+        .map(|&[a, b, c]| {
+            let (pa, pb, pc) = (flat[a], flat[b], flat[c]);
+            let a2 = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
+            assert!(a2 > 0.0, "expected CCW triangle");
+            0.5 * a2
+        })
+        .sum();
+    assert!((area - (100.0 - 4.0)).abs() < 1e-9);
+
+    // 2 disjoint holes: chi = -1
+    let hole2 = [[6.0, 6.0], [6.0, 8.0], [8.0, 8.0], [8.0, 6.0]];
+    let two = triangulate_polygon_with_holes_2d(&outer, &[&hole1, &hole2]).expect("2 holes");
+    assert_eq!(two.validity.euler_characteristic, -1);
+    assert_eq!(two.validity.boundary_cycles, 3);
+
+    // CW outer preserves CW triangle winding
+    let mut cw_outer = outer.to_vec();
+    cw_outer.reverse();
+    let cw = triangulate_polygon_with_holes_2d(&cw_outer, &[&hole1]).expect("cw outer");
+    let flat_cw: Vec<[f64; 2]> = cw_outer.iter().chain(hole1.iter()).copied().collect();
+    for &[a, b, c] in &cw.triangles {
+        let (pa, pb, pc) = (flat_cw[a], flat_cw[b], flat_cw[c]);
+        let a2 = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
+        assert!(a2 < 0.0, "expected CW triangle matching CW outer");
+    }
+
+    // Outside hole is refused
+    let outside = [[20.0, 20.0], [22.0, 20.0], [22.0, 22.0]];
+    assert!(triangulate_polygon_with_holes_2d(&outer, &[&outside]).is_err());
+}
