@@ -291,9 +291,7 @@ pub fn surface_volume(
                 }
             }
             // The faceted contribution (3x, to share the 1/3 below).
-            for [i, j, k] in
-                super::nassemble::triangulate_face(vertices, face.loop_(), face.holes())
-            {
+            for [i, j, k] in super::nassemble::triangulate_leaf_face(vertices, face) {
                 let (Some(&a), Some(&b), Some(&c)) =
                     (vertices.get(i), vertices.get(j), vertices.get(k))
                 else {

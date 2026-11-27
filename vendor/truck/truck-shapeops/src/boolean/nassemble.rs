@@ -29,8 +29,8 @@ use truck_topology::{Edge, Face, Shell, Vertex, Wire};
 
 use super::nary::FaceProvenance;
 use super::nary::{
-    assembled_carriers, carrier_tag, CellSegmentSource, Fragments, LeafBoundary, LeafFaceInput,
-    LeafSolid, Realized, Selected,
+    assembled_carriers, carrier_tag, CellSegmentSource, Fragments, LeafBoundary, LeafFace,
+    LeafFaceInput, LeafSolid, Realized, Selected,
 };
 use super::nclassify::classify_census;
 use super::select::Signatures;
@@ -252,6 +252,25 @@ pub fn dump_signatures(signatures: &Signatures) {
 /// result faces.
 // @theorem S10
 pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Realized, Cause> {
+    nary_assemble_inner(None, fragments, selected)
+}
+
+/// Assembles kept fragments and runs the M1 Certified Seam Quotient transaction
+/// across smooth multi-span carrier strips using `leaves` (guarded by
+/// `LOOK_NO_SEAM_QUOTIENT=1`).
+pub fn nary_assemble_with_leaves(
+    leaves: &[LeafSolid],
+    fragments: &Fragments,
+    selected: &Selected,
+) -> Result<Realized, Cause> {
+    nary_assemble_inner(Some(leaves), fragments, selected)
+}
+
+fn nary_assemble_inner(
+    leaves: Option<&[LeafSolid]>,
+    fragments: &Fragments,
+    selected: &Selected,
+) -> Result<Realized, Cause> {
     if selected.len() != fragments.len() {
         return Err(assembly_error(format!(
             "selection length {} does not match fragment count {}",
@@ -369,6 +388,8 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
     };
     let mut faces: Vec<(Vec<usize>, Vec<Vec<usize>>)> = Vec::new();
     let mut provenance: Vec<FaceProvenance> = Vec::new();
+    let mut face_flips: Vec<bool> = Vec::new();
+    let mut trace_edges: rustc_hash::FxHashSet<(usize, usize)> = Default::default();
 
     let clean_loop = |mut mapped: Vec<usize>, flip: bool| -> Vec<usize> {
         if flip {
@@ -534,6 +555,40 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         if outer.len() < 3 {
             continue;
         }
+        // Record undirected global edges originating from `CellSegmentSource::Trace`
+        // so the post-R5 seam quotient never eliminates a physical intersection edge.
+        if leaves.is_some() {
+            let mut local_to_global: Vec<Option<usize>> = vec![None; ids.len()];
+            for (slot, (&identity, &coordinate)) in ids.iter().zip(coordinates.iter()).enumerate() {
+                let key = if is_shared_identity(identity) {
+                    (None, identity)
+                } else {
+                    match shared_at(coordinate) {
+                        Some((shared, _)) => (None, shared),
+                        None => (Some(leaf), identity),
+                    }
+                };
+                local_to_global[slot] = indices.get(&key).copied();
+            }
+            let mut seg_idx = 0usize;
+            let sources = geometry.edge_sources();
+            for lp in geometry.loops() {
+                let n = lp.len();
+                for k in 0..n {
+                    if sources.get(seg_idx) == Some(&CellSegmentSource::Trace) {
+                        if let (Some(ga), Some(gb)) = (
+                            local_to_global.get(lp[k]).copied().flatten(),
+                            local_to_global.get(lp[(k + 1) % n]).copied().flatten(),
+                        ) {
+                            if ga != gb {
+                                trace_edges.insert((ga.min(gb), ga.max(gb)));
+                            }
+                        }
+                    }
+                    seg_idx += 1;
+                }
+            }
+        }
         let holes: Vec<Vec<usize>> = iter.filter(|h| h.len() >= 3).collect();
         let result_face = u32::try_from(faces.len()).map_err(|_| {
             assembly_error(format!(
@@ -543,6 +598,7 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         })?;
         faces.push((outer, holes));
         provenance.push(FaceProvenance::new(result_face, leaf, source.face()));
+        face_flips.push(flip);
     }
 
     if faces.is_empty() {
@@ -745,8 +801,10 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                 loop_: outer.clone(),
                 holes: holes.clone(),
                 net: None,
+                outer_uv: Vec::new(),
                 hole_uvs: Vec::new(),
                 carrier_id: None,
+                span_uv_domain: None,
             })
             .collect()
     };
@@ -846,7 +904,10 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             let mut repaired_faces: Vec<(Vec<usize>, Vec<Vec<usize>>)> =
                 Vec::with_capacity(faces.len());
             let mut repaired_provenance = Vec::with_capacity(provenance.len());
-            for ((outer, holes), source) in faces.iter().zip(provenance.iter()) {
+            let mut repaired_flips = Vec::with_capacity(face_flips.len());
+            for (((outer, holes), source), &flip) in
+                faces.iter().zip(provenance.iter()).zip(face_flips.iter())
+            {
                 let cleaned_outer = clean_remapped(outer);
                 if cleaned_outer.len() < 3 {
                     continue;
@@ -858,8 +919,10 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                     .collect();
                 repaired_faces.push((cleaned_outer, cleaned_holes));
                 repaired_provenance.push(*source);
+                repaired_flips.push(flip);
             }
             provenance = repaired_provenance;
+            face_flips = repaired_flips;
             match LeafBoundary::from_face_inputs(
                 vertices.clone(),
                 make_face_inputs(&repaired_faces),
@@ -882,6 +945,22 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
             "the assembled complex fails the chi/homology gate",
         ));
     }
+    let (boundary, provenance) = if let Some(leaves) = leaves {
+        let sq_started = std::time::Instant::now();
+        let res = super::seam_quotient::apply_seam_quotient(
+            leaves,
+            Some((fragments, selected)),
+            &boundary,
+            &provenance,
+            &face_flips,
+            &trace_edges,
+        )
+        .unwrap_or((boundary, provenance));
+        super::witness::stage_time("R6.seam_quotient", sq_started, "");
+        res
+    } else {
+        (boundary, provenance)
+    };
     let witness_started = std::time::Instant::now();
     let witness = assembly_witness(&boundary, &provenance);
     super::witness::stage_time("R6.witness_hash", witness_started, "");
@@ -1239,8 +1318,10 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
             holes,
             hole_carriers,
             net: None,
-            hole_uvs: Vec::new(),
+            outer_uv: face.outer_uv().to_vec(),
+            hole_uvs: face.hole_uvs().to_vec(),
             carrier_id: face.carrier_id(),
+            span_uv_domain: face.span_uv_domain(),
         });
         provenance.push(FaceProvenance::new(result_face, 0, src_face_u32));
     }
@@ -1251,6 +1332,17 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
     if !homology_passes(&boundary) {
         return None;
     }
+    let face_flips = vec![false; boundary.faces().len()];
+    let empty_traces = rustc_hash::FxHashSet::default();
+    let (boundary, provenance) = super::seam_quotient::apply_seam_quotient(
+        std::slice::from_ref(leaf),
+        None,
+        &boundary,
+        &provenance,
+        &face_flips,
+        &empty_traces,
+    )
+    .unwrap_or((boundary, provenance));
     let witness = assembly_witness(&boundary, &provenance);
     Some(Realized::from_assembly(witness, boundary, provenance))
 }
@@ -1719,7 +1811,7 @@ fn leaf_volume(leaf: &LeafSolid) -> f64 {
     let vertices = boundary.vertices();
     let mut volume = 0.0;
     for face in boundary.faces() {
-        for [ia, ib, ic] in triangulate_face(vertices, face.loop_(), face.holes()) {
+        for [ia, ib, ic] in triangulate_leaf_face(vertices, face) {
             let (Some(&a), Some(&b), Some(&c)) =
                 (vertices.get(ia), vertices.get(ib), vertices.get(ic))
             else {
@@ -1762,7 +1854,7 @@ fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
                 keys.push(key);
             }
         }
-        for [ia, ib, ic] in triangulate_face(verts, face.loop_(), face.holes()) {
+        for [ia, ib, ic] in triangulate_leaf_face(verts, face) {
             let (Some(&a), Some(&b), Some(&c)) = (verts.get(ia), verts.get(ib), verts.get(ic))
             else {
                 continue;
@@ -1814,6 +1906,58 @@ fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
         volume,
         components,
     }
+}
+
+/// Triangulates a [`LeafFace`] returning triangles as global vertex indices into
+/// `vertices`. When the face carries explicit 2D carrier UV coordinates
+/// (`outer_uv` + `hole_uvs`, e.g., from a merged curved multi-span carrier strip),
+/// triangulates directly in flat 2D carrier UV space via `spade` CDT so arbitrarily
+/// curved strips never fold under 3D planar projection; otherwise delegates to
+/// [`triangulate_face`].
+pub fn triangulate_leaf_face(vertices: &[[f64; 3]], face: &LeafFace) -> Vec<[usize; 3]> {
+    let outer = face.outer_loop();
+    let holes = face.holes();
+    let outer_uv = face.outer_uv();
+    let hole_uvs = face.hole_uvs();
+    if !outer_uv.is_empty()
+        && outer_uv.len() == outer.len()
+        && hole_uvs.len() == holes.len()
+        && hole_uvs
+            .iter()
+            .zip(holes.iter())
+            .all(|(huv, h)| huv.len() == h.len())
+    {
+        let mut flat_indices: Vec<usize> =
+            Vec::with_capacity(outer.len() + holes.iter().map(Vec::len).sum::<usize>());
+        flat_indices.extend_from_slice(outer);
+        for hole in holes {
+            flat_indices.extend_from_slice(hole);
+        }
+        let hole_slices: Vec<&[[f64; 2]]> = hole_uvs.iter().map(Vec::as_slice).collect();
+        if let Ok(res) = truck_certified::formal::planar_holes::triangulate_polygon_with_holes_2d(
+            outer_uv,
+            &hole_slices,
+        ) {
+            let mut out = Vec::with_capacity(res.triangles.len());
+            let mut ok = true;
+            for [a, b, c] in res.triangles {
+                if let (Some(&ga), Some(&gb), Some(&gc)) = (
+                    flat_indices.get(a),
+                    flat_indices.get(b),
+                    flat_indices.get(c),
+                ) {
+                    out.push([ga, gb, gc]);
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok && !out.is_empty() {
+                return out;
+            }
+        }
+    }
+    triangulate_face(vertices, outer, holes)
 }
 
 /// Triangulates a (possibly multiply-connected) 3D face returning triangles as

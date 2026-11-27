@@ -143,6 +143,8 @@ mod resolution;
 /// Region of interest of one n-ary realization: faces certified outside the
 /// result's implied box.
 pub mod roi;
+/// M1: Certified post-R5 Virtual-Seam Quotient (face-patch transaction).
+pub(crate) mod seam_quotient;
 /// SEEDFLOAT-1: the graded three-axis point seed when no box seed applies.
 mod seed_float;
 /// EC-1: identity-keyed, role-aware arc endpoint ownership (the slit fix).

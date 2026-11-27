@@ -608,11 +608,37 @@ pub fn triangulate_with_holes(
         index_of.insert(*handle, index);
     }
 
-    // Retain the material triangles. The two obligations are separated: a
-    // triangle whose interior meets a constraint is a defect (the CDT was
-    // required to respect them), and only after that does the representative
-    // point decide material membership.
-    let mut triangles: Vec<[usize; 3]> = Vec::new();
+    // Orient every constraint edge so material lies strictly to its LEFT.
+    let mut material_dir: std::collections::HashSet<(usize, usize)> =
+        std::collections::HashSet::new();
+    let mut nonmaterial_dir: std::collections::HashSet<(usize, usize)> =
+        std::collections::HashSet::new();
+    for (comp_idx, &(start, end)) in ranges.iter().enumerate() {
+        let count = end - start;
+        let area = loops[comp_idx].signed_area;
+        let forward_is_material = if comp_idx == 0 {
+            area > 0.0
+        } else {
+            area < 0.0
+        };
+        for k in 0..count {
+            let u = start + k;
+            let v = start + (k + 1) % count;
+            if forward_is_material {
+                material_dir.insert((u, v));
+                nonmaterial_dir.insert((v, u));
+            } else {
+                material_dir.insert((v, u));
+                nonmaterial_dir.insert((u, v));
+            }
+        }
+    }
+
+    // Collect all inner CDT faces in strict CCW order and classify material vs
+    // exterior combinatorially from constrained half-edges + dual-graph BFS
+    // across unconstrained edges. This uses exact `robust::orient2d` only and
+    // never suffers from floating-point centroid rounding on near-collinear slivers.
+    let mut inner_tris: Vec<[usize; 3]> = Vec::new();
     for face in cdt.inner_faces() {
         let corners = face.vertices();
         let mut indices = [0usize; 3];
@@ -626,20 +652,100 @@ pub fn triangulate_with_holes(
             return Err(SliceExit::MeshTopologyInvalid);
         }
         let (pa, pb, pc) = (vertices[a], vertices[b], vertices[c]);
-        let centroid = Point2::new((pa.x + pb.x + pc.x) / 3.0, (pa.y + pb.y + pc.y) / 3.0);
-        let mut material = match point_strictly_inside(centroid, certificate.outer.cycle()) {
-            Some(inside) => inside,
-            None => return Err(SliceExit::ContainmentUndecided),
-        };
-        for hole in &certificate.holes {
-            match point_strictly_inside(centroid, hole.cycle()) {
-                Some(true) => material = false,
-                Some(false) => {}
-                None => return Err(SliceExit::ContainmentUndecided),
+        let orient = robust::orient2d(
+            robust::Coord { x: pa.x, y: pa.y },
+            robust::Coord { x: pb.x, y: pb.y },
+            robust::Coord { x: pc.x, y: pc.y },
+        );
+        if orient == 0.0 || !orient.is_finite() {
+            return Err(SliceExit::MeshGeometryInvalid);
+        }
+        let ccw = if orient > 0.0 { [a, b, c] } else { [a, c, b] };
+        inner_tris.push(ccw);
+    }
+
+    let mut label: Vec<Option<bool>> = vec![None; inner_tris.len()];
+    let mut unconstrained: std::collections::HashMap<(usize, usize), Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+
+    for (fi, &[a, b, c]) in inner_tris.iter().enumerate() {
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            if material_dir.contains(&(u, v)) {
+                match label[fi] {
+                    None => {
+                        label[fi] = Some(true);
+                        queue.push_back(fi);
+                    }
+                    Some(true) => {}
+                    Some(false) => return Err(SliceExit::MeshTopologyInvalid),
+                }
+            } else if nonmaterial_dir.contains(&(u, v)) {
+                match label[fi] {
+                    None => {
+                        label[fi] = Some(false);
+                        queue.push_back(fi);
+                    }
+                    Some(false) => {}
+                    Some(true) => return Err(SliceExit::MeshTopologyInvalid),
+                }
+            } else {
+                unconstrained
+                    .entry((u.min(v), u.max(v)))
+                    .or_default()
+                    .push(fi);
             }
         }
+    }
+
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); inner_tris.len()];
+    for faces_on_edge in unconstrained.values() {
+        if faces_on_edge.len() == 2 {
+            let (f0, f1) = (faces_on_edge[0], faces_on_edge[1]);
+            adj[f0].push(f1);
+            adj[f1].push(f0);
+        }
+    }
+    while let Some(fi) = queue.pop_front() {
+        let Some(cur_label) = label[fi] else {
+            continue;
+        };
+        for &nb in &adj[fi] {
+            match label[nb] {
+                None => {
+                    label[nb] = Some(cur_label);
+                    queue.push_back(nb);
+                }
+                Some(existing) if existing == cur_label => {}
+                Some(_) => return Err(SliceExit::MeshTopologyInvalid),
+            }
+        }
+    }
+
+    let mut triangles: Vec<[usize; 3]> = Vec::new();
+    for (fi, &tri) in inner_tris.iter().enumerate() {
+        let material = match label[fi] {
+            Some(m) => m,
+            None => {
+                // Fallback for any isolated pocket not touching a constraint.
+                let [a, b, c] = tri;
+                let (pa, pb, pc) = (vertices[a], vertices[b], vertices[c]);
+                let mut m = match triangle_strictly_inside_loop(pa, pb, pc, &certificate.outer) {
+                    Some(inside) => inside,
+                    None => return Err(SliceExit::ContainmentUndecided),
+                };
+                for hole in &certificate.holes {
+                    match triangle_strictly_inside_loop(pa, pb, pc, hole) {
+                        Some(true) => m = false,
+                        Some(false) => {}
+                        None => return Err(SliceExit::ContainmentUndecided),
+                    }
+                }
+                m
+            }
+        };
         if material {
-            triangles.push(indices);
+            triangles.push(tri);
         }
     }
     if triangles.is_empty() {
@@ -848,17 +954,18 @@ pub fn final_validity_with_holes(
     }
 
     // 9. No retained triangle lies inside a hole, re-derived independently of
-    //    the selection that produced the complex.
+    //    the selection that produced the complex, using exact `orient2d`
+    //    predicates so near-collinear sliver triangles are never misclassified
+    //    by floating-point centroid rounding.
     for [a, b, c] in &mesh.triangles {
         let (pa, pb, pc) = (mesh.vertices[*a], mesh.vertices[*b], mesh.vertices[*c]);
-        let centroid = Point2::new((pa.x + pb.x + pc.x) / 3.0, (pa.y + pb.y + pc.y) / 3.0);
-        match point_strictly_inside(centroid, certificate.outer.cycle()) {
+        match triangle_strictly_inside_loop(pa, pb, pc, &certificate.outer) {
             Some(true) => {}
             Some(false) => return Err(SliceExit::MeshGeometryInvalid),
             None => return Err(SliceExit::ContainmentUndecided),
         }
         for hole in &certificate.holes {
-            match point_strictly_inside(centroid, hole.cycle()) {
+            match triangle_strictly_inside_loop(pa, pb, pc, hole) {
                 Some(false) => {}
                 Some(true) => return Err(SliceExit::MeshGeometryInvalid),
                 None => return Err(SliceExit::ContainmentUndecided),
@@ -1212,6 +1319,96 @@ pub fn run_planar_holes_slice(
     record.stage = SliceStage::FinalValidity;
     record.category = SliceCategory::Resolved;
     record
+}
+
+/// Exact containment predicate for a non-degenerate triangle `(pa, pb, pc)`
+/// whose boundary is already proved not to cross `boundary.cycle()`.
+///
+/// First tests the triangle centroid ONLY after verifying with exact
+/// `robust::orient2d` that the rounded f64 centroid actually lies strictly
+/// inside `(pa, pb, pc)`. For near-collinear slivers where the f64 centroid
+/// rounds onto or outside an edge, decides containment purely via exact
+/// Shewchuk `robust::orient2d` predicates (an off-boundary vertex, a shared
+/// boundary edge's third vertex, or the exact interior angular sector at a
+/// shared vertex along a chord).
+fn triangle_strictly_inside_loop(
+    pa: Point2,
+    pb: Point2,
+    pc: Point2,
+    boundary: &BoundaryLoop,
+) -> Option<bool> {
+    let orient = |u: Point2, v: Point2, w: Point2| {
+        robust::orient2d(
+            robust::Coord { x: u.x, y: u.y },
+            robust::Coord { x: v.x, y: v.y },
+            robust::Coord { x: w.x, y: w.y },
+        )
+    };
+    let tri_orient = orient(pa, pb, pc);
+    if tri_orient == 0.0 || !tri_orient.is_finite() {
+        return None;
+    }
+
+    let cycle = boundary.cycle();
+    let centroid = Point2::new((pa.x + pb.x + pc.x) / 3.0, (pa.y + pb.y + pc.y) / 3.0);
+    if centroid.x.is_finite()
+        && centroid.y.is_finite()
+        && orient(pa, pb, centroid) * tri_orient > 0.0
+        && orient(pb, pc, centroid) * tri_orient > 0.0
+        && orient(pc, pa, centroid) * tri_orient > 0.0
+    {
+        if let Some(ans) = point_strictly_inside(centroid, cycle) {
+            return Some(ans);
+        }
+    }
+
+    // Any triangle vertex strictly off `cycle` shares the triangle interior's side
+    // because the triangle does not cross `cycle`.
+    for v in [pa, pb, pc] {
+        if let Some(ans) = point_strictly_inside(v, cycle) {
+            return Some(ans);
+        }
+    }
+
+    // All three vertices lie on `cycle`: locate their exact cycle indices.
+    let n = cycle.len();
+    let ia = cycle.iter().position(|&p| p == pa)?;
+    let ib = cycle.iter().position(|&p| p == pb)?;
+    let ic = cycle.iter().position(|&p| p == pc)?;
+
+    // If the triangle shares a cycle edge `(u -> v)`, its third vertex `w`
+    // decides interior vs exterior with zero division.
+    for (u_idx, v_idx, w) in [(ia, ib, pc), (ib, ic, pa), (ic, ia, pb)] {
+        if (u_idx + 1) % n == v_idx {
+            let side = orient(cycle[u_idx], cycle[v_idx], w);
+            if side != 0.0 && side.is_finite() {
+                return Some(side * boundary.signed_area > 0.0);
+            }
+        } else if (v_idx + 1) % n == u_idx {
+            let side = orient(cycle[v_idx], cycle[u_idx], w);
+            if side != 0.0 && side.is_finite() {
+                return Some(side * boundary.signed_area > 0.0);
+            }
+        }
+    }
+
+    // Pure chord triangle: all three vertices are non-adjacent vertices of `cycle`.
+    // Test whether the chord `cycle[ia] -> pb` enters the interior angular sector
+    // of the CCW-oriented boundary at `cycle[ia]`.
+    let (prev, next) = if boundary.signed_area > 0.0 {
+        (cycle[(ia + n - 1) % n], cycle[(ia + 1) % n])
+    } else {
+        (cycle[(ia + 1) % n], cycle[(ia + n - 1) % n])
+    };
+    let curr = cycle[ia];
+    let turn = orient(prev, curr, next);
+    let left_in = orient(prev, curr, pb) > 0.0;
+    let left_out = orient(curr, next, pb) > 0.0;
+    if turn >= 0.0 {
+        Some(left_in && left_out)
+    } else {
+        Some(left_in || left_out)
+    }
 }
 
 /// Twice the signed area of a closed polygon, halved. Shoelace.

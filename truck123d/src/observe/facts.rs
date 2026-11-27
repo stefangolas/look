@@ -326,8 +326,8 @@ fn measure_boundary(boundary: &LeafBoundary) -> Facts {
             }
         }
         let mut flux = 0.0;
-        let loop_ = face.loop_();
-        if face.holes().is_empty() {
+        let loop_ = face.outer_loop();
+        if !face.has_holes() && face.outer_uv().is_empty() {
             let mut vertices = Vec::with_capacity(loop_.len());
             for &vertex in loop_ {
                 if let Some(point) = boundary.vertices().get(vertex).copied() {
@@ -345,7 +345,7 @@ fn measure_boundary(boundary: &LeafBoundary) -> Facts {
         } else {
             let verts = boundary.vertices();
             for [ia, ib, ic] in
-                truck_shapeops::boolean::nassemble::triangulate_face(verts, loop_, face.holes())
+                truck_shapeops::boolean::nassemble::triangulate_leaf_face(verts, face)
             {
                 let (Some(&a), Some(&b), Some(&c)) = (verts.get(ia), verts.get(ib), verts.get(ic))
                 else {

@@ -96,14 +96,10 @@ fn assembled_mesh(
         if loop_len < 3 || face.holes().iter().any(|h| h.len() < 3) {
             return Err(unmeshable_face(index, index as u32));
         }
-        if face.holes().is_empty() {
+        if !face.has_holes() && face.outer_uv().is_empty() {
             triangles += loop_len - 2;
         } else {
-            let tris = truck_shapeops::boolean::nassemble::triangulate_face(
-                vertices,
-                face.loop_(),
-                face.holes(),
-            );
+            let tris = truck_shapeops::boolean::nassemble::triangulate_leaf_face(vertices, face);
             if tris.is_empty() {
                 return Err(unmeshable_face(index, index as u32));
             }

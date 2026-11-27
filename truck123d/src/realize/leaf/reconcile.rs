@@ -25,6 +25,10 @@ pub(crate) struct Ring {
     pub(crate) geoms: Vec<EdgeGeom>,
     /// The exact authored net of each ring segment, aligned with `pts` (RZ-39).
     pub(crate) segments: Vec<SegmentNet>,
+    /// Smooth geometric strip id of each ring segment, aligned with `segments` (M1).
+    /// Consecutive spans of the same `ProfileEdge::Spline` that meet with `G¹`
+    /// tangent continuity share one id (independent of redundant knot multiplicity).
+    pub(crate) smooth_groups: Vec<Option<u32>>,
     pub(crate) closed: bool,
     /// The RZ-35 P-AuthoredIdentity flag: `true` when this station's authored
     /// vertex order was reversed to match its predecessor.
@@ -200,6 +204,7 @@ fn rotate_ring(ring: &mut Ring, shift: usize) {
     // The carrier nets ride beside the segments; a rotation preserves each
     // segment's direction, so the exact permutation suffices (no recompute).
     ring.segments = (0..m).map(|i| ring.segments[(i + k) % m].clone()).collect();
+    ring.smooth_groups = (0..m).map(|i| ring.smooth_groups[(i + k) % m]).collect();
     let remap = |s: usize| (s + m - k) % m;
     ring.candidates = ring.candidates.iter().map(|s| remap(*s)).collect();
     ring.candidates.sort_unstable();

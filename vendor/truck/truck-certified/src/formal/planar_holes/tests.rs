@@ -919,4 +919,33 @@ fn pure_2d_cdt_handles_zero_one_two_holes_and_collinear_vertices() {
     // Outside hole is refused
     let outside = [[20.0, 20.0], [22.0, 20.0], [22.0, 22.0]];
     assert!(triangulate_polygon_with_holes_2d(&outer, &[&outside]).is_err());
+
+    // Near-collinear 40-gon square with 1-ULP (±4.4e-16) Böhm evaluation jitter
+    // along straight sides must triangulate cleanly without centroid-rounding
+    // ContainmentUndecided failures.
+    let mut jittered = Vec::new();
+    for k in 0..10 {
+        let t = 2.0 * (k as f64) / 10.0;
+        let eps = if k % 2 == 1 { 4.44e-16 } else { -4.44e-16 };
+        jittered.push([t, if k == 0 { 0.0 } else { eps }]);
+    }
+    for k in 0..10 {
+        let t = 2.0 * (k as f64) / 10.0;
+        let eps = if k % 2 == 1 { 4.44e-16 } else { -4.44e-16 };
+        jittered.push([2.0 + if k == 0 { 0.0 } else { eps }, t]);
+    }
+    for k in 0..10 {
+        let t = 2.0 - 2.0 * (k as f64) / 10.0;
+        let eps = if k % 2 == 1 { 4.44e-16 } else { -4.44e-16 };
+        jittered.push([t, 2.0 + if k == 0 { 0.0 } else { eps }]);
+    }
+    for k in 0..10 {
+        let t = 2.0 - 2.0 * (k as f64) / 10.0;
+        let eps = if k % 2 == 1 { 4.44e-16 } else { -4.44e-16 };
+        jittered.push([if k == 0 { 0.0 } else { eps }, t]);
+    }
+    let jres = triangulate_polygon_with_holes_2d(&jittered, &[])
+        .expect("near-collinear 1-ULP jittered square must triangulate cleanly");
+    assert_eq!(jres.validity.euler_characteristic, 1);
+    assert_eq!(jres.triangles.len(), jittered.len() - 2);
 }

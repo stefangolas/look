@@ -35,7 +35,10 @@ use crate::bd_bridge::{ProfileEdge, SolidSpec, SplineNet};
 
 use truck_geometry::base::Vector4;
 use truck_geometry::nurbs::{BSplineCurve, KnotVec};
-use truck_shapeops::boolean::{cap_chart, nary::RationalNet};
+use truck_shapeops::boolean::{
+    cap_chart,
+    nary::{CarrierProjection, RationalNet},
+};
 
 use super::{
     AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_balanced, earclip_checked, orient_outward,
@@ -77,6 +80,34 @@ impl CurveNet {
         let mut weights = self.weights.clone();
         weights.reverse();
         Self { controls, weights }
+    }
+
+    /// Unit start tangent direction `C'(0) / |C'(0)|` (actual geometric direction;
+    /// positive rational weights preserve the sign of `P_k - P_0`).
+    fn start_tangent(&self) -> Option<P3> {
+        let p0 = *self.controls.first()?;
+        for &pk in self.controls.iter().skip(1) {
+            let d = sub(pk, p0);
+            let l = norm(d);
+            if l > 1.0e-12 && l.is_finite() {
+                return Some(scale(d, 1.0 / l));
+            }
+        }
+        None
+    }
+
+    /// Unit end tangent direction `C'(1) / |C'(1)|` (actual geometric direction;
+    /// positive rational weights preserve the sign of `P_d - P_k`).
+    fn end_tangent(&self) -> Option<P3> {
+        let pd = *self.controls.last()?;
+        for &pk in self.controls.iter().rev().skip(1) {
+            let d = sub(pd, pk);
+            let l = norm(d);
+            if l > 1.0e-12 && l.is_finite() {
+                return Some(scale(d, 1.0 / l));
+            }
+        }
+        None
     }
 
     /// The exact homogeneous degree elevation of this Bezier span to `target`.
@@ -180,9 +211,17 @@ mod nets;
 use nets::segment_nets;
 
 /// The exact Bezier spans of every recorded spline edge, as directed
-/// `(from, to, span)` rows in the recording's traversal order.
-fn recorded_spans(edges: &[ProfileEdge]) -> Vec<(P3, P3, CurveNet)> {
+/// `(from, to, span, smooth_group)` rows in the recording's traversal order.
+///
+/// Consecutive spans of the same `ProfileEdge::Spline` share one `smooth_group`
+/// iff their actual geometric unit tangents match (`G¹` continuity, `dot >= 1 - 1e-6`).
+/// Knot multiplicity alone NEVER breaks a smooth group: a redundant multiplicity-`p`
+/// knot inserted into a smooth spline preserves `dot == 1.0` and stays in the same
+/// smooth group, while a genuine geometric kink starts a new group.
+fn recorded_spans(edges: &[ProfileEdge]) -> Vec<(P3, P3, CurveNet, u32)> {
+    const G1_COS_FLOOR: f64 = 1.0 - 1.0e-6;
     let mut out = Vec::new();
+    let mut next_group: u32 = 0;
     for edge in edges {
         let ProfileEdge::Spline {
             points,
@@ -194,9 +233,28 @@ fn recorded_spans(edges: &[ProfileEdge]) -> Vec<(P3, P3, CurveNet)> {
         let Some(spans) = spline_spans(points, net) else {
             continue;
         };
+        if spans.is_empty() {
+            continue;
+        }
+        let mut group = next_group;
+        next_group += 1;
+        let mut prev_end_tangent: Option<P3> = None;
         for (k, span) in spans.into_iter().enumerate() {
+            let cur_start = span.start_tangent();
+            let cur_end = span.end_tangent();
+            if k > 0 {
+                let smooth_g1 = match (prev_end_tangent, cur_start) {
+                    (Some(tl), Some(tr)) => dot(tl, tr) >= G1_COS_FLOOR,
+                    _ => false,
+                };
+                if !smooth_g1 {
+                    group = next_group;
+                    next_group += 1;
+                }
+            }
+            prev_end_tangent = cur_end;
             if let (Some(from), Some(to)) = (points.get(k), points.get(k + 1)) {
-                out.push((*from, *to, span));
+                out.push((*from, *to, span, group));
             }
         }
     }
@@ -548,11 +606,13 @@ fn station_rings(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Ring>, Cause> {
                 &format!("loft station {idx} has a non-finite point"),
             ));
         }
-        let (segments, geoms) = segment_nets(section, &ring.pts, &ring.geoms, ring.closed);
+        let (segments, geoms, smooth_groups) =
+            segment_nets(section, &ring.pts, &ring.geoms, ring.closed);
         rings.push(Ring {
             pts: ring.pts,
             geoms,
             segments,
+            smooth_groups,
             closed: ring.closed,
             reversed: false,
             run_reversals: ring.run_reversals,
@@ -644,6 +704,7 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<
         .collect();
 
     let bands = if closed { n } else { n - 1 };
+    let mut next_carrier_id: u32 = 0;
     for b in 0..bands {
         let a = &vertex_rings[b];
         let c = &vertex_rings[(b + 1) % n];
@@ -651,28 +712,99 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<
         let gc = &rings[(b + 1) % n];
         let wrap_a = wrap_geom(ga);
         let wrap_c = wrap_geom(gc);
-        for i in 0..m {
+        let band_nets: Vec<Option<RationalNet>> = (0..m)
+            .map(|i| match (ga.segments.get(i), gc.segments.get(i)) {
+                (Some(u), Some(v)) => band_net(u, v),
+                _ => None,
+            })
+            .collect();
+        // Group consecutive smooth spline spans in band `b` that share both
+        // station-`b` and station-`b+1` G¹ smooth group ids and carry nets.
+        let strip_keys: Vec<Option<(u32, u32)>> = (0..m)
+            .map(|i| {
+                if band_nets[i].is_none() {
+                    return None;
+                }
+                match (
+                    ga.smooth_groups.get(i).copied().flatten(),
+                    gc.smooth_groups.get(i).copied().flatten(),
+                ) {
+                    (Some(sa), Some(sc)) => Some((sa, sc)),
+                    _ => None,
+                }
+            })
+            .collect();
+        let mut carrier_tags: Vec<Option<(u32, CarrierProjection)>> = vec![None; m];
+        // Find a start index at a strip boundary (or 0 if the entire ring is
+        // one periodic strip, leaving the single wrap seam m-1 -> 0 unmerged).
+        let start = (0..m)
+            .find(|&i| strip_keys[i] != strip_keys[(i + m - 1) % m])
+            .unwrap_or(0);
+        let mut cursor = 0usize;
+        while cursor < m {
+            let idx = (start + cursor) % m;
+            let Some(key) = strip_keys[idx] else {
+                cursor += 1;
+                continue;
+            };
+            let mut run = vec![idx];
+            cursor += 1;
+            while cursor < m {
+                let next_idx = (start + cursor) % m;
+                if strip_keys[next_idx] == Some(key) {
+                    run.push(next_idx);
+                    cursor += 1;
+                } else {
+                    break;
+                }
+            }
+            if run.len() >= 2 {
+                let cid = next_carrier_id;
+                next_carrier_id += 1;
+                let mut height_sum = 0.0_f64;
+                let mut chord_lens = Vec::with_capacity(run.len());
+                for &i in &run {
+                    let j = (i + 1) % m;
+                    let du =
+                        0.5 * (norm(sub(ga.pts[j], ga.pts[i])) + norm(sub(gc.pts[j], gc.pts[i])));
+                    let dv =
+                        0.5 * (norm(sub(gc.pts[i], ga.pts[i])) + norm(sub(gc.pts[j], ga.pts[j])));
+                    chord_lens.push(du.max(1.0e-6));
+                    height_sum += dv;
+                }
+                let band_h = (height_sum / run.len() as f64).max(1.0e-6);
+                let mut u_acc = 0.0_f64;
+                for (&i, &du) in run.iter().zip(chord_lens.iter()) {
+                    let u_next = u_acc + du;
+                    carrier_tags[i] = Some((
+                        cid,
+                        CarrierProjection::SpanUv {
+                            lo: [u_acc, 0.0],
+                            hi: [u_next, band_h],
+                        },
+                    ));
+                    u_acc = u_next;
+                }
+            }
+        }
+        for (i, net) in band_nets.into_iter().enumerate() {
             let j = (i + 1) % m;
             let gai = if j == 0 { wrap_a } else { ga.geoms[i] };
             let gci = if j == 0 { wrap_c } else { gc.geoms[i] };
-            // The authored net rides beside the polygon face. A spline segment
-            // has no authored rational net (only interpolation samples), so the
-            // face carries `None` and R2 names that missing field.
-            let net = match (ga.segments.get(i), gc.segments.get(i)) {
-                (Some(u), Some(v)) => band_net(u, v),
-                _ => None,
-            };
-
-            k.face_with_net(
+            k.face_with_net_and_carrier(
                 &[a[i], a[j], c[j], c[i]],
                 &[gai, EdgeGeom::Line, gci, EdgeGeom::Line],
                 net,
+                carrier_tags[i],
             );
         }
     }
     if !closed {
-        cap(&mut k, &vertex_rings[0], &rings[0])?;
-        cap(&mut k, &vertex_rings[n - 1], &rings[n - 1])?;
+        let cap0_cid = next_carrier_id;
+        next_carrier_id += 1;
+        cap(&mut k, &vertex_rings[0], &rings[0], cap0_cid)?;
+        let cap1_cid = next_carrier_id;
+        cap(&mut k, &vertex_rings[n - 1], &rings[n - 1], cap1_cid)?;
     }
     orient_outward(&mut k);
 
@@ -733,8 +865,10 @@ fn cap_edge(src: &Ring, b: usize, c: usize) -> Option<CurveNet> {
 }
 
 /// Adds the ear-clipped cap triangles of one end ring (the ring's shared edges
-/// are the SAME edge objects the adjacent band walks).
-fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
+/// are the SAME edge objects the adjacent band walks). Every triangle of one
+/// planar end cap shares `cap_carrier_id` with its exact planar frame `(o, e1, e2)`
+/// so M1's Certified Seam Quotient merges the cap cleanly back into one planar face.
+fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Result<(), Cause> {
     let Some((o, _n, e1, e2)) = plane_frame(&src.pts) else {
         return Err(refuse(
             RefusalKind::ProfileCollapse,
@@ -868,10 +1002,15 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
                 "loft cap triangle has no admitted exact planar chart",
             ));
         };
-        k.face_with_net(
+        let cap_tag = Some((
+            cap_carrier_id,
+            CarrierProjection::PlanarFrame { origin: o, e1, e2 },
+        ));
+        k.face_with_net_and_carrier(
             &[ring[a], ring[b], ring[c]],
             &[EdgeGeom::Line; 3],
             Some(net),
+            cap_tag,
         );
     }
     Ok(())
@@ -1314,12 +1453,13 @@ fn reconciled_rings(
             .iter()
             .enumerate()
             .map(|(station, ring): (usize, &ReconciledRing)| {
-                let (segments, geoms) =
+                let (segments, geoms, smooth_groups) =
                     segment_nets(&sections[station], &ring.pts, &ring.geoms, ring.closed);
                 Ring {
                     pts: ring.pts.clone(),
                     geoms,
                     segments,
+                    smooth_groups,
                     closed: ring.closed,
                     reversed: false,
                     run_reversals: ring.run_reversals.clone(),
@@ -1526,6 +1666,9 @@ fn reverse_ring(ring: &mut Ring) {
     // recorded span is traversed backwards by the reversed ring.
     ring.segments = (0..m)
         .map(|i| ring.segments[(m - i - 1) % m].reversed())
+        .collect();
+    ring.smooth_groups = (0..m)
+        .map(|i| ring.smooth_groups[(m - i - 1) % m])
         .collect();
     // The semantic-seam candidates follow the same cyclic re-indexing, so the
     // next band's argmin sees the same origin set (RZ-37).

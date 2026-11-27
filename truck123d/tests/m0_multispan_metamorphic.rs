@@ -16,7 +16,7 @@ use truck_geometry::base::Vector4;
 use truck_geometry::nurbs::{BSplineCurve, KnotVec};
 use truck_geometry::prelude::ParametricCurve;
 use truck_shapeops::boolean::nary::LeafBoundary;
-use truck_shapeops::boolean::nassemble::triangulate_loop;
+use truck_shapeops::boolean::nassemble::triangulate_leaf_face;
 use truck123d::bd_bridge::{BooleanNode, ProfileEdge, SolidSpec, SplineNet, TreeNode};
 use truck123d::realize::{SolidSet, realize_tree};
 
@@ -25,6 +25,10 @@ enum PartitionMode {
     Original,
     Uniform2x,
     Skewed1To100,
+    /// Inserts the midpoint knot of every span `degree` times (multiplicity `p`)
+    /// via exact Böhm knot insertion: geometry is unchanged and remains G¹ smooth,
+    /// so knot multiplicity alone must NEVER create a physical crease (I-1 / §4.1).
+    RedundantC0Multiplicity,
 }
 
 fn crate_fixture(name: &str) -> PathBuf {
@@ -123,12 +127,12 @@ fn refine_spline_edge(
     let uniq = unique_knots(&orig_knots);
     assert!(uniq.len() >= 2, "clamped spline must have >= 1 span");
 
-    // Pick interior knot insertions strictly inside each span (multiplicity 1
-    // keeps C^(degree - 1) smoothness across every inserted virtual seam).
-    let frac = match mode {
+    // Pick interior knot insertions strictly inside each span.
+    let (frac, repeats) = match mode {
         PartitionMode::Original => unreachable!(),
-        PartitionMode::Uniform2x => 0.5,
-        PartitionMode::Skewed1To100 => 0.01,
+        PartitionMode::Uniform2x => (0.5, 1usize),
+        PartitionMode::Skewed1To100 => (0.01, 1usize),
+        PartitionMode::RedundantC0Multiplicity => (0.5, orig_curve.degree()),
     };
     let mut extra: Vec<f64> = Vec::with_capacity(uniq.len() - 1);
     for w in uniq.windows(2) {
@@ -142,7 +146,9 @@ fn refine_spline_edge(
 
     let mut refined = orig_curve.clone();
     for &t in &extra {
-        refined.add_knot(t);
+        for _ in 0..repeats {
+            refined.add_knot(t);
+        }
     }
 
     // Verify exact algebraic geometry preservation at 101 parameter samples.
@@ -299,6 +305,7 @@ fn refine_tree_lofts(tree: &TreeNode, mode: PartitionMode) -> (TreeNode, f64) {
 #[derive(Clone, Copy, Debug)]
 struct SolidMetrics {
     faces: usize,
+    holes: usize,
     edges: usize,
     vertices: usize,
     volume: f64,
@@ -308,16 +315,18 @@ fn measure_boundary(boundary: &LeafBoundary) -> SolidMetrics {
     let verts = boundary.vertices();
     let mut edge_set: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut volume = 0.0_f64;
+    let mut holes = 0usize;
     for face in boundary.faces() {
-        let lp = face.loop_();
-        let n = lp.len();
-        for i in 0..n {
-            let (a, b) = (lp[i], lp[(i + 1) % n]);
-            edge_set.insert((a.min(b), a.max(b)));
+        holes += face.holes().len();
+        for lp in face.all_loops() {
+            let n = lp.len();
+            for i in 0..n {
+                let (a, b) = (lp[i], lp[(i + 1) % n]);
+                edge_set.insert((a.min(b), a.max(b)));
+            }
         }
-        let pts: Vec<[f64; 3]> = lp.iter().map(|&vi| verts[vi]).collect();
-        for [i, j, k] in triangulate_loop(&pts) {
-            let (a, b, c) = (pts[i], pts[j], pts[k]);
+        for [i, j, k] in triangulate_leaf_face(verts, face) {
+            let (a, b, c) = (verts[i], verts[j], verts[k]);
             let cross = [
                 b[1] * c[2] - b[2] * c[1],
                 b[2] * c[0] - b[0] * c[2],
@@ -328,6 +337,7 @@ fn measure_boundary(boundary: &LeafBoundary) -> SolidMetrics {
     }
     SolidMetrics {
         faces: boundary.faces().len(),
+        holes,
         edges: edge_set.len(),
         vertices: verts.len(),
         volume,
@@ -337,6 +347,7 @@ fn measure_boundary(boundary: &LeafBoundary) -> SolidMetrics {
 fn measure_set(set: &SolidSet) -> SolidMetrics {
     let mut total = SolidMetrics {
         faces: 0,
+        holes: 0,
         edges: 0,
         vertices: 0,
         volume: 0.0,
@@ -348,6 +359,7 @@ fn measure_set(set: &SolidSet) -> SolidMetrics {
             .expect("constructed member carries assembled boundary");
         let m = measure_boundary(boundary);
         total.faces += m.faces;
+        total.holes += m.holes;
         total.edges += m.edges;
         total.vertices += m.vertices;
         total.volume += m.volume;
@@ -370,7 +382,11 @@ fn m0_bohm_knot_insertion_preserves_curve_geometry_exactly() {
     ];
     for (name, path) in fixtures {
         let tree = load_tree(&path);
-        for mode in [PartitionMode::Uniform2x, PartitionMode::Skewed1To100] {
+        for mode in [
+            PartitionMode::Uniform2x,
+            PartitionMode::Skewed1To100,
+            PartitionMode::RedundantC0Multiplicity,
+        ] {
             let (_refined, rel_err) = refine_tree_lofts(&tree, mode);
             assert!(
                 rel_err <= 1.0e-11,
@@ -380,63 +396,74 @@ fn m0_bohm_knot_insertion_preserves_curve_geometry_exactly() {
     }
 }
 
-#[test]
-fn m0_metamorphic_real_geometry_fixtures_baseline() {
-    let fixtures = [
-        (
-            "hypercar_body_skin_slice",
-            crate_fixture("hypercar_body_skin_slice.tree.json"),
-        ),
-        (
-            "f1_mono_canopy_slice",
-            crate_fixture("f1_mono_canopy_slice.tree.json"),
-        ),
-        ("f1_loft_cut_pair", corpus_f1_fixture("loft_cut_pair.json")),
-    ];
-    for (name, path) in fixtures {
-        let tree = load_tree(&path);
-        let mut results = Vec::new();
-        for mode in [
-            PartitionMode::Original,
-            PartitionMode::Uniform2x,
-            PartitionMode::Skewed1To100,
-        ] {
-            let (refined, rel_err) = refine_tree_lofts(&tree, mode);
-            assert!(rel_err <= 1.0e-11);
-            let set = realize_tree(&refined).unwrap_or_else(|e| {
-                panic!("{name} ({mode:?}) failed to realize: {e:?}");
-            });
-            let metrics = measure_set(&set);
-            eprintln!(
-                "M0 {name} {mode:?}: faces={} edges={} vertices={} volume={:.6}",
-                metrics.faces, metrics.edges, metrics.vertices, metrics.volume
-            );
-            assert!(
-                metrics.volume > 0.0,
-                "{name} ({mode:?}) must have positive volume"
-            );
-            results.push((mode, metrics));
-        }
-
-        let orig = results[0].1;
-        for (mode, m) in &results[1..] {
-            // Faceted polyhedral volume refines slightly toward the true curved
-            // volume as knots subdivide chords; must remain tightly consistent.
-            let vol_rel = (m.volume - orig.volume).abs() / orig.volume.abs().max(1.0);
-            assert!(
-                vol_rel < 2.0e-2,
-                "{name} ({mode:?}): volume diverged too far from original ({} vs {}, rel={vol_rel:e})",
-                m.volume,
-                orig.volume
-            );
-            // M0 red-baseline observation: before M1's seam quotient lands,
-            // inserting redundant knots inflates topological face counts!
-            assert!(
-                m.faces > orig.faces,
-                "{name} ({mode:?}): expected M0 single-span baseline to inflate faces ({} vs {})",
-                m.faces,
-                orig.faces
-            );
-        }
+fn assert_partition_independence(name: &str, path: &PathBuf) {
+    let tree = load_tree(path);
+    let mut results = Vec::new();
+    for mode in [
+        PartitionMode::Original,
+        PartitionMode::Uniform2x,
+        PartitionMode::Skewed1To100,
+        PartitionMode::RedundantC0Multiplicity,
+    ] {
+        let (refined, rel_err) = refine_tree_lofts(&tree, mode);
+        assert!(rel_err <= 1.0e-11);
+        let set = realize_tree(&refined).unwrap_or_else(|e| {
+            panic!("{name} ({mode:?}) failed to realize: {e:?}");
+        });
+        let metrics = measure_set(&set);
+        eprintln!(
+            "M1 {name} {mode:?}: faces={} holes={} edges={} vertices={} volume={:.6}",
+            metrics.faces, metrics.holes, metrics.edges, metrics.vertices, metrics.volume
+        );
+        assert!(
+            metrics.volume > 0.0,
+            "{name} ({mode:?}) must have positive volume"
+        );
+        results.push((mode, metrics));
     }
+
+    let orig = results[0].1;
+    for (mode, m) in &results[1..] {
+        let vol_rel = (m.volume - orig.volume).abs() / orig.volume.abs().max(1.0);
+        assert!(
+            vol_rel < 2.0e-2,
+            "{name} ({mode:?}): volume diverged too far from original ({} vs {}, rel={vol_rel:e})",
+            m.volume,
+            orig.volume
+        );
+        // I-1 Partition Independence (M1): output face & hole counts must be
+        // IDENTICAL across Original, Uniform2x, Skewed1To100, AND
+        // RedundantC0Multiplicity (multiplicity-p redundant knots)!
+        assert_eq!(
+            m.faces, orig.faces,
+            "{name} ({mode:?}): face count broke I-1 partition independence ({} vs {})",
+            m.faces, orig.faces
+        );
+        assert_eq!(
+            m.holes, orig.holes,
+            "{name} ({mode:?}): hole count broke I-1 partition independence ({} vs {})",
+            m.holes, orig.holes
+        );
+    }
+}
+
+#[test]
+fn m1_metamorphic_hypercar_body_skin_slice() {
+    assert_partition_independence(
+        "hypercar_body_skin_slice",
+        &crate_fixture("hypercar_body_skin_slice.tree.json"),
+    );
+}
+
+#[test]
+fn m1_metamorphic_f1_mono_canopy_slice() {
+    assert_partition_independence(
+        "f1_mono_canopy_slice",
+        &crate_fixture("f1_mono_canopy_slice.tree.json"),
+    );
+}
+
+#[test]
+fn m1_metamorphic_f1_loft_cut_pair() {
+    assert_partition_independence("f1_loft_cut_pair", &corpus_f1_fixture("loft_cut_pair.json"));
 }

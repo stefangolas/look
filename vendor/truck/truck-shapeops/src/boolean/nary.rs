@@ -314,6 +314,28 @@ fn valid_knots(knots: &[f64], degree: usize) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CarrierId(pub u32);
 
+/// How a face's vertices project into its shared carrier's flat 2D coordinate
+/// frame for Certified Seam Quotient merging and non-folding 2D CDT.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CarrierProjection {
+    /// Affine map of face-local `[0, 1]^2` into `[lo[0], hi[0]] x [lo[1], hi[1]]`.
+    SpanUv {
+        /// Lower-left corner `(u_min, v_min)` in global carrier UV space.
+        lo: [f64; 2],
+        /// Upper-right corner `(u_max, v_max)` in global carrier UV space.
+        hi: [f64; 2],
+    },
+    /// Exact orthogonal projection onto a shared planar frame `(origin, e1, e2)`.
+    PlanarFrame {
+        /// Reference point on the plane.
+        origin: [f64; 3],
+        /// First unit basis vector lying in the plane.
+        e1: [f64; 3],
+        /// Second unit basis vector lying in the plane, orthogonal to `e1`.
+        e2: [f64; 3],
+    },
+}
+
 /// Input descriptor for minting a (possibly multi-loop or carrier-tagged) face
 /// inside [`LeafBoundary::from_face_inputs`].
 #[derive(Clone, Debug)]
@@ -328,10 +350,14 @@ pub struct LeafFaceInput {
     pub hole_carriers: Vec<Vec<CarrierClass>>,
     /// Authored rational control net, when present.
     pub net: Option<RationalNet>,
+    /// Explicit 2D carrier UV polygon for `loop_` (empty when absent).
+    pub outer_uv: Vec<[f64; 2]>,
     /// Parameter-space UV loops for `holes`, aligned with `holes` (empty when absent).
     pub hole_uvs: Vec<Vec<[f64; 2]>>,
     /// Shared smooth carrier identity within the leaf, when present.
     pub carrier_id: Option<CarrierId>,
+    /// Projection mapping this face's vertices into its shared carrier's 2D frame.
+    pub span_uv_domain: Option<CarrierProjection>,
 }
 
 /// One certified boundary face of a leaf: its outward-ordered outer vertex
@@ -347,8 +373,10 @@ pub struct LeafFace {
     holes: Vec<Vec<usize>>,
     hole_carriers: Vec<Vec<CarrierClass>>,
     net: Option<RationalNet>,
+    outer_uv: Vec<[f64; 2]>,
     hole_uvs: Vec<Vec<[f64; 2]>>,
     carrier_id: Option<CarrierId>,
+    span_uv_domain: Option<CarrierProjection>,
 }
 
 impl LeafFace {
@@ -392,6 +420,11 @@ impl LeafFace {
         &self.hole_carriers
     }
 
+    /// Explicit 2D carrier UV polygon for the outer loop, when present (empty otherwise).
+    pub fn outer_uv(&self) -> &[[f64; 2]] {
+        &self.outer_uv
+    }
+
     /// Parameter-space UV loops for interior holes, aligned with [`Self::holes`]
     /// when present (empty otherwise).
     pub fn hole_uvs(&self) -> &[Vec<[f64; 2]>] {
@@ -401,6 +434,11 @@ impl LeafFace {
     /// Shared smooth carrier identity within the owning leaf, when tagged.
     pub const fn carrier_id(&self) -> Option<CarrierId> {
         self.carrier_id
+    }
+
+    /// Projection mapping this face's vertices into its shared carrier's 2D frame, when tagged.
+    pub const fn span_uv_domain(&self) -> Option<CarrierProjection> {
+        self.span_uv_domain
     }
 
     /// Iterates the outer loop followed by every interior hole loop.
@@ -534,8 +572,10 @@ impl LeafBoundary {
                 holes: Vec::new(),
                 hole_carriers: Vec::new(),
                 net,
+                outer_uv: Vec::new(),
                 hole_uvs: Vec::new(),
                 carrier_id: None,
+                span_uv_domain: None,
             })
             .collect();
         Self::from_face_inputs(vertices, inputs)
@@ -565,10 +605,15 @@ impl LeafBoundary {
                 holes,
                 hole_carriers,
                 net,
+                outer_uv,
                 hole_uvs,
                 carrier_id,
+                span_uv_domain,
             } = input;
             if loop_.len() < 3 || carriers.len() != loop_.len() {
+                return None;
+            }
+            if !outer_uv.is_empty() && outer_uv.len() != loop_.len() {
                 return None;
             }
             if holes.len() != hole_carriers.len() {
@@ -617,8 +662,10 @@ impl LeafBoundary {
                 holes,
                 hole_carriers,
                 net,
+                outer_uv,
                 hole_uvs,
                 carrier_id,
+                span_uv_domain,
             });
         }
         if boundary.faces.is_empty() || !boundary.audit() {

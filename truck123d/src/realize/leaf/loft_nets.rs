@@ -29,57 +29,58 @@ pub(super) fn segment_nets(
     pts: &[P3],
     geoms: &[EdgeGeom],
     closed: bool,
-) -> (Vec<SegmentNet>, Vec<EdgeGeom>) {
+) -> (Vec<SegmentNet>, Vec<EdgeGeom>, Vec<Option<u32>>) {
     let recorded = recorded_spans(edges);
     let line_pairs = recorded_line_pairs(edges);
     let spline_pairs = recorded_spline_pairs(edges);
     let m = pts.len();
     let mut out = Vec::with_capacity(m);
     let mut carriers = Vec::with_capacity(m);
+    let mut smooth_groups = Vec::with_capacity(m);
     for i in 0..m {
         let j = (i + 1) % m;
         let a = pts[i];
         let b = pts[j];
         let wrap = j == 0;
         let authored_chord = wrap && (!closed || section_has_line_wrap(edges, pts));
-        let (net, carrier) = if authored_chord {
+        let (net, carrier, group) = if authored_chord {
             // The authored straight closing chord is exact by construction.
-            (SegmentNet::Line([a, b]), EdgeGeom::Line)
+            (SegmentNet::Line([a, b]), EdgeGeom::Line, None)
         } else if pair_matches(&line_pairs, a, b) {
-            (SegmentNet::Line([a, b]), EdgeGeom::Line)
+            (SegmentNet::Line([a, b]), EdgeGeom::Line, None)
         } else if pair_matches(&spline_pairs, a, b) {
-            let curve = recorded
+            let found = recorded
                 .iter()
-                .find(|(from, to, _)| *from == a && *to == b)
-                .map(|(_, _, curve)| curve.clone())
+                .find(|(from, to, _, _)| *from == a && *to == b)
+                .map(|(_, _, curve, g)| (curve.clone(), *g))
                 .or_else(|| {
                     recorded
                         .iter()
-                        .find(|(from, to, _)| *from == b && *to == a)
-                        .map(|(_, _, curve)| curve.reversed())
+                        .find(|(from, to, _, _)| *from == b && *to == a)
+                        .map(|(_, _, curve, g)| (curve.reversed(), *g))
                 });
-            let net = match curve {
-                Some(curve) => SegmentNet::Curve(curve),
-                None => SegmentNet::Missing,
-            };
-            (net, EdgeGeom::Spline)
+            match found {
+                Some((curve, g)) => (SegmentNet::Curve(curve), EdgeGeom::Spline, Some(g)),
+                None => (SegmentNet::Missing, EdgeGeom::Spline, None),
+            }
         } else if on_recorded_chord(&spline_pairs, a, b) {
             // Reconciliation inserts a point by linear interpolation on the
             // chord between two recorded samples (`split_run`), so the leaf's
             // edge there IS that straight chord piece: its exact net is the
             // line, nothing is re-derived from samples.
             truck_shapeops::boolean::witness::event("leaf", "loft_inserted_chord_segment"); // @witness(leaf.loft_inserted_chord_segment)
-            (SegmentNet::Line([a, b]), EdgeGeom::Line)
+            (SegmentNet::Line([a, b]), EdgeGeom::Line, None)
         } else {
             // A derived/inserted point joins no recorded sample pair. Its
             // parameter is not authored, so the segment stays Missing (D9);
             // the recorded run class is kept for the face's incidence type.
-            (SegmentNet::Missing, geoms[i])
+            (SegmentNet::Missing, geoms[i], None)
         };
         out.push(net);
         carriers.push(carrier);
+        smooth_groups.push(group);
     }
-    (out, carriers)
+    (out, carriers, smooth_groups)
 }
 
 /// The directed endpoint pairs of every recorded straight edge.

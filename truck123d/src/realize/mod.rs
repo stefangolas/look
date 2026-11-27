@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
-    stage_run, Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation,
+    Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation, stage_run,
 };
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 
@@ -739,7 +739,9 @@ fn realize_stages(
     truck_shapeops::boolean::nassemble::dump_fragments(&fragments, &selected);
     truck_shapeops::boolean::nassemble::dump_signatures(&signatures);
     let realized = stage(Stage::R6, node, || {
-        let realized = truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)?;
+        let realized = truck_shapeops::boolean::nassemble::nary_assemble_with_leaves(
+            leaves, &fragments, &selected,
+        )?;
         // The R3-R6 survey is read-only diagnostics with no production
         // reader; it re-runs the classification census (a third of a large
         // row's wall time), so it is built only on request.
@@ -839,7 +841,9 @@ fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
         })
         .and_then(|selected| {
             stage(Stage::R6, &member_node, || {
-                truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)
+                truck_shapeops::boolean::nassemble::nary_assemble_with_leaves(
+                    &leaves, &fragments, &selected,
+                )
             })
         })
         .and_then(|realized| {

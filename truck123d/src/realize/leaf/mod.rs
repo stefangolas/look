@@ -39,9 +39,11 @@ mod member;
 mod prism;
 mod reconcile;
 
-use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
 pub use truck_shapeops::boolean::nary::LeafSolid;
-use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary, RationalNet};
+use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
+use truck_shapeops::boolean::nary::{
+    CarrierClass, CarrierId, CarrierProjection, LeafBoundary, LeafFaceInput, RationalNet,
+};
 
 /// A point in the part-local frame.
 pub(crate) type P3 = [f64; 3];
@@ -124,6 +126,10 @@ pub(crate) struct AuthoredK {
     /// bands from exact line carriers); a spline recorded only as interpolation
     /// samples leaves `None`, and R2 names that missing field (D9).
     nets: Vec<Option<RationalNet>>,
+    /// Optional smooth carrier strip tag `(carrier_id, projection)`
+    /// aligned with `faces` (M1). Pure grouping metadata; excluded from `digest`
+    /// so leaf identity hashes stay unchanged.
+    carrier_tags: Vec<Option<(u32, CarrierProjection)>>,
     registry: HashMap<(usize, usize), usize>,
     next_face: u32,
     station_reversals: Vec<bool>,
@@ -238,6 +244,18 @@ impl AuthoredK {
         geoms: &[EdgeGeom],
         net: Option<RationalNet>,
     ) {
+        self.face_with_net_and_carrier(verts, geoms, net, None);
+    }
+
+    /// Adds a face with its authored rational control net and optional smooth
+    /// carrier strip tag `(carrier_id, projection)`.
+    pub(crate) fn face_with_net_and_carrier(
+        &mut self,
+        verts: &[usize],
+        geoms: &[EdgeGeom],
+        net: Option<RationalNet>,
+        carrier_tag: Option<(u32, CarrierProjection)>,
+    ) {
         let n = verts.len();
         if n < 3 || geoms.len() != n {
             return;
@@ -259,6 +277,7 @@ impl AuthoredK {
         self.next_face += 1;
         self.faces.push(Face { id, loop_ });
         self.nets.push(net);
+        self.carrier_tags.push(carrier_tag);
     }
 
     /// The vertex loop of a face, in loop order.
@@ -359,6 +378,18 @@ impl AuthoredK {
             self.registry.insert((key.0 + voff, key.1 + voff), e + eoff);
         }
         self.nets.extend(other.nets.iter().cloned());
+        let cid_offset = self
+            .carrier_tags
+            .iter()
+            .filter_map(|tag| tag.map(|(id, _)| id + 1))
+            .max()
+            .unwrap_or(0);
+        self.carrier_tags.extend(
+            other
+                .carrier_tags
+                .iter()
+                .map(|tag| tag.map(|(id, dom)| (id + cid_offset, dom))),
+        );
         self.station_reversals
             .extend_from_slice(&other.station_reversals);
         self.run_reversals.extend_from_slice(&other.run_reversals);
@@ -490,9 +521,24 @@ impl AuthoredK {
                 .get(index)
                 .and_then(|net| net.clone())
                 .or_else(|| planar_polygon_net(&vertices, &loop_));
-            faces.push((loop_, carriers, net));
+            let (carrier_id, span_uv_domain) = match self.carrier_tags.get(index).copied().flatten()
+            {
+                Some((id, domain)) => (Some(CarrierId(id)), Some(domain)),
+                None => (None, None),
+            };
+            faces.push(LeafFaceInput {
+                loop_,
+                carriers,
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net,
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id,
+                span_uv_domain,
+            });
         }
-        LeafBoundary::from_parts_with_nets(vertices, faces)
+        LeafBoundary::from_face_inputs(vertices, faces)
     }
 
     /// The content digest of the authored `K` (FNV-1a over the exact bit
@@ -1017,13 +1063,7 @@ pub(crate) fn revolve_profile(
         }
     }
 
-    let wrap = |st: usize| -> usize {
-        if full {
-            st % steps
-        } else {
-            st
-        }
-    };
+    let wrap = |st: usize| -> usize { if full { st % steps } else { st } };
 
     for i in 0..m {
         let j = (i + 1) % m;

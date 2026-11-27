@@ -575,8 +575,10 @@ fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
                 holes,
                 hole_carriers,
                 net,
+                outer_uv: face.outer_uv().iter().rev().copied().collect(),
                 hole_uvs,
                 carrier_id: face.carrier_id(),
+                span_uv_domain: face.span_uv_domain(),
             });
         } else {
             let net = match face.net() {
@@ -589,8 +591,10 @@ fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
                 holes: face.holes().to_vec(),
                 hole_carriers: face.hole_carriers().to_vec(),
                 net,
+                outer_uv: face.outer_uv().to_vec(),
                 hole_uvs: face.hole_uvs().to_vec(),
                 carrier_id: face.carrier_id(),
+                span_uv_domain: face.span_uv_domain(),
             });
         }
     }

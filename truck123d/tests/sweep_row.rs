@@ -14,7 +14,7 @@ use truck_epistemics::realize::{
     stage_trace,
 };
 use truck_shapeops::boolean::nary::LeafBoundary;
-use truck_shapeops::boolean::nassemble::triangulate_face;
+use truck_shapeops::boolean::nassemble::triangulate_leaf_face;
 use truck_shapeops::boolean::witness;
 use truck123d::realize::{SolidSet, realize_tree};
 use truck123d::{BooleanNode, ModeValue, TreeNode};
@@ -80,7 +80,7 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
                 .ok_or_else(|| format!("face vertex {index} is out of range"))?;
             points.push(*point);
         }
-        let face_triangles = triangulate_face(vertices, face.loop_(), face.holes());
+        let face_triangles = triangulate_leaf_face(vertices, face);
         // LOOK_MEASURE_DUMP (diagnostic, decides nothing): per face, the
         // triangulated area against the loop's exact (Newell) area. A
         // mismatch is a triangulation that does not tile its polygon.
