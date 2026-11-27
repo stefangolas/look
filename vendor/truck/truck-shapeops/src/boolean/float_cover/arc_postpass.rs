@@ -3413,13 +3413,18 @@ pub(super) fn weld_triple_points_with(
                 surfaces.get(&g1.face),
                 surfaces.get(&g2.face),
             ) {
-                let in_square = |uv: &[f64; 2]| {
-                    uv.iter()
-                        .all(|value| (-1.0e-9..=1.0 + 1.0e-9).contains(value))
+                let doms = [s0.domain(), s1.domain(), s2.domain()];
+                let in_domains = |uvs: &[[f64; 2]; 3]| {
+                    uvs.iter().zip(doms.iter()).all(|(uv, dom)| {
+                        uv[0] >= dom.u[0] - 1.0e-9
+                            && uv[0] <= dom.u[1] + 1.0e-9
+                            && uv[1] >= dom.v[0] - 1.0e-9
+                            && uv[1] <= dom.v[1] + 1.0e-9
+                    })
                 };
                 match super::realization::solve_triple_point([s0, s1, s2], [g0.uv, g1.uv, g2.uv]) {
                     Some((uvs, point))
-                        if uvs.iter().all(in_square)
+                        if in_domains(&uvs)
                             && ((point[0] - model[0]).powi(2)
                                 + (point[1] - model[1]).powi(2)
                                 + (point[2] - model[2]).powi(2))
@@ -3427,6 +3432,32 @@ pub(super) fn weld_triple_points_with(
                                 <= Policy::default_construction().tau_in =>
                     {
                         super::witness::event("cover", "triple_point_solved"); // @witness(cover.triple_point_solved)
+                                                                               // M3c non-blocking coverage: when all 3 carriers carry a
+                                                                               // multi-span SpanIndex, attempt coupled 6x6 Krawczyk
+                                                                               // certification around the solved root (emits
+                                                                               // `m3.triple_6x6_certified` without gating construction).
+                        if let (Some(i0), Some(i1), Some(i2)) =
+                            (s0.span_index(), s1.span_index(), s2.span_index())
+                        {
+                            let h = 1.0e-6;
+                            if let (Ok(b0), Ok(b1), Ok(b2), Ok(b3), Ok(b4), Ok(b5)) = (
+                                truck_evidence::Interval::try_from((uvs[0][0] - h, uvs[0][0] + h)),
+                                truck_evidence::Interval::try_from((uvs[0][1] - h, uvs[0][1] + h)),
+                                truck_evidence::Interval::try_from((uvs[1][0] - h, uvs[1][0] + h)),
+                                truck_evidence::Interval::try_from((uvs[1][1] - h, uvs[1][1] + h)),
+                                truck_evidence::Interval::try_from((uvs[2][0] - h, uvs[2][0] + h)),
+                                truck_evidence::Interval::try_from((uvs[2][1] - h, uvs[2][1] + h)),
+                            ) {
+                                let mut budget = truck_base::evidence::Budget::new(4, 0, 0);
+                                let _ = crate::boolean::carrier_ssi::certify_triple_carrier_root(
+                                    i0,
+                                    i1,
+                                    i2,
+                                    &[b0, b1, b2, b3, b4, b5],
+                                    &mut budget,
+                                );
+                            }
+                        }
                         model = point;
                         for (crossing, uv) in [g0, g1, g2].iter().zip(uvs) {
                             solved_uv.insert(crossing.face, uv);

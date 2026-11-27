@@ -291,6 +291,224 @@ fn interval_at(x: f64) -> Interval {
     Interval::try_from((x, x)).unwrap_or(Interval::EMPTY)
 }
 
+/// M3b-2 (P3): a parameterized system `F(x, lambda) = 0` (`x in R^N`, `lambda in R`)
+/// certified along an affine predictor `x_c(lambda) = x0 + tau_x * (lambda - lambda0)`
+/// over a sheared tube `x in x_c(lambda) + Delta` for `lambda in I`.
+///
+/// Row-major derivative convention: `dx[r][c] = [dF_r / dx_c]`.
+pub trait ParamKrawczykSystem<const N: usize> {
+    /// Conservative interval enclosure of `F(x0, lambda0)` at the predictor anchor.
+    fn f_anchor(&self, x0: &[f64; N], lambda0: f64) -> [Interval; N];
+    /// Conservative interval enclosure of `(D_x F, D_lambda F)` over `x_box x lambda_iv`.
+    fn jacobian_param(
+        &self,
+        x_box: &[Interval; N],
+        lambda_iv: Interval,
+    ) -> ([[Interval; N]; N], [Interval; N]);
+    /// Float approximate inverse `C ≈ (D_x F(x0, lambda0))^{-1}` (`None` if singular).
+    fn preconditioner(&self, x0: &[f64; N], lambda0: f64) -> Option<[[f64; N]; N]>;
+}
+
+/// Certified output of [`krawczyk_param`] when a unique continuous solution
+/// branch `lambda -> x(lambda)` is proven inside the sheared tube.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParamKrawczykCert<const N: usize> {
+    /// Outward-rounded upper bound on `||I - C * [D_x F](X_tube, I)||_inf < 1`.
+    pub contraction_q: f64,
+    /// Certified transverse offset enclosure `K(Delta, I) ⊂ int(Delta)`.
+    pub k_delta: [Interval; N],
+    /// Conservative axis-aligned box `X_tube = X_pred + Delta` containing the tube.
+    pub tube_box: [Interval; N],
+}
+
+/// What [`krawczyk_param`] proved about the sheared tube `x_c(lambda) + Delta`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParamKrawczykProof<const N: usize> {
+    /// For every `lambda in I`, `F(x, lambda) = 0` has a unique solution
+    /// `x(lambda) = x_c(lambda) + delta(lambda)` with `delta(lambda) in int(Delta)`,
+    /// forming a continuous regular curve across `I`.
+    Unique(ParamKrawczykCert<N>),
+    /// No solution exists anywhere in the sheared tube `x_c(lambda) + Delta`, `lambda in I`.
+    NoRoot,
+}
+
+/// M3b-2 (P3): one-shot parameterized Krawczyk contraction along an affine
+/// predictor `x_c(lambda) = x0 + tau_x * (lambda - lambda0)` over `lambda in I`
+/// and transverse offset box `Delta = [-rho_0, rho_0] x ... x [-rho_{N-1}, rho_{N-1}]`.
+///
+/// Certifies [`ParamKrawczykProof::Unique`] **only** when BOTH:
+/// 1. `||I - C * [D_x F](X_tube, I)||_inf <= q < 1` (outward-rounded), AND
+/// 2. `K(Delta, I) ⊂ strict int(Delta)` on every axis.
+///
+/// Because `F(x_c(lambda), lambda)` is enclosed via the mean-value form along
+/// the affine predictor strip `X_pred = x0 + tau_x * (I - lambda0)`, linear
+/// drift cancels to second order `O(|I|^2)`. Sound across piecewise-`C¹`
+/// continuous virtual seams whenever `(D_x F, D_lambda F)` encloses all
+/// one-sided derivatives on every overlapped piece.
+pub fn krawczyk_param<const N: usize>(
+    system: &impl ParamKrawczykSystem<N>,
+    x0: &[f64; N],
+    tau_x: &[f64; N],
+    lambda0: f64,
+    lambda_iv: Interval,
+    delta_half_widths: &[f64; N],
+    budget: &mut Budget,
+) -> Outcome<ParamKrawczykProof<N>> {
+    if !lambda0.is_finite()
+        || lambda_iv.is_empty()
+        || !lambda_iv.inf().is_finite()
+        || !lambda_iv.sup().is_finite()
+        || lambda0 < lambda_iv.inf()
+        || lambda0 > lambda_iv.sup()
+        || x0.iter().any(|v| !v.is_finite())
+        || tau_x.iter().any(|v| !v.is_finite())
+        || delta_half_widths
+            .iter()
+            .any(|r| !r.is_finite() || !(*r > 0.0))
+    {
+        return Err(Refusal::Empty);
+    }
+
+    let zero_spend = Budget::new(0, 0, 0);
+    let unresolved = || Refusal::NumericallyUnresolved {
+        spent: zero_spend,
+        witness: UnresolvedWitness::KrawczykIndeterminate,
+    };
+
+    let dl = lambda_iv - interval_at(lambda0);
+    let mut x_pred = [Interval::EMPTY; N];
+    let mut delta = [Interval::EMPTY; N];
+    let mut x_tube = [Interval::EMPTY; N];
+    for r in 0..N {
+        let Some(&xr) = x0.get(r) else {
+            return Err(Refusal::Empty);
+        };
+        let Some(&tr) = tau_x.get(r) else {
+            return Err(Refusal::Empty);
+        };
+        let Some(&rho) = delta_half_widths.get(r) else {
+            return Err(Refusal::Empty);
+        };
+        let xp = interval_at(xr) + interval_at(tr) * dl;
+        let Ok(d_iv) = Interval::try_from((-rho, rho)) else {
+            return Err(Refusal::Empty);
+        };
+        let xt = xp + d_iv;
+        if xp.is_empty() || xt.is_empty() || !xt.inf().is_finite() || !xt.sup().is_finite() {
+            return Err(Refusal::Empty);
+        }
+        if let Some(slot) = x_pred.get_mut(r) {
+            *slot = xp;
+        }
+        if let Some(slot) = delta.get_mut(r) {
+            *slot = d_iv;
+        }
+        if let Some(slot) = x_tube.get_mut(r) {
+            *slot = xt;
+        }
+    }
+
+    let Some(c_mat) = system.preconditioner(x0, lambda0) else {
+        return Err(unresolved());
+    };
+    let f0 = system.f_anchor(x0, lambda0);
+    let (j_pred_x, j_pred_l) = system.jacobian_param(&x_pred, lambda_iv);
+    let (j_tube_x, _) = system.jacobian_param(&x_tube, lambda_iv);
+
+    // Enclose F(x_c(lambda), lambda) on the predictor strip via mean-value form.
+    let f_pred: [Interval; N] = array::from_fn(|r| {
+        let f0r = f0.get(r).copied().unwrap_or(Interval::EMPTY);
+        let dl_r = j_pred_l.get(r).copied().unwrap_or(Interval::EMPTY);
+        let dir_deriv = (0..N).fold(dl_r, |acc, k| {
+            let jrk = j_pred_x
+                .get(r)
+                .and_then(|row| row.get(k))
+                .copied()
+                .unwrap_or(Interval::EMPTY);
+            let tk = tau_x.get(k).copied().unwrap_or(0.0);
+            acc + jrk * interval_at(tk)
+        });
+        f0r + dir_deriv * dl
+    });
+
+    // Build contraction matrix M = I - C * [D_x F](X_tube, I), outward-rounded
+    // infinity norm q >= ||M||_inf, and K_delta = -C * [F_pred] + M * Delta.
+    let mut q_upper = 0.0_f64;
+    let mut k_delta = [Interval::EMPTY; N];
+    for r in 0..N {
+        let cf = (0..N).fold(interval_at(0.0), |acc, k| {
+            let crk = c_mat
+                .get(r)
+                .and_then(|row| row.get(k))
+                .copied()
+                .unwrap_or(0.0);
+            let fk = f_pred.get(k).copied().unwrap_or(Interval::EMPTY);
+            acc + interval_at(crk) * fk
+        });
+        let mut m_delta = interval_at(0.0);
+        let mut row_abs_sum = interval_at(0.0);
+        for c in 0..N {
+            let id_rc = interval_at(if r == c { 1.0 } else { 0.0 });
+            let m_rc = (0..N).fold(id_rc, |acc, k| {
+                let crk = c_mat
+                    .get(r)
+                    .and_then(|row| row.get(k))
+                    .copied()
+                    .unwrap_or(0.0);
+                let jkc = j_tube_x
+                    .get(k)
+                    .and_then(|row| row.get(c))
+                    .copied()
+                    .unwrap_or(Interval::EMPTY);
+                acc - interval_at(crk) * jkc
+            });
+            if m_rc.is_empty() || !m_rc.inf().is_finite() || !m_rc.sup().is_finite() {
+                return Err(unresolved());
+            }
+            let mag = m_rc.inf().abs().max(m_rc.sup().abs());
+            row_abs_sum = row_abs_sum + Interval::try_from((0.0, mag)).unwrap_or(Interval::EMPTY);
+            let dc = delta.get(c).copied().unwrap_or(Interval::EMPTY);
+            m_delta = m_delta + m_rc * dc;
+        }
+        if row_abs_sum.is_empty() || !row_abs_sum.sup().is_finite() {
+            return Err(unresolved());
+        }
+        q_upper = q_upper.max(row_abs_sum.sup());
+        let kr = -cf + m_delta;
+        if let Some(slot) = k_delta.get_mut(r) {
+            *slot = kr;
+        }
+    }
+
+    if k_delta
+        .iter()
+        .zip(delta.iter())
+        .any(|(kv, dv)| kv.is_empty() || kv.intersection(*dv).is_empty())
+    {
+        return Ok(Certified::new(
+            ParamKrawczykProof::NoRoot,
+            certificate(budget),
+        ));
+    }
+
+    let strict_interior = k_delta
+        .iter()
+        .zip(delta.iter())
+        .all(|(kv, dv)| !kv.is_empty() && kv.inf() > dv.inf() && kv.sup() < dv.sup());
+    if q_upper < 1.0 && strict_interior {
+        return Ok(Certified::new(
+            ParamKrawczykProof::Unique(ParamKrawczykCert {
+                contraction_q: q_upper,
+                k_delta,
+                tube_box: x_tube,
+            }),
+            certificate(budget),
+        ));
+    }
+
+    Err(unresolved())
+}
+
 #[cfg(test)]
 // Test-only allow: H-1 bans unwrap/expect on paths reachable from untrusted
 // geometry. Unit-test assertions on hand-built witnesses are not such a path;
@@ -638,5 +856,148 @@ mod tests {
         let mut budget = Budget::new(64, 0, 0);
         let out = krawczyk(&system, &start, &mut budget).unwrap();
         assert_eq!(out.value, KrawczykProof::Unique);
+    }
+
+    /// Curved parameterized system `F(y, lambda) = y^2 + lambda^2 - 1 = 0`
+    /// along the upper semicircle `y(lambda) = sqrt(1 - lambda^2)`.
+    struct CircleBranch;
+
+    impl ParamKrawczykSystem<1> for CircleBranch {
+        fn f_anchor(&self, x0: &[f64; 1], lambda0: f64) -> [Interval; 1] {
+            let [y0] = *x0;
+            let y = interval_at(y0);
+            let l = interval_at(lambda0);
+            [y * y + l * l - interval_at(1.0)]
+        }
+
+        fn jacobian_param(
+            &self,
+            x_box: &[Interval; 1],
+            lambda_iv: Interval,
+        ) -> ([[Interval; 1]; 1], [Interval; 1]) {
+            let [yb] = *x_box;
+            ([[interval_at(2.0) * yb]], [interval_at(2.0) * lambda_iv])
+        }
+
+        fn preconditioner(&self, x0: &[f64; 1], _lambda0: f64) -> Option<[[f64; 1]; 1]> {
+            let [y0] = *x0;
+            if y0 == 0.0 {
+                None
+            } else {
+                Some([[1.0 / (2.0 * y0)]])
+            }
+        }
+    }
+
+    /// N7 witness: two nearby parallel branches `F(y, lambda) = y^2 - eps^2 = 0`.
+    struct TwoParallelBranches {
+        eps: f64,
+    }
+
+    impl ParamKrawczykSystem<1> for TwoParallelBranches {
+        fn f_anchor(&self, x0: &[f64; 1], _lambda0: f64) -> [Interval; 1] {
+            let [y0] = *x0;
+            let y = interval_at(y0);
+            let e = interval_at(self.eps);
+            [y * y - e * e]
+        }
+
+        fn jacobian_param(
+            &self,
+            x_box: &[Interval; 1],
+            _lambda_iv: Interval,
+        ) -> ([[Interval; 1]; 1], [Interval; 1]) {
+            let [yb] = *x_box;
+            ([[interval_at(2.0) * yb]], [interval_at(0.0)])
+        }
+
+        fn preconditioner(&self, x0: &[f64; 1], _lambda0: f64) -> Option<[[f64; 1]; 1]> {
+            let [y0] = *x0;
+            if y0 == 0.0 {
+                None
+            } else {
+                Some([[1.0 / (2.0 * y0)]])
+            }
+        }
+    }
+
+    #[test]
+    fn krawczyk_param_certifies_curved_arc_and_no_root() {
+        let sys = CircleBranch;
+        let l0 = 0.5_f64;
+        let y0 = (1.0 - l0 * l0).sqrt();
+        let tau_y = -l0 / y0; // exact tangent dy/dlambda
+        let mut budget = Budget::new(16, 0, 0);
+        let out = krawczyk_param(
+            &sys,
+            &[y0],
+            &[tau_y],
+            l0,
+            iv(0.45, 0.55),
+            &[0.05],
+            &mut budget,
+        )
+        .unwrap();
+        match out.value {
+            ParamKrawczykProof::Unique(cert) => {
+                assert!(cert.contraction_q < 0.3, "q={}", cert.contraction_q);
+            }
+            ParamKrawczykProof::NoRoot => panic!("expected Unique on circle arc"),
+        }
+
+        // Far from the circle -> certified NoRoot
+        let out_empty = krawczyk_param(
+            &sys,
+            &[2.0],
+            &[0.0],
+            0.0,
+            iv(-0.1, 0.1),
+            &[0.1],
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(out_empty.value, ParamKrawczykProof::NoRoot);
+    }
+
+    #[test]
+    fn krawczyk_param_n7_rejects_box_containing_two_parallel_branches() {
+        // N7: F(y, lambda) = y^2 - eps^2 = 0 with eps = 1e-3.
+        // A sheared tube centered on +eps with half-width 3e-3 encloses BOTH +eps
+        // and -eps (and hence y = 0 where dF/dy = 0): contraction_q >= 1 so
+        // krawczyk_param MUST refuse Unique.
+        let eps = 1.0e-3;
+        let sys = TwoParallelBranches { eps };
+        let mut budget = Budget::new(16, 0, 0);
+        let err = krawczyk_param(
+            &sys,
+            &[eps],
+            &[0.0],
+            0.0,
+            iv(-0.1, 0.1),
+            &[3.0 * eps],
+            &mut budget,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            Refusal::NumericallyUnresolved {
+                witness: UnresolvedWitness::KrawczykIndeterminate,
+                ..
+            }
+        ));
+
+        // Once narrowed to half-width 0.4 * eps (separating +eps from 0 and -eps),
+        // it certifies Unique cleanly.
+        let ok = krawczyk_param(
+            &sys,
+            &[eps],
+            &[0.0],
+            0.0,
+            iv(-0.1, 0.1),
+            &[0.4 * eps],
+            &mut budget,
+        )
+        .unwrap();
+        assert!(matches!(ok.value, ParamKrawczykProof::Unique(_)));
     }
 }

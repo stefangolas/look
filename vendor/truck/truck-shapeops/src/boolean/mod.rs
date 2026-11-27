@@ -83,6 +83,11 @@ mod carrier;
 /// (fast FP + lazy outward-rounded `inari::Interval` Böhm extraction), and
 /// hierarchical Span-BVH with conservative `FaceSlab` OBB culling.
 pub mod carrier_spline;
+/// M3b-2 / M3c: Unified certified cross-span regular SSI (`krawczyk_param`),
+/// single-authority `SeamEventLedger`, recursive `RegionProof` completeness
+/// with span-local `PolarSystem4`, P6 projection inheritance, coupled 6×6
+/// triple-carrier events, corridor disjointness, and P8 transverse transitions.
+pub mod carrier_ssi;
 /// TT-2: the Gate-1 certificate checker skeleton (theory §14). An independent
 /// recompute over the landed trace chain and the exclusion-cause ledger; it
 /// reads `Contacts` and never changes the pipeline.
