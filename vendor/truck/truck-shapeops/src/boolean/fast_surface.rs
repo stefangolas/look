@@ -211,6 +211,7 @@ pub(super) struct FastSurface {
     plane: Option<([f64; 3], [f64; 3], f64)>,
     affine_planar: bool,
     bbox: [[f64; 3]; 2],
+    presearch: std::sync::OnceLock<super::float_trace::PresearchGrid>,
 }
 
 #[derive(Debug)]
@@ -261,7 +262,17 @@ impl FastSurface {
             plane,
             affine_planar,
             bbox,
+            presearch: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Cached 50x50 presearch grid shared across all members referencing this surface.
+    #[inline]
+    pub(super) fn cached_presearch(
+        &self,
+        init: impl FnOnce() -> super::float_trace::PresearchGrid,
+    ) -> &super::float_trace::PresearchGrid {
+        self.presearch.get_or_init(init)
     }
 
     /// Rectangular parameter domain `[u_min, u_max] x [v_min, v_max]` of this surface.

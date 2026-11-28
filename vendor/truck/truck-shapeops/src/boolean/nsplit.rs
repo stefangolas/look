@@ -276,7 +276,7 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
             continue;
         };
         let leaf = geometry.provenance().leaf();
-        for (from, to) in geometry.edges() {
+        for (from, to) in geometry.iter_edges() {
             if from == to {
                 continue;
             }

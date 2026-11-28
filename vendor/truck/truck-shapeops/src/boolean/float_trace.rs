@@ -687,6 +687,7 @@ where
         Some((tau, other_uv, [point.x, point.y, point.z], gap))
     };
 
+    let timing = crate::boolean::diag::on("LOOK_STAGE_TIMING");
     let mut samples = Vec::with_capacity(EDGE_SAMPLES + 1);
     for index in 0..=EDGE_SAMPLES {
         let tau = index as f64 / EDGE_SAMPLES as f64;
@@ -695,13 +696,15 @@ where
             samples.push((tau, None, None));
             continue;
         };
-        let project_started = std::time::Instant::now();
+        let project_started = timing.then(std::time::Instant::now);
         let other_uv = project(point);
-        roots_profile::add(
-            &roots_profile::PROJECT_NS,
-            project_started.elapsed().as_nanos() as u64,
-        );
-        roots_profile::add(&roots_profile::PROJECTIONS, 1);
+        if let Some(started) = project_started {
+            roots_profile::add(
+                &roots_profile::PROJECT_NS,
+                started.elapsed().as_nanos() as u64,
+            );
+            roots_profile::add(&roots_profile::PROJECTIONS, 1);
+        }
         let phi = other_uv.and_then(|other_uv| {
             let other_point = surface_point(other, other_uv)?;
             let n = normal(other, other_uv);
@@ -739,20 +742,24 @@ where
     // Multi-start Newton at every sample. The signed-gap bracket can miss a
     // root when the nearest-parameter projection is noisy; a solve from each
     // sample either lands on a root or is rejected by the trim/gap test.
-    let solve_started = std::time::Instant::now();
+    let solve_started = timing.then(std::time::Instant::now);
     for (tau, uv, _) in &samples {
         let Some(uv) = uv else {
             continue;
         };
-        roots_profile::add(&roots_profile::SOLVES, 1);
+        if timing {
+            roots_profile::add(&roots_profile::SOLVES, 1);
+        }
         if let Some(root) = solve(*tau, *uv) {
             roots.push(root);
         }
     }
-    roots_profile::add(
-        &roots_profile::SOLVE_NS,
-        solve_started.elapsed().as_nanos() as u64,
-    );
+    if let Some(started) = solve_started {
+        roots_profile::add(
+            &roots_profile::SOLVE_NS,
+            started.elapsed().as_nanos() as u64,
+        );
+    }
     let no_run_uv_snap = crate::boolean::diag::on("LOOK_NO_RUN_UV_SNAP");
     let run_snap = |uv: [f64; 2]| -> [f64; 2] {
         if no_run_uv_snap {
@@ -1277,9 +1284,6 @@ const AUTHORED_EDGE_UV_TOL: f64 = 1.0e-9; // H-3: parameter-space placement slac
 struct FaceData {
     surface: Option<SharedSurface>,
     domain: UvDomain,
-    /// The surface evaluated once on truck's presearch grid (see
-    /// [`presearch_grid`]), filled on the first projection onto this face.
-    presearch: std::sync::OnceLock<PresearchGrid>,
     trim: Option<FaceTrim>,
     /// The authored loop vertex indices, in loop order.
     loop_vertices: Vec<usize>,
@@ -1325,6 +1329,7 @@ impl FaceData {
     }
 
     fn project(&self) -> impl Fn(Point3) -> Option<[f64; 2]> + '_ {
+        let timing = crate::boolean::diag::on("LOOK_STAGE_TIMING");
         move |point| {
             let surface = self.surface.as_ref()?;
             if surface.is_planar_fast() {
@@ -1332,15 +1337,15 @@ impl FaceData {
                     .search_nearest_parameter(point, None, 1)
                     .map(|(u, v)| [u, v]);
             }
-            let grid = self
-                .presearch
-                .get_or_init(|| PresearchGrid::new(presearch_grid(surface)));
-            let presearch_started = std::time::Instant::now();
+            let grid = surface.cached_presearch(|| PresearchGrid::new(presearch_grid(surface)));
+            let presearch_started = timing.then(std::time::Instant::now);
             let hint = grid.nearest(point);
-            roots_profile::add(
-                &roots_profile::PRESEARCH_NS,
-                presearch_started.elapsed().as_nanos() as u64,
-            );
+            if let Some(started) = presearch_started {
+                roots_profile::add(
+                    &roots_profile::PRESEARCH_NS,
+                    started.elapsed().as_nanos() as u64,
+                );
+            }
             surface
                 .search_nearest_parameter(point, Some(hint), 20)
                 .map(|(u, v)| [u, v])
@@ -1373,8 +1378,8 @@ fn presearch_grid(surface: &SharedSurface) -> Vec<(f64, f64, Point3)> {
 /// A face's presearch grid with its points ordered by x, for an exact
 /// nearest search that visits only the points whose x-gap alone cannot
 /// exceed the best squared distance found so far.
-#[derive(Clone)]
-struct PresearchGrid {
+#[derive(Clone, Debug)]
+pub(super) struct PresearchGrid {
     points: Vec<(f64, f64, Point3)>,
     /// Point indices sorted along `axis` (then index).
     order: Vec<u32>,
@@ -1713,7 +1718,6 @@ fn build_face(leaf: &LeafSolid, key: FaceKey) -> FaceData {
     FaceData {
         surface,
         domain,
-        presearch: std::sync::OnceLock::new(),
         trim,
         loop_vertices,
         loop_uv,
@@ -1762,6 +1766,11 @@ fn edge_face_roots_fast(
             ];
             if !bbox_meets(seg_box, other.bbox(), tau_in) {
                 return Vec::new();
+            }
+            if let Some(si) = other.span_index() {
+                if !si.aabb_overlaps_any_span(seg_box, tau_in) {
+                    return Vec::new();
+                }
             }
             if other.is_planar_fast() {
                 if let Some((o, n, _)) = other.plane() {
@@ -2773,21 +2782,35 @@ pub fn trace_operands(
     // Skip speculative marching for affine-planar face pairs when active;
     // any pair that falls back below marches on demand.
     let planar_path = !crate::boolean::diag::on("LOOK_NO_PLANAR_PATH");
-    let speculative: Vec<((FaceKey, FaceKey), usize)> = groups
-        .iter()
-        .filter(|&(pair, _)| {
-            !(planar_path
-                && data
-                    .get(&pair.0)
-                    .and_then(|f| f.surface.as_ref())
-                    .is_some_and(affine_planar)
-                && data
-                    .get(&pair.1)
-                    .and_then(|f| f.surface.as_ref())
-                    .is_some_and(affine_planar))
-        })
-        .flat_map(|(pair, starts)| (0..starts.len()).map(move |index| (*pair, index)))
-        .collect();
+    // Only precompute marches speculatively when `par_map` actually runs on
+    // multiple threads: on a single thread, marching lazily inside the loop
+    // below skips consumed exit seeds immediately (~2x fewer marches) and
+    // never marches co-surface or coplanar pairs.
+    let speculative: Vec<((FaceKey, FaceKey), usize)> =
+        if crate::boolean::contact::par_threads() <= 1 {
+            Vec::new()
+        } else {
+            groups
+                .iter()
+                .filter(|&(pair, _)| {
+                    if co_surface.contains(pair) {
+                        return false;
+                    }
+                    let ls = data.get(&pair.0).and_then(|f| f.surface.as_ref());
+                    let rs = data.get(&pair.1).and_then(|f| f.surface.as_ref());
+                    if let (Some(l), Some(r)) = (ls, rs) {
+                        if coplanar_planar(l, r) {
+                            return false;
+                        }
+                        if planar_path && affine_planar(l) && affine_planar(r) {
+                            return false;
+                        }
+                    }
+                    true
+                })
+                .flat_map(|(pair, starts)| (0..starts.len()).map(move |index| (*pair, index)))
+                .collect()
+        };
     type Speculated = (MarchOutcome, Vec<crate::boolean::witness::Captured>);
     let computed: Vec<Option<Speculated>> =
         crate::boolean::contact::par_map(&speculative, |&(pair, index)| {
@@ -4147,7 +4170,6 @@ mod tests {
         let data = FaceData {
             surface: Some(SharedSurface::from_nurbs(plane_surface())),
             domain: UvDomain::UNIT,
-            presearch: std::sync::OnceLock::new(),
             trim: Some(FaceTrim {
                 polygon: pentagon.clone(),
                 holes: Vec::new(),
@@ -4445,7 +4467,6 @@ mod tests {
             let data = FaceData {
                 surface: Some(SharedSurface::from_nurbs(surface.clone())),
                 domain: UvDomain::UNIT,
-                presearch: std::sync::OnceLock::new(),
                 trim: None,
                 loop_vertices: Vec::new(),
                 loop_uv: Vec::new(),

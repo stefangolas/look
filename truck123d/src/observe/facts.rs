@@ -327,7 +327,7 @@ fn measure_boundary(boundary: &LeafBoundary) -> Facts {
         }
         let mut flux = 0.0;
         let loop_ = face.outer_loop();
-        if !face.has_holes() && face.outer_uv().is_empty() {
+        if !face.has_holes() {
             let mut vertices = Vec::with_capacity(loop_.len());
             for &vertex in loop_ {
                 if let Some(point) = boundary.vertices().get(vertex).copied() {

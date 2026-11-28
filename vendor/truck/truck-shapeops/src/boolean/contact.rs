@@ -2195,12 +2195,9 @@ mod tests {
     }
 }
 
-/// Maps `f` over `items` on scoped worker threads and returns the results in
-/// item order, exactly as `items.iter().map(f).collect()` would. Workers pull
-/// the next index from a shared counter (pairs differ widely in cost). The
-/// thread count is `LOOK_THREADS`, else the available parallelism capped at 8.
-pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let threads = std::env::var("LOOK_THREADS")
+/// Worker thread count for [`par_map`] (`LOOK_THREADS`, else available parallelism capped at 8).
+pub(crate) fn par_threads() -> usize {
+    std::env::var("LOOK_THREADS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or_else(|| {
@@ -2209,7 +2206,15 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync)
                 .unwrap_or(1)
                 .min(8)
         })
-        .max(1);
+        .max(1)
+}
+
+/// Maps `f` over `items` on scoped worker threads and returns the results in
+/// item order, exactly as `items.iter().map(f).collect()` would. Workers pull
+/// the next index from a shared counter (pairs differ widely in cost). The
+/// thread count is `LOOK_THREADS`, else the available parallelism capped at 8.
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = par_threads();
     if threads == 1 || items.len() < 2 {
         return items.iter().map(&f).collect();
     }

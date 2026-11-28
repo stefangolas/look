@@ -559,44 +559,53 @@ pub(super) fn remap_float_cell(
             }
         }
     }
-    // Remove every immediate backtrack `X -> Y -> X` (a dangling slit). The
-    // canonical ids expose it as a repeated vertex; the two directed edges
-    // enclose no area and are not part of the cell.
+    // Remove every immediate backtrack `X -> Y -> X` (a dangling slit) in O(N)
+    // using a cyclic stack. The canonical ids expose it as a repeated vertex;
+    // the two directed edges enclose no area and are not part of the cell.
+    let mut slits_dropped_here = 0usize;
+    let is_backtrack = |a_from: usize, a_to: usize, b_from: usize, b_to: usize| -> bool {
+        let (ia_from, ia_to) = (ids.get(a_from), ids.get(a_to));
+        let (ib_from, ib_to) = (ids.get(b_from), ids.get(b_to));
+        ia_from == ib_to && ia_to == ib_from && ia_from != ia_to
+    };
     for edges in &mut loop_edges {
-        loop {
-            let n = edges.len();
-            if n < 2 {
-                break;
-            }
-            let mut hit = None;
-            for index in 0..n {
-                let (Some(&(from, to, _, _, _)), Some(&(next_from, next_to, _, _, _))) =
-                    (edges.get(index), edges.get((index + 1) % n))
-                else {
+        if edges.len() < 2 {
+            continue;
+        }
+        let mut stack: std::collections::VecDeque<_> =
+            std::collections::VecDeque::with_capacity(edges.len());
+        for edge in edges.drain(..) {
+            if let Some(&(prev_from, prev_to, _, _, _)) = stack.back() {
+                if is_backtrack(prev_from, prev_to, edge.0, edge.1) {
+                    stack.pop_back();
+                    slits_dropped_here += 1;
                     continue;
-                };
-                let backtrack = ids.get(from) == ids.get(next_to)
-                    && ids.get(to) == ids.get(next_from)
-                    && ids.get(from) != ids.get(to);
-                if backtrack {
-                    hit = Some(index);
-                    break;
                 }
             }
-            let Some(index) = hit else { break };
-            let next = (index + 1) % n;
-            let (high, low) = if index > next {
-                (index, next)
-            } else {
-                (next, index)
-            };
-            edges.remove(high);
-            edges.remove(low);
-            conformity.slits_dropped += 1;
-            super::witness::event("cover", "slit_dropped"); // @witness(cover.slit_dropped)
+            stack.push_back(edge);
         }
+        while stack.len() >= 2 {
+            let (Some(&(last_from, last_to, _, _, _)), Some(&(first_from, first_to, _, _, _))) =
+                (stack.back(), stack.front())
+            else {
+                break;
+            };
+            if is_backtrack(last_from, last_to, first_from, first_to) {
+                stack.pop_back();
+                stack.pop_front();
+                slits_dropped_here += 1;
+            } else {
+                break;
+            }
+        }
+        edges.extend(stack);
     }
-    let mut position_of: BTreeMap<u64, usize> = BTreeMap::new();
+    if slits_dropped_here > 0 {
+        conformity.slits_dropped += slits_dropped_here;
+        super::witness::event_by("cover", "slit_dropped", slits_dropped_here as u64);
+        // @witness(cover.slit_dropped)
+    }
+    let mut position_of: rustc_hash::FxHashMap<u64, usize> = rustc_hash::FxHashMap::default();
     let mut rebuilt_ids: Vec<u64> = Vec::new();
     let mut rebuilt_vertices: Vec<[f64; 3]> = Vec::new();
     let cell_uvs = cell.uvs();
@@ -1592,52 +1601,50 @@ pub fn float_cover(
                     let raw_cells =
                         lift_float_leaves(&certificate, leaf_solid, reference, &[], &[]);
                     out_res.lift_ns = lift_started.elapsed().as_nanos();
-                    let by_authored_edge = raw_cells.iter().any(|cell| {
-                        let ids: Vec<u64> = cell
-                            .vertices()
-                            .iter()
-                            .enumerate()
-                            .map(|(position, coordinate)| {
-                                let on_boundary_here = bits_to_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
-                                    .get(&bits3(*coordinate))
-                                    .and_then(|vertex| on_boundary.get(*vertex).copied())
-                                    .unwrap_or(false);
-                                canonical_cell_identity(
-                                    *coordinate,
-                                    position,
-                                    authored,
-                                    &bits_to_vertex,
-                                    &canonical,
-                                    leaf,
-                                    face,
-                                    on_boundary_here,
-                                )
-                                .0
-                            })
-                            .collect();
-                        cell.loops().iter().any(|loop_| {
-                            let count = loop_.len();
-                            (0..count).any(|step| {
-                                let (Some(&from), Some(&to)) =
-                                    (loop_.get(step), loop_.get((step + 1) % count))
-                                else {
-                                    return false;
-                                };
-                                let (Some(&ia), Some(&ib)) = (ids.get(from), ids.get(to)) else {
-                                    return false;
-                                };
-                                authored_directed.contains(&(ib, ia))
-                            })
-                        })
-                    });
                     let by_loop = authored_loop_uv(leaf_solid, reference)
                         .map(|loop_uv| crate::face_arrangement::ring_signed_area(&loop_uv) < 0.0);
-                    super::witness::event_if(
-                        "cover",
-                        "orientation_rule_disagrees",
-                        by_loop.is_some_and(|reverse| reverse != by_authored_edge),
-                    ); // @witness(cover.orientation_rule_disagrees)
-                    let reverse_orientation = by_loop.unwrap_or(by_authored_edge);
+                    let reverse_orientation = match by_loop {
+                        Some(reverse) => reverse,
+                        None => raw_cells.iter().any(|cell| {
+                            let ids: Vec<u64> = cell
+                                .vertices()
+                                .iter()
+                                .enumerate()
+                                .map(|(position, coordinate)| {
+                                    let on_boundary_here = bits_to_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+                                        .get(&bits3(*coordinate))
+                                        .and_then(|vertex| on_boundary.get(*vertex).copied())
+                                        .unwrap_or(false);
+                                    canonical_cell_identity(
+                                        *coordinate,
+                                        position,
+                                        authored,
+                                        &bits_to_vertex,
+                                        &canonical,
+                                        leaf,
+                                        face,
+                                        on_boundary_here,
+                                    )
+                                    .0
+                                })
+                                .collect();
+                            cell.loops().iter().any(|loop_| {
+                                let count = loop_.len();
+                                (0..count).any(|step| {
+                                    let (Some(&from), Some(&to)) =
+                                        (loop_.get(step), loop_.get((step + 1) % count))
+                                    else {
+                                        return false;
+                                    };
+                                    let (Some(&ia), Some(&ib)) = (ids.get(from), ids.get(to))
+                                    else {
+                                        return false;
+                                    };
+                                    authored_directed.contains(&(ib, ia))
+                                })
+                            })
+                        }),
+                    };
                     if super::diag::face("LOOK_FACE_CELLS", leaf, face) {
                         for (index, cell) in raw_cells.iter().enumerate() {
                             eprintln!(

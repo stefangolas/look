@@ -60,8 +60,10 @@ pub(super) fn seed_groups_agree(
     root_a: usize,
     root_b: usize,
 ) -> bool {
-    let mut positions_a: Vec<((usize, u32), [f64; 2])> = Vec::new();
-    let mut positions_b: Vec<((usize, u32), [f64; 2])> = Vec::new();
+    let mut positions_a: Vec<((usize, u32), [f64; 2], [f64; 3], (usize, usize, usize))> =
+        Vec::new();
+    let mut positions_b: Vec<((usize, u32), [f64; 2], [f64; 3], (usize, usize, usize))> =
+        Vec::new();
     let mut partner_a_b: Vec<(usize, (usize, u32), [f64; 3])> = Vec::new();
     for index in 0..seeds.len() {
         let root = find_seed_root(parent, index);
@@ -72,7 +74,11 @@ pub(super) fn seed_groups_agree(
         } else {
             continue;
         };
-        target.extend(seeds[index].uv_incident.iter().copied());
+        let s = &seeds[index];
+        let edge_key = (s.id.edge_leaf, s.id.edge_lo, s.id.edge_hi);
+        for &(face, uv) in &s.uv_incident {
+            target.push((face, uv, s.model, edge_key));
+        }
         if !crate::boolean::diag::on("LOOK_NO_PARTNER_AGREE") {
             for (face, _) in &seeds[index].uv_incident {
                 partner_a_b.push((root, *face, seeds[index].model));
@@ -112,10 +118,25 @@ pub(super) fn seed_groups_agree(
             }
         }
     }
-    let agree = positions_a.iter().all(|(face_a, uv_a)| {
-        positions_b.iter().all(|(face_b, uv_b)| {
-            face_a != face_b
-                || ((uv_a[0] - uv_b[0]).abs() <= 1.0e-6 && (uv_a[1] - uv_b[1]).abs() <= 1.0e-6)
+    let agree = positions_a.iter().all(|&(face_a, uv_a, model_a, edge_a)| {
+        positions_b.iter().all(|&(face_b, uv_b, model_b, edge_b)| {
+            if face_a != face_b {
+                return true;
+            }
+            if (uv_a[0] - uv_b[0]).abs() <= 1.0e-6 && (uv_a[1] - uv_b[1]).abs() <= 1.0e-6 {
+                return true;
+            }
+            // Same authored edge crossing two adjacent faces of the other leaf
+            // within 1 um in 3D (e.g. a curved-cap seam gap of 0.2 um on a short
+            // edge where duv > 1e-6): one crossing point, well below
+            // PARTNER_REALIZATION_BOUND (10 um).
+            if edge_a == edge_b {
+                let d2 = (model_a[0] - model_b[0]).powi(2)
+                    + (model_a[1] - model_b[1]).powi(2)
+                    + (model_a[2] - model_b[2]).powi(2);
+                return d2 <= 1.0e-6; // (1e-3 mm)^2
+            }
+            false
         })
     });
     if !agree && crate::boolean::diag::on("LOOK_AGREE_TRACE") {
@@ -980,7 +1001,9 @@ pub(in crate::boolean) fn seed_identities_with(
                 }
                 // Different edges meet only at a vertex of their leaf: both
                 // seeds must sit at a corner of their faces' parameter squares
-                // (a short arc between two mid-edge seeds is not a vertex).
+                // OR at a shared authored vertex of both edges (e.g. an
+                // intermediate boundary vertex on a multi-span loft face whose
+                // UV lies at an interior knot rather than a unit-square corner).
                 let at_corner = |seed: &super::float_trace::EdgeFaceSeed| {
                     !seed.uv_incident.is_empty()
                         && seed.uv_incident.iter().all(|(_, uv)| {
@@ -989,7 +1012,39 @@ pub(in crate::boolean) fn seed_identities_with(
                             near(uv[0]) && near(uv[1])
                         })
                 };
-                if !same_edge && !(at_corner(a) && at_corner(b)) {
+                let at_shared_vertex = || -> bool {
+                    if a.id.edge_leaf != b.id.edge_leaf {
+                        return false;
+                    }
+                    let shared = [a.id.edge_lo, a.id.edge_hi]
+                        .into_iter()
+                        .find(|&v| v == b.id.edge_lo || v == b.id.edge_hi);
+                    let Some(v) = shared else {
+                        return false;
+                    };
+                    let Some(v_pt) = leaves.and_then(|ls| {
+                        ls.get(a.id.edge_leaf)?
+                            .boundary()
+                            .vertices()
+                            .get(v)
+                            .copied()
+                    }) else {
+                        return false;
+                    };
+                    // Exact vertex hit only (rounding level, matching `at_corner`'s
+                    // 1e-9 UV tolerance): `same_point` scales with world coordinates
+                    // (~3.4e-3 mm at x=-3429) and would falsely merge planar edge
+                    // crossings 50 nm off a vertex (drivetrain__m032).
+                    let tol = 1.0e-8_f64;
+                    let dist = |p: [f64; 3]| {
+                        ((p[0] - v_pt[0]).powi(2)
+                            + (p[1] - v_pt[1]).powi(2)
+                            + (p[2] - v_pt[2]).powi(2))
+                        .sqrt()
+                    };
+                    dist(a.model) <= tol && dist(b.model) <= tol
+                };
+                if !same_edge && !(at_corner(a) && at_corner(b)) && !at_shared_vertex() {
                     continue;
                 }
                 let dx = a.model[0] - b.model[0];
@@ -3059,6 +3114,35 @@ pub(super) fn trace_face_arcs(
         ),
         Vec<usize>,
     > = BTreeMap::new();
+    // Index seeded non-closed arcs by (pair, endpoint_id) so a sub-arc retrace
+    // sharing one endpoint with a longer arc on the same face pair (e.g. a seed
+    // at an intermediate boundary vertex of a multi-span loft face) is caught.
+    let mut seeded_by_pair_end: rustc_hash::FxHashMap<
+        (
+            (super::float_trace::FaceKey, super::float_trace::FaceKey),
+            u64,
+        ),
+        Vec<usize>,
+    > = rustc_hash::FxHashMap::default();
+    for (idx, ta) in trace_arcs.iter().enumerate() {
+        if ta.closed || ta.unmatched {
+            continue;
+        }
+        if let (Some(s), Some(e)) = (ta.start, ta.end) {
+            if let (Some(&a), Some(&b)) = (seed_ids.get(&s), seed_ids.get(&e)) {
+                seeded_by_pair_end
+                    .entry((ta.pair, a))
+                    .or_default()
+                    .push(idx);
+                if b != a {
+                    seeded_by_pair_end
+                        .entry((ta.pair, b))
+                        .or_default()
+                        .push(idx);
+                }
+            }
+        }
+    }
     let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
     // Edge-coincident arcs. An arc whose points on one face all lie on one
     // side of that face's unit square follows an authored edge E that lies
@@ -3616,6 +3700,69 @@ pub(super) fn trace_face_arcs(
                 );
                 arc_fate(ordinal, arc, "dropped:coincident_seed_retrace");
                 continue;
+            }
+            // Sub-arc retrace: when a multi-span face has intermediate vertices
+            // along an intersection curve, the tracer can march both the full
+            // arc A->C and a shorter half B->C sharing one endpoint C on the
+            // same face pair. Drop the strictly covered sub-arc when both
+            // charts agree within INTERIOR_RETRACE_RATIO and the covering arc
+            // is not covered in return.
+            if key.1 != key.2 {
+                let sub_retrace = [key.1, key.2].into_iter().find_map(|shared_id| {
+                    seeded_by_pair_end
+                        .get(&(key.0, shared_id))?
+                        .iter()
+                        .find_map(|&other_idx| {
+                            if other_idx == ordinal {
+                                return None;
+                            }
+                            let other = trace_arcs.get(other_idx)?;
+                            let (oa, ob) =
+                                (seed_ids.get(&other.start?)?, seed_ids.get(&other.end?)?);
+                            let (olo, ohi) = ((*oa).min(*ob), (*oa).max(*ob));
+                            if (olo, ohi) == (key.1, key.2) {
+                                return None;
+                            }
+                            let lr = chord_ratio_up_to(
+                                &arc.left_points,
+                                &other.left_points,
+                                INTERIOR_RETRACE_RATIO,
+                            )?
+                            .ok()?;
+                            let rr = chord_ratio_up_to(
+                                &arc.right_points,
+                                &other.right_points,
+                                INTERIOR_RETRACE_RATIO,
+                            )?
+                            .ok()?;
+                            // Require strict containment: `other` must NOT be
+                            // covered by `arc` on both charts.
+                            let rev_l = chord_ratio_up_to(
+                                &other.left_points,
+                                &arc.left_points,
+                                INTERIOR_RETRACE_RATIO,
+                            );
+                            let rev_r = chord_ratio_up_to(
+                                &other.right_points,
+                                &arc.right_points,
+                                INTERIOR_RETRACE_RATIO,
+                            );
+                            if matches!(rev_l, Some(Ok(_))) && matches!(rev_r, Some(Ok(_))) {
+                                return None;
+                            }
+                            Some(lr.max(rr))
+                        })
+                });
+                if let Some(ratio) = sub_retrace {
+                    super::witness::event_by("cover", "coincident_seed_retrace_dropped", 1); // @witness(cover.coincident_seed_retrace_dropped)
+                    super::witness::margin(
+                        "cover.coincident_seed_retrace_dropped",
+                        ratio,
+                        INTERIOR_RETRACE_RATIO,
+                    );
+                    arc_fate(ordinal, arc, "dropped:sub_arc_retrace");
+                    continue;
+                }
             }
             kept_by_endpoints.entry(key).or_default().push(ordinal);
         }

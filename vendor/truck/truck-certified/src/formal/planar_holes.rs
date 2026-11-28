@@ -705,11 +705,10 @@ pub fn triangulate_with_holes(
     // Two distinct source vertices landing on one handle means they are the
     // same point, which pairwise disjointness and per-loop simplicity already
     // refuted. Reaching here is a defect above, not a verdict about the face.
-    for i in 0..handles.len() {
-        for j in (i + 1)..handles.len() {
-            if handles[i] == handles[j] {
-                return Err(SliceExit::MeshTopologyInvalid);
-            }
+    let mut index_of = std::collections::HashMap::with_capacity(handles.len());
+    for (index, handle) in handles.iter().enumerate() {
+        if index_of.insert(*handle, index).is_some() {
+            return Err(SliceExit::MeshTopologyInvalid);
         }
     }
     for (from, to) in &constraints {
@@ -720,11 +719,6 @@ pub fn triangulate_with_holes(
             return Err(SliceExit::TriangulationDidNotComplete);
         }
         cdt.add_constraint(handles[*from], handles[*to]);
-    }
-
-    let mut index_of = std::collections::HashMap::new();
-    for (index, handle) in handles.iter().enumerate() {
-        index_of.insert(*handle, index);
     }
 
     // Orient every constraint edge so material lies strictly to its LEFT.

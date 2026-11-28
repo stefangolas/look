@@ -388,8 +388,11 @@ pub(crate) fn apply_seam_quotient(
     }
 
     // Independent postconditions: full boundary incidence audit + mod2_homology gate.
+    // When `total_seams_eliminated == 0`, only `outer_uv` metadata was attached
+    // without changing any vertex, edge, or loop; `boundary` already passed
+    // `homology_passes` in `nassemble.rs`.
     let new_boundary = LeafBoundary::from_face_inputs(new_vertices, raw_faces)?;
-    if !homology_passes(&new_boundary) {
+    if total_seams_eliminated > 0 && !homology_passes(&new_boundary) {
         return None;
     }
     super::witness::event_by("r6", "seam_quotient_merged", total_seams_eliminated as u64);
@@ -707,6 +710,22 @@ fn recover_group_uvs(
                     .get(&(src_leaf_idx, src_face_idx))
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
+                let mut exact_samples: FxHashMap<[u64; 3], [f64; 2]> =
+                    FxHashMap::with_capacity_and_hasher(samples.len(), Default::default());
+                for &(sp, uv) in samples {
+                    exact_samples
+                        .entry([sp[0].to_bits(), sp[1].to_bits(), sp[2].to_bits()])
+                        .or_insert(uv);
+                }
+                if let Some(loop_uv) = src_loop_uv {
+                    for (&sv, &uv) in src_loop.iter().zip(loop_uv.iter()) {
+                        if let Some(&sp) = src_verts.get(sv) {
+                            exact_samples
+                                .entry([sp[0].to_bits(), sp[1].to_bits(), sp[2].to_bits()])
+                                .or_insert(uv);
+                        }
+                    }
+                }
 
                 for lp in faces[fi].all_loops() {
                     for &vi in lp {
@@ -714,30 +733,36 @@ fn recover_group_uvs(
                             continue;
                         }
                         let p = *vertices.get(vi)?;
-                        let scale = 1.0 + p[0].abs().max(p[1].abs()).max(p[2].abs());
-                        let tol = 1.0e-4 * scale;
-                        let mut best: Option<(f64, [f64; 2])> = None;
+                        let local_uv = if let Some(&uv) =
+                            exact_samples.get(&[p[0].to_bits(), p[1].to_bits(), p[2].to_bits()])
+                        {
+                            uv
+                        } else {
+                            let scale = 1.0 + p[0].abs().max(p[1].abs()).max(p[2].abs());
+                            let tol = 1.0e-4 * scale;
+                            let mut best: Option<(f64, [f64; 2])> = None;
 
-                        // 1. Check recorded R3 fragment UVs.
-                        for &(sp, uv) in samples {
-                            let d = dist3(sp, p);
-                            if d <= tol && best.is_none_or(|(bd, _)| d < bd) {
-                                best = Some((d, uv));
-                            }
-                        }
-                        // 2. Check authored source-face corner UVs.
-                        if let Some(loop_uv) = src_loop_uv {
-                            for (&sv, &uv) in src_loop.iter().zip(loop_uv.iter()) {
-                                let Some(&sp) = src_verts.get(sv) else {
-                                    continue;
-                                };
+                            // 1. Check recorded R3 fragment UVs.
+                            for &(sp, uv) in samples {
                                 let d = dist3(sp, p);
                                 if d <= tol && best.is_none_or(|(bd, _)| d < bd) {
                                     best = Some((d, uv));
                                 }
                             }
-                        }
-                        let (_, local_uv) = best?;
+                            // 2. Check authored source-face corner UVs.
+                            if let Some(loop_uv) = src_loop_uv {
+                                for (&sv, &uv) in src_loop.iter().zip(loop_uv.iter()) {
+                                    let Some(&sp) = src_verts.get(sv) else {
+                                        continue;
+                                    };
+                                    let d = dist3(sp, p);
+                                    if d <= tol && best.is_none_or(|(bd, _)| d < bd) {
+                                        best = Some((d, uv));
+                                    }
+                                }
+                            }
+                            best?.1
+                        };
                         if !(local_uv[0].is_finite() && local_uv[1].is_finite()) {
                             return None;
                         }

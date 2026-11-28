@@ -2758,35 +2758,10 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2])
     // rebuilt with the cuts as ordinary edges.
     let mut cuts: Vec<RawSegment> = Vec::new();
     for face in first.faces.iter().filter(|face| face.bounded) {
-        for hole in &face.holes {
-            let started = std::time::Instant::now();
-            let found = hole_cuts(&first, face, hole);
-            crate::boolean::dlog::timed("arrangement", "hole_cuts", started)
-                .outcome(if found.is_some() { "cut" } else { "failed" })
-                .text(|| {
-                    format!(
-                        "hole ring {} outer cycle {} edges {}",
-                        hole.len(),
-                        face.cycle.len(),
-                        first.edges.len()
-                    )
-                })
-                .emit();
-            match found {
-                Some([(a0, b0), (a1, b1)]) => {
-                    for (a, b) in [(a0, b0), (a1, b1)] {
-                        cuts.push(RawSegment {
-                            a,
-                            b,
-                            arc: None,
-                            segment: CUT_SEGMENT,
-                        });
-                    }
-                    crate::boolean::witness::event("dcel", "hole_cut"); // @witness(dcel.hole_cut)
-                }
-                None => crate::boolean::witness::event("dcel", "hole_cut_failed"), // @witness(dcel.hole_cut_failed)
-            }
+        if face.holes.is_empty() {
+            continue;
         }
+        cut_face_holes(&first, face, &mut cuts);
     }
     if cuts.is_empty() {
         return first;
@@ -2818,68 +2793,213 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2])
     second
 }
 
-/// Two non-crossing cuts from a hole ring to its face's outer cycle, between
-/// existing vertices, that cross no arrangement edge and run inside the face.
-fn hole_cuts(dcel: &PlanarDcel, face: &DcelFace, hole: &[usize]) -> Option<[(Point2, Point2); 2]> {
+/// Attaches every hole of `face` to its outer boundary using pairwise
+/// non-crossing, non-grazing vertex-to-vertex cuts (two cuts per hole).
+///
+/// Holes are attached in Prim order against the growing connected boundary
+/// component (starting with `face.cycle`, then absorbing each attached hole's
+/// vertices) while respecting all existing DCEL edges, all other holes, and
+/// every cut already added for this face. Because every cut avoids all earlier
+/// cuts and all DCEL edges/vertices, `build_dcel_with` introduces zero new
+/// vertices and every cut edge separates two distinct simple faces (no fins).
+fn cut_face_holes(dcel: &PlanarDcel, face: &DcelFace, cuts: &mut Vec<RawSegment>) {
     let point = |index: usize| dcel.vertices.get(index).copied();
     let outer_polygon = cycle_points(&face.cycle, &dcel.vertices);
-    let hole_polygon = cycle_points(hole, &dcel.vertices);
-    let mut outer: Vec<usize> = face.cycle.clone();
-    outer.sort_unstable();
-    outer.dedup();
+    let hole_polygons: Vec<Vec<Point2>> = face
+        .holes
+        .iter()
+        .map(|h| cycle_points(h, &dcel.vertices))
+        .collect();
+    let mut attached: Vec<usize> = face.cycle.clone();
+    attached.sort_unstable();
+    attached.dedup();
+
+    let mut face_cuts: Vec<(usize, usize)> = Vec::new();
+    let mut remaining: Vec<usize> = (0..face.holes.len()).collect();
+
+    while !remaining.is_empty() {
+        // Order remaining holes by their shortest vertex-to-attached distance
+        // (Prim order) so holes closest to the connected boundary attach first
+        // and never block or get blocked by farther holes.
+        let mut order: Vec<(f64, usize)> = remaining
+            .iter()
+            .map(|&hi| {
+                let mut best = f64::INFINITY;
+                for &hv in &face.holes[hi] {
+                    let Some(hp) = point(hv) else { continue };
+                    for &av in &attached {
+                        let Some(ap) = point(av) else { continue };
+                        let d2 = (hp[0] - ap[0]).powi(2) + (hp[1] - ap[1]).powi(2);
+                        if d2 < best {
+                            best = d2;
+                        }
+                    }
+                }
+                (best, hi)
+            })
+            .collect();
+        order.sort_by(|l, r| l.0.total_cmp(&r.0).then(l.1.cmp(&r.1)));
+
+        let mut attached_any = false;
+        for &(_, hi) in &order {
+            let hole = &face.holes[hi];
+            let started = std::time::Instant::now();
+            let found = hole_cuts_against(
+                dcel,
+                &outer_polygon,
+                &hole_polygons,
+                &attached,
+                &face_cuts,
+                hole,
+            );
+            crate::boolean::dlog::timed("arrangement", "hole_cuts", started)
+                .outcome(if found.is_some() { "cut" } else { "failed" })
+                .text(|| {
+                    format!(
+                        "hole ring {} outer cycle {} edges {}",
+                        hole.len(),
+                        face.cycle.len(),
+                        dcel.edges.len()
+                    )
+                })
+                .emit();
+            if let Some(((h0, o0), (h1, o1))) = found {
+                if let (Some(a0), Some(b0), Some(a1), Some(b1)) =
+                    (point(h0), point(o0), point(h1), point(o1))
+                {
+                    face_cuts.push((h0, o0));
+                    face_cuts.push((h1, o1));
+                    for (a, b) in [(a0, b0), (a1, b1)] {
+                        cuts.push(RawSegment {
+                            a,
+                            b,
+                            arc: None,
+                            segment: CUT_SEGMENT,
+                        });
+                    }
+                    crate::boolean::witness::event("dcel", "hole_cut"); // @witness(dcel.hole_cut)
+                    attached.extend(hole.iter().copied());
+                    attached.sort_unstable();
+                    attached.dedup();
+                    remaining.retain(|&idx| idx != hi);
+                    attached_any = true;
+                    break;
+                }
+            }
+        }
+        if !attached_any {
+            for _ in &remaining {
+                crate::boolean::witness::event("dcel", "hole_cut_failed"); // @witness(dcel.hole_cut_failed)
+            }
+            break;
+        }
+    }
+}
+
+/// Two non-crossing, non-grazing cuts from `hole` to `attached` vertices,
+/// avoiding every DCEL edge, every hole interior, and every previously added
+/// cut in `existing_cuts`.
+fn hole_cuts_against(
+    dcel: &PlanarDcel,
+    outer_polygon: &[Point2],
+    hole_polygons: &[Vec<Point2>],
+    attached: &[usize],
+    existing_cuts: &[(usize, usize)],
+    hole: &[usize],
+) -> Option<((usize, usize), (usize, usize))> {
+    let point = |index: usize| dcel.vertices.get(index).copied();
     let mut ring: Vec<usize> = hole.to_vec();
     ring.sort_unstable();
     ring.dedup();
     let orient = |a: Point2, b: Point2, c: Point2| {
         (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
     };
-    let crosses = |a: Point2, b: Point2, c: Point2, d: Point2| {
+    // True when `p` lies on or within `eps` of the closed segment `a -> b`.
+    let on_segment = |p: Point2, a: Point2, b: Point2| -> bool {
+        let abx = b[0] - a[0];
+        let aby = b[1] - a[1];
+        let len2 = abx * abx + aby * aby;
+        if len2 <= 1.0e-30 {
+            return (p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2) <= 1.0e-22;
+        }
+        let apx = p[0] - a[0];
+        let apy = p[1] - a[1];
+        let t = (apx * abx + apy * aby) / len2;
+        if !(-1.0e-9..=1.0 + 1.0e-9).contains(&t) {
+            return false;
+        }
+        let cx = a[0] + t.clamp(0.0, 1.0) * abx;
+        let cy = a[1] + t.clamp(0.0, 1.0) * aby;
+        let d2 = (p[0] - cx).powi(2) + (p[1] - cy).powi(2);
+        d2 <= (1.0e-11_f64).powi(2).max(1.0e-20 * len2)
+    };
+    // True when segment `(a, b)` intersects, overlaps, or grazes `(c, d)`.
+    let segments_conflict = |from: usize, to: usize, e0: usize, e1: usize| -> bool {
+        if (from == e0 && to == e1) || (from == e1 && to == e0) {
+            return true;
+        }
+        let (Some(a), Some(b), Some(c), Some(d)) = (point(from), point(to), point(e0), point(e1))
+        else {
+            return false;
+        };
+        if from == e0 || from == e1 || to == e0 || to == e1 {
+            // Sharing one endpoint is allowed unless the two segments overlap
+            // collinearly (one other endpoint lies on the other segment).
+            let other_e = if e0 == from || e0 == to { d } else { c };
+            let other_s = if from == e0 || from == e1 { b } else { a };
+            return on_segment(other_e, a, b) || on_segment(other_s, c, d);
+        }
         let (o1, o2, o3, o4) = (
             orient(a, b, c),
             orient(a, b, d),
             orient(c, d, a),
             orient(c, d, b),
         );
-        o1 * o2 < 0.0 && o3 * o4 < 0.0
+        if o1 * o2 < 0.0 && o3 * o4 < 0.0 {
+            return true;
+        }
+        on_segment(c, a, b) || on_segment(d, a, b) || on_segment(a, c, d) || on_segment(b, c, d)
     };
     let clear = |from: usize, to: usize, extra: Option<(usize, usize)>| -> bool {
         let (Some(a), Some(b)) = (point(from), point(to)) else {
             return false;
         };
         let middle = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
-        if !point_in_polygon(middle, &outer_polygon) || point_in_polygon(middle, &hole_polygon) {
+        if !point_in_polygon(middle, outer_polygon)
+            || hole_polygons.iter().any(|hp| point_in_polygon(middle, hp))
+        {
             return false;
         }
-        let edge_clear = dcel.edges.iter().all(|edge| {
-            if edge.from == from || edge.to == from || edge.from == to || edge.to == to {
-                return true;
-            }
-            match (point(edge.from), point(edge.to)) {
-                (Some(c), Some(d)) => !crosses(a, b, c, d),
-                _ => true,
-            }
-        });
-        let cut_clear = extra.is_none_or(|(c0, c1)| {
-            if c0 == from || c0 == to || c1 == from || c1 == to {
+        if dcel
+            .edges
+            .iter()
+            .any(|edge| segments_conflict(from, to, edge.from, edge.to))
+        {
+            return false;
+        }
+        if existing_cuts
+            .iter()
+            .any(|&(c0, c1)| segments_conflict(from, to, c0, c1))
+        {
+            return false;
+        }
+        if let Some((c0, c1)) = extra {
+            if segments_conflict(from, to, c0, c1) {
                 return false;
             }
-            match (point(c0), point(c1)) {
-                (Some(c), Some(d)) => !crosses(a, b, c, d),
-                _ => false,
-            }
-        });
-        edge_clear && cut_clear
+        }
+        true
     };
-    // The candidates are every (hole vertex, outer vertex) pair in order of
-    // squared distance, then hole, then outer index; the cuts are the first
+    // The candidates are every (hole vertex, attached vertex) pair in order of
+    // squared distance, then hole, then attached index; the cuts are the first
     // clear ones. They are visited band by band (squared distance in
     // (previous r^2, r^2], r doubling), each band gathered from a grid of the
-    // outer vertices and sorted by that key: the same order as sorting every
+    // attached vertices and sorted by that key: the same order as sorting every
     // pair, without forming the ring x outer product (28.8M pairs, ~10 s, on
     // a 2832-vertex hole in a 10155-vertex face).
     let ring_set: std::collections::HashSet<usize> = ring.iter().copied().collect();
     let holes: Vec<(usize, Point2)> = ring.iter().filter_map(|&h| Some((h, point(h)?))).collect();
-    let outers: Vec<(usize, Point2)> = outer
+    let outers: Vec<(usize, Point2)> = attached
         .iter()
         .filter(|o| !ring_set.contains(o))
         .filter_map(|&o| Some((o, point(o)?)))
@@ -2946,8 +3066,9 @@ fn hole_cuts(dcel: &PlanarDcel, face: &DcelFace, hole: &[usize]) -> Option<[(Poi
         }
     };
     let (h0, o0) = first(&|h, o| clear(h, o, None))?;
-    let (h1, o1) = first(&|h, o| h != h0 && o != o0 && clear(h, o, Some((h0, o0))))?;
-    Some([(point(h0)?, point(o0)?), (point(h1)?, point(o1)?)])
+    let (h1, o1) = first(&|h, o| h != h0 && o != o0 && clear(h, o, Some((h0, o0))))
+        .or_else(|| first(&|h, o| h != h0 && clear(h, o, Some((h0, o0)))))?;
+    Some(((h0, o0), (h1, o1)))
 }
 
 fn build_dcel_with(
