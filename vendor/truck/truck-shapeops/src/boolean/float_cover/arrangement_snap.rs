@@ -27,14 +27,47 @@ pub(super) fn find_dcel_vertex(vertices: &[[f64; 2]], uv: [f64; 2]) -> Option<us
     best.map(|(index, _)| index)
 }
 
-/// The DCEL vertices ordered by u (then index), for windowed lookups that
-/// return exactly what [`find_dcel_vertex`]'s linear scan returns.
+/// The DCEL vertices indexed in a 2-D spatial hash grid of cell width
+/// `20 * POINT_TOL`, for O(1) windowed lookups returning exactly what
+/// [`find_dcel_vertex`]'s linear scan returns (ties to the lowest index).
 pub(super) struct DcelVertexIndex {
     pub(super) order: Vec<usize>,
+    cells: Option<rustc_hash::FxHashMap<(i64, i64), Vec<usize>>>,
 }
 
 impl DcelVertexIndex {
+    const WINDOW: f64 = 20.0 * POINT_TOL;
+
+    #[inline]
+    fn cell_of(uv: [f64; 2]) -> Option<(i64, i64)> {
+        let fx = (uv[0] / Self::WINDOW).floor();
+        let fy = (uv[1] / Self::WINDOW).floor();
+        if !fx.is_finite() || !fy.is_finite() || fx.abs() > 4.0e18 || fy.abs() > 4.0e18 {
+            return None;
+        }
+        Some((fx as i64, fy as i64))
+    }
+
     pub(super) fn new(vertices: &[[f64; 2]]) -> Self {
+        if vertices.len() > 64 {
+            let mut cells: rustc_hash::FxHashMap<(i64, i64), Vec<usize>> =
+                rustc_hash::FxHashMap::with_capacity_and_hasher(vertices.len(), Default::default());
+            let mut ok = true;
+            for (idx, &v) in vertices.iter().enumerate() {
+                if let Some(cell) = Self::cell_of(v) {
+                    cells.entry(cell).or_default().push(idx);
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                return Self {
+                    order: Vec::new(),
+                    cells: Some(cells),
+                };
+            }
+        }
         let mut order: Vec<usize> = (0..vertices.len()).collect();
         order.sort_by(|&left, &right| {
             vertices[left][0]
@@ -42,7 +75,7 @@ impl DcelVertexIndex {
                 .then_with(|| vertices[left][1].total_cmp(&vertices[right][1]))
                 .then(left.cmp(&right))
         });
-        Self { order }
+        Self { order, cells: None }
     }
 
     /// The nearest vertex within POINT_TOL (ties to the lowest index), with
@@ -54,7 +87,40 @@ impl DcelVertexIndex {
         uv: [f64; 2],
         margins: &mut super::witness::MarginRecord,
     ) -> Option<usize> {
-        let window = 20.0 * POINT_TOL;
+        let window = Self::WINDOW;
+        let tol2 = POINT_TOL * POINT_TOL;
+        if let (Some(cells), Some((cx, cy))) = (&self.cells, Self::cell_of(uv)) {
+            let mut checked = 0usize;
+            let mut best: Option<(usize, f64)> = None;
+            for dx_c in -1..=1 {
+                for dy_c in -1..=1 {
+                    let Some(bucket) = cells.get(&(cx + dx_c, cy + dy_c)) else {
+                        continue;
+                    };
+                    for &index in bucket {
+                        let candidate = vertices[index];
+                        let dx = candidate[0] - uv[0];
+                        let dy = candidate[1] - uv[1];
+                        if dx.abs() > window || dy.abs() > window {
+                            continue;
+                        }
+                        checked += 1;
+                        let distance = dx * dx + dy * dy;
+                        margins.record(distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
+                        if distance <= tol2 {
+                            match best {
+                                Some((best_index, best_distance))
+                                    if best_distance < distance
+                                        || (best_distance == distance && best_index < index) => {}
+                                _ => best = Some((index, distance)),
+                            }
+                        }
+                    }
+                }
+            }
+            margins.record_far((vertices.len().saturating_sub(checked)) as u64);
+            return best.map(|(index, _)| index);
+        }
         let start = self
             .order
             .partition_point(|&index| vertices[index][0] < uv[0] - window);
@@ -62,52 +128,26 @@ impl DcelVertexIndex {
             + self.order[start..].partition_point(|&index| vertices[index][0] <= uv[0] + window);
         let mut checked = 0usize;
         let mut best: Option<(usize, f64)> = None;
-        let tol2 = POINT_TOL * POINT_TOL;
-        let mut scan = |lo: usize, hi: usize| {
-            for &index in &self.order[lo..hi] {
-                let candidate = vertices[index];
-                let dy = candidate[1] - uv[1];
-                if dy.abs() > window {
-                    continue;
-                }
-                checked += 1;
-                let dx = candidate[0] - uv[0];
-                let distance = dx * dx + dy * dy;
-                margins.record(distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
-                if distance <= tol2 {
-                    match best {
-                        Some((best_index, best_distance))
-                            if best_distance < distance
-                                || (best_distance == distance && best_index < index) => {}
-                        _ => best = Some((index, distance)),
-                    }
-                }
+        for &index in &self.order[start..end] {
+            let candidate = vertices[index];
+            let dy = candidate[1] - uv[1];
+            if dy.abs() > window {
+                continue;
             }
-        };
-        if end - start <= 32 {
-            scan(start, end);
-        } else {
-            let v_lo = uv[1] - window;
-            let v_hi = uv[1] + window;
-            let mut run = start;
-            while run < end {
-                let run_u = vertices[self.order[run]][0];
-                let run_end =
-                    run + self.order[run..end].partition_point(|&idx| vertices[idx][0] == run_u);
-                if run_end - run <= 16 {
-                    scan(run, run_end);
-                } else {
-                    let s_lo = run
-                        + self.order[run..run_end].partition_point(|&idx| vertices[idx][1] < v_lo);
-                    let s_hi = s_lo
-                        + self.order[s_lo..run_end]
-                            .partition_point(|&idx| vertices[idx][1] <= v_hi);
-                    scan(s_lo, s_hi);
+            checked += 1;
+            let dx = candidate[0] - uv[0];
+            let distance = dx * dx + dy * dy;
+            margins.record(distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
+            if distance <= tol2 {
+                match best {
+                    Some((best_index, best_distance))
+                        if best_distance < distance
+                            || (best_distance == distance && best_index < index) => {}
+                    _ => best = Some((index, distance)),
                 }
-                run = run_end;
             }
         }
-        margins.record_far((self.order.len() - checked) as u64);
+        margins.record_far((vertices.len().saturating_sub(checked)) as u64);
         best.map(|(index, _)| index)
     }
 }
@@ -180,15 +220,18 @@ pub(super) fn fallback_end_edge_without_seed(
     }
 }
 
-/// The canonical identity/coordinate of every DCEL vertex of one face.
-pub(super) fn canonical_vertices(
+/// The canonical identity/coordinate of every DCEL vertex of one face, stored
+/// as a dense vector indexed by DCEL vertex id.
+fn canonical_vertices_vec(
     leaf: &LeafSolid,
     reference: FaceRef,
     certificate: &crate::face_arrangement::FaceArrangementCertificate,
     arc_records: &[Option<(Vec<u64>, Vec<[f64; 3]>)>],
-    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
-) -> BTreeMap<usize, (u64, [f64; 3])> {
-    let mut out = BTreeMap::new();
+    authored_lookup: impl Fn(&[u64; 3]) -> Option<(u64, [f64; 3])>,
+) -> Vec<Option<(u64, [f64; 3])>> {
+    let n_verts = certificate.dcel.vertices.len();
+    let mut out: Vec<Option<(u64, [f64; 3])>> = vec![None; n_verts];
+    let mut named_count = 0usize;
     let dcel_index = DcelVertexIndex::new(&certificate.dcel.vertices);
     let mut margins = super::witness::MarginRecord::default();
     for (arc_index, record) in arc_records.iter().enumerate() {
@@ -204,14 +247,15 @@ pub(super) fn canonical_vertices(
                 continue;
             };
             if let Some(vertex) = dcel_index.find(&certificate.dcel.vertices, *uv, &mut margins) {
-                out.entry(vertex).or_insert((identity, coordinate));
-                let second = out
-                    .get(&vertex)
-                    .is_some_and(|existing| existing.0 != identity);
+                if out[vertex].is_none() {
+                    out[vertex] = Some((identity, coordinate));
+                    named_count += 1;
+                }
+                let second = out[vertex].is_some_and(|existing| existing.0 != identity);
                 super::witness::event_if("cover", "vertex_second_identity", second);
                 // @witness(cover.vertex_second_identity)
                 if second && crate::boolean::diag::on("LOOK_IDENTITY_COLLISION") {
-                    let existing = out.get(&vertex).copied().unwrap_or((0, [0.0; 3]));
+                    let existing = out[vertex].unwrap_or((0, [0.0; 3]));
                     let place = certificate
                         .dcel
                         .vertices
@@ -252,11 +296,12 @@ pub(super) fn canonical_vertices(
                     // The identity table's class id and one position (S9a):
                     // coincident corners of two leaves are one identity with
                     // one coordinate (gridcaps flush unions).
-                    let (identity, position) = authored
-                        .get(&bits3(*coordinate))
-                        .copied()
+                    let (identity, position) = authored_lookup(&bits3(*coordinate))
                         .unwrap_or((vertex as u64, *coordinate));
-                    out.insert(dcel, (identity, position));
+                    if out[dcel].is_none() {
+                        named_count += 1;
+                    }
+                    out[dcel] = Some((identity, position));
                 } else {
                     super::witness::event("cover", "authored_vertex_missed"); // @witness(cover.authored_vertex_missed)
                 }
@@ -267,12 +312,11 @@ pub(super) fn canonical_vertices(
     // Census (decides nothing): what passes through each DCEL vertex that no
     // arc record or authored corner named (the future local ids). Single O(E)
     // pass over edges instead of O(V_unnamed * E).
-    let n_verts = certificate.dcel.vertices.len();
-    if out.len() < n_verts {
+    if named_count < n_verts {
         let mut unnamed_info: rustc_hash::FxHashMap<usize, (Vec<usize>, bool, bool)> =
             rustc_hash::FxHashMap::default();
-        for vertex in 0..n_verts {
-            if !out.contains_key(&vertex) {
+        for (vertex, slot) in out.iter().enumerate() {
+            if slot.is_none() {
                 unnamed_info.insert(vertex, (Vec::new(), false, false));
             }
         }
@@ -308,8 +352,26 @@ pub(super) fn canonical_vertices(
     out
 }
 
+/// The canonical identity/coordinate of every DCEL vertex of one face.
+pub(super) fn canonical_vertices(
+    leaf: &LeafSolid,
+    reference: FaceRef,
+    certificate: &crate::face_arrangement::FaceArrangementCertificate,
+    arc_records: &[Option<(Vec<u64>, Vec<[f64; 3]>)>],
+    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
+) -> BTreeMap<usize, (u64, [f64; 3])> {
+    canonical_vertices_vec(leaf, reference, certificate, arc_records, |bits| {
+        authored.get(bits).copied()
+    })
+    .into_iter()
+    .enumerate()
+    .filter_map(|(idx, val)| val.map(|v| (idx, v)))
+    .collect()
+}
+
 /// The sorted DCEL vertex set of one lifted cell, keyed through the exact
 /// model-coordinate map.
+#[cfg(test)]
 pub(super) fn cell_vertex_key(
     cell: &RegularLeaf,
     bits_to_vertex: &BTreeMap<[u64; 3], usize>,
@@ -328,6 +390,32 @@ pub(super) fn cell_vertex_key(
     Some(key)
 }
 
+fn authored_vertex_map_fast(
+    leaf_solid: &LeafSolid,
+    leaf: usize,
+    table: &super::identity_table::IdentityTable,
+) -> rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])> {
+    let mut map: rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(
+            leaf_solid.boundary().vertices().len(),
+            Default::default(),
+        );
+    for (index, point) in leaf_solid.boundary().vertices().iter().enumerate() {
+        let id = table
+            .vertex_ids
+            .get(&(leaf, index))
+            .copied()
+            .unwrap_or((leaf as u64) << 32 | index as u64);
+        let position = table
+            .vertex_points
+            .get(&(leaf, index))
+            .copied()
+            .unwrap_or(*point);
+        map.entry(bits3(*point)).or_insert((id, position));
+    }
+    map
+}
+
 /// The authored-vertex map of one leaf by exact coordinate bits: the identity
 /// table's class id (S9a) and the class's one model position. A shared class
 /// whose members differ by rounding must name the same point on both leaves,
@@ -337,23 +425,88 @@ pub(super) fn authored_vertex_map(
     leaf: usize,
     table: &super::identity_table::IdentityTable,
 ) -> BTreeMap<[u64; 3], (u64, [f64; 3])> {
-    leaf_solid.boundary().vertices().iter().enumerate().fold(
-        BTreeMap::new(),
-        |mut map, (index, point)| {
-            let id = table
-                .vertex_ids
-                .get(&(leaf, index))
-                .copied()
-                .unwrap_or((leaf as u64) << 32 | index as u64);
-            let position = table
-                .vertex_points
-                .get(&(leaf, index))
-                .copied()
-                .unwrap_or(*point);
-            map.entry(bits3(*point)).or_insert((id, position));
-            map
+    authored_vertex_map_fast(leaf_solid, leaf, table)
+        .into_iter()
+        .collect()
+}
+
+/// Fast O(1) canonical identity lookup when the cell vertex's DCEL vertex id is
+/// already known from [`crate::face_arrangement::lift_float_leaves_with_precomputed`].
+#[allow(clippy::too_many_arguments)]
+fn canonical_cell_identity_fast(
+    coordinate: [f64; 3],
+    position: usize,
+    dcel_vertex: Option<usize>,
+    authored: &rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])>,
+    canonical: &[Option<(u64, [f64; 3])>],
+    leaf: usize,
+    face: u32,
+    on_boundary: bool,
+) -> (u64, [f64; 3]) {
+    let bits = bits3(coordinate);
+    if let Some(&(identity, point)) = authored.get(&bits) {
+        return (identity, point);
+    }
+    let (identity, point) = match dcel_vertex {
+        Some(vertex) => match canonical.get(vertex).copied().flatten() {
+            Some((identity, canonical_coordinate)) => (identity, canonical_coordinate),
+            None => {
+                super::witness::event("cover", "identity_fallback_no_record"); // @witness(cover.identity_fallback_no_record)
+                (local_vertex_identity(leaf, face, vertex), coordinate)
+            }
         },
-    )
+        None => {
+            super::witness::event("cover", "identity_fallback_no_vertex"); // @witness(cover.identity_fallback_no_vertex)
+            (
+                local_vertex_identity(leaf, face, 0x0f_ffff & position),
+                coordinate,
+            )
+        }
+    };
+    if (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity) {
+        super::witness::event_if("cover", "local_on_authored_edge", on_boundary);
+        // @witness(cover.local_on_authored_edge)
+        if super::provenance::on() {
+            let distance = |other: [f64; 3]| {
+                ((other[0] - point[0]).powi(2)
+                    + (other[1] - point[1]).powi(2)
+                    + (other[2] - point[2]).powi(2))
+                .sqrt()
+            };
+            let named = canonical
+                .iter()
+                .flatten()
+                .map(|(id, at)| (*id, distance(*at)))
+                .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            super::provenance::note(identity, || {
+                format!(
+                    "arrangement: local vertex minted on face {leaf}:{face} (on_boundary={on_boundary}); nearest named {:?}",
+                    named.map(|(id, gap)| (format!("{id:#x}"), format!("{gap:.3e}")))
+                )
+            });
+        }
+        if super::diag::face("LOOK_LOCAL_TRACE", leaf, face) {
+            let distance = |other: [f64; 3]| {
+                ((other[0] - point[0]).powi(2)
+                    + (other[1] - point[1]).powi(2)
+                    + (other[2] - point[2]).powi(2))
+                .sqrt()
+            };
+            let named = canonical
+                .iter()
+                .flatten()
+                .map(|(id, at)| (*id, distance(*at)))
+                .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            eprintln!(
+                "LOCALID {identity:#x} face={leaf}:{face} at={point:?} on_boundary={on_boundary} dcel_vertex={} nearest_named={:?}",
+                dcel_vertex.is_some(),
+                named.map(|(id, gap)| (format!("{id:#x}"), gap))
+            );
+        }
+    }
+    (identity, point)
 }
 
 /// The canonical identity/coordinate of one cell vertex under the float path's
@@ -455,6 +608,8 @@ pub(super) fn canonical_cell_identity(
 /// passes, which the cell audit forbids. Such an immediate backtrack encloses
 /// no area, so the canonical cell drops the two retraced edges and rebuilds the
 /// loop from the surviving directed edges.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn remap_float_cell(
     cell: &RegularLeaf,
     authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
@@ -471,7 +626,6 @@ pub(super) fn remap_float_cell(
     also_by_pair: &BTreeMap<(u64, u64), u128>,
     shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
-    let loops = cell.loops().to_vec();
     let mut ids = Vec::with_capacity(cell.vertices().len());
     let mut vertices = Vec::with_capacity(cell.vertices().len());
     let mut dcel_vertices: Vec<Option<usize>> = Vec::with_capacity(cell.vertices().len());
@@ -494,6 +648,99 @@ pub(super) fn remap_float_cell(
         vertices.push(point);
         dcel_vertices.push(dcel_vertex);
     }
+    remap_float_cell_resolved(
+        cell,
+        ids,
+        vertices,
+        dcel_vertices,
+        partners,
+        face_partner,
+        on_boundary,
+        reverse,
+        leaf,
+        face,
+        conformity,
+        edge_traces,
+        also_by_pair,
+        shared_edges,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn remap_float_cell_fast(
+    cell: &RegularLeaf,
+    cell_dcel_vertices: &[usize],
+    authored: &rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])>,
+    canonical: &[Option<(u64, [f64; 3])>],
+    partners: &BTreeMap<u64, usize>,
+    face_partner: Option<usize>,
+    on_boundary: &[bool],
+    reverse: bool,
+    leaf: usize,
+    face: u32,
+    conformity: &mut SeedConformity,
+    edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
+    also_by_pair: &BTreeMap<(u64, u64), u128>,
+    shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
+) -> Option<RegularLeaf> {
+    let mut ids = Vec::with_capacity(cell.vertices().len());
+    let mut vertices = Vec::with_capacity(cell.vertices().len());
+    let mut dcel_vertices: Vec<Option<usize>> = Vec::with_capacity(cell.vertices().len());
+    for (position, coordinate) in cell.vertices().iter().enumerate() {
+        let dcel_vertex = cell_dcel_vertices.get(position).copied();
+        let on_boundary_here = dcel_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+            .and_then(|vertex| on_boundary.get(vertex).copied())
+            .unwrap_or(false);
+        let (identity, point) = canonical_cell_identity_fast(
+            *coordinate,
+            position,
+            dcel_vertex,
+            authored,
+            canonical,
+            leaf,
+            face,
+            on_boundary_here,
+        );
+        ids.push(identity);
+        vertices.push(point);
+        dcel_vertices.push(dcel_vertex);
+    }
+    remap_float_cell_resolved(
+        cell,
+        ids,
+        vertices,
+        dcel_vertices,
+        partners,
+        face_partner,
+        on_boundary,
+        reverse,
+        leaf,
+        face,
+        conformity,
+        edge_traces,
+        also_by_pair,
+        shared_edges,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn remap_float_cell_resolved(
+    cell: &RegularLeaf,
+    ids: Vec<u64>,
+    vertices: Vec<[f64; 3]>,
+    dcel_vertices: Vec<Option<usize>>,
+    partners: &BTreeMap<u64, usize>,
+    face_partner: Option<usize>,
+    on_boundary: &[bool],
+    reverse: bool,
+    leaf: usize,
+    face: u32,
+    conformity: &mut SeedConformity,
+    edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
+    also_by_pair: &BTreeMap<(u64, u64), u128>,
+    shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
+) -> Option<RegularLeaf> {
+    let loops = cell.loops().to_vec();
     let sources: Vec<CellSegmentSource> = cell
         .segments()
         .iter()
@@ -1175,13 +1422,13 @@ pub fn float_cover(
     // parallel without sharing mutable state.
     let mut authored_by_leaf: std::collections::HashMap<
         usize,
-        BTreeMap<[u64; 3], (u64, [f64; 3])>,
+        rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])>,
     > = std::collections::HashMap::new();
     for &(leaf, _) in &crossed {
         if let Some(leaf_solid) = leaves.get(leaf) {
             authored_by_leaf
                 .entry(leaf)
-                .or_insert_with(|| authored_vertex_map(leaf_solid, leaf, &identity_table));
+                .or_insert_with(|| authored_vertex_map_fast(leaf_solid, leaf, &identity_table));
         }
     }
     struct FaceWork {
@@ -1466,15 +1713,16 @@ pub fn float_cover(
                     if bounded > 1 {
                         out_res.faces_multi_leaf += 1;
                     }
-                    let empty_authored = BTreeMap::new();
+                    let empty_authored: rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])> =
+                        rustc_hash::FxHashMap::default();
                     let authored = authored_by_leaf.get(&leaf).unwrap_or(&empty_authored);
                     let reference = FaceRef::new(leaf, face);
-                    let canonical = canonical_vertices(
+                    let canonical = canonical_vertices_vec(
                         leaf_solid,
                         reference,
                         &certificate,
                         &arc_records,
-                        authored,
+                        |bits| authored.get(bits).copied(),
                     );
                     if super::dlog::on() {
                         let ends = |arc: usize| {
@@ -1489,7 +1737,7 @@ pub fn float_cover(
                                 })
                         };
                         for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
-                            if canonical.contains_key(&index) {
+                            if canonical.get(index).is_some_and(Option::is_some) {
                                 continue;
                             }
                             let incident: Vec<String> = certificate
@@ -1537,16 +1785,15 @@ pub fn float_cover(
                     let patch = face_patch_eval(leaf_solid, reference).ok();
                     out_res.part_ns[0] = mark.elapsed().as_nanos();
                     mark = std::time::Instant::now();
-                    let bits_to_vertex = patch
+                    let lifted_vertices: Vec<Option<[f64; 3]>> = patch
                         .as_ref()
                         .map(|patch| {
-                            let mut map: BTreeMap<[u64; 3], usize> = BTreeMap::new();
-                            for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
-                                if let Ok(point) = patch.eval(uv[0], uv[1]) {
-                                    map.entry(bits3(point)).or_insert(index);
-                                }
-                            }
-                            map
+                            certificate
+                                .dcel
+                                .vertices
+                                .iter()
+                                .map(|uv| patch.eval(uv[0], uv[1]).ok())
+                                .collect()
                         })
                         .unwrap_or_default();
                     out_res.part_ns[1] = mark.elapsed().as_nanos();
@@ -1559,26 +1806,7 @@ pub fn float_cover(
                         .collect();
                     out_res.part_ns[2] = mark.elapsed().as_nanos();
                     mark = std::time::Instant::now();
-                    let face_seeds: BTreeMap<Vec<usize>, [f64; 3]> = patch
-                        .as_ref()
-                        .map(|patch| {
-                            let mut map: BTreeMap<Vec<usize>, [f64; 3]> = BTreeMap::new();
-                            for dcel_face in &certificate.dcel.faces {
-                                if !dcel_face.bounded || dcel_face.cycle.len() < 3 {
-                                    continue;
-                                }
-                                let mut key = dcel_face.cycle.clone();
-                                key.extend(dcel_face.holes.iter().flatten().copied());
-                                key.sort_unstable();
-                                key.dedup();
-                                if let Ok(seed) = patch.eval(dcel_face.seed[0], dcel_face.seed[1]) {
-                                    map.entry(key).or_insert(seed);
-                                }
-                            }
-                            map
-                        })
-                        .unwrap_or_default();
-                    out_res.part_ns[3] = mark.elapsed().as_nanos();
+                    out_res.part_ns[3] = 0;
                     let authored_directed: BTreeSet<(u64, u64)> = leaf_solid
                         .boundary()
                         .faces()
@@ -1598,28 +1826,40 @@ pub fn float_cover(
                     out_res.part_ns[4] = mark.elapsed().as_nanos();
                     out_res.post_ns = assemble_started.elapsed().as_nanos() - spent;
                     let lift_started = std::time::Instant::now();
-                    let raw_cells =
-                        lift_float_leaves(&certificate, leaf_solid, reference, &[], &[]);
+                    let raw_cells = patch
+                        .as_ref()
+                        .map(|patch| {
+                            crate::face_arrangement::lift_float_leaves_with_precomputed(
+                                &certificate,
+                                reference,
+                                patch,
+                                &lifted_vertices,
+                                &ring_index,
+                                &[],
+                                &[],
+                            )
+                        })
+                        .unwrap_or_default();
                     out_res.lift_ns = lift_started.elapsed().as_nanos();
                     let by_loop = authored_loop_uv(leaf_solid, reference)
                         .map(|loop_uv| crate::face_arrangement::ring_signed_area(&loop_uv) < 0.0);
                     let reverse_orientation = match by_loop {
                         Some(reverse) => reverse,
-                        None => raw_cells.iter().any(|cell| {
+                        None => raw_cells.iter().any(|(cell, cell_dcel_vertices, _)| {
                             let ids: Vec<u64> = cell
                                 .vertices()
                                 .iter()
                                 .enumerate()
                                 .map(|(position, coordinate)| {
-                                    let on_boundary_here = bits_to_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
-                                        .get(&bits3(*coordinate))
-                                        .and_then(|vertex| on_boundary.get(*vertex).copied())
+                                    let dcel_vertex = cell_dcel_vertices.get(position).copied();
+                                    let on_boundary_here = dcel_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
+                                        .and_then(|vertex| on_boundary.get(vertex).copied())
                                         .unwrap_or(false);
-                                    canonical_cell_identity(
+                                    canonical_cell_identity_fast(
                                         *coordinate,
                                         position,
+                                        dcel_vertex,
                                         authored,
-                                        &bits_to_vertex,
                                         &canonical,
                                         leaf,
                                         face,
@@ -1646,7 +1886,7 @@ pub fn float_cover(
                         }),
                     };
                     if super::diag::face("LOOK_FACE_CELLS", leaf, face) {
-                        for (index, cell) in raw_cells.iter().enumerate() {
+                        for (index, (cell, _, _)) in raw_cells.iter().enumerate() {
                             eprintln!(
                                 "RAWCELL {leaf}:{face} #{index} ids={:x?} loops={:?}",
                                 cell.ids(),
@@ -1656,13 +1896,14 @@ pub fn float_cover(
                     }
                     let cells = raw_cells
                         .iter()
-                        .filter_map(|cell| {
-                            let seed = cell_vertex_key(cell, &bits_to_vertex)
-                                .and_then(|key| face_seeds.get(&key).copied());
-                            remap_float_cell(
+                        .filter_map(|(cell, cell_dcel_vertices, seed_uv)| {
+                            let seed = patch
+                                .as_ref()
+                                .and_then(|patch| patch.eval(seed_uv[0], seed_uv[1]).ok());
+                            remap_float_cell_fast(
                                 cell,
+                                cell_dcel_vertices,
                                 authored,
-                                &bits_to_vertex,
                                 &canonical,
                                 &partners_by_id,
                                 face_partner,

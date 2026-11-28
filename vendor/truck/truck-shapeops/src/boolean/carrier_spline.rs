@@ -900,6 +900,15 @@ impl SpanIndex {
         any.then_some((lo, hi))
     }
 
+    /// Whether every control weight across all spans is strictly positive and finite,
+    /// guaranteeing the convex-hull property (`S(u,v)` inside each span's `aabb`).
+    #[inline]
+    pub fn all_weights_positive(&self) -> bool {
+        self.nodes
+            .get(self.root)
+            .is_some_and(|node| node.all_weights_positive)
+    }
+
     /// Fast floating-point conservative bounding box over global sub-box
     /// `u x v` padded by `ROUNDING_PAD`, using precomputed `span.aabb` without
     /// triggering lazy outward-rounded `inari::Interval` Böhm extraction.
@@ -907,6 +916,9 @@ impl SpanIndex {
     /// Intended for non-certifying broadphase / `EdgeCurve::may_reach` pruning
     /// on the graded hot path; certified enclosure paths must use [`Self::enclose_subbox`].
     pub fn enclose_subbox_fp(&self, u: (f64, f64), v: (f64, f64)) -> Option<Aabb3> {
+        if !self.all_weights_positive() {
+            return None;
+        }
         let (ulo, uhi) = (u.0.min(u.1), u.0.max(u.1));
         let (vlo, vhi) = (v.0.min(v.1), v.0.max(v.1));
         let mut lo = [f64::INFINITY; 3];
@@ -941,6 +953,9 @@ impl SpanIndex {
     /// overlap at least one span's outward-rounded B-spline support hull AABB?
     /// Returns `false` only when the BVH proves complete disjointness.
     pub fn aabb_overlaps_any_span(&self, bbox: [[f64; 3]; 2], pad: f64) -> bool {
+        if !self.all_weights_positive() {
+            return true;
+        }
         let target = (
             [bbox[0][0] - pad, bbox[0][1] - pad, bbox[0][2] - pad],
             [bbox[1][0] + pad, bbox[1][1] + pad, bbox[1][2] + pad],

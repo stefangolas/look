@@ -5573,6 +5573,16 @@ pub(super) fn trace_face_arcs(
                     cells.insert(*pair, *host_leaf);
                 }
             }
+            let edge_p_a = surface.subs(uv_a[0], uv_a[1]);
+            let edge_p_b = surface.subs(uv_b[0], uv_b[1]);
+            let edge_ab = [
+                edge_p_b.x - edge_p_a.x,
+                edge_p_b.y - edge_p_a.y,
+                edge_p_b.z - edge_p_a.z,
+            ];
+            let edge_ab_len2 =
+                edge_ab[0] * edge_ab[0] + edge_ab[1] * edge_ab[1] + edge_ab[2] * edge_ab[2];
+            let (du_edge, dv_edge) = (uv_b[0] - uv_a[0], uv_b[1] - uv_a[1]);
             for (id, model) in &points {
                 use truck_geometry::prelude::SearchNearestParameter;
                 let target = Point3::new(model[0], model[1], model[2]);
@@ -5592,31 +5602,95 @@ pub(super) fn trace_face_arcs(
                 let check = !crate::boolean::diag::on("LOOK_NO_SPIKE_INVERSION_CHECK");
                 // LOOK_CURVED_CHORD: a split point lies on E, the image of this
                 // face's uv segment for E, so it is placed by a 1D search along
-                // that segment first. An unconstrained search can return a
-                // second, interior uv of the same point on a folded chart
-                // (power_unit m002 face 0:93: v = 0.1946 for a point of its
-                // v = 0 side), and forcing it onto the side then keeps the
-                // wrong u (3.2 mm off).
+                // that segment first. Try O(1) chord projection (exact on
+                // affine planar faces) + warm 1D Newton along the segment
+                // before falling back to a coarse scan + golden section.
                 let on_segment = if curved_chord && check {
-                    let at = |t: f64| {
-                        (
-                            uv_a[0] + t * (uv_b[0] - uv_a[0]),
-                            uv_a[1] + t * (uv_b[1] - uv_a[1]),
-                        )
+                    let at = |t: f64| (uv_a[0] + t * du_edge, uv_a[1] + t * dv_edge);
+                    let fast_try = if surface.is_affine_planar() && edge_ab_len2 > 0.0 {
+                        let t = (((model[0] - edge_p_a.x) * edge_ab[0]
+                            + (model[1] - edge_p_a.y) * edge_ab[1]
+                            + (model[2] - edge_p_a.z) * edge_ab[2])
+                            / edge_ab_len2)
+                            .clamp(0.0, 1.0);
+                        Some(at(t)).filter(|uv| verified(*uv))
+                    } else {
+                        let da = ((edge_p_a.x - model[0]).powi(2)
+                            + (edge_p_a.y - model[1]).powi(2)
+                            + (edge_p_a.z - model[2]).powi(2))
+                        .sqrt();
+                        let db = ((edge_p_b.x - model[0]).powi(2)
+                            + (edge_p_b.y - model[1]).powi(2)
+                            + (edge_p_b.z - model[2]).powi(2))
+                        .sqrt();
+                        let mut t = if da + db > 0.0 {
+                            (da / (da + db)).clamp(0.0, 1.0)
+                        } else {
+                            0.5
+                        };
+                        for _ in 0..8 {
+                            let (u, v) = at(t);
+                            let (c, su, sv, suu, suv, svv) = surface.eval_ders2(u, v);
+                            let rx = c.x - model[0];
+                            let ry = c.y - model[1];
+                            let rz = c.z - model[2];
+                            let d1 = su * du_edge + sv * dv_edge;
+                            let f = rx * d1.x + ry * d1.y + rz * d1.z;
+                            let d2 = suu * (du_edge * du_edge)
+                                + suv * (2.0 * du_edge * dv_edge)
+                                + svv * (dv_edge * dv_edge);
+                            let fp = d1.dot(d1) + rx * d2.x + ry * d2.y + rz * d2.z;
+                            if !(fp > 0.0) || !f.is_finite() {
+                                break;
+                            }
+                            let step = (f / fp).clamp(-0.25, 0.25);
+                            let next = (t - step).clamp(0.0, 1.0);
+                            if (next - t).abs() <= 1.0e-13 {
+                                t = next;
+                                break;
+                            }
+                            t = next;
+                        }
+                        Some(at(t)).filter(|uv| verified(*uv))
                     };
-                    let gap = |t: f64| {
-                        let (u, v) = at(t);
-                        let p = surface.subs(u, v);
-                        (p.x - model[0]).powi(2)
-                            + (p.y - model[1]).powi(2)
-                            + (p.z - model[2]).powi(2)
-                    };
-                    let samples = 64usize;
-                    let step = 1.0 / samples as f64;
-                    let best = super::incidence::first_least_sample(samples, gap);
-                    let (mut lo_t, mut hi_t) = ((best - step).max(0.0), (best + step).min(1.0));
-                    (lo_t, hi_t) = super::incidence::golden_section(lo_t, hi_t, 80, &gap);
-                    Some(at(0.5 * (lo_t + hi_t))).filter(|uv| verified(*uv))
+                    fast_try.or_else(|| {
+                        let gap = |t: f64| {
+                            let (u, v) = at(t);
+                            let p = surface.subs(u, v);
+                            (p.x - model[0]).powi(2)
+                                + (p.y - model[1]).powi(2)
+                                + (p.z - model[2]).powi(2)
+                        };
+                        let samples = 32usize;
+                        let step = 1.0 / samples as f64;
+                        let best = super::incidence::first_least_sample(samples, gap);
+                        let (mut lo_t, mut hi_t) = ((best - step).max(0.0), (best + step).min(1.0));
+                        (lo_t, hi_t) = super::incidence::golden_section(lo_t, hi_t, 30, &gap);
+                        let mut t = 0.5 * (lo_t + hi_t);
+                        for _ in 0..6 {
+                            let (u, v) = at(t);
+                            let (c, su, sv, suu, suv, svv) = surface.eval_ders2(u, v);
+                            let rx = c.x - model[0];
+                            let ry = c.y - model[1];
+                            let rz = c.z - model[2];
+                            let d1 = su * du_edge + sv * dv_edge;
+                            let f = rx * d1.x + ry * d1.y + rz * d1.z;
+                            let d2 = suu * (du_edge * du_edge)
+                                + suv * (2.0 * du_edge * dv_edge)
+                                + svv * (dv_edge * dv_edge);
+                            let fp = d1.dot(d1) + rx * d2.x + ry * d2.y + rz * d2.z;
+                            if !(fp > 0.0) || !f.is_finite() {
+                                break;
+                            }
+                            let next = (t - (f / fp).clamp(-0.25, 0.25)).clamp(0.0, 1.0);
+                            if (next - t).abs() <= 1.0e-13 {
+                                t = next;
+                                break;
+                            }
+                            t = next;
+                        }
+                        Some(at(t)).filter(|uv| verified(*uv))
+                    })
                 } else {
                     None
                 };

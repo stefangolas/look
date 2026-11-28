@@ -633,7 +633,7 @@ fn project_on_side_fast(
     let (scan, golden_steps) = if surface.is_single_span_fast() {
         (16usize, 18usize)
     } else {
-        (SCAN, 60usize)
+        (SCAN, 26usize)
     };
     let step = 1.0 / scan as f64;
     let best = first_least_sample(scan, gap2);
@@ -2104,6 +2104,17 @@ impl CurveGrid {
 
     /// Every edge `p` lies on (within the edge's band), with its parameter.
     pub(super) fn on_edges(&self, curves: &[EdgeCurve], p: [f64; 3]) -> Vec<(usize, f64)> {
+        self.on_edges_hinted(curves, p, &[])
+    }
+
+    /// Like [`Self::on_edges`], warm-starting Newton on any curve whose index
+    /// appears in `hints` (e.g. hits from the preceding point of an arc).
+    pub(super) fn on_edges_hinted(
+        &self,
+        curves: &[EdgeCurve],
+        p: [f64; 3],
+        hints: &[(usize, f64)],
+    ) -> Vec<(usize, f64)> {
         let mut found = Vec::new();
         let Some(list) = self.cells.get(&self.key(p)) else {
             return found;
@@ -2114,7 +2125,8 @@ impl CurveGrid {
                 continue;
             }
             let curve = &curves[index];
-            let projection = curve.project(p);
+            let hint_t = hints.iter().find(|&&(i, _)| i == index).map(|&(_, t)| t);
+            let projection = curve.project_hinted(p, hint_t);
             if projection.gap <= curve.band() {
                 found.push((index, projection.t));
             }
@@ -3844,20 +3856,20 @@ impl<'a> EdgeCopies<'a> {
         let grid = incidence.curve_grid(leaves);
         let curve_slice = &incidence.curves;
         let curves: Vec<&EdgeCurve> = curve_slice.iter().collect();
-        // Every trace arc is carried by a copy on each of its faces, so the
-        // same model point is asked for again; the answer depends on the
-        // point alone. Store hit lists in a flat arena keyed by bit pattern so
-        // cache hits return a slice index with zero Vec clones.
-        let mut arena: Vec<Vec<(usize, f64)>> = vec![Vec::new()]; // index 0 = empty
+        // Phase 1: deduplicate every non-tip canonical point across all
+        // overlapping arcs in deterministic arc-walk order, then evaluate
+        // `grid.on_edges_hinted` in parallel chunks so consecutive arc points
+        // warm-start Newton while every unique 3D point is projected once.
+        let mut unique_pts: Vec<[f64; 3]> = Vec::new();
         let mut memo: rustc_hash::FxHashMap<[u64; 3], usize> = rustc_hash::FxHashMap::default();
-        let is_own = |index: usize, face: (usize, u32)| {
-            let curve: &EdgeCurve = curves[index];
-            curve.key.leaf == face.0 && curve.sides().iter().any(|side| side.face == face.1)
-        };
-        let mut lists: BTreeMap<usize, Vec<(f64, [f64; 3], u64)>> = BTreeMap::new();
-        let mut copies: BTreeMap<usize, Vec<EdgeCopy>> = BTreeMap::new();
-        let mut own: BTreeMap<(usize, (usize, u32)), Vec<[f64; 3]>> = BTreeMap::new();
-        let mut hits: Vec<usize> = Vec::new();
+        struct ArcPlan<'b> {
+            face: (usize, u32),
+            arc_index: usize,
+            arc: &'b super::float_cover::FaceArc,
+            n: usize,
+            slots: Vec<usize>,
+        }
+        let mut plans: Vec<ArcPlan<'_>> = Vec::new();
         for (face, arcs) in fin {
             for (arc_index, arc) in arcs.iter().enumerate() {
                 let n = arc.ids.len().min(arc.canonical.len());
@@ -3874,91 +3886,121 @@ impl<'a> EdgeCopies<'a> {
                 if !grid.overlaps(alo, ahi) {
                     continue;
                 }
-                hits.clear();
-                hits.reserve(n);
+                let mut slots = Vec::with_capacity(n);
                 for k in 0..n {
                     if super::identity_census::id_kind(arc.ids[k]) == 2 {
-                        hits.push(0);
+                        slots.push(0);
                     } else {
                         let p = arc.canonical[k];
                         let key = [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
-                        let slot = if let Some(&slot) = memo.get(&key) {
-                            slot
-                        } else {
-                            let found = grid.on_edges(curve_slice, p);
-                            let slot = if found.is_empty() {
-                                0
-                            } else {
-                                let idx = arena.len();
-                                arena.push(found);
-                                idx
-                            };
-                            memo.insert(key, slot);
-                            slot
-                        };
-                        hits.push(slot);
+                        let slot = *memo.entry(key).or_insert_with(|| {
+                            let idx = unique_pts.len() + 1; // 0 reserved for empty
+                            unique_pts.push(p);
+                            idx
+                        });
+                        slots.push(slot);
                     }
                 }
-                if !foreign_only {
-                    for k in 0..n {
-                        for &(index, t) in &arena[hits[k]] {
-                            if t > 0.0 && t < 1.0 {
-                                lists.entry(index).or_default().push((
-                                    t,
-                                    arc.canonical[k],
-                                    arc.ids[k],
-                                ));
-                            }
-                            if is_own(index, *face) {
-                                own.entry((index, *face))
-                                    .or_default()
-                                    .push(arc.canonical[k]);
-                            }
-                        }
-                    }
-                }
-                // runs: consecutive points on the same edge
-                for k in 0..n.saturating_sub(1) {
-                    let hk = hits[k];
-                    let hk1 = hits[k + 1];
-                    if hk == 0 || hk1 == 0 {
-                        continue;
-                    }
-                    for &(index, t0) in &arena[hk] {
-                        if !arena[hk1].iter().any(|(i, _)| *i == index) {
-                            continue;
-                        }
-                        // a run starts here only if the previous point is off E
-                        if k > 0 && arena[hits[k - 1]].iter().any(|(i, _)| *i == index) {
-                            continue;
+                plans.push(ArcPlan {
+                    face: *face,
+                    arc_index,
+                    arc,
+                    n,
+                    slots,
+                });
+            }
+        }
+        let chunk_size = 64usize;
+        let chunk_ranges: Vec<std::ops::Range<usize>> = (0..unique_pts.len())
+            .step_by(chunk_size)
+            .map(|start| start..(start + chunk_size).min(unique_pts.len()))
+            .collect();
+        let chunk_hits = super::contact::par_map(&chunk_ranges, |range| {
+            let mut out_chunk: Vec<Vec<(usize, f64)>> = Vec::with_capacity(range.len());
+            let mut prev: Vec<(usize, f64)> = Vec::new();
+            for idx in range.clone() {
+                let found = grid.on_edges_hinted(curve_slice, unique_pts[idx], &prev);
+                prev.clear();
+                prev.extend_from_slice(&found);
+                out_chunk.push(found);
+            }
+            out_chunk
+        });
+        let mut arena: Vec<Vec<(usize, f64)>> = Vec::with_capacity(unique_pts.len() + 1);
+        arena.push(Vec::new()); // index 0 = empty
+        for chunk in chunk_hits {
+            arena.extend(chunk);
+        }
+        let is_own = |index: usize, face: (usize, u32)| {
+            let curve: &EdgeCurve = curves[index];
+            curve.key.leaf == face.0 && curve.sides().iter().any(|side| side.face == face.1)
+        };
+        let mut lists: BTreeMap<usize, Vec<(f64, [f64; 3], u64)>> = BTreeMap::new();
+        let mut copies: BTreeMap<usize, Vec<EdgeCopy>> = BTreeMap::new();
+        let mut own: BTreeMap<(usize, (usize, u32)), Vec<[f64; 3]>> = BTreeMap::new();
+        for plan in &plans {
+            let face = &plan.face;
+            let arc = plan.arc;
+            let n = plan.n;
+            let hits = &plan.slots;
+            if !foreign_only {
+                for k in 0..n {
+                    for &(index, t) in &arena[hits[k]] {
+                        if t > 0.0 && t < 1.0 {
+                            lists
+                                .entry(index)
+                                .or_default()
+                                .push((t, arc.canonical[k], arc.ids[k]));
                         }
                         if is_own(index, *face) {
-                            // E's own faces are counted whole below
-                            continue;
+                            own.entry((index, *face))
+                                .or_default()
+                                .push(arc.canonical[k]);
                         }
-                        let mut end = k + 1;
-                        while end + 1 < n
-                            && hits[end + 1] != 0
-                            && arena[hits[end + 1]].iter().any(|(i, _)| *i == index)
-                        {
-                            end += 1;
-                        }
-                        let t1 = arena[hits[end]]
-                            .iter()
-                            .find(|(i, _)| *i == index)
-                            .map_or(t0, |(_, t)| *t);
-                        copies.entry(index).or_default().push(EdgeCopy {
-                            face: *face,
-                            span: (t0.min(t1), t0.max(t1)),
-                            carried: if foreign_only {
-                                Vec::new()
-                            } else {
-                                arc.canonical[k..=end].to_vec()
-                            },
-                            producer: producer_of(arc),
-                            at: Some((arc_index, k, end)),
-                        });
                     }
+                }
+            }
+            // runs: consecutive points on the same edge
+            for k in 0..n.saturating_sub(1) {
+                let hk = hits[k];
+                let hk1 = hits[k + 1];
+                if arena[hk].is_empty() || arena[hk1].is_empty() {
+                    continue;
+                }
+                for &(index, t0) in &arena[hk] {
+                    if !arena[hk1].iter().any(|(i, _)| *i == index) {
+                        continue;
+                    }
+                    // a run starts here only if the previous point is off E
+                    if k > 0 && arena[hits[k - 1]].iter().any(|(i, _)| *i == index) {
+                        continue;
+                    }
+                    if is_own(index, *face) {
+                        // E's own faces are counted whole below
+                        continue;
+                    }
+                    let mut end = k + 1;
+                    while end + 1 < n
+                        && !arena[hits[end + 1]].is_empty()
+                        && arena[hits[end + 1]].iter().any(|(i, _)| *i == index)
+                    {
+                        end += 1;
+                    }
+                    let t1 = arena[hits[end]]
+                        .iter()
+                        .find(|(i, _)| *i == index)
+                        .map_or(t0, |(_, t)| *t);
+                    copies.entry(index).or_default().push(EdgeCopy {
+                        face: *face,
+                        span: (t0.min(t1), t0.max(t1)),
+                        carried: if foreign_only {
+                            Vec::new()
+                        } else {
+                            arc.canonical[k..=end].to_vec()
+                        },
+                        producer: producer_of(arc),
+                        at: Some((plan.arc_index, k, end)),
+                    });
                 }
             }
         }
@@ -4938,168 +4980,187 @@ pub(super) fn table_point_rules(
     }
     // (B) edge rule: arc ends on an own edge join its list
     let prefilter = !reconcile_off(Reconcile::W8);
-    let mut boxes: rustc_hash::FxHashMap<EdgeKey, ([f64; 3], [f64; 3])> =
-        rustc_hash::FxHashMap::default();
-    let mut adds: Vec<(EdgeKey, EdgePoint, f64, Evidence)> = Vec::new();
-    let mut rule_b_considered = 0u64;
     let ends_only = crate::boolean::diag::on("LOOK_RULE_B_ENDS_ONLY");
-    for (face, arcs) in out.iter() {
-        let Some(region) = incidence.region(*face) else {
-            continue;
-        };
-        // The face's edges once, and (with the prefilter) a grid over their
-        // discovery boxes: a point is tested against the edges whose box
-        // holds it, in loop order, as the scan of every edge did.
-        let face_edges: Vec<(EdgeKey, &EdgeCurve)> = region
-            .edges()
-            .iter()
-            .filter_map(|(key, _)| Some((*key, incidence.edge(*key)?)))
-            .collect();
-        let face_boxes: Vec<([f64; 3], [f64; 3])> = if prefilter {
-            face_edges
+    let rule_b_grazes = crate::boolean::diag::on("LOOK_RULE_B_GRAZES");
+    let legacy_b = legacy();
+    let face_entries: Vec<(&(usize, u32), &Vec<super::float_cover::FaceArc>)> =
+        out.iter().collect();
+    let rule_b_per_face = super::contact::par_map(&face_entries, |&(face, arcs)| {
+        super::witness::capture(|| {
+            let mut local_adds: Vec<(EdgeKey, EdgePoint, f64, Evidence)> = Vec::new();
+            let mut local_considered = 0u64;
+            let Some(region) = incidence.region(*face) else {
+                return (local_adds, local_considered);
+            };
+            let face_edges: Vec<(EdgeKey, &EdgeCurve)> = region
+                .edges()
                 .iter()
-                .map(|(_, curve)| *boxes.entry(curve.key).or_insert_with(|| curve.bounds()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let edge_grid =
-            (prefilter && face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
-        let mut picks_buf: Vec<usize> = Vec::new();
-        for arc in arcs {
-            if arc.ids.len() < 2 || arc.canonical.len() != arc.ids.len() {
-                continue;
-            }
-            let n = arc.ids.len();
-            let step = if ends_only && n > 2 { n - 1 } else { 1 };
-            let mut k = 0usize;
-            while k < n {
-                let (id, p) = (arc.ids[k], arc.canonical[k]);
-                let interior = k != 0 && k + 1 != n;
-                if is_tip(id) || vertex_class.contains(&id) {
-                    k += step;
+                .filter_map(|(key, _)| Some((*key, incidence.edge(*key)?)))
+                .collect();
+            let face_boxes: Vec<([f64; 3], [f64; 3])> = if prefilter {
+                face_edges.iter().map(|(_, curve)| curve.bounds()).collect()
+            } else {
+                Vec::new()
+            };
+            let edge_grid =
+                (prefilter && face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
+            let mut picks_buf: Vec<usize> = Vec::new();
+            let mut prev_hints: Vec<(usize, f64)> = Vec::new();
+            let mut curr_hints: Vec<(usize, f64)> = Vec::new();
+            for arc in arcs {
+                if arc.ids.len() < 2 || arc.canonical.len() != arc.ids.len() {
                     continue;
                 }
-                picks_buf.clear();
-                if let Some(grid) = &edge_grid {
-                    picks_buf.extend(grid.containing(p));
-                } else if prefilter {
-                    for (idx, &(lo, hi)) in face_boxes.iter().enumerate() {
-                        if p[0] >= lo[0]
-                            && p[0] <= hi[0]
-                            && p[1] >= lo[1]
-                            && p[1] <= hi[1]
-                            && p[2] >= lo[2]
-                            && p[2] <= hi[2]
-                        {
-                            picks_buf.push(idx);
+                let n = arc.ids.len();
+                let step = if ends_only && n > 2 { n - 1 } else { 1 };
+                prev_hints.clear();
+                let mut k = 0usize;
+                while k < n {
+                    let (id, p) = (arc.ids[k], arc.canonical[k]);
+                    let interior = k != 0 && k + 1 != n;
+                    if is_tip(id) || vertex_class.contains(&id) {
+                        prev_hints.clear();
+                        k += step;
+                        continue;
+                    }
+                    picks_buf.clear();
+                    if let Some(grid) = &edge_grid {
+                        picks_buf.extend(grid.containing(p));
+                    } else if prefilter {
+                        for (idx, &(lo, hi)) in face_boxes.iter().enumerate() {
+                            if p[0] >= lo[0]
+                                && p[0] <= hi[0]
+                                && p[1] >= lo[1]
+                                && p[1] <= hi[1]
+                                && p[2] >= lo[2]
+                                && p[2] <= hi[2]
+                            {
+                                picks_buf.push(idx);
+                            }
                         }
+                    } else {
+                        picks_buf.extend(0..face_edges.len());
                     }
-                } else {
-                    picks_buf.extend(0..face_edges.len());
-                }
-                for &pick in &picks_buf {
-                    let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
-                    rule_b_considered += 1;
-                    let band = curve.band();
-                    let projection = curve.project(p);
-                    if projection.gap > band {
-                        continue;
-                    }
-                    // A run's interior (both neighbours on the edge) is the border-arc /
-                    // foreign-run case; a run's END, where the arc departs the edge, is a
-                    // point of the edge like an isolated touch.
-                    if interior
-                        && curve.project(arc.canonical[k - 1]).gap <= band
-                        && curve.project(arc.canonical[k + 1]).gap <= band
-                    {
-                        continue;
-                    }
-                    // A point of the arc is ON this edge by construction when its uv lies
-                    // on this edge's own side of the face (the cover placed it on the
-                    // boundary there), or by the certified predicate against the edge's exact
-                    // band. Proximity to the edge (the band) is not incidence: an end near
-                    // two edges of one face (a fan into a vertex) would be listed on both and
-                    // placed twice.
-                    let on_own_side = arc.points.get(k).is_some_and(|uv| {
-                        let corners = region.corners_uv();
-                        let n = corners.len();
-                        region.edges().iter().enumerate().any(|(i, (side_key, _))| {
-                            side_key == key
-                                && super::float_cover::point_segment_gap_uv(
-                                    *uv,
-                                    corners[i],
-                                    corners[(i + 1) % n],
-                                ) <= 1.0e-12
-                        })
-                    });
-                    let evidence = if legacy() {
-                        // the pre-record rule: interior points exact or on any
-                        // side; ends within the band
-                        if interior && !crate::boolean::diag::on("LOOK_RULE_B_GRAZES") {
-                            let exact = projection.gap <= 1.0e-9 * scale_of(&[p]);
-                            let on_side = arc.points.get(k).is_some_and(|uv| {
-                                let corners = region.corners_uv();
-                                let n = corners.len();
-                                (0..n).any(|i| {
-                                    super::float_cover::point_segment_gap_uv(
+                    curr_hints.clear();
+                    for &pick in &picks_buf {
+                        let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
+                        local_considered += 1;
+                        let band = curve.band();
+                        let hint_t = prev_hints
+                            .iter()
+                            .find(|&&(p_idx, _)| p_idx == pick)
+                            .map(|&(_, t)| t);
+                        let projection = curve.project_hinted(p, hint_t);
+                        if projection.gap > band {
+                            continue;
+                        }
+                        curr_hints.push((pick, projection.t));
+                        if interior
+                            && curve
+                                .project_hinted(arc.canonical[k - 1], Some(projection.t))
+                                .gap
+                                <= band
+                            && curve
+                                .project_hinted(arc.canonical[k + 1], Some(projection.t))
+                                .gap
+                                <= band
+                        {
+                            continue;
+                        }
+                        let on_own_side = arc.points.get(k).is_some_and(|uv| {
+                            let corners = region.corners_uv();
+                            let n = corners.len();
+                            region.edges().iter().enumerate().any(|(i, (side_key, _))| {
+                                side_key == key
+                                    && super::float_cover::point_segment_gap_uv(
                                         *uv,
                                         corners[i],
                                         corners[(i + 1) % n],
                                     ) <= 1.0e-12
-                                })
-                            });
-                            if !exact && !on_side {
-                                super::witness::event("incidence", "rule_b_interior_graze_left"); // @witness(incidence.rule_b_interior_graze_left)
-                                continue;
+                            })
+                        });
+                        let evidence = if legacy_b {
+                            if interior && !rule_b_grazes {
+                                let exact = projection.gap <= 1.0e-9 * scale_of(&[p]);
+                                let on_side = arc.points.get(k).is_some_and(|uv| {
+                                    let corners = region.corners_uv();
+                                    let n = corners.len();
+                                    (0..n).any(|i| {
+                                        super::float_cover::point_segment_gap_uv(
+                                            *uv,
+                                            corners[i],
+                                            corners[(i + 1) % n],
+                                        ) <= 1.0e-12
+                                    })
+                                });
+                                if !exact && !on_side {
+                                    super::witness::event(
+                                        "incidence",
+                                        "rule_b_interior_graze_left",
+                                    ); // @witness(incidence.rule_b_interior_graze_left)
+                                    continue;
+                                }
                             }
+                            Evidence::Legacy
+                        } else if on_own_side {
+                            Evidence::Construction
+                        } else if projection.gap > band {
+                            continue;
+                        } else {
+                            match curve.certified_on(p, curve.exact()) {
+                                super::enclosure::Decision::On { .. } => Evidence::Certified,
+                                super::enclosure::Decision::Off { .. } => {
+                                    super::witness::event("incidence", "rule_b_near_not_on"); // @witness(incidence.rule_b_near_not_on)
+                                    continue;
+                                }
+                                super::enclosure::Decision::Unresolved { .. } => {
+                                    super::witness::event("incidence", "rule_b_unresolved"); // @witness(incidence.rule_b_unresolved)
+                                    continue;
+                                }
+                            }
+                        };
+                        let same = if legacy_b { band } else { curve.exact() };
+                        if projection.gap > band
+                            || dist(p, curve.lo_point) <= band
+                            || dist(p, curve.hi_point) <= band
+                            || lists
+                                .points(*key)
+                                .iter()
+                                .any(|q| q.id == id || dist(q.point, p) <= same)
+                        {
+                            continue;
                         }
-                        Evidence::Legacy
-                    } else if on_own_side {
-                        Evidence::Construction
-                    } else if projection.gap > band {
-                        continue;
-                    } else {
-                        match curve.certified_on(p, curve.exact()) {
-                            super::enclosure::Decision::On { .. } => Evidence::Certified,
-                            super::enclosure::Decision::Off { .. } => {
-                                super::witness::event("incidence", "rule_b_near_not_on"); // @witness(incidence.rule_b_near_not_on)
-                                continue;
-                            }
-                            super::enclosure::Decision::Unresolved { .. } => {
-                                super::witness::event("incidence", "rule_b_unresolved"); // @witness(incidence.rule_b_unresolved)
-                                continue;
-                            }
-                        }
-                    };
-                    let same = if legacy() { band } else { curve.exact() };
-                    if projection.gap > band
-                        || dist(p, curve.lo_point) <= band
-                        || dist(p, curve.hi_point) <= band
-                        || lists
-                            .points(*key)
-                            .iter()
-                            .any(|q| q.id == id || dist(q.point, p) <= same)
-                    {
-                        continue;
+                        super::provenance::note(id, || {
+                            format!(
+                                "table rule B: arc {} on own edge {key:?} at gap {:.3e} (band {band:.3e}), listed",
+                                if interior { "interior touch" } else { "end" },
+                                projection.gap
+                            )
+                        });
+                        local_adds.push((
+                            *key,
+                            EdgePoint {
+                                t: projection.t,
+                                id,
+                                point: p,
+                            },
+                            band,
+                            evidence,
+                        ));
                     }
-                    super::provenance::note(id, || {
-                        format!("table rule B: arc {} on own edge {key:?} at gap {:.3e} (band {band:.3e}), listed", if interior { "interior touch" } else { "end" }, projection.gap)
-                    });
-                    adds.push((
-                        *key,
-                        EdgePoint {
-                            t: projection.t,
-                            id,
-                            point: p,
-                        },
-                        band,
-                        evidence,
-                    ));
+                    std::mem::swap(&mut prev_hints, &mut curr_hints);
+                    k += step;
                 }
-                k += step;
             }
-        }
+            (local_adds, local_considered)
+        })
+    });
+    let mut adds: Vec<(EdgeKey, EdgePoint, f64, Evidence)> = Vec::new();
+    let mut rule_b_considered = 0u64;
+    for ((local_adds, local_considered), captured) in rule_b_per_face {
+        super::witness::replay(&captured);
+        rule_b_considered += local_considered;
+        adds.extend(local_adds);
     }
     if rule_b_considered > 0 {
         super::witness::event_by("considered", "table_rule_b", rule_b_considered);

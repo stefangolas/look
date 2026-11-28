@@ -30,7 +30,28 @@ use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter, D2};
 
 use super::fast_surface::{SharedSurface, UvDomain};
 use super::float_cover::{face_surface, face_trim, FaceTrim};
-use super::float_march::{march_intersection, MarchOutcome, MarchPoint, MarchStop};
+#[cfg(test)]
+use super::float_march::march_intersection;
+use super::float_march::{
+    march_intersection_with, MarchOutcome, MarchPoint, MarchStepConfig, MarchStop,
+};
+
+fn march_step_config(left: &SharedSurface, right: &SharedSurface) -> MarchStepConfig {
+    let diag = |b: [[f64; 3]; 2]| {
+        let dx = b[1][0] - b[0][0];
+        let dy = b[1][1] - b[0][1];
+        let dz = b[1][2] - b[0][2];
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    };
+    let ld = left.domain();
+    let rd = right.domain();
+    MarchStepConfig::adaptive(
+        diag(left.bbox()),
+        diag(right.bbox()),
+        [ld.u[1] - ld.u[0], ld.v[1] - ld.v[0]],
+        [rd.u[1] - rd.u[0], rd.v[1] - rd.v[0]],
+    )
+}
 use super::nary::{FacePairContact, FaceRef, LeafSolid};
 
 /// The number of parameter samples used to bracket an edge–face root.
@@ -640,6 +661,35 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D + SearchNearestParameter<D2, Point = Point3>,
 {
+    edge_face_roots_inner(
+        edge,
+        from,
+        to,
+        other,
+        inside,
+        |p, _| project(p),
+        |_, _| true,
+        false,
+        tau_in,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn edge_face_roots_inner<S0, S1>(
+    edge: &S0,
+    from: [f64; 2],
+    to: [f64; 2],
+    other: &S1,
+    inside: impl Fn([f64; 2]) -> bool,
+    project_hinted: impl Fn(Point3, Option<([f64; 2], f64, f64)>) -> Option<[f64; 2]>,
+    sample_near: impl Fn(Point3, f64) -> bool,
+    gate_solves: bool,
+    tau_in: f64,
+) -> Vec<EdgeFaceRoot>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D + SearchNearestParameter<D2, Point = Point3>,
+{
     let other_domain = surface_domain_of(other);
     let delta = [to[0] - from[0], to[1] - from[1]];
     let edge_point = |tau: f64| [from[0] + tau * delta[0], from[1] + tau * delta[1]];
@@ -688,16 +738,70 @@ where
     };
 
     let timing = crate::boolean::diag::on("LOOK_STAGE_TIMING");
-    let mut samples = Vec::with_capacity(EDGE_SAMPLES + 1);
+    let mut edge_pts: Vec<Option<Point3>> = Vec::with_capacity(EDGE_SAMPLES + 1);
+    let (mut p_lo, mut p_hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for index in 0..=EDGE_SAMPLES {
         let tau = index as f64 / EDGE_SAMPLES as f64;
-        let uv = edge_point(tau);
-        let Some(point) = surface_point(edge, uv) else {
-            samples.push((tau, None, None));
+        let pt = surface_point(edge, edge_point(tau));
+        if let Some(p) = pt {
+            p_lo[0] = p_lo[0].min(p.x);
+            p_lo[1] = p_lo[1].min(p.y);
+            p_lo[2] = p_lo[2].min(p.z);
+            p_hi[0] = p_hi[0].max(p.x);
+            p_hi[1] = p_hi[1].max(p.y);
+            p_hi[2] = p_hi[2].max(p.z);
+        }
+        edge_pts.push(pt);
+    }
+    let edge_diag = if p_lo[0].is_finite() {
+        ((p_hi[0] - p_lo[0]).powi(2) + (p_hi[1] - p_lo[1]).powi(2) + (p_hi[2] - p_lo[2]).powi(2))
+            .sqrt()
+    } else {
+        0.0
+    };
+    let min_chord = edge_diag / EDGE_SAMPLES as f64;
+    let mut local_chords = vec![min_chord; EDGE_SAMPLES + 1];
+    for index in 0..=EDGE_SAMPLES {
+        let Some(p) = edge_pts[index] else {
             continue;
         };
+        let mut chord = min_chord;
+        if index > 0 {
+            if let Some(prev) = edge_pts[index - 1] {
+                chord = chord.max(distance(p, prev));
+            }
+        }
+        if index < EDGE_SAMPLES {
+            if let Some(next) = edge_pts[index + 1] {
+                chord = chord.max(distance(p, next));
+            }
+        }
+        local_chords[index] = chord;
+    }
+
+    let mut samples: Vec<(f64, Option<[f64; 2]>, Option<f64>, f64)> =
+        Vec::with_capacity(EDGE_SAMPLES + 1);
+    let mut prev_proj: Option<([f64; 2], f64, Point3)> = None;
+    for index in 0..=EDGE_SAMPLES {
+        let tau = index as f64 / EDGE_SAMPLES as f64;
+        let Some(point) = edge_pts[index] else {
+            samples.push((tau, None, None, f64::INFINITY));
+            prev_proj = None;
+            continue;
+        };
+        let pad_k = (4.0 * local_chords[index] + 2.0 * tau_in).max(5.0 * tau_in);
+        if !sample_near(point, pad_k) {
+            samples.push((tau, None, None, f64::INFINITY));
+            prev_proj = None;
+            continue;
+        }
+        let hint = if index % 4 != 0 {
+            prev_proj.map(|(uv, prev_dist, prev_pt)| (uv, prev_dist, distance(point, prev_pt)))
+        } else {
+            None
+        };
         let project_started = timing.then(std::time::Instant::now);
-        let other_uv = project(point);
+        let other_uv = project_hinted(point, hint);
         if let Some(started) = project_started {
             roots_profile::add(
                 &roots_profile::PROJECT_NS,
@@ -705,21 +809,26 @@ where
             );
             roots_profile::add(&roots_profile::PROJECTIONS, 1);
         }
+        let mut dist_k = f64::INFINITY;
         let phi = other_uv.and_then(|other_uv| {
             let other_point = surface_point(other, other_uv)?;
+            dist_k = distance(point, other_point);
             let n = normal(other, other_uv);
             if !n.magnitude().is_finite() || n.magnitude() < 1.0e-12 {
                 return None;
             }
             Some(n.normalize().dot(point - other_point))
         });
-        samples.push((tau, other_uv, phi));
+        prev_proj = other_uv
+            .filter(|_| dist_k.is_finite())
+            .map(|uv| (uv, dist_k, point));
+        samples.push((tau, other_uv, phi, dist_k));
     }
 
     let mut roots: Vec<EdgeFaceRoot> = Vec::new();
     for index in 0..EDGE_SAMPLES {
-        let (tau0, uv0, phi0) = samples[index];
-        let (tau1, uv1, phi1) = samples[index + 1];
+        let (tau0, uv0, phi0, _) = samples[index];
+        let (tau1, uv1, phi1, _) = samples[index + 1];
         let (Some(phi0), Some(phi1)) = (phi0, phi1) else {
             continue;
         };
@@ -739,18 +848,37 @@ where
             }
         }
     }
-    // Multi-start Newton at every sample. The signed-gap bracket can miss a
-    // root when the nearest-parameter projection is noisy; a solve from each
-    // sample either lands on a root or is rejected by the trim/gap test.
+    // Multi-start Newton at every candidate sample. The signed-gap bracket can
+    // miss a root when the nearest-parameter projection is noisy or at a
+    // grazing tangency; gating skips only samples provably far from the surface
+    // on a non-minimum slope.
     let solve_started = timing.then(std::time::Instant::now);
-    for (tau, uv, _) in &samples {
+    for (index, &(tau, uv, _, dist_k)) in samples.iter().enumerate() {
         let Some(uv) = uv else {
             continue;
         };
+        if gate_solves && dist_k.is_finite() {
+            let threshold = 2.5 * local_chords[index] + 2.0 * tau_in;
+            if dist_k > threshold {
+                let prev_d = if index > 0 {
+                    samples[index - 1].3
+                } else {
+                    f64::INFINITY
+                };
+                let next_d = if index + 1 < samples.len() {
+                    samples[index + 1].3
+                } else {
+                    f64::INFINITY
+                };
+                if !(dist_k <= prev_d && dist_k <= next_d) {
+                    continue;
+                }
+            }
+        }
         if timing {
             roots_profile::add(&roots_profile::SOLVES, 1);
         }
-        if let Some(root) = solve(*tau, *uv) {
+        if let Some(root) = solve(tau, uv) {
             roots.push(root);
         }
     }
@@ -778,7 +906,7 @@ where
     };
     let on_other_uv = |tau: f64| -> Option<[f64; 2]> {
         let point = surface_point(edge, edge_point(tau))?;
-        let other_uv = project(point)?;
+        let other_uv = project_hinted(point, None)?;
         // An edge collinear with the other face's border edge (coaxial
         // equal-radius facets share their axial edges) lies on that border
         // to rounding: a strict domain test flickers along it and splits one
@@ -823,15 +951,19 @@ where
         // of its image). Re-projecting here doubled seed root-solving.
         let on: Vec<bool> = samples
             .iter()
-            .map(|(tau, uv, _)| {
+            .map(|(tau, uv, _, dist_k)| {
                 uv.is_some_and(|uv| {
-                    let uv = run_snap(uv);
-                    inside(uv)
-                        && surface_point(edge, edge_point(*tau)).is_some_and(|point| {
-                            surface_point(other, uv).is_some_and(|other_point| {
-                                distance(point, other_point) <= COINCIDENT_EDGE_GAP
+                    let snapped = run_snap(uv);
+                    inside(snapped)
+                        && if snapped == uv {
+                            *dist_k <= COINCIDENT_EDGE_GAP
+                        } else {
+                            surface_point(edge, edge_point(*tau)).is_some_and(|point| {
+                                surface_point(other, snapped).is_some_and(|other_point| {
+                                    distance(point, other_point) <= COINCIDENT_EDGE_GAP
+                                })
                             })
-                        })
+                        }
                 })
             })
             .collect();
@@ -1329,13 +1461,48 @@ impl FaceData {
     }
 
     fn project(&self) -> impl Fn(Point3) -> Option<[f64; 2]> + '_ {
+        let hinted = self.project_hinted();
+        move |point| hinted(point, None)
+    }
+
+    fn project_hinted(
+        &self,
+    ) -> impl Fn(Point3, Option<([f64; 2], f64, f64)>) -> Option<[f64; 2]> + '_ {
         let timing = crate::boolean::diag::on("LOOK_STAGE_TIMING");
-        move |point| {
+        let domain = self.domain;
+        let u_span = (domain.u[1] - domain.u[0]).abs();
+        let v_span = (domain.v[1] - domain.v[0]).abs();
+        let max_span = u_span.max(v_span).max(1.0);
+        move |point, warm| {
             let surface = self.surface.as_ref()?;
             if surface.is_planar_fast() {
                 return surface
                     .search_nearest_parameter(point, None, 1)
                     .map(|(u, v)| [u, v]);
+            }
+            if let Some((prev_uv, prev_dist, step_chord)) = warm {
+                if let Some((u, v)) =
+                    surface.search_nearest_parameter(point, Some((prev_uv[0], prev_uv[1])), 10)
+                {
+                    let uv = [u, v];
+                    if u.is_finite()
+                        && v.is_finite()
+                        && (domain.u[0] - 1.0e-3 * u_span..=domain.u[1] + 1.0e-3 * u_span)
+                            .contains(&u)
+                        && (domain.v[0] - 1.0e-3 * v_span..=domain.v[1] + 1.0e-3 * v_span)
+                            .contains(&v)
+                    {
+                        if let Some(q) = surface_point(surface, uv) {
+                            let d_warm = distance(point, q);
+                            let duv = (u - prev_uv[0]).hypot(v - prev_uv[1]);
+                            if d_warm <= prev_dist + step_chord + 1.0e-4
+                                && (d_warm <= 0.5 * step_chord + 1.0e-2 || duv <= 0.15 * max_span)
+                            {
+                                return Some(uv);
+                            }
+                        }
+                    }
+                }
             }
             let grid = surface.cached_presearch(|| PresearchGrid::new(presearch_grid(surface)));
             let presearch_started = timing.then(std::time::Instant::now);
@@ -1746,7 +1913,7 @@ fn edge_face_roots_fast(
     to: [f64; 2],
     other: &SharedSurface,
     inside: impl Fn([f64; 2]) -> bool,
-    project: impl Fn(Point3) -> Option<[f64; 2]>,
+    project_hinted: impl Fn(Point3, Option<([f64; 2], f64, f64)>) -> Option<[f64; 2]>,
     tau_in: f64,
 ) -> Vec<EdgeFaceRoot> {
     use truck_geometry::prelude::ParametricSurface;
@@ -1794,7 +1961,7 @@ fn edge_face_roots_fast(
                                 |t: f64| [from[0] + t * delta[0], from[1] + t * delta[1]];
                             let uv_e = edge_point(tau);
                             let point = edge.subs(uv_e[0], uv_e[1]);
-                            if let Some(other_uv) = project(point) {
+                            if let Some(other_uv) = project_hinted(point, None) {
                                 let other_uv = snap_onto_domain(other_uv, other.domain());
                                 if inside(other_uv) {
                                     let other_point = other.subs(other_uv[0], other_uv[1]);
@@ -1835,7 +2002,35 @@ fn edge_face_roots_fast(
             return Vec::new();
         }
     }
-    edge_face_roots(edge, from, to, other, inside, project, tau_in)
+    let fast_roots = !crate::boolean::diag::on("LOOK_NO_FAST_ROOTS");
+    let other_bbox = other.bbox();
+    let other_si = other.span_index();
+    let sample_near = move |point: Point3, pad: f64| -> bool {
+        if !fast_roots {
+            return true;
+        }
+        let pt_box = [[point.x, point.y, point.z], [point.x, point.y, point.z]];
+        if !bbox_meets(pt_box, other_bbox, pad) {
+            return false;
+        }
+        if let Some(si) = other_si {
+            if !si.aabb_overlaps_any_span(pt_box, pad) {
+                return false;
+            }
+        }
+        true
+    };
+    edge_face_roots_inner(
+        edge,
+        from,
+        to,
+        other,
+        inside,
+        move |p, hint| project_hinted(p, if fast_roots { hint } else { None }),
+        sample_near,
+        fast_roots,
+        tau_in,
+    )
 }
 
 /// Runs the complete-start-set trace over every crossed face.
@@ -2175,13 +2370,16 @@ pub fn trace_operands(
     // changes only the time, never a root. LOOK_SCREEN_SHADOW=1 solves every
     // candidate anyway and reports any rejected candidate that has roots.
     let shadow = crate::boolean::diag::on("LOOK_SCREEN_SHADOW");
+    let fast_roots = !crate::boolean::diag::on("LOOK_NO_FAST_ROOTS");
     type Boxes = Vec<[[f64; 3]; 2]>;
     struct Screened {
         patch: Option<super::nary::carrier_bspline::RationalPatch>,
+        span_index: Option<std::sync::Arc<super::carrier_spline::SpanIndex>>,
         levels: [std::sync::OnceLock<Option<Boxes>>; 3],
     }
-    let screened = |patch| Screened {
+    let screened = |patch, span_index| Screened {
         patch,
+        span_index,
         levels: [
             std::sync::OnceLock::new(),
             std::sync::OnceLock::new(),
@@ -2193,12 +2391,22 @@ pub fn trace_operands(
             .and_then(|face| face.surface.as_ref())
             .and_then(|s| super::nary::carrier_bspline::RationalPatch::from_bezier_nurbs(s.nurbs()))
     };
+    let span_of = |key: &FaceKey| {
+        if !fast_roots {
+            return None;
+        }
+        data.get(key)
+            .and_then(|face| face.surface.as_ref())
+            .and_then(|s| s.span_index())
+            .filter(|si| si.all_weights_positive())
+            .cloned()
+    };
     let face_screens: BTreeMap<FaceKey, Screened> = distinct
         .iter()
         .map(|&(_, key)| key)
         .collect::<BTreeSet<FaceKey>>()
         .into_iter()
-        .map(|key| (key, screened(patch_of(&key))))
+        .map(|key| (key, screened(patch_of(&key), span_of(&key))))
         .collect();
     let edge_screens: BTreeMap<usize, Screened> = distinct
         .iter()
@@ -2206,8 +2414,11 @@ pub fn trace_operands(
         .collect::<BTreeSet<usize>>()
         .into_iter()
         .map(|edge| {
-            let patch = geoms.get(edge).and_then(|geom| patch_of(&geom.canonical));
-            (edge, screened(patch))
+            let (patch, si) = geoms
+                .get(edge)
+                .map(|geom| (patch_of(&geom.canonical), span_of(&geom.canonical)))
+                .unwrap_or((None, None));
+            (edge, screened(patch, si))
         })
         .collect();
     let face_boxes = |screen: &Screened, level: usize| -> Option<Boxes> {
@@ -2230,43 +2441,145 @@ pub fn trace_operands(
     let edge_boxes = |screen: &Screened, geom: &EdgeGeom, level: usize| -> Option<Boxes> {
         screen.levels[level - 1]
             .get_or_init(|| {
-                let patch = screen.patch.as_ref()?;
                 let n = 1usize << level;
-                let mut boxes = Vec::with_capacity(n);
-                for k in 0..n {
-                    let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
-                    let at = |t: f64| {
-                        [
-                            geom.from[0] + t * (geom.to[0] - geom.from[0]),
-                            geom.from[1] + t * (geom.to[1] - geom.from[1]),
-                        ]
-                    };
-                    let (a, b) = (at(t0), at(t1));
-                    let u = [a[0].min(b[0]), a[0].max(b[0])];
-                    let v = [a[1].min(b[1]), a[1].max(b[1])];
-                    if u[0] < 0.0 || u[1] > 1.0 || v[0] < 0.0 || v[1] > 1.0 {
-                        return None;
+                if fast_roots {
+                    if let Some(edge_surf) =
+                        data.get(&geom.canonical).and_then(|f| f.surface.as_ref())
+                    {
+                        if edge_surf.is_affine_planar() {
+                            use truck_geometry::prelude::ParametricSurface;
+                            let p0 = edge_surf.subs(geom.from[0], geom.from[1]);
+                            let p1 = edge_surf.subs(geom.to[0], geom.to[1]);
+                            if p0.x.is_finite()
+                                && p0.y.is_finite()
+                                && p0.z.is_finite()
+                                && p1.x.is_finite()
+                                && p1.y.is_finite()
+                                && p1.z.is_finite()
+                            {
+                                let pad = 1.0e-9;
+                                let mut boxes = Vec::with_capacity(n);
+                                for k in 0..n {
+                                    let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
+                                    let a = [
+                                        p0.x + t0 * (p1.x - p0.x),
+                                        p0.y + t0 * (p1.y - p0.y),
+                                        p0.z + t0 * (p1.z - p0.z),
+                                    ];
+                                    let b = [
+                                        p0.x + t1 * (p1.x - p0.x),
+                                        p0.y + t1 * (p1.y - p0.y),
+                                        p0.z + t1 * (p1.z - p0.z),
+                                    ];
+                                    boxes.push([
+                                        [
+                                            a[0].min(b[0]) - pad,
+                                            a[1].min(b[1]) - pad,
+                                            a[2].min(b[2]) - pad,
+                                        ],
+                                        [
+                                            a[0].max(b[0]) + pad,
+                                            a[1].max(b[1]) + pad,
+                                            a[2].max(b[2]) + pad,
+                                        ],
+                                    ]);
+                                }
+                                return Some(boxes);
+                            }
+                        }
                     }
-                    boxes.push(patch.sound_box(u, v)?);
                 }
-                Some(boxes)
+                if let Some(patch) = screen.patch.as_ref() {
+                    let mut boxes = Vec::with_capacity(n);
+                    for k in 0..n {
+                        let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
+                        let at = |t: f64| {
+                            [
+                                geom.from[0] + t * (geom.to[0] - geom.from[0]),
+                                geom.from[1] + t * (geom.to[1] - geom.from[1]),
+                            ]
+                        };
+                        let (a, b) = (at(t0), at(t1));
+                        let u = [a[0].min(b[0]), a[0].max(b[0])];
+                        let v = [a[1].min(b[1]), a[1].max(b[1])];
+                        if u[0] < 0.0 || u[1] > 1.0 || v[0] < 0.0 || v[1] > 1.0 {
+                            return None;
+                        }
+                        boxes.push(patch.sound_box(u, v)?);
+                    }
+                    return Some(boxes);
+                }
+                if let Some(si) = screen.span_index.as_ref() {
+                    let mut boxes = Vec::with_capacity(n);
+                    for k in 0..n {
+                        let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
+                        let at = |t: f64| {
+                            [
+                                geom.from[0] + t * (geom.to[0] - geom.from[0]),
+                                geom.from[1] + t * (geom.to[1] - geom.from[1]),
+                            ]
+                        };
+                        let (a, b) = (at(t0), at(t1));
+                        let (lo, hi) = si.enclose_subbox_fp((a[0], b[0]), (a[1], b[1]))?;
+                        boxes.push([lo, hi]);
+                    }
+                    return Some(boxes);
+                }
+                None
             })
             .clone()
     };
+    let box_separated_from_plane =
+        |b: [[f64; 3]; 2], o: [f64; 3], n: [f64; 3], margin: f64| -> bool {
+            let mut d_min = 0.0;
+            let mut d_max = 0.0;
+            for axis in 0..3 {
+                let lo = (b[0][axis] - o[axis]) * n[axis];
+                let hi = (b[1][axis] - o[axis]) * n[axis];
+                d_min += lo.min(hi);
+                d_max += lo.max(hi);
+            }
+            d_min > margin || d_max < -margin
+        };
     // The level at which the screen rejects the candidate, or None.
     let screen_rejects = |edge_index: usize, other_key: FaceKey| -> Option<usize> {
         let geom = geoms.get(edge_index)?;
         let edge_screen = edge_screens.get(&edge_index)?;
         let face_screen = face_screens.get(&other_key)?;
+        let other_plane = fast_roots
+            .then(|| {
+                data.get(&other_key)
+                    .and_then(|f| f.surface.as_ref())
+                    .and_then(|s| s.plane())
+            })
+            .flatten();
         for level in 1..=3 {
             let edge = edge_boxes(edge_screen, geom, level)?;
-            let face = face_boxes(face_screen, level)?;
-            let meets = edge.iter().any(|edge_box| {
-                face.iter()
-                    .any(|face_box| bbox_meets(*edge_box, *face_box, tau_in))
-            });
-            if !meets {
-                return Some(level);
+            if let Some((o, n, _)) = other_plane {
+                if edge
+                    .iter()
+                    .all(|eb| box_separated_from_plane(*eb, o, n, tau_in))
+                {
+                    return Some(level);
+                }
+            }
+            if let Some(face) = face_boxes(face_screen, level) {
+                let meets = edge.iter().any(|edge_box| {
+                    face.iter()
+                        .any(|face_box| bbox_meets(*edge_box, *face_box, tau_in))
+                });
+                if !meets {
+                    return Some(level);
+                }
+            } else if let Some(si) = face_screen.span_index.as_ref() {
+                let meets = edge
+                    .iter()
+                    .any(|edge_box| si.aabb_overlaps_any_span(*edge_box, tau_in));
+                if !meets {
+                    return Some(level);
+                }
+            } else {
+                return None;
             }
         }
         None
@@ -2290,7 +2603,7 @@ pub fn trace_operands(
                     geom.to,
                     other_surface,
                     other_data.inside(),
-                    other_data.project(),
+                    other_data.project_hinted(),
                     tau_in,
                 );
                 let spent = surface_evals() - before;
@@ -2304,7 +2617,7 @@ pub fn trace_operands(
                 geom.to,
                 other_surface,
                 other_data.inside(),
-                other_data.project(),
+                other_data.project_hinted(),
                 tau_in,
             );
             Some((roots, rejected))
@@ -2828,7 +3141,8 @@ pub fn trace_operands(
                     left_data.inside(),
                     right_data.inside(),
                 );
-                march_intersection(
+                let march_cfg = march_step_config(left_surface, right_surface);
+                march_intersection_with(
                     left_surface,
                     right_surface,
                     (start.uv_left, start.uv_right),
@@ -2837,6 +3151,7 @@ pub fn trace_operands(
                     right_data.inside(),
                     |_| false,
                     tau_in,
+                    march_cfg,
                 )
             }))
         });
@@ -3056,7 +3371,8 @@ pub fn trace_operands(
                         left_data.inside(),
                         right_data.inside(),
                     );
-                    march_intersection(
+                    let march_cfg = march_step_config(left_surface, right_surface);
+                    march_intersection_with(
                         left_surface,
                         right_surface,
                         (start.uv_left, start.uv_right),
@@ -3065,6 +3381,7 @@ pub fn trace_operands(
                         right_data.inside(),
                         |_| false,
                         tau_in,
+                        march_cfg,
                     )
                 }
             };

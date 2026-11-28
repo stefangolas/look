@@ -27,10 +27,89 @@ use truck_geometry::prelude::{ParametricSurface, ParametricSurface3D};
 pub const H_INIT: f64 = 0.05;
 /// The predictor-step floor: below this a failed Newton stops `StepFloor`.
 pub const H_MIN: f64 = 1.0e-6;
-/// The predictor-step cap.
+/// The legacy fixed predictor-step cap (also the lower bound of adaptive `h_max`).
 pub const H_MAX: f64 = 0.5;
+/// Upper cap on adaptive predictor step length (model units).
+pub const ADAPTIVE_H_MAX_CAP: f64 = 50.0;
+/// Maximum fraction of a surface's UV span crossed in a single adaptive step
+/// (matches OCCT `IntWalk_PWalking` `MaxStep = 0.05`).
+pub const MAX_UV_STEP: f64 = 0.05;
+/// Default chordal sagitta bound (model units, 10 um — 10x tighter than
+/// `tau_in = 0.1 mm`) controlling adaptive step refinement (OCCT `Fleche`).
+pub const DEFAULT_SAG_TOL: f64 = 1.0e-2;
 /// The largest turn angle (radians) accepted on one step before halving.
 pub const TURN_MAX: f64 = 0.5;
+
+/// Step-size control for [`march_intersection_with`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarchStepConfig {
+    /// Initial step size (model units).
+    pub h_init: f64,
+    /// Maximum step size (model units).
+    pub h_max: f64,
+    /// Optional chordal sagitta + chart-linearity bound (model units).
+    /// `None` uses the legacy fixed-cap stepping (`H_MAX = 0.5`).
+    pub sag_tol: Option<f64>,
+    /// Parametric `(u_span, v_span)` of the primary surface.
+    pub left_uv_span: [f64; 2],
+    /// Parametric `(u_span, v_span)` of the partner surface.
+    pub right_uv_span: [f64; 2],
+}
+
+impl MarchStepConfig {
+    /// Legacy fixed-step configuration (`H_INIT = 0.05`, `H_MAX = 0.5`, no sagitta cap).
+    pub const fn legacy() -> Self {
+        Self {
+            h_init: H_INIT,
+            h_max: H_MAX,
+            sag_tol: None,
+            left_uv_span: [1.0, 1.0],
+            right_uv_span: [1.0, 1.0],
+        }
+    }
+
+    /// OCCT-equivalent domain-relative cap (`0.05` of smaller face diagonal and
+    /// `0.05` of each surface UV span) paired with a chordal sagitta bound
+    /// (`DEFAULT_SAG_TOL = 0.01 mm`, override via `LOOK_MARCH_SAG_TOL`; disable
+    /// via `LOOK_NO_ADAPTIVE_MARCH=1`).
+    pub fn adaptive(
+        left_diag: f64,
+        right_diag: f64,
+        left_uv_span: [f64; 2],
+        right_uv_span: [f64; 2],
+    ) -> Self {
+        if crate::boolean::diag::on("LOOK_NO_ADAPTIVE_MARCH") {
+            return Self::legacy();
+        }
+        static SAG_OVERRIDE: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+        let sag_tol = (*SAG_OVERRIDE.get_or_init(|| {
+            std::env::var("LOOK_MARCH_SAG_TOL")
+                .ok()
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0)
+        }))
+        .unwrap_or(DEFAULT_SAG_TOL);
+        let pair_diag = if left_diag.is_finite() && right_diag.is_finite() {
+            left_diag.min(right_diag)
+        } else {
+            0.0
+        };
+        let h_max = (MAX_UV_STEP * pair_diag).clamp(H_MAX, ADAPTIVE_H_MAX_CAP);
+        Self {
+            h_init: H_INIT,
+            h_max,
+            sag_tol: Some(sag_tol),
+            left_uv_span: [
+                left_uv_span[0].abs().max(1.0e-12),
+                left_uv_span[1].abs().max(1.0e-12),
+            ],
+            right_uv_span: [
+                right_uv_span[0].abs().max(1.0e-12),
+                right_uv_span[1].abs().max(1.0e-12),
+            ],
+        }
+    }
+}
 /// The `|n0 × n1|` bound below which the contact is tangential (`Singular`).
 pub const SINGULAR_SIN: f64 = 1.0e-6;
 /// The Newton trials of one corrector call.
@@ -129,6 +208,19 @@ impl MarchOutcome {
 fn distance(left: Point3, right: Point3) -> f64 {
     let d = left - right;
     (d.x * d.x + d.y * d.y + d.z * d.z).sqrt()
+}
+
+/// Model-space distance from `point` to the closed segment `a -> b`.
+fn point_segment_distance(point: Point3, a: Point3, b: Point3) -> f64 {
+    let ab = b - a;
+    let len2 = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
+    if !(len2 > 0.0) {
+        return distance(point, a);
+    }
+    let ap = point - a;
+    let t = ((ap.x * ab.x + ap.y * ab.y + ap.z * ab.z) / len2).clamp(0.0, 1.0);
+    let foot = a + ab * t;
+    distance(point, foot)
 }
 
 /// Wraps a parameter point through a periodic surface range.
@@ -382,6 +474,7 @@ fn clip_step<S0, S1>(
     left: &S0,
     right: &S1,
     previous_uv: ([f64; 2], [f64; 2]),
+    crossed_uv: ([f64; 2], [f64; 2]),
     previous_point: Point3,
     crossed_point: Point3,
     direction: Vector3,
@@ -397,14 +490,15 @@ where
     let mut lo = 0.0_f64;
     let mut hi = 1.0_f64;
     let mut best: Option<(Vector4, f64)> = None;
+    let lerp = |a: f64, b: f64, t: f64| a + t * (b - a);
     for _ in 0..BOUNDARY_BISECTIONS {
         let middle = 0.5 * (lo + hi);
         let predicted = previous_point + chord * middle;
         let hint = Vector4::new(
-            previous_uv.0[0],
-            previous_uv.0[1],
-            previous_uv.1[0],
-            previous_uv.1[1],
+            lerp(previous_uv.0[0], crossed_uv.0[0], middle),
+            lerp(previous_uv.0[1], crossed_uv.0[1], middle),
+            lerp(previous_uv.1[0], crossed_uv.1[0], middle),
+            lerp(previous_uv.1[1], crossed_uv.1[1], middle),
         );
         let Some((solution, residual)) = corrector(left, right, hint, predicted, direction) else {
             hi = middle;
@@ -560,6 +654,37 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
+    march_intersection_with(
+        left,
+        right,
+        start,
+        direction,
+        inside_left,
+        inside_right,
+        met_arc,
+        tau_in,
+        MarchStepConfig::legacy(),
+    )
+}
+
+/// Walks the exact intersection of two surfaces with explicit step-size and
+/// sagitta control ([`MarchStepConfig`]).
+#[allow(clippy::too_many_arguments)]
+pub fn march_intersection_with<S0, S1>(
+    left: &S0,
+    right: &S1,
+    start: ([f64; 2], [f64; 2]),
+    direction: Vector3,
+    inside_left: impl Fn([f64; 2]) -> bool,
+    inside_right: impl Fn([f64; 2]) -> bool,
+    met_arc: impl Fn(Point3) -> bool,
+    tau_in: f64,
+    config: MarchStepConfig,
+) -> MarchOutcome
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
     let start_uv0 = wrap_periodic(left, start.0);
     let start_uv1 = wrap_periodic(right, start.1);
     let start_point0 = left.subs(start_uv0[0], start_uv0[1]);
@@ -630,7 +755,9 @@ where
     let mut eta = start_residual;
     let mut steps = 0usize;
     let mut length = 0.0_f64;
-    let mut step = H_INIT;
+    let mut step = config.h_init;
+    let h_max = config.h_max.max(H_MIN);
+    let mut left_start_ball = false;
     let stop;
 
     loop {
@@ -720,8 +847,41 @@ where
             step *= 0.5;
             continue;
         }
+        let step_len = distance(point, next_point);
+        let mut measured_sag: Option<f64> = None;
+        if let Some(sag_tol) = config.sag_tol {
+            if step > H_MAX {
+                let du0 = (next_uv0[0] - uv0[0]).abs();
+                let dv0 = (next_uv0[1] - uv0[1]).abs();
+                let du1 = (next_uv1[0] - uv1[0]).abs();
+                let dv1 = (next_uv1[1] - uv1[1]).abs();
+                let uv_too_big = du0 > MAX_UV_STEP * config.left_uv_span[0]
+                    || dv0 > MAX_UV_STEP * config.left_uv_span[1]
+                    || du1 > MAX_UV_STEP * config.right_uv_span[0]
+                    || dv1 > MAX_UV_STEP * config.right_uv_span[1];
+                if uv_too_big {
+                    step = (step * 0.5).max(H_MAX);
+                    continue;
+                }
+            }
+            if step > H_MIN {
+                let sag_arc = 0.5 * step_len * (0.25 * turn).tan();
+                let mid_uv0 = [0.5 * (uv0[0] + next_uv0[0]), 0.5 * (uv0[1] + next_uv0[1])];
+                let mid_uv1 = [0.5 * (uv1[0] + next_uv1[0]), 0.5 * (uv1[1] + next_uv1[1])];
+                let perp0 =
+                    point_segment_distance(left.subs(mid_uv0[0], mid_uv0[1]), point, next_point);
+                let perp1 =
+                    point_segment_distance(right.subs(mid_uv1[0], mid_uv1[1]), point, next_point);
+                let sag = sag_arc.max(perp0).max(perp1);
+                if !sag.is_finite() || sag > sag_tol {
+                    step *= 0.5;
+                    continue;
+                }
+                measured_sag = Some(sag);
+            }
+        }
         steps += 1;
-        length += distance(point, next_point);
+        length += step_len;
         eta = eta.max(residual);
         points.push(MarchPoint {
             uv0: next_uv0,
@@ -742,6 +902,7 @@ where
                     left,
                     right,
                     (uv0, uv1),
+                    (next_uv0, next_uv1),
                     point,
                     next_point,
                     tangent,
@@ -753,6 +914,7 @@ where
                     left,
                     right,
                     (uv0, uv1),
+                    (next_uv0, next_uv1),
                     point,
                     next_point,
                     tangent,
@@ -777,6 +939,7 @@ where
                 left,
                 right,
                 (uv0, uv1),
+                (next_uv0, next_uv1),
                 point,
                 next_point,
                 tangent,
@@ -806,6 +969,7 @@ where
                 left,
                 right,
                 (uv0, uv1),
+                (next_uv0, next_uv1),
                 point,
                 next_point,
                 tangent,
@@ -827,7 +991,17 @@ where
             stop = MarchStop::MetArc;
             break;
         }
-        if steps > 1 && distance(next_point, start_model) <= tau_in {
+        let dist_start = distance(next_point, start_model);
+        if left_start_ball {
+            let closed_hit = dist_start <= tau_in
+                || point_segment_distance(start_model, point, next_point) <= tau_in;
+            if closed_hit {
+                stop = MarchStop::ClosedLoop;
+                break;
+            }
+        } else if steps > 1 && dist_start > 2.0 * tau_in {
+            left_start_ball = true;
+        } else if config.sag_tol.is_none() && steps > 1 && dist_start <= tau_in {
             stop = MarchStop::ClosedLoop;
             break;
         }
@@ -835,7 +1009,12 @@ where
         uv1 = next_uv1;
         point = next_point;
         tangent = next_tangent;
-        step = (step * 1.5).min(H_MAX);
+        step = match (config.sag_tol, measured_sag) {
+            (Some(sag_tol), Some(sag)) if sag <= 0.25 * sag_tol => (step * 1.8).min(h_max),
+            (Some(sag_tol), Some(sag)) if sag <= 0.5 * sag_tol => (step * 1.25).min(h_max),
+            (Some(_), Some(_)) => step.min(h_max),
+            _ => (step * 1.5).min(h_max),
+        };
     }
 
     MarchOutcome {
@@ -1152,5 +1331,110 @@ mod tests {
         );
         assert_eq!(outcome.stop, MarchStop::Singular);
         assert!(outcome.points.is_empty(), "no arc is fabricated");
+    }
+
+    #[test]
+    fn adaptive_march_reduces_steps_on_large_panel_while_honoring_sagitta() {
+        let radius = 500.0_f64;
+        let cyl = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
+            .expect("the large cylinder admits")
+            .value;
+        // Horizontal cut plane z = 0 over [-600, 600]^2 intersecting the cylinder
+        // along a 500 mm-radius circular arc over a 90-degree quarter (length ~785 mm).
+        let plane = Plane::new(
+            Point3::new(-600.0, -600.0, 0.0),
+            Point3::new(600.0, -600.0, 0.0),
+            Point3::new(-600.0, 600.0, 0.0),
+        );
+        let cyl_domain =
+            |uv: [f64; 2]| (0.0..=FRAC_PI_2).contains(&uv[0]) && (-100.0..=100.0).contains(&uv[1]);
+        let start_uv0 = [0.0, 0.0];
+        let start_uv1 = [1100.0 / 1200.0, 600.0 / 1200.0];
+        let dir = Vector3::new(0.0, 1.0, 0.0);
+
+        let legacy = march_intersection_with(
+            &cyl,
+            &plane,
+            (start_uv0, start_uv1),
+            dir,
+            cyl_domain,
+            unit_domain,
+            |_| false,
+            0.1,
+            MarchStepConfig::legacy(),
+        );
+        let sag_tol = 1.0e-2;
+        let adaptive = march_intersection_with(
+            &cyl,
+            &plane,
+            (start_uv0, start_uv1),
+            dir,
+            cyl_domain,
+            unit_domain,
+            |_| false,
+            0.1,
+            MarchStepConfig {
+                h_init: H_INIT,
+                h_max: 50.0,
+                sag_tol: Some(sag_tol),
+                left_uv_span: [FRAC_PI_2, 200.0],
+                right_uv_span: [1.0, 1.0],
+            },
+        );
+        assert_eq!(legacy.stop, MarchStop::LeftDomain);
+        assert_eq!(adaptive.stop, MarchStop::LeftDomain);
+        assert_on_both(&cyl, &plane, &adaptive);
+        assert!(
+            adaptive.points.len() * 8 < legacy.points.len(),
+            "expected >8x fewer points: adaptive={} vs legacy={}",
+            adaptive.points.len(),
+            legacy.points.len()
+        );
+        for pair in adaptive.points.windows(2) {
+            let p0 = cyl.subs(pair[0].uv0[0], pair[0].uv0[1]);
+            let p1 = cyl.subs(pair[1].uv0[0], pair[1].uv0[1]);
+            let mid_uv0 = [
+                0.5 * (pair[0].uv0[0] + pair[1].uv0[0]),
+                0.5 * (pair[0].uv0[1] + pair[1].uv0[1]),
+            ];
+            let sag = point_segment_distance(cyl.subs(mid_uv0[0], mid_uv0[1]), p0, p1);
+            assert!(
+                sag <= sag_tol * 1.01,
+                "segment sagitta {sag:.3e} exceeded {sag_tol:.3e}"
+            );
+        }
+    }
+
+    #[test]
+    fn adaptive_march_closes_loop_when_step_exceeds_tau_in() {
+        let radius = 200.0_f64;
+        let cyl = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
+            .expect("the cylinder admits")
+            .value;
+        let plane = Plane::new(
+            Point3::new(-300.0, -300.0, 0.0),
+            Point3::new(300.0, -300.0, 0.0),
+            Point3::new(-300.0, 300.0, 0.0),
+        );
+        let outcome = march_intersection_with(
+            &cyl,
+            &plane,
+            ([0.0, 0.0], [500.0 / 600.0, 300.0 / 600.0]),
+            Vector3::new(0.0, 1.0, 0.0),
+            |_| true,
+            unit_domain,
+            |_| false,
+            0.1,
+            MarchStepConfig {
+                h_init: H_INIT,
+                h_max: 50.0,
+                sag_tol: Some(1.0e-2),
+                left_uv_span: [2.0 * PI, 100.0],
+                right_uv_span: [1.0, 1.0],
+            },
+        );
+        assert_eq!(outcome.stop, MarchStop::ClosedLoop);
+        assert_on_both(&cyl, &plane, &outcome);
+        assert!(outcome.length > 2.0 * PI * radius * 0.95);
     }
 }

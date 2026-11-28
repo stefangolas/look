@@ -153,22 +153,21 @@ pub(super) fn drop_coincident_runs_with(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
     coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
 ) {
-    let mut cut = 0u64;
-    let mut hit_stamp: Vec<u32> = Vec::new();
-    let mut hit_count: Vec<u32> = Vec::new();
-    let mut candidates: Vec<usize> = Vec::new();
-    let mut shared: Vec<usize> = Vec::new();
-    let mut stamp: u32 = 0;
-    for arcs in out.values_mut() {
-        if arcs.len() < 2 {
-            continue;
+    let mut work_faces: Vec<((usize, u32), Vec<FaceArc>)> = Vec::new();
+    for (&key, arcs) in out.iter_mut() {
+        if arcs.len() >= 2 {
+            work_faces.push((key, std::mem::take(arcs)));
         }
-        // id -> the earlier kept arcs carrying it (each once). Processing
-        // remaining arcs from a LIFO work stack (`work`) and appending admitted
-        // arcs to `kept` preserves the exact traversal order of removing/inserting
-        // at `index` in O(1) without O(N) tail shifts.
-        let total = arcs.len();
-        let mut work: Vec<FaceArc> = std::mem::take(arcs);
+    }
+    let processed = super::contact::par_map(&work_faces, |(key, arcs_in)| {
+        let mut local_cut = 0u64;
+        let mut hit_stamp: Vec<u32> = Vec::new();
+        let mut hit_count: Vec<u32> = Vec::new();
+        let mut candidates: Vec<usize> = Vec::new();
+        let mut shared: Vec<usize> = Vec::new();
+        let mut stamp: u32 = 0;
+        let total = arcs_in.len();
+        let mut work: Vec<FaceArc> = arcs_in.clone();
         work.reverse();
         let mut kept: Vec<FaceArc> = Vec::with_capacity(total);
         let mut carriers: rustc_hash::FxHashMap<u64, Vec<usize>> = rustc_hash::FxHashMap::default();
@@ -202,6 +201,7 @@ pub(super) fn drop_coincident_runs_with(
             admit(&mut carriers, &mut first_pos_maps, &first, 0);
             kept.push(first);
         }
+        let run_merge_trace = crate::boolean::diag::on("LOOK_RUN_MERGE_TRACE");
         while let Some(b) = work.pop() {
             let kept_len = kept.len();
             let mut replaced: Option<Vec<FaceArc>> = None;
@@ -304,7 +304,7 @@ pub(super) fn drop_coincident_runs_with(
                     if to_b + 1 < b.ids.len() {
                         pieces.push(piece(to_b..=b.ids.len() - 1));
                     }
-                    if crate::boolean::diag::on("LOOK_RUN_MERGE_TRACE") {
+                    if run_merge_trace {
                         let gap = polyline_gap_uv(run_b, run_a).max(polyline_gap_uv(run_a, run_b));
                         eprintln!(
                             "RUNMERGE origin={:?} vs {:?} run {:#x}..{:#x} gap/chord={:e}",
@@ -336,7 +336,7 @@ pub(super) fn drop_coincident_runs_with(
                 }
             }
             if let Some(pieces) = replaced {
-                cut += 1;
+                local_cut += 1;
                 // Push pieces in reverse so the first piece is popped next.
                 for piece in pieces.into_iter().rev() {
                     work.push(piece);
@@ -346,7 +346,12 @@ pub(super) fn drop_coincident_runs_with(
             admit(&mut carriers, &mut first_pos_maps, &b, kept_len);
             kept.push(b);
         }
-        *arcs = kept;
+        (*key, kept, local_cut)
+    });
+    let mut cut = 0u64;
+    for (key, kept, local_cut) in processed {
+        cut += local_cut;
+        out.insert(key, kept);
     }
     super::witness::event_by("cover", "coincident_run_cut", cut); // @witness(cover.coincident_run_cut)
 }

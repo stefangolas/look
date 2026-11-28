@@ -1068,8 +1068,35 @@ pub fn lift_float_leaves(
         .iter()
         .map(|uv| patch.eval(uv[0], uv[1]).ok())
         .collect();
-    let edge_map = dcel_edge_map(&certificate.dcel);
     let boundary_index = RingIndex::new(&certificate.boundary);
+    lift_float_leaves_with_precomputed(
+        certificate,
+        face,
+        &patch,
+        &lifted_vertices,
+        &boundary_index,
+        certified_runs,
+        joined_runs,
+    )
+    .into_iter()
+    .map(|(cell, _, _)| cell)
+    .collect()
+}
+
+/// Lifts every bounded DCEL face using pre-evaluated 3D DCEL vertices and an
+/// existing [`RingIndex`], returning `(raw_cell, dcel_vertex_per_cell_vertex, face_seed_uv)`
+/// so `float_cover` avoids re-evaluating `patch.eval` and rebuilding coordinate maps.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lift_float_leaves_with_precomputed(
+    certificate: &FaceArrangementCertificate,
+    face: FaceRef,
+    patch: &crate::boolean::nary::FacePatchEval,
+    lifted_vertices: &[Option<[f64; 3]>],
+    boundary_index: &RingIndex<'_>,
+    certified_runs: &[usize],
+    joined_runs: &[usize],
+) -> Vec<(RegularLeaf, Vec<usize>, Point2)> {
+    let edge_map = dcel_edge_map(&certificate.dcel);
     let mut out = Vec::new();
     for (face_index, dcel_face) in certificate.dcel.faces.iter().enumerate() {
         if !dcel_face.bounded || dcel_face.cycle.len() < 3 {
@@ -1082,6 +1109,7 @@ pub fn lift_float_leaves(
         let total: usize = cycles.iter().map(|cycle| cycle.len()).sum();
         let mut vertices = Vec::with_capacity(total);
         let mut uvs = Vec::with_capacity(total);
+        let mut cell_dcel_vertices = Vec::with_capacity(total);
         let mut trim = Vec::with_capacity(total);
         let mut loop_ranges: Vec<std::ops::Range<usize>> = Vec::with_capacity(cycles.len());
         let mut valid = true;
@@ -1098,6 +1126,7 @@ pub fn lift_float_leaves(
                 };
                 vertices.push(point);
                 uvs.push(uv);
+                cell_dcel_vertices.push(vertex);
                 let Some(to) = cycle.get((position + 1) % cycle.len()).copied() else {
                     valid = false;
                     break;
@@ -1228,7 +1257,7 @@ pub fn lift_float_leaves(
             .iter()
             .map(|range| range.clone().collect())
             .collect();
-        let Some(chart) = clip_chart(&patch, dcel_face.seed, &vertices) else {
+        let Some(chart) = clip_chart(patch, dcel_face.seed, &vertices) else {
             // @allow(R2-silent-loss): a failed clip leaves the DCEL face to its typed float residual, not a silent production decision
             crate::boolean::witness::event("lift", "float_clip_failed"); // @witness(lift.float_clip_failed)
             if crate::boolean::diag::on("LOOK_UNPAIRED_TRACE") {
@@ -1293,7 +1322,7 @@ pub fn lift_float_leaves(
         };
         if let Some(cell) = cell {
             // @allow(R2-if-let-drop): a refused graded cell keeps its typed R2 refusal; no entity is lost from the production cover
-            out.push(cell.with_uvs(uvs));
+            out.push((cell.with_uvs(uvs), cell_dcel_vertices, dcel_face.seed));
         }
     }
     out
@@ -3267,7 +3296,8 @@ fn build_dcel_with(
     );
     let section = std::time::Instant::now();
     let vertices = canonical_points(&points);
-    let duplicates = duplicate_vertex_identities_in(arcs, &vertices);
+    let vertex_grid = VertexGrid2D::new(&vertices);
+    let duplicates = duplicate_vertex_identities_in(arcs, &vertices, &vertex_grid);
     crate::boolean::witness::event_by("dcel", "dup_vertex_ids", duplicates as u64); // @witness(dcel.dup_vertex_ids)
     DCEL_DUP_ID_TOTAL.fetch_add(duplicates, std::sync::atomic::Ordering::Relaxed);
     DCEL_STEP_NS[1].fetch_add(
@@ -3276,8 +3306,8 @@ fn build_dcel_with(
     );
     let section = std::time::Instant::now();
     let mut edges: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
-    let mut edge_slot: std::collections::HashMap<(usize, usize), usize> =
-        std::collections::HashMap::with_capacity(segments.len());
+    let mut edge_slot: rustc_hash::FxHashMap<(usize, usize), usize> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(segments.len(), Default::default());
     let mut index_margins = crate::boolean::witness::MarginRecord::default();
     let mut indices: Vec<usize> = Vec::new();
     for (index, segment) in segments.iter().enumerate() {
@@ -3286,7 +3316,7 @@ fn build_dcel_with(
         };
         indices.clear();
         for &(_, point) in list.iter() {
-            let Some(vertex) = vertex_index_in(&vertices, point, &mut index_margins) else {
+            let Some(vertex) = vertex_grid.find(&vertices, point, &mut index_margins) else {
                 continue;
             };
             if indices.last() != Some(&vertex) {
@@ -3500,66 +3530,179 @@ fn dart_angle(dart: Option<&HalfDart>, vertices: &[Point2]) -> f64 {
     (to[1] - from[1]).atan2(to[0] - from[0])
 }
 
+/// Exact 2-D cell key for spatial hashing at cell width `FAR_WINDOW`.
+/// Returns `None` if either coordinate is non-finite or would overflow `i64`.
+#[inline]
+fn far_grid_cell(point: Point2) -> Option<(i64, i64)> {
+    let fx = (point[0] / FAR_WINDOW).floor();
+    let fy = (point[1] / FAR_WINDOW).floor();
+    if !fx.is_finite() || !fy.is_finite() || fx.abs() > 4.0e18 || fy.abs() > 4.0e18 {
+        return None;
+    }
+    Some((fx as i64, fy as i64))
+}
+
+/// 2-D spatial hash index over canonical DCEL vertices (cell width `FAR_WINDOW`).
+/// Probing the 3x3 cell neighborhood visits every vertex within `FAR_WINDOW` in
+/// O(1) expected time even when thousands of vertices lie along a near-iso-`u` curve.
+struct VertexGrid2D {
+    cells: Option<rustc_hash::FxHashMap<(i64, i64), Vec<usize>>>,
+}
+
+impl VertexGrid2D {
+    fn new(vertices: &[Point2]) -> Self {
+        if vertices.len() <= 64 {
+            return Self { cells: None };
+        }
+        let mut cells: rustc_hash::FxHashMap<(i64, i64), Vec<usize>> =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(vertices.len(), Default::default());
+        for (idx, &v) in vertices.iter().enumerate() {
+            let Some(cell) = far_grid_cell(v) else {
+                return Self { cells: None };
+            };
+            cells.entry(cell).or_default().push(idx);
+        }
+        Self { cells: Some(cells) }
+    }
+
+    fn find(
+        &self,
+        vertices: &[Point2],
+        point: Point2,
+        margins: &mut crate::boolean::witness::MarginRecord,
+    ) -> Option<usize> {
+        let Some(cells) = &self.cells else {
+            return vertex_index_in(vertices, point, margins);
+        };
+        let Some((cx, cy)) = far_grid_cell(point) else {
+            return vertex_index_in(vertices, point, margins);
+        };
+        let mut checked = 0usize;
+        let mut best: Option<(usize, f64)> = None;
+        let tol2 = POINT_TOL * POINT_TOL;
+        for dx_c in -1..=1 {
+            for dy_c in -1..=1 {
+                let Some(bucket) = cells.get(&(cx + dx_c, cy + dy_c)) else {
+                    continue;
+                };
+                for &index in bucket {
+                    let candidate = vertices[index];
+                    let dx = candidate[0] - point[0];
+                    let dy = candidate[1] - point[1];
+                    if dx.abs() > FAR_WINDOW || dy.abs() > FAR_WINDOW {
+                        continue;
+                    }
+                    checked += 1;
+                    let distance = dx * dx + dy * dy;
+                    margins.record(distance.sqrt(), POINT_TOL); // @witness(dcel.vertex_index)
+                    if distance <= tol2 {
+                        match best {
+                            Some((best_index, best_distance))
+                                if best_distance < distance
+                                    || (best_distance == distance && best_index < index) => {}
+                            _ => best = Some((index, distance)),
+                        }
+                    }
+                }
+            }
+        }
+        margins.record_far((vertices.len().saturating_sub(checked)) as u64);
+        best.map(|(index, _)| index)
+    }
+}
+
 /// Deduplicates 2-D points within `POINT_TOL` in sorted `(u, v)` order using a
-/// sliding window on the already-sorted output (`out` is non-decreasing in `(u, v)`).
+/// 2-D spatial hash grid of width `FAR_WINDOW` for O(N) lookups even on
+/// near-constant-`u` curves.
 fn canonical_points(points: &[Point2]) -> Vec<Point2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|left, right| compare_points(*left, *right));
     let mut out: Vec<Point2> = Vec::with_capacity(sorted.len());
-    let mut start = 0usize;
     let mut chained = 0usize;
     let mut margins = crate::boolean::witness::MarginRecord::default();
+    let use_grid = sorted.len() > 64 && sorted.iter().all(|&p| far_grid_cell(p).is_some());
+    if use_grid {
+        let mut grid: rustc_hash::FxHashMap<(i64, i64), Vec<usize>> =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(sorted.len(), Default::default());
+        for point in sorted {
+            let (cx, cy) = match far_grid_cell(point) {
+                Some(c) => c,
+                None => continue,
+            };
+            let mut checked = 0usize;
+            let mut nearest: Option<(usize, f64)> = None;
+            let mut within = 0usize;
+            for dx_c in -1..=1 {
+                for dy_c in -1..=1 {
+                    let Some(bucket) = grid.get(&(cx + dx_c, cy + dy_c)) else {
+                        continue;
+                    };
+                    for &index in bucket {
+                        let vertex = out[index];
+                        let dx_abs = (vertex[0] - point[0]).abs();
+                        let dy_abs = (vertex[1] - point[1]).abs();
+                        if dx_abs > FAR_WINDOW || dy_abs > FAR_WINDOW {
+                            continue;
+                        }
+                        checked += 1;
+                        margins.record(dx_abs.max(dy_abs), POINT_TOL); // @witness(dcel.merge_margin)
+                        if close_points(vertex, point) {
+                            within += 1;
+                            let dx = vertex[0] - point[0];
+                            let dy = vertex[1] - point[1];
+                            let distance = dx * dx + dy * dy;
+                            match nearest {
+                                Some((best_idx, best))
+                                    if best < distance
+                                        || (best == distance && best_idx < index) => {}
+                                _ => nearest = Some((index, distance)),
+                            }
+                        }
+                    }
+                }
+            }
+            margins.record_far((out.len().saturating_sub(checked)) as u64);
+            if within >= 2 {
+                chained += 1;
+            }
+            if nearest.is_none() {
+                let idx = out.len();
+                out.push(point);
+                grid.entry((cx, cy)).or_default().push(idx);
+            }
+        }
+        crate::boolean::witness::margin_merge("dcel.merge_margin", &margins);
+        DCEL_CHAINED_TOTAL.fetch_add(chained, std::sync::atomic::Ordering::Relaxed);
+        return out;
+    }
+    let mut start = 0usize;
     for point in sorted {
         while start < out.len() && point[0] - out[start][0] > FAR_WINDOW {
             start += 1;
         }
         let mut far = start;
-        let mut skipped_far = 0usize;
         let mut nearest: Option<(usize, f64)> = None;
         let mut within = 0usize;
-        let mut check_range = |lo: usize, hi: usize| {
-            for (index, &vertex) in out[lo..hi].iter().enumerate() {
-                let index = lo + index;
-                let dy_abs = (vertex[1] - point[1]).abs();
-                if dy_abs > FAR_WINDOW {
-                    far += 1;
-                    continue;
-                }
-                margins.record((vertex[0] - point[0]).abs().max(dy_abs), POINT_TOL); // @witness(dcel.merge_margin)
-                if close_points(vertex, point) {
-                    within += 1;
-                    let dx = vertex[0] - point[0];
-                    let dy = vertex[1] - point[1];
-                    let distance = dx * dx + dy * dy;
-                    match nearest {
-                        Some((_, best)) if best <= distance => {}
-                        _ => nearest = Some((index, distance)),
-                    }
-                }
+        for (offset, &vertex) in out[start..].iter().enumerate() {
+            let index = start + offset;
+            let dy_abs = (vertex[1] - point[1]).abs();
+            if dy_abs > FAR_WINDOW {
+                far += 1;
+                continue;
             }
-        };
-        let end = out.len();
-        if end - start <= 32 {
-            check_range(start, end);
-        } else {
-            let v_lo = point[1] - FAR_WINDOW;
-            let v_hi = point[1] + FAR_WINDOW;
-            let mut run = start;
-            while run < end {
-                let run_u = out[run][0];
-                let run_end = run + out[run..end].partition_point(|v| v[0] == run_u);
-                if run_end - run <= 16 {
-                    check_range(run, run_end);
-                } else {
-                    let s_lo = run + out[run..run_end].partition_point(|v| v[1] < v_lo);
-                    let s_hi = s_lo + out[s_lo..run_end].partition_point(|v| v[1] <= v_hi);
-                    skipped_far += (s_lo - run) + (run_end - s_hi);
-                    check_range(s_lo, s_hi);
+            margins.record((vertex[0] - point[0]).abs().max(dy_abs), POINT_TOL); // @witness(dcel.merge_margin)
+            if close_points(vertex, point) {
+                within += 1;
+                let dx = vertex[0] - point[0];
+                let dy = vertex[1] - point[1];
+                let distance = dx * dx + dy * dy;
+                match nearest {
+                    Some((_, best)) if best <= distance => {}
+                    _ => nearest = Some((index, distance)),
                 }
-                run = run_end;
             }
         }
-        margins.record_far((far + skipped_far) as u64);
+        margins.record_far(far as u64);
         if within >= 2 {
             chained += 1;
         }
@@ -3575,9 +3718,13 @@ fn canonical_points(points: &[Point2]) -> Vec<Point2> {
 /// @rep(entity=DcelV, form=duplicate_identity_count, role=authoritative)
 /// Counts the identities that occur as more than one DCEL vertex. The count is
 /// read from the identities the arcs carry, never from uv proximity.
-fn duplicate_vertex_identities_in(arcs: &[ArcCertificate], vertices: &[Point2]) -> usize {
-    let mut first_vertex: std::collections::HashMap<u64, usize> =
-        std::collections::HashMap::with_capacity(vertices.len());
+fn duplicate_vertex_identities_in(
+    arcs: &[ArcCertificate],
+    vertices: &[Point2],
+    grid: &VertexGrid2D,
+) -> usize {
+    let mut first_vertex: rustc_hash::FxHashMap<u64, usize> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(vertices.len(), Default::default());
     let mut margins = crate::boolean::witness::MarginRecord::default();
     let mut duplicates = 0usize;
     for arc in arcs {
@@ -3585,7 +3732,7 @@ fn duplicate_vertex_identities_in(arcs: &[ArcCertificate], vertices: &[Point2]) 
             continue;
         }
         for (&identity, &point) in arc.ids.iter().zip(arc.vertices.iter()) {
-            if let Some(index) = vertex_index_in(vertices, point, &mut margins) {
+            if let Some(index) = grid.find(vertices, point, &mut margins) {
                 match first_vertex.entry(identity) {
                     std::collections::hash_map::Entry::Vacant(e) => {
                         e.insert(index);
