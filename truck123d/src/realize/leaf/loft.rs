@@ -1091,13 +1091,52 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Re
     let rims: Vec<Vec<(f64, f64)>> = (0..src.pts.len())
         .map(|i| rim_samples(src, i, o, e1, e2))
         .collect();
-    let crosses = |tri: &[usize; 3]| rim_cross && ear_diagonal_crosses_rim(tri, &rims);
-    let quality = |tri: &[usize; 3]| {
-        if crosses(tri) {
-            -1.0
-        } else {
-            chart(tri).map_or(-1.0, |net| chart_quality(&net, e1, e2))
+    let rim_boxes: Vec<(f64, f64, f64, f64)> = rims.iter().map(|r| polyline_bbox(r)).collect();
+    let m = src.pts.len();
+    let diag_cross_cache = std::cell::RefCell::new(vec![0u8; m * m]);
+    let diag_crosses = |i: usize, j: usize| -> bool {
+        if !rim_cross || (i + 1) % m == j || (j + 1) % m == i {
+            return false;
         }
+        let (lo, hi) = if i < j { (i, j) } else { (j, i) };
+        let key = lo * m + hi;
+        let cached = diag_cross_cache.borrow()[key];
+        if cached != 0 {
+            return cached == 1;
+        }
+        let hit = segment_crosses_any_rim(poly[lo], poly[hi], &rims, &rim_boxes);
+        diag_cross_cache.borrow_mut()[key] = if hit { 1 } else { 2 };
+        hit
+    };
+    let crosses = |tri: &[usize; 3]| {
+        rim_cross
+            && (diag_crosses(tri[0], tri[1])
+                || diag_crosses(tri[1], tri[2])
+                || diag_crosses(tri[2], tri[0]))
+    };
+    let quality = |tri: &[usize; 3]| -> f64 {
+        if crosses(tri) {
+            return -1.0;
+        }
+        // Fast exact path for interior triangles with no curved rim edge:
+        // the chart is affine `S(u, v) = a + u(b - a) + v(c - b)` with
+        // constant Jacobian, so its quality is a single 2D cross product.
+        let [a, b, c] = *tri;
+        let has_curve = cap_edge_is_curved(src, a, b)
+            || cap_edge_is_curved(src, b, c)
+            || cap_edge_is_curved(src, c, a);
+        if !has_curve {
+            let (pa, pb, pc) = (poly[a], poly[b], poly[c]);
+            let su = (pb.0 - pa.0, pb.1 - pa.1);
+            let sv = (pc.0 - pb.0, pc.1 - pb.1);
+            let jac = su.0 * sv.1 - su.1 * sv.0;
+            let lengths = (su.0 * su.0 + su.1 * su.1).sqrt() * (sv.0 * sv.0 + sv.1 * sv.1).sqrt();
+            if !(jac.is_finite() && jac.abs() > 0.0 && lengths > 0.0) {
+                return -1.0;
+            }
+            return jac.abs() / lengths;
+        }
+        chart(tri).map_or(-1.0, |net| chart_quality(&net, o, e1, e2))
     };
     let mut tris = earclip_balanced(&poly)?;
     // A ruled cap chart can fold, or come within a fraction of a degree of
@@ -1109,7 +1148,9 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Re
     if std::env::var_os("LOOK_NO_CAP_FOLD_RECLIP").is_none() {
         let worst = tris.iter().map(&quality).fold(f64::INFINITY, f64::min);
         if worst < CAP_CHART_MIN_SINE {
-            let mut reclipped = maximin_earclip(&poly, &quality);
+            let mut memo: HashMap<[usize; 3], f64> = HashMap::new();
+            let mut q_memo = |t: &[usize; 3]| *memo.entry(*t).or_insert_with(|| quality(t));
+            let mut reclipped = maximin_earclip(&poly, &mut q_memo);
             // Every triangulation, not only ear-clip orders: the exact
             // maximin over all triangulations whose diagonals lie inside the
             // TRUE (curved) rim and cross no rim curve.
@@ -1117,20 +1158,21 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Re
             // and for rings of at most 64 points (O(n^3) chart evaluations;
             // g6_mixed_loft_nets went 4 s -> 36 s with it unconditional).
             let ear_worst = reclipped.as_ref().map_or(f64::NEG_INFINITY, |t| {
-                t.iter().map(&quality).fold(f64::INFINITY, f64::min)
+                t.iter().map(&mut q_memo).fold(f64::INFINITY, f64::min)
             });
             if rim_cross && ear_worst <= 0.0 && poly.len() <= 64 {
-                if let Some(dp) = maximin_triangulation(&poly, &rims, &quality) {
-                    let q =
-                        |t: &Vec<[usize; 3]>| t.iter().map(&quality).fold(f64::INFINITY, f64::min);
-                    if reclipped.as_ref().is_none_or(|r| q(&dp) > q(r)) {
+                if let Some(dp) =
+                    maximin_triangulation(&poly, &rims, &rim_boxes, &diag_crosses, &mut q_memo)
+                {
+                    let dp_worst = dp.iter().map(&mut q_memo).fold(f64::INFINITY, f64::min);
+                    if reclipped.is_none() || dp_worst > ear_worst {
                         reclipped = Some(dp);
                     }
                 }
             }
             let better = reclipped
                 .as_ref()
-                .map(|t| t.iter().map(&quality).fold(f64::INFINITY, f64::min));
+                .map(|t| t.iter().map(&mut q_memo).fold(f64::INFINITY, f64::min));
             if std::env::var_os("LOOK_CAP_FOLD_TRACE").is_some() {
                 eprintln!(
                     "CAPFOLD ring_pts={} worst={worst:e} reclipped_worst={better:?}",
@@ -1211,6 +1253,38 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Re
     Ok(())
 }
 
+/// Whether the cap ring segment between `b` and `c` is a non-linear authored curve.
+#[inline]
+fn cap_edge_is_curved(src: &Ring, b: usize, c: usize) -> bool {
+    let m = src.pts.len();
+    let seg = if (b + 1) % m == c {
+        src.segments.get(b)
+    } else if (c + 1) % m == b {
+        src.segments.get(c)
+    } else {
+        None
+    };
+    matches!(seg, Some(SegmentNet::Curve(curve)) if curve.degree() >= 2)
+}
+
+/// 2D bounding box `(x_min, y_min, x_max, y_max)` of a polyline.
+#[inline]
+fn polyline_bbox(pts: &[(f64, f64)]) -> (f64, f64, f64, f64) {
+    let (mut x0, mut y0, mut x1, mut y1) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for &(x, y) in pts {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    (x0, y0, x1, y1)
+}
+
 /// The rim segment `i -> i + 1` of a cap ring as a 2-D polyline in the cap
 /// frame: its exact rational span sampled at 48 parameter steps (the chord for
 /// a straight or missing net).
@@ -1230,25 +1304,31 @@ fn rim_samples(src: &Ring, i: usize, o: P3, e1: P3, e2: P3) -> Vec<(f64, f64)> {
     const N: usize = 48;
     let mut out = Vec::with_capacity(N + 1);
     out.push(to2(a));
+    // Project homogeneous controls into 2D once and reuse a single scratch buffer.
+    let h0: Vec<[f64; 3]> = curve
+        .controls
+        .iter()
+        .zip(&curve.weights)
+        .map(|(p, &w)| {
+            let (u, v) = to2(*p);
+            [u * w, v * w, w]
+        })
+        .collect();
+    let mut h = vec![[0.0_f64; 3]; h0.len()];
     for k in 1..N {
         let s = k as f64 / N as f64;
-        // de Casteljau on the homogeneous controls
-        let mut h: Vec<[f64; 4]> = curve
-            .controls
-            .iter()
-            .zip(&curve.weights)
-            .map(|(p, w)| [p[0] * w, p[1] * w, p[2] * w, *w])
-            .collect();
+        let t = 1.0 - s;
+        h.copy_from_slice(&h0);
         for level in (1..h.len()).rev() {
             for j in 0..level {
-                for axis in 0..4 {
-                    h[j][axis] = (1.0 - s) * h[j][axis] + s * h[j + 1][axis];
-                }
+                h[j][0] = t * h[j][0] + s * h[j + 1][0];
+                h[j][1] = t * h[j][1] + s * h[j + 1][1];
+                h[j][2] = t * h[j][2] + s * h[j + 1][2];
             }
         }
-        let w = h[0][3];
+        let w = h[0][2];
         if w.is_finite() && w != 0.0 {
-            out.push(to2([h[0][0] / w, h[0][1] / w, h[0][2] / w]));
+            out.push((h[0][0] / w, h[0][1] / w));
         }
     }
     out.push(to2(b));
@@ -1257,14 +1337,13 @@ fn rim_samples(src: &Ring, i: usize, o: P3, e1: P3, e2: P3) -> Vec<(f64, f64)> {
 
 /// The triangulation of the cap polygon (rim vertices only) that maximizes
 /// the worst ear quality, over ALL triangulations (interval dynamic
-/// programming, O(n^3) quality calls, memoized). A diagonal is admissible
-/// when it crosses no rim curve and its midpoint lies inside the true
-/// (sampled) rim. Triangles are CCW in the cap frame, as earclip returns.
-/// `None` when no admissible triangulation exists.
+/// programming, O(n^3) quality calls, memoized + branch-and-bound pruned).
 fn maximin_triangulation(
     poly: &[(f64, f64)],
     rims: &[Vec<(f64, f64)>],
-    quality: impl Fn(&[usize; 3]) -> f64,
+    rim_boxes: &[(f64, f64, f64, f64)],
+    diag_crosses: &dyn Fn(usize, usize) -> bool,
+    q3: &mut dyn FnMut(&[usize; 3]) -> f64,
 ) -> Option<Vec<[usize; 3]>> {
     let n = poly.len();
     if n < 3 || rims.len() != n {
@@ -1282,18 +1361,20 @@ fn maximin_triangulation(
     } else {
         (0..n).collect()
     };
-    let ring: Vec<(f64, f64)> = rims
-        .iter()
-        .flat_map(|r| r[..r.len() - 1].iter().copied())
-        .collect();
     let inside_ring = |p: (f64, f64)| {
         let mut inside = false;
-        for i in 0..ring.len() {
-            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-            if (a.1 > p.1) != (b.1 > p.1) {
-                let x = a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0);
-                if p.0 < x {
-                    inside = !inside;
+        for (rim, &(x0, y0, x1, y1)) in rims.iter().zip(rim_boxes.iter()) {
+            if p.1 < y0 || p.1 > y1 || p.0 >= x1 {
+                continue;
+            }
+            let _ = x0;
+            for w in rim.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                if (a.1 > p.1) != (b.1 > p.1) {
+                    let x = a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0);
+                    if p.0 < x {
+                        inside = !inside;
+                    }
                 }
             }
         }
@@ -1310,14 +1391,12 @@ fn maximin_triangulation(
             let ok = adjacent(i, j) || {
                 let (p, q) = (poly[i], poly[j]);
                 let mid = (0.5 * (p.0 + q.0), 0.5 * (p.1 + q.1));
-                inside_ring(mid) && !ear_diagonal_crosses_rim(&[i, j, j], rims)
+                inside_ring(mid) && !diag_crosses(i, j)
             };
             diag_ok[a][b] = ok;
             diag_ok[b][a] = ok;
         }
     }
-    let mut memo: HashMap<[usize; 3], f64> = HashMap::new();
-    let mut q3 = |t: [usize; 3]| *memo.entry(t).or_insert_with(|| quality(&t));
     // best[a][b]: best worst-quality of triangulating the sub-polygon a..b
     let mut best = vec![vec![f64::NEG_INFINITY; n]; n];
     let mut choice = vec![vec![usize::MAX; n]; n];
@@ -1334,15 +1413,15 @@ fn maximin_triangulation(
                 if !diag_ok[a][k] || !diag_ok[k][b] {
                     continue;
                 }
+                let sub = best[a][k].min(best[k][b]);
+                if sub <= best[a][b] {
+                    continue;
+                }
                 let (pa, pk, pb) = (poly[idx[a]], poly[idx[k]], poly[idx[b]]);
                 if orient(pa, pk, pb) <= 0.0 {
                     continue;
                 }
-                let sub = best[a][k].min(best[k][b]);
-                if sub == f64::NEG_INFINITY {
-                    continue;
-                }
-                let value = sub.min(q3([idx[a], idx[k], idx[b]]));
+                let value = sub.min(q3(&[idx[a], idx[k], idx[b]]));
                 if value > best[a][b] {
                     best[a][b] = value;
                     choice[a][b] = k;
@@ -1370,34 +1449,38 @@ fn maximin_triangulation(
     Some(out)
 }
 
-/// Whether a straight diagonal of the ear `tri` (a side that is not a rim
-/// segment) properly crosses any rim polyline. Touching at a shared rim
-/// vertex is not a crossing (strict orientation tests).
-fn ear_diagonal_crosses_rim(tri: &[usize; 3], rims: &[Vec<(f64, f64)>]) -> bool {
-    let m = rims.len();
+/// Whether the straight segment `p -> q` properly crosses any rim polyline,
+/// using per-rim 2D AABB rejection.
+fn segment_crosses_any_rim(
+    p: (f64, f64),
+    q: (f64, f64),
+    rims: &[Vec<(f64, f64)>],
+    rim_boxes: &[(f64, f64, f64, f64)],
+) -> bool {
+    let sx0 = p.0.min(q.0);
+    let sy0 = p.1.min(q.1);
+    let sx1 = p.0.max(q.0);
+    let sy1 = p.1.max(q.1);
     let orient = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
         (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
     };
-    let proper = |p: (f64, f64), q: (f64, f64), r: (f64, f64), s: (f64, f64)| {
-        let (d1, d2) = (orient(p, q, r), orient(p, q, s));
-        let (d3, d4) = (orient(r, s, p), orient(r, s, q));
-        ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
-            && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
-    };
-    (0..3).any(|k| {
-        let (i, j) = (tri[k], tri[(k + 1) % 3]);
-        if (i + 1) % m == j || (j + 1) % m == i {
-            return false; // a rim side, not a diagonal
-        }
-        let (Some(p), Some(q)) = (
-            rims.get(i).and_then(|r| r.first()),
-            rims.get(j).and_then(|r| r.first()),
-        ) else {
+    let proper = |a: (f64, f64), b: (f64, f64), r: (f64, f64), s: (f64, f64)| {
+        let (d1, d2) = (orient(a, b, r), orient(a, b, s));
+        if !((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) {
             return false;
-        };
-        rims.iter()
-            .any(|rim| rim.windows(2).any(|w| proper(*p, *q, w[0], w[1])))
-    })
+        }
+        let (d3, d4) = (orient(r, s, a), orient(r, s, b));
+        (d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)
+    };
+    for (rim, &(rx0, ry0, rx1, ry1)) in rims.iter().zip(rim_boxes.iter()) {
+        if sx1 < rx0 || rx1 < sx0 || sy1 < ry0 || ry1 < sy0 {
+            continue;
+        }
+        if rim.windows(2).any(|w| proper(p, q, w[0], w[1])) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The exact planar chart of one cap ear (as `cap` builds it).
@@ -1417,57 +1500,160 @@ fn cap_triangle_chart(src: &Ring, tri: &[usize; 3]) -> Option<RationalNet> {
     )
 }
 
+/// Evaluates Bernstein basis `B_i^d(t)` and first derivatives `dB_i^d(t)` into
+/// stack slices of length `d + 1` (for `d <= 15`).
+#[inline]
+fn bernstein_and_deriv(d: usize, t: f64, b: &mut [f64; 16], db: &mut [f64; 16]) {
+    let s = 1.0 - t;
+    b[0] = 1.0;
+    if d == 0 {
+        db[0] = 0.0;
+        return;
+    }
+    // Build degree d-1 basis first, then compute both degree-d basis and derivatives.
+    for k in 1..d {
+        let mut prev = 0.0;
+        for i in 0..k {
+            let cur = b[i];
+            b[i] = prev + s * cur;
+            prev = t * cur;
+        }
+        b[k] = prev;
+    }
+    let df = d as f64;
+    db[0] = -df * b[0];
+    for i in 1..d {
+        db[i] = df * (b[i - 1] - b[i]);
+    }
+    db[d] = df * b[d - 1];
+    let mut prev = 0.0;
+    for i in 0..d {
+        let cur = b[i];
+        b[i] = prev + s * cur;
+        prev = t * cur;
+    }
+    b[d] = prev;
+}
+
+/// Static sample lattice for `chart_quality` (126 `(u, v)` points inside `u >= v`).
+fn cap_quality_uv_samples() -> &'static [(f64, f64)] {
+    static SAMPLES: std::sync::OnceLock<Vec<(f64, f64)>> = std::sync::OnceLock::new();
+    SAMPLES.get_or_init(|| {
+        const N: usize = 10;
+        let mut uv = Vec::with_capacity(130);
+        for i in 1..N {
+            let u = i as f64 / N as f64;
+            for j in 0..i {
+                uv.push((u, (j as f64 + 0.5) / N as f64 * u));
+            }
+            for f in [0.0, 1.0e-3, 1.0e-2] {
+                uv.push((u, f * u));
+                uv.push((u, (1.0 - f) * u));
+            }
+        }
+        for j in 1..N {
+            let v = j as f64 / N as f64;
+            for f in [0.0, 1.0e-3, 1.0e-2] {
+                uv.push((1.0 - f * (1.0 - v), v));
+            }
+        }
+        uv
+    })
+}
+
 /// Whether a cap chart's Jacobian changes sign over its UV triangle
-/// `u >= v` (sampled on an 11 x 11 lattice inside the triangle; the plane's
-/// in-plane frame `e1, e2` measures the oriented area element).
-fn chart_quality(net: &RationalNet, e1: P3, e2: P3) -> f64 {
-    use truck_geometry::prelude::*;
+/// `u >= v` (evaluated directly on the 2D-projected single-span rational
+/// Bezier net with zero heap allocation; falls back to `NurbsSurface` only
+/// for multi-span or degree > 15 nets).
+fn chart_quality(net: &RationalNet, o: P3, e1: P3, e2: P3) -> f64 {
     let (du, dv) = net.degrees();
-    let (ku, kv) = (net.knots_u().to_vec(), net.knots_v().to_vec());
+    let (ku, kv) = (net.knots_u(), net.knots_v());
     let (nu, nv) = (ku.len() - du - 1, kv.len() - dv - 1);
     let (points, weights) = (net.points(), net.weights());
     if points.len() != nu * nv {
         return f64::INFINITY;
     }
-    let control: Vec<Vec<Vector4>> = (0..nu)
-        .map(|i| {
-            (0..nv)
-                .map(|j| {
-                    let (p, w) = (points[i + nu * j], weights[i + nu * j]);
-                    Vector4::new(p[0] * w, p[1] * w, p[2] * w, w)
-                })
-                .collect()
-        })
-        .collect();
-    let surface = NurbsSurface::new(BSplineSurface::new(
-        (KnotVec::from(ku), KnotVec::from(kv)),
-        control,
-    ));
-    let (mut pos, mut neg) = (false, false);
-    let mut scale = 0.0f64;
-    let mut samples = Vec::new();
-    const N: usize = 10;
-    // The lattice plus rows hugging the three edges (a fold can sit within
-    // 1e-2 of the `a -> b` edge: chassis cap 6:74 at v = 0.0045).
-    let mut uv: Vec<(f64, f64)> = Vec::new();
-    for i in 1..N {
-        let u = i as f64 / N as f64;
-        for j in 0..i {
-            uv.push((u, (j as f64 + 0.5) / N as f64 * u));
+    let uv_samples = cap_quality_uv_samples();
+    let single_span = nu == du + 1 && nv == dv + 1 && du < 16 && dv < 16 && nu * nv <= 128;
+    let mut scale = 0.0_f64;
+    let mut samples = [(0.0_f64, 0.0_f64); 160];
+    let n_samples = uv_samples.len();
+
+    if single_span {
+        // Project 3D homogeneous control points into 2D cap frame once: [u*w, v*w, w].
+        let mut h2d = [[0.0_f64; 3]; 128];
+        for j in 0..nv {
+            for i in 0..nu {
+                let idx = i + nu * j;
+                let p = sub(points[idx], o);
+                let w = weights[idx];
+                h2d[idx] = [dot(p, e1) * w, dot(p, e2) * w, w];
+            }
         }
-        for f in [0.0, 1.0e-3, 1.0e-2] {
-            uv.push((u, f * u));
-            uv.push((u, (1.0 - f) * u));
+        let mut bu = [0.0_f64; 16];
+        let mut dbu = [0.0_f64; 16];
+        let mut bv = [0.0_f64; 16];
+        let mut dbv = [0.0_f64; 16];
+        for (s_idx, &(u, v)) in uv_samples.iter().enumerate() {
+            bernstein_and_deriv(du, u, &mut bu, &mut dbu);
+            bernstein_and_deriv(dv, v, &mut bv, &mut dbv);
+            let (mut h0, mut h1, mut hw) = (0.0, 0.0, 0.0);
+            let (mut hu0, mut hu1, mut huw) = (0.0, 0.0, 0.0);
+            let (mut hv0, mut hv1, mut hvw) = (0.0, 0.0, 0.0);
+            for j in 0..nv {
+                let bvj = bv[j];
+                let dbvj = dbv[j];
+                let (mut r0, mut r1, mut rw) = (0.0, 0.0, 0.0);
+                let (mut ru0, mut ru1, mut ruw) = (0.0, 0.0, 0.0);
+                let row = j * nu;
+                for i in 0..nu {
+                    let c = h2d[row + i];
+                    let bui = bu[i];
+                    let dbui = dbu[i];
+                    r0 += bui * c[0];
+                    r1 += bui * c[1];
+                    rw += bui * c[2];
+                    ru0 += dbui * c[0];
+                    ru1 += dbui * c[1];
+                    ruw += dbui * c[2];
+                }
+                h0 += bvj * r0;
+                h1 += bvj * r1;
+                hw += bvj * rw;
+                hu0 += bvj * ru0;
+                hu1 += bvj * ru1;
+                huw += bvj * ruw;
+                hv0 += dbvj * r0;
+                hv1 += dbvj * r1;
+                hvw += dbvj * rw;
+            }
+            let inv_w2 = 1.0 / (hw * hw);
+            let su0 = (hu0 * hw - h0 * huw) * inv_w2;
+            let su1 = (hu1 * hw - h1 * huw) * inv_w2;
+            let sv0 = (hv0 * hw - h0 * hvw) * inv_w2;
+            let sv1 = (hv1 * hw - h1 * hvw) * inv_w2;
+            let jac = su0 * sv1 - su1 * sv0;
+            let lengths = (su0 * su0 + su1 * su1).sqrt() * (sv0 * sv0 + sv1 * sv1).sqrt();
+            scale = scale.max(jac.abs());
+            samples[s_idx] = (jac, lengths);
         }
-    }
-    for j in 1..N {
-        let v = j as f64 / N as f64;
-        for f in [0.0, 1.0e-3, 1.0e-2] {
-            uv.push((1.0 - f * (1.0 - v), v));
-        }
-    }
-    for (u, v) in uv {
-        {
+    } else {
+        use truck_geometry::prelude::*;
+        let control: Vec<Vec<Vector4>> = (0..nu)
+            .map(|i| {
+                (0..nv)
+                    .map(|j| {
+                        let (p, w) = (points[i + nu * j], weights[i + nu * j]);
+                        Vector4::new(p[0] * w, p[1] * w, p[2] * w, w)
+                    })
+                    .collect()
+            })
+            .collect();
+        let surface = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::from(ku.to_vec()), KnotVec::from(kv.to_vec())),
+            control,
+        ));
+        for (s_idx, &(u, v)) in uv_samples.iter().enumerate() {
             let (su, sv) = (surface.uder(u, v), surface.vder(u, v));
             let su = [dot([su.x, su.y, su.z], e1), dot([su.x, su.y, su.z], e2)];
             let sv = [dot([sv.x, sv.y, sv.z], e1), dot([sv.x, sv.y, sv.z], e2)];
@@ -1475,11 +1661,13 @@ fn chart_quality(net: &RationalNet, e1: P3, e2: P3) -> f64 {
             let lengths =
                 (su[0] * su[0] + su[1] * su[1]).sqrt() * (sv[0] * sv[0] + sv[1] * sv[1]).sqrt();
             scale = scale.max(jac.abs());
-            samples.push((jac, lengths));
+            samples[s_idx] = (jac, lengths);
         }
     }
+
+    let (mut pos, mut neg) = (false, false);
     let mut min_sine = f64::INFINITY;
-    for (jac, lengths) in samples {
+    for &(jac, lengths) in &samples[..n_samples] {
         if jac > 1.0e-9 * scale {
             pos = true;
         } else if jac < -1.0e-9 * scale {
@@ -1489,9 +1677,6 @@ fn chart_quality(net: &RationalNet, e1: P3, e2: P3) -> f64 {
             min_sine = min_sine.min(jac.abs() / lengths);
         }
     }
-    // The chart's worst conditioning: the smallest |S_u x S_v| / |S_u||S_v|
-    // over the samples, negative when the Jacobian changes sign (a fold).
-    // Newton on a chart near 0 stalls (chassis cap 6:74: 1e-4 at the stall).
     if pos && neg {
         -1.0
     } else {
@@ -1509,7 +1694,7 @@ const CAP_CHART_MIN_SINE: f64 = 0.02;
 /// finds no admissible ear.
 fn maximin_earclip(
     poly: &[(f64, f64)],
-    quality: impl Fn(&[usize; 3]) -> f64,
+    quality: &mut dyn FnMut(&[usize; 3]) -> f64,
 ) -> Option<Vec<[usize; 3]>> {
     let n = poly.len();
     let area: f64 = (0..n)
