@@ -1108,3 +1108,9 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   authored edges. General conic lathes are opt-in while their Boolean
   parity is open. Latest-build checks and the serial release/OCCT
   comparison are tracked in [the handoff](../docs/KERNEL_LEVERS_1A_3_HANDOFF.md).
+- Lever #1a committed as `d9f120e3`. Its no-flag quick census constructed
+  all 55 rows, with zero invalid boundary edges and component counts,
+  face counts and faceted volumes matching the inherited quick results.
+  The m017 member now constructs on the committed code. The serial
+  release and OCCT measurements remain open, including mesh-quality
+  comparability and the OCCT drivetrain watchdog.

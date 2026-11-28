@@ -4,7 +4,8 @@
 
 The active worktree is `loop/slots/10/wt` on `session/cover-domain`. Lever #3
 is in `e94f0b455c4edc4279ac87db015578044caf1c51`, based on `7157bbaf`.
-It caches diagonal crossing checks and triangle quality, avoids constructing
+Lever #1a is in `d9f120e3`.
+The R1 optimization caches diagonal crossing checks and triangle quality, avoids constructing
 rational surfaces for affine interior cap triangles, and samples the curved
 cap charts with a projected Bernstein evaluator. Its commit message mixes
 quick and release profiles, so the quoted timing ratios are historical.
@@ -28,7 +29,12 @@ samples and vertex identities of consecutive authored edges. Each staged
 run still has to project onto the receiving carrier copies. A shared authored
 vertex supplies the join and ambiguous edge transitions supply no new join.
 The co-surface T-junction pass shares a host chart and retains its model-gap
-check before inserting a partner endpoint.
+check before inserting a partner endpoint. The coincident-run pass also
+uses same-support tags with its existing shared endpoint and bidirectional
+UV checks. An intermediate build restricted that pass to planar tags.
+The m017 A/B replay isolated 22 inherited run removals missing from that
+build. Their normalized UV gaps ranged from 0.000216 to 0.002119. That
+build retained the runs and refused R6 with `AssemblyNonManifold`.
 
 ## Recovered evidence
 
@@ -56,6 +62,15 @@ bad boundary edge uses.
 The inherited implementation constructed all 55 rows with
 `LOOK_NO_CONIC_LATHE=1`. The complete per-row table is `rows.csv`, with
 raw quick JSON in `quick/` and the separate drivetrain replay above.
+The committed implementation also constructed all 55 rows with all
+`LOOK_*` flags cleared apart from the thread controls. The raw result
+directory is `quick-resumed/`. Its face counts, component counts and
+faceted volumes exactly match the inherited quick result for every row.
+The independent edge-use check found zero invalid boundary edges,
+with every grouped member measured. The committed drivetrain quick
+replay took 341.74 seconds inside realization and 4.88 seconds indexing
+the output triangles. R1, R2, R3, R4 and R6 took 0.27, 17.72, 294.66,
+20.44 and 5.80 seconds respectively, with 0.07 seconds of fixture parsing.
 The harness distinguishes topology face counts from triangle counts,
 and reports construction, parsing, process wall time, and indexed
 boundary tessellation separately. A grouped row aggregates its member
@@ -79,6 +94,16 @@ cockpit surround, roll structure and pickups, which explains why its
 volume gives a different comparison. Hypercar body moved −0.326% from the LOOK
 baseline and is −2.196% against OCCT. Steering rack and hinge moved +1.064%
 and +0.775% from their LOOK baselines, closer to their OCCT references.
+
+The two rear wheelhouse liners account for roughly two-thirds of the
+body row's faceted-volume shift. In recorded body member 19 (rear left),
+the compact run reduces B-rep faces from 53 to 18. It measures
+10,570,155.68 mm³ faceted and 10,935,317.22 mm³ by a fully accounted
+surface survey. The faceted-carrier A/B run measures 10,875,220.48 mm³ by
+its surface survey. The matching OCCT liner is 10,968,560.98 mm³. The
+compact mesh is 3.63% below OCCT there, while the compact surface result
+is 0.30% below OCCT. The samples are in `fixture-check/body-m19-*.json`
+and `occt-body-liners.jsonl`.
 
 ## Geometry checks and remaining coverage
 
@@ -111,6 +136,39 @@ The LOOK sweep triangulates the assembled indexed boundary at its
 existing sample density. The sweep exposes no matched linear and angular
 deflection control. Record the measured timings and triangle counts
 alongside this mesh-quality difference before interpreting a speed ratio.
+
+## Serial release and OCCT measurements
+
+The first release build, called `release-inherited/` in the artifacts,
+includes the compact families and the timing harness. Its shapeops
+compilation began before the two additional incidence guards. Its
+single-threaded sweep constructed all 55 rows with zero invalid
+boundary edges. Face counts, component counts, faceted volumes and
+triangle counts match the committed quick run exactly on all 55 rows.
+The release rebuild of `d9f120e3` uses `release/`.
+
+| Row | LOOK release realization (s) | LOOK index tessellation (s) | LOOK mesh triangles | OCCT construction (s) | OCCT mesher (s) | OCCT mesh triangles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `f1/monocoque` | 0.216 | 0.023 | 10,690 | 105.427 | 24.990 | 89,472 |
+| `f1/drivetrain` | 130.667 | 2.853 | 279,102 | watchdog | — | — |
+| `f1/corner_fl` | 12.452 | 0.958 | 119,334 | 212.506 | 43.870 | 260,026 |
+| `hypercar/brakes` | 13.327 | 5.393 | 415,404 | pending | pending | pending |
+| `hypercar/suspension_front` | 2.040 | 0.298 | 215,406 | pending | pending | pending |
+| `hypercar/wheels` | 0.722 | 0.043 | 209,072 | 289.349 | 41.337 | 140,610 |
+
+LOOK realization includes its internal R7 and R8 observers. The indexed
+tessellation column measures generation of all output triangles after
+realization. OCCT's mesher column starts after its bounding box and
+deflection calculation. Raw files separate parsing or imports,
+mesh preparation, measurement, and entire process wall time.
+
+Archived and fresh machine conditions differ. For example, release
+drivetrain R3 was 23.36 seconds in the archive, 270.25 seconds in a fresh
+replay of the same baseline executable, and 107.30 seconds in the first
+compact release. R3 is the largest stage in all three runs. In the
+first compact release, hypercar body, brakes, corner_fl and F1 front
+suspension also spend most realization time in R3. The face reduction
+alone gives no timing conclusion.
 
 ## Reproduction
 
@@ -154,6 +212,14 @@ alongside successful samples.
   still lacked the new default-carrier binary marker. The clean fingerprint
   rebuild uses `quick-clean/` and checks the marker before running. Keep
   baseline and active build output directories separate on a future replay.
+- The clean build passed the new coaxial assembly regression and the
+  m022 and corner_fl m009 surface checks against the recorded OCCT values.
+  Its leaf suite matched the inherited result of 50 passed and five
+  known baseline failures. The m017 follow-up constructs with 327 faces,
+  two shells and zero invalid boundary edges. The committed integration
+  suite passed 10, failed the pre-change airbox assertion, and ignored
+  the sweep entry point. The independently surveyed conic and nested
+  assembly regressions passed on the committed code.
 - `cargo check --locked --all-targets` and
   `cargo test --locked --all-targets` passed. The formatting check also
   reports drift in the committed `loft.rs`, `observe/mesh.rs`, and
