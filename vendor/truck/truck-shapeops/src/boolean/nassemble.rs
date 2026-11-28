@@ -1103,14 +1103,43 @@ pub fn realized_to_leaf_solid(
         if loop_.len() != 4 && net.is_none() {
             return None;
         }
-        let carriers = if net.as_ref().is_some_and(|n| !is_planar_net(n)) {
+        let is_curved = net.as_ref().is_some_and(|n| !is_planar_net(n));
+        let carriers = if is_curved {
             vec![super::nary::CarrierClass::Spline; loop_.len()]
         } else {
             carriers
         };
-        faces_with_nets.push((loop_.to_vec(), carriers, net));
+        let outer_uv = if !face.outer_uv().is_empty() {
+            face.outer_uv().to_vec()
+        } else if is_curved && loop_.len() > 4 {
+            net.as_ref().map_or_else(Vec::new, |n| n.loop_uv().to_vec())
+        } else {
+            Vec::new()
+        };
+        let (carrier_id, span_uv_domain) = match (face.carrier_id(), face.span_uv_domain()) {
+            (Some(cid), Some(dom)) => (Some(cid), Some(dom)),
+            _ if is_curved => (
+                Some(super::nary::CarrierId(faces_with_nets.len() as u32)),
+                Some(super::nary::CarrierProjection::SpanUv {
+                    lo: [0.0, 0.0],
+                    hi: [1.0, 1.0],
+                }),
+            ),
+            _ => (None, None),
+        };
+        faces_with_nets.push(LeafFaceInput {
+            loop_: loop_.to_vec(),
+            carriers,
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net,
+            outer_uv,
+            hole_uvs: Vec::new(),
+            carrier_id,
+            span_uv_domain,
+        });
     }
-    let upgraded = LeafBoundary::from_parts_with_nets(vertices.to_vec(), faces_with_nets)?;
+    let upgraded = LeafBoundary::from_face_inputs(vertices.to_vec(), faces_with_nets)?;
     Some(LeafSolid::from_boundary(realized.witness(), upgraded))
 }
 
@@ -1928,7 +1957,13 @@ fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
 pub fn triangulate_leaf_face(vertices: &[[f64; 3]], face: &LeafFace) -> Vec<[usize; 3]> {
     let outer = face.outer_loop();
     let holes = face.holes();
-    let outer_uv = face.outer_uv();
+    let outer_uv: &[[f64; 2]] = if !face.outer_uv().is_empty() {
+        face.outer_uv()
+    } else if holes.is_empty() {
+        face.net().map_or(&[], |net| net.loop_uv())
+    } else {
+        &[]
+    };
     let hole_uvs = face.hole_uvs();
     if !outer_uv.is_empty()
         && outer_uv.len() == outer.len()

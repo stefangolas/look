@@ -3896,7 +3896,75 @@ pub fn trace_operands(
                 pair, gap_left, gap_right, a0, b0, a1, b1
             );
         }
-        if gap_left.max(gap_right) > tau_in {
+        let (mut left_pts, mut right_pts, mut chord_gap) =
+            (vec![a0, b0], vec![a1, b1], gap_left.max(gap_right));
+        if chord_gap > tau_in {
+            // A straight 3D segment lying on both surfaces (e.g. a cylinder
+            // generator tangent to a planar triangle chart whose bilinear UV
+            // map is non-affine) can have a large UV-midpoint bow even though
+            // the 3D line lies on both surfaces to machine precision. Subdivide
+            // the 3D chord and invert each sample onto both charts; accept only
+            // when every sample and every sub-segment UV midpoint stays within
+            // `tau_in` of the 3D line.
+            const SUB: usize = 8;
+            let project_line = |surf: &SharedSurface, u_start: [f64; 2], u_end: [f64; 2]| {
+                let mut pts = Vec::with_capacity(SUB + 1);
+                pts.push(u_start);
+                let mut max_gap = 0.0f64;
+                for k in 1..SUB {
+                    let t = k as f64 / SUB as f64;
+                    let target = point3([
+                        a.model[0] + t * (b.model[0] - a.model[0]),
+                        a.model[1] + t * (b.model[1] - a.model[1]),
+                        a.model[2] + t * (b.model[2] - a.model[2]),
+                    ]);
+                    let hint = [
+                        u_start[0] + t * (u_end[0] - u_start[0]),
+                        u_start[1] + t * (u_end[1] - u_start[1]),
+                    ];
+                    let (u, v) = surf
+                        .search_nearest_parameter(target, Some((hint[0], hint[1])), 20)
+                        .or_else(|| surf.search_nearest_parameter(target, None, 20))?;
+                    if !(-1.0e-6..=1.0 + 1.0e-6).contains(&u)
+                        || !(-1.0e-6..=1.0 + 1.0e-6).contains(&v)
+                    {
+                        return None;
+                    }
+                    let uv = [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)];
+                    let pt = surface_point(surf, uv)?;
+                    let g = distance(pt, target);
+                    if g > tau_in {
+                        return None;
+                    }
+                    max_gap = max_gap.max(g);
+                    pts.push(uv);
+                }
+                pts.push(u_end);
+                for k in 0..SUB {
+                    let t = (k as f64 + 0.5) / SUB as f64;
+                    let target = point3([
+                        a.model[0] + t * (b.model[0] - a.model[0]),
+                        a.model[1] + t * (b.model[1] - a.model[1]),
+                        a.model[2] + t * (b.model[2] - a.model[2]),
+                    ]);
+                    let pt = surface_point(surf, mid(pts[k], pts[k + 1]))?;
+                    let g = distance(pt, target);
+                    if g > tau_in {
+                        return None;
+                    }
+                    max_gap = max_gap.max(g);
+                }
+                Some((pts, max_gap))
+            };
+            if let (Some((lp, gl)), Some((rp, gr))) =
+                (project_line(left, a0, b0), project_line(right, a1, b1))
+            {
+                left_pts = lp;
+                right_pts = rp;
+                chord_gap = gl.max(gr);
+            }
+        }
+        if chord_gap > tau_in {
             crate::boolean::witness::event("trace", "chord_arc_refused"); // @witness(trace.chord_arc_refused)
             continue;
         }
@@ -3905,23 +3973,23 @@ pub fn trace_operands(
             .per_face
             .entry(pair.0)
             .or_default()
-            .push(vec![a0, b0]);
+            .push(left_pts.clone());
         outcome
             .per_face
             .entry(pair.1)
             .or_default()
-            .push(vec![a1, b1]);
+            .push(right_pts.clone());
         outcome.report.arcs += 1;
         outcome.arcs.push(TraceArc {
             pair: *pair,
-            left_points: vec![a0, b0],
-            right_points: vec![a1, b1],
+            left_points: left_pts,
+            right_points: right_pts,
             start: Some(a.id),
             end: Some(b.id),
             closed: false,
             unmatched: false,
             stop: "seed_chord",
-            eta: gap_left.max(gap_right),
+            eta: chord_gap,
         });
         // A face condemned only by the failed start of this pair is
         // re-admitted below when the chord covers that start.

@@ -47,6 +47,62 @@ impl SeedConformity {
 /// it never decides identity.
 pub(super) const SIDE_SNAP_TOL: f64 = 1.0e-9; // H-3: chart-side placement slack, far below any edge length
 
+/// A UV chord can cross several subdivisions of one boundary side. Require
+/// coverage along the chord so endpoints on separate sides cannot hide an
+/// interior crossing.
+fn covered_by_uv_edges(a: [f64; 2], b: [f64; 2], edges: &[([f64; 2], [f64; 2])]) -> bool {
+    const GAP: f64 = 1.0e-6;
+    if edges
+        .iter()
+        .any(|&(c, d)| point_segment_gap_uv(a, c, d) <= GAP && point_segment_gap_uv(b, c, d) <= GAP)
+    {
+        return true;
+    }
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let length = dx.hypot(dy);
+    if length <= GAP {
+        return false;
+    }
+    let [ux, uy] = [dx / length, dy / length];
+    let project = |p: [f64; 2]| {
+        let [x, y] = [p[0] - a[0], p[1] - a[1]];
+        ((x * uy - y * ux).abs() <= GAP).then_some(x * ux + y * uy)
+    };
+    let mut intervals: Vec<_> = edges
+        .iter()
+        .filter_map(|&(c, d)| {
+            let (c, d) = (project(c)?, project(d)?);
+            Some((c.min(d), c.max(d)))
+        })
+        .collect();
+    intervals.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut covered = 0.0_f64;
+    for (lo, hi) in intervals {
+        if lo > covered + GAP {
+            break;
+        }
+        covered = covered.max(hi);
+        if covered >= length - GAP {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+#[test]
+fn uv_edge_cover_distinguishes_subdivisions_from_an_interior_chord() {
+    let edges = [
+        ([0.0, 0.0], [0.4, 0.0]),
+        ([0.4, 0.0], [1.0, 0.0]),
+        ([1.0, 0.0], [1.0, 1.0]),
+    ];
+    assert!(covered_by_uv_edges([0.1, 0.0], [0.9, 0.0], &edges));
+    assert!(!covered_by_uv_edges([0.1, 0.0], [1.0, 0.5], &edges));
+    assert!(!covered_by_uv_edges([0.1, 0.0], [0.9, 0.0], &edges[1..]));
+}
+
 /// Whether joining the identity groups of `root_a` and `root_b` keeps every
 /// identity at one place per face: a merged identity is one vertex, so on a
 /// face both groups touch, their parameter positions must agree. Refusing a
@@ -793,7 +849,10 @@ pub(super) fn cross_leaf_missing_splits(
                     eprintln!(
                         "INVARIANT_K6X host={host:?} origin={:?} along=({partner}, {lo}, {hi}) missing={:?}",
                         arc.origin,
-                        missing.iter().map(|(id, _)| format!("{id:#x}")).collect::<Vec<_>>()
+                        missing
+                            .iter()
+                            .map(|(id, _)| format!("{id:#x}"))
+                            .collect::<Vec<_>>()
                     );
                 }
                 found.push((host, arc_index, missing));
@@ -1218,7 +1277,9 @@ pub(in crate::boolean) fn seed_identities_with(
             if diameter > super::incidence::SAME_POINT * (1.0 + scale) {
                 super::witness::event("cover", "seed_union_refused_diameter"); // @witness(cover.seed_union_refused_diameter)
                 if union_trace {
-                    eprintln!("UNION refused_diameter rule={rule:?} a={a_index} b={b_index} distance={distance:e} diameter={diameter:e}");
+                    eprintln!(
+                        "UNION refused_diameter rule={rule:?} a={a_index} b={b_index} distance={distance:e} diameter={diameter:e}"
+                    );
                 }
                 continue;
             }
@@ -2813,7 +2874,9 @@ pub(super) fn shared_edge_stations(
                     .iter()
                     .map(|(side, d)| (*side, d.dot(e2).atan2(d.dot(e1)).to_degrees()))
                     .collect();
-                eprintln!("BBANGLE {pair:?} i={index} [A,QA,B,QB]={raw:.4?} gap_min={gap_min:.3e} alt={alternates}");
+                eprintln!(
+                    "BBANGLE {pair:?} i={index} [A,QA,B,QB]={raw:.4?} gap_min={gap_min:.3e} alt={alternates}"
+                );
             }
         }
         if !(gap_min > 1.0e-6) {
@@ -3255,7 +3318,14 @@ pub(super) fn trace_face_arcs(
         {
             eprintln!(
                 "ARCDUMP {ordinal} fate={fate} pair={:?} start={:?} end={:?} closed={} unmatched={} stop={} L={:?} R={:?}",
-                arc.pair, arc.start, arc.end, arc.closed, arc.unmatched, arc.stop, arc.left_points, arc.right_points
+                arc.pair,
+                arc.start,
+                arc.end,
+                arc.closed,
+                arc.unmatched,
+                arc.stop,
+                arc.left_points,
+                arc.right_points
             );
         }
     };
@@ -3378,25 +3448,25 @@ pub(super) fn trace_face_arcs(
             if corners.len() != loop_.len() {
                 return false;
             }
-            (0..loop_.len()).any(|i| {
-                let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
-                let shared_with_coplanar = neighbours.iter().any(|&g| {
-                    let g_loop = faces.get(g as usize).map(|f| f.loop_()).unwrap_or(&[]);
-                    let n = g_loop.len();
-                    (0..n).any(|k| {
-                        let (x, y) = (g_loop[k], g_loop[(k + 1) % n]);
-                        (x == a && y == b) || (x == b && y == a)
-                    }) && {
-                        let g = (host.0, g);
-                        coplanar_tags.contains(&(g.min(partner), g.max(partner)))
-                    }
-                });
-                shared_with_coplanar && {
-                    let (ua, ub) = (corners[i], corners[(i + 1) % loop_.len()]);
-                    uv.iter()
-                        .all(|p| point_segment_gap_uv(*p, ua, ub) <= 1.0e-6)
-                }
-            })
+            let shared_uv_edges: Vec<([f64; 2], [f64; 2])> = (0..loop_.len())
+                .filter_map(|i| {
+                    let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
+                    let shared_with_coplanar = neighbours.iter().any(|&g| {
+                        let g_loop = faces.get(g as usize).map(|f| f.loop_()).unwrap_or(&[]);
+                        let n = g_loop.len();
+                        (0..n).any(|k| {
+                            let (x, y) = (g_loop[k], g_loop[(k + 1) % n]);
+                            (x == a && y == b) || (x == b && y == a)
+                        }) && {
+                            let g = (host.0, g);
+                            coplanar_tags.contains(&(g.min(partner), g.max(partner)))
+                        }
+                    });
+                    shared_with_coplanar.then(|| (corners[i], corners[(i + 1) % loop_.len()]))
+                })
+                .collect();
+            uv.windows(2)
+                .all(|pair| covered_by_uv_edges(pair[0], pair[1], &shared_uv_edges))
         };
     // The partner's copy of an arc whose host copy is the host's own edge:
     // replaced by the coplanar imprint's exact chord when there is one.
@@ -3951,7 +4021,9 @@ pub(super) fn trace_face_arcs(
                         super::provenance::note(id, || {
                             format!(
                                 "trace arc {ordinal} end on {:?}x{:?}: named by seed {:?}, the march point {gap:.3e} from the class model",
-                                arc.pair.0, arc.pair.1, seed.key()
+                                arc.pair.0,
+                                arc.pair.1,
+                                seed.key()
                             )
                         });
                     }
@@ -4079,7 +4151,10 @@ pub(super) fn trace_face_arcs(
                     let (moved, new_id, pair) =
                         (dist3(canonical[index], event.point), event.id, arc.pair);
                     super::provenance::note(new_id, || {
-                        format!("overlay reconcile_endpoint: trace arc {ordinal} end {index} on {:?}x{:?} renamed from {old_id:#x}, moved {moved:.3e}", pair.0, pair.1)
+                        format!(
+                            "overlay reconcile_endpoint: trace arc {ordinal} end {index} on {:?}x{:?} renamed from {old_id:#x}, moved {moved:.3e}",
+                            pair.0, pair.1
+                        )
                     });
                     super::provenance::note(old_id, || {
                         format!(
@@ -6138,7 +6213,14 @@ pub(super) fn trace_face_arcs(
         // I6: a run along another leaf's edge is that edge's list (on by
         // default; LOOK_NO_FOREIGN_RUNS=1 for A/B)
         let (inserted, unverified) = if !crate::boolean::diag::on("LOOK_NO_FOREIGN_RUNS") {
-            super::incidence::complete_foreign_runs(&table.incidence, leaves, &edge_lists, &mut out)
+            super::incidence::complete_foreign_runs(
+                &table.incidence,
+                leaves,
+                &edge_lists,
+                &table.vertex_ids,
+                &table.vertex_points,
+                &mut out,
+            )
         } else {
             (0, 0)
         };
@@ -6216,13 +6298,15 @@ pub(super) fn trace_face_arcs(
             }
         }
     }
-    let coplanar = if crate::boolean::diag::on("LOOK_NO_COPLANAR_TAGS") {
+    let same_support = if crate::boolean::diag::on("LOOK_NO_COPLANAR_TAGS") {
         BTreeSet::new()
     } else {
-        coplanar_face_pairs(leaves)
+        let mut tags = coplanar_face_pairs(leaves);
+        tags.extend(super::membership::co_surface_pairs(leaves).iter().copied());
+        tags
     };
     if !crate::boolean::diag::on("LOOK_NO_COPLANAR_TJ") {
-        insert_arc_t_junctions_with(&mut out, &coplanar);
+        insert_arc_t_junctions_with(&mut out, &same_support);
     } else {
         insert_arc_t_junctions(&mut out);
     }
@@ -6253,7 +6337,10 @@ pub(super) fn trace_face_arcs(
         insert_arc_t_junctions(&mut out);
         stage("insert_arc_t_junctions_late", &out, false);
     }
-    drop_coincident_runs_with(&mut out, &coplanar);
+    // A tagged partner pair lies on one support. Both shared endpoint IDs and
+    // the bidirectional UV run check are still required. Drivetrain m017 has
+    // curved runs that share those identities with a distinct tessellation.
+    drop_coincident_runs_with(&mut out, &same_support);
     stage("drop_coincident_runs", &out, false);
     // Uv re-projection covers points a pass moves; two copies of a
     // point that no pass moved (a partner seed interior to the face) can
@@ -6416,7 +6503,7 @@ pub(super) fn trace_face_arcs(
         identity_census(leaves, tau_in, &out);
     }
     if super::diag::on("LOOK_COINCIDENCE_CENSUS") {
-        super::coincidence::census(leaves, &coplanar);
+        super::coincidence::census(leaves, &same_support);
     }
     if super::diag::on("LOOK_RECIPE_CENSUS") {
         recipe_census(leaves);
@@ -6510,7 +6597,10 @@ pub(super) fn trace_face_arcs(
                     *bins.entry(bin).or_default() += 1;
                     if shown < 8 {
                         shown += 1;
-                        eprintln!("DANGLING face={face:?} id={id:#x} uv={uv:?} gap={gap:e} chord={chord} origin={:?}", arc.origin);
+                        eprintln!(
+                            "DANGLING face={face:?} id={id:#x} uv={uv:?} gap={gap:e} chord={chord} origin={:?}",
+                            arc.origin
+                        );
                     }
                 }
             }

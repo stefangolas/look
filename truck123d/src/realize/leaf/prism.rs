@@ -20,13 +20,14 @@
 //! data; the leaf boundary is the recorded curve, never a resampling.
 
 use truck_epistemics::realize::RefusalKind;
-use truck_shapeops::boolean::nary::RationalNet;
+use truck_shapeops::boolean::nary::{CarrierProjection, RationalNet};
 
 use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
 use super::{
     AuthoredK, Cause, CorrespondenceRecord, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, SplitParameter,
-    earclip_checked, orient_outward, refuse,
+    conic_arc_u, conic_ruled_arc_net, earclip_checked, emit_conic_disk_cap_ogrid, inconclusive,
+    is_simple_2d, orient_outward, refuse,
 };
 
 /// The relative margin `tau` that guards the correspondence argmin against
@@ -93,18 +94,19 @@ fn cap_triangle_geoms(tri: &[usize; 3], m: usize) -> [EdgeGeom; 3] {
 
 /// Builds a prism-family `K`.
 pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
+    let single_caps = std::env::var_os("LOOK_EARCLIP_CAPS").is_none();
     match spec {
         SolidSpec::Prism {
             profile,
             amount,
             both,
-        } => prism(profile, &[], *amount, *both),
+        } => prism(profile, &[], *amount, *both, single_caps),
         SolidSpec::SectionPrism {
             profile,
             holes,
             amount,
             both,
-        } => prism(profile, holes, *amount, *both),
+        } => prism(profile, holes, *amount, *both, single_caps),
         SolidSpec::TrimPrism {
             profile,
             amount,
@@ -148,7 +150,7 @@ fn trim_prism(
     both: bool,
 ) -> Result<LeafBuilt, Cause> {
     if trim_curve.is_empty() {
-        return prism(outer, &[], amount, both);
+        return prism(outer, &[], amount, both, false);
     }
     let mut curve = trim_curve.to_vec();
     if !outer.is_empty() && curve.len() >= 2 && curve.first() == curve.last() {
@@ -159,7 +161,7 @@ fn trim_prism(
         points: curve,
         net: None,
     });
-    prism(&boundary, &[], amount, both)
+    prism(&boundary, &[], amount, both, false)
 }
 
 /// The extrusion slab along the profile normal, as build123d reads the
@@ -175,17 +177,338 @@ fn slab(amount: f64, both: bool) -> (f64, f64) {
     }
 }
 
+fn quad_is_strictly_convex(q: &[(f64, f64)]) -> bool {
+    if q.len() != 4 {
+        return false;
+    }
+    let mut sign = 0.0_f64;
+    for i in 0..4 {
+        let a = q[i];
+        let b = q[(i + 1) % 4];
+        let c = q[(i + 2) % 4];
+        let z = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+        if z.abs() <= f64::MIN_POSITIVE {
+            return false;
+        }
+        if sign == 0.0 {
+            sign = z;
+        } else if sign * z < 0.0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Exact 4-quarter rational conic prism builder for a single-`Circle` or
+/// single-`Ellipse` outer profile (with 0 holes, or 1 coplanar circular hole).
+/// Cuts circular prisms from 94 faces -> 14 faces and circular hollow tubes
+/// from 128 faces -> 16 faces with zero shared-edge side gap.
+fn try_conic_prism(
+    outer: &[ProfileEdge],
+    holes: &[Vec<ProfileEdge>],
+    amount: f64,
+    both: bool,
+) -> Option<Result<LeafBuilt, Cause>> {
+    if std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_some()
+        || std::env::var_os("LOOK_NO_CONIC_PRISM").is_some()
+    {
+        return None;
+    }
+    if !(amount.is_finite() && amount != 0.0) || RING_SEGMENTS % 4 != 0 {
+        return None;
+    }
+    let (center, ax, ay, n, rx, ry) = match outer {
+        [
+            ProfileEdge::Circle {
+                center,
+                radius,
+                normal,
+            },
+        ] => {
+            if !(*radius > 0.0 && radius.is_finite()) {
+                return None;
+            }
+            let n = unit(*normal)?;
+            let (ax, ay) = in_plane(n);
+            (*center, ax, ay, n, *radius, *radius)
+        }
+        [
+            ProfileEdge::Ellipse {
+                center,
+                x_radius,
+                y_radius,
+                normal,
+                x_dir,
+            },
+        ] => {
+            if !(*x_radius > 0.0 && *y_radius > 0.0 && x_radius.is_finite() && y_radius.is_finite())
+            {
+                return None;
+            }
+            let n = unit(*normal)?;
+            let ax = unit(*x_dir)?;
+            let ay = cross(n, ax);
+            if !(dot(ay, ay) > 0.5) {
+                return None;
+            }
+            (*center, ax, ay, n, *x_radius, *y_radius)
+        }
+        _ => return None,
+    };
+
+    let (off0, off1) = slab(amount, both);
+    let steps = RING_SEGMENTS;
+    let qs = steps / 4;
+    let c0 = add(center, scale(n, off0));
+    let c1 = add(center, scale(n, off1));
+    let u_params: Vec<f64> = (0..=qs)
+        .map(|s| {
+            let th = (s as f64) * std::f64::consts::FRAC_PI_2 / (qs as f64);
+            conic_arc_u(th, 0.0, std::f64::consts::FRAC_PI_2)
+        })
+        .collect();
+
+    let pt = |c: P3, rx: f64, ry: f64, th: f64| -> P3 {
+        let (s, co) = th.sin_cos();
+        add(c, add(scale(ax, rx * co), scale(ay, ry * s)))
+    };
+
+    if holes.is_empty() {
+        let mut k = AuthoredK::default();
+        k.record_run_reversals(&[false]);
+        let mut r0 = Vec::with_capacity(steps);
+        let mut r1 = Vec::with_capacity(steps);
+        for st in 0..steps {
+            let th = 2.0 * std::f64::consts::PI * (st as f64) / (steps as f64);
+            r0.push(k.vertex(pt(c0, rx, ry, th)));
+            r1.push(k.vertex(pt(c1, rx, ry, th)));
+        }
+        let wall_h = (off1 - off0).abs().max(1.0e-6);
+        let wall_arc = (0.5 * (rx + ry) * std::f64::consts::FRAC_PI_2).max(1.0e-6);
+        for q in 0..4 {
+            let th_a = (q as f64) * std::f64::consts::FRAC_PI_2;
+            let th_b = th_a + std::f64::consts::FRAC_PI_2;
+            let net = conic_ruled_arc_net(c0, rx, ry, c1, rx, ry, ax, ay, th_a, th_b, &u_params)?;
+            let mut verts = Vec::with_capacity(2 * (qs + 1));
+            let mut geoms = Vec::with_capacity(2 * (qs + 1));
+            for s in 0..=qs {
+                verts.push(r0[(q * qs + s) % steps]);
+                geoms.push(if s < qs {
+                    EdgeGeom::Conic
+                } else {
+                    EdgeGeom::Line
+                });
+            }
+            for s in (0..=qs).rev() {
+                verts.push(r1[(q * qs + s) % steps]);
+                geoms.push(if s > 0 {
+                    EdgeGeom::Conic
+                } else {
+                    EdgeGeom::Line
+                });
+            }
+            let tag = Some((
+                q as u32,
+                CarrierProjection::SpanUv {
+                    lo: [0.0, 0.0],
+                    hi: [wall_arc, wall_h],
+                },
+            ));
+            k.face_with_net_and_carrier(&verts, &geoms, Some(net), tag);
+        }
+        if !emit_conic_disk_cap_ogrid(&mut k, c1, ax, ay, rx, ry, &r1, 0.0, EdgeGeom::Conic, false)
+            || !emit_conic_disk_cap_ogrid(
+                &mut k,
+                c0,
+                ax,
+                ay,
+                rx,
+                ry,
+                &r0,
+                0.0,
+                EdgeGeom::Conic,
+                true,
+            )
+        {
+            return None;
+        }
+        orient_outward(&mut k);
+        let wm = (off0 + off1) * 0.5;
+        let mid = add(center, scale(n, wm));
+        let far = add(c1, scale(n, 1.0e3));
+        // Polygon area of the 32-gon inscribed ellipse matches `k.signed_volume()`.
+        let poly_area =
+            0.5 * (steps as f64) * (2.0 * std::f64::consts::PI / (steps as f64)).sin() * rx * ry;
+        let vol = poly_area * (off1 - off0).abs();
+        let slack = vol.abs() * 1.0e-6;
+        return Some(Ok(LeafBuilt {
+            k,
+            chi: 2,
+            volume: [vol - slack, vol + slack],
+            probes: vec![mid, far],
+        }));
+    }
+
+    if holes.len() == 1 {
+        let [
+            ProfileEdge::Circle {
+                center: h_center,
+                radius: h_rad,
+                normal: h_norm,
+            },
+        ] = holes[0].as_slice()
+        else {
+            return None;
+        };
+        // Only apply exact circle-in-circle tube when outer is also a circle
+        // and the hole is coplanar and strictly inside the outer circle.
+        if (rx - ry).abs() > 1.0e-12 || !(*h_rad > 0.0 && h_rad.is_finite()) {
+            return None;
+        }
+        let hn = unit(*h_norm)?;
+        if dot(n, hn).abs() < 1.0 - 1.0e-9 {
+            return None;
+        }
+        let d = sub(*h_center, center);
+        if dot(d, n).abs() > 1.0e-6 * rx.max(1.0) {
+            return None;
+        }
+        let in_plane_dist = (dot(d, ax).powi(2) + dot(d, ay).powi(2)).sqrt();
+        if in_plane_dist + *h_rad >= rx * (1.0 - 1.0e-6) {
+            return None;
+        }
+        let hc0 = add(*h_center, scale(n, off0));
+        let hc1 = add(*h_center, scale(n, off1));
+        let mut k = AuthoredK::default();
+        k.record_run_reversals(&[false]);
+        let mut r0 = Vec::with_capacity(steps);
+        let mut r1 = Vec::with_capacity(steps);
+        let mut h0 = Vec::with_capacity(steps);
+        let mut h1 = Vec::with_capacity(steps);
+        for st in 0..steps {
+            let th = 2.0 * std::f64::consts::PI * (st as f64) / (steps as f64);
+            r0.push(k.vertex(pt(c0, rx, rx, th)));
+            r1.push(k.vertex(pt(c1, rx, rx, th)));
+            h0.push(k.vertex(pt(hc0, *h_rad, *h_rad, th)));
+            h1.push(k.vertex(pt(hc1, *h_rad, *h_rad, th)));
+        }
+        let wall_h = (off1 - off0).abs().max(1.0e-6);
+        let outer_arc = (rx * std::f64::consts::FRAC_PI_2).max(1.0e-6);
+        let inner_arc = ((*h_rad) * std::f64::consts::FRAC_PI_2).max(1.0e-6);
+        let mut next_cid = 0u32;
+        for q in 0..4 {
+            let th_a = (q as f64) * std::f64::consts::FRAC_PI_2;
+            let th_b = th_a + std::f64::consts::FRAC_PI_2;
+            // Outer wall (r0 -> r1).
+            let outer_net =
+                conic_ruled_arc_net(c0, rx, rx, c1, rx, rx, ax, ay, th_a, th_b, &u_params)?;
+            // Inner wall (h1 -> h0 so normal faces into the void).
+            let inner_net = conic_ruled_arc_net(
+                hc1, *h_rad, *h_rad, hc0, *h_rad, *h_rad, ax, ay, th_a, th_b, &u_params,
+            )?;
+            // Top annulus cap (r1 -> h1 so normal faces +n).
+            let top_net = conic_ruled_arc_net(
+                c1, rx, rx, hc1, *h_rad, *h_rad, ax, ay, th_a, th_b, &u_params,
+            )?;
+            // Bottom annulus cap (h0 -> r0 so normal faces -n).
+            let bot_net = conic_ruled_arc_net(
+                hc0, *h_rad, *h_rad, c0, rx, rx, ax, ay, th_a, th_b, &u_params,
+            )?;
+            let emit_band = |k: &mut AuthoredK,
+                             bot_ring: &[usize],
+                             top_ring: &[usize],
+                             net: RationalNet,
+                             tag: Option<(u32, CarrierProjection)>| {
+                let mut verts = Vec::with_capacity(2 * (qs + 1));
+                let mut geoms = Vec::with_capacity(2 * (qs + 1));
+                for s in 0..=qs {
+                    verts.push(bot_ring[(q * qs + s) % steps]);
+                    geoms.push(if s < qs {
+                        EdgeGeom::Conic
+                    } else {
+                        EdgeGeom::Line
+                    });
+                }
+                for s in (0..=qs).rev() {
+                    verts.push(top_ring[(q * qs + s) % steps]);
+                    geoms.push(if s > 0 {
+                        EdgeGeom::Conic
+                    } else {
+                        EdgeGeom::Line
+                    });
+                }
+                k.face_with_net_and_carrier(&verts, &geoms, Some(net), tag);
+            };
+            let outer_cid = next_cid;
+            next_cid += 1;
+            let inner_cid = next_cid;
+            next_cid += 1;
+            emit_band(
+                &mut k,
+                &r0,
+                &r1,
+                outer_net,
+                Some((
+                    outer_cid,
+                    CarrierProjection::SpanUv {
+                        lo: [0.0, 0.0],
+                        hi: [outer_arc, wall_h],
+                    },
+                )),
+            );
+            emit_band(
+                &mut k,
+                &h1,
+                &h0,
+                inner_net,
+                Some((
+                    inner_cid,
+                    CarrierProjection::SpanUv {
+                        lo: [0.0, 0.0],
+                        hi: [inner_arc, wall_h],
+                    },
+                )),
+            );
+            emit_band(&mut k, &r1, &h1, top_net, None);
+            emit_band(&mut k, &h0, &r0, bot_net, None);
+        }
+        orient_outward(&mut k);
+        let wm = (off0 + off1) * 0.5;
+        let mid_r = 0.5 * (rx + *h_rad);
+        let mid = add(center, add(scale(ax, mid_r), scale(n, wm)));
+        let far = add(c1, scale(n, 1.0e3));
+        let hole_probe = add(*h_center, scale(n, wm));
+        let poly_scale = 0.5 * (steps as f64) * (2.0 * std::f64::consts::PI / (steps as f64)).sin();
+        let vol = poly_scale * (rx * rx - (*h_rad) * (*h_rad)) * (off1 - off0).abs();
+        let slack = vol.abs() * 1.0e-6;
+        return Some(Ok(LeafBuilt {
+            k,
+            chi: 0,
+            volume: [vol - slack, vol + slack],
+            probes: vec![mid, far, hole_probe],
+        }));
+    }
+
+    None
+}
+
 fn prism(
     outer: &[ProfileEdge],
     holes: &[Vec<ProfileEdge>],
     amount: f64,
     both: bool,
+    single_polygon_caps: bool,
 ) -> Result<LeafBuilt, Cause> {
     if !(amount.is_finite() && amount != 0.0) {
         return Err(refuse(
             RefusalKind::ProfileCollapse,
             "prism has a zero or non-finite extrusion amount",
         ));
+    }
+    if single_polygon_caps {
+        if let Some(res) = try_conic_prism(outer, holes, amount, both) {
+            return res;
+        }
     }
     let outer_ring = profile_ring(outer);
     let mut op = outer_ring.pts;
@@ -226,30 +549,45 @@ fn prism(
     }
 
     if holes.is_empty() {
-        for tri in earclip_checked(&q)? {
-            let geoms = cap_triangle_geoms(&tri, m);
-            let top = [
-                add(op[tri[0]], scale(plane.n, off1)),
-                add(op[tri[1]], scale(plane.n, off1)),
-                add(op[tri[2]], scale(plane.n, off1)),
-            ];
-            k.face_with_net(
-                &[r1[tri[0]], r1[tri[1]], r1[tri[2]]],
-                &geoms,
-                triangle_net(top[0], top[1], top[2]),
-            );
-            let bottom_loop = [tri[2], tri[1], tri[0]];
-            let bottom_geoms = cap_triangle_geoms(&bottom_loop, m);
-            let bottom = [
-                add(op[bottom_loop[0]], scale(plane.n, off0)),
-                add(op[bottom_loop[1]], scale(plane.n, off0)),
-                add(op[bottom_loop[2]], scale(plane.n, off0)),
-            ];
-            k.face_with_net(
-                &[r0[bottom_loop[0]], r0[bottom_loop[1]], r0[bottom_loop[2]]],
-                &bottom_geoms,
-                triangle_net(bottom[0], bottom[1], bottom[2]),
-            );
+        let emit_single_cap = single_polygon_caps && (m != 4 || quad_is_strictly_convex(&q));
+        if emit_single_cap {
+            if !is_simple_2d(&q) {
+                return Err(inconclusive(
+                    RefusalKind::Conditioning,
+                    "prism cap profile is self-intersecting",
+                ));
+            }
+            let cap_geoms = vec![EdgeGeom::Line; m];
+            k.face(&r1, &cap_geoms);
+            let mut r0_rev = r0.clone();
+            r0_rev.reverse();
+            k.face(&r0_rev, &cap_geoms);
+        } else {
+            for tri in earclip_checked(&q)? {
+                let geoms = cap_triangle_geoms(&tri, m);
+                let top = [
+                    add(op[tri[0]], scale(plane.n, off1)),
+                    add(op[tri[1]], scale(plane.n, off1)),
+                    add(op[tri[2]], scale(plane.n, off1)),
+                ];
+                k.face_with_net(
+                    &[r1[tri[0]], r1[tri[1]], r1[tri[2]]],
+                    &geoms,
+                    triangle_net(top[0], top[1], top[2]),
+                );
+                let bottom_loop = [tri[2], tri[1], tri[0]];
+                let bottom_geoms = cap_triangle_geoms(&bottom_loop, m);
+                let bottom = [
+                    add(op[bottom_loop[0]], scale(plane.n, off0)),
+                    add(op[bottom_loop[1]], scale(plane.n, off0)),
+                    add(op[bottom_loop[2]], scale(plane.n, off0)),
+                ];
+                k.face_with_net(
+                    &[r0[bottom_loop[0]], r0[bottom_loop[1]], r0[bottom_loop[2]]],
+                    &bottom_geoms,
+                    triangle_net(bottom[0], bottom[1], bottom[2]),
+                );
+            }
         }
     } else if holes.len() == 1 {
         let (hp, _hg) = profile_points(&holes[0]);
@@ -265,9 +603,68 @@ fn prism(
             let j = (i + 1) % m;
             // The hole wall faces into the void (reverse of the outer wall).
             k.face(&[h0[i], h1[i], h1[j], h0[j]], &[EdgeGeom::Line; 4]);
-            // The two annulus caps.
-            k.face(&[r0[i], r0[j], h0[j], h0[i]], &[EdgeGeom::Line; 4]);
-            k.face(&[r1[i], h1[i], h1[j], r1[j]], &[EdgeGeom::Line; 4]);
+        }
+        let mut emitted_half_annulus = false;
+        if single_polygon_caps && m >= 4 {
+            let hq: Vec<(f64, f64)> = hp.iter().map(|p| plane.project(*p)).collect();
+            let half = m / 2;
+            let mut qa = Vec::with_capacity(2 * (half + 1));
+            for i in 0..=half {
+                qa.push(q[i]);
+            }
+            for i in (0..=half).rev() {
+                qa.push(hq[i]);
+            }
+            let mut qb = Vec::with_capacity(2 * (m - half + 1));
+            for i in half..m {
+                qb.push(q[i]);
+            }
+            qb.push(q[0]);
+            qb.push(hq[0]);
+            for i in (half..m).rev() {
+                qb.push(hq[i]);
+            }
+            if is_simple_2d(&qa) && is_simple_2d(&qb) {
+                let mut top_a = Vec::with_capacity(qa.len());
+                let mut bot_a = Vec::with_capacity(qa.len());
+                for i in 0..=half {
+                    top_a.push(r1[i]);
+                    bot_a.push(h0[i]);
+                }
+                for i in (0..=half).rev() {
+                    top_a.push(h1[i]);
+                    bot_a.push(r0[i]);
+                }
+                let mut top_b = Vec::with_capacity(qb.len());
+                let mut bot_b = Vec::with_capacity(qb.len());
+                for i in half..m {
+                    top_b.push(r1[i]);
+                    bot_b.push(h0[i]);
+                }
+                top_b.push(r1[0]);
+                top_b.push(h1[0]);
+                bot_b.push(h0[0]);
+                bot_b.push(r0[0]);
+                for i in (half..m).rev() {
+                    top_b.push(h1[i]);
+                    bot_b.push(r0[i]);
+                }
+                let ga = vec![EdgeGeom::Line; top_a.len()];
+                let gb = vec![EdgeGeom::Line; top_b.len()];
+                k.face(&top_a, &ga);
+                k.face(&top_b, &gb);
+                k.face(&bot_a, &ga);
+                k.face(&bot_b, &gb);
+                emitted_half_annulus = true;
+            }
+        }
+        if !emitted_half_annulus {
+            for i in 0..m {
+                let j = (i + 1) % m;
+                // The two annulus caps.
+                k.face(&[r0[i], r0[j], h0[j], h0[i]], &[EdgeGeom::Line; 4]);
+                k.face(&[r1[i], h1[i], h1[j], r1[j]], &[EdgeGeom::Line; 4]);
+            }
         }
     } else {
         return Err(refuse(
@@ -1641,6 +2038,7 @@ mod tests {
         let b = build(&spec).expect("prism builds");
         assert_eq!(b.chi, 2);
         assert!(b.k.validate().is_ok());
+        assert_eq!(b.k.faces.len(), 6, "four walls and two polygon caps");
         assert!((b.k.signed_volume() - 8.0).abs() < 1e-9);
         assert_eq!(contains(&spec, [0.0, 0.0, 1.0]), Some(true));
         assert_eq!(contains(&spec, [0.0, 0.0, 3.0]), Some(false));
@@ -1672,8 +2070,9 @@ mod tests {
         let b = build(&spec).expect("circular prism builds");
         assert_eq!(b.chi, 2);
         assert!(b.k.validate().is_ok());
-        let v = b.k.signed_volume();
-        assert!(v > 0.0);
+        let steps = RING_SEGMENTS as f64;
+        let faceted_volume = 2.0 * steps * (std::f64::consts::TAU / steps).sin();
+        assert!((b.k.signed_volume() - faceted_volume).abs() < 1e-9);
         assert_eq!(contains(&spec, [0.0, 0.0, 0.0]), Some(true));
     }
 

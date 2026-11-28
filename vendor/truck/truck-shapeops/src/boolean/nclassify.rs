@@ -639,10 +639,11 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 if other == *owner || !conflict_bits.contains(&(*owner, other)) {
                     continue;
                 }
-                // The rays test the other leaf's polygon mesh (corner-to-
-                // corner facets), which can sit a millimetre or more off its
-                // curved surface: a sample that close to the other leaf is
-                // decided by the neighbour vote, not by its rays.
+                // A sample within the clearance band of the other leaf's true
+                // surface is decided by the neighbour vote, not by its rays.
+                // Measure on the exact surface (`membership::on_surface`), not
+                // the corner-to-corner polygon fan, whose chord on a 90-degree
+                // conic face cuts deep into the solid's interior.
                 let clearance = 10.0 * truck_epistemics::Policy::default_construction().tau_in;
                 let near_leaf_box = enclosures[other].is_none_or(|[lo, hi]| {
                     sample[0] >= lo[0] - clearance
@@ -652,9 +653,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                         && sample[2] >= lo[2] - clearance
                         && sample[2] <= hi[2] + clearance
                 });
-                if near_leaf_box
-                    && super::geomap::fan_distance_within(sample, leaf, clearance).is_some()
-                {
+                if near_leaf_box && super::membership::on_surface(sample, leaf, clearance) {
                     crate::boolean::witness::event("r4", "direct_fallback_near_voted"); // @witness(r4.direct_fallback_near_voted)
                     if labels[fragment][other].is_none() {
                         undecided += 1;

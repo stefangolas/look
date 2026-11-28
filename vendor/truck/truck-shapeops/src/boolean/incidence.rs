@@ -1460,7 +1460,9 @@ impl Incidence {
                 }
                 let inside = uv_in_polygon(&ring, [pm[1], pm[2]]);
                 let rim: Vec<[f64; 2]> = ring.iter().step_by(16).copied().collect();
-                eprintln!("CHORDWIND face={face:?} pmid_inside_true_boundary={inside} ring_samples={rim:?}");
+                eprintln!(
+                    "CHORDWIND face={face:?} pmid_inside_true_boundary={inside} ring_samples={rim:?}"
+                );
             }
             let mid_uv = [0.5, 0.25];
             eprintln!(
@@ -3394,7 +3396,11 @@ impl EdgeLists {
                     SAMPLE_ORDINAL_BASE + ordinal as u64,
                     curve.is_straight(),
                     samples.len(),
-                    curve.sides().iter().map(|side| side.face).collect::<Vec<_>>()
+                    curve
+                        .sides()
+                        .iter()
+                        .map(|side| side.face)
+                        .collect::<Vec<_>>()
                 );
             }
             let band = curve.band();
@@ -3449,7 +3455,10 @@ impl EdgeLists {
             for (seconds, key, hosts, samples, straight) in slowest.iter().take(5) {
                 eprintln!(
                     "SAMPLECOST slow edge {}:{}-{} {:.1} ms hosts={hosts} samples={samples} straight={straight}",
-                    key.leaf, key.lo, key.hi, seconds * 1e3
+                    key.leaf,
+                    key.lo,
+                    key.hi,
+                    seconds * 1e3
                 );
             }
         }
@@ -3539,7 +3548,9 @@ impl EdgeLists {
                         lists.dropped.push((key, point));
                         let (loser, winner, gap) = (point.id, q.id, dist(q.point, point.point));
                         super::provenance::note(loser, || {
-                            format!("edge list {key:?}: renamed to {winner:#x} at {gap:.3e} (band {band:.3e}, rank {rank})")
+                            format!(
+                                "edge list {key:?}: renamed to {winner:#x} at {gap:.3e} (band {band:.3e}, rank {rank})"
+                            )
                         });
                     }
                     None => push(&mut merged, &mut grid, point),
@@ -3822,12 +3833,26 @@ struct EdgeCopy {
     at: Option<(usize, usize, usize)>,
 }
 
+/// A run along a chain of consecutive authored edges of one foreign leaf
+/// straddling their shared vertex (or vertices), e.g. a traced curve crossing
+/// an intermediate rim vertex of a curved foreign edge.
+#[derive(Clone, Debug)]
+struct ForeignEdgeChain {
+    face: (usize, u32),
+    arc_index: usize,
+    k0: usize,
+    k1: usize,
+    /// `(curve_index, shared_vertex_with_next)` in arc walk order.
+    edges: Vec<(usize, Option<usize>)>,
+}
+
 /// Every copy of every authored edge in a set of face arcs, and every arc
 /// point on each edge (the edge's list before merging).
 struct EdgeCopies<'a> {
     curves: Vec<&'a EdgeCurve>,
     lists: BTreeMap<usize, Vec<(f64, [f64; 3], u64)>>,
     copies: BTreeMap<usize, Vec<EdgeCopy>>,
+    chains: Vec<ForeignEdgeChain>,
 }
 
 impl<'a> EdgeCopies<'a> {
@@ -3938,6 +3963,19 @@ impl<'a> EdgeCopies<'a> {
         let mut lists: BTreeMap<usize, Vec<(f64, [f64; 3], u64)>> = BTreeMap::new();
         let mut copies: BTreeMap<usize, Vec<EdgeCopy>> = BTreeMap::new();
         let mut own: BTreeMap<(usize, (usize, u32)), Vec<[f64; 3]>> = BTreeMap::new();
+        let mut chains: Vec<ForeignEdgeChain> = Vec::new();
+        let shared_vertex = |a: EdgeKey, b: EdgeKey| -> Option<usize> {
+            if a.leaf != b.leaf {
+                return None;
+            }
+            if a.lo == b.lo || a.lo == b.hi {
+                Some(a.lo)
+            } else if a.hi == b.lo || a.hi == b.hi {
+                Some(a.hi)
+            } else {
+                None
+            }
+        };
         for plan in &plans {
             let face = &plan.face;
             let arc = plan.arc;
@@ -4003,6 +4041,95 @@ impl<'a> EdgeCopies<'a> {
                     });
                 }
             }
+            // multi-edge foreign chains straddling an authored corner vertex
+            if foreign_only {
+                let mut k = 0usize;
+                while k + 1 < n {
+                    let hk = hits[k];
+                    let hk1 = hits[k + 1];
+                    let mut found_step: Option<(usize, usize, usize)> = None;
+                    'pair: for &(idx_a, _) in &arena[hk] {
+                        if is_own(idx_a, *face) || arena[hk1].iter().any(|(i, _)| *i == idx_a) {
+                            continue;
+                        }
+                        for &(idx_b, _) in &arena[hk1] {
+                            if idx_b == idx_a
+                                || is_own(idx_b, *face)
+                                || arena[hk].iter().any(|(i, _)| *i == idx_b)
+                            {
+                                continue;
+                            }
+                            if let Some(v_mid) = shared_vertex(curves[idx_a].key, curves[idx_b].key)
+                            {
+                                if found_step.is_some() {
+                                    // Two authored walks explain the same samples. Leave
+                                    // the trace topology and its existing identities alone.
+                                    found_step = None;
+                                    break 'pair;
+                                }
+                                found_step = Some((idx_a, idx_b, v_mid));
+                            }
+                        }
+                    }
+                    let Some((idx_a, idx_b, v_mid)) = found_step else {
+                        k += 1;
+                        continue;
+                    };
+                    let mut k0 = k;
+                    while k0 > 0 && arena[hits[k0 - 1]].iter().any(|(i, _)| *i == idx_a) {
+                        k0 -= 1;
+                    }
+                    let mut edges: Vec<(usize, Option<usize>)> =
+                        vec![(idx_a, Some(v_mid)), (idx_b, None)];
+                    let mut cur = idx_b;
+                    let mut k1 = k + 1;
+                    loop {
+                        while k1 + 1 < n && arena[hits[k1 + 1]].iter().any(|(i, _)| *i == cur) {
+                            k1 += 1;
+                        }
+                        if k1 + 1 >= n {
+                            break;
+                        }
+                        let next_hits = &arena[hits[k1 + 1]];
+                        let mut extended = None;
+                        for &(idx_next, _) in next_hits {
+                            if is_own(idx_next, *face)
+                                || edges.iter().any(|&(e, _)| e == idx_next)
+                                || arena[hits[k1]].iter().any(|(i, _)| *i == idx_next)
+                            {
+                                continue;
+                            }
+                            if let Some(vn) = shared_vertex(curves[cur].key, curves[idx_next].key) {
+                                if edges[edges.len() - 2].1 == Some(vn) {
+                                    continue;
+                                }
+                                if extended.is_some() {
+                                    extended = None;
+                                    break;
+                                }
+                                extended = Some((idx_next, vn));
+                            }
+                        }
+                        let Some((idx_next, vn)) = extended else {
+                            break;
+                        };
+                        if let Some(last) = edges.last_mut() {
+                            last.1 = Some(vn);
+                        }
+                        edges.push((idx_next, None));
+                        cur = idx_next;
+                        k1 += 1;
+                    }
+                    chains.push(ForeignEdgeChain {
+                        face: *face,
+                        arc_index: plan.arc_index,
+                        k0,
+                        k1,
+                        edges,
+                    });
+                    k = k1;
+                }
+            }
         }
         if !foreign_only {
             for ((index, face), points) in own {
@@ -4019,6 +4146,7 @@ impl<'a> EdgeCopies<'a> {
             curves,
             lists,
             copies,
+            chains,
         }
     }
 
@@ -4346,7 +4474,10 @@ pub(super) fn check_edge_copies(
                 eprintln!(
                     "IK2 edge={key:?} copy={face:?} own span=(0,1) list={} missing={:x?} extra=[] renamed=[] (the face carries none)",
                     list.len(),
-                    list.iter().filter(|q| !sample(q.id)).map(|q| q.id).collect::<Vec<_>>()
+                    list.iter()
+                        .filter(|q| !sample(q.id))
+                        .map(|q| q.id)
+                        .collect::<Vec<_>>()
                 );
             }
         }
@@ -4626,6 +4757,8 @@ pub(super) fn complete_foreign_runs(
     incidence: &Incidence,
     leaves: &[LeafSolid],
     lists: &EdgeLists,
+    vertex_ids: &BTreeMap<(usize, usize), u64>,
+    vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
     out: &mut BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
 ) -> (usize, usize) {
     super::witness::event("ran", "complete_foreign_runs"); // @witness(ran.complete_foreign_runs)
@@ -4731,6 +4864,111 @@ pub(super) fn complete_foreign_runs(
                     .or_insert(inner);
             }
         }
+        for chain in &found.chains {
+            let Some(arc) = out
+                .get(&chain.face)
+                .and_then(|arcs| arcs.get(chain.arc_index))
+            else {
+                continue;
+            };
+            let Some((ordinal, partner)) = arc.origin else {
+                continue;
+            };
+            if arc.canonical.len() != arc.points.len()
+                || arc.ids.len() != arc.points.len()
+                || chain.k1 >= arc.canonical.len()
+                || chain.k1 <= chain.k0
+            {
+                continue;
+            }
+            let leaf = found.curves[chain.edges[0].0].key.leaf;
+            if partner.0 == leaf && !crate::boolean::diag::on("LOOK_FOREIGN_RUNS_ALL") {
+                continue;
+            }
+            let Some(leaf_verts) = leaves.get(leaf).map(|l| l.boundary().vertices()) else {
+                continue;
+            };
+            let vertex_entry = |v: usize| -> Option<(u64, [f64; 3])> {
+                let pt = vertex_points
+                    .get(&(leaf, v))
+                    .copied()
+                    .or_else(|| leaf_verts.get(v).copied())?;
+                let id = vertex_ids
+                    .get(&(leaf, v))
+                    .copied()
+                    .unwrap_or(((leaf as u64) << 32) | (v as u64));
+                Some((id, pt))
+            };
+            let mut inner: Vec<(u64, [f64; 3])> = Vec::new();
+            let mut prev_v: Option<(usize, [f64; 3])> = None;
+            let mut chain_ok = true;
+            for (pos, &(curve_idx, next_v)) in chain.edges.iter().enumerate() {
+                let curve = found.curves[curve_idx];
+                let band = curve.band();
+                let list = lists.points(curve.key);
+                let (t_start, start_pt) = if pos == 0 {
+                    (
+                        curve.project(arc.canonical[chain.k0]).t,
+                        arc.canonical[chain.k0],
+                    )
+                } else if let Some((pv, ppt)) = prev_v {
+                    (if pv == curve.key.lo { 0.0 } else { 1.0 }, ppt)
+                } else {
+                    chain_ok = false;
+                    break;
+                };
+                let (t_end, end_pt, corner_entry) = if let Some(nv) = next_v {
+                    let Some((cid, cpt)) = vertex_entry(nv) else {
+                        chain_ok = false;
+                        break;
+                    };
+                    (
+                        if nv == curve.key.lo { 0.0 } else { 1.0 },
+                        cpt,
+                        Some((nv, cid, cpt)),
+                    )
+                } else {
+                    (
+                        curve.project(arc.canonical[chain.k1]).t,
+                        arc.canonical[chain.k1],
+                        None,
+                    )
+                };
+                let (lo, hi) = (t_start.min(t_end), t_start.max(t_end));
+                let mut seg: Vec<(u64, [f64; 3])> = list
+                    .iter()
+                    .filter(|q| {
+                        q.t > lo
+                            && q.t < hi
+                            && dist(q.point, start_pt) > band
+                            && dist(q.point, end_pt) > band
+                    })
+                    .map(|q| (q.id, q.point))
+                    .collect();
+                if t_end < t_start {
+                    seg.reverse();
+                }
+                inner.extend(seg);
+                if let Some((nv, cid, cpt)) = corner_entry {
+                    if dist(cpt, arc.canonical[chain.k0]) > band
+                        && dist(cpt, arc.canonical[chain.k1]) > band
+                    {
+                        inner.push((cid, cpt));
+                    }
+                    prev_v = Some((nv, cpt));
+                }
+            }
+            if chain_ok && !inner.is_empty() {
+                runs.entry((
+                    ordinal,
+                    chain.k0,
+                    chain.k1,
+                    arc.ids[chain.k0],
+                    arc.ids[chain.k1],
+                ))
+                .or_insert(inner);
+            }
+        }
     }
     lap("runs");
     let band_of = |p: [f64; 3]| SAME_POINT * scale_of(&[p]);
@@ -4808,9 +5046,15 @@ pub(super) fn complete_foreign_runs(
         let Some(arc) = out.get_mut(&face).and_then(|arcs| arcs.get_mut(arc_index)) else {
             continue;
         };
-        // apply from the back so earlier indices stay valid; overlapping runs
-        // (two edges along one stretch) keep only the first. Every copy has
-        // the same runs at the same indices, so every copy keeps the same.
+        // Drop verified runs strictly contained inside a wider verified run
+        // (e.g. a multi-edge foreign chain supersedes its single-edge sub-runs),
+        // then apply from the back so earlier indices stay valid.
+        let spans: Vec<(usize, usize)> = list.iter().map(|&(k0, k1, _)| (k0, k1)).collect();
+        list.retain(|&(k0, k1, _)| {
+            !spans
+                .iter()
+                .any(|&(s0, s1)| s0 <= k0 && k1 <= s1 && (s0, s1) != (k0, k1))
+        });
         list.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
         let mut floor = usize::MAX;
         for (k0, k1, replacement) in list {
@@ -5235,7 +5479,9 @@ pub(super) fn table_point_rules(
                 let (old, named_gap, exit_gap) =
                     (arc.ids[k], curve.project(arc.canonical[k]).gap, exit_on.gap);
                 super::provenance::note(old, || {
-                    format!("table rule C: misnamed end on face {face:?} edge {key:?} (name {named_gap:.3e} off, exit {exit_gap:.3e}); renamed {id:#x}")
+                    format!(
+                        "table rule C: misnamed end on face {face:?} edge {key:?} (name {named_gap:.3e} off, exit {exit_gap:.3e}); renamed {id:#x}"
+                    )
                 });
                 super::provenance::note(id, || {
                     format!("table rule C: new name for the exit of {old:#x} on edge {key:?}")

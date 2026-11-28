@@ -1036,7 +1036,10 @@ fn cell_bbox_missing(leaf: usize, face: usize) -> ExcludedLeaf {
 fn face_family(leaves: &[LeafSolid], reference: FaceRef) -> Option<CarrierFamily> {
     let leaf = leaves.get(reference.leaf())?;
     let face = leaf.boundary().faces().get(reference.face() as usize)?;
-    if face.carriers().contains(&CarrierClass::Spline) || leaf.boundary().has_spline() {
+    if face.net().is_some()
+        || face.carriers().contains(&CarrierClass::Spline)
+        || leaf.boundary().has_spline()
+    {
         return Some(CarrierClass::Spline.carrier_family());
     }
     if face.carriers().contains(&CarrierClass::Conic) {

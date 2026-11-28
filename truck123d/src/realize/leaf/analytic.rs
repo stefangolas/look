@@ -209,15 +209,14 @@ fn torus(major: f64, minor: f64) -> Result<LeafBuilt, Cause> {
     })
 }
 
-/// Rotates an axis-z `K` (and its probes) onto the recorded cylinder axis using
-/// a proper rotation (determinant +1), so orientation is preserved.
+/// Rotates an axis-z `K` (and its authored control nets) onto the recorded
+/// cylinder axis using a proper rotation (determinant +1), so orientation is
+/// preserved.
 fn orient_axis(mut k: AuthoredK, axis: &str) -> AuthoredK {
     if axis == "z" {
         return k;
     }
-    for v in k.vertices.iter_mut() {
-        *v = map_axis(*v, axis);
-    }
+    k.map_geometry(|p| map_axis(p, axis));
     k
 }
 

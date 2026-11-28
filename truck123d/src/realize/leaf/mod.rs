@@ -345,6 +345,21 @@ impl AuthoredK {
         self
     }
 
+    /// Maps every vertex and authored control-net point through a rigid
+    /// orientation-preserving transform (used by `analytic::orient_axis`).
+    pub(crate) fn map_geometry(&mut self, map: impl Fn(P3) -> P3) {
+        for v in self.vertices.iter_mut() {
+            *v = map(*v);
+        }
+        for slot in self.nets.iter_mut() {
+            if let Some(net) = slot.as_ref() {
+                if let Some(mapped) = net.map_points(&map) {
+                    *slot = Some(mapped);
+                }
+            }
+        }
+    }
+
     /// Appends another authored `K` into this one, offsetting indices. The two
     /// `K`s are disjoint by construction (distinct vertex sets), so no edge is
     /// merged across the seam.
@@ -452,12 +467,21 @@ impl AuthoredK {
     }
 
     /// The signed volume of the closed polyhedral boundary (divergence
-    /// theorem over a fan triangulation of every face).
+    /// theorem over a valid triangulation of every face).
     pub(crate) fn signed_volume(&self) -> f64 {
         let mut six_v = 0.0;
-        for f in &self.faces {
+        for (fi, f) in self.faces.iter().enumerate() {
             let vs = self.face_vertices(f);
             if vs.len() < 3 {
+                continue;
+            }
+            if let Some(tris) = self.uv_strip_triangles(fi, &vs) {
+                for [i0, i1, i2] in tris {
+                    let p0 = self.vertices[i0];
+                    let p1 = self.vertices[i1];
+                    let p2 = self.vertices[i2];
+                    six_v += dot(p0, cross(p1, p2));
+                }
                 continue;
             }
             let p0 = self.vertices[vs[0]];
@@ -470,15 +494,48 @@ impl AuthoredK {
         six_v / 6.0
     }
 
-    /// Point membership by a single ray cast against the triangulated
-    /// boundary. The ray direction is a fixed non-axis-aligned vector so that
-    /// axis-aligned manufactured solids do not produce grazing hits.
+    /// Point membership by a single ray cast against the boundary. Planar
+    /// n-gons use exact ray-plane + 2-D even-odd membership (handling
+    /// non-convex polygons cleanly); UV-strip curved faces triangulate along
+    /// their `(u, v)` strip rather than cutting chords across the interior.
     pub(crate) fn point_inside(&self, p: P3) -> bool {
         let dir = [1.0, 0.000_976_562_5, 0.000_244_140_625];
         let mut hits = 0i64;
-        for f in &self.faces {
+        for (fi, f) in self.faces.iter().enumerate() {
             let vs = self.face_vertices(f);
             if vs.len() < 3 {
+                continue;
+            }
+            if vs.len() == 3 {
+                if ray_hits_triangle(
+                    p,
+                    dir,
+                    self.vertices[vs[0]],
+                    self.vertices[vs[1]],
+                    self.vertices[vs[2]],
+                ) {
+                    hits += 1;
+                }
+                continue;
+            }
+            if let Some(tris) = self.uv_strip_triangles(fi, &vs) {
+                for [i0, i1, i2] in tris {
+                    if ray_hits_triangle(
+                        p,
+                        dir,
+                        self.vertices[i0],
+                        self.vertices[i1],
+                        self.vertices[i2],
+                    ) {
+                        hits += 1;
+                    }
+                }
+                continue;
+            }
+            if let Some(hit) = ray_hits_planar_polygon(p, dir, &self.vertices, &vs) {
+                if hit {
+                    hits += 1;
+                }
                 continue;
             }
             let a = self.vertices[vs[0]];
@@ -491,6 +548,85 @@ impl AuthoredK {
             }
         }
         hits % 2 != 0
+    }
+
+    /// Triangulates a multi-vertex netted face whose `loop_uv` lies strictly on
+    /// two opposite rails (`v in {0, 1}` or `u in {0, 1}`, e.g. a curved
+    /// multi-vertex conic wall, cap wing, or multi-span loft strip) by
+    /// zippering the two rails in monotone order, preserving the face loop's
+    /// 3-D winding.
+    fn uv_strip_triangles(&self, fi: usize, vs: &[usize]) -> Option<Vec<[usize; 3]>> {
+        if vs.len() <= 4 {
+            return None;
+        }
+        let net = self.nets.get(fi)?.as_ref()?;
+        let uv = net.loop_uv();
+        if uv.len() != vs.len() {
+            return None;
+        }
+        const EPS: f64 = 1.0e-12;
+        let rail_axis = if uv
+            .iter()
+            .all(|p| p[1].abs() <= EPS || (p[1] - 1.0).abs() <= EPS)
+        {
+            1usize
+        } else if uv
+            .iter()
+            .all(|p| p[0].abs() <= EPS || (p[0] - 1.0).abs() <= EPS)
+        {
+            0usize
+        } else {
+            return None;
+        };
+        let run_axis = 1 - rail_axis;
+        let mut bot: Vec<(f64, usize)> = Vec::new();
+        let mut top: Vec<(f64, usize)> = Vec::new();
+        for (&v_idx, &p) in vs.iter().zip(uv.iter()) {
+            if p[rail_axis] <= 0.5 {
+                bot.push((p[run_axis], v_idx));
+            } else {
+                top.push((p[run_axis], v_idx));
+            }
+        }
+        if bot.len() < 2 || top.len() < 2 {
+            return None;
+        }
+        bot.sort_by(|a, b| a.0.total_cmp(&b.0));
+        top.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let uv_area: f64 = uv
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let b = uv[(i + 1) % uv.len()];
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum();
+        // When `rail_axis == 1`, increasing `run_axis` (u) on `bot` (v=0) goes CCW
+        // relative to `top` (v=1). When `rail_axis == 0`, increasing `run_axis` (v)
+        // on `bot` (u=0) goes CW relative to `top` (u=1), so invert the sign.
+        let ccw = (uv_area >= 0.0) ^ (rail_axis == 0);
+        let mut tris = Vec::with_capacity(bot.len() + top.len() - 2);
+        let (mut i, mut j) = (0usize, 0usize);
+        while i + 1 < bot.len() || j + 1 < top.len() {
+            let take_bot = if i + 1 >= bot.len() {
+                false
+            } else if j + 1 >= top.len() {
+                true
+            } else {
+                bot[i + 1].0 <= top[j + 1].0
+            };
+            let tri = if take_bot {
+                let t = [bot[i].1, bot[i + 1].1, top[j].1];
+                i += 1;
+                t
+            } else {
+                let t = [bot[i].1, top[j + 1].1, top[j].1];
+                j += 1;
+                t
+            };
+            tris.push(if ccw { tri } else { [tri[0], tri[2], tri[1]] });
+        }
+        Some(tris)
     }
 
     /// The certified boundary geometry of this authored `K` in the widened
@@ -516,11 +652,12 @@ impl AuthoredK {
                     None => CarrierClass::Line,
                 })
                 .collect();
-            let net = self
-                .nets
-                .get(index)
-                .and_then(|net| net.clone())
-                .or_else(|| planar_polygon_net(&vertices, &loop_));
+            let authored_net = self.nets.get(index).and_then(|net| net.clone());
+            let outer_uv = match authored_net.as_ref() {
+                Some(net) if loop_.len() > 4 => net.loop_uv().to_vec(),
+                _ => Vec::new(),
+            };
+            let net = authored_net.or_else(|| planar_polygon_net(&vertices, &loop_));
             let (carrier_id, span_uv_domain) = match self.carrier_tags.get(index).copied().flatten()
             {
                 Some((id, domain)) => (Some(CarrierId(id)), Some(domain)),
@@ -532,7 +669,7 @@ impl AuthoredK {
                 holes: Vec::new(),
                 hole_carriers: Vec::new(),
                 net,
-                outer_uv: Vec::new(),
+                outer_uv,
                 hole_uvs: Vec::new(),
                 carrier_id,
                 span_uv_domain,
@@ -710,6 +847,80 @@ fn ray_hits_triangle(o: P3, d: P3, a: P3, b: P3, c: P3) -> bool {
     dist > 0.0
 }
 
+/// Ray intersection against a planar simple polygon (`vs.len() >= 4`). Returns
+/// `None` if the vertices are not coplanar within `1e-7 * scale`, so callers
+/// fall back to triangulated testing on warped non-planar faces.
+fn ray_hits_planar_polygon(o: P3, d: P3, vertices: &[P3], vs: &[usize]) -> Option<bool> {
+    let n = vs.len();
+    if n < 3 {
+        return Some(false);
+    }
+    let mut normal = [0.0; 3];
+    for i in 0..n {
+        let a = vertices[vs[i]];
+        let b = vertices[vs[(i + 1) % n]];
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let len = dot(normal, normal).sqrt();
+    if !(len > 0.0) {
+        return None;
+    }
+    let normal = normal.map(|c| c / len);
+    let origin = vertices[vs[0]];
+    let mut scale = 1.0_f64;
+    for &vi in vs {
+        let delta = sub(vertices[vi], origin);
+        scale = scale.max(dot(delta, delta).sqrt());
+    }
+    if vs
+        .iter()
+        .any(|&vi| dot(sub(vertices[vi], origin), normal).abs() > 1.0e-7 * scale)
+    {
+        return None;
+    }
+    let denom = dot(d, normal);
+    if denom.abs() <= f64::MIN_POSITIVE {
+        return Some(false);
+    }
+    let t = dot(sub(origin, o), normal) / denom;
+    if !(t > 0.0) {
+        return Some(false);
+    }
+    let hit = [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+    let seed = if normal[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let e1_raw = cross(normal, seed);
+    let e1_len = dot(e1_raw, e1_raw).sqrt();
+    if !(e1_len > 0.0) {
+        return None;
+    }
+    let e1 = e1_raw.map(|c| c / e1_len);
+    let e2 = cross(normal, e1);
+    let proj = |pt: P3| -> (f64, f64) {
+        let rel = sub(pt, origin);
+        (dot(rel, e1), dot(rel, e2))
+    };
+    let hp = proj(hit);
+    let mut inside = false;
+    let mut prev = proj(vertices[vs[n - 1]]);
+    for &vi in vs {
+        let cur = proj(vertices[vi]);
+        if (cur.1 > hp.1) != (prev.1 > hp.1) {
+            let x_int = (prev.0 - cur.0) * (hp.1 - cur.1) / (prev.1 - cur.1) + cur.0;
+            if hp.0 < x_int {
+                inside = !inside;
+            }
+        }
+        prev = cur;
+    }
+    Some(inside)
+}
+
 /// One family's authored output before placement: its `K`, the authored Euler
 /// characteristic, a closed-form volume bracket and the probe points (part
 /// local) at which membership is checked against the recipe's own predicate.
@@ -751,7 +962,7 @@ fn point_in_triangle_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64), c: (f64, f6
 
 /// Whether a closed 2-D loop is a simple polygon: no repeated consecutive or
 /// non-consecutive vertex and no proper crossing of non-adjacent edges.
-fn is_simple_2d(poly: &[(f64, f64)]) -> bool {
+pub(crate) fn is_simple_2d(poly: &[(f64, f64)]) -> bool {
     let n = poly.len();
     for i in 0..n {
         if poly[i] == poly[(i + 1) % n] {
@@ -991,6 +1202,218 @@ fn triangle_min_angle(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
         .min(angle(lc, la, lb))
 }
 
+/// Exact rational quadratic parameter `u in [0, 1]` on a circular/elliptical
+/// arc spanning `[theta_a, theta_b]` (with `0 < |theta_b - theta_a| <= pi/2`)
+/// such that the rational quadratic Bezier evaluates to the exact point at
+/// angle `theta`.
+pub(crate) fn conic_arc_u(theta: f64, theta_a: f64, theta_b: f64) -> f64 {
+    let delta = theta_b - theta_a;
+    let alpha = 0.5 * delta;
+    let tan_half_alpha = (0.5 * alpha).tan();
+    if !(tan_half_alpha.abs() > f64::MIN_POSITIVE) {
+        return 0.0;
+    }
+    let theta_m = 0.5 * (theta_a + theta_b);
+    let phi = theta - theta_m;
+    let t = (0.5 * phi).tan() / tan_half_alpha;
+    (0.5 * (1.0 + t)).clamp(0.0, 1.0)
+}
+
+/// Evaluates an elliptical point `center + rx*cos(theta)*ax + ry*sin(theta)*ay`.
+fn ellipse_pt(center: P3, ax: P3, ay: P3, rx: f64, ry: f64, theta: f64) -> P3 {
+    let (s, c) = theta.sin_cos();
+    [
+        center[0] + rx * c * ax[0] + ry * s * ay[0],
+        center[1] + rx * c * ax[1] + ry * s * ay[1],
+        center[2] + rx * c * ax[2] + ry * s * ay[2],
+    ]
+}
+
+/// Exact single-span degree-`(2, 1)` rational Bezier net ruled between two
+/// co-phased circular/elliptical arcs over `[theta_a, theta_b]`
+/// (`0 < |theta_b - theta_a| <= pi/2 + 1e-9`).
+///
+/// Row `v = 0` is `(c0, rx0, ry0)`; row `v = 1` is `(c1, rx1, ry1)`.
+/// `u_params` are the exact `u` parameters of the `n_sub + 1` rim vertices
+/// along `[theta_a, theta_b]`. The returned `loop_uv` follows the closed loop
+/// `[bot_0..=bot_n, top_n..=top_0]`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn conic_ruled_arc_net(
+    c0: P3,
+    rx0: f64,
+    ry0: f64,
+    c1: P3,
+    rx1: f64,
+    ry1: f64,
+    ax: P3,
+    ay: P3,
+    theta_a: f64,
+    theta_b: f64,
+    u_params: &[f64],
+) -> Option<RationalNet> {
+    let delta = theta_b - theta_a;
+    let alpha = 0.5 * delta;
+    let w_mid = alpha.cos();
+    if !(w_mid > 0.1 && w_mid.is_finite()) || u_params.len() < 2 {
+        return None;
+    }
+    let theta_m = 0.5 * (theta_a + theta_b);
+    let p0_0 = ellipse_pt(c0, ax, ay, rx0, ry0, theta_a);
+    let p0_1 = ellipse_pt(c0, ax, ay, rx0 / w_mid, ry0 / w_mid, theta_m);
+    let p0_2 = ellipse_pt(c0, ax, ay, rx0, ry0, theta_b);
+    let p1_0 = ellipse_pt(c1, ax, ay, rx1, ry1, theta_a);
+    let p1_1 = ellipse_pt(c1, ax, ay, rx1 / w_mid, ry1 / w_mid, theta_m);
+    let p1_2 = ellipse_pt(c1, ax, ay, rx1, ry1, theta_b);
+
+    let mut loop_uv = Vec::with_capacity(2 * u_params.len());
+    for &u in u_params {
+        loop_uv.push([u, 0.0]);
+    }
+    for &u in u_params.iter().rev() {
+        loop_uv.push([u, 1.0]);
+    }
+    RationalNet::from_parts(
+        2,
+        1,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![p0_0, p0_1, p0_2, p1_0, p1_1, p1_2],
+        vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+        loop_uv,
+    )
+}
+
+/// Emits an exact 5-face O-grid planar disk cap (1 center degree-`(2,2)`
+/// diamond + 4 exact 90-degree degree-`(2,1)` rational wings) onto `k` for a
+/// full 360-degree circular/elliptical rim `rim_verts` (`len = 4 * q_steps`).
+///
+/// Every shared edge between the rim walls, wings, and center diamond carries
+/// identical rational control points and weights, giving zero shared-edge side
+/// gap and strictly non-singular Jacobian everywhere.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_conic_disk_cap_ogrid(
+    k: &mut AuthoredK,
+    center: P3,
+    ax: P3,
+    ay: P3,
+    rx: f64,
+    ry: f64,
+    rim_verts: &[usize],
+    start_theta: f64,
+    rim_geom: EdgeGeom,
+    flip_winding: bool,
+) -> bool {
+    let n = rim_verts.len();
+    if n < 4 || n % 4 != 0 {
+        return false;
+    }
+    let qs = n / 4;
+    let w1 = std::f64::consts::FRAC_1_SQRT_2;
+    let d_pts: [P3; 4] = std::array::from_fn(|q| {
+        let th = start_theta + (q as f64) * std::f64::consts::FRAC_PI_2;
+        ellipse_pt(center, ax, ay, 0.5 * rx, 0.5 * ry, th)
+    });
+    let d_ids: [usize; 4] = std::array::from_fn(|q| k.vertex(d_pts[q]));
+    let mid = |a: P3, b: P3| {
+        [
+            0.5 * (a[0] + b[0]),
+            0.5 * (a[1] + b[1]),
+            0.5 * (a[2] + b[2]),
+        ]
+    };
+
+    // Precompute exact u_params for a 90-degree quarter subdivided into `qs` equal angular steps.
+    let u_params: Vec<f64> = (0..=qs)
+        .map(|s| {
+            let th = (s as f64) * std::f64::consts::FRAC_PI_2 / (qs as f64);
+            conic_arc_u(th, 0.0, std::f64::consts::FRAC_PI_2)
+        })
+        .collect();
+
+    // 4 outer wings: v = 0 on outer exact 90-degree arc, v = 1 on inner straight diamond edge.
+    for q in 0..4 {
+        let th_a = start_theta + (q as f64) * std::f64::consts::FRAC_PI_2;
+        let th_b = th_a + std::f64::consts::FRAC_PI_2;
+        let th_m = 0.5 * (th_a + th_b);
+        let p0_0 = ellipse_pt(center, ax, ay, rx, ry, th_a);
+        let p0_1 = ellipse_pt(center, ax, ay, rx / w1, ry / w1, th_m);
+        let p0_2 = ellipse_pt(center, ax, ay, rx, ry, th_b);
+        let qn = (q + 1) % 4;
+        let p1_0 = d_pts[q];
+        let p1_1 = mid(d_pts[q], d_pts[qn]);
+        let p1_2 = d_pts[qn];
+
+        // CCW loop: rim[q*qs ..= (q+1)*qs] along v=0, then d[qn], d[q] along v=1.
+        let mut verts = Vec::with_capacity(qs + 3);
+        let mut geoms = Vec::with_capacity(qs + 3);
+        let mut loop_uv = Vec::with_capacity(qs + 3);
+        for s in 0..=qs {
+            verts.push(rim_verts[(q * qs + s) % n]);
+            if s < qs {
+                geoms.push(rim_geom);
+            } else {
+                geoms.push(EdgeGeom::Line);
+            }
+            loop_uv.push([u_params[s], 0.0]);
+        }
+        verts.push(d_ids[qn]);
+        geoms.push(EdgeGeom::Line);
+        loop_uv.push([1.0, 1.0]);
+        verts.push(d_ids[q]);
+        geoms.push(EdgeGeom::Line);
+        loop_uv.push([0.0, 1.0]);
+
+        let Some(net) = RationalNet::from_parts(
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![p0_0, p0_1, p0_2, p1_0, p1_1, p1_2],
+            vec![1.0, w1, 1.0, 1.0, w1, 1.0],
+            loop_uv,
+        ) else {
+            return false;
+        };
+        let fi = k.faces.len();
+        k.face_with_net(&verts, &geoms, Some(net));
+        if flip_winding {
+            k.reverse_face(fi);
+        }
+    }
+
+    // Center diamond: degree (2, 2) rational tensor-product with weights [1, w1, 1] x [1, w1, 1]
+    // so every side matches its incident wing's v = 1 edge identically.
+    let diamond_pts = vec![
+        d_pts[0],
+        mid(d_pts[0], d_pts[1]),
+        d_pts[1],
+        mid(d_pts[0], d_pts[3]),
+        center,
+        mid(d_pts[1], d_pts[2]),
+        d_pts[3],
+        mid(d_pts[3], d_pts[2]),
+        d_pts[2],
+    ];
+    let diamond_weights = vec![1.0, w1, 1.0, w1, 0.5, w1, 1.0, w1, 1.0];
+    let Some(diamond_net) = RationalNet::from_parts(
+        2,
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        diamond_pts,
+        diamond_weights,
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+    ) else {
+        return false;
+    };
+    let fi = k.faces.len();
+    k.face_with_net(&d_ids, &[EdgeGeom::Line; 4], Some(diamond_net));
+    if flip_winding {
+        k.reverse_face(fi);
+    }
+    true
+}
+
 /// Revolves a closed profile in the `(x, z)` half-plane (`x >= 0`) about the
 /// local z axis over `arc_deg` degrees starting at `start_deg`, with `segments`
 /// angular steps. `geoms[i]` is the carrier class of the profile edge from
@@ -1021,6 +1444,51 @@ pub(crate) fn revolve_profile(
         let (xj, zj) = profile[j];
         ((xi == 0.0) ^ (xj == 0.0)) && zi == zj
     };
+
+    // Exact 4-quarter (or 1..4-chunk partial) rational quadratic conic path:
+    // applies whenever no non-flat segment touches the revolution axis (x == 0)
+    // and `steps` divides cleanly into exact <= 90-degree chunks.
+    let has_non_flat_pole = (0..m).any(|i| {
+        let j = (i + 1) % m;
+        let (xi, zi) = profile[i];
+        let (xj, zj) = profile[j];
+        if xi == 0.0 && xj == 0.0 {
+            return false;
+        }
+        if flat_disk_cap(i, j) {
+            return false;
+        }
+        xi == 0.0 || xj == 0.0 || (xi == 0.0 && zi != zj)
+    });
+    let n_chunks = if full {
+        4usize
+    } else if arc_deg <= 90.0 + 1.0e-9 {
+        1usize
+    } else if arc_deg <= 180.0 + 1.0e-9 {
+        2usize
+    } else {
+        4usize
+    };
+    let is_simple_cyl_or_cone = m <= 4 && profile.iter().any(|&(x, _)| x == 0.0);
+    let skip_by_kind = if is_simple_cyl_or_cone {
+        std::env::var_os("LOOK_NO_CONIC_CYL").is_some()
+    } else {
+        // Exact carriers for general revolutions are experimental. The
+        // faceted profile remains the default until their nested Booleans
+        // have construction and geometric parity.
+        std::env::var_os("LOOK_CONIC_LATHE").is_none()
+            || std::env::var_os("LOOK_NO_CONIC_LATHE").is_some()
+    };
+    let use_exact_conics = std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_none()
+        && !skip_by_kind
+        && std::env::var_os("LOOK_EARCLIP_CAPS").is_none()
+        && !has_non_flat_pole
+        && steps % n_chunks == 0
+        && (arc_deg / (n_chunks as f64)) <= 90.0 + 1.0e-9;
+
+    if use_exact_conics {
+        return revolve_profile_conic(profile, geoms, arc_deg, start_deg, steps, full, n_chunks);
+    }
 
     // Axis vertices: only allocate for on-axis profile indices that belong to
     // at least one non-flat segment (e.g. a cone apex or sphere pole); a full
@@ -1110,6 +1578,197 @@ pub(crate) fn revolve_profile(
         // vertex. The loft/prism caps propagate the typed refusal directly.
         let _ = triangulate_cap(&mut k, &cap0, profile);
         let _ = triangulate_cap(&mut k, &capn, profile);
+    }
+
+    orient_outward(&mut k);
+    k
+}
+
+/// Exact rational quadratic conic builder for [`revolve_profile`]: replaces the
+/// 32-slice angular facet strip with `n_chunks` (`1, 2, or 4`) exact single-span
+/// degree-`(2, 1)` rational Bezier wall bands and exact 5-face O-grid flat disk
+/// caps (or single-polygon planar meridian caps for partial wedges).
+fn revolve_profile_conic(
+    profile: &[(f64, f64)],
+    geoms: &[EdgeGeom],
+    arc_deg: f64,
+    start_deg: f64,
+    steps: usize,
+    full: bool,
+    n_chunks: usize,
+) -> AuthoredK {
+    let mut k = AuthoredK::default();
+    let m = profile.len();
+    let n_stations = if full { steps } else { steps + 1 };
+    let chunk_steps = steps / n_chunks;
+    let chunk_deg = arc_deg / (n_chunks as f64);
+    let chunk_rad = chunk_deg.to_radians();
+
+    let flat_disk_cap = |i: usize, j: usize| -> bool {
+        if !full {
+            return false;
+        }
+        let (xi, zi) = profile[i];
+        let (xj, zj) = profile[j];
+        ((xi == 0.0) ^ (xj == 0.0)) && zi == zj
+    };
+
+    // Allocate shared axis vertices only for partial wedges touching x == 0.
+    let mut axis: Vec<Option<usize>> = vec![None; m];
+    if !full {
+        for (i, &(x, z)) in profile.iter().enumerate() {
+            if x == 0.0 {
+                axis[i] = Some(k.vertex([0.0, 0.0, z]));
+            }
+        }
+    }
+
+    let mut vid = vec![vec![0usize; m]; n_stations];
+    for (st, row) in vid.iter_mut().enumerate() {
+        let kk = if full { st % steps } else { st };
+        let theta = (start_deg + arc_deg * (kk as f64) / (steps as f64)).to_radians();
+        let (s, c) = theta.sin_cos();
+        for (i, &(x, z)) in profile.iter().enumerate() {
+            row[i] = if x == 0.0 {
+                axis[i].unwrap_or(0)
+            } else {
+                k.vertex([x * c, x * s, z])
+            };
+        }
+    }
+
+    let wrap = |st: usize| -> usize { if full { st % steps } else { st } };
+    let u_params: Vec<f64> = (0..=chunk_steps)
+        .map(|s| {
+            let th = chunk_rad * (s as f64) / (chunk_steps as f64);
+            conic_arc_u(th, 0.0, chunk_rad)
+        })
+        .collect();
+    let ax = [1.0, 0.0, 0.0];
+    let ay = [0.0, 1.0, 0.0];
+    let start_rad = start_deg.to_radians();
+    let mut next_cid = 0u32;
+
+    for i in 0..m {
+        let j = (i + 1) % m;
+        let (xi, zi) = profile[i];
+        let (xj, zj) = profile[j];
+        if xi == 0.0 && xj == 0.0 {
+            continue;
+        }
+        if flat_disk_cap(i, j) {
+            let (r, z, rim_idx, flip) = if xi == 0.0 {
+                (xj, zj, j, true)
+            } else {
+                (xi, zi, i, false)
+            };
+            let rim: Vec<usize> = (0..steps).map(|st| vid[st][rim_idx]).collect();
+            let ok = emit_conic_disk_cap_ogrid(
+                &mut k,
+                [0.0, 0.0, z],
+                ax,
+                ay,
+                r,
+                r,
+                &rim,
+                start_rad,
+                EdgeGeom::Circle,
+                flip,
+            );
+            if !ok {
+                let cap: Vec<usize> = if flip {
+                    rim.into_iter().rev().collect()
+                } else {
+                    rim
+                };
+                k.face(&cap, &vec![EdgeGeom::Circle; steps]);
+            }
+            continue;
+        }
+        let band_h = ((xj - xi).hypot(zj - zi)).max(1.0e-6);
+        let arc_len = (0.5 * (xi + xj) * chunk_rad).max(1.0e-6);
+        for q in 0..n_chunks {
+            let st0 = q * chunk_steps;
+            let th_a = start_rad + (q as f64) * chunk_rad;
+            let th_b = th_a + chunk_rad;
+            let net = conic_ruled_arc_net(
+                [0.0, 0.0, zi],
+                xi,
+                xi,
+                [0.0, 0.0, zj],
+                xj,
+                xj,
+                ax,
+                ay,
+                th_a,
+                th_b,
+                &u_params,
+            );
+            let mut verts = Vec::with_capacity(2 * (chunk_steps + 1));
+            let mut fgeoms = Vec::with_capacity(2 * (chunk_steps + 1));
+            for s in 0..=chunk_steps {
+                verts.push(vid[wrap(st0 + s)][i]);
+                if s < chunk_steps {
+                    fgeoms.push(EdgeGeom::Circle);
+                } else {
+                    fgeoms.push(geoms[i]);
+                }
+            }
+            for s in (0..=chunk_steps).rev() {
+                verts.push(vid[wrap(st0 + s)][j]);
+                if s > 0 {
+                    fgeoms.push(EdgeGeom::Circle);
+                } else {
+                    fgeoms.push(geoms[i]);
+                }
+            }
+            let cid = next_cid;
+            next_cid += 1;
+            let tag = Some((
+                cid,
+                CarrierProjection::SpanUv {
+                    lo: [0.0, 0.0],
+                    hi: [arc_len, band_h],
+                },
+            ));
+            k.face_with_net_and_carrier(&verts, &fgeoms, net, tag);
+        }
+    }
+
+    if !full {
+        let cap0: Vec<usize> = (0..m).map(|i| vid[0][i]).collect();
+        let capn: Vec<usize> = (0..m).map(|i| vid[n_stations - 1][i]).collect();
+        let simple = is_simple_2d(profile);
+        let quad_ok = m != 4 || {
+            let mut sign = 0.0_f64;
+            let mut ok = true;
+            for i in 0..4 {
+                let a = profile[i];
+                let b = profile[(i + 1) % 4];
+                let c = profile[(i + 2) % 4];
+                let z = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+                if z.abs() <= f64::MIN_POSITIVE || (sign != 0.0 && sign * z < 0.0) {
+                    ok = false;
+                    break;
+                }
+                if sign == 0.0 {
+                    sign = z;
+                }
+            }
+            ok
+        };
+        if simple && quad_ok {
+            let cap_geoms = geoms.to_vec();
+            k.face(&cap0, &cap_geoms);
+            let mut capn_rev = capn;
+            capn_rev.reverse();
+            let mut rev_geoms = cap_geoms;
+            rev_geoms.reverse();
+            k.face(&capn_rev, &rev_geoms);
+        } else {
+            let _ = triangulate_cap(&mut k, &cap0, profile);
+            let _ = triangulate_cap(&mut k, &capn, profile);
+        }
     }
 
     orient_outward(&mut k);

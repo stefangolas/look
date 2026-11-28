@@ -66,12 +66,19 @@ fn tree_of(spec: &Value) -> Result<TreeNode, String> {
 /// Faces, triangles, degenerate faces, faceted volume and bounding box of the result.
 fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
     let vertices = boundary.vertices();
+    let mesh_started = Instant::now();
+    let mesh: Vec<_> = boundary
+        .faces()
+        .iter()
+        .map(|face| triangulate_leaf_face(vertices, face))
+        .collect();
+    let tessellation_seconds = mesh_started.elapsed().as_secs_f64();
     let mut triangles = 0usize;
     let mut degenerate = 0usize;
     let mut volume = 0.0_f64; // H-3: accumulator start
     let mut area = 0.0_f64; // H-3: accumulator start
     let mut face_volumes: Vec<(f64, [f64; 3])> = Vec::with_capacity(boundary.faces().len());
-    for face in boundary.faces() {
+    for (face, face_triangles) in boundary.faces().iter().zip(mesh) {
         let before = volume;
         let mut points = Vec::with_capacity(face.loop_().len());
         for index in face.loop_() {
@@ -80,7 +87,6 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
                 .ok_or_else(|| format!("face vertex {index} is out of range"))?;
             points.push(*point);
         }
-        let face_triangles = triangulate_leaf_face(vertices, face);
         // LOOK_MEASURE_DUMP (diagnostic, decides nothing): per face, the
         // triangulated area against the loop's exact (Newell) area. A
         // mismatch is a triangulation that does not tile its polygon.
@@ -189,10 +195,13 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
         index
     }
     let mut edge_faces = std::collections::BTreeMap::new();
+    let mut edge_uses = std::collections::BTreeMap::new();
     for (face_index, face) in boundary.faces().iter().enumerate() {
         for loop_ in face.all_loops() {
             for (&from, &to) in loop_.iter().zip(loop_.iter().cycle().skip(1)) {
                 let edge = (from.min(to), from.max(to));
+                let uses = edge_uses.entry(edge).or_insert([0usize; 2]);
+                uses[usize::from(from > to)] += 1;
                 if let Some(other) = edge_faces.insert(edge, face_index) {
                     let (a, b) = (find(&mut parent, other), find(&mut parent, face_index));
                     parent[a] = b;
@@ -203,6 +212,7 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
     let components = (0..parent.len())
         .filter(|&index| find(&mut parent, index) == index)
         .count();
+    let invalid_boundary_edges = edge_uses.values().filter(|&&uses| uses != [1, 1]).count();
     // LOOK_COMPONENT_VOLUMES (diagnostic): volume and mean face centre per
     // edge-connected shell.
     if std::env::var_os("LOOK_COMPONENT_VOLUMES").is_some() {
@@ -233,6 +243,8 @@ fn measure(boundary: &LeafBoundary) -> Result<Value, String> {
         "components": components,
         "vertices": vertices.len(),
         "triangles": triangles,
+        "tessellation_seconds": tessellation_seconds,
+        "invalid_boundary_edges": invalid_boundary_edges,
         "degenerate_faces": degenerate,
         "faceted_volume": volume,
         "surface_area": area,
@@ -292,6 +304,41 @@ fn cylinder_touching_cone_union_is_the_cylinder() {
 }
 
 #[test]
+fn drivetrain_coaxial_union_keeps_a_closed_boundary() {
+    // Recorded Group[20] crosses authored conic edges at intermediate rim
+    // vertices. Exercise the original member and its actual placements.
+    let member =
+        parse_fixture(&root().join("truck123d/tests/fixtures/drivetrain_coaxial_union.tree.json"))
+            .expect("recorded coaxial union");
+    let result = realize_tree(&member).expect("the four conic components construct");
+    let measured =
+        measure(result.assembled().expect("assembled member")).expect("measurable boundary");
+    assert_eq!(measured["invalid_boundary_edges"], 0);
+    assert_eq!(measured["degenerate_faces"], 0);
+    assert_eq!(measured["components"], 3);
+    assert_surface_volume(&result, 488879.9879859272);
+}
+
+/// With the surface survey enabled, compare against the independent smooth
+/// OCCT solid and require every contribution to be accounted for.
+fn assert_surface_volume(result: &SolidSet, expected: f64) {
+    if std::env::var_os("LOOK_SURVEY").is_none()
+        || std::env::var_os("LOOK_SURFACE_VOLUME").is_none()
+    {
+        return;
+    }
+    let surface = result.members()[0]
+        .realized()
+        .survey()
+        .and_then(|survey| survey.surface)
+        .expect("surface volume survey");
+    assert_eq!(surface.unverified, 0);
+    assert_eq!(surface.unmapped, 0);
+    assert_eq!(surface.open_edges, 0);
+    assert!((surface.volume - expected).abs() <= expected * 1e-9);
+}
+
+#[test]
 fn edge_touch_union_retains_two_closed_shells() {
     let tree = parse_fixture(&root().join("truck123d/tests/fixtures/edge_touch_union.tree.json"))
         .expect("recorded full-edge-contact fixture");
@@ -330,11 +377,20 @@ fn corner_fl_m009_preserves_closed_supports() {
     // ten seeds that sat up to 7.2e-3 mm off their own surfaces (identity
     // census G2) onto them; outcome, 608 faces and 2 components unchanged.
     // LOOK_NO_RUN_END_REFINE=1 reproduces the old value.
-    let baseline = 73275.55961167919;
+    // The compact conics sample the same solid differently. The smooth
+    // OCCT volume is checked independently under the surface survey.
+    let baseline = if std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_some()
+        || std::env::var_os("LOOK_NO_CONIC_CYL").is_some()
+    {
+        73275.55961167919
+    } else {
+        72608.85266698699
+    };
     assert!(
         (measured["faceted_volume"].as_f64().expect("volume") - baseline).abs() < baseline * 1e-9
     );
     assert_eq!(measured["components"], 2);
+    assert_surface_volume(&result, 73710.82186444012);
 }
 
 #[test]
@@ -362,10 +418,17 @@ fn drivetrain_m022_constructs_with_support_splits() {
     let result = realize_tree(&tree).expect("drivetrain m022 must construct");
     let measured =
         measure(result.assembled().expect("assembled member")).expect("measurable member");
-    let baseline = 437637.84044901596;
+    let baseline = if std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_some()
+        || std::env::var_os("LOOK_NO_CONIC_CYL").is_some()
+    {
+        437637.84044901596
+    } else {
+        433074.8848517236
+    };
     assert!(
         (measured["faceted_volume"].as_f64().expect("volume") - baseline).abs() < baseline * 1e-9
     );
+    assert_surface_volume(&result, 440044.3236618003);
 }
 
 #[test]
@@ -512,6 +575,7 @@ fn sweep_one_row() -> Result<(), String> {
 }
 
 fn sweep_one_row_inner() -> Result<(), String> {
+    let parse_started = Instant::now();
     let spec_path = std::env::var("SWEEP_ROW_SPEC").map_err(|_| "SWEEP_ROW_SPEC is unset")?;
     let out_path = std::env::var("SWEEP_OUT").map_err(|_| "SWEEP_OUT is unset")?;
     let text = std::fs::read_to_string(&spec_path).map_err(|error| error.to_string())?;
@@ -521,6 +585,7 @@ fn sweep_one_row_inner() -> Result<(), String> {
         .get("tree")
         .ok_or_else(|| format!("{row}: no tree"))
         .and_then(tree_of)?;
+    let parse_seconds = parse_started.elapsed().as_secs_f64();
 
     let start = Instant::now();
     let result = realize_tree(&tree);
@@ -535,12 +600,14 @@ fn sweep_one_row_inner() -> Result<(), String> {
         "row": row,
         "grade": "FloatDecided at best",
         "wall_seconds": wall_seconds,
+        "parse_seconds": parse_seconds,
         "stages": stages,
         "witness": witness::g_line(&witness::snapshot()),
         "v6_check": std::env::var("LOOK_V6_CHECK").ok(),
     });
     match result {
         Ok(set) => {
+            let measure_started = Instant::now();
             record["outcome"] = json!("constructed");
             record["result"] = match set.assembled() {
                 Some(boundary) => measure(boundary)?,
@@ -561,6 +628,8 @@ fn sweep_one_row_inner() -> Result<(), String> {
             if set.len() > 1 {
                 let mut members = Vec::new();
                 let (mut volume, mut faces, mut components, mut unmeasured) = (0.0, 0, 0, 0);
+                let (mut triangles, mut invalid_boundary_edges, mut tessellation_seconds) =
+                    (0, 0, 0.0);
                 for member in set.members() {
                     match member.realized().assembled() {
                         Some(boundary) => {
@@ -568,6 +637,11 @@ fn sweep_one_row_inner() -> Result<(), String> {
                             volume += measured["faceted_volume"].as_f64().unwrap_or(0.0);
                             faces += measured["faces"].as_u64().unwrap_or(0);
                             components += measured["components"].as_u64().unwrap_or(0);
+                            triangles += measured["triangles"].as_u64().unwrap_or(0);
+                            invalid_boundary_edges +=
+                                measured["invalid_boundary_edges"].as_u64().unwrap_or(0);
+                            tessellation_seconds +=
+                                measured["tessellation_seconds"].as_f64().unwrap_or(0.0);
                             members.push(measured);
                         }
                         None => {
@@ -583,9 +657,13 @@ fn sweep_one_row_inner() -> Result<(), String> {
                     "faceted_volume": volume,
                     "faces": faces,
                     "components": components,
+                    "triangles": triangles,
+                    "invalid_boundary_edges": invalid_boundary_edges,
+                    "tessellation_seconds": tessellation_seconds,
                     "member_results": members,
                 });
             }
+            record["measure_seconds"] = json!(measure_started.elapsed().as_secs_f64());
         }
         Err(refusal) => {
             record["outcome"] = json!("refused");
