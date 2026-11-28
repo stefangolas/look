@@ -239,6 +239,22 @@ fn wrap_periodic<S: ParametricSurface>(surface: &S, uv: [f64; 2]) -> [f64; 2] {
     out
 }
 
+/// Shortest periodic parameter displacement from `a` to `b`.
+fn unwrap_delta<S: ParametricSurface>(surface: &S, a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    let mut d = [b[0] - a[0], b[1] - a[1]];
+    if let Some(period) = surface.u_period() {
+        if period.is_finite() && period > 0.0 {
+            d[0] -= (d[0] / period).round() * period;
+        }
+    }
+    if let Some(period) = surface.v_period() {
+        if period.is_finite() && period > 0.0 {
+            d[1] -= (d[1] / period).round() * period;
+        }
+    }
+    d
+}
+
 /// The relative size `|S_u × S_v| / (|S_u| |S_v|)` at or below which the
 /// two derivatives are parallel: the parametrization, not the surface, is
 /// singular there (a quad patch with three collinear corners, a pole).
@@ -827,6 +843,10 @@ where
         let next_point = left.subs(next_uv0[0], next_uv0[1]);
         let next_normal = surface_normal(left, next_uv0).cross(surface_normal(right, next_uv1));
         if !next_normal.magnitude().is_finite() || next_normal.magnitude() < SINGULAR_SIN {
+            if config.sag_tol.is_some() && step > H_MAX {
+                step = (step * 0.5).max(H_MAX);
+                continue;
+            }
             steps += 1;
             length += distance(point, next_point);
             eta = eta.max(residual);
@@ -850,35 +870,50 @@ where
         let step_len = distance(point, next_point);
         let mut measured_sag: Option<f64> = None;
         if let Some(sag_tol) = config.sag_tol {
+            let d0 = unwrap_delta(left, uv0, next_uv0);
+            let d1 = unwrap_delta(right, uv1, next_uv1);
             if step > H_MAX {
-                let du0 = (next_uv0[0] - uv0[0]).abs();
-                let dv0 = (next_uv0[1] - uv0[1]).abs();
-                let du1 = (next_uv1[0] - uv1[0]).abs();
-                let dv1 = (next_uv1[1] - uv1[1]).abs();
-                let uv_too_big = du0 > MAX_UV_STEP * config.left_uv_span[0]
-                    || dv0 > MAX_UV_STEP * config.left_uv_span[1]
-                    || du1 > MAX_UV_STEP * config.right_uv_span[0]
-                    || dv1 > MAX_UV_STEP * config.right_uv_span[1];
+                let uv_too_big = d0[0].abs() > MAX_UV_STEP * config.left_uv_span[0]
+                    || d0[1].abs() > MAX_UV_STEP * config.left_uv_span[1]
+                    || d1[0].abs() > MAX_UV_STEP * config.right_uv_span[0]
+                    || d1[1].abs() > MAX_UV_STEP * config.right_uv_span[1];
                 if uv_too_big {
                     step = (step * 0.5).max(H_MAX);
                     continue;
                 }
             }
-            if step > H_MIN {
+            if step >= H_MAX {
                 let sag_arc = 0.5 * step_len * (0.25 * turn).tan();
-                let mid_uv0 = [0.5 * (uv0[0] + next_uv0[0]), 0.5 * (uv0[1] + next_uv0[1])];
-                let mid_uv1 = [0.5 * (uv1[0] + next_uv1[0]), 0.5 * (uv1[1] + next_uv1[1])];
+                let mid_uv0 = [uv0[0] + 0.5 * d0[0], uv0[1] + 0.5 * d0[1]];
+                let mid_uv1 = [uv1[0] + 0.5 * d1[0], uv1[1] + 0.5 * d1[1]];
                 let perp0 =
                     point_segment_distance(left.subs(mid_uv0[0], mid_uv0[1]), point, next_point);
                 let perp1 =
                     point_segment_distance(right.subs(mid_uv1[0], mid_uv1[1]), point, next_point);
                 let sag = sag_arc.max(perp0).max(perp1);
-                if !sag.is_finite() || sag > sag_tol {
-                    step *= 0.5;
+                if step > H_MAX && (!sag.is_finite() || sag > sag_tol) {
+                    step = (step * 0.5).max(H_MAX);
                     continue;
                 }
-                measured_sag = Some(sag);
+                if sag.is_finite() {
+                    measured_sag = Some(sag);
+                }
             }
+        }
+        let left_out = !inside_left(next_uv0);
+        let right_out = !inside_right(next_uv1);
+        if config.sag_tol.is_some() && step > H_MAX && (left_out || right_out) {
+            step = (step * 0.5).max(H_MAX);
+            continue;
+        }
+        let dist_start = distance(next_point, start_model);
+        if left_start_ball
+            && step > H_MAX
+            && dist_start > tau_in
+            && point_segment_distance(start_model, point, next_point) <= tau_in
+        {
+            step = (step * 0.5).max(H_MAX);
+            continue;
         }
         steps += 1;
         length += step_len;
@@ -894,8 +929,6 @@ where
         // edge with face 30 at u = -0.0117, past the 29|30 border it had
         // crossed first, and its end was later renamed to a seed 0.07 mm
         // away on face 29).
-        let left_out = !inside_left(next_uv0);
-        let right_out = !inside_right(next_uv1);
         let partner_first =
             left_out && right_out && !crate::boolean::diag::on("LOOK_MARCH_LEFT_EXIT_FIRST") && {
                 let left_clip = clip_step(
@@ -991,19 +1024,14 @@ where
             stop = MarchStop::MetArc;
             break;
         }
-        let dist_start = distance(next_point, start_model);
-        if left_start_ball {
-            let closed_hit = dist_start <= tau_in
-                || point_segment_distance(start_model, point, next_point) <= tau_in;
-            if closed_hit {
-                stop = MarchStop::ClosedLoop;
-                break;
-            }
-        } else if steps > 1 && dist_start > 2.0 * tau_in {
-            left_start_ball = true;
-        } else if config.sag_tol.is_none() && steps > 1 && dist_start <= tau_in {
+        if (steps > 1 && dist_start <= tau_in)
+            || (left_start_ball && point_segment_distance(start_model, point, next_point) <= tau_in)
+        {
             stop = MarchStop::ClosedLoop;
             break;
+        }
+        if dist_start > 2.0 * tau_in {
+            left_start_ball = true;
         }
         uv0 = next_uv0;
         uv1 = next_uv1;
@@ -1013,7 +1041,8 @@ where
             (Some(sag_tol), Some(sag)) if sag <= 0.25 * sag_tol => (step * 1.8).min(h_max),
             (Some(sag_tol), Some(sag)) if sag <= 0.5 * sag_tol => (step * 1.25).min(h_max),
             (Some(_), Some(_)) => step.min(h_max),
-            _ => (step * 1.5).min(h_max),
+            (Some(_), None) => (step * 1.5).min(H_MAX),
+            (None, _) => (step * 1.5).min(h_max),
         };
     }
 

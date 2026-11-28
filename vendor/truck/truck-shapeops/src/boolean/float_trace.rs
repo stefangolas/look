@@ -712,8 +712,41 @@ where
                 derivation: Matrix3::from_cols(derivative, -other_u, -other_v),
             }
         };
-        let hint = Vector3::new(hint_tau, hint_other[0], hint_other[1]);
-        let solved = newton::solve(function, hint, ROOT_NEWTON_TRIALS).ok()?;
+        // Single Newton pass matching `newton::solve`, with the same
+        // rounding-floor fallback as `float_march::noise_floor_iterate`:
+        // at vehicle-scale coordinates (~4,000 mm), `function(q)` has ~1e-12
+        // evaluation jitter so `next.near2(&q)` can miss even when `q` sits
+        // on the root to ~1e-14 mm.
+        let mut q = Vector3::new(hint_tau, hint_other[0], hint_other[1]);
+        let mut best: Option<(f64, Vector3)> = None;
+        let mut converged = false;
+        for _ in 0..=ROOT_NEWTON_TRIALS {
+            let CalcOutput { value, derivation } = function(q);
+            let mag = value.magnitude();
+            if mag.is_finite() && best.is_none_or(|(b, _)| mag < b) {
+                best = Some((mag, q));
+            }
+            let Some(inv) = truck_base::cgmath64::SquareMatrix::invert(&derivation) else {
+                break;
+            };
+            let next = q - inv * value;
+            if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
+                break;
+            }
+            if truck_base::tolerance::Tolerance::near2(&next, &q) {
+                converged = true;
+                break;
+            }
+            q = next;
+        }
+        let solved = if converged {
+            q
+        } else {
+            match best {
+                Some((mag, best_q)) if mag <= 1.0e-9 => best_q,
+                _ => return None,
+            }
+        };
         let tau = solved.x;
         let other_uv = [solved.y, solved.z];
         if !tau.is_finite() || !(-1.0e-9..=1.0 + 1.0e-9).contains(&tau) {
@@ -858,7 +891,7 @@ where
             continue;
         };
         if gate_solves && dist_k.is_finite() {
-            let threshold = 2.5 * local_chords[index] + 2.0 * tau_in;
+            let threshold = 4.0 * local_chords[index] + 2.0 * tau_in;
             if dist_k > threshold {
                 let prev_d = if index > 0 {
                     samples[index - 1].3
@@ -1472,7 +1505,6 @@ impl FaceData {
         let domain = self.domain;
         let u_span = (domain.u[1] - domain.u[0]).abs();
         let v_span = (domain.v[1] - domain.v[0]).abs();
-        let max_span = u_span.max(v_span).max(1.0);
         move |point, warm| {
             let surface = self.surface.as_ref()?;
             if surface.is_planar_fast() {
@@ -1494,10 +1526,7 @@ impl FaceData {
                     {
                         if let Some(q) = surface_point(surface, uv) {
                             let d_warm = distance(point, q);
-                            let duv = (u - prev_uv[0]).hypot(v - prev_uv[1]);
-                            if d_warm <= prev_dist + step_chord + 1.0e-4
-                                && (d_warm <= 0.5 * step_chord + 1.0e-2 || duv <= 0.15 * max_span)
-                            {
+                            if d_warm <= 2.0e-2 && d_warm <= prev_dist + step_chord + 1.0e-4 {
                                 return Some(uv);
                             }
                         }
