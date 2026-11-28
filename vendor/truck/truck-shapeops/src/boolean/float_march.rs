@@ -882,7 +882,8 @@ where
                     continue;
                 }
             }
-            if step >= H_MAX {
+            const SAG_STEP_FLOOR: f64 = 1.0e-3;
+            if steps >= 2 && step > SAG_STEP_FLOOR {
                 let sag_arc = 0.5 * step_len * (0.25 * turn).tan();
                 let mid_uv0 = [uv0[0] + 0.5 * d0[0], uv0[1] + 0.5 * d0[1]];
                 let mid_uv1 = [uv1[0] + 0.5 * d1[0], uv1[1] + 0.5 * d1[1]];
@@ -891,13 +892,11 @@ where
                 let perp1 =
                     point_segment_distance(right.subs(mid_uv1[0], mid_uv1[1]), point, next_point);
                 let sag = sag_arc.max(perp0).max(perp1);
-                if step > H_MAX && (!sag.is_finite() || sag > sag_tol) {
-                    step = (step * 0.5).max(H_MAX);
+                if !sag.is_finite() || sag > sag_tol {
+                    step = (step * 0.5).max(SAG_STEP_FLOOR);
                     continue;
                 }
-                if sag.is_finite() {
-                    measured_sag = Some(sag);
-                }
+                measured_sag = Some(sag);
             }
         }
         let left_out = !inside_left(next_uv0);
