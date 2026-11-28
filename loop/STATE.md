@@ -1094,3 +1094,17 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   its orphaned worker stopped (WIP archived); disk 5 -> 34 GB; G-4 landed
   (7251adc1); STATE rewritten (b25fe19f, old file archived verbatim);
   ORCHESTRATOR regrouped into Parts I-III (ba02abb8, superseded text archived).
+
+## 2026-11-28 in-session verification on `session/cover-domain`
+
+- Lever #3 is committed as `e94f0b45`. The resumed Lever #1a work
+  uses the active slot 10 worktree. The inherited quick build with
+  `LOOK_NO_CONIC_LATHE=1` constructed all 55 census rows. Drivetrain
+  advanced through R6 with all 37 members measured, 104 shells, and
+  8,589 B-rep faces. Smooth-volume checks for drivetrain Group[20],
+  m022 and corner_fl m009 agreed with independent OCCT references.
+- The worktree adds regression coverage for exact versus faceted
+  volume, bounding edge incidence, and a UV chord spanning subdivided
+  authored edges. General conic lathes are opt-in while their Boolean
+  parity is open. Latest-build checks and the serial release/OCCT
+  comparison are tracked in [the handoff](../docs/KERNEL_LEVERS_1A_3_HANDOFF.md).
