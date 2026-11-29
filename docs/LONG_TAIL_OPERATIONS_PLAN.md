@@ -498,11 +498,36 @@ traced by the normals along ∂F. The same primitive is the face slab of §4.4.
 ### C. Owner decisions
 
 - **C-a.** Does D9 allow a record-time *curve* fit (Appendix A)? This is
-  deferred either way.
+  deferred either way. **Decided 2026-11-29: yes, reframed.** Biarc
+  conversion of a spline path is an explicit, recorded approximation
+  operation, not a record-time loophole around D9: input spline, tolerance
+  delta, output arc chain + source provenance + error record; realization
+  then builds each arc piece exactly (a partial revolve of the section
+  about the arc axis) with no fitting. Construction is closed form (the
+  equal-d biarc: one quadratic per span); only the choice of split points
+  is adaptive (bisect until the bound holds). Why: measured on the
+  all_n7 trees, the current chorded spline sweep uses only the spline's
+  interpolation points as stations, so 196 bent circular tubes are built
+  from straight runs turning up to 69 degrees per joint (median 38); the
+  Falcon feed line's chord strays about 43 mm from its path on a 34 mm tube.
+  Chords err as L^2 kappa / 8; a biarc is exact on constant-curvature spans
+  and much smaller elsewhere, so at equal piece count it is strictly closer
+  to the spline. The error record must bound the swept solid, not only the
+  centreline: surface deviation <= centreline Hausdorff + tube radius x
+  tangent deviation, every arc radius must exceed the tube radius, and
+  frame (section roll) deviation and global self-intersection are checked
+  separately. Graded FloatDecided on a sampled bound until a certified
+  bound lands.
 - **C-b.** Door scope (C4).
 - **C-c.** Retire or keep the spine-sweep stack, the upstream NURBS fillet and
   the certified blend/shell constructors. None of them is on this plan's
-  critical path; `t_safe` is reused only as a guard.
+  critical path; `t_safe` is reused only as a guard. **Decided 2026-11-29:
+  quarantine.** A `quarantined` cargo feature (off by default) gates
+  truck-certified `construct::{offset_strata, stars, blend, blend_varradius,
+  face_consumption, shell, thickness}` and truck-shapeops `fillet`. The
+  spine-sweep stack is NOT unused (truck-evidence, canonical.rs, shapeops
+  booleans and STEP export import it) and stays; setback/canal/contact3
+  stay (certified_profile_solve). Revisit deletion after F3 and H2.
 - **C-d.** Correct `docs/OP_CAPABILITY_MATRIX.md` rows 14–15 and
   `loop/STATE.md:71-74`. **Done 2026-11-29** (owner approved): the matrix
   header and cell notes now say the `certified` verdict is the facade's
