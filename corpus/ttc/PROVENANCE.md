@@ -23,6 +23,12 @@ The three harness corpus trees, verbatim from the upstream repo:
 | `trees/hypercar/` | `models/hypercar/` | Hypercar mid-engine model tree (PB-012-HYPERCAR-VENDOR): `src/*.py` per-system model files, `src/lib/*.py` per-system geometry builders plus the shared master-surface/`palette`/`context` libraries, `src/README.md`, `STEP/hypercar.step.js`, `render/presentation_display.json`, `render/presentation_theme.json` |
 
 Upstream headers and license notices are retained byte-for-byte in every file.
+
+`truck123d/tests/fixtures/f14d_airframe_nose.tree.json` contains the apex and
+first two spline stations from `models/f14d/src/lib/airframe.py` at upstream
+commit `9728e50bc660058e25b756fe69ebb3350950af44`. The door recorded the loft,
+which the fixture retains in its local coordinates. It uses the same MIT
+license (Copyright © 2026 Thompson Labs LLC).
 `trees/f1/STEP/f1.step.js` and `trees/hypercar/STEP/hypercar.step.js` (generated
 preview artifacts) are vendored with their trees so the trees stay whole.
 

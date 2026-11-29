@@ -725,6 +725,26 @@ print(json.dumps({"node": door._kernel_node((out & block)._node())}))
     );
 }
 
+#[test]
+fn f14d_apex_loft_classifies_an_interior_box() {
+    // The airframe loft's apex and first two spline stations, in local coordinates.
+    let nose: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/f14d_airframe_nose.tree.json"))
+            .expect("recorded airframe nose");
+    let intersection = serde_json::json!({
+        "boolean": {
+            "mode": "intersect",
+            "a": nose,
+            "b": {"part": {
+                "solid": {"kind": "box", "length": 4, "width": 4, "height": 4},
+                "x": 65, "y": 0, "z": -110, "rz": 0
+            }}
+        }
+    });
+    let volume = volume_3d(&intersection);
+    assert!((volume - 64.0).abs() < 1.0e-8, "volume {volume}");
+}
+
 /// Realizes every placed part of a recorded tree (path in LOOK_DIAG_TREE) on
 /// its own and prints each face that carries a spline-class edge but no net.
 #[test]

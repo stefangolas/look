@@ -22,7 +22,7 @@ use std::hash::{Hash, Hasher};
 use truck_base::cgmath64::InnerSpace;
 use truck_geometry::prelude::ParametricSurface;
 
-use super::float_cover::{authored_loop_uv, face_surface, point_segment_gap_uv};
+use super::float_cover::{authored_loop_uv, face_surface, face_trim, point_segment_gap_uv};
 use super::nary::{FaceRef, LeafSolid};
 
 type Point = [f64; 3];
@@ -133,10 +133,14 @@ impl Region {
             }
         };
         points.iter().for_each(|&p| grow(p));
-        if let (Ok(surface), Some(corners)) = (
-            face_surface(leaf, reference).map(|f| f.surface),
-            authored_loop_uv(leaf, reference),
-        ) {
+        let corners = if face.net().is_some_and(|net| net.pole().is_some()) {
+            // Both ends of the collapsed side bound the parameter region.
+            face_trim(leaf, reference).map(|trim| trim.polygon)
+        } else {
+            authored_loop_uv(leaf, reference)
+        };
+        if let (Ok(surface), Some(corners)) = (face_surface(leaf, reference), corners) {
+            let surface = surface.surface;
             let mut area = 0.0;
             for k in 0..corners.len() {
                 let (a, b) = (corners[k], corners[(k + 1) % corners.len()]);
