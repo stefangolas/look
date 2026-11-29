@@ -427,6 +427,25 @@ print(refuses(lambda: bd.offset(sq, -6.0)))
 }
 
 #[test]
+fn thicken_of_a_planar_face_is_its_extrude() {
+    let out = run_door(
+        r#"
+door._T123D = None
+f = bd.make_face(bd.Polyline((0,0),(4,0),(4,3),(0,3), close=True))
+same = lambda a, b: json.dumps(a._node(), sort_keys=True) == json.dumps(b._node(), sort_keys=True)
+assert same(bd.thicken(f, 2.0), bd.extrude(f, 2.0))
+assert same(bd.thicken(f, 2.0, both=True), bd.extrude(f, 2.0, both=True))
+assert same(bd.thicken(f, 2.0, normal_override=(0, 0, -1)), bd.extrude(f, -2.0))
+door._T123D = truck123d
+print(refuses(lambda: bd.thicken(f, 2.0, normal_override=(1, 0, 0))))
+print(refuses(lambda: bd.thicken(bd.Box(1, 1, 1), 2.0)))
+"#,
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, ["Refused", "Refused"]);
+}
+
+#[test]
 fn sweep_frenet_refuses_a_non_circular_section() {
     let out = run_door(
         r#"

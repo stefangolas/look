@@ -3398,6 +3398,36 @@ def _offset_face(face, amount, kind, refuse):
     return result
 
 
+def thicken(to_thicken, amount, normal_override=None, both=False, **kwargs):
+    """build123d ``thicken(face, amount)`` of a planar face: the face swept
+    ``amount`` along its normal (``both`` thickens each side by ``amount``),
+    which is the extrude of that face. A normal override must lie along the
+    face normal; a curved face, any other carrier and other options refuse
+    typed."""
+    def refuse(reason):
+        _refuse(
+            "a thicken that is not a kernel-engine row: " + reason,
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="thicken",
+            carrier="thicken",
+            phase="authoring",
+        )
+    if kwargs:
+        refuse(sorted(kwargs)[0])
+    if not isinstance(to_thicken, Face) or getattr(to_thicken, "_normal", None) is None:
+        refuse("only a planar face")
+    amount = _num(amount)
+    if normal_override is not None:
+        n = _vnormalize(tuple(to_thicken._normal))
+        o = _vnormalize(_point3(normal_override))
+        along = _vdot(n, o)
+        if abs(abs(along) - 1.0) > 1.0e-12:
+            refuse("a normal override off the face normal")
+        if along < 0.0:
+            amount = -amount
+    return extrude(to_thicken, amount, both=both)
+
+
 class Transition:
     """build123d ``Transition``: how a sweep closes a sharp path corner."""
 
@@ -6915,6 +6945,7 @@ _TRUCK_NAMES = [
     "offset",
     "Kind",
     "Transition",
+    "thicken",
     "scale",
     "CenterArc",
     "make_hull",
