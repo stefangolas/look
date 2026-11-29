@@ -276,6 +276,37 @@ print("ok")
 }
 
 #[test]
+fn vertex_fillet_of_a_face_extrudes_and_revolves_exactly() {
+    // The legacy facts path integrates line and arc edges exactly: a
+    // rectangle with all four corners rounded has area w h - (4 - pi) r^2,
+    // and revolved about z its centroid radius is unchanged (Pappus).
+    let out = run_door(
+        r#"
+door._REALIZE = False
+w, h, r = 10.0, 6.0, 1.5
+area = w*h - (4 - math.pi)*r*r
+f = bd.make_face(bd.Polyline((0,0),(w,0),(w,h),(0,h), close=True))
+g = bd.fillet(f.vertices(), r)
+assert [e.kind for e in g.edges] == ["line", "arc"] * 4, [e.kind for e in g.edges]
+v = json.loads(truck123d.bd_facts(json.dumps(door._kernel_node(bd.extrude(g, 2.0)._node()))))["volume"]
+assert abs(v - 2*area) <= 1e-9 * v, (v, 2*area)
+f2 = bd.make_face(bd.Polyline((5,0),(15,0),(15,6),(5,6), close=True))
+solid = bd.revolve(bd.Plane.XZ * bd.fillet(f2.vertices(), r), axis=bd.Axis.Z, revolution_arc=360)
+node = door._kernel_node(solid._node())
+assert sum(1 for e in node["part"]["solid"]["profile"] if e["kind"] == "arc") == 4
+v2 = json.loads(truck123d.bd_facts(json.dumps(node)))["volume"]
+assert abs(v2 - 2*math.pi*10*area) <= 1e-9 * v2, (v2, 2*math.pi*10*area)
+print(refuses(lambda: bd.fillet(f.vertices(), 3.5)))
+"#,
+    );
+    assert_eq!(
+        out.trim(),
+        "ValueError",
+        "an oversized radius raises like OCC"
+    );
+}
+
+#[test]
 fn sweep_frenet_refuses_a_non_circular_section() {
     let out = run_door(
         r#"

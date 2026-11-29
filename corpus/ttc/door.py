@@ -1892,7 +1892,7 @@ def _fillet_arc(prev, cur, nxt, radius):
     return {"in": t_in, "out": t_out, "arc": arc}
 
 
-def _fillet_arc_3d(prev, cur, nxt, radius):
+def _fillet_arc_3d(prev, cur, nxt, radius, span_check=True):
     """The tangent arc at a corner of a 3-D polyline, in the plane of the two
     segments: the centre is on the interior bisector at ``radius / cos(turn/2)``,
     the tangent points are ``radius * tan(turn/2)`` from the corner, and the
@@ -1915,7 +1915,7 @@ def _fillet_arc_3d(prev, cur, nxt, radius):
     turn = math.atan2(sin_turn, cos_turn)
     half = 0.5 * turn
     tangent = radius * math.tan(half)
-    if tangent > 0.5 * la or tangent > 0.5 * lb:
+    if span_check and (tangent > 0.5 * la or tangent > 0.5 * lb):
         raise ValueError("FilletPolyline: the radius exceeds the recorded corner span")
     t_in = tuple(cur[i] - u[i] * tangent for i in range(3))
     t_out = tuple(cur[i] + w[i] * tangent for i in range(3))
@@ -2316,7 +2316,8 @@ class Face:
         records no polyline samples and contributes nothing. Data only -- the
         consuming arm answers the exact carrier or refuses typed, never an
         untyped attribute failure."""
-        out = []
+        out = _VertexSelection()
+        out._face = self
         seen = set()
         for edge in self.edges:
             for point in getattr(edge, "points", None) or []:
@@ -4473,8 +4474,8 @@ def revolve(shape, axis=None, revolution_arc=360.0, start_angle=0.0, **kwargs):
         frame = None
     else:
         profile, frame = _axis_profile(edges, unit)
-    first = edges[0].p0
-    last = edges[-1].p1
+    first = _edge_end(edges[0], 0.0)
+    last = _edge_end(edges[-1], 1.0)
     if (
         abs(first.x - last.x) > 1e-9
         or abs(first.y - last.y) > 1e-9
@@ -4623,9 +4624,43 @@ def _legacy_z_profile(edges):
             if tangents is not None:
                 row["tangents"] = tangents
             profile.append(row)
+        elif edge.kind == "arc":
+            if edge.center.y != 0.0:
+                _refuse("a revolve profile outside the y=0 plane is not a kernel-engine row")
+            profile.append(
+                _lathe_arc_row(edge, (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), lambda p: [p[0], p[2]])
+            )
         else:
             _refuse("this curve carrier is not a lathe profile edge")
     return profile
+
+
+def _edge_end(edge, t):
+    """An edge's start (``t = 0``) or end (``t = 1``) point."""
+    if edge.kind == "arc":
+        return edge.position_at(t)
+    return edge.p0 if t == 0.0 else edge.p1
+
+
+def _lathe_arc_row(edge, r_hat, z_hat, to_rz):
+    """The lathe profile row of an arc lying in the meridian plane spanned by
+    ``r_hat`` and ``z_hat``: its centre in ``(radius, axial)`` coordinates and
+    its angles measured from ``+radius`` toward ``+axial``. An arc whose plane
+    is not the meridian plane refuses typed."""
+    n = _vnormalize(edge.normal.to_tuple())
+    x = _vnormalize(edge.x_dir.to_tuple())
+    side = _vdot(n, _vcross(r_hat, z_hat))
+    if abs(abs(side) - 1.0) > 1.0e-12:
+        _refuse("an arc outside the revolve's meridian plane is not a lathe profile edge")
+    sense = 1.0 if side > 0.0 else -1.0
+    zero = math.degrees(math.atan2(_vdot(x, z_hat), _vdot(x, r_hat)))
+    return {
+        "kind": "arc",
+        "center": to_rz(edge.center.to_tuple()),
+        "radius": edge.radius,
+        "start_angle": zero + sense * edge.start_angle,
+        "end_angle": zero + sense * edge.end_angle,
+    }
 
 
 def _axis_profile(edges, unit):
@@ -4667,6 +4702,12 @@ def _axis_profile(edges, unit):
             if tangents is not None:
                 row["tangents"] = tangents
             profile.append(row)
+        elif edge.kind == "arc":
+            profile.append(
+                _lathe_arc_row(
+                    edge, reference, unit, lambda p: _axis_point(p, unit, reference)
+                )
+            )
         else:
             _refuse("this curve carrier is not a lathe profile edge")
     return profile, _axis_frame(unit, reference)
@@ -5323,6 +5364,75 @@ def _path_stations(path):
         pts.extend(edge_pts)
         directions.extend(edge_dirs)
     return pts, directions, edges
+
+
+class _VertexSelection(list):
+    """A face's vertex selection: the points, plus the face they came from
+    (``fillet(face.vertices(), r)`` rounds that face's corners)."""
+
+    _face = None
+
+
+def _corner_tangent(prev, cur, nxt, radius):
+    """The distance from a corner to its fillet's tangent points."""
+    a, b = _vsub(cur, prev), _vsub(nxt, cur)
+    u, w = _vnormalize(a), _vnormalize(b)
+    turn = math.atan2(_vlen(_vcross(u, w)), _vdot(u, w))
+    return radius * math.tan(0.5 * turn)
+
+
+def _fillet_face_vertices(face, points, radius):
+    """build123d ``fillet(face.vertices(), r)`` on a single line loop: each
+    selected corner is replaced by the exact tangent arc of radius ``r`` in the
+    face's plane. Two fillets on one side must fit that side (the sum of their
+    tangent lengths at most its length); otherwise this raises, as OCC's 2-D
+    fillet does. Any other face refuses typed."""
+    r = _num(radius)
+    if r <= 0.0:
+        raise ValueError("fillet radius must be positive")
+    contours = getattr(face, "contours", [face.edges])
+    if len(contours) != 1 or any(edge.kind != "line" for edge in contours[0]):
+        _refuse(
+            "a 2-D vertex fillet outside a single line loop is not a kernel-engine row",
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="fillet",
+            carrier="vertex_fillet",
+            phase="authoring",
+        )
+    loop = contours[0]
+    pts = [edge.p0.to_tuple() for edge in loop]
+    n = len(pts)
+    for i in range(n):
+        if loop[i].p1.to_tuple() != pts[(i + 1) % n]:
+            _refuse("a 2-D vertex fillet needs a chained closed loop")
+    chosen = {(p.x, p.y, p.z) for p in points}
+    tangents = [0.0] * n
+    for i in range(n):
+        if pts[i] in chosen:
+            tangents[i] = _corner_tangent(pts[i - 1], pts[i], pts[(i + 1) % n], r)
+    for i in range(n):
+        side = _vlen(_vsub(pts[(i + 1) % n], pts[i]))
+        if tangents[i] + tangents[(i + 1) % n] > side:
+            raise ValueError("fillet: the radius exceeds a side of the face")
+    arcs = {}
+    for i in range(n):
+        if pts[i] in chosen:
+            arcs[i] = _fillet_arc_3d(pts[i - 1], pts[i], pts[(i + 1) % n], r, span_check=False)
+    edges = []
+    for i in range(n):
+        previous = arcs.get((i - 1) % n)
+        current = arcs.get(i)
+        start = previous["out"] if previous else pts[(i - 1) % n]
+        end = current["in"] if current else pts[i]
+        if start != end:
+            edges.append(Edge.make_line(start, end))
+        if current:
+            edges.append(current["arc"])
+    out = Face(Wire(edges))
+    out.label, out.color = face.label, face.color
+    if getattr(face, "_normal", None) is not None:
+        out._normal = face._normal
+    return out
 
 
 def ThreePointArc(*points, **kwargs):
@@ -6027,6 +6137,8 @@ def fillet(edges, radius, **kwargs):
     _trace_op("fillet", (edges,))
     if _dry_trace_active():
         return _SkipMarker("fillet")
+    if isinstance(edges, _VertexSelection) and edges._face is not None:
+        return _fillet_face_vertices(edges._face, list(edges), radius)
     edge_list = list(edges)
     if edge_list and hasattr(edge_list[0], "_base"):
         base = edge_list[0]._base
