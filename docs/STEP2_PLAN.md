@@ -359,3 +359,32 @@ Open:
   this needs the recipe manifest (P5) or, better, the local rewrite of
   `STEP3_PLAN.md` §4, which removes the second boolean.
 
+### 11.8 Volume references for the production guard
+
+The Hypercar ruled tub skin exposes a large bias in OCC's default volume
+integration. For the same OCC solid, the default gives 179.11 million units³,
+adaptive Gauss gives 246.60 million across three tolerances, and a fine OCC
+triangulation gives 246.93 million. Look gives 253.07 million by triangulation
+and 243.34 million by surface flux, with 82 unverified pieces. The old default
+OCC volume substantially overstated the difference on this skin.
+
+The completed tub still differs. The source leaves the tunnel separate in
+OCC and fuses it in Look. Adaptive OCC volumes are 277.76 million for the tub
+and 56.43 million for the tunnel. Separating the tunnel in the Look recording
+gives 345.17 million faceted and 309.64 million by surface flux for the tub.
+The Look flux still has 4,845 unverified pieces. The OCC source produces
+extra positive and negative solids in the aperture cuts before its final
+recovery, so a matching construction history is still needed for this guard.
+Rerunning the whole OCC chassis with `LOOK_REFERENCE_CONVERGED=1` changes
+the reference from 497.16 to 553.54 million. Look's 593.65 million faceted
+volume is 7.25% higher than the adaptive reference, with 128 components in
+Look and 129 solids in OCC.
+
+The F1 sidepod panel recordings differ only by a mirror placement. Look
+reflects the realized boundary exactly, then triangulates each reflected face
+again. The per-face signed volume differences add to 57,957.02 units³, the
+entire measured difference between the two panels. The absolute OCC gap is
+a separate check. One adaptive reference attempt returned a null shape during
+a panel fuse, and a serialized retry ran for nine minutes without a result.
+The engine-cover core OCC build hit a 300-second watchdog.
+
