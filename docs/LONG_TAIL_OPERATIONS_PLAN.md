@@ -504,7 +504,11 @@ traced by the normals along ∂F. The same primitive is the face slab of §4.4.
   the certified blend/shell constructors. None of them is on this plan's
   critical path; `t_safe` is reused only as a guard.
 - **C-d.** Correct `docs/OP_CAPABILITY_MATRIX.md` rows 14–15 and
-  `loop/STATE.md:71-74`.
+  `loop/STATE.md:71-74`. **Done 2026-11-29** (owner approved): the matrix
+  header and cell notes now say the `certified` verdict is the facade's
+  op-sequence check and list what is actually built; the STATE
+  operation-family table is updated in place. The table verdicts stay,
+  pinned by `pb_op_matrix.rs`.
 
 ### D. Known bugs to fix regardless
 

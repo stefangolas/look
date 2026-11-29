@@ -4,6 +4,14 @@
 PB-014-AUTHORING-REVOLVE:** cells 10 and 19 (the partial-arc revolve and closed-circle authoring
 rows) flip to `certified` in one V5 commit (the audit G5/G3 authoring prerequisites).
 
+**Correction (2026-11-29, owner decision C-d of `docs/LONG_TAIL_OPERATIONS_PLAN.md`):**
+cells 14 and 15 (`fillet(edge-selector)`, `chamfer(edge-selector)`) say `certified`, but that
+verdict covers only the facade's op-sequence check (a selection precedes the verb, an export
+follows a solid). The facade builds no fillet or chamfer geometry and issues no certificate for
+one. Their notes below state what is actually built. The table cells are left as they are because
+`truck123d/tests/pb_op_matrix.rs` pins them to the facade's live answer; changing the verdict
+vocabulary is a packet, not a doc edit.
+
 This matrix turns the PB-010-TTC-PARITY-AUDIT op census
 (`loop/results/PB-010-TTC-PARITY-AUDIT.json`, 93 site rows) into one annotated cell per
 (op x carrier-class) pair, then makes every cell executable: `truck123d/tests/pb_op_matrix.rs`
@@ -82,8 +90,8 @@ Determinism: cell order below is fixed (the doc order); no hash iteration appear
 - **sweep(spine,closed-section)** - The Merlin tube idiom (spline spine + closed circle section) runs on canonical rows through the landed sweep row (S6); the closed-circle section it authors is the landed S5 author(circle-profile) row (PB-014).
 - **loft(spline-section)** - Loft over spline sections is landed (S5 spline authoring + CC-port loft); every census row in this cell is staged-skip only because its enclosing script boolean-composes the lofted result.
 - **extrude(profile)** - Extrusion over a planar profile is landed S6 (Merlin thrust gussets run canonical; the F1 sill-tool extrude is a skip-row member whose block is downstream).
-- **fillet(edge-selector)** - Fillet over the four-expression selector vocabulary is landed S6/S7; the census rows are staged because their enclosing F1 rows boolean-compose swept carriers.
-- **chamfer(edge-selector)** - Chamfer is landed S6; the census row is staged because its enclosing F1 part row boolean-composes swept carriers.
+- **fillet(edge-selector)** - *Corrected 2026-11-29.* `certified` here means the facade accepts the op sequence; no fillet geometry is built behind it. What is built: (a) on the default realize path, the all-12-edge box fillet (`realize/leaf/fillet.rs`), and a box fillet whose selected edges share no corner and whose radius is below half of each perpendicular dimension (lowered in `csg/normalize.rs` to the box minus one corner prism per edge, exact); (b) on the mesh export path, the kernel blend (`truck-shapeops/src/rewrite.rs`), which handles 90-degree edges of all-planar convex solids only; (c) in the door, 2-D vertex fillets of a sketch face (`fillet(face.vertices(), r)`). Every other fillet refuses typed: edges of curved, lofted, revolved or post-boolean solids, and box edges that share a corner (short of all 12). The census rows (`safe_fillet` on lofted F1 parts, `fillet_select`) fall in that refused set regardless of the swept-carrier boolean.
+- **chamfer(edge-selector)** - *Corrected 2026-11-29.* `certified` here means the facade accepts the op sequence; no chamfer geometry is built behind it, and the door refuses every `chamfer`. The census row (`safe_chamfer`) is unbuilt for that reason, not only because its enclosing part boolean-composes swept carriers.
 - **mirror(axis-plane)** - Mirror about an axis-aligned plane is landed S6; the census row is staged because it runs only inside F1 part builders that are staged-skip rows.
 - **author(spline-profile)** - Spline section/profile authoring is landed S5 (facade Spline row; PB-002 amended scope); profile_face feeds the canonical Falcon revolves, the F1 sections are skip-row members.
 - **author(polyline-profile)** - Closed line-loop (polyline/polygon) profile authoring over the landed facade Polygon/Polyline rows; the census records it inside the mixed profile rows (Edge.make_line in profile_face, tube outlines) rather than as a dedicated row.
