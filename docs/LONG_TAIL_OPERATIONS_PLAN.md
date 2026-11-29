@@ -25,8 +25,12 @@ suggestion and what was decided.
 | F1 straight-edge fillets on boxes in realize | Landed for vertex-disjoint edge sets (box minus corner-region prisms) | `e1991d49` |
 | 2-D vertex fillet of a face; arcs in revolve profiles | Landed; matches OCC's fillet delta on hypercar brakes and suspension_front | `e04dfd19` |
 | Non-uniform `scale` | Landed (realize, mesh, GLB; rigid-only paths refuse) | `2a857a8f` |
-| Primitive shells `offset(solid, -t, openings)`; face vocabulary | In progress | — |
-| S2 transitions, F2 rim fillets, F3 vertex stars, E1 general edge selection, H2 metric shell, T1 thicken, D1 draft, O1 2-D offset | Not started | — |
+| H1 for primitives: `offset(solid, -t, openings)` on boxes/cylinders; primitive face vocabulary | Landed (part − inner; box shells exact) | `21bb05cb` |
+| D1 tapered extrude (`extrude(taper=)`) | Landed (exact frustum / cone) | `7d9bcce6` |
+| O1 2-D `offset(face, amount, kind)` | Landed (ARC and INTERSECTION; line loops) | `3b22002a` |
+| S2 RIGHT (miter) transition | Landed for line-loop sections; ROUND, TRANSFORMED refuse | `5280ab2e` |
+| T1 thicken | Planar faces only (= extrude) | `43b5a04a` |
+| F2 rim fillets, F3 vertex stars, E1 general edge selection, H1 on ∩-forms beyond primitives, H2 metric shell, curved thicken, post-hoc draft, S2 ROUND | Not started | — |
 
 ## 1. Why the first estimates were low confidence
 
