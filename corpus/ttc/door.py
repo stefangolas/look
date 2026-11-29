@@ -3245,6 +3245,10 @@ def offset(objects, amount, openings=None, kind=None, **kwargs):
         )
     if kwargs:
         refuse(sorted(kwargs)[0])
+    if isinstance(objects, Face) and not isinstance(objects, _PrismBoolean):
+        if openings:
+            refuse("openings on a planar face")
+        return _offset_face(objects, _num(amount), kind, refuse)
     part = objects
     if type(part) is not _Part or not _primitive_faces(part):
         refuse("only a placed, unmirrored, unscaled box or cylinder")
@@ -3308,6 +3312,90 @@ def offset(objects, amount, openings=None, kind=None, **kwargs):
     moved = _frame_dir(_part_frame(part), shift)
     inner._x, inner._y, inner._z = part._x + moved[0], part._y + moved[1], part._z + moved[2]
     return part - inner
+
+
+def _segments_cross(a, b, c, d, n):
+    """Whether segments ab and cd (coplanar, plane normal n) cross at a point
+    interior to both."""
+    def side(p, q, r):
+        return _vdot(_vcross(_vsub(q, p), _vsub(r, p)), n)
+    s1, s2 = side(a, b, c), side(a, b, d)
+    s3, s4 = side(c, d, a), side(c, d, b)
+    return s1 * s2 < 0.0 and s3 * s4 < 0.0
+
+
+def _offset_face(face, amount, kind, refuse):
+    """build123d ``offset(face, amount, kind)`` of a single line loop: every
+    edge moves ``amount`` along its outward normal (positive grows the face).
+    At a corner where the moved edges meet, they are extended to meet; where
+    they separate, the ARC kind inserts the exact arc of radius ``|amount|``
+    about the original vertex and the INTERSECTION kind extends them to meet.
+    An offset that reverses an edge or makes two straight edges cross refuses
+    typed."""
+    kind_name = str(getattr(kind, "name", kind) if kind is not None else "ARC").upper()
+    if kind_name not in ("ARC", "INTERSECTION"):
+        refuse("the " + kind_name + " join")
+    contours = getattr(face, "contours", [face.edges])
+    normal = getattr(face, "_normal", None)
+    if len(contours) != 1 or normal is None:
+        refuse("a face with holes or no recorded plane")
+    ring = _oriented_ring(list(contours[0]), normal)
+    if len(ring) < 3 or any(edge.kind != "line" for edge in ring):
+        refuse("a profile edge other than a line")
+    if amount == 0.0:
+        return face
+    n = _vnormalize(tuple(normal))
+    pts = [edge.p0.to_tuple() for edge in ring]
+    m = len(pts)
+    out = []
+    for i in range(m):
+        e = _vnormalize(_vsub(pts[(i + 1) % m], pts[i]))
+        out.append(_vcross(e, n))
+    corners = []
+    for i in range(m):
+        o1, o2 = out[i - 1], out[i]
+        e1 = _vsub(pts[i], pts[i - 1])
+        e2 = _vsub(pts[(i + 1) % m], pts[i])
+        convex = _vdot(_vcross(e1, e2), n) > 0.0
+        separates = (convex and amount > 0.0) or (not convex and amount < 0.0)
+        if separates and kind_name == "ARC" and _vdot(o1, o2) < 1.0 - 1.0e-15:
+            start = _vadd(pts[i], _vscaled(o1, amount))
+            end = _vadd(pts[i], _vscaled(o2, amount))
+            corners.append(("arc", start, end, pts[i]))
+        else:
+            denom = 1.0 + _vdot(o1, o2)
+            if not denom > 1.0e-12:
+                refuse("a profile corner that folds back")
+            q = _vadd(pts[i], _vscaled(_vadd(o1, o2), amount / denom))
+            corners.append(("point", q, q, pts[i]))
+    edges = []
+    straight = []
+    r = abs(amount)
+    for i in range(m):
+        kind_i, start, end, vertex = corners[i]
+        if kind_i == "arc":
+            u = _vscaled(_vsub(start, vertex), 1.0 / r)
+            w = _vscaled(_vsub(end, vertex), 1.0 / r)
+            turn = math.degrees(math.atan2(_vdot(_vcross(u, w), n), _vdot(u, w)))
+            arc_normal = n if turn > 0.0 else _vscaled(n, -1.0)
+            edges.append(Edge.make_arc(vertex, r, arc_normal, u, 0.0, abs(turn)))
+        a = end
+        b = corners[(i + 1) % m][1]
+        original = _vsub(pts[(i + 1) % m], pts[i])
+        if not _vdot(_vsub(b, a), original) > 0.0:
+            refuse("the offset reverses or collapses an edge")
+        edges.append(Edge.make_line(a, b))
+        straight.append((a, b))
+    for i in range(len(straight)):
+        for j in range(i + 2, len(straight)):
+            if i == 0 and j == len(straight) - 1:
+                continue
+            if _segments_cross(*straight[i], *straight[j], n):
+                refuse("the offset boundary crosses itself")
+    result = Face(Wire(edges))
+    result.label, result.color = face.label, face.color
+    result._normal = tuple(normal)
+    return result
 
 
 class Kind:

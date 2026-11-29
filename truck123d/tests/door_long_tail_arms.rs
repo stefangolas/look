@@ -381,6 +381,33 @@ print(refuses(lambda: bd.offset(bd.Sphere(2), -0.5)))
 }
 
 #[test]
+fn face_offset_matches_the_closed_form_areas() {
+    // Areas through the exact facts volume of a unit extrude. A 10 x 10
+    // square grown by 1: ARC joins 140 + pi, INTERSECTION joins 144; shrunk
+    // by 1: 64. The L of area 64 shrunk by 1: INTERSECTION 28 (a sharp
+    // reflex corner); ARC (the true erosion) 28 + 1 - pi/4, the reflex corner
+    // square minus the quarter disk about the original vertex.
+    let out = run_door(
+        r#"
+door._REALIZE = False
+def area(face):
+    return json.loads(truck123d.bd_facts(json.dumps(door._kernel_node(bd.extrude(face, 1.0)._node()))))["volume"]
+def close(a, b):
+    assert abs(a - b) <= 1e-9 * max(1.0, abs(b)), (a, b)
+sq = bd.make_face(bd.Polyline((0,0),(10,0),(10,10),(0,10), close=True))
+close(area(bd.offset(sq, 1.0)), 140 + math.pi)
+close(area(bd.offset(sq, 1.0, kind=bd.Kind.INTERSECTION)), 144)
+close(area(bd.offset(sq, -1.0)), 64)
+L = bd.make_face(bd.Polyline((0,0),(10,0),(10,4),(4,4),(4,10),(0,10), close=True))
+close(area(bd.offset(L, -1.0, kind=bd.Kind.INTERSECTION)), 28)
+close(area(bd.offset(L, -1.0)), 29 - math.pi/4)
+print(refuses(lambda: bd.offset(sq, -6.0)))
+"#,
+    );
+    assert_eq!(out.trim(), "Refused");
+}
+
+#[test]
 fn sweep_frenet_refuses_a_non_circular_section() {
     let out = run_door(
         r#"
