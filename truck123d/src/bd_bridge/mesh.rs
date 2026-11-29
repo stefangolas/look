@@ -488,6 +488,64 @@ fn realize_boolean_node(
     crate::bo020_shim::ResultGeometry::try_new(solid, triangles)
 }
 
+/// The emitted mesh of one fillet row: the base box is built in its local
+/// frame with planar faces (the carrier the exact kernel fillet consumes), the
+/// recorded straight edges are blended by that fillet (quarter-cylinder edges,
+/// sphere corners), and the result is tessellated and placed by the base
+/// part's frame. A base or edge set outside the kernel fillet's envelope
+/// refuses typed; the unfilleted base is never emitted.
+#[cfg(not(test))]
+fn realize_fillet_node(
+    fillet: &FilletNode,
+    deflection: Option<f64>,
+) -> Result<Vec<Triangle>, Refusal> {
+    use truck_shapeops::facade::BlendSpec;
+    use truck_shapeops::rewrite::FilletSpec;
+    let part = fillet_base_part(fillet)?;
+    let SolidSpec::Box {
+        length,
+        width,
+        height,
+    } = &part.solid
+    else {
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "a fillet mesh needs a box base"
+        ));
+    };
+    let half = truck_modeling::Point3::new(0.5 * length, 0.5 * width, 0.5 * height);
+    let base =
+        truck_modeling::primitive::cuboid(truck_base::bounding_box::BoundingBox::from_iter([
+            truck_modeling::Point3::new(-half.x, -half.y, -half.z),
+            half,
+        ]));
+    let specs: Vec<BlendSpec> = fillet
+        .edges
+        .iter()
+        .map(|edge| {
+            BlendSpec::Straight(FilletSpec {
+                a: truck_modeling::Point3::new(edge.a[0], edge.a[1], edge.a[2]),
+                b: truck_modeling::Point3::new(edge.b[0], edge.b[1], edge.b[2]),
+                radius: fillet.radius,
+            })
+        })
+        .collect();
+    let mut budget = Budget::new(1 << 14, 1 << 12, 64);
+    let solid = truck_shapeops::facade::fillet(&base, &specs, &mut budget)?.value;
+    let local = tessellate_result_solid(&solid, deflection)?;
+    Ok(place_part_triangles(part, &local))
+}
+
+/// The typed refusal of a fillet mesh consumer in a build without the
+/// realization producer: the base-operand fallback is deleted.
+#[cfg(test)]
+fn fillet_mesh_refusal() -> Refusal {
+    envelope_refuse!(
+        Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused),
+        "fillet realization producer unavailable in this build"
+    )
+}
+
 /// The typed refusal of a boolean mesh consumer in a build that carries no
 /// realization producer (the crate's own unit-test build and the `#[path]`
 /// module-tree harnesses): the operand fallback is DELETED, so a boolean row
@@ -550,9 +608,18 @@ fn append_node_mesh(
                 Err(boolean_mesh_refusal())
             }
         }
-        // A fillet row's mesh is its base part's mesh (the blend certificate
-        // is validated by the facts path).
-        TreeNode::Fillet { fillet } => append_node_mesh(&fillet.base, out, deflection),
+        TreeNode::Fillet { fillet } => {
+            #[cfg(not(test))]
+            {
+                out.extend(realize_fillet_node(fillet, deflection)?);
+                Ok(())
+            }
+            #[cfg(test)]
+            {
+                let _ = (fillet, deflection);
+                Err(fillet_mesh_refusal())
+            }
+        }
         TreeNode::Group { group, .. } => {
             for child in group {
                 append_node_mesh(child, out, deflection)?;
@@ -611,7 +678,17 @@ fn append_node_mesh_cached(
             }
         }
         TreeNode::Fillet { fillet } => {
-            append_node_mesh_cached(&fillet.base, out, deflection, cache)
+            let _ = cache;
+            #[cfg(not(test))]
+            {
+                out.extend(realize_fillet_node(fillet, deflection)?);
+                Ok(())
+            }
+            #[cfg(test)]
+            {
+                let _ = (fillet, deflection);
+                Err(fillet_mesh_refusal())
+            }
         }
         TreeNode::Group { group, .. } => {
             for child in group {
@@ -2117,7 +2194,29 @@ fn collect_node_payloads(
                 Err(boolean_mesh_refusal())
             }
         }
-        TreeNode::Fillet { fillet } => collect_node_payloads(&fillet.base, deflection, cache, out),
+        TreeNode::Fillet { fillet } => {
+            #[cfg(not(test))]
+            {
+                let _ = cache;
+                out.push(LeafMesh {
+                    label: None,
+                    color: None,
+                    local: std::rc::Rc::new(realize_fillet_node(fillet, deflection)?),
+                    spec_key: Vec::new(),
+                    deflection: deflection.map(f64::to_bits),
+                    matrix: [
+                        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+                        1.0,
+                    ],
+                });
+                Ok(())
+            }
+            #[cfg(test)]
+            {
+                let _ = (fillet, deflection, cache);
+                Err(fillet_mesh_refusal())
+            }
+        }
         TreeNode::Group { group, .. } => {
             for child in group {
                 collect_node_payloads(child, deflection, cache, out)?;

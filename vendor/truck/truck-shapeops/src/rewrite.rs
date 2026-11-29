@@ -1284,6 +1284,15 @@ fn cylinder_surface(
     if axis == Vector3::unit_z() {
         return Ok(Surface::Cylinder(make_cylinder(center, radius)?));
     }
+    // The placed carrier's normal is the transformed normal times the sign of
+    // the frame's determinant, and the blend face is oriented as if that normal
+    // points away from the axis. A left-handed [e0, e1, axis] frame would turn
+    // it toward the axis, so the axis column runs the other way there.
+    let axis = if e0.cross(e1).dot(axis) < 0.0 {
+        -axis
+    } else {
+        axis
+    };
     let m = Matrix4 {
         x: Vector4::new(radius * e0.x, radius * e0.y, radius * e0.z, 0.0),
         y: Vector4::new(radius * e1.x, radius * e1.y, radius * e1.z, 0.0),

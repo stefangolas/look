@@ -1840,8 +1840,11 @@ def _fillet_arc(prev, cur, nxt, radius):
     interior bisector at ``radius / cos(turn / 2)`` and the arc sweeps by
     ``turn``. All arithmetic is exact in the recorded ``z = 0`` plane; the
     returned tangent points and the exact ``Arc`` edge are the landed carrier
-    decomposition, never a flattening.
+    decomposition, never a flattening. A corner off the ``z = 0`` plane is
+    filleted in the plane of its two segments (``_fillet_arc_3d``).
     """
+    if prev[2] != 0.0 or cur[2] != 0.0 or nxt[2] != 0.0:
+        return _fillet_arc_3d(prev, cur, nxt, radius)
     ax, ay = cur[0] - prev[0], cur[1] - prev[1]
     bx, by = nxt[0] - cur[0], nxt[1] - cur[1]
     la = math.hypot(ax, ay)
@@ -1882,6 +1885,42 @@ def _fillet_arc(prev, cur, nxt, radius):
         )
         end = start + math.degrees(-turn)
     arc = Edge.make_arc(center, radius, normal, (1.0, 0.0, 0.0), start, end)
+    return {"in": t_in, "out": t_out, "arc": arc}
+
+
+def _fillet_arc_3d(prev, cur, nxt, radius):
+    """The tangent arc at a corner of a 3-D polyline, in the plane of the two
+    segments: the centre is on the interior bisector at ``radius / cos(turn/2)``,
+    the tangent points are ``radius * tan(turn/2)`` from the corner, and the
+    arc sweeps ``turn`` counter-clockwise about ``u x w``."""
+    a = _vsub(cur, prev)
+    b = _vsub(nxt, cur)
+    la = _vlen(a)
+    lb = _vlen(b)
+    if la == 0.0 or lb == 0.0:
+        raise ValueError("FilletPolyline: a corner repeats an adjacent point")
+    u = tuple(c / la for c in a)
+    w = tuple(c / lb for c in b)
+    cross = _vcross(u, w)
+    sin_turn = _vlen(cross)
+    cos_turn = sum(u[i] * w[i] for i in range(3))
+    if sin_turn == 0.0:
+        if cos_turn > 0.0:
+            return None
+        raise ValueError("FilletPolyline: a corner reverses direction")
+    turn = math.atan2(sin_turn, cos_turn)
+    half = 0.5 * turn
+    tangent = radius * math.tan(half)
+    if tangent > 0.5 * la or tangent > 0.5 * lb:
+        raise ValueError("FilletPolyline: the radius exceeds the recorded corner span")
+    t_in = tuple(cur[i] - u[i] * tangent for i in range(3))
+    t_out = tuple(cur[i] + w[i] * tangent for i in range(3))
+    bis = _vnormalize(tuple(w[i] - u[i] for i in range(3)))
+    distance = radius / math.cos(half)
+    center = tuple(cur[i] + bis[i] * distance for i in range(3))
+    normal = tuple(c / sin_turn for c in cross)
+    x_dir = _vnormalize(_vsub(t_in, center))
+    arc = Edge.make_arc(center, radius, normal, x_dir, 0.0, math.degrees(turn))
     return {"in": t_in, "out": t_out, "arc": arc}
 
 
@@ -2350,7 +2389,7 @@ class Face:
                     for (n, d) in planes[1:]
                 ):
                     n = getattr(self, "_normal", None)
-                    return _PrismBoolean([_oriented_ring(r, n) for r in outer + inner], mode)
+                    return _PrismBoolean([_oriented_ring(r, n) for r in outer + inner], mode, normal=n)
         if len(outer) != 1 or len(inner) != 1:
             _refuse(
                 "a planar profile boolean of a multi-contour sketch is not a "
@@ -2402,7 +2441,9 @@ class Face:
                 phase="admission",
             )
         n = getattr(self, "_normal", None)
-        return _PrismBoolean([_oriented_ring(outer[0], n), _oriented_ring(inner[0], n)], mode)
+        return _PrismBoolean(
+            [_oriented_ring(outer[0], n), _oriented_ring(inner[0], n)], mode, normal=n
+        )
 
     def __sub__(self, other):
         return self._profile_boolean(other, "cut")
@@ -3834,10 +3875,13 @@ class _PrismBoolean(_Part):
     ``cut``/``add`` order. The extrusion amount is supplied by `extrude`, which
     is the first arm that knows the swept length."""
 
-    def __init__(self, contours, mode, amount=None, both=False):
+    def __init__(self, contours, mode, amount=None, both=False, normal=None):
         super().__init__(None)
         self._contours = [list(ring) for ring in contours]
         self._mode = mode
+        # The profile plane normal of the first operand face (``None`` when
+        # unrecorded): the direction a plain extrude of this region sweeps.
+        self._normal = normal
         self._folded = []
         self._amount = amount
         self._both = bool(both)
@@ -3976,7 +4020,9 @@ class _PrismBoolean(_Part):
         return node
 
     def _copy(self):
-        out = _PrismBoolean(self._contours, self._mode, self._amount, self._both)
+        out = _PrismBoolean(
+            self._contours, self._mode, self._amount, self._both, normal=self._normal
+        )
         out._folded = [
             (mode, [list(ring) for ring in contours])
             for mode, contours in self._folded
@@ -5460,6 +5506,43 @@ def _extrude_multi_contour(contours, amount, both):
 
 
 @_authoring_build("extrude")
+def _extrude_option_refusal(option):
+    _refuse(
+        "an extrude option is not answered exactly by a kernel-engine row: " + option,
+        code="E_UNSUPPORTED_ENVELOPE",
+        verb="extrude",
+        carrier="prism",
+        phase="authoring",
+    )
+
+
+def _extrude_options(shape, amount, options):
+    """The swept amount after the build123d ``extrude`` keyword options."""
+    for option in sorted(options):
+        if option in ("dir", "clean"):
+            continue
+        if option == "taper":
+            if _num(options["taper"]) != 0.0:
+                _extrude_option_refusal("taper")
+            continue
+        if options[option] is not None:
+            _extrude_option_refusal(option)
+    direction = options.get("dir")
+    if direction is None:
+        return amount
+    normal = getattr(shape, "_normal", None)
+    if normal is None:
+        _extrude_option_refusal("dir")
+    d = _vnormalize(_point3(direction))
+    n = _vnormalize(tuple(normal))
+    if max(abs(d[i] - n[i]) for i in range(3)) <= 1.0e-12:
+        return amount
+    if max(abs(d[i] + n[i]) for i in range(3)) <= 1.0e-12:
+        return -_num(amount)
+    _extrude_option_refusal("dir")
+    return amount
+
+
 def extrude(shape, amount, both=False, mode=None, **kwargs):
     """build123d ``extrude(face, amount, both)``: the recording arm for a
     closed planar profile swept along its own plane normal.
@@ -5472,7 +5555,12 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
     The row is dispatched through the native facts entry at record time, so a
     spline class the composition cannot close surfaces its typed refusal here --
     never a silent fallback.
+
+    ``dir`` along the profile normal is the same prism; ``dir`` against it is
+    the prism of ``-amount``; an oblique ``dir`` refuses typed. A nonzero
+    ``taper`` and ``until``/``target`` refuse typed. ``clean`` is a no-op.
     """
+    amount = _extrude_options(shape, amount, kwargs)
     if isinstance(shape, _PrismBoolean):
         # The planar-region prism row: the swept length is supplied here, the
         # first arm that knows it. The recorded BooleanOp is dispatched at
@@ -5581,6 +5669,37 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
 
 
 @_authoring_build("sweep")
+def _is_circle_section(section):
+    faces = section if isinstance(section, (list, tuple)) else [section]
+    return all(
+        isinstance(face, Face) and len(face.edges) == 1 and face.edges[0].kind == "circle"
+        for face in faces
+    )
+
+
+def _sweep_frame_options(section, options):
+    """The frame options of a non-helix sweep. The recorded stations carry the
+    parallel-transport frame; a Frenet frame differs from it only by a rotation
+    about the path tangent, which leaves a circular section's swept solid
+    unchanged, so ``is_frenet=True`` is answered exactly for circles and
+    refuses typed otherwise. A fixed ``normal``/``binormal`` frame refuses. The
+    path is a single edge (``_path_edge``), so ``transition`` has no corner to
+    act on."""
+    def refuse(option):
+        _refuse(
+            "a sweep option is not answered exactly by a kernel-engine row: " + option,
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="sweep",
+            carrier="sweep",
+            phase="authoring",
+        )
+    if options.get("is_frenet") and not _is_circle_section(section):
+        refuse("is_frenet")
+    for option in ("normal", "binormal"):
+        if options.get(option) is not None:
+            refuse(option)
+
+
 def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     """build123d ``sweep(section, path)``: the sweep recording arm.
 
@@ -5600,6 +5719,7 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     refuses typed naming the seam."""
     if isinstance(path, _HelixPath):
         return _screw_sweep_row(section, path, kwargs)
+    _sweep_frame_options(section, kwargs)
     edge = _path_edge(path)
     if isinstance(section, (list, tuple)):
         return _multisection_circle_sweep(section, edge, kwargs)

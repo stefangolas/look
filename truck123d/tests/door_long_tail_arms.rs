@@ -1,0 +1,233 @@
+//! Door authoring arms that used to drop an option silently: each option is
+//! now either answered exactly or refused typed.
+//!
+//! Tests:
+//!   1. `fillet_polyline_off_the_xy_plane_keeps_its_height`
+//!   2. `fillet_polyline_3d_corner_is_tangent_and_continuous`
+//!   3. `extrude_taper_refuses_and_zero_taper_records`
+//!   4. `extrude_dir_along_and_against_the_normal`
+//!   5. `extrude_dir_on_a_region_boolean_uses_the_face_normal`
+//!   6. `sweep_frenet_refuses_a_non_circular_section`
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+fn corpus_ttc_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("corpus")
+        .join("ttc")
+}
+
+fn python_prefix() -> &'static Path {
+    static PREFIX: OnceLock<PathBuf> = OnceLock::new();
+    PREFIX.get_or_init(|| {
+        if let Ok(home) = std::env::var("PYTHONHOME")
+            && !home.is_empty()
+        {
+            return PathBuf::from(home);
+        }
+        let output = Command::new("python")
+            .args(["-c", "import sys; print(sys.prefix)"])
+            .output();
+        if let Ok(output) = output
+            && output.status.success()
+        {
+            let home = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !home.is_empty() {
+                return PathBuf::from(home);
+            }
+        }
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_default()
+    })
+}
+
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+fn staged_native_dir() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let exe = std::env::current_exe().expect("test binary path");
+        let deps = exe.parent().expect("deps dir");
+        let staging =
+            std::env::temp_dir().join(format!("truck123d_door_long_tail_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir_all(&staging).expect("staging dir");
+        let dll = deps.join("truck123d.dll");
+        if dll.is_file() {
+            let _ = std::fs::copy(&dll, staging.join("truck123d.pyd"));
+        }
+        let prefix = python_prefix();
+        for name in [
+            "python3.dll",
+            "python314.dll",
+            "vcruntime140.dll",
+            "vcruntime140_1.dll",
+        ] {
+            let src = prefix.join(name);
+            if src.is_file() {
+                let _ = std::fs::copy(&src, staging.join(name));
+            }
+        }
+        if let Some(libunwind) = find_on_path("libunwind.dll") {
+            let _ = std::fs::copy(libunwind, staging.join("libunwind.dll"));
+        }
+        staging
+    })
+}
+
+/// Runs a door script; `door` and the truck drop-in module `bd` are in scope.
+fn run_door(body: &str) -> String {
+    let script = format!(
+        "import json, math, sys\nsys.path.insert(0, sys.argv[1])\nimport door\n\
+         import truck123d\ndoor._T123D = truck123d\nbd = door._build_truck_module()\n\
+         def refuses(fn):\n    try:\n        fn()\n    except Exception as exc:\n        \
+         return type(exc).__name__\n    return None\n{body}"
+    );
+    let staging = staged_native_dir();
+    let prefix = python_prefix();
+    let mut path_parts = vec![staging.to_path_buf(), prefix.to_path_buf()];
+    if let Some(current) = std::env::var_os("PATH") {
+        path_parts.extend(std::env::split_paths(&current));
+    }
+    let output = Command::new("python")
+        .env("PYTHONPATH", staging)
+        .env("PATH", std::env::join_paths(path_parts).expect("join PATH"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .arg("-c")
+        .arg(script)
+        .arg(corpus_ttc_dir())
+        .output()
+        .expect("spawn python");
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        output.status.success(),
+        "python failed (rc {}):\nstdout:{}\nstderr:{}",
+        output.status,
+        stdout,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    stdout
+}
+
+#[test]
+fn fillet_polyline_off_the_xy_plane_keeps_its_height() {
+    let out = run_door(
+        r#"
+w0 = bd.FilletPolyline((0,0,0),(10,0,0),(10,8,0),(0,8,0), radius=2, close=True)
+w5 = bd.FilletPolyline((0,0,5),(10,0,5),(10,8,5),(0,8,5), radius=2, close=True)
+assert [e.kind for e in w0.edges] == [e.kind for e in w5.edges]
+for e0, e5 in zip(w0.edges, w5.edges):
+    for t in (0.0, 0.3, 1.0):
+        p0 = e0.position_at(t).to_tuple(); p5 = e5.position_at(t).to_tuple()
+        assert abs(p0[0]-p5[0]) < 1e-12 and abs(p0[1]-p5[1]) < 1e-12, (p0, p5)
+        assert abs(p5[2]-5.0) < 1e-12, p5
+print("ok")
+"#,
+    );
+    assert_eq!(out.trim(), "ok");
+}
+
+#[test]
+fn fillet_polyline_3d_corner_is_tangent_and_continuous() {
+    let out = run_door(
+        r#"
+w = bd.FilletPolyline((0,0,0),(10,0,0),(10,10,10),(0,10,20), radius=3)
+es = w.edges
+assert [e.kind for e in es] == ["line","arc","line","arc","line"], [e.kind for e in es]
+def unit(v):
+    n = math.sqrt(sum(c*c for c in v)); return tuple(c/n for c in v)
+def tangent(e, t, h=1e-7):
+    lo, hi = max(t - h, 0.0), min(t + h, 1.0)
+    p, q = e.position_at(lo).to_tuple(), e.position_at(hi).to_tuple()
+    return unit(tuple(q[i] - p[i] for i in range(3)))
+for a, b in zip(es, es[1:]):
+    pa = a.position_at(1.0).to_tuple(); pb = b.position_at(0.0).to_tuple()
+    assert max(abs(pa[i]-pb[i]) for i in range(3)) < 1e-9, (pa, pb)
+    ta = tangent(a, 1.0); tb = tangent(b, 0.0)
+    assert max(abs(ta[i]-tb[i]) for i in range(3)) < 1e-5, (a.kind, b.kind, ta, tb)
+for e in es:
+    if e.kind == "arc":
+        c = e.center.to_tuple()
+        for t in (0.0, 0.5, 1.0):
+            assert abs(math.dist(e.position_at(t).to_tuple(), c) - 3.0) < 1e-9
+print("ok")
+"#,
+    );
+    assert_eq!(out.trim(), "ok");
+}
+
+#[test]
+fn extrude_taper_refuses_and_zero_taper_records() {
+    let out = run_door(
+        r#"
+f = bd.make_face(bd.Polyline((0,0),(4,0),(4,3),(0,3), close=True))
+print(refuses(lambda: bd.extrude(f, 2.0, taper=5)))
+p = bd.extrude(f, 2.0, taper=0)
+print(p._node()["part"]["solid"]["kind"])
+"#,
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "Refused", "a nonzero taper must refuse typed");
+    assert_ne!(lines[1], "None");
+}
+
+#[test]
+fn extrude_dir_along_and_against_the_normal() {
+    let out = run_door(
+        r#"
+f = bd.Plane.YZ.offset(5) * bd.make_face(bd.Polyline((0,0),(4,0),(4,3),(0,3), close=True))
+plain = json.dumps(bd.extrude(f, 2.0)._node(), sort_keys=True)
+along = json.dumps(bd.extrude(f, 2.0, dir=(1,0,0))._node(), sort_keys=True)
+against = json.dumps(bd.extrude(f, 2.0, dir=(-1,0,0))._node(), sort_keys=True)
+minus = json.dumps(bd.extrude(f, -2.0)._node(), sort_keys=True)
+print(plain == along, against == minus, against != plain)
+print(refuses(lambda: bd.extrude(f, 2.0, dir=(1,1,0))))
+"#,
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "True True True");
+    assert_eq!(lines[1], "Refused");
+}
+
+#[test]
+fn extrude_dir_on_a_region_boolean_uses_the_face_normal() {
+    let out = run_door(
+        r#"
+a = bd.Plane.YZ.offset(5) * bd.make_face(bd.Polyline((0,0),(3,0),(3,2),(0,2), close=True))
+b = bd.Plane.YZ.offset(5) * bd.make_face(bd.Polyline((1,0.5),(2,0.5),(2,1.5),(1,1.5), close=True))
+plain = json.dumps(bd.extrude(a - b, 2.0)._node(), sort_keys=True)
+along = json.dumps(bd.extrude(a - b, 2.0, dir=(1,0,0))._node(), sort_keys=True)
+print(plain == along)
+"#,
+    );
+    assert_eq!(out.trim(), "True");
+}
+
+#[test]
+fn sweep_frenet_refuses_a_non_circular_section() {
+    let out = run_door(
+        r#"
+path = bd.Spline((0,0,0),(10,2,1),(20,0,4))
+t0 = path % 0
+sq = bd.Plane(origin=(0,0,0), z_dir=t0) * bd.Rectangle(2, 1)
+ci = bd.Plane(origin=(0,0,0), z_dir=t0) * bd.Circle(1)
+print(refuses(lambda: bd.sweep(sq, path, is_frenet=True)))
+plain = json.dumps(bd.sweep(ci, path)._node(), sort_keys=True)
+frenet = json.dumps(bd.sweep(ci, path, is_frenet=True)._node(), sort_keys=True)
+print(plain == frenet)
+"#,
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "Refused");
+    assert_eq!(lines[1], "True");
+}
