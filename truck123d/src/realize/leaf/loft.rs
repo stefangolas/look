@@ -1090,6 +1090,7 @@ fn loft_ends(
                 }
             })
             .collect();
+        let split_creases = std::env::var_os("LOOK_NO_CREASE_SPLIT").is_none();
         let mut carrier_tags: Vec<Option<(u32, CarrierProjection)>> = vec![None; m];
         let mut emitted = vec![false; m];
         // Find a start index at a strip boundary (or 0 if the entire ring is
@@ -1109,7 +1110,9 @@ fn loft_ends(
             while cursor < m {
                 let next_idx = (start + cursor) % m;
                 let last = *run.last().unwrap_or(&idx);
-                if strip_keys[next_idx] == Some(key) && !band_creased(ga, gc, last, next_idx) {
+                if strip_keys[next_idx] == Some(key)
+                    && !(split_creases && band_creased(ga, gc, last, next_idx))
+                {
                     run.push(next_idx);
                     cursor += 1;
                 } else {

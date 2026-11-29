@@ -60,6 +60,7 @@ pub(super) fn segment_nets_with(
             .map(|(_, _, t)| *t)
     };
     let line_pairs = recorded_line_pairs(edges);
+    let split_line_chords = std::env::var_os("LOOK_NO_LINE_CHORD").is_none();
     let spline_pairs = recorded_spline_pairs(edges);
     let m = pts.len();
     let mut out = Vec::with_capacity(m);
@@ -108,7 +109,7 @@ pub(super) fn segment_nets_with(
             .flatten()
         {
             (SegmentNet::Curve(curve), EdgeGeom::Spline, Some(g))
-        } else if on_recorded_chord(&line_pairs, a, b) {
+        } else if split_line_chords && on_recorded_chord(&line_pairs, a, b) {
             // A point inserted on a recorded straight edge splits it into
             // straight pieces: each is exactly a line.
             (SegmentNet::Line([a, b]), EdgeGeom::Line, None)
