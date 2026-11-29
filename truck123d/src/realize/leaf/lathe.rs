@@ -183,6 +183,7 @@ fn contour(edges: &[LatheEdge]) -> Result<(Vec<(f64, f64)>, Vec<EdgeGeom>), Caus
     let mut pts: Vec<(f64, f64)> = Vec::new();
     let mut geoms: Vec<EdgeGeom> = Vec::new();
     let mut chorded = 0u64;
+    let mut arcs = 0u64;
     let push = |pts: &mut Vec<(f64, f64)>, p: (f64, f64)| {
         if pts.last() != Some(&p) {
             pts.push(p);
@@ -216,11 +217,34 @@ fn contour(edges: &[LatheEdge]) -> Result<(Vec<(f64, f64)>, Vec<EdgeGeom>), Caus
                     }
                 }
             }
+            LatheEdge::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                // Chorded at the ring's angular density, like the spline
+                // samples: each chord is a Line carrier of this faceted leaf.
+                arcs += 1;
+                let samples =
+                    crate::bd_bridge::lathe_arc_samples(*center, *radius, *start_angle, *end_angle);
+                for p in samples {
+                    let before = pts.len();
+                    push(&mut pts, (p[0], p[1]));
+                    if pts.len() > before && pts.len() >= 2 {
+                        geoms.push(EdgeGeom::Line);
+                    }
+                }
+            }
         }
     }
     if chorded > 0 {
         truck_shapeops::boolean::witness::event_by("leaf", "lathe_spline_chorded", chorded);
         // @witness(leaf.lathe_spline_chorded)
+    }
+    if arcs > 0 {
+        truck_shapeops::boolean::witness::event_by("leaf", "lathe_arc_chorded", arcs);
+        // @witness(leaf.lathe_arc_chorded)
     }
     if pts.len() >= 2 && pts.first() == pts.last() {
         pts.pop();

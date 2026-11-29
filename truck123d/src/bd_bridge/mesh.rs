@@ -1894,6 +1894,16 @@ fn profile_ring(profile: &[LatheEdge]) -> Result<Vec<[f64; 2]>, Refusal> {
                     push_ring_point(&mut ring, sample);
                 }
             }
+            LatheEdge::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                for sample in lathe_arc_samples(*center, *radius, *start_angle, *end_angle) {
+                    push_ring_point(&mut ring, sample);
+                }
+            }
         }
     }
     // Drop the trailing duplicate of the ring start, if any.

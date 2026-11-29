@@ -292,6 +292,119 @@ pub enum LatheEdge {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tangents: Option<[[f64; 2]; 2]>,
     },
+    /// A circular arc profile edge in the `(radius, axial)` plane: the points
+    /// `center + radius (cos t, sin t)` for `t` running from `start_angle` to
+    /// `end_angle` (degrees; either direction). A full circle is one arc of
+    /// sweep 360. The exact conic is recorded, never flattened.
+    Arc {
+        /// The arc centre `(radius, axial)`.
+        center: [f64; 2],
+        /// The arc radius.
+        radius: f64,
+        /// The start angle in degrees.
+        start_angle: f64,
+        /// The end angle in degrees.
+        end_angle: f64,
+    },
+}
+
+/// The angular step (degrees) at which a lathe arc edge is chorded wherever
+/// a polyline of it is needed: the same density as the 32-step revolution
+/// ring.
+pub(crate) const LATHE_ARC_CHORD_DEG: f64 = 360.0 / 32.0;
+
+/// The point of a lathe arc edge at `deg` degrees.
+pub(crate) fn lathe_arc_point(center: [f64; 2], radius: f64, deg: f64) -> [f64; 2] {
+    let t = deg.to_radians();
+    [center[0] + radius * t.cos(), center[1] + radius * t.sin()]
+}
+
+/// The chord vertices of a lathe arc edge from its start to its end point,
+/// both included, with no chord sweeping more than [`LATHE_ARC_CHORD_DEG`].
+/// The endpoints are evaluated at exactly the recorded angles.
+pub(crate) fn lathe_arc_samples(
+    center: [f64; 2],
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+) -> Vec<[f64; 2]> {
+    let sweep = end_angle - start_angle;
+    let chords = ((sweep.abs() / LATHE_ARC_CHORD_DEG).ceil() as usize).max(1);
+    (0..=chords)
+        .map(|i| {
+            let deg = if i == chords {
+                end_angle
+            } else {
+                start_angle + sweep * (i as f64) / (chords as f64)
+            };
+            lathe_arc_point(center, radius, deg)
+        })
+        .collect()
+}
+
+/// The exact signed revolution moment `pi * int r^2 dz` of a lathe arc edge
+/// (the same sign convention as the line frustum term).
+pub(crate) fn lathe_arc_moment(
+    center: [f64; 2],
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+) -> f64 {
+    let (cx, r) = (center[0], radius);
+    let antiderivative = |t: f64| {
+        let s = t.sin();
+        cx * cx * s
+            + 2.0 * cx * r * (0.5 * t + 0.25 * (2.0 * t).sin())
+            + r * r * (s - s * s * s / 3.0)
+    };
+    std::f64::consts::PI
+        * r
+        * (antiderivative(end_angle.to_radians()) - antiderivative(start_angle.to_radians()))
+}
+
+/// The `(r_min, r_max, z_min, z_max)` box of a lathe arc edge: its endpoints
+/// plus every axis-aligned extreme the sweep passes.
+pub(crate) fn lathe_arc_box(
+    center: [f64; 2],
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+) -> [f64; 4] {
+    let (lo, hi) = if start_angle <= end_angle {
+        (start_angle, end_angle)
+    } else {
+        (end_angle, start_angle)
+    };
+    let mut points = vec![
+        lathe_arc_point(center, radius, start_angle),
+        lathe_arc_point(center, radius, end_angle),
+    ];
+    let mut k = (lo / 90.0).ceil();
+    while k * 90.0 <= hi {
+        let deg = k * 90.0;
+        let (dx, dz) = match (k as i64).rem_euclid(4) {
+            0 => (1.0, 0.0),
+            1 => (0.0, 1.0),
+            2 => (-1.0, 0.0),
+            _ => (0.0, -1.0),
+        };
+        let _ = deg;
+        points.push([center[0] + radius * dx, center[1] + radius * dz]);
+        k += 1.0;
+    }
+    let mut out = [
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for p in points {
+        out[0] = out[0].min(p[0]);
+        out[1] = out[1].max(p[0]);
+        out[2] = out[2].min(p[1]);
+        out[3] = out[3].max(p[1]);
+    }
+    out
 }
 
 /// The census-recorded curve of one profile edge of a general authoring arm
@@ -1168,7 +1281,7 @@ fn solid_carrier_class(solid: &SolidSpec) -> CarrierClass {
         SolidSpec::Lathe { profile, .. } => {
             if profile
                 .iter()
-                .any(|edge| matches!(edge, LatheEdge::Spline { .. }))
+                .any(|edge| !matches!(edge, LatheEdge::Line { .. }))
             {
                 CarrierClass::Revolved
             } else {
@@ -1178,7 +1291,7 @@ fn solid_carrier_class(solid: &SolidSpec) -> CarrierClass {
         SolidSpec::SectionLathe { profile, holes, .. } => {
             let spline = |ring: &Vec<LatheEdge>| {
                 ring.iter()
-                    .any(|edge| matches!(edge, LatheEdge::Spline { .. }))
+                    .any(|edge| !matches!(edge, LatheEdge::Line { .. }))
             };
             if spline(profile) || holes.iter().any(spline) {
                 CarrierClass::Revolved
@@ -1482,6 +1595,18 @@ impl CanonicalHash for LatheEdge {
                         v.canonical_hash(state);
                     }
                 }
+            }
+            LatheEdge::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                hash_tag(state, 3);
+                center.canonical_hash(state);
+                radius.canonical_hash(state);
+                start_angle.canonical_hash(state);
+                end_angle.canonical_hash(state);
             }
         }
     }
@@ -5007,6 +5132,42 @@ fn conic_loop_enclosure(section: &[ProfileEdge]) -> Result<[[f64; 3]; 2], Refusa
 /// the profile's `(x = radius, z)` plane carried in the first two channels.
 fn lathe_edge_segments(edge: &LatheEdge) -> Result<Vec<RationalSegment>, SweptAdmissionRefusal> {
     match edge {
+        LatheEdge::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            // Exact rational quadratic pieces of at most 90 degrees.
+            let sweep = end_angle - start_angle;
+            let pieces = ((sweep.abs() / 90.0).ceil() as usize).max(1);
+            let step = sweep / pieces as f64;
+            let half = (0.5 * step).to_radians();
+            let w_mid = half.cos();
+            let mut out = Vec::with_capacity(pieces);
+            for i in 0..pieces {
+                let a0 = start_angle + step * i as f64;
+                let a1 = if i + 1 == pieces {
+                    *end_angle
+                } else {
+                    a0 + step
+                };
+                let p0 = lathe_arc_point(*center, *radius, a0);
+                let p2 = lathe_arc_point(*center, *radius, a1);
+                let mid = (a0 + 0.5 * step).to_radians();
+                let reach = radius / w_mid;
+                let p1 = [center[0] + reach * mid.cos(), center[1] + reach * mid.sin()];
+                out.push(RationalSegment {
+                    num: vec![
+                        [p0[0], p0[1], 0.0],
+                        [w_mid * p1[0], w_mid * p1[1], 0.0],
+                        [p2[0], p2[1], 0.0],
+                    ],
+                    w: vec![1.0, w_mid, 1.0],
+                });
+            }
+            Ok(out)
+        }
         LatheEdge::Line { a, b } => Ok(vec![RationalSegment {
             num: vec![[a[0], a[1], 0.0], [b[0], b[1], 0.0]],
             w: vec![1.0, 1.0],
@@ -7114,6 +7275,7 @@ mod tests {
                             }
                         }
                     }
+                    LatheEdge::Arc { .. } => unreachable!("the dome profile has no arcs"),
                 }
             }
             if vertices.len() > 1 && vertices[0] == *vertices.last().expect("ring nonempty") {

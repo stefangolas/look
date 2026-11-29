@@ -186,7 +186,7 @@ fn line_profile_vertices(profile: &[LatheEdge]) -> Option<Vec<[f64; 2]>> {
     for edge in profile {
         match edge {
             LatheEdge::Line { a, .. } => vertices.push(*a),
-            LatheEdge::Spline { .. } => return None,
+            LatheEdge::Spline { .. } | LatheEdge::Arc { .. } => return None,
         }
     }
     Some(vertices)
@@ -284,9 +284,50 @@ pub(crate) fn check_profile_edges(profile: &[LatheEdge]) -> Result<(), Refusal> 
                     }
                 }
             }
+            LatheEdge::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let finite = center
+                    .iter()
+                    .chain([radius, start_angle, end_angle])
+                    .all(|v| v.is_finite());
+                if !finite || *radius <= 0.0 || start_angle == end_angle {
+                    return Err(Refusal::Empty);
+                }
+                if lathe_arc_box(*center, *radius, *start_angle, *end_angle)[0] < 0.0 {
+                    return Err(Refusal::Empty);
+                }
+            }
         }
     }
-    if profile.len() < 3 {
+    // A profile carrying an arc closes with fewer than three edges (one full
+    // circle is a whole section): it needs at least three chord vertices. A
+    // profile without arcs keeps the edge-count rule.
+    let has_arc = profile
+        .iter()
+        .any(|edge| matches!(edge, LatheEdge::Arc { .. }));
+    let enough = if has_arc {
+        profile
+            .iter()
+            .map(|edge| match edge {
+                LatheEdge::Line { .. } => 1,
+                LatheEdge::Spline { points, .. } => points.len().saturating_sub(1),
+                LatheEdge::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                } => lathe_arc_samples(*center, *radius, *start_angle, *end_angle).len() - 1,
+            })
+            .sum::<usize>()
+            >= 3
+    } else {
+        profile.len() >= 3
+    };
+    if !enough {
         return Err(Refusal::Empty);
     }
     Ok(())
@@ -321,6 +362,14 @@ fn lathe_profile_volume(profile: &[LatheEdge]) -> Result<f64, Refusal> {
                 points, tangents, ..
             } => {
                 sum += spline_edge_volume(points, tangents.as_ref())?;
+            }
+            LatheEdge::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                sum += lathe_arc_moment(*center, *radius, *start_angle, *end_angle);
             }
         }
     }
@@ -991,6 +1040,19 @@ fn lathe_profile_extents(profile: &[LatheEdge]) -> Result<([f64; 2], [f64; 2]), 
                     z_min = z_min.min(p[1]);
                     z_max = z_max.max(p[1]);
                 }
+            }
+            LatheEdge::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let [lo_r, hi_r, lo_z, hi_z] =
+                    lathe_arc_box(*center, *radius, *start_angle, *end_angle);
+                r_min = r_min.min(lo_r);
+                r_max = r_max.max(hi_r);
+                z_min = z_min.min(lo_z);
+                z_max = z_max.max(hi_z);
             }
             LatheEdge::Spline {
                 points, tangents, ..
@@ -5115,6 +5177,19 @@ fn reflect_lathe_edge(edge: &LatheEdge) -> LatheEdge {
             points: points.iter().map(|p| reflect(*p)).collect(),
             net: net.clone(),
             tangents: tangents.map(|t| t.map(|[x, z]| [x, -z])),
+        },
+        // Reflecting the axial coordinate mirrors the angle about the radial
+        // axis.
+        LatheEdge::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => LatheEdge::Arc {
+            center: reflect(*center),
+            radius: *radius,
+            start_angle: -start_angle,
+            end_angle: -end_angle,
         },
     }
 }
