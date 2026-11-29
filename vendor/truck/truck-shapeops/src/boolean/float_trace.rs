@@ -1454,6 +1454,9 @@ struct FaceData {
     loop_vertices: Vec<usize>,
     /// The uv of each loop vertex, in the same order.
     loop_uv: Vec<[f64; 2]>,
+    /// The uv each loop side starts at (`loop_uv`, except a collapsed side's
+    /// pole, which the next side leaves at its departure parameter).
+    side_start_uv: Vec<[f64; 2]>,
 }
 
 impl FaceData {
@@ -1476,7 +1479,7 @@ impl FaceData {
     /// this face's own parameterization.
     fn uv_on_authored_edge(&self, lo: usize, hi: usize, uv: [f64; 2]) -> bool {
         let count = self.loop_vertices.len();
-        if count == 0 || self.loop_uv.len() != count {
+        if count == 0 || self.loop_uv.len() != count || self.side_start_uv.len() != count {
             return false;
         }
         for index in 0..count {
@@ -1484,8 +1487,11 @@ impl FaceData {
             let to = self.loop_vertices[(index + 1) % count];
             let named = (from == lo && to == hi) || (from == hi && to == lo);
             if named
-                && segment_distance_uv(uv, self.loop_uv[index], self.loop_uv[(index + 1) % count])
-                    <= AUTHORED_EDGE_UV_TOL
+                && segment_distance_uv(
+                    uv,
+                    self.side_start_uv[index],
+                    self.loop_uv[(index + 1) % count],
+                ) <= AUTHORED_EDGE_UV_TOL
             {
                 return true;
             }
@@ -1871,6 +1877,9 @@ fn edge_uv(
 ) -> Option<([f64; 2], [f64; 2])> {
     let authored = leaf.boundary().faces().get(face as usize)?;
     let loop_uv = corrected_loop_uv(leaf, face, surface)?;
+    let starts = authored
+        .net()
+        .map_or_else(|| loop_uv.clone(), |net| net.side_start_uv(&loop_uv));
     let loop_ = authored.loop_();
     let count = loop_.len();
     if loop_uv.len() != count {
@@ -1880,7 +1889,7 @@ fn edge_uv(
         let a = *loop_.get(index)?;
         let b = *loop_.get((index + 1) % count)?;
         if (a == lo && b == hi) || (a == hi && b == lo) {
-            let from = *loop_uv.get(index)?;
+            let from = *starts.get(index)?;
             let to = *loop_uv.get((index + 1) % count)?;
             return if a == lo {
                 Some((from, to))
@@ -1911,12 +1920,19 @@ fn build_face(leaf: &LeafSolid, key: FaceKey) -> FaceData {
         _ => (Vec::new(), Vec::new()),
     };
     let domain = surface.as_ref().map_or(UvDomain::UNIT, |s| s.domain());
+    let side_start_uv = leaf
+        .boundary()
+        .faces()
+        .get(face_index)
+        .and_then(|face| face.net())
+        .map_or_else(|| loop_uv.clone(), |net| net.side_start_uv(&loop_uv));
     FaceData {
         surface,
         domain,
         trim,
         loop_vertices,
         loop_uv,
+        side_start_uv,
     }
 }
 
@@ -2200,7 +2216,11 @@ pub fn trace_operands(
                 let a = face_data.loop_vertices[idx];
                 let b = face_data.loop_vertices[(idx + 1) % count];
                 if (a == lo && b == hi) || (a == hi && b == lo) {
-                    let from = face_data.loop_uv[idx];
+                    let from = face_data
+                        .side_start_uv
+                        .get(idx)
+                        .copied()
+                        .unwrap_or(face_data.loop_uv[idx]);
                     let to = face_data.loop_uv[(idx + 1) % count];
                     found = Some(if a == lo { (from, to) } else { (to, from) });
                     break;
@@ -4589,6 +4609,7 @@ mod tests {
                 holes: Vec::new(),
             }),
             loop_vertices: vec![10, 11, 12, 13, 14],
+            side_start_uv: pentagon.clone(),
             loop_uv: pentagon,
         };
         let fine = [0.75, 0.75]; // H-3: lies on the diagonal authored edge 12->13
@@ -4884,6 +4905,7 @@ mod tests {
                 trim: None,
                 loop_vertices: Vec::new(),
                 loop_uv: Vec::new(),
+                side_start_uv: Vec::new(),
             };
             let project = data.project();
             let mut checked = 0usize;

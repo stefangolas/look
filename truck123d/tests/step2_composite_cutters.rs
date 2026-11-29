@@ -706,7 +706,6 @@ print(json.dumps({"refused": r, "plain": plain}))
 }
 
 #[test]
-#[ignore = "refuses R3 carrier-refused until cover consumers read collapsed sides through the trim"]
 fn a_plane_through_the_apex_faces_cuts_an_exact_frustum() {
     // The cover traces the cut across the collapsed-side faces: prism 32 plus
     // the frustum 16 - 16/8 under z = 1.5.

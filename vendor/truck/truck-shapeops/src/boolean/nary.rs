@@ -305,6 +305,20 @@ impl RationalNet {
         Some(net)
     }
 
+    /// The parameter each loop side STARTS at: `loop_uv` with the pole's
+    /// departure parameter at the pole's position. Side `k` runs from
+    /// `side_start_uv(uv)[k]` to `uv[k + 1]`, where `uv` is the per-vertex
+    /// (arrival) list. Equal to `uv` for a net without a pole.
+    pub fn side_start_uv(&self, uv: &[[f64; 2]]) -> Vec<[f64; 2]> {
+        let mut out = uv.to_vec();
+        if let Some((at, depart)) = self.pole {
+            if let Some(slot) = out.get_mut(at) {
+                *slot = depart;
+            }
+        }
+        out
+    }
+
     /// The collapsed side, if any: `(loop position, departure parameter)`.
     pub const fn pole(&self) -> Option<(usize, [f64; 2])> {
         self.pole
