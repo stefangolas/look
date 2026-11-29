@@ -646,7 +646,16 @@ class Color(tuple):
 
     __slots__ = ()
 
-    def __new__(cls, r, g, b, a=1.0):
+    def __new__(cls, r, g=None, b=None, a=1.0):
+        if g is None and b is None:
+            # build123d also takes one RGB(A) tuple, or a name / hex string
+            # (carried verbatim as client metadata).
+            if isinstance(r, str):
+                return r
+            values = tuple(r)
+            if len(values) not in (3, 4):
+                raise ValueError("a colour needs three or four channels")
+            return tuple.__new__(cls, tuple(_num(v) for v in values) + ((1.0,) if len(values) == 3 else ()))
         return tuple.__new__(cls, (_num(r), _num(g), _num(b), _num(a)))
 
 
@@ -1120,6 +1129,23 @@ def _marker_frame(name):
     raise ValueError(f"unknown marker {name}")
 
 
+def _plane_from_local(self, point):
+    """build123d ``Plane.from_local_coords``: plane coordinates to world."""
+    p = _point3(point)
+    x, y, z = (_point3(v) for v in (self.x_dir, self.y_dir, self.z_dir))
+    return Vector(*(self.o[i] + p[0] * x[i] + p[1] * y[i] + p[2] * z[i] for i in range(3)))
+
+
+def _plane_to_local(self, point):
+    """build123d ``Plane.to_local_coords``: world coordinates to the plane's."""
+    d = _vsub(_point3(point), self.o)
+    return Vector(*(_vdot(d, _point3(v)) for v in (self.x_dir, self.y_dir, self.z_dir)))
+
+
+Plane.from_local_coords = _plane_from_local
+Plane.to_local_coords = _plane_to_local
+
+
 Plane.XY = Plane(marker="xy")
 Plane.XZ = Plane(marker="xz")
 Plane.YZ = Plane(marker="yz")
@@ -1244,10 +1270,19 @@ def Rot(x, y, z):
 class Axis:
     """build123d ``Axis``: a direction (the corpus's rotate/revolve carrier)."""
 
-    __slots__ = ("direction",)
+    __slots__ = ("direction", "position")
 
-    def __init__(self, direction):
+    def __init__(self, origin, direction=None):
+        """build123d ``Axis(origin, direction)``; the single-argument form is
+        the direction through the world origin."""
+        if direction is None:
+            origin, direction = (0.0, 0.0, 0.0), origin
+        self.position = _as_vector(origin)
         self.direction = _as_vector(direction)
+
+    def _offset(self):
+        p = _point3(self.position)
+        return None if p == (0.0, 0.0, 0.0) else p
 
     def __repr__(self):
         return f"Axis({self.direction.to_tuple()})"
@@ -1311,6 +1346,9 @@ class Edge:
         "start_angle",
         "end_angle",
     )
+
+    def edge(self):
+        return self
 
     def __init__(self, kind, points, options=None):
         pts = _pad_3(points)
@@ -2182,10 +2220,34 @@ def Polygon(*points, **kwargs):
     return Wire([Edge.make_line(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))])
 
 
+class _EdgeList(list):
+    """A wire's or face's edge list; build123d spells it as a call too
+    (``wire.edges()``), so calling the list returns it."""
+
+    def __call__(self):
+        return self
+
+
 class Wire:
     """build123d ``Wire``: an ordered list of curve carriers."""
 
-    __slots__ = ("edges",)
+    __slots__ = ("_edges",)
+
+    @property
+    def edges(self):
+        return self._edges
+
+    @edges.setter
+    def edges(self, value):
+        self._edges = _EdgeList(value)
+
+    def faces(self):
+        """build123d sketches (``Polygon``) are faces; a closed wire answers
+        its planar face."""
+        return [Face(self)]
+
+    def face(self):
+        return Face(self)
 
     def __init__(self, edges):
         flat = []
@@ -2260,7 +2322,25 @@ class Face:
     boundary points (data), so a face placed by an authoring frame sits at its
     world location and ``extrude``/``loft``/``revolve`` read it from there."""
 
-    __slots__ = ("edges", "wire", "label", "color", "_occ", "contours", "_normal")
+    __slots__ = ("_edges", "wire", "label", "color", "_occ", "contours", "_normal")
+
+    @property
+    def edges(self):
+        return self._edges
+
+    @edges.setter
+    def edges(self, value):
+        self._edges = _EdgeList(value)
+
+    def face(self):
+        return self
+
+    def moved(self, loc):
+        """build123d ``Face.moved(location)``: the placed copy."""
+        return loc * self
+
+    def locate(self, loc):
+        return loc * self
 
     def __init__(self, obj=None, *args, **kwargs):
         self.label = ""
@@ -4272,6 +4352,11 @@ class _Part(_Shape):
         direction = _point3(axis.direction)
         if _num(angle) == 0.0:
             return self
+        offset = axis._offset()
+        if offset is not None:
+            _locate_in_place(self, Pos(*_vscaled(offset, -1.0)))
+            self.rotate(Axis(axis.direction), angle)
+            return _locate_in_place(self, Pos(*offset))
         if _is_z_axis(direction):
             if self._rot is None:
                 self._rz += _num(angle)
@@ -4545,6 +4630,14 @@ class _BooleanResult(_Shape):
                 "placement": self._placement,
             }
         return self._node_data
+
+    def moved(self, loc):
+        """A rigid placement of a boolean result distributes over its
+        operands (the recorder pushes the frame onto the leaves)."""
+        return loc * self
+
+    def locate(self, loc):
+        return loc * self
 
     def solids(self):
         return [self]
@@ -4927,6 +5020,11 @@ def revolve(shape, axis=None, revolution_arc=360.0, start_angle=0.0, **kwargs):
     """
     if not isinstance(shape, Face):
         _refuse("revolve of a non-Face shape is not a kernel-engine row")
+    offset = axis._offset() if isinstance(axis, Axis) else None
+    if offset is not None:
+        moved = Pos(*_vscaled(offset, -1.0)) * shape
+        part = revolve(moved, Axis(axis.direction), revolution_arc, start_angle, **kwargs)
+        return _locate_in_place(part, Pos(*offset))
     arc_deg = _num(revolution_arc)
     unit = _axis_unit(axis)
     if unit is None:
@@ -6417,13 +6515,17 @@ def _extrude_options(shape, amount, options):
     if direction is None:
         return amount
     normal = getattr(shape, "_normal", None)
+    if normal is None and isinstance(shape, Face):
+        normal = _face_normal(shape)
+        if _vlen(normal) == 0.0:
+            normal = None
     if normal is None:
         _extrude_option_refusal("dir")
     d = _vnormalize(_point3(direction))
     n = _vnormalize(tuple(normal))
-    if max(abs(d[i] - n[i]) for i in range(3)) <= 1.0e-12:
+    if max(abs(d[i] - n[i]) for i in range(3)) <= 1.0e-9:
         return amount
-    if max(abs(d[i] + n[i]) for i in range(3)) <= 1.0e-12:
+    if max(abs(d[i] + n[i]) for i in range(3)) <= 1.0e-9:
         return -_num(amount)
     _extrude_option_refusal("dir")
     return amount
@@ -7467,6 +7569,30 @@ def _shape_split(self, tool, keep=Keep.TOP):
     return split(self, bisect_by=tool, keep=keep)
 
 
+def _shape_center(self, *args, **kwargs):
+    """build123d ``Shape.center()`` for a placed primitive whose centre of
+    mass is its local origin by symmetry (sphere, box, cylinder, torus, an
+    unrotated or scaled one included). Any other row refuses typed rather
+    than answer a bounding-box centre for a centre of mass."""
+    solid = getattr(self, "_solid", None)
+    if (
+        isinstance(self, _Part)
+        and self._mirror is None
+        and isinstance(solid, dict)
+        and solid.get("kind") in ("sphere", "box", "cylinder", "torus")
+    ):
+        return Vector(self._x, self._y, self._z)
+    _refuse(
+        "the centre of a row without a symmetric primitive carrier is not a kernel-engine row",
+        code="E_UNSUPPORTED_ENVELOPE",
+        verb="center",
+        carrier="center",
+        phase="authoring",
+    )
+    return None
+
+
+_Shape.center = _shape_center
 _Shape.fillet = _shape_fillet
 _Shape.chamfer = _shape_chamfer
 _Shape.split = _shape_split
@@ -8310,7 +8436,10 @@ def _arc_piece_sweep(loop, path):
     ``None`` lets the station loft answer: straight paths, closed paths,
     sections other than circles and line loops, or a bend tighter than the
     section."""
-    if os.environ.get("LOOK_NO_ARC_PIECES"):
+    # Opt-in: realize does not yet assemble a tube of touching revolve
+    # pieces inside a larger boolean (motorbike frame, handlebar and centre
+    # stand refuse with it and construct with the station loft).
+    if not os.environ.get("LOOK_ARC_PIECES") or os.environ.get("LOOK_NO_ARC_PIECES"):
         return None
     edges = [path] if isinstance(path, Edge) else list(getattr(path, "edges", []) or [])
     if not edges or all(edge.kind == "line" for edge in edges):

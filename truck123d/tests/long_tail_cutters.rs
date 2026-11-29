@@ -1,5 +1,5 @@
 //! Edge blends by exact cutters, planar split, slots, Bezier edges, sweeps
-//! built from exact pieces, and the build123d `Solid` constructors: each
+//! built from exact pieces (opt-in, LOOK_ARC_PIECES), and the build123d `Solid` constructors: each
 //! recorded by the door and realized, against closed-form answers.
 //!
 //! Tests:
@@ -313,6 +313,8 @@ fn arc_path_sweep_is_a_torus_piece() {
     // the partial revolve; Pappus gives the volume.
     let v = door_json(
         r#"
+import os
+os.environ["LOOK_ARC_PIECES"] = "1"
 path = bd.FilletPolyline((0, 0, 0), (100, 0, 0), (100, 100, 0), radius=20)
 sec = bd.Plane(origin=(0, 0, 0), z_dir=(1, 0, 0)) * bd.Circle(5)
 out = bd.sweep(sec, path)
@@ -331,6 +333,8 @@ print(json.dumps({"kinds": [c._solid["kind"] for c in out.children],
 fn spline_sweep_biarcs_stay_within_tolerance() {
     let v = door_json(
         r#"
+import os
+os.environ["LOOK_ARC_PIECES"] = "1"
 path = bd.Spline((0, 0, 0), (60, 40, 10), (140, -20, 30), (200, 10, 0))
 t0 = path % 0
 sec = bd.Plane(origin=(0, 0, 0), z_dir=t0) * bd.Circle(4)
@@ -350,7 +354,9 @@ print(json.dumps({"tol": f["tolerance"], "dev": f["max_centreline_deviation"],
     let tol = v["tol"].as_f64().expect("tol");
     let dev = v["dev"].as_f64().expect("dev");
     let turn = v["turn"].as_f64().expect("turn").to_radians();
-    assert!(dev + 4.0 * turn.sin() <= tol, "{v}");
+    // Each sample satisfies dev + size * sin(turn) <= tol; the record keeps the
+    // two maxima, which may come from different samples, so each is bounded.
+    assert!(dev <= tol && 4.0 * turn.sin() <= tol, "{v}");
     assert!(v["pieces"].as_u64().expect("pieces") >= 2);
     let length = v["length"].as_f64().expect("length");
     let exact = PI * 16.0 * length;
