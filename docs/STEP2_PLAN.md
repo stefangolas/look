@@ -3,8 +3,8 @@
 **Status:** in progress, 2026-11-29 (owner go-ahead: "pick up from state.md
 and keep it all moving", then "finish the overall plan in one sweep without
 intermediate building"). Phases 1a/1b, 3, 4 and 2 (circular sections) are
-implemented on `session/cover-domain`; Phase 5 is blocked on a loop
-convention (§11.5); Phase 1c and the row census of Phase 6 are open. §10
+implemented on `session/cover-domain`; Phase 5 (loft apex) is implemented
+opt-in (§11.5); Phase 1c and the row census of Phase 6 are open. §10
 records the problem-set answers, §11 the results. Revision 2 folded in an
 external review (nine points) and two follow-up notes; §9 logs each decision.
 
@@ -280,16 +280,36 @@ by 3-D ear clipping. Boolean result faces carry no loop parameters, so their
 volume comes out of the 3-D path. Any census of curved rows inherits this
 (the "faceted measure under-measures merged curved bands" caveat).
 
-### 11.5 Phase 5: blocked
+### 11.5 Phase 5: loft apex (implemented, opt-in)
 
-The revolve pole convention emits net-less triangles. That is harmless for
-line and conic rings, but a spline ring edge on a face without a net is an
-uncarried spline, which the boolean refuses. All three f14d apex lofts
-(fuselage nose, fins, stabilizers) have spline sections, so the convention
-would construct 0 rows. An exact apex band needs a face loop with a
-collapsed edge (loop parameters (0,1) and (1,1) both naming the apex): a
-change to the shared `LeafFace` audit and to every consumer of loop
-parameters. Owner decision needed before touching that layer.
+Owner decision 2026-11-29: fold the apex into the identity authority, not
+into each cover pass. The apex face is a normal triangle `[a_i, a_j, apex]`
+(topology consumers see nothing new); the collapse lives in the net: the
+degenerate-row cone patch (the ring segment's control row and a row of apex
+copies with the same weights) is entered at uv (1,1) and left at (0,1).
+
+- `RationalNet` carries an optional pole (loop position, departure uv);
+  admission checks that the side collapses; `map_points` and
+  `reversed_loop(keep_first)` keep it; `trim_uv()` is the face's domain
+  polygon and `side_start_uv()` the uv each side starts at (both identical
+  to `loop_uv` without a pole).
+- Deciders routed through it: `face_trim` (trim polygon),
+  `triangulate_leaf_face`, and the tracer's three side reconstructions
+  (`edge_uv`, `uv_on_authored_edge`, the boundary-seed walk).
+  `authored_loop_uv` answers None for pole faces (no per-vertex view), so
+  the remaining cover passes skip them instead of misreading them.
+- Loft leaf: a zero-length line section at either end is an apex, closed by
+  the exact cone. Legacy facts: exact cone volume (area x height / 3 for a
+  planar section), bbox widened by the apex, mesh fan.
+- Door: build123d `Vertex`; an apex section records under
+  `LOOK_LOFT_APEX=1`, refuses typed otherwise.
+
+Checks (`step2_composite_cutters`): square apex loft = pyramid on prism
+exact to 1e-9, also as a block subtraction; circle apex loft within 2% of
+the exact cone and cylinder (faceted measure); a plane cutting through the
+apex faces gives the exact frustum (46) after the tracer fix (side gap 0.87
+mm -> 1.8e-14). The remaining cover passes that read per-vertex uv are the
+incidence plan's consumer migration (P2/P4); f14d results are in STATE.
 
 ### 11.6 Open
 
