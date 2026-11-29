@@ -4232,6 +4232,21 @@ class _PrismBoolean(_Part):
         self._amount = amount
         self._both = bool(both)
 
+    def vertices(self):
+        """The recorded contour vertices of the region, as data rows. A 2-D
+        fillet over them refuses typed: the region is not a single line loop
+        until the profile boolean is evaluated."""
+        out = _VertexSelection()
+        seen = set()
+        for ring in self._contours:
+            for edge in ring:
+                for point in getattr(edge, "points", None) or []:
+                    key = (point.x, point.y, point.z)
+                    if key not in seen:
+                        seen.add(key)
+                        out.append(point)
+        return out
+
     def _with_amount(self, amount, both):
         out = self._copy()
         out._amount = amount

@@ -449,7 +449,9 @@ print(json.dumps({
 }
 
 // ---------------------------------------------------------------------------
-// Test 9: a fillet over a vertex selection refuses TYPED.
+// Test 9: a fillet over a vertex selection is the exact 2-D corner blend
+// (landed by the long-tail program); outside a single line loop it refuses
+// TYPED.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -457,19 +459,27 @@ fn fillet_over_a_vertex_selection_refuses_typed() {
     let script = String::from(PREAMBLE)
         + r#"
 face = bd.Rectangle(2.0, 4.0)
+blended = bd.fillet(face.vertices(), 0.5)
+kinds = [e.kind for e in blended.edges]
+ring = bd.Rectangle(4.0, 4.0) - bd.Circle(1.0)
 try:
-    bd.fillet(face.vertices(), 0.5)
-    out = {"refused": False}
+    bd.fillet(ring.vertices(), 0.5)
+    out = {"kinds": kinds, "refused": False}
 except truck123d.Refused as exc:
-    out = {"refused": True, "message": str(exc)}
+    out = {"kinds": kinds, "refused": True, "message": str(exc)}
 except Exception as exc:
-    out = {"refused": False, "untyped": type(exc).__name__}
+    out = {"kinds": kinds, "refused": False, "untyped": type(exc).__name__}
 print(json.dumps(out))
 "#;
     let record = run_script(&script);
     assert_eq!(
+        record["kinds"],
+        serde_json::json!(["line", "arc", "line", "arc", "line", "arc", "line", "arc"]),
+        "the four corners blend to exact arcs: {record}"
+    );
+    assert_eq!(
         record["refused"], true,
-        "a 2-D vertex blend is not a landed carrier: {record}"
+        "a vertex fillet of a face with a hole refuses typed: {record}"
     );
 }
 
