@@ -1114,6 +1114,8 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   The m017 member now constructs on the committed code. The committed
   serial release also constructed all 55 with the same geometry and
   triangle counts. The OCCT retry for drivetrain completed. The
-  per-row data covers 54 completed OCCT meshes, with engine-cover core
-  at its first watchdog and a phase-logged retry active. Mesh quality
-  settings differ between the two output tessellators.
+  per-row data covers 54 completed OCCT meshes. The engine-cover core
+  retry was stopped at the owner's direction during the airbox-envelope
+  cut after the outer-minus-cavity and sill cuts completed. The row
+  retains its first watchdog result. Mesh quality settings differ
+  between the two output tessellators.

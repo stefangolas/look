@@ -213,7 +213,10 @@ The OCCT benchmark has 54 completed construction-and-mesh samples.
 Longer watchdogs recovered drivetrain, both rear corners and both
 sidepods. The engine-cover core source build hit its 1,200-second
 watchdog before reporting construction. Its phase-logged retry uses
-`occt-core-retry/`.
+`occt-core-retry/`. The retry completed the outer-minus-cavity cut
+in 20.891 seconds and the sill cut in 14.791 seconds. It was stopped
+at the owner's direction during the subsequent airbox-envelope cut.
+The tabulation retains the original watchdog result for this row.
 
 Archived and fresh machine conditions differ. For example, release
 drivetrain R3 was 23.36 seconds in the archive, 270.25 seconds in a fresh
