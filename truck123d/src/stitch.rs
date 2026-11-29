@@ -124,6 +124,8 @@ fn solid_variant_name(solid: &SolidSpec) -> &'static str {
         SolidSpec::Loft { .. } => "Loft",
         SolidSpec::Member { .. } => "Member",
         SolidSpec::ScrewSweep { .. } => "ScrewSweep",
+        SolidSpec::Polyhedron { .. } => "Polyhedron",
+        SolidSpec::Tube { .. } => "Tube",
     }
 }
 

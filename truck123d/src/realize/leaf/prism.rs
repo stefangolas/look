@@ -123,7 +123,9 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
         | SolidSpec::SectionLathe { .. }
         | SolidSpec::Loft { .. }
         | SolidSpec::Member { .. }
-        | SolidSpec::ScrewSweep { .. } => Err(refuse(
+        | SolidSpec::ScrewSweep { .. }
+        | SolidSpec::Polyhedron { .. }
+        | SolidSpec::Tube { .. } => Err(refuse(
             RefusalKind::ProfileCollapse,
             "prism builder dispatched a non-prism recipe",
         )),
@@ -733,7 +735,9 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
         | SolidSpec::SectionLathe { .. }
         | SolidSpec::Loft { .. }
         | SolidSpec::Member { .. }
-        | SolidSpec::ScrewSweep { .. } => return None,
+        | SolidSpec::ScrewSweep { .. }
+        | SolidSpec::Polyhedron { .. }
+        | SolidSpec::Tube { .. } => return None,
     };
     let (op, _) = profile_points(outer);
     let plane = plane_of(&op)?;

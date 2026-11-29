@@ -39,7 +39,9 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
         | SolidSpec::SectionPrism { .. }
         | SolidSpec::TrimPrism { .. }
         | SolidSpec::Loft { .. }
-        | SolidSpec::ScrewSweep { .. } => Err(refuse(
+        | SolidSpec::ScrewSweep { .. }
+        | SolidSpec::Polyhedron { .. }
+        | SolidSpec::Tube { .. } => Err(refuse(
             RefusalKind::ProfileCollapse,
             "member builder dispatched a non-member recipe",
         )),
@@ -156,7 +158,9 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
         | SolidSpec::SectionPrism { .. }
         | SolidSpec::TrimPrism { .. }
         | SolidSpec::Loft { .. }
-        | SolidSpec::ScrewSweep { .. } => return None,
+        | SolidSpec::ScrewSweep { .. }
+        | SolidSpec::Polyhedron { .. }
+        | SolidSpec::Tube { .. } => return None,
     };
     if stations.len() < 2 {
         return None;

@@ -36,8 +36,10 @@ mod fillet;
 mod lathe;
 mod loft;
 mod member;
+mod polyhedron;
 mod prism;
 mod reconcile;
+mod tube;
 
 pub use truck_shapeops::boolean::nary::LeafSolid;
 use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
@@ -1888,6 +1890,8 @@ pub(crate) fn build_local(recipe: &Recipe) -> Result<LeafBuilt, Cause> {
                 SolidSpec::Member { .. } => member::build(spec),
                 SolidSpec::Loft { .. } => loft::build(spec),
                 SolidSpec::ScrewSweep { .. } => loft::build_screw(spec),
+                SolidSpec::Polyhedron { .. } => polyhedron::build(spec),
+                SolidSpec::Tube { .. } => tube::build(spec),
             }
         }
         Recipe::Filleted { base, edges, r } => fillet::build(base, edges, *r),
@@ -1985,6 +1989,8 @@ fn solid_contains(spec: &crate::bd_bridge::SolidSpec, p: P3) -> Option<bool> {
         SolidSpec::Member { .. } => member::contains(spec, p)?,
         SolidSpec::Loft { .. } => loft::contains(spec, p)?,
         SolidSpec::ScrewSweep { .. } => loft::contains_screw(spec, p)?,
+        // The recorded boundary is the solid: no independent predicate.
+        SolidSpec::Polyhedron { .. } | SolidSpec::Tube { .. } => return None,
     };
     Some(contained)
 }

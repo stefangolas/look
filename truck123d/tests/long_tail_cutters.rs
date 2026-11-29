@@ -1,5 +1,5 @@
 //! Edge blends by exact cutters, planar split, slots, Bezier edges, sweeps
-//! built from exact pieces (opt-in, LOOK_ARC_PIECES), and the build123d `Solid` constructors: each
+//! built as one exact tube (opt-in, LOOK_ARC_PIECES), and the build123d `Solid` constructors: each
 //! recorded by the door and realized, against closed-form answers.
 //!
 //! Tests:
@@ -11,7 +11,7 @@
 //!   6. `slot_and_bezier_are_exact_carriers`
 //!   7. `arc_path_sweep_is_a_torus_piece`
 //!   8. `spline_sweep_biarcs_stay_within_tolerance`
-//!   9. `three_fillets_at_a_corner_refuse_and_make_cylinder_sits_on_its_plane`
+//!   9. `three_fillets_at_a_corner_construct_and_make_cylinder_sits_on_its_plane`
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -62,8 +62,10 @@ fn staged_native_dir() -> &'static Path {
     DIR.get_or_init(|| {
         let exe = std::env::current_exe().expect("test binary path");
         let deps = exe.parent().expect("deps dir");
-        let staging =
-            std::env::temp_dir().join(format!("truck123d_long_tail_cutters_{}", std::process::id()));
+        let staging = std::env::temp_dir().join(format!(
+            "truck123d_long_tail_cutters_{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir_all(&staging).expect("staging dir");
         let dll = deps.join("truck123d.dll");
@@ -177,14 +179,17 @@ print(json.dumps({"n": len(edges), "node": door._kernel_node(out._node())}))
     let (l, w, h, d) = (40.0, 30.0, 20.0, 4.0);
     let exact = l * w * h - d * d * (l + w) + 4.0 * d * d * d / 3.0;
     let got = realized_volume(&v["node"]);
-    assert!((got - exact).abs() <= 1.0e-6 * exact, "got {got}, exact {exact}");
+    assert!(
+        (got - exact).abs() <= 1.0e-6 * exact,
+        "got {got}, exact {exact}"
+    );
 }
 
 #[test]
 fn hexagon_vertical_edge_fillets_remove_the_known_volume() {
     // Each vertical edge of interior angle theta, filleted by r, removes
-    // r^2 (cot(theta / 2) - (pi - theta) / 2) per unit height. Two fillets
-    // sharing a corner refuse typed.
+    // r^2 (cot(theta / 2) - (pi - theta) / 2) per unit height. The top rim
+    // (fillets sharing corners) records as one composite cutter.
     let v = door_json(
         r#"
 pts = [(10.0 * math.cos(math.radians(60 * k)), 10.0 * math.sin(math.radians(60 * k))) for k in range(6)]
@@ -198,7 +203,11 @@ print(json.dumps({"n": len(vertical), "refused": r, "node": door._kernel_node(ou
 "#,
     );
     assert_eq!(v["n"], 6);
-    assert_eq!(v["refused"], "Refused");
+    assert!(
+        v["refused"].is_null(),
+        "the mitred top rim records: {}",
+        v["refused"]
+    );
     let (r, h, theta) = (1.5_f64, 8.0_f64, 2.0 * PI / 3.0);
     let per_corner = r * r * (1.0 / (0.5 * theta).tan() - 0.5 * (PI - theta)) * h;
     let removed = 6.0 * per_corner;
@@ -235,7 +244,10 @@ print(json.dumps({"n": len(top), "node": door._kernel_node(out._node()),
     let removed = perimeter * d * d / 2.0 - k * d * d * d / 3.0;
     let base = realized_volume(&v["base"]);
     let got = base - realized_volume(&v["node"]);
-    assert!((got - removed).abs() <= 1.0e-6 * removed, "removed {got}, exact {removed}");
+    assert!(
+        (got - removed).abs() <= 1.0e-6 * removed,
+        "removed {got}, exact {removed}"
+    );
 }
 
 #[test]
@@ -276,7 +288,10 @@ print(json.dumps({"top": door._kernel_node(top._node()), "both": len(both.childr
     assert_eq!(v["both"], 2);
     let got = realized_volume(&v["top"]);
     let exact = 4.0 * 6.0 * 3.0;
-    assert!((got - exact).abs() <= 1.0e-9 * exact, "got {got}, exact {exact}");
+    assert!(
+        (got - exact).abs() <= 1.0e-9 * exact,
+        "got {got}, exact {exact}"
+    );
 }
 
 #[test]
@@ -301,7 +316,10 @@ print(json.dumps({"kinds": kinds, "same": same, "cp_x": [cp[1]["center"][0], cp[
                   "bez_err": err}))
 "#,
     );
-    assert_eq!(v["kinds"], serde_json::json!(["line", "arc", "line", "arc"]));
+    assert_eq!(
+        v["kinds"],
+        serde_json::json!(["line", "arc", "line", "arc"])
+    );
     assert_eq!(v["same"], true);
     assert_eq!(v["cp_x"], serde_json::json!([12.0, -2.0]));
     assert!(v["bez_err"].as_f64().expect("err") < 1.0e-12, "{v}");
@@ -309,8 +327,9 @@ print(json.dumps({"kinds": kinds, "same": same, "cp_x": [cp[1]["center"][0], cp[
 
 #[test]
 fn arc_path_sweep_is_a_torus_piece() {
-    // A circle swept along line - quarter arc - line: two straight runs plus
-    // the partial revolve; Pappus gives the volume.
+    // A circle swept along line - quarter arc - line: one tube whose two
+    // straight runs and torus piece share their joint circles; Pappus gives
+    // the volume.
     let v = door_json(
         r#"
 import os
@@ -318,15 +337,19 @@ os.environ["LOOK_ARC_PIECES"] = "1"
 path = bd.FilletPolyline((0, 0, 0), (100, 0, 0), (100, 100, 0), radius=20)
 sec = bd.Plane(origin=(0, 0, 0), z_dir=(1, 0, 0)) * bd.Circle(5)
 out = bd.sweep(sec, path)
-print(json.dumps({"kinds": [c._solid["kind"] for c in out.children],
+print(json.dumps({"kind": out._solid["kind"], "pieces": [p["kind"] for p in out._solid["pieces"]],
                   "node": door._kernel_node(out._node())}))
 "#,
     );
-    assert_eq!(v["kinds"], serde_json::json!(["loft", "lathe", "loft"]));
+    assert_eq!(v["kind"], "tube");
+    assert_eq!(v["pieces"], serde_json::json!(["line", "arc", "line"]));
     let s = 5.0_f64;
     let exact = PI * s * s * (80.0 + 80.0 + 20.0 * PI / 2.0);
     let got = realized_volume(&v["node"]);
-    assert!(got > 0.97 * exact && got <= exact + 1.0e-6, "got {got}, exact {exact}");
+    assert!(
+        got > 0.97 * exact && got <= exact + 1.0e-6,
+        "got {got}, exact {exact}"
+    );
 }
 
 #[test]
@@ -347,7 +370,8 @@ for i in range(1, 4001):
     length += math.dist((p.X, p.Y, p.Z), (prev.X, prev.Y, prev.Z))
     prev = p
 print(json.dumps({"tol": f["tolerance"], "dev": f["max_centreline_deviation"],
-                  "turn": f["max_tangent_deviation_deg"], "pieces": len(out.children),
+                  "turn": f["max_tangent_deviation_deg"],
+                  "pieces": len(out.children[0]._solid["pieces"]),
                   "length": length, "node": door._kernel_node(out._node())}))
 "#,
     );
@@ -361,11 +385,14 @@ print(json.dumps({"tol": f["tolerance"], "dev": f["max_centreline_deviation"],
     let length = v["length"].as_f64().expect("length");
     let exact = PI * 16.0 * length;
     let got = realized_volume(&v["node"]);
-    assert!(got > 0.97 * exact && got < 1.01 * exact, "got {got}, exact {exact}");
+    assert!(
+        got > 0.97 * exact && got < 1.01 * exact,
+        "got {got}, exact {exact}"
+    );
 }
 
 #[test]
-fn three_fillets_at_a_corner_refuse_and_make_cylinder_sits_on_its_plane() {
+fn three_fillets_at_a_corner_construct_and_make_cylinder_sits_on_its_plane() {
     let v = door_json(
         r#"
 b = bd.Box(2.0, 2.0, 2.0)
@@ -378,6 +405,10 @@ print(json.dumps({"n": len(three), "refused": r, "z": cyl._z}))
 "#,
     );
     assert_eq!(v["n"], 3);
-    assert_eq!(v["refused"], "Refused");
+    assert!(
+        v["refused"].is_null(),
+        "the rolling-ball corner records: {}",
+        v["refused"]
+    );
     assert_eq!(v["z"], 10.0);
 }

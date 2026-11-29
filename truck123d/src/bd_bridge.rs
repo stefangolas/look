@@ -486,6 +486,35 @@ pub(crate) fn lathe_arc_box(
 /// (the points the corpus passed to `Edge.make_spline`). The recording scheme
 /// never flattens a spline to a polygon: the carrier keeps the samples and the
 /// arm either integrates the true curve or refuses typed.
+/// One centreline piece of a circular tube (`SolidSpec::Tube`), world or
+/// part-local coordinates.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TubePiece {
+    /// A straight run from `a` to `b`.
+    Line {
+        /// The start point.
+        a: [f64; 3],
+        /// The end point.
+        b: [f64; 3],
+    },
+    /// A circular arc about the axis through `center` along the unit
+    /// `normal`, starting at `center + rho * x0` and turning by `angle`
+    /// radians (right-handed about `normal`).
+    Arc {
+        /// The arc centre.
+        center: [f64; 3],
+        /// The unit arc axis.
+        normal: [f64; 3],
+        /// The unit direction from the centre to the start point.
+        x0: [f64; 3],
+        /// The centreline radius.
+        rho: f64,
+        /// The turn in radians, in `(0, 2 pi)`.
+        angle: f64,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProfileEdge {
@@ -748,6 +777,35 @@ pub enum SolidSpec {
         lead: f64,
         /// The total signed turn, in radians.
         turn: f64,
+    },
+    /// A closed polyhedron authored by the recorder: planar convex faces over
+    /// one vertex list, each loop counter-clockwise seen from outside. Edge
+    /// blend cutters whose cells meet at corners are recorded this way: the
+    /// cells are authored into one topology with their shared interfaces
+    /// omitted, and the recorder audits the result as a closed 2-manifold.
+    Polyhedron {
+        /// The vertices, part-local.
+        vertices: Vec<[f64; 3]>,
+        /// The faces as vertex-index loops.
+        faces: Vec<Vec<usize>>,
+    },
+    /// A circular tube along a G1 chain of line and arc pieces: the circle of
+    /// `radius` centred on the chain start, in the plane spanned by `x_dir`
+    /// and `y_dir` (default: the plane normal to the start tangent), carried
+    /// rigidly along the chain (translated along lines, turned about each
+    /// arc's axis). Line pieces are exact ruled conic bands, arc pieces the
+    /// exact revolve of the circle; the volume is the rigid-motion flux
+    /// (`pi radius^2` times the centreline length for a normal section).
+    Tube {
+        /// The section radius.
+        radius: f64,
+        /// The first in-plane unit direction of the section at the start.
+        x_dir: [f64; 3],
+        /// The second in-plane unit direction (`None`: tangent x `x_dir`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        y_dir: Option<[f64; 3]>,
+        /// The centreline pieces, in order.
+        pieces: Vec<TubePiece>,
     },
     /// A plate-section structural member: one closed planar plate profile (the
     /// corpus `blade_profile` / `rounded_plate_pts` section) placed by each
@@ -1287,6 +1345,17 @@ pub struct RowFacts {
 // resolves from every `#[path] mod bd_bridge;` harness as well as the lib;
 // every root name it defined is re-exported below so no consumer path changes.
 
+#[path = "bd_bridge/polyhedron.rs"]
+mod polyhedron;
+pub(crate) use polyhedron::{
+    polyhedron_bbox, polyhedron_mesh, polyhedron_validate, polyhedron_volume, polyhedron_volume_raw,
+};
+#[path = "bd_bridge/tube.rs"]
+mod tube;
+pub(crate) use tube::{
+    TUBE_RING, TubeFrame, tube_arc_chunks, tube_bbox, tube_chunk_steps, tube_mesh, tube_rotate,
+    tube_start_frame, tube_volume,
+};
 #[path = "bd_bridge/spline_math.rs"]
 mod spline_math;
 
@@ -1382,6 +1451,8 @@ fn solid_carrier_class(solid: &SolidSpec) -> CarrierClass {
         SolidSpec::Loft { .. } | SolidSpec::Member { .. } | SolidSpec::ScrewSweep { .. } => {
             CarrierClass::Swept
         }
+        SolidSpec::Polyhedron { .. } => CarrierClass::Canonical,
+        SolidSpec::Tube { .. } => CarrierClass::Swept,
     }
 }
 
@@ -1882,6 +1953,57 @@ impl CanonicalHash for SolidSpec {
                 axis.canonical_hash(state);
                 hash_f64(state, *lead);
                 hash_f64(state, *turn);
+            }
+            SolidSpec::Polyhedron { vertices, faces } => {
+                hash_tag(state, 13);
+                hash_f64(state, vertices.len() as f64);
+                for v in vertices {
+                    v.canonical_hash(state);
+                }
+                hash_f64(state, faces.len() as f64);
+                for face in faces {
+                    hash_f64(state, face.len() as f64);
+                    for &i in face {
+                        hash_f64(state, i as f64);
+                    }
+                }
+            }
+            SolidSpec::Tube {
+                radius,
+                x_dir,
+                y_dir,
+                pieces,
+            } => {
+                hash_tag(state, 14);
+                hash_f64(state, *radius);
+                x_dir.canonical_hash(state);
+                if let Some(y) = y_dir {
+                    y.canonical_hash(state);
+                }
+                hash_f64(state, pieces.len() as f64);
+                for piece in pieces {
+                    match piece {
+                        TubePiece::Line { a, b } => {
+                            hash_tag(state, 0);
+                            a.canonical_hash(state);
+                            b.canonical_hash(state);
+                        }
+                        TubePiece::Arc {
+                            center,
+                            normal,
+                            x0,
+                            rho,
+                            angle,
+                        } => {
+                            hash_tag(state, 1);
+                            center.canonical_hash(state);
+                            normal.canonical_hash(state);
+                            x0.canonical_hash(state);
+                            hash_f64(state, *rho);
+                            hash_f64(state, *angle);
+                        }
+                    }
+                }
             }
         }
     }

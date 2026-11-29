@@ -176,6 +176,13 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             lead,
             turn,
         } => screw_sweep_volume(section, *origin, *axis, *lead, *turn),
+        SolidSpec::Polyhedron { vertices, faces } => polyhedron_volume(vertices, faces),
+        SolidSpec::Tube {
+            radius,
+            x_dir,
+            y_dir,
+            pieces,
+        } => tube_volume(*radius, (*x_dir, *y_dir), pieces),
     }
 }
 
@@ -997,6 +1004,13 @@ pub(crate) fn solid_local_bbox(solid: &SolidSpec) -> Result<[[f64; 3]; 2], Refus
             closed: false,
             reconcile: false,
         }),
+        SolidSpec::Polyhedron { vertices, .. } => polyhedron_bbox(vertices),
+        SolidSpec::Tube {
+            radius,
+            x_dir,
+            y_dir,
+            pieces,
+        } => tube_bbox(*radius, (*x_dir, *y_dir), pieces),
         SolidSpec::Member {
             profile, stations, ..
         } => {
@@ -5350,6 +5364,19 @@ pub(crate) fn reflect_solid(solid: &SolidSpec, axis: &str) -> Result<SolidSpec, 
         // A reflected screw sweep flips its handedness; the test helper does not
         // author it.
         SolidSpec::ScrewSweep { .. } => return Err(Refusal::Empty),
+        // A reflected tube keeps its pieces but flips each arc's turn sense;
+        // the test helper does not author it.
+        SolidSpec::Tube { .. } => return Err(Refusal::Empty),
+        SolidSpec::Polyhedron { vertices, faces } => {
+            // A reflection reverses every loop.
+            SolidSpec::Polyhedron {
+                vertices: vertices.iter().map(|v| reflect_point3(*v, axis)).collect(),
+                faces: faces
+                    .iter()
+                    .map(|f| f.iter().rev().copied().collect())
+                    .collect(),
+            }
+        }
         SolidSpec::Member {
             profile,
             stations,

@@ -678,7 +678,9 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
         | SolidSpec::SectionPrism { .. }
         | SolidSpec::TrimPrism { .. }
         | SolidSpec::Member { .. }
-        | SolidSpec::ScrewSweep { .. } => Err(refuse(
+        | SolidSpec::ScrewSweep { .. }
+        | SolidSpec::Polyhedron { .. }
+        | SolidSpec::Tube { .. } => Err(refuse(
             RefusalKind::ProfileCollapse,
             "loft builder dispatched a non-loft recipe",
         )),
@@ -706,7 +708,9 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
         | SolidSpec::SectionPrism { .. }
         | SolidSpec::TrimPrism { .. }
         | SolidSpec::Member { .. }
-        | SolidSpec::ScrewSweep { .. } => return None,
+        | SolidSpec::ScrewSweep { .. }
+        | SolidSpec::Polyhedron { .. }
+        | SolidSpec::Tube { .. } => return None,
     };
     match crate::bd_bridge::transport_circle_stations(sections, closed) {
         Some(transported) => membership(&transported, closed, reconcile, p),

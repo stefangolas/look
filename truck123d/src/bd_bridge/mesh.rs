@@ -881,6 +881,13 @@ pub(crate) fn solid_mesh(
             },
             deflection,
         ),
+        SolidSpec::Polyhedron { vertices, faces } => polyhedron_mesh(vertices, faces),
+        SolidSpec::Tube {
+            radius,
+            x_dir,
+            y_dir,
+            pieces,
+        } => tube_mesh(*radius, (*x_dir, *y_dir), pieces),
     }
 }
 

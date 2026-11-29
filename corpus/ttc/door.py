@@ -7654,6 +7654,9 @@ def _planar_edge_specs(base, solid, edge_list, verb, size):
             s2[j] = -math.copysign(1.0, a[j])
             start = a if a[k] < b[k] else b
             end = b if a[k] < b[k] else a
+            # Authored ids: a box corner is its sign triple, a face its
+            # (axis, sign); s1 lies in the face normal to axis j, s2 in the
+            # face normal to axis i.
             specs.append({
                 "start": tuple(start),
                 "dir": _vnormalize(_vsub(end, start)),
@@ -7664,6 +7667,10 @@ def _planar_edge_specs(base, solid, edge_list, verb, size):
                 "limit2": half[j],
                 "ext0": 0.0,
                 "ext1": 0.0,
+                "v0": ("box",) + tuple(1 if c > 0 else -1 for c in start),
+                "v1": ("box",) + tuple(1 if c > 0 else -1 for c in end),
+                "f1": ("box", j, 1 if a[j] > 0 else -1),
+                "f2": ("box", i, 1 if a[i] > 0 else -1),
             })
         return specs
     geometry = _prism_geometry(solid)
@@ -7690,6 +7697,8 @@ def _planar_edge_specs(base, solid, edge_list, verb, size):
             along = _vnormalize(_vsub(ring[j], ring[i]))
             inward = _vnormalize(_vcross(n, along))
             up = n if role == "bottom" else _vscaled(n, -1.0)
+            # Authored ids: a ring vertex (level, index), the cap face, and
+            # side face i (s1 lies in the cap, s2 in side i).
             specs.append({
                 "start": tuple(edge.a),
                 "dir": along,
@@ -7700,12 +7709,18 @@ def _planar_edge_specs(base, solid, edge_list, verb, size):
                 "limit2": 0.5 * height,
                 "theta0": angles[i][0],
                 "theta1": angles[j][0],
+                "v0": ("prism", role, i),
+                "v1": ("prism", role, j),
+                "f1": ("prism", role),
+                "f2": ("prism", "side", i),
             })
         else:
             if not angles[i][1]:
                 _blend_refuse(verb, "a concave vertical edge (that blend adds material)")
             prev = ring[i - 1]
             nxt = ring[(i + 1) % m]
+            # Authored ids: bottom and top ring vertex i; s1 lies in side
+            # i - 1, s2 in side i.
             specs.append({
                 "start": tuple(edge.a),
                 "dir": tuple(n),
@@ -7716,6 +7731,10 @@ def _planar_edge_specs(base, solid, edge_list, verb, size):
                 "limit2": 0.5 * sides[i],
                 "ext0": 0.0,
                 "ext1": 0.0,
+                "v0": ("prism", "bottom", i),
+                "v1": ("prism", "top", i),
+                "f1": ("prism", "side", (i - 1) % m),
+                "f2": ("prism", "side", i),
             })
     return specs
 
@@ -7820,6 +7839,473 @@ def _rim_cutter(base, frame, edge, verb, size):
     return part
 
 
+# ---------------------------------------------------------------------------
+# Composite blend cutters: edge cells, miters and rolling-ball corner cells
+# authored into one closed polyhedron.
+#
+# Fillet zones that meet at a corner are partitioned into cells with disjoint
+# interiors. An edge cell is the prism over the edge's removal section,
+# bounded at each end by a plane. Two edges sharing a corner meet on the
+# bisector plane of their two unshared faces: the zones are {u <= f(w)} and
+# {v <= f(w)} with one removal function f, so their union splits along
+# u = v. Three edges at a corner meet a corner cell: the kite prism through
+# the rolling ball's centre minus the ball's sector, whose faces on the trim
+# planes are exactly the adjoining edge cells' sections. Every interface
+# vertex is created once under a construction key and named by both cells;
+# the interface faces are left out of both, and the remaining faces are
+# audited as a closed 2-manifold before the cutter is recorded.
+# ---------------------------------------------------------------------------
+
+_BLEND_ARC_STEP = math.pi / 16.0
+
+
+def _blend_arc_count(sweep):
+    """Chord count of a blend arc: steps of at most pi/16."""
+    return max(1, int(math.ceil(sweep / _BLEND_ARC_STEP - 1.0e-9)))
+
+
+class _CellMismatch(Exception):
+    """Cells that do not close into one 2-manifold."""
+
+
+class _CellComplex:
+    """Cells authored into one topology: vertices are created once per
+    construction key; faces are oriented by a known outward direction."""
+
+    def __init__(self, scale):
+        self.ids = {}
+        self.points = []
+        self.faces = []
+        self.tol = 1.0e-9 * max(1.0, scale)
+
+    def vertex(self, key, point):
+        idx = self.ids.get(key)
+        if idx is None:
+            self.ids[key] = len(self.points)
+            self.points.append(tuple(float(c) for c in point))
+            return len(self.points) - 1
+        if _vlen(_vsub(self.points[idx], point)) > self.tol:
+            raise _CellMismatch("two cells place " + repr(key) + " differently")
+        return idx
+
+    def face(self, ids, outward):
+        loop = []
+        for i in ids:
+            if not loop or loop[-1] != i:
+                loop.append(i)
+        while len(loop) > 1 and loop[0] == loop[-1]:
+            loop.pop()
+        if len(set(loop)) < 3:
+            return
+        n = _newell([self.points[i] for i in loop])
+        if _vdot(n, outward) < 0.0:
+            loop.reverse()
+        self.faces.append(loop)
+
+    def assemble(self):
+        """Cancels faces authored twice with opposite orientation and audits
+        the rest: every directed edge once and its reverse once, every vertex
+        link one cycle. Returns ``(points, faces, euler)``."""
+        def canon(loop):
+            k = loop.index(min(loop))
+            return tuple(loop[k:] + loop[:k])
+
+        counts = {}
+        for f in self.faces:
+            key = canon(f)
+            counts[key] = counts.get(key, 0) + 1
+        kept = []
+        for f in self.faces:
+            key = canon(f)
+            rev = canon(list(reversed(f)))
+            if counts.get(rev, 0) > 0:
+                continue
+            kept.append(f)
+        directed = {}
+        corners = {}
+        for f in kept:
+            m = len(f)
+            for k in range(m):
+                a, b = f[k], f[(k + 1) % m]
+                directed[(a, b)] = directed.get((a, b), 0) + 1
+                corners.setdefault(a, []).append((f[k - 1], b))
+        for (a, b), count in directed.items():
+            if count != 1 or directed.get((b, a)) != 1:
+                raise _CellMismatch("edge {}-{} is not used once each way".format(a, b))
+        for v, pairs in corners.items():
+            nxt = {n: p for p, n in pairs}
+            if len(nxt) != len(pairs):
+                raise _CellMismatch("vertex {} link repeats".format(v))
+            start = pairs[0][1]
+            at, steps = start, 0
+            while True:
+                if at not in nxt:
+                    raise _CellMismatch("vertex {} link is open".format(v))
+                at = nxt[at]
+                steps += 1
+                if at == start or steps > len(pairs):
+                    break
+            if at != start or steps != len(pairs):
+                raise _CellMismatch("vertex {} link is not one cycle".format(v))
+        used = sorted({i for f in kept for i in f})
+        remap = {old: new for new, old in enumerate(used)}
+        points = [self.points[i] for i in used]
+        faces = [[remap[i] for i in f] for f in kept]
+        euler = len(points) - len(directed) // 2 + len(faces)
+        return points, faces, euler
+
+
+def _newell(pts):
+    n = [0.0, 0.0, 0.0]
+    m = len(pts)
+    for k in range(m):
+        a, b = pts[k], pts[(k + 1) % m]
+        n[0] += (a[1] - b[1]) * (a[2] + b[2])
+        n[1] += (a[2] - b[2]) * (a[0] + b[0])
+        n[2] += (a[0] - b[0]) * (a[1] + b[1])
+    return tuple(n)
+
+
+def _face_inward(d, s, other):
+    """The inward unit normal of the face spanned by the edge direction ``d``
+    and the in-face direction ``s`` (on the side ``other`` points to)."""
+    n = _vnormalize(_vcross(d, s))
+    return n if _vdot(n, other) > 0.0 else _vscaled(n, -1.0)
+
+
+def _det3(m):
+    (a, b, c), (d, e, f), (g, h, i) = m
+    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+
+
+def _solve3(rows, rhs):
+    """Cramer's rule for a 3x3 system; ``None`` if singular."""
+    det = _det3(rows)
+    if abs(det) < 1.0e-12:
+        return None
+    x = []
+    for k in range(3):
+        m = [list(r) for r in rows]
+        for j in range(3):
+            m[j][k] = rhs[j]
+        x.append(_det3(m) / det)
+    return tuple(x)
+
+
+class _EdgeCell:
+    """The removal section of one filleted edge at the edge's start point:
+    the edge point ``p``, the two tangent points and the chorded arc."""
+
+    def __init__(self, idx, spec, r):
+        self.idx = idx
+        self.spec = spec
+        self.r = r
+        d = tuple(spec["dir"])
+        s1, s2 = tuple(spec["s1"]), tuple(spec["s2"])
+        phi = math.acos(max(-1.0, min(1.0, _vdot(s1, s2))))
+        if not (1.0e-6 < phi < math.pi - 1.0e-6):
+            _blend_refuse("fillet", "a flat or degenerate edge")
+        self.phi = phi
+        self.width = r / math.tan(0.5 * phi)
+        self.d = d
+        self.n1 = _face_inward(d, s1, s2)
+        self.n2 = _face_inward(d, s2, s1)
+        # Identity comes from the base's authored vertex and face ids, never
+        # from coordinates.
+        self.f1 = spec["f1"]
+        self.f2 = spec["f2"]
+        self.v0 = spec["v0"]
+        self.v1 = spec["v1"]
+        p = tuple(spec["start"])
+        self.start = p
+        self.end = _vadd(p, _vscaled(d, spec["length"]))
+        t1 = _vadd(p, _vscaled(s1, self.width))
+        t2 = _vadd(p, _vscaled(s2, self.width))
+        bis = _vnormalize(_vadd(s1, s2))
+        c = _vadd(p, _vscaled(bis, r / math.sin(0.5 * phi)))
+        self.center = c
+        beta = math.pi - phi
+        self.n_arc = _blend_arc_count(beta)
+        a0 = _vsub(t1, c)
+        a1 = _vsub(t2, c)
+        b = _vsub(a1, _vscaled(a0, _vdot(a0, a1) / (r * r)))
+        b = _vscaled(_vnormalize(b), r)
+        roles = [("p",), ("t", self.f1)]
+        pts = [p, t1]
+        for k in range(1, self.n_arc):
+            ang = beta * k / self.n_arc
+            roles.append(("arc", self.f1, k))
+            pts.append(_vadd(c, _vadd(_vscaled(a0, math.cos(ang)), _vscaled(b, math.sin(ang)))))
+        roles.append(("t", self.f2))
+        pts.append(t2)
+        self.roles = roles
+        self.section = pts
+
+    def other_face(self, face):
+        return self.f2 if face == self.f1 else self.f1
+
+    def normal_of(self, face):
+        return self.n1 if face == self.f1 else self.n2
+
+    def arc_index_from(self, role, face):
+        """The arc station index of ``role`` counted from ``face``'s tangent."""
+        _tag, f, k = role
+        return k if f == face else self.n_arc - k
+
+
+def _fillet_composites(base, frame, edge_list, size):
+    """The composite cutters of the fillet edges that meet other selected
+    edges at a corner, and the indices of the edges left on their own.
+    Corners outside the authored construction refuse typed."""
+    solid = base._solid
+    specs = _planar_edge_specs(base, solid, edge_list, "fillet", size)
+    cells = [_EdgeCell(i, spec, size) for i, spec in enumerate(specs)]
+    for cell in cells:
+        if cell.width > cell.spec["limit1"] + 1.0e-12 or cell.width > cell.spec["limit2"] + 1.0e-12:
+            raise ValueError("fillet: the size exceeds an adjacent face")
+    at = {}
+    for cell in cells:
+        for end, vid in ((0, cell.v0), (1, cell.v1)):
+            at.setdefault(vid, []).append((cell, end))
+    parent = list(range(len(cells)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for users in at.values():
+        if len(users) > 3:
+            _blend_refuse("fillet", "more than three filleted edges at one corner")
+        for cell, _end in users[1:]:
+            parent[find(cell.idx)] = find(users[0][0].idx)
+    groups = {}
+    for cell in cells:
+        groups.setdefault(find(cell.idx), []).append(cell)
+    singles = []
+    composites = []
+    scale = max(1.0, max(_vlen(c.start) + c.spec["length"] for c in cells))
+    for root in sorted(groups):
+        members = groups[root]
+        if len(members) == 1:
+            singles.append(members[0].idx)
+            continue
+        cx = _CellComplex(scale)
+        try:
+            _author_group(cx, members, at, size)
+            points, faces, _euler = cx.assemble()
+        except _CellMismatch as exc:
+            _blend_refuse("fillet", "the blend cells do not close ({})".format(exc))
+        world = [list(_fw(frame, p)) for p in points]
+        composites.append(_Part({"kind": "polyhedron", "vertices": world, "faces": faces}))
+    return composites, sorted(singles)
+
+
+def _author_group(cx, members, at, r):
+    """Authors one connected group of edge cells and their junctions."""
+    junctions = {}
+    for key in sorted(at, key=repr):
+        users = [(c, e) for c, e in at[key] if c in members]
+        if len(users) == 2:
+            junctions[key] = _miter_junction(key, users)
+        elif len(users) == 3:
+            junctions[key] = _corner_junction(cx, key, users, r)
+    for cell in members:
+        _author_cell(cx, cell, junctions)
+
+
+def _miter_junction(key, users):
+    """Two edge cells meeting on the bisector plane of their unshared faces
+    (valid when both dihedral angles are equal and the shared face is
+    perpendicular to that plane, so one removal function covers both)."""
+    (ce, ee), (cf, _ef) = users
+    shared = {ce.f1, ce.f2} & {cf.f1, cf.f2}
+    if len(shared) != 1:
+        _blend_refuse("fillet", "two filleted edges at a corner that share no face")
+    face_f = shared.pop()
+    ge = ce.other_face(face_f)
+    gf = cf.other_face(face_f)
+    if abs(ce.phi - cf.phi) > 1.0e-9:
+        _blend_refuse("fillet", "two filleted edges of different dihedral angles at one corner")
+    m = _vsub(ce.normal_of(ge), cf.normal_of(gf))
+    if _vlen(m) < 1.0e-9:
+        _blend_refuse("fillet", "a degenerate corner")
+    m = _vnormalize(m)
+    if abs(_vdot(ce.normal_of(face_f), m)) > 1.0e-9:
+        _blend_refuse("fillet", "a corner whose shared face is not perpendicular to the miter plane")
+    vertex = ce.start if ee == 0 else ce.end
+    return {"kind": "miter", "key": key, "V": vertex, "m": m, "F": face_f}
+
+
+def _corner_junction(cx, key, users, r):
+    """Three edge cells meeting a rolling-ball corner cell. The corner needs
+    one face T perpendicular to the other two (G1, G2): the ball centre C
+    solves the three inward offset planes; the cell is the kite prism
+    V, P1, C, P2 between T and depth r, minus the ball's sector over the
+    azimuth between -n(G1) and -n(G2) (angle pi - theta)."""
+    cells = [c for c, _e in users]
+    faces = {}
+    for c in cells:
+        faces[c.f1] = c.n1
+        faces[c.f2] = c.n2
+    if len(faces) != 3:
+        _blend_refuse("fillet", "three filleted edges at a corner that is not a trihedral vertex")
+    candidates = []
+    for fk, n in faces.items():
+        others = [faces[o] for o in faces if o != fk]
+        if all(abs(_vdot(n, o)) <= 1.0e-9 for o in others):
+            candidates.append((-abs(n[2]), fk))
+    if not candidates:
+        _blend_refuse("fillet", "a vertex blend whose corner has no face perpendicular to the other two")
+    top = min(candidates)[1]
+    rims = [c for c in cells if top in (c.f1, c.f2)]
+    verticals = [c for c in cells if top not in (c.f1, c.f2)]
+    if len(rims) != 2 or len(verticals) != 1:
+        _blend_refuse("fillet", "a vertex blend outside the authored corner")
+    ev = verticals[0]
+    g1 = rims[0].other_face(top)
+    g2 = rims[1].other_face(top)
+    if {g1, g2} != {ev.f1, ev.f2}:
+        _blend_refuse("fillet", "a vertex blend outside the authored corner")
+    n_t, n_g1, n_g2 = faces[top], faces[g1], faces[g2]
+    vertex = ev.start if ev.v0 == key else ev.end
+    c = _solve3(
+        [n_t, n_g1, n_g2],
+        [_vdot(n_t, vertex) + r, _vdot(n_g1, vertex) + r, _vdot(n_g2, vertex) + r],
+    )
+    if c is None:
+        _blend_refuse("fillet", "a degenerate corner")
+    n_phi = rims[0].n_arc
+    if rims[1].n_arc != n_phi:
+        _blend_refuse("fillet", "a vertex blend outside the authored corner")
+    n_lam = ev.n_arc
+    a0 = _vscaled(n_g1, -1.0)
+    a1 = _vscaled(n_g2, -1.0)
+    alpha = math.acos(max(-1.0, min(1.0, _vdot(a0, a1))))
+    b = _vnormalize(_vsub(a1, _vscaled(a0, _vdot(a0, a1))))
+    up = _vscaled(n_t, -1.0)
+
+    def sph_key(i, j):
+        return ("sph", key, "pole") if i == n_phi else ("sph", key, i, j)
+
+    def sph(i, j):
+        ph = 0.5 * math.pi * i / n_phi
+        la = alpha * j / n_lam
+        direction = _vadd(_vscaled(a0, math.cos(la)), _vscaled(b, math.sin(la)))
+        radial = _vadd(_vscaled(direction, math.cos(ph)), _vscaled(up, math.sin(ph)))
+        return cx.vertex(sph_key(i, j), _vadd(c, _vscaled(radial, r)))
+
+    def on_edge(cell):
+        return _vadd(vertex, _vscaled(cell.d, _vdot(_vsub(c, vertex), cell.d)))
+
+    v_id = cx.vertex(("vtx", key), vertex)
+    p10 = cx.vertex(("corner", key, "P0", 1), on_edge(rims[0]))
+    p20 = cx.vertex(("corner", key, "P0", 2), on_edge(rims[1]))
+    o_r = cx.vertex(("corner", key, "Or"), on_edge(ev))
+    pole = sph(n_phi, 0)
+    cx.face([v_id, p10, pole, p20], _vscaled(n_t, -1.0))
+    cx.face([v_id, p10, sph(0, 0), o_r], _vscaled(n_g1, -1.0))
+    cx.face([v_id, o_r, sph(0, n_lam), p20], _vscaled(n_g2, -1.0))
+    for i in range(n_phi):
+        for j in range(n_lam):
+            ids = [sph(i, j), sph(i, j + 1), sph(i + 1, j + 1), sph(i + 1, j)]
+            pts = [cx.points[k] for k in ids]
+            mid = tuple(sum(p[q] for p in pts) / 4.0 for q in range(3))
+            cx.face(ids, _vsub(c, mid))
+    return {
+        "kind": "corner", "key": key, "V": vertex, "C": c, "top": top,
+        "rims": (rims[0], rims[1]), "ev": ev, "g1": g1,
+        "n_phi": n_phi, "n_lam": n_lam, "sph_key": sph_key,
+    }
+
+
+def _junction_role_key(junction, cell, role):
+    """The construction key of a cell's section role at a junction end."""
+    key = junction["key"]
+    if junction["kind"] == "miter":
+        face_f = junction["F"]
+        if role[0] == "p":
+            return ("vtx", key)
+        if role[0] == "t":
+            return ("miter", key, "tF" if role[1] == face_f else "tG")
+        return ("miter", key, "arc", cell.arc_index_from(role, face_f))
+    sph_key = junction["sph_key"]
+    n_phi, n_lam = junction["n_phi"], junction["n_lam"]
+    top = junction["top"]
+    rims = junction["rims"]
+    if cell is junction["ev"]:
+        g1 = junction["g1"]
+        if role[0] == "p":
+            return ("corner", key, "Or")
+        if role[0] == "t":
+            return sph_key(0, 0 if role[1] == g1 else n_lam)
+        return sph_key(0, cell.arc_index_from(role, g1))
+    which = 1 if cell is rims[0] else 2
+    j = 0 if which == 1 else n_lam
+    if role[0] == "p":
+        return ("corner", key, "P0", which)
+    if role[0] == "t":
+        return sph_key(n_phi, j) if role[1] == top else sph_key(0, j)
+    return sph_key(n_phi - cell.arc_index_from(role, top), j)
+
+
+def _author_cell(cx, cell, junctions):
+    """One edge cell: its section swept between its two end planes. A free
+    end is a perpendicular cap (extended past an obtuse corner); a junction
+    end is open (the neighbouring cell closes it)."""
+    d = cell.d
+    spec = cell.spec
+    ends = []
+    for end, vid in ((0, cell.v0), (1, cell.v1)):
+        junction = junctions.get(vid)
+        if junction is None:
+            ext = spec.get("ext0" if end == 0 else "ext1")
+            if ext is None:
+                ext = _end_extension(cell.width, spec["theta0" if end == 0 else "theta1"])
+            x = -ext if end == 0 else spec["length"] + ext
+            pts = [_vadd(q, _vscaled(d, x)) for q in cell.section]
+            keys = [("cell", cell.idx, end, role) for role in cell.roles]
+        else:
+            if junction["kind"] == "miter":
+                v, m = junction["V"], junction["m"]
+                dm = _vdot(d, m)
+                if abs(dm) < 1.0e-9:
+                    _blend_refuse("fillet", "a degenerate miter")
+                pts = [_vadd(q, _vscaled(d, _vdot(_vsub(v, q), m) / dm)) for q in cell.section]
+            else:
+                x = _vdot(_vsub(junction["C"], cell.start), d)
+                pts = [_vadd(q, _vscaled(d, x)) for q in cell.section]
+            keys = [_junction_role_key(junction, cell, role) for role in cell.roles]
+        ids = [cx.vertex(k, p) for k, p in zip(keys, pts)]
+        ends.append((ids, pts, junction is None))
+    (s_ids, s_pts, s_free), (e_ids, e_pts, e_free) = ends
+    for q0, q1 in zip(s_pts, e_pts):
+        if _vdot(_vsub(q1, q0), d) <= 1.0e-9:
+            _blend_refuse("fillet", "a radius too large for the length of a filleted edge")
+    m = len(cell.roles)
+    for k in range(m):
+        k2 = (k + 1) % m
+        ids = [s_ids[k], s_ids[k2], e_ids[k2], e_ids[k]]
+        ra, rb = cell.roles[k], cell.roles[k2]
+        if ra == ("p",) and rb[0] == "t":
+            outward = _vscaled(cell.normal_of(rb[1]), -1.0)
+        elif rb == ("p",) and ra[0] == "t":
+            outward = _vscaled(cell.normal_of(ra[1]), -1.0)
+        else:
+            pts = [s_pts[k], s_pts[k2], e_pts[k2], e_pts[k]]
+            mid = tuple(sum(p[q] for p in pts) / 4.0 for q in range(3))
+            axis_pt = _vadd(cell.center, _vscaled(d, _vdot(_vsub(mid, cell.center), d)))
+            outward = _vsub(axis_pt, mid)
+        cx.face(ids, outward)
+    if s_free:
+        for k in range(1, m - 1):
+            cx.face([s_ids[0], s_ids[k], s_ids[k + 1]], _vscaled(d, -1.0))
+    if e_free:
+        for k in range(1, m - 1):
+            cx.face([e_ids[0], e_ids[k], e_ids[k + 1]], d)
+
+
 def _blend_by_cutters(base, edge_list, verb, size, force=False):
     """A fillet or chamfer of a box, a line-loop prism or a cylinder, lowered
     to the base minus one exact cutter per selected edge: a prism over the
@@ -7827,9 +8313,10 @@ def _blend_by_cutters(base, edge_list, verb, size, force=False):
     between the edge and the tangent arc) or, for a cylinder rim, the lathe
     of that region. On a convex corner where at most two selected edges meet
     this is the intersection of the individually blended solids, OCC's
-    answer for a sharp third edge; three filleted edges at one corner need a
-    vertex blend and refuse typed, and so (for now) do two filleted edges
-    sharing a corner, whose curved cutters cross. ``None`` leaves the
+    answer for a sharp third edge. Filleted edges that meet at a corner are
+    cut by one composite cutter (``_fillet_composites``): two edges are
+    mitred on the bisector plane of their unshared faces, three meet a
+    rolling-ball corner cell. ``None`` leaves the
     request to the recorded fillet row (box sets that row already
     answers)."""
     if os.environ.get("LOOK_NO_CUTTER_BLENDS"):
@@ -7859,25 +8346,31 @@ def _blend_by_cutters(base, edge_list, verb, size, force=False):
             cutters.append(_rim_cutter(base, frame, edge, verb, size))
     else:
         if verb == "fillet":
-            corners = {}
-            for edge in edge_list:
-                for p in (edge.a, edge.b):
-                    key = tuple(round(c, 9) for c in p)
-                    corners[key] = corners.get(key, 0) + 1
-            if any(count >= 3 for count in corners.values()):
-                _blend_refuse(verb, "three filleted edges meeting at one corner (a vertex blend)")
-            if any(count == 2 for count in corners.values()):
-                # Two fillet cutters crossing at a corner meet along a
-                # cylinder-cylinder curve that realize does not assemble yet.
-                _blend_refuse(verb, "two filleted edges meeting at one corner")
-        for spec in _planar_edge_specs(base, solid, edge_list, verb, size):
-            pieces, length = _cutter_profile(spec, verb, size)
-            cutters.append(_cutter_part(frame, pieces, length))
+            # Edges that meet at a corner become one composite cutter (cells
+            # authored into one closed polyhedron); the rest keep their own
+            # prism cutter.
+            composites, singles = _fillet_composites(base, frame, edge_list, size)
+            cutters.extend(composites)
+            edge_list = [edge_list[i] for i in singles]
+        if edge_list:
+            for spec in _planar_edge_specs(base, solid, edge_list, verb, size):
+                pieces, length = _cutter_profile(spec, verb, size)
+                cutters.append(_cutter_part(frame, pieces, length))
     out = base
     for cutter in cutters:
         out = out - cutter
     out.label = getattr(base, "label", "")
     out.color = getattr(base, "color", None)
+    if verb == "fillet":
+        # The fillet surface is chorded (steps of at most pi/16): the removed
+        # region exceeds the exact blend by at most the arc sagitta.
+        out._intent_fidelity = {
+            "kind": "chorded_blend",
+            "arc_step_rad": _BLEND_ARC_STEP,
+            "max_surface_deviation": size * (1.0 - math.cos(0.5 * _BLEND_ARC_STEP)),
+            "bound": "closed_form",
+            "grade": "FloatDecided",
+        }
     return out
 
 
@@ -8436,9 +8929,10 @@ def _arc_piece_sweep(loop, path):
     ``None`` lets the station loft answer: straight paths, closed paths,
     sections other than circles and line loops, or a bend tighter than the
     section."""
-    # Opt-in: realize does not yet assemble a tube of touching revolve
-    # pieces inside a larger boolean (motorbike frame, handlebar and centre
-    # stand refuse with it and construct with the station loft).
+    # Opt-in until the rows that sweep circles along arcs have been
+    # re-recorded with it: a circular section records one tube leaf (pieces
+    # sharing their joint circles); other sections still record touching
+    # pieces, which realize does not assemble inside a larger boolean.
     if not os.environ.get("LOOK_ARC_PIECES") or os.environ.get("LOOK_NO_ARC_PIECES"):
         return None
     edges = [path] if isinstance(path, Edge) else list(getattr(path, "edges", []) or [])
@@ -8475,6 +8969,10 @@ def _arc_piece_sweep(loop, path):
     p0, d0, _e, _t = _piece_ends(pieces[0])
     reference = _section_reference(loop, d0)
     first = _transport_frames([p0], [d0], reference)[0]
+    has_spline = any(edge.kind == "spline" for edge in edges)
+    tube = _tube_part(loop, pieces, first, extent)
+    if tube is not None:
+        return _SweptPieces([tube], record) if has_spline else tube
     frame = first
     children = []
     for piece in pieces:
@@ -8498,8 +8996,50 @@ def _arc_piece_sweep(loop, path):
             tuple(_rotate_about(y, n, cos_a, sin_a)),
             tuple(_rotate_about(z, n, cos_a, sin_a)),
         )
-    has_spline = any(edge.kind == "spline" for edge in edges)
     return _SweptPieces(children, record if has_spline else None)
+
+
+def _tube_part(loop, pieces, first, extent):
+    """A circular section centred on the path start, swept along line and arc
+    pieces: one ``tube`` row whose pieces share their joint circles in one
+    boundary. The circle keeps its own plane (a section tilted off the start
+    tangent is carried rigidly, as the sweep carries it); ``None`` for any
+    other section or a tilt above 60 degrees."""
+    if len(loop) != 1 or loop[0].kind != "circle":
+        return None
+    circle = loop[0]
+    origin, x_dir, _y, z_dir = first
+    scale = max(1.0, _vlen(origin), extent)
+    if _vlen(_vsub(circle.center.to_tuple(), origin)) > 1.0e-9 * scale:
+        return None
+    normal = _vnormalize(circle.normal.to_tuple())
+    cos_tilt = abs(_vdot(normal, z_dir))
+    if cos_tilt < 0.5:
+        return None
+    y_dir = None
+    if cos_tilt < 1.0 - 1.0e-12:
+        x_dir = _vnormalize(_vsub(x_dir, _vscaled(normal, _vdot(x_dir, normal))))
+        y_dir = _vnormalize(_vcross(normal, x_dir))
+    rows = []
+    for piece in pieces:
+        if piece[0] == "line":
+            rows.append({"kind": "line", "a": list(piece[1]), "b": list(piece[2])})
+            continue
+        _kind, c, n, x0, rho, ang = piece
+        if not (rho > circle.radius and 0.0 < ang < 2.0 * math.pi):
+            return None
+        rows.append({
+            "kind": "arc",
+            "center": list(c),
+            "normal": list(_vnormalize(n)),
+            "x0": list(_vnormalize(x0)),
+            "rho": float(rho),
+            "angle": float(ang),
+        })
+    solid = {"kind": "tube", "radius": float(circle.radius), "x_dir": list(x_dir), "pieces": rows}
+    if y_dir is not None:
+        solid["y_dir"] = list(y_dir)
+    return _Part(solid)
 
 
 _TRUCK_NAMES.extend([

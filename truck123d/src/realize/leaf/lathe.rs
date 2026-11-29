@@ -47,6 +47,8 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
         | SolidSpec::TrimPrism { .. }
         | SolidSpec::Member { .. }
         | SolidSpec::ScrewSweep { .. }
+        | SolidSpec::Polyhedron { .. }
+        | SolidSpec::Tube { .. }
         | SolidSpec::Loft { .. } => Err(refuse(
             RefusalKind::ProfileCollapse,
             "lathe builder dispatched a non-lathe recipe",
@@ -147,6 +149,8 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
         | SolidSpec::TrimPrism { .. }
         | SolidSpec::Member { .. }
         | SolidSpec::ScrewSweep { .. }
+        | SolidSpec::Polyhedron { .. }
+        | SolidSpec::Tube { .. }
         | SolidSpec::Loft { .. } => return None,
     };
     let (op, _) = match contour(profile) {

@@ -1,9 +1,12 @@
 # Step 2 plan: composing curved solids exactly (edge cells, miters, corner blends, collapsed boundaries)
 
-**Status:** plan, 2026-11-29. Not started. Owner go-ahead required before
-implementation (owner instruction: check in before step 2; no build/test runs
-before then). Revision 2: folds in an external review (nine points) and two
-follow-up notes; §9 logs each decision.
+**Status:** in progress, 2026-11-29 (owner go-ahead: "pick up from state.md
+and keep it all moving", then "finish the overall plan in one sweep without
+intermediate building"). Phases 1a/1b, 3, 4 and 2 (circular sections) are
+implemented on `session/cover-domain`; Phase 5 is blocked on a loop
+convention (§11.5); Phase 1c and the row census of Phase 6 are open. §10
+records the problem-set answers, §11 the results. Revision 2 folded in an
+external review (nine points) and two follow-up notes; §9 logs each decision.
 
 **Context in one paragraph.** Primitive solids are closed, oriented boundary
 representations whose topology is authored explicitly (vertices, edges and
@@ -164,3 +167,166 @@ variable-radius fillets, fillets on curved/lofted/booleaned parts (step 3).
 | Reorganized phases | Adopted, with diagnosis kept first |
 | Follow-up 1: resolve the three-engine problem first | Adopted as a Phase 1 decision (§2); new constructors realize-only if the render can consume realize |
 | Follow-up 2: author the corner cell boundary directly | Adopted (Phase 4) with a local-boolean fallback |
+
+## 10. Problem-set answers (external reviewer, relayed by the owner 2026-11-29)
+
+All gating items answered; the numeric checks in §11 confirm each one on
+real recordings.
+
+| Item | Answer |
+|---|---|
+| 1 Miter partition | Holds for every convex angle: A ∪ B = (A ∩ {u ≤ v}) ∪ (B ∩ {v ≤ u}); needs one removal function f_r for both zones. |
+| 2 Miter extent | No extension past the corner: the miter recedes into the edge, x = u cot(θ/2), at most r cot(θ/2). |
+| 3 Shared curve | Both cylinders meet the bisector plane in one ellipse, semi-axes r / sin(θ/2) and r. |
+| 4 Reflection | Reflection in the bisector plane maps one cell's parametrization onto the other's; build the interface once, reference it twice. |
+| 5 Cancellation | Correct for a conforming decomposition (the boundary operator is linear on chains); disjoint interiors alone are not enough: every positive-area contact must be represented with matching subdivision. |
+| 6 Manifold checks | Every edge used twice with opposite orientation, every vertex link one cycle, valid faces (one component). Euler characteristic is a cross-check, not a proof. |
+| 7 Three layouts | Manifold by construction under the stated admissibility; keep the cheap checks anyway. Tubes need a < R locally; global non-intersection is separate. |
+| 8 Rolling-ball corner | Exact for equal radii and a perpendicular top: edge cells trimmed by the planes through the ball centre, plus the corner cell minus the ball sector over azimuth π − θ. |
+| 9 Corner cell | Kite prism, V_cell = r³ cot(θ/2); removed = r³ (cot(θ/2) − (π − θ)/3). |
+| 10 Oblique band | Exact degree-(p,1) rational patch: project control points along d, weights unchanged. |
+| 11 Volume | V = A λ(c_D) for affine λ; two oblique ends: A [λ1(c) − λ0(c)]. |
+| 12 Obtuse extension | E = w max(0, −cot θ), sufficient and necessary. |
+
+## 11. Results (2026-11-29)
+
+### 11.1 Phase 1a: OCC reference grid
+
+`benchmarks/step2_occ_grid.py` (build123d 0.11.1) fillets regular n-gon prisms
+(θ = 60/90/120/150°, side 10, height 8) at three radii in five layouts (one
+edge, two top edges at a vertex, top + vertical, three at a corner, whole top
+rim) and compares OCC's removed volume with the closed forms of §10 (a free
+end at a vertex of angle θ contributes −cot(θ) I). Output:
+`loop/geomap/step2/occ_grid.csv`. Bins: MATCH 30, DIFF 21, REFUSE 9.
+
+- Every 90° cell matches to ≤ 1.3e-7 relative, the rolling-ball corner to
+  1e-14: OCC's three-fillet corner is the construction of item 8, and OCC's
+  two-fillets-plus-sharp-edge corner is the intersection (miter) model
+  (open question 3: yes).
+- Every rim ring (pure miters) matches at all four angles.
+- All 21 DIFF cells, and only they, contain a free fillet end at a non-90°
+  vertex; the relative difference is constant per angle (about 1.3e-6 at
+  60°, 3e-6 at 120°, 2.4e-5 at 150°) and scales as r². Classified as OCC
+  approximating a fillet surface trimmed by an oblique face; not forced.
+- REFUSE: top + vertical edge at θ ≠ 90° (unequal dihedral angles), outside
+  the construction by design (item 1 needs one removal function).
+
+### 11.2 Phase 1b: why two cutters failed
+
+Two fillet cutters on edges sharing a box corner, subtracted one after the
+other, refuse at R6 assembly (`AssemblyNonManifold`), for top-top and
+top-vertical pairs alike; the surface cover completes (151 fragments, 0
+unpaired). Single, corner-disjoint and two chamfer cutters assemble. H1
+(tracing at the tangent point) is refuted; the failure is in assembling the
+two cutters' faceted walls where they cross. Not pursued further: the
+composite cutter never asks the boolean to cross two cutters. Repro:
+`diag_crossing_cutters` (ignored) in `truck123d/tests/step2_composite_cutters.rs`.
+
+### 11.3 Phases 3 and 4: composite fillet cutters (implemented)
+
+The existing single-edge cutters were already faceted prisms (the realize
+prism drops the arc carrier and authors chord walls), so the composite is
+authored the same way: one `SolidSpec::Polyhedron` per connected set of
+filleted edges, built by the door (`_fillet_composites`):
+- edge cell = the chorded fillet section swept between two end planes; free
+  ends keep the old perpendicular cap with the obtuse extension (item 12);
+- two edges at a vertex: both cells end on the bisector plane of their
+  unshared faces (items 1-4); refused typed when the dihedral angles differ
+  or the shared face is not perpendicular to that plane;
+- three edges at a vertex: the rolling-ball corner cell (items 8, 9) for a
+  corner with one face perpendicular to the other two (all box and straight
+  prism corners); the sphere sector is chorded on the same π/16 grid as the
+  edge arcs, so the interfaces share vertices;
+- interface vertices are created once under construction keys (never by
+  distance); a cell computing a different coordinate for a key refuses;
+  interface faces are omitted from both cells; the result is audited (edge
+  used once each way, every vertex link one cycle) in the door and again by
+  the realize leaf (`polyhedron_validate`, convex planar faces).
+
+The oblique-ended exact band (item 10) was not needed: chorded cutters have
+planar trapezoid walls at an oblique end. It stays the construction for a
+future exact-carrier cutter. Facts (volume, bbox) and mesh are closed forms
+of the polyhedron, so the §2 three-engine question does not arise for it.
+
+Checks (all against closed forms, `step2_composite_cutters`): two top
+fillets and top + vertical at a box corner equal the chorded closed form
+A(L1 + L2) − 2I to 1e-9; the whole box rim (χ = 0) A·P − 8I; hexagon rim
+A·P − 2 Σ cot(θ/2) I; three at a box corner and at a 120° hexagon corner
+within the chord allowance of the smooth form (rims, vertical section,
+corner cell, free-end term); unequal dihedrals refuse typed. Two old refusal
+pins in `long_tail_cutters` (hexagon top rim, three fillets at a box corner)
+now assert construction.
+
+### 11.4 Phase 2: tubes (implemented for circular sections)
+
+`SolidSpec::Tube {radius, x_dir, pieces}`: a circle swept along a G1 chain of
+line and arc pieces, frame carried exactly (constant on lines, turned about
+each arc axis). The realize leaf authors one ring of 32 vertices per station
+(line ends, every π/16 of an arc), shared by both neighbouring bands; line
+bands carry the exact degree-(2,1) ruled conic net, arc bands the exact
+degree-(2,2) torus net (section quarter revolved, weights w_section·w_turn),
+caps the conic O-grid. Facts: Pappus π r² L exactly; bbox from station disks
+plus the sagitta. Under `LOOK_ARC_PIECES=1` a circular section centred on the
+path records one tube instead of touching pieces; other sections keep the
+pieces. Checks: the old arc and spline-biarc sweep tests (now one tube), and
+a quarter-bend tube inside a block: the cut constructs (the motorbike
+refusal mode), keeps all 50 tube faces, and removes exactly the tube under
+the same measure; the union is the block.
+
+Measure finding: realize's 3-D ear-clipping face measure under-reads thin
+curved bands (a torus band 11.25° wide projects to a sliver): the tube reads
+14,921.6 by its parameter strips (0.9925 of Pappus, the 32-gon) and 13,098.7
+by 3-D ear clipping. Boolean result faces carry no loop parameters, so their
+volume comes out of the 3-D path. Any census of curved rows inherits this
+(the "faceted measure under-measures merged curved bands" caveat).
+
+### 11.5 Phase 5: blocked
+
+The revolve pole convention emits net-less triangles. That is harmless for
+line and conic rings, but a spline ring edge on a face without a net is an
+uncarried spline, which the boolean refuses. All three f14d apex lofts
+(fuselage nose, fins, stabilizers) have spline sections, so the convention
+would construct 0 rows. An exact apex band needs a face loop with a
+collapsed edge (loop parameters (0,1) and (1,1) both naming the apex): a
+change to the shared `LeafFace` audit and to every consumer of loop
+parameters. Owner decision needed before touching that layer.
+
+### 11.6 Open
+
+- Phase 1c: classify the f14d inlet/nozzle and motorbike exhaust refusals,
+  and re-record the motorbike frame/handlebar/centre-stand rows with
+  `LOOK_ARC_PIECES=1` (the harness needs the upstream clone with imports
+  rewritten to `cadgen.build123d`).
+- Phase 6: real-row census (hypercar, falcon, f1) for the fillet change; the
+  full-suite comparison is in STATE.
+
+### 11.7 Conformance with the shared identity model
+
+Checked against `SHARED_IDENTITY_MODEL.md` (one owner per fact, evidence on
+every fact, freeze before use, distance never decides identity).
+
+Conforms:
+- Interfaces inside a composite cutter are recipe facts (source 1): each
+  shared vertex is created once under a construction key and named by both
+  cells; coordinates are only cross-checked.
+- A tube's joint circles exist once inside one leaf, so the boolean is never
+  asked whether two pieces' caps are the same circle.
+- Tilted tube sections are represented exactly, not snapped.
+
+Fixed in this pass (door only):
+- Junction corners were found by rounding coordinates to 9 digits, and faces
+  by rounded unit normals. Both now use the base's authored ids: a box corner
+  is its sign triple and a face its (axis, sign); a prism vertex is (level,
+  ring index) and a face is the cap or side i.
+- The chorded fillet carried no evidence. Every fillet result now carries an
+  `_intent_fidelity` record (`chorded_blend`: arc step π/16, closed-form
+  bound r (1 − cos(π/32)) on the surface deviation).
+
+Open:
+- The cutter's strips lie on the base's faces, its edges along the base's
+  edges, and its corner vertices are base vertices. All of that is known by
+  construction, but nothing declares it, so `base − cutter` rediscovers it
+  through the tolerance band (Snapped where it could be Certified). Closing
+  this needs the recipe manifest (P5) or, better, the local rewrite of
+  `STEP3_PLAN.md` §4, which removes the second boolean.
+
