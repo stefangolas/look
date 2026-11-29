@@ -745,6 +745,52 @@ fn f14d_apex_loft_classifies_an_interior_box() {
     assert!((volume - 64.0).abs() < 1.0e-8, "volume {volume}");
 }
 
+#[test]
+fn exact_rounded_edge_distinguishes_touch_from_a_shallow_cut() {
+    let shapes = door_json(
+        r#"
+a, b, c = (0, 0, 0), (4, 0, 0), (4, 3, 0)
+d, e = (3, 4, 0), (0, 4, 0)
+mid = 3 + math.sqrt(0.5)
+outline = bd.Wire([
+    bd.Edge.make_line(a, b), bd.Edge.make_line(b, c), bd.ThreePointArc(c, (mid, mid, 0), d),
+    bd.Edge.make_line(d, e), bd.Edge.make_line(e, a),
+])
+rounded = bd.extrude(bd.Face(outline), amount=4)
+
+def diagonal_tool(depth):
+    centre = 3 + (11 - depth) * math.sqrt(0.5)
+    return bd.Pos(centre, centre, 2) * bd.Rot(0, 0, 45) * bd.Box(20, 20, 20)
+
+print(json.dumps({
+    key: door._kernel_node(shape._node())
+    for key, shape in {
+        "whole": rounded,
+        "half": rounded & bd.Box(20, 20, 4),
+        "touch": rounded - diagonal_tool(0),
+        "shallow": rounded - diagonal_tool(0.02),
+    }.items()
+}))
+"#,
+    );
+    let whole = volume_3d(&shapes["whole"]);
+    let half = volume_3d(&shapes["half"]);
+    let touch = volume_3d(&shapes["touch"]);
+    let shallow = volume_3d(&shapes["shallow"]);
+    let analytic_whole = 4.0 * (15.0 + PI / 4.0);
+    let chord_offset = 0.98_f64;
+    let analytic_slice =
+        4.0 * (chord_offset.acos() - chord_offset * (1.0 - chord_offset.powi(2)).sqrt());
+    assert!((whole - analytic_whole).abs() < 0.002, "volume {whole}");
+    assert!((2.0 * half - whole).abs() < 1.0e-8, "half {half}");
+    assert!((touch - whole).abs() < 1.0e-8, "touch {touch}");
+    assert!(
+        ((whole - shallow) - analytic_slice).abs() < 0.0006,
+        "removed {}, expected {analytic_slice}",
+        whole - shallow
+    );
+}
+
 /// Realizes every placed part of a recorded tree (path in LOOK_DIAG_TREE) on
 /// its own and prints each face that carries a spline-class edge but no net.
 #[test]

@@ -1,6 +1,7 @@
 # Step 3 plan: selection and analytic boundary rewriting
 
-**Status:** proposal, 2026-11-29. Not started. Revision 4 adds §14 (what f14d changed: tangent contact first in P0) and what is already built (§14.2). Revision 3 adds the reuse audit (§13). Revision 2: the owner's
+**Status:** P0 fixture validated, 2026-11-29. Contact evidence is pending.
+Revision 4 adds §14 (what f14d changed: tangent contact first in P0) and what is already built (§14.2). Revision 3 adds the reuse audit (§13). Revision 2: the owner's
 notes (2026-11-29) replace revision 1; §12 lists what was added to them and
 what they corrected. Governing model: `SHARED_IDENTITY_MODEL.md`; authority
 plan: `INCIDENCE_AUTHORITY_PLAN.md`.
@@ -298,22 +299,29 @@ f14d airframe refused at R3 with traces stopping at the step floor. Measured
 (`LOOK_MARCH_FLOOR`): it was NOT tangent or grazing contact; every stop sat on
 a crease inside one merged fuselage face (a ruled band whose stations change
 parametric speed by different ratios at a knot), fixed in `ac00adc1`, after
-which airframe passes R3 and refuses at R4 (`SeedUncertified`). The tangent
-case below is therefore not evidenced by airframe; it follows from the blends
+which airframe passed R3 and refused at R4 (`SeedUncertified`). R4 now
+reads the parameter trim of collapsed sides, and the full airframe constructs
+with `LOOK_LOFT_APEX=1` (`f4353346`). The tangent case comes from the blends
 this step builds, which are tangent to their supports by construction:
 
 1. **Tangent contact first in P0.** A fillet is tangent to both supports
    along its contact curves. Today's door cutters are chorded and meet the
    faces at a small angle, which is why they survive later booleans. Exact
-   blends introduce exact tangencies; the first boolean that reaches a
-   rewritten result (P0e) meets the failure airframe shows. P0 therefore
-   starts with contact typing in the incidence table: tangent contacts
+   blends introduce exact tangencies for booleans on rewritten results (P0e).
+   P0 starts with contact typing in the incidence table: tangent contacts
    decided explicitly (a tangency solve: the surface equations plus
    `n1 x n2 = 0`, graded), membership not flipping across them
    (`SHARED_IDENTITY_MODEL.md` §5). Known-answer test: fillet a box edge,
    then cut through the fillet with a plane; the volume against the closed
    form. Until contact typing lands, exact blends do not enter later
    booleans (the chorded cutters stay the default there).
+
+   The first known-answer fixture extrudes a square with one exact circular
+   corner. A transverse plane halves its volume, a tangent plane removes
+   zero volume, and a shallow plane removes the analytic circular segment
+   within the faceting error. The current kernel passes all three. R4 sees
+   eight trace edges on the shallow cut and zero on the tangent touch. This
+   establishes the expected result ahead of storing contact evidence.
 2. **Grazing-intersection tracing.** A corrector conditioned on the contact
    angle, or certified walking (the Krawczyk step of incidence P6), so
    transversal intersections at small angles trace instead of stalling.
@@ -337,7 +345,7 @@ this step builds, which are tangent to their supports by construction:
 | Vertex cells (miters, rolling-ball corners) authored into one topology under construction keys, against closed forms and OCC | Step 2 composite cutters | door `_fillet_composites`; P5 ports it |
 | Exact torus net (rim blends, P4) | `torus_band_net`: any section revolved by any angle | `realize/leaf/tube.rs` |
 | A face side that is not a vertex pair: the rolling-ball sphere patch's pole, like the cone apex | `RationalNet` pole (`from_parts_with_pole`, `trim_uv`, `side_start_uv`, `reversed_loop`) | `boolean/nary.rs` |
-| One decider for face sides, read by consumers (the P0a migration's shape) | `face_trim`, the tracer's side queries; `authored_loop_uv` declines pole faces | `float_cover/trim_domain.rs`, `float_trace.rs`, `float_cover/surface.rs`; remaining passes are the work list |
+| One decider for face sides, read by consumers (the P0a migration's shape) | `face_trim`, the tracer's side queries, R4 membership on pole faces | `float_cover/trim_domain.rs`, `float_trace.rs`, `float_cover/surface.rs`, `membership.rs`; remaining passes are the work list |
 | Exact curve splitting at a parameter (contact points, sub-spans) | `CurveNet::eval`, `CurveNet::subspan` (rational de Casteljau) | `realize/leaf/loft.rs` |
 | Robust recorded sections | ring chaining on exact coincidence (`f86d7bb2`); line-chord nets (`0de0da5d`) | door, `realize/leaf/loft_nets.rs` |
 | Real-row harness and diagnostics | upstream row harness; `diag_uncarried_spline_faces`; `LOOK_MISSING_SEGMENT_TRACE` | scratchpad harness, `step2_composite_cutters` |
