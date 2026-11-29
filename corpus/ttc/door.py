@@ -3744,12 +3744,19 @@ def _reversed_net(net):
 
 def _ring_order(records):
     """Recorded line/spline edge rows chained into one boundary ring: each
-    next row starts (or, reversed, ends) exactly where the ring stands. A
-    face assembled as a half plus its mirror lists both halves in the same
+    next row starts (or, reversed, ends) where the ring stands. A face
+    assembled as a half plus its mirror lists both halves in the same
     direction (interior: the floor tub and the bulkhead), and the kernel
-    chains only consecutive rows. Points are reversed, never moved; a set
-    that does not chain exactly is returned unchanged (the kernel's own
-    ring check then answers)."""
+    chains only consecutive rows.
+
+    Two ends are one point when they agree within 1e-9 of the section's
+    scale (the exact-coincidence class: a recipe such as ``z0 + c sin(a)``
+    and ``z0 - c sin(a)`` at ``a = pi`` lands both ends a few ulps apart).
+    The joining end then takes the ring's coordinate, in its samples and in
+    the first or last control point of its clamped net (the curve's own end),
+    so both rows name one point. Points are otherwise reversed, never moved;
+    a set that does not chain is returned unchanged (the kernel's own ring
+    check then answers)."""
     def ends(row):
         if row["kind"] == "line":
             return row["a"], row["b"]
@@ -3765,24 +3772,60 @@ def _ring_order(records):
                 out["net"] = _reversed_net(row["net"])
         return out
 
+    def with_start(row, point):
+        out = dict(row)
+        if row["kind"] == "line":
+            out["a"] = point
+            return out
+        out["points"] = [point] + list(row["points"][1:])
+        net = row.get("net")
+        if net and net.get("control_points"):
+            net = dict(net)
+            net["control_points"] = [list(point)] + list(net["control_points"][1:])
+            out["net"] = net
+        return out
+
+    def with_end(row, point):
+        out = dict(row)
+        if row["kind"] == "line":
+            out["b"] = point
+            return out
+        out["points"] = list(row["points"][:-1]) + [point]
+        net = row.get("net")
+        if net and net.get("control_points"):
+            net = dict(net)
+            net["control_points"] = list(net["control_points"][:-1]) + [list(point)]
+            out["net"] = net
+        return out
+
     if not records or any(r["kind"] not in ("line", "spline") for r in records):
         return records
+    scale = 1.0
+    for row in records:
+        for point in ends(row):
+            scale = max(scale, max(abs(float(c)) for c in point))
+    tol = 1.0e-9 * scale
+
+    def same(p, q):
+        return max(abs(float(a) - float(b)) for a, b in zip(p, q)) <= tol
+
     remaining = list(records[1:])
     ring = [records[0]]
     while remaining:
         at = ends(ring[-1])[1]
         for k, row in enumerate(remaining):
             a, b = ends(row)
-            if a == at:
-                ring.append(remaining.pop(k))
+            if same(a, at):
+                ring.append(with_start(remaining.pop(k), at))
                 break
-            if b == at:
-                ring.append(reverse(remaining.pop(k)))
+            if same(b, at):
+                ring.append(with_start(reverse(remaining.pop(k)), at))
                 break
         else:
             return records
-    if ends(ring[-1])[1] != ends(ring[0])[0]:
+    if not same(ends(ring[-1])[1], ends(ring[0])[0]):
         return records
+    ring[-1] = with_end(ring[-1], ends(ring[0])[0])
     return ring
 
 
