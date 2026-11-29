@@ -67,6 +67,7 @@ mod alternative;
 /// # Current Status
 /// Fillets can be applied to a single edge whose end vertices are each adjacent to exactly three faces.
 /// Continuous edges are currently unsupported.
+#[cfg(feature = "quarantined")]
 pub mod fillet;
 
 /// BG-SOL-RW1-MATERIAL: the §13.1 material-state fragment-selection

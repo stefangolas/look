@@ -10,6 +10,9 @@ license = "Apache-2.0"
 [features]
 default = ["step-test"]
 step-test = ["truck-stepio"]
+# Quarantined code (owner decision C-c, 2026-11-29): the upstream fillet
+# module has no production caller; it compiles only under this feature.
+quarantined = []
 
 [dependencies]
 derive_more = { version = "2.1.1", features = ["full"] }
@@ -39,3 +42,7 @@ proptest = { version = "1.11.0", features = ["attr-macro"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
+
+[[test]]
+name = "fillet"
+required-features = ["quarantined"]

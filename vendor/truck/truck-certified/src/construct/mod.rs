@@ -142,28 +142,33 @@ pub mod graphdisk;
 /// The rounded-offset contact-complex strata (CC-021-OFFSET-STRATA): the
 /// k=1 face, k=2 edge (canal), and k=3 corner (triple-node) strata with their
 /// certified reach bounds and per-stratum refusals.
+#[cfg(feature = "quarantined")]
 pub mod offset_strata;
 
 /// The closed-star embedding certificate and the certified broad phase over
 /// the constructed strata (CC-022-STARS, spine S6 consumer): the glued
 /// [`stars::Star`] reduced to the P3 graph-disk machinery, and the
 /// reach-bound [`stars::reach_prune`] broad phase (sound but not complete).
+#[cfg(feature = "quarantined")]
 pub mod stars;
 
 /// The two-support rolling-ball blend trace (CC-030-BLEND-SPINE, seam S12):
 /// the certified predictor/corrector walk of each branch to its certified
 /// events, with event isolation and the P6 shared-node discipline.
+#[cfg(feature = "quarantined")]
 pub mod blend;
 
 /// The variable-radius blend trace (CC-031-BLEND-VARRADIUS, seam S12 / theory
 /// §5.3): the amended CC-030 walk closed by the foot-point pair of a certified
 /// guide curve and radius law, with the foot-point uniqueness gate (Section 1).
+#[cfg(feature = "quarantined")]
 pub mod blend_varradius;
 
 /// The face-consumption outcome of the trim arrangement (CC-032-FACE-CONSUMPTION,
 /// seam S12 consumer / theory §5.4): `F_i_new = F_i \ R_i` decided by the
 /// arrangement of the contact pcurves, with certified per-cell blend-side
 /// classification and the surviving cells' trim provenance.
+#[cfg(feature = "quarantined")]
 pub mod face_consumption;
 
 /// The S1 embedding certificate on the stratum quotient and the S1′ solid
@@ -171,11 +176,13 @@ pub mod face_consumption;
 /// per-pair three-valued verdicts (stars → broad phase → the evidence contact
 /// funnel), the certified-star count, and the pre-made closed/connected/
 /// orientation checks that decide [`shell::SolidOutcome`].
+#[cfg(feature = "quarantined")]
 pub mod shell;
 
 /// The conservative certified shell thickness bound (CC-026-THICKNESS, spine
 /// S7 consumer; theory §7.1): the focal term from the per-patch interval
 /// quadratic solve and the bottleneck term over the non-adjacent strata.
+#[cfg(feature = "quarantined")]
 pub mod thickness;
 
 /// The n-valent corner setback patch (CC-033-SETBACK, Phase D, spine S6/S3

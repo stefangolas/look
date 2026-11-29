@@ -17,3 +17,37 @@ truck-geotrait = { version = "0.4.0", path = "../truck-geotrait" }
 truck-geometry = { version = "0.5.0", path = "../truck-geometry" }
 truck-polymesh = { version = "0.6.0", path = "../truck-polymesh" }
 truck-topology = { version = "0.6.0", path = "../truck-topology" }
+
+# Quarantined code (owner decision C-c, 2026-11-29): constructors with no
+# production caller, kept compiling only under this feature until the plan's
+# corner-star fillets and general-solid shells decide whether they are needed.
+[features]
+quarantined = []
+
+[[test]]
+name = "construct_blend"
+required-features = ["quarantined"]
+
+[[test]]
+name = "construct_blend_varradius"
+required-features = ["quarantined"]
+
+[[test]]
+name = "construct_face_consumption"
+required-features = ["quarantined"]
+
+[[test]]
+name = "construct_offset_strata"
+required-features = ["quarantined"]
+
+[[test]]
+name = "construct_shell"
+required-features = ["quarantined"]
+
+[[test]]
+name = "construct_stars"
+required-features = ["quarantined"]
+
+[[test]]
+name = "construct_thickness"
+required-features = ["quarantined"]
