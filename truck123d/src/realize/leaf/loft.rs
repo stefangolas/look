@@ -82,6 +82,26 @@ impl CurveNet {
         Self { controls, weights }
     }
 
+    /// The exact derivative at `t = 0`: `d (w_1 / w_0) (P_1 - P_0)`.
+    fn start_derivative(&self) -> Option<P3> {
+        let d = self.degree() as f64;
+        let (p0, p1) = (*self.controls.first()?, *self.controls.get(1)?);
+        let (w0, w1) = (*self.weights.first()?, *self.weights.get(1)?);
+        (w0 > 0.0).then(|| scale(sub(p1, p0), d * w1 / w0))
+    }
+
+    /// The exact derivative at `t = 1`: `d (w_{d-1} / w_d) (P_d - P_{d-1})`.
+    fn end_derivative(&self) -> Option<P3> {
+        let n = self.controls.len();
+        let d = self.degree() as f64;
+        let (pa, pb) = (
+            *self.controls.get(n.checked_sub(2)?)?,
+            *self.controls.last()?,
+        );
+        let (wa, wb) = (*self.weights.get(n - 2)?, *self.weights.last()?);
+        (wb > 0.0).then(|| scale(sub(pb, pa), d * wa / wb))
+    }
+
     /// The homogeneous control points `(w x, w y, w z, w)`.
     fn homogeneous(&self) -> Vec<[f64; 4]> {
         self.controls
@@ -1088,7 +1108,8 @@ fn loft_ends(
             cursor += 1;
             while cursor < m {
                 let next_idx = (start + cursor) % m;
-                if strip_keys[next_idx] == Some(key) {
+                let last = *run.last().unwrap_or(&idx);
+                if strip_keys[next_idx] == Some(key) && !band_creased(ga, gc, last, next_idx) {
                     run.push(next_idx);
                     cursor += 1;
                 } else {
@@ -4571,4 +4592,42 @@ fn on_curve_inserts(edges: &[ProfileEdge], pts: &[P3]) -> (Vec<P3>, Vec<OnCurveI
         }
     }
     (out, inserts)
+}
+
+/// Whether the ruled band between stations `ga` and `gc` is creased across
+/// the knot joining segments `i` and `j`. Each station may be smooth there
+/// while changing parametric speed by a different ratio, and then
+/// `S_u = (1 - v) a'(u) + v c'(u)` turns across the knot for `0 < v < 1`:
+/// the band's normal jumps although neither section has a corner. Tested
+/// exactly with the spans' end derivatives at `v = 0, 1/2, 1`; such a knot
+/// must be a face boundary, never interior to one merged face.
+fn band_creased(ga: &Ring, gc: &Ring, i: usize, j: usize) -> bool {
+    const COS_FLOOR: f64 = 1.0 - 1.0e-6;
+    let pieces = (|| {
+        let a_left = ga.segments.get(i)?.curve()?.end_derivative()?;
+        let a_right = ga.segments.get(j)?.curve()?.start_derivative()?;
+        let c_left = gc.segments.get(i)?.curve()?.end_derivative()?;
+        let c_right = gc.segments.get(j)?.curve()?.start_derivative()?;
+        let ruling = sub(*gc.pts.get(j)?, *ga.pts.get(j)?);
+        Some((a_left, a_right, c_left, c_right, ruling))
+    })();
+    let Some((a_left, a_right, c_left, c_right, ruling)) = pieces else {
+        return false;
+    };
+    if !(norm(ruling) > 0.0) {
+        return false;
+    }
+    for v in [0.0, 0.5, 1.0] {
+        let su_left = add(scale(a_left, 1.0 - v), scale(c_left, v));
+        let su_right = add(scale(a_right, 1.0 - v), scale(c_right, v));
+        let (Some(n_left), Some(n_right)) =
+            (unit(cross(su_left, ruling)), unit(cross(su_right, ruling)))
+        else {
+            continue;
+        };
+        if dot(n_left, n_right) < COS_FLOOR {
+            return true;
+        }
+    }
+    false
 }
