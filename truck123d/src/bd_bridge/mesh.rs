@@ -834,7 +834,10 @@ pub(crate) fn solid_mesh(
         } => {
             // LP-TUBESHELL-READ-1: the tube-shell attribution seam (mesh path).
             emit_tube_shell_diag(sections, deflection);
-            loft_mesh(sections, *closed)
+            match transport_circle_stations(sections, *closed) {
+                Some(transported) => loft_mesh(&transported, *closed),
+                None => loft_mesh(sections, *closed),
+            }
         }
         SolidSpec::Member {
             profile, stations, ..

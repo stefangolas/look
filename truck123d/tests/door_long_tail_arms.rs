@@ -214,6 +214,68 @@ print(plain == along)
 }
 
 #[test]
+fn sweep_along_a_fillet_polyline_places_every_station_on_the_path() {
+    let out = run_door(
+        r#"
+path = bd.FilletPolyline((0,0,0),(100,0,0),(100,100,0), radius=20)
+sec = bd.Plane(origin=(0,0,0), z_dir=(1,0,0)) * bd.Circle(5)
+node = bd.sweep(sec, path)._node()
+solid = node["part"]["solid"]
+assert solid["kind"] == "loft" and not solid["closed"], solid["kind"]
+secs = solid["sections"]
+# line (2 stations) + arc of 90 degrees at 11.25-degree steps (8 more) + line (1 more)
+assert len(secs) == 11, len(secs)
+for s in secs:
+    c, n = s[0]["center"], s[0]["normal"]
+    x, y = c[0], c[1]
+    if x <= 80.0:
+        on = abs(y) < 1e-9 and abs(n[0] - 1.0) < 1e-12
+    elif y >= 20.0:
+        on = abs(x - 100.0) < 1e-9 and abs(n[1] - 1.0) < 1e-12
+    else:
+        d = math.hypot(x - 80.0, y - 20.0)
+        radial = ((x - 80.0) / d, (y - 20.0) / d)
+        on = abs(d - 20.0) < 1e-9 and abs(radial[0]*n[0] + radial[1]*n[1]) < 1e-9
+    assert on, (c, n)
+print("ok")
+"#,
+    );
+    assert_eq!(out.trim(), "ok");
+}
+
+#[test]
+fn sweep_along_a_sharp_polyline_refuses_until_transitions_land() {
+    let out = run_door(
+        r#"
+sec = bd.Plane(origin=(0,0,0), z_dir=(1,0,0)) * bd.Circle(5)
+print(refuses(lambda: bd.sweep(sec, bd.Polyline((0,0,0),(100,0,0),(100,100,0)))))
+"#,
+    );
+    assert_eq!(out.trim(), "Refused");
+}
+
+#[test]
+fn three_point_and_center_arcs_are_exact() {
+    let out = run_door(
+        r#"
+a = bd.ThreePointArc((10,0,0),(0,10,0),(-10,0,0))
+assert max(abs(v) for v in a.center.to_tuple()) < 1e-12 and abs(a.radius - 10) < 1e-12
+assert max(abs(p - q) for p, q in zip(a.position_at(0.5).to_tuple(), (0,10,0))) < 1e-9
+assert max(abs(p - q) for p, q in zip(a.position_at(1.0).to_tuple(), (-10,0,0))) < 1e-9
+b = bd.ThreePointArc((10,0,0),(0,-10,0),(-10,0,0))
+assert max(abs(p - q) for p, q in zip(b.position_at(0.5).to_tuple(), (0,-10,0))) < 1e-9
+c = bd.CenterArc((1,2,0), 3, 30, -60)
+start = (1 + 3*math.cos(math.radians(30)), 2 + 3*math.sin(math.radians(30)), 0)
+end = (1 + 3*math.cos(math.radians(-30)), 2 + 3*math.sin(math.radians(-30)), 0)
+assert max(abs(p - q) for p, q in zip(c.position_at(0.0).to_tuple(), start)) < 1e-9
+assert max(abs(p - q) for p, q in zip(c.position_at(1.0).to_tuple(), end)) < 1e-9
+print("ok")
+"#,
+    );
+    assert_eq!(out.trim(), "ok");
+}
+
+#[test]
 fn sweep_frenet_refuses_a_non_circular_section() {
     let out = run_door(
         r#"

@@ -308,6 +308,79 @@ pub enum LatheEdge {
     },
 }
 
+/// The stations of an open loft whose every station is one whole circle and
+/// whose circle normals are not all equal, rewritten so consecutive circles
+/// share a transported angle-zero direction: each is recorded as the
+/// equal-radius ellipse whose `x_dir` is the previous station's projected
+/// into the new plane (station 0 keeps the circle's own deterministic
+/// basis). A circle's angle-zero direction is otherwise derived from its
+/// normal alone, so through a bend the ruling between stations twists and
+/// pinches the tube. `None` leaves the stations as recorded: a closed chain,
+/// any non-circle station, or parallel circles.
+pub(crate) fn transport_circle_stations(
+    sections: &[Vec<ProfileEdge>],
+    closed: bool,
+) -> Option<Vec<Vec<ProfileEdge>>> {
+    if closed || sections.len() < 2 || std::env::var_os("LOOK_NO_CIRCLE_TRANSPORT").is_some() {
+        return None;
+    }
+    let mut circles = Vec::with_capacity(sections.len());
+    for section in sections {
+        match section.as_slice() {
+            [
+                ProfileEdge::Circle {
+                    center,
+                    radius,
+                    normal,
+                },
+            ] => circles.push((*center, *radius, *normal)),
+            _ => return None,
+        }
+    }
+    if circles.iter().all(|(_, _, n)| *n == circles[0].2) {
+        return None;
+    }
+    let unit = |v: [f64; 3]| -> Option<[f64; 3]> {
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (len > 0.0 && len.is_finite()).then(|| [v[0] / len, v[1] / len, v[2] / len])
+    };
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let n0 = unit(circles[0].2)?;
+    // The same seed rule as the circle ring's own in-plane basis.
+    let seed = if n0[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let mut x = unit(cross(n0, seed))?;
+    let mut out = Vec::with_capacity(circles.len());
+    for (i, (center, radius, normal)) in circles.into_iter().enumerate() {
+        let n = unit(normal)?;
+        if i > 0 {
+            let along = x[0] * n[0] + x[1] * n[1] + x[2] * n[2];
+            x = unit([
+                x[0] - along * n[0],
+                x[1] - along * n[1],
+                x[2] - along * n[2],
+            ])?;
+        }
+        out.push(vec![ProfileEdge::Ellipse {
+            center,
+            x_radius: radius,
+            y_radius: radius,
+            normal,
+            x_dir: x,
+        }]);
+    }
+    Some(out)
+}
+
 /// The angular step (degrees) at which a lathe arc edge is chorded wherever
 /// a polyline of it is needed: the same density as the 32-step revolution
 /// ring.

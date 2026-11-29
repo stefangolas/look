@@ -41,10 +41,10 @@ use truck_shapeops::boolean::{
 };
 
 use super::{
-    earclip_balanced, earclip_checked, orient_outward,
-    prism::{profile_ring, reconcile_sections, ProfileRing, ReconciledRing},
-    reconcile::{apply_reconciliation_shifts, loft_refuse, reconcile_refuse, LoftRefusal, Ring},
-    refuse, AuthoredK, EdgeGeom, LeafBuilt, P3,
+    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_balanced, earclip_checked, orient_outward,
+    prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
+    reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
+    refuse,
 };
 
 /// One authored 1-D carrier span in homogeneous form: the Euclidean control
@@ -663,7 +663,10 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
             sections,
             closed,
             reconcile,
-        } => loft(sections, *closed, *reconcile),
+        } => match crate::bd_bridge::transport_circle_stations(sections, *closed) {
+            Some(transported) => loft(&transported, *closed, *reconcile),
+            None => loft(sections, *closed, *reconcile),
+        },
         SolidSpec::Box { .. }
         | SolidSpec::Cylinder { .. }
         | SolidSpec::Cone { .. }
@@ -705,7 +708,10 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
         | SolidSpec::Member { .. }
         | SolidSpec::ScrewSweep { .. } => return None,
     };
-    membership(sections, closed, reconcile, p)
+    match crate::bd_bridge::transport_circle_stations(sections, closed) {
+        Some(transported) => membership(&transported, closed, reconcile, p),
+        None => membership(sections, closed, reconcile, p),
+    }
 }
 
 /// Reads every recorded section as a ring, rejecting malformed or non-finite
@@ -1677,11 +1683,7 @@ fn chart_quality(net: &RationalNet, o: P3, e1: P3, e2: P3) -> f64 {
             min_sine = min_sine.min(jac.abs() / lengths);
         }
     }
-    if pos && neg {
-        -1.0
-    } else {
-        min_sine
-    }
+    if pos && neg { -1.0 } else { min_sine }
 }
 
 /// The smallest chart-angle sine a cap ear's chart may reach before the cap
@@ -2317,7 +2319,7 @@ mod tests {
     use std::path::PathBuf;
     use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
     use truck_shapeops::boolean::contact::nary_contact;
-    use truck_shapeops::boolean::trace_census::{census, EndpointClass};
+    use truck_shapeops::boolean::trace_census::{EndpointClass, census};
 
     fn placement() -> Placement {
         let value = serde_json::json!({
@@ -3155,8 +3157,8 @@ mod tests {
         leaf: &truck_shapeops::boolean::nary::LeafSolid,
         chord_faces: &[usize],
     ) -> (f64, f64) {
-        use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
         use truck_shapeops::boolean::nary::CarrierClass;
+        use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
         let faces = leaf.boundary().faces();
         let vertices = leaf.boundary().vertices();
         let mut max_deviation = 0.0f64;
@@ -3742,15 +3744,15 @@ mod tests {
         use truck_shapeops::boolean::arrangement::exclusion::ResidueCause;
         use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
         use truck_shapeops::boolean::cert_check::{
-            check_face_arrangement, check_merged_face_arrangement, ArrangementStage,
+            ArrangementStage, check_face_arrangement, check_merged_face_arrangement,
         };
         use truck_shapeops::boolean::nary::{
-            realize_nary_from_contacts, CertifiedTraceChain, Contacts, ExhaustivenessTier,
-            FaceIncidencePair, FaceRef,
+            CertifiedTraceChain, Contacts, ExhaustivenessTier, FaceIncidencePair, FaceRef,
+            realize_nary_from_contacts,
         };
         use truck_shapeops::face_arrangement::{
-            census_real_pair, ladder_real_pair, merge_pair_arrangements, resolve_pair_arrangement,
-            LADDER_BUDGETS, REAL_PAIR_SUBDIVISIONS,
+            LADDER_BUDGETS, REAL_PAIR_SUBDIVISIONS, census_real_pair, ladder_real_pair,
+            merge_pair_arrangements, resolve_pair_arrangement,
         };
 
         let skin = corpus_part("mono_skin.json").solid;
@@ -4062,10 +4064,12 @@ mod tests {
             "L3: the merged cover carries regular leaves"
         );
         assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
-        assert!(cover
-            .excluded()
-            .iter()
-            .any(|cell| cell.witness().detail().contains("excised hole")));
+        assert!(
+            cover
+                .excluded()
+                .iter()
+                .any(|cell| cell.witness().detail().contains("excised hole"))
+        );
         assert!(
             cover.excluded().iter().all(|cell| cell.grade().is_some()),
             "G-1: every p0 excised hole carries its graded resolution"

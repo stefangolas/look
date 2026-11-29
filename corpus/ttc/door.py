@@ -822,6 +822,10 @@ def _vnormalize(a):
     return (a[0] / length, a[1] / length, a[2] / length)
 
 
+def _vadd(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
 def _vscaled(a, s):
     return (a[0] * s, a[1] * s, a[2] * s)
 
@@ -5256,6 +5260,116 @@ def _section_loop(section):
     return loop
 
 
+# The angular spacing of sweep stations on an arc path edge: the angular
+# density of the kernel's 32-step revolution ring, so a swept bend is faceted
+# exactly as the revolve of its section would be.
+_ARC_STATION_DEG = 360.0 / 32.0
+
+
+def _arc_station_data(edge):
+    """Stations on an arc path edge at no more than ``_ARC_STATION_DEG`` apart,
+    with the exact arc tangents (the direction of travel)."""
+    sweep = edge.end_angle - edge.start_angle
+    if sweep == 0.0 or edge.radius <= 0.0:
+        _refuse("DegenerateSweepPath: a zero-length arc path edge")
+    steps = max(1, int(math.ceil(abs(sweep) / _ARC_STATION_DEG)))
+    n = _vnormalize(edge.normal.to_tuple())
+    c = edge.center.to_tuple()
+    sign = 1.0 if sweep > 0.0 else -1.0
+    pts, directions = [], []
+    for i in range(steps + 1):
+        p = edge._arc_point(i / steps).to_tuple()
+        pts.append(p)
+        directions.append(_vscaled(_vcross(n, _vsub(p, c)), sign))
+    return pts, directions
+
+
+def _path_stations(path):
+    """The stations and exact directions of a sweep path: one edge, or a
+    wire of consecutive line, arc and spline edges joined with a common
+    tangent (G1). A sharp (G0) joint is a corner a transition would have to
+    resolve; it refuses typed."""
+    if isinstance(path, Edge):
+        edges = [path]
+    elif isinstance(path, Wire) and path.edges:
+        edges = list(path.edges)
+    else:
+        _refuse("a path outside the recorded line/arc/spline edge carrier is not a kernel-engine row")
+    pts, directions = [], []
+    for edge in edges:
+        if edge.kind == "arc":
+            edge_pts, edge_dirs = _arc_station_data(edge)
+        elif edge.kind in ("line", "spline"):
+            edge_pts, edge_dirs = _station_data(edge)
+        else:
+            _refuse("a path outside the recorded line/arc/spline edge carrier is not a kernel-engine row")
+        if pts:
+            gap = _vlen(_vsub(edge_pts[0], pts[-1]))
+            scale = max(1.0, _vlen(pts[-1]))
+            if gap > 1.0e-9 * scale:
+                _refuse("a sweep path whose edges do not meet end to start is not a kernel-engine row")
+            incoming = _vnormalize(directions[-1])
+            outgoing = _vnormalize(edge_dirs[0])
+            if _vdot(incoming, outgoing) < 1.0 - 1.0e-9:
+                _refuse(
+                    "a sweep path corner (a G0 joint) needs a transition that is not a kernel-engine row yet",
+                    code="E_UNSUPPORTED_ENVELOPE",
+                    verb="sweep",
+                    carrier="sweep_transition",
+                    phase="authoring",
+                )
+            edge_pts = edge_pts[1:]
+            edge_dirs = edge_dirs[1:]
+        pts.extend(edge_pts)
+        directions.extend(edge_dirs)
+    return pts, directions, edges
+
+
+def ThreePointArc(*points, **kwargs):
+    """build123d ``ThreePointArc(p1, p2, p3)``: the circular arc from ``p1``
+    through ``p2`` to ``p3``, recorded as the exact arc carrier."""
+    if kwargs or len(points) != 3:
+        _refuse("a ThreePointArc form outside three points is not a kernel-engine row")
+    a, b, c = (_point3(p) for p in points)
+    ab, ac = _vsub(b, a), _vsub(c, a)
+    n = _vcross(ab, ac)
+    nn = _vdot(n, n)
+    if nn == 0.0:
+        raise ValueError("ThreePointArc: the three points are collinear")
+    # The circumcentre of the triangle (a, b, c).
+    term = _vadd(
+        _vscaled(_vcross(n, ab), _vdot(ac, ac)),
+        _vscaled(_vcross(ac, n), _vdot(ab, ab)),
+    )
+    center = _vadd(a, _vscaled(term, 0.5 / nn))
+    radius = _vlen(_vsub(a, center))
+    normal = _vnormalize(n)
+    x_dir = _vnormalize(_vsub(a, center))
+    y_dir = _vcross(normal, x_dir)
+    def angle(p):
+        d = _vsub(p, center)
+        return math.degrees(math.atan2(_vdot(d, y_dir), _vdot(d, x_dir))) % 360.0
+    through, end = angle(b), angle(c)
+    if through > end:
+        # The arc through b runs the other way about this normal.
+        normal = _vscaled(normal, -1.0)
+        y_dir = _vcross(normal, x_dir)
+        end = angle(c)
+    return Edge.make_arc(center, radius, normal, x_dir, 0.0, end)
+
+
+def CenterArc(center, radius, start_angle, arc_size, **kwargs):
+    """build123d ``CenterArc(center, radius, start_angle, arc_size)`` in the
+    XY plane: counter-clockwise for a positive ``arc_size``."""
+    if kwargs:
+        _refuse("a CenterArc option is not answered exactly by a kernel-engine row")
+    c = _point3(center)
+    start, size = _num(start_angle), _num(arc_size)
+    if size >= 0.0:
+        return Edge.make_arc(c, radius, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), start, start + size)
+    return Edge.make_arc(c, radius, (0.0, 0.0, -1.0), (1.0, 0.0, 0.0), -start, -start - size)
+
+
 def _station_data(edge):
     """The recorded station points of a path and their exact path directions."""
     pts = [point.to_tuple() for point in edge.points]
@@ -5720,15 +5834,15 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     if isinstance(path, _HelixPath):
         return _screw_sweep_row(section, path, kwargs)
     _sweep_frame_options(section, kwargs)
-    edge = _path_edge(path)
     if isinstance(section, (list, tuple)):
-        return _multisection_circle_sweep(section, edge, kwargs)
+        return _multisection_circle_sweep(section, _path_edge(path), kwargs)
     loop = _section_loop(section)
-    stations, directions = _station_data(edge)
+    stations, directions, edges = _path_stations(path)
     reference = _section_reference(loop, _vnormalize(directions[0]))
     frames = _transport_frames(stations, directions, reference)
     sections = [_place_loop(loop, frames[0], frame) for frame in frames]
-    if edge.kind == "spline" and stations[0] == stations[-1]:
+    single_line = len(edges) == 1 and edges[0].kind == "line"
+    if not single_line and len(stations) > 2 and stations[0] == stations[-1]:
         # A periodic path: parallel transport around the closed curve must
         # return to its first frame (zero holonomy, e.g. a planar rim);
         # then the last section IS the first (exact seam identity) and the
@@ -6179,6 +6293,8 @@ _TRUCK_NAMES = [
     "Rectangle",
     "Helix",
     "FilletPolyline",
+    "ThreePointArc",
+    "CenterArc",
     "make_hull",
 ]
 
