@@ -23,7 +23,7 @@
 use serde_json::Value;
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 
-use crate::bd_bridge::{FilletNode, PartSpec, TreeNode};
+use crate::bd_bridge::{FilletNode, PartSpec, SolidSpec, TreeNode};
 use crate::facade::ModeValue;
 
 use super::{Affine3, AuthoredEdgeRef, Csg, NodeId, NotBuilt, Placement, Recipe};
@@ -94,6 +94,9 @@ fn norm_node(tree: &TreeNode) -> Result<Norm, NotBuilt> {
                 | TreeNode::Fillet { .. }
                 | TreeNode::SkipMarker { .. } => return Err(not_built()),
             };
+            if let Some(flat) = box_edge_fillet_flat(base, fillet)? {
+                return Ok(Norm::Flat(flat));
+            }
             Ok(Norm::Flat(leaf_flat(base, Some(fillet))?))
         }
         TreeNode::Boolean { boolean, placement } => {
@@ -203,6 +206,118 @@ fn leaf_flat(part: &PartSpec, fillet: Option<&FilletNode>) -> Result<Flat, NotBu
         leaves: vec![leaf],
         f: BoolFn::new(Expr::Var(0)),
     })
+}
+
+/// A box fillet as exact CSG over existing leaves: the box minus, for each
+/// selected edge, the prism of its 2-D corner region (the corner square of
+/// side `r` minus the quarter disk tangent to both faces), extruded along the
+/// edge between the two end faces. A constant-radius rolling-ball fillet of a
+/// right-angled convex edge removes exactly that region. Applies when every
+/// selector is an edge of the box, no two selected edges share a vertex (a
+/// shared vertex needs a corner blend), and `0 < r` is less than half of
+/// every box dimension perpendicular to a selected edge (no two strips on a
+/// face meet). Otherwise `None`: the recorded `Filleted` leaf stands.
+fn box_edge_fillet_flat(part: &PartSpec, fillet: &FilletNode) -> Result<Option<Flat>, NotBuilt> {
+    let SolidSpec::Box {
+        length,
+        width,
+        height,
+    } = &part.solid
+    else {
+        return Ok(None);
+    };
+    let half = [0.5 * length, 0.5 * width, 0.5 * height];
+    let r = fillet.radius;
+    if !(r > 0.0) || !r.is_finite() || fillet.edges.is_empty() {
+        return Ok(None);
+    }
+    let corner = |p: [f64; 3]| (0..3).all(|i| p[i] == half[i] || p[i] == -half[i]);
+    let mut prisms = Vec::with_capacity(fillet.edges.len());
+    let mut used: Vec<[f64; 3]> = Vec::new();
+    for edge in &fillet.edges {
+        let (a, b) = (edge.a, edge.b);
+        if !corner(a) || !corner(b) {
+            return Ok(None);
+        }
+        let differs: Vec<usize> = (0..3).filter(|&i| a[i] != b[i]).collect();
+        let [axis] = differs.as_slice() else {
+            return Ok(None);
+        };
+        let axis = *axis;
+        if used.iter().any(|v| *v == a || *v == b) {
+            return Ok(None);
+        }
+        used.push(a);
+        used.push(b);
+        // Start at the end with the lower coordinate so the edge runs +axis.
+        let start = if a[axis] < b[axis] { a } else { b };
+        let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);
+        if !(2.0 * r < 2.0 * half[i]) || !(2.0 * r < 2.0 * half[j]) {
+            return Ok(None);
+        }
+        // Inward directions along the two other axes; (i, j) is cyclic after
+        // `axis`, so s1 x s2 = +axis when both point the same way as e_i, e_j
+        // and the order swaps otherwise.
+        let mut s1 = [0.0; 3];
+        s1[i] = -start[i].signum();
+        let mut s2 = [0.0; 3];
+        s2[j] = -start[j].signum();
+        let cross = |u: [f64; 3], v: [f64; 3]| {
+            [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ]
+        };
+        if cross(s1, s2)[axis] < 0.0 {
+            std::mem::swap(&mut s1, &mut s2);
+        }
+        let at = |u: f64, v: f64| {
+            [
+                start[0] + u * s1[0] + v * s2[0],
+                start[1] + u * s1[1] + v * s2[1],
+                start[2] + u * s1[2] + v * s2[2],
+            ]
+        };
+        let (p0, p1, p2, center) = (at(0.0, 0.0), at(r, 0.0), at(0.0, r), at(r, r));
+        let profile = vec![
+            crate::bd_bridge::ProfileEdge::Line { a: p0, b: p1 },
+            crate::bd_bridge::ProfileEdge::Arc {
+                center,
+                radius: r,
+                normal: cross(s2, s1),
+                x_dir: [-s2[0], -s2[1], -s2[2]],
+                start_angle: 0.0,
+                end_angle: 90.0,
+            },
+            crate::bd_bridge::ProfileEdge::Line { a: p2, b: p0 },
+        ];
+        prisms.push(SolidSpec::Prism {
+            profile,
+            amount: 2.0 * half[axis],
+            both: false,
+        });
+    }
+    let place = placement_of_part(part)?;
+    let mut leaves = vec![Csg::Leaf {
+        id: NodeId::from_digest([0u8; 32]),
+        recipe: Recipe::Solid(part.solid.clone()),
+        place,
+    }];
+    let mut removed = Vec::with_capacity(prisms.len());
+    for (k, prism) in prisms.into_iter().enumerate() {
+        leaves.push(Csg::Leaf {
+            id: NodeId::from_digest([0u8; 32]),
+            recipe: Recipe::Solid(prism),
+            place,
+        });
+        removed.push(Expr::Var(k as u32 + 1));
+    }
+    let expr = Expr::And(vec![Expr::Var(0), Expr::Not(Box::new(Expr::Or(removed)))]);
+    Ok(Some(Flat {
+        leaves,
+        f: BoolFn::new(expr),
+    }))
 }
 
 /// The leaf recipe: the recorded `SolidSpec`, or a `Filleted` base for a fillet
