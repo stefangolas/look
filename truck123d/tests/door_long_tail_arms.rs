@@ -167,18 +167,32 @@ print("ok")
 }
 
 #[test]
-fn extrude_taper_refuses_and_zero_taper_records() {
+fn tapered_extrude_is_the_exact_frustum() {
+    // A tapered square is the frustum h/3 (A1 + A2 + sqrt(A1 A2)), a tapered
+    // circle the cone frustum, both exact on the facts path; a taper that
+    // collapses the profile refuses; taper=0 is the plain prism.
     let out = run_door(
         r#"
-f = bd.make_face(bd.Polyline((0,0),(4,0),(4,3),(0,3), close=True))
-print(refuses(lambda: bd.extrude(f, 2.0, taper=5)))
-p = bd.extrude(f, 2.0, taper=0)
-print(p._node()["part"]["solid"]["kind"])
+door._REALIZE = False
+f = bd.make_face(bd.Polyline((0,0),(10,0),(10,10),(0,10), close=True))
+p = bd.extrude(f, 5.0, taper=10)
+assert p._node()["part"]["solid"]["kind"] == "loft"
+d = 5*math.tan(math.radians(10)); a1 = 100.0; a2 = (10 - 2*d)**2
+v = json.loads(truck123d.bd_facts(json.dumps(door._kernel_node(p._node()))))["volume"]
+want = 5/3*(a1 + a2 + math.sqrt(a1*a2))
+assert abs(v - want) <= 1e-9 * want, (v, want)
+c = bd.extrude(bd.make_face(bd.Circle(4)), 6.0, taper=5)
+R, r = 4.0, 4.0 - 6*math.tan(math.radians(5))
+v = json.loads(truck123d.bd_facts(json.dumps(door._kernel_node(c._node()))))["volume"]
+want = math.pi*6/3*(R*R + R*r + r*r)
+assert abs(v - want) <= 1e-9 * want, (v, want)
+assert bd.extrude(f, 2.0, taper=0)._node()["part"]["solid"]["kind"] == "prism"
+print(refuses(lambda: bd.extrude(bd.make_face(bd.Polyline((0,0),(6,0),(0,6), close=True)), 10, taper=30)))
+print(refuses(lambda: bd.extrude(f, 2.0, taper=5, both=True)))
 "#,
     );
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines[0], "Refused", "a nonzero taper must refuse typed");
-    assert_ne!(lines[1], "None");
+    assert_eq!(lines, ["Refused", "Refused"]);
 }
 
 #[test]

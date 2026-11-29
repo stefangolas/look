@@ -6007,8 +6007,6 @@ def _extrude_options(shape, amount, options):
         if option in ("dir", "clean"):
             continue
         if option == "taper":
-            if _num(options["taper"]) != 0.0:
-                _extrude_option_refusal("taper")
             continue
         if options[option] is not None:
             _extrude_option_refusal(option)
@@ -6026,6 +6024,71 @@ def _extrude_options(shape, amount, options):
         return -_num(amount)
     _extrude_option_refusal("dir")
     return amount
+
+
+def _tapered_extrude(shape, amount, taper, both):
+    """build123d ``extrude(face, amount, taper=deg)``: the profile shrinks
+    (positive taper) by ``amount * tan(taper)`` at the far end. Recorded as
+    the ruled loft of the profile and its inward offset in the far plane:
+    each offset vertex is ``p + d (m1 + m2) / (1 + m1 . m2)`` with ``m`` the
+    inward edge normals, so every side is the exact planar trapezoid between
+    an edge and its parallel offset; a circle tapers to the exact cone.
+    ``both``, region booleans, holes, non-line edges, an offset that reverses
+    an edge or empties the profile refuse typed."""
+    def refuse(reason):
+        _refuse(
+            "a tapered extrude that is not a kernel-engine row: " + reason,
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="extrude",
+            carrier="tapered_prism",
+            phase="authoring",
+        )
+    if both:
+        refuse("both=True")
+    if not isinstance(shape, Face) or isinstance(shape, _PrismBoolean):
+        refuse("only a single planar face")
+    contours = getattr(shape, "contours", [shape.edges])
+    normal = getattr(shape, "_normal", None)
+    if len(contours) != 1 or normal is None:
+        refuse("a face with holes or no recorded plane")
+    n = _vnormalize(tuple(normal))
+    ring = _oriented_ring(list(contours[0]), normal)
+    d = amount * math.tan(math.radians(taper))
+    shift = _vscaled(n, amount)
+    if len(ring) == 1 and ring[0].kind == "circle":
+        c = ring[0]
+        top_r = c.radius - d
+        if not top_r > 0.0:
+            refuse("the taper empties the circle")
+        center = c.center.to_tuple()
+        circle = lambda ctr, r: {"kind": "circle", "center": list(ctr), "radius": r, "normal": list(n)}
+        return _loft_row([[circle(center, c.radius)], [circle(_vadd(center, shift), top_r)]], False)
+    if any(edge.kind != "line" for edge in ring) or len(ring) < 3:
+        refuse("a profile edge other than a line")
+    pts = [edge.p0.to_tuple() for edge in ring]
+    m = len(pts)
+    inward = []
+    for i in range(m):
+        e = _vnormalize(_vsub(pts[(i + 1) % m], pts[i]))
+        inward.append(_vcross(n, e))
+    top = []
+    for i in range(m):
+        m1, m2 = inward[i - 1], inward[i]
+        denom = 1.0 + _vdot(m1, m2)
+        if not denom > 1.0e-12:
+            refuse("a profile corner that folds back")
+        q = _vadd(pts[i], _vscaled(_vadd(m1, m2), d / denom))
+        top.append(_vadd(q, shift))
+    for i in range(m):
+        before = _vsub(pts[(i + 1) % m], pts[i])
+        after = _vsub(top[(i + 1) % m], top[i])
+        if not _vdot(before, after) > 0.0:
+            refuse("the taper reverses or collapses an edge")
+    section = lambda ring_pts: [
+        {"kind": "line", "a": list(ring_pts[i]), "b": list(ring_pts[(i + 1) % m])}
+        for i in range(m)
+    ]
+    return _loft_row([section(pts), section(top)], False)
 
 
 def extrude(shape, amount, both=False, mode=None, **kwargs):
@@ -6046,6 +6109,9 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
     ``taper`` and ``until``/``target`` refuse typed. ``clean`` is a no-op.
     """
     amount = _extrude_options(shape, amount, kwargs)
+    taper = _num(kwargs.get("taper", 0.0) or 0.0)
+    if taper != 0.0:
+        return _tapered_extrude(shape, _num(amount), taper, both)
     if isinstance(shape, _PrismBoolean):
         # The planar-region prism row: the swept length is supplied here, the
         # first arm that knows it. The recorded BooleanOp is dispatched at
