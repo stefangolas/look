@@ -1,6 +1,6 @@
 # Step 3 plan: selection and analytic boundary rewriting
 
-**Status:** proposal, 2026-11-29. Not started. Revision 3 adds the reuse audit (§13). Revision 2: the owner's
+**Status:** proposal, 2026-11-29. Not started. Revision 4 adds §14 (what f14d changed: tangent contact first in P0) and what is already built (§14.2). Revision 3 adds the reuse audit (§13). Revision 2: the owner's
 notes (2026-11-29) replace revision 1; §12 lists what was added to them and
 what they corrected. Governing model: `SHARED_IDENTITY_MODEL.md`; authority
 plan: `INCIDENCE_AUTHORITY_PLAN.md`.
@@ -166,7 +166,7 @@ topology preservation, interference) and must respect D9 when revisited.
 
 | Phase | Work |
 |---|---|
-| P0 | Verify and complete P2-P5; the persistent result-level table (§13.1); render from realize; rewritten results as operands |
+| P0 | In this order: contact typing with tangent contacts (§14.1); grazing-intersection tracing (§14.1); a realized-facts entry (§14.1); verify and complete P2-P5; the persistent result-level table (§13.1); render from realize; rewritten results as operands |
 | P1 | Selection and measurement as read-only authority queries |
 | P2 | Atomic local boundary replacement on one convex straight-edge fillet |
 | P3 | Planar fillets and chamfers, convex and concave, with terminal trims |
@@ -289,4 +289,60 @@ third of that, offset by 1-2k lines deleted in P0a.
   selection or rewrite can be built on the authority without it.
 - Render from realize is new work, not a configuration of existing code.
 - P0b (manifest) was not audited; its range is the widest that remains.
+
+## 14. What f14d changed (2026-11-29)
+
+### 14.1 Findings and plan changes
+
+f14d airframe refuses at R3: the fuselage skin's bands are excluded because
+their traces with the inlet and cockpit cutters stop at the step floor while
+on the curve (eta ~1e-9). The contact class (coincident patch, tangent curve,
+or grazing transversal) is being measured; it is the same failure the
+exact blends of this step create by construction:
+
+1. **Tangent contact first in P0.** A fillet is tangent to both supports
+   along its contact curves. Today's door cutters are chorded and meet the
+   faces at a small angle, which is why they survive later booleans. Exact
+   blends introduce exact tangencies; the first boolean that reaches a
+   rewritten result (P0e) meets the failure airframe shows. P0 therefore
+   starts with contact typing in the incidence table: tangent contacts
+   decided explicitly (a tangency solve: the surface equations plus
+   `n1 x n2 = 0`, graded), membership not flipping across them
+   (`SHARED_IDENTITY_MODEL.md` §5). Known-answer test: fillet a box edge,
+   then cut through the fillet with a plane; the volume against the closed
+   form. Until contact typing lands, exact blends do not enter later
+   booleans (the chorded cutters stay the default there).
+2. **Grazing-intersection tracing.** A corrector conditioned on the contact
+   angle, or certified walking (the Krawczyk step of incidence P6), so
+   transversal intersections at small angles trace instead of stalling.
+   Needed by any boolean that later cuts a blend shallowly and by the
+   deferred curved-support blends; it becomes a named P0 item, not P6
+   performance.
+3. **A realized-facts entry.** f14d empennage constructs but its volume
+   cannot be compared with OCC (5.48154e9, 184 solids): `bd_realize` returns
+   a witness only and the legacy facts path refuses the tree. §10's OCC
+   acceptance needs volume, area and bbox of a realized result through pyo3
+   (part of P0d).
+4. **Local rewrites, measured support.** The f14d author records that each
+   boolean tool forces a full classification of the 4,900-control-point skin
+   (44 cutters ran over seven hours). §4's local rewrite (no boolean to
+   rediscover authored contacts) is the design that avoids that cost.
+
+### 14.2 Already built (2026-11-29)
+
+| Step 3 need | Built | Where |
+|---|---|---|
+| Vertex cells (miters, rolling-ball corners) authored into one topology under construction keys, against closed forms and OCC | Step 2 composite cutters | door `_fillet_composites`; P5 ports it |
+| Exact torus net (rim blends, P4) | `torus_band_net`: any section revolved by any angle | `realize/leaf/tube.rs` |
+| A face side that is not a vertex pair: the rolling-ball sphere patch's pole, like the cone apex | `RationalNet` pole (`from_parts_with_pole`, `trim_uv`, `side_start_uv`, `reversed_loop`) | `boolean/nary.rs` |
+| One decider for face sides, read by consumers (the P0a migration's shape) | `face_trim`, the tracer's side queries; `authored_loop_uv` declines pole faces | `float_cover/trim_domain.rs`, `float_trace.rs`, `float_cover/surface.rs`; remaining passes are the work list |
+| Exact curve splitting at a parameter (contact points, sub-spans) | `CurveNet::eval`, `CurveNet::subspan` (rational de Casteljau) | `realize/leaf/loft.rs` |
+| Robust recorded sections | ring chaining on exact coincidence (`f86d7bb2`); line-chord nets (`0de0da5d`) | door, `realize/leaf/loft_nets.rs` |
+| Real-row harness and diagnostics | upstream row harness; `diag_uncarried_spline_faces`; `LOOK_MISSING_SEGMENT_TRACE` | scratchpad harness, `step2_composite_cutters` |
+
+Effect on §13.2: P0 gains contact typing, grazing tracing and the facts
+entry (estimate pending the airframe classification); part of P4 and P5 is
+already written. The order changes more than the total: contact typing
+comes before the result-level table, because without it every exact blend
+fails the next boolean the way airframe does.
 
