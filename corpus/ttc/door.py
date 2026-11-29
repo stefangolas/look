@@ -3066,15 +3066,62 @@ class _EdgeRef:
     name its depth-1 base (the corpus's ``safe_fillet`` iterates a plain list,
     so the owner cannot ride the selection object)."""
 
-    __slots__ = ("_base", "a", "b")
+    __slots__ = ("_base", "a", "b", "_kind", "_data")
 
-    def __init__(self, base, a, b):
+    def __init__(self, base, a, b, kind="line", data=None):
         self._base = base
         self.a = [float(c) for c in a]
         self.b = [float(c) for c in b]
+        self._kind = kind
+        self._data = data
 
     def _selector(self):
         return {"a": list(self.a), "b": list(self.b)}
+
+    def _world(self, p):
+        frame = _placed_frame(self._base)
+        return tuple(p) if frame is None else _fw(frame, p)
+
+    def _world_direction(self):
+        if self._kind != "line":
+            return None
+        return _vnormalize(_vsub(self._world(self.b), self._world(self.a)))
+
+    def center(self, *args, **kwargs):
+        """The edge's world centre (a rim's centre for a circle)."""
+        if self._kind == "circle":
+            return Vector(*self._world(self._data["center"]))
+        mid = tuple(0.5 * (self.a[i] + self.b[i]) for i in range(3))
+        return Vector(*self._world(mid))
+
+    @property
+    def length(self):
+        if self._kind == "circle":
+            return 2.0 * math.pi * float(self._data["radius"])
+        return _vlen(_vsub(self.b, self.a))
+
+    @property
+    def radius(self):
+        return float(self._data["radius"]) if self._kind == "circle" else None
+
+    @property
+    def geom_type(self):
+        return GeomType.CIRCLE if self._kind == "circle" else GeomType.LINE
+
+    def start_point(self):
+        return Vector(*self._world(self.a))
+
+    def end_point(self):
+        return Vector(*self._world(self.b))
+
+    def position_at(self, t):
+        if self._kind == "circle":
+            _refuse("a position on a rim edge is not a kernel-engine row")
+        t = _num(t)
+        return Vector(*self._world(tuple(self.a[i] + t * (self.b[i] - self.a[i]) for i in range(3))))
+
+    def edges(self):
+        return _EdgeSelection(self._base, [self])
 
     def axis(self):
         """The coordinate axis this edge runs along, or ``None``."""
@@ -3104,6 +3151,17 @@ class _EdgeSelection:
         return len(self._edges)
 
     def filter_by(self, axis):
+        if axis in (GeomType.LINE, GeomType.CIRCLE):
+            kind = "circle" if axis == GeomType.CIRCLE else "line"
+            return _EdgeSelection(self._owner, [e for e in self._edges if e._kind == kind])
+        if isinstance(axis, Axis):
+            d = _axis_direction(axis)
+            keep = []
+            for e in self._edges:
+                w = e._world_direction()
+                if w is not None and abs(abs(_vdot(w, d)) - 1.0) <= 1.0e-9:
+                    keep.append(e)
+            return _EdgeSelection(self._owner, keep)
         name = axis if isinstance(axis, str) else getattr(axis, "name", None)
         return _EdgeSelection(self._owner, [e for e in self._edges if e.axis() == name])
 
@@ -3112,6 +3170,57 @@ class _EdgeSelection:
 
     def last(self):
         return _EdgeSelection(self._owner, self._edges[-1:])
+
+    def _key(self, axis):
+        d = _axis_direction(axis)
+        return lambda e: _vdot(e.center().to_tuple(), d)
+
+    def sort_by(self, axis=None, reverse=False):
+        if axis is None:
+            axis = Axis.Z
+        return _EdgeSelection(self._owner, sorted(self._edges, key=self._key(axis), reverse=reverse))
+
+    def group_by(self, axis=None, tol_digits=6):
+        if axis is None:
+            axis = Axis.Z
+        key = self._key(axis)
+        groups = {}
+        order = []
+        for e in sorted(self._edges, key=key):
+            k = round(key(e), tol_digits)
+            if k not in groups:
+                groups[k] = []
+                order.append(k)
+            groups[k].append(e)
+        return [_EdgeSelection(self._owner, groups[k]) for k in order]
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return _EdgeSelection(self._owner, self._edges[index])
+        return self._edges[index]
+
+    def __add__(self, other):
+        return _EdgeSelection(self._owner, self._edges + list(other))
+
+    def __gt__(self, axis):
+        ordered = self.sort_by(axis)
+        if not ordered._edges:
+            _refuse("an extreme of an empty edge selection is not a kernel-engine row")
+        return ordered._edges[-1]
+
+    def __lt__(self, axis):
+        ordered = self.sort_by(axis)
+        if not ordered._edges:
+            _refuse("an extreme of an empty edge selection is not a kernel-engine row")
+        return ordered._edges[0]
+
+    def __rshift__(self, axis):
+        groups = self.group_by(axis)
+        return groups[-1] if groups else _EdgeSelection(self._owner, [])
+
+    def __lshift__(self, axis):
+        groups = self.group_by(axis)
+        return groups[0] if groups else _EdgeSelection(self._owner, [])
 
 
 class _FaceRef:
@@ -3450,6 +3559,11 @@ def _recorded_edges(shape):
     selection is empty there and the corpus's ``safe_fillet`` ladder returns
     the shape unchanged."""
     solid = getattr(shape, "_solid", None)
+    if isinstance(solid, dict) and not os.environ.get("LOOK_NO_CUTTER_BLENDS"):
+        if solid.get("kind") == "prism" and type(shape) is _Part:
+            return _prism_edge_refs(shape, solid)
+        if solid.get("kind") == "cylinder":
+            return _cylinder_edge_refs(shape, solid)
     if not isinstance(solid, dict) or solid.get("kind") != "box":
         return []
     length = float(solid.get("length", 0.0))
@@ -6458,6 +6572,14 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
             lines.append(record)
             profile.append(record)
         elif edge.kind == "spline":
+            if edge.options.get("tangents") is not None:
+                _refuse(
+                    "a profile spline with end tangents in a trimmed extrude is not a kernel-engine row",
+                    code="E_UNSUPPORTED_ENVELOPE",
+                    verb="extrude",
+                    carrier="trim_prism",
+                    phase="authoring",
+                )
             spline_points.extend(point.to_tuple() for point in edge.points)
         elif edge.kind in ("circle", "ellipse", "arc"):
             # The exact analytic profile carriers (circle/ellipse/arc) record
@@ -6567,6 +6689,10 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     transition_name = str(getattr(transition, "name", transition)).upper()
     if transition_name == "RIGHT" and _sharp_line_path(path):
         return _mitered_polyline_sweep(loop, path.edges)
+    if not closed:
+        pieces = _arc_piece_sweep(loop, path)
+        if pieces is not None:
+            return pieces
     stations, directions, edges = _path_stations(path)
     reference = _section_reference(loop, _vnormalize(directions[0]))
     frames = _transport_frames(stations, directions, reference)
@@ -6759,6 +6885,8 @@ def fillet(edges, radius, **kwargs):
         return _SkipMarker("fillet")
     if isinstance(edges, _VertexSelection) and edges._face is not None:
         return _fillet_face_vertices(edges._face, list(edges), radius)
+    if isinstance(edges, _EdgeRef):
+        edges = [edges]
     edge_list = list(edges)
     if edge_list and hasattr(edge_list[0], "_base"):
         base = edge_list[0]._base
@@ -6766,6 +6894,9 @@ def fillet(edges, radius, **kwargs):
         base = getattr(edges, "_owner", None)
     if not isinstance(base, _Shape):
         _refuse("a fillet edge selection outside the recorded base carrier is not a kernel-engine row")
+    lowered = _blend_by_cutters(base, edge_list, "fillet", _num(radius))
+    if lowered is not None:
+        return lowered
     recorded = [edge._selector() for edge in edge_list]
     node = {
         "fillet": {
@@ -6785,8 +6916,33 @@ def fillet(edges, radius, **kwargs):
     return _FilletResult(node)
 
 
-def chamfer(edges, length, **kwargs):
-    _refuse("chamfer is not a kernel-engine row")
+def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
+    """build123d ``chamfer(edges, length)``: an equal-distance chamfer of box,
+    line-loop prism and cylinder-rim edges, lowered to the base minus one
+    exact cutter per edge (see ``_blend_by_cutters``). An unequal second
+    length, an angle or a reference face refuses typed (the face each
+    length belongs to is not recorded); other bases refuse typed."""
+    _trace_op("chamfer", (edges,))
+    if _dry_trace_active():
+        return _SkipMarker("chamfer")
+    if kwargs:
+        _blend_refuse("chamfer", sorted(kwargs)[0])
+    if angle is not None or reference is not None:
+        _blend_refuse("chamfer", "an angle or reference chamfer")
+    d1 = _num(length)
+    if length2 is not None and _num(length2) != d1:
+        _blend_refuse("chamfer", "unequal chamfer lengths")
+    if isinstance(edges, _EdgeRef):
+        edges = [edges]
+    edge_list = list(edges)
+    if edge_list and hasattr(edge_list[0], "_base"):
+        base = edge_list[0]._base
+    else:
+        base = getattr(edges, "_owner", None)
+    out = _blend_by_cutters(base, edge_list, "chamfer", d1, force=True) if isinstance(base, _Shape) else None
+    if out is None:
+        _refuse("chamfer is not a kernel-engine row")
+    return out
 
 
 def _reflect_point(axis, point):
@@ -7146,6 +7302,1087 @@ class Solid:
         if plane is not None and isinstance(plane, Plane):
             return plane * Sphere(radius)
         return Sphere(radius)
+
+
+# ---------------------------------------------------------------------------
+# Long-tail authoring: edge vocabulary on prisms and cylinders, fillet and
+# chamfer by exact cutters, planar split, slots, Bezier edges, and sweeps
+# built from exact pieces (lines, arcs, and biarc chains for splines).
+# ---------------------------------------------------------------------------
+
+
+class GeomType:
+    """build123d ``GeomType``: the curve and surface kinds a selector names."""
+
+    LINE = "LINE"
+    CIRCLE = "CIRCLE"
+    ELLIPSE = "ELLIPSE"
+    BSPLINE = "BSPLINE"
+    BEZIER = "BEZIER"
+    PLANE = "PLANE"
+    CYLINDER = "CYLINDER"
+    CONE = "CONE"
+    SPHERE = "SPHERE"
+    TORUS = "TORUS"
+
+
+class Keep:
+    """build123d ``Keep``: which side of a split survives."""
+
+    TOP = "TOP"
+    BOTTOM = "BOTTOM"
+    BOTH = "BOTH"
+    INSIDE = "INSIDE"
+    OUTSIDE = "OUTSIDE"
+    ALL = "ALL"
+
+
+def _placed_frame(part):
+    """The placement of a part as ``(origin, x, y, z)`` tuples, or ``None``
+    for a mirrored or scaled row (whose edges this vocabulary does not
+    place)."""
+    if not isinstance(part, _Part) or part._mirror is not None or part._scale is not None:
+        return None
+    origin = (float(part._x), float(part._y), float(part._z))
+    if part._rot is None:
+        x, y, z = _rotz_columns(math.radians(part._rz))
+    else:
+        x, y, z = (tuple(_point3(column)) for column in part._rot)
+    return (origin, tuple(x), tuple(y), tuple(z))
+
+
+def _fw(frame, p):
+    """A local point mapped through a placement frame."""
+    o, x, y, z = frame
+    return tuple(o[i] + p[0] * x[i] + p[1] * y[i] + p[2] * z[i] for i in range(3))
+
+
+def _fwd(frame, d):
+    """A local direction mapped through a placement frame."""
+    _o, x, y, z = frame
+    return tuple(d[0] * x[i] + d[1] * y[i] + d[2] * z[i] for i in range(3))
+
+
+def _cyl_axis_local(axis, v):
+    """A cylinder's canonical z-axis coordinates turned onto its recorded axis
+    (the same turn ``Cylinder(rotation=...)`` records)."""
+    x, y, z = v
+    if axis == "y":
+        return (x, -z, y)
+    if axis == "x":
+        return (z, y, -x)
+    return (x, y, z)
+
+
+def _newell(points):
+    n = [0.0, 0.0, 0.0]
+    m = len(points)
+    for i in range(m):
+        a = points[i]
+        b = points[(i + 1) % m]
+        n[0] += (a[1] - b[1]) * (a[2] + b[2])
+        n[1] += (a[2] - b[2]) * (a[0] + b[0])
+        n[2] += (a[0] - b[0]) * (a[1] + b[1])
+    return tuple(n)
+
+
+def _prism_geometry(solid):
+    """The ring, unit extrusion normal and slab offsets of a line-loop prism
+    row, or ``None`` for any other prism (arcs, splines, holes)."""
+    profile = solid.get("profile")
+    if not isinstance(profile, list) or len(profile) < 3:
+        return None
+    if any(not isinstance(row, dict) or row.get("kind") != "line" for row in profile):
+        return None
+    ring = [tuple(float(c) for c in row["a"]) for row in profile]
+    for i, row in enumerate(profile):
+        if tuple(float(c) for c in row["b"]) != ring[(i + 1) % len(ring)]:
+            return None
+    n = _vnormalize(_newell(ring))
+    if _vlen(n) == 0.0:
+        return None
+    amount = float(solid.get("amount", 0.0))
+    if solid.get("both"):
+        off0, off1 = -abs(amount), abs(amount)
+    elif amount > 0.0:
+        off0, off1 = 0.0, amount
+    else:
+        off0, off1 = amount, 0.0
+    return ring, n, off0, off1
+
+
+def _prism_edge_refs(shape, solid):
+    geometry = _prism_geometry(solid)
+    if geometry is None:
+        return []
+    ring, n, off0, off1 = geometry
+    m = len(ring)
+    bottom = [_vadd(p, _vscaled(n, off0)) for p in ring]
+    top = [_vadd(p, _vscaled(n, off1)) for p in ring]
+    edges = []
+    for i in range(m):
+        j = (i + 1) % m
+        edges.append(_EdgeRef(shape, bottom[i], bottom[j], data={"role": "bottom", "i": i}))
+    for i in range(m):
+        j = (i + 1) % m
+        edges.append(_EdgeRef(shape, top[i], top[j], data={"role": "top", "i": i}))
+    for i in range(m):
+        edges.append(_EdgeRef(shape, bottom[i], top[i], data={"role": "vertical", "i": i}))
+    return edges
+
+
+def _cylinder_edge_refs(shape, solid):
+    radius = float(solid.get("radius", 0.0))
+    height = float(solid.get("height", 0.0))
+    axis = solid.get("axis", "z")
+    edges = []
+    for sign in (-1.0, 1.0):
+        z = 0.5 * height * sign
+        center = _cyl_axis_local(axis, (0.0, 0.0, z))
+        point = _cyl_axis_local(axis, (radius, 0.0, z))
+        edges.append(
+            _EdgeRef(
+                shape,
+                point,
+                point,
+                kind="circle",
+                data={"center": center, "radius": radius, "sign": sign},
+            )
+        )
+    return edges
+
+
+def _shape_fillet(self, radius, edge_list):
+    """build123d ``Shape.fillet(radius, edge_list)``."""
+    return fillet(edge_list, radius)
+
+
+def _shape_chamfer(self, length, length2, edge_list, angle=None, reference=None):
+    """build123d ``Shape.chamfer(length, length2, edge_list)``."""
+    return chamfer(edge_list, length, length2, angle=angle, reference=reference)
+
+
+def _shape_split(self, tool, keep=Keep.TOP):
+    """build123d ``Shape.split(plane, keep)``."""
+    return split(self, bisect_by=tool, keep=keep)
+
+
+_Shape.fillet = _shape_fillet
+_Shape.chamfer = _shape_chamfer
+_Shape.split = _shape_split
+
+
+def _blend_refuse(verb, reason):
+    _refuse(
+        "a " + verb + " that is not a kernel-engine row: " + reason,
+        code="E_UNSUPPORTED_ENVELOPE",
+        verb=verb,
+        carrier="edge_blend",
+        phase="authoring",
+    )
+
+
+def _interior_angle(prev, cur, nxt, n):
+    """The interior angle of a ring vertex (counter-clockwise about ``n``)
+    and whether it is convex."""
+    a = _vnormalize(_vsub(prev, cur))
+    b = _vnormalize(_vsub(nxt, cur))
+    cosang = max(-1.0, min(1.0, _vdot(a, b)))
+    angle = math.acos(cosang)
+    turn = _vdot(_vcross(_vsub(cur, prev), _vsub(nxt, cur)), n)
+    return angle, turn > 0.0
+
+
+def _end_extension(width, theta):
+    """How far the blend zone of an edge reaches past a convex end vertex
+    whose interior angle in the adjacent cap is ``theta``: a zone of width
+    ``width`` against the edge meets the next side only past the vertex when
+    the angle is obtuse."""
+    if theta <= 0.5 * math.pi + 1.0e-12:
+        return 0.0
+    return width / math.tan(math.pi - theta)
+
+
+def _planar_edge_specs(base, solid, edge_list, verb, size):
+    """Per selected edge of a box or line-loop prism: the local start point,
+    unit direction, length, the two unit inward face directions and the end
+    extensions; plus the sizes each face allows."""
+    kind = solid.get("kind")
+    specs = []
+    if kind == "box":
+        half = (
+            0.5 * float(solid["length"]),
+            0.5 * float(solid["width"]),
+            0.5 * float(solid["height"]),
+        )
+        for edge in edge_list:
+            a, b = edge.a, edge.b
+            differs = [k for k in range(3) if a[k] != b[k]]
+            if len(differs) != 1:
+                _blend_refuse(verb, "an edge that is not a box edge")
+            k = differs[0]
+            i, j = (k + 1) % 3, (k + 2) % 3
+            s1 = [0.0, 0.0, 0.0]
+            s2 = [0.0, 0.0, 0.0]
+            s1[i] = -math.copysign(1.0, a[i])
+            s2[j] = -math.copysign(1.0, a[j])
+            start = a if a[k] < b[k] else b
+            end = b if a[k] < b[k] else a
+            specs.append({
+                "start": tuple(start),
+                "dir": _vnormalize(_vsub(end, start)),
+                "length": abs(b[k] - a[k]),
+                "s1": tuple(s1),
+                "s2": tuple(s2),
+                "limit1": half[i],
+                "limit2": half[j],
+                "ext0": 0.0,
+                "ext1": 0.0,
+            })
+        return specs
+    geometry = _prism_geometry(solid)
+    if geometry is None:
+        _blend_refuse(verb, "a prism whose profile is not one line loop")
+    ring, n, off0, off1 = geometry
+    m = len(ring)
+    height = off1 - off0
+    sides = [_vlen(_vsub(ring[(i + 1) % m], ring[i])) for i in range(m)]
+    angles = [
+        _interior_angle(ring[i - 1], ring[i], ring[(i + 1) % m], n) for i in range(m)
+    ]
+    for edge in edge_list:
+        data = edge._data or {}
+        role = data.get("role")
+        i = data.get("i")
+        if role is None or i is None:
+            _blend_refuse(verb, "an edge outside the prism's recorded edges")
+        if role in ("bottom", "top"):
+            j = (i + 1) % m
+            for v in (i, j):
+                if not angles[v][1]:
+                    _blend_refuse(verb, "an edge ending at a concave corner")
+            along = _vnormalize(_vsub(ring[j], ring[i]))
+            inward = _vnormalize(_vcross(n, along))
+            up = n if role == "bottom" else _vscaled(n, -1.0)
+            specs.append({
+                "start": tuple(edge.a),
+                "dir": along,
+                "length": sides[i],
+                "s1": inward,
+                "s2": tuple(up),
+                "limit1": 0.5 * min(sides),
+                "limit2": 0.5 * height,
+                "theta0": angles[i][0],
+                "theta1": angles[j][0],
+            })
+        else:
+            if not angles[i][1]:
+                _blend_refuse(verb, "a concave vertical edge (that blend adds material)")
+            prev = ring[i - 1]
+            nxt = ring[(i + 1) % m]
+            specs.append({
+                "start": tuple(edge.a),
+                "dir": tuple(n),
+                "length": height,
+                "s1": _vnormalize(_vsub(prev, ring[i])),
+                "s2": _vnormalize(_vsub(nxt, ring[i])),
+                "limit1": 0.5 * sides[i - 1],
+                "limit2": 0.5 * sides[i],
+                "ext0": 0.0,
+                "ext1": 0.0,
+            })
+    return specs
+
+
+def _cutter_profile(spec, verb, size):
+    """The local cross-section of the material a blend removes along one edge,
+    as an ordered ring of line/arc pieces in the plane through the cutter's
+    start point, plus the cutter's start point and length."""
+    s1, s2 = spec["s1"], spec["s2"]
+    cosphi = max(-1.0, min(1.0, _vdot(s1, s2)))
+    phi = math.acos(cosphi)
+    if not (1.0e-6 < phi < math.pi - 1.0e-6):
+        _blend_refuse(verb, "a flat or degenerate edge")
+    if verb == "fillet":
+        width = size / math.tan(0.5 * phi)
+    else:
+        width = size
+    if width > spec["limit1"] + 1.0e-12 or width > spec["limit2"] + 1.0e-12:
+        raise ValueError(verb + ": the size exceeds an adjacent face")
+    ext0 = spec.get("ext0")
+    ext1 = spec.get("ext1")
+    if ext0 is None:
+        ext0 = _end_extension(width, spec["theta0"])
+        ext1 = _end_extension(width, spec["theta1"])
+    e = spec["dir"]
+    p = _vsub(spec["start"], _vscaled(e, ext0))
+    length = spec["length"] + ext0 + ext1
+    t1 = _vadd(p, _vscaled(s1, width))
+    t2 = _vadd(p, _vscaled(s2, width))
+    if _vdot(_vcross(_vsub(t1, p), _vsub(t2, p)), e) < 0.0:
+        t1, t2 = t2, t1
+    pieces = [("line", p, t1)]
+    if verb == "fillet":
+        bis = _vnormalize(_vadd(s1, s2))
+        center = _vadd(p, _vscaled(bis, size / math.sin(0.5 * phi)))
+        pieces.append(("arc", t1, t2, center, size, math.pi - phi))
+    else:
+        pieces.append(("line", t1, t2))
+    pieces.append(("line", t2, p))
+    return pieces, length
+
+
+def _cutter_part(frame, pieces, length):
+    """One prism row (identity placement, world coordinates) over a cutter
+    cross-section mapped through the base's frame."""
+    profile = []
+    for piece in pieces:
+        if piece[0] == "line":
+            profile.append({
+                "kind": "line",
+                "a": list(_fw(frame, piece[1])),
+                "b": list(_fw(frame, piece[2])),
+            })
+        else:
+            _kind, start, end, center, radius, sweep_rad = piece
+            c = _fw(frame, center)
+            u = _fw(frame, start)
+            w = _fw(frame, end)
+            normal = _vnormalize(_vcross(_vsub(u, c), _vsub(w, c)))
+            profile.append({
+                "kind": "arc",
+                "center": list(c),
+                "radius": float(radius),
+                "normal": list(normal),
+                "x_dir": list(_vnormalize(_vsub(u, c))),
+                "start_angle": 0.0,
+                "end_angle": math.degrees(sweep_rad),
+            })
+    return _Part({"kind": "prism", "profile": profile, "amount": float(length), "both": False})
+
+
+def _rim_cutter(base, frame, edge, verb, size):
+    """The lathe ring a fillet or chamfer of one cylinder rim removes."""
+    solid = base._solid
+    radius = float(solid["radius"])
+    height = float(solid["height"])
+    if size >= radius or 2.0 * size > height + 1.0e-12:
+        raise ValueError(verb + ": the size exceeds the cylinder")
+    sign = edge._data["sign"]
+    zr = 0.5 * height * sign
+    za = zr - size * sign
+    rows = [{"kind": "line", "a": [radius, zr], "b": [radius, za]}]
+    if verb == "fillet":
+        rows.append({
+            "kind": "arc",
+            "center": [radius - size, za],
+            "radius": float(size),
+            "start_angle": 0.0,
+            "end_angle": 90.0 * sign,
+        })
+    else:
+        rows.append({"kind": "line", "a": [radius, za], "b": [radius - size, zr]})
+    rows.append({"kind": "line", "a": [radius - size, zr], "b": [radius, zr]})
+    axis = solid.get("axis", "z")
+    z_dir = _vnormalize(_fwd(frame, _cyl_axis_local(axis, (0.0, 0.0, 1.0))))
+    x_dir = _vnormalize(_fwd(frame, _cyl_axis_local(axis, (1.0, 0.0, 0.0))))
+    y_dir = _vcross(z_dir, x_dir)
+    part = _Part({"kind": "lathe", "profile": rows, "arc_deg": 360.0})
+    part._x, part._y, part._z = _fw(frame, (0.0, 0.0, 0.0))
+    part._rot = (x_dir, y_dir, z_dir)
+    part._rz = 0.0
+    return part
+
+
+def _blend_by_cutters(base, edge_list, verb, size, force=False):
+    """A fillet or chamfer of a box, a line-loop prism or a cylinder, lowered
+    to the base minus one exact cutter per selected edge: a prism over the
+    edge's cross-section (a triangle for a chamfer; for a fillet the region
+    between the edge and the tangent arc) or, for a cylinder rim, the lathe
+    of that region. On a convex corner where at most two selected edges meet
+    this is the intersection of the individually blended solids, OCC's
+    answer for a sharp third edge; three filleted edges at one corner need a
+    vertex blend and refuse typed, and so (for now) do two filleted edges
+    sharing a corner, whose curved cutters cross. ``None`` leaves the
+    request to the recorded fillet row (box sets that row already
+    answers)."""
+    if os.environ.get("LOOK_NO_CUTTER_BLENDS"):
+        return None
+    if not isinstance(base, _Part) or not edge_list:
+        return None
+    solid = base._solid if isinstance(base._solid, dict) else {}
+    kind = solid.get("kind")
+    if kind not in ("box", "prism", "cylinder"):
+        return None
+    if any(edge._base is not base for edge in edge_list):
+        _blend_refuse(verb, "edges selected from different solids")
+    if kind == "box" and not force:
+        endpoints = [tuple(p) for edge in edge_list for p in (edge.a, edge.b)]
+        if len(edge_list) == 12 or len(set(endpoints)) == len(endpoints):
+            return None
+    if not (size > 0.0 and math.isfinite(size)):
+        raise ValueError(verb + ": the size must be positive")
+    frame = _placed_frame(base)
+    if frame is None:
+        _blend_refuse(verb, "a mirrored or scaled base")
+    cutters = []
+    if kind == "cylinder":
+        for edge in edge_list:
+            if edge._kind != "circle":
+                _blend_refuse(verb, "an edge outside the cylinder's rims")
+            cutters.append(_rim_cutter(base, frame, edge, verb, size))
+    else:
+        if verb == "fillet":
+            corners = {}
+            for edge in edge_list:
+                for p in (edge.a, edge.b):
+                    key = tuple(round(c, 9) for c in p)
+                    corners[key] = corners.get(key, 0) + 1
+            if any(count >= 3 for count in corners.values()):
+                _blend_refuse(verb, "three filleted edges meeting at one corner (a vertex blend)")
+            if any(count == 2 for count in corners.values()):
+                # Two fillet cutters crossing at a corner meet along a
+                # cylinder-cylinder curve that realize does not assemble yet.
+                _blend_refuse(verb, "two filleted edges meeting at one corner")
+        for spec in _planar_edge_specs(base, solid, edge_list, verb, size):
+            pieces, length = _cutter_profile(spec, verb, size)
+            cutters.append(_cutter_part(frame, pieces, length))
+    out = base
+    for cutter in cutters:
+        out = out - cutter
+    out.label = getattr(base, "label", "")
+    out.color = getattr(base, "color", None)
+    return out
+
+
+def split(objects=None, bisect_by=None, keep=Keep.TOP, mode=None, **kwargs):
+    """build123d ``split(part, bisect_by=plane, keep=...)``: the part
+    intersected with the half-space on the kept side of the plane, recorded
+    as an intersection with a box whose face lies on the plane and which
+    contains the part's side (sized from the part's bounding box).
+    ``Keep.BOTH`` returns both halves as a compound; other keeps and
+    non-planar tools refuse typed."""
+    def refuse(reason):
+        _refuse(
+            "a split that is not a kernel-engine row: " + reason,
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="split",
+            carrier="split",
+            phase="authoring",
+        )
+    if kwargs:
+        refuse(sorted(kwargs)[0])
+    if bisect_by is None:
+        bisect_by = Plane.XZ
+    if not isinstance(objects, _Shape):
+        refuse("the object is not a recorded solid")
+    if not isinstance(bisect_by, _Frame):
+        refuse("the tool is not a plane")
+    keep_name = str(getattr(keep, "name", keep)).upper().split(".")[-1]
+    if keep_name not in ("TOP", "BOTTOM", "BOTH"):
+        refuse("keep=" + keep_name)
+    o = bisect_by.o
+    z = _vnormalize(_point3(bisect_by.z_dir))
+    x = _vnormalize(_point3(bisect_by.x_dir))
+    y = _vcross(z, x)
+    box = objects.bounding_box()
+    lo = _point3(box.min)
+    hi = _point3(box.max)
+    center = tuple(0.5 * (lo[i] + hi[i]) for i in range(3))
+    diag = _vlen(_vsub(hi, lo))
+    dist = _vdot(_vsub(center, o), z)
+    side = 4.0 * (diag + abs(dist)) + 1.0
+    foot = _vsub(center, _vscaled(z, dist))
+
+    def half(sign):
+        cube = _Part({"kind": "box", "length": side, "width": side, "height": side})
+        c = _vadd(foot, _vscaled(z, sign * 0.5 * side))
+        cube._x, cube._y, cube._z = c
+        cube._rot = (x, y, z)
+        cube._rz = 0.0
+        return cube
+
+    def kept(sign):
+        out = objects & half(sign)
+        out.label = getattr(objects, "label", "")
+        out.color = getattr(objects, "color", None)
+        return out
+
+    if keep_name == "TOP":
+        return kept(1.0)
+    if keep_name == "BOTTOM":
+        return kept(-1.0)
+    return Compound(children=[kept(1.0), kept(-1.0)], label=getattr(objects, "label", ""))
+
+
+def _slot_face(separation, height, rotation):
+    sep = _num(separation)
+    h = _num(height)
+    if not (math.isfinite(sep) and math.isfinite(h)) or h <= 0.0 or sep < 0.0:
+        _refuse("a slot outside the recorded exact vocabulary is not a kernel-engine row")
+    r = 0.5 * h
+    if sep == 0.0:
+        face = Circle(r)
+    else:
+        hs = 0.5 * sep
+        z = (0.0, 0.0, 1.0)
+        x = (1.0, 0.0, 0.0)
+        edges = [
+            Edge.make_line((-hs, -r, 0.0), (hs, -r, 0.0)),
+            Edge.make_arc((hs, 0.0, 0.0), r, z, x, -90.0, 90.0),
+            Edge.make_line((hs, r, 0.0), (-hs, r, 0.0)),
+            Edge.make_arc((-hs, 0.0, 0.0), r, z, x, 90.0, 270.0),
+        ]
+        face = Face(Wire(edges))
+    if _num(rotation) != 0.0:
+        return Rotation(0.0, 0.0, _num(rotation)) * face
+    return face
+
+
+def _slot_align(kwargs):
+    align = kwargs.pop("align", None)
+    kwargs.pop("mode", None)
+    if kwargs:
+        _refuse("a slot option is not a kernel-engine row: " + sorted(kwargs)[0])
+    if align is None:
+        return
+    values = (align,) if isinstance(align, str) else tuple(align)
+    if any(value not in (Align.CENTER, None) for value in values):
+        _refuse("a slot aligned off centre is not a kernel-engine row")
+
+
+def SlotCenterToCenter(center_separation, height, rotation=0.0, **kwargs):
+    """build123d ``SlotCenterToCenter``: two half-discs ``center_separation``
+    apart joined by straight sides, exact lines and arcs."""
+    _slot_align(dict(kwargs))
+    return _slot_face(center_separation, height, rotation)
+
+
+def SlotOverall(width, height, rotation=0.0, **kwargs):
+    """build123d ``SlotOverall``: a slot ``width`` long overall."""
+    _slot_align(dict(kwargs))
+    return _slot_face(_num(width) - _num(height), height, rotation)
+
+
+def SlotCenterPoint(center, point, height, rotation=0.0, **kwargs):
+    """build123d ``SlotCenterPoint``: a slot centred at ``center`` with one
+    arc centre at ``point``."""
+    _slot_align(dict(kwargs))
+    c = _point3(center)
+    p = _point3(point)
+    d = _vsub(p, c)
+    if abs(d[2]) > 0.0:
+        _refuse("a slot whose points leave its plane is not a kernel-engine row")
+    angle = math.degrees(math.atan2(d[1], d[0])) + _num(rotation)
+    face = _slot_face(2.0 * _vlen(d), height, angle)
+    if any(c):
+        return Pos(*c) * face
+    return face
+
+
+def SlotArc(*args, **kwargs):
+    _refuse(
+        "SlotArc is not a kernel-engine row",
+        code="E_UNSUPPORTED_ENVELOPE",
+        verb="SlotArc",
+        carrier="slot",
+        phase="authoring",
+    )
+
+
+def Bezier(*cntl_pnts, weights=None, mode=None, **kwargs):
+    """build123d ``Bezier(*points)``: a non-rational Bezier curve of degree at
+    most three, recorded exactly as the two-sample Hermite spline with the
+    Bezier's end derivatives (a cubic is fixed by its ends and end
+    derivatives; a quadratic is first raised to a cubic). Rational weights
+    and higher degrees refuse typed."""
+    if kwargs:
+        _refuse("a Bezier option is not a kernel-engine row: " + sorted(kwargs)[0])
+    if len(cntl_pnts) == 1 and isinstance(cntl_pnts[0], (list, tuple)) and cntl_pnts[0] \
+            and isinstance(cntl_pnts[0][0], (list, tuple, Vector)):
+        cntl_pnts = tuple(cntl_pnts[0])
+    pts = [_point3(p) for p in cntl_pnts]
+    if weights is not None:
+        ws = [_num(w) for w in weights]
+        if len(ws) != len(pts) or any(w != ws[0] for w in ws):
+            _refuse("a rational Bezier is not a kernel-engine row")
+    if len(pts) == 2:
+        return Edge.make_line(pts[0], pts[1])
+    if len(pts) == 3:
+        q0, q1, q2 = pts
+        pts = [
+            q0,
+            _vadd(q0, _vscaled(_vsub(q1, q0), 2.0 / 3.0)),
+            _vadd(q2, _vscaled(_vsub(q1, q2), 2.0 / 3.0)),
+            q2,
+        ]
+    if len(pts) != 4:
+        _refuse("a Bezier of degree above three is not a kernel-engine row")
+    p0, p1, p2, p3 = pts
+    h = _vlen(_vsub(p3, p0))
+    if h == 0.0:
+        _refuse("a closed Bezier is not a kernel-engine row")
+    t0 = tuple(_vscaled(_vsub(p1, p0), 3.0 / h))
+    t1 = tuple(_vscaled(_vsub(p3, p2), 3.0 / h))
+    return Edge.make_spline([p0, p3], tangents=(t0, t1))
+
+
+Edge.make_bezier = staticmethod(lambda *points, weights=None: Bezier(*points, weights=weights))
+
+
+Plane.ZX = Plane(origin=(0.0, 0.0, 0.0), x_dir=(0.0, 0.0, 1.0), z_dir=(0.0, 1.0, 0.0))
+
+
+def _solid_make_cylinder(radius, height, plane=None, angle=360.0, **kwargs):
+    """build123d ``Solid.make_cylinder(radius, height, plane)``: the base disc
+    sits on the plane origin and the cylinder runs along +z of the plane."""
+    if _num(angle) != 360.0:
+        _refuse("a partial cylinder is not a kernel-engine row")
+    if os.environ.get("LOOK_LEGACY_MAKE_CYLINDER"):
+        part = Cylinder(radius, height)
+    else:
+        part = Cylinder(radius, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    if plane is not None and isinstance(plane, Plane):
+        return plane * part
+    return part
+
+
+def _solid_make_cone(base_radius, top_radius, height, plane=None, angle=360.0, **kwargs):
+    """build123d ``Solid.make_cone(base_radius, top_radius, height, plane)``:
+    the base disc sits on the plane origin."""
+    if _num(angle) != 360.0:
+        _refuse("a partial cone is not a kernel-engine row")
+    part = Cone(base_radius, top_radius, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    if plane is not None and isinstance(plane, Plane):
+        return plane * part
+    return part
+
+
+def _face_normal(face):
+    normal = getattr(face, "_normal", None)
+    if normal is not None:
+        return _vnormalize(_point3(normal))
+    points = []
+    for edge in getattr(face, "edges", []):
+        points.append(_edge_end(edge, 0.0).to_tuple())
+    return _vnormalize(_newell(points)) if len(points) >= 3 else (0.0, 0.0, 0.0)
+
+
+def _solid_extrude(face, direction, **kwargs):
+    """build123d ``Solid.extrude(face, direction)``: an extrusion along a
+    vector. Along the face normal it is ``extrude(face, |v|)`` (against it,
+    the negative amount); an oblique vector refuses typed."""
+    if kwargs:
+        _refuse("a Solid.extrude option is not a kernel-engine row: " + sorted(kwargs)[0])
+    d = _point3(direction)
+    n = _face_normal(face)
+    length = _vlen(d)
+    if _vlen(n) == 0.0 or length == 0.0:
+        _refuse("a degenerate Solid.extrude is not a kernel-engine row")
+    along = _vdot(d, n)
+    if abs(abs(along) - length) > 1.0e-9 * max(1.0, length):
+        _refuse(
+            "an oblique Solid.extrude is not a kernel-engine row",
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="extrude",
+            carrier="oblique_extrude",
+            phase="authoring",
+        )
+    return extrude(face, along)
+
+
+def _solid_revolve(section, angle, axis, **kwargs):
+    """build123d ``Solid.revolve(section, angle, axis)``."""
+    return revolve(section, axis=axis, revolution_arc=angle, **kwargs)
+
+
+Solid.make_cylinder = staticmethod(_solid_make_cylinder)
+Solid.make_cone = staticmethod(_solid_make_cone)
+Solid.extrude = staticmethod(_solid_extrude)
+Solid.revolve = staticmethod(_solid_revolve)
+
+
+# --- sweeps from exact pieces ------------------------------------------------
+
+# A swept solid's surface may leave the requested one by at most this
+# fraction of the section's size (centreline deviation plus the section size
+# times the tangent deviation).
+_BIARC_TOL_REL = 1.0e-2
+_BIARC_MAX_DEPTH = 12
+_BIARC_SAMPLES = 8
+_SWEEP_MAX_PIECES = 400
+
+
+def _biarc_arc(pa, ta, pb):
+    """The arc leaving ``pa`` along the unit tangent ``ta`` and ending at
+    ``pb`` (a line when ``pb`` is straight ahead), as a sweep piece."""
+    chord = _vsub(pb, pa)
+    length = _vlen(chord)
+    if length == 0.0:
+        return None
+    w = _vcross(ta, chord)
+    sw = _vlen(w)
+    if sw <= 1.0e-12 * length:
+        if _vdot(ta, chord) > 0.0:
+            return ("line", tuple(pa), tuple(pb))
+        return None
+    n = _vscaled(w, 1.0 / sw)
+    u = _vcross(n, ta)
+    denom = 2.0 * _vdot(chord, u)
+    if denom <= 0.0:
+        return None
+    rho = length * length / denom
+    center = _vadd(pa, _vscaled(u, rho))
+    x0 = _vnormalize(_vsub(pa, center))
+    y0 = _vcross(n, x0)
+    vb = _vsub(pb, center)
+    ang = math.atan2(_vdot(vb, y0), _vdot(vb, x0))
+    if ang <= 0.0:
+        ang += 2.0 * math.pi
+    return ("arc", tuple(center), tuple(n), tuple(x0), rho, ang)
+
+
+def _biarc(p0, t0, p1, t1):
+    """The equal-distance biarc from ``(p0, t0)`` to ``(p1, t1)`` (unit
+    tangents): Q0 = p0 + d t0, Q1 = p1 - d t1 with |Q1 - Q0| = 2d, which is
+    one quadratic in d; the joint is the midpoint of Q0 Q1 with tangent
+    along Q1 - Q0. ``None`` when no positive d exists."""
+    v = _vsub(p1, p0)
+    k = _vdot(v, v)
+    if k == 0.0:
+        return None
+    a = 2.0 * (1.0 - max(-1.0, min(1.0, _vdot(t0, t1))))
+    b = _vdot(v, _vadd(t0, t1))
+    if a <= 1.0e-14:
+        if abs(_vdot(_vnormalize(v), t0) - 1.0) <= 1.0e-12:
+            return [("line", tuple(p0), tuple(p1))]
+        if b <= 0.0:
+            return None
+        d = k / (2.0 * b)
+    else:
+        disc = b * b + a * k
+        if disc < 0.0:
+            return None
+        d = (-b + math.sqrt(disc)) / a
+    if not (d > 0.0 and math.isfinite(d)):
+        return None
+    q0 = _vadd(p0, _vscaled(t0, d))
+    q1 = _vsub(p1, _vscaled(t1, d))
+    joint = _vscaled(_vadd(q0, q1), 0.5)
+    tm = _vnormalize(_vsub(q1, q0))
+    if _vlen(tm) == 0.0:
+        return None
+    first = _biarc_arc(p0, t0, joint)
+    second = _biarc_arc(joint, tm, p1)
+    pieces = [piece for piece in (first, second) if piece is not None]
+    if first is None and _vlen(_vsub(joint, p0)) > 0.0:
+        return None
+    if second is None and _vlen(_vsub(p1, joint)) > 0.0:
+        return None
+    return pieces
+
+
+def _piece_closest(piece, q):
+    """Distance from ``q`` to a sweep piece and the piece's unit tangent at
+    the closest point."""
+    if piece[0] == "line":
+        a, b = piece[1], piece[2]
+        ab = _vsub(b, a)
+        ll = _vdot(ab, ab)
+        t = 0.0 if ll == 0.0 else max(0.0, min(1.0, _vdot(_vsub(q, a), ab) / ll))
+        foot = _vadd(a, _vscaled(ab, t))
+        return _vlen(_vsub(q, foot)), _vnormalize(ab)
+    _kind, c, n, x0, rho, ang = piece
+    y0 = _vcross(n, x0)
+    v = _vsub(q, c)
+    vn = _vdot(v, n)
+    vin = _vsub(v, _vscaled(n, vn))
+    radial = _vlen(vin)
+    theta = math.atan2(_vdot(vin, y0), _vdot(vin, x0)) % (2.0 * math.pi)
+    if radial > 0.0 and theta <= ang:
+        return math.hypot(radial - rho, vn), _vnormalize(_vcross(n, vin))
+    best = None
+    for t in (0.0, ang):
+        p = _vadd(c, _vadd(_vscaled(x0, rho * math.cos(t)), _vscaled(y0, rho * math.sin(t))))
+        tan = _vadd(_vscaled(x0, -math.sin(t)), _vscaled(y0, math.cos(t)))
+        dist = _vlen(_vsub(q, p))
+        if best is None or dist < best[0]:
+            best = (dist, tan)
+    return best
+
+
+def _spline_biarcs(edge, tol, extent, min_radius, record):
+    """A spline path edge as a chain of biarcs, each span bisected until the
+    swept surface stays within ``tol`` of the spline's (centreline deviation
+    plus ``extent`` times the tangent deviation, sampled) and every arc
+    radius exceeds ``min_radius``. ``None`` when that needs more than the
+    depth budget."""
+    pts, tangents = _spline_interpolation(edge)
+    if tangents == _PERIODIC:
+        return None
+    _spans, params = _path_spans(pts, tangents)
+    total = params[-1]
+    if not total > 0.0:
+        return None
+
+    def point(t):
+        return tuple(_path_point(pts, t, tangents))
+
+    def direction(t):
+        return _vnormalize(_path_derivative(pts, t, tangents))
+
+    out = []
+
+    def fit(ta, tb, depth):
+        p0, p1 = point(ta), point(tb)
+        d0, d1 = direction(ta), direction(tb)
+        candidate = _biarc(p0, d0, p1, d1)
+        ok = candidate is not None and all(
+            piece[0] == "line" or piece[4] > min_radius for piece in candidate
+        )
+        worst = 0.0
+        worst_turn = 0.0
+        if ok:
+            for k in range(1, _BIARC_SAMPLES):
+                t = ta + (tb - ta) * k / _BIARC_SAMPLES
+                q = point(t)
+                dq = direction(t)
+                dist, tan = min((_piece_closest(piece, q) for piece in candidate), key=lambda r: r[0])
+                turn = math.acos(max(-1.0, min(1.0, _vdot(dq, tan))))
+                worst = max(worst, dist)
+                worst_turn = max(worst_turn, turn)
+            ok = worst + extent * math.sin(worst_turn) <= tol
+        if ok:
+            out.extend(candidate)
+            record["max_centreline_deviation"] = max(record["max_centreline_deviation"], worst)
+            record["max_tangent_deviation_deg"] = max(
+                record["max_tangent_deviation_deg"], math.degrees(worst_turn)
+            )
+            return True
+        if depth >= _BIARC_MAX_DEPTH or len(out) > _SWEEP_MAX_PIECES:
+            return False
+        tm = 0.5 * (ta + tb)
+        return fit(ta, tm, depth + 1) and fit(tm, tb, depth + 1)
+
+    knots = [p / total for p in params]
+    if len(_spans) == 1:
+        knots = [0.0, 1.0]
+    for ta, tb in zip(knots, knots[1:]):
+        if not fit(ta, tb, 0):
+            return None
+    return out
+
+
+def _path_pieces(path, tol, extent, min_radius, record):
+    """A sweep path as exact line and arc pieces (splines as biarcs), or
+    ``None`` when a piece cannot be built (the station loft then answers)."""
+    if isinstance(path, Edge):
+        edges = [path]
+    elif isinstance(path, Wire) and path.edges:
+        edges = list(path.edges)
+    else:
+        return None
+    out = []
+    for edge in edges:
+        if edge.kind == "line":
+            out.append(("line", edge.p0.to_tuple(), edge.p1.to_tuple()))
+        elif edge.kind == "arc":
+            sweep_deg = edge.end_angle - edge.start_angle
+            if sweep_deg == 0.0 or abs(sweep_deg) >= 360.0 or edge.radius <= min_radius:
+                return None
+            n = _vnormalize(edge.normal.to_tuple())
+            if sweep_deg < 0.0:
+                n = _vscaled(n, -1.0)
+            c = edge.center.to_tuple()
+            start = edge._arc_point(0.0).to_tuple()
+            out.append(("arc", c, tuple(n), _vnormalize(_vsub(start, c)), edge.radius,
+                        math.radians(abs(sweep_deg))))
+        elif edge.kind == "spline":
+            pieces = _spline_biarcs(edge, tol, extent, min_radius, record)
+            if pieces is None:
+                return None
+            out.extend(pieces)
+        else:
+            return None
+    return out
+
+
+def _piece_ends(piece):
+    """Start point, start tangent, end point, end tangent of a piece."""
+    if piece[0] == "line":
+        d = _vnormalize(_vsub(piece[2], piece[1]))
+        return piece[1], d, piece[2], d
+    _kind, c, n, x0, rho, ang = piece
+    y0 = _vcross(n, x0)
+    p0 = _vadd(c, _vscaled(x0, rho))
+    p1 = _vadd(c, _vadd(_vscaled(x0, rho * math.cos(ang)), _vscaled(y0, rho * math.sin(ang))))
+    t1 = _vadd(_vscaled(x0, -math.sin(ang)), _vscaled(y0, math.cos(ang)))
+    return p0, y0, p1, t1
+
+
+def _lathe_piece(placed, piece):
+    """The partial revolve of a placed section about an arc piece's axis."""
+    _kind, c, n, x0, rho, ang = piece
+    x_dir, z_dir = x0, n
+    y_dir = _vcross(z_dir, x_dir)
+    scale = max(1.0, rho)
+
+    def to_rz(p):
+        v = _vsub(p, c)
+        if abs(_vdot(v, y_dir)) > 1.0e-7 * scale:
+            return None
+        return [_vdot(v, x_dir), _vdot(v, z_dir)]
+
+    rows = []
+    for edge in placed:
+        if edge["kind"] == "circle":
+            center = to_rz(edge["center"])
+            if center is None or center[0] - edge["radius"] <= 0.0:
+                return None
+            for k in range(4):
+                rows.append({
+                    "kind": "arc",
+                    "center": center,
+                    "radius": float(edge["radius"]),
+                    "start_angle": 90.0 * k,
+                    "end_angle": 90.0 * (k + 1),
+                })
+        elif edge["kind"] == "line":
+            a = to_rz(edge["a"])
+            b = to_rz(edge["b"])
+            if a is None or b is None or a[0] <= 0.0 or b[0] <= 0.0:
+                return None
+            rows.append({"kind": "line", "a": a, "b": b})
+        else:
+            return None
+    part = _Part({"kind": "lathe", "profile": rows, "arc_deg": math.degrees(ang)})
+    part._x, part._y, part._z = c
+    part._rot = (tuple(x_dir), tuple(y_dir), tuple(z_dir))
+    part._rz = 0.0
+    return part
+
+
+class _SweptPieces(Compound):
+    """A swept solid recorded as its exact pieces (one solid; the pieces only
+    touch at their shared sections). A colour set on the sweep paints every
+    piece; ``_intent_fidelity`` records how far a biarc path may leave the
+    requested spline."""
+
+    def __init__(self, children, fidelity=None):
+        self._piece_color = None
+        Compound.__init__(self, children=children)
+        self._type_name = "Part"
+        self._intent_fidelity = fidelity
+
+    @property
+    def color(self):
+        return self._piece_color
+
+    @color.setter
+    def color(self, value):
+        self._piece_color = value
+        for child in getattr(self, "_children", []):
+            child.color = value
+
+    def ShapeType(self):
+        return "solid"
+
+
+def _section_extent(loop, origin):
+    extent = 0.0
+    for edge in loop:
+        if edge.kind in ("circle", "arc", "ellipse"):
+            r = edge.radius if edge.radius is not None else max(edge.x_radius, edge.y_radius)
+            extent = max(extent, _vlen(_vsub(edge.center.to_tuple(), origin)) + r)
+        else:
+            extent = max(extent, _vlen(_vsub(edge.p0.to_tuple(), origin)),
+                         _vlen(_vsub(edge.p1.to_tuple(), origin)))
+    return extent
+
+
+def _arc_piece_sweep(loop, path):
+    """A sweep along a path with curved edges, recorded as exact pieces: each
+    line run is the two-section ruled loft of the section, each arc the
+    partial revolve of the section about the arc's axis (a torus piece for a
+    circle), and each spline is first replaced by a biarc chain within
+    ``_BIARC_TOL_REL`` of the section size (the error is kept on the result).
+    The section frame is carried exactly (rotated about each arc axis).
+    ``None`` lets the station loft answer: straight paths, closed paths,
+    sections other than circles and line loops, or a bend tighter than the
+    section."""
+    if os.environ.get("LOOK_NO_ARC_PIECES"):
+        return None
+    edges = [path] if isinstance(path, Edge) else list(getattr(path, "edges", []) or [])
+    if not edges or all(edge.kind == "line" for edge in edges):
+        return None
+    if not all(edge.kind in ("circle", "line") for edge in loop):
+        return None
+    if len(loop) == 1 and loop[0].kind != "circle":
+        return None
+    first_edge, last_edge = edges[0], edges[-1]
+    start = _edge_end(first_edge, 0.0).to_tuple()
+    finish = _edge_end(last_edge, 1.0).to_tuple()
+    if _vlen(_vsub(start, finish)) <= 1.0e-9 * max(1.0, _vlen(start)):
+        return None
+    extent = _section_extent(loop, start)
+    if not extent > 0.0:
+        return None
+    tol = _BIARC_TOL_REL * extent
+    record = {
+        "kind": "biarc_path",
+        "tolerance": tol,
+        "max_centreline_deviation": 0.0,
+        "max_tangent_deviation_deg": 0.0,
+        "grade": "FloatDecided",
+    }
+    pieces = _path_pieces(path, tol, extent, extent * (1.0 + 1.0e-9), record)
+    if not pieces or len(pieces) > _SWEEP_MAX_PIECES:
+        return None
+    for before, after in zip(pieces, pieces[1:]):
+        _p0, _t0, end, t_end = _piece_ends(before)
+        nxt, t_next, _p1, _t1 = _piece_ends(after)
+        if _vlen(_vsub(end, nxt)) > 1.0e-7 * max(1.0, _vlen(end)) or _vdot(t_end, t_next) < 1.0 - 1.0e-9:
+            return None
+    p0, d0, _e, _t = _piece_ends(pieces[0])
+    reference = _section_reference(loop, d0)
+    first = _transport_frames([p0], [d0], reference)[0]
+    frame = first
+    children = []
+    for piece in pieces:
+        if piece[0] == "line":
+            o, x, y, z = frame
+            end = (tuple(piece[2]), x, y, z)
+            children.append(_loft_row([_place_loop(loop, first, frame), _place_loop(loop, first, end)], False))
+            frame = end
+            continue
+        _kind, c, n, x0, rho, ang = piece
+        part = _lathe_piece(_place_loop(loop, first, frame), piece)
+        if part is None:
+            return None
+        children.append(part)
+        cos_a, sin_a = math.cos(ang), math.sin(ang)
+        o, x, y, z = frame
+        o2 = _vadd(c, _rotate_about(_vsub(o, c), n, cos_a, sin_a))
+        frame = (
+            tuple(o2),
+            tuple(_rotate_about(x, n, cos_a, sin_a)),
+            tuple(_rotate_about(y, n, cos_a, sin_a)),
+            tuple(_rotate_about(z, n, cos_a, sin_a)),
+        )
+    has_spline = any(edge.kind == "spline" for edge in edges)
+    return _SweptPieces(children, record if has_spline else None)
+
+
+_TRUCK_NAMES.extend([
+    "GeomType",
+    "Keep",
+    "split",
+    "SlotOverall",
+    "SlotCenterToCenter",
+    "SlotCenterPoint",
+    "SlotArc",
+    "Bezier",
+])
 
 
 def _build_truck_module():

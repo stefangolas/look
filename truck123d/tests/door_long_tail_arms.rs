@@ -233,6 +233,8 @@ print(plain == along)
 fn sweep_along_a_fillet_polyline_places_every_station_on_the_path() {
     let out = run_door(
         r#"
+import os
+os.environ["LOOK_NO_ARC_PIECES"] = "1"
 path = bd.FilletPolyline((0,0,0),(100,0,0),(100,100,0), radius=20)
 sec = bd.Plane(origin=(0,0,0), z_dir=(1,0,0)) * bd.Circle(5)
 node = bd.sweep(sec, path)._node()
@@ -471,6 +473,7 @@ fn spline_sweep_stations_lie_on_the_spline_at_arc_density() {
     let out = run_door(
         r#"
 import os
+os.environ["LOOK_NO_ARC_PIECES"] = "1"
 path = bd.Spline((0,0,0),(100,80,0),(200,-80,30),(300,0,0))
 t0 = path % 0
 ci = bd.Plane(origin=(0,0,0), z_dir=t0) * bd.Circle(5)

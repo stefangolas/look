@@ -172,6 +172,8 @@ fn strip_timing(value: &serde_json::Value) -> serde_json::Value {
 fn tube_with_circle_section_records_green_facts() {
     let script = String::from(PREAMBLE)
         + r#"
+import os
+os.environ["LOOK_NO_ARC_PIECES"] = "1"
 pts = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (20.0, 5.0, 0.0), (30.0, 10.0, 5.0)]
 path = bd.Edge.make_spline([v(*p) for p in pts])
 section = bd.Plane(origin=path.position_at(0), z_dir=path.tangent_at(0)) * bd.Circle(2.0)
