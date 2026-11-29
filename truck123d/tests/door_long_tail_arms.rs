@@ -8,6 +8,8 @@
 //!   4. `extrude_dir_along_and_against_the_normal`
 //!   5. `extrude_dir_on_a_region_boolean_uses_the_face_normal`
 //!   6. `sweep_frenet_refuses_a_non_circular_section`
+//!   7. `spline_sweep_stations_lie_on_the_spline_at_arc_density`
+//!   8. `three_sample_spline_position_and_tangent_cover_the_whole_path`
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -462,4 +464,49 @@ print(plain == frenet)
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "Refused");
     assert_eq!(lines[1], "True");
+}
+
+#[test]
+fn spline_sweep_stations_lie_on_the_spline_at_arc_density() {
+    let out = run_door(
+        r#"
+import os
+path = bd.Spline((0,0,0),(100,80,0),(200,-80,30),(300,0,0))
+t0 = path % 0
+ci = bd.Plane(origin=(0,0,0), z_dir=t0) * bd.Circle(5)
+secs = bd.sweep(ci, path)._node()["part"]["solid"]["sections"]
+samples = [path @ (i / 20000) for i in range(20001)]
+def turn(a, b):
+    la = math.sqrt(sum(x*x for x in a)); lb = math.sqrt(sum(x*x for x in b))
+    return math.degrees(math.acos(max(-1.0, min(1.0, sum(x*y for x, y in zip(a, b)) / (la*lb)))))
+worst_on = 0.0
+for s in secs:
+    c = s[0]["center"]
+    worst_on = max(worst_on, min(math.dist(c, (p.X, p.Y, p.Z)) for p in samples))
+turns = [turn(a[0]["normal"], b[0]["normal"]) for a, b in zip(secs, secs[1:])]
+print(len(secs) > 4, worst_on < 0.05, max(turns) <= 11.25 + 1e-6)
+print(secs[0][0]["center"] == [0.0, 0.0, 0.0], secs[-1][0]["center"] == [300.0, 0.0, 0.0])
+os.environ["LOOK_NO_SPLINE_DENSIFY"] = "1"
+old = bd.sweep(ci, path)._node()["part"]["solid"]["sections"]
+print(len(old))
+"#,
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "True True True", "{out}");
+    assert_eq!(lines[1], "True True", "{out}");
+    assert_eq!(lines[2], "4", "the rollback switch keeps the recorded samples");
+}
+
+#[test]
+fn three_sample_spline_position_and_tangent_cover_the_whole_path() {
+    let out = run_door(
+        r#"
+path = bd.Spline((0,0,0),(10,5,0),(20,0,0))
+mid = path @ 0.75
+end = path @ 1.0
+tan = path % 0.75
+print(round(end.X, 9), round(end.Y, 9), mid.X > 10.0, tan.Y < 0.0)
+"#,
+    );
+    assert_eq!(out.trim(), "20.0 0.0 True True");
 }

@@ -30,6 +30,9 @@ suggestion and what was decided.
 | O1 2-D `offset(face, amount, kind)` | Landed (ARC and INTERSECTION; line loops) | `3b22002a` |
 | S2 RIGHT (miter) transition | Landed for line-loop sections; ROUND, TRANSFORMED refuse | `5280ab2e` |
 | T1 thicken | Planar faces only (= extrude) | `43b5a04a` |
+| Spline sweep paths at arc density: stations every ≤11.25° of tangent turn, each on the recorded interpolant (were only its 3–10 samples, up to 69° per joint). Rollback `LOOK_NO_SPLINE_DENSIFY` | Landed; all 11 tube rows still construct, volumes move toward OCC (feed 0.981 → 0.991) | (this commit) |
+| C-a biarc paths + doubly curved torus patches | Decided, not started. Both outputs facet the path at the stations: the GLB mesh path rules a band between consecutive stations (`bd_bridge/mesh.rs` `loft_mesh`, sections at 64 segments), and realize leaves are authored cells (torus and revolve leaves are 12/32-chord in the profile direction). So on screen biarcs equal dense stations until both paths build arc pieces as torus surfaces (a (2,2) rational net in realize; a revolved mesh in `mesh.rs`); they also pay off when the exact carried surface matters (booleans, STEP, certification) | — |
+| C-c quarantine | Landed (`quarantined` feature) | `1df99a9c` |
 | F2 rim fillets, F3 vertex stars, E1 general edge selection, H1 on ∩-forms beyond primitives, H2 metric shell, curved thicken, post-hoc draft, S2 ROUND | Not started | — |
 
 ## 1. Why the first estimates were low confidence

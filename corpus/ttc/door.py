@@ -5510,6 +5510,11 @@ def _path_span_at(pts, t, end_tangents=None):
     plus the spans and chord parameters."""
     spans, params = _path_spans(pts, end_tangents)
     total = params[-1]
+    if len(spans) == 1:
+        # One span covers the whole path (two samples, or the three-sample
+        # quadratic); report it with whole-path parameters.
+        u = min(1.0, max(0.0, t))
+        return spans, [params[0], params[-1]], 0, u, total
     if t <= 0.0:
         return spans, params, 0, 0.0, total
     if t >= 1.0:
@@ -5957,6 +5962,68 @@ def _mitered_polyline_sweep(loop, edges):
     return _loft_row(sections, False)
 
 
+_SPLINE_TURN_SAMPLES = 64
+
+
+def _turn_between(a, b):
+    """The angle in degrees between two nonzero directions."""
+    la, lb = _vlen(a), _vlen(b)
+    if la == 0.0 or lb == 0.0:
+        return 0.0
+    c = max(-1.0, min(1.0, _vdot(a, b) / (la * lb)))
+    return math.degrees(math.acos(c))
+
+
+def _dense_spline_stations(pts, end_tangents=None):
+    """Stations on a spline path about ``_ARC_STATION_DEG`` of tangent turn
+    apart, the density arc paths use. Every station is a point of the
+    recorded interpolant itself (its exact cubic span evaluated at a span
+    parameter) with the interpolant's exact derivative there, so the stations
+    stay on the user's curve; only the ruled bands between them approximate
+    it. Per span, the turn is accumulated over ``_SPLINE_TURN_SAMPLES``
+    fixed parameter samples (an S-shaped span counts both bends), the span
+    gets ceil(turn / _ARC_STATION_DEG) pieces, and the interior stations sit
+    at equal steps of accumulated turn (linear in u between samples). The
+    recorded samples remain stations, except the middle sample of a
+    three-sample spline, whose interpolant is one quadratic span."""
+    spans, params = _path_spans(pts, end_tangents)
+    total = params[-1]
+    single = len(spans) == 1
+    out_pts = [list(pts[0])]
+    out_dirs = []
+    for j, span in enumerate(spans):
+        h = total if single else params[j + 1] - params[j]
+        end = pts[-1] if single else pts[j + 1]
+        scale = total / h
+
+        def slope(u, span=span, scale=scale):
+            return [component * scale for component in _span_slope(span, u)]
+
+        cumulative = [0.0]
+        previous = slope(0.0)
+        for s in range(1, _SPLINE_TURN_SAMPLES + 1):
+            current = slope(s / _SPLINE_TURN_SAMPLES)
+            cumulative.append(cumulative[-1] + _turn_between(previous, current))
+            previous = current
+        turn = cumulative[-1]
+        pieces = max(1, int(math.ceil(turn / _ARC_STATION_DEG - 1.0e-9)))
+        if j == 0:
+            out_dirs.append(slope(0.0))
+        k = 0
+        for q in range(1, pieces):
+            target = turn * q / pieces
+            while cumulative[k + 1] < target:
+                k += 1
+            step = cumulative[k + 1] - cumulative[k]
+            frac = (target - cumulative[k]) / step if step > 0.0 else 0.0
+            u = (k + frac) / _SPLINE_TURN_SAMPLES
+            out_pts.append(_span_value(span, u))
+            out_dirs.append(slope(u))
+        out_pts.append(list(end))
+        out_dirs.append(slope(1.0))
+    return out_pts, out_dirs
+
+
 def _station_data(edge):
     """The recorded station points of a path and their exact path directions."""
     pts = [point.to_tuple() for point in edge.points]
@@ -5967,6 +6034,12 @@ def _station_data(edge):
         return pts, [direction, list(direction)]
     if edge.kind == "spline":
         pts, tangents = _spline_interpolation(edge)
+        if not os.environ.get("LOOK_NO_SPLINE_DENSIFY"):
+            pts, directions = _dense_spline_stations(pts, tangents)
+            for direction in directions:
+                if _vlen(direction) == 0.0:
+                    _refuse("DegenerateSweepPath: a station direction is zero")
+            return pts, directions
         directions = _path_directions(pts, tangents)
         for direction in directions:
             if _vlen(direction) == 0.0:
