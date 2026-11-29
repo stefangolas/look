@@ -331,6 +331,42 @@ print("unscaled" if "scale" not in bd.Sphere(1)._node()["part"] else "leak")
 }
 
 #[test]
+fn offset_shells_primitives_as_part_minus_inner() {
+    // The trees h1_primitive_shell realizes: the door must record exactly
+    // these booleans.
+    let out = run_door(
+        r#"
+# Recorded trees only (as the corpus recorder does): realize correctness is
+# h1_primitive_shell's, and the legacy facts row cannot certify a
+# cylinder-minus-cylinder volume.
+door._T123D = None
+box = bd.Pos(3, -2, 1) * bd.Box(10, 10, 10)
+faces = box.faces()
+assert faces.sort_by(bd.Axis.Z)[-1].key == "+z" and (faces > bd.Axis.Z)[0].key == "+z"
+assert (faces < bd.Axis.X)[0].key == "-x" and len(faces.filter_by(bd.Axis.Y)) == 2
+node = bd.offset(box, -1.0, openings=faces.sort_by(bd.Axis.Z)[-1])._node()["boolean"]
+assert node["mode"] == "subtract", node["mode"]
+inner = node["b"]["part"]
+assert inner["solid"] == {"kind": "box", "length": 8.0, "width": 8.0, "height": 10.0}, inner["solid"]
+assert (inner["x"], inner["y"], inner["z"]) == (3.0, -2.0, 2.0), inner
+closed = bd.offset(bd.Box(10, 10, 10), -1.0)._node()["boolean"]["b"]["part"]["solid"]
+assert closed == {"kind": "box", "length": 8.0, "width": 8.0, "height": 8.0}, closed
+cyl = bd.Cylinder(3, 8)
+c = bd.offset(cyl, -0.5, openings=cyl.faces() > bd.Axis.Z)._node()["boolean"]["b"]["part"]
+assert c["solid"]["radius"] == 2.5 and c["solid"]["height"] == 8.0 and c["z"] == 0.5, c
+grown = bd.offset(bd.Box(2, 2, 2), 0.5, kind=bd.Kind.INTERSECTION)._node()["part"]["solid"]
+assert grown == {"kind": "box", "length": 3.0, "width": 3.0, "height": 3.0}, grown
+door._T123D = truck123d
+print(refuses(lambda: bd.offset(bd.Box(4, 4, 4), -10.0)))
+print(refuses(lambda: bd.offset(bd.Box(4, 4, 4), 0.5)))
+print(refuses(lambda: bd.offset(bd.Sphere(2), -0.5)))
+"#,
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, ["Refused", "Refused", "Refused"]);
+}
+
+#[test]
 fn sweep_frenet_refuses_a_non_circular_section() {
     let out = run_door(
         r#"

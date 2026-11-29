@@ -3114,6 +3114,210 @@ class _EdgeSelection:
         return _EdgeSelection(self._owner, self._edges[-1:])
 
 
+class _FaceRef:
+    """One face of a placed box or cylinder: which face of the local solid
+    (``key``), its world centre and its world normal (``None`` for a curved
+    side)."""
+
+    __slots__ = ("_owner", "key", "center", "normal")
+
+    def __init__(self, owner, key, center, normal):
+        self._owner = owner
+        self.key = key
+        self.center = center
+        self.normal = normal
+
+
+def _axis_direction(axis):
+    direction = getattr(axis, "direction", None)
+    if direction is None:
+        _refuse("a face selection by a non-Axis carrier is not a kernel-engine row")
+    return _vnormalize(_point3(direction))
+
+
+class _FaceSelection(list):
+    """The face vocabulary of a placed box or cylinder, with the build123d
+    selectors the corpus idioms use (sort_by, filter_by, indexing, > and <)."""
+
+    def __init__(self, owner, faces=()):
+        super().__init__(faces)
+        self._owner = owner
+
+    def sort_by(self, axis):
+        d = _axis_direction(axis)
+        return _FaceSelection(self._owner, sorted(self, key=lambda f: _vdot(f.center, d)))
+
+    def filter_by(self, axis):
+        d = _axis_direction(axis)
+        keep = [
+            f for f in self
+            if f.normal is not None and abs(abs(_vdot(f.normal, d)) - 1.0) <= 1.0e-12
+        ]
+        return _FaceSelection(self._owner, keep)
+
+    def _extreme(self, axis, top):
+        d = _axis_direction(axis)
+        if not self:
+            return _FaceSelection(self._owner, [])
+        score = [_vdot(f.center, d) for f in self]
+        best = max(score) if top else min(score)
+        tied = [f for f, v in zip(self, score) if v == best]
+        if len(tied) != 1:
+            _refuse("a face selection whose extreme is tied is not a kernel-engine row")
+        return _FaceSelection(self._owner, tied)
+
+    def __gt__(self, axis):
+        return self._extreme(axis, True)
+
+    def __lt__(self, axis):
+        return self._extreme(axis, False)
+
+    __rshift__ = __gt__
+    __lshift__ = __lt__
+
+
+def _frame_dir(frame, v):
+    if frame is None:
+        return tuple(v)
+    x, y, z = frame.x_dir.to_tuple(), frame.y_dir.to_tuple(), frame.z_dir.to_tuple()
+    return tuple(v[0] * x[i] + v[1] * y[i] + v[2] * z[i] for i in range(3))
+
+
+def _primitive_faces(part):
+    """The faces of a placed (unmirrored, unscaled) box or cylinder in world
+    coordinates; other carriers record no face topology."""
+    solid = getattr(part, "_solid", None)
+    if (
+        type(part) is not _Part
+        or not isinstance(solid, dict)
+        or getattr(part, "_mirror", None) is not None
+        or getattr(part, "_scale", None) is not None
+    ):
+        return []
+    local = []
+    if solid.get("kind") == "box":
+        h = (0.5 * solid["length"], 0.5 * solid["width"], 0.5 * solid["height"])
+        for k, name in enumerate("xyz"):
+            for sign in (1.0, -1.0):
+                c = [0.0, 0.0, 0.0]
+                c[k] = sign * h[k]
+                n = [0.0, 0.0, 0.0]
+                n[k] = sign
+                local.append((("+" if sign > 0 else "-") + name, tuple(c), tuple(n)))
+    elif solid.get("kind") == "cylinder":
+        k = "xyz".index(solid.get("axis", "z"))
+        half = 0.5 * solid["height"]
+        for sign in (1.0, -1.0):
+            c = [0.0, 0.0, 0.0]
+            c[k] = sign * half
+            n = [0.0, 0.0, 0.0]
+            n[k] = sign
+            local.append((("+" if sign > 0 else "-") + "cap", tuple(c), tuple(n)))
+        local.append(("side", (0.0, 0.0, 0.0), None))
+    else:
+        return []
+    frame = _part_frame(part)
+    origin = (part._x, part._y, part._z) if frame is None else frame.o
+    return [
+        _FaceRef(part, key, _vadd(origin, _frame_dir(frame, c)),
+                 None if n is None else _frame_dir(frame, n))
+        for key, c, n in local
+    ]
+
+
+def offset(objects, amount, openings=None, kind=None, **kwargs):
+    """build123d ``offset(solid, amount, openings=...)`` for a placed box or
+    cylinder. An inward offset (``amount < 0``) is the shell
+    ``part - inner``: the inner solid is the same primitive shrunk by the
+    thickness on every face and pushed through each opening face, so no face
+    of the cut coincides with a face of the part. Eroding a convex primitive
+    gives the same primitive shrunk, so the arc and intersection kinds agree.
+    An outward offset of the intersection kind is the primitive grown by the
+    amount. A thickness that would empty the primitive, the outward arc kind,
+    and any other carrier refuse typed."""
+    def refuse(reason):
+        _refuse(
+            "an offset that is not a kernel-engine row: " + reason,
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="offset",
+            carrier="offset",
+            phase="authoring",
+        )
+    if kwargs:
+        refuse(sorted(kwargs)[0])
+    part = objects
+    if type(part) is not _Part or not _primitive_faces(part):
+        refuse("only a placed, unmirrored, unscaled box or cylinder")
+    d = _num(amount)
+    if d == 0.0:
+        return part
+    solid = dict(part._solid)
+    opened = set()
+    if isinstance(openings, _FaceRef):
+        openings = [openings]
+    for face in list(openings or []):
+        if not isinstance(face, _FaceRef) or face._owner is not part:
+            refuse("an opening that is not a face of this part")
+        if face.key == "side":
+            refuse("a curved opening face")
+        opened.add(face.key)
+    kind_name = str(getattr(kind, "name", kind)).upper()
+    if d > 0.0:
+        if opened or kind_name != "INTERSECTION":
+            refuse("an outward offset other than the intersection kind without openings")
+        if solid["kind"] == "box":
+            for key in ("length", "width", "height"):
+                solid[key] = solid[key] + 2.0 * d
+        else:
+            solid["radius"] = solid["radius"] + d
+            solid["height"] = solid["height"] + 2.0 * d
+        out = part._copy()
+        out._solid = solid
+        return out
+    t = -d
+    shift = [0.0, 0.0, 0.0]
+    if solid["kind"] == "box":
+        dims = [solid["length"], solid["width"], solid["height"]]
+        for k, name in enumerate("xyz"):
+            lo, hi = -0.5 * dims[k] + t, 0.5 * dims[k] - t
+            if "+" + name in opened:
+                hi = 0.5 * dims[k] + t
+            if "-" + name in opened:
+                lo = -0.5 * dims[k] - t
+            if not hi > lo:
+                refuse("the thickness empties the box")
+            dims[k] = hi - lo
+            shift[k] = 0.5 * (hi + lo)
+        solid["length"], solid["width"], solid["height"] = dims
+    else:
+        k = "xyz".index(solid.get("axis", "z"))
+        r = solid["radius"] - t
+        lo, hi = -0.5 * solid["height"] + t, 0.5 * solid["height"] - t
+        if "+cap" in opened:
+            hi = 0.5 * solid["height"] + t
+        if "-cap" in opened:
+            lo = -0.5 * solid["height"] - t
+        if not (r > 0.0 and hi > lo):
+            refuse("the thickness empties the cylinder")
+        solid["radius"] = r
+        solid["height"] = hi - lo
+        shift[k] = 0.5 * (hi + lo)
+    inner = part._copy()
+    inner._solid = solid
+    inner.label = ""
+    moved = _frame_dir(_part_frame(part), shift)
+    inner._x, inner._y, inner._z = part._x + moved[0], part._y + moved[1], part._z + moved[2]
+    return part - inner
+
+
+class Kind:
+    """build123d ``Kind``: the offset join style."""
+
+    ARC = "ARC"
+    INTERSECTION = "INTERSECTION"
+    TANGENT = "TANGENT"
+
+
 def _recorded_edges(shape):
     """The recorded edge vocabulary of one placed row: the twelve edges of a
     box (in a fixed order). No other carrier records edge topology, so the
@@ -3375,7 +3579,10 @@ class _Shape:
         return _EdgeSelection(self, _recorded_edges(self))
 
     def faces(self):
-        return _EmptySelection()
+        faces = _primitive_faces(self)
+        if not faces:
+            return _EmptySelection()
+        return _FaceSelection(self, faces)
 
     def clean(self):
         """The identity: cleanliness is recorded client metadata, not a bridge
@@ -6464,6 +6671,8 @@ _TRUCK_NAMES = [
     "Helix",
     "FilletPolyline",
     "ThreePointArc",
+    "offset",
+    "Kind",
     "scale",
     "CenterArc",
     "make_hull",

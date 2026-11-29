@@ -13,6 +13,21 @@ suggestion and what was decided.
 
 ---
 
+## 0. Progress (2026-11-29, branch `session/cover-domain`)
+
+| Plan item | Status | Commit |
+|---|---|---|
+| Bug D1 (taper ignored), D2 (FilletPolyline z=0), D3 (sweep frame options), D4 (fillet mesh unfilleted) | Fixed | `1985d390` |
+| Kernel bug: `rewrite.rs` blend face inverted on non-z edges (left-handed frame) | Fixed (found by the D4 known-answer test) | `1985d390` |
+| A1 contact risk | Box minus fillet-corner prism: exact (coplanar and through caps). Slab ∪ internally tangent cylinder: exact on the faceting. Not yet: a merged curved band is under-measured by the census measure (a measurement gap, see STATE) | `1985d390` |
+| K1 `LatheEdge::Arc` | Landed (facts exact; leaf chorded at 11.25°) | `91ea5cae` |
+| S1 line/arc/spline chain sweeps; ThreePointArc, CenterArc | Landed as one loft through stations (faceted exactly like the revolve). Found and fixed: circle-section lofts twisted through bends (−1.4 %) | `39f255d7` |
+| F1 straight-edge fillets on boxes in realize | Landed for vertex-disjoint edge sets (box minus corner-region prisms) | `e1991d49` |
+| 2-D vertex fillet of a face; arcs in revolve profiles | Landed; matches OCC's fillet delta on hypercar brakes and suspension_front | `e04dfd19` |
+| Non-uniform `scale` | Landed (realize, mesh, GLB; rigid-only paths refuse) | `2a857a8f` |
+| Primitive shells `offset(solid, -t, openings)`; face vocabulary | In progress | — |
+| S2 transitions, F2 rim fillets, F3 vertex stars, E1 general edge selection, H2 metric shell, T1 thicken, D1 draft, O1 2-D offset | Not started | — |
+
 ## 1. Why the first estimates were low confidence
 
 The first audit located code but did not read what it guarantees. The inventory
