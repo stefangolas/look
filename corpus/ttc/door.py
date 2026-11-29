@@ -9008,11 +9008,11 @@ def _arc_piece_sweep(loop, path):
     ``None`` lets the station loft answer: straight paths, closed paths,
     sections other than circles and line loops, or a bend tighter than the
     section."""
-    # Opt-in until the rows that sweep circles along arcs have been
-    # re-recorded with it: a circular section records one tube leaf (pieces
-    # sharing their joint circles); other sections still record touching
-    # pieces, which realize does not assemble inside a larger boolean.
-    if not os.environ.get("LOOK_ARC_PIECES") or os.environ.get("LOOK_NO_ARC_PIECES"):
+    # Circular sections can produce one boundary. The explicit opt-in also
+    # permits separate touching pieces when a single tube cannot be authored.
+    allow_separate_pieces = bool(os.environ.get("LOOK_ARC_PIECES"))
+    circular_section = len(loop) == 1 and loop[0].kind == "circle"
+    if os.environ.get("LOOK_NO_ARC_PIECES") or not (circular_section or allow_separate_pieces):
         return None
     edges = [path] if isinstance(path, Edge) else list(getattr(path, "edges", []) or [])
     if not edges or all(edge.kind == "line" for edge in edges):
@@ -9052,6 +9052,8 @@ def _arc_piece_sweep(loop, path):
     tube = _tube_part(loop, pieces, first, extent)
     if tube is not None:
         return _SweptPieces([tube], record) if has_spline else tube
+    if not allow_separate_pieces:
+        return None
     frame = first
     children = []
     for piece in pieces:

@@ -135,7 +135,9 @@ failure (Phase 1b).
   vocabulary on booleaned/lofted/revolved parts) -> 4 (section, Text, 2-D arc
   offset, ROUND) -> 5 (general shell, offset_3d) -> 6 (OCP surfaces).
 - The loft apex moved from step 1 into step 2 (Phase 5).
-- Arc-piece sweeps stay opt-in (`LOOK_ARC_PIECES=1`) until Phase 2 lands.
+- Circular arc-piece sweeps that can form one tube are the default after the
+  Phase 2 row guard. `LOOK_NO_ARC_PIECES=1` restores station lofts.
+  `LOOK_ARC_PIECES=1` also allows sweeps emitted as separate touching pieces.
 
 ## 7. Open questions for an auditor
 
@@ -266,9 +268,9 @@ each arc axis). The realize leaf authors one ring of 32 vertices per station
 bands carry the exact degree-(2,1) ruled conic net, arc bands the exact
 degree-(2,2) torus net (section quarter revolved, weights w_section·w_turn),
 caps the conic O-grid. Facts: Pappus π r² L exactly; bbox from station disks
-plus the sagitta. Under `LOOK_ARC_PIECES=1` a circular section centred on the
-path records one tube instead of touching pieces; other sections keep the
-pieces. Checks: the old arc and spline-biarc sweep tests (now one tube), and
+plus the sagitta. A circular section centred on the path records one tube.
+Other sections use the station loft unless separate pieces are enabled with
+`LOOK_ARC_PIECES=1`. Checks: the arc and spline-biarc sweep tests, and
 a quarter-bend tube inside a block: the cut constructs (the motorbike
 refusal mode), keeps all 50 tube faces, and removes exactly the tube under
 the same measure; the union is the block.
@@ -310,6 +312,13 @@ the exact cone and cylinder (faceted measure); a plane cutting through the
 apex faces gives the exact frustum (46) after the tracer fix (side gap 0.87
 mm -> 1.8e-14). The remaining cover passes that read per-vertex uv are the
 incidence plan's consumer migration (P2/P4); f14d results are in STATE.
+
+The f14d airframe exposed another consumer: R4 membership had no parameter
+region for a collapsed side and returned `SeedUncertified`. Using the existing
+face trim in membership lets the full airframe construct with
+`LOOK_LOFT_APEX=1`. The airframe also produced an isometric PNG from its
+realized boundary (4,856 faces, 64,382 triangles). Apex stays opt-in pending
+the remaining collapsed-side consumers.
 
 ### 11.6 Open
 

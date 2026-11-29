@@ -1,5 +1,5 @@
 //! Edge blends by exact cutters, planar split, slots, Bezier edges, sweeps
-//! built as one exact tube (opt-in, LOOK_ARC_PIECES), and the build123d `Solid` constructors: each
+//! built as one exact tube, and the build123d `Solid` constructors: each
 //! recorded by the door and realized, against closed-form answers.
 //!
 //! Tests:
@@ -333,15 +333,19 @@ fn arc_path_sweep_is_a_torus_piece() {
     let v = door_json(
         r#"
 import os
-os.environ["LOOK_ARC_PIECES"] = "1"
+os.environ.pop("LOOK_ARC_PIECES", None)
+os.environ.pop("LOOK_NO_ARC_PIECES", None)
 path = bd.FilletPolyline((0, 0, 0), (100, 0, 0), (100, 100, 0), radius=20)
 sec = bd.Plane(origin=(0, 0, 0), z_dir=(1, 0, 0)) * bd.Circle(5)
 out = bd.sweep(sec, path)
+os.environ["LOOK_NO_ARC_PIECES"] = "1"
+station_loft = bd.sweep(sec, path)
 print(json.dumps({"kind": out._solid["kind"], "pieces": [p["kind"] for p in out._solid["pieces"]],
-                  "node": door._kernel_node(out._node())}))
+                  "node": door._kernel_node(out._node()), "rollback": station_loft._solid["kind"]}))
 "#,
     );
     assert_eq!(v["kind"], "tube");
+    assert_eq!(v["rollback"], "loft");
     assert_eq!(v["pieces"], serde_json::json!(["line", "arc", "line"]));
     let s = 5.0_f64;
     let exact = PI * s * s * (80.0 + 80.0 + 20.0 * PI / 2.0);
@@ -357,7 +361,8 @@ fn spline_sweep_biarcs_stay_within_tolerance() {
     let v = door_json(
         r#"
 import os
-os.environ["LOOK_ARC_PIECES"] = "1"
+os.environ.pop("LOOK_ARC_PIECES", None)
+os.environ.pop("LOOK_NO_ARC_PIECES", None)
 path = bd.Spline((0, 0, 0), (60, 40, 10), (140, -20, 30), (200, 10, 0))
 t0 = path % 0
 sec = bd.Plane(origin=(0, 0, 0), z_dir=t0) * bd.Circle(4)
