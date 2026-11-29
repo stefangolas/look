@@ -13,9 +13,12 @@
 //!   6. `hexagon_corner_of_three_fillets_matches_the_closed_form`
 //!   7. `unequal_dihedral_corners_refuse_typed`
 //!   8. `bent_tube_constructs_inside_a_boolean`
-//!   9. `diag_crossing_cutters` (ignored): the separate-cutter boolean that
+//!   9. `square_apex_loft_is_a_pyramid_on_a_prism`
+//!  10. `circular_apex_loft_is_a_cone_on_a_cylinder`
+//!  11. `an_apex_section_refuses_without_the_opt_in`
+//!  12. `diag_crossing_cutters` (ignored): the separate-cutter boolean that
 //!      the composite replaces, with the stage that refuses it.
-//!  10. `diag_tube_boolean_measure` (ignored): realized volumes of a tube
+//!  13. `diag_tube_boolean_measure` (ignored): realized volumes of a tube
 //!      under both face measures.
 
 use std::path::{Path, PathBuf};
@@ -625,4 +628,100 @@ for name, shape in (("tube", tube), ("cut", block - tube), ("straight_cut", bloc
     }
     let exact = PI * 25.0 * (80.0 + 80.0 + 20.0 * PI / 2.0);
     println!("exact tube {exact}, straight {}", PI * 25.0 * 100.0);
+}
+
+/// A loft ending at a point (build123d `Vertex`): the cone from the apex over
+/// the end ring, recorded with `LOOK_LOFT_APEX=1`.
+fn apex_case(body: &str) -> serde_json::Value {
+    door_json(&format!(
+        r#"
+import os
+os.environ["LOOK_LOFT_APEX"] = "1"
+{body}
+"#
+    ))
+}
+
+#[test]
+fn square_apex_loft_is_a_pyramid_on_a_prism() {
+    // Square side 4 at z = 0 and z = -2, apex at z = 3: 4^2 * 2 + 4^2 * 3 / 3.
+    let v = apex_case(
+        r#"
+sq = lambda z: bd.Pos((0, 0, z)) * bd.Rectangle(4.0, 4.0)
+out = bd.loft([sq(-2.0), sq(0.0), bd.Vertex(0.0, 0.0, 3.0)])
+block = bd.Box(20.0, 20.0, 20.0)
+print(json.dumps({"node": door._kernel_node(out._node()),
+                  "cut": door._kernel_node((block - out)._node()),
+                  "block": door._kernel_node(block._node())}))
+"#,
+    );
+    let exact = 16.0 * 2.0 + 16.0 * 3.0 / 3.0;
+    let got = realized_volume(&v["node"]);
+    assert!(
+        (got - exact).abs() <= 1.0e-9 * exact,
+        "got {got}, exact {exact}"
+    );
+    let removed = 8000.0 - volume_3d(&v["cut"]);
+    assert!(
+        (removed - exact).abs() <= 1.0e-9 * 8000.0,
+        "removed {removed}, exact {exact}"
+    );
+}
+
+#[test]
+fn circular_apex_loft_is_a_cone_on_a_cylinder() {
+    let v = apex_case(
+        r#"
+circ = lambda z: bd.Pos((0, 0, z)) * bd.Circle(2.0)
+out = bd.loft([bd.Vertex(0.0, 0.0, -4.0), circ(0.0), circ(5.0)])
+print(json.dumps({"node": door._kernel_node(out._node())}))
+"#,
+    );
+    let exact = PI * 4.0 * 5.0 + PI * 4.0 * 4.0 / 3.0;
+    let got = realized_volume(&v["node"]);
+    assert!(
+        got > 0.98 * exact && got <= exact * 1.0001,
+        "got {got}, exact {exact}"
+    );
+}
+
+#[test]
+fn an_apex_section_refuses_without_the_opt_in() {
+    let v = door_json(
+        r#"
+sq = lambda z: bd.Pos((0, 0, z)) * bd.Rectangle(4.0, 4.0)
+import os
+os.environ.pop("LOOK_LOFT_APEX", None)
+sections = [sq(-2.0), sq(0.0)]
+plain = refuses(lambda: bd.loft(sections))
+r = refuses(lambda: bd.loft(sections + [bd.Vertex(0.0, 0.0, 3.0)]))
+print(json.dumps({"refused": r, "plain": plain}))
+"#,
+    );
+    assert!(
+        v["plain"].is_null(),
+        "the same loft without the apex records"
+    );
+    assert_eq!(v["refused"], "Refused");
+}
+
+#[test]
+#[ignore = "refuses R3 carrier-refused until cover consumers read collapsed sides through the trim"]
+fn a_plane_through_the_apex_faces_cuts_an_exact_frustum() {
+    // The cover traces the cut across the collapsed-side faces: prism 32 plus
+    // the frustum 16 - 16/8 under z = 1.5.
+    let v = apex_case(
+        r#"
+sq = lambda z: bd.Pos((0, 0, z)) * bd.Rectangle(4.0, 4.0)
+out = bd.loft([sq(-2.0), sq(0.0), bd.Vertex(0.0, 0.0, 3.0)])
+block = bd.Box(20.0, 20.0, 6.5).moved(bd.Location((0.0, 0.0, -1.75)))
+print(json.dumps({"node": door._kernel_node((out & block)._node())}))
+"#,
+    );
+    let exact = 32.0 + 16.0 - 2.0;
+    let got = volume_3d(&v["node"]);
+    assert!(
+        (got - exact).abs() <= 1.0e-9 * exact,
+        "got {got}, exact {exact}"
+    );
 }

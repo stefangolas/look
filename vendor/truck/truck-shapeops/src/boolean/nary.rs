@@ -148,6 +148,12 @@ pub struct RationalNet {
     points: Vec<[f64; 3]>,
     weights: Vec<f64>,
     loop_uv: Vec<[f64; 2]>,
+    /// A collapsed side (a cone apex): the loop position of a vertex whose
+    /// whole parameter side maps to that one point, and the parameter at
+    /// which the loop leaves it. The vertex is entered at its `loop_uv`
+    /// and left at this parameter; the segment between the two is the
+    /// collapsed side (a point in space, a side of the domain).
+    pole: Option<(usize, [f64; 2])>,
 }
 
 impl RationalNet {
@@ -207,7 +213,149 @@ impl RationalNet {
             points,
             weights,
             loop_uv,
+            pole: None,
         })
+    }
+
+    /// [`Self::from_parts`] with one collapsed side: loop vertex `at` is
+    /// entered at `loop_uv[at]` and left at `depart`. Refuses unless `at`
+    /// names a loop vertex, `depart` is a finite point of `[0, 1]^2`
+    /// distinct from `loop_uv[at]`, and the net maps both parameters (and
+    /// the segment between them, checked at its midpoint) to one point.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_parts_with_pole(
+        degree_u: usize,
+        degree_v: usize,
+        knots_u: Vec<f64>,
+        knots_v: Vec<f64>,
+        points: Vec<[f64; 3]>,
+        weights: Vec<f64>,
+        loop_uv: Vec<[f64; 2]>,
+        at: usize,
+        depart: [f64; 2],
+    ) -> Option<Self> {
+        let mut net = Self::from_parts(
+            degree_u, degree_v, knots_u, knots_v, points, weights, loop_uv,
+        )?;
+        let arrive = *net.loop_uv.get(at)?;
+        if depart
+            .iter()
+            .any(|c| !c.is_finite() || !(0.0..=1.0).contains(c))
+            || depart == arrive
+        {
+            return None;
+        }
+        let mid = [0.5 * (arrive[0] + depart[0]), 0.5 * (arrive[1] + depart[1])];
+        let (a, b, m) = (
+            net.eval_uv(arrive)?,
+            net.eval_uv(depart)?,
+            net.eval_uv(mid)?,
+        );
+        let scale = net
+            .points
+            .iter()
+            .flat_map(|p| p.iter())
+            .fold(1.0_f64, |acc, c| acc.max(c.abs()));
+        let gap = |x: [f64; 3], y: [f64; 3]| {
+            ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2) + (x[2] - y[2]).powi(2)).sqrt()
+        };
+        if gap(a, b) > 1.0e-12 * scale || gap(a, m) > 1.0e-12 * scale {
+            return None;
+        }
+        net.pole = Some((at, depart));
+        Some(net)
+    }
+
+    /// The same net with its loop traversed in reverse: `[v0, v_{n-1}, ...,
+    /// v1]` when `keep_first`, else `[v_{n-1}, ..., v0]`. A pole vertex swaps
+    /// its arrival and departure parameters.
+    pub fn reversed_loop(&self, keep_first: bool) -> Option<Self> {
+        let n = self.loop_uv.len();
+        let position = |k: usize| {
+            if keep_first {
+                if k == 0 {
+                    0
+                } else {
+                    n - k
+                }
+            } else {
+                n - 1 - k
+            }
+        };
+        let mut loop_uv = vec![[0.0; 2]; n];
+        for (k, uv) in self.loop_uv.iter().enumerate() {
+            loop_uv[position(k)] = *uv;
+        }
+        let mut net = Self::from_parts(
+            self.degree_u,
+            self.degree_v,
+            self.knots_u.clone(),
+            self.knots_v.clone(),
+            self.points.clone(),
+            self.weights.clone(),
+            loop_uv,
+        )?;
+        if let Some((at, depart)) = self.pole {
+            let at_new = position(at);
+            let arrive = net.loop_uv[at_new];
+            net.loop_uv[at_new] = depart;
+            net.pole = Some((at_new, arrive));
+        }
+        Some(net)
+    }
+
+    /// The collapsed side, if any: `(loop position, departure parameter)`.
+    pub const fn pole(&self) -> Option<(usize, [f64; 2])> {
+        self.pole
+    }
+
+    /// The face's domain polygon: [`Self::loop_uv`] with the collapsed side
+    /// expanded (the pole vertex contributes its arrival and its departure
+    /// parameter). Identical to `loop_uv` for a net without a pole.
+    pub fn trim_uv(&self) -> Vec<[f64; 2]> {
+        let mut out = Vec::with_capacity(self.loop_uv.len() + 1);
+        for (k, uv) in self.loop_uv.iter().enumerate() {
+            out.push(*uv);
+            if let Some((at, depart)) = self.pole {
+                if at == k {
+                    out.push(depart);
+                }
+            }
+        }
+        out
+    }
+
+    /// The loop position each [`Self::trim_uv`] entry belongs to.
+    pub fn trim_uv_positions(&self) -> Vec<usize> {
+        let mut out = Vec::with_capacity(self.loop_uv.len() + 1);
+        for k in 0..self.loop_uv.len() {
+            out.push(k);
+            if self.pole.is_some_and(|(at, _)| at == k) {
+                out.push(k);
+            }
+        }
+        out
+    }
+
+    /// Rational de Boor evaluation at `uv` (the net's own clamped knots).
+    fn eval_uv(&self, uv: [f64; 2]) -> Option<[f64; 3]> {
+        let cu = control_count(&self.knots_u, self.degree_u)?;
+        let cv = control_count(&self.knots_v, self.degree_v)?;
+        let bu = bspline_basis(&self.knots_u, self.degree_u, cu, uv[0]);
+        let bv = bspline_basis(&self.knots_v, self.degree_v, cv, uv[1]);
+        let (mut x, mut w) = ([0.0_f64; 3], 0.0_f64);
+        for j in 0..cv {
+            for i in 0..cu {
+                let b = bu[i] * bv[j] * self.weights[i + cu * j];
+                let p = self.points[i + cu * j];
+                for k in 0..3 {
+                    x[k] += b * p[k];
+                }
+                w += b;
+            }
+        }
+        (w.abs() > 0.0 && w.is_finite()).then(|| [x[0] / w, x[1] / w, x[2] / w])
     }
 
     /// The patch degrees `(u, v)`.
@@ -243,7 +391,7 @@ impl RationalNet {
     /// The same authored net with every control point mapped through `map`.
     /// `None` when the mapped net fails admission (a non-finite coordinate).
     pub fn map_points(&self, map: impl Fn([f64; 3]) -> [f64; 3]) -> Option<Self> {
-        Self::from_parts(
+        let mut net = Self::from_parts(
             self.degree_u,
             self.degree_v,
             self.knots_u.clone(),
@@ -251,7 +399,10 @@ impl RationalNet {
             self.points.iter().copied().map(map).collect(),
             self.weights.clone(),
             self.loop_uv.clone(),
-        )
+        )?;
+        // An affine map keeps a collapsed side collapsed.
+        net.pole = self.pole;
+        Some(net)
     }
 
     /// The outward-rounded axis-aligned hull of the control net. The
@@ -281,6 +432,37 @@ impl RationalNet {
 /// The number of control points named by a knot vector of `degree`:
 /// `knots.len() - degree - 1`. `None` when the vector is too short for the
 /// degree.
+/// The clamped B-spline basis values of degree `p` at `t` (Cox-de Boor),
+/// `count` functions; `t = 1` takes the last span's right limit.
+fn bspline_basis(knots: &[f64], p: usize, count: usize, t: f64) -> Vec<f64> {
+    let t = t.clamp(knots[p], knots[count]);
+    let mut span = p;
+    while span + 1 < count && knots[span + 1] <= t {
+        span += 1;
+    }
+    let mut n = vec![0.0; p + 1];
+    n[0] = 1.0;
+    let mut left = vec![0.0; p + 1];
+    let mut right = vec![0.0; p + 1];
+    for j in 1..=p {
+        left[j] = t - knots[span + 1 - j];
+        right[j] = knots[span + j] - t;
+        let mut saved = 0.0;
+        for r in 0..j {
+            let denom = right[r + 1] + left[j - r];
+            let temp = if denom != 0.0 { n[r] / denom } else { 0.0 };
+            n[r] = saved + right[r + 1] * temp;
+            saved = left[j - r] * temp;
+        }
+        n[j] = saved;
+    }
+    let mut out = vec![0.0; count];
+    for (r, value) in n.into_iter().enumerate() {
+        out[span - p + r] = value;
+    }
+    out
+}
+
 fn control_count(knots: &[f64], degree: usize) -> Option<usize> {
     knots.len().checked_sub(degree + 1)
 }

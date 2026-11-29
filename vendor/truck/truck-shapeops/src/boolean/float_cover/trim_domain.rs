@@ -881,12 +881,13 @@ impl FaceTrim {
 }
 
 /// Builds the authored trim loop(s) of one face. A face with a recorded net uses
-/// the net's `loop_uv` (plus `hole_uvs` when present); a netless quad uses the
-/// unit square in loop order.
+/// the net's domain polygon (`trim_uv`: `loop_uv` with a collapsed side
+/// expanded, plus `hole_uvs` when present); a netless quad uses the unit
+/// square in loop order.
 pub(in crate::boolean) fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<FaceTrim> {
     let authored = leaf.boundary().faces().get(face.face() as usize)?;
     let polygon: Vec<[f64; 2]> = if let Some(net) = authored.net() {
-        net.loop_uv().to_vec()
+        net.trim_uv()
     } else if authored.loop_().len() == 4 {
         vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
     } else {

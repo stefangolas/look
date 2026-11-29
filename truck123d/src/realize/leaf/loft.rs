@@ -663,10 +663,15 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
             sections,
             closed,
             reconcile,
-        } => match crate::bd_bridge::transport_circle_stations(sections, *closed) {
-            Some(transported) => loft(&transported, *closed, *reconcile),
-            None => loft(sections, *closed, *reconcile),
-        },
+        } => {
+            if let Some(apexes) = split_apexes(sections) {
+                return apex_loft(&apexes, *closed, *reconcile);
+            }
+            match crate::bd_bridge::transport_circle_stations(sections, *closed) {
+                Some(transported) => loft(&transported, *closed, *reconcile),
+                None => loft(sections, *closed, *reconcile),
+            }
+        }
         SolidSpec::Box { .. }
         | SolidSpec::Cylinder { .. }
         | SolidSpec::Cone { .. }
@@ -712,10 +717,99 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
         | SolidSpec::Polyhedron { .. }
         | SolidSpec::Tube { .. } => return None,
     };
+    if split_apexes(sections).is_some() {
+        return None;
+    }
     match crate::bd_bridge::transport_circle_stations(sections, closed) {
         Some(transported) => membership(&transported, closed, reconcile, p),
         None => membership(sections, closed, reconcile, p),
     }
+}
+
+/// An apex section: one zero-length line (build123d `Vertex` in a loft).
+fn apex_point(section: &[ProfileEdge]) -> Option<P3> {
+    match section {
+        [ProfileEdge::Line { a, b }] if a == b => Some(*a),
+        _ => None,
+    }
+}
+
+/// A loft whose first and/or last section is an apex.
+struct ApexLoft {
+    first: Option<P3>,
+    last: Option<P3>,
+    core: Vec<Vec<ProfileEdge>>,
+}
+
+/// Splits the apex sections off a loft's ends, or `None` when it has none.
+fn split_apexes(sections: &[Vec<ProfileEdge>]) -> Option<ApexLoft> {
+    let first = sections.first().and_then(|s| apex_point(s));
+    let last = if sections.len() > 1 {
+        sections.last().and_then(|s| apex_point(s))
+    } else {
+        None
+    };
+    if first.is_none() && last.is_none() {
+        return None;
+    }
+    let lo = usize::from(first.is_some());
+    let hi = sections.len() - usize::from(last.is_some());
+    Some(ApexLoft {
+        first,
+        last,
+        core: sections.get(lo..hi).map(<[_]>::to_vec).unwrap_or_default(),
+    })
+}
+
+/// The exact ruled cone from `apex` over one ring segment: the segment's
+/// control row, and a collapsed row of `apex` copies with the same weights.
+/// Loop `[a_i, a_j, apex]` at `(0,0), (1,0), (1,1)`; the loop leaves the
+/// apex at `(0,1)` (the collapsed side `v = 1`).
+fn apex_net(segment: &SegmentNet, apex: P3) -> Option<RationalNet> {
+    let curve = segment.curve()?;
+    let degree = curve.controls.len().checked_sub(1)?;
+    if degree == 0 {
+        return None;
+    }
+    let mut points = curve.controls.clone();
+    let mut weights = curve.weights.clone();
+    points.extend(std::iter::repeat_n(apex, degree + 1));
+    weights.extend(curve.weights.iter().copied());
+    RationalNet::from_parts_with_pole(
+        degree,
+        1,
+        bezier_knots(degree),
+        line_knots(),
+        points,
+        weights,
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+        2,
+        [0.0, 1.0],
+    )
+}
+
+/// A loft with an apex at one or both ends: the loft over the remaining
+/// sections, each apex end closed by the cone from the apex over its ring
+/// (one triangle face per ring segment, sharing the ring's vertices and
+/// segment nets) instead of a cap.
+fn apex_loft(apexes: &ApexLoft, closed: bool, reconcile: bool) -> Result<LeafBuilt, Cause> {
+    if closed {
+        return Err(refuse(
+            RefusalKind::ProfileCollapse,
+            "a closed loft cannot end at an apex",
+        ));
+    }
+    if apexes.core.len() < 2 {
+        return Err(refuse(
+            RefusalKind::ProfileCollapse,
+            "an apex loft needs at least two sections between its apexes",
+        ));
+    }
+    let mut built = loft_with_ends(&apexes.core, reconcile, apexes.first, apexes.last)?;
+    // The cones add volume; widen the (deliberately loose) bracket by them.
+    let extra = built.cone_estimate;
+    built.leaf.volume = [built.leaf.volume[0], built.leaf.volume[1] + 4.0 * extra];
+    Ok(built.leaf)
 }
 
 /// Reads every recorded section as a ring, rejecting malformed or non-finite
@@ -824,6 +918,31 @@ fn distinct_stations(sections: &[Vec<ProfileEdge>], closed: bool) -> &[Vec<Profi
 }
 
 fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<LeafBuilt, Cause> {
+    loft_ends(sections, closed, reconcile, None, None).map(|built| built.leaf)
+}
+
+/// The loft leaf plus the volume estimate of its apex cones.
+struct LoftBuilt {
+    leaf: LeafBuilt,
+    cone_estimate: f64,
+}
+
+fn loft_with_ends(
+    sections: &[Vec<ProfileEdge>],
+    reconcile: bool,
+    first_apex: Option<P3>,
+    last_apex: Option<P3>,
+) -> Result<LoftBuilt, Cause> {
+    loft_ends(sections, false, reconcile, first_apex, last_apex)
+}
+
+fn loft_ends(
+    sections: &[Vec<ProfileEdge>],
+    closed: bool,
+    reconcile: bool,
+    first_apex: Option<P3>,
+    last_apex: Option<P3>,
+) -> Result<LoftBuilt, Cause> {
     let sections = distinct_stations(sections, closed);
     let (rings, reconciliation) = reconciled_rings(sections, closed, reconcile)?;
     let n = rings.len();
@@ -1004,12 +1123,35 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<
             );
         }
     }
+    let mut cone_estimate = 0.0_f64;
     if !closed {
-        let cap0_cid = next_carrier_id;
-        next_carrier_id += 1;
-        cap(&mut k, &vertex_rings[0], &rings[0], cap0_cid)?;
-        let cap1_cid = next_carrier_id;
-        cap(&mut k, &vertex_rings[n - 1], &rings[n - 1], cap1_cid)?;
+        for (end, apex) in [(0, first_apex), (n - 1, last_apex)] {
+            match apex {
+                None => {
+                    let cid = next_carrier_id;
+                    next_carrier_id += 1;
+                    cap(&mut k, &vertex_rings[end], &rings[end], cid)?;
+                }
+                Some(apex) => {
+                    let apex_id = k.vertex(apex);
+                    let ring = &rings[end];
+                    let ids = &vertex_rings[end];
+                    let wrap = wrap_geom(ring);
+                    for i in 0..m {
+                        let j = (i + 1) % m;
+                        let geom = if j == 0 { wrap } else { ring.geoms[i] };
+                        let net = ring.segments.get(i).and_then(|seg| apex_net(seg, apex));
+                        k.face_with_net(
+                            &[ids[i], ids[j], apex_id],
+                            &[geom, EdgeGeom::Line, EdgeGeom::Line],
+                            net,
+                        );
+                    }
+                    let c = vertex_centroid(&ring.pts);
+                    cone_estimate += loop_area(&ring.pts).abs() * norm(sub(apex, c)) / 3.0;
+                }
+            }
+        }
     }
     orient_outward(&mut k);
 
@@ -1027,11 +1169,14 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<
     let est = est.abs();
     let chi = if closed { 0 } else { 2 };
 
-    Ok(LeafBuilt {
-        k,
-        chi,
-        volume: [est * 0.25, est * 4.0],
-        probes: make_probes(&rings, &centroids, closed),
+    Ok(LoftBuilt {
+        leaf: LeafBuilt {
+            k,
+            chi,
+            volume: [est * 0.25, est * 4.0],
+            probes: make_probes(&rings, &centroids, closed),
+        },
+        cone_estimate,
     })
 }
 

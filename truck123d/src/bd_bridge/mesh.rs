@@ -855,6 +855,59 @@ pub(crate) fn solid_mesh(
             .map_err(trim_binding_error_to_refusal)
         }
         SolidSpec::Loft {
+            sections,
+            closed,
+            reconcile,
+        } if split_loft_apexes(sections).is_some() => {
+            // The core loft plus a fan from each apex over its end ring. The
+            // core's end cap stays inside the solid (hidden by the cone).
+            let (first, last, core) = split_loft_apexes(sections).ok_or(Refusal::Empty)?;
+            let mut out = solid_mesh(
+                &SolidSpec::Loft {
+                    sections: core.clone(),
+                    closed: *closed,
+                    reconcile: *reconcile,
+                },
+                deflection,
+            )?;
+            for (apex, section) in [(first, core.first()), (last, core.last())] {
+                let (Some(apex), Some(section)) = (apex, section) else {
+                    continue;
+                };
+                let ring = profile_loop(section)?.verts;
+                let n = ring.len() as f64;
+                let c = ring.iter().fold([0.0; 3], |acc, p| {
+                    [acc[0] + p[0] / n, acc[1] + p[1] / n, acc[2] + p[2] / n]
+                });
+                let inside = [
+                    0.5 * (c[0] + apex[0]),
+                    0.5 * (c[1] + apex[1]),
+                    0.5 * (c[2] + apex[2]),
+                ];
+                for k in 0..ring.len() {
+                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                    let u = [a[0] - apex[0], a[1] - apex[1], a[2] - apex[2]];
+                    let w = [b[0] - apex[0], b[1] - apex[1], b[2] - apex[2]];
+                    let nrm = [
+                        u[1] * w[2] - u[2] * w[1],
+                        u[2] * w[0] - u[0] * w[2],
+                        u[0] * w[1] - u[1] * w[0],
+                    ];
+                    let mid = [
+                        (apex[0] + a[0] + b[0]) / 3.0 - inside[0],
+                        (apex[1] + a[1] + b[1]) / 3.0 - inside[1],
+                        (apex[2] + a[2] + b[2]) / 3.0 - inside[2],
+                    ];
+                    let outward = nrm[0] * mid[0] + nrm[1] * mid[1] + nrm[2] * mid[2] > 0.0;
+                    let (p, q) = if outward { (a, b) } else { (b, a) };
+                    out.push([
+                        apex[0], apex[1], apex[2], p[0], p[1], p[2], q[0], q[1], q[2],
+                    ]);
+                }
+            }
+            Ok(out)
+        }
+        SolidSpec::Loft {
             sections, closed, ..
         } => {
             // LP-TUBESHELL-READ-1: the tube-shell attribution seam (mesh path).

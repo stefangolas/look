@@ -320,6 +320,12 @@ pub(super) fn authored_loop_uv_uncached(
     let face = leaf.boundary().faces().get(reference.face() as usize)?;
     let loop_ = face.loop_();
     let candidates: Vec<[f64; 2]> = if let Some(net) = face.net() {
+        // A collapsed side has two parameters at one vertex: there is no
+        // per-vertex view. Its consumers read the face's sides through the
+        // trim (`face_trim`), never a vertex-aligned list.
+        if net.pole().is_some() {
+            return None;
+        }
         net.loop_uv().to_vec()
     } else if loop_.len() == 4 {
         vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]

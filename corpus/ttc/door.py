@@ -6910,7 +6910,23 @@ def loft(*sections, ruled=False, mode=None, closed=False, **kwargs):
             phase="extraction",
         )
     recorded = []
-    for face in faces:
+    for index, face in enumerate(faces):
+        if isinstance(face, Vertex):
+            # A point section at either end is the loft's apex (recorded as
+            # one zero-length line); realize closes that end with the exact
+            # cone over the neighbouring ring. Opt-in until the cover reads
+            # collapsed sides through the trim everywhere.
+            if not os.environ.get("LOOK_LOFT_APEX") or index not in (0, len(faces) - 1) or closed:
+                _refuse(
+                    _LOFT_REFUSAL + ": a point section (apex)",
+                    code="E_NOT_A_KERNEL_ROW",
+                    verb="loft",
+                    carrier="spline_loft",
+                    phase="extraction",
+                )
+            p = face.to_tuple()
+            recorded.append([{"kind": "line", "a": p, "b": p}])
+            continue
         if not isinstance(face, Face):
             _refuse(
                 _LOFT_REFUSAL,
@@ -6921,6 +6937,25 @@ def loft(*sections, ruled=False, mode=None, closed=False, **kwargs):
             )
         recorded.append(_wire_profile_edges(face))
     return _loft_row(recorded, closed)
+
+
+class Vertex:
+    """build123d ``Vertex(x, y, z)`` (or ``Vertex(point)``): a point. Only a
+    loft's first or last section is a kernel row for it (the apex)."""
+
+    def __init__(self, x=0.0, y=0.0, z=0.0):
+        if not isinstance(x, (int, float)):
+            x, y, z = _point3(x)
+        self.X, self.Y, self.Z = float(x), float(y), float(z)
+
+    def to_tuple(self):
+        return (self.X, self.Y, self.Z)
+
+    def center(self, *args, **kwargs):
+        return Vector(self.X, self.Y, self.Z)
+
+    def __repr__(self):
+        return "Vertex({}, {}, {})".format(self.X, self.Y, self.Z)
 
 
 def _loft_row(sections, closed):
@@ -7246,6 +7281,7 @@ def export_stl(part, path, tolerance=None, angular_tolerance=None, **kwargs):
 # name is answered (signatures never improved); names whose carrier form the
 # landed executor cannot answer refuse with the mapped typed exception.
 _TRUCK_NAMES = [
+    "Vertex",
     "Vector",
     "Color",
     "Location",

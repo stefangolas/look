@@ -148,6 +148,28 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             .map_err(trim_binding_error_to_refusal)
         }
         SolidSpec::Loft {
+            sections,
+            closed,
+            reconcile,
+        } if split_loft_apexes(sections).is_some() => {
+            let (first, last, core) = split_loft_apexes(sections).ok_or(Refusal::Empty)?;
+            if *closed || core.len() < 2 {
+                return Err(Refusal::Empty);
+            }
+            let mut v = solid_volume(&SolidSpec::Loft {
+                sections: core.clone(),
+                closed: false,
+                reconcile: *reconcile,
+            })?;
+            if let Some(apex) = first {
+                v += loft_apex_cone_volume(&core[0], apex)?;
+            }
+            if let Some(apex) = last {
+                v += loft_apex_cone_volume(&core[core.len() - 1], apex)?;
+            }
+            Ok(v)
+        }
+        SolidSpec::Loft {
             sections, closed, ..
         } => {
             // LP-TUBESHELL-READ-1: the tube-shell attribution seam (facts path).
@@ -919,6 +941,27 @@ pub(crate) fn solid_local_bbox(solid: &SolidSpec) -> Result<[[f64; 3]; 2], Refus
             )
             .map(|facts| facts.bbox)
             .map_err(trim_binding_error_to_refusal)
+        }
+        SolidSpec::Loft {
+            sections,
+            closed,
+            reconcile,
+        } if split_loft_apexes(sections).is_some() => {
+            // The cone over a section is the hull of the section and its
+            // apex, so the box is the core's widened by the apexes.
+            let (first, last, core) = split_loft_apexes(sections).ok_or(Refusal::Empty)?;
+            let [mut min, mut max] = solid_local_bbox(&SolidSpec::Loft {
+                sections: core,
+                closed: *closed,
+                reconcile: *reconcile,
+            })?;
+            for apex in first.into_iter().chain(last) {
+                for k in 0..3 {
+                    min[k] = min[k].min(apex[k]);
+                    max[k] = max[k].max(apex[k]);
+                }
+            }
+            Ok([min, max])
         }
         SolidSpec::Loft { sections, .. } => {
             if let Ok(validated) = loft_sections(sections) {
@@ -5788,5 +5831,58 @@ mod screw_sweep_tests {
             let exact = std::f64::consts::PI * a * a * length;
             assert!((v - exact).abs() <= 1.0e-12 * exact, "{v} vs {exact}"); // H-3: rounding
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Loft apexes: a point section (one zero-length line) at either end.
+// ---------------------------------------------------------------------------
+
+/// An apex section's point.
+fn loft_apex_point(section: &[ProfileEdge]) -> Option<[f64; 3]> {
+    match section {
+        [ProfileEdge::Line { a, b }] if a == b => Some(*a),
+        _ => None,
+    }
+}
+
+/// `(first apex, last apex, core sections)` of a loft that ends at an apex,
+/// or `None` when neither end is one.
+pub(crate) fn split_loft_apexes(
+    sections: &[Vec<ProfileEdge>],
+) -> Option<(Option<[f64; 3]>, Option<[f64; 3]>, Vec<Vec<ProfileEdge>>)> {
+    let first = sections.first().and_then(|s| loft_apex_point(s));
+    let last = if sections.len() > 1 {
+        sections.last().and_then(|s| loft_apex_point(s))
+    } else {
+        None
+    };
+    if first.is_none() && last.is_none() {
+        return None;
+    }
+    let lo = usize::from(first.is_some());
+    let hi = sections.len() - usize::from(last.is_some());
+    Some((
+        first,
+        last,
+        sections.get(lo..hi).map(<[_]>::to_vec).unwrap_or_default(),
+    ))
+}
+
+/// The exact volume of the cone from `apex` over a planar section: the
+/// section's exact area times the apex's distance from its plane, over 3.
+pub(crate) fn loft_apex_cone_volume(
+    section: &[ProfileEdge],
+    apex: [f64; 3],
+) -> Result<f64, Refusal> {
+    let lp = profile_loop(section)?;
+    let p = *lp.verts.first().ok_or(Refusal::Empty)?;
+    let d = [p[0] - apex[0], p[1] - apex[1], p[2] - apex[2]];
+    let h = (lp.normal[0] * d[0] + lp.normal[1] * d[1] + lp.normal[2] * d[2]).abs();
+    let v = lp.area * h / 3.0;
+    if v.is_finite() && v > 0.0 {
+        Ok(v)
+    } else {
+        Err(Refusal::Empty)
     }
 }

@@ -314,22 +314,9 @@ impl AuthoredK {
         let Some(net) = slot.as_ref() else {
             return;
         };
-        let (degree_u, degree_v) = net.degrees();
-        let mut loop_uv = Vec::with_capacity(net.loop_uv().len());
-        if let Some((&first, rest)) = net.loop_uv().split_first() {
-            loop_uv.push(first);
-            loop_uv.extend(rest.iter().rev().copied());
-        }
-        let rebuilt = RationalNet::from_parts(
-            degree_u,
-            degree_v,
-            net.knots_u().to_vec(),
-            net.knots_v().to_vec(),
-            net.points().to_vec(),
-            net.weights().to_vec(),
-            loop_uv,
-        )
-        .expect("the reversed loop_uv of an admitted net is admitted");
+        let rebuilt = net
+            .reversed_loop(true)
+            .expect("the reversed loop_uv of an admitted net is admitted");
         *slot = Some(rebuilt);
     }
 

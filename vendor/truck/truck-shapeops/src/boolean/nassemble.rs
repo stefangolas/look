@@ -761,7 +761,9 @@ fn nary_assemble_inner(
                 if let Some(first) = seen.insert((a.min(b), a.max(b)), step) {
                     eprintln!(
                         "ASSEMBLY fin face={face} source={:?} n={count} edge=({a},{b}) steps={first},{step} loop={outer:?}",
-                        provenance.get(face).map(|p| (p.source_leaf(), p.source_face()))
+                        provenance
+                            .get(face)
+                            .map(|p| (p.source_leaf(), p.source_face()))
                     );
                 }
             }
@@ -940,7 +942,7 @@ fn nary_assemble_inner(
                 None => {
                     return Err(assembly_error(
                         "the kept fragments do not form a closed, consistently oriented boundary",
-                    ))
+                    ));
                 }
             }
         }
@@ -1957,6 +1959,39 @@ fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
 pub fn triangulate_leaf_face(vertices: &[[f64; 3]], face: &LeafFace) -> Vec<[usize; 3]> {
     let outer = face.outer_loop();
     let holes = face.holes();
+    // A net with a collapsed side triangulates its domain polygon; the two
+    // parameters of the pole name one vertex, so the triangles between them
+    // collapse and are dropped.
+    if let Some(net) = face
+        .net()
+        .filter(|net| net.pole().is_some() && holes.is_empty())
+    {
+        let domain = net.trim_uv();
+        let positions = net.trim_uv_positions();
+        if let Ok(res) =
+            truck_certified::formal::planar_holes::triangulate_polygon_with_holes_2d(&domain, &[])
+        {
+            let mut out = Vec::with_capacity(res.triangles.len());
+            for [a, b, c] in res.triangles {
+                let (Some(&pa), Some(&pb), Some(&pc)) =
+                    (positions.get(a), positions.get(b), positions.get(c))
+                else {
+                    continue;
+                };
+                if pa == pb || pb == pc || pa == pc {
+                    continue;
+                }
+                if let (Some(&ga), Some(&gb), Some(&gc)) =
+                    (outer.get(pa), outer.get(pb), outer.get(pc))
+                {
+                    out.push([ga, gb, gc]);
+                }
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+    }
     let outer_uv: &[[f64; 2]] = if !face.outer_uv().is_empty() {
         face.outer_uv()
     } else if holes.is_empty() {

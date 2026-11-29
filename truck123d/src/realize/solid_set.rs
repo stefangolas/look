@@ -555,17 +555,7 @@ fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
             let net = match face.net() {
                 Some(net) => {
                     let mapped = net.map_points(|p| transform_point(p, op))?;
-                    let mut uv: Vec<[f64; 2]> = mapped.loop_uv().to_vec();
-                    uv.reverse();
-                    Some(truck_shapeops::boolean::nary::RationalNet::from_parts(
-                        mapped.degrees().0,
-                        mapped.degrees().1,
-                        mapped.knots_u().to_vec(),
-                        mapped.knots_v().to_vec(),
-                        mapped.points().to_vec(),
-                        mapped.weights().to_vec(),
-                        uv,
-                    )?)
+                    Some(mapped.reversed_loop(false)?)
                 }
                 None => None,
             };
