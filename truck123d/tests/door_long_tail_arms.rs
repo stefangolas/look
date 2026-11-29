@@ -258,14 +258,33 @@ print("ok")
 }
 
 #[test]
-fn sweep_along_a_sharp_polyline_refuses_until_transitions_land() {
+fn sharp_polyline_sweeps_miter_with_transition_right() {
+    // A section centred on the path: every mitered run is cut through the
+    // section's centroid, so the volume is area x centreline length exactly
+    // (planar L, non-planar 3-run path, an oblique 3-D corner). ROUND, the
+    // default TRANSFORMED and a circle section at a sharp corner refuse.
     let out = run_door(
         r#"
-sec = bd.Plane(origin=(0,0,0), z_dir=(1,0,0)) * bd.Circle(5)
-print(refuses(lambda: bd.sweep(sec, bd.Polyline((0,0,0),(100,0,0),(100,100,0)))))
+door._REALIZE = False
+def vol(part):
+    return json.loads(truck123d.bd_facts(json.dumps(door._kernel_node(part._node()))))["volume"]
+def close(a, b):
+    assert abs(a - b) <= 1e-9 * b, (a, b)
+sq = bd.Plane(origin=(0,0,0), z_dir=(1,0,0)) * bd.Rectangle(2, 2)
+R = bd.Transition.RIGHT
+close(vol(bd.sweep(sq, bd.Polyline((0,0,0),(10,0,0),(10,10,0)), transition=R)), 80.0)
+close(vol(bd.sweep(sq, bd.Polyline((0,0,0),(10,0,0),(10,10,0),(10,10,10)), transition=R)), 120.0)
+legs = 10.0 + math.sqrt(25 + 64 + 9)
+close(vol(bd.sweep(sq, bd.Polyline((0,0,0),(10,0,0),(15,8,3)), transition=R)), 4.0 * legs)
+sharp = bd.Polyline((0,0,0),(100,0,0),(100,100,0))
+print(refuses(lambda: bd.sweep(sq, sharp, transition=bd.Transition.ROUND)))
+print(refuses(lambda: bd.sweep(sq, sharp)))
+circle = bd.Plane(origin=(0,0,0), z_dir=(1,0,0)) * bd.Circle(5)
+print(refuses(lambda: bd.sweep(circle, sharp, transition=R)))
 "#,
     );
-    assert_eq!(out.trim(), "Refused");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, ["Refused", "Refused", "Refused"]);
 }
 
 #[test]

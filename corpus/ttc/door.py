@@ -3398,6 +3398,14 @@ def _offset_face(face, amount, kind, refuse):
     return result
 
 
+class Transition:
+    """build123d ``Transition``: how a sweep closes a sharp path corner."""
+
+    RIGHT = "RIGHT"
+    ROUND = "ROUND"
+    TRANSFORMED = "TRANSFORMED"
+
+
 class Kind:
     """build123d ``Kind``: the offset join style."""
 
@@ -5829,6 +5837,81 @@ def CenterArc(center, radius, start_angle, arc_size, **kwargs):
     return Edge.make_arc(c, radius, (0.0, 0.0, -1.0), (1.0, 0.0, 0.0), -start, -start - size)
 
 
+def _sharp_line_path(path):
+    """A wire of two or more line edges with at least one sharp joint."""
+    if not isinstance(path, Wire) or len(path.edges) < 2:
+        return False
+    if any(edge.kind != "line" for edge in path.edges):
+        return False
+    for a, b in zip(path.edges, path.edges[1:]):
+        t1 = _vnormalize(_vsub(a.p1.to_tuple(), a.p0.to_tuple()))
+        t2 = _vnormalize(_vsub(b.p1.to_tuple(), b.p0.to_tuple()))
+        if _vdot(t1, t2) < 1.0 - 1.0e-9:
+            return True
+    return False
+
+
+def _rotate_about(v, axis, cos_a, sin_a):
+    """Rodrigues rotation of ``v`` about the unit ``axis``."""
+    return _vadd(
+        _vadd(_vscaled(v, cos_a), _vscaled(_vcross(axis, v), sin_a)),
+        _vscaled(axis, _vdot(axis, v) * (1.0 - cos_a)),
+    )
+
+
+def _mitered_polyline_sweep(loop, edges):
+    """build123d ``sweep(section, polyline, transition=Transition.RIGHT)``:
+    each straight run is the section translated along it, and the runs meet
+    in the miter plane through each corner (normal along t1 + t2). Recorded
+    as one ruled loft through: the section at the start, at every corner the
+    section projected along the incoming direction onto the miter plane, and
+    the section at the end, with the frame carried across each corner by the
+    minimal rotation about t1 x t2. Every band is the exact ruled surface
+    between a section and its translate or projection. Sections must be line
+    loops (a projected circle is an ellipse whose axes the corner fixes, so
+    its seam cannot follow the frame); a reversing corner refuses typed."""
+    if any(edge.kind != "line" for edge in loop):
+        _refuse(
+            "a mitered sweep of a non-polygon section is not a kernel-engine row",
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="sweep",
+            carrier="sweep_transition",
+            phase="authoring",
+        )
+    for a, b in zip(edges, edges[1:]):
+        if _vlen(_vsub(a.p1.to_tuple(), b.p0.to_tuple())) > 1.0e-9 * max(1.0, _vlen(a.p1.to_tuple())):
+            _refuse("a sweep path whose edges do not meet end to start is not a kernel-engine row")
+    pts = [edges[0].p0.to_tuple()] + [edge.p1.to_tuple() for edge in edges]
+    dirs = [_vnormalize(_vsub(pts[i + 1], pts[i])) for i in range(len(pts) - 1)]
+    reference = _section_reference(loop, dirs[0])
+    first = _transport_frames([pts[0]], [dirs[0]], reference)[0]
+    sections = [_place_loop(loop, first, first)]
+    x_axis, y_axis = first[1], first[2]
+    for k in range(1, len(pts) - 1):
+        t1, t2 = dirs[k - 1], dirs[k]
+        corner = pts[k]
+        placed = _place_loop(loop, first, (corner, x_axis, y_axis, t1))
+        bisector = _vadd(t1, t2)
+        if _vlen(bisector) < 1.0e-9:
+            _refuse("a sweep path that reverses at a corner is not a kernel-engine row")
+        m = _vnormalize(bisector)
+        def project(p):
+            s_along = -_vdot(_vsub(p, corner), m) / _vdot(t1, m)
+            return list(_vadd(p, _vscaled(t1, s_along)))
+        sections.append(
+            [{"kind": "line", "a": project(row["a"]), "b": project(row["b"])} for row in placed]
+        )
+        cross = _vcross(t1, t2)
+        sin_a = _vlen(cross)
+        if sin_a > 0.0:
+            axis = _vscaled(cross, 1.0 / sin_a)
+            cos_a = _vdot(t1, t2)
+            x_axis = _rotate_about(x_axis, axis, cos_a, sin_a)
+            y_axis = _rotate_about(y_axis, axis, cos_a, sin_a)
+    sections.append(_place_loop(loop, first, (pts[-1], x_axis, y_axis, dirs[-1])))
+    return _loft_row(sections, False)
+
+
 def _station_data(edge):
     """The recorded station points of a path and their exact path directions."""
     pts = [point.to_tuple() for point in edge.points]
@@ -6362,6 +6445,10 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     if isinstance(section, (list, tuple)):
         return _multisection_circle_sweep(section, _path_edge(path), kwargs)
     loop = _section_loop(section)
+    transition = kwargs.get("transition")
+    transition_name = str(getattr(transition, "name", transition)).upper()
+    if transition_name == "RIGHT" and _sharp_line_path(path):
+        return _mitered_polyline_sweep(loop, path.edges)
     stations, directions, edges = _path_stations(path)
     reference = _section_reference(loop, _vnormalize(directions[0]))
     frames = _transport_frames(stations, directions, reference)
@@ -6827,6 +6914,7 @@ _TRUCK_NAMES = [
     "ThreePointArc",
     "offset",
     "Kind",
+    "Transition",
     "scale",
     "CenterArc",
     "make_hull",
