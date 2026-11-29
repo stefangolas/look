@@ -1,7 +1,7 @@
 # Step 3 plan: selection and analytic boundary rewriting
 
-**Status:** P0 records contact between planes and ruled quadratic patches in
-incidence shadow mode, 2026-11-29.
+**Status:** P0 constructs the plane–cylinder tangent fixtures under
+`LOOK_RULED_TANGENCY=1`, 2026-11-29.
 Revision 4 adds §14 (what f14d changed: tangent contact first in P0) and what is already built (§14.2). Revision 3 adds the reuse audit (§13). Revision 2: the owner's
 notes (2026-11-29) replace revision 1; §12 lists what was added to them and
 what they corrected. Governing model: `SHARED_IDENTITY_MODEL.md`; authority
@@ -329,10 +329,18 @@ this step builds, which are tangent to their supports by construction:
    then records the pair and sample as `FloatDecided`. The exact cylinder
    fixture records contact at a model gap below 2e-15. A 0.02-unit cut has
    no tangent record. A second contact angle and a rounded loft with a
-   rational quadratic side show the same distinction. The exact cylinder's
-   tangent cuts currently refuse at R3 (`ClassificationParity`, 45°) and R6
-   (`AssemblyNonManifold`, 38°). The remaining work is to record the trimmed
-   contact interval and consume it for membership without a flip.
+   rational quadratic side show the same distinction.
+
+   With `LOOK_RULED_TANGENCY=1`, the trace clips an affine contact ruling to
+   both convex, hole-free trims and uses it as a non-crossing contact.
+   A certified intersection graph takes precedence. A neighbouring planar
+   face also treats its starts as touches when the shared authored rim edges
+   identify them all with the same ruling end. This removes the false cap
+   traces on the 45° cylinder and the open edges on the 38° cylinder. Both
+   full rulings and a partial ruling preserve the analytic cylinder volume
+   and produce zero invalid boundary edges. The 0.02-unit cut still follows
+   the transverse path and matches the analytic circular-segment volume.
+   General tangencies and trims outside this scope remain part of P0.
 2. **Grazing-intersection tracing.** A corrector conditioned on the contact
    angle, or certified walking (the Krawczyk step of incidence P6), so
    transversal intersections at small angles trace instead of stalling.

@@ -580,9 +580,8 @@ fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
     std::fs::create_dir_all(&directory).expect("create contact scratch directory");
     let runner = std::env::current_exe().expect("current sweep test executable");
     let fixture = root().join("truck123d/tests/fixtures/cylinder_tangent_plane_cut.tree.json");
-    let mut tree: Value =
-        serde_json::from_slice(&std::fs::read(fixture).expect("read tangent tree"))
-            .expect("parse tangent tree");
+    let tree: Value = serde_json::from_slice(&std::fs::read(fixture).expect("read tangent tree"))
+        .expect("parse tangent tree");
     let tree_path = directory.join("tree.json");
     let spec = directory.join("spec.json");
     let result = directory.join("result.json");
@@ -591,17 +590,26 @@ fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
         json!({"row": "cylinder_contact", "tree": tree_path}).to_string(),
     )
     .expect("write row spec");
-    for (angle, depth, use_contact) in [
-        (45.0_f64, 0.0_f64, false),
-        (38.0, 0.0, true),
-        (45.0, 0.02, true),
+    for (angle, depth, use_contact, partial) in [
+        (45.0_f64, 0.0_f64, false, false),
+        (45.0, 0.0, true, false),
+        (38.0, 0.0, true, false),
+        (45.0, 0.02, true, false),
+        (45.0, 0.0, true, true),
     ] {
-        let (sin, cos) = angle.to_radians().sin_cos();
+        let mut tree = tree.clone();
         let tool = &mut tree["boolean"]["b"]["part"];
-        tool["x"] = json!(3.0 + (11.0 - depth) * cos);
-        tool["y"] = json!(3.0 + (11.0 - depth) * sin);
-        tool["rotation"]["x_dir"] = json!([cos, sin, 0.0]);
-        tool["rotation"]["y_dir"] = json!([-sin, cos, 0.0]);
+        if angle != 45.0 || depth != 0.0 {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            tool["x"] = json!(3.0 + (11.0 - depth) * cos);
+            tool["y"] = json!(3.0 + (11.0 - depth) * sin);
+            tool["rotation"]["x_dir"] = json!([cos, sin, 0.0]);
+            tool["rotation"]["y_dir"] = json!([-sin, cos, 0.0]);
+        }
+        if partial {
+            tool["solid"]["height"] = json!(1.0);
+            tool["z"] = json!(0.75);
+        }
         std::fs::write(&tree_path, tree.to_string()).expect("write row tree");
         let mut command = std::process::Command::new(&runner);
         command
@@ -632,9 +640,15 @@ fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
         );
         if use_contact {
             assert_eq!(row["outcome"], "constructed", "{row}");
+            assert_eq!(
+                witness.contains("trace.ruled_tangent_endpoint="),
+                depth == 0.0 && !partial
+            );
             let result = &row["result"];
             assert_eq!(result["invalid_boundary_edges"], 0);
             assert_eq!(result["surface_unverified"], 0);
+            assert_eq!(result["surface_unmapped"], 0);
+            assert_eq!(result["surface_open_edges"], 0);
             let x = 1.0 - depth;
             let expected = 4.0 * (std::f64::consts::PI - x.acos() + x * (1.0 - x * x).sqrt());
             let volume = result["surface_volume"].as_f64().expect("surface volume");

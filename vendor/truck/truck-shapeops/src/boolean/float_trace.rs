@@ -1663,16 +1663,7 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
     {
         return None;
     }
-    let on_patch = if quadratic_u { [t, 0.5] } else { [0.5, t] };
-    let (point, du, dv) = patch.eval_ders1(on_patch[0], on_patch[1]);
-    let on_plane = plane.project()(point)?;
-    if !curved.inside()(on_patch) || !plane.inside()(on_plane) {
-        return None;
-    }
-    let gap = distance(point, surface_point(flat, on_plane)?);
-    let patch_normal = du.cross(dv);
-    let plane_normal = Vector3::new(normal[0], normal[1], normal[2]);
-    let normal_sine = patch_normal.cross(plane_normal).magnitude() / patch_normal.magnitude();
+    let ruling_uv = |v| if quadratic_u { [t, v] } else { [v, t] };
     let interval = (|| {
         // Equal weights along each control ruling make this restriction
         // affine in both charts, with one common line parameter.
@@ -1687,7 +1678,7 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
         if !affine {
             return None;
         }
-        let patch_uv = [0.0, 1.0].map(|v| if quadratic_u { [t, v] } else { [v, t] });
+        let patch_uv = [0.0, 1.0].map(ruling_uv);
         let project = plane.project();
         let plane_uv = [
             project(surface_point(patch, patch_uv[0])?)?,
@@ -1701,6 +1692,19 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
                 .map(|[a, b]| range.map(|v| [a[0] + v * (b[0] - a[0]), a[1] + v * (b[1] - a[1])])),
         )
     })();
+    let on_patch = interval.map_or_else(
+        || ruling_uv(0.5),
+        |[_, [a, b]]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
+    );
+    let (point, du, dv) = patch.eval_ders1(on_patch[0], on_patch[1]);
+    let on_plane = plane.project()(point)?;
+    if !curved.inside()(on_patch) || !plane.inside()(on_plane) {
+        return None;
+    }
+    let gap = distance(point, surface_point(flat, on_plane)?);
+    let patch_normal = du.cross(dv);
+    let plane_normal = Vector3::new(normal[0], normal[1], normal[2]);
+    let normal_sine = patch_normal.cross(plane_normal).magnitude() / patch_normal.magnitude();
     (gap <= distance_band && normal_sine <= 1.0e-9).then_some(TangentSample {
         uv: [on_plane, on_patch],
         interval,
@@ -3296,14 +3300,71 @@ pub fn trace_operands(
     } else {
         BTreeSet::new()
     };
-    // A certified intersection graph takes precedence over a float contact.
-    for pair in pairs {
-        if pair
-            .outcome()
-            .chain()
-            .is_some_and(|chain| chain.graph_cell_count() > 0)
-        {
-            tangent_pairs.remove(&sorted_pair(face_key(pair.left()), face_key(pair.right())));
+    let mut tangent_end_pairs = BTreeSet::new();
+    if !tangent_pairs.is_empty() {
+        // A certified intersection graph takes precedence over a float contact.
+        let graphs: BTreeSet<_> = pairs
+            .iter()
+            .filter(|pair| {
+                pair.outcome()
+                    .chain()
+                    .is_some_and(|chain| chain.graph_cell_count() > 0)
+            })
+            .map(|pair| sorted_pair(face_key(pair.left()), face_key(pair.right())))
+            .collect();
+        tangent_pairs.retain(|pair| !graphs.contains(pair));
+        let by_id: BTreeMap<_, _> = seeds.iter().map(|seed| (seed.id, seed)).collect();
+        for &(left, right) in &tangent_pairs {
+            let Some(ends) = outcome.tangent_samples[&(left, right)].interval else {
+                continue;
+            };
+            let (flat, ruled, uv) = if data[&left].surface.as_ref().is_some_and(affine_planar) {
+                (left, right, ends[1])
+            } else {
+                (right, left, ends[0])
+            };
+            let ruled_face = &data[&ruled];
+            for (&pair, starts) in &groups {
+                let cap = if pair.0 == flat {
+                    pair.1
+                } else if pair.1 == flat {
+                    pair.0
+                } else {
+                    continue;
+                };
+                if cap == ruled || cap.0 != ruled.0 || starts.is_empty() || graphs.contains(&pair) {
+                    continue;
+                }
+                let Some(cap_surface) = data.get(&cap).and_then(|face| face.surface.as_ref())
+                else {
+                    continue;
+                };
+                let Some(flat_surface) = data[&flat].surface.as_ref() else {
+                    continue;
+                };
+                if !surface_is_planar(cap_surface) || coplanar_planar(cap_surface, flat_surface) {
+                    continue;
+                }
+                // Each boundary start must come from a rim edge shared with
+                // the ruled patch, whose only plane root is this same end.
+                let at_end = |end: usize| {
+                    starts.iter().all(|start| {
+                        let Some(seed) = start.seed.and_then(|id| by_id.get(&id)) else {
+                            return false;
+                        };
+                        let id = seed.id;
+                        (id.other_leaf, id.other_face) == flat
+                            && id.edge_leaf == ruled.0
+                            && seed.uv_on(ruled).is_some()
+                            && seed.uv_on(cap).is_some()
+                            && ruled_face.uv_on_authored_edge(id.edge_lo, id.edge_hi, uv[end])
+                            && !ruled_face.uv_on_authored_edge(id.edge_lo, id.edge_hi, uv[1 - end])
+                    })
+                };
+                if at_end(0) || at_end(1) {
+                    tangent_end_pairs.insert(pair);
+                }
+            }
         }
     }
     let mut degree: BTreeMap<SeedId, usize> = BTreeMap::new();
@@ -3348,7 +3409,10 @@ pub fn trace_operands(
             groups
                 .iter()
                 .filter(|&(pair, _)| {
-                    if co_surface.contains(pair) || tangent_pairs.contains(pair) {
+                    if co_surface.contains(pair)
+                        || tangent_pairs.contains(pair)
+                        || tangent_end_pairs.contains(pair)
+                    {
                         return false;
                     }
                     let ls = data.get(&pair.0).and_then(|f| f.surface.as_ref());
@@ -3404,6 +3468,10 @@ pub fn trace_operands(
         .collect();
     let loop_started = std::time::Instant::now();
     for (pair, starts) in groups {
+        if tangent_end_pairs.contains(&pair) {
+            crate::boolean::witness::event("trace", "ruled_tangent_endpoint"); // @witness(trace.ruled_tangent_endpoint)
+            continue;
+        }
         if tangent_pairs.contains(&pair) {
             crate::boolean::witness::event("trace", "ruled_tangent_no_crossing"); // @witness(trace.ruled_tangent_no_crossing)
             continue;
@@ -4000,7 +4068,7 @@ pub fn trace_operands(
         arcs_by_pair.entry(arc.pair).or_default().push(index);
     }
     for pair in &traced_pairs {
-        if tangent_pairs.contains(pair) {
+        if tangent_pairs.contains(pair) || tangent_end_pairs.contains(pair) {
             continue;
         }
         // A coplanar pair meets in an area: its two free seeds are edges of
