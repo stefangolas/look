@@ -30,7 +30,35 @@ pub(super) fn segment_nets(
     geoms: &[EdgeGeom],
     closed: bool,
 ) -> (Vec<SegmentNet>, Vec<EdgeGeom>, Vec<Option<u32>>) {
+    segment_nets_with(edges, pts, geoms, closed, &[])
+}
+
+/// [`segment_nets`] with ring points moved onto recorded spans
+/// (`inserts`): a segment between two parameters of one span is that span's
+/// exact sub-span.
+pub(super) fn segment_nets_with(
+    edges: &[ProfileEdge],
+    pts: &[P3],
+    geoms: &[EdgeGeom],
+    closed: bool,
+    inserts: &[super::OnCurveInsert],
+) -> (Vec<SegmentNet>, Vec<EdgeGeom>, Vec<Option<u32>>) {
     let recorded = recorded_spans(edges);
+    // The parameter of a point on recorded span `index`: its ends are 0 and
+    // 1, a moved insertion its recorded parameter.
+    let param_on = |index: usize, p: P3| -> Option<f64> {
+        let (from, to, _, _) = recorded.get(index)?;
+        if *from == p {
+            return Some(0.0);
+        }
+        if *to == p {
+            return Some(1.0);
+        }
+        inserts
+            .iter()
+            .find(|(q, span, _)| *span == index && *q == p)
+            .map(|(_, _, t)| *t)
+    };
     let line_pairs = recorded_line_pairs(edges);
     let spline_pairs = recorded_spline_pairs(edges);
     let m = pts.len();
@@ -63,6 +91,27 @@ pub(super) fn segment_nets(
                 Some((curve, g)) => (SegmentNet::Curve(curve), EdgeGeom::Spline, Some(g)),
                 None => (SegmentNet::Missing, EdgeGeom::Spline, None),
             }
+        } else if let Some((curve, g)) = (!inserts.is_empty())
+            .then(|| {
+                (0..recorded.len()).find_map(|index| {
+                    let (ta, tb) = (param_on(index, a)?, param_on(index, b)?);
+                    let (_, _, span, g) = recorded.get(index)?;
+                    if ta < tb {
+                        span.subspan(ta, tb).map(|c| (c, *g))
+                    } else if tb < ta {
+                        span.subspan(tb, ta).map(|c| (c.reversed(), *g))
+                    } else {
+                        None
+                    }
+                })
+            })
+            .flatten()
+        {
+            (SegmentNet::Curve(curve), EdgeGeom::Spline, Some(g))
+        } else if on_recorded_chord(&line_pairs, a, b) {
+            // A point inserted on a recorded straight edge splits it into
+            // straight pieces: each is exactly a line.
+            (SegmentNet::Line([a, b]), EdgeGeom::Line, None)
         } else if on_recorded_chord(&spline_pairs, a, b) {
             // Reconciliation inserts a point by linear interpolation on the
             // chord between two recorded samples (`split_run`), so the leaf's
@@ -74,6 +123,19 @@ pub(super) fn segment_nets(
             // A derived/inserted point joins no recorded sample pair. Its
             // parameter is not authored, so the segment stays Missing (D9);
             // the recorded run class is kept for the face's incidence type.
+            if std::env::var_os("LOOK_MISSING_SEGMENT_TRACE").is_some() {
+                let sample = |p: P3| recorded.iter().any(|(f, t, _, _)| *f == p || *t == p);
+                let moved = |p: P3| inserts.iter().any(|(q, _, _)| *q == p);
+                eprintln!(
+                    "MISSING segment {i}/{m} a={a:?} (sample {} moved {}) b={b:?} (sample {} moved {}) geom={:?} inserts={}",
+                    sample(a),
+                    moved(a),
+                    sample(b),
+                    moved(b),
+                    geoms[i],
+                    inserts.len()
+                );
+            }
             (SegmentNet::Missing, geoms[i], None)
         };
         out.push(net);

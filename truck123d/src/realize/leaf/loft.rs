@@ -82,6 +82,77 @@ impl CurveNet {
         Self { controls, weights }
     }
 
+    /// The homogeneous control points `(w x, w y, w z, w)`.
+    fn homogeneous(&self) -> Vec<[f64; 4]> {
+        self.controls
+            .iter()
+            .zip(&self.weights)
+            .map(|(p, w)| [p[0] * w, p[1] * w, p[2] * w, *w])
+            .collect()
+    }
+
+    /// One rational de Casteljau split at `t`: the `[0, t]` and `[t, 1]`
+    /// pieces in homogeneous form (exact; no fitting).
+    fn split_homogeneous(h: &[[f64; 4]], t: f64) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
+        let n = h.len();
+        let mut work = h.to_vec();
+        let mut left = Vec::with_capacity(n);
+        let mut right = Vec::with_capacity(n);
+        left.push(work[0]);
+        right.push(work[n - 1]);
+        for level in 1..n {
+            for i in 0..n - level {
+                for c in 0..4 {
+                    work[i][c] = (1.0 - t) * work[i][c] + t * work[i + 1][c];
+                }
+            }
+            left.push(work[0]);
+            right.push(work[n - 1 - level]);
+        }
+        right.reverse();
+        (left, right)
+    }
+
+    fn from_homogeneous(h: &[[f64; 4]]) -> Option<Self> {
+        let mut controls = Vec::with_capacity(h.len());
+        let mut weights = Vec::with_capacity(h.len());
+        for p in h {
+            if !(p[3].is_finite() && p[3] > 0.0) {
+                return None;
+            }
+            controls.push([p[0] / p[3], p[1] / p[3], p[2] / p[3]]);
+            weights.push(p[3]);
+        }
+        Some(Self { controls, weights })
+    }
+
+    /// The point at parameter `t` (rational de Casteljau).
+    pub(super) fn eval(&self, t: f64) -> Option<P3> {
+        let (left, _) = Self::split_homogeneous(&self.homogeneous(), t);
+        let p = *left.last()?;
+        (p[3].is_finite() && p[3] > 0.0).then(|| [p[0] / p[3], p[1] / p[3], p[2] / p[3]])
+    }
+
+    /// The exact sub-span over `[t0, t1]` (`t0 < t1`), by two de Casteljau
+    /// splits.
+    pub(super) fn subspan(&self, t0: f64, t1: f64) -> Option<Self> {
+        if !(0.0 <= t0 && t0 < t1 && t1 <= 1.0) {
+            return None;
+        }
+        let h = self.homogeneous();
+        let upper = if t1 < 1.0 {
+            Self::split_homogeneous(&h, t1).0
+        } else {
+            h
+        };
+        let piece = if t0 > 0.0 {
+            Self::split_homogeneous(&upper, t0 / t1).1
+        } else {
+            upper
+        };
+        Self::from_homogeneous(&piece)
+    }
+
     /// Unit start tangent direction `C'(0) / |C'(0)|` (actual geometric direction;
     /// positive rational weights preserve the sign of `P_k - P_0`).
     fn start_tangent(&self) -> Option<P3> {
@@ -208,7 +279,7 @@ impl SegmentNet {
 
 #[path = "loft_nets.rs"]
 mod nets;
-use nets::segment_nets;
+use nets::{segment_nets, segment_nets_with};
 
 /// The exact Bezier spans of every recorded spline edge, as directed
 /// `(from, to, span, smooth_group)` rows in the recording's traversal order.
@@ -1983,15 +2054,24 @@ fn reconciled_rings(
 ) -> Result<(Vec<Ring>, Option<super::prism::ReconciledSections>), Cause> {
     let (mut rings, mut reconciliation) = if reconcile {
         let reconciled = reconcile_sections(sections).map_err(reconcile_refuse)?;
+        let exact_insert = std::env::var_os("LOOK_EXACT_INSERT").is_some();
         let rings = reconciled
             .rings
             .iter()
             .enumerate()
             .map(|(station, ring): (usize, &ReconciledRing)| {
+                // Opt-in: an inserted point on a recorded spline span's chord
+                // moves onto the span at the same parameter, and its segments
+                // become the exact sub-spans (instead of chord pieces).
+                let (pts, inserts) = if exact_insert {
+                    on_curve_inserts(&sections[station], &ring.pts)
+                } else {
+                    (ring.pts.clone(), Vec::new())
+                };
                 let (segments, geoms, smooth_groups) =
-                    segment_nets(&sections[station], &ring.pts, &ring.geoms, ring.closed);
+                    segment_nets_with(&sections[station], &pts, &ring.geoms, ring.closed, &inserts);
                 Ring {
-                    pts: ring.pts.clone(),
+                    pts,
                     geoms,
                     segments,
                     smooth_groups,
@@ -2743,19 +2823,26 @@ mod tests {
 
     #[test]
     fn an_inserted_point_without_a_recorded_parameter_stays_missing() {
-        // D9 negative control: a point that joins no consecutive recorded
-        // sample pair is derived, not authored. Its parameter exists only as
-        // coordinates, so the two segments that touch it stay `Missing`; the
-        // authored closing chord is still the exact straight edge.
+        // D9 control. A point inserted on a recorded straight edge (or on a
+        // recorded spline's sample chord) splits it into straight pieces,
+        // each exactly a line. A point on no recorded edge or chord is
+        // derived, not authored: its segments stay `Missing`.
         let a = [0.0, 0.0, 0.0];
         let b = [2.0, 0.0, 0.0];
-        let derived = [1.0, 0.0, 0.0];
+        let on_line = [1.0, 0.0, 0.0];
+        let off_line = [1.0, 0.5, 0.0];
 
         let line = vec![ProfileEdge::Line { a, b }];
         let (nets, carriers, _) =
-            segment_nets(&line, &[a, derived, b], &[EdgeGeom::Line; 3], false);
-        assert!(matches!(nets[0], SegmentNet::Missing));
-        assert!(matches!(nets[1], SegmentNet::Missing));
+            segment_nets(&line, &[a, on_line, b], &[EdgeGeom::Line; 3], false);
+        assert!(
+            matches!(nets[0], SegmentNet::Line(_)),
+            "a piece of the line"
+        );
+        assert!(
+            matches!(nets[1], SegmentNet::Line(_)),
+            "a piece of the line"
+        );
         assert!(matches!(nets[2], SegmentNet::Line(_)), "authored chord");
         assert_eq!(carriers[0], EdgeGeom::Line);
         assert_eq!(carriers[2], EdgeGeom::Line);
@@ -2771,10 +2858,10 @@ mod tests {
             points: vec![a, b],
             net: Some(net),
         }];
-        let (nets, _, _) = segment_nets(&spline, &[a, derived, b], &[EdgeGeom::Spline; 3], false);
+        let (nets, _, _) = segment_nets(&spline, &[a, off_line, b], &[EdgeGeom::Spline; 3], false);
         assert!(
             matches!(nets[0], SegmentNet::Missing) && matches!(nets[1], SegmentNet::Missing),
-            "a derived point inside a recorded spline span is never re-parameterized"
+            "a derived point off every recorded chord is never re-parameterized"
         );
     }
 
@@ -4441,4 +4528,47 @@ mod tests {
             assert_eq!(first.k.digest(), second.k.digest(), "{name} is idempotent");
         }
     }
+}
+
+/// One ring point moved onto a recorded spline span: the point, the span's
+/// index in `recorded_spans`, and its parameter on the span.
+pub(super) type OnCurveInsert = (P3, usize, f64);
+
+/// Moves every ring point that lies strictly inside a recorded spline span's
+/// chord (an inserted reconciliation point) onto the span, at the parameter
+/// equal to its chord fraction. Recorded samples are untouched.
+fn on_curve_inserts(edges: &[ProfileEdge], pts: &[P3]) -> (Vec<P3>, Vec<OnCurveInsert>) {
+    let spans = recorded_spans(edges);
+    let mut out = pts.to_vec();
+    let mut inserts = Vec::new();
+    for point in out.iter_mut() {
+        if spans
+            .iter()
+            .any(|(from, to, _, _)| from == point || to == point)
+        {
+            continue;
+        }
+        for (index, (from, to, curve, _)) in spans.iter().enumerate() {
+            let chord = sub(*to, *from);
+            let length2 = dot(chord, chord);
+            if !(length2 > 0.0) {
+                continue;
+            }
+            let offset = sub(*point, *from);
+            let t = dot(offset, chord) / length2;
+            if !(t > 1.0e-9 && t < 1.0 - 1.0e-9) {
+                continue;
+            }
+            let foot = sub(offset, scale(chord, t));
+            if norm(foot) > 1.0e-9 * length2.sqrt() {
+                continue;
+            }
+            if let Some(on_curve) = curve.eval(t) {
+                *point = on_curve;
+                inserts.push((on_curve, index, t));
+            }
+            break;
+        }
+    }
+    (out, inserts)
 }

@@ -724,3 +724,97 @@ print(json.dumps({"node": door._kernel_node((out & block)._node())}))
         "got {got}, exact {exact}"
     );
 }
+
+/// Realizes every placed part of a recorded tree (path in LOOK_DIAG_TREE) on
+/// its own and prints each face that carries a spline-class edge but no net.
+#[test]
+#[ignore]
+fn diag_uncarried_spline_faces() {
+    let Ok(path) = std::env::var("LOOK_DIAG_TREE") else {
+        return;
+    };
+    let text = std::fs::read_to_string(&path).expect("tree file");
+    let tree: serde_json::Value = serde_json::from_str(&text).expect("tree json");
+    let mut parts = Vec::new();
+    fn walk(n: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
+        match n {
+            serde_json::Value::Object(map) => {
+                if map.contains_key("part") {
+                    out.push(n.clone());
+                    return;
+                }
+                for v in map.values() {
+                    walk(v, out);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for v in items {
+                    walk(v, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(&tree, &mut parts);
+    let mut reported = 0;
+    let (mut parsed, mut realized) = (0, 0);
+    for (index, part) in parts.iter().enumerate() {
+        let Ok(node) = serde_json::from_value::<truck123d::TreeNode>(part.clone()) else {
+            continue;
+        };
+        parsed += 1;
+        let set = match truck123d::realize::realize_tree(&node) {
+            Ok(set) => set,
+            Err(e) => {
+                let solid = &part["part"]["solid"];
+                let shape: Vec<usize> = solid["sections"]
+                    .as_array()
+                    .map(|s| s.iter().map(|x| x.as_array().map_or(0, Vec::len)).collect())
+                    .unwrap_or_default();
+                let text = format!("{e}");
+                println!(
+                    "REFUSED part {index} {} sections={shape:?}: {}",
+                    solid["kind"].as_str().unwrap_or("?"),
+                    &text[..text.len().min(300)]
+                );
+                continue;
+            }
+        };
+        realized += 1;
+        let Some(boundary) = set.assembled() else {
+            continue;
+        };
+        for (face_index, face) in boundary.faces().iter().enumerate() {
+            let spline = face
+                .carriers()
+                .iter()
+                .any(|c| *c == truck_shapeops::boolean::nary::CarrierClass::Spline);
+            if spline && face.net().is_none() && reported < 12 {
+                reported += 1;
+                let solid = &part["part"]["solid"];
+                let kind = solid["kind"].as_str().unwrap_or("?");
+                let shape: Vec<usize> = solid["sections"]
+                    .as_array()
+                    .map(|s| s.iter().map(|x| x.as_array().map_or(0, Vec::len)).collect())
+                    .unwrap_or_default();
+                let kinds: std::collections::BTreeSet<String> = solid["sections"]
+                    .as_array()
+                    .map(|s| {
+                        s.iter()
+                            .flat_map(|x| x.as_array().cloned().unwrap_or_default())
+                            .filter_map(|e| e["kind"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                println!(
+                    "UNCARRIED part {index} {kind} sections={shape:?} kinds={kinds:?} face {face_index} loop {}",
+                    face.outer_loop().len()
+                );
+            }
+        }
+    }
+    println!(
+        "checked {} parts ({parsed} parsed, {realized} realized), {reported} uncarried faces reported",
+        parts.len()
+    );
+}
