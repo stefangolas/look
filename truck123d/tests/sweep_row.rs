@@ -575,7 +575,7 @@ fn sweep_one_row() -> Result<(), String> {
 }
 
 #[test]
-fn incidence_shadow_distinguishes_cylinder_tangency_from_a_shallow_cut() {
+fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
     let directory = std::env::temp_dir().join(format!("look_tangent_{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("create contact scratch directory");
     let runner = std::env::current_exe().expect("current sweep test executable");
@@ -591,18 +591,32 @@ fn incidence_shadow_distinguishes_cylinder_tangency_from_a_shallow_cut() {
         json!({"row": "cylinder_contact", "tree": tree_path}).to_string(),
     )
     .expect("write row spec");
-    for (depth, tangent) in [(0.0, true), (0.02, false)] {
-        let centre = 3.0 + (11.0 - depth) * std::f64::consts::FRAC_1_SQRT_2;
-        tree["boolean"]["b"]["part"]["x"] = json!(centre);
-        tree["boolean"]["b"]["part"]["y"] = json!(centre);
+    for (angle, depth, use_contact) in [
+        (45.0_f64, 0.0_f64, false),
+        (38.0, 0.0, true),
+        (45.0, 0.02, true),
+    ] {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let tool = &mut tree["boolean"]["b"]["part"];
+        tool["x"] = json!(3.0 + (11.0 - depth) * cos);
+        tool["y"] = json!(3.0 + (11.0 - depth) * sin);
+        tool["rotation"]["x_dir"] = json!([cos, sin, 0.0]);
+        tool["rotation"]["y_dir"] = json!([-sin, cos, 0.0]);
         std::fs::write(&tree_path, tree.to_string()).expect("write row tree");
-        let run = std::process::Command::new(&runner)
+        let mut command = std::process::Command::new(&runner);
+        command
             .args(["--ignored", "--exact", "sweep_one_row"])
             .env("SWEEP_ROW_SPEC", &spec)
             .env("SWEEP_OUT", &result)
             .env("LOOK_INCIDENCE_SHADOW", "1")
-            .output()
-            .expect("start sweep process");
+            .env("LOOK_SURVEY", "1")
+            .env("LOOK_SURFACE_VOLUME", "1");
+        if use_contact {
+            command.env("LOOK_RULED_TANGENCY", "1");
+        } else {
+            command.env_remove("LOOK_RULED_TANGENCY");
+        }
+        let run = command.output().expect("start sweep process");
         assert!(
             run.status.success(),
             "{}",
@@ -613,9 +627,22 @@ fn incidence_shadow_distinguishes_cylinder_tangency_from_a_shallow_cut() {
         let witness = row["witness"].as_str().expect("row witness");
         assert_eq!(
             witness.contains("incidence.ruled_tangent_sample="),
-            tangent,
-            "depth {depth}"
+            depth == 0.0,
+            "angle {angle}, depth {depth}"
         );
+        if use_contact {
+            assert_eq!(row["outcome"], "constructed", "{row}");
+            let result = &row["result"];
+            assert_eq!(result["invalid_boundary_edges"], 0);
+            assert_eq!(result["surface_unverified"], 0);
+            let x = 1.0 - depth;
+            let expected = 4.0 * (std::f64::consts::PI - x.acos() + x * (1.0 - x * x).sqrt());
+            let volume = result["surface_volume"].as_f64().expect("surface volume");
+            assert!(
+                (volume - expected).abs() < 1.0e-9,
+                "angle {angle}, depth {depth}: {volume} vs {expected}"
+            );
+        }
     }
     for file in [tree_path, spec, result] {
         std::fs::remove_file(file).expect("remove contact scratch file");

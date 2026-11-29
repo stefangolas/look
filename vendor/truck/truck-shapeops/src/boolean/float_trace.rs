@@ -334,6 +334,8 @@ pub struct TraceOutcome {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TangentSample {
     pub(crate) uv: [[f64; 2]; 2],
+    /// Contact endpoints in each face's UV chart, in the same ruling order.
+    pub(crate) interval: Option<[[[f64; 2]; 2]; 2]>,
     pub(crate) gap: f64,
     pub(crate) normal_sine: f64,
     pub(crate) grade: truck_epistemics::P2Grade,
@@ -1566,6 +1568,37 @@ impl FaceData {
     }
 }
 
+/// Intersect a linear UV restriction with a convex, hole-free trim.
+fn clip_contact_ruling(face: &FaceData, uv: [[f64; 2]; 2], range: &mut [f64; 2]) -> Option<()> {
+    let trim = face.trim.as_ref()?;
+    if !trim.holes.is_empty() || trim.polygon.len() < 3 {
+        return None;
+    }
+    let edges = trim.polygon.iter().zip(trim.polygon.iter().cycle().skip(1));
+    let area: f64 = edges.clone().map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum();
+    if area == 0.0 || !area.is_finite() {
+        return None;
+    }
+    for (a, b) in edges {
+        let side = |p: [f64; 2]| {
+            area.signum() * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]))
+        };
+        if trim.polygon.iter().any(|&p| side(p) < -64.0 * f64::EPSILON) {
+            return None;
+        }
+        let [start, end] = uv.map(side);
+        if start < 0.0 && end < 0.0 {
+            return None;
+        }
+        if start < 0.0 {
+            range[0] = range[0].max(start / (start - end));
+        } else if end < 0.0 {
+            range[1] = range[1].min(start / (start - end));
+        }
+    }
+    (range[0] < range[1]).then_some(())
+}
+
 /// Find a double root of the plane equation on both ends of a ruled
 /// quadratic patch. The coefficients of the plane equation are the signed
 /// homogeneous distances of its three controls. A shared double root gives
@@ -1640,8 +1673,37 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
     let patch_normal = du.cross(dv);
     let plane_normal = Vector3::new(normal[0], normal[1], normal[2]);
     let normal_sine = patch_normal.cross(plane_normal).magnitude() / patch_normal.magnitude();
+    let interval = (|| {
+        // Equal weights along each control ruling make this restriction
+        // affine in both charts, with one common line parameter.
+        let affine = if quadratic_u {
+            controls.iter().all(|row| row[0].w == row[1].w)
+        } else {
+            controls[0]
+                .iter()
+                .zip(&controls[1])
+                .all(|(a, b)| a.w == b.w)
+        };
+        if !affine {
+            return None;
+        }
+        let patch_uv = [0.0, 1.0].map(|v| if quadratic_u { [t, v] } else { [v, t] });
+        let project = plane.project();
+        let plane_uv = [
+            project(surface_point(patch, patch_uv[0])?)?,
+            project(surface_point(patch, patch_uv[1])?)?,
+        ];
+        let mut range = [0.0, 1.0];
+        clip_contact_ruling(curved, patch_uv, &mut range)?;
+        clip_contact_ruling(plane, plane_uv, &mut range)?;
+        Some(
+            [plane_uv, patch_uv]
+                .map(|[a, b]| range.map(|v| [a[0] + v * (b[0] - a[0]), a[1] + v * (b[1] - a[1])])),
+        )
+    })();
     (gap <= distance_band && normal_sine <= 1.0e-9).then_some(TangentSample {
         uv: [on_plane, on_patch],
+        interval,
         gap,
         normal_sine,
         grade: truck_epistemics::P2Grade::FloatDecided,
@@ -3206,7 +3268,8 @@ pub fn trace_operands(
         report,
         ..TraceOutcome::default()
     };
-    if crate::boolean::diag::on("LOOK_INCIDENCE_SHADOW") {
+    let accept_tangency = crate::boolean::diag::on("LOOK_RULED_TANGENCY");
+    if accept_tangency || crate::boolean::diag::on("LOOK_INCIDENCE_SHADOW") {
         for &(left, right) in &pair_set {
             let (Some(a), Some(b)) = (data.get(&left), data.get(&right)) else {
                 continue;
@@ -3214,11 +3277,33 @@ pub fn trace_operands(
             if let Some(sample) = ruled_tangent_sample(a, b).or_else(|| {
                 ruled_tangent_sample(b, a).map(|mut sample| {
                     sample.uv.swap(0, 1);
+                    if let Some(interval) = &mut sample.interval {
+                        interval.swap(0, 1);
+                    }
                     sample
                 })
             }) {
                 outcome.tangent_samples.insert((left, right), sample);
             }
+        }
+    }
+    let mut tangent_pairs: BTreeSet<_> = if accept_tangency {
+        outcome
+            .tangent_samples
+            .iter()
+            .filter_map(|(&pair, sample)| sample.interval.map(|_| pair))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    // A certified intersection graph takes precedence over a float contact.
+    for pair in pairs {
+        if pair
+            .outcome()
+            .chain()
+            .is_some_and(|chain| chain.graph_cell_count() > 0)
+        {
+            tangent_pairs.remove(&sorted_pair(face_key(pair.left()), face_key(pair.right())));
         }
     }
     let mut degree: BTreeMap<SeedId, usize> = BTreeMap::new();
@@ -3263,7 +3348,7 @@ pub fn trace_operands(
             groups
                 .iter()
                 .filter(|&(pair, _)| {
-                    if co_surface.contains(pair) {
+                    if co_surface.contains(pair) || tangent_pairs.contains(pair) {
                         return false;
                     }
                     let ls = data.get(&pair.0).and_then(|f| f.surface.as_ref());
@@ -3319,6 +3404,10 @@ pub fn trace_operands(
         .collect();
     let loop_started = std::time::Instant::now();
     for (pair, starts) in groups {
+        if tangent_pairs.contains(&pair) {
+            crate::boolean::witness::event("trace", "ruled_tangent_no_crossing"); // @witness(trace.ruled_tangent_no_crossing)
+            continue;
+        }
         let offered = starts.len();
         outcome.report.starts += offered;
         let (Some(left_data), Some(right_data)) = (data.get(&pair.0), data.get(&pair.1)) else {
@@ -3911,6 +4000,9 @@ pub fn trace_operands(
         arcs_by_pair.entry(arc.pair).or_default().push(index);
     }
     for pair in &traced_pairs {
+        if tangent_pairs.contains(pair) {
+            continue;
+        }
         // A coplanar pair meets in an area: its two free seeds are edges of
         // one leaf lying in the other's plane, not the ends of a curve (the
         // marcher skips the pair for the same reason). Chording them made a
