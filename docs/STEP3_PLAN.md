@@ -294,11 +294,13 @@ third of that, offset by 1-2k lines deleted in P0a.
 
 ### 14.1 Findings and plan changes
 
-f14d airframe refuses at R3: the fuselage skin's bands are excluded because
-their traces with the inlet and cockpit cutters stop at the step floor while
-on the curve (eta ~1e-9). The contact class (coincident patch, tangent curve,
-or grazing transversal) is being measured; it is the same failure the
-exact blends of this step create by construction:
+f14d airframe refused at R3 with traces stopping at the step floor. Measured
+(`LOOK_MARCH_FLOOR`): it was NOT tangent or grazing contact; every stop sat on
+a crease inside one merged fuselage face (a ruled band whose stations change
+parametric speed by different ratios at a knot), fixed in `ac00adc1`, after
+which airframe passes R3 and refuses at R4 (`SeedUncertified`). The tangent
+case below is therefore not evidenced by airframe; it follows from the blends
+this step builds, which are tangent to their supports by construction:
 
 1. **Tangent contact first in P0.** A fillet is tangent to both supports
    along its contact curves. Today's door cutters are chorded and meet the
