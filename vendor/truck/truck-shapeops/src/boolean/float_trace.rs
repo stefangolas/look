@@ -318,6 +318,8 @@ pub struct TraceOutcome {
     pub seeds: Vec<EdgeFaceSeed>,
     /// Traced arcs.
     pub arcs: Vec<TraceArc>,
+    /// Order-two supporting contact samples from the incidence shadow pass.
+    pub(crate) tangent_samples: BTreeMap<(FaceKey, FaceKey), TangentSample>,
     /// The projected polylines of every arc on each face of its pair.
     pub per_face: BTreeMap<FaceKey, Vec<Vec<[f64; 2]>>>,
     /// Faces whose trace left an unmatched or singular end.
@@ -326,6 +328,15 @@ pub struct TraceOutcome {
     pub per_face_residuals: BTreeMap<FaceKey, Vec<TraceResidual>>,
     /// The counters.
     pub report: TraceReport,
+}
+
+/// One order-two contact between a planar face and a ruled quadratic patch.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TangentSample {
+    pub(crate) uv: [[f64; 2]; 2],
+    pub(crate) gap: f64,
+    pub(crate) normal_sine: f64,
+    pub(crate) grade: truck_epistemics::P2Grade,
 }
 
 fn distance(left: Point3, right: Point3) -> f64 {
@@ -1553,6 +1564,88 @@ impl FaceData {
                 .map(|(u, v)| [u, v])
         }
     }
+}
+
+/// Find a double root of the plane equation on both ends of a ruled
+/// quadratic patch. The coefficients of the plane equation are the signed
+/// homogeneous distances of its three controls. A shared double root gives
+/// a contact ruling independently of the outcome of intersection marching.
+fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSample> {
+    let flat = plane.surface.as_ref()?;
+    let patch = curved.surface.as_ref()?;
+    if !flat.is_affine_planar()
+        || patch.is_planar()
+        || !patch.is_single_span_fast()
+        || !patch.domain().is_unit()
+    {
+        return None;
+    }
+    let (origin, normal, scale) = flat.plane()?;
+    let controls = patch.control_points();
+    let quadratic_u = match (controls.len(), controls.first()?.len()) {
+        (3, 2) => true,
+        (2, 3) => false,
+        _ => return None,
+    };
+    let distance_band = 128.0 * f64::EPSILON * scale.max(1.0);
+    let quadratic = |side: usize| -> Option<([f64; 3], f64)> {
+        let mut distances = [0.0; 3];
+        let mut max_weight = 0.0_f64;
+        for (i, d) in distances.iter_mut().enumerate() {
+            let h = if quadratic_u {
+                controls[i][side]
+            } else {
+                controls[side][i]
+            };
+            if !(h.w.is_finite() && h.w > 0.0) {
+                return None;
+            }
+            max_weight = max_weight.max(h.w);
+            *d = normal[0] * (h.x - h.w * origin[0])
+                + normal[1] * (h.y - h.w * origin[1])
+                + normal[2] * (h.z - h.w * origin[2]);
+        }
+        Some((distances, distance_band * max_weight))
+    };
+    let ([a, b, c], band) = quadratic(0)?;
+    let second = a - 2.0 * b + c;
+    if second.abs() <= 16.0 * band {
+        return None;
+    }
+    let t = (a - b) / second;
+    if !(0.0..=1.0).contains(&t) {
+        return None;
+    }
+    let s = 1.0 - t;
+    let double_root = |[a, b, c]: [f64; 3], band: f64| {
+        (s * (s * a + t * b) + t * (s * b + t * c)).abs() <= band
+            && (s * (b - a) + t * (c - b)).abs() <= band
+    };
+    let (other_end, other_band) = quadratic(1)?;
+    let [d, e, f] = other_end;
+    let other_second = d - 2.0 * e + f;
+    if other_second * second.signum() <= 16.0 * other_band
+        || !double_root([a, b, c], band)
+        || !double_root(other_end, other_band)
+    {
+        return None;
+    }
+    let on_patch = if quadratic_u { [t, 0.5] } else { [0.5, t] };
+    let (point, du, dv) = patch.eval_ders1(on_patch[0], on_patch[1]);
+    let on_plane = plane.project()(point)?;
+    if !curved.inside()(on_patch) || !plane.inside()(on_plane) {
+        return None;
+    }
+    let gap = distance(point, surface_point(flat, on_plane)?);
+    let patch_normal = du.cross(dv);
+    let plane_normal = Vector3::new(normal[0], normal[1], normal[2]);
+    let normal_sine = patch_normal.cross(plane_normal).magnitude() / patch_normal.magnitude();
+    (gap <= distance_band && normal_sine <= 1.0e-9).then_some(TangentSample {
+        uv: [on_plane, on_patch],
+        gap,
+        normal_sine,
+        grade: truck_epistemics::P2Grade::FloatDecided,
+    })
 }
 
 /// truck's `PRESEARCH_DIVISION` for surfaces (truck-geometry/src/lib.rs).
@@ -3113,6 +3206,21 @@ pub fn trace_operands(
         report,
         ..TraceOutcome::default()
     };
+    if crate::boolean::diag::on("LOOK_INCIDENCE_SHADOW") {
+        for &(left, right) in &pair_set {
+            let (Some(a), Some(b)) = (data.get(&left), data.get(&right)) else {
+                continue;
+            };
+            if let Some(sample) = ruled_tangent_sample(a, b).or_else(|| {
+                ruled_tangent_sample(b, a).map(|mut sample| {
+                    sample.uv.swap(0, 1);
+                    sample
+                })
+            }) {
+                outcome.tangent_samples.insert((left, right), sample);
+            }
+        }
+    }
     let mut degree: BTreeMap<SeedId, usize> = BTreeMap::new();
     for (key, residuals) in edge_side_residuals {
         outcome

@@ -1,6 +1,7 @@
 # Step 3 plan: selection and analytic boundary rewriting
 
-**Status:** P0 fixture validated, 2026-11-29. Contact evidence is pending.
+**Status:** P0 records contact between planes and ruled quadratic patches in
+incidence shadow mode, 2026-11-29.
 Revision 4 adds §14 (what f14d changed: tangent contact first in P0) and what is already built (§14.2). Revision 3 adds the reuse audit (§13). Revision 2: the owner's
 notes (2026-11-29) replace revision 1; §12 lists what was added to them and
 what they corrected. Governing model: `SHARED_IDENTITY_MODEL.md`; authority
@@ -316,12 +317,22 @@ this step builds, which are tangent to their supports by construction:
    form. Until contact typing lands, exact blends do not enter later
    booleans (the chorded cutters stay the default there).
 
-   The first known-answer fixture extrudes a square with one exact circular
-   corner. A transverse plane halves its volume, a tangent plane removes
-   zero volume, and a shallow plane removes the analytic circular segment
-   within the faceting error. The current kernel passes all three. R4 sees
-   eight trace edges on the shallow cut and zero on the tangent touch. This
-   establishes the expected result ahead of storing contact evidence.
+   The first known-answer fixture extrudes a square with one circular corner.
+   Its prism leaf facets the arc, so it serves as the faceted control. A
+   transverse plane halves its volume, a tangent plane leaves it whole,
+   and a shallow plane removes the analytic circular segment within the
+   faceting error.
+
+   For the curved case, the incidence shadow pass solves the two quadratic
+   plane equations at the ends of a ruled patch for a common double root.
+   It checks both trims, the model gap and the cross product of the normals,
+   then records the pair and sample as `FloatDecided`. The exact cylinder
+   fixture records contact at a model gap below 2e-15. A 0.02-unit cut has
+   no tangent record. A second contact angle and a rounded loft with a
+   rational quadratic side show the same distinction. The exact cylinder's
+   tangent cuts currently refuse at R3 (`ClassificationParity`, 45°) and R6
+   (`AssemblyNonManifold`, 38°). The remaining work is to record the trimmed
+   contact interval and consume it for membership without a flip.
 2. **Grazing-intersection tracing.** A corrector conditioned on the contact
    angle, or certified walking (the Krawczyk step of incidence P6), so
    transversal intersections at small angles trace instead of stalling.

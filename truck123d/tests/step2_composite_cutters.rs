@@ -746,7 +746,7 @@ fn f14d_apex_loft_classifies_an_interior_box() {
 }
 
 #[test]
-fn exact_rounded_edge_distinguishes_touch_from_a_shallow_cut() {
+fn faceted_rounded_edge_distinguishes_touch_from_a_shallow_cut() {
     let shapes = door_json(
         r#"
 a, b, c = (0, 0, 0), (4, 0, 0), (4, 3, 0)

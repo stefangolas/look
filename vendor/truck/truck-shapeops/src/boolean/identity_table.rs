@@ -58,6 +58,11 @@ pub(super) struct IdentityTable {
     /// decisions of the four-face test. Read at cell rebuild: a boundary
     /// 1-cell on a crossing stretch is a trace 1-cell of the other leaf.
     pub(super) shared_edges: BTreeMap<(usize, u32), Vec<SharedEdgeStretch>>,
+    /// Order-two surface contact samples keyed by their two face references.
+    pub(super) tangent_samples: BTreeMap<
+        (super::float_trace::FaceKey, super::float_trace::FaceKey),
+        super::float_trace::TangentSample,
+    >,
     /// @rep(entity=E, form=incidence, role=authoritative)
     /// The exact edge curves and face regions of the leaves (P1), built once
     /// per evaluation; every incidence question reads this instance.
@@ -186,12 +191,17 @@ impl IdentityTable {
             realizations: super::realization::Realizations::default(),
             overlay: None,
             shared_edges: BTreeMap::new(),
+            tangent_samples: trace.tangent_samples.clone(),
             incidence: super::incidence::Incidence::cached(leaves),
             edge_lists: super::incidence::EdgeLists::default(),
             certified_ids: BTreeMap::new(),
             dropped_arcs: std::collections::BTreeSet::new(),
             contractions: Vec::new(),
         };
+        for (faces, sample) in &table.tangent_samples {
+            super::witness::event("incidence", "ruled_tangent_sample"); // @witness(incidence.ruled_tangent_sample)
+            eprintln!("INCIDENCE tangent {faces:?} {sample:?}");
+        }
         lap("incidence");
         // Resolution-aware contraction: the certified classes stay as they
         // are; contracted classes resolve to one name and point, and the arcs

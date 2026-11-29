@@ -574,6 +574,55 @@ fn sweep_one_row() -> Result<(), String> {
         .map_err(|_| "the sweep thread panicked".to_string())?
 }
 
+#[test]
+fn incidence_shadow_distinguishes_cylinder_tangency_from_a_shallow_cut() {
+    let directory = std::env::temp_dir().join(format!("look_tangent_{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create contact scratch directory");
+    let runner = std::env::current_exe().expect("current sweep test executable");
+    let fixture = root().join("truck123d/tests/fixtures/cylinder_tangent_plane_cut.tree.json");
+    let mut tree: Value =
+        serde_json::from_slice(&std::fs::read(fixture).expect("read tangent tree"))
+            .expect("parse tangent tree");
+    let tree_path = directory.join("tree.json");
+    let spec = directory.join("spec.json");
+    let result = directory.join("result.json");
+    std::fs::write(
+        &spec,
+        json!({"row": "cylinder_contact", "tree": tree_path}).to_string(),
+    )
+    .expect("write row spec");
+    for (depth, tangent) in [(0.0, true), (0.02, false)] {
+        let centre = 3.0 + (11.0 - depth) * std::f64::consts::FRAC_1_SQRT_2;
+        tree["boolean"]["b"]["part"]["x"] = json!(centre);
+        tree["boolean"]["b"]["part"]["y"] = json!(centre);
+        std::fs::write(&tree_path, tree.to_string()).expect("write row tree");
+        let run = std::process::Command::new(&runner)
+            .args(["--ignored", "--exact", "sweep_one_row"])
+            .env("SWEEP_ROW_SPEC", &spec)
+            .env("SWEEP_OUT", &result)
+            .env("LOOK_INCIDENCE_SHADOW", "1")
+            .output()
+            .expect("start sweep process");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stdout)
+        );
+        let row: Value = serde_json::from_slice(&std::fs::read(&result).expect("read row result"))
+            .expect("parse row result");
+        let witness = row["witness"].as_str().expect("row witness");
+        assert_eq!(
+            witness.contains("incidence.ruled_tangent_sample="),
+            tangent,
+            "depth {depth}"
+        );
+    }
+    for file in [tree_path, spec, result] {
+        std::fs::remove_file(file).expect("remove contact scratch file");
+    }
+    std::fs::remove_dir(directory).expect("remove contact scratch directory");
+}
+
 fn sweep_one_row_inner() -> Result<(), String> {
     let parse_started = Instant::now();
     let spec_path = std::env::var("SWEEP_ROW_SPEC").map_err(|_| "SWEEP_ROW_SPEC is unset")?;
