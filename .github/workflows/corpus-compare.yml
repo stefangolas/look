@@ -1,0 +1,71 @@
+﻿name: Corpus comparison
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/corpus-actions-squashed]
+    paths:
+      - .github/workflows/corpus-compare.yml
+      - loop/scripts/session/**
+      - corpus/ttc/trees/**
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Compare ${{ matrix.family }}
+    runs-on: windows-2025
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [f1, falcon_heavy, hypercar]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Verify the release payload and prepare the corpus
+        shell: pwsh
+        run: |
+          $bundle = 'loop/scripts/session'
+          $payload = Join-Path $bundle 'look-sweep.exe'
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $payload).Hash
+          if ($hash -ne 'DB51E519A5508C0EEED77F5DF24CFE0120DC84A6A716CD963DAAF55E5EEB97E7') {
+            throw "Unexpected LOOK release payload SHA-256 $hash"
+          }
+          $archive = Join-Path $bundle 'all_n7.tar.gz'
+          $archiveHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash
+          if ($archiveHash -ne '7DB3A222F7EF25B23CD63CDA626045897D87F29ED8813AF348D61DDEBD107EE6') {
+            throw "Unexpected tree archive SHA-256 $archiveHash"
+          }
+          $trees = Join-Path $env:RUNNER_TEMP 'corpus-trees'
+          New-Item -ItemType Directory -Path $trees | Out-Null
+          tar -xf $archive -C $trees
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python "$bundle/corpus_compare.py" --worktree . --trees $trees --look-exe $payload --list
+          exit $LASTEXITCODE
+      - name: Install OCCT
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check 'build123d==0.11.1' 'cadquery-ocp-novtk==7.9.3.1.1'
+          exit $LASTEXITCODE
+      - name: Run the single-threaded comparison
+        shell: pwsh
+        env:
+          CORPUS_FAMILY: ${{ matrix.family }}
+        run: |
+          $trees = Join-Path $env:RUNNER_TEMP 'corpus-trees'
+          python loop/scripts/session/corpus_compare.py --worktree . --trees $trees --look-exe loop/scripts/session/look-sweep.exe --match "$env:CORPUS_FAMILY/" --out comparison
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: corpus-comparison-${{ matrix.family }}
+          path: |
+            comparison/run.json
+            comparison/comparison.csv
+            comparison/**/result.json
+            comparison/**/run.log
+          if-no-files-found: warn

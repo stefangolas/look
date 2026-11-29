@@ -89,7 +89,7 @@ def _spine(pts):
 
 def _frame(edge, s):
     """Section plane at arc-length ``s``: local (u, v) = (lateral, surface out)."""
-    return bd.Plane(origin=edge @ s, x_dir=(0, 1, 0), z_dir=edge % s)
+    return bd.Plane(origin=edge @ s, x_dir=(0, 1, 0), z_dir=edge.tangent_at(s))
 
 
 def _closed_face(run_a, run_b):
@@ -372,7 +372,7 @@ def _steering():
     local = []
 
     path = _rim_path(RIM_A, RIM_B)
-    sec = bd.Plane(origin=path @ 0, x_dir=(1, 0, 0), z_dir=path % 0) * bd.RectangleRounded(
+    sec = bd.Plane(origin=path @ 0, x_dir=(1, 0, 0), z_dir=path.tangent_at(0)) * bd.RectangleRounded(
         36, 28, 13
     )
     # is_frenet=True does not close cleanly on this closed rim path -- the

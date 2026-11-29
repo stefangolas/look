@@ -243,7 +243,7 @@ def _cyl(p0, p1, r):
 def _cone(p0, p1, r0, r1):
     a, b = _v(p0), _v(p1)
     d = b - a
-    return bd.Solid.make_cone(r0, r1, d.length, bd.Plane(origin=a, z_dir=d))
+    return bd.Plane(origin=a, z_dir=d) * bd.Cone(r0, r1, d.length)
 
 
 def _ball(p, r):

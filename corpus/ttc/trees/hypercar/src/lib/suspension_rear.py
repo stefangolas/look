@@ -319,7 +319,7 @@ _PLATE_CROWN = ((-1.0, 1.00), (-0.70, 0.28), (0.0, 0.0),
 def _hull_face(lobes, shrink=0.0):
     edges = []
     for (u, v, r) in lobes:
-        edges += (bd.Pos(u, v) * bd.Circle(max(r - shrink, 2.0))).edges()
+        edges += (bd.Pos(u, v) * bd.Circle(max(r - shrink, 2.0))).edges
     return bd.make_hull(edges)
 
 
@@ -502,7 +502,7 @@ def _upright_outline(shrink=0.0, weighted=False):
     edges = []
     for (x, z, r, w) in _UP_LOBES:
         d = shrink * (w if weighted else 1.0)
-        edges += (bd.Pos(x, -z) * bd.Circle(max(r - d, 3.0))).edges()
+        edges += (bd.Pos(x, -z) * bd.Circle(max(r - d, 3.0))).edges
     face = bd.make_hull(edges)
     for (x, z, r, w) in _UP_SCALLOPS:
         d = shrink * (w if weighted else 1.0)

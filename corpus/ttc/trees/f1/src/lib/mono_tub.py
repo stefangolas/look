@@ -302,6 +302,34 @@ def _half_pts(x: float):
     return lo + up
 
 
+def _full_pts(x: float):
+    """One station's mirrored outline, still OPEN at the floor.
+
+    `_half_pts` runs from the centreline keel up and over to the centreline
+    spine; mirroring its interior across the centreline gives the full
+    symmetric sketch. The two ends (the keel point and the mirrored
+    near-keel point) are 33.5-57.9 mm apart -- the section is a sheet with a
+    gap along the floor, not a ring.
+    """
+    pts = _half_pts(x)
+    return pts + [(-y, z) for (y, z) in reversed(pts[1:-1])]
+
+
+def _section_face(x: float):
+    """One CLOSED station ring: the mirrored outline plus the floor chord.
+
+    The tub is a closed solid with a RULED FLAT FLOOR (owner decision D5,
+    2026-10-15). `half_section_face` closes the mirror with a PERIODIC spline,
+    whose closure curve is not among the recorded defining points, so the
+    kernel records an open polyline with 33.5-57.9 mm endpoint gaps (the open
+    sheet RZ-22d refuses). `section_face(..., periodic=False)` instead records
+    an open spline through the same points plus the straight closing chord
+    from the last recorded point back to the first: the section is a closed
+    ring in the recorded data, and the floor is the flat chord D5 rules.
+    """
+    return surfaces.section_face(x, _full_pts(x), periodic=False)
+
+
 def _check_outline(x: float, pts):
     """Fail HERE, not four operations later, if the outline doubles back.
 
@@ -521,7 +549,7 @@ def _tub_solid():
     for x in xs:
         pts = _half_pts(x)
         _check_outline(x, pts)
-        faces.append(surfaces.half_section_face(x, pts))
+        faces.append(_section_face(x))
     skin = surfaces.body_loft(faces)
     lo, hi = surfaces.obox(skin)
     if hi[1] > spec.CHASSIS_MAX_HALF_W + 6.0 or lo[2] < 100.0 or hi[2] > 712.0:
@@ -714,11 +742,30 @@ def _fuse_proud(shell, others):
     before = _n_faces(shell)
     fused = shell.fuse(*tools)
     if fused is None or fused.wrapped is None:
-        raise ValueError("survival-cell fuse returned a null shape")
-    if _n_faces(fused) < before + len(tools):
-        raise ValueError(
+        raise ClientGuardError(
+            "survival-cell fuse returned a null shape",
+            guard="_fuse_proud",
+            verb="fuse",
+            payload={
+                "fuse": "survival_cell",
+                "before_faces": before,
+                "tool_count": len(tools),
+            },
+        )
+    fused_faces = _n_faces(fused)
+    if fused_faces < before + len(tools):
+        raise ClientGuardError(
             "a survival-cell body is buried inside the tub: a no-op fuse "
-            "rebuilds the skin face and collapses its tessellation"
+            "rebuilds the skin face and collapses its tessellation",
+            guard="_fuse_proud",
+            verb="fuse",
+            payload={
+                "fuse": "survival_cell",
+                "before_faces": before,
+                "fused_faces": fused_faces,
+                "tool_count": len(tools),
+                "expected_min_faces": before + len(tools),
+            },
         )
     return fused
 
@@ -749,3 +796,21 @@ def build_tub_bodies():
         surfaces.styled(hoop.clean(), "roll_structure", spec.CARBON),
     ]
 
+
+
+def build_tub_operands():
+    """Fixture entry (BO-070 sweep): the tub's two boolean operands, built
+    and returned WITHOUT the cut. Same construction as _tub_solid's skin
+    and cavity, minus the boolean. Lets the door export and dump the
+    operand node JSONs for the stitcher's real tier."""
+    xs = [
+        X_FRONT + (X_REAR - X_FRONT) * k / (N_STATIONS - 1)
+        for k in range(N_STATIONS)
+    ]
+    faces = []
+    for x in xs:
+        pts = _half_pts(x)
+        _check_outline(x, pts)
+        faces.append(_section_face(x))
+    skin = surfaces.body_loft(faces)
+    return [skin, _cavity()]
