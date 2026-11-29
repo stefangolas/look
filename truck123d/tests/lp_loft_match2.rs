@@ -192,6 +192,7 @@ fn spline_section(z: f64) -> Vec<ProfileEdge> {
 fn rounded_loft_solid(sections: Vec<Vec<ProfileEdge>>) -> bd_bridge::TreeNode {
     bd_bridge::TreeNode::Part {
         part: bd_bridge::PartSpec {
+            scale: None,
             solid: bd_bridge::SolidSpec::Loft {
                 sections,
                 closed: false,

@@ -355,7 +355,20 @@ pub(crate) fn placement_of_part(part: &PartSpec) -> Result<Placement, NotBuilt> 
         Some(axis) => mirror_matrix(axis)?,
         None => identity3(),
     };
-    let linear = mul3(&mirror, &rotation);
+    let mut linear = mul3(&mirror, &rotation);
+    if let Some(scale) = part.scale {
+        // `translate ∘ mirror ∘ R ∘ diag(scale)`: the factors act in the
+        // part's local frame. A zero or non-finite factor has no solid.
+        if scale.iter().any(|f| !f.is_finite() || *f == 0.0) {
+            return Err(not_built());
+        }
+        let diag = [
+            [scale[0], 0.0, 0.0],
+            [0.0, scale[1], 0.0],
+            [0.0, 0.0, scale[2]],
+        ];
+        linear = mul3(&linear, &diag);
+    }
     Ok(Placement::new(affine(linear, [part.x, part.y, part.z])))
 }
 
@@ -704,6 +717,7 @@ mod tests {
     fn part(solid: SolidSpec, x: f64) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
+                scale: None,
                 solid,
                 x,
                 y: 0.0,

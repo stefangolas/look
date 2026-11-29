@@ -38,6 +38,7 @@ impl Drop for ScopedV6 {
 fn analytic_box() -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid: SolidSpec::Box {
                 length: 2.0, // H-3
                 width: 2.0,  // H-3

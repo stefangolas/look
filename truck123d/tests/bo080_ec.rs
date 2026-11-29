@@ -75,6 +75,7 @@ use truck123d::realize::{Backing, realize_tree};
 fn placed(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x,
             y,

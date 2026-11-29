@@ -38,6 +38,7 @@ fn test_lock() -> &'static Mutex<()> {
 fn box_part(x: f64, mirror: Option<&str>) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid: SolidSpec::Box {
                 length: 1.0,
                 width: 1.0,
@@ -78,6 +79,7 @@ fn sphere_tool_node() -> TreeNode {
             a: Box::new(box_part(0.0, None)),
             b: Box::new(TreeNode::Part {
                 part: PartSpec {
+                    scale: None,
                     solid: SolidSpec::Sphere { radius: 0.25 },
                     x: 0.5,
                     y: 0.0,

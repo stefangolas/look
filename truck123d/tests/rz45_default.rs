@@ -18,6 +18,7 @@ fn corpus_ttc_dir() -> std::path::PathBuf {
 fn analytic_box_row() -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid: SolidSpec::Box {
                 length: 2.0,
                 width: 2.0,

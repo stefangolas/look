@@ -488,6 +488,7 @@ const SPHERE_RADIUS: f64 = 0.25; // H-3 the unextractable tool radius
 fn placed(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x,
             y,

@@ -2351,6 +2351,7 @@ mod tests {
         let outcome = trim_extrude(&row).expect("the full extrude must answer");
         let tree = crate::bd_bridge::TreeNode::Part {
             part: crate::bd_bridge::PartSpec {
+                scale: None,
                 solid: crate::bd_bridge::SolidSpec::Prism {
                     profile,
                     amount: 3.0,

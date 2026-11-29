@@ -171,6 +171,25 @@ fn place_part_triangles(part: &PartSpec, local: &[Triangle]) -> Vec<Triangle> {
     let sin = rz.sin();
     let mut placed = Vec::with_capacity(local.len());
     for tri in local {
+        // The recorded per-axis scale acts in the local frame, first; a
+        // negative determinant reverses the winding with the orientation.
+        let tri = &match part.scale {
+            Some([sx, sy, sz]) => {
+                let mut t = *tri;
+                for v in 0..3 {
+                    t[v * 3] *= sx;
+                    t[v * 3 + 1] *= sy;
+                    t[v * 3 + 2] *= sz;
+                }
+                if sx * sy * sz < 0.0 {
+                    for c in 0..3 {
+                        t.swap(3 + c, 6 + c);
+                    }
+                }
+                t
+            }
+            None => *tri,
+        };
         let rotated = match part.rotation {
             Some(frame) => place_triangle_frame(*tri, frame, 0.0, 0.0, 0.0),
             None => place_triangle(*tri, cos, sin, 0.0, 0.0, 0.0),
@@ -397,6 +416,12 @@ fn stitch_placed_operand(node: &TreeNode) -> Result<crate::bo020_shim::StitchedS
             .as_str()
         ));
     };
+    if part.scale.is_some() {
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "a scaled boolean operand is answered by the realize path"
+        ));
+    }
     let stitched = crate::stitch::stitch_solid_spec(&part.solid).map_err(|stitch_err| {
         // RZ-00 L1: carry the stitcher's cause. `StitchRefusal` has Debug only
         // (adding `Display` is a public-surface change out of scope), so the
@@ -2265,6 +2290,11 @@ fn part_node_matrix(part: &PartSpec) -> [f32; 16] {
         Some(_) => (1.0, -1.0, 1.0),
         None => (1.0, 1.0, 1.0),
     };
+    // The recorded local scale multiplies column j by s_j (A = M R S).
+    let [sx, sy, sz] = part.scale.unwrap_or([1.0, 1.0, 1.0]);
+    let (r00, r10, r20) = (r00 * sx, r10 * sx, r20 * sx);
+    let (r01, r11, r21) = (r01 * sy, r11 * sy, r21 * sy);
+    let (r02, r12, r22) = (r02 * sz, r12 * sz, r22 * sz);
     // A = M R (M diagonal, so row i scales by m_i); column-major storage with
     // the recorded origin as the translation column.
     [

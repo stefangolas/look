@@ -26,6 +26,7 @@ use truck123d::{BooleanNode, PartSpec, SolidSpec, TreeNode, tree_facts};
 fn box_at(x: f64, side: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid: SolidSpec::Box {
                 length: side,
                 width: side,
@@ -48,6 +49,7 @@ fn box_at(x: f64, side: f64) -> TreeNode {
 fn box_at_xyz(x: f64, y: f64, z: f64, side: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid: SolidSpec::Box {
                 length: side,
                 width: side,

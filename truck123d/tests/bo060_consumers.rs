@@ -136,6 +136,7 @@ fn cube_triangles() -> Vec<[f64; 9]> {
 fn box_part(x: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid: SolidSpec::Box {
                 length: 1.0,
                 width: 1.0,

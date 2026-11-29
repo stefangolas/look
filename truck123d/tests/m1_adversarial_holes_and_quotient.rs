@@ -124,6 +124,7 @@ fn multispan_slab_loft(spans: usize, extra_mult_p: &[f64]) -> TreeNode {
     };
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid: SolidSpec::Loft {
                 sections: vec![section_at_y(0.0), section_at_y(10.0)],
                 closed: false,
@@ -144,6 +145,7 @@ fn multispan_slab_loft(spans: usize, extra_mult_p: &[f64]) -> TreeNode {
 fn box_part(cx: f64, cy: f64, cz: f64, lx: f64, ly: f64, lz: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid: SolidSpec::Box {
                 length: lx,
                 width: ly,
@@ -384,6 +386,7 @@ fn m1_case6_genuine_crease_preserved_while_smooth_and_redundant_mult_p_eliminate
 
     let tree = TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid: SolidSpec::Loft {
                 sections: vec![section(0.0), section(10.0)],
                 closed: false,

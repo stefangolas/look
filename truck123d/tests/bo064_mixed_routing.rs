@@ -121,6 +121,7 @@ fn part(solid: SolidSpec, x: f64) -> TreeNode {
 fn placed(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x,
             y,

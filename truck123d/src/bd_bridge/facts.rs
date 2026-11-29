@@ -154,6 +154,14 @@ pub(crate) fn count_memo() -> &'static Mutex<HashMap<ContentKey, CountUnion>> {
 /// process-wide content-hash memo; every later content-identical node returns
 /// the stored record bit-for-bit.
 pub fn tree_facts(root: &TreeNode) -> Result<Facts, Refusal> {
+    // A scaled part is answered by the realize path only: these facts read
+    // placements as rigid motions.
+    if contains_scaled_part(root) {
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "a scaled part is answered by the realize path, not these facts"
+        ));
+    }
     let Some(key) = content_key(root) else {
         return tree_facts_uncached(root);
     };
@@ -232,6 +240,19 @@ pub(crate) fn inter_member_evidence(root: &TreeNode) -> Option<InterMemberEviden
         | TreeNode::Boolean { .. }
         | TreeNode::Fillet { .. }
         | TreeNode::SkipMarker { .. } => None,
+    }
+}
+
+/// Whether any part of the tree carries a recorded scale.
+pub(crate) fn contains_scaled_part(node: &TreeNode) -> bool {
+    match node {
+        TreeNode::Part { part } => part.scale.is_some(),
+        TreeNode::Group { group, .. } => group.iter().any(contains_scaled_part),
+        TreeNode::Boolean { boolean, .. } => {
+            contains_scaled_part(&boolean.a) || contains_scaled_part(&boolean.b)
+        }
+        TreeNode::Fillet { fillet } => contains_scaled_part(&fillet.base),
+        TreeNode::SkipMarker { .. } => false,
     }
 }
 

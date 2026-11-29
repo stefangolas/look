@@ -40,6 +40,7 @@ const DELTA: f64 = 1.0e-6;
 fn part(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x,
             y,

@@ -38,6 +38,7 @@ use truck123d::{BooleanNode, ModeValue, PartSpec, SolidSpec, TreeNode};
 fn part(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x,
             y,
@@ -54,6 +55,7 @@ fn part(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
 fn mirrored_part(solid: SolidSpec, axis: &str, x: f64, y: f64, z: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x,
             y,

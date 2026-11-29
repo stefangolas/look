@@ -3283,7 +3283,7 @@ def _mirrored_extrusion_pair(a, b):
         return None
     if {k: v for k, v in sa.items() if k != "amount"} != {k: v for k, v in sb.items() if k != "amount"}:
         return None
-    place = lambda p: (p._x, p._y, p._z, p._rz, p._rot, p._mirror)
+    place = lambda p: (p._x, p._y, p._z, p._rz, p._rot, p._mirror, p._scale)
     if place(a) != place(b):
         return None
     out = a._copy()
@@ -3740,6 +3740,10 @@ def repair(shape, precision=1e-4, max_tolerance=1e-2):
 class _Part(_Shape):
     """One placed solid: a local solid descriptor plus a world frame."""
 
+    # build123d ``scale``: per-axis factors acting in the local frame before
+    # the rotation and mirror (``None`` = unscaled).
+    _scale = None
+
     def __init__(self, solid):
         self._solid = solid
         self._x = 0.0
@@ -3763,6 +3767,7 @@ class _Part(_Shape):
         if (
             self._rot is None
             and self._mirror is None
+            and self._scale is None
             and rz != 0.0
             and isinstance(solid, dict)
             and solid.get("kind") == "lathe"
@@ -3786,6 +3791,8 @@ class _Part(_Shape):
             }
         if self._mirror is not None:
             node["mirror"] = self._mirror
+        if self._scale is not None:
+            node["scale"] = list(self._scale)
         if self.label:
             node["label"] = self.label
         if self.color is not None:
@@ -3798,6 +3805,7 @@ class _Part(_Shape):
         out._rz = self._rz
         out._rot = self._rot
         out._mirror = self._mirror
+        out._scale = self._scale
         out.label = self.label
         out.color = self.color
         return out
@@ -4036,6 +4044,7 @@ class _PrismBoolean(_Part):
         out._rz = self._rz
         out._rot = self._rot
         out._mirror = self._mirror
+        out._scale = self._scale
         out.label = self.label
         out.color = self.color
         return out
@@ -5435,6 +5444,51 @@ def _fillet_face_vertices(face, points, radius):
     return out
 
 
+def scale(objects, by, **kwargs):
+    """build123d ``scale(part, by)``: scale about the world origin by one
+    factor or per axis ``(sx, sy, sz)``. Recorded on the part as a local
+    scale (the realize path applies the affine map exactly). Exact when the
+    part is not yet rotated or mirrored, or the factor is uniform (then the
+    scale commutes with them); translations scale with it. Other carriers,
+    zero or negative factors, and a non-uniform scale of a rotated part
+    refuse typed."""
+    def refuse(reason):
+        _refuse(
+            "a scale that is not a kernel-engine row: " + reason,
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="scale",
+            carrier="scale",
+            phase="authoring",
+        )
+    if kwargs:
+        refuse(sorted(kwargs)[0])
+    if isinstance(by, (int, float)):
+        factors = (float(by),) * 3
+    else:
+        factors = tuple(_num(f) for f in by)
+        if len(factors) != 3:
+            refuse("the factors are not one value or three")
+    if any(not math.isfinite(f) or f <= 0.0 for f in factors):
+        refuse("a zero, negative or non-finite factor")
+    part = objects
+    if type(part) is not _Part:
+        refuse("only a placed part")
+    uniform = factors[0] == factors[1] == factors[2]
+    identity = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+    rotated = part._rot is not None and tuple(
+        tuple(_point3(axis)) for axis in part._rot
+    ) != identity
+    if not uniform and (rotated or part._rz != 0.0 or part._mirror is not None):
+        refuse("a non-uniform scale of a rotated or mirrored part")
+    out = part._copy()
+    old = out._scale or (1.0, 1.0, 1.0)
+    out._scale = tuple(old[i] * factors[i] for i in range(3))
+    if out._scale == (1.0, 1.0, 1.0):
+        out._scale = None
+    out._x, out._y, out._z = part._x * factors[0], part._y * factors[1], part._z * factors[2]
+    return out
+
+
 def ThreePointArc(*points, **kwargs):
     """build123d ``ThreePointArc(p1, p2, p3)``: the circular arc from ``p1``
     through ``p2`` to ``p3``, recorded as the exact arc carrier."""
@@ -6256,10 +6310,14 @@ def _mirror_row(part, axis):
     a conjugated orientation so the world reflection composes exactly with the
     recorded frame (`world = translate(o) ∘ R ∘ M`).
     """
+    scale = getattr(part, "_scale", None)
+    if scale is not None and not (scale[0] == scale[1] == scale[2]):
+        _refuse("a mirror of a non-uniformly scaled part is not a kernel-engine row")
     out = _Part(part._solid)
     out._x, out._y, out._z = part._x, part._y, part._z
     out._rz = part._rz
     out._rot = part._rot
+    out._scale = scale
     if axis == "x":
         out._x = -out._x
     elif axis == "z":
@@ -6406,6 +6464,7 @@ _TRUCK_NAMES = [
     "Helix",
     "FilletPolyline",
     "ThreePointArc",
+    "scale",
     "CenterArc",
     "make_hull",
 ]

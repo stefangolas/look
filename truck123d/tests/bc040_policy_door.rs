@@ -52,6 +52,7 @@ use truck_epistemics::{
 fn part(solid: SolidSpec) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x: 0.0,
             y: 0.0,

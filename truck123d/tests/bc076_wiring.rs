@@ -52,6 +52,7 @@ use truck_epistemics::{Outcome, PropertyId, PropertyStatus};
 fn placed(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x,
             y,

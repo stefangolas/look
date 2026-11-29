@@ -918,6 +918,13 @@ pub struct PartSpec {
     /// records none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// build123d `scale(part, (sx, sy, sz))`: per-axis factors applied in the
+    /// part's local frame before its rotation and mirror, so the placement is
+    /// `translate ∘ mirror ∘ R ∘ diag(scale)`. Only the realize path and the
+    /// triangle mesh answer it; the other consumers refuse a scaled part
+    /// typed. Omitted for an unscaled part, so existing rows are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<[f64; 3]>,
 }
 
 /// One recorded placement of a boolean result (BO-063): the same reflection-row
@@ -1908,6 +1915,12 @@ impl CanonicalHash for PartSpec {
         self.mirror.canonical_hash(state);
         self.label.canonical_hash(state);
         self.color.canonical_hash(state);
+        if let Some(scale) = &self.scale {
+            hash_tag(state, 7);
+            for factor in scale {
+                hash_f64(state, *factor);
+            }
+        }
     }
 }
 
@@ -6878,6 +6891,7 @@ mod tests {
     fn part(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
+                scale: None,
                 solid,
                 x,
                 y,
@@ -6895,6 +6909,7 @@ mod tests {
     fn mirrored_part(solid: SolidSpec, axis: &str) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
+                scale: None,
                 solid,
                 x: 0.0,
                 y: 0.0,

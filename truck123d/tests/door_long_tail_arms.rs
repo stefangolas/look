@@ -307,6 +307,30 @@ print(refuses(lambda: bd.fillet(f.vertices(), 3.5)))
 }
 
 #[test]
+fn scale_records_a_local_scale_and_refuses_what_it_cannot_express() {
+    let out = run_door(
+        r#"
+ball = bd.Pos(10, 0, 0) * bd.Sphere(2)
+e = bd.scale(ball, (3, 1.5, 0.5))
+node = e._node()["part"]
+assert node["scale"] == [3.0, 1.5, 0.5], node
+assert (node["x"], node["y"], node["z"]) == (30.0, 0.0, 0.0), node
+moved = bd.Pos(0, 5, 0) * e
+m = moved._node()["part"]
+assert m["scale"] == [3.0, 1.5, 0.5] and m["y"] == 5.0, m
+u = bd.scale(bd.Rot(0, 0, 30) * bd.Box(1, 2, 3), 2)
+assert u._node()["part"]["scale"] == [2.0, 2.0, 2.0]
+print(refuses(lambda: bd.scale(bd.Rot(0, 0, 30) * bd.Box(1, 2, 3), (1, 2, 3))))
+print(refuses(lambda: bd.scale(bd.Sphere(1), (1, -1, 1))))
+print(refuses(lambda: bd.scale(bd.Sphere(1), 0)))
+print("unscaled" if "scale" not in bd.Sphere(1)._node()["part"] else "leak")
+"#,
+    );
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, ["Refused", "Refused", "Refused", "unscaled"]);
+}
+
+#[test]
 fn sweep_frenet_refuses_a_non_circular_section() {
     let out = run_door(
         r#"

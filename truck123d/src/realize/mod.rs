@@ -1245,6 +1245,7 @@ mod tests {
     fn analytic_box_at(x: f64) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
+                scale: None,
                 solid: SolidSpec::Box {
                     length: 2.0,
                     width: 2.0,

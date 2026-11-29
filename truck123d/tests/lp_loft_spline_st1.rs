@@ -427,6 +427,7 @@ fn rounded_section(z: f64, w: f64, hh: f64, r: f64) -> Vec<ProfileEdge> {
 fn part_tree(solid: SolidSpec) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x: 0.0,
             y: 0.0,

@@ -118,6 +118,7 @@ fn spline_section(z: f64, s: f64) -> Vec<ProfileEdge> {
 fn spline_loft_solid(sections: Vec<Vec<ProfileEdge>>) -> TreeNode {
     TreeNode::Part {
         part: bd_bridge::PartSpec {
+            scale: None,
             solid: SolidSpec::Loft {
                 sections,
                 closed: false,

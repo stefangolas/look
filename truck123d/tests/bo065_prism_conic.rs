@@ -107,6 +107,7 @@ fn square(z: f64, half: f64) -> Vec<ProfileEdge> {
 fn part(solid: SolidSpec, x: f64) -> TreeNode {
     TreeNode::Part {
         part: PartSpec {
+            scale: None,
             solid,
             x,
             y: 0.0,

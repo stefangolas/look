@@ -734,6 +734,7 @@ fn same_structure_stacks_are_byte_identical() {
     let volume = loft_carrier_volume(&sections, false).expect("the matched stack is admitted");
     let facts = bd_bridge::tree_facts(&bd_bridge::TreeNode::Part {
         part: bd_bridge::PartSpec {
+            scale: None,
             solid: bd_bridge::SolidSpec::Loft {
                 sections: sections.clone(),
                 closed: false,

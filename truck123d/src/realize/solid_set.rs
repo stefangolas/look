@@ -1499,6 +1499,7 @@ mod tests {
     fn box_at(x: f64) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
+                scale: None,
                 solid: SolidSpec::Box {
                     length: 1.0,
                     width: 1.0,
