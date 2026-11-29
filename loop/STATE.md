@@ -1119,3 +1119,24 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   cut after the outer-minus-cavity and sill cuts completed. The row
   retains its first watchdog result. Mesh quality settings differ
   between the two output tessellators.
+
+### Hosted corpus comparison
+
+- The 55-row Windows comparison is running in [GitHub Actions run 46217243221](https://github.com/stefangolas/look/actions/runs/46217243221)
+  from `bench/corpus-actions-squashed` at `f0ce7a60`, a single commit
+  based on public `main`. It packages the verified LOOK release sweep
+  from `d9f120e3`, the captured fixtures, and the corresponding OCCT
+  model inputs.
+- The three family jobs run concurrently on separate Windows runners.
+  Each job runs LOOK and OCCT serially, one thread per engine and one
+  row at a time. Each artifact contains a comparison CSV with separate
+  construction, tessellation, and process-wall timings, B-rep face and
+  mesh triangle counts, and per-row JSON and logs.
+- As of the 2026-11-28 check, Falcon Heavy completed with 14/14 LOOK
+  rows constructed and 14/14 OCCT meshes successful, verified from its
+  uploaded CSV. F1 (28 rows) and Hypercar (13 rows) were still running.
+  The F1 live log showed OCCT rear-left at 90.72 s process wall versus
+  30.95 s for front-left. In the local release comparison, OCCT took
+  624.51 s to construct rear-left and 212.51 s to construct front-left,
+  with tessellation at 27.53 s and 43.87 s, respectively. The hosted
+  F1 CSV is needed for the same phase breakdown.
