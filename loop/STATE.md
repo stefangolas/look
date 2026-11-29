@@ -1111,6 +1111,9 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 - Lever #1a committed as `d9f120e3`. Its no-flag quick census constructed
   all 55 rows, with zero invalid boundary edges and component counts,
   face counts and faceted volumes matching the inherited quick results.
-  The m017 member now constructs on the committed code. The serial
-  release and OCCT measurements remain open, including mesh-quality
-  comparability and the OCCT drivetrain watchdog.
+  The m017 member now constructs on the committed code. The committed
+  serial release also constructed all 55 with the same geometry and
+  triangle counts. The OCCT retry for drivetrain completed. The
+  per-row data covers 54 completed OCCT meshes, with engine-cover core
+  at its first watchdog and a phase-logged retry active. Mesh quality
+  settings differ between the two output tessellators.
