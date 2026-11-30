@@ -1600,11 +1600,11 @@ fn clip_contact_ruling(face: &FaceData, uv: [[f64; 2]; 2], range: &mut [f64; 2])
 }
 
 /// Find a common double root of the plane equation on every control line of
-/// a patch that is quadratic in one direction. The coefficients on a line are
-/// the signed homogeneous distances of its three controls. A double root at
+/// a patch that is quadratic or cubic in one direction. The coefficients on a
+/// line are the signed homogeneous distances of its controls. A double root at
 /// the same parameter on every line puts the whole iso-line on the plane with
-/// matching normals: a ruling of a ruled quadratic patch, or a circle of a
-/// biquadratic torus band. It gives a contact independently of the outcome of
+/// matching normals: a ruling of a ruled patch, or a circle of a biquadratic
+/// torus band. It gives a contact independently of the outcome of
 /// intersection marching.
 fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSample> {
     let flat = plane.surface.as_ref()?;
@@ -1620,10 +1620,12 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
     let controls = patch.control_points();
     let (rows, cols) = (controls.len(), controls.first()?.len());
     let distance_band = 128.0 * f64::EPSILON * scale.max(1.0);
-    let line = |quadratic_u: bool, side: usize| -> Option<([f64; 3], f64)> {
-        let mut distances = [0.0; 3];
+    // The Bernstein coefficients of the plane distance on one control line
+    // along the curved direction (degree 2 or 3), and their tolerance band.
+    let line = |quadratic_u: bool, side: usize, degree: usize| -> Option<([f64; 4], f64)> {
+        let mut distances = [0.0; 4];
         let mut max_weight = 0.0_f64;
-        for (i, d) in distances.iter_mut().enumerate() {
+        for (i, d) in distances.iter_mut().enumerate().take(degree + 1) {
             let h = if quadratic_u {
                 *controls.get(i)?.get(side)?
             } else {
@@ -1639,26 +1641,87 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
         }
         Some((distances, distance_band * max_weight))
     };
+    // Value, first and second derivative of a Bernstein polynomial at `t`
+    // (degree 2: the derivative is halved, as the quadratic test always was).
+    let jet = |c: [f64; 4], degree: usize, t: f64| -> [f64; 3] {
+        let s = 1.0 - t;
+        if degree == 2 {
+            let [a, b, c, _] = c;
+            [
+                s * (s * a + t * b) + t * (s * b + t * c),
+                s * (b - a) + t * (c - b),
+                a - 2.0 * b + c,
+            ]
+        } else {
+            let e = [c[1] - c[0], c[2] - c[1], c[3] - c[2]];
+            [
+                s * s * s * c[0]
+                    + 3.0 * s * s * t * c[1]
+                    + 3.0 * s * t * t * c[2]
+                    + t * t * t * c[3],
+                s * s * e[0] + 2.0 * s * t * e[1] + t * t * e[2],
+                s * (e[1] - e[0]) + t * (e[2] - e[1]),
+            ]
+        }
+    };
     let common_root = |quadratic_u: bool| -> Option<f64> {
-        let count = match (quadratic_u, rows, cols) {
-            (true, 3, n) | (false, n, 3) if n >= 2 => n,
+        let (count, degree) = match (quadratic_u, rows, cols) {
+            (true, r @ (3 | 4), n) | (false, n, r @ (3 | 4)) if n >= 2 => (n, r - 1),
             _ => return None,
         };
-        let ([a, b, c], band) = line(quadratic_u, 0)?;
-        let second = a - 2.0 * b + c;
-        if second.abs() <= 16.0 * band {
-            return None;
-        }
-        let t = (a - b) / second;
+        let (first, band) = line(quadratic_u, 0, degree)?;
+        let t = if degree == 2 {
+            let [a, b, c, _] = first;
+            let second = a - 2.0 * b + c;
+            if second.abs() <= 16.0 * band {
+                return None;
+            }
+            (a - b) / second
+        } else {
+            // A double root is a root of the derivative, a quadratic in t.
+            let e = [
+                first[1] - first[0],
+                first[2] - first[1],
+                first[3] - first[2],
+            ];
+            let (qa, qb, qc) = (e[0] - 2.0 * e[1] + e[2], 2.0 * (e[1] - e[0]), e[0]);
+            let roots: Vec<f64> = if qa.abs() <= 16.0 * band {
+                if qb.abs() <= 16.0 * band {
+                    Vec::new()
+                } else {
+                    vec![-qc / qb]
+                }
+            } else {
+                let disc = qb * qb - 4.0 * qa * qc;
+                if disc < 0.0 {
+                    Vec::new()
+                } else {
+                    let r = disc.sqrt();
+                    vec![(-qb - r) / (2.0 * qa), (-qb + r) / (2.0 * qa)]
+                }
+            };
+            roots
+                .into_iter()
+                .filter(|t| (0.0..=1.0).contains(t))
+                .min_by(|x, y| {
+                    jet(first, 3, *x)[0]
+                        .abs()
+                        .total_cmp(&jet(first, 3, *y)[0].abs())
+                })?
+        };
         if !(0.0..=1.0).contains(&t) {
             return None;
         }
-        let s = 1.0 - t;
+        let convexity = jet(first, degree, t)[2];
+        if convexity.abs() <= 16.0 * band {
+            return None;
+        }
         for side in 0..count {
-            let ([a, b, c], band) = line(quadratic_u, side)?;
-            if (a - 2.0 * b + c) * second.signum() <= 16.0 * band
-                || (s * (s * a + t * b) + t * (s * b + t * c)).abs() > band
-                || (s * (b - a) + t * (c - b)).abs() > band
+            let (c, band) = line(quadratic_u, side, degree)?;
+            let [value, slope, curvature] = jet(c, degree, t);
+            if curvature * convexity.signum() <= 16.0 * band
+                || value.abs() > band
+                || slope.abs() > band
             {
                 return None;
             }
@@ -1677,8 +1740,8 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
         // Two control lines of equal weights make the contact affine in both
         // charts, with one common line parameter: clip it in the plane chart.
         let affine = match (quadratic_u, rows, cols) {
-            (true, 3, 2) => controls.iter().all(|row| row[0].w == row[1].w),
-            (false, 2, 3) => controls[0]
+            (true, 3 | 4, 2) => controls.iter().all(|row| row[0].w == row[1].w),
+            (false, 2, 3 | 4) => controls[0]
                 .iter()
                 .zip(&controls[1])
                 .all(|(a, b)| a.w == b.w),
