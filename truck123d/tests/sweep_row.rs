@@ -742,12 +742,13 @@ fn loft_apex_cuts_match_the_closed_form() {
     // A square pyramid on a prism (straight and oblique apex) and a cone on a
     // cylinder, recorded with LOOK_LOFT_APEX: planes through the apex (the
     // apex faces beside the plane touch it only at the pole), second cuts,
-    // an intersect, a box touching the apex point, and a cap cut. The exact
+    // an intersect, a box touching the apex point, and a cap cut; a plane
+    // through the cone's apex along two of its seam rulings. The exact
     // measure splits the apex vertex per edge on its collapsed side.
     closed_form_cases(
         "loft_apex_cuts.cases.json",
         "apex",
-        8,
+        9,
         &[("LOOK_LOFT_APEX", "1")],
     );
 }

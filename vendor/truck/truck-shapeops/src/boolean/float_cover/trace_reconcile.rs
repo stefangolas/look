@@ -3100,6 +3100,42 @@ pub(super) fn shared_edge_flip(
 /// flip the host-leaf side bit on that face too.
 pub(in crate::boolean) type EdgeTraceCells = BTreeMap<(usize, u32), BTreeMap<(u64, u64), usize>>;
 
+/// Which sides of `face`'s chart (`0 = u_min, 1 = u_max, 2 = v_min,
+/// 3 = v_max`) map to a single model point: a loft apex's pole.
+fn collapsed_sides(leaves: &[LeafSolid], face: (usize, u32), domain: UvDomain) -> [bool; 4] {
+    let Some(surface) = leaves
+        .get(face.0)
+        .and_then(|leaf| face_surface(leaf, FaceRef::new(face.0, face.1)).ok())
+        .map(|found| found.surface)
+    else {
+        return [false; 4];
+    };
+    let at = |u: f64, v: f64| surface.subs(u, v);
+    let ([u0, u1], [v0, v1]) = (domain.u, domain.v);
+    let (um, vm) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
+    let side = |a: Point3, b: Point3, c: Point3| {
+        let scale = 1.0 + a.x.abs().max(a.y.abs()).max(a.z.abs());
+        (a - b).magnitude() <= 1.0e-12 * scale && (a - c).magnitude() <= 1.0e-12 * scale
+    };
+    [
+        side(at(u0, v0), at(u0, v1), at(u0, vm)),
+        side(at(u1, v0), at(u1, v1), at(u1, vm)),
+        side(at(u0, v0), at(u1, v0), at(um, v0)),
+        side(at(u0, v1), at(u1, v1), at(um, v1)),
+    ]
+}
+
+/// Whether `uv` lies (within 1e-9) on one of the `collapsed` sides.
+fn on_collapsed_side(domain: UvDomain, collapsed: [bool; 4], uv: [f64; 2]) -> bool {
+    let near = [
+        (uv[0] - domain.u[0]).abs(),
+        (uv[0] - domain.u[1]).abs(),
+        (uv[1] - domain.v[0]).abs(),
+        (uv[1] - domain.v[1]).abs(),
+    ];
+    (0..4).any(|side| collapsed[side] && near[side] <= 1.0e-9)
+}
+
 /// Whether a two-point arc that lies on a side of `face` in uv runs along
 /// that side: its ends lie on a curved side whatever the arc does between
 /// them (a plane 1e-5 inside a cylinder's rim meets the cap in a straight
@@ -3317,8 +3353,26 @@ pub(super) fn trace_face_arcs(
     // Exact curved edge chords are the default (owner, 2026-11-21: the more
     // correct representation wins); LOOK_NO_CURVED_CHORD=1 restores the chord.
     let curved_chord = !crate::boolean::diag::on("LOOK_NO_CURVED_CHORD");
+    // A point on a collapsed side (a loft apex: the whole side is one model
+    // point) has no meaningful u there, so it lies on every ruling into the
+    // pole; a run along a side up to the apex is decided by its other points.
     let square_side = |face: (usize, u32), points: &[[f64; 2]]| -> Option<usize> {
-        face_uv_domain(leaves, face).side_of_points(points, 1.0e-9)
+        let domain = face_uv_domain(leaves, face);
+        let collapsed = collapsed_sides(leaves, face, domain);
+        if !collapsed.iter().any(|&c| c) {
+            return domain.side_of_points(points, 1.0e-9);
+        }
+        let kept: Vec<[f64; 2]> = points
+            .iter()
+            .copied()
+            .filter(|uv| !on_collapsed_side(domain, collapsed, *uv))
+            .collect();
+        if kept.len() < 2 {
+            return domain.side_of_points(points, 1.0e-9);
+        }
+        domain
+            .side_of_points(&kept, 1.0e-9)
+            .filter(|side| !collapsed[*side])
     };
     // The same run along a border edge that is not a side of the unit square
     // (a fan triangle's rim chord runs diagonally in its parameters): every
