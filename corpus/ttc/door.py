@@ -1003,6 +1003,8 @@ class _Frame:
             return _place_part(self, other)
         if isinstance(other, _BlendRewriteResult):
             return other._placed(self)
+        if isinstance(other, _BooleanResult):
+            return other._placed(self)
         if isinstance(other, Compound):
             return Compound(
                 children=[self.__mul__(child) for child in other._children],
@@ -2228,7 +2230,12 @@ def Polyline(*points, close=False, **kwargs):
 
 
 def Polygon(*points, **kwargs):
-    """build123d ``Polygon`` -- a closed polyline profile (data row)."""
+    """build123d ``Polygon`` -- a closed polyline profile (data row); the
+    points may also come as one list."""
+    if len(points) == 1 and isinstance(points[0], (list, tuple)) and points[0] and not isinstance(
+        points[0][0], (int, float)
+    ):
+        points = tuple(points[0])
     pts = [_point3(p) for p in points]
     if len(pts) < 3:
         _refuse("a polygon profile needs at least three points")
@@ -2263,6 +2270,22 @@ class Wire:
 
     def face(self):
         return Face(self)
+
+    @classmethod
+    def make_polygon(cls, points, close=True):
+        """build123d ``Wire.make_polygon(points, close)``: straight edges
+        through ``points``; ``close`` adds the closing edge."""
+        pts = [_point3(p) for p in points]
+        if len(pts) < 2:
+            raise ValueError("a polygon wire needs at least two points")
+        edges = [Edge.make_line(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+        if close and pts[-1] != pts[0]:
+            edges.append(Edge.make_line(pts[-1], pts[0]))
+        return cls(edges)
+
+    @classmethod
+    def make_polyline(cls, points, close=False):
+        return cls.make_polygon(points, close=close)
 
     def __init__(self, edges):
         flat = []
@@ -2389,6 +2412,19 @@ class Face:
         # rings (the multi-contour section).
         self.contours = [self.edges]
         self._normal = _local_xy_normal(self.edges)
+
+    @classmethod
+    def make_surface(cls, exterior, surface_points=None, interior_wires=None):
+        """build123d ``Face.make_surface(wire)``: the planar face a closed
+        wire bounds; ``interior_wires`` are its holes. Non-planar fills
+        (``surface_points``) are not recorded carriers."""
+        if surface_points:
+            _refuse("a non-planar make_surface fill is not a kernel-engine row")
+        if not isinstance(exterior, Wire):
+            exterior = Wire(list(exterior))
+        if interior_wires:
+            return make_face(exterior, *interior_wires)
+        return cls(exterior)
 
     def wires(self):
         """build123d ``Face.wires()``: the outer contour then each hole."""
@@ -3257,6 +3293,44 @@ class _RealizedEdgeRef:
 
     def center(self, *args, **kwargs):
         return Vector(*[float(c) for c in self._data["center"]])
+
+    def bounding_box(self, *args, **kwargs):
+        """The exact box of the edge: its endpoints, plus each coordinate
+        extreme of a circular edge that lies on the arc."""
+        pts = [tuple(self.a), tuple(self.b)]
+        r = self.radius
+        axis = self._data.get("axis")
+        if self._kind == "circle" and r and axis is not None:
+            c = [float(v) for v in self._data["center"]]
+            n = _vnormalize(tuple(float(v) for v in axis))
+            u = _vnormalize(_vsub(tuple(self.a), tuple(c)))
+            full = self.is_closed or self._data["length"] >= 2.0 * math.pi * r * (1 - 1e-12)
+            sweep = 2.0 * math.pi if full else float(self._data["length"]) / r
+
+            def at(t, v):
+                return tuple(c[i] + r * (math.cos(t) * u[i] + math.sin(t) * v[i]) for i in range(3))
+
+            v = _vcross(n, u)
+            end = at(sweep, v)
+            if not full and sum((end[i] - self.b[i]) ** 2 for i in range(3)) > sum(
+                (at(sweep, _vscaled(v, -1.0))[i] - self.b[i]) ** 2 for i in range(3)
+            ):
+                v = _vscaled(v, -1.0)
+            for i in range(3):
+                t0 = math.atan2(v[i], u[i])
+                for t in (t0, t0 + math.pi):
+                    t = t % (2.0 * math.pi)
+                    if full or t <= sweep:
+                        pts.append(at(t, v))
+        mn = Vector(*[min(p[i] for p in pts) for i in range(3)])
+        mx = Vector(*[max(p[i] for p in pts) for i in range(3)])
+        return _BoundingBox(mn, mx)
+
+    @property
+    def arc_center(self):
+        """build123d ``Edge.arc_center``: the circle center of an arc edge
+        (the carrier center the row records)."""
+        return self.center()
 
     @property
     def length(self):
@@ -4986,6 +5060,55 @@ class _BooleanResult(_Shape):
     def solids(self):
         return [self]
 
+    def _placed(self, frame):
+        """``frame`` composed over the recorded placement of this result.
+
+        The recorded placement is ``p -> t + M(R p)`` (rotation, then the
+        optional coordinate-plane mirror, then translation). A frame
+        ``(F, o)`` after it gives ``o + F t + F M R p``; with a mirror this is
+        ``M (M F M) R p``, so the rotation becomes ``M F M R`` and the mirror
+        stays recorded."""
+        prior = self._placement or {}
+        mirror = prior.get("mirror")
+        rot = prior.get("rotation")
+        if rot is not None:
+            cols = (tuple(rot["x_dir"]), tuple(rot["y_dir"]), tuple(rot["z_dir"]))
+        else:
+            cols = _rotz_columns(math.radians(float(prior.get("rz", 0.0))))
+        t = (float(prior.get("x", 0.0)), float(prior.get("y", 0.0)), float(prior.get("z", 0.0)))
+        if mirror is None:
+            apply_f = frame._map_dir
+        else:
+            k = "xyz".index(mirror)
+
+            def reflect(v):
+                return tuple(-v[i] if i == k else v[i] for i in range(3))
+
+            def apply_f(v):
+                return reflect(frame._map_dir(reflect(v)))
+
+        new_cols = [list(apply_f(c)) for c in cols]
+        o = frame._map_point(t)
+        out = _BooleanResult(self._node_data)
+        out._chain_steps = list(self._chain_steps)
+        out.tool_count = self.tool_count
+        out.label = self.label
+        out.color = self.color
+        out._placement = {
+            "x": o[0],
+            "y": o[1],
+            "z": o[2],
+            "rz": 0.0,
+            "rotation": {
+                "x_dir": new_cols[0],
+                "y_dir": new_cols[1],
+                "z_dir": new_cols[2],
+            },
+        }
+        if mirror is not None:
+            out._placement["mirror"] = mirror
+        return out
+
     def __repr__(self):
         return f"BooleanResult(mode={self._node_data['boolean']['mode']})"
 
@@ -5222,6 +5345,14 @@ class _BoundingBox:
         self.min = mn
         self.max = mx
 
+    def center(self):
+        """build123d ``BoundBox.center()``: the box midpoint."""
+        return Vector(*[0.5 * (self.min[i] + self.max[i]) for i in range(3)])
+
+    @property
+    def size(self):
+        return Vector(*[self.max[i] - self.min[i] for i in range(3)])
+
 
 def _aligned(part, extents, align, axis="z"):
     """build123d ``align=``: shift the primitive so each axis of its bounding
@@ -5287,9 +5418,20 @@ def _cylinder_axis(rotation):
     return "z"
 
 
+def _axis_rotation(rotation):
+    if rotation is None:
+        return True
+    rx, ry, rz = (_num(v) for v in rotation)
+    return (rx, ry, rz) in ((0.0, 0.0, 0.0), (90.0, 0.0, 0.0), (0.0, 90.0, 0.0))
+
+
 def Cylinder(radius, height, rotation=(0, 0, 0), mode=None, align=None, **kwargs):
     """build123d ``Cylinder(radius, height)`` (centered, z-axis by default;
-    ``align`` shifts it)."""
+    ``align`` shifts it). A rotation other than the axis-aligned ones is the
+    z cylinder placed by that Euler frame (build123d applies the rotation
+    after the alignment)."""
+    if not _axis_rotation(rotation):
+        return Rotation(*rotation) * Cylinder(radius, height, align=align)
     axis = _cylinder_axis(rotation)
     part = _Part(
         {
@@ -9526,12 +9668,397 @@ _TRUCK_NAMES.extend([
 ])
 
 
+# ---------------------------------------------------------------------------
+# build123d builder mode (`with BuildPart() as p:`), recorded as the same
+# algebra rows: each object made inside a builder is placed at the active
+# locations and combined into the builder's part with its mode. Only the
+# outermost call of a wrapped verb takes part; verbs the door calls internally
+# never reach the builder.
+
+
+class Mode:
+    """build123d ``Mode``: how an object made in a builder combines with it."""
+
+    ADD = "union"
+    SUBTRACT = "subtract"
+    INTERSECT = "intersect"
+    REPLACE = "replace"
+    PRIVATE = "private"
+
+
+_BUILDERS = []
+_LOC_STACK = []
+_BUILDER_DEPTH = [0]
+
+
+def _identity_frame():
+    return _Frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+
+
+def _as_location(value):
+    if isinstance(value, _Frame):
+        return value
+    return Location(_point3(value))
+
+
+def _current_locations():
+    return _LOC_STACK[-1] if _LOC_STACK else [_identity_frame()]
+
+
+def _place_at(loc, obj):
+    if _Frame.IsIdentity(loc):
+        return obj
+    return loc * obj
+
+
+def _combine(base, objs, mode):
+    objs = [o for o in objs if o is not None]
+    if not objs or mode == Mode.PRIVATE:
+        return base
+    if mode == Mode.REPLACE or (base is None and mode == Mode.ADD):
+        base, objs = objs[0], objs[1:]
+        return base.fuse(*objs) if objs else base
+    if base is None:
+        _refuse("a %s in an empty builder is not a kernel-engine row" % mode)
+    if mode == Mode.ADD:
+        return base.fuse(*objs)
+    if mode == Mode.SUBTRACT:
+        return base.cut(*objs)
+    if mode == Mode.INTERSECT:
+        return base.intersect(*objs)
+    _refuse("builder mode %r is not a kernel-engine row" % (mode,))
+    return base
+
+
+class _Locations(list):
+    """build123d ``Locations``/``GridLocations``/``PolarLocations``: a list of
+    frames, also a context that composes them over the active locations."""
+
+    def __enter__(self):
+        outer = _current_locations()
+        _LOC_STACK.append([o._compose_after(i) for o in outer for i in self])
+        return self
+
+    def __exit__(self, *exc):
+        _LOC_STACK.pop()
+        return False
+
+    def __mul__(self, other):
+        return [loc * other for loc in self]
+
+    @property
+    def locations(self):
+        return list(self)
+
+    @property
+    def local_locations(self):
+        return list(self)
+
+
+def Locations(*pts):
+    """build123d ``Locations(*points_or_frames)``."""
+    flat = []
+    for p in pts:
+        if isinstance(p, (list, _Locations)) and p and not isinstance(p[0], (int, float)):
+            flat.extend(_as_location(q) for q in p)
+        else:
+            flat.append(_as_location(p))
+    return _Locations(flat)
+
+
+def PolarLocations(radius, count, start_angle=0.0, angular_range=360.0, rotate=True,
+                   endpoint=False):
+    """build123d ``PolarLocations``: ``count`` frames on a circle in the XY
+    plane, each turned to face outward when ``rotate``."""
+    radius = _num(radius)
+    count = int(count)
+    if count < 1:
+        raise ValueError("PolarLocations needs at least one location")
+    span = count - 1 if (endpoint and count > 1) else count
+    step = _num(angular_range) / span
+    out = []
+    for i in range(count):
+        a = _num(start_angle) + i * step
+        r = math.radians(a)
+        pos = (radius * math.cos(r), radius * math.sin(r), 0.0)
+        if rotate:
+            out.append(Location(pos, (0.0, 0.0, a)))
+        else:
+            out.append(Location(pos))
+    return _Locations(out)
+
+
+def GridLocations(x_spacing, y_spacing, x_count, y_count, align=None):
+    """build123d ``GridLocations`` (centered)."""
+    if align is not None:
+        aligns = align if isinstance(align, (tuple, list)) else (align, align)
+        if any(a not in (None, Align.CENTER) for a in aligns):
+            _refuse("a non-centered GridLocations is not a kernel-engine row")
+    xs, ys = _num(x_spacing), _num(y_spacing)
+    nx, ny = int(x_count), int(y_count)
+    out = []
+    for i in range(nx):
+        for j in range(ny):
+            out.append(Location(((i - (nx - 1) / 2.0) * xs, (j - (ny - 1) / 2.0) * ys, 0.0)))
+    return _Locations(out)
+
+
+class _Sketch:
+    """The faces of a ``BuildSketch`` in creation order, each with its mode.
+
+    A sketch extrudes as the same ordered boolean of the face prisms (a
+    straight prism commutes with the planar boolean)."""
+
+    def __init__(self, items=None):
+        self.items = list(items or [])
+
+    def _placed(self, loc):
+        return _Sketch([(m, _place_at(loc, f)) for m, f in self.items])
+
+    def faces(self):
+        return [f for m, f in self.items if m == Mode.ADD]
+
+    def __iter__(self):
+        return iter(self.faces())
+
+    def __len__(self):
+        return len(self.items)
+
+
+def _as_face(obj):
+    if isinstance(obj, Wire):
+        return Face(obj)
+    return obj
+
+
+class _Builder:
+    def __init__(self, *workplanes, mode=Mode.ADD):
+        self.mode = mode
+        self.workplanes = [w for w in workplanes if w is not None] or [_identity_frame()]
+        self.parent = None
+        self._outer = [_identity_frame()]
+
+    def __enter__(self):
+        self.parent = _BUILDERS[-1] if _BUILDERS else None
+        self._outer = _current_locations()
+        _BUILDERS.append(self)
+        _LOC_STACK.append(self._base_locations())
+        return self
+
+    def __exit__(self, exc_type, *exc):
+        _LOC_STACK.pop()
+        _BUILDERS.pop()
+        if exc_type is None:
+            self._finish()
+        return False
+
+
+class BuildPart(_Builder):
+    """build123d ``BuildPart``: a part built by objects made inside it."""
+
+    def __init__(self, *workplanes, mode=Mode.ADD):
+        super().__init__(*workplanes, mode=mode)
+        self.part = None
+        self.pending = []
+
+    def _base_locations(self):
+        return [o._compose_after(w) for o in self._outer for w in self.workplanes]
+
+    def _take(self, obj, mode):
+        placed = [_place_at(loc, obj) for loc in _current_locations()]
+        self.part = _combine(self.part, placed, mode)
+
+    def _finish(self):
+        if isinstance(self.parent, BuildPart) and self.part is not None:
+            self.parent.part = _combine(self.parent.part, [self.part], self.mode)
+
+    def edges(self, *args):
+        return self.part.edges(*args) if self.part is not None else []
+
+    def faces(self, *args):
+        return self.part.faces(*args) if self.part is not None else []
+
+    def vertices(self, *args):
+        return self.part.vertices(*args) if self.part is not None else []
+
+    def solids(self, *args):
+        return self.part.solids(*args) if self.part is not None else []
+
+
+class BuildSketch(_Builder):
+    """build123d ``BuildSketch``: planar faces in the sketch's local frame,
+    placed on its planes (over the enclosing builder's locations)."""
+
+    def __init__(self, *workplanes, mode=Mode.ADD):
+        super().__init__(*workplanes, mode=mode)
+        self.local = _Sketch()
+
+    def _base_locations(self):
+        return [_identity_frame()]
+
+    def _take(self, obj, mode):
+        face = _as_face(obj)
+        for loc in _current_locations():
+            self.local.items.append((mode, _place_at(loc, face)))
+
+    @property
+    def sketch_local(self):
+        return self.local
+
+    @property
+    def sketch(self):
+        planes = self.workplanes
+        if isinstance(self.parent, BuildPart):
+            planes = [o._compose_after(w) for o in self._outer for w in planes]
+        out = _Sketch()
+        for plane in planes:
+            out.items.extend(self.local._placed(plane).items)
+        return out
+
+    def faces(self):
+        return self.sketch.faces()
+
+    def _finish(self):
+        if isinstance(self.parent, BuildPart) and self.mode != Mode.PRIVATE:
+            self.parent.pending.append(self.sketch)
+
+
+def _active_builder():
+    if _BUILDERS and _BUILDER_DEPTH[0] == 0:
+        return _BUILDERS[-1]
+    return None
+
+
+def _builder_object(raw, kind):
+    """Wrap a constructor so that, made directly inside a builder of ``kind``,
+    the object joins that builder at the active locations."""
+
+    def made(*args, mode=Mode.ADD, **kwargs):
+        builder = _active_builder()
+        _BUILDER_DEPTH[0] += 1
+        try:
+            obj = raw(*args, **kwargs)
+        finally:
+            _BUILDER_DEPTH[0] -= 1
+        if isinstance(builder, kind):
+            builder._take(obj, mode)
+        return obj
+
+    made.__name__ = raw.__name__
+    made.__doc__ = raw.__doc__
+    return made
+
+
+def _extrude_sketch(sketch, amount, both, kwargs):
+    part = None
+    for m, face in sketch.items:
+        prism = _raw_extrude(face, amount, both=both, **kwargs)
+        part = _combine(part, [prism], m)
+    if part is None:
+        _refuse("an empty sketch extrusion is not a kernel-engine row")
+    return part
+
+
+def _builder_extrude(to_extrude=None, amount=None, both=False, mode=Mode.ADD, **kwargs):
+    builder = _active_builder()
+    _BUILDER_DEPTH[0] += 1
+    try:
+        if to_extrude is None:
+            if not isinstance(builder, BuildPart) or not builder.pending:
+                _refuse("extrude without a pending sketch is not a kernel-engine row")
+            sketches, builder.pending = builder.pending, []
+            parts = [_extrude_sketch(sk, amount, both, kwargs) for sk in sketches]
+            result = _combine(None, parts, Mode.ADD)
+        elif isinstance(to_extrude, BuildSketch):
+            result = _extrude_sketch(to_extrude.sketch, amount, both, kwargs)
+        elif isinstance(to_extrude, _Sketch):
+            result = _extrude_sketch(to_extrude, amount, both, kwargs)
+        else:
+            # A closed Wire is build123d's polygon sketch: its planar face.
+            result = _raw_extrude(_as_face(to_extrude), amount, both=both, **kwargs)
+    finally:
+        _BUILDER_DEPTH[0] -= 1
+    if isinstance(builder, BuildPart):
+        builder.part = _combine(builder.part, [result], mode)
+    return result
+
+
+def _builder_replacing(raw):
+    """Wrap a verb that, inside a ``BuildPart``, replaces the builder's part
+    with its result (``fillet``/``chamfer`` on the builder's own edges)."""
+
+    def verb(*args, **kwargs):
+        builder = _active_builder()
+        _BUILDER_DEPTH[0] += 1
+        try:
+            result = raw(*args, **kwargs)
+        finally:
+            _BUILDER_DEPTH[0] -= 1
+        if isinstance(builder, BuildPart) and builder.part is not None:
+            builder.part = result
+        return result
+
+    verb.__name__ = raw.__name__
+    verb.__doc__ = raw.__doc__
+    return verb
+
+
+def add(objects, rotation=None, clean=True, mode=Mode.ADD):
+    """build123d ``add``: objects join the active builder at its locations."""
+    builder = _active_builder()
+    if builder is None:
+        _refuse("add outside a builder is not a kernel-engine row")
+    items = objects if isinstance(objects, (list, tuple)) else [objects]
+    for obj in items:
+        if isinstance(obj, BuildPart):
+            obj = obj.part
+        if isinstance(obj, BuildSketch):
+            for m, face in obj.sketch.items:
+                builder._take(face, m if mode == Mode.ADD else mode)
+            continue
+        builder._take(obj, mode)
+    return objects
+
+
+_raw_extrude = extrude
+extrude = _builder_extrude
+for _name in ("Box", "Cylinder", "Sphere", "Cone", "Torus"):
+    globals()[_name] = _builder_object(globals()[_name], BuildPart)
+for _name in (
+    "Rectangle",
+    "RectangleRounded",
+    "Circle",
+    "Ellipse",
+    "Polygon",
+    "RegularPolygon",
+    "SlotOverall",
+    "SlotCenterToCenter",
+    "SlotCenterPoint",
+    "SlotArc",
+):
+    if _name in globals():
+        globals()[_name] = _builder_object(globals()[_name], BuildSketch)
+fillet = _builder_replacing(fillet)
+chamfer = _builder_replacing(chamfer)
+del _name
+
+_TRUCK_NAMES.extend([
+    "Mode",
+    "BuildPart",
+    "BuildSketch",
+    "Locations",
+    "PolarLocations",
+    "GridLocations",
+    "add",
+])
+
+
 def _build_truck_module():
     bd = types.ModuleType("bd")
     for name in _TRUCK_NAMES:
         value = globals()[name]
         setattr(bd, name, value)
-    bd.Mode = types.SimpleNamespace(ADD="union", SUBTRACT="subtract", INTERSECT="intersect")
+    bd.Mode = Mode
     bd.__dict__["Box"] = Box
 
     def _unmapped_name(name):

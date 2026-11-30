@@ -31,6 +31,43 @@ pub struct RealizedFacts {
 
 pub use crate::bd_bridge::BlendHandleRow as EdgeHandleRow;
 
+/// Most recent realizations kept by [`realize_tree_cached`].
+const REALIZE_CACHE_CAPACITY: usize = 16;
+
+type CachedRealization = Result<std::sync::Arc<SolidSet>, truck_epistemics::realize::Refusal>;
+
+static REALIZE_CACHE: std::sync::Mutex<std::collections::VecDeque<(String, CachedRealization)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+/// Realizes `tree`, reusing the realization of an identical recent tree.
+///
+/// The key is the exact construction-tree JSON, so a hit is the same input
+/// and realization is deterministic for it: the facts, edge, face and GLB
+/// queries of one part share one realization instead of each rebuilding it.
+/// Refusals are cached too. `LOOK_NO_REALIZE_CACHE=1` turns the cache off.
+pub fn realize_tree_cached(key: &str, tree: &crate::bd_bridge::TreeNode) -> CachedRealization {
+    let enabled = std::env::var_os("LOOK_NO_REALIZE_CACHE").is_none();
+    if enabled {
+        if let Ok(cache) = REALIZE_CACHE.lock() {
+            if let Some((_, hit)) = cache.iter().find(|(k, _)| k == key) {
+                return hit.clone();
+            }
+        }
+    }
+    let outcome = super::realize_tree(tree).map(std::sync::Arc::new);
+    if enabled {
+        if let Ok(mut cache) = REALIZE_CACHE.lock() {
+            if !cache.iter().any(|(k, _)| k == key) {
+                if cache.len() >= REALIZE_CACHE_CAPACITY {
+                    cache.pop_front();
+                }
+                cache.push_back((key.to_string(), outcome.clone()));
+            }
+        }
+    }
+    outcome
+}
+
 fn edge_handle_to_row(h: EdgeHandle) -> EdgeHandleRow {
     EdgeHandleRow {
         face_a: h.face_a.0,

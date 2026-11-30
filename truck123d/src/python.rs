@@ -214,6 +214,40 @@ fn v6_value(report: Option<crate::realize::V6Report>) -> serde_json::Value {
     }
 }
 
+/// Stack for parsing and realizing one construction tree: recorded part
+/// trees nest booleans hundreds deep, past the caller's stack.
+#[cfg(not(test))]
+const TREE_STACK_BYTES: usize = 512 << 20;
+
+/// Runs `f` on a thread with [`TREE_STACK_BYTES`] of stack.
+#[cfg(not(test))]
+fn on_tree_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(TREE_STACK_BYTES)
+            .spawn_scoped(scope, f)
+            .map(|handle| handle.join())
+            .unwrap_or_else(|e| panic!("tree thread spawn failed: {e}"))
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}
+
+/// Parses a construction tree of any nesting depth.
+#[cfg(not(test))]
+fn parse_tree(tree_json: &str) -> PyResult<crate::bd_bridge::TreeNode> {
+    use serde::Deserialize;
+    on_tree_stack(|| {
+        let mut de = serde_json::Deserializer::from_str(tree_json);
+        de.disable_recursion_limit();
+        let tree = crate::bd_bridge::TreeNode::deserialize(&mut de)?;
+        de.end()?;
+        Ok(tree)
+    })
+    .map_err(|e: serde_json::Error| {
+        PyValueError::new_err(format!("invalid construction tree: {e}"))
+    })
+}
+
 /// R9-marshal: the realize door entry. Runs `crate::realize::realize_tree` on
 /// a construction-tree JSON and returns the realized result as JSON. A typed
 /// refusal crosses as a `Refused` exception carrying the E-R5 two-namespace
@@ -224,16 +258,18 @@ fn v6_value(report: Option<crate::realize::V6Report>) -> serde_json::Value {
 #[cfg(not(test))]
 #[pyfunction]
 pub fn bd_realize(py: Python<'_>, tree_json: &str) -> PyResult<String> {
-    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
-        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let tree = parse_tree(tree_json)?;
     let (outcome, v6) = gil::with_kernel_gil_released(py, move || {
-        let outcome = crate::realize::realize_tree(&tree);
-        let v6 = if crate::realize::v6_enabled() && outcome.is_ok() {
-            crate::realize::last_v6_report().or_else(|| crate::realize::v6_volume_check(&tree).ok())
-        } else {
-            None
-        };
-        (outcome, v6_value(v6))
+        on_tree_stack(move || {
+            let outcome = crate::realize::realize_tree(&tree);
+            let v6 = if crate::realize::v6_enabled() && outcome.is_ok() {
+                crate::realize::last_v6_report()
+                    .or_else(|| crate::realize::v6_volume_check(&tree).ok())
+            } else {
+                None
+            };
+            (outcome, v6_value(v6))
+        })
     });
     match outcome {
         Ok(realized) => Ok(serde_json::json!({
@@ -252,10 +288,13 @@ pub fn bd_realize(py: Python<'_>, tree_json: &str) -> PyResult<String> {
 #[cfg(not(test))]
 #[pyfunction]
 pub fn bd_realize_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
-    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
-        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let tree = parse_tree(tree_json)?;
+    let key = tree_json.to_string();
     let outcome = gil::with_kernel_gil_released(py, move || {
-        crate::realize::realize_tree(&tree).map(|set| crate::realize::solid_set_facts(&set))
+        on_tree_stack(move || {
+            crate::realize::query::realize_tree_cached(&key, &tree)
+                .map(|set| crate::realize::solid_set_facts(&set))
+        })
     });
     match outcome {
         Ok(facts) => serde_json::to_string(&serde_json::json!({
@@ -280,11 +319,13 @@ pub fn bd_realize_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
 #[cfg(not(test))]
 #[pyfunction]
 pub fn bd_realize_edges(py: Python<'_>, tree_json: &str) -> PyResult<String> {
-    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
-        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let tree = parse_tree(tree_json)?;
+    let key = tree_json.to_string();
     let outcome = gil::with_kernel_gil_released(py, move || {
-        crate::realize::realize_tree(&tree)
-            .map(|set| (set.witness(), crate::realize::solid_set_edges(&set)))
+        on_tree_stack(move || {
+            crate::realize::query::realize_tree_cached(&key, &tree)
+                .map(|set| (set.witness(), crate::realize::solid_set_edges(&set)))
+        })
     });
     match outcome {
         Ok((revision, edges)) => serde_json::to_string(&serde_json::json!({
@@ -302,11 +343,13 @@ pub fn bd_realize_edges(py: Python<'_>, tree_json: &str) -> PyResult<String> {
 #[cfg(not(test))]
 #[pyfunction]
 pub fn bd_realize_faces(py: Python<'_>, tree_json: &str) -> PyResult<String> {
-    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
-        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let tree = parse_tree(tree_json)?;
+    let key = tree_json.to_string();
     let outcome = gil::with_kernel_gil_released(py, move || {
-        crate::realize::realize_tree(&tree)
-            .map(|set| (set.witness(), crate::realize::solid_set_faces(&set)))
+        on_tree_stack(move || {
+            crate::realize::query::realize_tree_cached(&key, &tree)
+                .map(|set| (set.witness(), crate::realize::solid_set_faces(&set)))
+        })
     });
     match outcome {
         Ok((revision, faces)) => serde_json::to_string(&serde_json::json!({
@@ -323,15 +366,17 @@ pub fn bd_realize_faces(py: Python<'_>, tree_json: &str) -> PyResult<String> {
 #[cfg(not(test))]
 #[pyfunction]
 pub fn bd_realize_glb(py: Python<'_>, tree_json: &str, path: &str) -> PyResult<String> {
-    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
-        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let tree = parse_tree(tree_json)?;
     let owned_path = path.to_string();
+    let key = tree_json.to_string();
     let outcome = gil::with_kernel_gil_released(py, move || {
-        let set = crate::realize::realize_tree(&tree)?;
-        Ok::<_, truck_epistemics::realize::Refusal>(crate::realize::write_solid_set_glb(
-            &set,
-            &owned_path,
-        ))
+        on_tree_stack(move || {
+            let set = crate::realize::query::realize_tree_cached(&key, &tree)?;
+            Ok::<_, truck_epistemics::realize::Refusal>(crate::realize::write_solid_set_glb(
+                &set,
+                &owned_path,
+            ))
+        })
     });
     match outcome {
         Ok(Ok((parts, triangles))) => serde_json::to_string(&serde_json::json!({
