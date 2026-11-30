@@ -1861,6 +1861,14 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
     {
         return None;
     }
+    // Both patches are cylinders over their sections in the plane across
+    // the rulings, so a contact is a point where the two sections touch.
+    // When both sections are circles that cannot touch (concentric bores and
+    // shafts, separated or crossing circles) or are one circle, no contact
+    // ruling is shared.
+    if circular_sections_cannot_touch(a, quadratic_a, b, quadratic_b, reference) {
+        return None;
+    }
     let project = second.project();
     let [lo, hi] = a.bbox();
     let scale = lo
@@ -1888,6 +1896,7 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
         .sum::<f64>()
         .sqrt();
     if coarse > 1.0e-2 * diagonal {
+        reject(&format!("coarse gap {coarse:e} diagonal {diagonal:e}"));
         return None;
     }
     let (mut left, mut right) = (
@@ -2025,6 +2034,84 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
         normal_sine,
         grade: truck_epistemics::P2Grade::FloatDecided,
     })
+}
+
+/// The section of a ruled patch across `ruling`, as a circle in the plane
+/// spanned by `e1` and `e2`: the circle through the section's ends and
+/// midpoint, admitted only when the quarter points lie on it as well.
+fn circular_section(
+    s: &SharedSurface,
+    quadratic_u: bool,
+    [e1, e2]: [Vector3; 2],
+    scale: f64,
+) -> Option<([f64; 2], f64)> {
+    let at = |t: f64| -> Option<[f64; 2]> {
+        let p = surface_point(s, if quadratic_u { [t, 0.0] } else { [0.0, t] })?;
+        let p = Vector3::new(p.x, p.y, p.z);
+        Some([p.dot(e1), p.dot(e2)])
+    };
+    let (p, q, r) = (at(0.0)?, at(0.5)?, at(1.0)?);
+    let (bx, by) = (q[0] - p[0], q[1] - p[1]);
+    let (cx, cy) = (r[0] - p[0], r[1] - p[1]);
+    let d = 2.0 * (bx * cy - by * cx);
+    if !(d.abs() > 1.0e-12 * (bx * bx + by * by + cx * cx + cy * cy)) {
+        return None;
+    }
+    let (b2, c2) = (bx * bx + by * by, cx * cx + cy * cy);
+    let ux = (cy * b2 - by * c2) / d;
+    let uy = (bx * c2 - cx * b2) / d;
+    let center = [p[0] + ux, p[1] + uy];
+    let radius = (ux * ux + uy * uy).sqrt();
+    let on = |x: [f64; 2]| {
+        ((x[0] - center[0]).hypot(x[1] - center[1]) - radius).abs() <= 1.0e-10 * scale
+    };
+    (radius.is_finite() && on(at(0.25)?) && on(at(0.75)?)).then_some((center, radius))
+}
+
+/// Whether two ruled patches with the common ruling direction `ruling` both
+/// have circular sections that cannot share a contact ruling: circles that
+/// neither touch from outside nor from inside, or one circle (two patches of
+/// one cylinder are co-surface, not in contact). Circles that cross meet
+/// transversally, not along a shared ruling.
+fn circular_sections_cannot_touch(
+    a: &SharedSurface,
+    quadratic_a: bool,
+    b: &SharedSurface,
+    quadratic_b: bool,
+    ruling: Vector3,
+) -> bool {
+    let d = ruling.normalize();
+    let seed = if d.x.abs() < 0.9 {
+        Vector3::unit_x()
+    } else {
+        Vector3::unit_y()
+    };
+    let e1 = d.cross(seed).normalize();
+    let e2 = d.cross(e1);
+    let ([alo, ahi], [blo, bhi]) = (a.bbox(), b.bbox());
+    let scale = alo
+        .iter()
+        .chain(&ahi)
+        .chain(&blo)
+        .chain(&bhi)
+        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
+    let (Some((ca, ra)), Some((cb, rb))) = (
+        circular_section(a, quadratic_a, [e1, e2], scale),
+        circular_section(b, quadratic_b, [e1, e2], scale),
+    ) else {
+        return false;
+    };
+    let between = (ca[0] - cb[0]).hypot(ca[1] - cb[1]);
+    // The trace's own part-off threshold: closer than this, the surfaces
+    // are taken as one.
+    let coincident = 1.0e3 * 128.0 * f64::EPSILON * scale;
+    if between <= coincident && (ra - rb).abs() <= coincident {
+        return true;
+    }
+    let deficit = (between - (ra + rb))
+        .abs()
+        .min((between - (ra - rb).abs()).abs());
+    deficit > 1.0e-6 * scale
 }
 
 /// truck's `PRESEARCH_DIVISION` for surfaces (truck-geometry/src/lib.rs).
@@ -5532,6 +5619,53 @@ mod tests {
             }
             assert_eq!(checked, 13 * 13 * 4);
         }
+    }
+    /// A quarter of a circular cylinder about the z axis through `center`,
+    /// quadratic in u, `stretch` scaling its section along x (1 is a circle).
+    fn quarter_cylinder(center: [f64; 2], radius: f64, stretch: f64) -> SharedSurface {
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let section = [(1.0, 0.0, 1.0), (1.0, 1.0, w), (0.0, 1.0, 1.0)];
+        let control = section
+            .iter()
+            .map(|&(x, y, weight)| {
+                [0.0, 1.0]
+                    .iter()
+                    .map(|&z| {
+                        let (x, y) = (center[0] + stretch * radius * x, center[1] + radius * y);
+                        Vector4::new(x * weight, y * weight, z * weight, weight)
+                    })
+                    .collect()
+            })
+            .collect();
+        SharedSurface::from_nurbs(NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(2), KnotVec::bezier_knot(1)),
+            control,
+        )))
+    }
+
+    #[test]
+    fn circular_sections_reject_only_circles_that_cannot_touch() {
+        let z = Vector3::unit_z();
+        let cannot = |a: &SharedSurface, b: &SharedSurface| {
+            circular_sections_cannot_touch(a, true, b, true, z)
+        };
+        let outer = quarter_cylinder([0.0, 0.0], 2.0, 1.0);
+        // Concentric shaft in a bore: the gap is the radius difference.
+        assert!(cannot(&outer, &quarter_cylinder([0.0, 0.0], 1.0, 1.0)));
+        // Touching from inside and from outside, also within a hair of
+        // coincidence.
+        assert!(!cannot(&outer, &quarter_cylinder([1.0, 0.0], 1.0, 1.0)));
+        assert!(!cannot(&outer, &quarter_cylinder([4.0, 0.0], 2.0, 1.0)));
+        assert!(!cannot(
+            &outer,
+            &quarter_cylinder([1.0e-7, 0.0], 2.0 - 1.0e-7, 1.0)
+        ));
+        // Two patches of one cylinder are co-surface.
+        assert!(cannot(&outer, &quarter_cylinder([0.0, 0.0], 2.0, 1.0)));
+        // Crossing circles meet transversally.
+        assert!(cannot(&outer, &quarter_cylinder([1.0, 1.0], 2.0, 1.0)));
+        // A section that is not a circle is not decided here.
+        assert!(!cannot(&outer, &quarter_cylinder([0.0, 0.0], 1.0, 1.5)));
     }
 }
 
