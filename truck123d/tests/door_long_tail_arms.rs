@@ -497,7 +497,10 @@ print(len(old))
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "True True True", "{out}");
     assert_eq!(lines[1], "True True", "{out}");
-    assert_eq!(lines[2], "4", "the rollback switch keeps the recorded samples");
+    assert_eq!(
+        lines[2], "4",
+        "the rollback switch keeps the recorded samples"
+    );
 }
 
 #[test]

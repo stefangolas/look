@@ -168,7 +168,7 @@ fn unmeshable_face(index: usize, id: u32) -> Cause {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::observe::facts::{intern, CertifiedBoundary, FaceEnclosure, R6Postconditions};
+    use crate::observe::facts::{CertifiedBoundary, FaceEnclosure, R6Postconditions, intern};
     use truck_epistemics::realize::CauseInfo;
 
     fn post() -> R6Postconditions {
