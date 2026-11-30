@@ -1768,5 +1768,41 @@
     }
    }
   }
+ },
+ "cyl_cyl_internal45": {
+  "volume": 9.42477796076938,
+  "tree": {
+   "boolean": {
+    "mode": "subtract",
+    "a": {
+     "part": {
+      "solid": {
+       "kind": "cylinder",
+       "radius": 1,
+       "height": 4,
+       "axis": "z"
+      },
+      "x": 3,
+      "y": 3,
+      "z": 2,
+      "rz": 0.0
+     }
+    },
+    "b": {
+     "part": {
+      "solid": {
+       "kind": "cylinder",
+       "radius": 0.5,
+       "height": 6,
+       "axis": "z"
+      },
+      "x": 3.353553390593274,
+      "y": 3.353553390593274,
+      "z": 2,
+      "rz": 0.0
+     }
+    }
+   }
+  }
  }
 }

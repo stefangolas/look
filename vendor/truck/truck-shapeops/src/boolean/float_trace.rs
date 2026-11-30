@@ -1798,6 +1798,235 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
     })
 }
 
+/// A straight contact shared by two ruled patches: a ruling of `first` that
+/// lies on `second` with parallel normals (a cylinder touching a bore, two
+/// blends of one radius). The ruling is located by minimising the gap of its
+/// midpoint over the curved parameter. It is admitted only when its clipped
+/// ends and its midpoint lie on `second`, their projections lie on one ruling
+/// of `second`, and the normals agree; the sample is float-decided.
+fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<TangentSample> {
+    let a = first.surface.as_ref()?;
+    let b = second.surface.as_ref()?;
+    // The quadratic direction of a ruled quadratic patch whose rulings are
+    // affine (equal weights along each ruling): `true` for u.
+    let ruled = |s: &SharedSurface| -> Option<bool> {
+        if s.is_planar() || !s.is_single_span_fast() || !s.domain().is_unit() {
+            return None;
+        }
+        let c = s.control_points();
+        match (c.len(), c.first()?.len()) {
+            (3, 2) if c.iter().all(|row| row[0].w == row[1].w) => Some(true),
+            (2, 3) if c[0].iter().zip(&c[1]).all(|(x, y)| x.w == y.w) => Some(false),
+            _ => None,
+        }
+    };
+    let trace = crate::boolean::diag::on("LOOK_PAIR_TANGENT_TRACE");
+    let reject = |why: &str| {
+        if trace {
+            eprintln!("PAIRTAN reject {why}");
+        }
+    };
+    let (Some(quadratic_a), Some(quadratic_b)) = (ruled(a), ruled(b)) else {
+        return None;
+    };
+    let uv_a = |t: f64, v: f64| if quadratic_a { [t, v] } else { [v, t] };
+    // Necessary conditions first: the control boxes meet, and every control
+    // ruling of both patches has one direction.
+    let ([alo, ahi], [blo, bhi]) = (a.bbox(), b.bbox());
+    if (0..3).any(|k| alo[k] > bhi[k] || blo[k] > ahi[k]) {
+        return None;
+    }
+    let directions = |s: &SharedSurface, quadratic_u: bool| -> Vec<Vector3> {
+        let c = s.control_points();
+        let point =
+            |h: &truck_base::cgmath64::Vector4| Vector3::new(h.x / h.w, h.y / h.w, h.z / h.w);
+        (0..3)
+            .map(|i| {
+                if quadratic_u {
+                    point(&c[i][1]) - point(&c[i][0])
+                } else {
+                    point(&c[1][i]) - point(&c[0][i])
+                }
+            })
+            .collect()
+    };
+    let rulings: Vec<Vector3> = directions(a, quadratic_a)
+        .into_iter()
+        .chain(directions(b, quadratic_b))
+        .collect();
+    let reference = rulings[0];
+    if rulings
+        .iter()
+        .any(|d| d.cross(reference).magnitude() > 1.0e-9 * d.magnitude() * reference.magnitude())
+    {
+        return None;
+    }
+    let project = second.project();
+    let [lo, hi] = a.bbox();
+    let scale = lo
+        .iter()
+        .chain(hi.iter())
+        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
+    let band = 128.0 * f64::EPSILON * scale;
+    let gap_at = |t: f64| -> Option<f64> {
+        let p = surface_point(a, uv_a(t, 0.5))?;
+        let q = project(p)?;
+        Some(distance(p, surface_point(b, q)?))
+    };
+    const SCAN: usize = 64;
+    let (mut t, coarse) = (0..=SCAN)
+        .filter_map(|k| {
+            let t = k as f64 / SCAN as f64;
+            gap_at(t).map(|g| (t, g))
+        })
+        .min_by(|x, y| x.1.total_cmp(&y.1))?;
+    // Near a contact the gap grows with the square of the offset, so the
+    // nearest scan sample is within a small fraction of the patch size; a
+    // pair that stays apart by more is not refined.
+    let diagonal = (0..3)
+        .map(|k| (ahi[k] - alo[k]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    if coarse > 1.0e-2 * diagonal {
+        return None;
+    }
+    let (mut left, mut right) = (
+        (t - 1.0 / SCAN as f64).max(0.0),
+        (t + 1.0 / SCAN as f64).min(1.0),
+    );
+    let ratio = 0.5 * (5.0_f64.sqrt() - 1.0);
+    for _ in 0..80 {
+        let x1 = right - ratio * (right - left);
+        let x2 = left + ratio * (right - left);
+        if gap_at(x1)? <= gap_at(x2)? {
+            right = x2;
+        } else {
+            left = x1;
+        }
+    }
+    t = 0.5 * (left + right);
+    // The gap is quadratic in the offset from the contact, so its minimum
+    // places the ruling only to about the square root of the precision. The
+    // normals' cross product along the ruling changes sign linearly through
+    // the contact: bisect it inside the bracket when it does change sign.
+    let twist = |t: f64| -> Option<f64> {
+        let (p, du, dv) = a.eval_ders1(uv_a(t, 0.5)[0], uv_a(t, 0.5)[1]);
+        let q = project(p)?;
+        let (_, eu, ev) = b.eval_ders1(q[0], q[1]);
+        let ruling = if quadratic_a { dv } else { du };
+        let (na, nb) = (du.cross(dv), eu.cross(ev));
+        Some(na.cross(nb).dot(ruling) / (na.magnitude() * nb.magnitude() * ruling.magnitude()))
+    };
+    let (mut lo, mut hi) = (
+        (t - 1.0 / SCAN as f64).max(0.0),
+        (t + 1.0 / SCAN as f64).min(1.0),
+    );
+    let (mut f_lo, f_hi) = (twist(lo)?, twist(hi)?);
+    if f_lo * f_hi < 0.0 {
+        for _ in 0..200 {
+            let m = 0.5 * (lo + hi);
+            let f_m = twist(m)?;
+            if f_m == 0.0 {
+                lo = m;
+                hi = m;
+                break;
+            }
+            if f_m * f_lo < 0.0 {
+                hi = m;
+            } else {
+                lo = m;
+                f_lo = f_m;
+            }
+        }
+        t = 0.5 * (lo + hi);
+    }
+    let ends = [uv_a(t, 0.0), uv_a(t, 1.0)];
+    let mut range = [0.0, 1.0];
+    if clip_contact_ruling(first, ends, &mut range).is_none() {
+        reject("first trim clip");
+        return None;
+    }
+    let at = |v: f64| {
+        [
+            ends[0][0] + v * (ends[1][0] - ends[0][0]),
+            ends[0][1] + v * (ends[1][1] - ends[0][1]),
+        ]
+    };
+    let mid = 0.5 * (range[0] + range[1]);
+    let mut on_second = [[0.0; 2]; 3];
+    let mut gap = 0.0_f64;
+    // The nearest-point search stops at its own tolerance; a few
+    // Gauss-Newton steps on a zero-residual point converge to the precision.
+    let polish = |p: Point3, mut q: [f64; 2]| -> [f64; 2] {
+        for _ in 0..4 {
+            let (s, su, sv) = b.eval_ders1(q[0], q[1]);
+            let r = s - p;
+            let (a11, a12, a22) = (su.dot(su), su.dot(sv), sv.dot(sv));
+            let (g1, g2) = (su.dot(r), sv.dot(r));
+            let det = a11 * a22 - a12 * a12;
+            if !(det.is_finite() && det.abs() > 0.0) {
+                break;
+            }
+            q = [
+                q[0] - (a22 * g1 - a12 * g2) / det,
+                q[1] - (a11 * g2 - a12 * g1) / det,
+            ];
+        }
+        q
+    };
+    for (slot, v) in on_second.iter_mut().zip([range[0], mid, range[1]]) {
+        let p = surface_point(a, at(v))?;
+        let q = polish(p, project(p)?);
+        gap = gap.max(distance(p, surface_point(b, q)?));
+        *slot = q;
+    }
+    if gap > band {
+        reject(&format!("gap {gap:e} band {band:e} t {t}"));
+        return None;
+    }
+    // A contact, not a shared area: away from the ruling the surfaces part.
+    let apart = [t - 0.25, t + 0.25]
+        .into_iter()
+        .filter(|probe| (0.0..=1.0).contains(probe))
+        .filter_map(|probe| gap_at(probe))
+        .fold(0.0_f64, f64::max);
+    if apart <= 1.0e3 * band {
+        reject(&format!("surfaces do not part off the ruling ({apart:e})"));
+        return None;
+    }
+    let curved = if quadratic_b { 0 } else { 1 };
+    if (on_second[0][curved] - on_second[2][curved]).abs() > 1.0e-9
+        || (on_second[1][curved] - on_second[0][curved]).abs() > 1.0e-9
+    {
+        reject(&format!("not one ruling {on_second:?}"));
+        return None;
+    }
+    // The contact must lie in the second trim as a whole.
+    let mut inner = [0.0, 1.0];
+    if clip_contact_ruling(second, [on_second[0], on_second[2]], &mut inner).is_none() {
+        reject("second trim clip");
+        return None;
+    }
+    if inner[0] > 1.0e-9 || inner[1] < 1.0 - 1.0e-9 {
+        reject(&format!("partly outside second trim {inner:?}"));
+        return None;
+    }
+    let (_, du, dv) = a.eval_ders1(at(mid)[0], at(mid)[1]);
+    let (_, eu, ev) = b.eval_ders1(on_second[1][0], on_second[1][1]);
+    let (na, nb) = (du.cross(dv), eu.cross(ev));
+    let normal_sine = na.cross(nb).magnitude() / (na.magnitude() * nb.magnitude());
+    if normal_sine > 1.0e-9 {
+        reject(&format!("normal sine {normal_sine:e}"));
+    }
+    (normal_sine <= 1.0e-9).then_some(TangentSample {
+        uv: [at(mid), on_second[1]],
+        interval: Some([[at(range[0]), at(range[1])], [on_second[0], on_second[2]]]),
+        gap,
+        normal_sine,
+        grade: truck_epistemics::P2Grade::FloatDecided,
+    })
+}
+
 /// truck's `PRESEARCH_DIVISION` for surfaces (truck-geometry/src/lib.rs).
 const TRUCK_PRESEARCH_DIVISION: usize = 50;
 
@@ -3358,6 +3587,8 @@ pub fn trace_operands(
     };
     let accept_tangency = crate::boolean::diag::on("LOOK_RULED_TANGENCY");
     if accept_tangency || crate::boolean::diag::on("LOOK_INCIDENCE_SHADOW") {
+        // `LOOK_NO_PAIR_TANGENCY=1`: no contact between two curved patches.
+        let pair_tangency = !crate::boolean::diag::on("LOOK_NO_PAIR_TANGENCY");
         for &(left, right) in &pair_set {
             let (Some(a), Some(b)) = (data.get(&left), data.get(&right)) else {
                 continue;
@@ -3372,6 +3603,18 @@ pub fn trace_operands(
                 })
             }) {
                 outcome.tangent_samples.insert((left, right), sample);
+            } else if pair_tangency {
+                if let Some(sample) = ruled_pair_tangent_sample(a, b).or_else(|| {
+                    ruled_pair_tangent_sample(b, a).map(|mut sample| {
+                        sample.uv.swap(0, 1);
+                        if let Some(interval) = &mut sample.interval {
+                            interval.swap(0, 1);
+                        }
+                        sample
+                    })
+                }) {
+                    outcome.tangent_samples.insert((left, right), sample);
+                }
             }
         }
     }
@@ -3402,6 +3645,11 @@ pub fn trace_operands(
             let Some(ends) = outcome.tangent_samples[&(left, right)].interval else {
                 continue;
             };
+            // Rim starts are matched against a planar contact face only.
+            let planar = |key| data[&key].surface.as_ref().is_some_and(affine_planar);
+            if !planar(left) && !planar(right) {
+                continue;
+            }
             let (flat, ruled, uv) = if data[&left].surface.as_ref().is_some_and(affine_planar) {
                 (left, right, ends[1])
             } else {
