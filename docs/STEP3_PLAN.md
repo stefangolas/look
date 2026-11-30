@@ -1,7 +1,9 @@
 # Step 3 plan: selection and analytic boundary rewriting
 
-**Status:** P0 constructs the plane–cylinder tangent fixtures under
-`LOOK_RULED_TANGENCY=1`, 2026-11-29.
+**Status:** P0 constructs the plane–cylinder tangent fixtures, 2026-11-29.
+The contact rules are on by default since 2026-11-30;
+`LOOK_NO_RULED_TANGENCY=1` turns them off. On the 69-row release guard,
+outcomes and timing are the same with the rules on or off.
 Revision 4 adds §14 (what f14d changed: tangent contact first in P0) and what is already built (§14.2). Revision 3 adds the reuse audit (§13). Revision 2: the owner's
 notes (2026-11-29) replace revision 1; §12 lists what was added to them and
 what they corrected. Governing model: `SHARED_IDENTITY_MODEL.md`; authority
@@ -331,7 +333,7 @@ this step builds, which are tangent to their supports by construction:
    no tangent record. A second contact angle and a rounded loft with a
    rational quadratic side show the same distinction.
 
-   With `LOOK_RULED_TANGENCY=1`, the trace clips an affine contact ruling to
+   With the contact rules on (the default since 2026-11-30), the trace clips an affine contact ruling to
    both convex, hole-free trims and uses it as a non-crossing contact.
    A certified intersection graph takes precedence. A neighbouring planar
    face also treats its starts as touches when the shared authored rim edges

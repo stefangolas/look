@@ -3672,7 +3672,9 @@ pub fn trace_operands(
         report,
         ..TraceOutcome::default()
     };
-    let accept_tangency = crate::boolean::diag::on("LOOK_RULED_TANGENCY");
+    // Contact rules are on by default; `LOOK_NO_RULED_TANGENCY=1` turns them
+    // off (the incidence shadow still records samples then).
+    let accept_tangency = !crate::boolean::diag::on("LOOK_NO_RULED_TANGENCY");
     if accept_tangency || crate::boolean::diag::on("LOOK_INCIDENCE_SHADOW") {
         // `LOOK_NO_PAIR_TANGENCY=1`: no contact between two curved patches.
         let pair_tangency = !crate::boolean::diag::on("LOOK_NO_PAIR_TANGENCY");

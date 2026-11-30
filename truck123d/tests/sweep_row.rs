@@ -620,9 +620,9 @@ fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
             .env("LOOK_SURVEY", "1")
             .env("LOOK_SURFACE_VOLUME", "1");
         if use_contact {
-            command.env("LOOK_RULED_TANGENCY", "1");
+            command.env_remove("LOOK_NO_RULED_TANGENCY");
         } else {
-            command.env_remove("LOOK_RULED_TANGENCY");
+            command.env("LOOK_NO_RULED_TANGENCY", "1");
         }
         let run = command.output().expect("start sweep process");
         assert!(
@@ -743,7 +743,7 @@ fn ruled_tangency_survives_a_second_boolean() {
             .env("SWEEP_ROW_SPEC", &spec)
             .env("SWEEP_OUT", &result)
             .env("LOOK_INCIDENCE_SHADOW", "1")
-            .env("LOOK_RULED_TANGENCY", "1")
+            .env_remove("LOOK_NO_RULED_TANGENCY")
             .env("LOOK_SURVEY", "1")
             .env("LOOK_SURFACE_VOLUME", "1")
             .output()
