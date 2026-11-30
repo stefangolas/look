@@ -46,6 +46,8 @@ mod kernel {
                 }
             }
 
+            // Formatted by its owning crate (edition 2021), not this one.
+            #[rustfmt::skip]
             #[path = "../../../../../vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs"]
             pub mod carrier_bspline;
         }
