@@ -723,17 +723,33 @@ fn ruled_tangency_survives_a_second_boolean() {
     // touching a bore wall from inside along a ruling.
     // Each volume is a closed form; the bore enters a cylinder patch as a
     // hole, so the surface measure must integrate holed faces on their chart.
-    let directory = std::env::temp_dir().join(format!("look_second_{}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("create second-boolean scratch directory");
+    closed_form_cases("rounded_second_boolean.cases.json", "second", 14);
+}
+
+#[test]
+fn grazing_cuts_trace_to_the_closed_form() {
+    // Planes parallel to the rulings that cut an exact cylinder, the rounded
+    // loft corner or a cubic blend corner 1e-5 .. 1e-7 deep, and planes
+    // tilted 1e-5 and 1e-6 rad that cross a cylinder's whole height at that
+    // depth scale: the intersection meets the surface at a grazing angle and
+    // must still trace. The planes stay clear of authored edges.
+    closed_form_cases("grazing_cuts.cases.json", "grazing", 8);
+}
+
+/// Constructs every named tree in `fixture` with the contact rules and the
+/// exact surface measure, and checks each volume against its closed form.
+fn closed_form_cases(fixture: &str, tag: &str, count: usize) {
+    let directory = std::env::temp_dir().join(format!("look_{tag}_{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create closed-form scratch directory");
     let runner = std::env::current_exe().expect("current sweep test executable");
-    let fixture = root().join("truck123d/tests/fixtures/rounded_second_boolean.cases.json");
+    let fixture = root().join("truck123d/tests/fixtures").join(fixture);
     let cases: Value =
         serde_json::from_slice(&std::fs::read(fixture).expect("read cases")).expect("parse cases");
     let tree_path = directory.join("tree.json");
     let spec = directory.join("spec.json");
     let result = directory.join("result.json");
     let cases = cases.as_object().expect("named cases");
-    assert_eq!(cases.len(), 14);
+    assert_eq!(cases.len(), count);
     for (name, case) in cases {
         std::fs::write(&tree_path, case["tree"].to_string()).expect("write row tree");
         std::fs::write(&spec, json!({"row": name, "tree": tree_path}).to_string())
@@ -773,9 +789,9 @@ fn ruled_tangency_survives_a_second_boolean() {
         );
     }
     for file in [tree_path, spec, result] {
-        std::fs::remove_file(file).expect("remove second-boolean scratch file");
+        std::fs::remove_file(file).expect("remove closed-form scratch file");
     }
-    std::fs::remove_dir(directory).expect("remove second-boolean scratch directory");
+    std::fs::remove_dir(directory).expect("remove closed-form scratch directory");
 }
 
 fn sweep_one_row_inner() -> Result<(), String> {
