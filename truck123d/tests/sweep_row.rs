@@ -665,6 +665,56 @@ fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
 }
 
 #[test]
+fn airbox_m000_surface_volume_matches_the_ruled_reference() {
+    // Every face verifies on its source (merged loft caps are planar and
+    // measured whole), and the exact volume agrees with OCC's ruled loft of
+    // the same tree, mirrors applied: 2203358.9443139876.
+    let directory = std::env::temp_dir().join(format!("look_airbox_{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create airbox scratch directory");
+    let spec = directory.join("spec.json");
+    let result = directory.join("result.json");
+    let tree = root().join("truck123d/tests/fixtures/airbox_m000.tree.json");
+    std::fs::write(
+        &spec,
+        json!({"row": "airbox_m000", "tree": tree}).to_string(),
+    )
+    .expect("write row spec");
+    let run = std::process::Command::new(std::env::current_exe().expect("sweep test executable"))
+        .args(["--ignored", "--exact", "sweep_one_row"])
+        .env("SWEEP_ROW_SPEC", &spec)
+        .env("SWEEP_OUT", &result)
+        .env("LOOK_SURVEY", "1")
+        .env("LOOK_SURFACE_VOLUME", "1")
+        .output()
+        .expect("start sweep process");
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+    let row: Value = serde_json::from_slice(&std::fs::read(&result).expect("read row result"))
+        .expect("parse row result");
+    let measured = &row["result"];
+    for count in [
+        "surface_unverified",
+        "surface_unmapped",
+        "surface_open_edges",
+    ] {
+        assert_eq!(measured[count], 0, "{count}: {row}");
+    }
+    let reference = 2203358.9443139876;
+    let volume = measured["surface_volume"].as_f64().expect("surface volume");
+    assert!(
+        (volume - reference).abs() < reference * 1.0e-4,
+        "{volume} vs {reference}"
+    );
+    for file in [spec, result] {
+        std::fs::remove_file(file).expect("remove airbox scratch file");
+    }
+    std::fs::remove_dir(directory).expect("remove airbox scratch directory");
+}
+
+#[test]
 fn ruled_tangency_survives_a_second_boolean() {
     // A tangent plane cut followed by a transverse, shallow, tangent, union
     // or bore Boolean, on an exact cylinder, frustum and rounded-corner loft.

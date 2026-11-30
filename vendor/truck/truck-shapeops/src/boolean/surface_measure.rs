@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
 
-use super::nary::{FaceProvenance, FaceRef, LeafBoundary, LeafSolid};
+use super::nary::{CarrierProjection, FaceProvenance, FaceRef, LeafBoundary, LeafSolid};
 
 /// The surface volume and its evidence counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -302,6 +302,67 @@ pub fn surface_volume(
             }
             continue;
         };
+        // A face whose source was authored on a planar carrier frame: its
+        // vertex fan gives the flux through the polygon exactly, and the edge
+        // strips below add the regions between its straight edges and the
+        // neighbours' curved images. This needs no chart, so a face merged
+        // from several authored charts of one carrier (a loft cap of many
+        // triangles) is measured whole. The plane is the authored frame; a
+        // vertex off it by more than the inversion tolerance is counted
+        // unverified, as a chart miss is.
+        let frame = source.get(&(face_index as u32)).and_then(|&(leaf, src)| {
+            leaves
+                .get(leaf)
+                .and_then(|solid| solid.boundary().faces().get(src as usize))
+                .and_then(|authored| match authored.span_uv_domain() {
+                    Some(CarrierProjection::PlanarFrame { origin, e1, e2 }) => {
+                        Some((origin, e1, e2))
+                    }
+                    Some(CarrierProjection::SpanUv { .. }) | None => None,
+                })
+        });
+        if let Some((origin, e1, e2)) = frame {
+            let normal = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            for index in face.all_loops().flatten() {
+                let Some(p) = vertices.get(*index) else {
+                    continue;
+                };
+                let residual = ((p[0] - origin[0]) * normal[0]
+                    + (p[1] - origin[1]) * normal[1]
+                    + (p[2] - origin[2]) * normal[2])
+                    .abs();
+                if residual > INVERSION_TOL {
+                    out.unverified += 1;
+                }
+            }
+            {
+                for lp in face.all_loops() {
+                    let Some(&a) = lp.first().and_then(|i| vertices.get(*i)) else {
+                        continue;
+                    };
+                    for k in 0..lp.len() {
+                        let (from, to) = (lp[k], lp[(k + 1) % lp.len()]);
+                        let (Some(&b), Some(&c)) = (vertices.get(from), vertices.get(to)) else {
+                            continue;
+                        };
+                        uses.entry((from.min(to), from.max(to))).or_default().push((
+                            from,
+                            to,
+                            EdgeImage::Segment(b, c),
+                        ));
+                        total += (a[0] * (b[1] * c[2] - b[2] * c[1])
+                            + a[1] * (b[2] * c[0] - b[0] * c[2])
+                            + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                            / 2.0;
+                    }
+                }
+                continue;
+            }
+        }
         // Each loop is imaged in the face's chart and integrated on its own.
         // The ear clip keeps a loop's winding, and a hole runs opposite to the
         // outer loop, so the hole's flux enters with the opposite sign and the
