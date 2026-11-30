@@ -743,12 +743,14 @@ fn loft_apex_cuts_match_the_closed_form() {
     // cylinder, recorded with LOOK_LOFT_APEX: planes through the apex (the
     // apex faces beside the plane touch it only at the pole), second cuts,
     // an intersect, a box touching the apex point, and a cap cut; a plane
-    // through the cone's apex along two of its seam rulings. The exact
-    // measure splits the apex vertex per edge on its collapsed side.
+    // through the cone's apex along two of its seam rulings, then a second
+    // axial plane through its disk caps (also on a circular loft without an
+    // apex). The exact measure splits the apex vertex per edge on its
+    // collapsed side.
     closed_form_cases(
         "loft_apex_cuts.cases.json",
         "apex",
-        9,
+        11,
         &[("LOOK_LOFT_APEX", "1")],
     );
 }

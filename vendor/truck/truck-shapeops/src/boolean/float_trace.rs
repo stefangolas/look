@@ -2188,6 +2188,139 @@ fn face_on_one_side_near(face: &FaceData, uv: [f64; 2], other: &FaceData) -> boo
     positive + negative >= 8 && (positive == 0 || negative == 0)
 }
 
+/// The straight intersection of two planar faces with rational charts, as
+/// a trace arc between the pair's two distinct seed points: points of the
+/// model chord, inverted into both charts where a chart-straight segment
+/// would stray from the chord by more than the march's chord bound, each
+/// landing on both surfaces within the identity band and inside both trims.
+/// `None` (the march decides) unless there are exactly two seed points,
+/// every point verifies, and the chord does not ride one side of a chart.
+fn planar_rational_chord(
+    pair: (FaceKey, FaceKey),
+    seed_index: &SeedFaceIndex,
+    seeds: &[EdgeFaceSeed],
+    left: &FaceData,
+    right: &FaceData,
+) -> Option<TraceArc> {
+    let on_pair: Vec<&EdgeFaceSeed> = seed_index
+        .touching(pair.0)
+        .iter()
+        .filter_map(|&index| seeds.get(index))
+        .filter(|seed| seed.uv_on(pair.0).is_some() && seed.uv_on(pair.1).is_some())
+        .collect();
+    let mut points: Vec<&EdgeFaceSeed> = Vec::new();
+    for seed in &on_pair {
+        if !points.iter().any(|kept| {
+            distance(point3(kept.model), point3(seed.model))
+                <= super::incidence::same_point(&[kept.model, seed.model])
+        }) {
+            points.push(seed);
+        }
+    }
+    let [a, b] = points.as_slice() else {
+        return None;
+    };
+    let (ls, rs) = (left.surface.as_ref()?, right.surface.as_ref()?);
+    let (a0, a1, b0, b1) = (
+        a.uv_on(pair.0)?,
+        a.uv_on(pair.1)?,
+        b.uv_on(pair.0)?,
+        b.uv_on(pair.1)?,
+    );
+    let (project_left, project_right) = (left.project_hinted(), right.project_hinted());
+    let (inside_left, inside_right) = (left.inside(), right.inside());
+    // Subdivide where a segment straight in a chart strays from the model
+    // chord by more than the march's own chord bound; every inserted point
+    // is the chord's, inverted into both charts and verified.
+    let tolerance = super::float_march::DEFAULT_SAG_TOL;
+    struct Node {
+        model: [f64; 3],
+        left: [f64; 2],
+        right: [f64; 2],
+    }
+    let mut nodes = vec![
+        Node {
+            model: a.model,
+            left: a0,
+            right: a1,
+        },
+        Node {
+            model: b.model,
+            left: b0,
+            right: b1,
+        },
+    ];
+    let lerp2 = |p: [f64; 2], q: [f64; 2]| [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])];
+    let mut index = 0;
+    let mut depth = vec![0usize; 2];
+    while index + 1 < nodes.len() {
+        let (p, q) = (&nodes[index], &nodes[index + 1]);
+        let m = [
+            0.5 * (p.model[0] + q.model[0]),
+            0.5 * (p.model[1] + q.model[1]),
+            0.5 * (p.model[2] + q.model[2]),
+        ];
+        let target = point3(m);
+        let (lin_left, lin_right) = (lerp2(p.left, q.left), lerp2(p.right, q.right));
+        let stray = distance(surface_point(ls, lin_left)?, target)
+            .max(distance(surface_point(rs, lin_right)?, target));
+        // At least the chord's midpoint: downstream passes read a
+        // two-point arc as a chord that may ride a side (f1 suspension_front
+        // refused at R6 with two-point chords on its caps).
+        let straight = stray <= tolerance
+            && inside_left(lin_left)
+            && inside_right(lin_right)
+            && nodes.len() > 2;
+        if straight || depth[index] >= 6 {
+            if !straight {
+                return None;
+            }
+            index += 1;
+            continue;
+        }
+        let band = super::incidence::same_point(&[m]);
+        let ul = project_left(target, Some((lin_left, 0.0, 0.0)))?;
+        let ur = project_right(target, Some((lin_right, 0.0, 0.0)))?;
+        if distance(surface_point(ls, ul)?, target) > band
+            || distance(surface_point(rs, ur)?, target) > band
+            || !inside_left(ul)
+            || !inside_right(ur)
+        {
+            return None;
+        }
+        let next = depth[index] + 1;
+        depth[index] = next;
+        nodes.insert(
+            index + 1,
+            Node {
+                model: m,
+                left: ul,
+                right: ur,
+            },
+        );
+        depth.insert(index + 1, next);
+    }
+    let lefts: Vec<[f64; 2]> = nodes.iter().map(|n| n.left).collect();
+    let rights: Vec<[f64; 2]> = nodes.iter().map(|n| n.right).collect();
+    // A chord along one side of a chart is an edge contact, not a crossing.
+    if left.domain.side_of_points(&lefts, 1.0e-9).is_some()
+        || right.domain.side_of_points(&rights, 1.0e-9).is_some()
+    {
+        return None;
+    }
+    Some(TraceArc {
+        pair,
+        left_points: lefts,
+        right_points: rights,
+        start: Some(a.id),
+        end: Some(b.id),
+        closed: false,
+        unmatched: false,
+        stop: "planar_exact",
+        eta: 0.0,
+    })
+}
+
 /// truck's `PRESEARCH_DIVISION` for surfaces (truck-geometry/src/lib.rs).
 const TRUCK_PRESEARCH_DIVISION: usize = 50;
 
@@ -4129,6 +4262,40 @@ pub fn trace_operands(
                 }
             }
             crate::boolean::witness::event("trace", "planar_exact_fallback"); // @witness(trace.planar_exact_fallback)
+        }
+        // Two planar faces whose charts are rational (a loft's disk cap):
+        // still one straight segment between the pair's two seed points,
+        // but curved in the rational chart, so its points are the chord's,
+        // inverted into each chart. The march is not used: a rational cap
+        // has chart corners on its smooth rim where the derivatives are
+        // parallel, and a march into one stalls at the step floor.
+        // `LOOK_NO_PLANAR_RATIONAL_CHORD=1` = march.
+        if planar_path
+            && !crate::boolean::diag::on("LOOK_NO_PLANAR_RATIONAL_CHORD")
+            && surface_is_planar(left_surface)
+            && surface_is_planar(right_surface)
+            && !(affine_planar(left_surface) && affine_planar(right_surface))
+            && convex_domain(left_data)
+            && convex_domain(right_data)
+        {
+            if let Some(arc) =
+                planar_rational_chord(pair, &seed_index, &seeds, left_data, right_data)
+            {
+                crate::boolean::witness::event("trace", "planar_rational_chord"); // @witness(trace.planar_rational_chord)
+                outcome
+                    .per_face
+                    .entry(pair.0)
+                    .or_default()
+                    .push(arc.left_points.clone());
+                outcome
+                    .per_face
+                    .entry(pair.1)
+                    .or_default()
+                    .push(arc.right_points.clone());
+                outcome.report.arcs += 1;
+                outcome.arcs.push(arc);
+                continue;
+            }
         }
         let mut consumed: BTreeSet<SeedId> = BTreeSet::new();
         let mut ordered: Vec<(usize, PairStart)> = starts.into_iter().enumerate().collect();
