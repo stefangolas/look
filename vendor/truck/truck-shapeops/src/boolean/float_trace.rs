@@ -2114,6 +2114,80 @@ fn circular_sections_cannot_touch(
     deficit > 1.0e-6 * scale
 }
 
+/// Whether `face` lies strictly on one side of `other`'s surface around
+/// `uv`: on two rings of 32 chart points about it (inside the face's trim),
+/// every signed distance to `other` along its normal has one sign and
+/// exceeds rounding. Too few samples inside the trim, a failed projection
+/// or a degenerate normal is "no".
+fn face_on_one_side_near(face: &FaceData, uv: [f64; 2], other: &FaceData) -> bool {
+    let (Some(surface), Some(partner)) = (face.surface.as_ref(), other.surface.as_ref()) else {
+        return false;
+    };
+    let inside = face.inside();
+    let project = other.project();
+    let span = (face.domain.u[1] - face.domain.u[0])
+        .abs()
+        .max((face.domain.v[1] - face.domain.v[0]).abs());
+    let Some(centre) = surface_point(surface, uv) else {
+        return false;
+    };
+    let (mut positive, mut negative) = (0usize, 0usize);
+    for radius in [1.0e-3, 1.0e-2] {
+        for k in 0..32 {
+            let angle = k as f64 * std::f64::consts::TAU / 32.0;
+            let at = [
+                uv[0] + radius * span * angle.cos(),
+                uv[1] + radius * span * angle.sin(),
+            ];
+            if !inside(at) {
+                continue;
+            }
+            let trace = crate::boolean::diag::on("LOOK_POINT_TOUCH_TRACE");
+            let Some(p) = surface_point(surface, at) else {
+                if trace {
+                    eprintln!("POINTTOUCH no point at {at:?}");
+                }
+                return false;
+            };
+            let Some(q) = project(p) else {
+                if trace {
+                    eprintln!("POINTTOUCH no projection of {p:?}");
+                }
+                return false;
+            };
+            let scale = 1.0 + p.x.abs().max(p.y.abs()).max(p.z.abs());
+            // A collapsed side maps to the seed point itself (a loft apex):
+            // that chart point is the contact, not a sample beside it.
+            if distance(p, centre) <= 1.0e-9 * scale {
+                continue;
+            }
+            let (foot, du, dv) = partner.eval_ders1(q[0], q[1]);
+            let normal = du.cross(dv);
+            let length = normal.magnitude();
+            if !(length > 0.0) {
+                return false;
+            }
+            let offset = p - foot;
+            let side = offset.dot(normal) / length;
+            if side.abs() <= 1.0e-9 * scale {
+                if crate::boolean::diag::on("LOOK_POINT_TOUCH_TRACE") {
+                    eprintln!("POINTTOUCH on partner at {at:?} side {side:e}");
+                }
+                return false;
+            }
+            if side > 0.0 {
+                positive += 1;
+            } else {
+                negative += 1;
+            }
+        }
+    }
+    if crate::boolean::diag::on("LOOK_POINT_TOUCH_TRACE") {
+        eprintln!("POINTTOUCH uv={uv:?} positive={positive} negative={negative}");
+    }
+    positive + negative >= 8 && (positive == 0 || negative == 0)
+}
+
 /// truck's `PRESEARCH_DIVISION` for surfaces (truck-geometry/src/lib.rs).
 const TRUCK_PRESEARCH_DIVISION: usize = 50;
 
@@ -4733,10 +4807,35 @@ pub fn trace_operands(
             .arcs
             .iter()
             .any(|arc| arc.pair == pair && (same(arc.start) || same(arc.end)));
+        // A face that meets the partner only at the seed point: a plane
+        // through a loft apex touches the apex faces on its sides at the
+        // pole and nowhere else, so no curve starts there. Decided by the
+        // face lying strictly on one side of the partner's surface on rings
+        // around the seed in its chart. `LOOK_NO_POINT_TOUCH_DROP=1` = old.
+        let point_touch = !covered
+            && !crate::boolean::diag::on("LOOK_NO_POINT_TOUCH_DROP")
+            && seeds.iter().find(|s| s.id == seed).is_some_and(|s| {
+                let (Some(left), Some(right)) = (data.get(&pair.0), data.get(&pair.1)) else {
+                    return false;
+                };
+                s.uv_on(pair.0)
+                    .is_some_and(|uv| face_on_one_side_near(left, uv, right))
+                    || s.uv_on(pair.1)
+                        .is_some_and(|uv| face_on_one_side_near(right, uv, left))
+            });
         if covered {
             crate::boolean::witness::event("trace", "singular_start_covered"); // @witness(trace.singular_start_covered)
+        } else if point_touch {
+            crate::boolean::witness::event("trace", "singular_point_touch_dropped");
+        // @witness(trace.singular_point_touch_dropped)
         } else {
             crate::boolean::witness::event("trace", "singular_start_condemns"); // @witness(trace.singular_start_condemns)
+            if crate::boolean::diag::on("LOOK_RESIDUAL_XYZ") {
+                eprintln!(
+                    "RESIDUAL deferred singular pair={pair:?} seed={seed:?} at={at:?} {}",
+                    residual.detail
+                );
+            }
             outcome
                 .per_face_residuals
                 .entry(pair.0)

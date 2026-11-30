@@ -723,7 +723,7 @@ fn ruled_tangency_survives_a_second_boolean() {
     // touching a bore wall from inside along a ruling.
     // Each volume is a closed form; the bore enters a cylinder patch as a
     // hole, so the surface measure must integrate holed faces on their chart.
-    closed_form_cases("rounded_second_boolean.cases.json", "second", 14);
+    closed_form_cases("rounded_second_boolean.cases.json", "second", 14, &[]);
 }
 
 #[test]
@@ -734,12 +734,28 @@ fn grazing_cuts_trace_to_the_closed_form() {
     // depth scale: the intersection meets the surface at a grazing angle and
     // must still trace. Three run 1e-4 .. 1e-5 from the cylinder's authored
     // edge at 45 deg, so the cap chord's ends lie on one rim side of the cap.
-    closed_form_cases("grazing_cuts.cases.json", "grazing", 11);
+    closed_form_cases("grazing_cuts.cases.json", "grazing", 11, &[]);
+}
+
+#[test]
+fn loft_apex_cuts_match_the_closed_form() {
+    // A square pyramid on a prism (straight and oblique apex) and a cone on a
+    // cylinder, recorded with LOOK_LOFT_APEX: planes through the apex (the
+    // apex faces beside the plane touch it only at the pole), second cuts,
+    // an intersect, a box touching the apex point, and a cap cut. The exact
+    // measure splits the apex vertex per edge on its collapsed side.
+    closed_form_cases(
+        "loft_apex_cuts.cases.json",
+        "apex",
+        8,
+        &[("LOOK_LOFT_APEX", "1")],
+    );
 }
 
 /// Constructs every named tree in `fixture` with the contact rules and the
-/// exact surface measure, and checks each volume against its closed form.
-fn closed_form_cases(fixture: &str, tag: &str, count: usize) {
+/// exact surface measure (and `env`), and checks each volume against its
+/// closed form.
+fn closed_form_cases(fixture: &str, tag: &str, count: usize, env: &[(&str, &str)]) {
     let directory = std::env::temp_dir().join(format!("look_{tag}_{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("create closed-form scratch directory");
     let runner = std::env::current_exe().expect("current sweep test executable");
@@ -763,6 +779,7 @@ fn closed_form_cases(fixture: &str, tag: &str, count: usize) {
             .env_remove("LOOK_NO_RULED_TANGENCY")
             .env("LOOK_SURVEY", "1")
             .env("LOOK_SURFACE_VOLUME", "1")
+            .envs(env.iter().copied())
             .output()
             .expect("start sweep process");
         assert!(

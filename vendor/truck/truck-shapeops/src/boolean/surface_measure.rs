@@ -239,6 +239,60 @@ where
     }
 }
 
+/// Each loop vertex's uv as the edge into it arrives (`.0`) and as the edge
+/// out of it departs (`.1`). They differ only at a vertex where the chart is
+/// collapsed (zero Jacobian, a loft apex): there each edge's uv is that of a
+/// point just along the edge, moved onto the collapsed side.
+fn pole_uvs<S>(surface: &S, points: &[[f64; 3]], uvs: &[[f64; 2]]) -> (Vec<[f64; 2]>, Vec<[f64; 2]>)
+where
+    S: truck_geometry::prelude::ParametricSurface3D
+        + SearchNearestParameter<truck_geometry::prelude::D2, Point = truck_base::cgmath64::Point3>,
+{
+    let (mut arrive, mut depart) = (uvs.to_vec(), uvs.to_vec());
+    let n = uvs.len();
+    if n < 3 || points.len() != n {
+        return (arrive, depart);
+    }
+    for k in 0..n {
+        let [u, v] = uvs[k];
+        use truck_base::cgmath64::InnerSpace;
+        let (su, sv) = (surface.uder(u, v), surface.vder(u, v));
+        let (lu, lv) = (su.magnitude(), sv.magnitude());
+        let jacobian = su.cross(sv).magnitude();
+        if !(jacobian <= 1.0e-10 * (lu * lu + lv * lv)) {
+            continue;
+        }
+        // The collapsed direction is the one along which the point does not
+        // move; the side is the line through `uvs[k]` in that direction.
+        let collapsed_u = lu <= lv;
+        let onto_side = |uv: (f64, f64)| {
+            if collapsed_u {
+                [uv.0, v]
+            } else {
+                [u, uv.1]
+            }
+        };
+        let near = |other: [f64; 3]| {
+            let p = points[k];
+            let t = 1.0e-4;
+            [
+                p[0] + t * (other[0] - p[0]),
+                p[1] + t * (other[1] - p[1]),
+                p[2] + t * (other[2] - p[2]),
+            ]
+        };
+        let (previous, next) = (points[(k + n - 1) % n], points[(k + 1) % n]);
+        let (inbound, ok_in) = invert(surface, near(previous), Some((u, v)));
+        let (outbound, ok_out) = invert(surface, near(next), Some((u, v)));
+        if ok_in && ok_out {
+            arrive[k] = onto_side(inbound);
+            depart[k] = onto_side(outbound);
+            crate::boolean::witness::event("surface", "pole_vertex_split"); // @witness(surface.pole_vertex_split)
+        }
+    }
+    (arrive, depart)
+}
+
 /// The surface volume of `boundary`, whose faces' sources are `provenance`
 /// rows into `leaves`.
 pub fn surface_volume(
@@ -391,23 +445,33 @@ pub fn surface_volume(
                 hint = Some(uv);
                 loop_uvs.push([uv.0, uv.1]);
             }
+            // A vertex on a collapsed side (a loft apex: the whole side maps
+            // to one point) has no single uv: the edge into it arrives along
+            // its own ruling and the edge out leaves along another, and the
+            // chart region between them along the side is part of the face.
+            // Each edge takes the uv it reaches the side with.
+            let (arrive, depart) = pole_uvs(&surface, &loop_points, &loop_uvs);
             if ring.len() == loop_uvs.len() {
                 for k in 0..ring.len() {
-                    let (from, to) = (ring[k], ring[(k + 1) % ring.len()]);
+                    let next = (k + 1) % ring.len();
+                    let (from, to) = (ring[k], ring[next]);
                     uses.entry((from.min(to), from.max(to))).or_default().push((
                         from,
                         to,
-                        EdgeImage::Chart(
-                            surface.clone(),
-                            loop_uvs[k],
-                            loop_uvs[(k + 1) % loop_uvs.len()],
-                        ),
+                        EdgeImage::Chart(surface.clone(), depart[k], arrive[next]),
                     ));
                 }
             }
-            let flat: Vec<[f64; 3]> = loop_uvs.iter().map(|uv| [uv[0], uv[1], 0.0]).collect();
+            let mut polygon: Vec<[f64; 2]> = Vec::with_capacity(loop_uvs.len());
+            for k in 0..loop_uvs.len() {
+                polygon.push(arrive[k]);
+                if depart[k] != arrive[k] {
+                    polygon.push(depart[k]);
+                }
+            }
+            let flat: Vec<[f64; 3]> = polygon.iter().map(|uv| [uv[0], uv[1], 0.0]).collect();
             for [i, j, k] in super::nassemble::triangulate_loop(&flat) {
-                face_flux += triangle_integral(&surface, loop_uvs[i], loop_uvs[j], loop_uvs[k]);
+                face_flux += triangle_integral(&surface, polygon[i], polygon[j], polygon[k]);
             }
             if loop_index == 0 {
                 uvs = loop_uvs;
