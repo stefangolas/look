@@ -1599,10 +1599,13 @@ fn clip_contact_ruling(face: &FaceData, uv: [[f64; 2]; 2], range: &mut [f64; 2])
     (range[0] < range[1]).then_some(())
 }
 
-/// Find a double root of the plane equation on both ends of a ruled
-/// quadratic patch. The coefficients of the plane equation are the signed
-/// homogeneous distances of its three controls. A shared double root gives
-/// a contact ruling independently of the outcome of intersection marching.
+/// Find a common double root of the plane equation on every control line of
+/// a patch that is quadratic in one direction. The coefficients on a line are
+/// the signed homogeneous distances of its three controls. A double root at
+/// the same parameter on every line puts the whole iso-line on the plane with
+/// matching normals: a ruling of a ruled quadratic patch, or a circle of a
+/// biquadratic torus band. It gives a contact independently of the outcome of
+/// intersection marching.
 fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSample> {
     let flat = plane.surface.as_ref()?;
     let patch = curved.surface.as_ref()?;
@@ -1615,20 +1618,16 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
     }
     let (origin, normal, scale) = flat.plane()?;
     let controls = patch.control_points();
-    let quadratic_u = match (controls.len(), controls.first()?.len()) {
-        (3, 2) => true,
-        (2, 3) => false,
-        _ => return None,
-    };
+    let (rows, cols) = (controls.len(), controls.first()?.len());
     let distance_band = 128.0 * f64::EPSILON * scale.max(1.0);
-    let quadratic = |side: usize| -> Option<([f64; 3], f64)> {
+    let line = |quadratic_u: bool, side: usize| -> Option<([f64; 3], f64)> {
         let mut distances = [0.0; 3];
         let mut max_weight = 0.0_f64;
         for (i, d) in distances.iter_mut().enumerate() {
             let h = if quadratic_u {
-                controls[i][side]
+                *controls.get(i)?.get(side)?
             } else {
-                controls[side][i]
+                *controls.get(side)?.get(i)?
             };
             if !(h.w.is_finite() && h.w > 0.0) {
                 return None;
@@ -1640,57 +1639,79 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
         }
         Some((distances, distance_band * max_weight))
     };
-    let ([a, b, c], band) = quadratic(0)?;
-    let second = a - 2.0 * b + c;
-    if second.abs() <= 16.0 * band {
-        return None;
-    }
-    let t = (a - b) / second;
-    if !(0.0..=1.0).contains(&t) {
-        return None;
-    }
-    let s = 1.0 - t;
-    let double_root = |[a, b, c]: [f64; 3], band: f64| {
-        (s * (s * a + t * b) + t * (s * b + t * c)).abs() <= band
-            && (s * (b - a) + t * (c - b)).abs() <= band
-    };
-    let (other_end, other_band) = quadratic(1)?;
-    let [d, e, f] = other_end;
-    let other_second = d - 2.0 * e + f;
-    if other_second * second.signum() <= 16.0 * other_band
-        || !double_root([a, b, c], band)
-        || !double_root(other_end, other_band)
-    {
-        return None;
-    }
-    let ruling_uv = |v| if quadratic_u { [t, v] } else { [v, t] };
-    let interval = (|| {
-        // Equal weights along each control ruling make this restriction
-        // affine in both charts, with one common line parameter.
-        let affine = if quadratic_u {
-            controls.iter().all(|row| row[0].w == row[1].w)
-        } else {
-            controls[0]
-                .iter()
-                .zip(&controls[1])
-                .all(|(a, b)| a.w == b.w)
+    let common_root = |quadratic_u: bool| -> Option<f64> {
+        let count = match (quadratic_u, rows, cols) {
+            (true, 3, n) | (false, n, 3) if n >= 2 => n,
+            _ => return None,
         };
-        if !affine {
+        let ([a, b, c], band) = line(quadratic_u, 0)?;
+        let second = a - 2.0 * b + c;
+        if second.abs() <= 16.0 * band {
             return None;
         }
+        let t = (a - b) / second;
+        if !(0.0..=1.0).contains(&t) {
+            return None;
+        }
+        let s = 1.0 - t;
+        for side in 0..count {
+            let ([a, b, c], band) = line(quadratic_u, side)?;
+            if (a - 2.0 * b + c) * second.signum() <= 16.0 * band
+                || (s * (s * a + t * b) + t * (s * b + t * c)).abs() > band
+                || (s * (b - a) + t * (c - b)).abs() > band
+            {
+                return None;
+            }
+        }
+        Some(t)
+    };
+    let (quadratic_u, t) = common_root(true)
+        .map(|t| (true, t))
+        .or_else(|| common_root(false).map(|t| (false, t)))?;
+    let ruling_uv = |v: f64| if quadratic_u { [t, v] } else { [v, t] };
+    let interval = (|| {
         let patch_uv = [0.0, 1.0].map(ruling_uv);
-        let project = plane.project();
-        let plane_uv = [
-            project(surface_point(patch, patch_uv[0])?)?,
-            project(surface_point(patch, patch_uv[1])?)?,
-        ];
         let mut range = [0.0, 1.0];
         clip_contact_ruling(curved, patch_uv, &mut range)?;
-        clip_contact_ruling(plane, plane_uv, &mut range)?;
-        Some(
-            [plane_uv, patch_uv]
-                .map(|[a, b]| range.map(|v| [a[0] + v * (b[0] - a[0]), a[1] + v * (b[1] - a[1])])),
-        )
+        let project = plane.project();
+        // Two control lines of equal weights make the contact affine in both
+        // charts, with one common line parameter: clip it in the plane chart.
+        let affine = match (quadratic_u, rows, cols) {
+            (true, 3, 2) => controls.iter().all(|row| row[0].w == row[1].w),
+            (false, 2, 3) => controls[0]
+                .iter()
+                .zip(&controls[1])
+                .all(|(a, b)| a.w == b.w),
+            _ => false,
+        };
+        if affine {
+            let plane_uv = [
+                project(surface_point(patch, patch_uv[0])?)?,
+                project(surface_point(patch, patch_uv[1])?)?,
+            ];
+            clip_contact_ruling(plane, plane_uv, &mut range)?;
+            return Some([plane_uv, patch_uv].map(|[a, b]| {
+                range.map(|v| [a[0] + v * (b[0] - a[0]), a[1] + v * (b[1] - a[1])])
+            }));
+        }
+        // A curved contact in the plane chart: its samples must all lie in
+        // the plane's trim.
+        let inside = plane.inside();
+        const SAMPLES: usize = 32;
+        let mut plane_ends = [[0.0; 2]; 2];
+        for k in 0..=SAMPLES {
+            let v = range[0] + (range[1] - range[0]) * k as f64 / SAMPLES as f64;
+            let uv = project(surface_point(patch, ruling_uv(v))?)?;
+            if !inside(uv) {
+                return None;
+            }
+            if k == 0 {
+                plane_ends[0] = uv;
+            } else if k == SAMPLES {
+                plane_ends[1] = uv;
+            }
+        }
+        Some([plane_ends, range.map(ruling_uv)])
     })();
     let on_patch = interval.map_or_else(
         || ruling_uv(0.5),

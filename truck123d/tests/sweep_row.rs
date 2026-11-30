@@ -717,7 +717,8 @@ fn airbox_m000_surface_volume_matches_the_ruled_reference() {
 #[test]
 fn ruled_tangency_survives_a_second_boolean() {
     // A tangent plane cut followed by a transverse, shallow, tangent, union
-    // or bore Boolean, on an exact cylinder, frustum and rounded-corner loft.
+    // or bore Boolean, on an exact cylinder, frustum and rounded-corner loft;
+    // and a plane tangent to an exact torus band along a circle.
     // Each volume is a closed form; the bore enters a cylinder patch as a
     // hole, so the surface measure must integrate holed faces on their chart.
     let directory = std::env::temp_dir().join(format!("look_second_{}", std::process::id()));
@@ -730,7 +731,7 @@ fn ruled_tangency_survives_a_second_boolean() {
     let spec = directory.join("spec.json");
     let result = directory.join("result.json");
     let cases = cases.as_object().expect("named cases");
-    assert_eq!(cases.len(), 8);
+    assert_eq!(cases.len(), 11);
     for (name, case) in cases {
         std::fs::write(&tree_path, case["tree"].to_string()).expect("write row tree");
         std::fs::write(&spec, json!({"row": name, "tree": tree_path}).to_string())
