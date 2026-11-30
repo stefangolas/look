@@ -732,8 +732,9 @@ fn grazing_cuts_trace_to_the_closed_form() {
     // loft corner or a cubic blend corner 1e-5 .. 1e-7 deep, and planes
     // tilted 1e-5 and 1e-6 rad that cross a cylinder's whole height at that
     // depth scale: the intersection meets the surface at a grazing angle and
-    // must still trace. The planes stay clear of authored edges.
-    closed_form_cases("grazing_cuts.cases.json", "grazing", 8);
+    // must still trace. Three run 1e-4 .. 1e-5 from the cylinder's authored
+    // edge at 45 deg, so the cap chord's ends lie on one rim side of the cap.
+    closed_form_cases("grazing_cuts.cases.json", "grazing", 11);
 }
 
 /// Constructs every named tree in `fixture` with the contact rules and the

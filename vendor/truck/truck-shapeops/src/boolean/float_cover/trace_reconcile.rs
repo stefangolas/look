@@ -3100,6 +3100,87 @@ pub(super) fn shared_edge_flip(
 /// flip the host-leaf side bit on that face too.
 pub(in crate::boolean) type EdgeTraceCells = BTreeMap<(usize, u32), BTreeMap<(u64, u64), usize>>;
 
+/// Whether a two-point arc that lies on a side of `face` in uv runs along
+/// that side: its ends lie on a curved side whatever the arc does between
+/// them (a plane 1e-5 inside a cylinder's rim meets the cap in a straight
+/// chord whose ends are rim points). The side's midpoint must not be
+/// certified off the `other` face's surface. Longer arcs are decided by their
+/// points.
+fn border_meets_partner(
+    surfaces: &BTreeMap<(usize, u32), SharedSurface>,
+    incidence: &super::incidence::Incidence,
+    face: (usize, u32),
+    points: &[[f64; 2]],
+    other: (usize, u32),
+) -> bool {
+    if points.len() != 2 {
+        return true;
+    }
+    let Some(surface) = surfaces
+        .get(&face)
+        .or_else(|| incidence.region(face).map(|r| r.surface()))
+    else {
+        return true;
+    };
+    let Some(region) = incidence.region(other) else {
+        return true;
+    };
+    let p = surface.subs(
+        0.5 * (points[0][0] + points[1][0]),
+        0.5 * (points[0][1] + points[1][1]),
+    );
+    let p = [p.x, p.y, p.z];
+    let band = super::incidence::same_point(&[p]);
+    !matches!(
+        region.certified_on_surface(p, band),
+        Some((super::enclosure::Decision::Off { .. }, _))
+    )
+}
+
+/// The point of the curve `left` x `right` near the middle of the chord
+/// between an arc's two ends, as its uv on each surface: the chord's model
+/// midpoint, alternately projected onto both surfaces until the two
+/// projections agree within the identity band.
+fn chord_midpoint_on_both(
+    left: Option<&SharedSurface>,
+    right: Option<&SharedSurface>,
+    left_uv: [[f64; 2]; 2],
+    right_uv: [[f64; 2]; 2],
+) -> Option<([f64; 2], [f64; 2])> {
+    use truck_geometry::prelude::SearchNearestParameter;
+    let (left, right) = (left?, right?);
+    let (a, b) = (
+        left.subs(left_uv[0][0], left_uv[0][1]),
+        left.subs(left_uv[1][0], left_uv[1][1]),
+    );
+    let mut target = Point3::new(0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z));
+    let mut hint_left = (
+        0.5 * (left_uv[0][0] + left_uv[1][0]),
+        0.5 * (left_uv[0][1] + left_uv[1][1]),
+    );
+    let mut hint_right = (
+        0.5 * (right_uv[0][0] + right_uv[1][0]),
+        0.5 * (right_uv[0][1] + right_uv[1][1]),
+    );
+    for _ in 0..16 {
+        hint_left = left.search_nearest_parameter(target, Some(hint_left), 30)?;
+        let on_left = left.subs(hint_left.0, hint_left.1);
+        hint_right = right.search_nearest_parameter(on_left, Some(hint_right), 30)?;
+        let on_right = right.subs(hint_right.0, hint_right.1);
+        let gap = (on_left - on_right).magnitude();
+        let p = [on_left.x, on_left.y, on_left.z];
+        if gap <= super::incidence::same_point(&[p]) * 1.0e-3 {
+            return Some(([hint_left.0, hint_left.1], [hint_right.0, hint_right.1]));
+        }
+        target = Point3::new(
+            0.5 * (on_left.x + on_right.x),
+            0.5 * (on_left.y + on_right.y),
+            0.5 * (on_left.z + on_right.z),
+        );
+    }
+    None
+}
+
 pub(super) fn trace_face_arcs(
     leaves: &[LeafSolid],
     surfaces: &mut BTreeMap<(usize, u32), SharedSurface>,
@@ -3953,6 +4034,31 @@ pub(super) fn trace_face_arcs(
                 }
             }
         }
+        // A two-point arc whose uv segment lies on a side of one face but
+        // which is not that side (see `border_meets_partner`) is a sliver of
+        // zero width in that face's chart; the curve bows off the side
+        // between its ends. Its midpoint, placed on both surfaces, gives the
+        // arrangement that bow.
+        if left_points.len() == 2 && right_points.len() == 2 {
+            let chord_on_side = |face, points: &[[f64; 2]], other| {
+                on_border(face, points)
+                    && !border_meets_partner(surfaces, &incidence_authority, face, points, other)
+            };
+            if chord_on_side(arc.pair.0, &left_points, arc.pair.1)
+                || chord_on_side(arc.pair.1, &right_points, arc.pair.0)
+            {
+                if let Some(mid) = chord_midpoint_on_both(
+                    surfaces.get(&arc.pair.0),
+                    surfaces.get(&arc.pair.1),
+                    [left_points[0], left_points[1]],
+                    [right_points[0], right_points[1]],
+                ) {
+                    left_points.insert(1, mid.0);
+                    right_points.insert(1, mid.1);
+                    super::witness::event("cover", "border_chord_midpoint"); // @witness(cover.border_chord_midpoint)
+                }
+            }
+        }
         arc_tick("observe");
         // Observe the endpoint placements this producer actually saw, on each
         // face, against the class canonical point. An observation never
@@ -4170,8 +4276,22 @@ pub(super) fn trace_face_arcs(
         }
         // Which side (if exactly one) runs along its face's boundary.
         arc_tick("edge_side");
-        let left_on_border = on_border(arc.pair.0, &arc.left_points);
-        let right_on_border = on_border(arc.pair.1, &arc.right_points);
+        let left_on_border = on_border(arc.pair.0, &arc.left_points)
+            && border_meets_partner(
+                surfaces,
+                &incidence_authority,
+                arc.pair.0,
+                &arc.left_points,
+                arc.pair.1,
+            );
+        let right_on_border = on_border(arc.pair.1, &arc.right_points)
+            && border_meets_partner(
+                surfaces,
+                &incidence_authority,
+                arc.pair.1,
+                &arc.right_points,
+                arc.pair.0,
+            );
         let edge_side = match (left_on_border, right_on_border) {
             (false, true) => Some(1usize),
             (true, false) => Some(0usize),

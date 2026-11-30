@@ -249,6 +249,18 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
             };
             if !admitted {
                 foreign.push((leaf_index, face, *id));
+                // `LOOK_FOREIGN_TRACE=1`: the refused id's fragment, whole.
+                if super::diag::on("LOOK_FOREIGN_TRACE") {
+                    eprintln!(
+                        "FOREIGN leaf={leaf_index} face={face} id={id:#x} at={coordinate:?}                          fragment={:?}",
+                        geometry
+                            .ids()
+                            .iter()
+                            .zip(geometry.vertices().iter())
+                            .map(|(id, p)| format!("{id:#x}@{p:?}"))
+                            .collect::<Vec<_>>()
+                    );
+                }
             }
         }
     }
