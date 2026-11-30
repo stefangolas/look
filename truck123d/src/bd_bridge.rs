@@ -1107,6 +1107,42 @@ pub struct BooleanNode {
 }
 
 /// One recorded fillet row: the base part node, the blend radius and the
+/// One manifest-backed replayable edge handle (Step 3 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlendHandleRow {
+    /// Lower logical face id of the incident face pair.
+    pub face_a: u64,
+    /// Higher logical face id of the incident face pair.
+    pub face_b: u64,
+    /// Disconnected restriction ordinal along the carrier pair.
+    pub restriction: u32,
+    /// Content-addressed edge id within the originating revision.
+    pub id: u64,
+}
+
+/// One Step 3 analytic boundary-rewrite node (`fillet` or `chamfer`) over ANY
+/// recorded base subtree (`Part`, `Boolean`, `Fillet`, `BlendRewrite`), naming
+/// edges by replayable [`BlendHandleRow`] handles resolved against the base's
+/// realized [`truck_shapeops::boolean::result_table::ResultTable`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlendRewriteNode {
+    /// The base solid subtree (may be a primitive, boolean, loft, revolve or
+    /// earlier rewrite).
+    pub base: Box<TreeNode>,
+    /// `"fillet"` or `"chamfer"`.
+    pub kind: String,
+    /// Blend radius (fillet) or setback distance (chamfer).
+    pub size: f64,
+    /// Replayable edge handles selected on `base`.
+    pub handles: Vec<BlendHandleRow>,
+    /// Optional placement applied to the rewritten result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
+}
+
+/// One recorded fillet row over a base part node (AUTHOR-EXT-FILLET-HALO):
 /// recorded edge selectors.
 ///
 /// Depth-1 only, the same discipline as [`BooleanNode`]: `base` must be a part
@@ -1173,6 +1209,11 @@ pub enum TreeNode {
     Fillet {
         /// The recorded fillet row.
         fillet: FilletNode,
+    },
+    /// Step 3 analytic boundary-rewrite node (fillet or chamfer over any realized base).
+    BlendRewrite {
+        /// The recorded blend rewrite row.
+        blend_rewrite: BlendRewriteNode,
     },
     /// One dry-trace skip marker (BC-SHIM-2A): the typed stand-in a recorded
     /// boolean/composition verb leaves when the authoring-layer dry trace
@@ -1482,7 +1523,7 @@ fn node_carrier_class(node: &TreeNode) -> Result<CarrierClass, Refusal> {
         // fillet over one) is the depth-2 open cell and refuses typed.
         // (Arm restored by the orchestrator - the MONO-9 rewrite of the
         // adjacent Boolean arm dropped it. Merge 2026-09-11.)
-        TreeNode::Fillet { .. } => Err(envelope_refuse!(
+        TreeNode::Fillet { .. } | TreeNode::BlendRewrite { .. } => Err(envelope_refuse!(
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
             ""
         )),
@@ -1551,6 +1592,9 @@ fn collect_boolean_events(
         TreeNode::Fillet { fillet } => {
             fillet_base_part(fillet)?;
             collect_boolean_events(&fillet.base, events)
+        }
+        TreeNode::BlendRewrite { blend_rewrite } => {
+            collect_boolean_events(&blend_rewrite.base, events)
         }
         // A skip marker is not a recorded boolean row: it records that the row
         // was suppressed in the dry trace, so there is no event to collect.
@@ -2083,6 +2127,25 @@ impl CanonicalHash for EdgeSelectorRow {
     }
 }
 
+impl CanonicalHash for BlendHandleRow {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.face_a);
+        state.write_u64(self.face_b);
+        state.write_u32(self.restriction);
+        state.write_u64(self.id);
+    }
+}
+
+impl CanonicalHash for BlendRewriteNode {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.base.canonical_hash(state);
+        self.kind.canonical_hash(state);
+        hash_f64(state, self.size);
+        self.handles.canonical_hash(state);
+        self.placement.canonical_hash(state);
+    }
+}
+
 impl CanonicalHash for FilletNode {
     fn canonical_hash<H: Hasher>(&self, state: &mut H) {
         self.base.canonical_hash(state);
@@ -2120,6 +2183,10 @@ impl CanonicalHash for TreeNode {
             TreeNode::SkipMarker { skip_marker } => {
                 hash_tag(state, 4);
                 skip_marker.canonical_hash(state);
+            }
+            TreeNode::BlendRewrite { blend_rewrite } => {
+                hash_tag(state, 5);
+                blend_rewrite.canonical_hash(state);
             }
         }
     }
@@ -2287,9 +2354,10 @@ fn node_box_patches(
         // A fillet as a boolean operand is the recorded open composition cell
         // (FilletNode depth-1 discipline): refuse typed, never recurse. A skip
         // marker has no patch rows at all.
-        TreeNode::Fillet { .. } | TreeNode::Boolean { .. } | TreeNode::Group { .. } => {
-            Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable)
-        }
+        TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
+        | TreeNode::Boolean { .. }
+        | TreeNode::Group { .. } => Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable),
         TreeNode::SkipMarker { .. } => Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable),
     }
 }
@@ -2764,6 +2832,7 @@ fn check_p1_operand(
             check_p1_operand(&boolean.b, side)
         }
         TreeNode::Fillet { fillet } => check_p1_operand(&fillet.base, side),
+        TreeNode::BlendRewrite { blend_rewrite } => check_p1_operand(&blend_rewrite.base, side),
         // A skip marker is not a solid operand: the FS s1.1 validity invariant
         // cannot be discharged.
         TreeNode::SkipMarker { skip_marker } => Err(p1_located(
@@ -3161,6 +3230,13 @@ pub fn node_world_bbox(node: &TreeNode) -> Result<[[f64; 3]; 2], Refusal> {
             })
         }
         TreeNode::Fillet { fillet } => node_world_bbox(&fillet.base),
+        TreeNode::BlendRewrite { blend_rewrite } => {
+            let bbox = node_world_bbox(&blend_rewrite.base)?;
+            Ok(match &blend_rewrite.placement {
+                Some(placement) => placement.transform_bbox(bbox),
+                None => bbox,
+            })
+        }
         // A skip marker has no world bound.
         TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
@@ -3769,6 +3845,10 @@ fn top_volume_bracket_uncached(node: &TreeNode) -> Result<[f64; 2], Refusal> {
         }
         // A skip marker has no certified volume bracket.
         TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
+        TreeNode::BlendRewrite { .. } => Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "blend_rewrite volume is answered through bd_realize_facts"
+        )),
     }
 }
 
@@ -3803,6 +3883,10 @@ fn facts_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
             fillet_base_part(fillet)?;
             facts_volume_bracket(&fillet.base)
         }
+        TreeNode::BlendRewrite { .. } => Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "blend_rewrite volume is answered through bd_realize_facts"
+        )),
         TreeNode::Group { group, .. } => {
             let mut lo = 0.0;
             let mut hi = 0.0;
@@ -5775,7 +5859,10 @@ fn extract_patches(row: &TreeNode) -> Result<Vec<(Patch, i8)>, SweptAdmissionRef
 fn extract_patches_uncached(row: &TreeNode) -> Result<Vec<(Patch, i8)>, SweptAdmissionRefusal> {
     let part = match row {
         TreeNode::Part { part } => part,
-        TreeNode::Group { .. } | TreeNode::Boolean { .. } | TreeNode::Fillet { .. } => {
+        TreeNode::Group { .. }
+        | TreeNode::Boolean { .. }
+        | TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. } => {
             // Depth-1 only: a boolean of a boolean (or a compound operand) is
             // the recorded open composition cell and is not extracted.
             return Err(SweptAdmissionRefusal::ExtractionUnavailable);

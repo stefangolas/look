@@ -1,0 +1,3096 @@
+#![deny(clippy::unwrap_used)]
+#![allow(missing_docs)]
+
+//! Persistent Result-Level Identity Table (Step 3 P0c).
+//!
+//! Captures the exact carriers, logical edges, logical faces, stable content-
+//! addressed identities, revision stamp, and atomic replacement transaction on
+//! top of an assembled [`LeafBoundary`]. Selection queries (P1) and analytic
+//! boundary rewrites (P2–P5) read and publish revisions of this table without
+//! establishing a secondary topology or rediscovering authored contacts.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+
+use super::nary::{
+    assembled_carriers, CarrierClass, CarrierProjection, FaceProvenance, LeafBoundary,
+    LeafFaceInput, LeafSolid, RationalNet,
+};
+use super::nassemble::homology_passes;
+
+/// Stable identity of a vertex in a [`ResultTable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VertexId(pub u64);
+
+/// Stable identity of a face (or logical smooth face group) in a [`ResultTable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FaceId(pub u64);
+
+/// Stable identity of a logical edge in a [`ResultTable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EdgeId(pub u64);
+
+/// Replayable manifest-backed edge handle (Step 3 §3).
+///
+/// Identifies an active restriction of an authoritative edge class by its
+/// incident logical face pair and canonical restriction ordinal rather than by
+/// positional array index or coordinate proximity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EdgeHandle {
+    /// Lower logical face id of the incident face pair.
+    pub face_a: FaceId,
+    /// Higher logical face id of the incident face pair.
+    pub face_b: FaceId,
+    /// Disconnected restriction ordinal along the carrier pair (0 for unique).
+    pub restriction: u32,
+    /// Content-addressed edge id within the originating revision.
+    pub id: EdgeId,
+}
+
+/// Replayable handle for a logical face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FaceHandle {
+    /// Logical face group id.
+    pub id: FaceId,
+}
+
+/// Local convexity of an edge derived from the two incident faces' outward normals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeConvexity {
+    /// Outer corner (material interior dihedral angle < pi).
+    Convex,
+    /// Inner corner (material interior dihedral angle > pi).
+    Concave,
+    /// Tangent / smooth seam (dihedral angle ~ pi).
+    Smooth,
+    /// Indeterminate (degenerate or uncarried face).
+    Unknown,
+}
+
+/// Exact analytic or rational surface carrier of a result face.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FaceCarrier {
+    /// Exact plane with outward unit normal and right-handed in-plane basis.
+    Plane {
+        origin: [f64; 3],
+        normal: [f64; 3],
+        u_axis: [f64; 3],
+        v_axis: [f64; 3],
+    },
+    /// Exact right circular cylinder (`outward_radial = true` for boss, `false` for bore).
+    Cylinder {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        outward_radial: bool,
+        net: Option<RationalNet>,
+    },
+    /// Exact circular cone.
+    Cone {
+        apex: [f64; 3],
+        axis: [f64; 3],
+        half_angle: f64,
+        outward_radial: bool,
+        net: Option<RationalNet>,
+    },
+    /// Exact sphere.
+    Sphere {
+        center: [f64; 3],
+        radius: f64,
+        outward_radial: bool,
+        net: Option<RationalNet>,
+    },
+    /// Exact torus.
+    Torus {
+        center: [f64; 3],
+        axis: [f64; 3],
+        major_radius: f64,
+        minor_radius: f64,
+        outward_radial: bool,
+        net: Option<RationalNet>,
+    },
+    /// General exact rational tensor-product B-spline patch.
+    Rational { net: RationalNet },
+    /// Faceted / uncarried face.
+    Faceted,
+}
+
+impl FaceCarrier {
+    /// The build123d-compatible geometry type name.
+    pub fn geom_type_name(&self) -> &'static str {
+        match self {
+            Self::Plane { .. } => "PLANE",
+            Self::Cylinder { .. } => "CYLINDER",
+            Self::Cone { .. } => "CONE",
+            Self::Sphere { .. } => "SPHERE",
+            Self::Torus { .. } => "TORUS",
+            Self::Rational { .. } => "BSPLINE",
+            Self::Faceted => "OTHER",
+        }
+    }
+
+    /// Outward unit normal at a point `p` on the carrier, when analytic.
+    pub fn outward_normal_at(&self, p: [f64; 3]) -> Option<[f64; 3]> {
+        match self {
+            Self::Plane { normal, .. } => Some(*normal),
+            Self::Cylinder {
+                origin,
+                axis,
+                outward_radial,
+                ..
+            } => {
+                let rel = sub(p, *origin);
+                let h = dot(rel, *axis);
+                let rad = sub(rel, scale(*axis, h));
+                let n = normalize(rad)?;
+                Some(if *outward_radial { n } else { neg(n) })
+            }
+            Self::Sphere {
+                center,
+                outward_radial,
+                ..
+            } => {
+                let n = normalize(sub(p, *center))?;
+                Some(if *outward_radial { n } else { neg(n) })
+            }
+            Self::Torus {
+                center,
+                axis,
+                major_radius,
+                outward_radial,
+                ..
+            } => {
+                let rel = sub(p, *center);
+                let h = dot(rel, *axis);
+                let radial = sub(rel, scale(*axis, h));
+                let r_hat = normalize(radial)?;
+                let tube_center = add(*center, scale(r_hat, *major_radius));
+                let n = normalize(sub(p, tube_center))?;
+                Some(if *outward_radial { n } else { neg(n) })
+            }
+            Self::Cone {
+                apex,
+                axis,
+                half_angle,
+                outward_radial,
+                ..
+            } => {
+                let rel = sub(p, *apex);
+                let h = dot(rel, *axis);
+                let rad = sub(rel, scale(*axis, h));
+                let r_hat = normalize(rad)?;
+                let sign_a = if h >= 0.0 { 1.0 } else { -1.0 };
+                let n = normalize(add(
+                    scale(r_hat, half_angle.cos()),
+                    scale(*axis, -sign_a * half_angle.sin()),
+                ))?;
+                Some(if *outward_radial { n } else { neg(n) })
+            }
+            Self::Rational { .. } | Self::Faceted => None,
+        }
+    }
+
+    /// Returns the attached rational net, when present.
+    pub fn rational_net(&self) -> Option<&RationalNet> {
+        match self {
+            Self::Cylinder { net, .. }
+            | Self::Cone { net, .. }
+            | Self::Sphere { net, .. }
+            | Self::Torus { net, .. } => net.as_ref(),
+            Self::Rational { net } => Some(net),
+            Self::Plane { .. } | Self::Faceted => None,
+        }
+    }
+
+    /// Whether two carriers describe the exact same smooth analytic surface
+    /// (with matching orientation) so an internal seam between them is artificial.
+    pub fn same_smooth_surface(&self, other: &Self, scale_ref: f64) -> bool {
+        let tol = 1.0e-5 * scale_ref.max(1.0);
+        match (self, other) {
+            (
+                Self::Plane {
+                    origin: o1,
+                    normal: n1,
+                    ..
+                },
+                Self::Plane {
+                    origin: o2,
+                    normal: n2,
+                    ..
+                },
+            ) => dot(*n1, *n2) > 1.0 - 1.0e-7 && dot(sub(*o2, *o1), *n1).abs() <= tol,
+            (
+                Self::Cylinder {
+                    origin: o1,
+                    axis: a1,
+                    radius: r1,
+                    outward_radial: out1,
+                    ..
+                },
+                Self::Cylinder {
+                    origin: o2,
+                    axis: a2,
+                    radius: r2,
+                    outward_radial: out2,
+                    ..
+                },
+            ) => {
+                if out1 != out2 || (r1 - r2).abs() > tol || dot(*a1, *a2).abs() < 1.0 - 1.0e-7 {
+                    return false;
+                }
+                let rel = sub(*o2, *o1);
+                let perp = sub(rel, scale(*a1, dot(rel, *a1)));
+                norm(perp) <= tol
+            }
+            (
+                Self::Sphere {
+                    center: c1,
+                    radius: r1,
+                    outward_radial: out1,
+                    ..
+                },
+                Self::Sphere {
+                    center: c2,
+                    radius: r2,
+                    outward_radial: out2,
+                    ..
+                },
+            ) => out1 == out2 && (r1 - r2).abs() <= tol && norm(sub(*c2, *c1)) <= tol,
+            (
+                Self::Torus {
+                    center: c1,
+                    axis: a1,
+                    major_radius: maj1,
+                    minor_radius: min1,
+                    outward_radial: out1,
+                    ..
+                },
+                Self::Torus {
+                    center: c2,
+                    axis: a2,
+                    major_radius: maj2,
+                    minor_radius: min2,
+                    outward_radial: out2,
+                    ..
+                },
+            ) => {
+                out1 == out2
+                    && (maj1 - maj2).abs() <= tol
+                    && (min1 - min2).abs() <= tol
+                    && dot(*a1, *a2).abs() >= 1.0 - 1.0e-7
+                    && norm(sub(*c2, *c1)) <= tol
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Exact geometric carrier of a logical edge.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EdgeCarrier {
+    /// Straight segment from `a` to `b`.
+    Line { a: [f64; 3], b: [f64; 3] },
+    /// Circular arc or full periodic circle.
+    Circle {
+        center: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        start: [f64; 3],
+        end: [f64; 3],
+        periodic: bool,
+    },
+    /// General curve restriction represented by its ordered boundary vertices.
+    Polyline { points: Vec<[f64; 3]> },
+}
+
+impl EdgeCarrier {
+    /// The build123d-compatible geometry type name.
+    pub fn geom_type_name(&self) -> &'static str {
+        match self {
+            Self::Line { .. } => "LINE",
+            Self::Circle { .. } => "CIRCLE",
+            Self::Polyline { .. } => "BSPLINE",
+        }
+    }
+
+    /// Exact arc length of this edge carrier.
+    pub fn length(&self) -> f64 {
+        match self {
+            Self::Line { a, b } => norm(sub(*b, *a)),
+            Self::Circle {
+                center,
+                axis,
+                radius,
+                start,
+                end,
+                periodic,
+            } => {
+                if *periodic {
+                    std::f64::consts::TAU * *radius
+                } else {
+                    let u = normalize(sub(*start, *center)).unwrap_or([1.0, 0.0, 0.0]);
+                    let v = normalize(sub(*end, *center)).unwrap_or([1.0, 0.0, 0.0]);
+                    let c = dot(u, v).clamp(-1.0, 1.0);
+                    let s = dot(cross(u, v), *axis);
+                    let mut ang = s.atan2(c);
+                    if ang <= 0.0 {
+                        ang += std::f64::consts::TAU;
+                    }
+                    ang * *radius
+                }
+            }
+            Self::Polyline { points } => points.windows(2).map(|w| norm(sub(w[1], w[0]))).sum(),
+        }
+    }
+
+    /// Midpoint / centre point of this edge carrier.
+    pub fn center(&self) -> [f64; 3] {
+        match self {
+            Self::Line { a, b } => [
+                0.5 * (a[0] + b[0]),
+                0.5 * (a[1] + b[1]),
+                0.5 * (a[2] + b[2]),
+            ],
+            Self::Circle { center, .. } => *center,
+            Self::Polyline { points } => {
+                if points.is_empty() {
+                    [0.0; 3]
+                } else {
+                    let n = points.len() as f64;
+                    let s = points.iter().fold([0.0; 3], |acc, p| add(acc, *p));
+                    scale(s, 1.0 / n)
+                }
+            }
+        }
+    }
+
+    /// Unit direction vector for a straight edge, or `None` for curved edges.
+    pub fn direction(&self) -> Option<[f64; 3]> {
+        match self {
+            Self::Line { a, b } => normalize(sub(*b, *a)),
+            Self::Circle { .. } | Self::Polyline { .. } => None,
+        }
+    }
+
+    /// Radius for a circle edge, or `None`.
+    pub fn radius(&self) -> Option<f64> {
+        match self {
+            Self::Circle { radius, .. } => Some(*radius),
+            Self::Line { .. } | Self::Polyline { .. } => None,
+        }
+    }
+}
+
+/// One vertex entry in a [`ResultTable`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResultVertex {
+    pub id: VertexId,
+    pub point: [f64; 3],
+}
+
+/// One topological face entry in a [`ResultTable`], 1-to-1 aligned with the
+/// underlying [`LeafBoundary`]'s faces.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResultFace {
+    /// Stable topological face identity.
+    pub id: FaceId,
+    /// Logical face identity (shared by smooth multi-patch carriers such as
+    /// quarter-cylinder bands belonging to one cylinder).
+    pub group_id: FaceId,
+    /// Exact surface carrier of this face.
+    pub carrier: FaceCarrier,
+    /// Outer vertex loop (indices into `ResultTable::vertices`).
+    pub outer: Vec<usize>,
+    /// Interior hole loops (indices into `ResultTable::vertices`).
+    pub holes: Vec<Vec<usize>>,
+    /// Source leaf/face provenance when derived from R6 assembly.
+    pub provenance: Option<FaceProvenance>,
+    /// Exact surface area of this face patch.
+    pub area: f64,
+    /// Representative centroid on the face.
+    pub centroid: [f64; 3],
+}
+
+/// One logical edge entry in a [`ResultTable`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResultEdge {
+    pub id: EdgeId,
+    pub handle: EdgeHandle,
+    /// Representative topological face traversing the chain forward.
+    pub face_left: usize,
+    /// Representative topological face traversing the chain backward.
+    pub face_right: usize,
+    /// Logical face group ids on left and right.
+    pub face_group_left: FaceId,
+    pub face_group_right: FaceId,
+    /// Ordered vertex indices along this logical edge (`chain.len() >= 2`).
+    /// For a periodic circle, `chain.first() == chain.last()`.
+    pub chain: Vec<usize>,
+    /// Exact `(face_left, face_right)` topological face pair for each segment
+    /// `(chain[k], chain[k + 1])`.
+    pub segment_faces: Vec<(usize, usize)>,
+    /// Whether this edge is closed / periodic.
+    pub periodic: bool,
+    /// Exact geometric carrier of this edge.
+    pub carrier: EdgeCarrier,
+    /// Local convexity derived from the two incident outward normals.
+    pub convexity: EdgeConvexity,
+    /// Interior dihedral angle in radians (`(0, pi)` convex, `(pi, 2*pi)` concave).
+    pub dihedral: f64,
+    /// True for smooth parameterization seams / chord stations excluded from
+    /// logical selection.
+    pub is_artificial: bool,
+}
+
+/// Logical face summary aggregating smooth patches that share a `group_id`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogicalFaceView {
+    pub id: FaceId,
+    pub geom_type: &'static str,
+    pub center: [f64; 3],
+    pub normal: Option<[f64; 3]>,
+    pub axis: Option<[f64; 3]>,
+    pub radius: Option<f64>,
+    pub area: f64,
+    pub patch_indices: Vec<usize>,
+    pub edge_ids: Vec<EdgeId>,
+}
+
+/// One face replacement descriptor fed to [`ResultTable::replace_faces`].
+#[derive(Clone, Debug)]
+pub struct FacePatchSpec {
+    /// Stable face id (reuse an existing `FaceId` for trimmed surviving faces,
+    /// or mint a new deterministic `FaceId` for newly authored blend faces).
+    pub id: FaceId,
+    /// Logical face group id (usually equal to `id` for new faces, or shared
+    /// across multi-patch smooth blend rings).
+    pub group_id: FaceId,
+    pub carrier: FaceCarrier,
+    pub outer: Vec<usize>,
+    pub holes: Vec<Vec<usize>>,
+    pub provenance: Option<FaceProvenance>,
+}
+
+/// Persistent, immutable, revision-stamped result-level identity table (P0c).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResultTable {
+    revision: u64,
+    vertices: Vec<ResultVertex>,
+    faces: Vec<ResultFace>,
+    edges: Vec<ResultEdge>,
+    boundary: LeafBoundary,
+}
+
+impl ResultTable {
+    /// Builds a revision-0 [`ResultTable`] directly from an assembled R6
+    /// [`LeafBoundary`], its aligned [`FaceProvenance`], and the input leaves.
+    pub fn from_assembly(
+        leaves: Option<&[LeafSolid]>,
+        boundary: &LeafBoundary,
+        provenance: &[FaceProvenance],
+    ) -> Self {
+        let raw_verts = boundary.vertices();
+        let scale_ref = raw_verts
+            .iter()
+            .flat_map(|p| p.iter())
+            .fold(1.0_f64, |acc, c| acc.max(c.abs()));
+
+        let vertices: Vec<ResultVertex> = raw_verts
+            .iter()
+            .enumerate()
+            .map(|(i, &point)| ResultVertex {
+                id: VertexId(hash_vertex(0, i as u64, point)),
+                point,
+            })
+            .collect();
+
+        let mut face_carriers: Vec<FaceCarrier> = Vec::with_capacity(boundary.faces().len());
+        let mut face_ids: Vec<FaceId> = Vec::with_capacity(boundary.faces().len());
+        let mut src_counts: HashMap<(usize, u32), u32> = HashMap::new();
+
+        for (fi, face) in boundary.faces().iter().enumerate() {
+            let prov = provenance.get(fi).copied();
+            let src_face = prov.and_then(|p| {
+                leaves
+                    .and_then(|ls| ls.get(p.source_leaf()))
+                    .and_then(|l| l.boundary().faces().get(p.source_face() as usize))
+            });
+            let src_leaf_witness = prov
+                .and_then(|p| leaves.and_then(|ls| ls.get(p.source_leaf())))
+                .map(|l| l.witness())
+                .unwrap_or(0);
+
+            let carrier = classify_face_carrier(raw_verts, face, src_face, scale_ref);
+            let ord = if let Some(p) = prov {
+                let entry = src_counts
+                    .entry((p.source_leaf(), p.source_face()))
+                    .or_insert(0);
+                let o = *entry;
+                *entry += 1;
+                o
+            } else {
+                fi as u32
+            };
+            let fid = if let Some(p) = prov {
+                FaceId(hash_face_provenance(src_leaf_witness, p.source_face(), ord))
+            } else {
+                FaceId(hash_face_geometry(fi as u64, raw_verts, face.outer_loop()))
+            };
+            face_carriers.push(carrier);
+            face_ids.push(fid);
+        }
+
+        // Group adjacent topological faces that lie on the exact same smooth
+        // analytic surface (e.g., 4 quarter-cylinder patches of one cylinder).
+        let group_ids =
+            assign_smooth_face_groups(boundary.faces(), &face_carriers, &face_ids, scale_ref);
+
+        let mut faces: Vec<ResultFace> = Vec::with_capacity(boundary.faces().len());
+        for (fi, face) in boundary.faces().iter().enumerate() {
+            let (area, centroid) = face_area_and_centroid(
+                raw_verts,
+                face.outer_loop(),
+                face.holes(),
+                &face_carriers[fi],
+            );
+            faces.push(ResultFace {
+                id: face_ids[fi],
+                group_id: group_ids[fi],
+                carrier: face_carriers[fi].clone(),
+                outer: face.outer_loop().to_vec(),
+                holes: face.holes().to_vec(),
+                provenance: provenance.get(fi).copied(),
+                area,
+                centroid,
+            });
+        }
+
+        // Coplanar planar-face quotient: merges adjacent split coplanar planar
+        // faces (e.g. cylinder pie-slice caps, DCEL hole-cut planar halves, or
+        // coplanar faces of a box union) into canonical multi-loop planar faces
+        // with exact area conservation and homology audit.
+        let (vertices, faces, final_boundary) = if let Some((m_verts, m_faces, m_bnd)) =
+            merge_coplanar_planar_faces(&vertices, &faces, scale_ref)
+        {
+            (m_verts, m_faces, m_bnd)
+        } else {
+            (vertices, faces, boundary.clone())
+        };
+
+        let edges = extract_logical_edges(&vertices, &faces, scale_ref);
+        let revision = compute_revision_hash(0, &faces, &edges);
+
+        Self {
+            revision,
+            vertices,
+            faces,
+            edges,
+            boundary: final_boundary,
+        }
+    }
+
+    /// Revision stamp of this immutable table.
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Underlying audited manifold boundary.
+    pub fn boundary(&self) -> &LeafBoundary {
+        &self.boundary
+    }
+
+    /// All vertices in this revision.
+    pub fn vertices(&self) -> &[ResultVertex] {
+        &self.vertices
+    }
+
+    /// All topological faces in this revision (1-to-1 with `boundary().faces()`).
+    pub fn faces(&self) -> &[ResultFace] {
+        &self.faces
+    }
+
+    /// All extracted edges (including artificial seams; use [`Self::logical_edges`]
+    /// for selection).
+    pub fn all_edges(&self) -> &[ResultEdge] {
+        &self.edges
+    }
+
+    /// Active logical edges (artificial smooth seams and chord stations excluded).
+    pub fn logical_edges(&self) -> impl Iterator<Item = &ResultEdge> {
+        self.edges.iter().filter(|e| !e.is_artificial)
+    }
+
+    /// Logical face views (aggregating multi-patch smooth carriers under `group_id`).
+    pub fn logical_faces(&self) -> Vec<LogicalFaceView> {
+        let mut by_group: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+        for (fi, f) in self.faces.iter().enumerate() {
+            by_group.entry(f.group_id).or_default().push(fi);
+        }
+        let mut out = Vec::with_capacity(by_group.len());
+        for (gid, patches) in by_group {
+            let rep = &self.faces[patches[0]];
+            let mut total_area = 0.0;
+            let mut weighted_center = [0.0; 3];
+            for &pi in &patches {
+                let pf = &self.faces[pi];
+                let w = pf.area.max(1.0e-12);
+                total_area += pf.area;
+                weighted_center = add(weighted_center, scale(pf.centroid, w));
+            }
+            let denom = patches
+                .iter()
+                .map(|&pi| self.faces[pi].area.max(1.0e-12))
+                .sum::<f64>()
+                .max(1.0e-12);
+            let center = scale(weighted_center, 1.0 / denom);
+            let (normal, axis, radius) = match &rep.carrier {
+                FaceCarrier::Plane { normal, .. } => (Some(*normal), None, None),
+                FaceCarrier::Cylinder { axis, radius, .. } => (None, Some(*axis), Some(*radius)),
+                FaceCarrier::Cone { axis, .. } => (None, Some(*axis), None),
+                FaceCarrier::Sphere { radius, .. } => (None, None, Some(*radius)),
+                FaceCarrier::Torus {
+                    axis, major_radius, ..
+                } => (None, Some(*axis), Some(*major_radius)),
+                FaceCarrier::Rational { .. } | FaceCarrier::Faceted => (None, None, None),
+            };
+            let mut edge_ids: Vec<EdgeId> = Vec::new();
+            for edge in self.logical_edges() {
+                if edge.face_group_left == gid || edge.face_group_right == gid {
+                    edge_ids.push(edge.id);
+                }
+            }
+            out.push(LogicalFaceView {
+                id: gid,
+                geom_type: rep.carrier.geom_type_name(),
+                center,
+                normal,
+                axis,
+                radius,
+                area: total_area,
+                patch_indices: patches,
+                edge_ids,
+            });
+        }
+        out
+    }
+
+    /// Resolves one replayable [`EdgeHandle`] unambiguously against this revision.
+    /// Never falls back to proximity or positional indices.
+    pub fn resolve_edge(&self, handle: EdgeHandle) -> Result<usize, Cause> {
+        let mut by_id: Vec<usize> = self
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !e.is_artificial && e.id == handle.id)
+            .map(|(i, _)| i)
+            .collect();
+        if by_id.len() == 1 {
+            return Ok(by_id.remove(0));
+        }
+        let pair_matches: Vec<usize> = self
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                !e.is_artificial
+                    && e.handle.face_a == handle.face_a
+                    && e.handle.face_b == handle.face_b
+                    && e.handle.restriction == handle.restriction
+            })
+            .map(|(i, _)| i)
+            .collect();
+        match pair_matches.as_slice() {
+            [idx] => Ok(*idx),
+            [] => Err(table_refusal(
+                "edge handle did not resolve to any active edge in this revision",
+            )),
+            _ => Err(table_refusal(
+                "edge handle resolved ambiguously to multiple edges",
+            )),
+        }
+    }
+
+    /// Resolves an edge by its stable [`EdgeId`].
+    pub fn edge_by_id(&self, id: EdgeId) -> Option<(usize, &ResultEdge)> {
+        self.edges
+            .iter()
+            .enumerate()
+            .find(|(_, e)| !e.is_artificial && e.id == id)
+    }
+
+    /// Atomic transactional boundary replacement (Step 3 §4, §7).
+    ///
+    /// Replaces the specified `removed_faces` with `new_faces` over `new_vertices`,
+    /// preserving all unaffected faces and their stable `FaceId`s verbatim.
+    /// Validates closed manifoldness (`LeafBoundary::from_face_inputs`),
+    /// mod-2 homology + Euler gate (`homology_passes`), and finite geometry
+    /// before publishing a new revision. On any validation failure, returns a
+    /// typed [`Cause`] and leaves `self` untouched.
+    pub fn replace_faces(
+        &self,
+        new_vertices: Vec<[f64; 3]>,
+        removed_faces: &BTreeSet<usize>,
+        new_faces: Vec<FacePatchSpec>,
+    ) -> Result<Self, Cause> {
+        if new_vertices
+            .iter()
+            .flat_map(|p| p.iter())
+            .any(|c| !c.is_finite())
+        {
+            return Err(table_refusal(
+                "replacement vertex has non-finite coordinate",
+            ));
+        }
+
+        let scale_ref = new_vertices
+            .iter()
+            .flat_map(|p| p.iter())
+            .fold(1.0_f64, |acc, c| acc.max(c.abs()));
+
+        let mut assembled_specs: Vec<FacePatchSpec> =
+            Vec::with_capacity(self.faces.len() - removed_faces.len() + new_faces.len());
+
+        // Keep all unaffected faces in original order with their exact FaceIds.
+        for (fi, face) in self.faces.iter().enumerate() {
+            if removed_faces.contains(&fi) {
+                continue;
+            }
+            assembled_specs.push(FacePatchSpec {
+                id: face.id,
+                group_id: face.group_id,
+                carrier: face.carrier.clone(),
+                outer: face.outer.clone(),
+                holes: face.holes.clone(),
+                provenance: face.provenance,
+            });
+        }
+        assembled_specs.extend(new_faces);
+
+        if assembled_specs.is_empty() {
+            return Err(table_refusal("replacement left zero boundary faces"));
+        }
+
+        // Compact unused vertices while keeping exact coordinates.
+        let mut remap: Vec<usize> = vec![usize::MAX; new_vertices.len()];
+        let mut compact_pts: Vec<[f64; 3]> = Vec::with_capacity(new_vertices.len());
+        let mut compact_vids: Vec<VertexId> = Vec::with_capacity(new_vertices.len());
+        for spec in &mut assembled_specs {
+            for v in spec.outer.iter_mut() {
+                *v = compact_vertex(
+                    *v,
+                    &new_vertices,
+                    &self.vertices,
+                    self.revision,
+                    &mut remap,
+                    &mut compact_pts,
+                    &mut compact_vids,
+                )?;
+            }
+            for hole in &mut spec.holes {
+                for v in hole.iter_mut() {
+                    *v = compact_vertex(
+                        *v,
+                        &new_vertices,
+                        &self.vertices,
+                        self.revision,
+                        &mut remap,
+                        &mut compact_pts,
+                        &mut compact_vids,
+                    )?;
+                }
+            }
+        }
+
+        // Build LeafFaceInputs carrying exact RationalNets and PlanarFrames.
+        let mut face_inputs: Vec<LeafFaceInput> = Vec::with_capacity(assembled_specs.len());
+        for spec in &assembled_specs {
+            let (carriers, hole_carriers, net, outer_uv, hole_uvs, span_uv_domain) =
+                face_input_carriers_and_net(&compact_pts, &spec.outer, &spec.holes, &spec.carrier);
+            face_inputs.push(LeafFaceInput {
+                loop_: spec.outer.clone(),
+                carriers,
+                holes: spec.holes.clone(),
+                hole_carriers,
+                net,
+                outer_uv,
+                hole_uvs,
+                carrier_id: None,
+                span_uv_domain,
+            });
+        }
+
+        // Independent topological audit: closed, oriented, manifold.
+        let boundary = LeafBoundary::from_face_inputs(compact_pts.clone(), face_inputs)
+            .ok_or_else(|| {
+                table_refusal(
+                    "replacement boundary failed closed manifold/orientation incidence audit",
+                )
+            })?;
+
+        if !homology_passes(&boundary) {
+            return Err(table_refusal(
+                "replacement boundary failed mod-2 homology / Euler gate",
+            ));
+        }
+
+        let vertices: Vec<ResultVertex> = compact_pts
+            .iter()
+            .zip(compact_vids)
+            .map(|(&point, id)| ResultVertex { id, point })
+            .collect();
+
+        // Recompute face areas/centroids and logical edges; keep unaffected FaceIds.
+        let face_carriers: Vec<FaceCarrier> =
+            assembled_specs.iter().map(|s| s.carrier.clone()).collect();
+        let face_ids: Vec<FaceId> = assembled_specs.iter().map(|s| s.id).collect();
+        let group_ids: Vec<FaceId> = assembled_specs.iter().map(|s| s.group_id).collect();
+        // Ensure any newly authored smooth patches with matching carriers share a group_id.
+        let merged_groups =
+            assign_smooth_face_groups(boundary.faces(), &face_carriers, &group_ids, scale_ref);
+
+        let faces: Vec<ResultFace> = assembled_specs
+            .into_iter()
+            .enumerate()
+            .map(|(fi, spec)| {
+                let (area, centroid) =
+                    face_area_and_centroid(&compact_pts, &spec.outer, &spec.holes, &spec.carrier);
+                ResultFace {
+                    id: face_ids[fi],
+                    group_id: merged_groups[fi],
+                    carrier: spec.carrier,
+                    outer: spec.outer,
+                    holes: spec.holes,
+                    provenance: spec.provenance,
+                    area,
+                    centroid,
+                }
+            })
+            .collect();
+
+        let edges = extract_logical_edges(&vertices, &faces, scale_ref);
+        let revision = compute_revision_hash(self.revision.wrapping_add(1), &faces, &edges);
+
+        Ok(Self {
+            revision,
+            vertices,
+            faces,
+            edges,
+            boundary,
+        })
+    }
+
+    /// Converts this [`ResultTable`] into a leaf-grade [`LeafSolid`] with exact
+    /// rational nets and planar frames so a rewritten solid can re-enter a
+    /// subsequent Boolean operation as an operand (Step 3 P0e).
+    pub fn to_leaf_solid(&self) -> Option<LeafSolid> {
+        let pts: Vec<[f64; 3]> = self.vertices.iter().map(|v| v.point).collect();
+        let mut face_inputs: Vec<LeafFaceInput> = Vec::with_capacity(self.faces.len());
+        for (fi, face) in self.faces.iter().enumerate() {
+            // R3 `float_cover` expects simply-connected planar faces (`holes: []`).
+            // Split any holed planar face via exact existing-vertex triangulation so
+            // all outer/hole half-edges and internal diagonals stay closed manifold.
+            if !face.holes.is_empty() && matches!(face.carrier, FaceCarrier::Plane { .. }) {
+                if let Some(lf) = self.boundary.faces().get(fi) {
+                    let tris = super::nassemble::triangulate_leaf_face(&pts, lf);
+                    if !tris.is_empty() {
+                        for [a, b, c] in tris {
+                            let tri_loop = vec![a, b, c];
+                            let (carriers, hole_carriers, net, outer_uv, hole_uvs, span_uv_domain) =
+                                face_input_carriers_and_net(&pts, &tri_loop, &[], &face.carrier);
+                            face_inputs.push(LeafFaceInput {
+                                loop_: tri_loop,
+                                carriers,
+                                holes: Vec::new(),
+                                hole_carriers,
+                                net,
+                                outer_uv,
+                                hole_uvs,
+                                carrier_id: None,
+                                span_uv_domain,
+                            });
+                        }
+                        continue;
+                    }
+                }
+            }
+            let (carriers, hole_carriers, net, outer_uv, hole_uvs, span_uv_domain) =
+                face_input_carriers_and_net(&pts, &face.outer, &face.holes, &face.carrier);
+            face_inputs.push(LeafFaceInput {
+                loop_: face.outer.clone(),
+                carriers,
+                holes: face.holes.clone(),
+                hole_carriers,
+                net,
+                outer_uv,
+                hole_uvs,
+                carrier_id: None,
+                span_uv_domain,
+            });
+        }
+        let boundary = LeafBoundary::from_face_inputs(pts, face_inputs)?;
+        Some(LeafSolid::from_boundary(self.revision, boundary))
+    }
+
+    /// Exact bounding box `[min, max]` of the realized solid (including curved
+    /// rational control net hulls when present).
+    pub fn bbox(&self) -> [[f64; 3]; 2] {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for v in &self.vertices {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v.point[k]);
+                hi[k] = hi[k].max(v.point[k]);
+            }
+        }
+        for face in &self.faces {
+            if let Some(net) = face.carrier.rational_net() {
+                // Sample rational surface interior restricted to its active trimmed
+                // `loop_uv` domain so untrimmed cutter extensions never bloat bbox.
+                let mut u_lo = f64::INFINITY;
+                let mut u_hi = f64::NEG_INFINITY;
+                let mut v_lo = f64::INFINITY;
+                let mut v_hi = f64::NEG_INFINITY;
+                for &[u, v] in net.loop_uv() {
+                    u_lo = u_lo.min(u);
+                    u_hi = u_hi.max(u);
+                    v_lo = v_lo.min(v);
+                    v_hi = v_hi.max(v);
+                }
+                if let Some((_, depart)) = net.pole() {
+                    u_lo = u_lo.min(depart[0]);
+                    u_hi = u_hi.max(depart[0]);
+                    v_lo = v_lo.min(depart[1]);
+                    v_hi = v_hi.max(depart[1]);
+                }
+                if !(u_lo.is_finite() && v_lo.is_finite()) {
+                    continue;
+                }
+                for iu in 0..=4 {
+                    let u = u_lo + (u_hi - u_lo) * (iu as f64 / 4.0);
+                    for iv in 0..=4 {
+                        let v = v_lo + (v_hi - v_lo) * (iv as f64 / 4.0);
+                        if let Some(p) = net.eval_uv([u, v]) {
+                            for k in 0..3 {
+                                lo[k] = lo[k].min(p[k]);
+                                hi[k] = hi[k].max(p[k]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !lo[0].is_finite() {
+            return [[0.0; 3], [0.0; 3]];
+        }
+        [lo, hi]
+    }
+
+    /// Exact carrier-aware volume and surface area computed from the table's
+    /// exact face carriers (exact planar divergence + degree-5 adaptive surface
+    /// quadrature on rational nets + boundary strip closure).
+    pub fn exact_volume_and_area(&self) -> (f64, f64) {
+        let pts: Vec<[f64; 3]> = self.vertices.iter().map(|v| v.point).collect();
+        let mut total_flux = 0.0;
+        let mut total_area = 0.0;
+        // Track edge images so a planar face meeting a curved face closes the
+        // chord-vs-arc sliver strip with exact divergence flux (same principle
+        // as `surface_measure.rs`).
+        let mut edge_images: BTreeMap<(usize, usize), Vec<(usize, usize, EdgeStrip<'_>)>> =
+            BTreeMap::new();
+
+        for face in &self.faces {
+            if let Some(net) = face.carrier.rational_net() {
+                if face.holes.is_empty() && net.loop_uv().len() == face.outer.len() {
+                    let (flux, area) = integrate_rational_net_face(net);
+                    total_flux += flux;
+                    total_area += area;
+                    let n = face.outer.len();
+                    let uvs = net.loop_uv();
+                    let pole = net.pole();
+                    for k in 0..n {
+                        let a = face.outer[k];
+                        let b = face.outer[(k + 1) % n];
+                        let ua = match pole {
+                            Some((at, depart)) if at == k => depart,
+                            _ => uvs[k],
+                        };
+                        let ub = uvs[(k + 1) % n];
+                        edge_images.entry((a.min(b), a.max(b))).or_default().push((
+                            a,
+                            b,
+                            EdgeStrip::NetEdge { net, ua, ub },
+                        ));
+                    }
+                    continue;
+                }
+            }
+            // Planar or faceted face: exact signed vertex-fan flux + exact polygon area.
+            total_area += face.area;
+            for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
+                let Some(&p0) = lp.first().and_then(|&i| pts.get(i)) else {
+                    continue;
+                };
+                let n = lp.len();
+                for k in 0..n {
+                    let from = lp[k];
+                    let to = lp[(k + 1) % n];
+                    let (Some(&a), Some(&b)) = (pts.get(from), pts.get(to)) else {
+                        continue;
+                    };
+                    edge_images
+                        .entry((from.min(to), from.max(to)))
+                        .or_default()
+                        .push((from, to, EdgeStrip::Segment(a, b)));
+                    total_flux += det3(p0, a, b) / 2.0;
+                }
+            }
+        }
+
+        // Close chord-vs-curve strips between opposing faces sharing an edge.
+        for uses in edge_images.values() {
+            if uses.len() != 2 {
+                continue;
+            }
+            let (a0, b0, ref img0) = uses[0];
+            let (a1, b1, ref img1) = uses[1];
+            if a0 != b1 || b0 != a1 {
+                continue;
+            }
+            if matches!(img0, EdgeStrip::Segment(..)) && matches!(img1, EdgeStrip::Segment(..)) {
+                continue;
+            }
+            total_flux += strip_flux(img0, img1);
+        }
+
+        (total_flux / 3.0, total_area)
+    }
+}
+
+enum EdgeStrip<'a> {
+    Segment([f64; 3], [f64; 3]),
+    NetEdge {
+        net: &'a RationalNet,
+        ua: [f64; 2],
+        ub: [f64; 2],
+    },
+}
+
+impl<'a> EdgeStrip<'a> {
+    fn eval(&self, t: f64) -> [f64; 3] {
+        match self {
+            Self::Segment(a, b) => [
+                a[0] + t * (b[0] - a[0]),
+                a[1] + t * (b[1] - a[1]),
+                a[2] + t * (b[2] - a[2]),
+            ],
+            Self::NetEdge { net, ua, ub } => {
+                let uv = [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])];
+                net.eval_uv(uv).unwrap_or([0.0; 3])
+            }
+        }
+    }
+}
+
+/// Flux of the ruled strip between `img0(t)` (forward) and `img1(1 - t)` (reversed),
+/// scaled by 3 (matches `total_flux` before `/ 3.0`).
+fn strip_flux(img0: &EdgeStrip<'_>, img1: &EdgeStrip<'_>) -> f64 {
+    const N: usize = 16;
+    let mut flux = 0.0;
+    for i in 0..N {
+        let t0 = i as f64 / N as f64;
+        let t1 = (i + 1) as f64 / N as f64;
+        let p0 = img0.eval(t0);
+        let p1 = img0.eval(t1);
+        let q1 = img1.eval(1.0 - t1);
+        let q0 = img1.eval(1.0 - t0);
+        // Strip oriented with p0 -> q0 -> q1 -> p1 (matching outward closure).
+        flux += det3(p0, q0, q1) / 2.0 + det3(p0, q1, p1) / 2.0;
+    }
+    flux
+}
+
+/// Adaptive degree-5 Dunavant quadrature of `(flux_x3, area)` over a [`RationalNet`]'s
+/// `loop_uv` polygon.
+fn integrate_rational_net_face(net: &RationalNet) -> (f64, f64) {
+    let mut poly: Vec<[f64; 2]> = Vec::with_capacity(net.loop_uv().len() + 1);
+    for (k, &uv) in net.loop_uv().iter().enumerate() {
+        poly.push(uv);
+        if let Some((at, depart)) = net.pole() {
+            if k == at {
+                poly.push(depart);
+            }
+        }
+    }
+    if poly.len() < 3 {
+        return (0.0, 0.0);
+    }
+    let tris = triangulate_2d_polygon(&poly);
+    let mut flux = 0.0;
+    let mut area = 0.0;
+    for [i, j, k] in tris {
+        let (f, a) = integrate_net_tri(net, poly[i], poly[j], poly[k], 0);
+        flux += f;
+        area += a;
+    }
+    (flux, area)
+}
+
+const DUNAVANT7: [(f64, f64, f64); 7] = [
+    (1.0 / 3.0, 1.0 / 3.0, 0.225),
+    (
+        0.059_715_871_789_769_8,
+        0.470_142_064_105_115_1,
+        0.132_394_152_788_506_2,
+    ),
+    (
+        0.470_142_064_105_115_1,
+        0.059_715_871_789_769_8,
+        0.132_394_152_788_506_2,
+    ),
+    (
+        0.470_142_064_105_115_1,
+        0.470_142_064_105_115_1,
+        0.132_394_152_788_506_2,
+    ),
+    (
+        0.797_426_985_353_087_3,
+        0.101_286_507_323_456_3,
+        0.125_939_180_544_827_1,
+    ),
+    (
+        0.101_286_507_323_456_3,
+        0.797_426_985_353_087_3,
+        0.125_939_180_544_827_1,
+    ),
+    (
+        0.101_286_507_323_456_3,
+        0.101_286_507_323_456_3,
+        0.125_939_180_544_827_1,
+    ),
+];
+
+fn eval_net_flux_area(net: &RationalNet, u: f64, v: f64) -> (f64, f64) {
+    let Some((p, du, dv)) = net.eval_jet_uv([u, v]) else {
+        return (0.0, 0.0);
+    };
+    let n = cross(du, dv);
+    (dot(p, n), norm(n))
+}
+
+fn net_tri_rule(net: &RationalNet, a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> (f64, f64) {
+    let det = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let mut sf = 0.0;
+    let mut sa = 0.0;
+    for (s, t, w) in DUNAVANT7 {
+        let u = a[0] + s * (b[0] - a[0]) + t * (c[0] - a[0]);
+        let v = a[1] + s * (b[1] - a[1]) + t * (c[1] - a[1]);
+        let (f, ar) = eval_net_flux_area(net, u, v);
+        sf += w * f;
+        sa += w * ar;
+    }
+    (0.5 * det * sf, 0.5 * det.abs() * sa)
+}
+
+fn integrate_net_tri(
+    net: &RationalNet,
+    a: [f64; 2],
+    b: [f64; 2],
+    c: [f64; 2],
+    depth: usize,
+) -> (f64, f64) {
+    let coarse = net_tri_rule(net, a, b, c);
+    if depth >= 4 {
+        return coarse;
+    }
+    let ab = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+    let bc = [0.5 * (b[0] + c[0]), 0.5 * (b[1] + c[1])];
+    let ca = [0.5 * (c[0] + a[0]), 0.5 * (c[1] + a[1])];
+    let s0 = net_tri_rule(net, a, ab, ca);
+    let s1 = net_tri_rule(net, ab, b, bc);
+    let s2 = net_tri_rule(net, ca, bc, c);
+    let s3 = net_tri_rule(net, ab, bc, ca);
+    let fine = (s0.0 + s1.0 + s2.0 + s3.0, s0.1 + s1.1 + s2.1 + s3.1);
+    let tol_f = 1.0e-11 * (1.0 + fine.0.abs());
+    let tol_a = 1.0e-11 * (1.0 + fine.1.abs());
+    if (fine.0 - coarse.0).abs() <= tol_f && (fine.1 - coarse.1).abs() <= tol_a {
+        return fine;
+    }
+    let r0 = integrate_net_tri(net, a, ab, ca, depth + 1);
+    let r1 = integrate_net_tri(net, ab, b, bc, depth + 1);
+    let r2 = integrate_net_tri(net, ca, bc, c, depth + 1);
+    let r3 = integrate_net_tri(net, ab, bc, ca, depth + 1);
+    (r0.0 + r1.0 + r2.0 + r3.0, r0.1 + r1.1 + r2.1 + r3.1)
+}
+
+/// Simple ear-clipping triangulation of a 2D polygon (for convex or concave UV loops).
+fn triangulate_2d_polygon(pts: &[[f64; 2]]) -> Vec<[usize; 3]> {
+    let n = pts.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    if n == 3 {
+        return vec![[0, 1, 2]];
+    }
+    let area2: f64 = (0..n)
+        .map(|i| {
+            let a = pts[i];
+            let b = pts[(i + 1) % n];
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    let ccw = area2 >= 0.0;
+    let mut rem: Vec<usize> = (0..n).collect();
+    let mut out = Vec::with_capacity(n - 2);
+    let mut guard = 0usize;
+    while rem.len() > 3 && guard < n * n + 8 {
+        guard += 1;
+        let m = rem.len();
+        let mut clipped = false;
+        for i in 0..m {
+            let prev = rem[(i + m - 1) % m];
+            let curr = rem[i];
+            let next = rem[(i + 1) % m];
+            let a = pts[prev];
+            let b = pts[curr];
+            let c = pts[next];
+            let cross2 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if (ccw && cross2 < -1.0e-14) || (!ccw && cross2 > 1.0e-14) {
+                continue;
+            }
+            let mut inside = false;
+            for &other in &rem {
+                if other == prev || other == curr || other == next {
+                    continue;
+                }
+                if point_in_tri_2d(pts[other], a, b, c) {
+                    inside = true;
+                    break;
+                }
+            }
+            if !inside {
+                out.push([prev, curr, next]);
+                rem.remove(i);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if rem.len() == 3 {
+        out.push([rem[0], rem[1], rem[2]]);
+    } else if rem.len() > 3 {
+        // Fallback fan if degenerate collinear points remain.
+        for i in 1..(rem.len() - 1) {
+            out.push([rem[0], rem[i], rem[i + 1]]);
+        }
+    }
+    out
+}
+
+fn point_in_tri_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> bool {
+    let s1 = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    let s2 = (c[0] - b[0]) * (p[1] - b[1]) - (c[1] - b[1]) * (p[0] - b[0]);
+    let s3 = (a[0] - c[0]) * (p[1] - c[1]) - (a[1] - c[1]) * (p[0] - c[0]);
+    let has_neg = s1 < -1.0e-13 || s2 < -1.0e-13 || s3 < -1.0e-13;
+    let has_pos = s1 > 1.0e-13 || s2 > 1.0e-13 || s3 > 1.0e-13;
+    !(has_neg && has_pos)
+}
+
+fn compact_vertex(
+    old_idx: usize,
+    new_vertices: &[[f64; 3]],
+    old_vertices: &[ResultVertex],
+    prev_rev: u64,
+    remap: &mut [usize],
+    compact_pts: &mut Vec<[f64; 3]>,
+    compact_vids: &mut Vec<VertexId>,
+) -> Result<usize, Cause> {
+    let pt = *new_vertices
+        .get(old_idx)
+        .ok_or_else(|| table_refusal("replacement face references out-of-range vertex"))?;
+    if remap[old_idx] != usize::MAX {
+        return Ok(remap[old_idx]);
+    }
+    let idx = compact_pts.len();
+    remap[old_idx] = idx;
+    compact_pts.push(pt);
+    let vid = if let Some(ov) = old_vertices.get(old_idx) {
+        if norm(sub(ov.point, pt)) <= 1.0e-12 {
+            ov.id
+        } else {
+            VertexId(hash_vertex(prev_rev.wrapping_add(1), idx as u64, pt))
+        }
+    } else {
+        VertexId(hash_vertex(prev_rev.wrapping_add(1), idx as u64, pt))
+    };
+    compact_vids.push(vid);
+    Ok(idx)
+}
+
+fn face_input_carriers_and_net(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    holes: &[Vec<usize>],
+    carrier: &FaceCarrier,
+) -> (
+    Vec<CarrierClass>,
+    Vec<Vec<CarrierClass>>,
+    Option<RationalNet>,
+    Vec<[f64; 2]>,
+    Vec<Vec<[f64; 2]>>,
+    Option<CarrierProjection>,
+) {
+    let carriers = assembled_carriers(outer.len());
+    let hole_carriers: Vec<Vec<CarrierClass>> =
+        holes.iter().map(|h| assembled_carriers(h.len())).collect();
+    match carrier {
+        FaceCarrier::Plane {
+            origin,
+            u_axis,
+            v_axis,
+            ..
+        } => {
+            let proj = Some(CarrierProjection::PlanarFrame {
+                origin: *origin,
+                e1: *u_axis,
+                e2: *v_axis,
+            });
+            if outer.len() != 4 || !holes.is_empty() {
+                if let Some((net, outer_uv, hole_uvs)) =
+                    planar_polygon_net_with_holes(vertices, outer, holes, *origin, *u_axis, *v_axis)
+                {
+                    return (carriers, hole_carriers, Some(net), outer_uv, hole_uvs, proj);
+                }
+            }
+            (carriers, hole_carriers, None, Vec::new(), Vec::new(), proj)
+        }
+        FaceCarrier::Cylinder { net, .. }
+        | FaceCarrier::Cone { net, .. }
+        | FaceCarrier::Sphere { net, .. }
+        | FaceCarrier::Torus { net, .. } => {
+            let out_net = net
+                .as_ref()
+                .filter(|n| holes.is_empty() && n.loop_uv().len() == outer.len())
+                .cloned();
+            (
+                carriers,
+                hole_carriers,
+                out_net,
+                Vec::new(),
+                Vec::new(),
+                None,
+            )
+        }
+        FaceCarrier::Rational { net } => {
+            let out_net =
+                (holes.is_empty() && net.loop_uv().len() == outer.len()).then(|| net.clone());
+            (
+                carriers,
+                hole_carriers,
+                out_net,
+                Vec::new(),
+                Vec::new(),
+                None,
+            )
+        }
+        FaceCarrier::Faceted => (carriers, hole_carriers, None, Vec::new(), Vec::new(), None),
+    }
+}
+
+/// Builds a planar degree-(1,1) [`RationalNet`] whose UV bounding rectangle encloses
+/// `outer` (and any `holes`) in the plane `(origin, u_axis, v_axis)`, returning
+/// `(net, outer_uv, hole_uvs)` so multi-vertex and holed planar faces re-enter R3 cleanly.
+fn planar_polygon_net_with_holes(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    holes: &[Vec<usize>],
+    origin: [f64; 3],
+    u_axis: [f64; 3],
+    v_axis: [f64; 3],
+) -> Option<(RationalNet, Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>)> {
+    if outer.len() < 3 {
+        return None;
+    }
+    let mut u_min = f64::INFINITY;
+    let mut u_max = f64::NEG_INFINITY;
+    let mut v_min = f64::INFINITY;
+    let mut v_max = f64::NEG_INFINITY;
+    let mut proj_outer = Vec::with_capacity(outer.len());
+    for &vi in outer {
+        let p = *vertices.get(vi)?;
+        let rel = sub(p, origin);
+        let u = dot(rel, u_axis);
+        let v = dot(rel, v_axis);
+        u_min = u_min.min(u);
+        u_max = u_max.max(u);
+        v_min = v_min.min(v);
+        v_max = v_max.max(v);
+        proj_outer.push([u, v]);
+    }
+    let mut proj_holes = Vec::with_capacity(holes.len());
+    for h in holes {
+        let mut ph = Vec::with_capacity(h.len());
+        for &vi in h {
+            let p = *vertices.get(vi)?;
+            let rel = sub(p, origin);
+            let u = dot(rel, u_axis);
+            let v = dot(rel, v_axis);
+            u_min = u_min.min(u);
+            u_max = u_max.max(u);
+            v_min = v_min.min(v);
+            v_max = v_max.max(v);
+            ph.push([u, v]);
+        }
+        proj_holes.push(ph);
+    }
+    let du = u_max - u_min;
+    let dv = v_max - v_min;
+    if !(du > 1.0e-12 && dv > 1.0e-12) {
+        return None;
+    }
+    let pt = |u: f64, v: f64| add(origin, add(scale(u_axis, u), scale(v_axis, v)));
+    let points = vec![
+        pt(u_min, v_min),
+        pt(u_max, v_min),
+        pt(u_min, v_max),
+        pt(u_max, v_max),
+    ];
+    let weights = vec![1.0; 4];
+    let knots = vec![0.0, 0.0, 1.0, 1.0];
+    let norm_uv = |[u, v]: [f64; 2]| {
+        [
+            ((u - u_min) / du).clamp(0.0, 1.0),
+            ((v - v_min) / dv).clamp(0.0, 1.0),
+        ]
+    };
+    let loop_uv: Vec<[f64; 2]> = proj_outer.into_iter().map(norm_uv).collect();
+    let hole_uvs: Vec<Vec<[f64; 2]>> = proj_holes
+        .into_iter()
+        .map(|ph| ph.into_iter().map(norm_uv).collect())
+        .collect();
+    let net =
+        RationalNet::from_parts(1, 1, knots.clone(), knots, points, weights, loop_uv.clone())?;
+    let outer_uv = if hole_uvs.is_empty() {
+        Vec::new()
+    } else {
+        loop_uv
+    };
+    Some((net, outer_uv, hole_uvs))
+}
+
+/// Classifies the exact surface carrier of an assembled face from its vertices
+/// and optional source face (from R1 leaves).
+fn classify_face_carrier(
+    vertices: &[[f64; 3]],
+    face: &super::nary::LeafFace,
+    src_face: Option<&super::nary::LeafFace>,
+    scale_ref: f64,
+) -> FaceCarrier {
+    let outer = face.outer_loop();
+    let newell = loop_newell(vertices, outer);
+    let loop_normal = normalize(newell);
+
+    // Check if the face carries a rational net directly or via its source face.
+    let net_opt = face.net().or_else(|| src_face.and_then(|sf| sf.net()));
+
+    // 1. Check planarity: authored PlanarFrame OR all vertices + net control points coplanar.
+    let authored_planar = face
+        .span_uv_domain()
+        .or_else(|| src_face.and_then(|sf| sf.span_uv_domain()));
+    if let Some(CarrierProjection::PlanarFrame { origin, e1, e2 }) = authored_planar {
+        let mut n =
+            normalize(cross(e1, e2)).unwrap_or_else(|| loop_normal.unwrap_or([0.0, 0.0, 1.0]));
+        if let Some(ln) = loop_normal {
+            if dot(n, ln) < 0.0 {
+                n = neg(n);
+            }
+        }
+        let (u_axis, v_axis) = plane_basis(n);
+        return FaceCarrier::Plane {
+            origin,
+            normal: n,
+            u_axis,
+            v_axis,
+        };
+    }
+
+    if let Some(n) = loop_normal {
+        let p0 = vertices[outer[0]];
+        let tol = 1.0e-7 * scale_ref.max(1.0);
+        let verts_planar = face
+            .all_loops()
+            .flatten()
+            .all(|&vi| dot(sub(vertices[vi], p0), n).abs() <= tol);
+        let net_planar = net_opt.is_none_or(|net| {
+            net.points()
+                .iter()
+                .all(|&cp| dot(sub(cp, p0), n).abs() <= tol)
+        });
+        if verts_planar && net_planar {
+            let (u_axis, v_axis) = plane_basis(n);
+            return FaceCarrier::Plane {
+                origin: p0,
+                normal: n,
+                u_axis,
+                v_axis,
+            };
+        }
+    }
+
+    // 2. Try analytic recognition on rational quadric nets (Cylinder, Sphere, Torus, Cone).
+    if let Some(net) = net_opt {
+        let (du, dv) = net.degrees();
+        let is_quadric_candidate =
+            du <= 2 && dv <= 2 && net.knots_u().len() <= 6 && net.knots_v().len() <= 6;
+        let clipped_net = if is_quadric_candidate || outer.len() <= 16 {
+            recover_face_net(vertices, face, net)
+        } else {
+            None
+        };
+        if is_quadric_candidate {
+            if let Some(cyl) =
+                recognize_cylinder_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+            {
+                return cyl;
+            }
+            if let Some(sph) =
+                recognize_sphere_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+            {
+                return sph;
+            }
+            if let Some(tor) =
+                recognize_torus_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+            {
+                return tor;
+            }
+            if let Some(cone) =
+                recognize_cone_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+            {
+                return cone;
+            }
+        }
+        if let Some(cn) = clipped_net {
+            return FaceCarrier::Rational { net: cn };
+        }
+        return FaceCarrier::Rational { net: net.clone() };
+    }
+
+    FaceCarrier::Faceted
+}
+
+/// Attempts to build a clipped [`RationalNet`] whose `loop_uv` matches `face.outer_loop()`.
+fn recover_face_net(
+    vertices: &[[f64; 3]],
+    face: &super::nary::LeafFace,
+    src_net: &RationalNet,
+) -> Option<RationalNet> {
+    if !face.holes().is_empty() {
+        return None;
+    }
+    let outer = face.outer_loop();
+    // Fast check: if the source net's own loop_uv already evaluates to `outer`, keep it.
+    if src_net.loop_uv().len() == outer.len() {
+        let mut exact = true;
+        for (&vi, &uv) in outer.iter().zip(src_net.loop_uv().iter()) {
+            let Some(ep) = src_net.eval_uv(uv) else {
+                exact = false;
+                break;
+            };
+            let p = vertices[vi];
+            let tol = 1.0e-5 * (1.0 + norm(p));
+            if norm(sub(ep, p)) > tol {
+                exact = false;
+                break;
+            }
+        }
+        if exact {
+            return Some(src_net.clone());
+        }
+    }
+    // Otherwise invert each loop vertex onto `src_net` via coarse grid + Gauss-Newton.
+    let mut loop_uv = Vec::with_capacity(outer.len());
+    for &vi in outer {
+        let p = vertices[vi];
+        let uv = invert_point_on_net(src_net, p)?;
+        loop_uv.push(uv);
+    }
+    let (du, dv) = src_net.degrees();
+    RationalNet::from_parts(
+        du,
+        dv,
+        src_net.knots_u().to_vec(),
+        src_net.knots_v().to_vec(),
+        src_net.points().to_vec(),
+        src_net.weights().to_vec(),
+        loop_uv,
+    )
+}
+
+fn invert_point_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
+    let mut best_uv = [0.5, 0.5];
+    let mut best_d2 = f64::INFINITY;
+    const GRID: usize = 8;
+    for iu in 0..=GRID {
+        let u = iu as f64 / GRID as f64;
+        for iv in 0..=GRID {
+            let v = iv as f64 / GRID as f64;
+            if let Some(p) = net.eval_uv([u, v]) {
+                let d2 = dist2(p, target);
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_uv = [u, v];
+                }
+            }
+        }
+    }
+    let mut uv = best_uv;
+    for _ in 0..12 {
+        let (p, du, dv) = net.eval_jet_uv(uv)?;
+        let r = sub(p, target);
+        if norm(r) < 1.0e-12 * (1.0 + norm(target)) {
+            break;
+        }
+        let j00 = dot(du, du);
+        let j01 = dot(du, dv);
+        let j11 = dot(dv, dv);
+        let det = j00 * j11 - j01 * j01;
+        if det.abs() < 1.0e-24 {
+            break;
+        }
+        let b0 = -dot(du, r);
+        let b1 = -dot(dv, r);
+        let step_u = (j11 * b0 - j01 * b1) / det;
+        let step_v = (-j01 * b0 + j00 * b1) / det;
+        uv[0] = (uv[0] + step_u).clamp(0.0, 1.0);
+        uv[1] = (uv[1] + step_v).clamp(0.0, 1.0);
+    }
+    let p = net.eval_uv(uv)?;
+    let tol = 1.0e-4 * (1.0 + norm(target));
+    (norm(sub(p, target)) <= tol).then_some(uv)
+}
+
+/// Recognizes an exact circular cylinder from a [`RationalNet`].
+fn recognize_cylinder_from_net(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    net: &RationalNet,
+    clipped_net: Option<RationalNet>,
+    scale_ref: f64,
+) -> Option<FaceCarrier> {
+    let tol = 1.0e-5 * scale_ref.max(1.0);
+    // Try both orientations: circular along u (ruling along v) and circular along v (ruling along u).
+    for swap in [false, true] {
+        let eval = |s: f64, t: f64| {
+            if swap {
+                net.eval_uv([t, s])
+            } else {
+                net.eval_uv([s, t])
+            }
+        };
+        let p0 = eval(0.0, 0.0)?;
+        let p1 = eval(0.5, 0.0)?;
+        let p2 = eval(1.0, 0.0)?;
+        let q0 = eval(0.0, 1.0)?;
+        let q1 = eval(0.5, 1.0)?;
+        let q2 = eval(1.0, 1.0)?;
+        let (center0, axis, radius) = circumcircle_3d(p0, p1, p2)?;
+        if !(radius > 1.0e-9 && radius.is_finite()) {
+            continue;
+        }
+        // Check rulings are parallel to `axis`.
+        let r0 = sub(q0, p0);
+        let r1 = sub(q1, p1);
+        let r2 = sub(q2, p2);
+        let h0 = dot(r0, axis);
+        if norm(sub(r0, scale(axis, h0))) > tol
+            || norm(sub(r1, scale(axis, dot(r1, axis)))) > tol
+            || norm(sub(r2, scale(axis, dot(r2, axis)))) > tol
+        {
+            continue;
+        }
+        // Verify a 5x5 grid lies on the cylinder within `tol`.
+        let mut ok = true;
+        for iu in 0..=4 {
+            let s = iu as f64 / 4.0;
+            for iv in 0..=4 {
+                let t = iv as f64 / 4.0;
+                let Some(p) = eval(s, t) else {
+                    ok = false;
+                    break;
+                };
+                let rel = sub(p, center0);
+                let rad = sub(rel, scale(axis, dot(rel, axis)));
+                if (norm(rad) - radius).abs() > tol {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        // Verify assembled loop vertices also lie on this cylinder.
+        if !outer.iter().all(|&vi| {
+            let rel = sub(vertices[vi], center0);
+            let rad = sub(rel, scale(axis, dot(rel, axis)));
+            (norm(rad) - radius).abs() <= tol * 10.0
+        }) {
+            continue;
+        }
+        // Determine outward radial orientation from the assembled face's outward Newell normal.
+        let outward_radial = determine_cylinder_outward(vertices, outer, center0, axis);
+        return Some(FaceCarrier::Cylinder {
+            origin: center0,
+            axis,
+            radius,
+            outward_radial,
+            net: clipped_net,
+        });
+    }
+    None
+}
+
+fn determine_cylinder_outward(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    origin: [f64; 3],
+    axis: [f64; 3],
+) -> bool {
+    let n = outer.len();
+    let mut score = 0.0;
+    for i in 0..n {
+        let a = vertices[outer[i]];
+        let b = vertices[outer[(i + 1) % n]];
+        let c = vertices[outer[(i + 2) % n]];
+        let tri_n = cross(sub(b, a), sub(c, a));
+        let mid = scale(add(add(a, b), c), 1.0 / 3.0);
+        let rel = sub(mid, origin);
+        let rad = sub(rel, scale(axis, dot(rel, axis)));
+        score += dot(tri_n, rad);
+    }
+    score >= 0.0
+}
+
+fn recognize_sphere_from_net(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    net: &RationalNet,
+    clipped_net: Option<RationalNet>,
+    scale_ref: f64,
+) -> Option<FaceCarrier> {
+    let tol = 1.0e-5 * scale_ref.max(1.0);
+    // Estimate center from normal lines at two distinct interior points.
+    let (p0, du0, dv0) = net.eval_jet_uv([0.25, 0.25])?;
+    let (p1, du1, dv1) = net.eval_jet_uv([0.75, 0.75])?;
+    let n0 = normalize(cross(du0, dv0))?;
+    let n1 = normalize(cross(du1, dv1))?;
+    if dot(n0, n1).abs() > 1.0 - 1.0e-4 {
+        return None;
+    }
+    let (c0, c1) = closest_points_on_lines(p0, n0, p1, n1)?;
+    if norm(sub(c0, c1)) > tol * 5.0 {
+        return None;
+    }
+    let center = scale(add(c0, c1), 0.5);
+    let radius = norm(sub(p0, center));
+    if !(radius > 1.0e-9 && radius.is_finite()) {
+        return None;
+    }
+    for iu in 0..=4 {
+        let u = iu as f64 / 4.0;
+        for iv in 0..=4 {
+            let v = iv as f64 / 4.0;
+            let p = net.eval_uv([u, v])?;
+            if (norm(sub(p, center)) - radius).abs() > tol {
+                return None;
+            }
+        }
+    }
+    let mut score = 0.0;
+    let n = outer.len();
+    for i in 0..n {
+        let a = vertices[outer[i]];
+        let b = vertices[outer[(i + 1) % n]];
+        let c = vertices[outer[(i + 2) % n]];
+        let tri_n = cross(sub(b, a), sub(c, a));
+        let mid = scale(add(add(a, b), c), 1.0 / 3.0);
+        score += dot(tri_n, sub(mid, center));
+    }
+    Some(FaceCarrier::Sphere {
+        center,
+        radius,
+        outward_radial: score >= 0.0,
+        net: clipped_net,
+    })
+}
+
+fn recognize_torus_from_net(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    net: &RationalNet,
+    clipped_net: Option<RationalNet>,
+    scale_ref: f64,
+) -> Option<FaceCarrier> {
+    let (du, dv) = net.degrees();
+    if du < 2 || dv < 2 {
+        return None;
+    }
+    let tol = 1.0e-5 * scale_ref.max(1.0);
+    // Try u = tube section circle, v = revolution circle (and vice versa).
+    for swap in [false, true] {
+        let eval = |s: f64, t: f64| {
+            if swap {
+                net.eval_uv([t, s])
+            } else {
+                net.eval_uv([s, t])
+            }
+        };
+        let (c0, _, minor0) = circumcircle_3d(eval(0.0, 0.0)?, eval(0.5, 0.0)?, eval(1.0, 0.0)?)?;
+        let (c1, _, minor1) = circumcircle_3d(eval(0.0, 0.5)?, eval(0.5, 0.5)?, eval(1.0, 0.5)?)?;
+        let (c2, _, minor2) = circumcircle_3d(eval(0.0, 1.0)?, eval(0.5, 1.0)?, eval(1.0, 1.0)?)?;
+        if (minor0 - minor1).abs() > tol || (minor0 - minor2).abs() > tol || minor0 < 1.0e-9 {
+            continue;
+        }
+        let (center, axis, major) = circumcircle_3d(c0, c1, c2)?;
+        if major < 1.0e-9 {
+            continue;
+        }
+        let mut ok = true;
+        for iu in 0..=4 {
+            let s = iu as f64 / 4.0;
+            for iv in 0..=4 {
+                let t = iv as f64 / 4.0;
+                let Some(p) = eval(s, t) else {
+                    ok = false;
+                    break;
+                };
+                let rel = sub(p, center);
+                let h = dot(rel, axis);
+                let radial = sub(rel, scale(axis, h));
+                let rho = norm(radial);
+                let dist_tube = ((rho - major).powi(2) + h * h).sqrt();
+                if (dist_tube - minor0).abs() > tol {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        // Orientation from assembled face normal vs outward tube radial.
+        let mut score = 0.0;
+        let n = outer.len();
+        for i in 0..n {
+            let a = vertices[outer[i]];
+            let b = vertices[outer[(i + 1) % n]];
+            let c = vertices[outer[(i + 2) % n]];
+            let tri_n = cross(sub(b, a), sub(c, a));
+            let mid = scale(add(add(a, b), c), 1.0 / 3.0);
+            let rel = sub(mid, center);
+            let h = dot(rel, axis);
+            let radial = sub(rel, scale(axis, h));
+            if let Some(r_hat) = normalize(radial) {
+                let tc = add(center, scale(r_hat, major));
+                score += dot(tri_n, sub(mid, tc));
+            }
+        }
+        return Some(FaceCarrier::Torus {
+            center,
+            axis,
+            major_radius: major,
+            minor_radius: minor0,
+            outward_radial: score >= 0.0,
+            net: clipped_net,
+        });
+    }
+    None
+}
+
+fn recognize_cone_from_net(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    net: &RationalNet,
+    clipped_net: Option<RationalNet>,
+    scale_ref: f64,
+) -> Option<FaceCarrier> {
+    let tol = 1.0e-5 * scale_ref.max(1.0);
+    for swap in [false, true] {
+        let eval = |s: f64, t: f64| {
+            if swap {
+                net.eval_uv([t, s])
+            } else {
+                net.eval_uv([s, t])
+            }
+        };
+        let (c0, a0, r0) = circumcircle_3d(eval(0.0, 0.2)?, eval(0.5, 0.2)?, eval(1.0, 0.2)?)?;
+        let (c1, a1, r1) = circumcircle_3d(eval(0.0, 0.8)?, eval(0.5, 0.8)?, eval(1.0, 0.8)?)?;
+        if (r0 - r1).abs() <= tol || dot(a0, a1).abs() < 1.0 - 1.0e-6 {
+            continue;
+        }
+        let dc = sub(c1, c0);
+        let dh = dot(dc, a0);
+        if dh.abs() <= tol || norm(sub(dc, scale(a0, dh))) > tol {
+            continue;
+        }
+        let t_apex = -r0 / (r1 - r0);
+        let apex = add(c0, scale(dc, t_apex));
+        let slope = (r1 - r0).abs() / dh.abs();
+        let half_angle = slope.atan();
+        let mut ok = true;
+        for iu in 0..=4 {
+            let s = iu as f64 / 4.0;
+            for iv in 0..=4 {
+                let t = iv as f64 / 4.0;
+                let Some(p) = eval(s, t) else {
+                    ok = false;
+                    break;
+                };
+                let rel = sub(p, apex);
+                let h = dot(rel, a0).abs();
+                let rad = norm(sub(rel, scale(a0, dot(rel, a0))));
+                if (rad - h * slope).abs() > tol {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let outward_radial = determine_cylinder_outward(vertices, outer, apex, a0);
+        return Some(FaceCarrier::Cone {
+            apex,
+            axis: a0,
+            half_angle,
+            outward_radial,
+            net: clipped_net,
+        });
+    }
+    None
+}
+
+/// Merges edge-adjacent coplanar planar faces (cylinder pie-slice caps, DCEL
+/// hole-cut planar halves, coplanar union faces) into canonical single planar
+/// faces (with interior holes recovered by half-edge cancellation), audited by
+/// `LeafBoundary::from_face_inputs` and `homology_passes`.
+fn merge_coplanar_planar_faces(
+    vertices: &[ResultVertex],
+    faces: &[ResultFace],
+    scale_ref: f64,
+) -> Option<(Vec<ResultVertex>, Vec<ResultFace>, LeafBoundary)> {
+    let n = faces.len();
+    let mut half_edge_owner: HashMap<(usize, usize), usize> = HashMap::new();
+    for (fi, f) in faces.iter().enumerate() {
+        for lp in std::iter::once(&f.outer).chain(f.holes.iter()) {
+            let m = lp.len();
+            for k in 0..m {
+                half_edge_owner.insert((lp[k], lp[(k + 1) % m]), fi);
+            }
+        }
+    }
+
+    let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (&(a, b), &fi) in &half_edge_owner {
+        if a >= b {
+            continue;
+        }
+        let Some(&fj) = half_edge_owner.get(&(b, a)) else {
+            continue;
+        };
+        if fi == fj {
+            continue;
+        }
+        if matches!(faces[fi].carrier, FaceCarrier::Plane { .. })
+            && faces[fi]
+                .carrier
+                .same_smooth_surface(&faces[fj].carrier, scale_ref)
+        {
+            adj.entry(fi).or_default().push(fj);
+            adj.entry(fj).or_default().push(fi);
+        }
+    }
+    if adj.is_empty() {
+        return None;
+    }
+
+    let pts: Vec<[f64; 3]> = vertices.iter().map(|v| v.point).collect();
+    let mut visited = vec![false; n];
+    let mut replaced = vec![false; n];
+    let mut merged_by_anchor: BTreeMap<usize, Vec<ResultFace>> = BTreeMap::new();
+    let mut any_merged = false;
+
+    for seed in 0..n {
+        if visited[seed] || !adj.contains_key(&seed) {
+            continue;
+        }
+        let mut comp = Vec::new();
+        let mut stack = vec![seed];
+        visited[seed] = true;
+        while let Some(cur) = stack.pop() {
+            comp.push(cur);
+            if let Some(nbrs) = adj.get(&cur) {
+                for &nb in nbrs {
+                    if !visited[nb] {
+                        visited[nb] = true;
+                        stack.push(nb);
+                    }
+                }
+            }
+        }
+        if comp.len() < 2 {
+            continue;
+        }
+        comp.sort_unstable();
+        if let Some(out_faces) = merge_planar_component(&pts, faces, &comp) {
+            for &fi in &comp {
+                replaced[fi] = true;
+            }
+            merged_by_anchor.insert(comp[0], out_faces);
+            any_merged = true;
+        }
+    }
+
+    if !any_merged {
+        return None;
+    }
+
+    let mut raw_faces: Vec<ResultFace> = Vec::with_capacity(n);
+    for (fi, f) in faces.iter().enumerate() {
+        if replaced[fi] {
+            if let Some(list) = merged_by_anchor.remove(&fi) {
+                raw_faces.extend(list);
+            }
+        } else {
+            raw_faces.push(f.clone());
+        }
+    }
+
+    // Compact dropped interior vertices (such as cylinder cap center poles).
+    let mut remap: Vec<usize> = vec![usize::MAX; vertices.len()];
+    let mut new_verts: Vec<ResultVertex> = Vec::with_capacity(vertices.len());
+    let mut new_pts: Vec<[f64; 3]> = Vec::with_capacity(vertices.len());
+    for f in &mut raw_faces {
+        for v in f.outer.iter_mut() {
+            let old = *v;
+            if remap[old] == usize::MAX {
+                let ni = new_verts.len();
+                remap[old] = ni;
+                new_verts.push(vertices[old].clone());
+                new_pts.push(vertices[old].point);
+            }
+            *v = remap[old];
+        }
+        for h in &mut f.holes {
+            for v in h.iter_mut() {
+                let old = *v;
+                if remap[old] == usize::MAX {
+                    let ni = new_verts.len();
+                    remap[old] = ni;
+                    new_verts.push(vertices[old].clone());
+                    new_pts.push(vertices[old].point);
+                }
+                *v = remap[old];
+            }
+        }
+    }
+
+    // Build audited LeafBoundary and verify homology gate.
+    let mut face_inputs: Vec<LeafFaceInput> = Vec::with_capacity(raw_faces.len());
+    for f in &raw_faces {
+        let (carriers, hole_carriers, net, outer_uv, hole_uvs, span_uv_domain) =
+            face_input_carriers_and_net(&new_pts, &f.outer, &f.holes, &f.carrier);
+        face_inputs.push(LeafFaceInput {
+            loop_: f.outer.clone(),
+            carriers,
+            holes: f.holes.clone(),
+            hole_carriers,
+            net,
+            outer_uv,
+            hole_uvs,
+            carrier_id: None,
+            span_uv_domain,
+        });
+    }
+    let bnd = LeafBoundary::from_face_inputs(new_pts, face_inputs)?;
+    if !homology_passes(&bnd) {
+        return None;
+    }
+    Some((new_verts, raw_faces, bnd))
+}
+
+fn merge_planar_component(
+    pts: &[[f64; 3]],
+    faces: &[ResultFace],
+    comp: &[usize],
+) -> Option<Vec<ResultFace>> {
+    let rep = &faces[comp[0]];
+    let FaceCarrier::Plane {
+        origin,
+        normal,
+        u_axis,
+        v_axis,
+    } = rep.carrier
+    else {
+        return None;
+    };
+
+    // Collect directed half-edges and cancel opposite pairs within `comp`.
+    let mut directed: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut input_area = 0.0;
+    for &fi in comp {
+        input_area += faces[fi].area;
+        for lp in std::iter::once(&faces[fi].outer).chain(faces[fi].holes.iter()) {
+            let m = lp.len();
+            for k in 0..m {
+                let a = lp[k];
+                let b = lp[(k + 1) % m];
+                if !directed.remove(&(b, a)) {
+                    if !directed.insert((a, b)) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    if directed.is_empty() {
+        return None;
+    }
+
+    // Require simple manifold cycles (out-degree == 1 at every boundary vertex).
+    let mut next_map: HashMap<usize, usize> = HashMap::with_capacity(directed.len());
+    for &(a, b) in &directed {
+        if next_map.insert(a, b).is_some() {
+            return None;
+        }
+    }
+    let mut used: BTreeSet<usize> = BTreeSet::new();
+    let mut cycles: Vec<Vec<usize>> = Vec::new();
+    for &(start, _) in &directed {
+        if used.contains(&start) {
+            continue;
+        }
+        let mut cyc = Vec::new();
+        let mut cur = start;
+        loop {
+            if !used.insert(cur) {
+                break;
+            }
+            cyc.push(cur);
+            cur = *next_map.get(&cur)?;
+            if cur == start {
+                break;
+            }
+            if cyc.len() > directed.len() + 1 {
+                return None;
+            }
+        }
+        if cur != start || cyc.len() < 3 {
+            return None;
+        }
+        cycles.push(cyc);
+    }
+
+    // Project each cycle into the plane 2D basis and classify outer (+area) vs hole (-area).
+    let proj2 = |lp: &[usize]| -> Vec<[f64; 2]> {
+        lp.iter()
+            .map(|&vi| {
+                let rel = sub(pts[vi], origin);
+                [dot(rel, u_axis), dot(rel, v_axis)]
+            })
+            .collect()
+    };
+    let area2 = |poly: &[[f64; 2]]| -> f64 {
+        let m = poly.len();
+        let mut s = 0.0;
+        for i in 0..m {
+            let a = poly[i];
+            let b = poly[(i + 1) % m];
+            s += a[0] * b[1] - b[0] * a[1];
+        }
+        0.5 * s
+    };
+
+    let mut outers: Vec<(Vec<usize>, Vec<[f64; 2]>, f64)> = Vec::new();
+    let mut holes: Vec<(Vec<usize>, Vec<[f64; 2]>, f64)> = Vec::new();
+    for cyc in cycles {
+        let p2 = proj2(&cyc);
+        let a = area2(&p2);
+        if a > 1.0e-10 {
+            outers.push((cyc, p2, a));
+        } else if a < -1.0e-10 {
+            holes.push((cyc, p2, a));
+        } else {
+            return None;
+        }
+    }
+    if outers.is_empty() {
+        return None;
+    }
+
+    // Assign each hole to the smallest enclosing outer loop.
+    let mut assigned_holes: Vec<Vec<Vec<usize>>> = vec![Vec::new(); outers.len()];
+    let mut total_out_area = outers.iter().map(|(_, _, a)| *a).sum::<f64>();
+    for (h_cyc, h_p2, h_area) in holes {
+        total_out_area += h_area;
+        let test_pt = h_p2[0];
+        let host = outers
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, o_p2, _))| point_in_poly_2d(test_pt, o_p2))
+            .min_by(|(_, (_, _, a1)), (_, (_, _, a2))| a1.total_cmp(a2))
+            .map(|(idx, _)| idx)?;
+        assigned_holes[host].push(h_cyc);
+    }
+
+    if (total_out_area - input_area).abs() > 1.0e-4 * input_area.max(1.0) {
+        return None;
+    }
+
+    let carrier = FaceCarrier::Plane {
+        origin,
+        normal,
+        u_axis,
+        v_axis,
+    };
+    let mut out = Vec::with_capacity(outers.len());
+    for (idx, ((outer, _, _), hs)) in outers.into_iter().zip(assigned_holes).enumerate() {
+        let (area, centroid) = face_area_and_centroid(pts, &outer, &hs, &carrier);
+        let fid = if idx == 0 {
+            rep.id
+        } else {
+            hash_authored_face(rep.id.0, b"copl_split", idx as u64)
+        };
+        out.push(ResultFace {
+            id: fid,
+            group_id: fid,
+            carrier: carrier.clone(),
+            outer,
+            holes: hs,
+            provenance: rep.provenance,
+            area,
+            centroid,
+        });
+    }
+    Some(out)
+}
+
+fn point_in_poly_2d(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    let m = poly.len();
+    for i in 0..m {
+        let a = poly[i];
+        let b = poly[(i + 1) % m];
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x_int = a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+            if p[0] < x_int {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// Groups adjacent topological faces sharing the exact same smooth analytic surface
+/// (e.g. quarter-cylinder bands) under the lowest `FaceId` in each connected component.
+fn assign_smooth_face_groups(
+    faces: &[super::nary::LeafFace],
+    carriers: &[FaceCarrier],
+    face_ids: &[FaceId],
+    scale_ref: f64,
+) -> Vec<FaceId> {
+    let n = faces.len();
+    let mut half_edge_owner: HashMap<(usize, usize), usize> = HashMap::new();
+    for (fi, face) in faces.iter().enumerate() {
+        for lp in face.all_loops() {
+            let m = lp.len();
+            for k in 0..m {
+                half_edge_owner.insert((lp[k], lp[(k + 1) % m]), fi);
+            }
+        }
+    }
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(p: &mut [usize], mut x: usize) -> usize {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    }
+    for (&(a, b), &fi) in &half_edge_owner {
+        if a >= b {
+            continue;
+        }
+        let Some(&fj) = half_edge_owner.get(&(b, a)) else {
+            continue;
+        };
+        if fi == fj {
+            continue;
+        }
+        // Only merge curved smooth analytic surfaces (cylinders/spheres/tori/cones);
+        // keep distinct coplanar faces separate unless they are explicitly grouped.
+        let is_curved = matches!(
+            carriers[fi],
+            FaceCarrier::Cylinder { .. }
+                | FaceCarrier::Sphere { .. }
+                | FaceCarrier::Torus { .. }
+                | FaceCarrier::Cone { .. }
+        );
+        if is_curved && carriers[fi].same_smooth_surface(&carriers[fj], scale_ref) {
+            let ri = find(&mut parent, fi);
+            let rj = find(&mut parent, fj);
+            if ri != rj {
+                if face_ids[ri] < face_ids[rj] {
+                    parent[rj] = ri;
+                } else {
+                    parent[ri] = rj;
+                }
+            }
+        }
+    }
+    (0..n).map(|i| face_ids[find(&mut parent, i)]).collect()
+}
+
+/// Extracts logical edges from the manifold half-edge graph of `faces`.
+///
+/// - Internal smooth seam edges between patches of the same smooth group are
+///   marked `is_artificial = true`.
+/// - Contiguous chains separating the same logical face pair `(g_left, g_right)`
+///   along the same line or circle are merged into ONE logical edge, with
+///   disconnected surviving restrictions receiving distinct `restriction` ordinals.
+fn extract_logical_edges(
+    vertices: &[ResultVertex],
+    faces: &[ResultFace],
+    scale_ref: f64,
+) -> Vec<ResultEdge> {
+    let mut half_edges: HashMap<(usize, usize), usize> = HashMap::new();
+    for (fi, face) in faces.iter().enumerate() {
+        for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
+            let m = lp.len();
+            for k in 0..m {
+                half_edges.insert((lp[k], lp[(k + 1) % m]), fi);
+            }
+        }
+    }
+
+    let mut by_face_pair: BTreeMap<(FaceId, FaceId), Vec<EdgeSeg>> = BTreeMap::new();
+    let mut artificial_segs: Vec<EdgeSeg> = Vec::new();
+
+    for (&(u, v), &fi) in &half_edges {
+        if u >= v {
+            continue;
+        }
+        let Some(&fj) = half_edges.get(&(v, u)) else {
+            continue;
+        };
+        let gi = faces[fi].group_id;
+        let gj = faces[fj].group_id;
+        if gi == gj
+            || faces[fi]
+                .carrier
+                .same_smooth_surface(&faces[fj].carrier, scale_ref)
+        {
+            artificial_segs.push(EdgeSeg {
+                a: u,
+                b: v,
+                f_left: fi,
+                f_right: fj,
+            });
+            continue;
+        }
+        // Orient segment canonically so `face_group(f_left) < face_group(f_right)`.
+        let (seg, key) = if gi < gj {
+            (
+                EdgeSeg {
+                    a: u,
+                    b: v,
+                    f_left: fi,
+                    f_right: fj,
+                },
+                (gi, gj),
+            )
+        } else {
+            (
+                EdgeSeg {
+                    a: v,
+                    b: u,
+                    f_left: fj,
+                    f_right: fi,
+                },
+                (gj, gi),
+            )
+        };
+        by_face_pair.entry(key).or_default().push(seg);
+    }
+
+    let mut out: Vec<ResultEdge> = Vec::new();
+
+    for ((face_a, face_b), segs) in by_face_pair {
+        // Chain directed segments (a -> b) into maximal connected paths / closed cycles.
+        let chains = chain_directed_segments(&segs, vertices, faces, scale_ref);
+        // Sort disconnected chains deterministically by canonical start/center coordinates
+        // so `restriction` ordinals are completely deterministic.
+        let mut built: Vec<([i64; 3], ResultEdge)> = Vec::with_capacity(chains.len());
+        for chain_segs in chains {
+            let periodic = chain_segs.len() >= 3
+                && chain_segs.first().map(|s| s.a) == chain_segs.last().map(|s| s.b);
+            let mut chain_verts: Vec<usize> = Vec::with_capacity(chain_segs.len() + 1);
+            let mut seg_faces: Vec<(usize, usize)> = Vec::with_capacity(chain_segs.len());
+            for (idx, s) in chain_segs.iter().enumerate() {
+                if idx == 0 {
+                    chain_verts.push(s.a);
+                }
+                chain_verts.push(s.b);
+                seg_faces.push((s.f_left, s.f_right));
+            }
+            let rep_left = chain_segs[0].f_left;
+            let rep_right = chain_segs[0].f_right;
+            let carrier = classify_edge_carrier(
+                vertices,
+                &chain_verts,
+                periodic,
+                &faces[rep_left].carrier,
+                &faces[rep_right].carrier,
+                scale_ref,
+            );
+            let (convexity, dihedral) = compute_edge_convexity(
+                vertices,
+                &chain_verts,
+                &faces[rep_left].carrier,
+                &faces[rep_right].carrier,
+            );
+            let is_artificial = convexity == EdgeConvexity::Smooth
+                && matches!(carrier, EdgeCarrier::Line { .. })
+                && faces[rep_left]
+                    .carrier
+                    .same_smooth_surface(&faces[rep_right].carrier, scale_ref);
+            let c = carrier.center();
+            let sort_key = [
+                (c[0] * 1.0e6).round() as i64,
+                (c[1] * 1.0e6).round() as i64,
+                (c[2] * 1.0e6).round() as i64,
+            ];
+            let placeholder = ResultEdge {
+                id: EdgeId(0),
+                handle: EdgeHandle {
+                    face_a,
+                    face_b,
+                    restriction: 0,
+                    id: EdgeId(0),
+                },
+                face_left: rep_left,
+                face_right: rep_right,
+                face_group_left: face_a,
+                face_group_right: face_b,
+                chain: chain_verts,
+                segment_faces: seg_faces,
+                periodic,
+                carrier,
+                convexity,
+                dihedral,
+                is_artificial,
+            };
+            built.push((sort_key, placeholder));
+        }
+        built.sort_by_key(|(k, _)| *k);
+        for (ord, (_, mut edge)) in built.into_iter().enumerate() {
+            let restriction = ord as u32;
+            let eid = EdgeId(hash_edge(face_a, face_b, restriction));
+            edge.id = eid;
+            edge.handle = EdgeHandle {
+                face_a,
+                face_b,
+                restriction,
+                id: eid,
+            };
+            out.push(edge);
+        }
+    }
+
+    // Record artificial smooth-seam edges as non-selectable entries.
+    for (idx, seg) in artificial_segs.into_iter().enumerate() {
+        let pa = vertices[seg.a].point;
+        let pb = vertices[seg.b].point;
+        let ga = faces[seg.f_left].group_id;
+        let gb = faces[seg.f_right].group_id;
+        let eid = EdgeId(hash_edge(ga, gb, 0x8000_0000 | (idx as u32)));
+        out.push(ResultEdge {
+            id: eid,
+            handle: EdgeHandle {
+                face_a: ga.min(gb),
+                face_b: ga.max(gb),
+                restriction: 0x8000_0000 | (idx as u32),
+                id: eid,
+            },
+            face_left: seg.f_left,
+            face_right: seg.f_right,
+            face_group_left: ga,
+            face_group_right: gb,
+            chain: vec![seg.a, seg.b],
+            segment_faces: vec![(seg.f_left, seg.f_right)],
+            periodic: false,
+            carrier: EdgeCarrier::Line { a: pa, b: pb },
+            convexity: EdgeConvexity::Smooth,
+            dihedral: std::f64::consts::PI,
+            is_artificial: true,
+        });
+    }
+
+    out
+}
+
+/// Chains directed segments sharing `(face_a, face_b)` into maximal smooth runs
+/// (splitting at corners where two non-collinear lines meet at a vertex, e.g.
+/// if two faces touch at a corner).
+fn chain_directed_segments<S: Copy>(
+    segs: &[S],
+    vertices: &[ResultVertex],
+    faces: &[ResultFace],
+    scale_ref: f64,
+) -> Vec<Vec<S>>
+where
+    S: SegLike,
+{
+    if segs.is_empty() {
+        return Vec::new();
+    }
+    let mut out_adj: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut in_deg: HashMap<usize, usize> = HashMap::new();
+    for (i, s) in segs.iter().enumerate() {
+        out_adj.entry(s.start()).or_default().push(i);
+        *in_deg.entry(s.end()).or_insert(0) += 1;
+    }
+
+    let mut used = vec![false; segs.len()];
+    let mut chains: Vec<Vec<S>> = Vec::new();
+
+    // Helper: decide whether two consecutive segments `prev -> next` belong to the
+    // same smooth curve (always true for plane-cylinder circular rims; collinearity
+    // checked for plane-plane edges).
+    let can_continue = |prev: S, next: S| -> bool {
+        let fl = &faces[prev.f_left()].carrier;
+        let fr = &faces[prev.f_right()].carrier;
+        if matches!(
+            (fl, fr),
+            (FaceCarrier::Plane { .. }, FaceCarrier::Plane { .. })
+        ) {
+            let p0 = vertices[prev.start()].point;
+            let p1 = vertices[prev.end()].point;
+            let p2 = vertices[next.end()].point;
+            let Some(d1) = normalize(sub(p1, p0)) else {
+                return true;
+            };
+            let Some(d2) = normalize(sub(p2, p1)) else {
+                return true;
+            };
+            let _ = scale_ref;
+            dot(d1, d2) > 1.0 - 1.0e-5
+        } else {
+            true
+        }
+    };
+
+    // Pass 1: start from open-chain starts (in_deg == 0 or non-smooth corner).
+    for i in 0..segs.len() {
+        if used[i] {
+            continue;
+        }
+        let deg_in = in_deg.get(&segs[i].start()).copied().unwrap_or(0);
+        if deg_in > 0 {
+            continue;
+        }
+        let mut chain = Vec::new();
+        let mut cur = i;
+        loop {
+            used[cur] = true;
+            chain.push(segs[cur]);
+            let end_v = segs[cur].end();
+            let next_opt = out_adj.get(&end_v).and_then(|list| {
+                list.iter()
+                    .copied()
+                    .find(|&ni| !used[ni] && can_continue(segs[cur], segs[ni]))
+            });
+            match next_opt {
+                Some(ni) => cur = ni,
+                None => break,
+            }
+        }
+        chains.push(chain);
+    }
+
+    // Pass 2: remaining segments form closed cycles (or split corners).
+    for i in 0..segs.len() {
+        if used[i] {
+            continue;
+        }
+        let mut chain = Vec::new();
+        let mut cur = i;
+        loop {
+            used[cur] = true;
+            chain.push(segs[cur]);
+            let end_v = segs[cur].end();
+            let next_opt = out_adj.get(&end_v).and_then(|list| {
+                list.iter()
+                    .copied()
+                    .find(|&ni| !used[ni] && can_continue(segs[cur], segs[ni]))
+            });
+            match next_opt {
+                Some(ni) => cur = ni,
+                None => break,
+            }
+        }
+        chains.push(chain);
+    }
+
+    chains
+}
+
+trait SegLike {
+    fn start(&self) -> usize;
+    fn end(&self) -> usize;
+    fn f_left(&self) -> usize;
+    fn f_right(&self) -> usize;
+}
+
+// Implement SegLike for the local Seg struct via a small module-level helper struct.
+#[derive(Clone, Copy)]
+struct EdgeSeg {
+    a: usize,
+    b: usize,
+    f_left: usize,
+    f_right: usize,
+}
+
+impl SegLike for EdgeSeg {
+    fn start(&self) -> usize {
+        self.a
+    }
+    fn end(&self) -> usize {
+        self.b
+    }
+    fn f_left(&self) -> usize {
+        self.f_left
+    }
+    fn f_right(&self) -> usize {
+        self.f_right
+    }
+}
+
+/// Classifies the exact geometric carrier of a logical edge chain.
+fn classify_edge_carrier(
+    vertices: &[ResultVertex],
+    chain: &[usize],
+    periodic: bool,
+    f_left: &FaceCarrier,
+    f_right: &FaceCarrier,
+    scale_ref: f64,
+) -> EdgeCarrier {
+    let pts: Vec<[f64; 3]> = chain.iter().map(|&v| vertices[v].point).collect();
+    let tol = 1.0e-5 * scale_ref.max(1.0);
+
+    // 1. Plane x Cylinder (or Plane x Cone / Torus) with plane perpendicular to axis -> exact Circle!
+    let plane_cyl = match (f_left, f_right) {
+        (
+            FaceCarrier::Plane {
+                origin: po,
+                normal: pn,
+                ..
+            },
+            FaceCarrier::Cylinder {
+                origin: co,
+                axis: ca,
+                radius,
+                ..
+            },
+        )
+        | (
+            FaceCarrier::Cylinder {
+                origin: co,
+                axis: ca,
+                radius,
+                ..
+            },
+            FaceCarrier::Plane {
+                origin: po,
+                normal: pn,
+                ..
+            },
+        ) => Some((*po, *pn, *co, *ca, *radius)),
+        _ => None,
+    };
+    if let Some((po, pn, co, ca, radius)) = plane_cyl {
+        if dot(pn, ca).abs() >= 1.0 - 1.0e-6 {
+            // Intersect cylinder axis with plane to get exact circle center.
+            let t = dot(sub(po, co), pn) / dot(ca, pn);
+            let center = add(co, scale(ca, t));
+            // Verify all chain points lie on that circle.
+            let on_circle = pts.iter().all(|&p| {
+                let d_plane = dot(sub(p, po), pn).abs();
+                let d_rad = (norm(sub(p, center)) - radius).abs();
+                d_plane <= tol * 10.0 && d_rad <= tol * 10.0
+            });
+            if on_circle && pts.len() >= 2 {
+                // Orient axis along the chain's traversal around center.
+                let mut axis = ca;
+                if pts.len() >= 3 {
+                    let r0 = sub(pts[0], center);
+                    let r1 = sub(pts[1], center);
+                    if dot(cross(r0, r1), axis) < 0.0 {
+                        axis = neg(axis);
+                    }
+                }
+                return EdgeCarrier::Circle {
+                    center,
+                    axis,
+                    radius,
+                    start: pts[0],
+                    end: *pts.last().unwrap_or(&pts[0]),
+                    periodic,
+                };
+            }
+        }
+    }
+
+    // 2. Check if all points are collinear -> exact Line!
+    if !periodic && pts.len() >= 2 {
+        let a = pts[0];
+        let b = *pts.last().unwrap_or(&a);
+        if let Some(dir) = normalize(sub(b, a)) {
+            let collinear = pts.iter().all(|&p| {
+                let rel = sub(p, a);
+                let perp = sub(rel, scale(dir, dot(rel, dir)));
+                norm(perp) <= tol
+            });
+            if collinear {
+                return EdgeCarrier::Line { a, b };
+            }
+        }
+    }
+
+    // 3. Fallback: try exact circle fit over 3 spread points on the chain.
+    if pts.len() >= 4 {
+        let m = if periodic { pts.len() - 1 } else { pts.len() };
+        let p0 = pts[0];
+        let p1 = pts[m / 3];
+        let p2 = pts[(2 * m) / 3];
+        if let Some((center, mut axis, radius)) = circumcircle_3d(p0, p1, p2) {
+            let on_circle = pts.iter().all(|&p| {
+                let rel = sub(p, center);
+                let d_plane = dot(rel, axis).abs();
+                let d_rad = (norm(sub(rel, scale(axis, dot(rel, axis)))) - radius).abs();
+                d_plane <= tol * 10.0 && d_rad <= tol * 10.0
+            });
+            if on_circle {
+                let r0 = sub(pts[0], center);
+                let r1 = sub(pts[1], center);
+                if dot(cross(r0, r1), axis) < 0.0 {
+                    axis = neg(axis);
+                }
+                return EdgeCarrier::Circle {
+                    center,
+                    axis,
+                    radius,
+                    start: pts[0],
+                    end: *pts.last().unwrap_or(&pts[0]),
+                    periodic,
+                };
+            }
+        }
+    }
+
+    EdgeCarrier::Polyline { points: pts }
+}
+
+/// Computes local edge convexity and interior dihedral angle from the two incident
+/// faces' outward normals along the directed edge `chain[0] -> chain[1]`.
+///
+/// Convention: `f_left` traverses `a -> b` (CCW around its outward normal `n_left`),
+/// so the vector pointing INTO `f_left` is `in_left = n_left x t`.
+/// `f_right` traverses `b -> a` (CCW around `n_right`), so `in_right = t x n_right`.
+/// Then `dot(n_left, in_right) < 0` => convex (material turns away from `n_left`),
+/// `dot(n_left, in_right) > 0` => concave (material turns into `n_left`).
+fn compute_edge_convexity(
+    vertices: &[ResultVertex],
+    chain: &[usize],
+    f_left: &FaceCarrier,
+    f_right: &FaceCarrier,
+) -> (EdgeConvexity, f64) {
+    if chain.len() < 2 {
+        return (EdgeConvexity::Unknown, std::f64::consts::PI);
+    }
+    let pa = vertices[chain[0]].point;
+    let pb = vertices[chain[1]].point;
+    let mid = scale(add(pa, pb), 0.5);
+    let Some(t) = normalize(sub(pb, pa)) else {
+        return (EdgeConvexity::Unknown, std::f64::consts::PI);
+    };
+    let (Some(n_left), Some(n_right)) = (
+        f_left.outward_normal_at(mid),
+        f_right.outward_normal_at(mid),
+    ) else {
+        return (EdgeConvexity::Unknown, std::f64::consts::PI);
+    };
+    let cos_turn = dot(n_left, n_right).clamp(-1.0, 1.0);
+    let turn = cos_turn.acos(); // exterior turn angle in [0, pi]
+    if turn < 1.0e-5 {
+        return (EdgeConvexity::Smooth, std::f64::consts::PI);
+    }
+    let in_right = cross(t, n_right);
+    let sign = dot(n_left, in_right);
+    if sign < -1.0e-7 {
+        // Convex: interior dihedral angle = pi - turn < pi.
+        (EdgeConvexity::Convex, std::f64::consts::PI - turn)
+    } else if sign > 1.0e-7 {
+        // Concave: interior dihedral angle = pi + turn > pi.
+        (EdgeConvexity::Concave, std::f64::consts::PI + turn)
+    } else {
+        (EdgeConvexity::Smooth, std::f64::consts::PI)
+    }
+}
+
+fn face_area_and_centroid(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    holes: &[Vec<usize>],
+    carrier: &FaceCarrier,
+) -> (f64, [f64; 3]) {
+    if let Some(net) = carrier.rational_net() {
+        if holes.is_empty() && net.loop_uv().len() == outer.len() {
+            let (_, area) = integrate_rational_net_face(net);
+            let centroid = net
+                .eval_uv([0.5, 0.5])
+                .unwrap_or_else(|| loop_centroid(vertices, outer));
+            return (area, centroid);
+        }
+    }
+    let outer_n = loop_newell(vertices, outer);
+    let n_hat = normalize(outer_n).unwrap_or([0.0, 0.0, 1.0]);
+    let mut area = 0.5 * dot(outer_n, n_hat);
+    for h in holes {
+        area += 0.5 * dot(loop_newell(vertices, h), n_hat);
+    }
+    (area.abs(), loop_centroid(vertices, outer))
+}
+
+fn loop_centroid(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
+    if lp.is_empty() {
+        return [0.0; 3];
+    }
+    let s = lp.iter().fold([0.0; 3], |acc, &vi| add(acc, vertices[vi]));
+    scale(s, 1.0 / lp.len() as f64)
+}
+
+fn loop_newell(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
+    let mut n = [0.0; 3];
+    let m = lp.len();
+    for i in 0..m {
+        let a = vertices[lp[i]];
+        let b = vertices[lp[(i + 1) % m]];
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    n
+}
+
+pub(crate) fn plane_basis(normal: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let helper = if normal[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let u = normalize(cross(normal, helper)).unwrap_or([1.0, 0.0, 0.0]);
+    let v = cross(normal, u);
+    (u, v)
+}
+
+fn circumcircle_3d(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<([f64; 3], [f64; 3], f64)> {
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let cr = cross(ab, ac);
+    let cr2 = dot(cr, cr);
+    if cr2 < 1.0e-22 {
+        return None;
+    }
+    let ab2 = dot(ab, ab);
+    let ac2 = dot(ac, ac);
+    let num = add(scale(cross(cr, ab), ac2), scale(cross(ac, cr), ab2));
+    let offset = scale(num, 1.0 / (2.0 * cr2));
+    let center = add(a, offset);
+    let axis = normalize(cr)?;
+    let radius = norm(offset);
+    Some((center, axis, radius))
+}
+
+fn closest_points_on_lines(
+    p0: [f64; 3],
+    d0: [f64; 3],
+    p1: [f64; 3],
+    d1: [f64; 3],
+) -> Option<([f64; 3], [f64; 3])> {
+    let w0 = sub(p0, p1);
+    let a = dot(d0, d0);
+    let b = dot(d0, d1);
+    let c = dot(d1, d1);
+    let d = dot(d0, w0);
+    let e = dot(d1, w0);
+    let denom = a * c - b * b;
+    if denom.abs() < 1.0e-18 {
+        return None;
+    }
+    let s = (b * e - c * d) / denom;
+    let t = (a * e - b * d) / denom;
+    Some((add(p0, scale(d0, s)), add(p1, scale(d1, t))))
+}
+
+fn fnv1a_step(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn hash_vertex(rev: u64, ord: u64, p: [f64; 3]) -> u64 {
+    let mut h = fnv1a_step(FNV_OFFSET, b"rvtx");
+    h = fnv1a_step(h, &rev.to_le_bytes());
+    h = fnv1a_step(h, &ord.to_le_bytes());
+    for c in p {
+        h = fnv1a_step(h, &((c * 1.0e6).round() as i64).to_le_bytes());
+    }
+    h
+}
+
+fn hash_face_provenance(leaf_witness: u64, src_face: u32, ord: u32) -> u64 {
+    let mut h = fnv1a_step(FNV_OFFSET, b"rfac");
+    h = fnv1a_step(h, &leaf_witness.to_le_bytes());
+    h = fnv1a_step(h, &src_face.to_le_bytes());
+    h = fnv1a_step(h, &ord.to_le_bytes());
+    h
+}
+
+fn hash_face_geometry(slot: u64, verts: &[[f64; 3]], lp: &[usize]) -> u64 {
+    let mut h = fnv1a_step(FNV_OFFSET, b"rfag");
+    h = fnv1a_step(h, &slot.to_le_bytes());
+    for &vi in lp {
+        for c in verts[vi] {
+            h = fnv1a_step(h, &((c * 1.0e6).round() as i64).to_le_bytes());
+        }
+    }
+    h
+}
+
+pub(crate) fn hash_edge(face_a: FaceId, face_b: FaceId, restriction: u32) -> u64 {
+    let mut h = fnv1a_step(FNV_OFFSET, b"redg");
+    h = fnv1a_step(h, &face_a.0.to_le_bytes());
+    h = fnv1a_step(h, &face_b.0.to_le_bytes());
+    h = fnv1a_step(h, &restriction.to_le_bytes());
+    h
+}
+
+pub(crate) fn hash_authored_face(parent_rev: u64, tag: &[u8], key: u64) -> FaceId {
+    let mut h = fnv1a_step(FNV_OFFSET, b"rwfc");
+    h = fnv1a_step(h, &parent_rev.to_le_bytes());
+    h = fnv1a_step(h, tag);
+    h = fnv1a_step(h, &key.to_le_bytes());
+    FaceId(h)
+}
+
+fn compute_revision_hash(step: u64, faces: &[ResultFace], edges: &[ResultEdge]) -> u64 {
+    let mut h = fnv1a_step(FNV_OFFSET, b"rtbl");
+    h = fnv1a_step(h, &step.to_le_bytes());
+    h = fnv1a_step(h, &(faces.len() as u64).to_le_bytes());
+    for f in faces {
+        h = fnv1a_step(h, &f.id.0.to_le_bytes());
+    }
+    h = fnv1a_step(h, &(edges.len() as u64).to_le_bytes());
+    for e in edges {
+        h = fnv1a_step(h, &e.id.0.to_le_bytes());
+    }
+    h
+}
+
+pub(crate) fn table_refusal(detail: &str) -> Cause {
+    Cause::Local {
+        backing: Backing::Disproven,
+        kind: RefusalKind::AssemblyNonManifold,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            residual: Some(detail.to_string()),
+            ..Evidence::default()
+        },
+        partial: None,
+    }
+}
+
+#[inline]
+pub(crate) fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+#[inline]
+pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+#[inline]
+pub(crate) fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+#[inline]
+pub(crate) fn neg(a: [f64; 3]) -> [f64; 3] {
+    [-a[0], -a[1], -a[2]]
+}
+
+#[inline]
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[inline]
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+#[inline]
+pub(crate) fn norm(a: [f64; 3]) -> f64 {
+    dot(a, a).sqrt()
+}
+
+#[inline]
+pub(crate) fn dist2(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let d = sub(a, b);
+    dot(d, d)
+}
+
+#[inline]
+pub(crate) fn normalize(a: [f64; 3]) -> Option<[f64; 3]> {
+    let l = norm(a);
+    (l > 1.0e-15 && l.is_finite()).then_some(scale(a, 1.0 / l))
+}
+
+#[inline]
+fn det3(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+    a[0] * (b[1] * c[2] - b[2] * c[1])
+        + a[1] * (b[2] * c[0] - b[0] * c[2])
+        + a[2] * (b[0] * c[1] - b[1] * c[0])
+}

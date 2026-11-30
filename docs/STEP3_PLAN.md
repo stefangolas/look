@@ -1,9 +1,7 @@
 # Step 3 plan: selection and analytic boundary rewriting
 
-**Status:** P0 constructs the plane–cylinder tangent fixtures, 2026-11-29.
-The contact rules are on by default since 2026-11-30;
-`LOOK_NO_RULED_TANGENCY=1` turns them off. On the 69-row release guard,
-outcomes and timing are the same with the rules on or off.
+**Status:** Step 3 selection & analytic boundary rewriting landed on `session/cover-domain` (2026-11-30): P0c (`ResultTable`), P0d (`bd_realize_facts` + `bd_realize_glb`), P0e (`TreeNode::BlendRewrite` / `Recipe::BlendRewrite` re-entering Booleans), P1 (`bd_realize_edges`/`faces` + `door.py` selectors), P2–P5 (`blend_rewrite.rs`: planar convex/concave arbitrary-dihedral fillets & chamfers, all 4 perpendicular plane–cylinder rim cases, deg-1/2/3 joint vertices, §7 admissibility), verified 11/11 in `step3_selection_and_rewrite.rs` + 4/4 `sweep_row` pins. Deferred follow-ons (curved-support rolling-ball migration, curved 2-D offsets, guide-rail lofts, curved tangencies, general shelling) are specified in `docs/CONSTRUCTIVE_FEATURES_BUILD_SPEC.md`.
+Contact rules remain on by default since 2026-11-30 (`LOOK_NO_RULED_TANGENCY=1` turns them off).
 Revision 4 adds §14 (what f14d changed: tangent contact first in P0) and what is already built (§14.2). Revision 3 adds the reuse audit (§13). Revision 2: the owner's
 notes (2026-11-29) replace revision 1; §12 lists what was added to them and
 what they corrected. Governing model: `SHARED_IDENTITY_MODEL.md`; authority

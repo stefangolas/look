@@ -147,12 +147,13 @@ fn merkle_hash(node: &TreeNode, memo: &mut HashMap<usize, [u8; 32]>) -> [u8; 32]
         return h;
     }
     let hash = match node {
-        TreeNode::Part { .. } | TreeNode::Fillet { .. } | TreeNode::SkipMarker { .. } => {
-            match serde_json::to_vec(node) {
-                Ok(bytes) => *blake3::hash(&bytes).as_bytes(),
-                Err(_) => [0u8; 32],
-            }
-        }
+        TreeNode::Part { .. }
+        | TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
+        | TreeNode::SkipMarker { .. } => match serde_json::to_vec(node) {
+            Ok(bytes) => *blake3::hash(&bytes).as_bytes(),
+            Err(_) => [0u8; 32],
+        },
         TreeNode::Group { group, .. } => {
             let mut hasher = blake3::Hasher::new();
             hasher.update(b"group");
@@ -204,7 +205,7 @@ fn analyze(
                 has_cut_or_inter: false,
             }
         }
-        TreeNode::Fillet { .. } | TreeNode::SkipMarker { .. } => {
+        TreeNode::Fillet { .. } | TreeNode::BlendRewrite { .. } | TreeNode::SkipMarker { .. } => {
             let _ = merkle_hash(node, hashes);
             NodeStats {
                 leaf_count: 1,
@@ -351,7 +352,10 @@ fn select_targets(
                 targets,
             );
         }
-        TreeNode::Part { .. } | TreeNode::Fillet { .. } | TreeNode::SkipMarker { .. } => {}
+        TreeNode::Part { .. }
+        | TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
+        | TreeNode::SkipMarker { .. } => {}
     }
 }
 
@@ -536,6 +540,7 @@ fn collect_tree_substituted(
         }
         TreeNode::Part { .. }
         | TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
         | TreeNode::Group { .. }
         | TreeNode::SkipMarker { .. } => {
             let csg = csg::normalize_tree(tree)

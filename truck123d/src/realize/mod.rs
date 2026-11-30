@@ -20,8 +20,13 @@
 
 pub mod leaf;
 mod materialize;
+pub mod query;
 mod solid_set;
 
+pub use query::{
+    EdgeHandleRow, EdgeQueryRow, FaceQueryRow, RealizedFacts, realized_member_facts,
+    realized_to_glb_mesh, solid_set_edges, solid_set_faces, solid_set_facts, write_solid_set_glb,
+};
 pub use solid_set::{SolidMember, SolidSet};
 
 use std::collections::{HashMap, HashSet};
@@ -533,6 +538,34 @@ pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {
 }
 
 fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
+    // Step 3 §4 & §10: a top-level local analytic boundary rewrite operates
+    // directly on the base's persistent `ResultTable` without invoking a
+    // general boolean to rediscover authored contacts.
+    if let Csg::Leaf {
+        recipe:
+            crate::csg::Recipe::BlendRewrite {
+                base,
+                kind,
+                handles,
+            },
+        place,
+        ..
+    } = csg
+    {
+        if leaf::is_identity_placement(place) {
+            let realized = stage(Stage::R6, node, || {
+                let table = eval_blend_rewrite(base, *kind, handles)?;
+                Ok(Realized::from_result_table(table))
+            })?;
+            let _facts = stage(Stage::R7, node, || {
+                observe::facts::facts_of_realized(&realized)
+            })?;
+            let _mesh = stage(Stage::R8, node, || {
+                observe::mesh::tessellate_realized(&realized)
+            })?;
+            return Ok(realized);
+        }
+    }
     if let Some((mat_leaves, mat_f, count)) = materialize::collect_for_member(node) {
         match realize_with_roi(&mat_leaves, &mat_f, node) {
             Ok(realized) => return Ok(realized),
@@ -676,6 +709,64 @@ pub(crate) fn stage_refusal_not_built(node: &NodeId, link: &'static str) -> Refu
         Err(refusal) => refusal,
         Ok(()) => unreachable!("Err always produces Refusal"),
     }
+}
+
+/// Evaluates one Step 3 analytic boundary rewrite by realizing `base` once
+/// (cached by `NodeId`), resolving `handles` against its persistent
+/// `ResultTable`, and publishing the rewritten revision atomically.
+pub(crate) fn eval_blend_rewrite(
+    base: &TreeNode,
+    kind: crate::csg::BlendRewriteKind,
+    handles: &[crate::bd_bridge::BlendHandleRow],
+) -> Result<truck_shapeops::boolean::result_table::ResultTable, Cause> {
+    let base_set = realize_tree(base).map_err(|refusal| Cause::Local {
+        backing: refusal.backing(),
+        kind: refusal.kind(),
+        leaves: Vec::new(),
+        evidence: refusal.evidence().clone(),
+        partial: None,
+    })?;
+    if base_set.members().len() != 1 {
+        return Err(Cause::Local {
+            backing: Backing::Disproven,
+            kind: RefusalKind::AssemblyNonManifold,
+            leaves: Vec::new(),
+            evidence: Evidence {
+                residual: Some(
+                    "analytic blend rewrite requires a single-solid realized base".to_string(),
+                ),
+                ..Evidence::default()
+            },
+            partial: None,
+        });
+    }
+    let table = base_set.members()[0]
+        .realized()
+        .result_table()
+        .ok_or_else(|| Cause::Local {
+            backing: Backing::Disproven,
+            kind: RefusalKind::AssemblyNonManifold,
+            leaves: Vec::new(),
+            evidence: Evidence {
+                residual: Some("realized base carries no ResultTable".to_string()),
+                ..Evidence::default()
+            },
+            partial: None,
+        })?;
+    let blend_kind = match kind {
+        crate::csg::BlendRewriteKind::Fillet { radius } => {
+            truck_shapeops::boolean::blend_rewrite::BlendKind::Fillet { radius }
+        }
+        crate::csg::BlendRewriteKind::Chamfer { distance } => {
+            truck_shapeops::boolean::blend_rewrite::BlendKind::Chamfer { distance }
+        }
+    };
+    let resolved_handles: Vec<truck_shapeops::boolean::result_table::EdgeHandle> = handles
+        .iter()
+        .copied()
+        .map(query::row_to_edge_handle)
+        .collect();
+    truck_shapeops::boolean::blend_rewrite::rewrite_blend(table, &resolved_handles, blend_kind)
 }
 
 /// R2-R8 of one node over its collected leaves and function.
@@ -1195,6 +1286,9 @@ fn collect_sample_origins(tree: &TreeNode, out: &mut Vec<[f64; 3]>) {
             collect_sample_origins(&boolean.b, out);
         }
         TreeNode::Fillet { fillet } => collect_sample_origins(&fillet.base, out),
+        TreeNode::BlendRewrite { blend_rewrite } => {
+            collect_sample_origins(&blend_rewrite.base, out)
+        }
         TreeNode::Group { group, .. } => {
             for child in group {
                 collect_sample_origins(child, out);

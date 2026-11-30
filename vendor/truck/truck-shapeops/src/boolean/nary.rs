@@ -353,7 +353,7 @@ impl RationalNet {
     }
 
     /// Rational de Boor evaluation at `uv` (the net's own clamped knots).
-    fn eval_uv(&self, uv: [f64; 2]) -> Option<[f64; 3]> {
+    pub fn eval_uv(&self, uv: [f64; 2]) -> Option<[f64; 3]> {
         let cu = control_count(&self.knots_u, self.degree_u)?;
         let cv = control_count(&self.knots_v, self.degree_v)?;
         let bu = bspline_basis(&self.knots_u, self.degree_u, cu, uv[0]);
@@ -370,6 +370,49 @@ impl RationalNet {
             }
         }
         (w.abs() > 0.0 && w.is_finite()).then(|| [x[0] / w, x[1] / w, x[2] / w])
+    }
+
+    /// Evaluates `(S(u,v), dS/du, dS/dv)` at `uv` via exact rational quotient rule.
+    pub fn eval_jet_uv(&self, uv: [f64; 2]) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+        let cu = control_count(&self.knots_u, self.degree_u)?;
+        let cv = control_count(&self.knots_v, self.degree_v)?;
+        let (bu, dbu) = bspline_basis_and_deriv(&self.knots_u, self.degree_u, cu, uv[0]);
+        let (bv, dbv) = bspline_basis_and_deriv(&self.knots_v, self.degree_v, cv, uv[1]);
+        let (mut x, mut xu, mut xv) = ([0.0_f64; 3], [0.0_f64; 3], [0.0_f64; 3]);
+        let (mut w, mut wu, mut wv) = (0.0_f64, 0.0_f64, 0.0_f64);
+        for j in 0..cv {
+            for i in 0..cu {
+                let wt = self.weights[i + cu * j];
+                let p = self.points[i + cu * j];
+                let b = bu[i] * bv[j] * wt;
+                let b_u = dbu[i] * bv[j] * wt;
+                let b_v = bu[i] * dbv[j] * wt;
+                for k in 0..3 {
+                    x[k] += b * p[k];
+                    xu[k] += b_u * p[k];
+                    xv[k] += b_v * p[k];
+                }
+                w += b;
+                wu += b_u;
+                wv += b_v;
+            }
+        }
+        if !(w.abs() > 0.0 && w.is_finite()) {
+            return None;
+        }
+        let inv = 1.0 / w;
+        let pt = [x[0] * inv, x[1] * inv, x[2] * inv];
+        let du = [
+            (xu[0] - wu * pt[0]) * inv,
+            (xu[1] - wu * pt[1]) * inv,
+            (xu[2] - wu * pt[2]) * inv,
+        ];
+        let dv = [
+            (xv[0] - wv * pt[0]) * inv,
+            (xv[1] - wv * pt[1]) * inv,
+            (xv[2] - wv * pt[2]) * inv,
+        ];
+        Some((pt, du, dv))
     }
 
     /// The patch degrees `(u, v)`.
@@ -475,6 +518,56 @@ fn bspline_basis(knots: &[f64], p: usize, count: usize, t: f64) -> Vec<f64> {
         out[span - p + r] = value;
     }
     out
+}
+
+/// Clamped B-spline basis values and first derivatives of degree `p` at `t`.
+fn bspline_basis_and_deriv(knots: &[f64], p: usize, count: usize, t: f64) -> (Vec<f64>, Vec<f64>) {
+    let val = bspline_basis(knots, p, count, t);
+    let mut deriv = vec![0.0; count];
+    if p == 0 {
+        return (val, deriv);
+    }
+    let mut prev = vec![0.0; count + 1];
+    let tc = t.clamp(knots[p], knots[count]);
+    let mut span = p;
+    while span + 1 < count && knots[span + 1] <= tc {
+        span += 1;
+    }
+    let mut n_prev = vec![0.0; p];
+    n_prev[0] = 1.0;
+    let mut left = vec![0.0; p];
+    let mut right = vec![0.0; p];
+    for j in 1..p {
+        left[j] = tc - knots[span + 1 - j];
+        right[j] = knots[span + j] - tc;
+        let mut saved = 0.0;
+        for r in 0..j {
+            let denom = right[r + 1] + left[j - r];
+            let temp = if denom != 0.0 { n_prev[r] / denom } else { 0.0 };
+            n_prev[r] = saved + right[r + 1] * temp;
+            saved = left[j - r] * temp;
+        }
+        n_prev[j] = saved;
+    }
+    for (r, v) in n_prev.into_iter().enumerate() {
+        let idx = span + 1 - p + r;
+        if idx < prev.len() {
+            prev[idx] = v;
+        }
+    }
+    let pf = p as f64;
+    for i in 0..count {
+        let d1 = knots[i + p] - knots[i];
+        let term1 = if d1.abs() > 0.0 { prev[i] / d1 } else { 0.0 };
+        let d2 = knots[i + p + 1] - knots[i + 1];
+        let term2 = if d2.abs() > 0.0 {
+            prev[i + 1] / d2
+        } else {
+            0.0
+        };
+        deriv[i] = pf * (term1 - term2);
+    }
+    (val, deriv)
 }
 
 fn control_count(knots: &[f64], degree: usize) -> Option<usize> {
@@ -4003,6 +4096,9 @@ pub struct Realized {
     /// The read-only R3-R6 survey attached on the composed production path
     /// (G-3). `None` for the identity-only seam and direct stage tests.
     survey: Option<super::nassemble::RealizeSurvey>,
+    /// Step 3 P0c: persistent result-level identity table with exact carriers,
+    /// logical faces/edges, revision stamp, and transactional replacement.
+    result_table: Option<super::result_table::ResultTable>,
 }
 
 impl Realized {
@@ -4020,6 +4116,31 @@ impl Realized {
             assembled: Some(assembled),
             provenance,
             survey: None,
+            result_table: None,
+        }
+    }
+
+    /// Constructs a [`Realized`] directly from a published [`super::result_table::ResultTable`]
+    /// revision (used by Step 3 analytic boundary rewrites).
+    #[doc(hidden)]
+    pub fn from_result_table(table: super::result_table::ResultTable) -> Self {
+        let witness = table.revision();
+        let assembled = table.boundary().clone();
+        let provenance = table
+            .faces()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                f.provenance
+                    .map(|p| FaceProvenance::new(i as u32, p.source_leaf(), p.source_face()))
+            })
+            .collect();
+        Self {
+            witness,
+            assembled: Some(assembled),
+            provenance,
+            survey: None,
+            result_table: Some(table),
         }
     }
 
@@ -4033,6 +4154,7 @@ impl Realized {
             assembled: None,
             provenance: Vec::new(),
             survey: None,
+            result_table: None,
         }
     }
 
@@ -4041,6 +4163,18 @@ impl Realized {
     pub fn with_survey(mut self, survey: super::nassemble::RealizeSurvey) -> Self {
         self.survey = Some(survey);
         self
+    }
+
+    /// Attach the persistent result-level identity table (Step 3 P0c).
+    #[doc(hidden)]
+    pub fn with_result_table(mut self, table: super::result_table::ResultTable) -> Self {
+        self.result_table = Some(table);
+        self
+    }
+
+    /// The persistent result-level identity table, when attached.
+    pub fn result_table(&self) -> Option<&super::result_table::ResultTable> {
+        self.result_table.as_ref()
     }
 
     /// The R3-R6 survey, when the composed production entry attached one.

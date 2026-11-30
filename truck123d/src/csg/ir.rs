@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use truck_shapeops::boolean::boolfn::BoolFn;
 
-use crate::bd_bridge::SolidSpec;
+use crate::bd_bridge::{BlendHandleRow, SolidSpec, TreeNode};
 
 pub use super::id::NodeId;
 
@@ -91,8 +91,24 @@ pub struct AuthoredEdgeRef {
     pub edge: u32,
 }
 
-/// A leaf recipe (spec §3): a primitive [`SolidSpec`] recipe, or a fillet of a
-/// recursive base recipe (N3). This is "the `SolidSpec` variants + `Filleted`".
+/// Kind of Step 3 analytic boundary rewrite.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum BlendRewriteKind {
+    /// Constant-radius rolling-ball fillet.
+    Fillet {
+        /// Fillet radius.
+        radius: f64,
+    },
+    /// Equal-setback linear chamfer.
+    Chamfer {
+        /// Setback distance.
+        distance: f64,
+    },
+}
+
+/// A leaf recipe (spec §3): a primitive [`SolidSpec`] recipe, a legacy fillet
+/// of a recursive base recipe (N3), or a Step 3 analytic boundary rewrite over
+/// any base subtree.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Recipe {
     /// A primitive recipe, verbatim from the recorded tree's `SolidSpec`.
@@ -107,6 +123,15 @@ pub enum Recipe {
         edges: Vec<AuthoredEdgeRef>,
         /// The blend radius.
         r: f64,
+    },
+    /// Step 3 analytic boundary rewrite over an arbitrary realized base tree.
+    BlendRewrite {
+        /// Base construction tree (primitive, boolean, loft, revolve, or rewrite).
+        base: Box<TreeNode>,
+        /// Blend kind and size.
+        kind: BlendRewriteKind,
+        /// Manifest-backed replayable edge handles.
+        handles: Vec<BlendHandleRow>,
     },
 }
 

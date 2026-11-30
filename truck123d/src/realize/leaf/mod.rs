@@ -1882,6 +1882,10 @@ pub(crate) fn build_local(recipe: &Recipe) -> Result<LeafBuilt, Cause> {
             }
         }
         Recipe::Filleted { base, edges, r } => fillet::build(base, edges, *r),
+        Recipe::BlendRewrite { .. } => Err(refuse(
+            RefusalKind::ProfileCollapse,
+            "BlendRewrite is built directly by build_leaf",
+        )),
     }
 }
 
@@ -1939,6 +1943,7 @@ pub(crate) fn recipe_contains(recipe: &Recipe, p: P3) -> Option<bool> {
         // A fillet rounds the base's selected edges: the authored blend's own
         // membership when the blend is representable, the base's otherwise.
         Recipe::Filleted { base, edges, r } => fillet::contains(base, edges, *r, p),
+        Recipe::BlendRewrite { .. } => None,
     }
 }
 
@@ -2053,6 +2058,14 @@ pub(crate) fn refuse_not_built(detail: &str) -> Cause {
 /// of the authored `K`, so the checker can pin the produced object.
 // @theorem T0,T1
 pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid, Cause> {
+    if let Recipe::BlendRewrite {
+        base,
+        kind,
+        handles,
+    } = recipe
+    {
+        return build_blend_rewrite_leaf(base, *kind, handles, place);
+    }
     let built = build_authored(recipe, place)?;
     built.k.validate().map_err(|detail| {
         refuse(
@@ -2067,6 +2080,119 @@ pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid
         )
     })?;
     Ok(LeafSolid::from_boundary(built.k.digest(), boundary))
+}
+
+/// Converts a Step 3 rewritten [`truck_shapeops::boolean::result_table::ResultTable`]
+/// into a placed [`LeafSolid`] carrying all exact rational nets and planar frames
+/// so the rewritten result can re-enter a subsequent Boolean operation (P0e).
+fn build_blend_rewrite_leaf(
+    base: &crate::bd_bridge::TreeNode,
+    kind: crate::csg::BlendRewriteKind,
+    handles: &[crate::bd_bridge::BlendHandleRow],
+    place: &Placement,
+) -> Result<LeafSolid, Cause> {
+    let table = super::eval_blend_rewrite(base, kind, handles)?;
+    let base_leaf = table.to_leaf_solid().ok_or_else(|| {
+        refuse(
+            RefusalKind::WindingAuditFailed,
+            "rewritten boundary failed to convert into a LeafSolid",
+        )
+    })?;
+    if is_identity_placement(place) {
+        return Ok(base_leaf);
+    }
+    let src = base_leaf.boundary();
+    let flip = place.det_sign() < 0;
+    let vertices: Vec<[f64; 3]> = src
+        .vertices()
+        .iter()
+        .map(|&p| place_point(place, p))
+        .collect();
+    let mut face_inputs = Vec::with_capacity(src.faces().len());
+    for face in src.faces() {
+        let mut outer = face.outer_loop().to_vec();
+        let mut carriers = face.carriers().to_vec();
+        let mut holes: Vec<Vec<usize>> = face.holes().to_vec();
+        let mut hole_carriers: Vec<Vec<CarrierClass>> = face.hole_carriers().to_vec();
+        let mut net = face
+            .net()
+            .and_then(|n| n.map_points(|p| place_point(place, p)));
+        if flip {
+            outer.reverse();
+            carriers.reverse();
+            for h in &mut holes {
+                h.reverse();
+            }
+            for hc in &mut hole_carriers {
+                hc.reverse();
+            }
+            net = net.and_then(|n| n.reversed_loop(false));
+        }
+        let span_uv_domain = face.span_uv_domain().map(|proj| match proj {
+            CarrierProjection::PlanarFrame { origin, e1, e2 } => {
+                let o = place_point(place, origin);
+                let p1 = place_point(
+                    place,
+                    [origin[0] + e1[0], origin[1] + e1[1], origin[2] + e1[2]],
+                );
+                let p2 = place_point(
+                    place,
+                    [origin[0] + e2[0], origin[1] + e2[1], origin[2] + e2[2]],
+                );
+                let mut ne1 = [p1[0] - o[0], p1[1] - o[1], p1[2] - o[2]];
+                let mut ne2 = [p2[0] - o[0], p2[1] - o[1], p2[2] - o[2]];
+                let l1 = (ne1[0] * ne1[0] + ne1[1] * ne1[1] + ne1[2] * ne1[2]).sqrt();
+                let l2 = (ne2[0] * ne2[0] + ne2[1] * ne2[1] + ne2[2] * ne2[2]).sqrt();
+                if l1 > 0.0 {
+                    ne1 = [ne1[0] / l1, ne1[1] / l1, ne1[2] / l1];
+                }
+                if l2 > 0.0 {
+                    ne2 = [ne2[0] / l2, ne2[1] / l2, ne2[2] / l2];
+                }
+                if flip {
+                    std::mem::swap(&mut ne1, &mut ne2);
+                }
+                CarrierProjection::PlanarFrame {
+                    origin: o,
+                    e1: ne1,
+                    e2: ne2,
+                }
+            }
+            CarrierProjection::SpanUv { lo, hi } => CarrierProjection::SpanUv { lo, hi },
+        });
+        face_inputs.push(LeafFaceInput {
+            loop_: outer,
+            carriers,
+            holes,
+            hole_carriers,
+            net,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain,
+        });
+    }
+    let boundary = LeafBoundary::from_face_inputs(vertices, face_inputs).ok_or_else(|| {
+        refuse(
+            RefusalKind::WindingAuditFailed,
+            "placed rewritten boundary failed incidence audit",
+        )
+    })?;
+    Ok(LeafSolid::from_boundary(
+        table.revision().wrapping_add(1),
+        boundary,
+    ))
+}
+
+pub(crate) fn is_identity_placement(place: &Placement) -> bool {
+    let r = place.matrix().rows();
+    let id = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    (0..4).all(|i| (0..4).all(|j| (r[i][j] - id[i][j]).abs() <= 1.0e-12))
 }
 
 /// RZ-29 seam probe: mint the widened `LeafSolid` for the analytic box fixture

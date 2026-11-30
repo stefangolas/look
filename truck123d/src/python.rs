@@ -247,6 +247,104 @@ pub fn bd_realize(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     }
 }
 
+/// Step 3 P0d: exact carrier-aware facts (volume, area, bbox, face/edge counts)
+/// computed directly from `realize_tree` (one cached authoritative realization).
+#[cfg(not(test))]
+#[pyfunction]
+pub fn bd_realize_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
+    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let outcome = gil::with_kernel_gil_released(py, move || {
+        crate::realize::realize_tree(&tree).map(|set| crate::realize::solid_set_facts(&set))
+    });
+    match outcome {
+        Ok(facts) => serde_json::to_string(&serde_json::json!({
+            "ok": true,
+            "volume": facts.volume,
+            "area": facts.area,
+            "bbox": facts.bbox,
+            "faces": facts.faces,
+            "logical_faces": facts.logical_faces,
+            "edges": facts.edges,
+            "valid": facts.valid,
+            "revision": facts.revision,
+            "member_count": facts.member_count,
+        }))
+        .map_err(|e| PyRuntimeError::new_err(format!("facts serialization failed: {e}"))),
+        Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
+    }
+}
+
+/// Step 3 P1: read-only logical edge selection query over the authoritative
+/// `ResultTable` (artificial smooth seams and chord stations excluded).
+#[cfg(not(test))]
+#[pyfunction]
+pub fn bd_realize_edges(py: Python<'_>, tree_json: &str) -> PyResult<String> {
+    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let outcome = gil::with_kernel_gil_released(py, move || {
+        crate::realize::realize_tree(&tree)
+            .map(|set| (set.witness(), crate::realize::solid_set_edges(&set)))
+    });
+    match outcome {
+        Ok((revision, edges)) => serde_json::to_string(&serde_json::json!({
+            "ok": true,
+            "revision": revision,
+            "edges": edges,
+        }))
+        .map_err(|e| PyRuntimeError::new_err(format!("edges serialization failed: {e}"))),
+        Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
+    }
+}
+
+/// Step 3 P1: read-only logical face selection query over the authoritative
+/// `ResultTable`.
+#[cfg(not(test))]
+#[pyfunction]
+pub fn bd_realize_faces(py: Python<'_>, tree_json: &str) -> PyResult<String> {
+    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let outcome = gil::with_kernel_gil_released(py, move || {
+        crate::realize::realize_tree(&tree)
+            .map(|set| (set.witness(), crate::realize::solid_set_faces(&set)))
+    });
+    match outcome {
+        Ok((revision, faces)) => serde_json::to_string(&serde_json::json!({
+            "ok": true,
+            "revision": revision,
+            "faces": faces,
+        }))
+        .map_err(|e| PyRuntimeError::new_err(format!("faces serialization failed: {e}"))),
+        Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
+    }
+}
+
+/// Step 3 P0d: direct GLB emission from the realized boundary.
+#[cfg(not(test))]
+#[pyfunction]
+pub fn bd_realize_glb(py: Python<'_>, tree_json: &str, path: &str) -> PyResult<String> {
+    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let owned_path = path.to_string();
+    let outcome = gil::with_kernel_gil_released(py, move || {
+        let set = crate::realize::realize_tree(&tree)?;
+        Ok::<_, truck_epistemics::realize::Refusal>(crate::realize::write_solid_set_glb(
+            &set,
+            &owned_path,
+        ))
+    });
+    match outcome {
+        Ok(Ok((parts, triangles))) => serde_json::to_string(&serde_json::json!({
+            "ok": true,
+            "parts": parts,
+            "triangles": triangles,
+        }))
+        .map_err(|e| PyRuntimeError::new_err(format!("glb serialization failed: {e}"))),
+        Ok(Err(msg)) => Err(PyRuntimeError::new_err(msg)),
+        Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
+    }
+}
+
 /// Maps the realize `Refusal` to the typed `Refused` exception, payload and
 /// all. The payload is the E-R5 two-namespace shape; Python writes only
 /// `client`, never `kernel.*`.

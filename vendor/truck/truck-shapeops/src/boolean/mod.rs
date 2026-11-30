@@ -74,6 +74,9 @@ pub mod boolfn;
 /// marcher, and the A2 partition driver. Additive: the landed funnel is
 /// untouched.
 pub mod arrangement;
+/// Step 3 P2–P5: Analytic boundary rewriting (planar fillets/chamfers, circular
+/// rims, miters, and rolling-ball spherical corners) over `ResultTable`.
+pub mod blend_rewrite;
 /// HEADREST-1: the exact planar chart of a loft end-cap triangle (a
 /// non-degenerate chart whose three authored loop edges are the chart's three
 /// UV edges, including a recorded spline boundary).
@@ -149,6 +152,9 @@ pub mod r3_conserve;
 /// face, owned by the evaluation's identity table.
 mod realization;
 mod resolution;
+/// Step 3 P0c: Persistent result-level identity table, revision stamps, exact
+/// face/edge carriers, selection views, and transactional boundary replacement.
+pub mod result_table;
 /// Region of interest of one n-ary realization: faces certified outside the
 /// result's implied box.
 pub mod roi;

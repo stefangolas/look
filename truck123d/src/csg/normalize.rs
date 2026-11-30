@@ -26,7 +26,7 @@ use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 use crate::bd_bridge::{FilletNode, PartSpec, SolidSpec, TreeNode};
 use crate::facade::ModeValue;
 
-use super::{Affine3, AuthoredEdgeRef, Csg, NodeId, NotBuilt, Placement, Recipe};
+use super::{Affine3, AuthoredEdgeRef, BlendRewriteKind, Csg, NodeId, NotBuilt, Placement, Recipe};
 
 /// The `realize.yaml` link that owns the input class an R0 refusal names.
 pub(crate) const NORMALIZE_LINK: &str = "R0-normalize";
@@ -92,12 +92,46 @@ fn norm_node(tree: &TreeNode) -> Result<Norm, NotBuilt> {
                 TreeNode::Group { .. }
                 | TreeNode::Boolean { .. }
                 | TreeNode::Fillet { .. }
+                | TreeNode::BlendRewrite { .. }
                 | TreeNode::SkipMarker { .. } => return Err(not_built()),
             };
             if let Some(flat) = box_edge_fillet_flat(base, fillet)? {
                 return Ok(Norm::Flat(flat));
             }
             Ok(Norm::Flat(leaf_flat(base, Some(fillet))?))
+        }
+        TreeNode::BlendRewrite { blend_rewrite } => {
+            let kind = match blend_rewrite.kind.as_str() {
+                "fillet" => BlendRewriteKind::Fillet {
+                    radius: blend_rewrite.size,
+                },
+                "chamfer" => BlendRewriteKind::Chamfer {
+                    distance: blend_rewrite.size,
+                },
+                _ => return Err(not_built()),
+            };
+            let recipe = Recipe::BlendRewrite {
+                base: blend_rewrite.base.clone(),
+                kind,
+                handles: blend_rewrite.handles.clone(),
+            };
+            let place = match &blend_rewrite.placement {
+                Some(pl) => placement_of_bool(pl)?,
+                None => Placement::new(Affine3::from_rows([
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])),
+            };
+            Ok(Norm::Flat(Flat {
+                leaves: vec![Csg::Leaf {
+                    id: NodeId::from_digest([0u8; 32]),
+                    recipe,
+                    place,
+                }],
+                f: BoolFn::new(Expr::Var(0)),
+            }))
         }
         TreeNode::Boolean { boolean, placement } => {
             let a = flat_of(&boolean.a)?;
@@ -526,6 +560,37 @@ fn encode_recipe(recipe: &Recipe, out: &mut Vec<u8>) {
                 out.extend_from_slice(&edge.edge.to_le_bytes());
             }
             out.extend_from_slice(&r.to_bits().to_le_bytes());
+        }
+        Recipe::BlendRewrite {
+            base,
+            kind,
+            handles,
+        } => {
+            out.push(2u8);
+            match serde_json::to_value(base) {
+                Ok(value) => encode_value(&value, out),
+                Err(error) => {
+                    out.push(9u8);
+                    encode_bytes(error.to_string().as_bytes(), out);
+                }
+            }
+            match kind {
+                BlendRewriteKind::Fillet { radius } => {
+                    out.push(0u8);
+                    out.extend_from_slice(&radius.to_bits().to_le_bytes());
+                }
+                BlendRewriteKind::Chamfer { distance } => {
+                    out.push(1u8);
+                    out.extend_from_slice(&distance.to_bits().to_le_bytes());
+                }
+            }
+            encode_len(handles.len(), out);
+            for h in handles {
+                out.extend_from_slice(&h.face_a.to_le_bytes());
+                out.extend_from_slice(&h.face_b.to_le_bytes());
+                out.extend_from_slice(&h.restriction.to_le_bytes());
+                out.extend_from_slice(&h.id.to_le_bytes());
+            }
         }
     }
 }

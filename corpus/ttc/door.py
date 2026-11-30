@@ -328,6 +328,19 @@ def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
         try:
             return _T123D.bd_facts(json.dumps(_kernel_node(node)))
         except BaseException as exc:
+            if hasattr(_T123D, "bd_realize_facts"):
+                raw = json.loads(_T123D.bd_realize_facts(json.dumps(_kernel_node(node))))
+                vol = float(raw["volume"])
+                return json.dumps({
+                    "volume": vol,
+                    "volume_bracket": [vol, vol],
+                    "area": float(raw["area"]),
+                    "bbox": raw["bbox"],
+                    "solid_count": int(raw.get("member_count", 1)),
+                    "faces": int(raw.get("faces", 0)),
+                    "edges": int(raw.get("edges", 0)),
+                    "valid": bool(raw.get("valid", True)),
+                })
             if type(exc).__name__ in ("Refused", "Unresolved"):
                 _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
             raise
@@ -988,6 +1001,8 @@ class _Frame:
             return [self.__mul__(item) for item in other]
         if isinstance(other, _Part):
             return _place_part(self, other)
+        if isinstance(other, _BlendRewriteResult):
+            return other._placed(self)
         if isinstance(other, Compound):
             return Compound(
                 children=[self.__mul__(child) for child in other._children],
@@ -3212,13 +3227,91 @@ class _EdgeRef:
         return None
 
 
-class _EdgeSelection:
-    """The base row's recorded edge vocabulary.
+class _RealizedEdgeRef:
+    """One authoritative logical edge read from the persistent ResultTable
+    (Step 3 P1). Coordinates are already in world space and carry a replayable
+    manifest-backed handle (``_handle``) rather than positional indices."""
 
-    The drop-in records the twelve edges of a recorded box; no other carrier
-    records edge topology, so its selection is empty and the corpus's
-    ``safe_fillet`` ladder returns the shape unchanged (a typed refusal is
-    then the expected first-landing outcome for the real sidepod edge set)."""
+    __slots__ = ("_base", "_handle", "_id", "a", "b", "_kind", "_data")
+
+    def __init__(self, base, row):
+        self._base = base
+        self._handle = dict(row["handle"])
+        self._id = int(row["id"])
+        self.a = [float(c) for c in row["start"]]
+        self.b = [float(c) for c in row["end"]]
+        self._kind = str(row["geom_type"]).lower()
+        self._data = row
+
+    def _selector(self):
+        return {"a": list(self.a), "b": list(self.b)}
+
+    def _world(self, p):
+        return tuple(float(c) for c in p)
+
+    def _world_direction(self):
+        d = self._data.get("direction")
+        if d is not None:
+            return tuple(float(c) for c in d)
+        return None
+
+    def center(self, *args, **kwargs):
+        return Vector(*[float(c) for c in self._data["center"]])
+
+    @property
+    def length(self):
+        return float(self._data["length"])
+
+    @property
+    def radius(self):
+        r = self._data.get("radius")
+        return float(r) if r is not None else None
+
+    @property
+    def geom_type(self):
+        return str(self._data["geom_type"]).upper()
+
+    @property
+    def convexity(self):
+        return str(self._data.get("convexity", "unknown"))
+
+    @property
+    def is_closed(self):
+        return bool(self._data.get("periodic", False))
+
+    def start_point(self):
+        return Vector(*self.a)
+
+    def end_point(self):
+        return Vector(*self.b)
+
+    def position_at(self, t):
+        t = _num(t)
+        if self._kind == "line":
+            return Vector(*tuple(self.a[i] + t * (self.b[i] - self.a[i]) for i in range(3)))
+        return self.center()
+
+    def tangent_at(self, t=0.5):
+        d = self._world_direction()
+        if d is not None:
+            return Vector(*d)
+        _refuse("tangent_at on a non-line realized edge is not a kernel-engine row")
+
+    def edges(self):
+        return _EdgeSelection(self._base, [self])
+
+    def axis(self):
+        d = self._world_direction()
+        if d is None:
+            return None
+        for name, index in (("x", 0), ("y", 1), ("z", 2)):
+            if abs(abs(d[index]) - 1.0) <= 1.0e-6:
+                return name
+        return None
+
+
+class _EdgeSelection:
+    """The base row's recorded or realized edge vocabulary."""
 
     def __init__(self, owner, edges=()):
         self._owner = owner
@@ -3230,20 +3323,55 @@ class _EdgeSelection:
     def __len__(self):
         return len(self._edges)
 
-    def filter_by(self, axis):
-        if axis in (GeomType.LINE, GeomType.CIRCLE):
-            kind = "circle" if axis == GeomType.CIRCLE else "line"
-            return _EdgeSelection(self._owner, [e for e in self._edges if e._kind == kind])
-        if isinstance(axis, Axis):
+    def filter_by(self, axis, reverse=False, tolerance=1e-5):
+        cos_tol = max(1.0e-6, 1.0 - math.cos(math.radians(float(tolerance)))) if tolerance > 1.0e-4 else 1.0e-6
+        sin_tol = max(1.0e-6, math.sin(math.radians(float(tolerance)))) if tolerance > 1.0e-4 else 1.0e-6
+        if callable(axis):
+            pred = lambda e: bool(axis(e))
+        elif axis in (
+            GeomType.LINE,
+            GeomType.CIRCLE,
+            GeomType.ELLIPSE,
+            GeomType.BSPLINE,
+            GeomType.BEZIER,
+        ):
+            target = str(axis).upper()
+            pred = lambda e: str(e.geom_type).upper() == target
+        elif isinstance(axis, Axis):
             d = _axis_direction(axis)
-            keep = []
-            for e in self._edges:
+            def pred(e):
                 w = e._world_direction()
-                if w is not None and abs(abs(_vdot(w, d)) - 1.0) <= 1.0e-9:
-                    keep.append(e)
-            return _EdgeSelection(self._owner, keep)
-        name = axis if isinstance(axis, str) else getattr(axis, "name", None)
-        return _EdgeSelection(self._owner, [e for e in self._edges if e.axis() == name])
+                return w is not None and abs(abs(_vdot(w, d)) - 1.0) <= cos_tol
+        elif isinstance(axis, Plane):
+            n = _vnormalize(_point3(axis.z_dir))
+            def pred(e):
+                w = e._world_direction()
+                if w is not None:
+                    return abs(_vdot(w, n)) <= sin_tol
+                if isinstance(e, _RealizedEdgeRef) and e._data.get("axis") is not None:
+                    ea = tuple(float(c) for c in e._data["axis"])
+                    return abs(abs(_vdot(ea, n)) - 1.0) <= cos_tol
+                return False
+        else:
+            name = axis if isinstance(axis, str) else getattr(axis, "name", None)
+            pred = lambda e: e.axis() == name
+        keep = [e for e in self._edges if (not pred(e) if reverse else pred(e))]
+        return _EdgeSelection(self._owner, keep)
+
+    def filter_by_position(self, axis, minimum, maximum, inclusive=(True, True)):
+        d = _axis_direction(axis)
+        lo = float(minimum)
+        hi = float(maximum)
+        inc_lo, inc_hi = bool(inclusive[0]), bool(inclusive[1])
+        eps = 1.0e-9
+        keep = []
+        for e in self._edges:
+            v = _vdot(e.center().to_tuple(), d)
+            ok_lo = (v >= lo - eps) if inc_lo else (v > lo + eps)
+            ok_hi = (v <= hi + eps) if inc_hi else (v < hi - eps)
+            if ok_lo and ok_hi:
+                keep.append(e)
+        return _EdgeSelection(self._owner, keep)
 
     def take(self, count):
         return _EdgeSelection(self._owner, self._edges[: int(count)])
@@ -3252,6 +3380,10 @@ class _EdgeSelection:
         return _EdgeSelection(self._owner, self._edges[-1:])
 
     def _key(self, axis):
+        if axis == SortBy.LENGTH:
+            return lambda e: e.length
+        if axis == SortBy.RADIUS:
+            return lambda e: e.radius if e.radius is not None else 0.0
         d = _axis_direction(axis)
         return lambda e: _vdot(e.center().to_tuple(), d)
 
@@ -3304,17 +3436,54 @@ class _EdgeSelection:
 
 
 class _FaceRef:
-    """One face of a placed box or cylinder: which face of the local solid
-    (``key``), its world centre and its world normal (``None`` for a curved
-    side)."""
+    """One face of a placed box, cylinder, or realized ResultTable solid."""
 
-    __slots__ = ("_owner", "key", "center", "normal")
+    __slots__ = ("_owner", "key", "center", "normal", "_geom_type", "_area", "_edge_ids", "_axis", "_radius")
 
-    def __init__(self, owner, key, center, normal):
+    def __init__(self, owner, key, center, normal, geom_type="PLANE", area=0.0, edge_ids=None, axis=None, radius=None):
         self._owner = owner
         self.key = key
         self.center = center
         self.normal = normal
+        self._geom_type = str(geom_type).upper()
+        self._area = float(area)
+        self._edge_ids = set(edge_ids) if edge_ids is not None else None
+        self._axis = axis
+        self._radius = radius
+
+    @property
+    def geom_type(self):
+        return self._geom_type
+
+    @property
+    def area(self):
+        return self._area
+
+    def normal_at(self, *args, **kwargs):
+        if self.normal is None:
+            _refuse("normal_at on a curved face without parameter is not a kernel-engine row")
+        return Vector(*self.normal)
+
+    def edges(self):
+        all_edges = self._owner.edges()
+        if self._edge_ids is not None:
+            keep = [
+                e for e in all_edges
+                if isinstance(e, _RealizedEdgeRef) and e._id in self._edge_ids
+            ]
+            return _EdgeSelection(self._owner, keep)
+        if self.normal is None:
+            return _EdgeSelection(self._owner, [])
+        n = _vnormalize(_point3(self.normal))
+        c = _point3(self.center)
+        keep = []
+        for e in all_edges:
+            pts = [e.center().to_tuple()]
+            if not getattr(e, "is_closed", False):
+                pts.extend([e.start_point().to_tuple(), e.end_point().to_tuple()])
+            if all(abs(_vdot(_vsub(p, c), n)) <= 1.0e-5 for p in pts):
+                keep.append(e)
+        return _EdgeSelection(self._owner, keep)
 
 
 def _axis_direction(axis):
@@ -3325,24 +3494,93 @@ def _axis_direction(axis):
 
 
 class _FaceSelection(list):
-    """The face vocabulary of a placed box or cylinder, with the build123d
-    selectors the corpus idioms use (sort_by, filter_by, indexing, > and <)."""
+    """The face vocabulary of a primitive or realized ResultTable solid."""
 
     def __init__(self, owner, faces=()):
         super().__init__(faces)
         self._owner = owner
 
-    def sort_by(self, axis):
+    def sort_by(self, axis=None, reverse=False):
+        if axis is None:
+            axis = Axis.Z
+        if axis == SortBy.AREA:
+            return _FaceSelection(self._owner, sorted(self, key=lambda f: f.area, reverse=reverse))
+        if axis == SortBy.RADIUS:
+            return _FaceSelection(
+                self._owner,
+                sorted(self, key=lambda f: f._radius if f._radius is not None else 0.0, reverse=reverse),
+            )
         d = _axis_direction(axis)
-        return _FaceSelection(self._owner, sorted(self, key=lambda f: _vdot(f.center, d)))
+        return _FaceSelection(self._owner, sorted(self, key=lambda f: _vdot(f.center, d), reverse=reverse))
 
-    def filter_by(self, axis):
-        d = _axis_direction(axis)
-        keep = [
-            f for f in self
-            if f.normal is not None and abs(abs(_vdot(f.normal, d)) - 1.0) <= 1.0e-12
-        ]
+    def filter_by(self, axis, reverse=False, tolerance=1e-5):
+        cos_tol = max(1.0e-6, 1.0 - math.cos(math.radians(float(tolerance)))) if tolerance > 1.0e-4 else 1.0e-6
+        if callable(axis):
+            pred = lambda f: bool(axis(f))
+        elif axis in (
+            GeomType.PLANE,
+            GeomType.CYLINDER,
+            GeomType.CONE,
+            GeomType.SPHERE,
+            GeomType.TORUS,
+            GeomType.BSPLINE,
+        ):
+            target = str(axis).upper()
+            pred = lambda f: f.geom_type == target
+        elif isinstance(axis, Plane):
+            d = _vnormalize(_point3(axis.z_dir))
+            pred = lambda f: f.normal is not None and abs(abs(_vdot(f.normal, d)) - 1.0) <= cos_tol
+        else:
+            d = _axis_direction(axis)
+            pred = lambda f: f.normal is not None and abs(abs(_vdot(f.normal, d)) - 1.0) <= cos_tol
+        keep = [f for f in self if (not pred(f) if reverse else pred(f))]
         return _FaceSelection(self._owner, keep)
+
+    def filter_by_position(self, axis, minimum, maximum, inclusive=(True, True)):
+        d = _axis_direction(axis)
+        lo = float(minimum)
+        hi = float(maximum)
+        inc_lo, inc_hi = bool(inclusive[0]), bool(inclusive[1])
+        eps = 1.0e-9
+        keep = []
+        for f in self:
+            v = _vdot(f.center, d)
+            ok_lo = (v >= lo - eps) if inc_lo else (v > lo + eps)
+            ok_hi = (v <= hi + eps) if inc_hi else (v < hi - eps)
+            if ok_lo and ok_hi:
+                keep.append(f)
+        return _FaceSelection(self._owner, keep)
+
+    def group_by(self, axis=None, tol_digits=6):
+        if axis is None:
+            axis = Axis.Z
+        if axis == SortBy.AREA:
+            key = lambda f: f.area
+        elif axis == SortBy.RADIUS:
+            key = lambda f: f._radius if f._radius is not None else 0.0
+        else:
+            d = _axis_direction(axis)
+            key = lambda f: _vdot(f.center, d)
+        groups = {}
+        order = []
+        for f in sorted(self, key=key):
+            k = round(key(f), tol_digits)
+            if k not in groups:
+                groups[k] = []
+                order.append(k)
+            groups[k].append(f)
+        return [_FaceSelection(self._owner, groups[k]) for k in order]
+
+    def edges(self):
+        seen = set()
+        out = []
+        for f in self:
+            for e in f.edges():
+                key = getattr(e, "_id", id(e))
+                if key not in seen:
+                    seen.add(key)
+                    out.append(e)
+        return _EdgeSelection(self._owner, out)
 
     def _extreme(self, axis, top):
         d = _axis_direction(axis)
@@ -3350,7 +3588,7 @@ class _FaceSelection(list):
             return _FaceSelection(self._owner, [])
         score = [_vdot(f.center, d) for f in self]
         best = max(score) if top else min(score)
-        tied = [f for f, v in zip(self, score) if v == best]
+        tied = [f for f, v in zip(self, score) if abs(v - best) <= 1.0e-9]
         if len(tied) != 1:
             _refuse("a face selection whose extreme is tied is not a kernel-engine row")
         return _FaceSelection(self._owner, tied)
@@ -3633,11 +3871,52 @@ class Kind:
     TANGENT = "TANGENT"
 
 
+def _realized_edges(shape):
+    """Step 3 P1: query authoritative logical edges from the persistent ResultTable.
+    Returns [] if native realize is unavailable or refuses (never raises during recording)."""
+    if _T123D is None or not hasattr(_T123D, "bd_realize_edges"):
+        return []
+    try:
+        payload = json.loads(_T123D.bd_realize_edges(json.dumps(shape._node())))
+    except Exception:
+        return []
+    return [_RealizedEdgeRef(shape, row) for row in payload.get("edges", [])]
+
+
+def _realized_faces(shape):
+    """Step 3 P1: query authoritative logical faces from the persistent ResultTable."""
+    if _T123D is None or not hasattr(_T123D, "bd_realize_faces"):
+        return []
+    try:
+        payload = json.loads(_T123D.bd_realize_faces(json.dumps(shape._node())))
+    except Exception:
+        return []
+    out = []
+    for row in payload.get("faces", []):
+        out.append(
+            _FaceRef(
+                shape,
+                int(row["id"]),
+                tuple(float(c) for c in row["center"]),
+                tuple(float(c) for c in row["normal"]) if row.get("normal") is not None else None,
+                geom_type=row.get("geom_type", "OTHER"),
+                area=float(row.get("area", 0.0)),
+                edge_ids=row.get("edge_ids", []),
+                axis=tuple(float(c) for c in row["axis"]) if row.get("axis") is not None else None,
+                radius=float(row["radius"]) if row.get("radius") is not None else None,
+            )
+        )
+    return out
+
+
 def _recorded_edges(shape):
-    """The recorded edge vocabulary of one placed row: the twelve edges of a
-    box (in a fixed order). No other carrier records edge topology, so the
-    selection is empty there and the corpus's ``safe_fillet`` ladder returns
-    the shape unchanged."""
+    """The edge vocabulary of one shape: under `_REALIZE` uses the unified
+    authoritative ResultTable for primitives and non-primitives alike (Step 3 §3);
+    in recording mode uses the fast primitive path for boxes/prisms/cylinders."""
+    if _REALIZE:
+        realized = _realized_edges(shape)
+        if realized:
+            return realized
     solid = getattr(shape, "_solid", None)
     if isinstance(solid, dict) and not os.environ.get("LOOK_NO_CUTTER_BLENDS"):
         if solid.get("kind") == "prism" and type(shape) is _Part:
@@ -3645,7 +3924,7 @@ def _recorded_edges(shape):
         if solid.get("kind") == "cylinder":
             return _cylinder_edge_refs(shape, solid)
     if not isinstance(solid, dict) or solid.get("kind") != "box":
-        return []
+        return _realized_edges(shape)
     length = float(solid.get("length", 0.0))
     width = float(solid.get("width", 0.0))
     height = float(solid.get("height", 0.0))
@@ -3942,10 +4221,30 @@ class _Shape:
         return _EdgeSelection(self, _recorded_edges(self))
 
     def faces(self):
+        if _REALIZE:
+            faces = _realized_faces(self)
+            if faces:
+                return _FaceSelection(self, faces)
         faces = _primitive_faces(self)
+        if not faces:
+            faces = _realized_faces(self)
         if not faces:
             return _EmptySelection()
         return _FaceSelection(self, faces)
+
+    def vertices(self):
+        """Unique logical vertices of this solid (Step 3 §3)."""
+        out = _VertexSelection()
+        seen = set()
+        for e in self.edges():
+            if getattr(e, "is_closed", False):
+                continue
+            for pt in (e.start_point(), e.end_point()):
+                key = (round(pt.x, 9), round(pt.y, 9), round(pt.z, 9))
+                if key not in seen:
+                    seen.add(key)
+                    out.append(pt)
+        return out
 
     def clean(self):
         """The identity: cleanliness is recorded client metadata, not a bridge
@@ -3970,6 +4269,8 @@ class _Shape:
             return self.locate(loc)
         if isinstance(self, _Part):
             return _apply_frame_to_part(self, loc)
+        if isinstance(self, _BlendRewriteResult):
+            return self._placed(loc)
         _refuse(
             "Located of a non-placed carrier is not a kernel-engine row",
             code="E_NOT_A_KERNEL_ROW",
@@ -7050,22 +7351,98 @@ class _FilletResult(_Shape):
         return "FilletResult(radius={})".format(self._node_data["fillet"]["radius"])
 
 
+class _BlendRewriteResult(_Shape):
+    """Step 3 analytic boundary-rewrite result (fillet or chamfer over any
+    realized solid). Carries manifest-backed handles and answers facts, edges,
+    faces and GLB emission directly from the authoritative ResultTable."""
+
+    def __init__(self, node):
+        self._node_data = node
+        self.label = ""
+        self.color = None
+        self._type_name = "BlendRewriteResult"
+
+    def _node(self):
+        return self._node_data
+
+    def _facts(self):
+        if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
+            raw = json.loads(_T123D.bd_realize_facts(json.dumps(self._node_data)))
+            vol = float(raw["volume"])
+            return {
+                "volume": vol,
+                "volume_bracket": [vol, vol],
+                "area": float(raw["area"]),
+                "bbox": raw["bbox"],
+                "solid_count": int(raw.get("member_count", 1)),
+                "faces": int(raw.get("faces", 0)),
+                "edges": int(raw.get("edges", 0)),
+                "valid": bool(raw.get("valid", True)),
+            }
+        return super()._facts()
+
+    def solids(self):
+        return [self]
+
+    def moved(self, loc):
+        return loc * self
+
+    def locate(self, loc):
+        return loc * self
+
+    def _placed(self, frame):
+        br = dict(self._node_data["blend_rewrite"])
+        pl = {
+            "x": float(frame.o[0]),
+            "y": float(frame.o[1]),
+            "z": float(frame.o[2]),
+            "rz": 0.0,
+            "rotation": [list(frame.x_dir), list(frame.y_dir), list(frame.z_dir)],
+        }
+        br["placement"] = pl
+        return _BlendRewriteResult({"blend_rewrite": br})
+
+    def _mirrored(self, axis):
+        br = dict(self._node_data["blend_rewrite"])
+        br["placement"] = {"x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0, "mirror": axis}
+        return _BlendRewriteResult({"blend_rewrite": br})
+
+    def __repr__(self):
+        br = self._node_data["blend_rewrite"]
+        return "BlendRewriteResult(kind={}, size={})".format(br["kind"], br["size"])
+
+
+def _submit_blend_rewrite(base, edge_list, kind, size):
+    """Constructs and validates a Step 3 ``blend_rewrite`` node over realized
+    ``_RealizedEdgeRef`` handles."""
+    handles = [dict(e._handle) for e in edge_list]
+    node = {
+        "blend_rewrite": {
+            "base": base._node(),
+            "kind": str(kind),
+            "size": float(size),
+            "handles": handles,
+        }
+    }
+    if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
+        _T123D.bd_realize_facts(json.dumps(node))
+    return _BlendRewriteResult(node)
+
+
 def fillet(edges, radius, **kwargs):
     """build123d ``fillet(edges, radius)``: the fillet recording arm.
 
     The recorded edge references are the base part's own edge vocabulary; the
     kernel resolves each selector against the base's recorded carrier and
-    certifies the blend through the landed blend profile machinery. An edge
-    the recorded base cannot resolve refuses typed naming the open carrier (a
-    valid outcome: the corpus's ``safe_fillet`` ladder then returns the part
-    unchanged). A blend the kernel cannot close refuses typed, never
-    approximates."""
+    certifies the blend through the landed blend profile machinery. For
+    realized solids (booleans, lofts, revolves, earlier rewrites), dispatches
+    to the Step 3 atomic analytic boundary rewriter."""
     _trace_op("fillet", (edges,))
     if _dry_trace_active():
         return _SkipMarker("fillet")
     if isinstance(edges, _VertexSelection) and edges._face is not None:
         return _fillet_face_vertices(edges._face, list(edges), radius)
-    if isinstance(edges, _EdgeRef):
+    if isinstance(edges, (_EdgeRef, _RealizedEdgeRef)):
         edges = [edges]
     edge_list = list(edges)
     if edge_list and hasattr(edge_list[0], "_base"):
@@ -7074,6 +7451,8 @@ def fillet(edges, radius, **kwargs):
         base = getattr(edges, "_owner", None)
     if not isinstance(base, _Shape):
         _refuse("a fillet edge selection outside the recorded base carrier is not a kernel-engine row")
+    if edge_list and all(isinstance(e, _RealizedEdgeRef) for e in edge_list):
+        return _submit_blend_rewrite(base, edge_list, "fillet", _num(radius))
     lowered = _blend_by_cutters(base, edge_list, "fillet", _num(radius))
     if lowered is not None:
         return lowered
@@ -7098,10 +7477,7 @@ def fillet(edges, radius, **kwargs):
 
 def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
     """build123d ``chamfer(edges, length)``: an equal-distance chamfer of box,
-    line-loop prism and cylinder-rim edges, lowered to the base minus one
-    exact cutter per edge (see ``_blend_by_cutters``). An unequal second
-    length, an angle or a reference face refuses typed (the face each
-    length belongs to is not recorded); other bases refuse typed."""
+    line-loop prism, cylinder-rim, or realized Step 3 solid edges."""
     _trace_op("chamfer", (edges,))
     if _dry_trace_active():
         return _SkipMarker("chamfer")
@@ -7112,13 +7488,15 @@ def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
     d1 = _num(length)
     if length2 is not None and _num(length2) != d1:
         _blend_refuse("chamfer", "unequal chamfer lengths")
-    if isinstance(edges, _EdgeRef):
+    if isinstance(edges, (_EdgeRef, _RealizedEdgeRef)):
         edges = [edges]
     edge_list = list(edges)
     if edge_list and hasattr(edge_list[0], "_base"):
         base = edge_list[0]._base
     else:
         base = getattr(edges, "_owner", None)
+    if isinstance(base, _Shape) and edge_list and all(isinstance(e, _RealizedEdgeRef) for e in edge_list):
+        return _submit_blend_rewrite(base, edge_list, "chamfer", d1)
     out = _blend_by_cutters(base, edge_list, "chamfer", d1, force=True) if isinstance(base, _Shape) else None
     if out is None:
         _refuse("chamfer is not a kernel-engine row")
@@ -7289,6 +7667,8 @@ def mirror(shape, about=None, mode=None, **kwargs):
         return _mirror_row(shape, axis)
     if isinstance(shape, _BooleanResult):
         return _mirror_boolean_row(shape, axis)
+    if isinstance(shape, _BlendRewriteResult):
+        return shape._mirrored(axis)
     if isinstance(shape, Compound):
         return Compound(children=[mirror(child, about=about) for child in shape._children])
     if isinstance(shape, Wire):
@@ -7505,6 +7885,16 @@ class GeomType:
     CONE = "CONE"
     SPHERE = "SPHERE"
     TORUS = "TORUS"
+
+
+class SortBy:
+    """build123d ``SortBy``: geometric measurement sort keys."""
+
+    LENGTH = "LENGTH"
+    RADIUS = "RADIUS"
+    AREA = "AREA"
+    VOLUME = "VOLUME"
+    DISTANCE = "DISTANCE"
 
 
 class Keep:
@@ -9125,6 +9515,7 @@ def _tube_part(loop, pieces, first, extent):
 
 _TRUCK_NAMES.extend([
     "GeomType",
+    "SortBy",
     "Keep",
     "split",
     "SlotOverall",

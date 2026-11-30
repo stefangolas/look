@@ -1,0 +1,341 @@
+#![deny(clippy::unwrap_used)]
+
+//! Step 3 P0d & P1: Realized facts (exact carrier-aware volume, area, bbox),
+//! realized GLB emission, and read-only selection queries (`edges`, `faces`)
+//! over the persistent [`ResultTable`].
+
+use serde::{Deserialize, Serialize};
+use truck_shapeops::boolean::nary::Realized;
+use truck_shapeops::boolean::nassemble::triangulate_leaf_face;
+use truck_shapeops::boolean::result_table::{
+    EdgeCarrier, EdgeConvexity, EdgeHandle, EdgeId, FaceId, ResultTable,
+};
+
+use crate::glb_emit::{GlbMesh, GlbNodePayload, SrgbColor, emit_glb};
+
+use super::SolidSet;
+
+/// Measured facts computed directly from a realized [`SolidSet`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RealizedFacts {
+    pub volume: f64,
+    pub area: f64,
+    pub bbox: [[f64; 3]; 2],
+    pub faces: usize,
+    pub logical_faces: usize,
+    pub edges: usize,
+    pub valid: bool,
+    pub revision: u64,
+    pub member_count: usize,
+}
+
+pub use crate::bd_bridge::BlendHandleRow as EdgeHandleRow;
+
+fn edge_handle_to_row(h: EdgeHandle) -> EdgeHandleRow {
+    EdgeHandleRow {
+        face_a: h.face_a.0,
+        face_b: h.face_b.0,
+        restriction: h.restriction,
+        id: h.id.0,
+    }
+}
+
+pub fn row_to_edge_handle(r: EdgeHandleRow) -> EdgeHandle {
+    EdgeHandle {
+        face_a: FaceId(r.face_a),
+        face_b: FaceId(r.face_b),
+        restriction: r.restriction,
+        id: EdgeId(r.id),
+    }
+}
+
+/// Read-only edge descriptor emitted by `bd_realize_edges`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EdgeQueryRow {
+    pub member: usize,
+    pub id: u64,
+    pub handle: EdgeHandleRow,
+    pub geom_type: String,
+    pub start: [f64; 3],
+    pub end: [f64; 3],
+    pub center: [f64; 3],
+    pub length: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axis: Option<[f64; 3]>,
+    pub periodic: bool,
+    pub convexity: String,
+    pub dihedral: f64,
+    pub face_ids: [u64; 2],
+}
+
+/// Read-only face descriptor emitted by `bd_realize_faces`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FaceQueryRow {
+    pub member: usize,
+    pub id: u64,
+    pub geom_type: String,
+    pub center: [f64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normal: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axis: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    pub area: f64,
+    pub edge_ids: Vec<u64>,
+}
+
+/// Computes exact carrier-aware facts for one [`Realized`] solid.
+pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
+    if let Some(table) = realized.result_table() {
+        let (volume, area) = table.exact_volume_and_area();
+        let bbox = table.bbox();
+        let logical_faces = table.logical_faces().len();
+        let edges = table.logical_edges().count();
+        return RealizedFacts {
+            volume,
+            area,
+            bbox,
+            faces: table.faces().len(),
+            logical_faces,
+            edges,
+            valid: true,
+            revision: table.revision(),
+            member_count: 1,
+        };
+    }
+    // Fallback when a Realized has an assembled boundary without a ResultTable.
+    if let Some(boundary) = realized.assembled() {
+        let verts = boundary.vertices();
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for p in verts {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        if !lo[0].is_finite() {
+            lo = [0.0; 3];
+            hi = [0.0; 3];
+        }
+        let mut vol6 = 0.0;
+        let mut area = 0.0;
+        for face in boundary.faces() {
+            for [i, j, k] in triangulate_leaf_face(verts, face) {
+                let (a, b, c) = (verts[i], verts[j], verts[k]);
+                vol6 += a[0] * (b[1] * c[2] - b[2] * c[1])
+                    + a[1] * (b[2] * c[0] - b[0] * c[2])
+                    + a[2] * (b[0] * c[1] - b[1] * c[0]);
+                let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let cr = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                area += 0.5 * (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
+            }
+        }
+        return RealizedFacts {
+            volume: vol6 / 6.0,
+            area,
+            bbox: [lo, hi],
+            faces: boundary.faces().len(),
+            logical_faces: boundary.faces().len(),
+            edges: 0,
+            valid: true,
+            revision: realized.witness(),
+            member_count: 1,
+        };
+    }
+    RealizedFacts {
+        volume: 0.0,
+        area: 0.0,
+        bbox: [[0.0; 3], [0.0; 3]],
+        faces: 0,
+        logical_faces: 0,
+        edges: 0,
+        valid: false,
+        revision: realized.witness(),
+        member_count: 0,
+    }
+}
+
+/// Computes exact carrier-aware facts across all members of a [`SolidSet`].
+pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
+    let mut volume = 0.0;
+    let mut area = 0.0;
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let mut faces = 0usize;
+    let mut logical_faces = 0usize;
+    let mut edges = 0usize;
+    let mut valid = !set.is_empty();
+    for member in set.members() {
+        let f = realized_member_facts(member.realized());
+        volume += f.volume;
+        area += f.area;
+        faces += f.faces;
+        logical_faces += f.logical_faces;
+        edges += f.edges;
+        valid &= f.valid;
+        for k in 0..3 {
+            lo[k] = lo[k].min(f.bbox[0][k]);
+            hi[k] = hi[k].max(f.bbox[1][k]);
+        }
+    }
+    if !lo[0].is_finite() {
+        lo = [0.0; 3];
+        hi = [0.0; 3];
+    }
+    RealizedFacts {
+        volume,
+        area,
+        bbox: [lo, hi],
+        faces,
+        logical_faces,
+        edges,
+        valid,
+        revision: set.witness(),
+        member_count: set.len(),
+    }
+}
+
+/// Extracts all logical selectable edges across a [`SolidSet`].
+pub fn solid_set_edges(set: &SolidSet) -> Vec<EdgeQueryRow> {
+    let mut out = Vec::new();
+    for (mi, member) in set.members().iter().enumerate() {
+        let Some(table) = member.realized().result_table() else {
+            continue;
+        };
+        collect_table_edges(mi, table, &mut out);
+    }
+    out
+}
+
+/// Extracts all logical selectable edges from one [`ResultTable`].
+pub fn collect_table_edges(member: usize, table: &ResultTable, out: &mut Vec<EdgeQueryRow>) {
+    let verts = table.vertices();
+    for edge in table.logical_edges() {
+        let start = edge
+            .chain
+            .first()
+            .and_then(|&v| verts.get(v))
+            .map(|v| v.point)
+            .unwrap_or([0.0; 3]);
+        let end = edge
+            .chain
+            .last()
+            .and_then(|&v| verts.get(v))
+            .map(|v| v.point)
+            .unwrap_or(start);
+        let axis = match &edge.carrier {
+            EdgeCarrier::Circle { axis, .. } => Some(*axis),
+            EdgeCarrier::Line { .. } | EdgeCarrier::Polyline { .. } => None,
+        };
+        let convexity = match edge.convexity {
+            EdgeConvexity::Convex => "convex",
+            EdgeConvexity::Concave => "concave",
+            EdgeConvexity::Smooth => "smooth",
+            EdgeConvexity::Unknown => "unknown",
+        };
+        out.push(EdgeQueryRow {
+            member,
+            id: edge.id.0,
+            handle: edge_handle_to_row(edge.handle),
+            geom_type: edge.carrier.geom_type_name().to_string(),
+            start,
+            end,
+            center: edge.carrier.center(),
+            length: edge.carrier.length(),
+            radius: edge.carrier.radius(),
+            direction: edge.carrier.direction(),
+            axis,
+            periodic: edge.periodic,
+            convexity: convexity.to_string(),
+            dihedral: edge.dihedral,
+            face_ids: [edge.face_group_left.0, edge.face_group_right.0],
+        });
+    }
+}
+
+/// Extracts all logical selectable faces across a [`SolidSet`].
+pub fn solid_set_faces(set: &SolidSet) -> Vec<FaceQueryRow> {
+    let mut out = Vec::new();
+    for (mi, member) in set.members().iter().enumerate() {
+        let Some(table) = member.realized().result_table() else {
+            continue;
+        };
+        for f in table.logical_faces() {
+            out.push(FaceQueryRow {
+                member: mi,
+                id: f.id.0,
+                geom_type: f.geom_type.to_string(),
+                center: f.center,
+                normal: f.normal,
+                axis: f.axis,
+                radius: f.radius,
+                area: f.area,
+                edge_ids: f.edge_ids.iter().map(|e| e.0).collect(),
+            });
+        }
+    }
+    out
+}
+
+/// Tessellates one [`Realized`] boundary into an indexed [`GlbMesh`] for
+/// direct GLB rendering from realize (Step 3 P0d).
+pub fn realized_to_glb_mesh(realized: &Realized) -> Result<GlbMesh, String> {
+    let boundary = realized
+        .assembled()
+        .ok_or_else(|| "realized solid carries no assembled boundary".to_string())?;
+    let verts = boundary.vertices();
+    let mut positions: Vec<f32> = Vec::with_capacity(verts.len() * 3);
+    for p in verts {
+        positions.push(p[0] as f32);
+        positions.push(p[1] as f32);
+        positions.push(p[2] as f32);
+    }
+    let mut indices: Vec<u32> = Vec::new();
+    for face in boundary.faces() {
+        let tris = triangulate_leaf_face(verts, face);
+        for [i, j, k] in tris {
+            indices.push(u32::try_from(i).map_err(|_| "vertex index overflow".to_string())?);
+            indices.push(u32::try_from(j).map_err(|_| "vertex index overflow".to_string())?);
+            indices.push(u32::try_from(k).map_err(|_| "vertex index overflow".to_string())?);
+        }
+    }
+    if indices.is_empty() {
+        return Err("realized boundary produced zero triangles".to_string());
+    }
+    Ok(GlbMesh { positions, indices })
+}
+
+/// Emits a [`SolidSet`] directly to a GLB file from its realized boundary
+/// (Step 3 P0d), returning `(parts, triangles)`.
+pub fn write_solid_set_glb(set: &SolidSet, path: &str) -> Result<(usize, usize), String> {
+    let default_color = SrgbColor::new(0.75, 0.78, 0.82, 1.0);
+    let mut payloads: Vec<GlbNodePayload> = Vec::with_capacity(set.len());
+    let mut total_tris = 0usize;
+    for (idx, member) in set.members().iter().enumerate() {
+        let mesh = realized_to_glb_mesh(member.realized())?;
+        total_tris += mesh.indices.len() / 3;
+        payloads.push(GlbNodePayload {
+            name: format!("realized_{idx}"),
+            color: default_color,
+            mesh: Some(mesh),
+            parent: None,
+            matrix: [
+                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ],
+        });
+    }
+    let bytes = emit_glb(&payloads).map_err(|e| format!("GLB emission failed: {e:?}"))?;
+    std::fs::write(path, bytes).map_err(|e| format!("failed to write GLB {path}: {e}"))?;
+    Ok((payloads.len(), total_tris))
+}

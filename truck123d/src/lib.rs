@@ -179,7 +179,8 @@ pub use stitch::{StitchRefusal, TAU_COL, boolean_op_stitched, stitch_solid_spec}
 // BO-020 shim, which is not part of every `#[path]` module-tree harness, so it
 // is compiled only for the crate's own (non-test) build.
 pub use bd_bridge::{
-    BooleanNode, Facts, PartSpec, SolidSpec, TreeNode, tree_facts, tree_mesh_triangles,
+    BlendHandleRow, BlendRewriteNode, BooleanNode, Facts, PartSpec, SolidSpec, TreeNode,
+    tree_facts, tree_mesh_triangles,
 };
 #[cfg(not(test))]
 pub use bd_bridge::{realized_result_of, record_realized_result, result_facts};
@@ -235,6 +236,14 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // door's `LOOK_REALIZE=1` routing; a typed refusal crosses as `Refused`.
     #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_realize, m)?)?;
+    #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_realize_facts, m)?)?;
+    #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_realize_edges, m)?)?;
+    #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_realize_faces, m)?)?;
+    #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_realize_glb, m)?)?;
     // LP-ARM-BLOSSOM-1 Part A: the flux-arm census knob. `door.py` calls
     // `set_flux_arm_enabled(True)` after import when `LOOK_FLUX_ARM` is set,
     // and *may* read `flux_arm_census()` for the run's producer counters.

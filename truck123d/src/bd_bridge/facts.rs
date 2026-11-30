@@ -239,6 +239,7 @@ pub(crate) fn inter_member_evidence(root: &TreeNode) -> Option<InterMemberEviden
         | TreeNode::Part { .. }
         | TreeNode::Boolean { .. }
         | TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
         | TreeNode::SkipMarker { .. } => None,
     }
 }
@@ -252,6 +253,7 @@ pub(crate) fn contains_scaled_part(node: &TreeNode) -> bool {
             contains_scaled_part(&boolean.a) || contains_scaled_part(&boolean.b)
         }
         TreeNode::Fillet { fillet } => contains_scaled_part(&fillet.base),
+        TreeNode::BlendRewrite { blend_rewrite } => contains_scaled_part(&blend_rewrite.base),
         TreeNode::SkipMarker { .. } => false,
     }
 }
@@ -273,12 +275,13 @@ pub(crate) fn top_blend(root: &TreeNode) -> Result<Option<BlendFacts>, Refusal> 
 pub(crate) fn fillet_base_part(fillet: &FilletNode) -> Result<&PartSpec, Refusal> {
     match fillet.base.as_ref() {
         TreeNode::Part { part } => Ok(part),
-        TreeNode::Group { .. } | TreeNode::Boolean { .. } | TreeNode::Fillet { .. } => {
-            Err(envelope_refuse!(
-                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-                ""
-            ))
-        }
+        TreeNode::Group { .. }
+        | TreeNode::Boolean { .. }
+        | TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. } => Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
+        )),
         TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
@@ -359,7 +362,7 @@ pub(crate) fn top_metadata(
             Ok((label.clone(), color.clone(), Some(rows)))
         }
         TreeNode::Boolean { .. } => Ok((None, None, None)),
-        TreeNode::Fillet { .. } => Ok((None, None, None)),
+        TreeNode::Fillet { .. } | TreeNode::BlendRewrite { .. } => Ok((None, None, None)),
         TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
@@ -387,7 +390,7 @@ pub(crate) fn child_row_facts(node: &TreeNode) -> Result<RowFacts, Refusal> {
             (label.clone(), Some(sub))
         }
         TreeNode::Boolean { .. } => (None, None),
-        TreeNode::Fillet { .. } => (None, None),
+        TreeNode::Fillet { .. } | TreeNode::BlendRewrite { .. } => (None, None),
         TreeNode::SkipMarker { .. } => (None, None),
     };
     Ok(RowFacts {
@@ -438,6 +441,7 @@ pub(crate) fn top_seam_mismatch(root: &TreeNode) -> Result<Option<f64>, Refusal>
             fillet_base_part(fillet)?;
             top_seam_mismatch(&fillet.base)
         }
+        TreeNode::BlendRewrite { .. } => Ok(None),
         TreeNode::Group { .. } => Ok(None),
         // A skip marker has no loft seam to certify.
         TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
@@ -500,6 +504,10 @@ pub(crate) fn count_union_uncached(node: &TreeNode) -> Result<CountUnion, Refusa
             fillet_blend(fillet)?;
             count_union_of(&fillet.base)
         }
+        TreeNode::BlendRewrite { .. } => Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "blend_rewrite facts are answered through bd_realize_facts"
+        )),
         TreeNode::Group { group, .. } => {
             let mut total = CountUnion::empty();
             for child in group {
