@@ -664,6 +664,67 @@ fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
     std::fs::remove_dir(directory).expect("remove contact scratch directory");
 }
 
+#[test]
+fn ruled_tangency_survives_a_second_boolean() {
+    // A tangent plane cut followed by a transverse, shallow, tangent, union
+    // or bore Boolean, on an exact cylinder, frustum and rounded-corner loft.
+    // Each volume is a closed form; the bore enters a cylinder patch as a
+    // hole, so the surface measure must integrate holed faces on their chart.
+    let directory = std::env::temp_dir().join(format!("look_second_{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create second-boolean scratch directory");
+    let runner = std::env::current_exe().expect("current sweep test executable");
+    let fixture = root().join("truck123d/tests/fixtures/rounded_second_boolean.cases.json");
+    let cases: Value =
+        serde_json::from_slice(&std::fs::read(fixture).expect("read cases")).expect("parse cases");
+    let tree_path = directory.join("tree.json");
+    let spec = directory.join("spec.json");
+    let result = directory.join("result.json");
+    let cases = cases.as_object().expect("named cases");
+    assert_eq!(cases.len(), 8);
+    for (name, case) in cases {
+        std::fs::write(&tree_path, case["tree"].to_string()).expect("write row tree");
+        std::fs::write(&spec, json!({"row": name, "tree": tree_path}).to_string())
+            .expect("write row spec");
+        let run = std::process::Command::new(&runner)
+            .args(["--ignored", "--exact", "sweep_one_row"])
+            .env("SWEEP_ROW_SPEC", &spec)
+            .env("SWEEP_OUT", &result)
+            .env("LOOK_INCIDENCE_SHADOW", "1")
+            .env("LOOK_RULED_TANGENCY", "1")
+            .env("LOOK_SURVEY", "1")
+            .env("LOOK_SURFACE_VOLUME", "1")
+            .output()
+            .expect("start sweep process");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stdout)
+        );
+        let row: Value = serde_json::from_slice(&std::fs::read(&result).expect("read row result"))
+            .expect("parse row result");
+        assert_eq!(row["outcome"], "constructed", "{name}: {row}");
+        let measured = &row["result"];
+        for count in [
+            "invalid_boundary_edges",
+            "surface_unverified",
+            "surface_unmapped",
+            "surface_open_edges",
+        ] {
+            assert_eq!(measured[count], 0, "{name}: {count}");
+        }
+        let expected = case["volume"].as_f64().expect("case volume");
+        let volume = measured["surface_volume"].as_f64().expect("surface volume");
+        assert!(
+            (volume - expected).abs() < 1.0e-9,
+            "{name}: {volume} vs {expected}"
+        );
+    }
+    for file in [tree_path, spec, result] {
+        std::fs::remove_file(file).expect("remove second-boolean scratch file");
+    }
+    std::fs::remove_dir(directory).expect("remove second-boolean scratch directory");
+}
+
 fn sweep_one_row_inner() -> Result<(), String> {
     let parse_started = Instant::now();
     let spec_path = std::env::var("SWEEP_ROW_SPEC").map_err(|_| "SWEEP_ROW_SPEC is unset")?;

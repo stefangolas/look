@@ -274,8 +274,6 @@ pub fn surface_volume(
                 })
                 .clone()
         });
-        let ring = face.loop_();
-        let surface = if face.has_holes() { None } else { surface };
         let Some(surface) = surface else {
             out.unmapped += 1;
             for lp in face.all_loops() {
@@ -304,39 +302,55 @@ pub fn surface_volume(
             }
             continue;
         };
-        let mut uvs: Vec<[f64; 2]> = Vec::with_capacity(points.len());
-        let mut hint: Option<(f64, f64)> = None;
-        for point in &points {
-            let (uv, verified) = invert(&surface, *point, hint);
-            if !verified {
-                out.unverified += 1;
-                if crate::boolean::diag::on("LOOK_SURFACE_TRACE") {
-                    eprintln!(
-                        "SURFMISS face={face_index} source={:?} point={point:?} uv={uv:?} gap={:.3e}",
-                        source.get(&(face_index as u32)),
-                        gap(&surface, uv, *point)
-                    );
+        // Each loop is imaged in the face's chart and integrated on its own.
+        // The ear clip keeps a loop's winding, and a hole runs opposite to the
+        // outer loop, so the hole's flux enters with the opposite sign and the
+        // sum is the flux through the holed region.
+        let mut uvs: Vec<[f64; 2]> = Vec::new();
+        let mut face_flux = 0.0;
+        for (loop_index, ring) in face.all_loops().enumerate() {
+            let loop_points: Vec<[f64; 3]> = ring
+                .iter()
+                .filter_map(|index| vertices.get(*index).copied())
+                .collect();
+            let mut loop_uvs: Vec<[f64; 2]> = Vec::with_capacity(loop_points.len());
+            let mut hint: Option<(f64, f64)> = None;
+            for point in &loop_points {
+                let (uv, verified) = invert(&surface, *point, hint);
+                if !verified {
+                    out.unverified += 1;
+                    if crate::boolean::diag::on("LOOK_SURFACE_TRACE") {
+                        eprintln!(
+                            "SURFMISS face={face_index} loop={loop_index} source={:?} point={point:?} uv={uv:?} gap={:.3e}",
+                            source.get(&(face_index as u32)),
+                            gap(&surface, uv, *point)
+                        );
+                    }
+                }
+                hint = Some(uv);
+                loop_uvs.push([uv.0, uv.1]);
+            }
+            if ring.len() == loop_uvs.len() {
+                for k in 0..ring.len() {
+                    let (from, to) = (ring[k], ring[(k + 1) % ring.len()]);
+                    uses.entry((from.min(to), from.max(to))).or_default().push((
+                        from,
+                        to,
+                        EdgeImage::Chart(
+                            surface.clone(),
+                            loop_uvs[k],
+                            loop_uvs[(k + 1) % loop_uvs.len()],
+                        ),
+                    ));
                 }
             }
-            hint = Some(uv);
-            uvs.push([uv.0, uv.1]);
-        }
-        // The uv loop is planar: its ear clip is unambiguous and keeps the
-        // loop's winding.
-        if ring.len() == uvs.len() {
-            for k in 0..ring.len() {
-                let (from, to) = (ring[k], ring[(k + 1) % ring.len()]);
-                uses.entry((from.min(to), from.max(to))).or_default().push((
-                    from,
-                    to,
-                    EdgeImage::Chart(surface.clone(), uvs[k], uvs[(k + 1) % uvs.len()]),
-                ));
+            let flat: Vec<[f64; 3]> = loop_uvs.iter().map(|uv| [uv[0], uv[1], 0.0]).collect();
+            for [i, j, k] in super::nassemble::triangulate_loop(&flat) {
+                face_flux += triangle_integral(&surface, loop_uvs[i], loop_uvs[j], loop_uvs[k]);
             }
-        }
-        let flat: Vec<[f64; 3]> = uvs.iter().map(|uv| [uv[0], uv[1], 0.0]).collect();
-        let mut face_flux = 0.0;
-        for [i, j, k] in super::nassemble::triangulate_loop(&flat) {
-            face_flux += triangle_integral(&surface, uvs[i], uvs[j], uvs[k]);
+            if loop_index == 0 {
+                uvs = loop_uvs;
+            }
         }
         total += face_flux;
         if std::env::var("LOOK_SURFACE_UVS")
