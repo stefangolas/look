@@ -178,6 +178,10 @@ fn decide_one(
     if count == 0 {
         return None;
     }
+    let pts: Vec<P3> = loop_
+        .iter()
+        .filter_map(|&vertex| boundary.vertices().get(vertex).copied())
+        .collect();
     let scale = count as f64; // H-3: sample divisor
     let sample = [sum[0] / scale, sum[1] / scale, sum[2] / scale]; // H-3: sample
     if !sample.iter().all(|coordinate| coordinate.is_finite()) {
@@ -194,10 +198,18 @@ fn decide_one(
             continue;
         }
         others += 1;
-        let (answer, votes) = point_in_solid(sample, other);
+        let (answer, mut votes) = point_in_solid(sample, other);
         // `point_in_solid` returns `Some` only when all three axes agree and
-        // none is in the boundary band.
-        answer?;
+        // none is in the boundary band. A planar face lying on the other
+        // leaf's boundary (a wall flush on a base, sharing the base's edges)
+        // is decided like an on-boundary seed: one step off the face to the
+        // outside of its own leaf, ties broken by leaf index.
+        if answer.is_none() {
+            let inside = on_boundary_vote(leaves, leaf_index, index, sample, &pts)?;
+            crate::boolean::witness::event("cover", "whole_face_on_boundary");
+            // @witness(cover.whole_face_on_boundary)
+            votes = [Some(inside); 3];
+        }
         for axis in 0..3 {
             let vote = votes.get(axis).copied().flatten()?;
             let slot = combined.get_mut(axis)?;
@@ -250,6 +262,51 @@ fn decide_one(
 }
 
 type P3 = [f64; 3];
+
+/// The membership vote of a face sample lying on leaf `other`'s boundary,
+/// back to back with it: one step off the face to the outside of its own
+/// leaf (`seed_float::on_boundary_inside`) lands inside `other`. `None` when
+/// the sample is not on the boundary, the faces face the same way, the face
+/// is degenerate, or a probe is undecided.
+fn on_boundary_vote(
+    leaves: &[LeafSolid],
+    owner: usize,
+    other: usize,
+    sample: P3,
+    loop_points: &[P3],
+) -> Option<bool> {
+    let owner_leaf = leaves.get(owner)?;
+    let other_leaf = leaves.get(other)?;
+    if !super::membership::on_boundary(sample, other_leaf) {
+        return None;
+    }
+    let mut normal = [0.0f64; 3];
+    for (position, a) in loop_points.iter().enumerate() {
+        let b = loop_points.get((position + 1) % loop_points.len())?;
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let length = dot(normal, normal).sqrt();
+    if !(length > 0.0) {
+        return None;
+    }
+    let unit = [normal[0] / length, normal[1] / length, normal[2] / length];
+    let delta = super::seed_float::ON_BOUNDARY_OFFSET
+        * super::geomap::leaf_extent(std::slice::from_ref(other_leaf));
+    let (_, probe) = super::seed_float::on_boundary_inside(
+        sample, unit, delta, owner_leaf, owner, other_leaf, other,
+    )?;
+    // Only back-to-back faces (the other leaf's interior on this face's
+    // outer side) are decided here: both copies are inside the other leaf
+    // and no copy is kept for a union. Faces facing the same way are a
+    // coincident pair whose single kept copy the signature rule owns; they
+    // keep their refusal.
+    match point_in_solid(probe, other_leaf).0 {
+        Some(true) => Some(true),
+        _ => None,
+    }
+}
 
 /// An authored face as a planar convex polygon (to rounding, 1e-6 mm), with
 /// its unit normal and plane offset; `None` otherwise.

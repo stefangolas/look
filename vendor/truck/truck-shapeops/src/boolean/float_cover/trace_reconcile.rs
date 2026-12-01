@@ -5613,6 +5613,9 @@ pub(super) fn trace_face_arcs(
     // face carrying it, and both leaves' edges are split at P on all four
     // faces (the spike pass below). No curve end near P: no split.
     main_lap("border_points");
+    // The tip identities of the edge-split spikes, pruned after the
+    // coplanar imprint where an imprinted arc ends at the spike's point.
+    let mut edge_spike_tips: BTreeSet<u64> = BTreeSet::new();
     let mut placed_switches: Vec<[f64; 3]> = Vec::new();
     for (faces, edges, switch) in &shared_switches {
         let p = switch.model;
@@ -6119,7 +6122,11 @@ pub(super) fn trace_face_arcs(
                 super::witness::event("cover", "edge_split_spike"); // @witness(cover.edge_split_spike)
                 out.entry(key).or_default().push(FaceArc {
                     points: vec![on_edge, inward],
-                    ids: vec![*id, shared_arc_identity(0x00f0_0000 + spike_serial, 0)],
+                    ids: vec![*id, {
+                        let tip = shared_arc_identity(0x00f0_0000 + spike_serial, 0);
+                        edge_spike_tips.insert(tip);
+                        tip
+                    }],
                     canonical: vec![*model, [inner_point.x, inner_point.y, inner_point.z]],
                     partner: None,
                     origin: None,
@@ -6243,6 +6250,44 @@ pub(super) fn trace_face_arcs(
                 .as_ref()
                 .map(|plan| (plan, &table.realizations)),
         );
+    }
+    // An edge-split spike whose border point is also the end of another arc
+    // of the face is redundant: that arc splits the border there. Kept, it
+    // lies along the arc when the arc leaves the border square to it (a
+    // coplanar footprint edge standing on the face's edge), cuts the arc at
+    // the spike's tip, and leaves a vertex off the partner's single edge.
+    if !crate::boolean::diag::on("LOOK_KEEP_ARC_END_SPIKES") {
+        for arcs in out.values_mut() {
+            let is_spike = |arc: &FaceArc| {
+                arc.points.len() == 2
+                    && arc
+                        .ids
+                        .get(1)
+                        .is_some_and(|tip| edge_spike_tips.contains(tip))
+            };
+            let ends: Vec<[f64; 2]> = arcs
+                .iter()
+                .filter(|arc| !is_spike(arc))
+                .flat_map(|arc| [arc.points.first().copied(), arc.points.last().copied()])
+                .flatten()
+                .collect();
+            arcs.retain(|arc| {
+                if !is_spike(arc) {
+                    return true;
+                }
+                let Some(base) = arc.points.first() else {
+                    return true;
+                };
+                let redundant = ends.iter().any(|end| {
+                    (end[0] - base[0]).abs() <= 1.0e-9 && (end[1] - base[1]).abs() <= 1.0e-9
+                });
+                if redundant {
+                    super::witness::event("cover", "edge_split_spike_arc_end");
+                    // @witness(cover.edge_split_spike_arc_end)
+                }
+                !redundant
+            });
+        }
     }
     // P2/P4: one own-face splitter reads the frozen lists (split_own_faces,
     // below); the per-producer splitters (overlay border, support stretch,

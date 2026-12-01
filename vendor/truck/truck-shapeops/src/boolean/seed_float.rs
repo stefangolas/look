@@ -156,7 +156,7 @@ pub(crate) fn component_seed(
 /// The relative offset (of the other leaf's extent) at which a sample lying
 /// on the other leaf's boundary is classified: far outside the
 /// `BOUNDARY_BAND` (1e-9), far inside any feature of the parts.
-const ON_BOUNDARY_OFFSET: f64 = 1.0e-6;
+pub(super) const ON_BOUNDARY_OFFSET: f64 = 1.0e-6;
 
 /// The seed of a component whose every sample lies ON the other leaf's
 /// boundary (coincident surfaces: drivetrain m014 leaf 3 component 3 on leaf
@@ -247,7 +247,7 @@ fn on_boundary_seed(
 /// on-boundary fragments that are not coincident (touching along an edge or
 /// a point). With one symmetric predicate (P3 `membership::coincident`) the
 /// two copies of a shared face never fall under different rules.
-fn on_boundary_inside(
+pub(super) fn on_boundary_inside(
     sample: Point,
     normal: [f64; 3],
     delta: f64,

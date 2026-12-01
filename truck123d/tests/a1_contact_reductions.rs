@@ -138,3 +138,84 @@ fn slab_union_cylinder_touching_its_top_face_from_inside() {
         "volume {volume} faceted {faceted}"
     );
 }
+
+/// A tray wall resting flush on its base: the wall's bottom lies wholly in
+/// the base's top and shares the base's outer edges (the dfm tray rows).
+fn tray_base() -> serde_json::Value {
+    part(
+        json!({ "kind": "box", "length": 80.0, "width": 60.0, "height": 3.0 }),
+        0.0,
+        0.0,
+        1.5,
+    )
+}
+
+fn tray_wall() -> serde_json::Value {
+    part(
+        json!({ "kind": "box", "length": 0.8, "width": 60.0, "height": 22.0 }),
+        39.6,
+        0.0,
+        14.0,
+    )
+}
+
+const TRAY_BASE: f64 = 80.0 * 60.0 * 3.0;
+const TRAY_WALL: f64 = 0.8 * 60.0 * 22.0;
+
+#[test]
+fn a_wall_flush_on_its_base_unites_in_either_order() {
+    for (label, tree) in [
+        ("base+wall", boolean("union", tray_base(), tray_wall())),
+        ("wall+base", boolean("union", tray_wall(), tray_base())),
+    ] {
+        let (volume, _) = realized_volume(&tree).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let exact = TRAY_BASE + TRAY_WALL;
+        assert!(
+            (volume - exact).abs() <= 1.0e-6 * exact,
+            "{label}: volume {volume} exact {exact}"
+        );
+    }
+}
+
+#[test]
+fn a_wall_resting_on_its_base_subtracts_nothing() {
+    let tree = boolean("subtract", tray_base(), tray_wall());
+    let (volume, _) = realized_volume(&tree).expect("the resting cut constructs");
+    assert!(
+        (volume - TRAY_BASE).abs() <= 1.0e-6 * TRAY_BASE,
+        "volume {volume} exact {TRAY_BASE}"
+    );
+}
+
+/// Three leaves flush along one line: a back plate standing on a base and a
+/// block resting on the base against the plate (the l_bracket gusset corner).
+#[test]
+fn a_block_flush_in_the_corner_of_an_l_unites() {
+    let base = part(
+        json!({ "kind": "box", "length": 80.0, "width": 50.0, "height": 8.0 }),
+        0.0,
+        0.0,
+        4.0,
+    );
+    let back = part(
+        json!({ "kind": "box", "length": 80.0, "width": 8.0, "height": 50.0 }),
+        0.0,
+        21.0,
+        33.0,
+    );
+    let block = part(
+        json!({ "kind": "box", "length": 8.0, "width": 10.0, "height": 10.0 }),
+        0.0,
+        12.0,
+        13.0,
+    );
+    let l: TreeNode = boolean("union", base, back);
+    let l = serde_json::to_value(&l).expect("the L serializes");
+    let tree = boolean("union", l, block);
+    let (volume, _) = realized_volume(&tree).expect("the corner block unites");
+    let exact = 80.0 * 50.0 * 8.0 + 80.0 * 8.0 * 50.0 + 8.0 * 10.0 * 10.0;
+    assert!(
+        (volume - exact).abs() <= 1.0e-6 * exact,
+        "volume {volume} exact {exact}"
+    );
+}
