@@ -1,7 +1,5 @@
-mod divide_face;
-mod faces_classification;
-mod integrate;
+//! The upstream truck surface-surface intersection: meshes two surfaces and
+//! refines their interference polylines. The float cover's tests compare
+//! against it.
 pub(crate) mod intersection_curve;
-mod loops_store;
 mod polyline_construction;
-pub use integrate::{and, or, ShapeOpsCurve, ShapeOpsSurface};

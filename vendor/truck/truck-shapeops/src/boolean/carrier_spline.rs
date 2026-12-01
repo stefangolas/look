@@ -1255,7 +1255,9 @@ impl SpanIndex {
     pub fn active_span_pairs(&self, other: &SpanIndex) -> Vec<((usize, usize), (usize, usize))> {
         let mut active = Vec::new();
         let mut stack = vec![(self.root, other.root)];
+        let mut visited = 0u64;
         while let Some((na_idx, nb_idx)) = stack.pop() {
+            visited += 1;
             let na = &self.nodes[na_idx];
             let nb = &other.nodes[nb_idx];
             if na.all_weights_positive && nb.all_weights_positive {
@@ -1332,6 +1334,8 @@ impl SpanIndex {
             }
         }
         active.sort_unstable();
+        super::witness::event_by("m0", "span_node_pairs_visited", visited); // @witness(m0.span_node_pairs_visited)
+        super::witness::event_by("m0", "span_pairs_active", active.len() as u64); // @witness(m0.span_pairs_active)
         active
     }
 

@@ -701,6 +701,7 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
+    crate::boolean::witness::event("m0", "general_ssi_marches"); // @witness(m0.general_ssi_marches)
     let start_uv0 = wrap_periodic(left, start.0);
     let start_uv1 = wrap_periodic(right, start.1);
     let start_point0 = left.subs(start_uv0[0], start_uv0[1]);

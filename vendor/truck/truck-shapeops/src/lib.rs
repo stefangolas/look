@@ -4,9 +4,9 @@
 //!
 //! ## Boolean Operation
 //!
-//! Boolean operations are currently supported only for shapes where faces intersect transversally.
-//! Cases where faces are tangent to each other are not yet supported.
-//! Furthermore, performance optimization using BSP (Binary Space Partitioning) or similar methods remains a future task.
+//! The n-ary boolean over authored leaf solids lives in [`boolean`]: contact
+//! tracing (R2), face splitting (R3), classification (R4/R5), and assembly
+//! into a persistent result table (R6).
 //!
 //! ## Fillet
 //!
@@ -58,9 +58,8 @@
 )]
 mod healing;
 pub use healing::{RobustSplitClosedEdgesAndFaces, SplitClosedEdgesAndFaces};
+#[cfg(test)]
 mod transversal;
-pub use transversal::{and, or, ShapeOpsCurve, ShapeOpsSurface};
-mod alternative;
 
 /// Attaching fillet
 ///

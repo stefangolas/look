@@ -332,6 +332,7 @@ fn spline_net_census(node: &TreeNode) -> (usize, usize) {
             (carried + c, missing + m)
         }),
         TreeNode::Fillet { fillet } => spline_net_census(&fillet.base),
+        TreeNode::BlendRewrite { blend_rewrite } => spline_net_census(&blend_rewrite.base),
         TreeNode::SkipMarker { .. } => (0, 0),
     }
 }

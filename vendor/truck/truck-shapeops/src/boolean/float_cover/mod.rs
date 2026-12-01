@@ -8,7 +8,7 @@
 //! transversal intersection that the grid misses. This module supplies the
 //! upstream truck Boolean SSI as the float curve source: it converts each
 //! authored rational patch to an exact truck NURBS surface (no fitting), meshes
-//! both patches, runs [`intersection_curves`](crate::transversal::intersection_curve::intersection_curves),
+//! both patches, runs the upstream `intersection_curves`,
 //! and turns each refined polyline into face-parameter arcs. The certified
 //! chain pieces override the float pieces where the pair carries Graph cells.
 //!
