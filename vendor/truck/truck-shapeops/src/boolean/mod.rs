@@ -162,6 +162,8 @@ pub mod result_table;
 /// Region of interest of one n-ary realization: faces certified outside the
 /// result's implied box.
 pub mod roi;
+/// M3: Analytic parametric–implicit scalar SSI (Theorem 4.3).
+pub mod scalar_ssi;
 /// M1: Certified post-R5 Virtual-Seam Quotient (face-patch transaction).
 pub(crate) mod seam_quotient;
 /// SEEDFLOAT-1: the graded three-axis point seed when no box seed applies.

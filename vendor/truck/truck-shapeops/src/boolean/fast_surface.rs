@@ -471,6 +471,33 @@ impl FastSurface {
         }
     }
 
+    /// Exact O(1) planar UV projection when this surface is an affine plane.
+    #[inline]
+    pub(super) fn project_planar(&self, point: Point3) -> Option<[f64; 2]> {
+        match &self.kind {
+            SurfaceKind::Planar {
+                origin,
+                du,
+                dv,
+                inv_gram,
+                ..
+            } => {
+                let dx = point.x - origin[0];
+                let dy = point.y - origin[1];
+                let dz = point.z - origin[2];
+                let b0 = dx * du[0] + dy * du[1] + dz * du[2];
+                let b1 = dx * dv[0] + dy * dv[1] + dz * dv[2];
+                let u = inv_gram[0][0] * b0 + inv_gram[0][1] * b1;
+                let v = inv_gram[1][0] * b0 + inv_gram[1][1] * b1;
+                (u.is_finite() && v.is_finite()).then_some([u, v])
+            }
+            SurfaceKind::Bilinear { .. }
+            | SurfaceKind::Bezier { .. }
+            | SurfaceKind::MultiSpanBezier { .. }
+            | SurfaceKind::General => None,
+        }
+    }
+
     #[inline]
     fn eval_subs(&self, u: f64, v: f64) -> Point3 {
         match &self.kind {

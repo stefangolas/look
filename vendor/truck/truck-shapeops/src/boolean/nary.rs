@@ -415,6 +415,95 @@ impl RationalNet {
         Some((pt, du, dv))
     }
 
+    /// Evaluates the full 2nd-order surface jet
+    /// `(S, dS/du, dS/dv, d²S/du², d²S/dudv, d²S/dv²)` at `uv` via exact
+    /// Cox-de Boor second-derivative basis functions and the rational quotient rule.
+    pub fn eval_jet2_uv(&self, uv: [f64; 2]) -> Option<RationalNetJet2> {
+        let cu = control_count(&self.knots_u, self.degree_u)?;
+        let cv = control_count(&self.knots_v, self.degree_v)?;
+        let (bu, dbu, d2bu) = bspline_basis_derivs2(&self.knots_u, self.degree_u, cu, uv[0]);
+        let (bv, dbv, d2bv) = bspline_basis_derivs2(&self.knots_v, self.degree_v, cv, uv[1]);
+        let mut a = [0.0_f64; 3];
+        let mut au = [0.0_f64; 3];
+        let mut av = [0.0_f64; 3];
+        let mut auu = [0.0_f64; 3];
+        let mut auv = [0.0_f64; 3];
+        let mut avv = [0.0_f64; 3];
+        let (mut w, mut wu, mut wv, mut wuu, mut wuv, mut wvv) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for j in 0..cv {
+            let (bj, dbj, d2bj) = (bv[j], dbv[j], d2bv[j]);
+            if bj == 0.0 && dbj == 0.0 && d2bj == 0.0 {
+                continue;
+            }
+            for i in 0..cu {
+                let (bi, dbi, d2bi) = (bu[i], dbu[i], d2bu[i]);
+                if bi == 0.0 && dbi == 0.0 && d2bi == 0.0 {
+                    continue;
+                }
+                let wt = self.weights[i + cu * j];
+                let p = self.points[i + cu * j];
+                let b00 = bi * bj * wt;
+                let b10 = dbi * bj * wt;
+                let b01 = bi * dbj * wt;
+                let b20 = d2bi * bj * wt;
+                let b11 = dbi * dbj * wt;
+                let b02 = bi * d2bj * wt;
+                for k in 0..3 {
+                    a[k] += b00 * p[k];
+                    au[k] += b10 * p[k];
+                    av[k] += b01 * p[k];
+                    auu[k] += b20 * p[k];
+                    auv[k] += b11 * p[k];
+                    avv[k] += b02 * p[k];
+                }
+                w += b00;
+                wu += b10;
+                wv += b01;
+                wuu += b20;
+                wuv += b11;
+                wvv += b02;
+            }
+        }
+        if !(w.abs() > 0.0 && w.is_finite()) {
+            return None;
+        }
+        let inv = 1.0 / w;
+        let point = [a[0] * inv, a[1] * inv, a[2] * inv];
+        let du = [
+            (au[0] - wu * point[0]) * inv,
+            (au[1] - wu * point[1]) * inv,
+            (au[2] - wu * point[2]) * inv,
+        ];
+        let dv = [
+            (av[0] - wv * point[0]) * inv,
+            (av[1] - wv * point[1]) * inv,
+            (av[2] - wv * point[2]) * inv,
+        ];
+        let duu = [
+            (auu[0] - 2.0 * wu * du[0] - wuu * point[0]) * inv,
+            (auu[1] - 2.0 * wu * du[1] - wuu * point[1]) * inv,
+            (auu[2] - 2.0 * wu * du[2] - wuu * point[2]) * inv,
+        ];
+        let duv = [
+            (auv[0] - wu * dv[0] - wv * du[0] - wuv * point[0]) * inv,
+            (auv[1] - wu * dv[1] - wv * du[1] - wuv * point[1]) * inv,
+            (auv[2] - wu * dv[2] - wv * du[2] - wuv * point[2]) * inv,
+        ];
+        let dvv = [
+            (avv[0] - 2.0 * wv * dv[0] - wvv * point[0]) * inv,
+            (avv[1] - 2.0 * wv * dv[1] - wvv * point[1]) * inv,
+            (avv[2] - 2.0 * wv * dv[2] - wvv * point[2]) * inv,
+        ];
+        Some(RationalNetJet2 {
+            point,
+            du,
+            dv,
+            duu,
+            duv,
+            dvv,
+        })
+    }
+
     /// The patch degrees `(u, v)`.
     pub const fn degrees(&self) -> (usize, usize) {
         (self.degree_u, self.degree_v)
@@ -568,6 +657,119 @@ fn bspline_basis_and_deriv(knots: &[f64], p: usize, count: usize, t: f64) -> (Ve
         deriv[i] = pf * (term1 - term2);
     }
     (val, deriv)
+}
+
+/// Second-order differential jet of a [`RationalNet`] at one parameter point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RationalNetJet2 {
+    /// Surface point `S(u, v)`.
+    pub point: [f64; 3],
+    /// First partial derivative `∂S/∂u`.
+    pub du: [f64; 3],
+    /// First partial derivative `∂S/∂v`.
+    pub dv: [f64; 3],
+    /// Second partial derivative `∂²S/∂u²`.
+    pub duu: [f64; 3],
+    /// Mixed second partial derivative `∂²S/∂u∂v`.
+    pub duv: [f64; 3],
+    /// Second partial derivative `∂²S/∂v²`.
+    pub dvv: [f64; 3],
+}
+
+/// Clamped B-spline basis values, first, and second derivatives of degree `p`
+/// at `t` (Piegl & Tiller, Algorithm A2.3).
+fn bspline_basis_derivs2(
+    knots: &[f64],
+    p: usize,
+    count: usize,
+    t: f64,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut val = vec![0.0; count];
+    let mut d1 = vec![0.0; count];
+    let mut d2 = vec![0.0; count];
+    let tc = t.clamp(knots[p], knots[count]);
+    let mut span = p;
+    while span + 1 < count && knots[span + 1] <= tc {
+        span += 1;
+    }
+    let m = p + 1;
+    let mut ndu = vec![vec![0.0_f64; m]; m];
+    ndu[0][0] = 1.0;
+    let mut left = vec![0.0_f64; m];
+    let mut right = vec![0.0_f64; m];
+    for j in 1..=p {
+        left[j] = tc - knots[span + 1 - j];
+        right[j] = knots[span + j] - tc;
+        let mut saved = 0.0;
+        for r in 0..j {
+            ndu[j][r] = right[r + 1] + left[j - r];
+            let temp = if ndu[j][r] != 0.0 {
+                ndu[r][j - 1] / ndu[j][r]
+            } else {
+                0.0
+            };
+            ndu[r][j] = saved + right[r + 1] * temp;
+            saved = left[j - r] * temp;
+        }
+        ndu[j][j] = saved;
+    }
+    let max_k = 2.min(p);
+    let mut ders = vec![vec![0.0_f64; m]; 3];
+    for j in 0..=p {
+        ders[0][j] = ndu[j][p];
+    }
+    let mut a = [vec![0.0_f64; m], vec![0.0_f64; m]];
+    for r in 0..=p {
+        let mut s1 = 0usize;
+        let mut s2 = 1usize;
+        a[0][0] = 1.0;
+        for k in 1..=max_k {
+            let mut d = 0.0;
+            let rk = r as isize - k as isize;
+            let pk = (p - k) as isize;
+            if r >= k {
+                let denom = ndu[(pk + 1) as usize][rk as usize];
+                a[s2][0] = if denom != 0.0 { a[s1][0] / denom } else { 0.0 };
+                d = a[s2][0] * ndu[rk as usize][pk as usize];
+            }
+            let j1 = if rk >= -1 { 1usize } else { (-rk) as usize };
+            let j2 = if (r as isize - 1) <= pk { k - 1 } else { p - r };
+            for j in j1..=j2 {
+                let denom = ndu[(pk + 1) as usize][(rk + j as isize) as usize];
+                a[s2][j] = if denom != 0.0 {
+                    (a[s1][j] - a[s1][j - 1]) / denom
+                } else {
+                    0.0
+                };
+                d += a[s2][j] * ndu[(rk + j as isize) as usize][pk as usize];
+            }
+            if (r as isize) <= pk {
+                let denom = ndu[(pk + 1) as usize][r];
+                a[s2][k] = if denom != 0.0 {
+                    -a[s1][k - 1] / denom
+                } else {
+                    0.0
+                };
+                d += a[s2][k] * ndu[r][pk as usize];
+            }
+            ders[k][r] = d;
+            std::mem::swap(&mut s1, &mut s2);
+        }
+    }
+    let mut r_fac = p as f64;
+    for k in 1..=max_k {
+        for j in 0..=p {
+            ders[k][j] *= r_fac;
+        }
+        r_fac *= (p - k) as f64;
+    }
+    for j in 0..=p {
+        let idx = span - p + j;
+        val[idx] = ders[0][j];
+        d1[idx] = ders[1][j];
+        d2[idx] = ders[2][j];
+    }
+    (val, d1, d2)
 }
 
 fn control_count(knots: &[f64], degree: usize) -> Option<usize> {

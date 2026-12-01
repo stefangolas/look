@@ -458,8 +458,224 @@ struct SpanBvhNode {
     kind: SpanBvhKind,
 }
 
+/// Univariate B-spline-to-Bernstein extraction matrix `E` of shape
+/// `(degree + 1) x (degree + 1)` stored row-major (`E[a * (d + 1) + r]`),
+/// mapping local B-spline support control points `P_r` to Bézier control
+/// points `B_a = sum_r E[a, r] * P_r` (Proposition 1.4).
+#[derive(Clone, Debug)]
+pub struct ExtractionOpFp {
+    /// Polynomial degree `d`.
+    pub degree: usize,
+    /// Row-major `(d + 1) x (d + 1)` extraction weights.
+    pub weights: Vec<f64>,
+}
+
+/// Outward-rounded interval univariate extraction matrix `E_iv` of shape
+/// `(degree + 1) x (degree + 1)` stored row-major (`E[a * (d + 1) + r]`).
+#[derive(Clone, Debug)]
+pub struct ExtractionOpIv {
+    /// Polynomial degree `d`.
+    pub degree: usize,
+    /// Row-major `(d + 1) x (d + 1)` outward-rounded interval weights.
+    pub weights: Vec<Interval>,
+}
+
+/// Reusable lazy separable Bézier extractor (`B = E_u P E_v^T`, Prop. 1.4)
+/// caching univariate extraction operators `E_u[iu]` and `E_v[iv]` separately
+/// from materialized 2-D patches.
+#[derive(Clone, Debug)]
+pub struct SeparableExtractor {
+    du: usize,
+    dv: usize,
+    knots_u: Vec<f64>,
+    knots_v: Vec<f64>,
+    u_spans: Vec<(usize, f64, f64)>,
+    v_spans: Vec<(usize, f64, f64)>,
+    u_ops_fp: Arc<Vec<OnceLock<Option<ExtractionOpFp>>>>,
+    v_ops_fp: Arc<Vec<OnceLock<Option<ExtractionOpFp>>>>,
+    u_ops_iv: Arc<Vec<OnceLock<Option<ExtractionOpIv>>>>,
+    v_ops_iv: Arc<Vec<OnceLock<Option<ExtractionOpIv>>>>,
+}
+
+impl SeparableExtractor {
+    /// Builds a lazy separable extractor for clamped knot vectors `(knots_u, knots_v)`
+    /// and degrees `(du, dv)` with zero upfront operator computation.
+    pub fn new(du: usize, dv: usize, knots_u: Vec<f64>, knots_v: Vec<f64>) -> Option<Self> {
+        let u_spans = knot_span_table(&knots_u, du)?;
+        let v_spans = knot_span_table(&knots_v, dv)?;
+        let nu = u_spans.len();
+        let nv = v_spans.len();
+        if nu == 0 || nv == 0 {
+            return None;
+        }
+        let mk_fp = |n: usize| Arc::new((0..n).map(|_| OnceLock::new()).collect::<Vec<_>>());
+        let mk_iv = |n: usize| Arc::new((0..n).map(|_| OnceLock::new()).collect::<Vec<_>>());
+        Some(Self {
+            du,
+            dv,
+            knots_u,
+            knots_v,
+            u_spans,
+            v_spans,
+            u_ops_fp: mk_fp(nu),
+            v_ops_fp: mk_fp(nv),
+            u_ops_iv: mk_iv(nu),
+            v_ops_iv: mk_iv(nv),
+        })
+    }
+
+    /// Builds a lazy separable extractor directly from a [`RationalNet`].
+    pub fn from_net(net: &RationalNet) -> Option<Self> {
+        let (du, dv) = net.degrees();
+        Self::new(du, dv, net.knots_u().to_vec(), net.knots_v().to_vec())
+    }
+
+    /// Number of non-empty spans `(nu, nv)`.
+    #[inline]
+    pub fn span_counts(&self) -> (usize, usize) {
+        (self.u_spans.len(), self.v_spans.len())
+    }
+
+    /// Parameter range `(u_range, v_range)` of span `(iu, iv)`.
+    #[inline]
+    pub fn span_bounds(&self, iu: usize, iv: usize) -> Option<((f64, f64), (f64, f64))> {
+        let &(_, u0, u1) = self.u_spans.get(iu)?;
+        let &(_, v0, v1) = self.v_spans.get(iv)?;
+        Some(((u0, u1), (v0, v1)))
+    }
+
+    /// Lazily computes or retrieves the cached FP extraction operator `E_u[iu]`.
+    pub fn op_u_fp(&self, iu: usize) -> Option<&ExtractionOpFp> {
+        let &(ku_idx, _, _) = self.u_spans.get(iu)?;
+        let slot = self.u_ops_fp.get(iu)?;
+        if let Some(cached) = slot.get() {
+            super::witness::event("m3", "extraction_cache_hits");
+            return cached.as_ref();
+        }
+        slot.get_or_init(|| {
+            super::witness::event("m3", "extraction_ops_computed");
+            compute_1d_extraction_op_fp(&self.knots_u, ku_idx, self.du)
+        })
+        .as_ref()
+    }
+
+    /// Lazily computes or retrieves the cached FP extraction operator `E_v[iv]`.
+    pub fn op_v_fp(&self, iv: usize) -> Option<&ExtractionOpFp> {
+        let &(kv_idx, _, _) = self.v_spans.get(iv)?;
+        let slot = self.v_ops_fp.get(iv)?;
+        if let Some(cached) = slot.get() {
+            super::witness::event("m3", "extraction_cache_hits");
+            return cached.as_ref();
+        }
+        slot.get_or_init(|| {
+            super::witness::event("m3", "extraction_ops_computed");
+            compute_1d_extraction_op_fp(&self.knots_v, kv_idx, self.dv)
+        })
+        .as_ref()
+    }
+
+    /// Lazily computes or retrieves the cached outward-rounded interval operator `E_u[iu]`.
+    pub fn op_u_iv(&self, iu: usize) -> Option<&ExtractionOpIv> {
+        let &(ku_idx, _, _) = self.u_spans.get(iu)?;
+        let slot = self.u_ops_iv.get(iu)?;
+        if let Some(cached) = slot.get() {
+            super::witness::event("m3", "extraction_cache_hits");
+            return cached.as_ref();
+        }
+        slot.get_or_init(|| {
+            super::witness::event("m3", "extraction_ops_computed");
+            compute_1d_extraction_op_iv(&self.knots_u, ku_idx, self.du)
+        })
+        .as_ref()
+    }
+
+    /// Lazily computes or retrieves the cached outward-rounded interval operator `E_v[iv]`.
+    pub fn op_v_iv(&self, iv: usize) -> Option<&ExtractionOpIv> {
+        let &(kv_idx, _, _) = self.v_spans.get(iv)?;
+        let slot = self.v_ops_iv.get(iv)?;
+        if let Some(cached) = slot.get() {
+            super::witness::event("m3", "extraction_cache_hits");
+            return cached.as_ref();
+        }
+        slot.get_or_init(|| {
+            super::witness::event("m3", "extraction_ops_computed");
+            compute_1d_extraction_op_iv(&self.knots_v, kv_idx, self.dv)
+        })
+        .as_ref()
+    }
+
+    /// Extracts one span `(iu, iv)` of a [`RationalNet`] via `B = E_u P E_v^T`,
+    /// returning `(homogeneous_bezier_grid, all_weights_positive)`.
+    pub fn extract_net_span_fp(
+        &self,
+        net: &RationalNet,
+        iu: usize,
+        iv: usize,
+    ) -> Option<(Vec<Vec<[f64; 4]>>, bool)> {
+        let &(ku_idx, _, _) = self.u_spans.get(iu)?;
+        let &(kv_idx, _, _) = self.v_spans.get(iv)?;
+        let eu = self.op_u_fp(iu)?;
+        let ev = self.op_v_fp(iv)?;
+        let cu = self.knots_u.len().checked_sub(self.du + 1)?;
+        let pts = net.points();
+        let wts = net.weights();
+        let du = self.du;
+        let dv = self.dv;
+        // Intermediate T[a][s] = sum_r E_u[a, r] * P[ku_idx - du + r, kv_idx - dv + s]
+        let mut temp = vec![vec![[0.0_f64; 4]; dv + 1]; du + 1];
+        for r in 0..=du {
+            let ci = ku_idx - du + r;
+            for s in 0..=dv {
+                let cj = kv_idx - dv + s;
+                let idx = ci + cu * cj;
+                let p = *pts.get(idx)?;
+                let w = *wts.get(idx)?;
+                let h = [p[0] * w, p[1] * w, p[2] * w, w];
+                for a in 0..=du {
+                    let e = eu.weights[a * (du + 1) + r];
+                    if e != 0.0 {
+                        let slot = &mut temp[a][s];
+                        for k in 0..4 {
+                            slot[k] += e * h[k];
+                        }
+                    }
+                }
+            }
+        }
+        let mut grid = vec![vec![[0.0_f64; 4]; dv + 1]; du + 1];
+        let mut all_pos = true;
+        for a in 0..=du {
+            for b in 0..=dv {
+                let mut acc = [0.0_f64; 4];
+                for s in 0..=dv {
+                    let e = ev.weights[b * (dv + 1) + s];
+                    if e != 0.0 {
+                        for k in 0..4 {
+                            acc[k] += e * temp[a][s][k];
+                        }
+                    }
+                }
+                if !(acc[3] > 0.0 && acc[3].is_finite()) {
+                    all_pos = false;
+                }
+                grid[a][b] = acc;
+            }
+        }
+        Some((grid, all_pos))
+    }
+
+    /// Number of FP univariate operators computed so far `(u_computed, v_computed)`.
+    pub fn computed_fp_op_counts(&self) -> (usize, usize) {
+        (
+            self.u_ops_fp.iter().filter(|c| c.get().is_some()).count(),
+            self.v_ops_fp.iter().filter(|c| c.get().is_some()).count(),
+        )
+    }
+}
+
 /// Authoritative B-spline control data stored on [`SpanIndex`] to drive lazy
-/// per-span local Böhm extraction in both FP and outward-rounded `Interval`.
+/// per-span separable Bézier extraction (`B = E_u P E_v^T`) in both FP and
+/// outward-rounded `Interval`.
 #[derive(Clone, Debug)]
 struct BsplineSource {
     du: usize,
@@ -470,6 +686,8 @@ struct BsplineSource {
     ctrl_fp: Vec<Vec<[f64; 4]>>,
     /// Homogeneous outward-rounded interval control points `[i][j] = [wx, wy, wz, w]`.
     ctrl_iv: Vec<Vec<[Interval; 4]>>,
+    /// Cached univariate extraction operators along `u` and `v` (Proposition 1.4).
+    extractor: SeparableExtractor,
 }
 
 /// Hierarchical B-spline support-hull Span-BVH + lazy per-span FP and certified
@@ -522,6 +740,7 @@ impl SpanIndex {
                     .collect()
             })
             .collect();
+        let extractor = SeparableExtractor::new(du, dv, knots_u.clone(), knots_v.clone())?;
         Self::build_from_source(
             carrier,
             BsplineSource {
@@ -531,6 +750,7 @@ impl SpanIndex {
                 knots_v,
                 ctrl_fp,
                 ctrl_iv,
+                extractor,
             },
         )
     }
@@ -570,6 +790,7 @@ impl SpanIndex {
             ctrl_fp.push(row_fp);
             ctrl_iv.push(row_iv);
         }
+        let extractor = SeparableExtractor::new(du, dv, knots_u.clone(), knots_v.clone())?;
         Self::build_from_source(
             carrier,
             BsplineSource {
@@ -579,6 +800,7 @@ impl SpanIndex {
                 knots_v,
                 ctrl_fp,
                 ctrl_iv,
+                extractor,
             },
         )
     }
@@ -737,7 +959,7 @@ impl SpanIndex {
         span.fp_cache
             .get_or_init(|| {
                 super::witness::event("m2", "span_fp_extracted");
-                let grid = extract_single_span_fp(&self.source, span.ku_idx, span.kv_idx)?;
+                let grid = extract_single_span_fp(&self.source, iu, iv, span.ku_idx, span.kv_idx)?;
                 let (all_weights_positive, proj_points, bezier_aabb) = span_hull_and_points(&grid);
                 let fast_bezier = FastBezier3x3::from_grid(self.du, self.dv, &grid);
                 let bezier_slab = if all_weights_positive {
@@ -764,16 +986,22 @@ impl SpanIndex {
     }
 
     /// Lazily extracts and returns the outward-rounded `inari::Interval` Bézier
-    /// enclosure grid (`P_exact ∈ [P]`) for span `(iu, iv)` ONLY via exact local
-    /// interval Böhm knot insertion.
+    /// enclosure grid (`P_exact ∈ [P]`) for span `(iu, iv)` ONLY via separable
+    /// cached univariate interval extraction (`B = E_u P E_v^T`).
     pub fn interval_grid(&self, iu: usize, iv: usize) -> Option<&IntervalGrid> {
         let span = self.span(iu, iv)?;
         span.iv_cache
             .get_or_init(|| {
                 super::witness::event("m2", "span_iv_extracted");
-                extract_single_span_interval(&self.source, span.ku_idx, span.kv_idx)
+                extract_single_span_interval(&self.source, iu, iv, span.ku_idx, span.kv_idx)
             })
             .as_ref()
+    }
+
+    /// Exposes the shared separable extraction cache of this [`SpanIndex`].
+    #[inline]
+    pub fn separable_extractor(&self) -> &SeparableExtractor {
+        &self.source.extractor
     }
 
     /// Builds a Layer-2 single-span [`RationalPatch`] over `[0, 1]^2` for span `(iu, iv)`.
@@ -1914,6 +2142,8 @@ fn regularity_from_cos(worst_cos: f64, unresolved: bool) -> GeometricRegularity 
 /// Right-endpoint (`u_b`) insertions update only `loc_ctrl[k_ins + 1 - p ..= idx_a]`
 /// in place without needing control points past `idx_a`, handling arbitrary
 /// multi-span (`>= 3` spans) knot vectors with zero index clamping.
+#[cfg(test)]
+#[allow(dead_code)]
 fn extract_1d_local_fp(
     mut loc_knots: Vec<f64>,
     mut loc_ctrl: Vec<[f64; 4]>,
@@ -1977,66 +2207,131 @@ fn extract_1d_local_fp(
     Some(loc_ctrl[idx_a - degree..=idx_a].to_vec())
 }
 
-/// Lazily extracts the `(du+1) x (dv+1)` FP Bézier grid for ONE span `(ku_idx, kv_idx)`.
-fn extract_single_span_fp(
-    source: &BsplineSource,
-    ku_idx: usize,
-    kv_idx: usize,
-) -> Option<Vec<Vec<[f64; 4]>>> {
-    let (du, dv) = (source.du, source.dv);
-    if ku_idx < du
-        || ku_idx + du + 1 >= source.knots_u.len()
-        || kv_idx < dv
-        || kv_idx + dv + 1 >= source.knots_v.len()
-    {
-        return None;
-    }
-    let mut along_u: Vec<Vec<[f64; 4]>> = Vec::with_capacity(dv + 1);
-    for j in (kv_idx - dv)..=kv_idx {
-        let loc_knots = source.knots_u[ku_idx - du..=ku_idx + du + 1].to_vec();
-        let loc_ctrl: Vec<[f64; 4]> = (ku_idx - du..=ku_idx)
-            .map(|i| source.ctrl_fp[i][j])
-            .collect();
-        along_u.push(extract_1d_local_fp(loc_knots, loc_ctrl, du)?);
-    }
-    let mut grid = Vec::with_capacity(du + 1);
-    for a in 0..=du {
-        let loc_knots = source.knots_v[kv_idx - dv..=kv_idx + dv + 1].to_vec();
-        let loc_ctrl: Vec<[f64; 4]> = (0..=dv).map(|jj| along_u[jj][a]).collect();
-        grid.push(extract_1d_local_fp(loc_knots, loc_ctrl, dv)?);
-    }
-    Some(grid)
-}
-
-/// Extracts the exact outward-rounded `inari::Interval` `(degree + 1)` Bézier
-/// control points (`P_exact ∈ [P]`) of ONE span `[u_a, u_b]` from its local
-/// support window via exact local interval Böhm knot insertion.
-fn extract_1d_local_interval(
-    mut loc_knots: Vec<f64>,
-    mut loc_ctrl: Vec<[Interval; 4]>,
+/// Computes the univariate `(degree + 1) x (degree + 1)` FP B-spline-to-Bernstein
+/// extraction matrix `E` for ONE span `[u_a, u_b]` at knot index `k_idx` by
+/// applying exact local Böhm knot insertion to the identity basis (Proposition 1.4).
+fn compute_1d_extraction_op_fp(
+    knots: &[f64],
+    k_idx: usize,
     degree: usize,
-) -> Option<Vec<[Interval; 4]>> {
-    if loc_ctrl.len() != degree + 1 || loc_knots.len() != 2 * degree + 2 {
+) -> Option<ExtractionOpFp> {
+    if k_idx < degree || k_idx + degree + 1 >= knots.len() {
         return None;
     }
+    let m = degree + 1;
+    let mut loc_knots = knots[k_idx - degree..=k_idx + degree + 1].to_vec();
     let u_a = loc_knots[degree];
     let u_b = loc_knots[degree + 1];
     if !(u_b > u_a && u_a.is_finite() && u_b.is_finite()) {
         return None;
     }
+    // Rows of the identity matrix: row i starts as e_i in R^{degree + 1}.
+    let mut rows: Vec<Vec<f64>> = (0..m)
+        .map(|i| {
+            let mut r = vec![0.0_f64; m];
+            r[i] = 1.0;
+            r
+        })
+        .collect();
 
-    // 1. Insert left endpoint `u_a` until multiplicity reaches `degree`.
+    // 1. Insert left endpoint u_a until multiplicity reaches degree.
     let m_a = loc_knots[1..=degree].iter().filter(|&&x| x == u_a).count();
     let mut idx_a = degree;
     for _ in m_a..degree {
-        let n = loc_ctrl.len();
-        let mut next_ctrl = Vec::with_capacity(n + 1);
+        let n = rows.len();
+        let mut next_rows = Vec::with_capacity(n + 1);
         let start = idx_a.saturating_sub(degree);
         for i in 0..=n {
             if i <= start {
-                next_ctrl.push(loc_ctrl[i]);
+                next_rows.push(rows[i].clone());
             } else if i > idx_a {
-                next_ctrl.push(loc_ctrl[i - 1]);
+                next_rows.push(rows[i - 1].clone());
+            } else {
+                let denom = loc_knots[i + degree] - loc_knots[i];
+                if !(denom > 0.0 && denom.is_finite()) {
+                    return None;
+                }
+                let alpha = (u_a - loc_knots[i]) / denom;
+                let omt = 1.0 - alpha;
+                let mut row = vec![0.0_f64; m];
+                for c in 0..m {
+                    row[c] = omt * rows[i - 1][c] + alpha * rows[i][c];
+                }
+                next_rows.push(row);
+            }
+        }
+        loc_knots.insert(idx_a + 1, u_a);
+        rows = next_rows;
+        idx_a += 1;
+    }
+
+    // 2. Insert right endpoint u_b until multiplicity reaches degree.
+    let m_b = loc_knots[idx_a + 1..=idx_a + degree]
+        .iter()
+        .filter(|&&x| x == u_b)
+        .count();
+    for step in 0..degree.saturating_sub(m_b) {
+        let k_ins = idx_a + m_b + step;
+        let start_i = k_ins + 1 - degree;
+        for i in (start_i..=idx_a).rev() {
+            let denom = loc_knots[i + degree] - loc_knots[i];
+            if !(denom > 0.0 && denom.is_finite()) {
+                return None;
+            }
+            let alpha = (u_b - loc_knots[i]) / denom;
+            let omt = 1.0 - alpha;
+            for c in 0..m {
+                rows[i][c] = omt * rows[i - 1][c] + alpha * rows[i][c];
+            }
+        }
+        loc_knots.insert(k_ins + 1, u_b);
+    }
+
+    let mut weights = Vec::with_capacity(m * m);
+    for row in &rows[idx_a - degree..=idx_a] {
+        weights.extend_from_slice(row);
+    }
+    Some(ExtractionOpFp { degree, weights })
+}
+
+/// Computes the outward-rounded interval univariate `(degree + 1) x (degree + 1)`
+/// extraction matrix `E_iv` for ONE span `[u_a, u_b]` at knot index `k_idx`.
+fn compute_1d_extraction_op_iv(
+    knots: &[f64],
+    k_idx: usize,
+    degree: usize,
+) -> Option<ExtractionOpIv> {
+    if k_idx < degree || k_idx + degree + 1 >= knots.len() {
+        return None;
+    }
+    let m = degree + 1;
+    let mut loc_knots = knots[k_idx - degree..=k_idx + degree + 1].to_vec();
+    let u_a = loc_knots[degree];
+    let u_b = loc_knots[degree + 1];
+    if !(u_b > u_a && u_a.is_finite() && u_b.is_finite()) {
+        return None;
+    }
+    let zero = iv_point(0.0);
+    let one = iv_point(1.0);
+    let mut rows: Vec<Vec<Interval>> = (0..m)
+        .map(|i| {
+            let mut r = vec![zero; m];
+            r[i] = one;
+            r
+        })
+        .collect();
+
+    let m_a = loc_knots[1..=degree].iter().filter(|&&x| x == u_a).count();
+    let mut idx_a = degree;
+    for _ in m_a..degree {
+        let n = rows.len();
+        let mut next_rows = Vec::with_capacity(n + 1);
+        let start = idx_a.saturating_sub(degree);
+        for i in 0..=n {
+            if i <= start {
+                next_rows.push(rows[i].clone());
+            } else if i > idx_a {
+                next_rows.push(rows[i - 1].clone());
             } else {
                 let denom = iv_point(loc_knots[i + degree]) - iv_point(loc_knots[i]);
                 if !(denom.inf() > 0.0) {
@@ -2046,15 +2341,19 @@ fn extract_1d_local_interval(
                 if alpha.is_empty() {
                     return None;
                 }
-                next_ctrl.push(iv_lerp4(loc_ctrl[i - 1], loc_ctrl[i], alpha));
+                let omt = one - alpha;
+                let mut row = vec![zero; m];
+                for c in 0..m {
+                    row[c] = omt * rows[i - 1][c] + alpha * rows[i][c];
+                }
+                next_rows.push(row);
             }
         }
         loc_knots.insert(idx_a + 1, u_a);
-        loc_ctrl = next_ctrl;
+        rows = next_rows;
         idx_a += 1;
     }
 
-    // 2. Insert right endpoint `u_b` until multiplicity reaches `degree`.
     let m_b = loc_knots[idx_a + 1..=idx_a + degree]
         .iter()
         .filter(|&&x| x == u_b)
@@ -2071,19 +2370,90 @@ fn extract_1d_local_interval(
             if alpha.is_empty() {
                 return None;
             }
-            loc_ctrl[i] = iv_lerp4(loc_ctrl[i - 1], loc_ctrl[i], alpha);
+            let omt = one - alpha;
+            for c in 0..m {
+                rows[i][c] = omt * rows[i - 1][c] + alpha * rows[i][c];
+            }
         }
         loc_knots.insert(k_ins + 1, u_b);
     }
 
-    Some(loc_ctrl[idx_a - degree..=idx_a].to_vec())
+    let mut weights = Vec::with_capacity(m * m);
+    for row in &rows[idx_a - degree..=idx_a] {
+        weights.extend_from_slice(row);
+    }
+    Some(ExtractionOpIv { degree, weights })
+}
+
+/// Lazily extracts the `(du+1) x (dv+1)` FP Bézier grid for ONE span `(iu, iv)`
+/// via cached separable operators `B = E_u[iu] * P * E_v[iv]^T` (Proposition 1.4).
+fn extract_single_span_fp(
+    source: &BsplineSource,
+    iu: usize,
+    iv: usize,
+    ku_idx: usize,
+    kv_idx: usize,
+) -> Option<Vec<Vec<[f64; 4]>>> {
+    let (du, dv) = (source.du, source.dv);
+    if ku_idx < du
+        || ku_idx + du + 1 >= source.knots_u.len()
+        || kv_idx < dv
+        || kv_idx + dv + 1 >= source.knots_v.len()
+    {
+        return None;
+    }
+    let eu = source.extractor.op_u_fp(iu)?;
+    let ev = source.extractor.op_v_fp(iv)?;
+    let mu = du + 1;
+    let mv = dv + 1;
+    // T[a][s] = sum_r E_u[a, r] * P[ku_idx - du + r][kv_idx - dv + s]
+    let mut temp = vec![vec![[0.0_f64; 4]; mv]; mu];
+    for r in 0..mu {
+        let row_p = &source.ctrl_fp[ku_idx - du + r];
+        for a in 0..mu {
+            let e = eu.weights[a * mu + r];
+            if e == 0.0 {
+                continue;
+            }
+            for s in 0..mv {
+                let p = row_p[kv_idx - dv + s];
+                let slot = &mut temp[a][s];
+                slot[0] += e * p[0];
+                slot[1] += e * p[1];
+                slot[2] += e * p[2];
+                slot[3] += e * p[3];
+            }
+        }
+    }
+    // B[a][b] = sum_s T[a][s] * E_v[b, s]
+    let mut grid = vec![vec![[0.0_f64; 4]; mv]; mu];
+    for a in 0..mu {
+        for b in 0..mv {
+            let mut acc = [0.0_f64; 4];
+            for s in 0..mv {
+                let e = ev.weights[b * mv + s];
+                if e == 0.0 {
+                    continue;
+                }
+                let t = temp[a][s];
+                acc[0] += e * t[0];
+                acc[1] += e * t[1];
+                acc[2] += e * t[2];
+                acc[3] += e * t[3];
+            }
+            grid[a][b] = acc;
+        }
+    }
+    Some(grid)
 }
 
 /// Lazily extracts the outward-rounded `inari::Interval` Bézier enclosure grid
-/// (`P_exact ∈ [P]`) for ONE span `(ku_idx, kv_idx)` ONLY via local interval
-/// Böhm knot insertion.
+/// (`P_exact ∈ [P]`) for ONE span `(iu, iv)` via cached separable interval
+/// extraction `B_iv = E_u_iv[iu] * P_iv * E_v_iv[iv]^T` (Proposition 1.4).
 fn extract_single_span_interval(
     source: &BsplineSource,
+    iu: usize,
+    iv: usize,
     ku_idx: usize,
     kv_idx: usize,
 ) -> Option<IntervalGrid> {
@@ -2095,19 +2465,44 @@ fn extract_single_span_interval(
     {
         return None;
     }
-    let mut along_u: Vec<Vec<[Interval; 4]>> = Vec::with_capacity(dv + 1);
-    for j in (kv_idx - dv)..=kv_idx {
-        let loc_knots = source.knots_u[ku_idx - du..=ku_idx + du + 1].to_vec();
-        let loc_ctrl: Vec<[Interval; 4]> = (ku_idx - du..=ku_idx)
-            .map(|i| source.ctrl_iv[i][j])
-            .collect();
-        along_u.push(extract_1d_local_interval(loc_knots, loc_ctrl, du)?);
+    let eu = source.extractor.op_u_iv(iu)?;
+    let ev = source.extractor.op_v_iv(iv)?;
+    let mu = du + 1;
+    let mv = dv + 1;
+    let zero = iv_point(0.0);
+    let mut temp = vec![vec![[zero; 4]; mv]; mu];
+    for r in 0..mu {
+        let row_p = &source.ctrl_iv[ku_idx - du + r];
+        for a in 0..mu {
+            let e = eu.weights[a * mu + r];
+            if e.inf() == 0.0 && e.sup() == 0.0 {
+                continue;
+            }
+            for s in 0..mv {
+                let p = row_p[kv_idx - dv + s];
+                let slot = &mut temp[a][s];
+                for k in 0..4 {
+                    slot[k] = slot[k] + e * p[k];
+                }
+            }
+        }
     }
-    let mut grid = Vec::with_capacity(du + 1);
-    for a in 0..=du {
-        let loc_knots = source.knots_v[kv_idx - dv..=kv_idx + dv + 1].to_vec();
-        let loc_ctrl: Vec<[Interval; 4]> = (0..=dv).map(|jj| along_u[jj][a]).collect();
-        grid.push(extract_1d_local_interval(loc_knots, loc_ctrl, dv)?);
+    let mut grid = vec![vec![[zero; 4]; mv]; mu];
+    for a in 0..mu {
+        for b in 0..mv {
+            let mut acc = [zero; 4];
+            for s in 0..mv {
+                let e = ev.weights[b * mv + s];
+                if e.inf() == 0.0 && e.sup() == 0.0 {
+                    continue;
+                }
+                let t = temp[a][s];
+                for k in 0..4 {
+                    acc[k] = acc[k] + e * t[k];
+                }
+            }
+            grid[a][b] = acc;
+        }
     }
     Some(grid)
 }

@@ -52,6 +52,113 @@ fn march_step_config(left: &SharedSurface, right: &SharedSurface) -> MarchStepCo
         [rd.u[1] - rd.u[0], rd.v[1] - rd.v[0]],
     )
 }
+
+/// M3 scalar SSI fast path for curved-vs-affine-planar pairs (Theorem 4.3),
+/// falling back cleanly to general 4-D `march_intersection_with` on any
+/// singular/ambiguous exit or when `LOOK_NO_SCALAR_SSI=1` is set.
+#[allow(clippy::too_many_arguments)]
+fn march_pair_with_scalar(
+    left: &SharedSurface,
+    right: &SharedSurface,
+    start: ([f64; 2], [f64; 2]),
+    direction: Vector3,
+    inside_left: impl Fn([f64; 2]) -> bool,
+    inside_right: impl Fn([f64; 2]) -> bool,
+    tau_in: f64,
+    march_cfg: MarchStepConfig,
+) -> MarchOutcome {
+    if !crate::boolean::diag::on("LOOK_NO_SCALAR_SSI") {
+        let left_planar = affine_planar(left);
+        let right_planar = affine_planar(right);
+        if right_planar && !left_planar {
+            if let Some((origin, normal, _)) = surface_plane(right) {
+                let imp = super::scalar_ssi::ImplicitSurface::Plane { origin, normal };
+                let out = super::scalar_ssi::march_scalar_ssi(
+                    left,
+                    &imp,
+                    start.0,
+                    start.1,
+                    direction,
+                    &inside_left,
+                    &inside_right,
+                    |p| right.project_planar(p),
+                    tau_in,
+                    march_cfg,
+                );
+                if out.points.len() >= 2
+                    && out.length > tau_in
+                    && matches!(
+                        out.stop,
+                        MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
+                    )
+                {
+                    return out;
+                }
+            }
+        } else if left_planar && !right_planar {
+            if let Some((origin, normal, _)) = surface_plane(left) {
+                let imp = super::scalar_ssi::ImplicitSurface::Plane { origin, normal };
+                let swapped_cfg = MarchStepConfig {
+                    left_uv_span: march_cfg.right_uv_span,
+                    right_uv_span: march_cfg.left_uv_span,
+                    ..march_cfg
+                };
+                let out = super::scalar_ssi::march_scalar_ssi(
+                    right,
+                    &imp,
+                    start.1,
+                    start.0,
+                    direction,
+                    &inside_right,
+                    &inside_left,
+                    |p| left.project_planar(p),
+                    tau_in,
+                    swapped_cfg,
+                );
+                if out.points.len() >= 2
+                    && out.length > tau_in
+                    && matches!(
+                        out.stop,
+                        MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
+                    )
+                {
+                    let stop = match out.stop {
+                        MarchStop::LeftDomain => MarchStop::PartnerDomain,
+                        MarchStop::PartnerDomain => MarchStop::LeftDomain,
+                        other => other,
+                    };
+                    let points = out
+                        .points
+                        .into_iter()
+                        .map(|pt| MarchPoint {
+                            uv0: pt.uv1,
+                            uv1: pt.uv0,
+                            residual: pt.residual,
+                        })
+                        .collect();
+                    return MarchOutcome {
+                        points,
+                        stop,
+                        eta: out.eta,
+                        length: out.length,
+                        steps: out.steps,
+                    };
+                }
+            }
+        }
+    }
+    march_intersection_with(
+        left,
+        right,
+        start,
+        direction,
+        inside_left,
+        inside_right,
+        |_| false,
+        tau_in,
+        march_cfg,
+    )
+}
 use super::nary::{FacePairContact, FaceRef, LeafSolid};
 
 /// The number of parameter samples used to bracket an edge–face root.
@@ -4089,14 +4196,13 @@ pub fn trace_operands(
                     right_data.inside(),
                 );
                 let march_cfg = march_step_config(left_surface, right_surface);
-                march_intersection_with(
+                march_pair_with_scalar(
                     left_surface,
                     right_surface,
                     (start.uv_left, start.uv_right),
                     direction,
                     left_data.inside(),
                     right_data.inside(),
-                    |_| false,
                     tau_in,
                     march_cfg,
                 )
@@ -4361,14 +4467,13 @@ pub fn trace_operands(
                         right_data.inside(),
                     );
                     let march_cfg = march_step_config(left_surface, right_surface);
-                    march_intersection_with(
+                    march_pair_with_scalar(
                         left_surface,
                         right_surface,
                         (start.uv_left, start.uv_right),
                         direction,
                         left_data.inside(),
                         right_data.inside(),
-                        |_| false,
                         tau_in,
                         march_cfg,
                     )
