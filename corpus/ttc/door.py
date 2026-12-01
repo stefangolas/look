@@ -3857,7 +3857,8 @@ def _offset_face(face, amount, kind, refuse):
     of the face's loops (lines, arcs and circles; the outer loop and its
     holes). ``kind`` ARC is the Euclidean (round) offset; INTERSECTION
     extends the moved edges to meet (miter). Positive ``amount`` grows the
-    face. A result of several faces or none refuses typed."""
+    face. A neck that splits gives a list of faces; a result with no face
+    refuses typed."""
     kind_name = str(getattr(kind, "name", kind) if kind is not None else "ARC").upper()
     join = {"ARC": "round", "INTERSECTION": "miter"}.get(kind_name)
     if join is None:
@@ -3911,8 +3912,8 @@ def _offset_face(face, amount, kind, refuse):
     except ValueError as exc:
         refuse(str(exc))
     faces = result["faces"]
-    if len(faces) != 1:
-        refuse("an offset giving %d faces" % len(faces))
+    if not faces:
+        refuse("an offset that empties the face")
 
     def edge_of(r):
         if r["kind"] == "line":
@@ -3923,11 +3924,15 @@ def _offset_face(face, amount, kind, refuse):
             )
         return Edge.make_circle(r["center"], r["radius"], r["normal"])
 
-    outer = Wire([edge_of(r) for r in faces[0]["outer"]])
-    holes = [Wire([edge_of(r) for r in h]) for h in faces[0]["holes"]]
-    out = make_face(outer, *holes) if holes else Face(outer)
-    out._normal = tuple(normal)
-    return out
+    out = []
+    for item in faces:
+        outer = Wire([edge_of(r) for r in item["outer"]])
+        holes = [Wire([edge_of(r) for r in h]) for h in item["holes"]]
+        face_out = make_face(outer, *holes) if holes else Face(outer)
+        face_out._normal = tuple(normal)
+        out.append(face_out)
+    # A neck that splits gives several faces (build123d's list of faces).
+    return out[0] if len(out) == 1 else out
 
 def thicken(to_thicken, amount, normal_override=None, both=False, **kwargs):
     """build123d ``thicken(face, amount)`` of a planar face: the face swept
@@ -10003,6 +10008,11 @@ def _builder_extrude(to_extrude=None, amount=None, both=False, mode=Mode.ADD, **
             result = _extrude_sketch(to_extrude.sketch, amount, both, kwargs)
         elif isinstance(to_extrude, _Sketch):
             result = _extrude_sketch(to_extrude, amount, both, kwargs)
+        elif isinstance(to_extrude, (list, tuple)):
+            # Several faces (an offset whose neck split): their prisms as
+            # one group of separate solids, as build123d returns them.
+            prisms = [_raw_extrude(_as_face(f), amount, both=both, **kwargs) for f in to_extrude]
+            result = prisms[0] if len(prisms) == 1 else Compound(children=prisms)
         else:
             # A closed Wire is build123d's polygon sketch: its planar face.
             result = _raw_extrude(_as_face(to_extrude), amount, both=both, **kwargs)

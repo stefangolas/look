@@ -9,8 +9,9 @@
 //!   its points are at signed distance `d` from the source.
 //! - **Miter** and **bevel** are not distance level sets (a miter tip is
 //!   farther than `|d|`). Each source loop gives one raw closed offset loop
-//!   (moved edges joined at the extended crossing, or by a chord); the result
-//!   is the region of positive winding of the raw loops.
+//!   (the moved edges, joined at a diverging corner along both end tangents
+//!   to their crossing, or by a chord); the result is the region of positive
+//!   winding of the raw loops.
 //!
 //! Outer loops run counter-clockwise and holes clockwise, so the right normal
 //! of every edge points out of the region and `d > 0` grows it. Inverted arcs
@@ -88,8 +89,6 @@ pub enum OffsetRefusal {
     Degenerate,
     /// The distance is not finite.
     BadDistance,
-    /// A miter or bevel join at a corner that touches an arc.
-    CurvedCornerJoin,
     /// A miter or bevel offset that inverts an arc (radius through zero).
     InvertedArc,
     /// The kept pieces did not close into loops.
@@ -102,7 +101,6 @@ impl std::fmt::Display for OffsetRefusal {
             Self::OpenLoop => "a loop does not close",
             Self::Degenerate => "a degenerate loop or edge",
             Self::BadDistance => "a non-finite offset distance",
-            Self::CurvedCornerJoin => "a miter or bevel join at a corner touching an arc",
             Self::InvertedArc => "a miter or bevel offset that inverts an arc",
             Self::Unchained => "the offset boundary did not close into loops",
         };
@@ -772,55 +770,40 @@ fn round_offset(source: &[Vec<Seg>], d: f64, size: f64) -> Result<Offset2, Offse
     })
 }
 
-/// The raw loop of a miter or bevel offset of one source loop.
+/// The raw loop of a miter or bevel offset of one source loop: the moved
+/// edges, whole, with a connector at every corner where they do not meet.
+/// Where they diverge, a miter runs out along both end tangents to their
+/// crossing (an arc is extended along its tangent) and a bevel takes the
+/// chord; where they overlap, the chord closes the loop and the overshoot
+/// forms a lobe of non-positive winding that the selector drops.
 fn raw_joined_loop(lp: &[Seg], d: f64, join: Join, tol: f64) -> Result<Vec<Seg>, OffsetRefusal> {
     let n = lp.len();
     let moved_edges: Vec<Seg> = lp
         .iter()
         .map(|e| moved(e, d, tol).ok_or(OffsetRefusal::InvertedArc))
         .collect::<Result<_, _>>()?;
-    // The point where moved edge i hands off to moved edge i + 1, as
-    // (end of i, start of i + 1, optional chord between them).
-    let mut joints: Vec<(P2, P2, bool)> = Vec::with_capacity(n);
+    let mut out = Vec::with_capacity(3 * n);
     for i in 0..n {
-        let (e, f) = (&moved_edges[i], &moved_edges[(i + 1) % n]);
-        let gap = dist(e.end(), f.start());
-        if gap <= tol {
-            joints.push((e.end(), f.start(), false));
+        let (e, f) = (moved_edges[i], moved_edges[(i + 1) % n]);
+        out.push(e);
+        let (p, q) = (e.end(), f.start());
+        if dist(p, q) <= tol {
             continue;
         }
-        let (Seg::Line { a, b }, Seg::Line { a: c, b: dd }) = (*e, *f) else {
-            return Err(OffsetRefusal::CurvedCornerJoin);
-        };
-        let r = sub(b, a);
-        let s = sub(dd, c);
-        let den = cross(r, s);
+        let (te, tf) = (e.tangent(1.0), f.tangent(0.0));
         let diverging = cross(lp[i].tangent(1.0), lp[(i + 1) % n].tangent(0.0)) * d > 0.0;
-        if join == Join::Bevel && diverging {
-            joints.push((e.end(), f.start(), true));
-        } else if den.abs() <= 1.0e-15 * norm(r) * norm(s) {
-            joints.push((e.end(), f.start(), true));
-        } else {
-            let t = cross(sub(c, a), s) / den;
-            let q = add(a, scale(r, t));
-            joints.push((q, q, false));
-        }
-    }
-    let mut out = Vec::with_capacity(2 * n);
-    for i in 0..n {
-        let start = joints[(i + n - 1) % n].1;
-        let end = joints[i].0;
-        if let Seg::Line { .. } = moved_edges[i] {
-            if dist(start, end) > tol {
-                out.push(Seg::Line { a: start, b: end });
+        let den = cross(te, tf);
+        if join == Join::Miter && diverging && den.abs() > 1.0e-12 {
+            // p + s te = q + u tf.
+            let s = cross(sub(q, p), tf) / den;
+            let tip = add(p, scale(te, s));
+            if s > 0.0 && dist(tip, p) > tol && dist(tip, q) > tol {
+                out.push(Seg::Line { a: p, b: tip });
+                out.push(Seg::Line { a: tip, b: q });
+                continue;
             }
-        } else {
-            out.push(moved_edges[i]);
         }
-        let (p, q, chord) = joints[i];
-        if chord && dist(p, q) > tol {
-            out.push(Seg::Line { a: p, b: q });
-        }
+        out.push(Seg::Line { a: p, b: q });
     }
     Ok(out)
 }
@@ -1017,6 +1000,94 @@ mod tests {
             "{} vs {expect}",
             total_area(&o)
         );
+    }
+
+    fn d_shape(r: f64) -> Vec<Seg> {
+        // A half disk: the arc over the top, then the diameter back.
+        vec![
+            Seg::Arc {
+                c: [0.0, 0.0],
+                r,
+                a0: 0.0,
+                sweep: PI,
+            },
+            Seg::Line {
+                a: [-r, 0.0],
+                b: [r, 0.0],
+            },
+        ]
+    }
+
+    #[test]
+    fn curved_corners_miter_along_the_tangent_and_bevel_by_a_chord() {
+        let (r, d) = (2.0, 0.5);
+        let half = PI * (r + d) * (r + d) / 2.0;
+        let miter = offset_region(&[d_shape(r)], d, Join::Miter).expect("miter");
+        assert!(
+            close(total_area(&miter), half + 2.0 * (r + d) * d),
+            "{}",
+            total_area(&miter)
+        );
+        let bevel = offset_region(&[d_shape(r)], d, Join::Bevel).expect("bevel");
+        assert!(
+            close(total_area(&bevel), half + 2.0 * r * d + d * d),
+            "{}",
+            total_area(&bevel)
+        );
+    }
+
+    #[test]
+    fn a_rectangle_shrinks_mitered_like_round() {
+        let o = offset_region(&[rect(4.0, 3.0)], -0.5, Join::Miter).expect("shrink");
+        assert!(close(total_area(&o), 3.0 * 2.0));
+    }
+
+    /// The offset commutes with rigid motions and scales with the region.
+    #[test]
+    fn offsets_follow_rigid_motions_and_scaling() {
+        let (r, l) = (1.0, 3.0);
+        let stadium = |m: &dyn Fn(P2) -> P2, k: f64| {
+            let c0 = m([0.0, 0.0]);
+            let c1 = m([l, 0.0]);
+            let rot = {
+                let o = m([0.0, 0.0]);
+                let x = m([1.0, 0.0]);
+                (x[1] - o[1]).atan2(x[0] - o[0])
+            };
+            vec![
+                Seg::Line {
+                    a: m([0.0, -r]),
+                    b: m([l, -r]),
+                },
+                Seg::Arc {
+                    c: c1,
+                    r: r * k,
+                    a0: rot - PI / 2.0,
+                    sweep: PI,
+                },
+                Seg::Line {
+                    a: m([l, r]),
+                    b: m([0.0, r]),
+                },
+                Seg::Arc {
+                    c: c0,
+                    r: r * k,
+                    a0: rot + PI / 2.0,
+                    sweep: PI,
+                },
+            ]
+        };
+        let id = |p: P2| p;
+        let base = offset_region(&[stadium(&id, 1.0)], 0.3, Join::Round).expect("base");
+        let (cth, sth) = (0.7_f64.cos(), 0.7_f64.sin());
+        let rigid = move |p: P2| [cth * p[0] - sth * p[1] + 5.0, sth * p[0] + cth * p[1] - 2.0];
+        let moved = offset_region(&[stadium(&rigid, 1.0)], 0.3, Join::Round).expect("rigid");
+        assert!(close(total_area(&moved), total_area(&base)));
+        assert_eq!(moved.faces[0].outer.len(), base.faces[0].outer.len());
+        let k = 7.5;
+        let grown = move |p: P2| [k * p[0], k * p[1]];
+        let scaled = offset_region(&[stadium(&grown, k)], 0.3 * k, Join::Round).expect("scaled");
+        assert!(close(total_area(&scaled), k * k * total_area(&base)));
     }
 
     #[test]
