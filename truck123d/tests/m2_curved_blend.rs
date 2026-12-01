@@ -1,6 +1,9 @@
 //! M2 acceptance: rolling-ball blends along edges between curved faces.
 
 use std::f64::consts::PI;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
 
 use truck_shapeops::boolean::blend_curved::rewrite_curved_closed_edge;
 use truck_shapeops::boolean::blend_rewrite::BlendKind;
@@ -370,4 +373,106 @@ fn filleted_tee_reenters_a_boolean() {
     let set = realize_tree(&cut).expect("boolean over the curved fillet constructs");
     let v_half = solid_set_facts(&set).volume;
     assert_rel(v_half, 0.5 * v_whole, 1.0e-4, "half tee");
+}
+
+fn corpus_ttc_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("corpus")
+        .join("ttc")
+}
+
+fn python_prefix() -> PathBuf {
+    let output = Command::new("python")
+        .args(["-c", "import sys; print(sys.prefix)"])
+        .output();
+    match output {
+        Ok(o) if o.status.success() => {
+            PathBuf::from(String::from_utf8_lossy(&o.stdout).trim().to_string())
+        }
+        _ => PathBuf::new(),
+    }
+}
+
+fn staged_native_dir() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let exe = std::env::current_exe().expect("test binary path");
+        let deps = exe.parent().expect("deps dir");
+        let staging = std::env::temp_dir().join(format!("truck123d_m2_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir_all(&staging).expect("staging dir");
+        let dll = deps.join("truck123d.dll");
+        if dll.is_file() {
+            let _ = std::fs::copy(&dll, staging.join("truck123d.pyd"));
+        }
+        let prefix = python_prefix();
+        for name in [
+            "python3.dll",
+            "python314.dll",
+            "vcruntime140.dll",
+            "vcruntime140_1.dll",
+        ] {
+            let src = prefix.join(name);
+            if src.is_file() {
+                let _ = std::fs::copy(&src, staging.join(name));
+            }
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            if let Some(lib) = std::env::split_paths(&path)
+                .map(|d| d.join("libunwind.dll"))
+                .find(|c| c.is_file())
+            {
+                let _ = std::fs::copy(lib, staging.join("libunwind.dll"));
+            }
+        }
+        staging
+    })
+}
+
+/// The build123d door selects the tee's intersection edge and fillets it
+/// through the same rewrite.
+#[test]
+fn python_door_fillets_a_pipe_tee() {
+    let native_dir = staged_native_dir();
+    if !native_dir.join("truck123d.pyd").is_file() {
+        eprintln!("skipping: truck123d.dll not staged");
+        return;
+    }
+    let script = r#"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import truck123d
+import door
+door._T123D = truck123d
+door._REALIZE = True
+bd = door
+pipe = bd.Cylinder(3.0, 12.0, rotation=(90, 0, 0))
+branch = bd.Pos(0, 0, 3) * bd.Cylinder(1.5, 6.0)
+tee = pipe + branch
+curved = tee.edges().filter_by(bd.GeomType.BSPLINE)
+assert len(curved) == 1, f"expected 1 intersection edge, got {len(curved)}"
+filleted = bd.fillet(curved, 0.4)
+dv = filleted.volume - tee.volume
+assert 0.15 < dv < 0.25, f"fillet added {dv}"
+print(json.dumps({"ok": True, "dv": dv}))
+"#;
+    let output = Command::new("python")
+        .arg("-c")
+        .arg(script)
+        .arg(native_dir)
+        .arg(corpus_ttc_dir())
+        .output()
+        .expect("spawn python");
+    assert!(
+        output.status.success(),
+        "python door failed:
+stdout: {}
+stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let out: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(out["ok"], serde_json::json!(true));
 }
