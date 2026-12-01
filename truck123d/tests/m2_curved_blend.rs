@@ -9,7 +9,7 @@ use truck_shapeops::boolean::blend_curved::rewrite_curved_edge;
 use truck_shapeops::boolean::blend_rewrite::BlendKind;
 use truck_shapeops::boolean::blend_rewrite::rewrite_blend;
 use truck_shapeops::boolean::result_table::{
-    EdgeCarrier, EdgeHandle, FaceCarrier, ResultEdge, ResultTable,
+    EdgeCarrier, EdgeConvexity, EdgeHandle, FaceCarrier, ResultEdge, ResultTable,
 };
 use truck123d::realize::{realize_tree, solid_set_facts};
 use truck123d::{
@@ -341,8 +341,8 @@ fn spring_witnesses_follow_the_replacement_lifecycle() {
     );
 }
 
-/// The rewritten tee re-enters a Boolean through the tree: cutting it in
-/// half at the symmetry plane halves its volume.
+/// The rewritten tee re-enters a Boolean through the tree: trimming 1 off
+/// each pipe end removes exactly two 1-long slices of the pipe.
 #[test]
 fn filleted_tee_reenters_a_boolean() {
     let t = table_of(&tee("y", "z"));
@@ -364,14 +364,15 @@ fn filleted_tee_reenters_a_boolean() {
             placement: None,
         },
     };
-    let cut = bool_node(
-        ModeValue::Subtract,
-        filleted,
-        box_node(10.0, 20.0, 20.0, 5.0, 0.0, 0.0),
+    let ends = bool_node(
+        ModeValue::Add,
+        box_node(10.0, 2.0, 10.0, 0.0, 6.0, 0.0),
+        box_node(10.0, 2.0, 10.0, 0.0, -6.0, 0.0),
     );
+    let cut = bool_node(ModeValue::Subtract, filleted, ends);
     let set = realize_tree(&cut).expect("boolean over the curved fillet constructs");
-    let v_half = solid_set_facts(&set).volume;
-    assert_rel(v_half, 0.5 * v_whole, 1.0e-4, "half tee");
+    let v_cut = solid_set_facts(&set).volume;
+    assert_rel(v_cut, v_whole - 2.0 * PI * 9.0, 1.0e-5, "trimmed tee");
 }
 
 fn corpus_ttc_dir() -> PathBuf {
@@ -545,4 +546,79 @@ fn half_cylinder_boss_open_edge_fillet_matches_the_prism_closed_form() {
         1.0e-4,
         "two prism fillets",
     );
+}
+
+/// Pappus volume of the concave fillet between the plate top `z = z0` and
+/// a frustum whose side runs from `(rho0, 0)` to `(rho1, h)` in `(rho, z)`.
+fn frustum_root_fillet_volume(rho0: f64, rho1: f64, h: f64, z0: f64, r: f64) -> f64 {
+    let len = ((rho0 - rho1).powi(2) + h * h).sqrt();
+    // Outward unit normal of the side line (toward larger rho).
+    let n = [h / len, (rho0 - rho1) / len];
+    let zc = z0 + r;
+    let rho_c = rho0 + (r - n[1] * zc) / n[0];
+    let c = [rho_c, zc];
+    let e = [rho0 - (rho0 - rho1) * z0 / h, z0];
+    let a0 = [rho_c, z0];
+    let p = [c[0] - r * n[0], c[1] - r * n[1]];
+    let start = (a0[1] - c[1]).atan2(a0[0] - c[0]);
+    let mut end = (p[1] - c[1]).atan2(p[0] - c[0]);
+    // The arc runs the short way from the plate spring to the side spring.
+    while end - start > PI {
+        end -= 2.0 * PI;
+    }
+    while start - end > PI {
+        end += 2.0 * PI;
+    }
+    let mut poly = vec![e, a0];
+    let steps = 20_000;
+    for k in 1..steps {
+        let t = start + (end - start) * k as f64 / steps as f64;
+        poly.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+    }
+    poly.push(p);
+    let mut mx = 0.0;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let cr = a[0] * b[1] - b[0] * a[1];
+        mx += (a[0] + b[0]) * cr / 6.0;
+    }
+    // Pappus: V = 2 pi * (first moment about the axis).
+    2.0 * PI * mx.abs()
+}
+
+/// A frustum (analytic cone) standing in a plate: the root fillet matches
+/// the Pappus volume of the exact 2-D fillet section.
+#[test]
+fn frustum_root_fillet_on_a_cone_matches_pappus() {
+    let (rho0, rho1, h, r) = (3.0_f64, 1.5_f64, 5.0_f64, 0.5_f64);
+    let plate = || box_node(12.0, 12.0, 2.0, 0.0, 0.0, 0.0);
+    let expected = frustum_root_fillet_volume(rho0, rho1, h, 1.0, r);
+    let cone = placed_part(
+        SolidSpec::Cone {
+            bottom_radius: rho0,
+            top_radius: rho1,
+            height: h,
+        },
+        0.0,
+        0.0,
+        0.5 * h,
+    );
+    for (label, solid) in [("cone", cone)] {
+        let t = table_of(&bool_node(ModeValue::Add, plate(), solid));
+        let (v0, _) = t.exact_volume_and_area();
+        let root = t
+            .logical_edges()
+            .filter(|e| e.periodic && (e.carrier.center()[2] - 1.0).abs() < 1.0e-6)
+            .find(|e| e.convexity == EdgeConvexity::Concave)
+            .unwrap_or_else(|| panic!("{label}: concave root edge"))
+            .handle;
+        let (out, rep) = rewrite_curved_edge(&t, root, BlendKind::Fillet { radius: r })
+            .unwrap_or_else(|e| panic!("{label}: {}", detail(&e)));
+        let dv = out.exact_volume_and_area().0 - v0;
+        eprintln!("{label}: {rep:?} dv={dv} pappus={expected}");
+        assert!(
+            (dv - expected).abs() <= 2.0e-4 * expected,
+            "{label}: dv={dv} pappus={expected}"
+        );
+    }
 }

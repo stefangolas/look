@@ -171,6 +171,7 @@ pub fn rewrite_blend(
     Ok(current)
 }
 
+/// Carriers the curved blend has a signed distance field for.
 fn is_analytic(c: &FaceCarrier) -> bool {
     matches!(
         c,
@@ -179,6 +180,7 @@ fn is_analytic(c: &FaceCarrier) -> bool {
             | FaceCarrier::Sphere { .. }
             | FaceCarrier::Cone { .. }
             | FaceCarrier::Torus { .. }
+            | FaceCarrier::Rational { .. }
     )
 }
 

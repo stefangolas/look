@@ -63,10 +63,81 @@ const MAX_SUBSTATIONS: usize = 24;
 /// Canal deviation the refinement aims for, relative to the model scale.
 const CANAL_TARGET: f64 = 1.0e-7;
 
-/// Exact signed distance field of an analytic carrier, positive on the
-/// face's outward side.
-#[derive(Clone, Copy, Debug)]
+/// One patch of a rational support: its net, the sign that turns
+/// `S_u x S_v` outward, and a coarse sample grid that seeds inversion.
+#[derive(Clone, Debug)]
+pub(crate) struct NetPatch {
+    net: RationalNet,
+    sign: f64,
+    samples: Vec<([f64; 2], [f64; 3])>,
+}
+
+/// Samples per chart direction when seeding closest-point inversion.
+const NET_SEED_GRID: usize = 12;
+
+impl NetPatch {
+    fn new(net: &RationalNet) -> Option<Self> {
+        let area = signed_area(net.loop_uv());
+        if area == 0.0 || !area.is_finite() {
+            return None;
+        }
+        let mut samples = Vec::with_capacity((NET_SEED_GRID + 1) * (NET_SEED_GRID + 1));
+        for i in 0..=NET_SEED_GRID {
+            for j in 0..=NET_SEED_GRID {
+                let uv = [
+                    i as f64 / NET_SEED_GRID as f64,
+                    j as f64 / NET_SEED_GRID as f64,
+                ];
+                samples.push((uv, net.eval_uv(uv)?));
+            }
+        }
+        Some(Self {
+            net: net.clone(),
+            sign: area.signum(),
+            samples,
+        })
+    }
+
+    /// Closest point of `x` on this patch's chart: `(distance, foot, outward
+    /// unit normal at the foot)`.
+    fn closest(&self, x: [f64; 3]) -> Option<(f64, [f64; 3], [f64; 3])> {
+        let seed = self
+            .samples
+            .iter()
+            .min_by(|a, b| norm(sub(a.1, x)).total_cmp(&norm(sub(b.1, x))))?
+            .0;
+        let mut uv = seed;
+        for _ in 0..60 {
+            let (s, su, sv) = self.net.eval_jet_uv(uv)?;
+            let r = sub(x, s);
+            let (a11, a12, a22) = (dot(su, su), dot(su, sv), dot(sv, sv));
+            let (b1, b2) = (dot(su, r), dot(sv, r));
+            let det = a11 * a22 - a12 * a12;
+            if !(det.abs() > 1.0e-300) {
+                return None;
+            }
+            let du = (a22 * b1 - a12 * b2) / det;
+            let dv = (a11 * b2 - a12 * b1) / det;
+            let next = [(uv[0] + du).clamp(0.0, 1.0), (uv[1] + dv).clamp(0.0, 1.0)];
+            let moved = (next[0] - uv[0]).abs().max((next[1] - uv[1]).abs());
+            uv = next;
+            if moved < 1.0e-15 {
+                break;
+            }
+        }
+        let (s, su, sv) = self.net.eval_jet_uv(uv)?;
+        let n = scale(normalize(cross(su, sv))?, self.sign);
+        Some((norm(sub(x, s)), s, n))
+    }
+}
+
+/// Exact signed distance field of a support, positive on the face's outward
+/// side: closed form for analytic carriers, closest-point inversion over the
+/// patch nets for a rational support.
+#[derive(Clone, Debug)]
 pub(crate) enum Field {
+    /// A rational support group, one entry per patch.
+    Nets(Vec<NetPatch>),
     Plane {
         origin: [f64; 3],
         normal: [f64; 3],
@@ -103,6 +174,7 @@ impl Field {
     /// with the carrier's outward normal there.
     pub(crate) fn from_carrier(carrier: &FaceCarrier, probe: [f64; 3]) -> Option<Self> {
         let raw = match carrier {
+            FaceCarrier::Rational { net } => return Some(Self::Nets(vec![NetPatch::new(net)?])),
             FaceCarrier::Plane { origin, normal, .. } => Self::Plane {
                 origin: *origin,
                 normal: normalize(*normal)?,
@@ -155,7 +227,7 @@ impl Field {
                 minor: *minor_radius,
                 sign: 1.0,
             },
-            FaceCarrier::Rational { .. } | FaceCarrier::Faceted => return None,
+            FaceCarrier::Faceted => return None,
         };
         let outward = carrier.outward_normal_at(probe)?;
         let (_, g) = raw.value_grad(probe)?;
@@ -166,8 +238,23 @@ impl Field {
         })
     }
 
+    /// The field of a support group whose patches all carry rational nets.
+    pub(crate) fn from_nets(nets: &[&RationalNet]) -> Option<Self> {
+        let patches: Vec<NetPatch> = nets
+            .iter()
+            .map(|n| NetPatch::new(n))
+            .collect::<Option<_>>()?;
+        (!patches.is_empty()).then_some(Self::Nets(patches))
+    }
+
     fn flipped(self) -> Self {
         match self {
+            Self::Nets(mut patches) => {
+                for p in &mut patches {
+                    p.sign = -p.sign;
+                }
+                Self::Nets(patches)
+            }
             Self::Plane { origin, normal } => Self::Plane {
                 origin,
                 normal: scale(normal, -1.0),
@@ -222,7 +309,15 @@ impl Field {
     /// Signed distance and its unit gradient at `x`. `None` on the field's
     /// singular set (an axis, a centre, the cone apex region off its nappe).
     pub(crate) fn value_grad(&self, x: [f64; 3]) -> Option<(f64, [f64; 3])> {
+        if let Self::Nets(patches) = self {
+            let (_, foot, n) = patches
+                .iter()
+                .filter_map(|p| p.closest(x))
+                .min_by(|a, b| a.0.total_cmp(&b.0))?;
+            return Some((dot(n, sub(x, foot)), n));
+        }
         match *self {
+            Self::Nets(_) => None,
             Self::Plane { origin, normal } => Some((dot(normal, sub(x, origin)), normal)),
             Self::Cylinder {
                 origin,
@@ -734,9 +829,24 @@ pub fn rewrite_curved_edge(
         return Err(blend_refusal("edge has no support faces"));
     };
     let (group_a, group_b) = (faces[a0].group_id, faces[b0].group_id);
-    let fa = Field::from_carrier(&faces[a0].carrier, probe)
+    let group_field = |set: &BTreeSet<usize>, first: usize| -> Option<Field> {
+        if matches!(faces[first].carrier, FaceCarrier::Rational { .. }) {
+            let nets: Vec<&RationalNet> = set
+                .iter()
+                .filter_map(|&fi| match &faces[fi].carrier {
+                    FaceCarrier::Rational { net } => Some(net),
+                    _ => None,
+                })
+                .collect();
+            (nets.len() == set.len()).then_some(())?;
+            Field::from_nets(&nets)
+        } else {
+            Field::from_carrier(&faces[first].carrier, probe)
+        }
+    };
+    let fa = group_field(&a_faces, a0)
         .ok_or_else(|| blend_refusal("left support is not an analytic carrier"))?;
-    let fb = Field::from_carrier(&faces[b0].carrier, probe)
+    let fb = group_field(&b_faces, b0)
         .ok_or_else(|| blend_refusal("right support is not an analytic carrier"))?;
 
     // Stations at every chain vertex, and independent midpoint stations.
@@ -1451,6 +1561,60 @@ mod tests {
                 .position(|&s| s == sub_n)
                 .unwrap_or(0)];
             assert!(worst < bound, "sub={sub_n} torus_dev={worst:e}");
+        }
+    }
+
+    /// A support carried only by its rational net solves the same station as
+    /// the analytic carrier it represents.
+    #[test]
+    fn net_field_matches_the_analytic_cylinder() {
+        // Exact quarter cylinder r = 2 about z, angle 0..pi/2, z in 0..4.
+        let w = 0.5_f64.sqrt();
+        let ring = [[2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
+        let mut points = Vec::new();
+        for z in [0.0, 4.0] {
+            for c in ring {
+                points.push([c[0], c[1], z]);
+            }
+        }
+        let weights = vec![1.0, w, 1.0, 1.0, w, 1.0];
+        let net = RationalNet::from_parts(
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            points,
+            weights,
+            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+        .expect("net");
+        let nets = Field::from_nets(&[&net]).expect("nets field");
+        let cyl = Field::Cylinder {
+            origin: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            radius: 2.0,
+            sign: 1.0,
+        };
+        let plane = Field::Plane {
+            origin: [0.0, 0.0, 1.0],
+            normal: [0.0, 0.0, -1.0],
+        };
+        // Signed distances agree off the surface on both sides.
+        for x in [[2.5, 0.7, 2.0], [1.4, 1.2, 3.0]] {
+            let (a, ga) = nets.value_grad(x).expect("nets");
+            let (b, gb) = cyl.value_grad(x).expect("cyl");
+            assert!((a - b).abs() < 1e-12, "{a} vs {b}");
+            assert!(norm(sub(ga, gb)) < 1e-12);
+        }
+        let ang: f64 = 0.6;
+        let v = [2.0 * ang.cos(), 2.0 * ang.sin(), 1.0];
+        let t = [-ang.sin(), ang.cos(), 0.0];
+        for d in [0.3, -0.3] {
+            let a = solve_station(&nets, &plane, v, t, d, 4.0).expect("nets station");
+            let b = solve_station(&cyl, &plane, v, t, d, 4.0).expect("cyl station");
+            assert!(norm(sub(a.center, b.center)) < 1e-12);
+            assert!(norm(sub(a.spring_a, b.spring_a)) < 1e-12);
+            assert!(norm(sub(a.spring_b, b.spring_b)) < 1e-12);
         }
     }
 }

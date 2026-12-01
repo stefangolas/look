@@ -282,6 +282,27 @@ impl FaceCarrier {
                     && dot(*a1, *a2).abs() >= 1.0 - 1.0e-7
                     && norm(sub(*c2, *c1)) <= tol
             }
+            (
+                Self::Cone {
+                    apex: p1,
+                    axis: a1,
+                    half_angle: h1,
+                    outward_radial: out1,
+                    ..
+                },
+                Self::Cone {
+                    apex: p2,
+                    axis: a2,
+                    half_angle: h2,
+                    outward_radial: out2,
+                    ..
+                },
+            ) => {
+                out1 == out2
+                    && (h1 - h2).abs() <= 1.0e-9
+                    && dot(*a1, *a2) >= 1.0 - 1.0e-7
+                    && norm(sub(*p2, *p1)) <= tol
+            }
             _ => false,
         }
     }
