@@ -191,36 +191,64 @@ fn decide_one(
     // (3) The three-axis oracle over every other leaf. A boundary-band hit is
     // `None` and refuses; the axis votes combine by parity exactly as the
     // census's fan-triangle cast does.
-    let mut combined = [false; 3];
-    let mut others = 0_usize;
-    for (index, other) in leaves.iter().enumerate() {
-        if index == leaf_index {
-            continue;
+    let votes_at = |sample: P3, on_boundary_fallback: bool| -> Option<[bool; 3]> {
+        let mut combined = [false; 3];
+        for (index, other) in leaves.iter().enumerate() {
+            if index == leaf_index {
+                continue;
+            }
+            let (answer, mut votes) = point_in_solid(sample, other);
+            // `point_in_solid` returns `Some` only when all three axes agree
+            // and none is in the boundary band. A planar face lying on the
+            // other leaf's boundary (a wall flush on a base, sharing the
+            // base's edges) is decided like an on-boundary seed: one step off
+            // the face to the outside of its own leaf, ties broken by leaf
+            // index.
+            if answer.is_none() {
+                if !on_boundary_fallback {
+                    return None;
+                }
+                let inside = on_boundary_vote(leaves, leaf_index, index, sample, &pts)?;
+                crate::boolean::witness::event("cover", "whole_face_on_boundary");
+                // @witness(cover.whole_face_on_boundary)
+                votes = [Some(inside); 3];
+            }
+            for axis in 0..3 {
+                let vote = votes.get(axis).copied().flatten()?;
+                let slot = combined.get_mut(axis)?;
+                *slot = *slot != vote;
+            }
         }
-        others += 1;
-        let (answer, mut votes) = point_in_solid(sample, other);
-        // `point_in_solid` returns `Some` only when all three axes agree and
-        // none is in the boundary band. A planar face lying on the other
-        // leaf's boundary (a wall flush on a base, sharing the base's edges)
-        // is decided like an on-boundary seed: one step off the face to the
-        // outside of its own leaf, ties broken by leaf index.
-        if answer.is_none() {
-            let inside = on_boundary_vote(leaves, leaf_index, index, sample, &pts)?;
-            crate::boolean::witness::event("cover", "whole_face_on_boundary");
-            // @witness(cover.whole_face_on_boundary)
-            votes = [Some(inside); 3];
-        }
-        for axis in 0..3 {
-            let vote = votes.get(axis).copied().flatten()?;
-            let slot = combined.get_mut(axis)?;
-            *slot = *slot != vote;
-        }
-    }
+        Some(combined)
+    };
     // No other leaf means no membership oracle was evaluated; the record would
     // claim three votes that were never cast, so the cell keeps its refusal.
-    if others == 0 {
+    if leaves.len() < 2 {
         return None;
     }
+    // A centroid on another leaf's boundary (a cylinder resting along a line
+    // through the face's middle) is undecidable there; on a planar convex face
+    // every point between the centroid and a corner is interior, and the first
+    // such sample every other leaf decides outside its band is used instead.
+    let (sample, combined) = match votes_at(sample, true) {
+        Some(c) => (sample, c),
+        None => {
+            planar_convex(leaves, (leaf_index, face))?;
+            pts.iter()
+                .map(|p| {
+                    [
+                        0.5 * (sample[0] + p[0]),
+                        0.5 * (sample[1] + p[1]),
+                        0.5 * (sample[2] + p[2]),
+                    ]
+                })
+                .find_map(|alt| votes_at(alt, false).map(|c| (alt, c)))
+                .inspect(|_| {
+                    crate::boolean::witness::event("cover", "whole_face_offset_sample");
+                    // @witness(cover.whole_face_offset_sample)
+                })?
+        }
+    };
     let votes = [Some(combined[0]), Some(combined[1]), Some(combined[2])];
     let decision = WholeFaceDecision::decided(leaf_index, face, cause, sample, votes)?;
 
@@ -514,12 +542,20 @@ fn one_sided_touch(leaves: &[LeafSolid], a: (usize, u32), other: usize) -> bool 
     let mut sense = 0i8;
     for face in 0..leaf.boundary().faces().len() {
         let key = (other, face as u32);
-        let Some((points, _, _)) = planar_convex(leaves, key) else {
-            return false;
+        let points = match planar_convex(leaves, key) {
+            Some((points, _, _)) => {
+                if zero_measure_contact(leaves, a, key) {
+                    continue;
+                }
+                points
+            }
+            // A curved face with positive weights lies in the convex hull of
+            // its control points, so their side bounds the face's side.
+            None => match leaf.boundary().faces()[face].net() {
+                Some(net) if net.weights().iter().all(|w| *w > 0.0) => net.points().to_vec(),
+                _ => return false,
+            },
         };
-        if zero_measure_contact(leaves, a, key) {
-            continue;
-        }
         let above = points.iter().any(|p| dot(na, *p) - oa > 1.0e-6);
         let below = points.iter().any(|p| dot(na, *p) - oa < -1.0e-6);
         let here = match (above, below) {

@@ -724,17 +724,21 @@ fn cylinder_and_rim_fillet_volumes_are_exact() {
     }
 }
 
+/// A half-cylinder boss whose axis lies in the plate's top plane: the plane
+/// holds the cylinder's patch seams, and on the 2-thick plate the cylinder
+/// also rests on the bottom face from inside along its lowest ruling, which
+/// is a patch seam too. Both unions are exact.
 #[test]
-#[ignore]
-fn probe_boss_axis_in_plate_plane() {
-    let tree = bool_node(
-        ModeValue::Add,
-        box_node(12.0, 10.0, 2.0, 0.0, 0.0, 0.0),
-        cyl_node(2.0, 6.0, "x", 0.0, 0.0, 1.0),
-    );
-    match realize_tree(&tree) {
-        Ok(set) => eprintln!("PROBE ok vol={:.15e}", solid_set_facts(&set).volume),
-        Err(e) => eprintln!("PROBE refused {e:?}"),
+fn boss_axis_in_the_plate_plane_unions_exactly() {
+    for (label, height, z) in [("thin", 2.0, 0.0), ("thick", 4.0, -1.0)] {
+        let tree = bool_node(
+            ModeValue::Add,
+            box_node(12.0, 10.0, height, 0.0, 0.0, z),
+            cyl_node(2.0, 6.0, "x", 0.0, 0.0, 1.0),
+        );
+        let set = realize_tree(&tree).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        let exact = 12.0 * 10.0 * height + 0.5 * PI * 4.0 * 6.0;
+        assert_rel(solid_set_facts(&set).volume, exact, 1.0e-12, label);
     }
 }
 

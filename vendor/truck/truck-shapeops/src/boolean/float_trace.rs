@@ -1670,13 +1670,24 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
             _ => return None,
         };
         let (first, band) = line(quadratic_u, 0, degree)?;
+        // A contact on the patch boundary rounds to just outside [0, 1]; the
+        // value and slope checks below still decide whether it is a root.
+        let snap = |t: f64| {
+            if (-1.0e-9..0.0).contains(&t) {
+                0.0
+            } else if t > 1.0 && t <= 1.0 + 1.0e-9 {
+                1.0
+            } else {
+                t
+            }
+        };
         let t = if degree == 2 {
             let [a, b, c, _] = first;
             let second = a - 2.0 * b + c;
             if second.abs() <= 16.0 * band {
                 return None;
             }
-            (a - b) / second
+            snap((a - b) / second)
         } else {
             // A double root is a root of the derivative, a quadratic in t.
             let e = [
@@ -1702,6 +1713,7 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
             };
             roots
                 .into_iter()
+                .map(snap)
                 .filter(|t| (0.0..=1.0).contains(t))
                 .min_by(|x, y| {
                     jet(first, 3, *x)[0]
