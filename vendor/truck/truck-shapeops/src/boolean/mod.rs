@@ -79,6 +79,8 @@ pub mod blend_curved;
 /// Step 3 P2–P5: Analytic boundary rewriting (planar fillets/chamfers, circular
 /// rims, miters, and rolling-ball spherical corners) over `ResultTable`.
 pub mod blend_rewrite;
+/// M7: General candidate-boundary arrangement + global self-intersecting shelling (Track D-B).
+pub mod candidate_arrange;
 /// HEADREST-1: the exact planar chart of a loft end-cap triangle (a
 /// non-degenerate chart whose three authored loop edges are the chart's three
 /// UV edges, including a recorded spline boundary).

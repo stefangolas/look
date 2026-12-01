@@ -284,16 +284,27 @@ impl DistanceOracle {
                 continue;
             }
             match &face.carrier {
-                FaceCarrier::Plane { .. } | FaceCarrier::Faceted => {
-                    // Fan/ear triangles from the outer loop (exact for convex faces;
-                    // for general faces we emit boundary fan triangles + AABB).
-                    for i in 1..(verts.len() - 1) {
-                        let (a, b, c) = (verts[0], verts[i], verts[i + 1]);
-                        let aabb = aabb_of_points(&[a, b, c]);
+                FaceCarrier::Plane { normal, .. } => {
+                    for (sub_idx, [a, b, c]) in
+                        ear_clip_polygon_3d(&verts, *normal).into_iter().enumerate()
+                    {
                         pieces.push(DistancePiece {
                             face_id: face.id,
-                            sub_index: i - 1,
-                            aabb,
+                            sub_index: sub_idx,
+                            aabb: aabb_of_points(&[a, b, c]),
+                            geom: PieceGeom::Triangle { a, b, c },
+                        });
+                    }
+                }
+                FaceCarrier::Faceted => {
+                    let n_est = newell_normal(&verts);
+                    for (sub_idx, [a, b, c]) in
+                        ear_clip_polygon_3d(&verts, n_est).into_iter().enumerate()
+                    {
+                        pieces.push(DistancePiece {
+                            face_id: face.id,
+                            sub_index: sub_idx,
+                            aabb: aabb_of_points(&[a, b, c]),
                             geom: PieceGeom::Triangle { a, b, c },
                         });
                     }
@@ -647,6 +658,128 @@ fn push_rational_net_pieces(face_id: FaceId, net: &RationalNet, out: &mut Vec<Di
 
 fn net_aabb(net: &RationalNet) -> Aabb {
     aabb_of_points(net.points())
+}
+
+/// Computes the Newell normal of a 3-D polygon.
+pub fn newell_normal(pts: &[[f64; 3]]) -> [f64; 3] {
+    let mut n = [0.0_f64; 3];
+    for i in 0..pts.len() {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let l = norm(n);
+    if l > 1.0e-15 {
+        scale(n, 1.0 / l)
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+/// Exact 2-D ear-clipping triangulation of a simple (possibly concave) planar
+/// 3-D polygon oriented CCW about `normal`.
+pub fn ear_clip_polygon_3d(verts: &[[f64; 3]], normal: [f64; 3]) -> Vec<[[f64; 3]; 3]> {
+    let n = verts.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    if n == 3 {
+        return vec![[verts[0], verts[1], verts[2]]];
+    }
+    let n_hat = {
+        let l = norm(normal);
+        if l > 1.0e-15 {
+            scale(normal, 1.0 / l)
+        } else {
+            newell_normal(verts)
+        }
+    };
+    let ref_ax = if n_hat[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let u_raw = cross(n_hat, ref_ax);
+    let u_len = norm(u_raw);
+    if u_len <= 1.0e-15 {
+        return Vec::new();
+    }
+    let u_ax = scale(u_raw, 1.0 / u_len);
+    let v_ax = cross(n_hat, u_ax);
+    let origin = verts[0];
+    let pts2: Vec<[f64; 2]> = verts
+        .iter()
+        .map(|&p| {
+            let r = sub(p, origin);
+            [dot(r, u_ax), dot(r, v_ax)]
+        })
+        .collect();
+    let cross2 = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> f64 {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let pt_in_tri = |p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> bool {
+        let d1 = cross2(a, b, p);
+        let d2 = cross2(b, c, p);
+        let d3 = cross2(c, a, p);
+        d1 >= -1.0e-12 && d2 >= -1.0e-12 && d3 >= -1.0e-12
+    };
+
+    let mut idx: Vec<usize> = (0..n).collect();
+    // Ensure CCW in 2-D projection; if reversed, flip for ear clipping then emit original winding.
+    let area2: f64 = (0..n)
+        .map(|i| {
+            let a = pts2[i];
+            let b = pts2[(i + 1) % n];
+            a[0] * b[1] - a[1] * b[0]
+        })
+        .sum();
+    let flipped = area2 < 0.0;
+    if flipped {
+        idx.reverse();
+    }
+
+    let mut tris = Vec::with_capacity(n - 2);
+    let mut guard = n * n + 10;
+    while idx.len() > 3 && guard > 0 {
+        guard -= 1;
+        let m = idx.len();
+        let mut clipped = false;
+        for i in 0..m {
+            let i_prev = idx[(i + m - 1) % m];
+            let i_curr = idx[i];
+            let i_next = idx[(i + 1) % m];
+            let (a, b, c) = (pts2[i_prev], pts2[i_curr], pts2[i_next]);
+            if cross2(a, b, c) <= 1.0e-12 {
+                continue;
+            }
+            let any_inside = idx
+                .iter()
+                .any(|&k| k != i_prev && k != i_curr && k != i_next && pt_in_tri(pts2[k], a, b, c));
+            if !any_inside {
+                if flipped {
+                    tris.push([verts[i_prev], verts[i_next], verts[i_curr]]);
+                } else {
+                    tris.push([verts[i_prev], verts[i_curr], verts[i_next]]);
+                }
+                idx.remove(i);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if idx.len() == 3 {
+        if flipped {
+            tris.push([verts[idx[0]], verts[idx[2]], verts[idx[1]]]);
+        } else {
+            tris.push([verts[idx[0]], verts[idx[1]], verts[idx[2]]]);
+        }
+    }
+    tris
 }
 
 /// Outward-rounded AABB enclosing `points`.
