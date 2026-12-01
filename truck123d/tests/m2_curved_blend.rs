@@ -13,7 +13,8 @@ use truck_shapeops::boolean::result_table::{
 };
 use truck123d::realize::{realize_tree, solid_set_facts};
 use truck123d::{
-    BlendHandleRow, BlendRewriteNode, BooleanNode, ModeValue, PartSpec, SolidSpec, TreeNode,
+    BlendHandleRow, BlendRewriteNode, BooleanNode, ModeValue, PartSpec, ProfileEdge, SolidSpec,
+    SplineNet, TreeNode,
 };
 
 fn placed_part(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
@@ -584,10 +585,11 @@ fn frustum_root_fillet_volume(rho0: f64, rho1: f64, h: f64, z0: f64, r: f64) -> 
     2.0 * PI * mx.abs()
 }
 
-/// A frustum (analytic cone) standing in a plate: the root fillet matches
-/// the Pappus volume of the exact 2-D fillet section.
+/// A frustum standing in a plate, built from the analytic cone and as a
+/// loft of two exact spline circles (B-spline side faces): both root
+/// fillets match the Pappus volume of the exact 2-D fillet section.
 #[test]
-fn frustum_root_fillet_on_a_cone_matches_pappus() {
+fn frustum_root_fillet_on_cone_and_loft_matches_pappus() {
     let (rho0, rho1, h, r) = (3.0_f64, 1.5_f64, 5.0_f64, 0.5_f64);
     let plate = || box_node(12.0, 12.0, 2.0, 0.0, 0.0, 0.0);
     let expected = frustum_root_fillet_volume(rho0, rho1, h, 1.0, r);
@@ -601,7 +603,17 @@ fn frustum_root_fillet_on_a_cone_matches_pappus() {
         0.0,
         0.5 * h,
     );
-    for (label, solid) in [("cone", cone)] {
+    let loft = placed_part(
+        SolidSpec::Loft {
+            sections: vec![spline_circle(rho0, 0.0), spline_circle(rho1, h)],
+            closed: false,
+            reconcile: true,
+        },
+        0.0,
+        0.0,
+        0.0,
+    );
+    for (label, solid) in [("cone", cone), ("loft", loft)] {
         let t = table_of(&bool_node(ModeValue::Add, plate(), solid));
         let (v0, _) = t.exact_volume_and_area();
         let root = t
@@ -703,4 +715,59 @@ fn cylinder_and_rim_fillet_volumes_are_exact() {
             "curved rim",
         );
     }
+}
+
+#[test]
+#[ignore]
+fn probe_boss_axis_in_plate_plane() {
+    let tree = bool_node(
+        ModeValue::Add,
+        box_node(12.0, 10.0, 2.0, 0.0, 0.0, 0.0),
+        cyl_node(2.0, 6.0, "x", 0.0, 0.0, 1.0),
+    );
+    match realize_tree(&tree) {
+        Ok(set) => eprintln!("PROBE ok vol={:.15e}", solid_set_facts(&set).volume),
+        Err(e) => eprintln!("PROBE refused {e:?}"),
+    }
+}
+
+/// A closed spline section carrying the exact rational quadratic circle
+/// (nine controls on the circumscribed square, corner weights sqrt(2)/2);
+/// the samples repeat the start point exactly.
+fn spline_circle(radius: f64, z: f64) -> Vec<ProfileEdge> {
+    let n = 48;
+    let points = (0..=n)
+        .map(|k| {
+            let t = 2.0 * PI * (k % n) as f64 / n as f64;
+            [radius * t.cos(), radius * t.sin(), z]
+        })
+        .collect();
+    let w = 0.5_f64.sqrt();
+    let corners = [
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+        [-1.0, 1.0],
+        [-1.0, 0.0],
+        [-1.0, -1.0],
+        [0.0, -1.0],
+        [1.0, -1.0],
+        [1.0, 0.0],
+    ];
+    let net = SplineNet {
+        degree: 2,
+        control_points: corners
+            .iter()
+            .map(|c| [radius * c[0], radius * c[1], z])
+            .collect(),
+        weights: (0..9).map(|k| if k % 2 == 1 { w } else { 1.0 }).collect(),
+        knots: vec![
+            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+        ],
+        knot_multiplicities: Vec::new(),
+    };
+    vec![ProfileEdge::Spline {
+        points,
+        net: Some(net),
+    }]
 }

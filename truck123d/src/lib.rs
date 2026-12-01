@@ -161,7 +161,7 @@ pub use bo020_shim::{
 // first `boolean_op` call on the stitched pair (`L-boolean-op-call`). The
 // `SolidSpec`/`ProfileEdge` vocabulary is re-exported so the `bo030_stitch`
 // suite can build real mono-class carriers.
-pub use bd_bridge::ProfileEdge;
+pub use bd_bridge::{ProfileEdge, SplineNet};
 pub use stitch::{StitchRefusal, TAU_COL, boolean_op_stitched, stitch_solid_spec};
 
 // BO-060: the consumer-wiring seam. The D2 emit leg and the D3 probe consult a

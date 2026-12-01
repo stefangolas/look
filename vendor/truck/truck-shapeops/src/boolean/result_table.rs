@@ -188,7 +188,22 @@ impl FaceCarrier {
                 ))?;
                 Some(if *outward_radial { n } else { neg(n) })
             }
-            Self::Rational { .. } | Self::Faceted => None,
+            Self::Rational { net } => {
+                // The face loop's turning in its chart orients `S_u x S_v`,
+                // as the volume integral does.
+                let uv = net.loop_uv();
+                let m = uv.len();
+                let area: f64 = (0..m)
+                    .map(|k| uv[k][0] * uv[(k + 1) % m][1] - uv[(k + 1) % m][0] * uv[k][1])
+                    .sum();
+                if area == 0.0 || !area.is_finite() {
+                    return None;
+                }
+                let at = closest_uv_on_net(net, p)?;
+                let (_, su, sv) = net.eval_jet_uv(at)?;
+                normalize(scale(cross(su, sv), area.signum()))
+            }
+            Self::Faceted => None,
         }
     }
 
@@ -567,8 +582,17 @@ impl ResultTable {
 
         // Group adjacent topological faces that lie on the exact same smooth
         // analytic surface (e.g., 4 quarter-cylinder patches of one cylinder).
-        let group_ids =
-            assign_smooth_face_groups(boundary.faces(), &face_carriers, &face_ids, scale_ref);
+        let source_leaves: Vec<Option<usize>> = (0..boundary.faces().len())
+            .map(|fi| provenance.get(fi).copied().map(|p| p.source_leaf()))
+            .collect();
+        let group_ids = assign_smooth_face_groups(
+            boundary.faces(),
+            boundary.vertices(),
+            &face_carriers,
+            &face_ids,
+            &source_leaves,
+            scale_ref,
+        );
 
         let mut faces: Vec<ResultFace> = Vec::with_capacity(boundary.faces().len());
         for (fi, face) in boundary.faces().iter().enumerate() {
@@ -882,8 +906,18 @@ impl ResultTable {
         let face_ids: Vec<FaceId> = assembled_specs.iter().map(|s| s.id).collect();
         let group_ids: Vec<FaceId> = assembled_specs.iter().map(|s| s.group_id).collect();
         // Ensure any newly authored smooth patches with matching carriers share a group_id.
-        let merged_groups =
-            assign_smooth_face_groups(boundary.faces(), &face_carriers, &group_ids, scale_ref);
+        let source_leaves: Vec<Option<usize>> = assembled_specs
+            .iter()
+            .map(|s| s.provenance.map(|p| p.source_leaf()))
+            .collect();
+        let merged_groups = assign_smooth_face_groups(
+            boundary.faces(),
+            boundary.vertices(),
+            &face_carriers,
+            &group_ids,
+            &source_leaves,
+            scale_ref,
+        );
 
         let faces: Vec<ResultFace> = assembled_specs
             .into_iter()
@@ -1282,6 +1316,10 @@ fn net_tri_rule(net: &RationalNet, a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> (f6
     (0.5 * det * sf, 0.5 * det.abs() * sa)
 }
 
+/// Refinement depth of the adaptive triangle quadrature; it only refines
+/// where the coarse and fine rules disagree.
+const NET_TRI_MAX_DEPTH: usize = 4;
+
 fn integrate_net_tri(
     net: &RationalNet,
     a: [f64; 2],
@@ -1290,7 +1328,7 @@ fn integrate_net_tri(
     depth: usize,
 ) -> (f64, f64) {
     let coarse = net_tri_rule(net, a, b, c);
-    if depth >= 4 {
+    if depth >= NET_TRI_MAX_DEPTH {
         return coarse;
     }
     let ab = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
@@ -1718,6 +1756,16 @@ fn recover_face_net(
 }
 
 fn invert_point_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
+    let uv = closest_uv_on_net(net, target)?;
+    let p = net.eval_uv(uv)?;
+    let tol = 1.0e-4 * (1.0 + norm(target));
+    (norm(sub(p, target)) <= tol).then_some(uv)
+}
+
+/// The chart parameter of the point of `net` nearest `target` (coarse grid
+/// seed, Gauss-Newton, clamped to the unit square), without requiring that
+/// `target` lie on the net.
+fn closest_uv_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
     let mut best_uv = [0.5, 0.5];
     let mut best_d2 = f64::INFINITY;
     const GRID: usize = 8;
@@ -1755,9 +1803,7 @@ fn invert_point_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> 
         uv[0] = (uv[0] + step_u).clamp(0.0, 1.0);
         uv[1] = (uv[1] + step_v).clamp(0.0, 1.0);
     }
-    let p = net.eval_uv(uv)?;
-    let tol = 1.0e-4 * (1.0 + norm(target));
-    (norm(sub(p, target)) <= tol).then_some(uv)
+    Some(uv)
 }
 
 /// Recognizes an exact circular cylinder from a [`RationalNet`].
@@ -2393,10 +2439,17 @@ fn point_in_poly_2d(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
 
 /// Groups adjacent topological faces sharing the exact same smooth analytic surface
 /// (e.g. quarter-cylinder bands) under the lowest `FaceId` in each connected component.
+///
+/// Two rational faces of the same source leaf that are tangent-continuous
+/// across their shared edge are one smooth face (a loft side authored as
+/// several spans or halves). Faces of different leaves, or without a source
+/// leaf (authored blends), stay apart even when tangent.
 fn assign_smooth_face_groups(
     faces: &[super::nary::LeafFace],
+    vertices: &[[f64; 3]],
     carriers: &[FaceCarrier],
     face_ids: &[FaceId],
+    source_leaves: &[Option<usize>],
     scale_ref: f64,
 ) -> Vec<FaceId> {
     let n = faces.len();
@@ -2436,7 +2489,18 @@ fn assign_smooth_face_groups(
                 | FaceCarrier::Torus { .. }
                 | FaceCarrier::Cone { .. }
         );
-        if is_curved && carriers[fi].same_smooth_surface(&carriers[fj], scale_ref) {
+        let same_leaf = matches!(
+            (source_leaves.get(fi), source_leaves.get(fj)),
+            (Some(Some(x)), Some(Some(y))) if x == y
+        );
+        let rational_g1 = same_leaf
+            && matches!(
+                (&carriers[fi], &carriers[fj]),
+                (FaceCarrier::Rational { .. }, FaceCarrier::Rational { .. })
+            )
+            && rational_faces_tangent_at(vertices, &carriers[fi], &carriers[fj], &[a, b]);
+        if rational_g1 || (is_curved && carriers[fi].same_smooth_surface(&carriers[fj], scale_ref))
+        {
             let ri = find(&mut parent, fi);
             let rj = find(&mut parent, fj);
             if ri != rj {
@@ -2449,6 +2513,43 @@ fn assign_smooth_face_groups(
         }
     }
     (0..n).map(|i| face_ids[find(&mut parent, i)]).collect()
+}
+
+/// Whether two rational faces have the same oriented unit normal at each of
+/// the shared vertices `at` (cosine at least `1 - 1e-6`).
+fn rational_faces_tangent_at(
+    vertices: &[[f64; 3]],
+    a: &FaceCarrier,
+    b: &FaceCarrier,
+    at: &[usize],
+) -> bool {
+    let (Some(na), Some(nb)) = (a.rational_net(), b.rational_net()) else {
+        return false;
+    };
+    let oriented = |net: &RationalNet, p: [f64; 3]| -> Option<[f64; 3]> {
+        let area: f64 = {
+            let uv = net.loop_uv();
+            let m = uv.len();
+            (0..m)
+                .map(|k| uv[k][0] * uv[(k + 1) % m][1] - uv[(k + 1) % m][0] * uv[k][1])
+                .sum()
+        };
+        if area == 0.0 || !area.is_finite() {
+            return None;
+        }
+        let uv = invert_point_on_net(net, p)?;
+        let (_, su, sv) = net.eval_jet_uv(uv)?;
+        normalize(scale(cross(su, sv), area.signum()))
+    };
+    at.iter().all(|&v| {
+        let Some(&p) = vertices.get(v) else {
+            return false;
+        };
+        match (oriented(na, p), oriented(nb, p)) {
+            (Some(x), Some(y)) => dot(x, y) >= 1.0 - 1.0e-6,
+            _ => false,
+        }
+    })
 }
 
 /// Extracts logical edges from the manifold half-edge graph of `faces`.
