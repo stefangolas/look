@@ -11,6 +11,7 @@ use truck_shapeops::boolean::blend_rewrite::rewrite_blend;
 use truck_shapeops::boolean::result_table::{
     EdgeCarrier, EdgeConvexity, EdgeHandle, FaceCarrier, ResultEdge, ResultTable,
 };
+use truck_shapeops::boolean::witness;
 use truck123d::realize::{realize_tree, solid_set_facts};
 use truck123d::{
     BlendHandleRow, BlendRewriteNode, BooleanNode, ModeValue, PartSpec, ProfileEdge, SolidSpec,
@@ -309,7 +310,8 @@ fn pipe_wall_hole_lip_fillet_removes_material() {
     assert!(rep.canal_deviation < 1.0e-6, "{rep:?}");
 }
 
-/// An oversize radius refuses typed and leaves the input revision as it was.
+/// An oversize radius or chamfer distance refuses typed and leaves the input
+/// revision as it was.
 #[test]
 fn oversize_tee_fillet_refuses_atomically() {
     let t = table_of(&tee("y", "z"));
@@ -317,7 +319,8 @@ fn oversize_tee_fillet_refuses_atomically() {
     let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
     assert!(rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: 4.0 }).is_err());
     assert_eq!(t, before);
-    assert!(rewrite_curved_edge(&t, h, BlendKind::Chamfer { distance: 0.2 }).is_err());
+    assert!(rewrite_curved_edge(&t, h, BlendKind::Chamfer { distance: 4.0 }).is_err());
+    assert_eq!(t, before);
 }
 
 /// Witnesses carry over until a later rewrite replaces their support.
@@ -375,6 +378,15 @@ fn filleted_tee_reenters_a_boolean() {
     let set = realize_tree(&cut).expect("boolean over the curved fillet constructs");
     let v_cut = solid_set_facts(&set).volume;
     assert_rel(v_cut, v_whole - 2.0 * PI * 9.0, 1.0e-5, "trimmed tee");
+    // Every edge of the filleted part is one curve on both of its faces: the
+    // incidence table finds no two exact sides that disagree beyond the band.
+    // (No test in this file produces one, so concurrent tests cannot either.)
+    let disagree = witness::snapshot()
+        .events
+        .get(&("incidence", "edge_nets_disagree_kept"))
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(disagree, 0, "edges whose two faces disagree on re-entry");
 }
 
 fn corpus_ttc_dir() -> PathBuf {
@@ -781,4 +793,229 @@ fn spline_circle(radius: f64, z: f64) -> Vec<ProfileEdge> {
         points,
         net: Some(net),
     }]
+}
+
+fn pyramid(rz: f64) -> TreeNode {
+    let mut node = placed_part(
+        SolidSpec::Polyhedron {
+            vertices: vec![
+                [-2.0, -2.0, 0.0],
+                [2.0, -2.0, 0.0],
+                [2.0, 2.0, 0.0],
+                [-2.0, 2.0, 0.0],
+                [0.0, 0.0, 3.0],
+            ],
+            faces: vec![
+                vec![0, 3, 2, 1],
+                vec![0, 1, 4],
+                vec![1, 2, 4],
+                vec![2, 3, 4],
+                vec![3, 0, 4],
+            ],
+        },
+        0.0,
+        0.0,
+        0.0,
+    );
+    if let TreeNode::Part { part } = &mut node {
+        part.rz = rz;
+    }
+    node
+}
+
+/// The four edges meeting at a square pyramid's apex, all filleted: a
+/// 4-valent convex corner, filled by the setback rule. The fill is part of a
+/// closed solid that re-enters Booleans (inclusion-exclusion with a slab
+/// through the fillets), is invariant under the pyramid's quarter turn, and
+/// every edge of it is one curve on both of its faces.
+#[test]
+fn four_valent_apex_setback_corner_reenters_and_is_symmetric() {
+    let filleted = |rz: f64| -> (TreeNode, f64) {
+        let t = table_of(&pyramid(rz));
+        let apex = [0.0, 0.0, 3.0];
+        let handles: Vec<EdgeHandle> = t
+            .logical_edges()
+            .filter(|e| {
+                let ends = [e.chain[0], e.chain[e.chain.len() - 1]];
+                ends.iter().any(|&v| {
+                    let p = t.vertices()[v].point;
+                    (p[0] - apex[0]).abs() + (p[1] - apex[1]).abs() + (p[2] - apex[2]).abs()
+                        < 1.0e-9
+                })
+            })
+            .map(|e| e.handle)
+            .collect();
+        assert_eq!(handles.len(), 4, "apex edges");
+        let out = rewrite_blend(&t, &handles, BlendKind::Fillet { radius: 0.3 })
+            .unwrap_or_else(|e| panic!("setback corner: {}", detail(&e)));
+        let node = TreeNode::BlendRewrite {
+            blend_rewrite: BlendRewriteNode {
+                base: Box::new(pyramid(rz)),
+                kind: "fillet".to_string(),
+                size: 0.3,
+                handles: handles
+                    .iter()
+                    .map(|h| BlendHandleRow {
+                        face_a: h.face_a.0,
+                        face_b: h.face_b.0,
+                        restriction: h.restriction,
+                        id: h.id.0,
+                    })
+                    .collect(),
+                placement: None,
+            },
+        };
+        (node, out.exact_volume_and_area().0)
+    };
+    let v_pyramid = 16.0;
+    let (node, v) = filleted(0.0);
+    assert!(
+        v < v_pyramid && v > v_pyramid - 0.5,
+        "fillets remove a little: {v}"
+    );
+    let (_, v_turned) = filleted(90.0);
+    assert_rel(v_turned, v, 1.0e-10, "quarter turn");
+    // Inclusion-exclusion with a slab through the lower fillets.
+    let slab = || box_node(10.0, 10.0, 1.0, 0.0, 0.0, 0.4);
+    let facts = |mode| {
+        let set = realize_tree(&bool_node(mode, node.clone(), slab()))
+            .unwrap_or_else(|e| panic!("{mode:?}: {e:?}"));
+        solid_set_facts(&set).volume
+    };
+    let (minus, inter) = (facts(ModeValue::Subtract), facts(ModeValue::Intersect));
+    assert_rel(minus + inter, v, 1.0e-8, "slab inclusion-exclusion");
+    let disagree = witness::snapshot()
+        .events
+        .get(&("incidence", "edge_nets_disagree_kept"))
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(disagree, 0, "edges whose two faces disagree on re-entry");
+}
+
+/// A chamfer along a curved edge: the cylinder's top rim chamfered through
+/// the curved path matches the Pappus volume of the removed triangle ring
+/// and the analytic cone-band path; a chamfer between the tee's two pipes
+/// constructs, re-enters a Boolean exactly (inclusion-exclusion with a slab
+/// across the small pipe) and every
+/// edge of it is one curve on both of its faces.
+#[test]
+fn curved_chamfer_matches_pappus_and_reenters() {
+    let t = table_of(&cyl_node(4.0, 6.0, "z", 0.0, 0.0, 0.0));
+    let v_cyl = PI * 16.0 * 6.0;
+    let h = closed_edge(&t, |e| e.carrier.center()[2] > 2.5);
+    for c in [0.25, 0.5, 1.0] {
+        let removed = 2.0 * PI * (4.0 - c / 3.0) * 0.5 * c * c;
+        let (out, rep) = rewrite_curved_edge(&t, h, BlendKind::Chamfer { distance: c })
+            .unwrap_or_else(|e| panic!("rim chamfer {c}: {}", detail(&e)));
+        eprintln!("rim chamfer {c}: {rep:?}");
+        assert_rel(
+            out.exact_volume_and_area().0,
+            v_cyl - removed,
+            1.0e-7,
+            "rim chamfer",
+        );
+        let cone = rewrite_blend(&t, &[h], BlendKind::Chamfer { distance: c })
+            .unwrap_or_else(|e| panic!("cone band {c}: {}", detail(&e)));
+        assert_rel(
+            cone.exact_volume_and_area().0,
+            v_cyl - removed,
+            1.0e-9,
+            "cone band",
+        );
+    }
+    let t = table_of(&tee("y", "z"));
+    let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
+    let (whole, rep) = rewrite_curved_edge(&t, h, BlendKind::Chamfer { distance: 0.4 })
+        .unwrap_or_else(|e| panic!("tee chamfer: {}", detail(&e)));
+    eprintln!("tee chamfer: {rep:?}");
+    let v_whole = whole.exact_volume_and_area().0;
+    assert!(
+        v_whole > t.exact_volume_and_area().0,
+        "a concave chamfer adds material"
+    );
+    let node = TreeNode::BlendRewrite {
+        blend_rewrite: BlendRewriteNode {
+            base: Box::new(tee("y", "z")),
+            kind: "chamfer".to_string(),
+            size: 0.4,
+            handles: vec![BlendHandleRow {
+                face_a: h.face_a.0,
+                face_b: h.face_b.0,
+                restriction: h.restriction,
+                id: h.id.0,
+            }],
+            placement: None,
+        },
+    };
+    let slab = || box_node(20.0, 20.0, 2.0, 0.0, 0.0, 4.6);
+    let facts = |mode| {
+        let set = realize_tree(&bool_node(mode, node.clone(), slab()))
+            .unwrap_or_else(|e| panic!("{mode:?}: {e:?}"));
+        solid_set_facts(&set).volume
+    };
+    let (minus, inter) = (facts(ModeValue::Subtract), facts(ModeValue::Intersect));
+    assert_rel(
+        minus + inter,
+        v_whole,
+        1.0e-8,
+        "tee chamfer inclusion-exclusion",
+    );
+    let disagree = witness::snapshot()
+        .events
+        .get(&("incidence", "edge_nets_disagree_kept"))
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(disagree, 0, "edges whose two faces disagree on re-entry");
+}
+
+/// The half-cylinder boss of the prism test with a fillet large enough that
+/// the cylinder-side spring lies past the boss's patch seam (the ruling at
+/// axis height): the support strip between the edge and the seam is consumed
+/// whole and the next patch is trimmed at the spring. The prism closed form
+/// holds unchanged.
+#[test]
+fn open_fillet_whose_spring_crosses_a_support_seam_consumes_the_strip() {
+    let (big_r, len, h_axis) = (2.0_f64, 6.0_f64, 0.5_f64);
+    let tree = bool_node(
+        ModeValue::Add,
+        box_node(12.0, 10.0, 2.0, 0.0, 0.0, 0.0),
+        cyl_node(big_r, len, "x", 0.0, 0.0, 1.0 + h_axis),
+    );
+    let t = table_of(&tree);
+    let (v0, _) = t.exact_volume_and_area();
+    let h = t
+        .logical_edges()
+        .find(|e| {
+            matches!(e.carrier, EdgeCarrier::Line { .. })
+                && (1.5..3.0).contains(&e.carrier.center()[1])
+                && (e.carrier.center()[2] - 1.0).abs() < 1.0e-6
+        })
+        .expect("plate/boss edge at y > 0")
+        .handle;
+    let r = 0.8_f64;
+    let (out, rep) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: r })
+        .unwrap_or_else(|e| panic!("seam-crossing fillet: {}", detail(&e)));
+    let o = [0.0, h_axis];
+    let e = [(big_r * big_r - h_axis * h_axis).sqrt(), 0.0];
+    let c = [((big_r + r).powi(2) - (r - h_axis).powi(2)).sqrt(), r];
+    let a0 = [c[0], 0.0];
+    let poly = [e, a0, c, o];
+    let shoelace = 0.5
+        * (0..4)
+            .map(|i| {
+                let (p, q) = (poly[i], poly[(i + 1) % 4]);
+                p[0] * q[1] - q[0] * p[1]
+            })
+            .sum::<f64>();
+    let angle = |u: [f64; 2], v: [f64; 2]| {
+        (u[0] * v[1] - u[1] * v[0])
+            .abs()
+            .atan2(u[0] * v[0] + u[1] * v[1])
+    };
+    let phi = angle([a0[0] - c[0], a0[1] - c[1]], [o[0] - c[0], o[1] - c[1]]);
+    let alpha = angle([e[0] - o[0], e[1] - o[1]], [c[0] - o[0], c[1] - o[1]]);
+    let area = shoelace - 0.5 * r * r * phi - 0.5 * big_r * big_r * alpha;
+    let (v1, _) = out.exact_volume_and_area();
+    eprintln!("seam: {rep:?} dv={} expected={}", v1 - v0, len * area);
+    assert_rel(v1 - v0, len * area, 1.0e-9, "prism fillet across the seam");
 }

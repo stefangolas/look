@@ -30,7 +30,7 @@
 //! direction `e` the sector uses. A station failing the sector criterion
 //! refuses the whole rewrite.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use truck_epistemics::realize::Cause;
 use truck_epistemics::P2Grade;
@@ -389,6 +389,177 @@ pub(crate) struct Station {
     pub residual: f64,
 }
 
+/// The cross-section a curved blend sweeps along its edge.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum BlendSection {
+    /// A rolling ball of radius `r`; `d` is the signed offset of its centre
+    /// from both supports (`-r` on a convex edge, `r` on a concave one).
+    Round { r: f64, d: f64 },
+    /// A chamfer: the straight segment between the two points of the
+    /// supports at chord distance `dist` from the edge point in the section
+    /// plane. `side` is the sign of the in-face direction against the other
+    /// support's outward normal (`-1` on a convex edge, `+1` concave).
+    Flat { dist: f64, side: f64 },
+}
+
+impl BlendSection {
+    /// The ball offset of a round section.
+    fn round(self) -> Option<f64> {
+        match self {
+            Self::Round { d, .. } => Some(d),
+            Self::Flat { .. } => None,
+        }
+    }
+
+    /// The station in the plane through `v` normal to `tangent`.
+    fn solve(
+        self,
+        fa: &Field,
+        fb: &Field,
+        v: [f64; 3],
+        tangent: [f64; 3],
+        scale_ref: f64,
+    ) -> Option<Station> {
+        match self {
+            Self::Round { d, .. } => solve_station(fa, fb, v, tangent, d, scale_ref),
+            Self::Flat { dist, side } => {
+                solve_chamfer_station(fa, fb, v, tangent, dist, side, scale_ref)
+            }
+        }
+    }
+
+    /// The section as a rational quadratic in homogeneous form.
+    fn arc(self, st: &Station) -> Option<[[f64; 4]; 3]> {
+        match self {
+            Self::Round { r, .. } => station_arc(st, r),
+            Self::Flat { .. } => {
+                let h = |p: [f64; 3]| [p[0], p[1], p[2], 1.0];
+                let mid = scale(add(st.spring_a, st.spring_b), 0.5);
+                Some([h(st.spring_a), h(mid), h(st.spring_b)])
+            }
+        }
+    }
+
+    /// The section point `j` of `chords` (interior points only are used)
+    /// with its quadratic parameter.
+    fn section_point(self, st: &Station, j: usize, chords: usize) -> Option<([f64; 3], f64)> {
+        match self {
+            Self::Round { r, .. } => {
+                let (e0, e1, theta) = arc_frame(st, r)?;
+                let phi = theta * j as f64 / chords as f64;
+                let p = add(
+                    st.center,
+                    scale(add(scale(e0, phi.cos()), scale(e1, phi.sin())), r),
+                );
+                Some((p, arc_param(phi, theta)))
+            }
+            Self::Flat { .. } => {
+                let t = j as f64 / chords as f64;
+                let p = add(st.spring_a, scale(sub(st.spring_b, st.spring_a), t));
+                Some((p, t))
+            }
+        }
+    }
+
+    /// How far a sample `x` of the blend surface at section parameter `u`
+    /// lies from the true blend: the canal for a ball, the supports along
+    /// the two rails for a chamfer (its interior is ruled by construction).
+    fn deviation(
+        self,
+        fa: &Field,
+        fb: &Field,
+        x: [f64; 3],
+        u: f64,
+        near: &Station,
+        scale_ref: f64,
+    ) -> Option<f64> {
+        match self {
+            Self::Round { d, .. } => canal_distance(fa, fb, x, near, d, scale_ref),
+            Self::Flat { .. } => {
+                if u <= 0.0 {
+                    Some(fa.value_grad(x)?.0.abs())
+                } else if u >= 1.0 {
+                    Some(fb.value_grad(x)?.0.abs())
+                } else {
+                    Some(0.0)
+                }
+            }
+        }
+    }
+}
+
+/// One chamfer station: the edge point `e` where both supports meet in the
+/// plane through `v` normal to `tangent` (`v` may lie on a chord, off the
+/// edge), then on each support the point of that plane at chord distance
+/// `dist` from `e`, on the side that leaves the edge into that face. Its
+/// centre is the midpoint of the two.
+fn solve_chamfer_station(
+    fa: &Field,
+    fb: &Field,
+    v: [f64; 3],
+    tangent: [f64; 3],
+    dist: f64,
+    side: f64,
+    scale_ref: f64,
+) -> Option<Station> {
+    let tol = 1.0e-14 * scale_ref.max(1.0);
+    let mut e = v;
+    for _ in 0..40 {
+        let (va, ga) = fa.value_grad(e)?;
+        let (vb, gb) = fb.value_grad(e)?;
+        let res = [va, vb, dot(tangent, sub(e, v))];
+        if res.iter().fold(0.0_f64, |m, r| m.max(r.abs())) <= tol {
+            break;
+        }
+        let step = solve3([ga, gb, tangent], res)?;
+        e = sub(e, step);
+        if norm(step) <= 1.0e-16 * scale_ref.max(1.0) {
+            break;
+        }
+    }
+    let (va, ga) = fa.value_grad(e)?;
+    let (vb, gb) = fb.value_grad(e)?;
+    if va.abs().max(vb.abs()) > 1.0e-9 * scale_ref.max(1.0) {
+        return None;
+    }
+    let v = e;
+    let spring = |f: &Field, own: [f64; 3], other: [f64; 3]| -> Option<([f64; 3], f64)> {
+        let mut dir = normalize(cross(tangent, own))?;
+        if dot(dir, other) * side < 0.0 {
+            dir = scale(dir, -1.0);
+        }
+        let mut x = add(v, scale(dir, dist));
+        let mut residual = f64::INFINITY;
+        for _ in 0..40 {
+            let (fv, g) = f.value_grad(x)?;
+            let rel = sub(x, v);
+            let res = [
+                fv,
+                dot(tangent, rel),
+                (dot(rel, rel) - dist * dist) / (2.0 * dist),
+            ];
+            residual = res.iter().fold(0.0_f64, |m, r| m.max(r.abs()));
+            if residual <= tol {
+                break;
+            }
+            let step = solve3([g, tangent, scale(rel, 1.0 / dist)], res)?;
+            x = sub(x, step);
+            if norm(step) <= 1.0e-16 * scale_ref.max(1.0) {
+                break;
+            }
+        }
+        (residual.is_finite() && residual <= 1.0e-9 * scale_ref.max(1.0)).then_some((x, residual))
+    };
+    let (spring_a, ra) = spring(fa, ga, gb)?;
+    let (spring_b, rb) = spring(fb, gb, ga)?;
+    Some(Station {
+        center: scale(add(spring_a, spring_b), 0.5),
+        spring_a,
+        spring_b,
+        residual: ra.max(rb),
+    })
+}
+
 fn solve3(r: [[f64; 3]; 3], rhs: [f64; 3]) -> Option<[f64; 3]> {
     let det = dot(r[0], cross(r[1], r[2]));
     if !(det.is_finite() && det.abs() > 1.0e-14) {
@@ -623,8 +794,16 @@ fn with_loop(net: &RationalNet, loop_uv: Vec<[f64; 2]>) -> Option<RationalNet> {
     )
 }
 
-/// Closest parameter of `p` on `net`, by Gauss-Newton from `seed`.
+/// Closest parameter of `p` on `net`, by Gauss-Newton from `seed`, when `p`
+/// lies on the net to 1e-7 of its size.
 pub(crate) fn invert_on_net(net: &RationalNet, p: [f64; 3], seed: [f64; 2]) -> Option<[f64; 2]> {
+    let (uv, off) = closest_on_net(net, p, seed)?;
+    (off <= 1.0e-7 * norm(p).max(1.0)).then_some(uv)
+}
+
+/// The parameter of the point of `net` nearest `p` (Gauss-Newton from
+/// `seed`, clamped to the unit square) and its distance from `p`.
+fn closest_on_net(net: &RationalNet, p: [f64; 3], seed: [f64; 2]) -> Option<([f64; 2], f64)> {
     let mut uv = seed;
     for _ in 0..50 {
         let (s, su, sv) = net.eval_jet_uv(uv)?;
@@ -643,7 +822,186 @@ pub(crate) fn invert_on_net(net: &RationalNet, p: [f64; 3], seed: [f64; 2]) -> O
         }
     }
     let s = net.eval_uv(uv)?;
-    (norm(sub(s, p)) <= 1.0e-7 * norm(p).max(1.0)).then_some(uv)
+    Some((uv, norm(sub(s, p))))
+}
+
+/// How far (chart units) a point may lie from a chart polygon's side and
+/// still be on it.
+const ROOT_ON_CHART_SIDE: f64 = 1.0e-9;
+
+/// One inserted vertex of a shared canal-support edge: its point, its canal
+/// parameter along the spine and its chart parameter on the support.
+#[derive(Clone, Copy, Debug)]
+struct EdgeSample {
+    point: [f64; 3],
+    v: f64,
+    support_uv: [f64; 2],
+}
+
+/// Chart fractions at which two sides of one edge are compared.
+const AGREEMENT_PROBES: [f64; 5] = [0.125, 0.25, 0.5, 0.75, 0.875];
+
+/// Deepest bisection of one shared edge interval.
+const AGREEMENT_DEPTH: usize = 12;
+
+/// The vertices to insert strictly between the ends of one edge shared by
+/// the canal boundary `u` (canal parameters `v0`, `v1`) and a curved support
+/// (chart parameters `s0`, `s1`), so that both faces' straight chart sides
+/// trace one curve: every probe of the two sides at the same fraction lies
+/// within the identity band, the measure the incidence table checks. Returns the samples and the worst
+/// remaining gap (nonzero only where the depth ran out).
+fn agree_shared_edge(
+    canal: &RationalNet,
+    u: f64,
+    (v0, v1): (f64, f64),
+    support: &RationalNet,
+    (s0, s1): ([f64; 2], [f64; 2]),
+) -> Option<(Vec<EdgeSample>, f64)> {
+    fn lerp2(a: [f64; 2], b: [f64; 2], t: f64) -> [f64; 2] {
+        [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]
+    }
+    fn gap(
+        canal: &RationalNet,
+        u: f64,
+        (v0, v1): (f64, f64),
+        support: &RationalNet,
+        (s0, s1): ([f64; 2], [f64; 2]),
+    ) -> Option<f64> {
+        let mut worst = 0.0_f64;
+        for t in AGREEMENT_PROBES {
+            let a = canal.eval_uv([u, v0 + t * (v1 - v0)])?;
+            let b = support.eval_uv(lerp2(s0, s1, t))?;
+            worst = worst.max(norm(sub(a, b)));
+        }
+        Some(worst)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn split(
+        canal: &RationalNet,
+        u: f64,
+        v: (f64, f64),
+        support: &RationalNet,
+        s: ([f64; 2], [f64; 2]),
+        depth: usize,
+        out: &mut Vec<EdgeSample>,
+        worst: &mut f64,
+    ) -> Option<()> {
+        let g = gap(canal, u, v, support, s)?;
+        let (a, b) = (canal.eval_uv([u, v.0])?, canal.eval_uv([u, v.1])?);
+        if g <= super::incidence::band_between(a, b) {
+            return Some(());
+        }
+        if depth == 0 {
+            *worst = worst.max(g);
+            return Some(());
+        }
+        let vm = 0.5 * (v.0 + v.1);
+        let point = canal.eval_uv([u, vm])?;
+        // The vertex is the canal's point; it must lie on the support
+        // within the identity band.
+        let (sm, off) = closest_on_net(support, point, lerp2(s.0, s.1, 0.5))?;
+        if off > super::incidence::band_at(point) {
+            return None;
+        }
+        split(
+            canal,
+            u,
+            (v.0, vm),
+            support,
+            (s.0, sm),
+            depth - 1,
+            out,
+            worst,
+        )?;
+        out.push(EdgeSample {
+            point,
+            v: vm,
+            support_uv: sm,
+        });
+        split(
+            canal,
+            u,
+            (vm, v.1),
+            support,
+            (sm, s.1),
+            depth - 1,
+            out,
+            worst,
+        )
+    }
+    let mut out = Vec::new();
+    let mut worst = 0.0_f64;
+    split(
+        canal,
+        u,
+        (v0, v1),
+        support,
+        (s0, s1),
+        AGREEMENT_DEPTH,
+        &mut out,
+        &mut worst,
+    )?;
+    Some((out, worst))
+}
+
+/// Inserts each shared edge's samples between its two end vertices in a
+/// loop, in the loop's direction, with their chart parameters when the loop
+/// carries a chart. `inserts` is keyed by the edge's ends in increasing
+/// canal parameter.
+fn splice_shared_edges(
+    loop_v: &[usize],
+    loop_uv: Option<&[[f64; 2]]>,
+    inserts: &BTreeMap<(usize, usize), Vec<(usize, EdgeSample)>>,
+) -> (Vec<usize>, Option<Vec<[f64; 2]>>) {
+    let m = loop_v.len();
+    let mut out_v = Vec::with_capacity(m);
+    let mut out_uv = loop_uv.map(|_| Vec::with_capacity(m));
+    for i in 0..m {
+        let (x, y) = (loop_v[i], loop_v[(i + 1) % m]);
+        out_v.push(x);
+        if let (Some(uv), Some(out)) = (loop_uv, out_uv.as_mut()) {
+            out.push(uv[i]);
+        }
+        let run: Vec<(usize, EdgeSample)> = match (inserts.get(&(x, y)), inserts.get(&(y, x))) {
+            (Some(s), _) => s.clone(),
+            (None, Some(s)) => s.iter().rev().copied().collect(),
+            (None, None) => continue,
+        };
+        for (id, sample) in run {
+            out_v.push(id);
+            if let Some(out) = out_uv.as_mut() {
+                out.push(sample.support_uv);
+            }
+        }
+    }
+    (out_v, out_uv)
+}
+
+/// The chart parameters of the ends of edge `(x, y)` on the curved support
+/// that bounds it, with that support's net.
+fn support_chart(
+    supports: &[FacePatchSpec],
+    x: usize,
+    y: usize,
+) -> Option<([f64; 2], [f64; 2], &RationalNet)> {
+    supports.iter().find_map(|spec| {
+        let net = net_of(&spec.carrier)?;
+        let uv = net.loop_uv();
+        let m = spec.outer.len();
+        if uv.len() != m {
+            return None;
+        }
+        (0..m).find_map(|i| {
+            let j = (i + 1) % m;
+            if spec.outer[i] == x && spec.outer[j] == y {
+                Some((uv[i], uv[j], net))
+            } else if spec.outer[i] == y && spec.outer[j] == x {
+                Some((uv[j], uv[i], net))
+            } else {
+                None
+            }
+        })
+    })
 }
 
 fn net_of(carrier: &FaceCarrier) -> Option<&RationalNet> {
@@ -668,6 +1026,38 @@ fn with_net(carrier: &FaceCarrier, new: RationalNet) -> FaceCarrier {
         FaceCarrier::Plane { .. } | FaceCarrier::Faceted => {}
     }
     c
+}
+
+/// Whether `p` lies inside the chart polygon `poly` (crossing parity) or on
+/// its boundary to rounding.
+fn inside_loop_uv(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
+    let n = poly.len();
+    let on_side = (0..n).any(|i| {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (ex, ey) = (a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+        (ex * ex + ey * ey).sqrt() <= ROOT_ON_CHART_SIDE
+    });
+    if on_side {
+        return true;
+    }
+    let mut inside = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+            if p[0] < x {
+                inside = !inside;
+            }
+        }
+    }
+    inside
 }
 
 fn signed_area(poly: &[[f64; 2]]) -> f64 {
@@ -772,6 +1162,12 @@ pub struct CurvedBlendReport {
     pub center_enclosure: f64,
     /// Largest half-width of a certified spring enclosure.
     pub spring_enclosure: f64,
+    /// Vertices inserted on canal-support edges so both faces bound each
+    /// edge by one curve.
+    pub shared_edge_vertices: usize,
+    /// Worst gap left between the two faces' sides of a canal-support edge;
+    /// zero when every edge met the identity band.
+    pub edge_agreement: f64,
 }
 
 /// Rewrites one edge between two analytic faces with a rolling-ball fillet.
@@ -783,11 +1179,12 @@ pub fn rewrite_curved_edge(
     handle: EdgeHandle,
     kind: BlendKind,
 ) -> Result<(ResultTable, CurvedBlendReport), Cause> {
-    let BlendKind::Fillet { radius: r } = kind else {
-        return Err(blend_refusal("curved-edge rewrite authors fillets only"));
+    let r = match kind {
+        BlendKind::Fillet { radius } => radius,
+        BlendKind::Chamfer { distance } => distance,
     };
     if !(r.is_finite() && r > 0.0) {
-        return Err(blend_refusal("fillet radius must be finite and positive"));
+        return Err(blend_refusal("blend size must be finite and positive"));
     }
     let idx = table.resolve_edge(handle)?;
     let edge = &table.all_edges()[idx];
@@ -795,12 +1192,22 @@ pub fn rewrite_curved_edge(
     if (closed && edge.chain.len() < 5) || (!closed && edge.chain.len() < 2) {
         return Err(blend_refusal("curved blend edge chain is too short"));
     }
-    let d = match edge.convexity {
-        EdgeConvexity::Convex => -r,
-        EdgeConvexity::Concave => r,
+    let convex = match edge.convexity {
+        EdgeConvexity::Convex => true,
+        EdgeConvexity::Concave => false,
         EdgeConvexity::Smooth | EdgeConvexity::Unknown => {
             return Err(blend_refusal("edge must be strictly convex or concave"))
         }
+    };
+    let section = match kind {
+        BlendKind::Fillet { radius } => BlendSection::Round {
+            r: radius,
+            d: if convex { -radius } else { radius },
+        },
+        BlendKind::Chamfer { distance } => BlendSection::Flat {
+            dist: distance,
+            side: if convex { -1.0 } else { 1.0 },
+        },
     };
     let faces = table.faces();
     let verts = table.vertices();
@@ -915,8 +1322,9 @@ pub fn rewrite_curved_edge(
         }
         tangents.push(t);
         stations.push(
-            solve_station(&fa, &fb, pt(k), t, d, scale_ref)
-                .ok_or_else(|| blend_refusal("no rolling-ball centre at an edge station"))?,
+            section
+                .solve(&fa, &fb, pt(k), t, scale_ref)
+                .ok_or_else(|| blend_refusal("no blend section at an edge station"))?,
         );
     }
     // Interior chord points are off both supports; the station plane through
@@ -935,8 +1343,9 @@ pub fn rewrite_curved_edge(
                 let at = add(pt(k), scale(sub(pt(k + 1), pt(k)), f));
                 let t = normalize(add(scale(t0, 1.0 - f), scale(t1, f)))
                     .ok_or_else(|| blend_refusal("edge turns back within a segment"))?;
-                let st = solve_station(&fa, &fb, at, t, d, scale_ref)
-                    .ok_or_else(|| blend_refusal("no rolling-ball centre between stations"))?;
+                let st = section
+                    .solve(&fa, &fb, at, t, scale_ref)
+                    .ok_or_else(|| blend_refusal("no blend section between stations"))?;
                 if dot(sub(st.center, prev), t) <= 0.0 {
                     return Err(blend_refusal("spine sections out of order"));
                 }
@@ -959,11 +1368,16 @@ pub fn rewrite_curved_edge(
         stations_certified: 0,
         center_enclosure: 0.0,
         spring_enclosure: 0.0,
+        shared_edge_vertices: 0,
+        edge_agreement: 0.0,
     };
     // Certify each edge station: a box a little wider than the float
     // residual must provably hold exactly one centre.
     for (k, st) in stations.iter().enumerate() {
         let radius = (1.0e3 * st.residual).max(1.0e-11 * scale_ref.max(1.0));
+        let Some(d) = section.round() else {
+            break;
+        };
         if let Some(cert) = certify_station(&fa, &fb, pt(k), tangents[k], d, st.center, radius) {
             report.stations_certified += 1;
             report.center_enclosure = report.center_enclosure.max(cert.center_radius);
@@ -980,8 +1394,13 @@ pub fn rewrite_curved_edge(
         }
     }
 
-    // Sector regularity from the discrete spine curvature.
+    // Sector regularity from the discrete spine curvature (a chamfer has no
+    // focal set).
     for k in 0..n {
+        if section.round().is_none() {
+            report.regularity_min = 1.0;
+            break;
+        }
         let (k0, k2) = if closed {
             ((k + n - 1) % n, next(k))
         } else {
@@ -1028,6 +1447,92 @@ pub fn rewrite_curved_edge(
         to_b.insert(ring[k], sb[k]);
     }
 
+    // A spring past a seam of its support: the support group's patch beyond
+    // the seam carries every spring, and each patch along the edge lies
+    // between the edge and that seam (its boundary is the edge, the seam and
+    // the end faces). Those patches are consumed whole and the patch beyond
+    // takes the spring rail in place of the seam (the closed-chord case of
+    // face consumption: every cell of the strip is on the blend side).
+    let mut vanished: BTreeSet<usize> = BTreeSet::new();
+    let mut beyond: [Option<usize>; 2] = [None, None];
+    for (side, set, springs) in [
+        (
+            0,
+            &a_faces,
+            stations.iter().map(|s| s.spring_a).collect::<Vec<_>>(),
+        ),
+        (
+            1,
+            &b_faces,
+            stations.iter().map(|s| s.spring_b).collect::<Vec<_>>(),
+        ),
+    ] {
+        let lies_on = |fi: usize, x: [f64; 3]| -> bool {
+            let Some(net) = net_of(&faces[fi].carrier) else {
+                return true;
+            };
+            let lp = net.loop_uv();
+            if lp.len() != faces[fi].outer.len() || !faces[fi].holes.is_empty() {
+                return true;
+            }
+            let seed = lp
+                .iter()
+                .fold([0.0, 0.0], |acc, q| [acc[0] + q[0], acc[1] + q[1]]);
+            let seed = [seed[0] / lp.len() as f64, seed[1] / lp.len() as f64];
+            invert_on_net(net, x, seed).is_some_and(|uv| inside_loop_uv(lp, uv))
+        };
+        if springs
+            .iter()
+            .all(|&x| set.iter().any(|&fi| lies_on(fi, x)))
+        {
+            continue;
+        }
+        let group = faces[*set.first().ok_or_else(|| blend_refusal("no support"))?].group_id;
+        let candidates: Vec<usize> = (0..faces.len())
+            .filter(|fi| !set.contains(fi) && faces[*fi].group_id == group)
+            .filter(|&fi| net_of(&faces[fi].carrier).is_some())
+            .filter(|&fi| springs.iter().all(|&x| lies_on(fi, x)))
+            .collect();
+        let [patch] = candidates.as_slice() else {
+            return Err(blend_refusal(
+                "spring leaves its support patch for more than one neighbour",
+            ));
+        };
+        let patch = *patch;
+        let in_patch = |x: usize| {
+            std::iter::once(&faces[patch].outer)
+                .chain(faces[patch].holes.iter())
+                .any(|lp| lp.contains(&x))
+        };
+        let on_end = |x: usize| {
+            end_faces.iter().any(|(_, fs)| {
+                fs.iter().any(|&fi| {
+                    std::iter::once(&faces[fi].outer)
+                        .chain(faces[fi].holes.iter())
+                        .any(|lp| lp.contains(&x))
+                })
+            })
+        };
+        for &fi in set {
+            let strip = std::iter::once(&faces[fi].outer)
+                .chain(faces[fi].holes.iter())
+                .flatten()
+                .all(|&x| ring.contains(&x) || in_patch(x) || on_end(x));
+            if !strip || !faces[fi].holes.is_empty() {
+                return Err(blend_refusal(
+                    "spring crosses a support seam that does not bound a strip",
+                ));
+            }
+            vanished.insert(fi);
+        }
+        beyond[side] = Some(patch);
+    }
+    let walk_set = |side: usize, set: &BTreeSet<usize>| -> BTreeSet<usize> {
+        let mut out = set.clone();
+        out.extend(beyond[side]);
+        out
+    };
+
     // Face consumption at open ends: the end face and a support share a run
     // of boundary vertices leaving the edge's end vertex. The spring lands on
     // that run; vertices before it lie in the band the blend consumes and
@@ -1062,9 +1567,10 @@ pub fn rewrite_curved_edge(
             })
         };
         for (set, spring) in [
-            (&a_faces, stations[k].spring_a),
-            (&b_faces, stations[k].spring_b),
+            (walk_set(0, &a_faces), stations[k].spring_a),
+            (walk_set(1, &b_faces), stations[k].spring_b),
         ] {
+            let set = &set;
             // Direction along the end loop that runs beside this support.
             let step: isize = if shares(set, v_end, lp[(at + 1) % m]) {
                 1
@@ -1107,6 +1613,7 @@ pub fn rewrite_curved_edge(
             for &w in &run[1..=best.1] {
                 let owners = set
                     .iter()
+                    .filter(|&&fi| !vanished.contains(&fi))
                     .filter(|&&fi| {
                         faces[fi].outer.contains(&w)
                             || faces[fi].holes.iter().any(|h| h.contains(&w))
@@ -1145,9 +1652,77 @@ pub fn rewrite_curved_edge(
 
     // Trim the supports: each edge vertex moves to its spring point, and a
     // curved support's loop is re-charted on its own net.
-    let mut removed: BTreeSet<usize> = BTreeSet::new();
+    let mut removed: BTreeSet<usize> = vanished.clone();
     let mut new_faces: Vec<FacePatchSpec> = Vec::new();
-    for (set, map) in [(&a_faces, &to_a), (&b_faces, &to_b)] {
+    for (side, set, map, springs) in [(0, &a_faces, &to_a, &sa), (1, &b_faces, &to_b, &sb)] {
+        if let Some(patch) = beyond[side] {
+            // The patch beyond the seam: its run of vertices shared with the
+            // consumed strip gives way to the spring rail.
+            let f = &faces[patch];
+            removed.insert(patch);
+            let shared = |x: usize| {
+                set.iter().any(|&fi| faces[fi].outer.contains(&x)) || consumed.contains(&x)
+            };
+            let m = f.outer.len();
+            let Some(start) = (0..m).find(|&i| !shared(f.outer[i]) && shared(f.outer[(i + 1) % m]))
+            else {
+                return Err(blend_refusal("seam patch shares no run with the strip"));
+            };
+            let rotated: Vec<usize> = (0..m).map(|i| f.outer[(start + 1 + i) % m]).collect();
+            let run_len = rotated.iter().take_while(|&&x| shared(x)).count();
+            if rotated[run_len..].iter().any(|&x| shared(x)) {
+                return Err(blend_refusal("seam patch shares two runs with the strip"));
+            }
+            // The rail runs from the station at the end face the run starts on.
+            let first_end = rotated
+                .iter()
+                .take(run_len)
+                .find_map(|&x| {
+                    end_faces.iter().find_map(|(e, fs)| {
+                        fs.iter()
+                            .any(|&fi| faces[fi].outer.contains(&x))
+                            .then_some(*e)
+                    })
+                })
+                .ok_or_else(|| blend_refusal("seam run touches no end face"))?;
+            let rail: Vec<usize> = if first_end == 0 {
+                springs.clone()
+            } else {
+                springs.iter().rev().copied().collect()
+            };
+            let mut outer: Vec<usize> = rail.clone();
+            outer.extend(rotated[run_len..].iter().copied());
+            let net = net_of(&f.carrier)
+                .filter(|net| net.loop_uv().len() == m)
+                .ok_or_else(|| blend_refusal("seam patch has no chart"))?;
+            let uv_of = |x: usize| -> Option<[f64; 2]> {
+                match f.outer.iter().position(|&y| y == x) {
+                    Some(i) => Some(net.loop_uv()[i]),
+                    None => invert_on_net(net, pool[x], net.loop_uv()[(start + 1) % m]),
+                }
+            };
+            let uv: Vec<[f64; 2]> = outer
+                .iter()
+                .map(|&x| uv_of(x))
+                .collect::<Option<_>>()
+                .ok_or_else(|| blend_refusal("spring point leaves its support's chart"))?;
+            if signed_area(net.loop_uv()) * signed_area(&uv) <= 0.0 || self_intersects(&uv) {
+                return Err(blend_refusal(
+                    "fillet consumes past its support face's boundary",
+                ));
+            }
+            let renet = with_loop(net, uv)
+                .ok_or_else(|| blend_refusal("support net rejected its new loop"))?;
+            new_faces.push(FacePatchSpec {
+                id: f.id,
+                group_id: f.group_id,
+                carrier: with_net(&f.carrier, renet),
+                outer,
+                holes: f.holes.clone(),
+                provenance: f.provenance,
+            });
+            continue;
+        }
         for &fi in set {
             let f = &faces[fi];
             removed.insert(fi);
@@ -1209,7 +1784,11 @@ pub fn rewrite_curved_edge(
     let target = CANAL_TARGET * scale_ref.max(1.0);
     let mut sub_n = SUBSTATIONS;
     let mut end_meridian: HashMap<usize, Vec<usize>> = HashMap::new();
+    let support_count = new_faces.len();
+    let accepted_inserts: BTreeMap<(usize, usize), Vec<(usize, EdgeSample)>>;
     loop {
+        let mut inserts: BTreeMap<(usize, usize), Vec<(usize, EdgeSample)>> = BTreeMap::new();
+        let mut agreement = 0.0_f64;
         let per_patch = (SECTIONS_PER_PATCH / sub_n).clamp(1, STATIONS_PER_PATCH);
         let chunks = segs.div_ceil(per_patch).max(4.min(segs)).min(segs);
         // A closed run starts at a primitive seam, which sits on a symmetry
@@ -1229,19 +1808,15 @@ pub fn rewrite_curved_edge(
             if meridians.contains_key(&k) {
                 continue;
             }
-            let (e0, e1, theta) = arc_frame(&stations[k], r)
-                .ok_or_else(|| blend_refusal("blend arc is degenerate or reflex"))?;
             let mut ids = Vec::with_capacity(ARC_CHORDS - 1);
             let mut params = Vec::with_capacity(ARC_CHORDS - 1);
             for j in 1..ARC_CHORDS {
-                let phi = theta * j as f64 / ARC_CHORDS as f64;
-                let p = add(
-                    stations[k].center,
-                    scale(add(scale(e0, phi.cos()), scale(e1, phi.sin())), r),
-                );
+                let (p, param) = section
+                    .section_point(&stations[k], j, ARC_CHORDS)
+                    .ok_or_else(|| blend_refusal("blend arc is degenerate or reflex"))?;
                 ids.push(pool.len());
                 pool.push(p);
-                params.push(arc_param(phi, theta));
+                params.push(param);
             }
             meridians.insert(k, ids);
             meridian_params.insert(k, params);
@@ -1262,7 +1837,7 @@ pub fn rewrite_curved_edge(
             }
             let arcs: Vec<[[f64; 4]; 3]> = dense
                 .iter()
-                .map(|st| station_arc(st, r))
+                .map(|st| section.arc(st))
                 .collect::<Option<_>>()
                 .ok_or_else(|| blend_refusal("blend arc is degenerate or reflex"))?;
             let centers: Vec<[f64; 3]> = dense.iter().map(|st| st.center).collect();
@@ -1277,9 +1852,50 @@ pub fn rewrite_curved_edge(
                     let x = net
                         .eval_uv([u, v_mid])
                         .ok_or_else(|| blend_refusal("canal net evaluation failed"))?;
-                    let dev = canal_distance(&fa, &fb, x, mid, d, scale_ref)
-                        .ok_or_else(|| blend_refusal("no ball centre behind a blend sample"))?;
+                    let dev = section
+                        .deviation(&fa, &fb, x, u, mid, scale_ref)
+                        .ok_or_else(|| blend_refusal("no blend section behind a sample"))?;
                     deviation = deviation.max(dev);
+                }
+            }
+
+            // An edge shared with a curved support is bounded on both faces
+            // by a straight chart segment; it is subdivided until the two
+            // images agree within the identity band.
+            for (side_u, springs) in [(0.0, &sa), (1.0, &sb)] {
+                for j in 0..idxs.len() - 1 {
+                    let (x, y) = (springs[idxs[j]], springs[idxs[j + 1]]);
+                    let Some((s0, s1, chart)) = support_chart(&new_faces[..support_count], x, y)
+                    else {
+                        continue;
+                    };
+                    // A rail that leaves its support by more than the band
+                    // needs finer sections; only the finest pass refuses.
+                    let Some((samples, worst)) = agree_shared_edge(
+                        &net,
+                        side_u,
+                        (params[j * sub_n], params[(j + 1) * sub_n]),
+                        chart,
+                        (s0, s1),
+                    ) else {
+                        if sub_n >= MAX_SUBSTATIONS {
+                            return Err(blend_refusal("shared edge leaves its support's chart"));
+                        }
+                        deviation = f64::INFINITY;
+                        continue;
+                    };
+                    agreement = agreement.max(worst);
+                    if samples.is_empty() {
+                        continue;
+                    }
+                    let ids = samples
+                        .into_iter()
+                        .map(|sample| {
+                            pool.push(sample.point);
+                            (pool.len() - 1, sample)
+                        })
+                        .collect();
+                    inserts.insert((x, y), ids);
                 }
             }
 
@@ -1293,6 +1909,14 @@ pub fn rewrite_curved_edge(
             for j in (0..idxs.len()).rev() {
                 loop_v.push(sa[idxs[j]]);
                 loop_uv.push([0.0, params[j * sub_n]]);
+                if j > 0 {
+                    if let Some(run) = inserts.get(&(sa[idxs[j - 1]], sa[idxs[j]])) {
+                        for (id, sample) in run.iter().rev() {
+                            loop_v.push(*id);
+                            loop_uv.push([0.0, sample.v]);
+                        }
+                    }
+                }
             }
             for (j, &v) in m0.iter().enumerate() {
                 loop_v.push(v);
@@ -1301,6 +1925,14 @@ pub fn rewrite_curved_edge(
             for (j, &k) in idxs.iter().enumerate() {
                 loop_v.push(sb[k]);
                 loop_uv.push([1.0, params[j * sub_n]]);
+                if j + 1 < idxs.len() {
+                    if let Some(run) = inserts.get(&(sb[k], sb[idxs[j + 1]])) {
+                        for (id, sample) in run {
+                            loop_v.push(*id);
+                            loop_uv.push([1.0, sample.v]);
+                        }
+                    }
+                }
             }
             for (j, &v) in m1.iter().enumerate().rev() {
                 loop_v.push(v);
@@ -1329,10 +1961,40 @@ pub fn rewrite_curved_edge(
             }
             report.canal_deviation = deviation;
             report.substations = sub_n;
+            report.edge_agreement = agreement;
+            report.shared_edge_vertices = inserts.values().map(Vec::len).sum();
+            accepted_inserts = inserts;
             new_faces.extend(blend_faces);
             break;
         }
         sub_n *= 2;
+    }
+
+    // Each support takes the shared edges' inserted vertices, with their
+    // chart parameters.
+    for spec in new_faces.iter_mut().take(support_count) {
+        let chart = net_of(&spec.carrier)
+            .filter(|net| net.loop_uv().len() == spec.outer.len())
+            .cloned();
+        let (outer, uv) = splice_shared_edges(
+            &spec.outer,
+            chart.as_ref().map(|net| net.loop_uv()),
+            &accepted_inserts,
+        );
+        if outer.len() == spec.outer.len() {
+            continue;
+        }
+        if let (Some(net), Some(uv)) = (chart, uv) {
+            let renet = with_loop(&net, uv)
+                .ok_or_else(|| blend_refusal("support net rejected its new loop"))?;
+            spec.carrier = with_net(&spec.carrier, renet);
+        }
+        spec.outer = outer;
+        spec.holes = spec
+            .holes
+            .iter()
+            .map(|h| splice_shared_edges(h, None, &accepted_inserts).0)
+            .collect();
     }
 
     // An end face takes the end section arc in place of the edge's end
@@ -1388,8 +2050,16 @@ pub fn rewrite_curved_edge(
                 points: springs,
                 closed,
             },
-            relation: TangentRelation::Tangent,
-            sidedness: Sidedness::Touching,
+            relation: if section.round().is_some() {
+                TangentRelation::Tangent
+            } else {
+                TangentRelation::Transverse
+            },
+            sidedness: if section.round().is_some() {
+                Sidedness::Touching
+            } else {
+                Sidedness::Unknown
+            },
             incidence_grade: grade.clone(),
             relation_grade: grade.clone(),
             residual,

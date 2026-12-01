@@ -17,7 +17,11 @@
 //!   - degree 2: equal-radius miter with shared exact interface ellipse/line;
 //!   - degree 3: convex rolling-ball spherical corner (`RationalNet` with pole)
 //!     or planar chamfer triangle;
-//!   - degree > 3 or unsupported star: typed refusal leaving `I_k` untouched.
+//!   - degree >= 4 (fillets): convex setback corner. Each fillet is cut back
+//!     on a section plane past the reach of its neighbours' springs; the
+//!     2n-sided region between the cut arcs and the face chords is filled by
+//!     Hermite ribbons G1 to the faces and fillets, capped by hub quads;
+//!   - unsupported star: typed refusal leaving `I_k` untouched.
 //!
 //! No boolean is ever invoked to rediscover authored contacts; every published
 //! revision passes the independent closed-manifold, homology and domain checks.
@@ -123,9 +127,9 @@ pub fn rewrite_blend(
             ) if dot(*normal, *axis).abs() >= 1.0 - 1.0e-6 => {
                 rim_handles.push(edge.handle);
             }
-            // Any other edge between two analytic faces: rolling-ball fillet
-            // over the curved supports (open edges need planar end faces).
-            (_, l, r) if kind.is_fillet() && is_analytic(l) && is_analytic(r) => {
+            // Any other edge between two analytic faces: rolling-ball fillet or
+            // chamfer over the curved supports (open edges need planar end faces).
+            (_, l, r) if is_analytic(l) && is_analytic(r) => {
                 curved_handles.push(edge.handle);
             }
             _ => {
@@ -943,9 +947,262 @@ fn rewrite_planar_network(
                 }
             }
 
+            n if n >= 4 && kind.is_fillet() => {
+                // ---- DEGREE >= 4: Setback Corner ----
+                let all_inc = faces_at_vertex
+                    .get(&v)
+                    .ok_or_else(|| blend_refusal("vertex missing from face incidence"))?;
+                if all_inc.len() != n {
+                    return Err(blend_refusal(
+                        "setback corner requires every edge at the vertex to be blended",
+                    ));
+                }
+                if incident.iter().any(|&(si, _)| specs[si].sigma < 0.0) {
+                    return Err(blend_refusal(
+                        "concave setback corner is outside the admitted class",
+                    ));
+                }
+                // Each incident edge's direction away from the corner.
+                let away: Vec<[f64; 3]> = incident
+                    .iter()
+                    .map(|&(si, is_end)| {
+                        if is_end {
+                            neg(specs[si].tangent)
+                        } else {
+                            specs[si].tangent
+                        }
+                    })
+                    .collect();
+                // The spring line of incident edge `k` on face `f` (its point
+                // beside the corner), when `f` is one of its supports.
+                let spring_line = |k: usize, f: usize| -> Option<[f64; 3]> {
+                    let sp = &specs[incident[k].0];
+                    if sp.f_left == f {
+                        Some(add(p_v, scale(sp.u_left, sp.setback)))
+                    } else if sp.f_right == f {
+                        Some(add(p_v, scale(sp.u_right, sp.setback)))
+                    } else {
+                        None
+                    }
+                };
+                let pair_on = |f: usize| -> Result<(usize, usize), Cause> {
+                    let on: Vec<usize> = (0..n).filter(|&k| spring_line(k, f).is_some()).collect();
+                    match on.as_slice() {
+                        [a, b] => Ok((*a, *b)),
+                        _ => Err(blend_refusal(
+                            "setback corner face does not border exactly two blended edges",
+                        )),
+                    }
+                };
+                // The cut of each fillet lies past the point where its springs
+                // meet its neighbours' on either support face.
+                let mut reach: Vec<f64> =
+                    incident.iter().map(|&(si, _)| specs[si].setback).collect();
+                for &f in all_inc {
+                    let (a, b) = pair_on(f)?;
+                    let pa = spring_line(a, f).ok_or_else(|| blend_refusal("no spring line"))?;
+                    let pb = spring_line(b, f).ok_or_else(|| blend_refusal("no spring line"))?;
+                    let x = intersect_coplanar_lines(pa, away[a], pb, away[b])
+                        .ok_or_else(|| blend_refusal("setback corner springs are parallel"))?;
+                    for k in [a, b] {
+                        reach[k] = reach[k].max(dot(sub(x, p_v), away[k]));
+                    }
+                }
+                let cut: Vec<f64> = reach.iter().map(|r| SETBACK_ADVANCE * r).collect();
+                // The fillet section arcs at the cuts (left to right contact).
+                let mut arcs: Vec<(Vec<usize>, [[f64; 3]; 3], f64)> = Vec::with_capacity(n);
+                for k in 0..n {
+                    let (si, is_end) = incident[k];
+                    let sp = &specs[si];
+                    let at = add(p_v, scale(away[k], cut[k]));
+                    let (ctrl, wm) = sp
+                        .section_arc_ctrl(at)
+                        .ok_or_else(|| blend_refusal("setback arc dihedral too sharp"))?;
+                    let mut vs = Vec::with_capacity(ARC_CHORDS + 1);
+                    for m in 0..=ARC_CHORDS {
+                        let u = m as f64 / ARC_CHORDS as f64;
+                        let pt = if m == 0 {
+                            ctrl[0]
+                        } else if m == ARC_CHORDS {
+                            ctrl[2]
+                        } else {
+                            eval_rational_quad(ctrl[0], ctrl[1], ctrl[2], wm, u)
+                        };
+                        vs.push(push_vertex(pt));
+                    }
+                    end_curves[si][usize::from(is_end)] = Some(EndCurve {
+                        verts: vs.clone(),
+                        ctrl: Some((ctrl, wm)),
+                    });
+                    arcs.push((vs, ctrl, wm));
+                }
+                let spring_vertex = |k: usize, f: usize| -> usize {
+                    let vs = &arcs[k].0;
+                    if specs[incident[k].0].f_left == f {
+                        vs[0]
+                    } else {
+                        vs[vs.len() - 1]
+                    }
+                };
+                // Each face takes the chord between its two springs in place
+                // of the corner, in its own loop order.
+                for &f in all_inc {
+                    let (a, b) = pair_on(f)?;
+                    let lp = std::iter::once(&faces[f].outer)
+                        .chain(faces[f].holes.iter())
+                        .find(|lp| lp.contains(&v))
+                        .ok_or_else(|| blend_refusal("corner missing from its face loop"))?;
+                    let m = lp.len();
+                    let pos = lp
+                        .iter()
+                        .position(|&x| x == v)
+                        .ok_or_else(|| blend_refusal("corner missing from its face loop"))?;
+                    let prev = normalize(sub(verts[lp[(pos + m - 1) % m]].point, p_v))
+                        .ok_or_else(|| blend_refusal("degenerate corner face edge"))?;
+                    let (first, second) = if dot(prev, away[a]) >= dot(prev, away[b]) {
+                        (a, b)
+                    } else {
+                        (b, a)
+                    };
+                    insert_unique_replacement(
+                        &mut face_vert_replacements,
+                        f,
+                        v,
+                        vec![spring_vertex(first, f), spring_vertex(second, f)],
+                    )?;
+                }
+                // The 2n rim: each cut arc against its fillet's traversal,
+                // then the chord on the face it ends on.
+                let end_face = |k: usize| {
+                    let sp = &specs[incident[k].0];
+                    if incident[k].1 {
+                        sp.f_right
+                    } else {
+                        sp.f_left
+                    }
+                };
+                let start_face = |k: usize| {
+                    let sp = &specs[incident[k].0];
+                    if incident[k].1 {
+                        sp.f_left
+                    } else {
+                        sp.f_right
+                    }
+                };
+                let mut order = vec![0usize];
+                loop {
+                    let k = order[order.len() - 1];
+                    let f = end_face(k);
+                    let (a, b) = pair_on(f)?;
+                    let j = if a == k { b } else { a };
+                    if start_face(j) != f {
+                        return Err(blend_refusal(
+                            "setback corner rim is not consistently oriented",
+                        ));
+                    }
+                    if j == order[0] {
+                        break;
+                    }
+                    if order.contains(&j) || order.len() >= n {
+                        return Err(blend_refusal("setback corner rim is not one cycle"));
+                    }
+                    order.push(j);
+                }
+                if order.len() != n {
+                    return Err(blend_refusal("setback corner rim is not one cycle"));
+                }
+                // The corner advance: the largest fraction of each cut (in a
+                // fixed halving sequence) that keeps every hub rail beside a
+                // face chord at least half the chord's length along it, so
+                // no rail turns back against its chord.
+                let oriented_end = |k: usize, last: bool| {
+                    let c = &arcs[k].1;
+                    match (incident[k].1, last) {
+                        (true, true) | (false, false) => c[2],
+                        (true, false) | (false, true) => c[0],
+                    }
+                };
+                let lambda = SETBACK_ADVANCE_FRACTIONS
+                    .iter()
+                    .copied()
+                    .find(|&lambda| {
+                        (0..n).all(|idx| {
+                            let (k, j) = (order[idx], order[(idx + 1) % n]);
+                            let (a, b) = (oriented_end(k, true), oriented_end(j, false));
+                            let ha = add(a, scale(away[k], -lambda * cut[k]));
+                            let hb = add(b, scale(away[j], -lambda * cut[j]));
+                            let chord = sub(b, a);
+                            dot(sub(hb, ha), chord) >= 0.5 * dot(chord, chord)
+                        })
+                    })
+                    .ok_or_else(|| {
+                        blend_refusal("setback corner chords are too short for a corner advance")
+                    })?;
+                let mut rim: Vec<SetbackArc> = Vec::with_capacity(2 * n);
+                for (idx, &k) in order.iter().enumerate() {
+                    let j = order[(idx + 1) % n];
+                    let (vs, ctrl, wm) = &arcs[k];
+                    let (verts_k, ctrl_k) = if incident[k].1 {
+                        (vs.clone(), *ctrl)
+                    } else {
+                        (
+                            vs.iter().rev().copied().collect::<Vec<_>>(),
+                            [ctrl[2], ctrl[1], ctrl[0]],
+                        )
+                    };
+                    let advance_k = scale(away[k], -lambda * cut[k]);
+                    let advance_j = scale(away[j], -lambda * cut[j]);
+                    let end = *verts_k
+                        .last()
+                        .ok_or_else(|| blend_refusal("empty setback arc"))?;
+                    let vs_j = &arcs[j].0;
+                    let next_start = if incident[j].1 {
+                        vs_j[0]
+                    } else {
+                        vs_j[vs_j.len() - 1]
+                    };
+                    rim.push(SetbackArc::Profile {
+                        verts: verts_k,
+                        ctrl: ctrl_k,
+                        wm: *wm,
+                        advance: advance_k,
+                    });
+                    rim.push(SetbackArc::Spring {
+                        from: end,
+                        to: next_start,
+                        advance: (advance_k, advance_j),
+                    });
+                }
+                let normal_sum =
+                    all_inc
+                        .iter()
+                        .try_fold([0.0; 3], |acc, &f| match faces[f].carrier {
+                            FaceCarrier::Plane { normal, .. } => Ok(add(acc, normal)),
+                            _ => Err(blend_refusal("setback corner face is not planar")),
+                        })?;
+                let outward = normalize(normal_sum)
+                    .ok_or_else(|| blend_refusal("setback corner faces cancel"))?;
+                let pieces = setback_pieces(&rim, &mut push_vertex, outward, scale_ref)?;
+                for (piece, (net, outer)) in pieces.into_iter().enumerate() {
+                    let fid = hash_authored_face(
+                        table.revision(),
+                        b"setback",
+                        ((v as u64) << 8) | piece as u64,
+                    );
+                    extra_corner_faces.push(FacePatchSpec {
+                        id: fid,
+                        group_id: fid,
+                        carrier: FaceCarrier::Rational { net },
+                        outer,
+                        holes: Vec::new(),
+                        provenance: None,
+                    });
+                }
+            }
+
             _ => {
                 return Err(blend_refusal(
-                    "vertex with more than 3 selected blend edges is not admitted",
+                    "vertex with more than 3 selected chamfer edges is not admitted",
                 ));
             }
         }
@@ -1135,6 +1392,210 @@ fn rewrite_planar_network(
 
     // 7. Atomic publication through `ResultTable::replace_faces`!
     table.replace_faces(pool, &affected_faces, new_faces)
+}
+
+/// How far past its neighbours' spring crossings each fillet is cut back at
+/// a setback corner (a multiple of the farthest crossing along the edge).
+const SETBACK_ADVANCE: f64 = 1.5;
+
+/// The fractions of a fillet's cut tried, largest first, as the corner
+/// advance of a setback corner.
+const SETBACK_ADVANCE_FRACTIONS: [f64; 6] = [0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625];
+
+/// One arc of a setback corner's rim, in rim order.
+#[derive(Clone, Debug)]
+enum SetbackArc {
+    /// A fillet's cut section: its vertices and exact rational quadratic, in
+    /// rim direction, and the corner advance shared by both its ends (the
+    /// fillet's generator, toward the corner).
+    Profile {
+        verts: Vec<usize>,
+        ctrl: [[f64; 3]; 3],
+        wm: f64,
+        advance: [f64; 3],
+    },
+    /// The chord on a planar face between two fillet cuts, with the advances
+    /// at its two ends.
+    Spring {
+        from: usize,
+        to: usize,
+        advance: ([f64; 3], [f64; 3]),
+    },
+}
+
+fn lerp3(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+    add(a, scale(sub(b, a), t))
+}
+
+/// A bicubic rational Bezier patch over `[0,1]^2`: `rows[v][u]` points and
+/// weights.
+fn bicubic_net(
+    rows: [[[f64; 3]; 4]; 4],
+    weights: [[f64; 4]; 4],
+    loop_uv: Vec<[f64; 2]>,
+) -> Option<RationalNet> {
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let points: Vec<[f64; 3]> = rows.iter().flat_map(|r| r.iter().copied()).collect();
+    let w: Vec<f64> = weights.iter().flat_map(|r| r.iter().copied()).collect();
+    RationalNet::from_parts(3, 3, knots.clone(), knots, points, w, loop_uv)
+}
+
+/// Fills a convex setback corner's 2n rim (alternating fillet cuts and face
+/// chords) by the corner-advance rule: each rim corner `V` advances by its
+/// arc's advance to a hub vertex `H`; arc `k` is spanned to the rail
+/// `H_k H_{k+1}` by a Hermite ribbon whose first two rows reproduce the arc
+/// and the advance as its cross-derivative (G1 to the face along a chord, to
+/// the fillet along its generator), and the hub polygon is capped by `n`
+/// quads over consecutive rail pairs and the hub centre. A cut arc is a
+/// rational quadratic raised to degree three, so the ribbon carries the
+/// fillet's exact section with its parameter; the shared rails and spokes
+/// carry one parameter on both faces. Every piece must be regular and face
+/// `outward` at every sample, or the corner refuses.
+fn setback_pieces(
+    rim: &[SetbackArc],
+    push_vertex: &mut impl FnMut([f64; 3]) -> usize,
+    outward: [f64; 3],
+    scale_ref: f64,
+) -> Result<Vec<(RationalNet, Vec<usize>)>, Cause> {
+    let m = rim.len();
+    if m < 8 || m % 2 != 0 {
+        return Err(blend_refusal(
+            "setback rim must alternate n >= 4 cuts and chords",
+        ));
+    }
+    let start_point = |k: usize| -> [f64; 3] {
+        match &rim[k] {
+            SetbackArc::Profile { ctrl, .. } => ctrl[0],
+            SetbackArc::Spring { .. } => match &rim[(k + m - 1) % m] {
+                SetbackArc::Profile { ctrl, .. } => ctrl[2],
+                SetbackArc::Spring { .. } => [f64::NAN; 3],
+            },
+        }
+    };
+    let start_advance = |k: usize| -> [f64; 3] {
+        match &rim[k] {
+            SetbackArc::Profile { advance, .. } => *advance,
+            SetbackArc::Spring { advance, .. } => advance.0,
+        }
+    };
+    let corners: Vec<[f64; 3]> = (0..m).map(start_point).collect();
+    if corners.iter().flatten().any(|c| !c.is_finite()) {
+        return Err(blend_refusal(
+            "setback rim does not alternate cuts and chords",
+        ));
+    }
+    let hub: Vec<[f64; 3]> = (0..m).map(|k| add(corners[k], start_advance(k))).collect();
+    let hub_ids: Vec<usize> = hub.iter().map(|&h| push_vertex(h)).collect();
+    let centre = scale(
+        hub.iter().fold([0.0; 3], |acc, &h| add(acc, h)),
+        1.0 / m as f64,
+    );
+    let centre_id = push_vertex(centre);
+
+    let mut out = Vec::with_capacity(m + m / 2);
+    let mut rail_weights: Vec<[f64; 4]> = Vec::with_capacity(m);
+    for k in 0..m {
+        let next = (k + 1) % m;
+        let (curve, w, cross, rim_ids, rim_u): (
+            [[f64; 3]; 4],
+            [f64; 4],
+            [[f64; 3]; 4],
+            Vec<usize>,
+            Vec<f64>,
+        ) = match &rim[k] {
+            SetbackArc::Profile {
+                verts,
+                ctrl,
+                wm,
+                advance,
+            } => {
+                let d = 1.0 + 2.0 * wm;
+                let curve = [
+                    ctrl[0],
+                    scale(add(ctrl[0], scale(ctrl[1], 2.0 * wm)), 1.0 / d),
+                    scale(add(scale(ctrl[1], 2.0 * wm), ctrl[2]), 1.0 / d),
+                    ctrl[2],
+                ];
+                let w = [1.0, d / 3.0, d / 3.0, 1.0];
+                let last = verts.len().saturating_sub(1).max(1) as f64;
+                let us = (0..verts.len()).map(|i| i as f64 / last).collect();
+                (curve, w, [*advance; 4], verts.clone(), us)
+            }
+            SetbackArc::Spring { from, to, advance } => {
+                let (a, b) = (corners[k], corners[next]);
+                let curve = [a, lerp3(a, b, 1.0 / 3.0), lerp3(a, b, 2.0 / 3.0), b];
+                let cross = [
+                    advance.0,
+                    lerp3(advance.0, advance.1, 1.0 / 3.0),
+                    lerp3(advance.0, advance.1, 2.0 / 3.0),
+                    advance.1,
+                ];
+                (curve, [1.0; 4], cross, vec![*from, *to], vec![0.0, 1.0])
+            }
+        };
+        let mut rows = [[[0.0; 3]; 4]; 4];
+        for j in 0..4 {
+            let t = j as f64 / 3.0;
+            rows[0][j] = curve[j];
+            rows[1][j] = add(curve[j], scale(cross[j], 1.0 / 3.0));
+            rows[3][j] = lerp3(hub[k], hub[next], t);
+            rows[2][j] = scale(add(rows[1][j], rows[3][j]), 0.5);
+        }
+        let mut loop_v = rim_ids;
+        let mut loop_uv: Vec<[f64; 2]> = rim_u.iter().map(|&u| [u, 0.0]).collect();
+        loop_v.push(hub_ids[next]);
+        loop_uv.push([1.0, 1.0]);
+        loop_v.push(hub_ids[k]);
+        loop_uv.push([0.0, 1.0]);
+        let net = bicubic_net(rows, [w; 4], loop_uv)
+            .ok_or_else(|| blend_refusal("setback ribbon net rejected"))?;
+        rail_weights.push(w);
+        out.push((net, loop_v));
+    }
+    // Hub quads over consecutive rail pairs: the first rail of each pair is
+    // carried with that ribbon's rail weights, the rest is polynomial.
+    for q in 0..m / 2 {
+        let (ka, kb, kc) = (2 * q, 2 * q + 1, (2 * q + 2) % m);
+        let (a, b, c) = (hub[ka], hub[kb], hub[kc]);
+        if rail_weights[kb].iter().any(|&w| w != 1.0) {
+            return Err(blend_refusal("setback hub pairs are out of phase"));
+        }
+        let mut rows = [[[0.0; 3]; 4]; 4];
+        let mut weights = [[1.0; 4]; 4];
+        weights[0] = rail_weights[ka];
+        for (vi, row) in rows.iter_mut().enumerate() {
+            let s = vi as f64 / 3.0;
+            for (ui, point) in row.iter_mut().enumerate() {
+                let t = ui as f64 / 3.0;
+                *point = lerp3(lerp3(a, b, t), lerp3(centre, c, t), s);
+            }
+        }
+        let net = bicubic_net(
+            rows,
+            weights,
+            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+        .ok_or_else(|| blend_refusal("setback hub net rejected"))?;
+        out.push((net, vec![hub_ids[ka], hub_ids[kb], hub_ids[kc], centre_id]));
+    }
+    // Regular and outward at every sample (FloatDecided; the pieces' interval
+    // certificates are not ported).
+    let floor = 1.0e-12 * scale_ref.max(1.0) * scale_ref.max(1.0);
+    for (net, _) in &out {
+        for i in 0..=6 {
+            for j in 0..=6 {
+                let uv = [i as f64 / 6.0, j as f64 / 6.0];
+                let (_, su, sv) = net
+                    .eval_jet_uv(uv)
+                    .ok_or_else(|| blend_refusal("setback piece does not evaluate"))?;
+                let n = cross(su, sv);
+                if !(norm(n) > floor) || dot(n, outward) <= 0.0 {
+                    return Err(blend_refusal("setback corner piece folds or is singular"));
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Builds the exact degree-(2,1) rational net of a ruled quadratic circular arc

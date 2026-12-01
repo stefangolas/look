@@ -119,3 +119,18 @@ runs of the same build on 2026-11-30, so they are not evidence.
   to a sorted scan. Offset profiles have tens of vertices in model units;
   using it would mean changing the tolerance contract of a live hot path for
   no gain. `offset2d.rs` matches endpoints directly.
+
+## M2 port record (2026-12-01)
+
+What each M2 module became on the live `ResultTable` + `RationalNet` path,
+and what was not ported, with the reason.
+
+| Module | Ported as | Not ported (reason) |
+|---|---|---|
+| `kernel/canal.rs` (R7 joint station) | `blend_curved::solve_station`: one Newton state authors centre and both springs on exact signed-distance offsets; every analytic station is Krawczyk-certified (`certify_station`, private outward-rounded intervals) | The interval tube certificate between stations: the surface between stations is measured (`canal_deviation`), not proved. Rational (net) supports have no interval field yet. |
+| `construct/canal.rs` | Sector regularity `1 - r k (N.e)` (Theorem 5.1, constant radius) | Variable-radius terms: no variable-radius blend exists yet. |
+| `construct/setback.rs` | `blend_rewrite`'s degree >= 4 corner: the corner-advance rule, Hermite ribbons whose first two rows reproduce the arc and its cross-derivative, hub quads over consecutive rail pairs. A fillet's cut arc is the exact rational quadratic raised to degree 3 (so ribbon and fillet share one curve with one parameter); rails and spokes carry one parameter on both faces. | The delivered cross step: there is no upstream trace delivering it, so the advance is the largest fraction of each cut (0.5, 0.25, ...) keeping every hub rail at least half its chord along it. The four interval certification counts (boundary, G1 hull, regularity hull, graph-disk embeddedness) depend on `graphdisk`, `banded` and `residual_solve`; the port checks regularity and outward orientation at samples instead (`FloatDecided`). Planar supports only, as the spec requires until curved cross-derivative conditions are derived. |
+| `construct/face_consumption.rs` | Its closed-chord envelope, on curved supports: when every spring lies on the patch beyond a seam, the patches between edge and seam are consumed whole and the patch beyond takes the spring rail (`blend_curved`, `beyond` / `vanished`). | The general trimmed-pcurve arrangement (partial chords, a seam crossed mid-edge): it needs the UV arrangement with cell labels; refused today ("spring crosses a support seam that does not bound a strip"). |
+| `construct/contact3.rs` | — | No consumer yet: a corner where three curved fillets meet (the three-support ball) is not built in M2; planar triple corners use the closed-form sphere. Booked with that corner. |
+| `construct/deflate.rs` | — | No M2 consumer: curved blends refuse nets with a pole, and every blend seam is identified by construction (shared vertex ids, one curve and parameter on both faces, checked by the incidence table's E1), not by coefficient identity. Its collapsed-edge certificate belongs with the loft-apex work (M3/M4). |
+| `fillet/experiment.rs` | Superseded: its relay spheres, circle arcs and Bezier interpolation are what `blend_curved` does with exact stations, exact rational arcs and adaptive homogeneous interpolation. | The module itself is a truck-topology prototype (`IntersectionCurve`, `PCurve` over NURBS shells) with no path onto `ResultTable`; porting it would add a second fillet implementation. |
