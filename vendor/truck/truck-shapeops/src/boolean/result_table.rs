@@ -1249,6 +1249,9 @@ fn integrate_rational_net_face(net: &RationalNet) -> (f64, f64) {
     if poly.len() < 3 {
         return (0.0, 0.0);
     }
+    if !super::diag::on("LOOK_NET_FLUX_TRIANGLES") {
+        return integrate_net_boundary(net, &poly);
+    }
     let tris = triangulate_2d_polygon(&poly);
     let mut flux = 0.0;
     let mut area = 0.0;
@@ -1258,6 +1261,135 @@ fn integrate_rational_net_face(net: &RationalNet) -> (f64, f64) {
         area += a;
     }
     (flux, area)
+}
+
+/// 8-point Gauss-Legendre on [-1, 1].
+const GL8: [(f64, f64); 8] = [
+    (-0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
+    (-0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
+    (-0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
+    (-0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
+    (0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
+    (0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
+    (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
+    (0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
+];
+
+/// Pieces each knot span of a rational net is split into by the boundary
+/// integral's Gauss rules.
+const RATIONAL_PIECES: usize = 4;
+
+/// The distinct knots of a knot vector strictly inside its domain.
+fn interior_knots(knots: &[f64]) -> Vec<f64> {
+    let (Some(&lo), Some(&hi)) = (knots.first(), knots.last()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<f64> = knots
+        .iter()
+        .copied()
+        .filter(|&k| k > lo && k < hi)
+        .collect();
+    out.dedup();
+    out
+}
+
+/// `(flux_x3, area)` of a net over its chart polygon `poly` by Green's
+/// theorem: with `F(u, v) = integral_0^u f(s, v) ds`, the double integral of
+/// `f` over the polygon is the boundary integral of `F dv`. The inner
+/// integral is split at the knots it crosses and each boundary side at the
+/// knot lines it crosses, so every Gauss rule sees one polynomial (or
+/// rational) piece and the result does not depend on how dense or thin the
+/// trim is. The inner direction is the one with fewer knot spans. The area
+/// takes the polygon's orientation out (it is unsigned).
+fn integrate_net_boundary(net: &RationalNet, poly: &[[f64; 2]]) -> (f64, f64) {
+    let (ku, kv) = (interior_knots(net.knots_u()), interior_knots(net.knots_v()));
+    // `inner` is the chart axis integrated first.
+    let inner = usize::from(kv.len() < ku.len());
+    let outer = 1 - inner;
+    let inner_knots = if inner == 0 { &ku } else { &kv };
+    let inner_start = if inner == 0 {
+        net.knots_u().first()
+    } else {
+        net.knots_v().first()
+    }
+    .copied()
+    .unwrap_or(0.0);
+    let at = |a: f64, b: f64| if inner == 0 { [a, b] } else { [b, a] };
+    // Green: with inner = u, the integral is the loop integral of F dv; with
+    // inner = v it is minus the loop integral of G du.
+    let sense = if inner == 0 { 1.0 } else { -1.0 };
+    // A polynomial piece is integrated exactly by the 8-point rule; a
+    // rational one (unequal weights) is not, and each piece is split further.
+    let rational = net.weights().windows(2).any(|w| w[0] != w[1]);
+    let pieces = if rational { RATIONAL_PIECES } else { 1 };
+    let refine = |cuts: &[f64]| -> Vec<f64> {
+        let mut out = Vec::with_capacity(cuts.len() * pieces);
+        for w in cuts.windows(2) {
+            for j in 0..pieces {
+                out.push(w[0] + (w[1] - w[0]) * j as f64 / pieces as f64);
+            }
+        }
+        out.extend(cuts.last().copied());
+        out
+    };
+    let primitive = |x: f64, y: f64| -> (f64, f64) {
+        let mut cuts = vec![inner_start];
+        cuts.extend(inner_knots.iter().copied().filter(|&k| k < x));
+        cuts.push(x);
+        let cuts = refine(&cuts);
+        let (mut f, mut a) = (0.0, 0.0);
+        for w in cuts.windows(2) {
+            let (lo, hi) = (w[0], w[1]);
+            let h = hi - lo;
+            if h == 0.0 {
+                continue;
+            }
+            for (g, wt) in GL8 {
+                let s = lo + 0.5 * h * (g + 1.0);
+                let uv = at(s, y);
+                let (ff, aa) = eval_net_flux_area(net, uv[0], uv[1]);
+                f += 0.5 * h * wt * ff;
+                a += 0.5 * h * wt * aa;
+            }
+        }
+        (f, a)
+    };
+    let mut all_knots: Vec<(usize, f64)> = ku.iter().map(|&k| (0, k)).collect();
+    all_knots.extend(kv.iter().map(|&k| (1, k)));
+    let (mut flux, mut area) = (0.0, 0.0);
+    let n = poly.len();
+    for i in 0..n {
+        let (p0, p1) = (poly[i], poly[(i + 1) % n]);
+        let d_outer = p1[outer] - p0[outer];
+        if d_outer == 0.0 {
+            continue;
+        }
+        // Pieces of the side between the knot lines it crosses.
+        let mut ts = vec![0.0, 1.0];
+        for &(axis, k) in &all_knots {
+            let (a, b) = (p0[axis], p1[axis]);
+            if (a - k) * (b - k) < 0.0 {
+                ts.push((k - a) / (b - a));
+            }
+        }
+        ts.sort_by(f64::total_cmp);
+        let ts = refine(&ts);
+        for w in ts.windows(2) {
+            let (lo, hi) = (w[0], w[1]);
+            let h = hi - lo;
+            if h <= 0.0 {
+                continue;
+            }
+            for (g, wt) in GL8 {
+                let t = lo + 0.5 * h * (g + 1.0);
+                let q = [p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1])];
+                let (f, a) = primitive(q[inner], q[outer]);
+                flux += 0.5 * h * wt * f * d_outer;
+                area += 0.5 * h * wt * a * d_outer;
+            }
+        }
+    }
+    (sense * flux, (sense * area).abs())
 }
 
 const DUNAVANT7: [(f64, f64, f64); 7] = [

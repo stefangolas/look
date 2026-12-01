@@ -68,12 +68,16 @@ pub(super) enum Reconcile {
     W6 = 5,
     /// Cheap uv-on-side prefilter for the interior graze scan.
     W8 = 6,
+    /// A planar polygon net's sides are chords standing for the neighbour's
+    /// edge, not an exact side of it.
+    W10 = 7,
 }
 
 /// Whether a reconciliation item is switched OFF (`LOOK_NO_W<n>=1`).
 pub(super) fn reconcile_off(item: Reconcile) -> bool {
     use std::sync::OnceLock;
-    static FLAGS: [OnceLock<bool>; 7] = [
+    static FLAGS: [OnceLock<bool>; 8] = [
+        OnceLock::new(),
         OnceLock::new(),
         OnceLock::new(),
         OnceLock::new(),
@@ -82,7 +86,7 @@ pub(super) fn reconcile_off(item: Reconcile) -> bool {
         OnceLock::new(),
         OnceLock::new(),
     ];
-    const NAMES: [&str; 7] = [
+    const NAMES: [&str; 8] = [
         "LOOK_NO_W1",
         "LOOK_NO_W2",
         "LOOK_NO_W3",
@@ -90,6 +94,7 @@ pub(super) fn reconcile_off(item: Reconcile) -> bool {
         "LOOK_NO_W5",
         "LOOK_NO_W6",
         "LOOK_NO_W8",
+        "LOOK_NO_W10",
     ];
     let index = item as usize;
     *FLAGS[index].get_or_init(|| std::env::var_os(NAMES[index]).is_some())
@@ -144,6 +149,34 @@ pub(super) fn same_point_cell<'a>(points: impl Iterator<Item = &'a [f64; 3]>) ->
 /// but not exact) is preserved as real thin geometry.
 pub(super) fn exact_at(points: &[[f64; 3]]) -> f64 {
     1.0e-9 * scale_of(points)
+}
+
+/// Whether a face's recorded net is a planar polygon net: degree (1, 1),
+/// equal weights, its four controls on one plane. Its straight sides are
+/// chords of a curved neighbour's edge, so its side is no exact restriction
+/// (`LOOK_NO_W10=1`: every net counts as exact).
+pub(super) fn is_chord_net(net: &super::nary::RationalNet) -> bool {
+    if reconcile_off(Reconcile::W10) || net.degrees() != (1, 1) {
+        return false;
+    }
+    let (points, weights) = (net.points(), net.weights());
+    if points.len() != 4 || weights.iter().any(|w| *w != weights[0]) {
+        return false;
+    }
+    let [a, b, c, d] = [points[0], points[1], points[2], points[3]];
+    let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    let (u, v, w) = (sub(b, a), sub(c, a), sub(d, a));
+    let n = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if !(len > 0.0) {
+        return false;
+    }
+    let off = (n[0] * w[0] + n[1] * w[1] + n[2] * w[2]).abs() / len;
+    off <= exact_at(&points[..4])
 }
 
 /// Why a point is recorded ON an edge. Proximity is never evidence.
@@ -1121,7 +1154,7 @@ impl Incidence {
                     out.unregioned.push((leaf_index, face_index as u32));
                     continue;
                 }
-                let netted = face.net().is_some();
+                let netted = face.net().is_some_and(|net| !is_chord_net(net));
                 for (i, (key, forward)) in edges.iter().enumerate() {
                     let (start, end) = (corners[i], corners[(i + 1) % count]);
                     let (uv_lo, uv_hi) = if *forward { (start, end) } else { (end, start) };

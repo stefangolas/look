@@ -1670,12 +1670,13 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
             _ => return None,
         };
         let (first, band) = line(quadratic_u, 0, degree)?;
-        // A contact on the patch boundary rounds to just outside [0, 1]; the
-        // value and slope checks below still decide whether it is a root.
+        // A contact on the patch boundary rounds to just outside [0, 1]; it is
+        // on the side by the trace's one root-on-side rule, and the value and
+        // slope checks below still decide whether it is a root.
         let snap = |t: f64| {
-            if (-1.0e-9..0.0).contains(&t) {
+            if (-ROOT_UV_SNAP..0.0).contains(&t) {
                 0.0
-            } else if t > 1.0 && t <= 1.0 + 1.0e-9 {
+            } else if t > 1.0 && t <= 1.0 + ROOT_UV_SNAP {
                 1.0
             } else {
                 t

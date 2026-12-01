@@ -226,13 +226,23 @@ fn decide_one(
     if leaves.len() < 2 {
         return None;
     }
-    // A centroid on another leaf's boundary (a cylinder resting along a line
-    // through the face's middle) is undecidable there; on a planar convex face
-    // every point between the centroid and a corner is interior, and the first
-    // such sample every other leaf decides outside its band is used instead.
+    // A centroid the membership authority puts on another leaf's boundary (a
+    // cylinder resting along a line through the face's middle) is
+    // undecidable there; on a planar convex face every point between the
+    // centroid and a corner is interior, and the first such sample every
+    // other leaf decides outside its band is used instead. A split vote or a
+    // shapeless leaf keeps the refusal.
     let (sample, combined) = match votes_at(sample, true) {
         Some(c) => (sample, c),
         None => {
+            let on_other_boundary = leaves.iter().enumerate().any(|(index, other)| {
+                index != leaf_index
+                    && super::membership::classify_point(sample, other)
+                        == super::membership::Membership::Boundary
+            });
+            if !on_other_boundary {
+                return None;
+            }
             planar_convex(leaves, (leaf_index, face))?;
             pts.iter()
                 .map(|p| {
@@ -529,9 +539,12 @@ fn zero_measure_contact(leaves: &[LeafSolid], a: (usize, u32), b: (usize, u32)) 
 }
 
 /// Whether leaf `other` touches planar convex face `a` only from one side:
-/// every face of `other` is planar convex, and every one that meets `a`
-/// other than in zero measure has all its vertices in the same closed
-/// half-space of `a`'s plane (1e-6 mm), not all on the plane.
+/// every face of `other` that meets `a` other than in zero measure has all
+/// its vertices (a curved face: its control points) in the same closed
+/// half-space of `a`'s plane, not all on the plane. A point is on the plane
+/// only when it coincides with it exactly (`incidence::exact_at`); a point
+/// within the band but not exactly on it is real geometry on its side
+/// (`LOOK_NO_EXACT_TOUCH=1`: the old 1e-6 mm).
 fn one_sided_touch(leaves: &[LeafSolid], a: (usize, u32), other: usize) -> bool {
     let Some((_, na, oa)) = planar_convex(leaves, a) else {
         return false;
@@ -556,8 +569,15 @@ fn one_sided_touch(leaves: &[LeafSolid], a: (usize, u32), other: usize) -> bool 
                 _ => return false,
             },
         };
-        let above = points.iter().any(|p| dot(na, *p) - oa > 1.0e-6);
-        let below = points.iter().any(|p| dot(na, *p) - oa < -1.0e-6);
+        let on = |p: &P3| {
+            if crate::boolean::diag::on("LOOK_NO_EXACT_TOUCH") {
+                1.0e-6
+            } else {
+                super::incidence::exact_at(&[*p])
+            }
+        };
+        let above = points.iter().any(|p| dot(na, *p) - oa > on(p));
+        let below = points.iter().any(|p| dot(na, *p) - oa < -on(p));
         let here = match (above, below) {
             (true, false) => 1,
             (false, true) => -1,
