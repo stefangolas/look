@@ -1598,11 +1598,9 @@ fn classify_face_carrier(
         let (du, dv) = net.degrees();
         let is_quadric_candidate =
             du <= 2 && dv <= 2 && net.knots_u().len() <= 6 && net.knots_v().len() <= 6;
-        let clipped_net = if is_quadric_candidate || outer.len() <= 16 {
-            recover_face_net(vertices, face, net)
-        } else {
-            None
-        };
+        // A trimmed face keeps its source net only with a chart loop that
+        // matches its own boundary; the net's volume and re-entry use it.
+        let clipped_net = recover_face_net(vertices, face, net);
         if is_quadric_candidate {
             if let Some(cyl) =
                 recognize_cylinder_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
@@ -2045,7 +2043,7 @@ fn merge_coplanar_planar_faces(
     scale_ref: f64,
 ) -> Option<(Vec<ResultVertex>, Vec<ResultFace>, LeafBoundary)> {
     let n = faces.len();
-    let mut half_edge_owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut half_edge_owner: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     for (fi, f) in faces.iter().enumerate() {
         for lp in std::iter::once(&f.outer).chain(f.holes.iter()) {
             let m = lp.len();
@@ -2055,7 +2053,7 @@ fn merge_coplanar_planar_faces(
         }
     }
 
-    let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut adj: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (&(a, b), &fi) in &half_edge_owner {
         if a >= b {
             continue;
@@ -2365,7 +2363,7 @@ fn assign_smooth_face_groups(
     scale_ref: f64,
 ) -> Vec<FaceId> {
     let n = faces.len();
-    let mut half_edge_owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut half_edge_owner: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     for (fi, face) in faces.iter().enumerate() {
         for lp in face.all_loops() {
             let m = lp.len();
@@ -2428,7 +2426,7 @@ fn extract_logical_edges(
     faces: &[ResultFace],
     scale_ref: f64,
 ) -> Vec<ResultEdge> {
-    let mut half_edges: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut half_edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     for (fi, face) in faces.iter().enumerate() {
         for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
             let m = lp.len();

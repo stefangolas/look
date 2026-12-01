@@ -622,3 +622,59 @@ fn frustum_root_fillet_on_a_cone_matches_pappus() {
         );
     }
 }
+
+/// The same input gives the same rewritten table, twice in one process
+/// (hash-ordered walks once changed where a closed chain started).
+#[test]
+fn curved_fillet_is_deterministic() {
+    let t = table_of(&tee("y", "z"));
+    let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
+    let run = || {
+        rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
+            .unwrap_or_else(|e| panic!("tee: {}", detail(&e)))
+            .0
+    };
+    let (a, b) = (run(), run());
+    assert_eq!(a, b);
+    let again = table_of(&tee("y", "z"));
+    assert_eq!(t, again, "the realized base table is reproducible");
+}
+
+/// Cutting the filleted tee on either symmetry plane, through its fillet
+/// patches, keeps exactly half the volume on each side.
+#[test]
+fn symmetric_cuts_through_the_fillet_halve_its_volume() {
+    let t = table_of(&tee("y", "z"));
+    let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
+    let (whole, _) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
+        .unwrap_or_else(|e| panic!("tee: {}", detail(&e)));
+    let v_whole = whole.exact_volume_and_area().0;
+    let filleted = TreeNode::BlendRewrite {
+        blend_rewrite: BlendRewriteNode {
+            base: Box::new(tee("y", "z")),
+            kind: "fillet".to_string(),
+            size: 0.4,
+            handles: vec![BlendHandleRow {
+                face_a: h.face_a.0,
+                face_b: h.face_b.0,
+                restriction: h.restriction,
+                id: h.id.0,
+            }],
+            placement: None,
+        },
+    };
+    for (label, x, y, w, l) in [
+        ("keep -x", 5.0, 0.0, 10.0, 20.0),
+        ("keep +x", -5.0, 0.0, 10.0, 20.0),
+        ("keep -y", 0.0, 10.0, 20.0, 20.0),
+        ("keep +y", 0.0, -10.0, 20.0, 20.0),
+    ] {
+        let cut = bool_node(
+            ModeValue::Subtract,
+            filleted.clone(),
+            box_node(w, l, 20.0, x, y, 0.0),
+        );
+        let set = realize_tree(&cut).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        assert_rel(solid_set_facts(&set).volume, 0.5 * v_whole, 1.0e-8, label);
+    }
+}

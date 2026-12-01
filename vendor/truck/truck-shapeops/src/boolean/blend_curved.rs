@@ -1192,7 +1192,16 @@ pub fn rewrite_curved_edge(
     loop {
         let per_patch = (SECTIONS_PER_PATCH / sub_n).clamp(1, STATIONS_PER_PATCH);
         let chunks = segs.div_ceil(per_patch).max(4.min(segs)).min(segs);
-        let bounds: Vec<usize> = (0..=chunks).map(|c| c * segs / chunks).collect();
+        // A closed run starts at a primitive seam, which sits on a symmetry
+        // plane of the part; patch boundaries are offset half a patch from it
+        // so they do not lie in the planes a later cut most often uses.
+        // `LOOK_CANAL_ON_SEAMS=1` keeps them on the seams.
+        let offset = if closed && !super::diag::on("LOOK_CANAL_ON_SEAMS") {
+            segs / (2 * chunks)
+        } else {
+            0
+        };
+        let bounds: Vec<usize> = (0..=chunks).map(|c| offset + c * segs / chunks).collect();
         let mut meridians: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut meridian_params: HashMap<usize, Vec<f64>> = HashMap::new();
         for &bk in &bounds {
