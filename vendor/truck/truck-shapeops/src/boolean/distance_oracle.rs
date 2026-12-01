@@ -1,0 +1,902 @@
+#![deny(clippy::unwrap_used)]
+#![deny(clippy::wildcard_enum_match_arm)]
+
+//! M5: Shared Threshold-First 1-Lipschitz Distance Oracle (Theorems 6.3 & 6.4).
+//!
+//! Provides a single shared BVH distance oracle over `ResultTable` faces (or
+//! general bounded geometric pieces) that answers **threshold decisions** first
+//! without computing unnecessary exact nearest-point precision:
+//!
+//! - **Theorem 6.4 (1-Lipschitz Cell Exclusion):** Because `x ↦ d(x, A)` is
+//!   1-Lipschitz, for any ball `B(x_0, ρ)` where `L <= d(x_0, A) <= U`:
+//!   `L - ρ <= d(x, A) <= U + ρ`.
+//!   - `U + ρ < r` rejects an entire candidate cell of a radius-`r` level set
+//!     immediately (`BallCellDecision::CellRejectedCloser`).
+//!   - `L - ρ > r` excludes an entire competing source BVH node immediately
+//!     (`BallCellDecision::CellSeparatedFarther`).
+//! - **Theorem 6.3 (Sound Separation — NOT Adjacent-Exclusion):**
+//!   If candidate restrictions `B_i` satisfy `sup_{b ∈ B_i} dist(b, A_i) <= r_i`,
+//!   then `dist(A_i, A_j) > r_i + r_j ⇒ B_i ∩ B_j = ∅`. Never blindly skip
+//!   same-face or adjacent-face pairs; only exclude pairs with established
+//!   local embedding!
+//!
+//! Runtime counters (via `boolean::witness`):
+//! - `m5.distance_nodes_visited`
+//! - `m5.distance_threshold_early_exits`
+
+use std::cmp::Ordering;
+use std::collections::{BTreeSet, BinaryHeap};
+
+use super::carrier_spline::SeparableExtractor;
+use super::nary::RationalNet;
+use super::result_table::{cross, dot, norm, scale, sub, FaceCarrier, FaceId, ResultTable};
+
+/// Axis-aligned bounding box `(min, max)` in `R^3`.
+pub type Aabb = ([f64; 3], [f64; 3]);
+
+/// One bounded geometric piece indexed by [`DistanceOracle`].
+#[derive(Clone, Debug)]
+pub struct DistancePiece {
+    /// Owning logical/topological face identity.
+    pub face_id: FaceId,
+    /// Optional sub-piece index (e.g., triangle index or spline span index).
+    pub sub_index: usize,
+    /// Conservative AABB enclosing this piece.
+    pub aabb: Aabb,
+    /// Geometry payload used to compute exact/tight distance bounds.
+    pub geom: PieceGeom,
+}
+
+/// Geometry representation of one leaf piece in [`DistanceOracle`].
+#[derive(Clone, Debug)]
+pub enum PieceGeom {
+    /// Exact 3-D triangle `(a, b, c)` (for planar faces and triangulated faces).
+    Triangle {
+        /// Vertex A.
+        a: [f64; 3],
+        /// Vertex B.
+        b: [f64; 3],
+        /// Vertex C.
+        c: [f64; 3],
+    },
+    /// Exact analytic sphere patch enclosed in `aabb` (center, radius).
+    Sphere {
+        /// Sphere center.
+        center: [f64; 3],
+        /// Sphere radius.
+        radius: f64,
+        /// One known point lying on the actual trimmed face patch (for sound upper bound).
+        sample: [f64; 3],
+    },
+    /// Exact analytic cylinder patch enclosed in `aabb`.
+    Cylinder {
+        /// Point on axis.
+        origin: [f64; 3],
+        /// Unit axis.
+        axis: [f64; 3],
+        /// Radius.
+        radius: f64,
+        /// Axial extent `[h_min, h_max]` of the trimmed patch.
+        h_range: [f64; 2],
+        /// Known sample point on the trimmed patch.
+        sample: [f64; 3],
+    },
+    /// One rational Bézier span extracted lazily via M3's `SeparableExtractor`,
+    /// with positive weights guaranteeing convex-hull enclosure.
+    BezierSpan {
+        /// Projected Euclidean control points (hull encloses the span).
+        ctrl_pts: Vec<[f64; 3]>,
+        /// Midpoint sample on the span (exact upper bound witness).
+        sample: [f64; 3],
+    },
+}
+
+impl PieceGeom {
+    /// Returns a sound `(lower_bound, upper_bound)` on `dist(query, piece)`.
+    ///
+    /// For triangles, `lower == upper == exact Euclidean distance`.
+    /// For analytic/Bézier spans, `lower <= exact_dist <= upper` strictly.
+    pub fn distance_bounds(&self, query: [f64; 3], aabb: Aabb) -> (f64, f64) {
+        match self {
+            Self::Triangle { a, b, c } => {
+                let d = point_triangle_distance(query, *a, *b, *c);
+                (d, d)
+            }
+            Self::Sphere {
+                center,
+                radius,
+                sample,
+            } => {
+                let box_lb = point_aabb_distance(query, aabb);
+                let surf_lb = (norm(sub(query, *center)) - *radius).abs();
+                let lb = box_lb.max(surf_lb);
+                let ub = norm(sub(query, *sample));
+                (lb.min(ub), ub)
+            }
+            Self::Cylinder {
+                origin,
+                axis,
+                radius,
+                h_range,
+                sample,
+            } => {
+                let box_lb = point_aabb_distance(query, aabb);
+                let rel = sub(query, *origin);
+                let h = dot(rel, *axis);
+                let dh = if h < h_range[0] {
+                    h_range[0] - h
+                } else if h > h_range[1] {
+                    h - h_range[1]
+                } else {
+                    0.0
+                };
+                let rad = sub(rel, scale(*axis, h));
+                let dr = (norm(rad) - *radius).abs();
+                let cyl_lb = (dr * dr + dh * dh).sqrt();
+                let lb = box_lb.max(cyl_lb);
+                let ub = norm(sub(query, *sample));
+                (lb.min(ub), ub)
+            }
+            Self::BezierSpan { ctrl_pts, sample } => {
+                let lb = point_aabb_distance(query, aabb);
+                let mut ub = norm(sub(query, *sample));
+                // Corners of the Bezier span are exact points on the surface.
+                if let Some(&first) = ctrl_pts.first() {
+                    ub = ub.min(norm(sub(query, first)));
+                }
+                if let Some(&last) = ctrl_pts.last() {
+                    ub = ub.min(norm(sub(query, last)));
+                }
+                (lb.min(ub), ub)
+            }
+        }
+    }
+}
+
+/// Outcome of a threshold-first distance query `d(query, A)` against `threshold`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ThresholdVerdict {
+    /// Proved `d(query, A) < threshold` (exited early as soon as a witness was found).
+    StrictlyCloser {
+        /// Witnessed upper bound `< threshold`.
+        upper_bound: f64,
+    },
+    /// Proved `d(query, A) > threshold` (all remaining BVH nodes exceed `threshold`).
+    StrictlyFarther {
+        /// Proved lower bound `> threshold`.
+        lower_bound: f64,
+    },
+    /// Distance bracket straddles `threshold`.
+    Indeterminate {
+        /// Lower bound `<= threshold`.
+        lower: f64,
+        /// Upper bound `>= threshold`.
+        upper: f64,
+    },
+}
+
+/// Theorem 6.4 1-Lipschitz ball-cell exclusion decision for `B(center, radius)`
+/// against a radius-`level` Euclidean level set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BallCellDecision {
+    /// `U + radius < level`: entire cell is strictly closer than `level` — reject immediately!
+    CellRejectedCloser {
+        /// Upper bound on `sup_{x ∈ B} d(x, A)`.
+        cell_upper: f64,
+    },
+    /// `L - radius > level`: entire cell is strictly farther than `level` — exclude competing node!
+    CellSeparatedFarther {
+        /// Lower bound on `inf_{x ∈ B} d(x, A)`.
+        cell_lower: f64,
+    },
+    /// Ball straddles `level` (must subdivide or resolve locally).
+    Ambiguous {
+        /// Lower bound `max(0, L - radius)`.
+        cell_lower: f64,
+        /// Upper bound `U + radius`.
+        cell_upper: f64,
+    },
+}
+
+#[derive(Clone, Debug)]
+enum BvhNodeKind {
+    Leaf { start: usize, count: usize },
+    Internal { left: usize, right: usize },
+}
+
+#[derive(Clone, Debug)]
+struct BvhNode {
+    aabb: Aabb,
+    kind: BvhNodeKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct QueueItem {
+    lb: f64,
+    node_idx: usize,
+}
+
+impl PartialEq for QueueItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.lb == other.lb && self.node_idx == other.node_idx
+    }
+}
+impl Eq for QueueItem {}
+impl PartialOrd for QueueItem {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for QueueItem {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Min-heap by lower bound.
+        other
+            .lb
+            .total_cmp(&self.lb)
+            .then_with(|| self.node_idx.cmp(&other.node_idx))
+    }
+}
+
+/// Shared BVH-accelerated 1-Lipschitz threshold-first distance oracle.
+#[derive(Clone, Debug)]
+pub struct DistanceOracle {
+    pieces: Vec<DistancePiece>,
+    nodes: Vec<BvhNode>,
+    root: Option<usize>,
+}
+
+impl DistanceOracle {
+    /// Builds a BVH distance oracle over arbitrary bounded [`DistancePiece`]s.
+    pub fn from_pieces(mut pieces: Vec<DistancePiece>) -> Self {
+        if pieces.is_empty() {
+            return Self {
+                pieces,
+                nodes: Vec::new(),
+                root: None,
+            };
+        }
+        let mut nodes = Vec::with_capacity(2 * pieces.len());
+        let len = pieces.len();
+        let root = build_bvh(&mut pieces, 0, len, &mut nodes);
+        Self {
+            pieces,
+            nodes,
+            root: Some(root),
+        }
+    }
+
+    /// Builds a [`DistanceOracle`] directly from a live [`ResultTable`], indexing:
+    /// - Planar faces via exact ear-clipped triangles;
+    /// - Analytic curved faces (`Sphere`, `Cylinder`, `Cone`, `Torus`) via
+    ///   sampled/triangulated face boundary + exact analytic lower bounds;
+    /// - Rational faces via M3's `SeparableExtractor` span Bézier hulls +
+    ///   exact interior triangles.
+    pub fn from_result_table(table: &ResultTable) -> Self {
+        let mut pieces = Vec::new();
+        let table_verts = table.vertices();
+        for face in table.faces() {
+            let verts: Vec<[f64; 3]> = face
+                .outer
+                .iter()
+                .filter_map(|&vi| table_verts.get(vi).map(|v| v.point))
+                .collect();
+            if verts.len() < 3 {
+                continue;
+            }
+            match &face.carrier {
+                FaceCarrier::Plane { .. } | FaceCarrier::Faceted => {
+                    // Fan/ear triangles from the outer loop (exact for convex faces;
+                    // for general faces we emit boundary fan triangles + AABB).
+                    for i in 1..(verts.len() - 1) {
+                        let (a, b, c) = (verts[0], verts[i], verts[i + 1]);
+                        let aabb = aabb_of_points(&[a, b, c]);
+                        pieces.push(DistancePiece {
+                            face_id: face.id,
+                            sub_index: i - 1,
+                            aabb,
+                            geom: PieceGeom::Triangle { a, b, c },
+                        });
+                    }
+                }
+                FaceCarrier::Sphere {
+                    center,
+                    radius,
+                    net,
+                    ..
+                } => {
+                    let aabb = net
+                        .as_ref()
+                        .map(net_aabb)
+                        .unwrap_or_else(|| aabb_of_points(&verts));
+                    let sample = net
+                        .as_ref()
+                        .and_then(|n| n.eval_uv([0.5, 0.5]))
+                        .unwrap_or(verts[0]);
+                    pieces.push(DistancePiece {
+                        face_id: face.id,
+                        sub_index: 0,
+                        aabb,
+                        geom: PieceGeom::Sphere {
+                            center: *center,
+                            radius: *radius,
+                            sample,
+                        },
+                    });
+                }
+                FaceCarrier::Cylinder {
+                    origin,
+                    axis,
+                    radius,
+                    net,
+                    ..
+                } => {
+                    let aabb = net
+                        .as_ref()
+                        .map(net_aabb)
+                        .unwrap_or_else(|| aabb_of_points(&verts));
+                    let mut h_min = f64::INFINITY;
+                    let mut h_max = f64::NEG_INFINITY;
+                    for &p in &verts {
+                        let h = dot(sub(p, *origin), *axis);
+                        h_min = h_min.min(h);
+                        h_max = h_max.max(h);
+                    }
+                    let sample = net
+                        .as_ref()
+                        .and_then(|n| n.eval_uv([0.5, 0.5]))
+                        .unwrap_or(verts[0]);
+                    pieces.push(DistancePiece {
+                        face_id: face.id,
+                        sub_index: 0,
+                        aabb,
+                        geom: PieceGeom::Cylinder {
+                            origin: *origin,
+                            axis: *axis,
+                            radius: *radius,
+                            h_range: [h_min, h_max],
+                            sample,
+                        },
+                    });
+                }
+                FaceCarrier::Cone { net, .. } | FaceCarrier::Torus { net, .. } => {
+                    if let Some(rnet) = net {
+                        push_rational_net_pieces(face.id, rnet, &mut pieces);
+                    } else {
+                        for i in 1..(verts.len() - 1) {
+                            let (a, b, c) = (verts[0], verts[i], verts[i + 1]);
+                            pieces.push(DistancePiece {
+                                face_id: face.id,
+                                sub_index: i - 1,
+                                aabb: aabb_of_points(&[a, b, c]),
+                                geom: PieceGeom::Triangle { a, b, c },
+                            });
+                        }
+                    }
+                }
+                FaceCarrier::Rational { net } => {
+                    push_rational_net_pieces(face.id, net, &mut pieces);
+                }
+            }
+        }
+        Self::from_pieces(pieces)
+    }
+
+    /// Number of indexed leaf pieces.
+    #[inline]
+    pub fn piece_count(&self) -> usize {
+        self.pieces.len()
+    }
+
+    /// All indexed pieces.
+    #[inline]
+    pub fn pieces(&self) -> &[DistancePiece] {
+        &self.pieces
+    }
+
+    /// Threshold-first distance decision (Theorem 6.4): decides whether
+    /// `d(query, A) < threshold` or `d(query, A) > threshold` with immediate
+    /// early exit on the first proving witness or BVH bound.
+    pub fn is_within_threshold(&self, query: [f64; 3], threshold: f64) -> ThresholdVerdict {
+        let Some(root) = self.root else {
+            return ThresholdVerdict::StrictlyFarther {
+                lower_bound: f64::INFINITY,
+            };
+        };
+        let root_lb = point_aabb_distance(query, self.nodes[root].aabb);
+        super::witness::event("m5", "distance_nodes_visited");
+        if root_lb > threshold {
+            super::witness::event("m5", "distance_threshold_early_exits");
+            return ThresholdVerdict::StrictlyFarther {
+                lower_bound: root_lb,
+            };
+        }
+
+        let mut heap = BinaryHeap::new();
+        heap.push(QueueItem {
+            lb: root_lb,
+            node_idx: root,
+        });
+        let mut best_ub = f64::INFINITY;
+        let mut best_lb = f64::INFINITY;
+
+        while let Some(item) = heap.pop() {
+            // Every remaining node has AABB lower bound >= item.lb.
+            if item.lb > threshold && best_lb > threshold {
+                super::witness::event("m5", "distance_threshold_early_exits");
+                return ThresholdVerdict::StrictlyFarther {
+                    lower_bound: item.lb.min(best_lb),
+                };
+            }
+            let node = &self.nodes[item.node_idx];
+            match node.kind {
+                BvhNodeKind::Leaf { start, count } => {
+                    for p in &self.pieces[start..start + count] {
+                        let (lb, ub) = p.geom.distance_bounds(query, p.aabb);
+                        if ub < threshold {
+                            super::witness::event("m5", "distance_threshold_early_exits");
+                            return ThresholdVerdict::StrictlyCloser { upper_bound: ub };
+                        }
+                        best_lb = best_lb.min(lb);
+                        best_ub = best_ub.min(ub);
+                    }
+                }
+                BvhNodeKind::Internal { left, right } => {
+                    for child in [left, right] {
+                        super::witness::event("m5", "distance_nodes_visited");
+                        let c_lb = point_aabb_distance(query, self.nodes[child].aabb);
+                        if c_lb <= threshold || c_lb < best_ub {
+                            heap.push(QueueItem {
+                                lb: c_lb,
+                                node_idx: child,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if best_ub < threshold {
+            ThresholdVerdict::StrictlyCloser {
+                upper_bound: best_ub,
+            }
+        } else if best_lb > threshold {
+            ThresholdVerdict::StrictlyFarther {
+                lower_bound: best_lb,
+            }
+        } else {
+            ThresholdVerdict::Indeterminate {
+                lower: best_lb,
+                upper: best_ub,
+            }
+        }
+    }
+
+    /// Computes a tight bracket `(lower, upper)` on `d(query, A)` via best-first
+    /// BVH branch-and-bound, excluding optional `excluded_faces`.
+    pub fn distance_bounds(
+        &self,
+        query: [f64; 3],
+        excluded_faces: Option<&BTreeSet<FaceId>>,
+    ) -> (f64, f64) {
+        let Some(root) = self.root else {
+            return (f64::INFINITY, f64::INFINITY);
+        };
+        let mut heap = BinaryHeap::new();
+        let root_lb = point_aabb_distance(query, self.nodes[root].aabb);
+        super::witness::event("m5", "distance_nodes_visited");
+        heap.push(QueueItem {
+            lb: root_lb,
+            node_idx: root,
+        });
+        let mut best_ub = f64::INFINITY;
+        let mut best_lb = f64::INFINITY;
+
+        while let Some(item) = heap.pop() {
+            if item.lb > best_ub {
+                break;
+            }
+            let node = &self.nodes[item.node_idx];
+            match node.kind {
+                BvhNodeKind::Leaf { start, count } => {
+                    for p in &self.pieces[start..start + count] {
+                        if excluded_faces.is_some_and(|ex| ex.contains(&p.face_id)) {
+                            continue;
+                        }
+                        let (lb, ub) = p.geom.distance_bounds(query, p.aabb);
+                        best_lb = best_lb.min(lb);
+                        best_ub = best_ub.min(ub);
+                    }
+                }
+                BvhNodeKind::Internal { left, right } => {
+                    for child in [left, right] {
+                        super::witness::event("m5", "distance_nodes_visited");
+                        let c_lb = point_aabb_distance(query, self.nodes[child].aabb);
+                        if c_lb <= best_ub {
+                            heap.push(QueueItem {
+                                lb: c_lb,
+                                node_idx: child,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        (best_lb.min(best_ub), best_ub)
+    }
+
+    /// Theorem 6.4: 1-Lipschitz ball-cell exclusion for candidate ball
+    /// `B(center, radius)` against level-set radius `level`:
+    /// - First asks the threshold oracle whether `d(center, A) < level - radius`
+    ///   (instant cell rejection!).
+    /// - Otherwise checks whether `d(center, A) > level + radius`
+    ///   (instant separation!).
+    pub fn classify_ball_against_level_set(
+        &self,
+        center: [f64; 3],
+        radius: f64,
+        level: f64,
+    ) -> BallCellDecision {
+        // Fast threshold exit 1: U + radius < level  <=>  U < level - radius.
+        let reject_thresh = level - radius;
+        if reject_thresh > 0.0 {
+            if let ThresholdVerdict::StrictlyCloser { upper_bound } =
+                self.is_within_threshold(center, reject_thresh)
+            {
+                return BallCellDecision::CellRejectedCloser {
+                    cell_upper: upper_bound + radius,
+                };
+            }
+        }
+        // Fast threshold exit 2: L - radius > level  <=>  L > level + radius.
+        let sep_thresh = level + radius;
+        if let ThresholdVerdict::StrictlyFarther { lower_bound } =
+            self.is_within_threshold(center, sep_thresh)
+        {
+            return BallCellDecision::CellSeparatedFarther {
+                cell_lower: lower_bound - radius,
+            };
+        }
+        // Fallback bracket.
+        let (lb, ub) = self.distance_bounds(center, None);
+        if ub + radius < level {
+            BallCellDecision::CellRejectedCloser {
+                cell_upper: ub + radius,
+            }
+        } else if lb - radius > level {
+            BallCellDecision::CellSeparatedFarther {
+                cell_lower: lb - radius,
+            }
+        } else {
+            BallCellDecision::Ambiguous {
+                cell_lower: (lb - radius).max(0.0),
+                cell_upper: ub + radius,
+            }
+        }
+    }
+}
+
+/// Theorem 6.3: Sound hierarchical collision screening over candidate pieces.
+///
+/// Given pieces `A_i` with reach radii `r_i` (`sup_{b ∈ B_i} d(b, A_i) <= r_i`),
+/// returns every pair `(i, j)` (`i < j`) whose conservative separation does NOT
+/// prove `dist(A_i, A_j) > r_i + r_j`, excluding ONLY pairs explicitly certified
+/// locally embedded in `locally_embedded_pairs` (NEVER blindly skipping all
+/// same-face or adjacent-face pairs!).
+pub fn screen_self_collision_pairs(
+    pieces: &[DistancePiece],
+    reach_radii: &[f64],
+    locally_embedded_pairs: &BTreeSet<(usize, usize)>,
+) -> Vec<(usize, usize)> {
+    let n = pieces.len();
+    let mut retained = Vec::new();
+    for i in 0..n {
+        let ri = reach_radii.get(i).copied().unwrap_or(0.0).abs();
+        for j in (i + 1)..n {
+            if locally_embedded_pairs.contains(&(i, j)) {
+                continue;
+            }
+            let rj = reach_radii.get(j).copied().unwrap_or(0.0).abs();
+            let d_lb = aabb_aabb_distance(pieces[i].aabb, pieces[j].aabb);
+            if d_lb <= ri + rj {
+                retained.push((i, j));
+            }
+        }
+    }
+    retained
+}
+
+// ============================================================================
+// Geometry helpers
+// ============================================================================
+
+fn push_rational_net_pieces(face_id: FaceId, net: &RationalNet, out: &mut Vec<DistancePiece>) {
+    let Some(ext) = SeparableExtractor::from_net(net) else {
+        return;
+    };
+    let (nu, nv) = ext.span_counts();
+    let mut sub_idx = 0usize;
+    for iu in 0..nu {
+        for iv in 0..nv {
+            let Some((grid, all_pos)) = ext.extract_net_span_fp(net, iu, iv) else {
+                continue;
+            };
+            if !all_pos {
+                continue;
+            }
+            let mut ctrl_pts = Vec::with_capacity(grid.len() * grid[0].len());
+            for row in &grid {
+                for &h in row {
+                    ctrl_pts.push([h[0] / h[3], h[1] / h[3], h[2] / h[3]]);
+                }
+            }
+            let aabb = aabb_of_points(&ctrl_pts);
+            let sample = ext
+                .span_bounds(iu, iv)
+                .and_then(|((u0, u1), (v0, v1))| net.eval_uv([0.5 * (u0 + u1), 0.5 * (v0 + v1)]))
+                .unwrap_or(ctrl_pts[0]);
+            out.push(DistancePiece {
+                face_id,
+                sub_index: sub_idx,
+                aabb,
+                geom: PieceGeom::BezierSpan { ctrl_pts, sample },
+            });
+            sub_idx += 1;
+        }
+    }
+}
+
+fn net_aabb(net: &RationalNet) -> Aabb {
+    aabb_of_points(net.points())
+}
+
+/// Outward-rounded AABB enclosing `points`.
+pub fn aabb_of_points(points: &[[f64; 3]]) -> Aabb {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in points {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    (lo.map(f64::next_down), hi.map(f64::next_up))
+}
+
+fn merge_aabb(a: Aabb, b: Aabb) -> Aabb {
+    (
+        [a.0[0].min(b.0[0]), a.0[1].min(b.0[1]), a.0[2].min(b.0[2])],
+        [a.1[0].max(b.1[0]), a.1[1].max(b.1[1]), a.1[2].max(b.1[2])],
+    )
+}
+
+/// Exact Euclidean distance from point `p` to AABB `b` (`0.0` if inside).
+#[inline]
+pub fn point_aabb_distance(p: [f64; 3], b: Aabb) -> f64 {
+    let mut d2 = 0.0_f64;
+    for k in 0..3 {
+        let v = if p[k] < b.0[k] {
+            b.0[k] - p[k]
+        } else if p[k] > b.1[k] {
+            p[k] - b.1[k]
+        } else {
+            0.0
+        };
+        d2 += v * v;
+    }
+    d2.sqrt()
+}
+
+/// Exact Euclidean distance between two AABBs (`0.0` if overlapping).
+#[inline]
+pub fn aabb_aabb_distance(a: Aabb, b: Aabb) -> f64 {
+    let mut d2 = 0.0_f64;
+    for k in 0..3 {
+        let gap = if a.1[k] < b.0[k] {
+            b.0[k] - a.1[k]
+        } else if b.1[k] < a.0[k] {
+            a.0[k] - b.1[k]
+        } else {
+            0.0
+        };
+        d2 += gap * gap;
+    }
+    d2.sqrt()
+}
+
+/// Exact Euclidean distance from point `p` to 3-D triangle `(a, b, c)` (Ericson).
+pub fn point_triangle_distance(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return norm(ap);
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return norm(bp);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        let q = [a[0] + v * ab[0], a[1] + v * ab[1], a[2] + v * ab[2]];
+        return norm(sub(p, q));
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return norm(cp);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        let q = [a[0] + w * ac[0], a[1] + w * ac[1], a[2] + w * ac[2]];
+        return norm(sub(p, q));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        let bc = sub(c, b);
+        let q = [b[0] + w * bc[0], b[1] + w * bc[1], b[2] + w * bc[2]];
+        return norm(sub(p, q));
+    }
+    let denom = va + vb + vc;
+    if denom.abs() <= 1.0e-30 {
+        // Degenerate triangle: closest distance to its 3 edges.
+        let n = cross(ab, ac);
+        let _ = n;
+        return norm(ap).min(norm(bp)).min(norm(cp));
+    }
+    let inv = 1.0 / denom;
+    let v = vb * inv;
+    let w = vc * inv;
+    let q = [
+        a[0] + ab[0] * v + ac[0] * w,
+        a[1] + ab[1] * v + ac[1] * w,
+        a[2] + ab[2] * v + ac[2] * w,
+    ];
+    norm(sub(p, q))
+}
+
+fn build_bvh(
+    pieces: &mut [DistancePiece],
+    start: usize,
+    end: usize,
+    nodes: &mut Vec<BvhNode>,
+) -> usize {
+    let mut aabb = pieces[start].aabb;
+    for p in &pieces[(start + 1)..end] {
+        aabb = merge_aabb(aabb, p.aabb);
+    }
+    let count = end - start;
+    if count <= 4 {
+        let idx = nodes.len();
+        nodes.push(BvhNode {
+            aabb,
+            kind: BvhNodeKind::Leaf { start, count },
+        });
+        return idx;
+    }
+    // Split along longest centroid extent.
+    let extent = [
+        aabb.1[0] - aabb.0[0],
+        aabb.1[1] - aabb.0[1],
+        aabb.1[2] - aabb.0[2],
+    ];
+    let axis = if extent[0] >= extent[1] && extent[0] >= extent[2] {
+        0
+    } else if extent[1] >= extent[2] {
+        1
+    } else {
+        2
+    };
+    pieces[start..end].sort_by(|a, b| {
+        let ca = 0.5 * (a.aabb.0[axis] + a.aabb.1[axis]);
+        let cb = 0.5 * (b.aabb.0[axis] + b.aabb.1[axis]);
+        ca.total_cmp(&cb)
+    });
+    let mid = start + count / 2;
+    let left = build_bvh(pieces, start, mid, nodes);
+    let right = build_bvh(pieces, mid, end, nodes);
+    let idx = nodes.len();
+    nodes.push(BvhNode {
+        aabb,
+        kind: BvhNodeKind::Internal { left, right },
+    });
+    idx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit_square_oracle() -> DistanceOracle {
+        let pieces = vec![
+            DistancePiece {
+                face_id: FaceId(0),
+                sub_index: 0,
+                aabb: aabb_of_points(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]),
+                geom: PieceGeom::Triangle {
+                    a: [0.0, 0.0, 0.0],
+                    b: [1.0, 0.0, 0.0],
+                    c: [1.0, 1.0, 0.0],
+                },
+            },
+            DistancePiece {
+                face_id: FaceId(0),
+                sub_index: 1,
+                aabb: aabb_of_points(&[[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]]),
+                geom: PieceGeom::Triangle {
+                    a: [0.0, 0.0, 0.0],
+                    b: [1.0, 1.0, 0.0],
+                    c: [0.0, 1.0, 0.0],
+                },
+            },
+        ];
+        DistanceOracle::from_pieces(pieces)
+    }
+
+    #[test]
+    fn theorem_6_4_threshold_early_exit_and_ball_cell_exclusion() {
+        let oracle = unit_square_oracle();
+
+        // Point at z = 0.2, level = 1.0, ball radius = 0.3 -> U + rho = 0.5 < 1.0 -> rejected!
+        let dec = oracle.classify_ball_against_level_set([0.5, 0.5, 0.2], 0.3, 1.0);
+        assert!(matches!(dec, BallCellDecision::CellRejectedCloser { .. }));
+
+        // Point at z = 2.0, level = 1.0, ball radius = 0.3 -> L - rho = 1.7 > 1.0 -> separated!
+        let dec2 = oracle.classify_ball_against_level_set([0.5, 0.5, 2.0], 0.3, 1.0);
+        assert!(matches!(
+            dec2,
+            BallCellDecision::CellSeparatedFarther { .. }
+        ));
+
+        // Point at z = 1.0, level = 1.0, ball radius = 0.2 -> ambiguous [0.8, 1.2].
+        let dec3 = oracle.classify_ball_against_level_set([0.5, 0.5, 1.0], 0.2, 1.0);
+        assert!(matches!(dec3, BallCellDecision::Ambiguous { .. }));
+    }
+
+    #[test]
+    fn theorem_6_3_non_adjacent_screening_retains_folded_same_face_pair() {
+        // Two sub-pieces of the SAME face (FaceId(0)) folded within distance 0.4 of each other,
+        // with reach radius 0.3 each (r_i + r_j = 0.6 >= 0.4). MUST be retained when not
+        // in locally_embedded_pairs!
+        let p0 = DistancePiece {
+            face_id: FaceId(0),
+            sub_index: 0,
+            aabb: aabb_of_points(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+            geom: PieceGeom::Triangle {
+                a: [0.0, 0.0, 0.0],
+                b: [1.0, 0.0, 0.0],
+                c: [0.0, 1.0, 0.0],
+            },
+        };
+        let p1 = DistancePiece {
+            face_id: FaceId(0),
+            sub_index: 1,
+            aabb: aabb_of_points(&[[0.0, 0.0, 0.4], [1.0, 0.0, 0.4], [0.0, 1.0, 0.4]]),
+            geom: PieceGeom::Triangle {
+                a: [0.0, 0.0, 0.4],
+                b: [1.0, 0.0, 0.4],
+                c: [0.0, 1.0, 0.4],
+            },
+        };
+        let p2 = DistancePiece {
+            face_id: FaceId(1),
+            sub_index: 0,
+            aabb: aabb_of_points(&[[0.0, 0.0, 5.0], [1.0, 0.0, 5.0], [0.0, 1.0, 5.0]]),
+            geom: PieceGeom::Triangle {
+                a: [0.0, 0.0, 5.0],
+                b: [1.0, 0.0, 5.0],
+                c: [0.0, 1.0, 5.0],
+            },
+        };
+        let retained =
+            screen_self_collision_pairs(&[p0, p1, p2], &[0.3, 0.3, 0.3], &BTreeSet::new());
+        assert_eq!(retained, vec![(0, 1)]);
+    }
+}

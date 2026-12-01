@@ -110,6 +110,8 @@ pub mod contact_witness;
 pub mod cover_term;
 /// Diagnostic environment switches (debug output only).
 pub mod diag;
+/// M5: Shared threshold-first 1-Lipschitz distance oracle (Theorems 6.3 & 6.4).
+pub mod distance_oracle;
 /// Structured decision log (`LOOK_DIAG=<path>`, diagnostic only).
 pub(crate) mod dlog;
 mod enclosure;
@@ -173,6 +175,8 @@ mod seed_uv;
 /// RZ-23: the R5-select stage implementation (replaced RZ-12's NotBuilt stub).
 pub mod select;
 mod shell_contact;
+/// M5 (Track D-A): Local analytic shelling, signed focal homotopy, planar openings.
+pub mod shell_rewrite;
 /// RIMBEAD-1: duplicate dangling-trace detection at the arrangement seam.
 pub mod sliver_cell;
 /// Proposition §10.5 step 1: one table of supports, their consumers and their
