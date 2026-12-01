@@ -36,6 +36,7 @@ mod fillet;
 mod lathe;
 mod loft;
 mod member;
+pub mod offset2d;
 mod polyhedron;
 mod prism;
 mod reconcile;

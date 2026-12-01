@@ -362,6 +362,177 @@ pub fn bd_realize_faces(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     }
 }
 
+/// The planar offset of a face: its loops (outer first, then holes) as
+/// line/arc/circle profile edges in the plane `(origin, normal, x_dir)`,
+/// moved `distance` (positive grows) with a `round`, `miter` or `bevel`
+/// join. Returns the result faces as profile edges and the selector's worst
+/// residual (`FloatDecided`). A refusal crosses as a `ValueError` naming it.
+#[cfg(not(test))]
+#[pyfunction]
+pub fn bd_offset2d(py: Python<'_>, request_json: &str) -> PyResult<String> {
+    use crate::bd_bridge::ProfileEdge;
+    use crate::realize::leaf::offset2d::{Join, Seg, offset_region};
+    use std::f64::consts::TAU;
+
+    #[derive(serde::Deserialize)]
+    struct Request {
+        origin: [f64; 3],
+        normal: [f64; 3],
+        x_dir: [f64; 3],
+        loops: Vec<Vec<ProfileEdge>>,
+        distance: f64,
+        join: String,
+    }
+    let request: Request = serde_json::from_str(request_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid offset request: {e}")))?;
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let unit = |a: [f64; 3]| {
+        let l = dot(a, a).sqrt();
+        [a[0] / l, a[1] / l, a[2] / l]
+    };
+    let n = unit(request.normal);
+    let ex = unit(sub(request.x_dir, {
+        let k = dot(request.x_dir, n);
+        [n[0] * k, n[1] * k, n[2] * k]
+    }));
+    let ey = [
+        n[1] * ex[2] - n[2] * ex[1],
+        n[2] * ex[0] - n[0] * ex[2],
+        n[0] * ex[1] - n[1] * ex[0],
+    ];
+    let o = request.origin;
+    let to2 = |p: [f64; 3]| {
+        let q = sub(p, o);
+        [dot(q, ex), dot(q, ey)]
+    };
+    let dir2 = |v: [f64; 3]| [dot(v, ex), dot(v, ey)];
+    let to3 = |p: [f64; 2]| {
+        [
+            o[0] + p[0] * ex[0] + p[1] * ey[0],
+            o[1] + p[0] * ex[1] + p[1] * ey[1],
+            o[2] + p[0] * ex[2] + p[1] * ey[2],
+        ]
+    };
+    let side = |normal: [f64; 3]| if dot(normal, n) >= 0.0 { 1.0 } else { -1.0 };
+    let mut loops = Vec::with_capacity(request.loops.len());
+    for ring in &request.loops {
+        let mut segs = Vec::with_capacity(ring.len());
+        for edge in ring {
+            segs.push(match edge {
+                ProfileEdge::Line { a, b } => Seg::Line {
+                    a: to2(*a),
+                    b: to2(*b),
+                },
+                ProfileEdge::Circle {
+                    center,
+                    radius,
+                    normal,
+                } => Seg::Arc {
+                    c: to2(*center),
+                    r: *radius,
+                    a0: 0.0,
+                    sweep: TAU * side(*normal),
+                },
+                ProfileEdge::Arc {
+                    center,
+                    radius,
+                    normal,
+                    x_dir,
+                    start_angle,
+                    end_angle,
+                } => {
+                    let s = side(*normal);
+                    let u = dir2(*x_dir);
+                    let phi = u[1].atan2(u[0]);
+                    Seg::Arc {
+                        c: to2(*center),
+                        r: *radius,
+                        a0: phi + s * start_angle.to_radians(),
+                        sweep: s * (end_angle - start_angle).to_radians(),
+                    }
+                }
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "offset refused: only line, arc and circle profile edges",
+                    ));
+                }
+            });
+        }
+        loops.push(segs);
+    }
+    let join = match request.join.as_str() {
+        "round" => Join::Round,
+        "miter" => Join::Miter,
+        "bevel" => Join::Bevel,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "offset refused: unknown join {other:?}"
+            )));
+        }
+    };
+    let distance = request.distance;
+    let outcome = gil::with_kernel_gil_released(py, move || offset_region(&loops, distance, join));
+    let result = outcome.map_err(|r| PyValueError::new_err(format!("offset refused: {r}")))?;
+    let edge3 = |seg: &Seg| -> ProfileEdge {
+        match *seg {
+            Seg::Line { a, b } => ProfileEdge::Line {
+                a: to3(a),
+                b: to3(b),
+            },
+            Seg::Arc { c, r, a0, sweep } => {
+                let normal = if sweep > 0.0 {
+                    n
+                } else {
+                    [-n[0], -n[1], -n[2]]
+                };
+                if sweep.abs() >= TAU - 1.0e-12 {
+                    ProfileEdge::Circle {
+                        center: to3(c),
+                        radius: r,
+                        normal,
+                    }
+                } else {
+                    let start = [a0.cos(), a0.sin()];
+                    ProfileEdge::Arc {
+                        center: to3(c),
+                        radius: r,
+                        normal,
+                        x_dir: [
+                            start[0] * ex[0] + start[1] * ey[0],
+                            start[0] * ex[1] + start[1] * ey[1],
+                            start[0] * ex[2] + start[1] * ey[2],
+                        ],
+                        start_angle: 0.0,
+                        end_angle: sweep.abs().to_degrees(),
+                    }
+                }
+            }
+        }
+    };
+    let faces: Vec<serde_json::Value> = result
+        .faces
+        .iter()
+        .map(|face| {
+            serde_json::json!({
+                "outer": face.outer.iter().map(edge3).collect::<Vec<_>>(),
+                "holes": face
+                    .holes
+                    .iter()
+                    .map(|h| h.iter().map(edge3).collect::<Vec<_>>())
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::to_string(&serde_json::json!({
+        "ok": true,
+        "faces": faces,
+        "max_residual": result.max_residual,
+        "grade": "float_decided",
+    }))
+    .map_err(|e| PyRuntimeError::new_err(format!("offset serialization failed: {e}")))
+}
+
 /// Step 3 P0d: direct GLB emission from the realized boundary.
 #[cfg(not(test))]
 #[pyfunction]

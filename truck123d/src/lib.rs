@@ -231,6 +231,8 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_realize_facts, m)?)?;
     #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_offset2d, m)?)?;
+    #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_realize_edges, m)?)?;
     #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_realize_faces, m)?)?;

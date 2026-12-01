@@ -2705,8 +2705,17 @@ def _contour_contains(edges, point):
     samples = _contour_samples(edges)
     if len(samples) < 3:
         return False
-    n = _vnormalize(_vcross(_vsub(samples[1], samples[0]),
-                            _vsub(samples[2], samples[0])))
+    # The ring's Newell normal: consecutive samples repeat each shared
+    # vertex, so the first three points can coincide.
+    nx = ny = nz = 0.0
+    for i, a in enumerate(samples):
+        b = samples[(i + 1) % len(samples)]
+        nx += (a[1] - b[1]) * (a[2] + b[2])
+        ny += (a[2] - b[2]) * (a[0] + b[0])
+        nz += (a[0] - b[0]) * (a[1] + b[1])
+    if nx * nx + ny * ny + nz * nz <= 0.0:
+        return False
+    n = _vnormalize((nx, ny, nz))
     u = _perp_any(n)
     v = _vcross(n, u)
     poly = [(_vdot(p, u), _vdot(p, v)) for p in samples]
@@ -3746,6 +3755,24 @@ def offset(objects, amount, openings=None, kind=None, **kwargs):
         )
     if kwargs:
         refuse(sorted(kwargs)[0])
+    if isinstance(objects, _PrismBoolean) and objects._mode == "subtract":
+        # A face with holes recorded as a region cut: the holes must lie
+        # strictly inside the outer ring and apart from each other.
+        rings = objects._contours
+        holes = rings[1:]
+        if not holes or not all(_contour_encloses(rings[0], h) for h in holes) or not all(
+            _contours_disjoint(a, b) for i, a in enumerate(holes) for b in holes[i + 1:]
+        ):
+            refuse("a region cut whose holes are not nested in its outer ring")
+        if openings:
+            refuse("openings on a planar face")
+        face = Face.__new__(Face)
+        face.label, face.color, face._occ = "", None, None
+        face.edges = list(rings[0])
+        face.wire = Wire(face.edges)
+        face.contours = [list(r) for r in rings]
+        face._normal = objects._normal
+        return _offset_face(face, _num(amount), kind, refuse)
     if isinstance(objects, Face) and not isinstance(objects, _PrismBoolean):
         if openings:
             refuse("openings on a planar face")
@@ -3826,78 +3853,81 @@ def _segments_cross(a, b, c, d, n):
 
 
 def _offset_face(face, amount, kind, refuse):
-    """build123d ``offset(face, amount, kind)`` of a single line loop: every
-    edge moves ``amount`` along its outward normal (positive grows the face).
-    At a corner where the moved edges meet, they are extended to meet; where
-    they separate, the ARC kind inserts the exact arc of radius ``|amount|``
-    about the original vertex and the INTERSECTION kind extends them to meet.
-    An offset that reverses an edge or makes two straight edges cross refuses
-    typed."""
+    """build123d ``offset(face, amount, kind)``: the kernel's planar offset
+    of the face's loops (lines, arcs and circles; the outer loop and its
+    holes). ``kind`` ARC is the Euclidean (round) offset; INTERSECTION
+    extends the moved edges to meet (miter). Positive ``amount`` grows the
+    face. A result of several faces or none refuses typed."""
     kind_name = str(getattr(kind, "name", kind) if kind is not None else "ARC").upper()
-    if kind_name not in ("ARC", "INTERSECTION"):
+    join = {"ARC": "round", "INTERSECTION": "miter"}.get(kind_name)
+    if join is None:
         refuse("the " + kind_name + " join")
     contours = getattr(face, "contours", [face.edges])
     normal = getattr(face, "_normal", None)
-    if len(contours) != 1 or normal is None:
-        refuse("a face with holes or no recorded plane")
-    ring = _oriented_ring(list(contours[0]), normal)
-    if len(ring) < 3 or any(edge.kind != "line" for edge in ring):
-        refuse("a profile edge other than a line")
+    if normal is None:
+        refuse("a face with no recorded plane")
     if amount == 0.0:
         return face
-    n = _vnormalize(tuple(normal))
-    pts = [edge.p0.to_tuple() for edge in ring]
-    m = len(pts)
-    out = []
-    for i in range(m):
-        e = _vnormalize(_vsub(pts[(i + 1) % m], pts[i]))
-        out.append(_vcross(e, n))
-    corners = []
-    for i in range(m):
-        o1, o2 = out[i - 1], out[i]
-        e1 = _vsub(pts[i], pts[i - 1])
-        e2 = _vsub(pts[(i + 1) % m], pts[i])
-        convex = _vdot(_vcross(e1, e2), n) > 0.0
-        separates = (convex and amount > 0.0) or (not convex and amount < 0.0)
-        if separates and kind_name == "ARC" and _vdot(o1, o2) < 1.0 - 1.0e-15:
-            start = _vadd(pts[i], _vscaled(o1, amount))
-            end = _vadd(pts[i], _vscaled(o2, amount))
-            corners.append(("arc", start, end, pts[i]))
-        else:
-            denom = 1.0 + _vdot(o1, o2)
-            if not denom > 1.0e-12:
-                refuse("a profile corner that folds back")
-            q = _vadd(pts[i], _vscaled(_vadd(o1, o2), amount / denom))
-            corners.append(("point", q, q, pts[i]))
-    edges = []
-    straight = []
-    r = abs(amount)
-    for i in range(m):
-        kind_i, start, end, vertex = corners[i]
-        if kind_i == "arc":
-            u = _vscaled(_vsub(start, vertex), 1.0 / r)
-            w = _vscaled(_vsub(end, vertex), 1.0 / r)
-            turn = math.degrees(math.atan2(_vdot(_vcross(u, w), n), _vdot(u, w)))
-            arc_normal = n if turn > 0.0 else _vscaled(n, -1.0)
-            edges.append(Edge.make_arc(vertex, r, arc_normal, u, 0.0, abs(turn)))
-        a = end
-        b = corners[(i + 1) % m][1]
-        original = _vsub(pts[(i + 1) % m], pts[i])
-        if not _vdot(_vsub(b, a), original) > 0.0:
-            refuse("the offset reverses or collapses an edge")
-        edges.append(Edge.make_line(a, b))
-        straight.append((a, b))
-    for i in range(len(straight)):
-        for j in range(i + 2, len(straight)):
-            if i == 0 and j == len(straight) - 1:
-                continue
-            if _segments_cross(*straight[i], *straight[j], n):
-                refuse("the offset boundary crosses itself")
-    result = Face(Wire(edges))
-    result.label, result.color = face.label, face.color
-    result._normal = tuple(normal)
-    return result
 
+    def row(edge):
+        if edge.kind == "line":
+            return {"kind": "line", "a": list(edge.p0.to_tuple()), "b": list(edge.p1.to_tuple())}
+        if edge.kind == "arc":
+            return {
+                "kind": "arc",
+                "center": list(edge.center.to_tuple()),
+                "radius": edge.radius,
+                "normal": list(edge.normal.to_tuple()),
+                "x_dir": list(edge.x_dir.to_tuple()),
+                "start_angle": edge.start_angle,
+                "end_angle": edge.end_angle,
+            }
+        if edge.kind == "circle":
+            return {
+                "kind": "circle",
+                "center": list(edge.center.to_tuple()),
+                "radius": edge.radius,
+                "normal": list(edge.normal.to_tuple()),
+            }
+        refuse("a profile edge other than a line, arc or circle")
+        return None
+
+    loops = [[row(edge) for edge in ring] for ring in contours]
+    n = _vnormalize(tuple(normal))
+    seed = (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0)
+    x_dir = _vnormalize(_vsub(seed, _vscaled(n, _vdot(seed, n))))
+    first = contours[0][0]
+    origin = (first.p0 if first.p0 is not None else first.center).to_tuple()
+    request = {
+        "origin": list(origin),
+        "normal": list(n),
+        "x_dir": list(x_dir),
+        "loops": loops,
+        "distance": amount,
+        "join": join,
+    }
+    try:
+        result = json.loads(_T123D.bd_offset2d(json.dumps(request)))
+    except ValueError as exc:
+        refuse(str(exc))
+    faces = result["faces"]
+    if len(faces) != 1:
+        refuse("an offset giving %d faces" % len(faces))
+
+    def edge_of(r):
+        if r["kind"] == "line":
+            return Edge.make_line(r["a"], r["b"])
+        if r["kind"] == "arc":
+            return Edge.make_arc(
+                r["center"], r["radius"], r["normal"], r["x_dir"], r["start_angle"], r["end_angle"]
+            )
+        return Edge.make_circle(r["center"], r["radius"], r["normal"])
+
+    outer = Wire([edge_of(r) for r in faces[0]["outer"]])
+    holes = [Wire([edge_of(r) for r in h]) for h in faces[0]["holes"]]
+    out = make_face(outer, *holes) if holes else Face(outer)
+    out._normal = tuple(normal)
+    return out
 
 def thicken(to_thicken, amount, normal_override=None, both=False, **kwargs):
     """build123d ``thicken(face, amount)`` of a planar face: the face swept
