@@ -140,7 +140,7 @@ fn slab_union_cylinder_touching_its_top_face_from_inside() {
 }
 
 /// A tray wall resting flush on its base: the wall's bottom lies wholly in
-/// the base's top and shares the base's outer edges (the dfm tray rows).
+/// the base's top and shares the base's outer edges.
 fn tray_base() -> serde_json::Value {
     part(
         json!({ "kind": "box", "length": 80.0, "width": 60.0, "height": 3.0 }),
@@ -188,7 +188,7 @@ fn a_wall_resting_on_its_base_subtracts_nothing() {
 }
 
 /// Three leaves flush along one line: a back plate standing on a base and a
-/// block resting on the base against the plate (the l_bracket gusset corner).
+/// block resting on the base against the plate.
 #[test]
 fn a_block_flush_in_the_corner_of_an_l_unites() {
     let base = part(

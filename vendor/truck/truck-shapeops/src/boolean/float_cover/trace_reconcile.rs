@@ -6251,11 +6251,12 @@ pub(super) fn trace_face_arcs(
                 .map(|plan| (plan, &table.realizations)),
         );
     }
-    // An edge-split spike whose border point is also the end of another arc
-    // of the face is redundant: that arc splits the border there. Kept, it
-    // lies along the arc when the arc leaves the border square to it (a
-    // coplanar footprint edge standing on the face's edge), cuts the arc at
-    // the spike's tip, and leaves a vertex off the partner's single edge.
+    // An edge-split spike lying along another arc of the face that leaves the
+    // spike's border point (a coplanar footprint edge standing square on the
+    // face's edge) is redundant: that arc splits the border there. Kept, it
+    // cuts the arc at the spike's tip and leaves a vertex off the partner's
+    // single edge. Spikes beside an arc in any other direction stay; dropping
+    // them changes downstream welding.
     if !crate::boolean::diag::on("LOOK_KEEP_ARC_END_SPIKES") {
         for arcs in out.values_mut() {
             let is_spike = |arc: &FaceArc| {
@@ -6265,21 +6266,51 @@ pub(super) fn trace_face_arcs(
                         .get(1)
                         .is_some_and(|tip| edge_spike_tips.contains(tip))
             };
-            let ends: Vec<[f64; 2]> = arcs
+            if !arcs.iter().any(|arc| is_spike(arc)) {
+                continue;
+            }
+            // Each other arc's end with the direction it leaves that end.
+            let ends: Vec<([f64; 2], [f64; 2])> = arcs
                 .iter()
-                .filter(|arc| !is_spike(arc))
-                .flat_map(|arc| [arc.points.first().copied(), arc.points.last().copied()])
-                .flatten()
+                .filter(|arc| !is_spike(arc) && arc.points.len() >= 2)
+                .flat_map(|arc| {
+                    let n = arc.points.len();
+                    [
+                        (arc.points[0], arc.points[1]),
+                        (arc.points[n - 1], arc.points[n - 2]),
+                    ]
+                })
+                .map(|(end, next)| {
+                    let (dx, dy) = (next[0] - end[0], next[1] - end[1]);
+                    let l = (dx * dx + dy * dy).sqrt();
+                    (
+                        end,
+                        if l > 0.0 {
+                            [dx / l, dy / l]
+                        } else {
+                            [0.0, 0.0]
+                        },
+                    )
+                })
                 .collect();
             arcs.retain(|arc| {
                 if !is_spike(arc) {
                     return true;
                 }
-                let Some(base) = arc.points.first() else {
+                let (Some(base), Some(tip)) = (arc.points.first(), arc.points.get(1)) else {
                     return true;
                 };
-                let redundant = ends.iter().any(|end| {
-                    (end[0] - base[0]).abs() <= 1.0e-9 && (end[1] - base[1]).abs() <= 1.0e-9
+                let (dx, dy) = (tip[0] - base[0], tip[1] - base[1]);
+                let l = (dx * dx + dy * dy).sqrt();
+                if !(l > 0.0) {
+                    return true;
+                }
+                let along = [dx / l, dy / l];
+                // Only a spike lying along the arc that leaves its point.
+                let redundant = ends.iter().any(|(end, dir)| {
+                    (end[0] - base[0]).abs() <= 1.0e-9
+                        && (end[1] - base[1]).abs() <= 1.0e-9
+                        && along[0] * dir[0] + along[1] * dir[1] >= 1.0 - 1.0e-9
                 });
                 if redundant {
                     super::witness::event("cover", "edge_split_spike_arc_end");
