@@ -31,8 +31,10 @@
 
 use std::collections::BTreeSet;
 
-use super::distance_oracle::{aabb_of_points, DistanceOracle, DistancePiece, PieceGeom};
-use super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, LeafSolid, RationalNet};
+use super::distance_oracle::{
+    aabb_of_points, BallCellDecision, DistanceOracle, DistancePiece, PieceGeom,
+};
+use super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, RationalNet};
 use super::result_table::{
     add, cross, dot, neg, norm, normalize, scale, sub, FaceCarrier, FaceId, ResultTable,
 };
@@ -1108,6 +1110,416 @@ fn solve_3x3(r0: [f64; 3], r1: [f64; 3], r2: [f64; 3], rhs: [f64; 3]) -> Option<
     ])
 }
 
+// ============================================================================
+// M6 (Track D-C): Lazy 3-D Spline Offset Evaluator, Source-Domain Trimming &
+// Deferred Constrained RationalNet Realization with Attachment Re-Verification
+// ============================================================================
+
+/// Intended 3-D normal-offset evaluator `S_t(u, v) = S(u, v) + t * n(u, v)`
+/// over a borrowed [`RationalNet`], computing exact 0/1-jets via M3's
+/// `eval_jet2_uv` and Weingarten derivative equations (zero upfront fitting).
+#[derive(Clone, Copy, Debug)]
+pub struct SplineOffsetEvaluator<'a> {
+    /// Source rational surface `S(u, v)`.
+    pub source: &'a RationalNet,
+    /// Signed normal offset distance `t`.
+    pub offset: f64,
+}
+
+/// Fused 0/1-jet of the intended offset surface `S_t = S + t n`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplineOffsetJet {
+    /// Intended offset point `S_t(u, v)`.
+    pub point: [f64; 3],
+    /// Exact partial derivative `∂S_t/∂u = S_u + t n_u`.
+    pub du: [f64; 3],
+    /// Exact partial derivative `∂S_t/∂v = S_v + t n_v`.
+    pub dv: [f64; 3],
+    /// Unit normal of source (and offset) at `(u, v)`.
+    pub normal: [f64; 3],
+    /// Local offset area ratio `‖∂S_t/∂u × ∂S_t/∂v‖ / ‖S_u × S_v‖`.
+    pub jacobian_ratio: f64,
+}
+
+impl<'a> SplineOffsetEvaluator<'a> {
+    /// Creates a lazy borrowed evaluator for `S + offset * n`.
+    pub const fn new(source: &'a RationalNet, offset: f64) -> Self {
+        Self { source, offset }
+    }
+
+    /// Evaluates `(S_t, ∂S_t/∂u, ∂S_t/∂v, n, J_t)` at `(u, v)` directly from
+    /// `RationalNet::eval_jet2_uv` without materializing an offset net.
+    pub fn eval_jet(&self, uv: [f64; 2]) -> Option<SplineOffsetJet> {
+        let j = self.source.eval_jet2_uv(uv)?;
+        let n_raw = cross(j.du, j.dv);
+        let n_len = norm(n_raw);
+        if !(n_len > 1.0e-12 && n_len.is_finite()) {
+            return None;
+        }
+        let inv_n = 1.0 / n_len;
+        let normal = scale(n_raw, inv_n);
+        // Derivative of unnormalized normal N = S_u x S_v:
+        // N_u = S_uu x S_v + S_u x S_uv;  n_u = (N_u - (n · N_u) n) / |N|.
+        let nu_raw = add(cross(j.duu, j.dv), cross(j.du, j.duv));
+        let nv_raw = add(cross(j.duv, j.dv), cross(j.du, j.dvv));
+        let n_u = scale(sub(nu_raw, scale(normal, dot(normal, nu_raw))), inv_n);
+        let n_v = scale(sub(nv_raw, scale(normal, dot(normal, nv_raw))), inv_n);
+
+        let point = add(j.point, scale(normal, self.offset));
+        let du = add(j.du, scale(n_u, self.offset));
+        let dv = add(j.dv, scale(n_v, self.offset));
+        let off_area = norm(cross(du, dv));
+        let sign = if dot(cross(du, dv), normal) >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        Some(SplineOffsetJet {
+            point,
+            du,
+            dv,
+            normal,
+            jacobian_ratio: sign * off_area * inv_n,
+        })
+    }
+}
+
+/// Surviving rectangular UV sub-cell after M6 source-domain trimming.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurvivingUvCell {
+    /// Parameter range `[u0, u1]`.
+    pub u: [f64; 2],
+    /// Parameter range `[v0, v1]`.
+    pub v: [f64; 2],
+}
+
+/// Source-domain trimming summary for 3-D spline offsets (Theorem 6.4 + Prop 2.4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplineTrimReport {
+    /// Total candidate UV cells tested.
+    pub cells_attempted: usize,
+    /// Candidate UV cells proven strictly closer than `|t|` to competing geometry
+    /// and discarded BEFORE fitting.
+    pub cells_discarded: usize,
+    /// Surviving UV cells requiring realization.
+    pub surviving: Vec<SurvivingUvCell>,
+}
+
+/// Trims an intended 3-D spline offset `S + t n` in its source UV domain BEFORE
+/// fitting, using M5's Theorem 6.4 1-Lipschitz ball-cell exclusion against a
+/// competing [`DistanceOracle`] (`‖S + tn - Q‖² - t² < 0`).
+pub fn trim_3d_spline_offset_cells(
+    eval: &SplineOffsetEvaluator<'_>,
+    competing: &DistanceOracle,
+    grid_n: usize,
+) -> SplineTrimReport {
+    let n = grid_n.max(2);
+    let level = eval.offset.abs();
+    let mut cells_attempted = 0usize;
+    let mut cells_discarded = 0usize;
+    let mut surviving = Vec::new();
+    for iu in 0..n {
+        let u0 = iu as f64 / n as f64;
+        let u1 = (iu + 1) as f64 / n as f64;
+        for iv in 0..n {
+            let v0 = iv as f64 / n as f64;
+            let v1 = (iv + 1) as f64 / n as f64;
+            cells_attempted += 1;
+            super::witness::event("m6", "fit_spans_attempted");
+            let um = 0.5 * (u0 + u1);
+            let vm = 0.5 * (v0 + v1);
+            let Some(center_jet) = eval.eval_jet([um, vm]) else {
+                surviving.push(SurvivingUvCell {
+                    u: [u0, u1],
+                    v: [v0, v1],
+                });
+                super::witness::event("m6", "fit_spans_surviving");
+                continue;
+            };
+            // Conservative cell bounding radius from corners + midpoint derivative bound.
+            let mut rad = 0.0_f64;
+            for &(cu, cv) in &[(u0, v0), (u1, v0), (u1, v1), (u0, v1)] {
+                if let Some(cj) = eval.eval_jet([cu, cv]) {
+                    rad = rad.max(norm(sub(cj.point, center_jet.point)));
+                }
+            }
+            // Add safety factor for curvature between midpoint and corners.
+            let du_half = 0.5 * (u1 - u0);
+            let dv_half = 0.5 * (v1 - v0);
+            let lin_rad = norm(center_jet.du) * du_half + norm(center_jet.dv) * dv_half;
+            let cell_rad = rad.max(lin_rad) * 1.15;
+
+            match competing.classify_ball_against_level_set(center_jet.point, cell_rad, level) {
+                BallCellDecision::CellRejectedCloser { .. } => {
+                    cells_discarded += 1;
+                    super::witness::event("m6", "fit_spans_discarded");
+                }
+                BallCellDecision::CellSeparatedFarther { .. }
+                | BallCellDecision::Ambiguous { .. } => {
+                    surviving.push(SurvivingUvCell {
+                        u: [u0, u1],
+                        v: [v0, v1],
+                    });
+                    super::witness::event("m6", "fit_spans_surviving");
+                }
+            }
+        }
+    }
+    SplineTrimReport {
+        cells_attempted,
+        cells_discarded,
+        surviving,
+    }
+}
+
+/// Realized 3-D spline offset surface with independently audited representation
+/// errors `(e0, e1)` and boundary-attachment verification (§I.1, Track D-C).
+#[derive(Clone, Debug)]
+pub struct SplineOffsetFit {
+    /// Realized bicubic B-spline [`RationalNet`].
+    pub net: RationalNet,
+    /// Measured positional error `e0 = max ‖S̃_t - S_t‖` over verification samples.
+    pub e0_measured: f64,
+    /// Measured unit-normal / tangent error `e1 = max ‖ñ - n‖` over verification samples.
+    pub e1_measured: f64,
+    /// Worst boundary-attachment error along the 4 domain edges (re-verified post-fit).
+    pub boundary_attachment_error: f64,
+    /// Signed focal-homotopy report across `[0, t]` (Theorem 6.1).
+    pub focal_report: FocalHomotopyReport,
+    /// Number of interior grid stations `(nu, nv)` used to achieve `tol`.
+    pub fit_grid: (usize, usize),
+}
+
+/// Deferred constrained bicubic B-spline realization of a 3-D spline offset
+/// `S_t = S + t n` (M6 Track D-C):
+/// 1. Audits Theorem 6.1 signed focal homotopy across `[0, t]` first.
+/// 2. Adaptively fits an interpolating clamped bicubic B-spline [`RationalNet`]
+///    preserving exact boundary corner/edge interpolation.
+/// 3. Independently re-verifies `(e0, e1)` and boundary attachment post-fit
+///    against the intended [`SplineOffsetEvaluator`].
+pub fn fit_spline_offset_net(
+    source: &RationalNet,
+    offset: f64,
+    tol: f64,
+    max_grid: usize,
+) -> Result<SplineOffsetFit, ShellRefusal> {
+    if !tol.is_finite() || tol <= 0.0 {
+        return Err(ShellRefusal::InvalidInput(
+            "fit tolerance must be positive".into(),
+        ));
+    }
+    let focal_report = check_spline_focal_homotopy(source, offset, 9)?;
+    if !focal_report.focal_free {
+        return Err(ShellRefusal::FocalCollapse {
+            face: FaceId(0),
+            min_factor: focal_report
+                .min_factor_1
+                .min(focal_report.min_factor_2)
+                .min(focal_report.min_j_tau),
+        });
+    }
+    let eval = SplineOffsetEvaluator::new(source, offset);
+    let cap = max_grid.clamp(4, 25);
+    let mut n = 4usize;
+
+    loop {
+        let params: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+        let deg = (n - 1).min(3);
+        let knots = clamped_avg_knots(&params, deg);
+        let lu = dense_collocation_lu(&params, &knots, deg).ok_or_else(|| {
+            ShellRefusal::InvalidInput("singular B-spline collocation matrix".into())
+        })?;
+
+        // Sample intended offset points Q[i][j] = S_t(u_i, v_j).
+        let mut q = vec![vec![[0.0_f64; 3]; n]; n];
+        for (i, &u) in params.iter().enumerate() {
+            for (j, &v) in params.iter().enumerate() {
+                let jet = eval.eval_jet([u, v]).ok_or_else(|| {
+                    ShellRefusal::InvalidInput("failed evaluating spline offset jet".into())
+                })?;
+                q[i][j] = jet.point;
+            }
+        }
+        // Factorized tensor-product solve: solve along u then along v.
+        let mut mid = vec![vec![[0.0_f64; 3]; n]; n];
+        for j in 0..n {
+            let col: Vec<[f64; 3]> = (0..n).map(|i| q[i][j]).collect();
+            let solved = lu.solve_vec3(&col);
+            for i in 0..n {
+                mid[i][j] = solved[i];
+            }
+        }
+        let mut ctrl = vec![vec![[0.0_f64; 3]; n]; n];
+        for i in 0..n {
+            ctrl[i] = lu.solve_vec3(&mid[i]);
+        }
+        // Pack in RationalNet's `i + cu * j` order.
+        let mut points = Vec::with_capacity(n * n);
+        for j in 0..n {
+            for row in ctrl.iter().take(n) {
+                points.push(row[j]);
+            }
+        }
+        let net = RationalNet::from_parts(
+            deg,
+            deg,
+            knots.clone(),
+            knots,
+            points,
+            vec![1.0; n * n],
+            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+        .ok_or_else(|| ShellRefusal::InvalidInput("fitted offset RationalNet rejected".into()))?;
+
+        // Independent post-fit verification of (e0, e1) and boundary attachment!
+        let check_n = (2 * n + 1).max(11);
+        let mut e0 = 0.0_f64;
+        let mut e1 = 0.0_f64;
+        let mut boundary_err = 0.0_f64;
+        for iu in 0..=check_n {
+            let u = iu as f64 / check_n as f64;
+            for iv in 0..=check_n {
+                let v = iv as f64 / check_n as f64;
+                let Some(intended) = eval.eval_jet([u, v]) else {
+                    continue;
+                };
+                let Some((p_fit, du_fit, dv_fit)) = net.eval_jet_uv([u, v]) else {
+                    continue;
+                };
+                let pos_err = norm(sub(p_fit, intended.point));
+                e0 = e0.max(pos_err);
+                if iu == 0 || iu == check_n || iv == 0 || iv == check_n {
+                    boundary_err = boundary_err.max(pos_err);
+                }
+                if let Some(n_fit) = normalize(cross(du_fit, dv_fit)) {
+                    let n_err = norm(sub(n_fit, intended.normal));
+                    e1 = e1.max(n_err);
+                }
+            }
+        }
+        let fit = SplineOffsetFit {
+            net,
+            e0_measured: e0,
+            e1_measured: e1,
+            boundary_attachment_error: boundary_err,
+            focal_report,
+            fit_grid: (n, n),
+        };
+        if e0 <= tol || n >= cap {
+            return Ok(fit);
+        }
+        n = (n * 2 - 1).min(cap);
+    }
+}
+
+fn clamped_avg_knots(params: &[f64], deg: usize) -> Vec<f64> {
+    let n = params.len();
+    let mut knots = Vec::with_capacity(n + deg + 1);
+    for _ in 0..=deg {
+        knots.push(params[0]);
+    }
+    for j in 1..(n - deg) {
+        let sum: f64 = params[j..(j + deg)].iter().sum();
+        knots.push(sum / (deg as f64));
+    }
+    for _ in 0..=deg {
+        knots.push(params[n - 1]);
+    }
+    knots
+}
+
+struct DenseLu {
+    n: usize,
+    lu: Vec<f64>,
+    piv: Vec<usize>,
+}
+
+impl DenseLu {
+    fn solve_vec3(&self, rhs: &[[f64; 3]]) -> Vec<[f64; 3]> {
+        let n = self.n;
+        let mut out = vec![[0.0_f64; 3]; n];
+        let mut y = vec![0.0_f64; n];
+        for c in 0..3 {
+            for i in 0..n {
+                let mut acc = rhs[self.piv[i]][c];
+                for k in 0..i {
+                    acc -= self.lu[i * n + k] * y[k];
+                }
+                y[i] = acc;
+            }
+            for i in (0..n).rev() {
+                let mut acc = y[i];
+                for k in (i + 1)..n {
+                    acc -= self.lu[i * n + k] * out[k][c];
+                }
+                out[i][c] = acc / self.lu[i * n + i];
+            }
+        }
+        out
+    }
+}
+
+fn dense_collocation_lu(params: &[f64], knots: &[f64], deg: usize) -> Option<DenseLu> {
+    let n = params.len();
+    let mut a = vec![0.0_f64; n * n];
+    for (row, &t) in params.iter().enumerate() {
+        let tc = t.clamp(knots[deg], knots[n]);
+        let mut span = deg;
+        while span + 1 < n && knots[span + 1] <= tc {
+            span += 1;
+        }
+        let mut nv = vec![0.0_f64; deg + 1];
+        nv[0] = 1.0;
+        let mut left = vec![0.0_f64; deg + 1];
+        let mut right = vec![0.0_f64; deg + 1];
+        for j in 1..=deg {
+            left[j] = tc - knots[span + 1 - j];
+            right[j] = knots[span + j] - tc;
+            let mut saved = 0.0;
+            for r in 0..j {
+                let denom = right[r + 1] + left[j - r];
+                let temp = if denom != 0.0 { nv[r] / denom } else { 0.0 };
+                nv[r] = saved + right[r + 1] * temp;
+                saved = left[j - r] * temp;
+            }
+            nv[j] = saved;
+        }
+        for (r, &v) in nv.iter().enumerate() {
+            a[row * n + (span - deg + r)] = v;
+        }
+    }
+    let mut piv: Vec<usize> = (0..n).collect();
+    for k in 0..n {
+        let mut max_row = k;
+        let mut max_val = a[k * n + k].abs();
+        for i in (k + 1)..n {
+            let v = a[i * n + k].abs();
+            if v > max_val {
+                max_val = v;
+                max_row = i;
+            }
+        }
+        if max_val <= 1.0e-15 {
+            return None;
+        }
+        if max_row != k {
+            piv.swap(k, max_row);
+            for j in 0..n {
+                a.swap(k * n + j, max_row * n + j);
+            }
+        }
+        let diag = a[k * n + k];
+        for i in (k + 1)..n {
+            let mult = a[i * n + k] / diag;
+            a[i * n + k] = mult;
+            for j in (k + 1)..n {
+                a[i * n + j] -= mult * a[k * n + j];
+            }
+        }
+    }
+    Some(DenseLu { n, lu: a, piv })
+}
+
 /// Helper: constructs a closed box [`ResultTable`] of dimensions `(dx, dy, dz)`
 /// centered at the origin, with exact planar `RationalNet` carriers.
 #[cfg(test)]
@@ -1168,7 +1580,7 @@ pub(crate) fn make_box_result_table(dx: f64, dy: f64, dz: f64) -> ResultTable {
 mod tests {
     use super::*;
     use crate::boolean::boolfn::{BoolFn, Expr};
-    use crate::boolean::nary::realize_nary;
+    use crate::boolean::nary::{realize_nary, LeafSolid};
 
     #[test]
     fn theorem_6_1_catches_double_inverted_post_focal_sphere() {
@@ -1367,5 +1779,69 @@ mod tests {
             (vol_tube - 28.0).abs() < 1.0e-9,
             "square tube expected vol 28.0, got {vol_tube}"
         );
+    }
+
+    #[test]
+    fn m6_track_dc_spline_offset_trimming_and_constrained_fit_audit() {
+        // Smooth biquadratic pillow surface z = 0.25 * 4u(1-u) * 4v(1-v) over [0, 4]^2.
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let xs = [0.0, 2.0, 4.0];
+        let ys = [0.0, 2.0, 4.0];
+        let zs = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]];
+        let mut pts = Vec::new();
+        for j in 0..3 {
+            for i in 0..3 {
+                pts.push([xs[i], ys[j], zs[i][j]]);
+            }
+        }
+        let dome = RationalNet::from_parts(
+            2,
+            2,
+            knots.clone(),
+            knots,
+            pts,
+            vec![1.0; 9],
+            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+        .expect("dome net");
+
+        // 1. Source-domain trimming: competing blocker plane z = 0.5 occludes the
+        //    center cells of an outward t = +0.5 offset!
+        let eval = SplineOffsetEvaluator::new(&dome, 0.5);
+        let blocker = DistanceOracle::from_pieces(vec![DistancePiece {
+            face_id: FaceId(99),
+            sub_index: 0,
+            aabb: aabb_of_points(&[[1.0, 1.0, 0.7], [3.0, 1.0, 0.7], [2.0, 3.0, 0.7]]),
+            geom: PieceGeom::Triangle {
+                a: [1.0, 1.0, 0.7],
+                b: [3.0, 1.0, 0.7],
+                c: [2.0, 3.0, 0.7],
+            },
+        }]);
+        let trim = trim_3d_spline_offset_cells(&eval, &blocker, 12);
+        assert_eq!(trim.cells_attempted, 144);
+        assert!(
+            trim.cells_discarded > 0 && trim.surviving.len() < trim.cells_attempted,
+            "blocker must discard occluded source cells before fitting: {trim:?}"
+        );
+
+        // 2. Deferred constrained bicubic RationalNet fit with measured (e0, e1) & boundary check.
+        let fit = fit_spline_offset_net(&dome, 0.25, 1.0e-4, 17).expect("spline offset fit");
+        assert!(fit.focal_report.focal_free);
+        assert!(
+            fit.e0_measured <= 1.0e-4,
+            "expected e0 <= 1e-4, got {}",
+            fit.e0_measured
+        );
+        assert!(
+            fit.boundary_attachment_error <= 1.0e-4,
+            "expected boundary error <= 1e-4, got {}",
+            fit.boundary_attachment_error
+        );
+        assert!(fit.e1_measured <= 1.0e-2);
+
+        // 3. Focal refusal on excessive negative offset past dome curvature radius!
+        let too_deep = fit_spline_offset_net(&dome, -10.0, 1.0e-3, 9);
+        assert!(matches!(too_deep, Err(ShellRefusal::FocalCollapse { .. })));
     }
 }

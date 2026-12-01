@@ -131,7 +131,11 @@ fn dist(a: P2, b: P2) -> f64 {
 }
 fn unit(a: P2) -> P2 {
     let n = norm(a);
-    if n > 0.0 { scale(a, 1.0 / n) } else { a }
+    if n > 0.0 {
+        scale(a, 1.0 / n)
+    } else {
+        a
+    }
 }
 /// The right normal of a direction (outward for a counter-clockwise loop).
 fn right(t: P2) -> P2 {
@@ -697,7 +701,11 @@ fn signed_distance(loops: &[Vec<Seg>], p: P2) -> f64 {
         .flatten()
         .map(|e| e.distance(p))
         .fold(f64::INFINITY, f64::min);
-    if winding(loops, p) != 0 { -d } else { d }
+    if winding(loops, p) != 0 {
+        -d
+    } else {
+        d
+    }
 }
 
 /// The offset of the region bounded by `loops` (outer first, then holes) by
@@ -1121,4 +1129,668 @@ mod tests {
         let rr = r + d;
         assert!(close(total_area(&o), 2.0 * rr * l + PI * rr * rr));
     }
+
+    #[test]
+    fn m6_track_a2_curvature_singularities_prop24_trimming_and_biarc_fit() {
+        // 1. Even-multiplicity curvature singularity: parabola y = 0.5 * x^2 over x in [-1, 1].
+        //    Exact quadratic Bezier: P0=(-1, 0.5), P1=(0, -0.5), P2=(1, 0.5).
+        //    At x = 0 (t = 0.5), curvature kappa = +1.0 (maximum!).
+        //    For d = -1.0, 1 + d*kappa(t) = 1 - (1 + x^2)^(-3/2) >= 0 with an
+        //    EVEN-MULTIPLICITY ZERO at t = 0.5 (touches 0 without crossing!).
+        let parab = Spline2::from_points(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            &[[-1.0, 0.5], [0.0, -0.5], [1.0, 0.5]],
+        )
+        .expect("parabola");
+        let roots_even = isolate_curvature_singularities(&parab, -1.0, 64);
+        assert!(
+            roots_even.iter().any(|&t| (t - 0.5).abs() < 1.0e-4),
+            "must isolate even-multiplicity curvature root at t = 0.5, got {roots_even:?}"
+        );
+
+        // For d = -2.0, 1 + d*kappa < 0 near t = 0.5 -> Theorem 2.1 MUST reject the inverted middle branch!
+        let intervals = surviving_regular_intervals(&parab, -2.0, 64);
+        assert_eq!(
+            intervals.len(),
+            2,
+            "inverted middle branch must be pruned into two outer regular branches: {intervals:?}"
+        );
+        assert!(intervals[0][1] < 0.5 && intervals[1][0] > 0.5);
+
+        // 2. Proposition 2.4 source-domain trimming + bounded-error G1 biarc realization:
+        //    Offset parabola outward (d = +0.3, right normal points -Y for left->right curve -> use -0.3 for +Y).
+        //    Place a competing line segment above the middle of the parabola at y = 0.25
+        //    so Prop 2.4 discards the middle candidate spans BEFORE fitting!
+        let competing = [Seg::Line {
+            a: [-0.4, 0.25],
+            b: [0.4, 0.25],
+        }];
+        let trimmed = offset_spline_to_biarcs(&parab, -0.3, &competing, 1.0e-4, 6);
+        assert!(
+            trimmed.spans_discarded > 0,
+            "Prop 2.4 must discard competing-occluded spans before fitting: {trimmed:?}"
+        );
+
+        // Unobstructed offset of the parabola: biarc realization achieves e0 <= 1e-4!
+        let full = offset_spline_to_biarcs(&parab, 0.3, &[], 1.0e-4, 8);
+        assert!(!full.segments.is_empty());
+        assert!(
+            full.e0_measured <= 1.0e-4,
+            "biarc fit must meet e0 <= 1e-4, got {}",
+            full.e0_measured
+        );
+        assert!(
+            full.e1_measured <= 1.0e-2,
+            "biarc G1 tangent error must be tight, got {}",
+            full.e1_measured
+        );
+    }
+}
+
+// ============================================================================
+// M6 (Track A Phase 2): 2-D Spline Offset Source-Domain Trimming & G1 Biarcs
+// ============================================================================
+
+/// Clamped rational 2-D B-spline curve `C(t) = (X(t), Y(t)) / W(t)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spline2 {
+    /// Polynomial degree `p >= 1`.
+    pub degree: usize,
+    /// Clamped non-decreasing knot vector (`len == ctrl.len() + degree + 1`).
+    pub knots: Vec<f64>,
+    /// Homogeneous control points `[wx, wy, w]`.
+    pub ctrl: Vec<[f64; 3]>,
+}
+
+/// 2-D spline differential jet `(C, C', C'', T, n_right, kappa)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spline2Jet {
+    /// Point `C(t)`.
+    pub point: P2,
+    /// First derivative `C'(t)`.
+    pub d1: P2,
+    /// Second derivative `C''(t)`.
+    pub d2: P2,
+    /// Unit tangent `T(t)`.
+    pub tangent: P2,
+    /// Unit right normal `n(t) = (T_y, -T_x)` (outward for CCW loops).
+    pub right_normal: P2,
+    /// Signed curvature `κ(t) = (C'_x C''_y - C'_y C''_x) / ‖C'‖³` (`dT/ds = -κ n`).
+    pub kappa: f64,
+}
+
+impl Spline2 {
+    /// Constructs a validated non-rational 2-D B-spline curve (`w = 1`).
+    pub fn from_points(degree: usize, knots: Vec<f64>, points: &[P2]) -> Option<Self> {
+        let ctrl = points.iter().map(|p| [p[0], p[1], 1.0]).collect();
+        Self::new(degree, knots, ctrl)
+    }
+
+    /// Constructs a validated rational 2-D B-spline curve.
+    pub fn new(degree: usize, knots: Vec<f64>, ctrl: Vec<[f64; 3]>) -> Option<Self> {
+        if degree == 0 || ctrl.len() < degree + 1 || knots.len() != ctrl.len() + degree + 1 {
+            return None;
+        }
+        Some(Self {
+            degree,
+            knots,
+            ctrl,
+        })
+    }
+
+    /// Parameter domain `[t0, t1]`.
+    pub fn domain(&self) -> [f64; 2] {
+        [self.knots[self.degree], self.knots[self.ctrl.len()]]
+    }
+
+    /// Evaluates exact 0/1/2 derivatives and curvature at parameter `t`.
+    pub fn eval_jet(&self, t: f64) -> Option<Spline2Jet> {
+        let n = self.ctrl.len();
+        let p = self.degree;
+        let (b0, b1, b2) = bspline2_derivs2(&self.knots, p, n, t);
+        let mut h = [0.0_f64; 3];
+        let mut h1 = [0.0_f64; 3];
+        let mut h2 = [0.0_f64; 3];
+        for i in 0..n {
+            let c = self.ctrl[i];
+            for k in 0..3 {
+                h[k] += b0[i] * c[k];
+                h1[k] += b1[i] * c[k];
+                h2[k] += b2[i] * c[k];
+            }
+        }
+        let w = h[2];
+        if !(w.abs() > 1.0e-15 && w.is_finite()) {
+            return None;
+        }
+        let inv = 1.0 / w;
+        let pt = [h[0] * inv, h[1] * inv];
+        let d1 = [(h1[0] - h1[2] * pt[0]) * inv, (h1[1] - h1[2] * pt[1]) * inv];
+        let d2 = [
+            (h2[0] - 2.0 * h1[2] * d1[0] - h2[2] * pt[0]) * inv,
+            (h2[1] - 2.0 * h1[2] * d1[1] - h2[2] * pt[1]) * inv,
+        ];
+        let speed = norm(d1);
+        if !(speed > 1.0e-14 && speed.is_finite()) {
+            return None;
+        }
+        let tangent = scale(d1, 1.0 / speed);
+        let right_normal = right(tangent);
+        let kappa = cross(d1, d2) / (speed * speed * speed);
+        Some(Spline2Jet {
+            point: pt,
+            d1,
+            d2,
+            tangent,
+            right_normal,
+            kappa,
+        })
+    }
+
+    /// Evaluates the intended Euclidean offset point `C(t) + d * n(t)`.
+    pub fn offset_point(&self, t: f64, d: f64) -> Option<P2> {
+        let j = self.eval_jet(t)?;
+        Some(add(j.point, scale(j.right_normal, d)))
+    }
+}
+
+/// Isolates zeros of `f(t) = 1 + d * κ(t)` on `curve.domain()`, handling BOTH
+/// simple sign-changing roots AND even-multiplicity tangent roots (where `f`
+/// touches zero at a local extremum `f' = 0` without changing sign).
+pub fn isolate_curvature_singularities(curve: &Spline2, d: f64, samples: usize) -> Vec<f64> {
+    let [t0, t1] = curve.domain();
+    let n = samples.max(16);
+    let dt = (t1 - t0) / (n as f64);
+    let f = |t: f64| -> Option<f64> { curve.eval_jet(t).map(|j| 1.0 + d * j.kappa) };
+    let df = |t: f64| -> Option<f64> {
+        let h = (1.0e-6 * (t1 - t0)).max(1.0e-9);
+        let ta = (t - h).max(t0);
+        let tb = (t + h).min(t1);
+        if tb <= ta {
+            return None;
+        }
+        Some((f(tb)? - f(ta)?) / (tb - ta))
+    };
+
+    let mut roots: Vec<f64> = Vec::new();
+    let mut push_root = |r: f64| {
+        if !roots
+            .iter()
+            .any(|&prev| (prev - r).abs() <= 1.0e-6 * (t1 - t0))
+        {
+            roots.push(r);
+        }
+    };
+
+    let mut prev_t = t0;
+    let mut prev_f = f(t0);
+    let mut prev_df = df(t0);
+    for i in 1..=n {
+        let cur_t = if i == n { t1 } else { t0 + (i as f64) * dt };
+        let cur_f = f(cur_t);
+        let cur_df = df(cur_t);
+        if let (Some(fa), Some(fb)) = (prev_f, cur_f) {
+            if fa.abs() <= 1.0e-11 {
+                push_root(prev_t);
+            }
+            if fb.abs() <= 1.0e-11 {
+                push_root(cur_t);
+            }
+            if fa * fb < 0.0 {
+                // Simple odd-multiplicity root by bisection.
+                let (mut a, mut b, mut va) = (prev_t, cur_t, fa);
+                for _ in 0..48 {
+                    let m = 0.5 * (a + b);
+                    let Some(vm) = f(m) else { break };
+                    if va * vm <= 0.0 {
+                        b = m;
+                    } else {
+                        a = m;
+                        va = vm;
+                    }
+                }
+                push_root(0.5 * (a + b));
+            } else if let (Some(dfa), Some(dfb)) = (prev_df, cur_df) {
+                // Even-multiplicity tangent root check: f' changes sign inside [prev_t, cur_t]!
+                if dfa * dfb <= 0.0 {
+                    let (mut a, mut b, mut va) = (prev_t, cur_t, dfa);
+                    for _ in 0..40 {
+                        let m = 0.5 * (a + b);
+                        let Some(vm) = df(m) else { break };
+                        if va * vm <= 0.0 {
+                            b = m;
+                        } else {
+                            a = m;
+                            va = vm;
+                        }
+                    }
+                    let tm = 0.5 * (a + b);
+                    if let Some(fm) = f(tm) {
+                        if fm.abs() <= 1.0e-6 {
+                            push_root(tm);
+                        }
+                    }
+                }
+            }
+        }
+        prev_t = cur_t;
+        prev_f = cur_f;
+        prev_df = cur_df;
+    }
+    roots.sort_by(|a, b| a.total_cmp(b));
+    roots
+}
+
+/// Theorem 2.1: Splits `curve.domain()` at all curvature singularities and
+/// discards every inverted branch where `1 + d * κ(t) < 0` (Euclidean offsets).
+pub fn surviving_regular_intervals(curve: &Spline2, d: f64, samples: usize) -> Vec<[f64; 2]> {
+    let [t0, t1] = curve.domain();
+    let mut cuts = vec![t0];
+    for r in isolate_curvature_singularities(curve, d, samples) {
+        if r > t0 + 1.0e-9 && r < t1 - 1.0e-9 {
+            cuts.push(r);
+        }
+    }
+    cuts.push(t1);
+    let mut out = Vec::new();
+    for w in cuts.windows(2) {
+        let mid = 0.5 * (w[0] + w[1]);
+        if let Some(j) = curve.eval_jet(mid) {
+            if 1.0 + d * j.kappa > 1.0e-9 {
+                out.push([w[0], w[1]]);
+            }
+        }
+    }
+    out
+}
+
+/// Realized 2-D spline offset output with recorded `(e0, e1)` error bounds and
+/// source-domain trimming counts (M6 Track A Phase 2).
+#[derive(Clone, Debug)]
+pub struct SplineBiarcOffset {
+    /// Realized exact `Seg::Line` / `Seg::Arc` pieces (`G¹` biarcs).
+    pub segments: Vec<Seg>,
+    /// Measured positional error `e0 = max ‖C̃_d - (C + d n)‖`.
+    pub e0_measured: f64,
+    /// Measured unit-tangent error `e1 = max ‖T̃ - T‖`.
+    pub e1_measured: f64,
+    /// Source-domain candidate spans attempted.
+    pub spans_attempted: usize,
+    /// Spans discarded before fitting via Theorem 2.1 or Proposition 2.4.
+    pub spans_discarded: usize,
+    /// Spans surviving into realized `G¹` biarcs.
+    pub spans_surviving: usize,
+}
+
+/// Offsets a 2-D spline curve using Theorem 2.1 inverted-branch rejection,
+/// Proposition 2.4 source-domain trimming (`D(s, q) = ‖C(s) - Q(q)‖² + 2d n(s)·(C(s) - Q(q)) < 0`)
+/// against `competing`, and adaptive bounded-error `G¹` biarc realization.
+pub fn offset_spline_to_biarcs(
+    curve: &Spline2,
+    d: f64,
+    competing: &[Seg],
+    tol: f64,
+    max_depth: usize,
+) -> SplineBiarcOffset {
+    let regular = surviving_regular_intervals(curve, d, 64);
+    let mut segments = Vec::new();
+    let mut e0 = 0.0_f64;
+    let mut e1 = 0.0_f64;
+    let mut attempted = 0usize;
+    let mut discarded = 0usize;
+    let mut surviving = 0usize;
+
+    // Subdivide each regular interval into initial Prop 2.4 trimming spans,
+    // discard occluded spans BEFORE fitting, and fit surviving spans with G1 biarcs.
+    for [a, b] in regular {
+        let init_n = 8usize;
+        for k in 0..init_n {
+            let s0 = a + (b - a) * (k as f64 / init_n as f64);
+            let s1 = a + (b - a) * ((k + 1) as f64 / init_n as f64);
+            attempted += 1;
+            if span_rejected_by_prop24(curve, d, s0, s1, competing) {
+                discarded += 1;
+                continue;
+            }
+            surviving += 1;
+            fit_biarc_recursive(
+                curve,
+                d,
+                s0,
+                s1,
+                tol,
+                0,
+                max_depth,
+                &mut segments,
+                &mut e0,
+                &mut e1,
+            );
+        }
+    }
+
+    SplineBiarcOffset {
+        segments,
+        e0_measured: e0,
+        e1_measured: e1,
+        spans_attempted: attempted,
+        spans_discarded: discarded,
+        spans_surviving: surviving,
+    }
+}
+
+/// Proposition 2.4: Returns `true` when every sample of `[s0, s1]` satisfies
+/// `D(s, q) = ‖x(s) - Q(q)‖² - d² < 0` against some competing segment `Q`
+/// (with conservative cell-radius margin so partially-surviving spans are kept).
+fn span_rejected_by_prop24(curve: &Spline2, d: f64, s0: f64, s1: f64, competing: &[Seg]) -> bool {
+    if competing.is_empty() {
+        return false;
+    }
+    let (Some(p0), Some(pm), Some(p1)) = (
+        curve.offset_point(s0, d),
+        curve.offset_point(0.5 * (s0 + s1), d),
+        curve.offset_point(s1, d),
+    ) else {
+        return false;
+    };
+    let cell_rad = dist(pm, p0).max(dist(pm, p1)) * 1.15;
+    let d_abs = d.abs();
+    if cell_rad >= d_abs {
+        return false;
+    }
+    // 1-Lipschitz cell exclusion: if dist(pm, Q) + cell_rad < |d|, entire span is occluded!
+    for seg in competing {
+        if dist_point_seg(pm, *seg) + cell_rad < d_abs - 1.0e-9 {
+            return true;
+        }
+    }
+    false
+}
+
+fn dist_point_seg(p: P2, seg: Seg) -> f64 {
+    match seg {
+        Seg::Line { a, b } => {
+            let ab = sub(b, a);
+            let l2 = dot(ab, ab);
+            let t = if l2 > 0.0 {
+                (dot(sub(p, a), ab) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            dist(p, add(a, scale(ab, t)))
+        }
+        Seg::Arc { c, r, a0, sweep } => {
+            let v = sub(p, c);
+            let ang = v[1].atan2(v[0]);
+            let rel = if sweep >= 0.0 {
+                (ang - a0).rem_euclid(TAU)
+            } else {
+                (a0 - ang).rem_euclid(TAU)
+            };
+            if rel <= sweep.abs() {
+                (norm(v) - r).abs()
+            } else {
+                dist(p, seg.start()).min(dist(p, seg.end()))
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fit_biarc_recursive(
+    curve: &Spline2,
+    d: f64,
+    s0: f64,
+    s1: f64,
+    tol: f64,
+    depth: usize,
+    max_depth: usize,
+    out: &mut Vec<Seg>,
+    e0_max: &mut f64,
+    e1_max: &mut f64,
+) {
+    let (Some(j0), Some(j1)) = (curve.eval_jet(s0), curve.eval_jet(s1)) else {
+        return;
+    };
+    let p0 = add(j0.point, scale(j0.right_normal, d));
+    let p1 = add(j1.point, scale(j1.right_normal, d));
+    let t0 = j0.tangent;
+    let t1 = j1.tangent;
+    let biarc = construct_g1_biarc(p0, t0, p1, t1);
+
+    // Measure (e0, e1) at 5 interior sample points along [s0, s1].
+    let mut local_e0 = 0.0_f64;
+    let mut local_e1 = 0.0_f64;
+    for k in 1..=5 {
+        let s = s0 + (s1 - s0) * (k as f64 / 6.0);
+        let Some(jk) = curve.eval_jet(s) else {
+            continue;
+        };
+        let pk = add(jk.point, scale(jk.right_normal, d));
+        let mut best_d = f64::INFINITY;
+        let mut best_t = jk.tangent;
+        for &seg in &biarc {
+            let d_seg = dist_point_seg(pk, seg);
+            if d_seg < best_d {
+                best_d = d_seg;
+                best_t = closest_seg_tangent(pk, seg);
+            }
+        }
+        local_e0 = local_e0.max(best_d);
+        local_e1 = local_e1.max(norm(sub(best_t, jk.tangent)));
+    }
+    if local_e0 <= tol || depth >= max_depth {
+        *e0_max = (*e0_max).max(local_e0);
+        *e1_max = (*e1_max).max(local_e1);
+        out.extend(biarc);
+    } else {
+        let sm = 0.5 * (s0 + s1);
+        fit_biarc_recursive(
+            curve,
+            d,
+            s0,
+            sm,
+            tol,
+            depth + 1,
+            max_depth,
+            out,
+            e0_max,
+            e1_max,
+        );
+        fit_biarc_recursive(
+            curve,
+            d,
+            sm,
+            s1,
+            tol,
+            depth + 1,
+            max_depth,
+            out,
+            e0_max,
+            e1_max,
+        );
+    }
+}
+
+/// Exact equal-chord `G¹` biarc interpolating `(p0, t0)` to `(p1, t1)`
+/// (falls back to single arc or line segment when collinear/circular).
+fn construct_g1_biarc(p0: P2, t0: P2, p1: P2, t1: P2) -> Vec<Seg> {
+    let v = sub(p1, p0);
+    let v_len = norm(v);
+    if v_len <= 1.0e-12 {
+        return Vec::new();
+    }
+    let t_sum = add(t0, t1);
+    let denom = 2.0 * (1.0 - dot(t0, t1));
+    let v_dot_tsum = dot(v, t_sum);
+    let v_sq = v_len * v_len;
+
+    // Nearly straight: emit one exact line segment.
+    if denom.abs() <= 1.0e-12 && cross(v, t0).abs() <= 1.0e-9 * v_len {
+        return vec![Seg::Line { a: p0, b: p1 }];
+    }
+
+    // Equal-chord biarc parameter d_biarc > 0 solving
+    // d^2 * 2(1 - t0·t1) + 2 d (v · (t0 + t1)) - v^2 = 0 (Wait: standard sign:
+    // J = (p0 + d t0 + p1 - d t1) / 2 -> |p0 + d t0 - (p1 - d t1)|^2 = 4 d^2 =>
+    // |v - d(t0 + t1)|^2 = 4 d^2 => v^2 - 2 d v·(t0+t1) + d^2 (2 + 2 t0·t1 - 4) = 0
+    // => (2 - 2 t0·t1) d^2 + 2 (v·(t0+t1)) d - v^2 = 0 !).
+    let d_biarc = if denom.abs() <= 1.0e-12 {
+        if v_dot_tsum.abs() > 1.0e-12 {
+            v_sq / (2.0 * v_dot_tsum)
+        } else {
+            return vec![Seg::Line { a: p0, b: p1 }];
+        }
+    } else {
+        let disc = (v_dot_tsum * v_dot_tsum + denom * v_sq).max(0.0).sqrt();
+        (-v_dot_tsum + disc) / denom
+    };
+    if !d_biarc.is_finite() || d_biarc <= 1.0e-12 {
+        return vec![Seg::Line { a: p0, b: p1 }];
+    }
+    let q0 = add(p0, scale(t0, d_biarc));
+    let q1 = sub(p1, scale(t1, d_biarc));
+    let j = scale(add(q0, q1), 0.5);
+    let mut segs = Vec::with_capacity(2);
+    segs.push(arc_from_endpoints_and_tangent(p0, t0, j));
+    segs.push(arc_from_endpoints_and_tangent(j, unit(sub(q1, q0)), p1));
+    segs
+}
+
+fn arc_from_endpoints_and_tangent(p0: P2, t0: P2, p1: P2) -> Seg {
+    let chord = sub(p1, p0);
+    let len = norm(chord);
+    if len <= 1.0e-12 {
+        return Seg::Line { a: p0, b: p1 };
+    }
+    let c_cross = cross(t0, chord);
+    if c_cross.abs() <= 1.0e-9 * len {
+        return Seg::Line { a: p0, b: p1 };
+    }
+    // Normal pointing toward center: n_left = (-t0_y, t0_x), center = p0 + r_signed * n_left.
+    let n_left = [-t0[1], t0[0]];
+    let r_signed = (len * len) / (2.0 * c_cross);
+    let center = add(p0, scale(n_left, r_signed));
+    let r = r_signed.abs();
+    let a0 = (p0[1] - center[1]).atan2(p0[0] - center[0]);
+    let a1 = (p1[1] - center[1]).atan2(p1[0] - center[0]);
+    let sweep = if r_signed > 0.0 {
+        (a1 - a0).rem_euclid(TAU)
+    } else {
+        -((a0 - a1).rem_euclid(TAU))
+    };
+    Seg::Arc {
+        c: center,
+        r,
+        a0,
+        sweep,
+    }
+}
+
+fn closest_seg_tangent(p: P2, seg: Seg) -> P2 {
+    match seg {
+        Seg::Line { a, b } => unit(sub(b, a)),
+        Seg::Arc { c, sweep, .. } => {
+            let rad = unit(sub(p, c));
+            if sweep >= 0.0 {
+                [-rad[1], rad[0]]
+            } else {
+                [rad[1], -rad[0]]
+            }
+        }
+    }
+}
+
+fn bspline2_derivs2(
+    knots: &[f64],
+    p: usize,
+    count: usize,
+    t: f64,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut val = vec![0.0; count];
+    let mut d1 = vec![0.0; count];
+    let mut d2 = vec![0.0; count];
+    let tc = t.clamp(knots[p], knots[count]);
+    let mut span = p;
+    while span + 1 < count && knots[span + 1] <= tc {
+        span += 1;
+    }
+    let m = p + 1;
+    let mut ndu = vec![vec![0.0_f64; m]; m];
+    ndu[0][0] = 1.0;
+    let mut left = vec![0.0_f64; m];
+    let mut right_k = vec![0.0_f64; m];
+    for j in 1..=p {
+        left[j] = tc - knots[span + 1 - j];
+        right_k[j] = knots[span + j] - tc;
+        let mut saved = 0.0;
+        for r in 0..j {
+            ndu[j][r] = right_k[r + 1] + left[j - r];
+            let temp = if ndu[j][r] != 0.0 {
+                ndu[r][j - 1] / ndu[j][r]
+            } else {
+                0.0
+            };
+            ndu[r][j] = saved + right_k[r + 1] * temp;
+            saved = left[j - r] * temp;
+        }
+        ndu[j][j] = saved;
+    }
+    let max_k = 2.min(p);
+    let mut ders = vec![vec![0.0_f64; m]; 3];
+    for j in 0..=p {
+        ders[0][j] = ndu[j][p];
+    }
+    let mut a = [vec![0.0_f64; m], vec![0.0_f64; m]];
+    for r in 0..=p {
+        let mut s1 = 0usize;
+        let mut s2 = 1usize;
+        a[0][0] = 1.0;
+        for k in 1..=max_k {
+            let mut d = 0.0;
+            let rk = r as isize - k as isize;
+            let pk = (p - k) as isize;
+            if r >= k {
+                let denom = ndu[(pk + 1) as usize][rk as usize];
+                a[s2][0] = if denom != 0.0 { a[s1][0] / denom } else { 0.0 };
+                d = a[s2][0] * ndu[rk as usize][pk as usize];
+            }
+            let j1 = if rk >= -1 { 1usize } else { (-rk) as usize };
+            let j2 = if (r as isize - 1) <= pk { k - 1 } else { p - r };
+            for j in j1..=j2 {
+                let denom = ndu[(pk + 1) as usize][(rk + j as isize) as usize];
+                a[s2][j] = if denom != 0.0 {
+                    (a[s1][j] - a[s1][j - 1]) / denom
+                } else {
+                    0.0
+                };
+                d += a[s2][j] * ndu[(rk + j as isize) as usize][pk as usize];
+            }
+            if (r as isize) <= pk {
+                let denom = ndu[(pk + 1) as usize][r];
+                a[s2][k] = if denom != 0.0 {
+                    -a[s1][k - 1] / denom
+                } else {
+                    0.0
+                };
+                d += a[s2][k] * ndu[r][pk as usize];
+            }
+            ders[k][r] = d;
+            std::mem::swap(&mut s1, &mut s2);
+        }
+    }
+    let mut r_fac = p as f64;
+    for k in 1..=max_k {
+        for j in 0..=p {
+            ders[k][j] *= r_fac;
+        }
+        r_fac *= (p - k) as f64;
+    }
+    for j in 0..=p {
+        let idx = span - p + j;
+        val[idx] = ders[0][j];
+        d1[idx] = ders[1][j];
+        d2[idx] = ders[2][j];
+    }
+    (val, d1, d2)
 }
