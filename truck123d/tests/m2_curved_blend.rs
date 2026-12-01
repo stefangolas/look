@@ -245,12 +245,10 @@ fn generic_path_matches_convex_rim_closed_forms() {
     let (out, rep) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: r })
         .unwrap_or_else(|e| panic!("boss rim: {}", detail(&e)));
     let dv = 2.0 * PI * r * r * (big_r * (1.0 - PI / 4.0) - r * (5.0 / 6.0 - PI / 4.0));
-    // The planar top is a chord polygon of the spring stations; the volume
-    // closes its strips against the blend by quadrature.
     assert_rel(
         out.exact_volume_and_area().0,
         PI * 16.0 * 6.0 - dv,
-        5.0e-5,
+        1.0e-9,
         "boss rim",
     );
     assert!(rep.canal_deviation < 1.0e-6, "{rep:?}");
@@ -676,5 +674,33 @@ fn symmetric_cuts_through_the_fillet_halve_its_volume() {
         );
         let set = realize_tree(&cut).unwrap_or_else(|e| panic!("{label}: {e:?}"));
         assert_rel(solid_set_facts(&set).volume, 0.5 * v_whole, 1.0e-8, label);
+    }
+}
+
+/// A cylinder's volume, and its top rim filleted by the analytic torus path
+/// and by the curved path, match their closed forms: the flat disks are
+/// chord polygons whose strips against the curved faces close exactly.
+#[test]
+fn cylinder_and_rim_fillet_volumes_are_exact() {
+    let t = table_of(&cyl_node(4.0, 6.0, "z", 0.0, 0.0, 0.0));
+    let v_cyl = PI * 16.0 * 6.0;
+    assert_rel(t.exact_volume_and_area().0, v_cyl, 1.0e-12, "cylinder");
+    let h = closed_edge(&t, |e| e.carrier.center()[2] > 2.5);
+    for r in [0.25, 0.5, 1.0] {
+        let dv = 2.0 * PI * r * r * (4.0 * (1.0 - PI / 4.0) - r * (5.0 / 6.0 - PI / 4.0));
+        let rim = rewrite_blend(&t, &[h], BlendKind::Fillet { radius: r }).expect("rim");
+        assert_rel(
+            rim.exact_volume_and_area().0,
+            v_cyl - dv,
+            1.0e-11,
+            "torus rim",
+        );
+        let (out, _) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: r }).expect("curved");
+        assert_rel(
+            out.exact_volume_and_area().0,
+            v_cyl - dv,
+            1.0e-9,
+            "curved rim",
+        );
     }
 }

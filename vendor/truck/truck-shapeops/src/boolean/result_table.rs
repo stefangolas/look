@@ -1130,6 +1130,22 @@ enum EdgeStrip<'a> {
 }
 
 impl<'a> EdgeStrip<'a> {
+    /// Point and derivative with respect to `t`.
+    fn eval_d(&self, t: f64) -> ([f64; 3], [f64; 3]) {
+        match self {
+            Self::Segment(a, b) => (self.eval(t), sub(*b, *a)),
+            Self::NetEdge { net, ua, ub } => {
+                let uv = [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])];
+                match net.eval_jet_uv(uv) {
+                    Some((p, su, sv)) => {
+                        (p, add(scale(su, ub[0] - ua[0]), scale(sv, ub[1] - ua[1])))
+                    }
+                    None => (self.eval(t), [0.0; 3]),
+                }
+            }
+        }
+    }
+
     fn eval(&self, t: f64) -> [f64; 3] {
         match self {
             Self::Segment(a, b) => [
@@ -1147,18 +1163,39 @@ impl<'a> EdgeStrip<'a> {
 
 /// Flux of the ruled strip between `img0(t)` (forward) and `img1(1 - t)` (reversed),
 /// scaled by 3 (matches `total_flux` before `/ 3.0`).
+///
+/// The strip `S(t, s) = p + s d`, `d = q - p`, `q(t) = img1(1 - t)`, oriented
+/// `p -> q` then along `t`. Its flux `S . (S_s x S_t)` is linear in `s`, so the
+/// ruling direction integrates exactly:
+/// `-(p . (p' x d) + p . (d' x d) / 2)`; the edge direction is integrated by
+/// composite Gauss-Legendre.
 fn strip_flux(img0: &EdgeStrip<'_>, img1: &EdgeStrip<'_>) -> f64 {
-    const N: usize = 16;
+    const PIECES: usize = 8;
+    // 8-point Gauss-Legendre on [-1, 1].
+    const GL: [(f64, f64); 8] = [
+        (-0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
+        (-0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
+        (-0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
+        (-0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
+        (0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
+        (0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
+        (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
+        (0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
+    ];
     let mut flux = 0.0;
-    for i in 0..N {
-        let t0 = i as f64 / N as f64;
-        let t1 = (i + 1) as f64 / N as f64;
-        let p0 = img0.eval(t0);
-        let p1 = img0.eval(t1);
-        let q1 = img1.eval(1.0 - t1);
-        let q0 = img1.eval(1.0 - t0);
-        // Strip oriented with p0 -> q0 -> q1 -> p1 (matching outward closure).
-        flux += det3(p0, q0, q1) / 2.0 + det3(p0, q1, p1) / 2.0;
+    for piece in 0..PIECES {
+        let a = piece as f64 / PIECES as f64;
+        let h = 1.0 / PIECES as f64;
+        for (x, w) in GL {
+            let t = a + 0.5 * h * (x + 1.0);
+            let (p, dp) = img0.eval_d(t);
+            let (q, dq_rev) = img1.eval_d(1.0 - t);
+            let dq = scale(dq_rev, -1.0);
+            let d = sub(q, p);
+            let dd = sub(dq, dp);
+            let integrand = -(det3(p, dp, d) + 0.5 * det3(p, dd, d));
+            flux += 0.5 * h * w * integrand;
+        }
     }
     flux
 }
