@@ -131,11 +131,7 @@ fn dist(a: P2, b: P2) -> f64 {
 }
 fn unit(a: P2) -> P2 {
     let n = norm(a);
-    if n > 0.0 {
-        scale(a, 1.0 / n)
-    } else {
-        a
-    }
+    if n > 0.0 { scale(a, 1.0 / n) } else { a }
 }
 /// The right normal of a direction (outward for a counter-clockwise loop).
 fn right(t: P2) -> P2 {
@@ -701,11 +697,7 @@ fn signed_distance(loops: &[Vec<Seg>], p: P2) -> f64 {
         .flatten()
         .map(|e| e.distance(p))
         .fold(f64::INFINITY, f64::min);
-    if winding(loops, p) != 0 {
-        -d
-    } else {
-        d
-    }
+    if winding(loops, p) != 0 { -d } else { d }
 }
 
 /// The offset of the region bounded by `loops` (outer first, then holes) by

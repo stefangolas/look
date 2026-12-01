@@ -114,6 +114,8 @@ impl MarchStepConfig {
 pub const SINGULAR_SIN: f64 = 1.0e-6;
 /// The Newton trials of one corrector call.
 pub const NEWTON_TRIALS: usize = 20;
+/// The Newton trials of one Theorem 4.6 conditioned 3×3 monotone corrector call.
+pub const MONOTONE_NEWTON_TRIALS: usize = NEWTON_TRIALS;
 /// The largest number of accepted steps of one march. With the step capped
 /// at [`H_MAX`] this bounds a march's length at `MAX_STEPS * H_MAX`; 2000
 /// (1 m) stopped real arcs on vehicle-scale bodies (the hypercar underfloor
@@ -202,6 +204,571 @@ impl MarchOutcome {
             steps: 0,
         }
     }
+}
+
+/// Coordinate fixed during Theorem 4.6 conditioned monotone continuation
+/// (and the independent chart coordinate of an [`ArcChart`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MonotoneAxis {
+    /// Primary surface `u` parameter (`q[0]`).
+    U0,
+    /// Primary surface `v` parameter (`q[1]`).
+    V0,
+    /// Partner surface `u` parameter (`q[2]`).
+    U1,
+    /// Partner surface `v` parameter (`q[3]`).
+    V1,
+}
+
+impl MonotoneAxis {
+    /// All four coordinate axes in canonical `[u0, v0, u1, v1]` order.
+    pub const ALL: [Self; 4] = [Self::U0, Self::V0, Self::U1, Self::V1];
+
+    /// Index into `[u0, v0, u1, v1]`.
+    pub const fn index(self) -> usize {
+        match self {
+            Self::U0 => 0,
+            Self::V0 => 1,
+            Self::U1 => 2,
+            Self::V1 => 3,
+        }
+    }
+
+    /// Indices of the three constrained coordinates `y` solved by the 3×3
+    /// Newton system `F_y * dy = -F`.
+    pub const fn constrained_indices(self) -> [usize; 3] {
+        match self {
+            Self::U0 => [1, 2, 3],
+            Self::V0 => [0, 2, 3],
+            Self::U1 => [0, 1, 3],
+            Self::V1 => [0, 1, 2],
+        }
+    }
+
+    /// Stable machine label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::U0 => "u0",
+            Self::V0 => "v0",
+            Self::U1 => "u1",
+            Self::V1 => "v1",
+        }
+    }
+}
+
+/// Result of one Theorem 4.6 conditioned 3×3 monotone coordinate Newton solve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonotoneStepResult {
+    /// Converged 4-D parameters `[u0, v0, u1, v1]` with `q[free_axis]` fixed.
+    pub q: [f64; 4],
+    /// Final model-space gap `||S0(u0, v0) - S1(u1, v1)||`.
+    pub residual: f64,
+    /// Exact implicit derivative `dq/dt` along `free_axis` (`deriv_4d[free_axis] == 1.0`),
+    /// computed as `y' = -F_y^{-1} F_t` from the converged 3×3 factorization.
+    pub deriv_4d: [f64; 4],
+    /// Number of 3×3 Newton linear solves performed.
+    pub iterations: usize,
+}
+
+/// One monotone implicit-function chart along a marched intersection branch
+/// (M8 foundation for procedural `ImplicitArc` evaluation).
+///
+/// On `domain = [t_start, t_end]`, the intersection satisfies `F(q(t)) = 0`
+/// with `q(t)[free_axis] = t` and non-singular complementary 3×3 Jacobian
+/// `F_y`. Both UV pcurves `(q[0], q[1])`, `(q[2], q[3])` and the 3-D point
+/// `S0(q[0], q[1])` are structural projections of the same implicit solution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArcChart {
+    /// Coordinate held fixed as the independent chart parameter `t`.
+    pub free_axis: MonotoneAxis,
+    /// Ordered parameter interval `[t_start, t_end]` along `free_axis`.
+    pub domain: [f64; 2],
+    /// Unwrapped 4-D parameters `[u0, v0, u1, v1]` at `t_start`.
+    pub start_q: [f64; 4],
+    /// Unwrapped 4-D parameters `[u0, v0, u1, v1]` at `t_end`.
+    pub end_q: [f64; 4],
+    /// Implicit derivative `dq/dt` at `t_start` (`start_deriv[free_axis] == 1.0`).
+    pub start_deriv: [f64; 4],
+    /// Implicit derivative `dq/dt` at `t_end` (`end_deriv[free_axis] == 1.0`).
+    pub end_deriv: [f64; 4],
+    /// Largest observed residual on the segment endpoints.
+    pub max_residual: f64,
+}
+
+impl ArcChart {
+    /// Evaluates the procedural implicit chart at `t` inside `self.domain`,
+    /// predicting with cubic Hermite interpolation from `(start_q, start_deriv,
+    /// end_q, end_deriv)` and refining via the conditioned 3×3 Newton corrector.
+    pub fn eval_at<S0, S1>(
+        &self,
+        left: &S0,
+        right: &S1,
+        t: f64,
+        tau_in: f64,
+    ) -> Option<MonotoneStepResult>
+    where
+        S0: ParametricSurface3D,
+        S1: ParametricSurface3D,
+    {
+        let dt = self.domain[1] - self.domain[0];
+        if !(dt.abs() > 1.0e-15) || !t.is_finite() {
+            return None;
+        }
+        let s = (t - self.domain[0]) / dt;
+        if !s.is_finite() || !(-1.0e-6..=1.0 + 1.0e-6).contains(&s) {
+            return None;
+        }
+        let s2 = s * s;
+        let s3 = s2 * s;
+        let h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
+        let h10 = s3 - 2.0 * s2 + s;
+        let h01 = -2.0 * s3 + 3.0 * s2;
+        let h11 = s3 - s2;
+        let mut q_pred = [0.0_f64; 4];
+        for k in 0..4 {
+            q_pred[k] = h00 * self.start_q[k]
+                + h10 * dt * self.start_deriv[k]
+                + h01 * self.end_q[k]
+                + h11 * dt * self.end_deriv[k];
+        }
+        q_pred[self.free_axis.index()] = t;
+        monotone_3x3_corrector_and_deriv(left, right, self.free_axis, q_pred, tau_in)
+    }
+}
+
+/// Column-equilibrated 3×3 LU factorization with partial pivoting, reused for
+/// both Newton correction (`F_y dy = -F`) and exact implicit derivatives
+/// (`F_y y' = -F_t`).
+#[derive(Clone, Copy, Debug)]
+struct Factor3x3 {
+    lu: [[f64; 3]; 3],
+    perm: [usize; 3],
+    col_scale: [f64; 3],
+}
+
+impl Factor3x3 {
+    fn factor(cols: [Vector3; 3]) -> Option<Self> {
+        let col_scale = [
+            cols[0].magnitude(),
+            cols[1].magnitude(),
+            cols[2].magnitude(),
+        ];
+        if !col_scale.iter().all(|s| s.is_finite() && *s > 1.0e-30) {
+            return None;
+        }
+        let mut a = [
+            [
+                cols[0].x / col_scale[0],
+                cols[1].x / col_scale[1],
+                cols[2].x / col_scale[2],
+            ],
+            [
+                cols[0].y / col_scale[0],
+                cols[1].y / col_scale[1],
+                cols[2].y / col_scale[2],
+            ],
+            [
+                cols[0].z / col_scale[0],
+                cols[1].z / col_scale[1],
+                cols[2].z / col_scale[2],
+            ],
+        ];
+        let mut perm = [0usize, 1, 2];
+        for k in 0..3 {
+            let mut piv_row = k;
+            let mut piv_val = a[k][k].abs();
+            for (r, row) in a.iter().enumerate().skip(k + 1) {
+                let v = row[k].abs();
+                if v > piv_val {
+                    piv_val = v;
+                    piv_row = r;
+                }
+            }
+            if !piv_val.is_finite() || piv_val <= 1.0e-14 {
+                return None;
+            }
+            if piv_row != k {
+                a.swap(k, piv_row);
+                perm.swap(k, piv_row);
+            }
+            let diag = a[k][k];
+            for i in (k + 1)..3 {
+                a[i][k] /= diag;
+                let lik = a[i][k];
+                for j in (k + 1)..3 {
+                    a[i][j] -= lik * a[k][j];
+                }
+            }
+        }
+        Some(Self {
+            lu: a,
+            perm,
+            col_scale,
+        })
+    }
+
+    fn solve(&self, rhs: Vector3) -> Option<[f64; 3]> {
+        let b = [rhs.x, rhs.y, rhs.z];
+        let y0 = b[self.perm[0]];
+        let y1 = b[self.perm[1]] - self.lu[1][0] * y0;
+        let y2 = b[self.perm[2]] - self.lu[2][0] * y0 - self.lu[2][1] * y1;
+        let x2 = y2 / self.lu[2][2];
+        let x1 = (y1 - self.lu[1][2] * x2) / self.lu[1][1];
+        let x0 = (y0 - self.lu[0][1] * x1 - self.lu[0][2] * x2) / self.lu[0][0];
+        let out = [
+            x0 / self.col_scale[0],
+            x1 / self.col_scale[1],
+            x2 / self.col_scale[2],
+        ];
+        if out.iter().all(|v| v.is_finite()) {
+            Some(out)
+        } else {
+            None
+        }
+    }
+}
+
+/// Determinant of a 3×3 matrix with columns `[a, b, c]`.
+#[inline]
+fn det3(a: Vector3, b: Vector3, c: Vector3) -> f64 {
+    a.dot(b.cross(c))
+}
+
+/// Computes the exact Theorem 4.6 4-D parameter-space nullspace tangent `T` of
+/// the 3×4 SSI Jacobian `J = [S0_u, S0_v, -S1_u, -S1_v]` via its four signed
+/// 3×3 cofactor determinants `T_i = (-1)^{i+1} det(J_{\hat{i}})`, together with
+/// the best-conditioned [`MonotoneAxis`] maximizing the scale-invariant
+/// normalized 3×3 column volume `|T_i| * ||J_i||`.
+///
+/// Satisfies `J * T = 0` identically and induces the exact 3-D model-space
+/// tangent `T_0 S0_u + T_1 S0_v = (S0_u × S0_v) × (S1_u × S1_v)`.
+pub fn cofactor_tangent_4d(
+    su0: Vector3,
+    sv0: Vector3,
+    su1: Vector3,
+    sv1: Vector3,
+) -> Option<([f64; 4], MonotoneAxis)> {
+    let cols = [su0, sv0, -su1, -sv1];
+    let t = [
+        -det3(cols[1], cols[2], cols[3]),
+        det3(cols[0], cols[2], cols[3]),
+        -det3(cols[0], cols[1], cols[3]),
+        det3(cols[0], cols[1], cols[2]),
+    ];
+    if !t.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let norms = [
+        cols[0].magnitude(),
+        cols[1].magnitude(),
+        cols[2].magnitude(),
+        cols[3].magnitude(),
+    ];
+    if !norms.iter().all(|n| n.is_finite()) {
+        return None;
+    }
+    let mut best_axis = MonotoneAxis::U0;
+    let mut best_score = 0.0_f64;
+    for (axis, (&ti, &ni)) in MonotoneAxis::ALL.iter().zip(t.iter().zip(norms.iter())) {
+        let score = ti.abs() * ni;
+        if score > best_score {
+            best_score = score;
+            best_axis = *axis;
+        }
+    }
+    if !(best_score > 1.0e-30) {
+        return None;
+    }
+    Some((t, best_axis))
+}
+
+/// Assembles the 4-D implicit derivative `dq/dt` from a converged `Factor3x3`
+/// and the free column `F_t = cols[free_axis]` via `y' = -F_y^{-1} F_t`.
+fn implicit_deriv_4d(
+    free_axis: MonotoneAxis,
+    factor: &Factor3x3,
+    free_col: Vector3,
+) -> Option<[f64; 4]> {
+    let y_prime = factor.solve(-free_col)?;
+    let [i0, i1, i2] = free_axis.constrained_indices();
+    let mut deriv = [0.0_f64; 4];
+    deriv[free_axis.index()] = 1.0;
+    deriv[i0] = y_prime[0];
+    deriv[i1] = y_prime[1];
+    deriv[i2] = y_prime[2];
+    Some(deriv)
+}
+
+/// Solves `S0(u0, v0) - S1(u1, v1) = 0` by conditioned 3×3 Newton iteration
+/// with coordinate `free_axis` fixed at `q_pred[free_axis]`, returning the
+/// converged parameters, final model-space gap, exact implicit derivative
+/// `dq/dt = -F_y^{-1} F_t`, and iteration count.
+pub fn monotone_3x3_corrector_and_deriv<S0, S1>(
+    left: &S0,
+    right: &S1,
+    free_axis: MonotoneAxis,
+    q_pred: [f64; 4],
+    tau_in: f64,
+) -> Option<MonotoneStepResult>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    monotone_3x3_solve_inner(left, right, free_axis, q_pred, tau_in, true).map(|(res, _)| res)
+}
+
+fn monotone_3x3_solve_inner<S0, S1>(
+    left: &S0,
+    right: &S1,
+    free_axis: MonotoneAxis,
+    q_pred: [f64; 4],
+    tau_in: f64,
+    compute_deriv: bool,
+) -> Option<(MonotoneStepResult, [Vector3; 4])>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    if !q_pred.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let free_idx = free_axis.index();
+    let [i0, i1, i2] = free_axis.constrained_indices();
+    let mut q = q_pred;
+    let accept_floor = NEWTON_NOISE_RESIDUAL.min(tau_in);
+    let mut best: Option<(f64, [f64; 4], Factor3x3, [Vector3; 4])> = None;
+
+    for iter in 0..MONOTONE_NEWTON_TRIALS {
+        let ders0 = left.ders(1, q[0], q[1]);
+        let (pt0, su0, sv0) = (ders0[0][0], ders0[1][0], ders0[0][1]);
+        let ders1 = right.ders(1, q[2], q[3]);
+        let (pt1, su1, sv1) = (ders1[0][0], ders1[1][0], ders1[0][1]);
+        let f = pt0 - pt1;
+        let res = f.magnitude();
+        if !res.is_finite() {
+            break;
+        }
+        let cols = [su0, sv0, -su1, -sv1];
+        let raw_ders = [su0, sv0, su1, sv1];
+        let Some(factor) = Factor3x3::factor([cols[i0], cols[i1], cols[i2]]) else {
+            break;
+        };
+        if best.is_none_or(|(b_res, _, _, _)| res < b_res) {
+            best = Some((res, q, factor, raw_ders));
+        }
+        let Some(dy) = factor.solve(-f) else {
+            break;
+        };
+        let dy_max = dy[0].abs().max(dy[1].abs()).max(dy[2].abs());
+        q[i0] += dy[0];
+        q[i1] += dy[1];
+        q[i2] += dy[2];
+        if !q.iter().all(|v| v.is_finite()) {
+            break;
+        }
+        // Require parameter-space convergence (matching truck_base::newton::solve):
+        // on shallow-angle crossings (sin theta ~ 1e-4), a residual of 1e-12 can
+        // still hide a ~1e-8 UV error that would break boundary edge-riding.
+        if dy_max <= 1.0e-12 {
+            let final_res = if res <= 1.0e-12 {
+                res
+            } else {
+                distance(left.subs(q[0], q[1]), right.subs(q[2], q[3]))
+            };
+            if final_res.is_finite() && final_res <= accept_floor {
+                let deriv_4d = if compute_deriv {
+                    implicit_deriv_4d(free_axis, &factor, cols[free_idx])?
+                } else {
+                    [0.0; 4]
+                };
+                return Some((
+                    MonotoneStepResult {
+                        q,
+                        residual: final_res,
+                        deriv_4d,
+                        iterations: iter + 1,
+                    },
+                    raw_ders,
+                ));
+            }
+        }
+    }
+
+    let (best_res, best_q, best_factor, best_ders) = best?;
+    if best_res <= accept_floor {
+        let cols = [best_ders[0], best_ders[1], -best_ders[2], -best_ders[3]];
+        let deriv_4d = if compute_deriv {
+            implicit_deriv_4d(free_axis, &best_factor, cols[free_idx])?
+        } else {
+            [0.0; 4]
+        };
+        Some((
+            MonotoneStepResult {
+                q: best_q,
+                residual: best_res,
+                deriv_4d,
+                iterations: MONOTONE_NEWTON_TRIALS,
+            },
+            best_ders,
+        ))
+    } else {
+        None
+    }
+}
+
+/// Attempts one Theorem 4.6 conditioned monotone coordinate step from `(uv0, uv1)`
+/// along `tangent` of model-space length `step`, reusing cached 1st derivatives
+/// from the previous converged step when available. Returns `None` on degenerate
+/// charts, singular/ill-conditioned 3×3 systems, or step-sanity failure so the
+/// caller falls back cleanly to the 4×4 orthogonal-plane corrector.
+#[allow(clippy::too_many_arguments)]
+fn try_monotone_step<S0, S1>(
+    left: &S0,
+    right: &S1,
+    uv0: [f64; 2],
+    uv1: [f64; 2],
+    point: Point3,
+    tangent: Vector3,
+    step: f64,
+    tau_in: f64,
+    cached_ders: Option<[Vector3; 4]>,
+) -> Option<(Vector4, f64, [Vector3; 4])>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let [su0, sv0, su1, sv1] = match cached_ders {
+        Some(ders) => ders,
+        None => {
+            if degenerate_chart_nudge(left, uv0).is_some()
+                || degenerate_chart_nudge(right, uv1).is_some()
+            {
+                return None;
+            }
+            let ders0 = left.ders(1, uv0[0], uv0[1]);
+            let ders1 = right.ders(1, uv1[0], uv1[1]);
+            [ders0[1][0], ders0[0][1], ders1[1][0], ders1[0][1]]
+        }
+    };
+    let (mut t4, free_axis) = cofactor_tangent_4d(su0, sv0, su1, sv1)?;
+    let v3 = su0 * t4[0] + sv0 * t4[1];
+    let v3_mag = v3.magnitude();
+    if !(v3_mag > 1.0e-30) || !v3_mag.is_finite() {
+        return None;
+    }
+    if v3.dot(tangent) < 0.0 {
+        for c in &mut t4 {
+            *c = -*c;
+        }
+    }
+    let alpha = step / v3_mag;
+    let q_pred = [
+        uv0[0] + alpha * t4[0],
+        uv0[1] + alpha * t4[1],
+        uv1[0] + alpha * t4[2],
+        uv1[1] + alpha * t4[3],
+    ];
+    let free_idx = free_axis.index();
+    let q_cur = [uv0[0], uv0[1], uv1[0], uv1[1]];
+    if !q_pred.iter().all(|v| v.is_finite()) || (q_pred[free_idx] - q_cur[free_idx]).abs() <= 0.0 {
+        return None;
+    }
+    crate::boolean::witness::event("m8", "monotone_steps_attempted"); // @witness(m8.monotone_steps_attempted)
+    let (solved, next_ders) =
+        monotone_3x3_solve_inner(left, right, free_axis, q_pred, tau_in, false)?;
+    if !solved.residual.is_finite() || solved.residual > tau_in {
+        return None;
+    }
+    let next_pt = left.subs(solved.q[0], solved.q[1]);
+    let delta_p = next_pt - point;
+    let forward = delta_p.dot(tangent);
+    let chord = delta_p.magnitude();
+    if !forward.is_finite()
+        || !chord.is_finite()
+        || forward <= 0.1 * step
+        || chord > 2.5 * step + tau_in
+    {
+        return None;
+    }
+    crate::boolean::witness::event("m8", "monotone_steps_accepted"); // @witness(m8.monotone_steps_accepted)
+    Some((
+        Vector4::new(solved.q[0], solved.q[1], solved.q[2], solved.q[3]),
+        solved.residual,
+        next_ders,
+    ))
+}
+
+/// Builds a chain of monotone implicit-function [`ArcChart`]s from a completed
+/// [`MarchOutcome`], unwrapping periodic parameter jumps and computing exact
+/// endpoint implicit derivatives `y' = -F_y^{-1} F_t` for each segment.
+pub fn build_arc_charts<S0, S1>(
+    left: &S0,
+    right: &S1,
+    outcome: &MarchOutcome,
+    _tau_in: f64,
+) -> Vec<ArcChart>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let mut charts = Vec::with_capacity(outcome.points.len().saturating_sub(1));
+    for seg in outcome.points.windows(2) {
+        let p0 = seg[0];
+        let p1 = seg[1];
+        let d0 = unwrap_delta(left, p0.uv0, p1.uv0);
+        let d1 = unwrap_delta(right, p0.uv1, p1.uv1);
+        let q0 = [p0.uv0[0], p0.uv0[1], p0.uv1[0], p0.uv1[1]];
+        let q1 = [q0[0] + d0[0], q0[1] + d0[1], q0[2] + d1[0], q0[3] + d1[1]];
+        let q_mid = [
+            0.5 * (q0[0] + q1[0]),
+            0.5 * (q0[1] + q1[1]),
+            0.5 * (q0[2] + q1[2]),
+            0.5 * (q0[3] + q1[3]),
+        ];
+        let dm0 = left.ders(1, q_mid[0], q_mid[1]);
+        let dm1 = right.ders(1, q_mid[2], q_mid[3]);
+        let Some((_, mut free_axis)) =
+            cofactor_tangent_4d(dm0[1][0], dm0[0][1], dm1[1][0], dm1[0][1])
+        else {
+            continue;
+        };
+        if (q1[free_axis.index()] - q0[free_axis.index()]).abs() <= 1.0e-12 {
+            let mut best = None;
+            for axis in MonotoneAxis::ALL {
+                let span = (q1[axis.index()] - q0[axis.index()]).abs();
+                if span > 1.0e-12 && best.is_none_or(|(_, s)| span > s) {
+                    best = Some((axis, span));
+                }
+            }
+            if let Some((axis, _)) = best {
+                free_axis = axis;
+            } else {
+                continue;
+            }
+        }
+        let deriv_at = |q: [f64; 4]| -> Option<[f64; 4]> {
+            let l = left.ders(1, q[0], q[1]);
+            let r = right.ders(1, q[2], q[3]);
+            let cols = [l[1][0], l[0][1], -r[1][0], -r[0][1]];
+            let [i0, i1, i2] = free_axis.constrained_indices();
+            let factor = Factor3x3::factor([cols[i0], cols[i1], cols[i2]])?;
+            implicit_deriv_4d(free_axis, &factor, cols[free_axis.index()])
+        };
+        let (Some(start_deriv), Some(end_deriv)) = (deriv_at(q0), deriv_at(q1)) else {
+            continue;
+        };
+        let idx = free_axis.index();
+        charts.push(ArcChart {
+            free_axis,
+            domain: [q0[idx], q1[idx]],
+            start_q: q0,
+            end_q: q1,
+            start_deriv,
+            end_deriv,
+            max_residual: p0.residual.max(p1.residual),
+        });
+    }
+    charts
 }
 
 /// The model-space distance between two points.
@@ -444,11 +1011,31 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
+    corrector_with_ders(left, right, hint, plane_point, plane_normal).map(|(q, r, _)| (q, r))
+}
+
+/// Same as [`corrector`], additionally returning the last evaluated first
+/// derivatives `[S0_u, S0_v, S1_u, S1_v]` so the next step's Theorem 4.6
+/// 4-D cofactor predictor requires zero extra `ders` evaluations.
+fn corrector_with_ders<S0, S1>(
+    left: &S0,
+    right: &S1,
+    hint: Vector4,
+    plane_point: Point3,
+    plane_normal: Vector3,
+) -> Option<(Vector4, f64, Option<[Vector3; 4]>)>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let last_ders: std::cell::Cell<Option<[Vector3; 4]>> = std::cell::Cell::new(None);
+    let last_ders_ref = &last_ders;
     let function = move |Vector4 { x, y, z, w }| {
         let ders0 = left.ders(1, x, y);
         let (pt0, uder0, vder0) = (ders0[0][0], ders0[1][0], ders0[0][1]);
         let ders1 = right.ders(1, z, w);
         let (pt1, uder1, vder1) = (ders1[0][0], ders1[1][0], ders1[0][1]);
+        last_ders_ref.set(Some([uder0, vder0, uder1, vder1]));
         CalcOutput {
             value: (pt0 - pt1).extend(plane_normal.dot((pt0 + pt1) / 2.0 - plane_point.to_vec())),
             derivation: Matrix4::from_cols(
@@ -480,7 +1067,7 @@ where
     let gap = distance(pt0, pt1);
     let midpoint = pt0 + (pt1 - pt0) * 0.5;
     let plane = plane_normal.dot(midpoint - plane_point).abs();
-    Some((solved, gap.max(plane)))
+    Some((solved, gap.max(plane), last_ders.get()))
 }
 
 /// Bisects one step against a domain predicate and returns the last point that
@@ -683,8 +1270,67 @@ where
     )
 }
 
+/// Continuation strategy used inside [`march_intersection_core`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarchMode {
+    /// Legacy 4×4 orthogonal-plane corrector starting from stale `(uv0, uv1)`.
+    LegacyStale4x4,
+    /// M8 default: Theorem 4.6 4-D cofactor predictor `q_pred` feeding the
+    /// exact 4×4 orthogonal-plane corrector (preserving exact stationing while
+    /// giving an O(h^2) initial guess), with conditioned 3×3 monotone rescue
+    /// before step halving when 4×4 fails.
+    CofactorPredictor4x4,
+    /// Pure Theorem 4.6 conditioned 3×3 monotone coordinate continuation
+    /// (with automatic 4×4 fallback), ready for procedural `ImplicitArc`
+    /// chart construction.
+    Monotone3x3,
+}
+
+/// Computes the Theorem 4.6 O(h^2)-accurate 4-D parameter-space tangent
+/// predictor `q_pred = q_cur + (step / ||v3||) * T` from cached (or freshly
+/// evaluated) first derivatives, avoiding stale-hint Newton starts.
+fn cofactor_predictor_4d(
+    uv0: [f64; 2],
+    uv1: [f64; 2],
+    tangent: Vector3,
+    step: f64,
+    ders: [Vector3; 4],
+) -> Option<Vector4> {
+    let [su0, sv0, su1, sv1] = ders;
+    let (mut t4, _) = cofactor_tangent_4d(su0, sv0, su1, sv1)?;
+    let v3 = su0 * t4[0] + sv0 * t4[1];
+    let v3_mag = v3.magnitude();
+    if !(v3_mag > 1.0e-30) || !v3_mag.is_finite() {
+        return None;
+    }
+    if v3.dot(tangent) < 0.0 {
+        for c in &mut t4 {
+            *c = -*c;
+        }
+    }
+    let alpha = step / v3_mag;
+    let pred = Vector4::new(
+        uv0[0] + alpha * t4[0],
+        uv0[1] + alpha * t4[1],
+        uv1[0] + alpha * t4[2],
+        uv1[1] + alpha * t4[3],
+    );
+    if [pred.x, pred.y, pred.z, pred.w]
+        .iter()
+        .all(|c| c.is_finite())
+    {
+        Some(pred)
+    } else {
+        None
+    }
+}
+
 /// Walks the exact intersection of two surfaces with explicit step-size and
 /// sagitta control ([`MarchStepConfig`]).
+///
+/// Uses Theorem 4.6 4-D cofactor tangent prediction feeding the orthogonal-plane
+/// corrector (with conditioned 3×3 monotone rescue on difficult crossings) by
+/// default; `LOOK_NO_MONOTONE_MARCH=1` reverts to legacy stale-hint 4×4.
 #[allow(clippy::too_many_arguments)]
 pub fn march_intersection_with<S0, S1>(
     left: &S0,
@@ -696,6 +1342,75 @@ pub fn march_intersection_with<S0, S1>(
     met_arc: impl Fn(Point3) -> bool,
     tau_in: f64,
     config: MarchStepConfig,
+) -> MarchOutcome
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let mode = if crate::boolean::diag::on("LOOK_NO_MONOTONE_MARCH") {
+        MarchMode::LegacyStale4x4
+    } else {
+        MarchMode::CofactorPredictor4x4
+    };
+    march_intersection_core(
+        left,
+        right,
+        start,
+        direction,
+        inside_left,
+        inside_right,
+        met_arc,
+        tau_in,
+        config,
+        mode,
+    )
+}
+
+/// Walks the exact intersection using Theorem 4.6 conditioned 3×3 monotone
+/// coordinate continuation directly (with automatic 4×4 fallback), suitable
+/// for building procedural [`ArcChart`] chains.
+#[allow(clippy::too_many_arguments)]
+pub fn march_intersection_monotone<S0, S1>(
+    left: &S0,
+    right: &S1,
+    start: ([f64; 2], [f64; 2]),
+    direction: Vector3,
+    inside_left: impl Fn([f64; 2]) -> bool,
+    inside_right: impl Fn([f64; 2]) -> bool,
+    met_arc: impl Fn(Point3) -> bool,
+    tau_in: f64,
+    config: MarchStepConfig,
+) -> MarchOutcome
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    march_intersection_core(
+        left,
+        right,
+        start,
+        direction,
+        inside_left,
+        inside_right,
+        met_arc,
+        tau_in,
+        config,
+        MarchMode::Monotone3x3,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn march_intersection_core<S0, S1>(
+    left: &S0,
+    right: &S1,
+    start: ([f64; 2], [f64; 2]),
+    direction: Vector3,
+    inside_left: impl Fn([f64; 2]) -> bool,
+    inside_right: impl Fn([f64; 2]) -> bool,
+    met_arc: impl Fn(Point3) -> bool,
+    tau_in: f64,
+    config: MarchStepConfig,
+    mode: MarchMode,
 ) -> MarchOutcome
 where
     S0: ParametricSurface3D,
@@ -744,7 +1459,8 @@ where
     }
     let start_plane = start_point0 + (start_point1 - start_point0) * 0.5;
     let hint = Vector4::new(start_uv0[0], start_uv0[1], start_uv1[0], start_uv1[1]);
-    let Some((solution, start_residual)) = corrector(left, right, hint, start_plane, tangent)
+    let Some((solution, start_residual, start_ders)) =
+        corrector_with_ders(left, right, hint, start_plane, tangent)
     else {
         floor_report(
             left,
@@ -775,6 +1491,7 @@ where
     let mut step = config.h_init;
     let h_max = config.h_max.max(H_MIN);
     let mut left_start_ball = false;
+    let mut cached_ders: Option<[Vector3; 4]> = start_ders;
     let stop;
 
     loop {
@@ -795,9 +1512,77 @@ where
             stop = MarchStop::StepFloor;
             break;
         }
-        let predicted = point + tangent * step;
-        let hint = Vector4::new(uv0[0], uv0[1], uv1[0], uv1[1]);
-        let Some((solution, residual)) = corrector(left, right, hint, predicted, tangent) else {
+        let mut step_ders: Option<[Vector3; 4]> = None;
+        let solved_step = match mode {
+            MarchMode::LegacyStale4x4 => {
+                let predicted = point + tangent * step;
+                let hint = Vector4::new(uv0[0], uv0[1], uv1[0], uv1[1]);
+                corrector(left, right, hint, predicted, tangent)
+            }
+            MarchMode::CofactorPredictor4x4 => {
+                let predicted = point + tangent * step;
+                let stale = Vector4::new(uv0[0], uv0[1], uv1[0], uv1[1]);
+                let pred_hint =
+                    cached_ders.and_then(|d| cofactor_predictor_4d(uv0, uv1, tangent, step, d));
+                let primary = match pred_hint {
+                    Some(q_pred) => {
+                        crate::boolean::witness::event("m8", "cofactor_predictor_used"); // @witness(m8.cofactor_predictor_used)
+                        corrector_with_ders(left, right, q_pred, predicted, tangent)
+                            .filter(|(_, r, _)| r.is_finite() && *r <= tau_in)
+                            .or_else(|| corrector_with_ders(left, right, stale, predicted, tangent))
+                    }
+                    None => corrector_with_ders(left, right, stale, predicted, tangent),
+                };
+                match primary {
+                    Some((sol, res, next_ders)) => {
+                        step_ders = next_ders;
+                        Some((sol, res))
+                    }
+                    None => match try_monotone_step(
+                        left,
+                        right,
+                        uv0,
+                        uv1,
+                        point,
+                        tangent,
+                        step,
+                        tau_in,
+                        cached_ders,
+                    ) {
+                        Some((sol, res, next_ders)) => {
+                            step_ders = Some(next_ders);
+                            Some((sol, res))
+                        }
+                        None => None,
+                    },
+                }
+            }
+            MarchMode::Monotone3x3 => {
+                match try_monotone_step(
+                    left,
+                    right,
+                    uv0,
+                    uv1,
+                    point,
+                    tangent,
+                    step,
+                    tau_in,
+                    cached_ders,
+                ) {
+                    Some((sol, res, next_ders)) => {
+                        step_ders = Some(next_ders);
+                        Some((sol, res))
+                    }
+                    None => {
+                        crate::boolean::witness::event("m8", "monotone_fallbacks"); // @witness(m8.monotone_fallbacks)
+                        let predicted = point + tangent * step;
+                        let hint = Vector4::new(uv0[0], uv0[1], uv1[0], uv1[1]);
+                        corrector(left, right, hint, predicted, tangent)
+                    }
+                }
+            }
+        };
+        let Some((solution, residual)) = solved_step else {
             step *= 0.5;
             continue;
         };
@@ -825,6 +1610,7 @@ where
                 Some(uv0),
             ) {
                 next_uv0 = snapped;
+                step_ders = None;
             }
         }
         if !inside_right(next_uv1) {
@@ -839,6 +1625,7 @@ where
                 Some(uv1),
             ) {
                 next_uv1 = snapped;
+                step_ders = None;
             }
         }
         let next_point = left.subs(next_uv0[0], next_uv0[1]);
@@ -1037,6 +1824,7 @@ where
         uv1 = next_uv1;
         point = next_point;
         tangent = next_tangent;
+        cached_ders = step_ders;
         step = match (config.sag_tol, measured_sag) {
             (Some(sag_tol), Some(sag)) if sag <= 0.25 * sag_tol => (step * 1.8).min(h_max),
             (Some(sag_tol), Some(sag)) if sag <= 0.5 * sag_tol => (step * 1.25).min(h_max),
@@ -1465,5 +2253,358 @@ mod tests {
         assert_eq!(outcome.stop, MarchStop::ClosedLoop);
         assert_on_both(&cyl, &plane, &outcome);
         assert!(outcome.length > 2.0 * PI * radius * 0.95);
+    }
+
+    #[derive(Clone)]
+    struct CountingSurface<S> {
+        inner: S,
+        ders_calls: std::cell::Cell<usize>,
+    }
+
+    impl<S> CountingSurface<S> {
+        fn new(inner: S) -> Self {
+            Self {
+                inner,
+                ders_calls: std::cell::Cell::new(0),
+            }
+        }
+        fn ders_count(&self) -> usize {
+            self.ders_calls.get()
+        }
+    }
+
+    impl<S: ParametricSurface3D> ParametricSurface for CountingSurface<S> {
+        type Point = Point3;
+        type Vector = Vector3;
+
+        fn subs(&self, u: f64, v: f64) -> Point3 {
+            self.inner.subs(u, v)
+        }
+        fn uder(&self, u: f64, v: f64) -> Vector3 {
+            self.inner.uder(u, v)
+        }
+        fn vder(&self, u: f64, v: f64) -> Vector3 {
+            self.inner.vder(u, v)
+        }
+        fn uuder(&self, u: f64, v: f64) -> Vector3 {
+            self.inner.uuder(u, v)
+        }
+        fn uvder(&self, u: f64, v: f64) -> Vector3 {
+            self.inner.uvder(u, v)
+        }
+        fn vvder(&self, u: f64, v: f64) -> Vector3 {
+            self.inner.vvder(u, v)
+        }
+        fn der_mn(&self, m: usize, n: usize, u: f64, v: f64) -> Vector3 {
+            self.inner.der_mn(m, n, u, v)
+        }
+        fn ders(
+            &self,
+            max_order: usize,
+            u: f64,
+            v: f64,
+        ) -> truck_geometry::prelude::SurfaceDers<Vector3> {
+            self.ders_calls.set(self.ders_calls.get() + 1);
+            self.inner.ders(max_order, u, v)
+        }
+        fn parameter_range(
+            &self,
+        ) -> (
+            truck_geometry::prelude::ParameterRange,
+            truck_geometry::prelude::ParameterRange,
+        ) {
+            self.inner.parameter_range()
+        }
+        fn u_period(&self) -> Option<f64> {
+            self.inner.u_period()
+        }
+        fn v_period(&self) -> Option<f64> {
+            self.inner.v_period()
+        }
+    }
+
+    impl<S: ParametricSurface3D> ParametricSurface3D for CountingSurface<S> {
+        fn normal(&self, u: f64, v: f64) -> Vector3 {
+            self.inner.normal(u, v)
+        }
+    }
+
+    #[test]
+    fn m8_cofactor_tangent_and_implicit_deriv_match_finite_difference() {
+        let radius = 0.5_f64;
+        let offset = 0.2_f64;
+        let first = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
+            .expect("first cylinder")
+            .value;
+        let second = cylinder_along_y(offset, radius, -0.4, 0.4);
+        let x = 0.35_f64;
+        let y = (radius * radius - x * x).sqrt();
+        let z = (radius * radius - (x - offset) * (x - offset)).sqrt();
+        let uv0 = [y.atan2(x), z];
+        let pt = first.subs(uv0[0], uv0[1]);
+        let (u1, v1) = second
+            .search_nearest_parameter(pt, None, 50)
+            .expect("project onto second cylinder");
+        let uv1 = [u1, v1];
+
+        let d0 = first.ders(1, uv0[0], uv0[1]);
+        let d1 = second.ders(1, uv1[0], uv1[1]);
+        let (t4, free_axis) =
+            cofactor_tangent_4d(d0[1][0], d0[0][1], d1[1][0], d1[0][1]).expect("cofactor tangent");
+
+        // Exact nullspace identity: J * T = 0.
+        let jt = d0[1][0] * t4[0] + d0[0][1] * t4[1] - d1[1][0] * t4[2] - d1[0][1] * t4[3];
+        assert!(jt.magnitude() < 1.0e-12, "J*T = {jt:?}");
+
+        // Exact 3-D tangent identity: T0 S0_u + T1 S0_v = n0 x n1.
+        let n0 = d0[1][0].cross(d0[0][1]);
+        let n1 = d1[1][0].cross(d1[0][1]);
+        let v3 = d0[1][0] * t4[0] + d0[0][1] * t4[1];
+        assert!((v3 - n0.cross(n1)).magnitude() < 1.0e-12);
+
+        // Implicit derivative y' = -F_y^{-1} F_t matches central finite difference.
+        let q0 = [uv0[0], uv0[1], uv1[0], uv1[1]];
+        let base = monotone_3x3_corrector_and_deriv(&first, &second, free_axis, q0, 1.0e-2)
+            .expect("base 3x3 solve");
+        assert!(base.residual < 1.0e-11);
+        assert!((base.deriv_4d[free_axis.index()] - 1.0).abs() < 1.0e-15);
+
+        let h = 1.0e-5;
+        let mut q_plus = base.q;
+        let mut q_minus = base.q;
+        for k in 0..4 {
+            q_plus[k] += h * base.deriv_4d[k];
+            q_minus[k] -= h * base.deriv_4d[k];
+        }
+        let p_plus = monotone_3x3_corrector_and_deriv(&first, &second, free_axis, q_plus, 1.0e-2)
+            .expect("plus solve");
+        let p_minus = monotone_3x3_corrector_and_deriv(&first, &second, free_axis, q_minus, 1.0e-2)
+            .expect("minus solve");
+        for k in 0..4 {
+            let fd = (p_plus.q[k] - p_minus.q[k]) / (2.0 * h);
+            assert!(
+                (fd - base.deriv_4d[k]).abs() < 1.0e-7,
+                "coord {k}: fd={fd:.9} vs analytic={:.9}",
+                base.deriv_4d[k]
+            );
+        }
+
+        // Scale invariance: scaling column 0 by 1000x selects the same free_axis.
+        let (_, scaled_axis) = cofactor_tangent_4d(d0[1][0] * 1000.0, d0[0][1], d1[1][0], d1[0][1])
+            .expect("scaled cofactor");
+        assert_eq!(scaled_axis, free_axis);
+    }
+
+    #[test]
+    fn m8_monotone_march_matches_4x4_and_builds_procedural_arc_charts() {
+        let radius = 0.5_f64;
+        let offset = 0.2_f64;
+        let first = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
+            .expect("first cylinder")
+            .value;
+        let second = cylinder_along_y(offset, radius, -0.3, 0.3);
+        let x = 0.45_f64;
+        let y = (radius * radius - x * x).sqrt();
+        let z = (radius * radius - (x - offset) * (x - offset)).sqrt();
+        let uv_first = [y.atan2(x), z];
+        let model = first.subs(uv_first[0], uv_first[1]);
+        let (u, v) = second
+            .search_nearest_parameter(model, None, 50)
+            .expect("project start");
+        let uv_second = [u, v];
+        let near_x = x - 1.0e-3;
+        let near_y = (radius * radius - near_x * near_x).sqrt();
+        let near_z = (radius * radius - (near_x - offset) * (near_x - offset)).sqrt();
+        let dir = first.subs(near_y.atan2(near_x), near_z) - model;
+        let first_domain = |uv: [f64; 2]| (0.0..2.0 * PI).contains(&uv[0]);
+        let cfg = MarchStepConfig {
+            h_init: H_INIT,
+            h_max: 0.5,
+            sag_tol: Some(1.0e-3),
+            left_uv_span: [1.0, 1.0],
+            right_uv_span: [2.0 * PI, 2.0],
+        };
+
+        let monotone = march_intersection_monotone(
+            &second,
+            &first,
+            (uv_second, uv_first),
+            dir,
+            unit_domain,
+            first_domain,
+            |_| false,
+            0.1,
+            cfg,
+        );
+        let legacy4 = march_intersection_core(
+            &second,
+            &first,
+            (uv_second, uv_first),
+            dir,
+            unit_domain,
+            first_domain,
+            |_| false,
+            0.1,
+            cfg,
+            MarchMode::LegacyStale4x4,
+        );
+        assert_eq!(monotone.stop, MarchStop::LeftDomain);
+        assert_eq!(legacy4.stop, MarchStop::LeftDomain);
+        assert_on_both(&second, &first, &monotone);
+        assert!(
+            (monotone.length - legacy4.length).abs() < 1.0e-3,
+            "length mismatch: monotone={} vs legacy4={}",
+            monotone.length,
+            legacy4.length
+        );
+
+        // Build procedural ArcCharts and verify O(h^4) Hermite + 3x3 midpoint evaluation.
+        let charts = build_arc_charts(&second, &first, &monotone, 0.1);
+        assert_eq!(charts.len(), monotone.points.len() - 1);
+        for (idx, chart) in charts.iter().enumerate() {
+            let t_mid = 0.5 * (chart.domain[0] + chart.domain[1]);
+            let eval = chart
+                .eval_at(&second, &first, t_mid, 0.1)
+                .unwrap_or_else(|| panic!("chart {idx} midpoint eval failed"));
+            assert!(
+                eval.residual < 1.0e-11,
+                "chart {idx} midpoint residual {:.3e}",
+                eval.residual
+            );
+            assert!(
+                eval.iterations <= 3,
+                "chart {idx} took {} iterations with cubic Hermite predictor",
+                eval.iterations
+            );
+        }
+    }
+
+    #[test]
+    fn m8_monotone_3x3_uses_fewer_surface_evals_than_stale_hint_4x4() {
+        // Closed intersection curve between a sphere and an offset cylinder:
+        // exercises dozens of curved continuation steps with no boundary bisection.
+        let radius = 1.0_f64;
+        let cyl = Cylinder::new(Point3::new(0.4, 0.0, 0.0), 0.5)
+            .expect("offset cylinder")
+            .value;
+        let sphere = Sphere::new(Point3::new(0.0, 0.0, 0.0), radius);
+        // Point on both: x = 0.9, y = 0.0, z = sqrt(1 - 0.81) = sqrt(0.19).
+        let x = 0.9_f64;
+        let z = (radius * radius - x * x).sqrt();
+        let uv_cyl = [0.0, z];
+        let uv_sph = [z.acos(), 0.0];
+        let dir = Vector3::new(0.0, 1.0, 0.0);
+        let cfg = MarchStepConfig {
+            h_init: 0.05,
+            h_max: 0.1,
+            sag_tol: Some(1.0e-3),
+            left_uv_span: [2.0 * PI, 4.0],
+            right_uv_span: [PI, 2.0 * PI],
+        };
+
+        let c_left_p = CountingSurface::new(cyl);
+        let c_right_p = CountingSurface::new(sphere);
+        let out_p = march_intersection_core(
+            &c_left_p,
+            &c_right_p,
+            (uv_cyl, uv_sph),
+            dir,
+            |_| true,
+            |_| true,
+            |_| false,
+            0.05,
+            cfg,
+            MarchMode::CofactorPredictor4x4,
+        );
+        let evals_p = c_left_p.ders_count() + c_right_p.ders_count();
+
+        let c_left_m = CountingSurface::new(cyl);
+        let c_right_m = CountingSurface::new(sphere);
+        let out_m = march_intersection_core(
+            &c_left_m,
+            &c_right_m,
+            (uv_cyl, uv_sph),
+            dir,
+            |_| true,
+            |_| true,
+            |_| false,
+            0.05,
+            cfg,
+            MarchMode::Monotone3x3,
+        );
+        let evals_m = c_left_m.ders_count() + c_right_m.ders_count();
+
+        let c_left_4 = CountingSurface::new(cyl);
+        let c_right_4 = CountingSurface::new(sphere);
+        let out_4 = march_intersection_core(
+            &c_left_4,
+            &c_right_4,
+            (uv_cyl, uv_sph),
+            dir,
+            |_| true,
+            |_| true,
+            |_| false,
+            0.05,
+            cfg,
+            MarchMode::LegacyStale4x4,
+        );
+        let evals_4 = c_left_4.ders_count() + c_right_4.ders_count();
+
+        assert_eq!(out_p.stop, MarchStop::ClosedLoop);
+        assert_eq!(out_m.stop, MarchStop::ClosedLoop);
+        assert_eq!(out_4.stop, MarchStop::ClosedLoop);
+        assert_on_both(&cyl, &sphere, &out_p);
+        assert_on_both(&cyl, &sphere, &out_m);
+        assert!(
+            evals_p < evals_4,
+            "expected cofactor predictor 4x4 to use fewer ders evals than stale-hint 4x4: {evals_p} vs {evals_4}"
+        );
+        assert!(
+            evals_m < evals_4,
+            "expected monotone 3x3 to use fewer ders evals than stale-hint 4x4: {evals_m} vs {evals_4}"
+        );
+    }
+
+    #[test]
+    fn m8_monotone_near_tangent_grazing_cylinders_converge_cleanly() {
+        // Nearly tangent sphere (R = 1.0 at origin) and cylinder (r = 0.98 at x = 0.03):
+        // at the apex (x = 0.675, z = 0) the surface normals meet at ~1.3 degrees
+        // (sin(theta) ~ 0.023), exercising conditioned monotone continuation through
+        // a shallow curved crossing all the way around a closed loop.
+        let r_sph = 1.0_f64;
+        let r_cyl = 0.98_f64;
+        let offset = 0.03_f64;
+        let sphere = Sphere::new(Point3::new(0.0, 0.0, 0.0), r_sph);
+        let cyl = Cylinder::new(Point3::new(offset, 0.0, 0.0), r_cyl)
+            .expect("grazing cylinder")
+            .value;
+        // Exact point on both at x = 0.0:
+        let x = 0.0_f64;
+        let y = (r_cyl * r_cyl - (x - offset) * (x - offset)).sqrt();
+        let z = (r_sph * r_sph - x * x - y * y).sqrt();
+        let uv_cyl = [y.atan2(x - offset), z];
+        let uv_sph = [(z / r_sph).acos(), y.atan2(x)];
+        let dir = Vector3::new(1.0, 0.0, 0.0);
+
+        let outcome = march_intersection_monotone(
+            &cyl,
+            &sphere,
+            (uv_cyl, uv_sph),
+            dir,
+            |_| true,
+            |_| true,
+            |_| false,
+            0.05,
+            MarchStepConfig {
+                h_init: 0.02,
+                h_max: 0.15,
+                sag_tol: Some(1.0e-3),
+                left_uv_span: [2.0 * PI, 4.0],
+                right_uv_span: [PI, 2.0 * PI],
+            },
+        );
+        assert_eq!(outcome.stop, MarchStop::ClosedLoop);
+        assert_on_both(&cyl, &sphere, &outcome);
+        assert!(outcome.length > 2.0);
     }
 }
