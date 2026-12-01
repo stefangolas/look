@@ -33,6 +33,7 @@ use crate::csg::{Placement, Recipe};
 
 mod analytic;
 mod fillet;
+pub mod guided_loft;
 mod lathe;
 mod loft;
 mod member;
