@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use truck_shapeops::boolean::blend_curved::rewrite_curved_closed_edge;
+use truck_shapeops::boolean::blend_curved::rewrite_curved_edge;
 use truck_shapeops::boolean::blend_rewrite::BlendKind;
 use truck_shapeops::boolean::blend_rewrite::rewrite_blend;
 use truck_shapeops::boolean::result_table::{
@@ -179,7 +179,7 @@ fn generic_path_matches_the_boss_root_torus_closed_form() {
             && (e.carrier.center()[2] - 2.0).abs() < 1e-4
     });
     let r = 0.5;
-    let (out, report) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: r })
+    let (out, report) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: r })
         .unwrap_or_else(|e| panic!("fillet: {}", detail(&e)));
     eprintln!("{report:?}");
     let dv = 2.0 * PI * r * r * (2.0 * (1.0 - PI / 4.0) + r * (5.0 / 6.0 - PI / 4.0));
@@ -205,7 +205,7 @@ fn pipe_tee_concave_fillet_constructs_and_is_consistent() {
     let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
     let r = 0.4;
     let (out, report) =
-        rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: r }).expect("tee fillet");
+        rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: r }).expect("tee fillet");
     let (v1, _) = out.exact_volume_and_area();
     eprintln!("tee: {report:?} v0={v0} v1={v1} dv={}", v1 - v0);
     assert!(v1 > v0, "a concave fillet adds material");
@@ -214,8 +214,7 @@ fn pipe_tee_concave_fillet_constructs_and_is_consistent() {
     // The witnesses survive until a support is replaced.
     assert_eq!(out.witnesses().len(), 2);
     // Larger radius adds more material.
-    let (out2, _) =
-        rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.6 }).expect("r=0.6");
+    let (out2, _) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: 0.6 }).expect("r=0.6");
     let (v2, _) = out2.exact_volume_and_area();
     assert!(v2 > v1);
 }
@@ -243,7 +242,7 @@ fn generic_path_matches_convex_rim_closed_forms() {
     let t = table_of(&cyl_node(4.0, 6.0, "z", 0.0, 0.0, 0.0));
     let h = closed_edge(&t, |e| e.carrier.center()[2] > 2.5);
     let (r, big_r) = (1.0, 4.0);
-    let (out, rep) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: r })
+    let (out, rep) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: r })
         .unwrap_or_else(|e| panic!("boss rim: {}", detail(&e)));
     let dv = 2.0 * PI * r * r * (big_r * (1.0 - PI / 4.0) - r * (5.0 / 6.0 - PI / 4.0));
     // The planar top is a chord polygon of the spring stations; the volume
@@ -263,7 +262,7 @@ fn generic_path_matches_convex_rim_closed_forms() {
     ));
     let h = closed_edge(&t, |e| e.carrier.center()[2] > 1.5);
     let (r, big_r) = (0.5, 2.0);
-    let (out, _) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: r })
+    let (out, _) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: r })
         .unwrap_or_else(|e| panic!("hole lip: {}", detail(&e)));
     let dv = 2.0 * PI * r * r * (big_r * (1.0 - PI / 4.0) + r * (5.0 / 6.0 - PI / 4.0));
     assert_rel(
@@ -281,7 +280,7 @@ fn tee_fillet_is_rotation_invariant() {
         let t = table_of(&tee(big, small));
         let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
         let (v0, _) = t.exact_volume_and_area();
-        let (out, _) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
+        let (out, _) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
             .unwrap_or_else(|e| panic!("tee {big}/{small}: {}", detail(&e)));
         out.exact_volume_and_area().0 - v0
     };
@@ -300,7 +299,7 @@ fn pipe_wall_hole_lip_fillet_removes_material() {
     ));
     let (v0, _) = t.exact_volume_and_area();
     let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
-    let (out, rep) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.3 })
+    let (out, rep) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: 0.3 })
         .unwrap_or_else(|e| panic!("lip: {}", detail(&e)));
     let (v1, _) = out.exact_volume_and_area();
     eprintln!("lip: {rep:?} dv={}", v1 - v0);
@@ -314,9 +313,9 @@ fn oversize_tee_fillet_refuses_atomically() {
     let t = table_of(&tee("y", "z"));
     let before = t.clone();
     let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
-    assert!(rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 4.0 }).is_err());
+    assert!(rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: 4.0 }).is_err());
     assert_eq!(t, before);
-    assert!(rewrite_curved_closed_edge(&t, h, BlendKind::Chamfer { distance: 0.2 }).is_err());
+    assert!(rewrite_curved_edge(&t, h, BlendKind::Chamfer { distance: 0.2 }).is_err());
 }
 
 /// Witnesses carry over until a later rewrite replaces their support.
@@ -324,7 +323,7 @@ fn oversize_tee_fillet_refuses_atomically() {
 fn spring_witnesses_follow_the_replacement_lifecycle() {
     let t = table_of(&tee("y", "z"));
     let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
-    let (out, _) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
+    let (out, _) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
         .unwrap_or_else(|e| panic!("tee: {}", detail(&e)));
     assert_eq!(out.witnesses().len(), 2);
     // Fillet the small cylinder's top rim: the small cylinder is replaced.
@@ -348,7 +347,7 @@ fn spring_witnesses_follow_the_replacement_lifecycle() {
 fn filleted_tee_reenters_a_boolean() {
     let t = table_of(&tee("y", "z"));
     let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
-    let (whole, _) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
+    let (whole, _) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
         .unwrap_or_else(|e| panic!("tee: {}", detail(&e)));
     let v_whole = whole.exact_volume_and_area().0;
     let filleted = TreeNode::BlendRewrite {
@@ -475,4 +474,75 @@ stderr: {}",
     );
     let out: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
     assert_eq!(out["ok"], serde_json::json!(true));
+}
+
+/// A half-cylinder boss lying on a plate: the plate/boss edges are straight
+/// plane-cylinder lines ending on the boss's end faces. The fillet is a prism
+/// of the 2-D fillet section, so its volume is exact.
+#[test]
+fn half_cylinder_boss_open_edge_fillet_matches_the_prism_closed_form() {
+    let (big_r, len, h_axis) = (2.0_f64, 6.0_f64, 0.5_f64);
+    let tree = bool_node(
+        ModeValue::Add,
+        box_node(12.0, 10.0, 2.0, 0.0, 0.0, 0.0),
+        cyl_node(big_r, len, "x", 0.0, 0.0, 1.0 + h_axis),
+    );
+    let t = table_of(&tree);
+    let (v0, _) = t.exact_volume_and_area();
+    let h = t
+        .logical_edges()
+        .find(|e| {
+            matches!(e.carrier, EdgeCarrier::Line { .. })
+                && (1.5..3.0).contains(&e.carrier.center()[1])
+                && (e.carrier.center()[2] - 1.0).abs() < 1.0e-6
+        })
+        .expect("plate/boss edge at y > 0")
+        .handle;
+    let r = 0.4_f64;
+    let (out, rep) = rewrite_curved_edge(&t, h, BlendKind::Fillet { radius: r })
+        .unwrap_or_else(|e| panic!("open fillet: {}", detail(&e)));
+    // Section in (y, z - plate top): boss circle centre O = (0, h), contact
+    // E on the plate, ball centre C at height r, springs A0 and P on OC.
+    let o = [0.0, h_axis];
+    let e = [(big_r * big_r - h_axis * h_axis).sqrt(), 0.0];
+    let c = [((big_r + r).powi(2) - (r - h_axis).powi(2)).sqrt(), r];
+    let a0 = [c[0], 0.0];
+    let poly = [e, a0, c, o];
+    let shoelace = 0.5
+        * (0..4)
+            .map(|i| {
+                let (p, q) = (poly[i], poly[(i + 1) % 4]);
+                p[0] * q[1] - q[0] * p[1]
+            })
+            .sum::<f64>();
+    let angle = |u: [f64; 2], v: [f64; 2]| {
+        (u[0] * v[1] - u[1] * v[0])
+            .abs()
+            .atan2(u[0] * v[0] + u[1] * v[1])
+    };
+    let phi = angle([a0[0] - c[0], a0[1] - c[1]], [o[0] - c[0], o[1] - c[1]]);
+    let alpha = angle([e[0] - o[0], e[1] - o[1]], [c[0] - o[0], c[1] - o[1]]);
+    let area = shoelace - 0.5 * r * r * phi - 0.5 * big_r * big_r * alpha;
+    let (v1, _) = out.exact_volume_and_area();
+    eprintln!("open: {rep:?} dv={} expected={}", v1 - v0, len * area);
+    assert_rel(v1 - v0, len * area, 1.0e-4, "prism fillet added volume");
+    // Both plate/boss edges in one call through the dispatcher.
+    let both: Vec<EdgeHandle> = t
+        .logical_edges()
+        .filter(|e| {
+            matches!(e.carrier, EdgeCarrier::Line { .. })
+                && (1.5..3.0).contains(&e.carrier.center()[1].abs())
+                && (e.carrier.center()[2] - 1.0).abs() < 1.0e-6
+        })
+        .map(|e| e.handle)
+        .collect();
+    assert_eq!(both.len(), 2);
+    let out2 = rewrite_blend(&t, &both, BlendKind::Fillet { radius: r })
+        .unwrap_or_else(|e| panic!("both: {}", detail(&e)));
+    assert_rel(
+        out2.exact_volume_and_area().0 - v0,
+        2.0 * len * area,
+        1.0e-4,
+        "two prism fillets",
+    );
 }

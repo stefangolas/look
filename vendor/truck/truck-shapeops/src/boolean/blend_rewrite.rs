@@ -123,9 +123,9 @@ pub fn rewrite_blend(
             ) if dot(*normal, *axis).abs() >= 1.0 - 1.0e-6 => {
                 rim_handles.push(edge.handle);
             }
-            // Any other closed edge between two analytic faces: rolling-ball
-            // fillet over the curved supports.
-            (_, l, r) if edge.periodic && kind.is_fillet() && is_analytic(l) && is_analytic(r) => {
+            // Any other edge between two analytic faces: rolling-ball fillet
+            // over the curved supports (open edges need planar end faces).
+            (_, l, r) if kind.is_fillet() && is_analytic(l) && is_analytic(r) => {
                 curved_handles.push(edge.handle);
             }
             _ => {
@@ -145,10 +145,28 @@ pub fn rewrite_blend(
             current = rewrite_circular_rim(&current, rim_h, kind)?;
         }
     }
-    for h in curved_handles {
-        // Handles stay replayable across revisions; a handle whose face pair
-        // an earlier rewrite replaced refuses at resolution.
-        current = super::blend_curved::rewrite_curved_closed_edge(&current, h, kind)?.0;
+    // Each curved edge is rewritten on the revision the previous one
+    // published. A rewrite can renumber the restrictions of a face pair, so a
+    // later edge is found again by its face pair and recorded midpoint.
+    let targets: Vec<(EdgeHandle, [f64; 3])> = curved_handles
+        .iter()
+        .map(|&h| {
+            let idx = table.resolve_edge(h)?;
+            Ok((h, table.all_edges()[idx].carrier.center()))
+        })
+        .collect::<Result<_, Cause>>()?;
+    for (h, mid) in targets {
+        let found = current
+            .logical_edges()
+            .filter(|e| e.handle.face_a == h.face_a && e.handle.face_b == h.face_b)
+            .min_by(|x, y| {
+                let dx = norm(sub(x.carrier.center(), mid));
+                let dy = norm(sub(y.carrier.center(), mid));
+                dx.total_cmp(&dy)
+            })
+            .map(|e| e.handle)
+            .unwrap_or(h);
+        current = super::blend_curved::rewrite_curved_edge(&current, found, kind)?.0;
     }
     Ok(current)
 }

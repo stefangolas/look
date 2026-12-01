@@ -672,27 +672,26 @@ pub struct CurvedBlendReport {
     pub substations: usize,
 }
 
-/// Rewrites one closed edge between two analytic faces with a rolling-ball
-/// fillet. The edge may meet any pair of planes, cylinders, spheres, cones
-/// and tori; a straight-edge or open-edge request belongs to
-/// [`super::blend_rewrite::rewrite_blend`].
-pub fn rewrite_curved_closed_edge(
+/// Rewrites one edge between two analytic faces with a rolling-ball fillet.
+/// The edge may meet any pair of planes, cylinders, spheres, cones and tori.
+/// A closed edge needs nothing else; an open edge must end on planar faces
+/// perpendicular to it there, which take the end section arc exactly.
+pub fn rewrite_curved_edge(
     table: &ResultTable,
     handle: EdgeHandle,
     kind: BlendKind,
 ) -> Result<(ResultTable, CurvedBlendReport), Cause> {
     let BlendKind::Fillet { radius: r } = kind else {
-        return Err(blend_refusal(
-            "curved closed-edge rewrite authors fillets only",
-        ));
+        return Err(blend_refusal("curved-edge rewrite authors fillets only"));
     };
     if !(r.is_finite() && r > 0.0) {
         return Err(blend_refusal("fillet radius must be finite and positive"));
     }
     let idx = table.resolve_edge(handle)?;
     let edge = &table.all_edges()[idx];
-    if !edge.periodic || edge.chain.len() < 5 || edge.chain.first() != edge.chain.last() {
-        return Err(blend_refusal("curved blend requires a closed edge chain"));
+    let closed = edge.periodic && edge.chain.first() == edge.chain.last();
+    if (closed && edge.chain.len() < 5) || (!closed && edge.chain.len() < 2) {
+        return Err(blend_refusal("curved blend edge chain is too short"));
     }
     let d = match edge.convexity {
         EdgeConvexity::Convex => -r,
@@ -718,16 +717,21 @@ pub fn rewrite_curved_closed_edge(
             == 1
     };
     if !one_group(&a_faces) || !one_group(&b_faces) || !a_faces.is_disjoint(&b_faces) {
-        return Err(blend_refusal(
-            "closed edge does not separate two face groups",
-        ));
+        return Err(blend_refusal("edge does not separate two face groups"));
     }
 
-    let ring: Vec<usize> = edge.chain[..edge.chain.len() - 1].to_vec();
+    let ring: Vec<usize> = if closed {
+        edge.chain[..edge.chain.len() - 1].to_vec()
+    } else {
+        edge.chain.clone()
+    };
     let n = ring.len();
+    // Segments of the run, and the station after `k` along it.
+    let segs = if closed { n } else { n - 1 };
+    let next = |k: usize| (k + 1) % n;
     let probe = verts[ring[0]].point;
     let (Some(&a0), Some(&b0)) = (a_faces.first(), b_faces.first()) else {
-        return Err(blend_refusal("closed edge has no support faces"));
+        return Err(blend_refusal("edge has no support faces"));
     };
     let (group_a, group_b) = (faces[a0].group_id, faces[b0].group_id);
     let fa = Field::from_carrier(&faces[a0].carrier, probe)
@@ -737,11 +741,61 @@ pub fn rewrite_curved_closed_edge(
 
     // Stations at every chain vertex, and independent midpoint stations.
     let pt = |k: usize| verts[ring[k % n]].point;
+    // An open run ends on planar faces normal to it; their normals are the
+    // exact section planes of the end stations.
+    let mut end_faces: Vec<(usize, Vec<usize>)> = Vec::new();
+    if !closed {
+        for e in [0, n - 1] {
+            let v = ring[e];
+            let touching: BTreeSet<usize> = faces
+                .iter()
+                .enumerate()
+                .filter(|(fi, f)| {
+                    !a_faces.contains(fi)
+                        && !b_faces.contains(fi)
+                        && f.outer
+                            .iter()
+                            .chain(f.holes.iter().flatten())
+                            .any(|&x| x == v)
+                })
+                .map(|(fi, _)| fi)
+                .collect();
+            if touching.is_empty() || !one_group(&touching) {
+                return Err(blend_refusal("open edge end does not meet one end face"));
+            }
+            end_faces.push((e, touching.into_iter().collect()));
+        }
+    }
+    let end_normal = |k: usize| -> Option<[f64; 3]> {
+        let (_, fs) = end_faces.iter().find(|(e, _)| *e == k)?;
+        match &faces[fs[0]].carrier {
+            FaceCarrier::Plane { normal, .. } => Some(*normal),
+            _ => None,
+        }
+    };
     let mut stations = Vec::with_capacity(n);
     let mut tangents = Vec::with_capacity(n);
     for k in 0..n {
-        let t = edge_tangent(&fa, &fb, pt(k), sub(pt(k + 1), pt(k + n - 1)))
+        let along = match (closed, k) {
+            (true, _) => sub(pt(k + 1), pt(k + n - 1)),
+            (false, 0) => sub(pt(1), pt(0)),
+            (false, k) if k == n - 1 => sub(pt(k), pt(k - 1)),
+            (false, k) => sub(pt(k + 1), pt(k - 1)),
+        };
+        let mut t = edge_tangent(&fa, &fb, pt(k), along)
             .ok_or_else(|| blend_refusal("degenerate edge station"))?;
+        if !closed && (k == 0 || k == n - 1) {
+            let en = end_normal(k)
+                .ok_or_else(|| blend_refusal("open edge must end on a planar face"))?;
+            if dot(en, t).abs() < 1.0 - 1.0e-9 {
+                return Err(blend_refusal("open edge end face is oblique to the edge"));
+            }
+            t = if dot(en, t) > 0.0 {
+                en
+            } else {
+                scale(en, -1.0)
+            };
+        }
         tangents.push(t);
         stations.push(
             solve_station(&fa, &fb, pt(k), t, d, scale_ref)
@@ -751,12 +805,12 @@ pub fn rewrite_curved_closed_edge(
     // Interior chord points are off both supports; the station plane through
     // each still cuts the spine once, between the two segment stations.
     let inner_stations = |sub_n: usize| -> Result<Vec<Vec<Station>>, Cause> {
-        let mut mids = Vec::with_capacity(n);
-        for k in 0..n {
+        let mut mids = Vec::with_capacity(segs);
+        for k in 0..segs {
             // The section plane turns from one end's normal plane to the
             // other's; a plane normal to the chord would cut the spine behind
             // the end station near each end.
-            let (t0, t1) = (tangents[k], tangents[(k + 1) % n]);
+            let (t0, t1) = (tangents[k], tangents[next(k)]);
             let mut inner = Vec::with_capacity(sub_n - 1);
             let mut prev = stations[k].center;
             for j in 1..sub_n {
@@ -772,7 +826,7 @@ pub fn rewrite_curved_closed_edge(
                 prev = st.center;
                 inner.push(st);
             }
-            if dot(sub(stations[(k + 1) % n].center, prev), t1) <= 0.0 {
+            if dot(sub(stations[next(k)].center, prev), t1) <= 0.0 {
                 return Err(blend_refusal("spine sections out of order"));
             }
             mids.push(inner);
@@ -788,8 +842,8 @@ pub fn rewrite_curved_closed_edge(
     };
 
     // Continuity of the centre run: one branch, no jumps.
-    for k in 0..n {
-        let step = norm(sub(stations[(k + 1) % n].center, stations[k].center));
+    for k in 0..segs {
+        let step = norm(sub(stations[next(k)].center, stations[k].center));
         let edge_step = norm(sub(pt(k + 1), pt(k)));
         if step > 4.0 * edge_step + 2.0 * r {
             return Err(blend_refusal("rolling-ball centres jump between stations"));
@@ -798,9 +852,14 @@ pub fn rewrite_curved_closed_edge(
 
     // Sector regularity from the discrete spine curvature.
     for k in 0..n {
-        let c0 = stations[(k + n - 1) % n].center;
+        let (k0, k2) = if closed {
+            ((k + n - 1) % n, next(k))
+        } else {
+            (k.saturating_sub(1), (k + 1).min(n - 1))
+        };
+        let c0 = stations[k0].center;
         let c1 = stations[k].center;
-        let c2 = stations[(k + 1) % n].center;
+        let c2 = stations[k2].center;
         let (a, b) = (sub(c1, c0), sub(c2, c1));
         let cr = norm(cross(a, b));
         let denom = norm(a) * norm(b) * norm(add(a, b));
@@ -839,6 +898,100 @@ pub fn rewrite_curved_closed_edge(
         to_b.insert(ring[k], sb[k]);
     }
 
+    // Face consumption at open ends: the end face and a support share a run
+    // of boundary vertices leaving the edge's end vertex. The spring lands on
+    // that run; vertices before it lie in the band the blend consumes and
+    // leave both loops.
+    let mut consumed: BTreeSet<usize> = BTreeSet::new();
+    for (e, fs) in &end_faces {
+        let k = *e;
+        let v_end = ring[k];
+        let Some(&ef) = fs.iter().find(|&&fi| faces[fi].outer.contains(&v_end)) else {
+            return Err(blend_refusal(
+                "end vertex is not on an end face's outer loop",
+            ));
+        };
+        let lp = &faces[ef].outer;
+        let m = lp.len();
+        let Some(at) = lp.iter().position(|&x| x == v_end) else {
+            return Err(blend_refusal(
+                "end vertex is not on an end face's outer loop",
+            ));
+        };
+        let shares = |set: &BTreeSet<usize>, x: usize, y: usize| {
+            set.iter().any(|&fi| {
+                std::iter::once(&faces[fi].outer)
+                    .chain(faces[fi].holes.iter())
+                    .any(|o| {
+                        let len = o.len();
+                        (0..len).any(|i| {
+                            let (p0, p1) = (o[i], o[(i + 1) % len]);
+                            (p0 == x && p1 == y) || (p0 == y && p1 == x)
+                        })
+                    })
+            })
+        };
+        for (set, spring) in [
+            (&a_faces, stations[k].spring_a),
+            (&b_faces, stations[k].spring_b),
+        ] {
+            // Direction along the end loop that runs beside this support.
+            let step: isize = if shares(set, v_end, lp[(at + 1) % m]) {
+                1
+            } else if shares(set, v_end, lp[(at + m - 1) % m]) {
+                -1
+            } else {
+                return Err(blend_refusal("end face does not border the support"));
+            };
+            let idx_at =
+                |j: usize| lp[((at as isize + step * j as isize).rem_euclid(m as isize)) as usize];
+            let mut run = vec![v_end];
+            for j in 1..m {
+                let w = idx_at(j);
+                if !shares(set, run[run.len() - 1], w) {
+                    break;
+                }
+                run.push(w);
+            }
+            // The run segment the spring lies on.
+            let mut best = (f64::INFINITY, 0usize);
+            for i in 0..run.len().saturating_sub(1) {
+                let (p0, p1) = (verts[run[i]].point, verts[run[i + 1]].point);
+                let seg = sub(p1, p0);
+                let len2 = dot(seg, seg);
+                if len2 <= 0.0 {
+                    continue;
+                }
+                let t = (dot(sub(spring, p0), seg) / len2).clamp(0.0, 1.0);
+                let dist = norm(sub(add(p0, scale(seg, t)), spring));
+                if dist < best.0 {
+                    best = (dist, i);
+                }
+            }
+            let reach = norm(sub(spring, verts[v_end].point));
+            if !best.0.is_finite() || best.0 > 0.5 * reach.max(1.0e-12) {
+                // The spring leaves the shared run: it does not land on this
+                // end face's boundary beside the support (a growing face).
+                continue;
+            }
+            for &w in &run[1..=best.1] {
+                let owners = set
+                    .iter()
+                    .filter(|&&fi| {
+                        faces[fi].outer.contains(&w)
+                            || faces[fi].holes.iter().any(|h| h.contains(&w))
+                    })
+                    .count();
+                if owners > 1 {
+                    return Err(blend_refusal(
+                        "fillet consumes a support patch corner at an edge end",
+                    ));
+                }
+                consumed.insert(w);
+            }
+        }
+    }
+
     // Every face touching the edge must be one of its two supports.
     let ring_set: BTreeSet<usize> = ring.iter().copied().collect();
     for (fi, f) in faces.iter().enumerate() {
@@ -847,7 +1000,15 @@ pub fn rewrite_curved_closed_edge(
             .iter()
             .chain(f.holes.iter().flatten())
             .any(|v| ring_set.contains(v));
-        if touches && !a_faces.contains(&fi) && !b_faces.contains(&fi) {
+        let is_end = end_faces.iter().any(|(e, fs)| {
+            fs.contains(&fi)
+                && f.outer
+                    .iter()
+                    .chain(f.holes.iter().flatten())
+                    .filter(|v| ring_set.contains(v))
+                    .all(|&v| v == ring[*e])
+        });
+        if touches && !a_faces.contains(&fi) && !b_faces.contains(&fi) && !is_end {
             return Err(blend_refusal("a third face meets the blended edge"));
         }
     }
@@ -860,16 +1021,19 @@ pub fn rewrite_curved_closed_edge(
         for &fi in set {
             let f = &faces[fi];
             removed.insert(fi);
-            let outer: Vec<usize> = f
-                .outer
+            let kept: Vec<usize> = (0..f.outer.len())
+                .filter(|&k| !consumed.contains(&f.outer[k]))
+                .collect();
+            let outer: Vec<usize> = kept
                 .iter()
-                .map(|v| map.get(v).copied().unwrap_or(*v))
+                .map(|&k| map.get(&f.outer[k]).copied().unwrap_or(f.outer[k]))
                 .collect();
             let holes: Vec<Vec<usize>> = f
                 .holes
                 .iter()
                 .map(|h| {
                     h.iter()
+                        .filter(|v| !consumed.contains(v))
                         .map(|v| map.get(v).copied().unwrap_or(*v))
                         .collect()
                 })
@@ -877,7 +1041,7 @@ pub fn rewrite_curved_closed_edge(
             let carrier = match net_of(&f.carrier) {
                 Some(net) if net.loop_uv().len() == f.outer.len() && f.holes.is_empty() => {
                     let mut uv = Vec::with_capacity(outer.len());
-                    for (k, &v) in outer.iter().enumerate() {
+                    for (&k, &v) in kept.iter().zip(outer.iter()) {
                         if v == f.outer[k] {
                             uv.push(net.loop_uv()[k]);
                         } else {
@@ -914,10 +1078,11 @@ pub fn rewrite_curved_closed_edge(
     let blend_gid = hash_authored_face(table.revision(), b"canal_grp", idx as u64);
     let target = CANAL_TARGET * scale_ref.max(1.0);
     let mut sub_n = SUBSTATIONS;
+    let mut end_meridian: HashMap<usize, Vec<usize>> = HashMap::new();
     loop {
         let per_patch = (SECTIONS_PER_PATCH / sub_n).clamp(1, STATIONS_PER_PATCH);
-        let chunks = n.div_ceil(per_patch).max(4).min(n);
-        let bounds: Vec<usize> = (0..=chunks).map(|c| c * n / chunks).collect();
+        let chunks = segs.div_ceil(per_patch).max(4.min(segs)).min(segs);
+        let bounds: Vec<usize> = (0..=chunks).map(|c| c * segs / chunks).collect();
         let mut meridians: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut meridian_params: HashMap<usize, Vec<f64>> = HashMap::new();
         for &bk in &bounds {
@@ -1018,12 +1183,55 @@ pub fn rewrite_curved_closed_edge(
             });
         }
         if deviation <= target || sub_n >= MAX_SUBSTATIONS {
+            for k in [0, n - 1] {
+                if let Some(ids) = meridians.get(&k) {
+                    end_meridian.insert(k, ids.clone());
+                }
+            }
             report.canal_deviation = deviation;
             report.substations = sub_n;
             new_faces.extend(blend_faces);
             break;
         }
         sub_n *= 2;
+    }
+
+    // An end face takes the end section arc in place of the edge's end
+    // vertex, traversed against the blend patch that shares it.
+    for (e, fs) in &end_faces {
+        let k = *e;
+        let lat = end_meridian
+            .get(&k)
+            .ok_or_else(|| blend_refusal("end section has no meridian"))?;
+        let mut arc: Vec<usize> = Vec::with_capacity(lat.len() + 2);
+        arc.push(sa[k]);
+        arc.extend(lat.iter().copied());
+        arc.push(sb[k]);
+        if k == 0 {
+            arc.reverse();
+        }
+        let v = ring[k];
+        let splice = |lp: &[usize]| -> Vec<usize> {
+            lp.iter()
+                .filter(|x| !consumed.contains(x))
+                .flat_map(|&x| if x == v { arc.clone() } else { vec![x] })
+                .collect()
+        };
+        for &fi in fs {
+            let f = &faces[fi];
+            if !matches!(f.carrier, FaceCarrier::Plane { .. }) {
+                return Err(blend_refusal("open edge must end on a planar face"));
+            }
+            removed.insert(fi);
+            new_faces.push(FacePatchSpec {
+                id: f.id,
+                group_id: f.group_id,
+                carrier: f.carrier.clone(),
+                outer: splice(&f.outer),
+                holes: f.holes.iter().map(|h| splice(h)).collect(),
+                provenance: f.provenance,
+            });
+        }
     }
 
     let next = table.replace_faces(pool, &removed, new_faces)?;
@@ -1039,7 +1247,7 @@ pub fn rewrite_curved_closed_edge(
             faces: (lo, hi),
             restriction: ContactRestriction::Curve {
                 points: springs,
-                closed: true,
+                closed,
             },
             relation: TangentRelation::Tangent,
             sidedness: Sidedness::Touching,
