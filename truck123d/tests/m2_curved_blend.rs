@@ -1,0 +1,373 @@
+//! M2 acceptance: rolling-ball blends along edges between curved faces.
+
+use std::f64::consts::PI;
+
+use truck_shapeops::boolean::blend_curved::rewrite_curved_closed_edge;
+use truck_shapeops::boolean::blend_rewrite::BlendKind;
+use truck_shapeops::boolean::blend_rewrite::rewrite_blend;
+use truck_shapeops::boolean::result_table::{
+    EdgeCarrier, EdgeHandle, FaceCarrier, ResultEdge, ResultTable,
+};
+use truck123d::realize::{realize_tree, solid_set_facts};
+use truck123d::{
+    BlendHandleRow, BlendRewriteNode, BooleanNode, ModeValue, PartSpec, SolidSpec, TreeNode,
+};
+
+fn placed_part(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
+    TreeNode::Part {
+        part: PartSpec {
+            solid,
+            x,
+            y,
+            z,
+            rz: 0.0,
+            rotation: None,
+            mirror: None,
+            scale: None,
+            label: None,
+            color: None,
+        },
+    }
+}
+
+fn cyl_node(r: f64, h: f64, axis: &str, x: f64, y: f64, z: f64) -> TreeNode {
+    placed_part(
+        SolidSpec::Cylinder {
+            radius: r,
+            height: h,
+            axis: axis.to_string(),
+        },
+        x,
+        y,
+        z,
+    )
+}
+
+fn sphere_node(r: f64) -> TreeNode {
+    placed_part(SolidSpec::Sphere { radius: r }, 0.0, 0.0, 0.0)
+}
+
+fn bool_node(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
+    TreeNode::Boolean {
+        boolean: BooleanNode {
+            mode,
+            a: Box::new(a),
+            b: Box::new(b),
+        },
+        placement: None,
+    }
+}
+
+fn dump(label: &str, t: &ResultTable) {
+    eprintln!("== {label}: {} faces", t.faces().len());
+    for (i, f) in t.faces().iter().enumerate() {
+        let net = match &f.carrier {
+            FaceCarrier::Cylinder { net, .. }
+            | FaceCarrier::Sphere { net, .. }
+            | FaceCarrier::Cone { net, .. }
+            | FaceCarrier::Torus { net, .. } => net.as_ref().map(|n| n.loop_uv().len()),
+            FaceCarrier::Rational { net } => Some(net.loop_uv().len()),
+            _ => None,
+        };
+        eprintln!(
+            "  face {i} {} grp={:?} outer={} holes={} net_loop={net:?}",
+            f.carrier.geom_type_name(),
+            f.group_id.0 % 1000,
+            f.outer.len(),
+            f.holes.len()
+        );
+    }
+    for e in t.logical_edges() {
+        let kind = match &e.carrier {
+            EdgeCarrier::Line { .. } => "line".to_string(),
+            EdgeCarrier::Circle { radius, .. } => format!("circle r={radius:.4}"),
+            EdgeCarrier::Polyline { points } => format!("poly n={}", points.len()),
+        };
+        eprintln!(
+            "  edge {kind} periodic={} conv={:?} chain={} faces=({}, {}) segfaces={:?}",
+            e.periodic,
+            e.convexity,
+            e.chain.len(),
+            t.faces()[e.face_left].carrier.geom_type_name(),
+            t.faces()[e.face_right].carrier.geom_type_name(),
+            e.segment_faces
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn probe_curved_edge_tables() {
+    let boss = bool_node(
+        ModeValue::Add,
+        sphere_node(5.0),
+        cyl_node(2.0, 8.0, "z", 0.0, 0.0, 4.0),
+    );
+    let set = realize_tree(&boss).expect("sphere + boss");
+    let t = set.members()[0].realized().result_table().expect("table");
+    dump("sphere+boss", t);
+    eprintln!("vol {:?}", t.exact_volume_and_area());
+
+    let tee = bool_node(
+        ModeValue::Add,
+        cyl_node(3.0, 12.0, "y", 0.0, 0.0, 0.0),
+        cyl_node(1.5, 6.0, "z", 0.0, 0.0, 3.0),
+    );
+    let set = realize_tree(&tee).expect("tee");
+    let t = set.members()[0].realized().result_table().expect("table");
+    dump("tee", t);
+    eprintln!("vol {:?}", t.exact_volume_and_area());
+}
+
+fn detail(c: &truck_epistemics::realize::Cause) -> String {
+    match c {
+        truck_epistemics::realize::Cause::Local { evidence, .. } => {
+            format!("{:?}", evidence.residual)
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+fn box_node(l: f64, w: f64, h: f64, x: f64, y: f64, z: f64) -> TreeNode {
+    placed_part(
+        SolidSpec::Box {
+            length: l,
+            width: w,
+            height: h,
+        },
+        x,
+        y,
+        z,
+    )
+}
+
+fn table_of(tree: &TreeNode) -> ResultTable {
+    let set = realize_tree(tree).expect("realizes");
+    set.members()[0]
+        .realized()
+        .result_table()
+        .expect("table")
+        .clone()
+}
+
+fn closed_edge(t: &ResultTable, pick: impl Fn(&ResultEdge) -> bool) -> EdgeHandle {
+    t.logical_edges()
+        .find(|e| e.periodic && pick(e))
+        .expect("closed edge")
+        .handle
+}
+
+/// The generic curved path reproduces the Step 3 closed-form torus fillet at
+/// a boss root (plane-cylinder) where the analytic rim path is exact.
+#[test]
+fn generic_path_matches_the_boss_root_torus_closed_form() {
+    let tree = bool_node(
+        ModeValue::Add,
+        box_node(12.0, 12.0, 4.0, 0.0, 0.0, 0.0),
+        cyl_node(2.0, 6.0, "z", 0.0, 0.0, 3.0),
+    );
+    let t = table_of(&tree);
+    let v_boss = 12.0 * 12.0 * 4.0 + PI * 4.0 * 4.0;
+    let h = closed_edge(&t, |e| {
+        matches!(e.carrier, EdgeCarrier::Circle { .. })
+            && (e.carrier.center()[2] - 2.0).abs() < 1e-4
+    });
+    let r = 0.5;
+    let (out, report) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: r })
+        .unwrap_or_else(|e| panic!("fillet: {}", detail(&e)));
+    eprintln!("{report:?}");
+    let dv = 2.0 * PI * r * r * (2.0 * (1.0 - PI / 4.0) + r * (5.0 / 6.0 - PI / 4.0));
+    let (v, _) = out.exact_volume_and_area();
+    let rel = (v - (v_boss + dv)).abs() / (v_boss + dv);
+    eprintln!("boss root: v={v} expected={} rel={rel:e}", v_boss + dv);
+    assert!(rel < 1.0e-4, "rel {rel:e}");
+    assert!(report.canal_deviation < 1.0e-6);
+    assert_eq!(out.witnesses().len(), 2);
+}
+
+#[test]
+fn pipe_tee_concave_fillet_constructs_and_is_consistent() {
+    let tee = |axis_big: &str, axis_small: &str| {
+        bool_node(
+            ModeValue::Add,
+            cyl_node(3.0, 12.0, axis_big, 0.0, 0.0, 0.0),
+            cyl_node(1.5, 6.0, axis_small, 0.0, 0.0, 3.0),
+        )
+    };
+    let t = table_of(&tee("y", "z"));
+    let (v0, _) = t.exact_volume_and_area();
+    let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
+    let r = 0.4;
+    let (out, report) =
+        rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: r }).expect("tee fillet");
+    let (v1, _) = out.exact_volume_and_area();
+    eprintln!("tee: {report:?} v0={v0} v1={v1} dv={}", v1 - v0);
+    assert!(v1 > v0, "a concave fillet adds material");
+    assert!(report.station_residual < 1.0e-9);
+    assert!(report.canal_deviation < 1.0e-6, "{report:?}");
+    // The witnesses survive until a support is replaced.
+    assert_eq!(out.witnesses().len(), 2);
+    // Larger radius adds more material.
+    let (out2, _) =
+        rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.6 }).expect("r=0.6");
+    let (v2, _) = out2.exact_volume_and_area();
+    assert!(v2 > v1);
+}
+
+fn tee(axis_big: &str, axis_small: &str) -> TreeNode {
+    bool_node(
+        ModeValue::Add,
+        cyl_node(3.0, 12.0, axis_big, 0.0, 0.0, 0.0),
+        cyl_node(1.5, 6.0, axis_small, 0.0, 0.0, 3.0),
+    )
+}
+
+fn assert_rel(actual: f64, expected: f64, tol: f64, label: &str) {
+    let rel = (actual - expected).abs() / expected.abs().max(1.0);
+    assert!(
+        rel <= tol,
+        "{label}: actual={actual} expected={expected} rel={rel:e}"
+    );
+}
+
+/// Convex rims through the generic path agree with the Step 3 torus closed
+/// forms (boss top rim and hole lip).
+#[test]
+fn generic_path_matches_convex_rim_closed_forms() {
+    let t = table_of(&cyl_node(4.0, 6.0, "z", 0.0, 0.0, 0.0));
+    let h = closed_edge(&t, |e| e.carrier.center()[2] > 2.5);
+    let (r, big_r) = (1.0, 4.0);
+    let (out, rep) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: r })
+        .unwrap_or_else(|e| panic!("boss rim: {}", detail(&e)));
+    let dv = 2.0 * PI * r * r * (big_r * (1.0 - PI / 4.0) - r * (5.0 / 6.0 - PI / 4.0));
+    // The planar top is a chord polygon of the spring stations; the volume
+    // closes its strips against the blend by quadrature.
+    assert_rel(
+        out.exact_volume_and_area().0,
+        PI * 16.0 * 6.0 - dv,
+        5.0e-5,
+        "boss rim",
+    );
+    assert!(rep.canal_deviation < 1.0e-6, "{rep:?}");
+
+    let t = table_of(&bool_node(
+        ModeValue::Subtract,
+        box_node(10.0, 10.0, 4.0, 0.0, 0.0, 0.0),
+        cyl_node(2.0, 6.0, "z", 0.0, 0.0, 0.0),
+    ));
+    let h = closed_edge(&t, |e| e.carrier.center()[2] > 1.5);
+    let (r, big_r) = (0.5, 2.0);
+    let (out, _) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: r })
+        .unwrap_or_else(|e| panic!("hole lip: {}", detail(&e)));
+    let dv = 2.0 * PI * r * r * (big_r * (1.0 - PI / 4.0) + r * (5.0 / 6.0 - PI / 4.0));
+    assert_rel(
+        out.exact_volume_and_area().0,
+        400.0 - PI * 16.0 - dv,
+        1.0e-5,
+        "hole lip",
+    );
+}
+
+/// Rotating the tee does not change the fillet.
+#[test]
+fn tee_fillet_is_rotation_invariant() {
+    let dv = |big: &str, small: &str| {
+        let t = table_of(&tee(big, small));
+        let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
+        let (v0, _) = t.exact_volume_and_area();
+        let (out, _) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
+            .unwrap_or_else(|e| panic!("tee {big}/{small}: {}", detail(&e)));
+        out.exact_volume_and_area().0 - v0
+    };
+    let a = dv("y", "z");
+    let b = dv("x", "z");
+    assert!((a - b).abs() <= 1.0e-4 * a.abs(), "dv {a} vs {b}");
+}
+
+/// A hole through a pipe wall: the convex lip fillets and removes material.
+#[test]
+fn pipe_wall_hole_lip_fillet_removes_material() {
+    let t = table_of(&bool_node(
+        ModeValue::Subtract,
+        cyl_node(3.0, 12.0, "y", 0.0, 0.0, 0.0),
+        cyl_node(1.0, 4.0, "z", 0.0, 0.0, 3.0),
+    ));
+    let (v0, _) = t.exact_volume_and_area();
+    let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
+    let (out, rep) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.3 })
+        .unwrap_or_else(|e| panic!("lip: {}", detail(&e)));
+    let (v1, _) = out.exact_volume_and_area();
+    eprintln!("lip: {rep:?} dv={}", v1 - v0);
+    assert!(v1 < v0);
+    assert!(rep.canal_deviation < 1.0e-6, "{rep:?}");
+}
+
+/// An oversize radius refuses typed and leaves the input revision as it was.
+#[test]
+fn oversize_tee_fillet_refuses_atomically() {
+    let t = table_of(&tee("y", "z"));
+    let before = t.clone();
+    let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
+    assert!(rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 4.0 }).is_err());
+    assert_eq!(t, before);
+    assert!(rewrite_curved_closed_edge(&t, h, BlendKind::Chamfer { distance: 0.2 }).is_err());
+}
+
+/// Witnesses carry over until a later rewrite replaces their support.
+#[test]
+fn spring_witnesses_follow_the_replacement_lifecycle() {
+    let t = table_of(&tee("y", "z"));
+    let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
+    let (out, _) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
+        .unwrap_or_else(|e| panic!("tee: {}", detail(&e)));
+    assert_eq!(out.witnesses().len(), 2);
+    // Fillet the small cylinder's top rim: the small cylinder is replaced.
+    let top = out
+        .logical_edges()
+        .find(|e| e.periodic && (e.carrier.center()[2] - 6.0).abs() < 1.0e-6)
+        .expect("top rim")
+        .handle;
+    let next = rewrite_blend(&out, &[top], BlendKind::Fillet { radius: 0.2 })
+        .unwrap_or_else(|e| panic!("top rim: {}", detail(&e)));
+    assert_eq!(
+        next.witnesses().len(),
+        1,
+        "the big-cylinder witness survives"
+    );
+}
+
+/// The rewritten tee re-enters a Boolean through the tree: cutting it in
+/// half at the symmetry plane halves its volume.
+#[test]
+fn filleted_tee_reenters_a_boolean() {
+    let t = table_of(&tee("y", "z"));
+    let h = closed_edge(&t, |e| matches!(e.carrier, EdgeCarrier::Polyline { .. }));
+    let (whole, _) = rewrite_curved_closed_edge(&t, h, BlendKind::Fillet { radius: 0.4 })
+        .unwrap_or_else(|e| panic!("tee: {}", detail(&e)));
+    let v_whole = whole.exact_volume_and_area().0;
+    let filleted = TreeNode::BlendRewrite {
+        blend_rewrite: BlendRewriteNode {
+            base: Box::new(tee("y", "z")),
+            kind: "fillet".to_string(),
+            size: 0.4,
+            handles: vec![BlendHandleRow {
+                face_a: h.face_a.0,
+                face_b: h.face_b.0,
+                restriction: h.restriction,
+                id: h.id.0,
+            }],
+            placement: None,
+        },
+    };
+    let cut = bool_node(
+        ModeValue::Subtract,
+        filleted,
+        box_node(10.0, 20.0, 20.0, 5.0, 0.0, 0.0),
+    );
+    let set = realize_tree(&cut).expect("boolean over the curved fillet constructs");
+    let v_half = solid_set_facts(&set).volume;
+    assert_rel(v_half, 0.5 * v_whole, 1.0e-4, "half tee");
+}

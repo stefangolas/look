@@ -1,0 +1,1248 @@
+#![deny(clippy::unwrap_used)]
+
+//! Rolling-ball fillets along closed edges between curved analytic faces.
+//!
+//! The ball of radius `r` touching both supports has its centre on both
+//! offset surfaces at signed distance `d` (`-r` inside the material for a
+//! convex edge, `+r` outside for a concave one). Every supported carrier
+//! (plane, cylinder, sphere, cone, torus) has an exact signed distance field
+//! whose offset is again analytic, so one Newton state per station solves
+//!
+//! ```text
+//! f_a(c) = d,   f_b(c) = d,   t . (c - v) = 0
+//! ```
+//!
+//! for the centre `c` in the normal plane of the edge station `v`, and the
+//! two spring points follow from the same state, `s_i = c - d grad f_i(c)`.
+//! Centre, springs and station identity are authored together; the spring
+//! curves are never retraced separately.
+//!
+//! The blend surface is the canal of constant radius around the centre
+//! polyline. Each station's cross-section is the exact rational quadratic
+//! arc from `s_a` to `s_b`; the arcs are interpolated along the spine in
+//! homogeneous coordinates by a cubic B-spline, so every station isoline is
+//! exact and the between-station deviation is measured against independently
+//! solved midpoint stations and recorded as the blend's grade.
+//!
+//! Regularity: for a constant-radius canal over a spine of curvature `k` with
+//! principal normal `N`, `|X_s x X_theta| = r |1 - r k (N . e(theta))|`, so
+//! the blend is regular over its sector iff `r k (N . e) < 1` on every arc
+//! direction `e` the sector uses. A station failing the sector criterion
+//! refuses the whole rewrite.
+
+use std::collections::{BTreeSet, HashMap};
+
+use truck_epistemics::realize::Cause;
+use truck_epistemics::P2Grade;
+
+use super::blend_rewrite::{blend_refusal, BlendKind};
+use super::contact_witness::{
+    ContactRestriction, ContactWitness, Sidedness, TangentRelation, WitnessProvenance,
+};
+use super::nary::RationalNet;
+use super::result_table::{
+    add, cross, dot, hash_authored_face, norm, normalize, scale, sub, EdgeConvexity, EdgeHandle,
+    FaceCarrier, FacePatchSpec, ResultTable,
+};
+
+/// Number of chords per blend cross-section arc in the face loops.
+const ARC_CHORDS: usize = 8;
+/// Largest number of stations one blend patch interpolates.
+const STATIONS_PER_PATCH: usize = 12;
+/// Smallest admitted value of the sector regularity factor `1 - r k (N.e)`.
+const REGULARITY_FLOOR: f64 = 1.0e-3;
+/// Spine sections the canal net interpolates per edge segment: the two
+/// segment ends plus `SUBSTATIONS - 1` solved interior sections.
+const SUBSTATIONS: usize = 3;
+/// Most spine sections one blend patch interpolates (keeps each patch's
+/// knot count within what the face quadrature resolves).
+const SECTIONS_PER_PATCH: usize = 36;
+/// Finest interior refinement tried before the measured deviation is
+/// recorded as it stands.
+const MAX_SUBSTATIONS: usize = 24;
+/// Canal deviation the refinement aims for, relative to the model scale.
+const CANAL_TARGET: f64 = 1.0e-7;
+
+/// Exact signed distance field of an analytic carrier, positive on the
+/// face's outward side.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Field {
+    Plane {
+        origin: [f64; 3],
+        normal: [f64; 3],
+    },
+    Cylinder {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        sign: f64,
+    },
+    Sphere {
+        center: [f64; 3],
+        radius: f64,
+        sign: f64,
+    },
+    Cone {
+        apex: [f64; 3],
+        /// Unit axis pointing into the nappe the face lies on.
+        axis: [f64; 3],
+        half_angle: f64,
+        sign: f64,
+    },
+    Torus {
+        center: [f64; 3],
+        axis: [f64; 3],
+        major: f64,
+        minor: f64,
+        sign: f64,
+    },
+}
+
+impl Field {
+    /// The field of `carrier`, oriented so its gradient at `probe` agrees
+    /// with the carrier's outward normal there.
+    pub(crate) fn from_carrier(carrier: &FaceCarrier, probe: [f64; 3]) -> Option<Self> {
+        let raw = match carrier {
+            FaceCarrier::Plane { origin, normal, .. } => Self::Plane {
+                origin: *origin,
+                normal: normalize(*normal)?,
+            },
+            FaceCarrier::Cylinder {
+                origin,
+                axis,
+                radius,
+                ..
+            } => Self::Cylinder {
+                origin: *origin,
+                axis: normalize(*axis)?,
+                radius: *radius,
+                sign: 1.0,
+            },
+            FaceCarrier::Sphere { center, radius, .. } => Self::Sphere {
+                center: *center,
+                radius: *radius,
+                sign: 1.0,
+            },
+            FaceCarrier::Cone {
+                apex,
+                axis,
+                half_angle,
+                ..
+            } => {
+                let a = normalize(*axis)?;
+                let a = if dot(sub(probe, *apex), a) >= 0.0 {
+                    a
+                } else {
+                    scale(a, -1.0)
+                };
+                Self::Cone {
+                    apex: *apex,
+                    axis: a,
+                    half_angle: *half_angle,
+                    sign: 1.0,
+                }
+            }
+            FaceCarrier::Torus {
+                center,
+                axis,
+                major_radius,
+                minor_radius,
+                ..
+            } => Self::Torus {
+                center: *center,
+                axis: normalize(*axis)?,
+                major: *major_radius,
+                minor: *minor_radius,
+                sign: 1.0,
+            },
+            FaceCarrier::Rational { .. } | FaceCarrier::Faceted => return None,
+        };
+        let outward = carrier.outward_normal_at(probe)?;
+        let (_, g) = raw.value_grad(probe)?;
+        Some(if dot(g, outward) >= 0.0 {
+            raw
+        } else {
+            raw.flipped()
+        })
+    }
+
+    fn flipped(self) -> Self {
+        match self {
+            Self::Plane { origin, normal } => Self::Plane {
+                origin,
+                normal: scale(normal, -1.0),
+            },
+            Self::Cylinder {
+                origin,
+                axis,
+                radius,
+                sign,
+            } => Self::Cylinder {
+                origin,
+                axis,
+                radius,
+                sign: -sign,
+            },
+            Self::Sphere {
+                center,
+                radius,
+                sign,
+            } => Self::Sphere {
+                center,
+                radius,
+                sign: -sign,
+            },
+            Self::Cone {
+                apex,
+                axis,
+                half_angle,
+                sign,
+            } => Self::Cone {
+                apex,
+                axis,
+                half_angle,
+                sign: -sign,
+            },
+            Self::Torus {
+                center,
+                axis,
+                major,
+                minor,
+                sign,
+            } => Self::Torus {
+                center,
+                axis,
+                major,
+                minor,
+                sign: -sign,
+            },
+        }
+    }
+
+    /// Signed distance and its unit gradient at `x`. `None` on the field's
+    /// singular set (an axis, a centre, the cone apex region off its nappe).
+    pub(crate) fn value_grad(&self, x: [f64; 3]) -> Option<(f64, [f64; 3])> {
+        match *self {
+            Self::Plane { origin, normal } => Some((dot(normal, sub(x, origin)), normal)),
+            Self::Cylinder {
+                origin,
+                axis,
+                radius,
+                sign,
+            } => {
+                let q = sub(x, origin);
+                let rad = sub(q, scale(axis, dot(q, axis)));
+                let rho = norm(rad);
+                let e = normalize(rad)?;
+                Some((sign * (rho - radius), scale(e, sign)))
+            }
+            Self::Sphere {
+                center,
+                radius,
+                sign,
+            } => {
+                let q = sub(x, center);
+                let e = normalize(q)?;
+                Some((sign * (norm(q) - radius), scale(e, sign)))
+            }
+            Self::Cone {
+                apex,
+                axis,
+                half_angle,
+                sign,
+            } => {
+                let q = sub(x, apex);
+                let h = dot(q, axis);
+                let rad = sub(q, scale(axis, h));
+                let rho = norm(rad);
+                let e = normalize(rad)?;
+                let (s, c) = half_angle.sin_cos();
+                // The foot must land on the nappe the face uses.
+                if rho * s + h * c <= 0.0 {
+                    return None;
+                }
+                let g = sub(scale(e, c), scale(axis, s));
+                Some((sign * (rho * c - h * s), scale(g, sign)))
+            }
+            Self::Torus {
+                center,
+                axis,
+                major,
+                minor,
+                sign,
+            } => {
+                let q = sub(x, center);
+                let h = dot(q, axis);
+                let rad = sub(q, scale(axis, h));
+                let rho = norm(rad);
+                let e = normalize(rad)?;
+                let w = add(scale(e, rho - major), scale(axis, h));
+                let g = normalize(w)?;
+                Some((sign * (norm(w) - minor), scale(g, sign)))
+            }
+        }
+    }
+}
+
+/// One authored station: ball centre and both spring points.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Station {
+    pub center: [f64; 3],
+    pub spring_a: [f64; 3],
+    pub spring_b: [f64; 3],
+    /// Largest residual of the three station equations at the solution.
+    pub residual: f64,
+}
+
+fn solve3(r: [[f64; 3]; 3], rhs: [f64; 3]) -> Option<[f64; 3]> {
+    let det = dot(r[0], cross(r[1], r[2]));
+    if !(det.is_finite() && det.abs() > 1.0e-14) {
+        return None;
+    }
+    // Cramer's rule on rows: x = (rhs0 (r1 x r2) + rhs1 (r2 x r0) + rhs2 (r0 x r1)) / det.
+    let x = add(
+        add(
+            scale(cross(r[1], r[2]), rhs[0]),
+            scale(cross(r[2], r[0]), rhs[1]),
+        ),
+        scale(cross(r[0], r[1]), rhs[2]),
+    );
+    Some(scale(x, 1.0 / det))
+}
+
+/// Solves one station of the joint centre/spring system.
+pub(crate) fn solve_station(
+    fa: &Field,
+    fb: &Field,
+    v: [f64; 3],
+    tangent: [f64; 3],
+    d: f64,
+    scale_ref: f64,
+) -> Option<Station> {
+    let (_, ga) = fa.value_grad(v)?;
+    let (_, gb) = fb.value_grad(v)?;
+    // Planar seed: exact when both supports are planes.
+    let mut c = add(v, solve3([ga, gb, tangent], [d, d, 0.0])?);
+    let tol = 1.0e-14 * scale_ref.max(1.0);
+    let mut residual = f64::INFINITY;
+    for _ in 0..40 {
+        let (va, ga) = fa.value_grad(c)?;
+        let (vb, gb) = fb.value_grad(c)?;
+        let res = [va - d, vb - d, dot(tangent, sub(c, v))];
+        residual = res.iter().fold(0.0_f64, |m, r| m.max(r.abs()));
+        if residual <= tol {
+            break;
+        }
+        let step = solve3([ga, gb, tangent], res)?;
+        c = sub(c, step);
+        if norm(step) <= 1.0e-16 * scale_ref.max(1.0) {
+            let (va, _) = fa.value_grad(c)?;
+            let (vb, _) = fb.value_grad(c)?;
+            residual = (va - d).abs().max((vb - d).abs());
+            break;
+        }
+    }
+    if !residual.is_finite() || residual > 1.0e-9 * scale_ref.max(1.0) {
+        return None;
+    }
+    let (_, ga) = fa.value_grad(c)?;
+    let (_, gb) = fb.value_grad(c)?;
+    Some(Station {
+        center: c,
+        spring_a: sub(c, scale(ga, d)),
+        spring_b: sub(c, scale(gb, d)),
+        residual,
+    })
+}
+
+/// The station's arc frame: unit `e0` toward `spring_a`, unit `e1`
+/// completing the arc plane toward `spring_b`, and the arc angle.
+fn arc_frame(st: &Station, r: f64) -> Option<([f64; 3], [f64; 3], f64)> {
+    let e0 = scale(sub(st.spring_a, st.center), 1.0 / r);
+    let eb = scale(sub(st.spring_b, st.center), 1.0 / r);
+    let e1 = normalize(sub(eb, scale(e0, dot(eb, e0))))?;
+    let theta = dot(eb, e1).atan2(dot(eb, e0));
+    (theta > 1.0e-6 && theta < std::f64::consts::PI - 1.0e-6).then_some((e0, e1, theta))
+}
+
+/// The rational quadratic arc of one station in homogeneous form
+/// `[(x, w); 3]`.
+fn station_arc(st: &Station, r: f64) -> Option<[[f64; 4]; 3]> {
+    let (e0, e1, theta) = arc_frame(st, r)?;
+    let half = 0.5 * theta;
+    let w = half.cos();
+    let mid = add(scale(e0, half.cos()), scale(e1, half.sin()));
+    let corner = add(st.center, scale(mid, r / w));
+    let h = |p: [f64; 3], w: f64| [p[0] * w, p[1] * w, p[2] * w, w];
+    Some([h(st.spring_a, 1.0), h(corner, w), h(st.spring_b, 1.0)])
+}
+
+/// Rational quadratic parameter of the arc point at angle `phi` of `theta`.
+fn arc_param(phi: f64, theta: f64) -> f64 {
+    let a = (0.5 * phi).tan();
+    let b = (0.5 * (theta - phi)).tan();
+    if a + b > 0.0 {
+        (a / (a + b)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Cox-de Boor basis of all `count` functions of degree `p` at `t`.
+fn basis(knots: &[f64], p: usize, count: usize, t: f64) -> Vec<f64> {
+    let mut n = vec![0.0; knots.len() - 1];
+    let last = knots[knots.len() - 1];
+    for (i, slot) in n.iter_mut().enumerate() {
+        let inside = if t >= last {
+            knots[i] < last && knots[i + 1] >= last
+        } else {
+            knots[i] <= t && t < knots[i + 1]
+        };
+        *slot = if inside { 1.0 } else { 0.0 };
+    }
+    for k in 1..=p {
+        for i in 0..knots.len() - 1 - k {
+            let left = if knots[i + k] > knots[i] {
+                (t - knots[i]) / (knots[i + k] - knots[i]) * n[i]
+            } else {
+                0.0
+            };
+            let right = if knots[i + k + 1] > knots[i + 1] {
+                (knots[i + k + 1] - t) / (knots[i + k + 1] - knots[i + 1]) * n[i + 1]
+            } else {
+                0.0
+            };
+            n[i] = left + right;
+        }
+    }
+    n.truncate(count);
+    n
+}
+
+/// Gaussian elimination with partial pivoting; solves `a x = b` for several
+/// right-hand sides at once.
+fn solve_dense(mut a: Vec<Vec<f64>>, mut b: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
+    let n = a.len();
+    for col in 0..n {
+        let piv = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
+        if a[piv][col].abs() < 1.0e-12 {
+            return None;
+        }
+        a.swap(col, piv);
+        b.swap(col, piv);
+        for row in col + 1..n {
+            let f = a[row][col] / a[col][col];
+            if f == 0.0 {
+                continue;
+            }
+            for k in col..n {
+                a[row][k] -= f * a[col][k];
+            }
+            for k in 0..b[row].len() {
+                b[row][k] -= f * b[col][k];
+            }
+        }
+    }
+    let m = b.first().map_or(0, Vec::len);
+    let mut x = vec![vec![0.0; m]; n];
+    for row in (0..n).rev() {
+        for k in 0..m {
+            let mut s = b[row][k];
+            for j in row + 1..n {
+                s -= a[row][j] * x[j][k];
+            }
+            x[row][k] = s / a[row][row];
+        }
+    }
+    Some(x)
+}
+
+/// Interpolates station arcs along the spine. Returns the net (without a
+/// loop) and the station parameters.
+fn canal_net(arcs: &[[[f64; 4]; 3]], centers: &[[f64; 3]]) -> Option<(RationalNet, Vec<f64>)> {
+    let m = arcs.len();
+    if m < 2 {
+        return None;
+    }
+    let p = (m - 1).min(3);
+    let mut params = vec![0.0; m];
+    for k in 1..m {
+        params[k] = params[k - 1] + norm(sub(centers[k], centers[k - 1]));
+    }
+    let total = params[m - 1];
+    if total <= 0.0 {
+        return None;
+    }
+    for v in &mut params {
+        *v /= total;
+    }
+    params[m - 1] = 1.0;
+    let mut knots = vec![0.0; p + 1];
+    for j in 1..m - p {
+        knots.push(params[j..j + p].iter().sum::<f64>() / p as f64);
+    }
+    knots.extend(std::iter::repeat_n(1.0, p + 1));
+    let a: Vec<Vec<f64>> = params.iter().map(|&t| basis(&knots, p, m, t)).collect();
+    let b: Vec<Vec<f64>> = arcs
+        .iter()
+        .map(|arc| arc.iter().flat_map(|h| h.iter().copied()).collect())
+        .collect();
+    let ctrl = solve_dense(a, b)?;
+    let mut points = Vec::with_capacity(3 * m);
+    let mut weights = Vec::with_capacity(3 * m);
+    for row in &ctrl {
+        for i in 0..3 {
+            let w = row[4 * i + 3];
+            if !(w > 1.0e-9) {
+                return None;
+            }
+            points.push([row[4 * i] / w, row[4 * i + 1] / w, row[4 * i + 2] / w]);
+            weights.push(w);
+        }
+    }
+    let net = RationalNet::from_parts(
+        2,
+        p,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        knots,
+        points,
+        weights,
+        vec![[0.0, 0.0]],
+    )?;
+    Some((net, params))
+}
+
+fn with_loop(net: &RationalNet, loop_uv: Vec<[f64; 2]>) -> Option<RationalNet> {
+    if net.pole().is_some() {
+        return None;
+    }
+    let (du, dv) = net.degrees();
+    RationalNet::from_parts(
+        du,
+        dv,
+        net.knots_u().to_vec(),
+        net.knots_v().to_vec(),
+        net.points().to_vec(),
+        net.weights().to_vec(),
+        loop_uv,
+    )
+}
+
+/// Closest parameter of `p` on `net`, by Gauss-Newton from `seed`.
+pub(crate) fn invert_on_net(net: &RationalNet, p: [f64; 3], seed: [f64; 2]) -> Option<[f64; 2]> {
+    let mut uv = seed;
+    for _ in 0..50 {
+        let (s, su, sv) = net.eval_jet_uv(uv)?;
+        let r = sub(p, s);
+        let (a11, a12, a22) = (dot(su, su), dot(su, sv), dot(sv, sv));
+        let (b1, b2) = (dot(su, r), dot(sv, r));
+        let det = a11 * a22 - a12 * a12;
+        if det.abs() < 1.0e-300 {
+            return None;
+        }
+        let du = (a22 * b1 - a12 * b2) / det;
+        let dv = (a11 * b2 - a12 * b1) / det;
+        uv = [(uv[0] + du).clamp(0.0, 1.0), (uv[1] + dv).clamp(0.0, 1.0)];
+        if du.abs().max(dv.abs()) < 1.0e-15 {
+            break;
+        }
+    }
+    let s = net.eval_uv(uv)?;
+    (norm(sub(s, p)) <= 1.0e-7 * norm(p).max(1.0)).then_some(uv)
+}
+
+fn net_of(carrier: &FaceCarrier) -> Option<&RationalNet> {
+    match carrier {
+        FaceCarrier::Cylinder { net, .. }
+        | FaceCarrier::Cone { net, .. }
+        | FaceCarrier::Sphere { net, .. }
+        | FaceCarrier::Torus { net, .. } => net.as_ref(),
+        FaceCarrier::Rational { net } => Some(net),
+        FaceCarrier::Plane { .. } | FaceCarrier::Faceted => None,
+    }
+}
+
+fn with_net(carrier: &FaceCarrier, new: RationalNet) -> FaceCarrier {
+    let mut c = carrier.clone();
+    match &mut c {
+        FaceCarrier::Cylinder { net, .. }
+        | FaceCarrier::Cone { net, .. }
+        | FaceCarrier::Sphere { net, .. }
+        | FaceCarrier::Torus { net, .. } => *net = Some(new),
+        FaceCarrier::Rational { net } => *net = new,
+        FaceCarrier::Plane { .. } | FaceCarrier::Faceted => {}
+    }
+    c
+}
+
+fn signed_area(poly: &[[f64; 2]]) -> f64 {
+    let n = poly.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum::<f64>()
+        * 0.5
+}
+
+fn segments_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let o = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
+        (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    };
+    let (d1, d2, d3, d4) = (o(c, d, a), o(c, d, b), o(a, b, c), o(a, b, d));
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+}
+
+fn self_intersects(poly: &[[f64; 2]]) -> bool {
+    let n = poly.len();
+    for i in 0..n {
+        for j in i + 2..n {
+            if i == 0 && j == n - 1 {
+                continue;
+            }
+            if segments_cross(poly[i], poly[(i + 1) % n], poly[j], poly[(j + 1) % n]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The exact tangent of the transversal intersection at `v`, the cross
+/// product of the two support normals, oriented along `along`.
+fn edge_tangent(fa: &Field, fb: &Field, v: [f64; 3], along: [f64; 3]) -> Option<[f64; 3]> {
+    let (_, ga) = fa.value_grad(v)?;
+    let (_, gb) = fb.value_grad(v)?;
+    let t = normalize(cross(ga, gb))?;
+    Some(if dot(t, along) >= 0.0 {
+        t
+    } else {
+        scale(t, -1.0)
+    })
+}
+
+/// Distance of `x` from the true canal: the ball centre whose normal plane
+/// passes through `x` is solved (seeded from the nearby station `near`), and
+/// the result is `| |x - c| - r |`.
+fn canal_distance(
+    fa: &Field,
+    fb: &Field,
+    x: [f64; 3],
+    near: &Station,
+    d: f64,
+    scale_ref: f64,
+) -> Option<f64> {
+    let mut c = near.center;
+    for _ in 0..3 {
+        let (_, ga) = fa.value_grad(c)?;
+        let (_, gb) = fb.value_grad(c)?;
+        let t = normalize(cross(ga, gb))?;
+        // Newton on f_a = d, f_b = d, t . (c - x) = 0, seeded at `c`.
+        let mut cc = c;
+        for _ in 0..40 {
+            let (va, ga) = fa.value_grad(cc)?;
+            let (vb, gb) = fb.value_grad(cc)?;
+            let res = [va - d, vb - d, dot(t, sub(cc, x))];
+            let step = solve3([ga, gb, t], res)?;
+            cc = sub(cc, step);
+            if norm(step) <= 1.0e-15 * scale_ref.max(1.0) {
+                break;
+            }
+        }
+        c = cc;
+    }
+    Some((norm(sub(x, c)) - d.abs()).abs())
+}
+
+/// What a curved blend measured while it was authored.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CurvedBlendReport {
+    /// Stations solved on the edge.
+    pub stations: usize,
+    /// Largest station-equation residual.
+    pub station_residual: f64,
+    /// Largest distance of the blend surface from the true canal, measured
+    /// at independently solved midpoint stations.
+    pub canal_deviation: f64,
+    /// Smallest sector regularity factor `1 - r k (N.e)` over the spine.
+    pub regularity_min: f64,
+    /// Spine sections interpolated per edge segment.
+    pub substations: usize,
+}
+
+/// Rewrites one closed edge between two analytic faces with a rolling-ball
+/// fillet. The edge may meet any pair of planes, cylinders, spheres, cones
+/// and tori; a straight-edge or open-edge request belongs to
+/// [`super::blend_rewrite::rewrite_blend`].
+pub fn rewrite_curved_closed_edge(
+    table: &ResultTable,
+    handle: EdgeHandle,
+    kind: BlendKind,
+) -> Result<(ResultTable, CurvedBlendReport), Cause> {
+    let BlendKind::Fillet { radius: r } = kind else {
+        return Err(blend_refusal(
+            "curved closed-edge rewrite authors fillets only",
+        ));
+    };
+    if !(r.is_finite() && r > 0.0) {
+        return Err(blend_refusal("fillet radius must be finite and positive"));
+    }
+    let idx = table.resolve_edge(handle)?;
+    let edge = &table.all_edges()[idx];
+    if !edge.periodic || edge.chain.len() < 5 || edge.chain.first() != edge.chain.last() {
+        return Err(blend_refusal("curved blend requires a closed edge chain"));
+    }
+    let d = match edge.convexity {
+        EdgeConvexity::Convex => -r,
+        EdgeConvexity::Concave => r,
+        EdgeConvexity::Smooth | EdgeConvexity::Unknown => {
+            return Err(blend_refusal("edge must be strictly convex or concave"))
+        }
+    };
+    let faces = table.faces();
+    let verts = table.vertices();
+    let scale_ref = verts
+        .iter()
+        .flat_map(|v| v.point.iter())
+        .fold(1.0_f64, |acc, c| acc.max(c.abs()));
+
+    let a_faces: BTreeSet<usize> = edge.segment_faces.iter().map(|&(l, _)| l).collect();
+    let b_faces: BTreeSet<usize> = edge.segment_faces.iter().map(|&(_, rr)| rr).collect();
+    let one_group = |set: &BTreeSet<usize>| {
+        set.iter()
+            .map(|&f| faces[f].group_id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            == 1
+    };
+    if !one_group(&a_faces) || !one_group(&b_faces) || !a_faces.is_disjoint(&b_faces) {
+        return Err(blend_refusal(
+            "closed edge does not separate two face groups",
+        ));
+    }
+
+    let ring: Vec<usize> = edge.chain[..edge.chain.len() - 1].to_vec();
+    let n = ring.len();
+    let probe = verts[ring[0]].point;
+    let (Some(&a0), Some(&b0)) = (a_faces.first(), b_faces.first()) else {
+        return Err(blend_refusal("closed edge has no support faces"));
+    };
+    let (group_a, group_b) = (faces[a0].group_id, faces[b0].group_id);
+    let fa = Field::from_carrier(&faces[a0].carrier, probe)
+        .ok_or_else(|| blend_refusal("left support is not an analytic carrier"))?;
+    let fb = Field::from_carrier(&faces[b0].carrier, probe)
+        .ok_or_else(|| blend_refusal("right support is not an analytic carrier"))?;
+
+    // Stations at every chain vertex, and independent midpoint stations.
+    let pt = |k: usize| verts[ring[k % n]].point;
+    let mut stations = Vec::with_capacity(n);
+    let mut tangents = Vec::with_capacity(n);
+    for k in 0..n {
+        let t = edge_tangent(&fa, &fb, pt(k), sub(pt(k + 1), pt(k + n - 1)))
+            .ok_or_else(|| blend_refusal("degenerate edge station"))?;
+        tangents.push(t);
+        stations.push(
+            solve_station(&fa, &fb, pt(k), t, d, scale_ref)
+                .ok_or_else(|| blend_refusal("no rolling-ball centre at an edge station"))?,
+        );
+    }
+    // Interior chord points are off both supports; the station plane through
+    // each still cuts the spine once, between the two segment stations.
+    let inner_stations = |sub_n: usize| -> Result<Vec<Vec<Station>>, Cause> {
+        let mut mids = Vec::with_capacity(n);
+        for k in 0..n {
+            // The section plane turns from one end's normal plane to the
+            // other's; a plane normal to the chord would cut the spine behind
+            // the end station near each end.
+            let (t0, t1) = (tangents[k], tangents[(k + 1) % n]);
+            let mut inner = Vec::with_capacity(sub_n - 1);
+            let mut prev = stations[k].center;
+            for j in 1..sub_n {
+                let f = j as f64 / sub_n as f64;
+                let at = add(pt(k), scale(sub(pt(k + 1), pt(k)), f));
+                let t = normalize(add(scale(t0, 1.0 - f), scale(t1, f)))
+                    .ok_or_else(|| blend_refusal("edge turns back within a segment"))?;
+                let st = solve_station(&fa, &fb, at, t, d, scale_ref)
+                    .ok_or_else(|| blend_refusal("no rolling-ball centre between stations"))?;
+                if dot(sub(st.center, prev), t) <= 0.0 {
+                    return Err(blend_refusal("spine sections out of order"));
+                }
+                prev = st.center;
+                inner.push(st);
+            }
+            if dot(sub(stations[(k + 1) % n].center, prev), t1) <= 0.0 {
+                return Err(blend_refusal("spine sections out of order"));
+            }
+            mids.push(inner);
+        }
+        Ok(mids)
+    };
+    let mut report = CurvedBlendReport {
+        stations: n,
+        station_residual: stations.iter().fold(0.0_f64, |m, s| m.max(s.residual)),
+        canal_deviation: 0.0,
+        regularity_min: f64::INFINITY,
+        substations: SUBSTATIONS,
+    };
+
+    // Continuity of the centre run: one branch, no jumps.
+    for k in 0..n {
+        let step = norm(sub(stations[(k + 1) % n].center, stations[k].center));
+        let edge_step = norm(sub(pt(k + 1), pt(k)));
+        if step > 4.0 * edge_step + 2.0 * r {
+            return Err(blend_refusal("rolling-ball centres jump between stations"));
+        }
+    }
+
+    // Sector regularity from the discrete spine curvature.
+    for k in 0..n {
+        let c0 = stations[(k + n - 1) % n].center;
+        let c1 = stations[k].center;
+        let c2 = stations[(k + 1) % n].center;
+        let (a, b) = (sub(c1, c0), sub(c2, c1));
+        let cr = norm(cross(a, b));
+        let denom = norm(a) * norm(b) * norm(add(a, b));
+        let kappa = if denom > 0.0 { 2.0 * cr / denom } else { 0.0 };
+        let normal = normalize(sub(
+            scale(b, 1.0 / norm(b).max(1e-300)),
+            scale(a, 1.0 / norm(a).max(1e-300)),
+        ))
+        .unwrap_or([0.0; 3]);
+        let (e0, e1, theta) = arc_frame(&stations[k], r)
+            .ok_or_else(|| blend_refusal("blend arc is degenerate or reflex"))?;
+        for j in 0..=ARC_CHORDS {
+            let phi = theta * j as f64 / ARC_CHORDS as f64;
+            let e = add(scale(e0, phi.cos()), scale(e1, phi.sin()));
+            let factor = 1.0 - r * kappa * dot(normal, e);
+            report.regularity_min = report.regularity_min.min(factor);
+        }
+    }
+    if report.regularity_min < REGULARITY_FLOOR {
+        return Err(blend_refusal(
+            "fillet radius reaches the spine's focal distance (canal not regular)",
+        ));
+    }
+
+    let mut pool: Vec<[f64; 3]> = verts.iter().map(|v| v.point).collect();
+    let mut sa = Vec::with_capacity(n);
+    let mut sb = Vec::with_capacity(n);
+    let mut to_a: HashMap<usize, usize> = HashMap::new();
+    let mut to_b: HashMap<usize, usize> = HashMap::new();
+    for (k, st) in stations.iter().enumerate() {
+        sa.push(pool.len());
+        pool.push(st.spring_a);
+        sb.push(pool.len());
+        pool.push(st.spring_b);
+        to_a.insert(ring[k], sa[k]);
+        to_b.insert(ring[k], sb[k]);
+    }
+
+    // Every face touching the edge must be one of its two supports.
+    let ring_set: BTreeSet<usize> = ring.iter().copied().collect();
+    for (fi, f) in faces.iter().enumerate() {
+        let touches = f
+            .outer
+            .iter()
+            .chain(f.holes.iter().flatten())
+            .any(|v| ring_set.contains(v));
+        if touches && !a_faces.contains(&fi) && !b_faces.contains(&fi) {
+            return Err(blend_refusal("a third face meets the blended edge"));
+        }
+    }
+
+    // Trim the supports: each edge vertex moves to its spring point, and a
+    // curved support's loop is re-charted on its own net.
+    let mut removed: BTreeSet<usize> = BTreeSet::new();
+    let mut new_faces: Vec<FacePatchSpec> = Vec::new();
+    for (set, map) in [(&a_faces, &to_a), (&b_faces, &to_b)] {
+        for &fi in set {
+            let f = &faces[fi];
+            removed.insert(fi);
+            let outer: Vec<usize> = f
+                .outer
+                .iter()
+                .map(|v| map.get(v).copied().unwrap_or(*v))
+                .collect();
+            let holes: Vec<Vec<usize>> = f
+                .holes
+                .iter()
+                .map(|h| {
+                    h.iter()
+                        .map(|v| map.get(v).copied().unwrap_or(*v))
+                        .collect()
+                })
+                .collect();
+            let carrier = match net_of(&f.carrier) {
+                Some(net) if net.loop_uv().len() == f.outer.len() && f.holes.is_empty() => {
+                    let mut uv = Vec::with_capacity(outer.len());
+                    for (k, &v) in outer.iter().enumerate() {
+                        if v == f.outer[k] {
+                            uv.push(net.loop_uv()[k]);
+                        } else {
+                            uv.push(invert_on_net(net, pool[v], net.loop_uv()[k]).ok_or_else(
+                                || blend_refusal("spring point leaves its support's chart"),
+                            )?);
+                        }
+                    }
+                    let before = signed_area(net.loop_uv());
+                    let after = signed_area(&uv);
+                    if before * after <= 0.0 || self_intersects(&uv) {
+                        return Err(blend_refusal(
+                            "fillet consumes past its support face's boundary",
+                        ));
+                    }
+                    let renet = with_loop(net, uv)
+                        .ok_or_else(|| blend_refusal("support net rejected its new loop"))?;
+                    with_net(&f.carrier, renet)
+                }
+                _ => f.carrier.clone(),
+            };
+            new_faces.push(FacePatchSpec {
+                id: f.id,
+                group_id: f.group_id,
+                carrier,
+                outer,
+                holes,
+                provenance: f.provenance,
+            });
+        }
+    }
+
+    // Author the blend patches.
+    let blend_gid = hash_authored_face(table.revision(), b"canal_grp", idx as u64);
+    let target = CANAL_TARGET * scale_ref.max(1.0);
+    let mut sub_n = SUBSTATIONS;
+    loop {
+        let per_patch = (SECTIONS_PER_PATCH / sub_n).clamp(1, STATIONS_PER_PATCH);
+        let chunks = n.div_ceil(per_patch).max(4).min(n);
+        let bounds: Vec<usize> = (0..=chunks).map(|c| c * n / chunks).collect();
+        let mut meridians: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut meridian_params: HashMap<usize, Vec<f64>> = HashMap::new();
+        for &bk in &bounds {
+            let k = bk % n;
+            if meridians.contains_key(&k) {
+                continue;
+            }
+            let (e0, e1, theta) = arc_frame(&stations[k], r)
+                .ok_or_else(|| blend_refusal("blend arc is degenerate or reflex"))?;
+            let mut ids = Vec::with_capacity(ARC_CHORDS - 1);
+            let mut params = Vec::with_capacity(ARC_CHORDS - 1);
+            for j in 1..ARC_CHORDS {
+                let phi = theta * j as f64 / ARC_CHORDS as f64;
+                let p = add(
+                    stations[k].center,
+                    scale(add(scale(e0, phi.cos()), scale(e1, phi.sin())), r),
+                );
+                ids.push(pool.len());
+                pool.push(p);
+                params.push(arc_param(phi, theta));
+            }
+            meridians.insert(k, ids);
+            meridian_params.insert(k, params);
+        }
+
+        let mids = inner_stations(sub_n)?;
+        let mut deviation = 0.0_f64;
+        let mut blend_faces = Vec::with_capacity(chunks);
+        for ci in 0..chunks {
+            let (i0, i1) = (bounds[ci], bounds[ci + 1]);
+            let idxs: Vec<usize> = (i0..=i1).map(|k| k % n).collect();
+            let mut dense: Vec<&Station> = Vec::new();
+            for (j, &k) in idxs.iter().enumerate() {
+                dense.push(&stations[k]);
+                if j + 1 < idxs.len() {
+                    dense.extend(mids[k].iter());
+                }
+            }
+            let arcs: Vec<[[f64; 4]; 3]> = dense
+                .iter()
+                .map(|st| station_arc(st, r))
+                .collect::<Option<_>>()
+                .ok_or_else(|| blend_refusal("blend arc is degenerate or reflex"))?;
+            let centers: Vec<[f64; 3]> = dense.iter().map(|st| st.center).collect();
+            let (net, params) = canal_net(&arcs, &centers)
+                .ok_or_else(|| blend_refusal("canal interpolation failed"))?;
+
+            // Midpoint stations measure the between-station deviation.
+            for j in 0..dense.len() - 1 {
+                let v_mid = 0.5 * (params[j] + params[j + 1]);
+                let mid = dense[j];
+                for u in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let x = net
+                        .eval_uv([u, v_mid])
+                        .ok_or_else(|| blend_refusal("canal net evaluation failed"))?;
+                    let dev = canal_distance(&fa, &fb, x, mid, d, scale_ref)
+                        .ok_or_else(|| blend_refusal("no ball centre behind a blend sample"))?;
+                    deviation = deviation.max(dev);
+                }
+            }
+
+            let (m0, m1) = (&meridians[&idxs[0]], &meridians[&idxs[idxs.len() - 1]]);
+            let (q0, q1) = (
+                &meridian_params[&idxs[0]],
+                &meridian_params[&idxs[idxs.len() - 1]],
+            );
+            let mut loop_v = Vec::new();
+            let mut loop_uv = Vec::new();
+            for j in (0..idxs.len()).rev() {
+                loop_v.push(sa[idxs[j]]);
+                loop_uv.push([0.0, params[j * sub_n]]);
+            }
+            for (j, &v) in m0.iter().enumerate() {
+                loop_v.push(v);
+                loop_uv.push([q0[j], 0.0]);
+            }
+            for (j, &k) in idxs.iter().enumerate() {
+                loop_v.push(sb[k]);
+                loop_uv.push([1.0, params[j * sub_n]]);
+            }
+            for (j, &v) in m1.iter().enumerate().rev() {
+                loop_v.push(v);
+                loop_uv.push([q1[j], 1.0]);
+            }
+            let net = with_loop(&net, loop_uv)
+                .ok_or_else(|| blend_refusal("canal net rejected its loop"))?;
+            blend_faces.push(FacePatchSpec {
+                id: hash_authored_face(
+                    table.revision(),
+                    b"canal",
+                    ((idx as u64) << 16) | ci as u64,
+                ),
+                group_id: blend_gid,
+                carrier: FaceCarrier::Rational { net },
+                outer: loop_v,
+                holes: Vec::new(),
+                provenance: None,
+            });
+        }
+        if deviation <= target || sub_n >= MAX_SUBSTATIONS {
+            report.canal_deviation = deviation;
+            report.substations = sub_n;
+            new_faces.extend(blend_faces);
+            break;
+        }
+        sub_n *= 2;
+    }
+
+    let next = table.replace_faces(pool, &removed, new_faces)?;
+    let grade = P2Grade::FloatDecided;
+    let residual = report.station_residual.max(report.canal_deviation);
+    let witness = |support, springs: Vec<[f64; 3]>| {
+        let (lo, hi) = if support <= blend_gid {
+            (support, blend_gid)
+        } else {
+            (blend_gid, support)
+        };
+        ContactWitness {
+            faces: (lo, hi),
+            restriction: ContactRestriction::Curve {
+                points: springs,
+                closed: true,
+            },
+            relation: TangentRelation::Tangent,
+            sidedness: Sidedness::Touching,
+            incidence_grade: grade.clone(),
+            relation_grade: grade.clone(),
+            residual,
+            provenance: WitnessProvenance::BlendSpring,
+        }
+    };
+    let witnesses = vec![
+        witness(group_a, stations.iter().map(|s| s.spring_a).collect()),
+        witness(group_b, stations.iter().map(|s| s.spring_b).collect()),
+    ];
+    Ok((next.with_witnesses(witnesses), report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plane_cylinder_station_matches_the_torus_closed_form() {
+        // Boss of radius 2 on the plane z = 0 (material below the plane and
+        // inside the cylinder above): concave root, ball outside.
+        let plane = Field::Plane {
+            origin: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+        };
+        let cyl = Field::Cylinder {
+            origin: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            radius: 2.0,
+            sign: 1.0,
+        };
+        let r = 0.5;
+        let st =
+            solve_station(&plane, &cyl, [2.0, 0.0, 0.0], [0.0, 1.0, 0.0], r, 1.0).expect("station");
+        assert!(norm(sub(st.center, [2.5, 0.0, 0.5])) < 1e-14);
+        assert!(norm(sub(st.spring_a, [2.5, 0.0, 0.0])) < 1e-14);
+        assert!(norm(sub(st.spring_b, [2.0, 0.0, 0.5])) < 1e-14);
+    }
+
+    #[test]
+    fn crossing_cylinders_station_lies_on_both_offsets() {
+        let a = Field::Cylinder {
+            origin: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+            radius: 3.0,
+            sign: 1.0,
+        };
+        let b = Field::Cylinder {
+            origin: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            radius: 1.5,
+            sign: 1.0,
+        };
+        let ang: f64 = 0.7;
+        let (x, y) = (1.5 * ang.cos(), 1.5 * ang.sin());
+        let z = (9.0 - x * x).sqrt();
+        let v = [x, y, z];
+        // Tangent of the intersection: cross of the two normals.
+        let t = normalize(cross(
+            a.value_grad(v).expect("a").1,
+            b.value_grad(v).expect("b").1,
+        ))
+        .expect("t");
+        let r = 0.4;
+        let st = solve_station(&a, &b, v, t, r, 3.0).expect("station");
+        assert!((a.value_grad(st.center).expect("a").0 - r).abs() < 1e-12);
+        assert!((b.value_grad(st.center).expect("b").0 - r).abs() < 1e-12);
+        assert!(a.value_grad(st.spring_a).expect("a").0.abs() < 1e-12);
+        assert!(b.value_grad(st.spring_b).expect("b").0.abs() < 1e-12);
+        assert!((norm(sub(st.spring_a, st.center)) - r).abs() < 1e-12);
+    }
+
+    #[test]
+    fn cone_and_torus_fields_are_signed_distances() {
+        let alpha: f64 = 0.5;
+        let cone = Field::Cone {
+            apex: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            half_angle: alpha,
+            sign: 1.0,
+        };
+        // A point on the cone, pushed out along the normal by 0.3.
+        let p = [2.0 * alpha.tan(), 0.0, 2.0];
+        let (v0, g) = cone.value_grad(p).expect("on cone");
+        assert!(v0.abs() < 1e-14);
+        let (v1, _) = cone.value_grad(add(p, scale(g, 0.3))).expect("off");
+        assert!((v1 - 0.3).abs() < 1e-14);
+        let torus = Field::Torus {
+            center: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            major: 3.0,
+            minor: 1.0,
+            sign: 1.0,
+        };
+        let (v, _) = torus.value_grad([4.5, 0.0, 0.0]).expect("torus");
+        assert!((v - 0.5).abs() < 1e-14);
+    }
+
+    #[test]
+    fn homogeneous_interpolation_reproduces_station_arcs() {
+        let st = |z: f64, w: f64| Station {
+            center: [0.0, 0.0, z],
+            spring_a: [w, 0.0, z],
+            spring_b: [0.0, w, z],
+            residual: 0.0,
+        };
+        let stations: Vec<Station> = (0..6).map(|k| st(k as f64, 1.0)).collect();
+        let arcs: Vec<_> = stations
+            .iter()
+            .map(|s| station_arc(s, 1.0).expect("arc"))
+            .collect();
+        let centers: Vec<_> = stations.iter().map(|s| s.center).collect();
+        let (net, params) = canal_net(&arcs, &centers).expect("net");
+        for (k, &v) in params.iter().enumerate() {
+            for j in 0..=10 {
+                let x = net.eval_uv([j as f64 / 10.0, v]).expect("eval");
+                let rel = sub(x, [0.0, 0.0, k as f64]);
+                assert!((norm(rel) - 1.0).abs() < 1e-12, "station {k} off the arc");
+            }
+        }
+        // A cylinder quarter is exact between stations too.
+        let x = net.eval_uv([0.3, 0.55]).expect("eval");
+        assert!(((x[0] * x[0] + x[1] * x[1]).sqrt() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn refined_sections_converge_on_a_circular_rim() {
+        let plane = Field::Plane {
+            origin: [0.0, 0.0, 6.0],
+            normal: [0.0, 0.0, 1.0],
+        };
+        let cyl = Field::Cylinder {
+            origin: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            radius: 4.0,
+            sign: 1.0,
+        };
+        let n = 32;
+        let pt = |k: usize| {
+            let a = std::f64::consts::TAU * (k % n) as f64 / n as f64;
+            [4.0 * a.cos(), 4.0 * a.sin(), 6.0]
+        };
+        let d = -1.0;
+        for sub_n in [3usize, 6, 12, 24] {
+            let mut dense = Vec::new();
+            for k in 0..3 {
+                let t =
+                    edge_tangent(&plane, &cyl, pt(k), sub(pt(k + 1), pt(k + n - 1))).expect("t");
+                dense.push(solve_station(&plane, &cyl, pt(k), t, d, 6.0).expect("st"));
+                if k < 2 {
+                    let t0 = edge_tangent(&plane, &cyl, pt(k), [0.0, 1.0, 0.0]).expect("t0");
+                    let t1 = edge_tangent(&plane, &cyl, pt(k + 1), t0).expect("t1");
+                    let t0 = if dot(t0, sub(pt(k + 1), pt(k))) > 0.0 {
+                        t0
+                    } else {
+                        scale(t0, -1.0)
+                    };
+                    let t1 = if dot(t1, t0) > 0.0 {
+                        t1
+                    } else {
+                        scale(t1, -1.0)
+                    };
+                    for j in 1..sub_n {
+                        let f = j as f64 / sub_n as f64;
+                        let at = add(pt(k), scale(sub(pt(k + 1), pt(k)), f));
+                        let t = normalize(add(scale(t0, 1.0 - f), scale(t1, f))).expect("t");
+                        dense.push(solve_station(&plane, &cyl, at, t, d, 6.0).expect("inner"));
+                    }
+                }
+            }
+            let mut worst_center = 0.0_f64;
+            for st in &dense {
+                let rho = (st.center[0].powi(2) + st.center[1].powi(2)).sqrt();
+                worst_center = worst_center
+                    .max((rho - 3.0).abs())
+                    .max((st.center[2] - 5.0).abs());
+            }
+            let arcs: Vec<_> = dense
+                .iter()
+                .map(|s| station_arc(s, 1.0).expect("arc"))
+                .collect();
+            let centers: Vec<_> = dense.iter().map(|s| s.center).collect();
+            let (net, params) = canal_net(&arcs, &centers).expect("net");
+            let mut worst = 0.0_f64;
+            for j in 0..dense.len() - 1 {
+                let v = 0.5 * (params[j] + params[j + 1]);
+                for u in [0.0, 0.5, 1.0] {
+                    let x = net.eval_uv([u, v]).expect("x");
+                    // Exact torus distance: tube centre circle radius 3 at z = 5.
+                    let rho = (x[0] * x[0] + x[1] * x[1]).sqrt();
+                    let dev = (((rho - 3.0).powi(2) + (x[2] - 5.0).powi(2)).sqrt() - 1.0).abs();
+                    worst = worst.max(dev);
+                }
+            }
+            assert!(worst_center < 1.0e-12);
+            let bound = [3.0e-6, 2.0e-7, 2.0e-8, 2.0e-9][[3usize, 6, 12, 24]
+                .iter()
+                .position(|&s| s == sub_n)
+                .unwrap_or(0)];
+            assert!(worst < bound, "sub={sub_n} torus_dev={worst:e}");
+        }
+    }
+}

@@ -94,6 +94,7 @@ pub fn rewrite_blend(
     // Partition into planar-planar straight edges vs periodic circular rim edges.
     let mut straight_handles: Vec<EdgeHandle> = Vec::new();
     let mut rim_handles: Vec<EdgeHandle> = Vec::new();
+    let mut curved_handles: Vec<EdgeHandle> = Vec::new();
     for &idx in &selected_indices {
         let edge = &table.all_edges()[idx];
         let fl = &table.faces()[edge.face_left].carrier;
@@ -112,15 +113,20 @@ pub fn rewrite_blend(
             }
             (
                 EdgeCarrier::Circle { periodic: true, .. },
-                FaceCarrier::Plane { .. },
-                FaceCarrier::Cylinder { .. },
+                FaceCarrier::Plane { normal, .. },
+                FaceCarrier::Cylinder { axis, .. },
             )
             | (
                 EdgeCarrier::Circle { periodic: true, .. },
-                FaceCarrier::Cylinder { .. },
-                FaceCarrier::Plane { .. },
-            ) => {
+                FaceCarrier::Cylinder { axis, .. },
+                FaceCarrier::Plane { normal, .. },
+            ) if dot(*normal, *axis).abs() >= 1.0 - 1.0e-6 => {
                 rim_handles.push(edge.handle);
+            }
+            // Any other closed edge between two analytic faces: rolling-ball
+            // fillet over the curved supports.
+            (_, l, r) if edge.periodic && kind.is_fillet() && is_analytic(l) && is_analytic(r) => {
+                curved_handles.push(edge.handle);
             }
             _ => {
                 return Err(blend_refusal(
@@ -139,7 +145,23 @@ pub fn rewrite_blend(
             current = rewrite_circular_rim(&current, rim_h, kind)?;
         }
     }
+    for h in curved_handles {
+        // Handles stay replayable across revisions; a handle whose face pair
+        // an earlier rewrite replaced refuses at resolution.
+        current = super::blend_curved::rewrite_curved_closed_edge(&current, h, kind)?.0;
+    }
     Ok(current)
+}
+
+fn is_analytic(c: &FaceCarrier) -> bool {
+    matches!(
+        c,
+        FaceCarrier::Plane { .. }
+            | FaceCarrier::Cylinder { .. }
+            | FaceCarrier::Sphere { .. }
+            | FaceCarrier::Cone { .. }
+            | FaceCarrier::Torus { .. }
+    )
 }
 
 // ============================================================================
@@ -2121,7 +2143,7 @@ fn solve_3x3(r0: [f64; 3], r1: [f64; 3], r2: [f64; 3], rhs: [f64; 3]) -> Option<
     ])
 }
 
-fn blend_refusal(detail: &str) -> Cause {
+pub(crate) fn blend_refusal(detail: &str) -> Cause {
     Cause::Local {
         backing: Backing::Disproven,
         kind: RefusalKind::AssemblyNonManifold,

@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
+use super::contact_witness::ContactWitness;
 use super::nary::{
     assembled_carriers, CarrierClass, CarrierProjection, FaceProvenance, LeafBoundary,
     LeafFaceInput, LeafSolid, RationalNet,
@@ -480,6 +481,8 @@ pub struct ResultTable {
     faces: Vec<ResultFace>,
     edges: Vec<ResultEdge>,
     boundary: LeafBoundary,
+    /// Restricted contact propositions valid on this revision.
+    witnesses: Vec<ContactWitness>,
 }
 
 impl ResultTable {
@@ -587,7 +590,19 @@ impl ResultTable {
             faces,
             edges,
             boundary: final_boundary,
+            witnesses: Vec::new(),
         }
+    }
+
+    /// Contact witnesses valid on this revision.
+    pub fn witnesses(&self) -> &[ContactWitness] {
+        &self.witnesses
+    }
+
+    /// Returns this revision with `extra` witnesses recorded.
+    pub fn with_witnesses(mut self, extra: Vec<ContactWitness>) -> Self {
+        self.witnesses.extend(extra);
+        self
     }
 
     /// Revision stamp of this immutable table.
@@ -871,12 +886,29 @@ impl ResultTable {
         let edges = extract_logical_edges(&vertices, &faces, scale_ref);
         let revision = compute_revision_hash(self.revision.wrapping_add(1), &faces, &edges);
 
+        // A replaced face invalidates every witness that speaks for its
+        // logical group; witnesses on untouched faces carry over.
+        let removed_groups: BTreeSet<FaceId> = removed_faces
+            .iter()
+            .filter_map(|&fi| self.faces.get(fi))
+            .flat_map(|f| [f.id, f.group_id])
+            .collect();
+        let witnesses = self
+            .witnesses
+            .iter()
+            .filter(|w| {
+                !removed_groups.contains(&w.faces.0) && !removed_groups.contains(&w.faces.1)
+            })
+            .cloned()
+            .collect();
+
         Ok(Self {
             revision,
             vertices,
             faces,
             edges,
             boundary,
+            witnesses,
         })
     }
 

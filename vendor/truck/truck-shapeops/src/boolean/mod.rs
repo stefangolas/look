@@ -74,6 +74,8 @@ pub mod boolfn;
 /// marcher, and the A2 partition driver. Additive: the landed funnel is
 /// untouched.
 pub mod arrangement;
+/// M2: rolling-ball fillets along closed edges between curved faces.
+pub mod blend_curved;
 /// Step 3 P2–P5: Analytic boundary rewriting (planar fillets/chamfers, circular
 /// rims, miters, and rolling-ball spherical corners) over `ResultTable`.
 pub mod blend_rewrite;
@@ -102,6 +104,8 @@ pub mod checks;
 /// RZ-12: R2 contact stage (stub).
 pub mod coincidence;
 pub mod contact;
+/// M2: restricted contact witnesses and the analytic contact catalogue.
+pub mod contact_witness;
 /// COVER-1: cover termination for a proven non-contacting whole face.
 pub mod cover_term;
 /// Diagnostic environment switches (debug output only).
