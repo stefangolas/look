@@ -212,6 +212,9 @@ fn pipe_tee_concave_fillet_constructs_and_is_consistent() {
     assert!(v1 > v0, "a concave fillet adds material");
     assert!(report.station_residual < 1.0e-9);
     assert!(report.canal_deviation < 1.0e-6, "{report:?}");
+    // Every station of an analytic pair is proved unique in a tiny box.
+    assert_eq!(report.stations_certified, report.stations, "{report:?}");
+    assert!(report.center_enclosure < 1.0e-9 && report.spring_enclosure < 1.0e-8);
     // The witnesses survive until a support is replaced.
     assert_eq!(out.witnesses().len(), 2);
     // Larger radius adds more material.
@@ -525,7 +528,7 @@ fn half_cylinder_boss_open_edge_fillet_matches_the_prism_closed_form() {
     let area = shoelace - 0.5 * r * r * phi - 0.5 * big_r * big_r * alpha;
     let (v1, _) = out.exact_volume_and_area();
     eprintln!("open: {rep:?} dv={} expected={}", v1 - v0, len * area);
-    assert_rel(v1 - v0, len * area, 1.0e-4, "prism fillet added volume");
+    assert_rel(v1 - v0, len * area, 1.0e-9, "prism fillet added volume");
     // Both plate/boss edges in one call through the dispatcher.
     let both: Vec<EdgeHandle> = t
         .logical_edges()
@@ -542,7 +545,7 @@ fn half_cylinder_boss_open_edge_fillet_matches_the_prism_closed_form() {
     assert_rel(
         out2.exact_volume_and_area().0 - v0,
         2.0 * len * area,
-        1.0e-4,
+        1.0e-9,
         "two prism fillets",
     );
 }
@@ -626,6 +629,10 @@ fn frustum_root_fillet_on_cone_and_loft_matches_pappus() {
             .unwrap_or_else(|e| panic!("{label}: {}", detail(&e)));
         let dv = out.exact_volume_and_area().0 - v0;
         eprintln!("{label}: {rep:?} dv={dv} pappus={expected}");
+        // Analytic supports certify every station; a rational support has
+        // no interval field yet and stays float-decided.
+        let want = if label == "cone" { rep.stations } else { 0 };
+        assert_eq!(rep.stations_certified, want, "{label}: {rep:?}");
         assert!(
             (dv - expected).abs() <= 2.0e-4 * expected,
             "{label}: dv={dv} pappus={expected}"

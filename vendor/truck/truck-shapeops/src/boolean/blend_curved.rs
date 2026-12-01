@@ -765,6 +765,13 @@ pub struct CurvedBlendReport {
     pub regularity_min: f64,
     /// Spine sections interpolated per edge segment.
     pub substations: usize,
+    /// Edge stations whose ball centre is proved unique in its box
+    /// (Krawczyk); the rest, and every rational support, stay float-decided.
+    pub stations_certified: usize,
+    /// Largest half-width of a certified centre enclosure.
+    pub center_enclosure: f64,
+    /// Largest half-width of a certified spring enclosure.
+    pub spring_enclosure: f64,
 }
 
 /// Rewrites one edge between two analytic faces with a rolling-ball fillet.
@@ -949,7 +956,20 @@ pub fn rewrite_curved_edge(
         canal_deviation: 0.0,
         regularity_min: f64::INFINITY,
         substations: SUBSTATIONS,
+        stations_certified: 0,
+        center_enclosure: 0.0,
+        spring_enclosure: 0.0,
     };
+    // Certify each edge station: a box a little wider than the float
+    // residual must provably hold exactly one centre.
+    for (k, st) in stations.iter().enumerate() {
+        let radius = (1.0e3 * st.residual).max(1.0e-11 * scale_ref.max(1.0));
+        if let Some(cert) = certify_station(&fa, &fb, pt(k), tangents[k], d, st.center, radius) {
+            report.stations_certified += 1;
+            report.center_enclosure = report.center_enclosure.max(cert.center_radius);
+            report.spring_enclosure = report.spring_enclosure.max(cert.spring_radius);
+        }
+    }
 
     // Continuity of the centre run: one branch, no jumps.
     for k in 0..segs {
@@ -1383,6 +1403,313 @@ pub fn rewrite_curved_edge(
     Ok((next.with_witnesses(witnesses), report))
 }
 
+// ---------------------------------------------------------------------------
+// Station certification (Krawczyk)
+// ---------------------------------------------------------------------------
+
+/// A closed interval with outward-rounded arithmetic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Iv {
+    lo: f64,
+    hi: f64,
+}
+
+impl Iv {
+    const fn point(x: f64) -> Self {
+        Self { lo: x, hi: x }
+    }
+    fn around(x: f64, r: f64) -> Self {
+        Self {
+            lo: (x - r).next_down(),
+            hi: (x + r).next_up(),
+        }
+    }
+    /// A float constant known to within a few ulps (a libm result).
+    fn approx(x: f64) -> Self {
+        Self {
+            lo: x.next_down().next_down(),
+            hi: x.next_up().next_up(),
+        }
+    }
+    fn add(self, o: Self) -> Self {
+        Self {
+            lo: (self.lo + o.lo).next_down(),
+            hi: (self.hi + o.hi).next_up(),
+        }
+    }
+    fn sub(self, o: Self) -> Self {
+        Self {
+            lo: (self.lo - o.hi).next_down(),
+            hi: (self.hi - o.lo).next_up(),
+        }
+    }
+    fn mul(self, o: Self) -> Self {
+        let c = [
+            self.lo * o.lo,
+            self.lo * o.hi,
+            self.hi * o.lo,
+            self.hi * o.hi,
+        ];
+        Self {
+            lo: c.iter().copied().fold(f64::INFINITY, f64::min).next_down(),
+            hi: c
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max)
+                .next_up(),
+        }
+    }
+    fn sqr(self) -> Self {
+        if self.lo >= 0.0 {
+            Self {
+                lo: (self.lo * self.lo).next_down(),
+                hi: (self.hi * self.hi).next_up(),
+            }
+        } else if self.hi <= 0.0 {
+            Self {
+                lo: (self.hi * self.hi).next_down(),
+                hi: (self.lo * self.lo).next_up(),
+            }
+        } else {
+            Self {
+                lo: 0.0,
+                hi: (self.lo * self.lo).max(self.hi * self.hi).next_up(),
+            }
+        }
+    }
+    fn sqrt(self) -> Option<Self> {
+        (self.lo >= 0.0).then(|| Self {
+            lo: self.lo.sqrt().next_down().max(0.0),
+            hi: self.hi.sqrt().next_up(),
+        })
+    }
+    fn div(self, o: Self) -> Option<Self> {
+        if o.lo <= 0.0 && o.hi >= 0.0 {
+            return None;
+        }
+        let c = [
+            self.lo / o.lo,
+            self.lo / o.hi,
+            self.hi / o.lo,
+            self.hi / o.hi,
+        ];
+        Some(Self {
+            lo: c.iter().copied().fold(f64::INFINITY, f64::min).next_down(),
+            hi: c
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max)
+                .next_up(),
+        })
+    }
+    fn width(self) -> f64 {
+        self.hi - self.lo
+    }
+    fn finite(self) -> bool {
+        self.lo.is_finite() && self.hi.is_finite()
+    }
+}
+
+type Iv3 = [Iv; 3];
+
+fn iv3(p: [f64; 3]) -> Iv3 {
+    p.map(Iv::point)
+}
+fn iv_sub3(a: Iv3, b: Iv3) -> Iv3 {
+    [a[0].sub(b[0]), a[1].sub(b[1]), a[2].sub(b[2])]
+}
+fn iv_add3(a: Iv3, b: Iv3) -> Iv3 {
+    [a[0].add(b[0]), a[1].add(b[1]), a[2].add(b[2])]
+}
+fn iv_dot3(a: Iv3, b: Iv3) -> Iv {
+    a[0].mul(b[0]).add(a[1].mul(b[1])).add(a[2].mul(b[2]))
+}
+fn iv_scale3(a: Iv3, s: Iv) -> Iv3 {
+    [a[0].mul(s), a[1].mul(s), a[2].mul(s)]
+}
+fn iv_norm3(a: Iv3) -> Option<Iv> {
+    a[0].sqr().add(a[1].sqr()).add(a[2].sqr()).sqrt()
+}
+
+impl Field {
+    /// Interval enclosure of the signed distance and its gradient over the
+    /// box `x`. `None` for a rational support or a box touching the field's
+    /// singular set.
+    fn value_grad_iv(&self, x: Iv3) -> Option<(Iv, Iv3)> {
+        match *self {
+            Self::Nets(_) => None,
+            Self::Plane { origin, normal } => {
+                let n = iv3(normal);
+                Some((iv_dot3(n, iv_sub3(x, iv3(origin))), n))
+            }
+            Self::Cylinder {
+                origin,
+                axis,
+                radius,
+                sign,
+            } => {
+                let a = iv3(axis);
+                let q = iv_sub3(x, iv3(origin));
+                let rad = iv_sub3(q, iv_scale3(a, iv_dot3(q, a)));
+                let rho = iv_norm3(rad)?;
+                let e = [rad[0].div(rho)?, rad[1].div(rho)?, rad[2].div(rho)?];
+                let s = Iv::point(sign);
+                Some((s.mul(rho.sub(Iv::point(radius))), iv_scale3(e, s)))
+            }
+            Self::Sphere {
+                center,
+                radius,
+                sign,
+            } => {
+                let q = iv_sub3(x, iv3(center));
+                let rho = iv_norm3(q)?;
+                let e = [q[0].div(rho)?, q[1].div(rho)?, q[2].div(rho)?];
+                let s = Iv::point(sign);
+                Some((s.mul(rho.sub(Iv::point(radius))), iv_scale3(e, s)))
+            }
+            Self::Cone {
+                apex,
+                axis,
+                half_angle,
+                sign,
+            } => {
+                let a = iv3(axis);
+                let q = iv_sub3(x, iv3(apex));
+                let h = iv_dot3(q, a);
+                let rad = iv_sub3(q, iv_scale3(a, h));
+                let rho = iv_norm3(rad)?;
+                let e = [rad[0].div(rho)?, rad[1].div(rho)?, rad[2].div(rho)?];
+                let (sn, cs) = half_angle.sin_cos();
+                let (sn, cs) = (Iv::approx(sn), Iv::approx(cs));
+                // The foot must stay on the nappe over the whole box.
+                if rho.mul(sn).add(h.mul(cs)).lo <= 0.0 {
+                    return None;
+                }
+                let s = Iv::point(sign);
+                let value = s.mul(rho.mul(cs).sub(h.mul(sn)));
+                let g = iv_sub3(iv_scale3(e, cs), iv_scale3(a, sn));
+                Some((value, iv_scale3(g, s)))
+            }
+            Self::Torus {
+                center,
+                axis,
+                major,
+                minor,
+                sign,
+            } => {
+                let a = iv3(axis);
+                let q = iv_sub3(x, iv3(center));
+                let h = iv_dot3(q, a);
+                let rad = iv_sub3(q, iv_scale3(a, h));
+                let rho = iv_norm3(rad)?;
+                let e = [rad[0].div(rho)?, rad[1].div(rho)?, rad[2].div(rho)?];
+                let w = iv_add3(iv_scale3(e, rho.sub(Iv::point(major))), iv_scale3(a, h));
+                let wn = iv_norm3(w)?;
+                let g = [w[0].div(wn)?, w[1].div(wn)?, w[2].div(wn)?];
+                let s = Iv::point(sign);
+                Some((s.mul(wn.sub(Iv::point(minor))), iv_scale3(g, s)))
+            }
+        }
+    }
+}
+
+/// A certified station: the box that provably holds the unique centre, and
+/// enclosures of both springs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CertifiedStation {
+    /// Half-width of the largest centre enclosure axis.
+    pub center_radius: f64,
+    /// Half-width of the largest spring enclosure axis.
+    pub spring_radius: f64,
+}
+
+fn inverse3(m: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let det = dot(m[0], cross(m[1], m[2]));
+    if !(det.is_finite() && det.abs() > 1.0e-300) {
+        return None;
+    }
+    let c0 = cross(m[1], m[2]);
+    let c1 = cross(m[2], m[0]);
+    let c2 = cross(m[0], m[1]);
+    // inverse = adj / det, whose columns are the cofactor rows.
+    Some([
+        [c0[0] / det, c1[0] / det, c2[0] / det],
+        [c0[1] / det, c1[1] / det, c2[1] / det],
+        [c0[2] / det, c1[2] / det, c2[2] / det],
+    ])
+}
+
+/// Proves that the station system `f_a(c) = d`, `f_b(c) = d`,
+/// `t . (c - v) = 0` has exactly one root in the cube of half-width
+/// `radius` about `guess`, by the Krawczyk test
+/// `K = c~ - Y F(c~) + (I - Y J(X)) (X - c~)` strictly inside `X`.
+pub(crate) fn certify_station(
+    fa: &Field,
+    fb: &Field,
+    v: [f64; 3],
+    t: [f64; 3],
+    d: f64,
+    guess: [f64; 3],
+    radius: f64,
+) -> Option<CertifiedStation> {
+    let x: Iv3 = [
+        Iv::around(guess[0], radius),
+        Iv::around(guess[1], radius),
+        Iv::around(guess[2], radius),
+    ];
+    let c = iv3(guess);
+    let (fa_c, _) = fa.value_grad_iv(c)?;
+    let (fb_c, _) = fb.value_grad_iv(c)?;
+    let f_c = [
+        fa_c.sub(Iv::point(d)),
+        fb_c.sub(Iv::point(d)),
+        iv_dot3(iv3(t), iv_sub3(c, iv3(v))),
+    ];
+    let (_, ga_x) = fa.value_grad_iv(x)?;
+    let (_, gb_x) = fb.value_grad_iv(x)?;
+    let j_x = [ga_x, gb_x, iv3(t)];
+    let (_, ga) = fa.value_grad(guess)?;
+    let (_, gb) = fb.value_grad(guess)?;
+    let y = inverse3([ga, gb, t])?;
+    let dx = iv_sub3(x, c);
+    let mut k = [Iv::point(0.0); 3];
+    for i in 0..3 {
+        // (Y F(c~))_i
+        let mut yf = Iv::point(0.0);
+        for j in 0..3 {
+            yf = yf.add(Iv::point(y[i][j]).mul(f_c[j]));
+        }
+        // ((I - Y J(X)) (X - c~))_i
+        let mut acc = Iv::point(0.0);
+        for col in 0..3 {
+            let mut yj = Iv::point(0.0);
+            for j in 0..3 {
+                yj = yj.add(Iv::point(y[i][j]).mul(j_x[j][col]));
+            }
+            let m = Iv::point(if i == col { 1.0 } else { 0.0 }).sub(yj);
+            acc = acc.add(m.mul(dx[col]));
+        }
+        k[i] = c[i].sub(yf).add(acc);
+    }
+    if !k.iter().all(|e| e.finite()) {
+        return None;
+    }
+    if !(0..3).all(|i| k[i].lo > x[i].lo && k[i].hi < x[i].hi) {
+        return None;
+    }
+    // Springs s = c - d grad f(c) over the certified box.
+    let (_, ga_k) = fa.value_grad_iv(k)?;
+    let (_, gb_k) = fb.value_grad_iv(k)?;
+    let dd = Iv::point(d);
+    let sa = iv_sub3(k, iv_scale3(ga_k, dd));
+    let sb = iv_sub3(k, iv_scale3(gb_k, dd));
+    let half = |b: Iv3| b.iter().map(|e| 0.5 * e.width()).fold(0.0_f64, f64::max);
+    Some(CertifiedStation {
+        center_radius: half(k),
+        spring_radius: half(sa).max(half(sb)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1571,6 +1898,32 @@ mod tests {
                 .unwrap_or(0)];
             assert!(worst < bound, "sub={sub_n} torus_dev={worst:e}");
         }
+    }
+
+    #[test]
+    fn krawczyk_certifies_a_true_station_and_rejects_a_wrong_box() {
+        let a = Field::Cylinder {
+            origin: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+            radius: 3.0,
+            sign: 1.0,
+        };
+        let b = Field::Cylinder {
+            origin: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            radius: 1.5,
+            sign: 1.0,
+        };
+        let ang: f64 = 0.7;
+        let (x, y) = (1.5 * ang.cos(), 1.5 * ang.sin());
+        let v = [x, y, (9.0 - x * x).sqrt()];
+        let t = edge_tangent(&a, &b, v, [-y, x, 0.0]).expect("t");
+        let st = solve_station(&a, &b, v, t, 0.4, 3.0).expect("station");
+        let cert = certify_station(&a, &b, v, t, 0.4, st.center, 1.0e-9).expect("certified");
+        assert!(cert.center_radius < 1.0e-9 && cert.spring_radius < 1.0e-8);
+        // A box that misses the root cannot certify.
+        let off = add(st.center, [1.0e-6, 0.0, 0.0]);
+        assert!(certify_station(&a, &b, v, t, 0.4, off, 1.0e-9).is_none());
     }
 
     /// A support carried only by its rational net solves the same station as
