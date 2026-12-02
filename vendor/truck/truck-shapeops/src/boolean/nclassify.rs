@@ -54,6 +54,23 @@ const BOUNDARY_SLACK: f64 = 1.0e-9;
 /// Dimensionless ray/edge determinant floor.
 const RAY_DETERMINANT_FLOOR: f64 = 1.0e-12;
 
+// C2 Tolerance Category Audit (4 distinct uncertainty types — never conflate):
+// 1. Algebraic predicate slack (`BOUNDARY_SLACK = 1e-9`, `RAY_DETERMINANT_FLOOR = 1e-12`):
+//    dimensionless barycentric/determinant floors guarding division-by-zero in ray hits.
+// 2. Coincident-surface band (`COINCIDENT_BAND = 1e-9 * extent`, `COINCIDENT_FLOOR = 1e-6`):
+//    exact-carrier geometric coincidence between independently placed faces.
+// 3. Tier-1 conservative mesh-chord clearance (`10 * tau_in = 1.0 mm`, `thin < tau_in`):
+//    guards against faceted chord sag on coarse polygons when propagating via neighbors.
+// 4. Tier-2 exact-surface clearance (`TIER2_CLEARANCE_REL * extent`, floor `1e-6`):
+//    invoked ONLY when Tier-1 neighbor voting leaves undecided bits on small features
+//    (e.g., 0.5 mm O-ring torus grooves where every fragment sits inside 1.0 mm);
+//    safe because `membership::on_surface` evaluates exact rational surfaces, not chords.
+
+/// Relative Tier-2 exact-surface clearance band (C2 clearance escalation).
+const TIER2_CLEARANCE_REL: f64 = 1.0e-5;
+/// Absolute floor for Tier-2 exact-surface clearance (mm).
+const TIER2_CLEARANCE_FLOOR: f64 = 1.0e-6;
+
 /// The relative boundary-proximity band (H-3: dimensionless times the leaf's
 /// own extent, never an absolute length interned in a tolerance table).
 const BOUNDARY_BAND: f64 = 1.0e-9;
@@ -776,6 +793,104 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 }
             }
             undecided = labels.iter().flatten().filter(|bit| bit.is_none()).count();
+        }
+        // C2 Tier-2 exact-surface clearance escalation: if Tier-1's 10*tau_in
+        // clearance band (1.0 mm) plus neighbor voting still left undecided
+        // bits (e.g. a 0.5 mm O-ring groove where every fragment lies within
+        // 1.0 mm of the partner leaf), re-query undecided fragments using exact
+        // rational-surface clearance (`1e-5 * extent`) and re-vote neighbors.
+        // `LOOK_NO_TIER2_CLEARANCE=1` opts out.
+        if undecided > 0 && !crate::boolean::diag::on("LOOK_NO_TIER2_CLEARANCE") {
+            let mut escalated_any = false;
+            for (fragment, owner) in owners.iter().enumerate() {
+                let any_none = labels[fragment]
+                    .iter()
+                    .enumerate()
+                    .any(|(b, v)| b != *owner && v.is_none());
+                if !any_none {
+                    continue;
+                }
+                let geometry = fragments.fragments()[fragment].geometry();
+                let Some(sample) = geometry.and_then(|g| {
+                    seed_float::most_interior_sample(g)
+                        .or_else(|| seed_float::fragment_sample_point(g))
+                }) else {
+                    continue;
+                };
+                for (other, leaf) in leaves.iter().enumerate() {
+                    if other == *owner || labels[fragment][other].is_some() {
+                        continue;
+                    }
+                    let extent = enclosures[other]
+                        .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
+                        .unwrap_or(1.0);
+                    let tier2_clearance =
+                        (TIER2_CLEARANCE_REL * extent.max(1.0)).max(TIER2_CLEARANCE_FLOOR);
+                    let too_thin = geometry
+                        .and_then(|g| seed_float::fragment_inradius(g, sample))
+                        .is_some_and(|inradius| inradius < tier2_clearance);
+                    if too_thin {
+                        continue;
+                    }
+                    let near_box = enclosures[other].is_none_or(|[lo, hi]| {
+                        sample[0] >= lo[0] - tier2_clearance
+                            && sample[0] <= hi[0] + tier2_clearance
+                            && sample[1] >= lo[1] - tier2_clearance
+                            && sample[1] <= hi[1] + tier2_clearance
+                            && sample[2] >= lo[2] - tier2_clearance
+                            && sample[2] <= hi[2] + tier2_clearance
+                    });
+                    if near_box && super::membership::on_surface(sample, leaf, tier2_clearance) {
+                        continue;
+                    }
+                    let (answer, _) = seed_float::point_in_solid(sample, leaf);
+                    if let Some(inside) = answer {
+                        labels[fragment][other] = Some(inside);
+                        escalated_any = true;
+                        crate::boolean::witness::event("c2", "tier2_clearance_escalated");
+                    }
+                }
+            }
+            if escalated_any {
+                loop {
+                    let mut assigned: Vec<(usize, usize, bool)> = Vec::new();
+                    for fragment in 0..labels.len() {
+                        for bit in 0..leaf_count {
+                            if labels[fragment][bit].is_some() {
+                                continue;
+                            }
+                            let (mut yes, mut no) = (0usize, 0usize);
+                            for &(neighbor, kind, cell, partner) in
+                                adjacency.get(fragment).into_iter().flatten()
+                            {
+                                if blocked(owners[neighbor], kind, cell, bit) {
+                                    continue;
+                                }
+                                let Some(value) = labels[neighbor][bit] else {
+                                    continue;
+                                };
+                                let flip = trace_flip(kind, partner, owners[neighbor], leaf_count);
+                                let implied = if flip == Some(bit) { !value } else { value };
+                                if implied {
+                                    yes += 1;
+                                } else {
+                                    no += 1;
+                                }
+                            }
+                            if yes != no {
+                                assigned.push((fragment, bit, yes > no));
+                            }
+                        }
+                    }
+                    if assigned.is_empty() {
+                        break;
+                    }
+                    for (fragment, bit, value) in assigned {
+                        labels[fragment][bit] = Some(value);
+                    }
+                }
+                undecided = labels.iter().flatten().filter(|bit| bit.is_none()).count();
+            }
         }
         if undecided > 0 {
             if super::diag::on("LOOK_UNDECIDED_BITS") {

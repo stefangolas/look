@@ -2380,6 +2380,647 @@ pub(crate) fn certify_station(
     })
 }
 
+// ===========================================================================
+// C3: Procedural Offset-SSI Fillets, Shared 6×6 Curved Triple Corners
+// (`contact3`), Variable-Radius Canals, and Ordered Mixed-Convexity Re-entry
+// ===========================================================================
+
+/// C3 procedural fillet & canal layer unifying constant-radius blends, shared
+/// three-support curved corners (`contact3`), variable-radius canals, and
+/// ordered mixed-convexity re-entry over C0 [`SurfaceDag`], C1 [`ImplicitArc`],
+/// and C2 [`constrained_solve`].
+pub mod procedural {
+    #![deny(clippy::unwrap_used)]
+    #![deny(clippy::wildcard_enum_match_arm)]
+
+    use crate::boolean::constrained_solve::{
+        solve_three_support_corner_6x6, solve_variable_radius_step_5x4, SolveError,
+        ThreeSupportCorner, VariableRadiusState,
+    };
+    use crate::boolean::implicit_arc::{
+        march_procedural_arc, ArcId, ImplicitArc, ImplicitArcError, ProceduralMarchConfig,
+    };
+    use crate::boolean::proc_geom::{ProcGeomRefusal, SurfaceDag, SurfaceId};
+    use crate::boolean::result_table::{add, cross, dot, norm, normalize, scale, sub};
+    use crate::boolean::witness;
+
+    /// Typed refusal reasons for C3 procedural blend construction.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum ProceduralBlendError {
+        /// Underlying C0 procedural geometry error.
+        Surface(ProcGeomRefusal),
+        /// Underlying C1 implicit arc error.
+        Arc(ImplicitArcError),
+        /// Underlying C2 constrained-solver error.
+        Solver(SolveError),
+        /// Variable-radius envelope condition `|r'(t)| < ||c'(t)||` violated.
+        EnvelopeSingularity {
+            /// Observed `|λ| = |r'| / ||c'|| >= 1`.
+            abs_lambda: f64,
+        },
+        /// Cross-section contact vectors are collinear or degenerate.
+        DegenerateSection,
+        /// Invalid blend input parameters.
+        InvalidInput(&'static str),
+    }
+
+    impl From<ProcGeomRefusal> for ProceduralBlendError {
+        fn from(value: ProcGeomRefusal) -> Self {
+            Self::Surface(value)
+        }
+    }
+
+    impl From<ImplicitArcError> for ProceduralBlendError {
+        fn from(value: ImplicitArcError) -> Self {
+            Self::Arc(value)
+        }
+    }
+
+    impl From<SolveError> for ProceduralBlendError {
+        fn from(value: SolveError) -> Self {
+            Self::Solver(value)
+        }
+    }
+
+    /// One exact rolling-ball cross-section along a constant-radius offset-SSI
+    /// spine, with both spring contacts projected from the same 4-D root.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct OffsetBlendStation {
+        /// Normalized parameter fraction `s ∈ [0, 1]` along the spine.
+        pub fraction: f64,
+        /// Converged 4-D parameter root `[u_0, v_0, u_1, v_1]`.
+        pub q: [f64; 4],
+        /// Rolling-ball center `c = O_0(u_0, v_0) = O_1(u_1, v_1)`.
+        pub center: [f64; 3],
+        /// Exact contact point on support 0 (`S_0(u_0, v_0)`).
+        pub spring_0: [f64; 3],
+        /// Exact contact point on support 1 (`S_1(u_1, v_1)`).
+        pub spring_1: [f64; 3],
+        /// Structural residual `||O_0 - O_1||`.
+        pub residual: f64,
+    }
+
+    /// Constant-radius rolling-ball blend constructed as ordinary SSI between
+    /// two procedural offset surfaces `O_0 = Offset(S_0, σ_0 r)` and
+    /// `O_1 = Offset(S_1, σ_1 r)` (§I.3.2).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ConstantRadiusOffsetBlend {
+        /// Base support surface IDs `(S_0, S_1)`.
+        pub supports: (SurfaceId, SurfaceId),
+        /// Interned procedural offset surface IDs `(O_0, O_1)`.
+        pub offset_surfaces: (SurfaceId, SurfaceId),
+        /// Signed normal offsets `(σ_0 r, σ_1 r)`.
+        pub signed_offsets: (f64, f64),
+        /// Constant rolling-ball radius `r > 0`.
+        pub radius: f64,
+        /// Authoritative C1 procedural spine `SSI(O_0, O_1)`.
+        pub spine: ImplicitArc,
+    }
+
+    impl ConstantRadiusOffsetBlend {
+        /// Builds a constant-radius rolling-ball blend directly as `SSI(O_0, O_1)`
+        /// inside `dag` from a seed parameter tuple `seed_q = [u_0, v_0, u_1, v_1]`.
+        #[allow(clippy::too_many_arguments)]
+        pub fn build(
+            arc_id: ArcId,
+            dag: &mut SurfaceDag,
+            supports: (SurfaceId, SurfaceId),
+            signs: (f64, f64),
+            radius: f64,
+            seed_q: [f64; 4],
+            direction_sign: f64,
+            cfg: &ProceduralMarchConfig,
+        ) -> Result<Self, ProceduralBlendError> {
+            if !(radius > 0.0 && radius.is_finite()) {
+                return Err(ProceduralBlendError::InvalidInput(
+                    "fillet radius must be positive",
+                ));
+            }
+            let d0 = signs.0 * radius;
+            let d1 = signs.1 * radius;
+            let o0 = dag.add_offset(supports.0, d0, true)?;
+            let o1 = dag.add_offset(supports.1, d1, true)?;
+            let spine = march_procedural_arc(arc_id, dag, o0, o1, seed_q, direction_sign, cfg)?;
+            witness::event("c3", "offset_ssi_blends_built");
+            Ok(Self {
+                supports,
+                offset_surfaces: (o0, o1),
+                signed_offsets: (d0, d1),
+                radius,
+                spine,
+            })
+        }
+
+        /// Evaluates the exact rolling-ball center and both structural spring
+        /// contacts at fraction `s ∈ [0, 1]` from one converged 4-D root `q(s)`.
+        pub fn eval_station(
+            &self,
+            dag: &SurfaceDag,
+            s: f64,
+            tol: f64,
+        ) -> Result<OffsetBlendStation, ProceduralBlendError> {
+            let ev = self.spine.eval_at_fraction(dag, s, tol)?;
+            let spring_0 = dag.eval_jet1(self.supports.0, [ev.q[0], ev.q[1]])?.p;
+            let spring_1 = dag.eval_jet1(self.supports.1, [ev.q[2], ev.q[3]])?.p;
+            Ok(OffsetBlendStation {
+                fraction: s,
+                q: ev.q,
+                center: ev.point,
+                spring_0,
+                spring_1,
+                residual: ev.residual,
+            })
+        }
+    }
+
+    /// One exact circular characteristic arc bounding a spherical three-support
+    /// corner patch where one pairwise canal terminates at the shared corner center.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct CharacteristicArc {
+        /// Pair of support indices `(i, j)` in `0..3` whose canal meets the corner here.
+        pub support_pair: (usize, usize),
+        /// Center of the characteristic circle (coincides with the rolling-ball center `c`).
+        pub circle_center: [f64; 3],
+        /// Radius of the characteristic circle (`== corner radius` for constant radius).
+        pub circle_radius: f64,
+        /// Exact contact point on support `i`.
+        pub start_contact: [f64; 3],
+        /// Exact contact point on support `j`.
+        pub end_contact: [f64; 3],
+        /// Unit plane normal of the characteristic circle.
+        pub plane_normal: [f64; 3],
+        /// Angular span of the minor arc in radians (`∈ (0, π)`).
+        pub span_angle: f64,
+    }
+
+    impl CharacteristicArc {
+        /// Evaluates a point along the exact circular arc at fraction `t ∈ [0, 1]`.
+        pub fn eval(&self, t: f64) -> [f64; 3] {
+            let r0 = sub(self.start_contact, self.circle_center);
+            let u = normalize(r0).unwrap_or([1.0, 0.0, 0.0]);
+            let v = cross(self.plane_normal, u);
+            let ang = t * self.span_angle;
+            let (sa, ca) = ang.sin_cos();
+            add(
+                self.circle_center,
+                scale(add(scale(u, ca), scale(v, sa)), self.circle_radius),
+            )
+        }
+    }
+
+    /// Shared three-support curved corner (`contact3`, §I.3.2):
+    /// solves the coupled `6 × 6` system ONCE, derives the exact 3 pairwise
+    /// spine corner-incidence seeds `q_ij` (inherited by all 3 spines without
+    /// post-hoc vertex reconciliation), and builds all 3 exact characteristic
+    /// circular boundary arcs of the spherical corner patch.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct CurvedTripleCorner {
+        /// The three support surface IDs `[S_0, S_1, S_2]`.
+        pub supports: [SurfaceId; 3],
+        /// Signed offset directions `[σ_0, σ_1, σ_2]`.
+        pub signs: [f64; 3],
+        /// Converged `6 × 6` corner solution (`center`, `contacts`, `uvs`, `radius`).
+        pub corner: ThreeSupportCorner,
+        /// Exact inherited 4-D incidence seeds for the three pairwise spines
+        /// `[(S_0, S_1), (S_1, S_2), (S_2, S_0)]`.
+        pub inherited_spine_seeds: [[f64; 4]; 3],
+        /// Three exact characteristic circular arcs bounding the spherical patch.
+        pub boundary_arcs: [CharacteristicArc; 3],
+    }
+
+    impl CurvedTripleCorner {
+        /// Solves the shared `6 × 6` three-support corner and constructs its
+        /// inherited pairwise spine seeds and exact characteristic circles.
+        pub fn build(
+            dag: &SurfaceDag,
+            supports: [SurfaceId; 3],
+            signs: [f64; 3],
+            radius: f64,
+            uv_init: [[f64; 2]; 3],
+            tol: f64,
+        ) -> Result<Self, ProceduralBlendError> {
+            let corner =
+                solve_three_support_corner_6x6(dag, supports, signs, radius, uv_init, tol)?;
+            let pairs = [(0usize, 1usize), (1, 2), (2, 0)];
+            let inherited_spine_seeds = [
+                [
+                    corner.uvs[0][0],
+                    corner.uvs[0][1],
+                    corner.uvs[1][0],
+                    corner.uvs[1][1],
+                ],
+                [
+                    corner.uvs[1][0],
+                    corner.uvs[1][1],
+                    corner.uvs[2][0],
+                    corner.uvs[2][1],
+                ],
+                [
+                    corner.uvs[2][0],
+                    corner.uvs[2][1],
+                    corner.uvs[0][0],
+                    corner.uvs[0][1],
+                ],
+            ];
+            let mut arcs = [CharacteristicArc {
+                support_pair: (0, 1),
+                circle_center: corner.center,
+                circle_radius: radius,
+                start_contact: corner.contacts[0],
+                end_contact: corner.contacts[1],
+                plane_normal: [0.0, 0.0, 1.0],
+                span_angle: 0.0,
+            }; 3];
+
+            for (idx, &(i, j)) in pairs.iter().enumerate() {
+                let ri = sub(corner.contacts[i], corner.center);
+                let rj = sub(corner.contacts[j], corner.center);
+                let ui = normalize(ri).ok_or(ProceduralBlendError::DegenerateSection)?;
+                let uj = normalize(rj).ok_or(ProceduralBlendError::DegenerateSection)?;
+                let axis =
+                    normalize(cross(ui, uj)).ok_or(ProceduralBlendError::DegenerateSection)?;
+                let span_angle = dot(ui, uj).clamp(-1.0, 1.0).acos();
+                arcs[idx] = CharacteristicArc {
+                    support_pair: (i, j),
+                    circle_center: corner.center,
+                    circle_radius: radius,
+                    start_contact: corner.contacts[i],
+                    end_contact: corner.contacts[j],
+                    plane_normal: axis,
+                    span_angle,
+                };
+            }
+
+            witness::event("c3", "contact3_corners_built");
+            Ok(Self {
+                supports,
+                signs,
+                corner,
+                inherited_spine_seeds,
+                boundary_arcs: arcs,
+            })
+        }
+    }
+
+    /// One exact characteristic-circle cross-section of a variable-radius canal
+    /// constructed directly from the two support contact vectors without
+    /// arc-length parameterization or global RMF transport (§I.3.2):
+    /// `X(t, θ) = c(t) - r(t) λ T + r(t) √(1 - λ²) e(t, θ)`.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct VariableCanalSection {
+        /// Converged `5 × 4` station state `[u_0, v_0, u_1, v_1, r]`.
+        pub state: VariableRadiusState,
+        /// Characteristic circle center `c - r λ T`.
+        pub circle_center: [f64; 3],
+        /// Characteristic circle radius `r √(1 - λ²)`.
+        pub circle_radius: f64,
+        /// Envelope slope `λ = r'(t) / ||c'(t)||` (`|λ| < 1`).
+        pub lambda: f64,
+        /// Unit spine tangent `T = c'(t) / ||c'(t)||`.
+        pub spine_tangent: [f64; 3],
+        /// Unit vector in the characteristic circle plane toward contact 0.
+        pub e0: [f64; 3],
+        /// Second orthonormal basis vector in the characteristic circle plane (`T × e0` signed toward contact 1).
+        pub e1: [f64; 3],
+        /// Angular span from contact 0 to contact 1 along the characteristic circle.
+        pub span_angle: f64,
+    }
+
+    impl VariableCanalSection {
+        /// Evaluates a point on this variable-radius canal cross-section at
+        /// fraction `v ∈ [0, 1]` (`v = 0` hits `contact_left`, `v = 1` hits `contact_right`!).
+        pub fn eval_arc(&self, v: f64) -> [f64; 3] {
+            let ang = v * self.span_angle;
+            let (sa, ca) = ang.sin_cos();
+            let dir = add(scale(self.e0, ca), scale(self.e1, sa));
+            add(self.circle_center, scale(dir, self.circle_radius))
+        }
+    }
+
+    /// Builds an ordered chain of exact variable-radius canal cross-sections
+    /// over `(left, right)` in `dag` using C2's `5 × 4` station solver and the
+    /// direct contact-vector characteristic circle formula (zero arc-length
+    /// quadrature, zero RMF transport).
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_variable_radius_canal<L>(
+        dag: &SurfaceDag,
+        left: SurfaceId,
+        right: SurfaceId,
+        signs: (f64, f64),
+        fixed_idx: usize,
+        t_values: &[f64],
+        initial_state: [f64; 5],
+        radius_law: L,
+        tol: f64,
+    ) -> Result<Vec<VariableCanalSection>, ProceduralBlendError>
+    where
+        L: Fn([f64; 5]) -> (f64, [f64; 5]),
+    {
+        if t_values.is_empty() {
+            return Err(ProceduralBlendError::InvalidInput("empty station schedule"));
+        }
+        let mut sections = Vec::with_capacity(t_values.len());
+        let mut guess = initial_state;
+        for &t in t_values {
+            guess[fixed_idx] = t;
+            let st = solve_variable_radius_step_5x4(
+                dag,
+                left,
+                right,
+                signs.0,
+                signs.1,
+                fixed_idx,
+                guess,
+                &radius_law,
+                tol,
+            )?;
+            // Compute c'(t) = d(O_0)/dt = (S_0,u + σ_0 r n_u) u0' + (S_0,v + σ_0 r n_v) v0' + σ_0 r' n_0.
+            let j0 = dag.eval_jet2(left, [st.state[0], st.state[1]])?;
+            let r = st.state[4];
+            let r_prime = st.deriv[4];
+            let do0_du = add(j0.du, scale(j0.normal_u, signs.0 * r));
+            let do0_dv = add(j0.dv, scale(j0.normal_v, signs.0 * r));
+            let c_prime = add(
+                add(scale(do0_du, st.deriv[0]), scale(do0_dv, st.deriv[1])),
+                scale(j0.normal, signs.0 * r_prime),
+            );
+            let speed = norm(c_prime);
+            if !(speed > 1.0e-12 && speed.is_finite()) {
+                return Err(ProceduralBlendError::DegenerateSection);
+            }
+            let spine_tangent = scale(c_prime, 1.0 / speed);
+            let lambda = r_prime / speed;
+            if !(lambda.abs() < 1.0 - 1.0e-6) {
+                return Err(ProceduralBlendError::EnvelopeSingularity {
+                    abs_lambda: lambda.abs(),
+                });
+            }
+            let circle_center = sub(st.center, scale(spine_tangent, r * lambda));
+            let circle_radius = r * (1.0 - lambda * lambda).sqrt();
+            let v0 = sub(st.contact_left, circle_center);
+            let v1 = sub(st.contact_right, circle_center);
+            // Project cleanly onto the plane perpendicular to spine_tangent.
+            let v0_p = sub(v0, scale(spine_tangent, dot(v0, spine_tangent)));
+            let v1_p = sub(v1, scale(spine_tangent, dot(v1, spine_tangent)));
+            let e0 = normalize(v0_p).ok_or(ProceduralBlendError::DegenerateSection)?;
+            let e1_raw = sub(v1_p, scale(e0, dot(v1_p, e0)));
+            let e1 = normalize(e1_raw).ok_or(ProceduralBlendError::DegenerateSection)?;
+            let u1 = normalize(v1_p).ok_or(ProceduralBlendError::DegenerateSection)?;
+            let span_angle = dot(e1, u1).atan2(dot(e0, u1)).abs();
+
+            sections.push(VariableCanalSection {
+                state: st,
+                circle_center,
+                circle_radius,
+                lambda,
+                spine_tangent,
+                e0,
+                e1,
+                span_angle,
+            });
+            guess = st.state;
+        }
+        witness::event("c3", "variable_canals_built");
+        Ok(sections)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::boolean::proc_geom::{AnalyticSurface, CanalDef, CubicCurve3, RadiusLaw};
+
+        #[test]
+        fn constant_radius_offset_ssi_fillet_springs_agree_structurally() {
+            let mut dag = SurfaceDag::new();
+            // Horizontal plane z = 0 (outward +z) meeting vertical cylinder R = 10 (outward radial)
+            // -> concave boss-root fillet of radius r = 2 has exact offset SSI circle of radius 12 at z = 2.
+            let pl = dag.add_analytic(AnalyticSurface::Plane {
+                origin: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+            });
+            let cyl = dag.add_analytic(AnalyticSurface::Cylinder {
+                origin: [0.0, 0.0, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+                radius: 10.0,
+                outward_radial: true,
+            });
+            let cfg = ProceduralMarchConfig {
+                step_length: 2.0,
+                max_steps: 64,
+                newton_tol: 1.0e-12,
+                left_domain: None,
+                right_domain: None,
+            };
+            let blend = ConstantRadiusOffsetBlend::build(
+                ArcId(30),
+                &mut dag,
+                (pl, cyl),
+                (1.0, 1.0),
+                2.0,
+                [12.0, 0.0, 0.0, 2.0],
+                1.0,
+                &cfg,
+            )
+            .expect("offset SSI blend");
+            assert!(blend.spine.is_closed_loop());
+            for s in [0.0, 0.25, 0.5, 0.75] {
+                let st = blend.eval_station(&dag, s, 1.0e-12).expect("station");
+                assert!(st.residual < 1.0e-11);
+                assert!((norm(sub(st.center, st.spring_0)) - 2.0).abs() < 1.0e-11);
+                assert!((norm(sub(st.center, st.spring_1)) - 2.0).abs() < 1.0e-11);
+                assert!(st.spring_0[2].abs() < 1.0e-11, "spring on plane z=0");
+                let rho1 = st.spring_1[0].hypot(st.spring_1[1]);
+                assert!((rho1 - 10.0).abs() < 1.0e-11, "spring on cylinder R=10");
+            }
+        }
+
+        #[test]
+        fn curved_triple_corner_contact3_inherits_incidence_into_all_three_spines() {
+            let mut dag = SurfaceDag::new();
+            let pl_z = dag.add_analytic(AnalyticSurface::Plane {
+                origin: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, -1.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+            });
+            let cyl = dag.add_analytic(AnalyticSurface::Cylinder {
+                origin: [0.0, 0.0, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+                radius: 10.0,
+                outward_radial: true,
+            });
+            let pl_x = dag.add_analytic(AnalyticSurface::Plane {
+                origin: [6.0, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+                u_axis: [0.0, 1.0, 0.0],
+                v_axis: [0.0, 0.0, 1.0],
+            });
+
+            let triple = CurvedTripleCorner::build(
+                &dag,
+                [pl_z, cyl, pl_x],
+                [-1.0, -1.0, -1.0],
+                2.0,
+                [[4.0, 6.5], [1.0, 2.0], [6.5, 2.0]],
+                1.0e-13,
+            )
+            .expect("contact3 corner");
+
+            // Check every characteristic arc lies on the exact radius-2 sphere around center
+            // and meets its incident contacts with zero gap!
+            for (idx, arc) in triple.boundary_arcs.iter().enumerate() {
+                let p0 = arc.eval(0.0);
+                let pm = arc.eval(0.5);
+                let p1 = arc.eval(1.0);
+                assert!(
+                    norm(sub(p0, arc.start_contact)) < 1.0e-11,
+                    "arc {idx} start"
+                );
+                assert!(norm(sub(p1, arc.end_contact)) < 1.0e-11, "arc {idx} end");
+                assert!(
+                    (norm(sub(pm, triple.corner.center)) - 2.0).abs() < 1.0e-11,
+                    "arc {idx} mid off sphere"
+                );
+            }
+
+            // Inherited seed for (pl_z, cyl) starts a pairwise offset-SSI blend at the EXACT corner center!
+            let cfg = ProceduralMarchConfig {
+                step_length: 0.5,
+                max_steps: 4,
+                newton_tol: 1.0e-12,
+                left_domain: None,
+                right_domain: None,
+            };
+            let spine01 = ConstantRadiusOffsetBlend::build(
+                ArcId(31),
+                &mut dag,
+                (pl_z, cyl),
+                (-1.0, -1.0),
+                2.0,
+                triple.inherited_spine_seeds[0],
+                1.0,
+                &cfg,
+            )
+            .expect("inherited spine 0-1");
+            let st0 = spine01.eval_station(&dag, 0.0, 1.0e-12).expect("s=0");
+            assert!(norm(sub(st0.center, triple.corner.center)) < 1.0e-11);
+            assert!(norm(sub(st0.spring_0, triple.corner.contacts[0])) < 1.0e-11);
+            assert!(norm(sub(st0.spring_1, triple.corner.contacts[1])) < 1.0e-11);
+        }
+
+        #[test]
+        fn variable_radius_canal_hits_exact_contacts_and_refuses_envelope_singularity() {
+            let mut dag = SurfaceDag::new();
+            let pl = dag.add_analytic(AnalyticSurface::Plane {
+                origin: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+            });
+            let cyl = dag.add_analytic(AnalyticSurface::Cylinder {
+                origin: [0.0, 0.0, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+                radius: 10.0,
+                outward_radial: true,
+            });
+            // Smooth variable radius r(u) = 1.0 + 0.4 * u along u ∈ [0.0, 1.0].
+            let ts = [0.0, 0.25, 0.5, 0.75, 1.0];
+            let sections = build_variable_radius_canal(
+                &dag,
+                pl,
+                cyl,
+                (1.0, 1.0),
+                2,
+                &ts,
+                [11.0, 0.0, 0.0, 1.0, 1.0],
+                |s| (s[4] - (1.0 + 0.4 * s[2]), [0.0, 0.0, -0.4, 0.0, 1.0]),
+                1.0e-12,
+            )
+            .expect("variable canal");
+            assert_eq!(sections.len(), 5);
+            for sec in &sections {
+                // Both ends of the characteristic circle arc MUST hit the exact support contacts!
+                let p0 = sec.eval_arc(0.0);
+                let p1 = sec.eval_arc(1.0);
+                let pm = sec.eval_arc(0.5);
+                assert!(
+                    norm(sub(p0, sec.state.contact_left)) < 1.0e-10,
+                    "left contact mismatch"
+                );
+                assert!(
+                    norm(sub(p1, sec.state.contact_right)) < 1.0e-10,
+                    "right contact mismatch"
+                );
+                // Midpoint lies on the rolling sphere of radius r(t) centered at c(t)!
+                assert!((norm(sub(pm, sec.state.center)) - sec.state.state[4]).abs() < 1.0e-10);
+            }
+        }
+
+        #[test]
+        fn ordered_mixed_convex_concave_reentry_on_procedural_canal() {
+            let mut dag = SurfaceDag::new();
+            // First blend: convex fillet canal along X with R = 2.0 (outward_radial = true).
+            let canal1 = dag.add_canal(CanalDef {
+                spine: CubicCurve3 {
+                    ctrl: [
+                        [0.0, 0.0, 0.0],
+                        [3.0, 0.0, 0.0],
+                        [6.0, 0.0, 0.0],
+                        [9.0, 0.0, 0.0],
+                    ],
+                },
+                radius: RadiusLaw::Constant(2.0),
+                ref_dir: [0.0, 0.0, 1.0],
+                outward_radial: true,
+            });
+            // Intersecting planar wall at y = 0 (outward +y): apply a SECOND concave blend
+            // of radius r2 = 0.5 directly between procedural `canal1` (+0.5) and `wall` (+0.5)!
+            let wall = dag.add_analytic(AnalyticSurface::Plane {
+                origin: [0.0, 0.0, 0.0],
+                normal: [0.0, 1.0, 0.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 0.0, 1.0],
+            });
+            // On canal1 (radius 2 along X, ref_dir = +Z => v=0 is +Z, v=-pi/2 is +Y since e2 = T × e1 = X × Z = -Y):
+            // Wait: e2 = (1,0,0) × (0,0,1) = (0,-1,0), so v = -pi/2 gives (0, +2, 0), outward normal (0, +1, 0).
+            // Offset canal1 by +0.5 gives cylinder R = 2.5; offset wall by +0.5 gives y = 0.5 ->
+            // sin(-v) = 0.5 / 2.5 = 0.2 => v = -asin(0.2), z = 2.5 * cos(v) = sqrt(6.0).
+            let v_seed = -(0.2_f64.asin());
+            let z_seed = 6.0_f64.sqrt();
+            let cfg = ProceduralMarchConfig {
+                step_length: 1.0,
+                max_steps: 4,
+                newton_tol: 1.0e-9,
+                left_domain: None,
+                right_domain: None,
+            };
+            let blend2 = ConstantRadiusOffsetBlend::build(
+                ArcId(32),
+                &mut dag,
+                (canal1, wall),
+                (1.0, 1.0),
+                0.5,
+                [0.2, v_seed, 1.8, z_seed],
+                1.0,
+                &cfg,
+            )
+            .expect("second ordered blend on procedural canal");
+            let st = blend2.eval_station(&dag, 0.5, 1.0e-9).expect("mid");
+            assert!(st.residual < 1.0e-8);
+            assert!((norm(sub(st.center, st.spring_0)) - 0.5).abs() < 1.0e-7);
+            assert!((norm(sub(st.center, st.spring_1)) - 0.5).abs() < 1.0e-7);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

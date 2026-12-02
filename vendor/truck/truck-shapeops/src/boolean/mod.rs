@@ -105,6 +105,10 @@ pub mod cert_check;
 pub mod checks;
 /// RZ-12: R2 contact stage (stub).
 pub mod coincidence;
+/// C2 (Primitive 2): unified statically specialized constrained-system solver
+/// (CSI 3×3, critical 4×4, variable-radius 5×4, 3-support 6×6) and Krawczyk
+/// box certification.
+pub mod constrained_solve;
 pub mod contact;
 /// M2: restricted contact witnesses and the analytic contact catalogue.
 pub mod contact_witness;
@@ -137,6 +141,9 @@ pub mod geomap_rows;
 /// G1-G4: geometric identity invariants at the R3 -> R4 handoff (census).
 mod identity_census;
 mod identity_table;
+/// C1 (Primitive 1): first-class procedural intersection curves (`ImplicitArc`,
+/// `ImplicitChart`), free `y'`/`y''` derivatives, and three-tier edge repr.
+pub mod implicit_arc;
 mod incidence;
 /// Which leaves of an n-ary computation interact (shared passes).
 pub mod interact;
@@ -152,6 +159,9 @@ pub mod nsplit;
 mod plane_consume;
 /// Proposition §11: the plane support table (stage 1, straight spans).
 mod plane_overlay;
+/// C0 (Primitive 1): interned procedural surface DAG, demand-driven jets,
+/// auxiliary unit-normal system, `ChartRegularity` pole deflation, and versioned chart cache.
+pub mod proc_geom;
 mod provenance;
 /// PATHFIX-1: R3 face conservation (every authored face is a regular cell, a
 /// whole-face decision, or a named refusal).
@@ -159,6 +169,9 @@ pub mod r3_conserve;
 /// D3/P1: one validated per-incidence realization record per identity and
 /// face, owned by the evaluation's identity table.
 mod realization;
+/// C2 (Primitive 2): unified geometric contact oracle (common graph chart,
+/// Morse A_1 touch/saddle handoff, and regular stationary ridge g_w = 0).
+pub mod relative_contact;
 mod resolution;
 /// Step 3 P0c: Persistent result-level identity table, revision stamps, exact
 /// face/edge carriers, selection views, and transactional boundary replacement.

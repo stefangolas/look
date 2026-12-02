@@ -1567,6 +1567,508 @@ fn interior_sample_point_2d(poly: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
     best_pt.map(|p| (p, best_d))
 }
 
+// ===========================================================================
+// C4 (Primitive 3): Curved Boundary-First Stratified Arrangement (Theorem 1.2)
+// + Adaptive Locality Frontier (Theorem 1.3)
+// ===========================================================================
+
+/// C4 curved boundary-first stratified arrangement over C0 [`SurfaceDag`] and
+/// C1 [`ImplicitArc`], plus Theorem 1.3 locality frontier partitioning &
+/// overflow expansion.
+pub mod curved {
+    #![deny(clippy::unwrap_used)]
+    #![deny(clippy::wildcard_enum_match_arm)]
+
+    use std::collections::BTreeSet;
+
+    use super::{
+        arrange_2d_polygon_with_imprints, interior_sample_point_2d, signed_area_2d, CellMembership,
+        RegionSelector, SheetId, SheetProvenance,
+    };
+    use crate::boolean::distance_oracle::{aabb_aabb_distance, Aabb};
+    use crate::boolean::implicit_arc::ImplicitArc;
+    use crate::boolean::proc_geom::{DomainBox, ProcGeomRefusal, SurfaceDag, SurfaceId};
+    use crate::boolean::result_table::{add, scale, FaceId};
+    use crate::boolean::witness;
+
+    /// Theorem 1.3 locality frontier partitioning a solid's faces into the
+    /// minimal affected set (`M_new △ M_old ⊆ A`) and the untouched complement
+    /// whose geometry & material membership stay byte-identical.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct LocalityFrontier {
+        /// Conservative affected bounding box `A`.
+        pub affected_region: Aabb,
+        /// Faces whose certified enclosure intersects `A` (enter the arrangement).
+        pub affected_faces: BTreeSet<FaceId>,
+        /// Faces disjoint from `A` (bypassed untouched).
+        pub untouched_faces: BTreeSet<FaceId>,
+        /// Number of adaptive overflow expansion rounds performed.
+        pub expansion_rounds: usize,
+    }
+
+    impl LocalityFrontier {
+        /// Computes the initial Theorem 1.3 locality frontier for `affected_region`
+        /// padded by `margin`, recording skipped faces in `c4.frontier_faces_skipped`.
+        pub fn compute(face_aabbs: &[(FaceId, Aabb)], affected_region: Aabb, margin: f64) -> Self {
+            let mut affected_faces = BTreeSet::new();
+            let mut untouched_faces = BTreeSet::new();
+            let pad = margin.max(0.0);
+            for &(fid, aabb) in face_aabbs {
+                if aabb_aabb_distance(aabb, affected_region) <= pad {
+                    affected_faces.insert(fid);
+                } else {
+                    untouched_faces.insert(fid);
+                }
+            }
+            if !untouched_faces.is_empty() {
+                witness::event_by("c4", "frontier_faces_skipped", untouched_faces.len() as u64);
+            }
+            Self {
+                affected_region,
+                affected_faces,
+                untouched_faces,
+                expansion_rounds: 0,
+            }
+        }
+
+        /// Adaptively expands the locality frontier across BOTH topological
+        /// face adjacency AND spatial overlap across narrow gaps whenever an
+        /// overflowed feature (e.g. blend or offset sheet) reaches `overflow_boxes`
+        /// until a certified unaffected frontier fixed point is reached.
+        pub fn expand_across_overflow(
+            &mut self,
+            face_aabbs: &[(FaceId, Aabb)],
+            face_adjacency: &[(FaceId, FaceId)],
+            overflow_boxes: &[Aabb],
+            gap_margin: f64,
+        ) {
+            let pad = gap_margin.max(0.0);
+            for &ov in overflow_boxes {
+                for k in 0..3 {
+                    self.affected_region.0[k] = self.affected_region.0[k].min(ov.0[k]);
+                    self.affected_region.1[k] = self.affected_region.1[k].max(ov.1[k]);
+                }
+            }
+            loop {
+                let mut newly_added = Vec::new();
+                // 1. Spatial narrow-gap expansion: any untouched face within `pad` of `affected_region`.
+                for &(fid, aabb) in face_aabbs {
+                    if self.untouched_faces.contains(&fid)
+                        && aabb_aabb_distance(aabb, self.affected_region) <= pad
+                    {
+                        newly_added.push((fid, aabb));
+                    }
+                }
+                // 2. Topological adjacency expansion for faces touching an overflow box.
+                for &(a, b) in face_adjacency {
+                    let check_neighbor = |src: FaceId, dst: FaceId| -> Option<(FaceId, Aabb)> {
+                        if !self.affected_faces.contains(&src)
+                            || !self.untouched_faces.contains(&dst)
+                        {
+                            return None;
+                        }
+                        let (_, src_box) = face_aabbs.iter().find(|(id, _)| *id == src)?;
+                        let hits_overflow = overflow_boxes
+                            .iter()
+                            .any(|&ov| aabb_aabb_distance(*src_box, ov) <= pad);
+                        if hits_overflow {
+                            let (_, dst_box) = face_aabbs.iter().find(|(id, _)| *id == dst)?;
+                            Some((dst, *dst_box))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(pair) = check_neighbor(a, b) {
+                        newly_added.push(pair);
+                    }
+                    if let Some(pair) = check_neighbor(b, a) {
+                        newly_added.push(pair);
+                    }
+                }
+                if newly_added.is_empty() {
+                    break;
+                }
+                self.expansion_rounds += 1;
+                for (fid, aabb) in newly_added {
+                    if self.untouched_faces.remove(&fid) {
+                        self.affected_faces.insert(fid);
+                        for k in 0..3 {
+                            self.affected_region.0[k] = self.affected_region.0[k].min(aabb.0[k]);
+                            self.affected_region.1[k] = self.affected_region.1[k].max(aabb.1[k]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// One curved procedural candidate sheet in its 2-D parameter domain `(u, v)`.
+    #[derive(Clone, Debug)]
+    pub struct CurvedCandidateSheet {
+        /// Sheet identity.
+        pub id: SheetId,
+        /// Procedural surface handle in [`SurfaceDag`].
+        pub surface: SurfaceId,
+        /// Bounded UV domain box.
+        pub domain: DomainBox,
+        /// Outer UV trim loop (CCW in parameter space).
+        pub outer_uv: Vec<[f64; 2]>,
+        /// UV imprint segments (projected directly from C1 [`ImplicitArc`]s,
+        /// spring rails, oblique end trims, or seam curves).
+        pub uv_imprints: Vec<([f64; 2], [f64; 2])>,
+        /// Provenance tag.
+        pub provenance: SheetProvenance,
+    }
+
+    impl CurvedCandidateSheet {
+        /// Creates a curved candidate sheet over the full rectangle of `domain`.
+        pub fn from_domain(
+            id: SheetId,
+            surface: SurfaceId,
+            domain: DomainBox,
+            provenance: SheetProvenance,
+        ) -> Self {
+            let outer_uv = vec![
+                [domain.u[0], domain.v[0]],
+                [domain.u[1], domain.v[0]],
+                [domain.u[1], domain.v[1]],
+                [domain.u[0], domain.v[1]],
+            ];
+            Self {
+                id,
+                surface,
+                domain,
+                outer_uv,
+                uv_imprints: Vec::new(),
+                provenance,
+            }
+        }
+
+        /// Projects a C1 [`ImplicitArc`] onto this sheet's UV domain as exact
+        /// chart-pulled UV segments (`side = 0` for `arc.surfaces.0`, `side = 1`
+        /// for `arc.surfaces.1`).
+        pub fn imprint_implicit_arc(&mut self, arc: &ImplicitArc, side: u8) {
+            let uv_of = |q: [f64; 4]| {
+                if side == 0 {
+                    [q[0], q[1]]
+                } else {
+                    [q[2], q[3]]
+                }
+            };
+            for chart in &arc.charts {
+                let a = uv_of(chart.start_q);
+                let b = uv_of(chart.end_q);
+                self.uv_imprints.push((a, b));
+            }
+        }
+
+        /// Adds an explicit UV curve polyline (e.g. an internal seam or spring rail).
+        pub fn imprint_uv_polyline(&mut self, pts: &[[f64; 2]]) {
+            for seg in pts.windows(2) {
+                self.uv_imprints.push((seg[0], seg[1]));
+            }
+        }
+    }
+
+    /// One surviving open 2-D UV cell extracted by Theorem 1.2 (`b^+(f) != b^-(f)`).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct CurvedBoundaryCell {
+        /// Owning sheet ID.
+        pub sheet: SheetId,
+        /// Owning procedural surface handle.
+        pub surface: SurfaceId,
+        /// UV boundary loop of the surviving cell (CCW in UV).
+        pub uv_loop: Vec<[f64; 2]>,
+        /// Interior UV witness point used for two-sided classification.
+        pub interior_uv: [f64; 2],
+        /// Lifted 3-D point at `interior_uv`.
+        pub interior_point: [f64; 3],
+        /// True when the result outward normal matches `surface`'s own normal
+        /// (`b^- = Selected, b^+ = Unselected`); false when reversed (`b^+ = Selected, b^- = Unselected`).
+        pub orientation_matches_surface: bool,
+        /// Signed UV area of this surviving cell.
+        pub uv_area: f64,
+    }
+
+    /// Outcome of Theorem 1.2 boundary-first curved arrangement on one sheet.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct CurvedArrangementResult {
+        /// Total 2-D UV cells produced by subdividing the sheet domain.
+        pub total_uv_cells: usize,
+        /// Cells surviving `b^+(f) != b^-(f)` (zero explicit 3-D cells built!).
+        pub surviving_cells: Vec<CurvedBoundaryCell>,
+        /// True when the entire face vanished (`surviving_cells.is_empty()`).
+        pub face_disappeared: bool,
+    }
+
+    /// Theorem 1.2 boundary-first extraction on a curved procedural candidate
+    /// sheet: subdivides the 2-D UV domain with all imprinted C1 `ImplicitArc`s,
+    /// probes `b^+(f)` and `b^-(f)` at `p ± probe_delta * n` through `selector`,
+    /// and retains ONLY cells where `b^+(f) != b^-(f)`.
+    pub fn arrange_curved_sheet_uv<S: RegionSelector>(
+        sheet: &CurvedCandidateSheet,
+        dag: &SurfaceDag,
+        selector: &S,
+        probe_delta: f64,
+        uv_tol: f64,
+    ) -> Result<CurvedArrangementResult, ProcGeomRefusal> {
+        let cells = arrange_2d_polygon_with_imprints(&sheet.outer_uv, &sheet.uv_imprints, uv_tol);
+        let total_uv_cells = cells.len();
+        let mut surviving = Vec::new();
+
+        for cell in cells {
+            let Some((uv_mid, _)) = interior_sample_point_2d(&cell) else {
+                continue;
+            };
+            let j1 = dag.eval_jet1(sheet.surface, uv_mid)?;
+            let p_plus = add(j1.p, scale(j1.normal, probe_delta));
+            let p_minus = add(j1.p, scale(j1.normal, -probe_delta));
+            let b_plus = selector.classify(p_plus);
+            let b_minus = selector.classify(p_minus);
+            match (b_minus, b_plus) {
+                (CellMembership::Selected, CellMembership::Unselected) => {
+                    surviving.push(CurvedBoundaryCell {
+                        sheet: sheet.id,
+                        surface: sheet.surface,
+                        uv_area: signed_area_2d(&cell).abs(),
+                        uv_loop: cell,
+                        interior_uv: uv_mid,
+                        interior_point: j1.p,
+                        orientation_matches_surface: true,
+                    });
+                }
+                (CellMembership::Unselected, CellMembership::Selected) => {
+                    surviving.push(CurvedBoundaryCell {
+                        sheet: sheet.id,
+                        surface: sheet.surface,
+                        uv_area: signed_area_2d(&cell).abs(),
+                        uv_loop: cell,
+                        interior_uv: uv_mid,
+                        interior_point: j1.p,
+                        orientation_matches_surface: false,
+                    });
+                }
+                (CellMembership::Selected, CellMembership::Selected)
+                | (CellMembership::Unselected, CellMembership::Unselected)
+                | (CellMembership::OnBoundary, _)
+                | (_, CellMembership::OnBoundary) => {}
+            }
+        }
+
+        let face_disappeared = surviving.is_empty();
+        Ok(CurvedArrangementResult {
+            total_uv_cells,
+            surviving_cells: surviving,
+            face_disappeared,
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::boolean::candidate_arrange::FnSelector;
+        use crate::boolean::implicit_arc::{march_procedural_arc, ArcId, ProceduralMarchConfig};
+        use crate::boolean::proc_geom::{
+            AnalyticSurface, CanalDef, CubicCurve3, DraftDef, RadiusLaw,
+        };
+
+        #[test]
+        fn theorem_1_3_locality_frontier_skips_untouched_and_expands_on_overflow() {
+            let faces = vec![
+                (FaceId(0), ([0.0, 0.0, 0.0], [2.0, 2.0, 2.0])),
+                (FaceId(1), ([2.0, 0.0, 0.0], [4.0, 2.0, 2.0])),
+                (FaceId(2), ([4.1, 0.0, 0.0], [6.0, 2.0, 2.0])), // narrow 0.1 gap from FaceId(1)!
+                (FaceId(3), ([50.0, 50.0, 50.0], [52.0, 52.0, 52.0])),
+            ];
+            let adj = vec![(FaceId(0), FaceId(1))];
+            let mut frontier =
+                LocalityFrontier::compute(&faces, ([0.0, 0.0, 0.0], [1.5, 2.0, 2.0]), 0.01);
+            assert!(frontier.affected_faces.contains(&FaceId(0)));
+            assert!(!frontier.affected_faces.contains(&FaceId(1)));
+            assert!(!frontier.affected_faces.contains(&FaceId(3)));
+            assert_eq!(frontier.untouched_faces.len(), 3);
+
+            // Feature overflows into FaceId(1)'s region [1.8, 4.05] -> pulls in FaceId(1) AND
+            // non-adjacent FaceId(2) across the 0.1 narrow gap, while keeping FaceId(3) untouched!
+            frontier.expand_across_overflow(
+                &faces,
+                &adj,
+                &[([1.8, 0.0, 0.0], [4.05, 2.0, 2.0])],
+                0.15,
+            );
+            assert!(frontier.affected_faces.contains(&FaceId(0)));
+            assert!(frontier.affected_faces.contains(&FaceId(1)));
+            assert!(frontier.affected_faces.contains(&FaceId(2)));
+            assert!(frontier.untouched_faces.contains(&FaceId(3)));
+            assert!(frontier.expansion_rounds >= 1);
+        }
+
+        #[test]
+        fn theorem_1_2_partial_mid_edge_seam_consumption_and_oblique_canal_trim() {
+            let mut dag = SurfaceDag::new();
+            // Cylinder R = 3 along Z, u ∈ [0, 1.5], v ∈ [0, 6] with an internal seam at u = 0.75.
+            // Oblique plane z = 3.0 + 0.4 * x cuts across the cylinder AND across the seam u = 0.75!
+            let cyl = dag.add_analytic(AnalyticSurface::Cylinder {
+                origin: [0.0, 0.0, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+                radius: 3.0,
+                outward_radial: true,
+            });
+            let oblique = dag.add_analytic(AnalyticSurface::Plane {
+                origin: [0.0, 0.0, 3.0],
+                normal: [-0.4 / 1.0_f64.hypot(0.4), 0.0, 1.0 / 1.0_f64.hypot(0.4)],
+                u_axis: [1.0 / 1.0_f64.hypot(0.4), 0.0, 0.4 / 1.0_f64.hypot(0.4)],
+                v_axis: [0.0, 1.0, 0.0],
+            });
+            let dom_cyl = DomainBox::new([0.0, 1.5], [0.0, 6.0]).expect("dom_cyl");
+            let cfg = ProceduralMarchConfig {
+                step_length: 0.4,
+                max_steps: 30,
+                newton_tol: 1.0e-11,
+                left_domain: Some(dom_cyl),
+                right_domain: None,
+            };
+            // Seed at u_cyl = 0 => (3, 0, 3 + 1.2 = 4.2) -> plane u_pl = 3 * sqrt(1 + 0.16), v_pl = 0.
+            let u_pl0 = 3.0 * 1.0_f64.hypot(0.4);
+            let arc = march_procedural_arc(
+                ArcId(40),
+                &dag,
+                cyl,
+                oblique,
+                [0.0, 4.2, u_pl0, 0.0],
+                1.0,
+                &cfg,
+            )
+            .expect("oblique SSI");
+
+            let mut sheet = CurvedCandidateSheet::from_domain(
+                SheetId(0),
+                cyl,
+                dom_cyl,
+                SheetProvenance::SourceFace(FaceId(0)),
+            );
+            sheet.imprint_implicit_arc(&arc, 0);
+            // Internal seam line u = 0.75 running from v = 0 to v = 6 (partially consumed above oblique plane!).
+            sheet.imprint_uv_polyline(&[[0.75, 0.0], [0.75, 6.0]]);
+
+            // Material region: inside cylinder (x^2 + y^2 <= 9) AND below oblique plane (z <= 3 + 0.4 x).
+            let selector = FnSelector(|p: [f64; 3]| {
+                let in_cyl = p[0] * p[0] + p[1] * p[1] <= 9.0;
+                let below = p[2] <= 3.0 + 0.4 * p[0];
+                if in_cyl && below {
+                    CellMembership::Selected
+                } else {
+                    CellMembership::Unselected
+                }
+            });
+
+            let res = arrange_curved_sheet_uv(&sheet, &dag, &selector, 1.0e-3, 1.0e-6)
+                .expect("curved arrange");
+            // 4 UV cells (left/right of seam × below/above oblique cut); ONLY the 2 lower cells survive!
+            assert_eq!(
+                res.total_uv_cells, 4,
+                "2x2 split across seam and oblique cut"
+            );
+            assert_eq!(
+                res.surviving_cells.len(),
+                2,
+                "only lower half survives (seam partially consumed)"
+            );
+            assert!(!res.face_disappeared);
+            for cell in &res.surviving_cells {
+                assert!(cell.orientation_matches_surface);
+                assert!(cell.interior_point[2] < 3.0 + 0.4 * cell.interior_point[0]);
+            }
+
+            // Disappearing face check: if material is strictly outside cylinder everywhere, 0 cells survive!
+            let empty_sel = FnSelector(|_| CellMembership::Unselected);
+            let vanished = arrange_curved_sheet_uv(&sheet, &dag, &empty_sel, 1.0e-3, 1.0e-6)
+                .expect("vanished arrange");
+            assert!(vanished.face_disappeared);
+            assert!(vanished.surviving_cells.is_empty());
+        }
+
+        #[test]
+        fn theorem_1_2_ruled_draft_and_canal_end_trim_share_same_arrangement() {
+            let mut dag = SurfaceDag::new();
+            // Ruled 10° draft surface along straight X base curve cut by plane z = 2.0.
+            let draft = dag.add_draft(DraftDef {
+                base_curve: CubicCurve3 {
+                    ctrl: [
+                        [0.0, 0.0, 0.0],
+                        [2.0, 0.0, 0.0],
+                        [4.0, 0.0, 0.0],
+                        [6.0, 0.0, 0.0],
+                    ],
+                },
+                pull_dir: [0.0, 0.0, 1.0],
+                draft_angle: 10.0_f64.to_radians(),
+            });
+            let dom = DomainBox::new([0.0, 1.0], [0.0, 4.0]).expect("draft dom");
+            let mut sheet = CurvedCandidateSheet::from_domain(
+                SheetId(1),
+                draft,
+                dom,
+                SheetProvenance::OffsetFace(FaceId(1)),
+            );
+            let v_cut = 2.0 / 10.0_f64.to_radians().cos();
+            sheet.imprint_uv_polyline(&[[0.0, v_cut], [1.0, v_cut]]);
+
+            // Material region: y >= y_draft(z) and z <= 2.0.
+            let tan_a = 10.0_f64.to_radians().tan();
+            let sel = FnSelector(|p: [f64; 3]| {
+                if p[2] <= 2.0 && p[1] >= -p[2] * tan_a {
+                    CellMembership::Selected
+                } else {
+                    CellMembership::Unselected
+                }
+            });
+            let res =
+                arrange_curved_sheet_uv(&sheet, &dag, &sel, 1.0e-3, 1.0e-6).expect("draft arrange");
+            assert_eq!(res.total_uv_cells, 2);
+            assert_eq!(res.surviving_cells.len(), 1);
+            assert!(res.surviving_cells[0].interior_point[2] < 2.0);
+
+            // Procedural canal trimmed obliquely by plane x = 4.5 (keeps x <= 4.5 half).
+            let canal = dag.add_canal(CanalDef {
+                spine: CubicCurve3 {
+                    ctrl: [
+                        [0.0, 0.0, 0.0],
+                        [3.0, 0.0, 0.0],
+                        [6.0, 0.0, 0.0],
+                        [9.0, 0.0, 0.0],
+                    ],
+                },
+                radius: RadiusLaw::Constant(1.0),
+                ref_dir: [0.0, 0.0, 1.0],
+                outward_radial: true,
+            });
+            let dom_c = DomainBox::new([0.0, 1.0], [-1.0, 1.0]).expect("canal dom");
+            let mut c_sheet = CurvedCandidateSheet::from_domain(
+                SheetId(2),
+                canal,
+                dom_c,
+                SheetProvenance::EdgeStratum(0),
+            );
+            c_sheet.imprint_uv_polyline(&[[0.5, -1.0], [0.5, 1.0]]);
+            let c_sel = FnSelector(|p: [f64; 3]| {
+                if p[0] <= 4.5 && p[1] * p[1] + p[2] * p[2] <= 1.0 {
+                    CellMembership::Selected
+                } else {
+                    CellMembership::Unselected
+                }
+            });
+            let c_res = arrange_curved_sheet_uv(&c_sheet, &dag, &c_sel, 1.0e-3, 1.0e-6)
+                .expect("canal arrange");
+            assert_eq!(c_res.total_uv_cells, 2);
+            assert_eq!(c_res.surviving_cells.len(), 1);
+            assert!(c_res.surviving_cells[0].interior_point[0] < 4.5);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

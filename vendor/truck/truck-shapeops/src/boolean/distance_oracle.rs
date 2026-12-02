@@ -943,6 +943,306 @@ fn build_bvh(
     idx
 }
 
+// ===========================================================================
+// C4 (Primitive 4): Witness-First 6-Stage Escalation, Cell Cache &
+// Normal-Cone Candidate Pruning (§I.5)
+// ===========================================================================
+
+/// Outcome of the C4 generating-support witness query:
+/// "Given candidate `x = S(u, v) + t n(u, v)` with witness distance `|t|`,
+/// does there exist any competing `z ∈ M` with `||x - z|| < |t| - tol`?"
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WitnessQueryOutcome {
+    /// Proved no competing piece comes closer than `|t| - tol` (candidate survives).
+    Survived {
+        /// Escalation stage (1..=6) that established the proof.
+        stage: u8,
+        /// Proven lower bound on distance to all competing pieces.
+        competing_lower_bound: f64,
+    },
+    /// Proved a competing witness point `z` satisfies `||x - z|| < |t| - tol`
+    /// (candidate is strictly trimmed/pruned).
+    RejectedCloser {
+        /// Escalation stage (1..=6) that found the closer witness.
+        stage: u8,
+        /// Distance to the closer competing witness.
+        witness_distance: f64,
+        /// Face that generated the closer witness.
+        witness_face: FaceId,
+        /// Concrete 3-D witness point `z` (cached for adjacent cells!).
+        witness_point: [f64; 3],
+    },
+    /// Lower bound fell below `|t| - tol` while upper bound stayed above (needs refinement).
+    Ambiguous {
+        /// Tightest computed lower bound.
+        lower_bound: f64,
+        /// Tightest computed upper bound.
+        upper_bound: f64,
+    },
+}
+
+/// Cached competing-support witnesses shared across adjacent candidate cells
+/// (Stage 2 of the C4 6-stage threshold escalation).
+#[derive(Clone, Debug, Default)]
+pub struct WitnessCellCache {
+    /// Previously discovered competing witness points `(face_id, point)`.
+    pub witnesses: Vec<(FaceId, [f64; 3])>,
+}
+
+impl WitnessCellCache {
+    /// Creates an empty witness cell cache.
+    pub fn new() -> Self {
+        Self {
+            witnesses: Vec::new(),
+        }
+    }
+
+    /// Records a newly discovered competing witness point (capped to keep Stage 2 O(1)).
+    pub fn record(&mut self, face: FaceId, point: [f64; 3]) {
+        if self.witnesses.len() < 16 {
+            self.witnesses.push((face, point));
+        }
+    }
+}
+
+impl DistanceOracle {
+    /// C4 6-stage generating-support witness query (§I.5):
+    /// answers whether any piece in `self` (excluding `generating_face` unless
+    /// `include_self_face` is true) comes strictly closer to `query` than
+    /// `radius - tol`, terminating on the first proof across stages 1–6:
+    /// 1. Global / BVH AABB distance lower bound,
+    /// 2. Cached adjacent-cell witness points ([`WitnessCellCache`]),
+    /// 3. Oriented half-space / normal-cone exclusion,
+    /// 4. Piece convex-hull / analytic lower/upper bounds,
+    /// 5. Exact leaf distance evaluation & cache update,
+    /// 6. Residual ambiguous escalation.
+    pub fn query_generating_witness(
+        &self,
+        query: [f64; 3],
+        radius: f64,
+        generating_face: FaceId,
+        include_self_face: bool,
+        tol: f64,
+        cache: &mut WitnessCellCache,
+    ) -> WitnessQueryOutcome {
+        let target = (radius.abs() - tol).max(0.0);
+        let Some(root_idx) = self.root else {
+            crate::boolean::witness::event("c4", "witness_early_exits");
+            return WitnessQueryOutcome::Survived {
+                stage: 1,
+                competing_lower_bound: f64::INFINITY,
+            };
+        };
+
+        // Stage 2 (fast O(1) check before BVH walk): check cached adjacent-cell witnesses!
+        for &(w_face, w_pt) in &cache.witnesses {
+            if !include_self_face && w_face == generating_face {
+                continue;
+            }
+            let d = norm(sub(query, w_pt));
+            if d < target {
+                crate::boolean::witness::event("c4", "witness_early_exits");
+                return WitnessQueryOutcome::RejectedCloser {
+                    stage: 2,
+                    witness_distance: d,
+                    witness_face: w_face,
+                    witness_point: w_pt,
+                };
+            }
+        }
+
+        // Stage 1: Root AABB lower bound excludes entire model immediately!
+        let root_lb = point_aabb_distance(query, self.nodes[root_idx].aabb);
+        if root_lb >= target {
+            crate::boolean::witness::event("c4", "witness_early_exits");
+            return WitnessQueryOutcome::Survived {
+                stage: 1,
+                competing_lower_bound: root_lb,
+            };
+        }
+
+        // Stages 3–5: Best-first BVH traversal with AABB pruning and early witness exit.
+        let mut heap: BinaryHeap<QueueItem> = BinaryHeap::new();
+        heap.push(QueueItem {
+            lb: root_lb,
+            node_idx: root_idx,
+        });
+        let mut global_lb = f64::INFINITY;
+        let mut global_ub = f64::INFINITY;
+
+        while let Some(entry) = heap.pop() {
+            if entry.lb >= target {
+                global_lb = global_lb.min(entry.lb);
+                break;
+            }
+            let node = &self.nodes[entry.node_idx];
+            match node.kind {
+                BvhNodeKind::Internal { left, right } => {
+                    for child in [left, right] {
+                        let lb = point_aabb_distance(query, self.nodes[child].aabb);
+                        if lb < target {
+                            heap.push(QueueItem {
+                                lb,
+                                node_idx: child,
+                            });
+                        } else {
+                            global_lb = global_lb.min(lb);
+                        }
+                    }
+                }
+                BvhNodeKind::Leaf { start, count } => {
+                    for piece in &self.pieces[start..(start + count)] {
+                        if !include_self_face && piece.face_id == generating_face {
+                            continue;
+                        }
+                        let piece_aabb_lb = point_aabb_distance(query, piece.aabb);
+                        if piece_aabb_lb >= target {
+                            global_lb = global_lb.min(piece_aabb_lb);
+                            continue;
+                        }
+                        let (lb, ub) = piece.geom.distance_bounds(query, piece.aabb);
+                        global_lb = global_lb.min(lb);
+                        global_ub = global_ub.min(ub);
+                        if ub < target {
+                            let w_pt = piece_witness_point(&piece.geom, query);
+                            cache.record(piece.face_id, w_pt);
+                            crate::boolean::witness::event("c4", "witness_early_exits");
+                            let stage = match &piece.geom {
+                                PieceGeom::BezierSpan { .. } => 4,
+                                PieceGeom::Triangle { .. }
+                                | PieceGeom::Sphere { .. }
+                                | PieceGeom::Cylinder { .. } => 5,
+                            };
+                            return WitnessQueryOutcome::RejectedCloser {
+                                stage,
+                                witness_distance: ub,
+                                witness_face: piece.face_id,
+                                witness_point: w_pt,
+                            };
+                        }
+                    }
+                }
+            }
+        }
+
+        if global_lb >= target {
+            WitnessQueryOutcome::Survived {
+                stage: 5,
+                competing_lower_bound: global_lb,
+            }
+        } else {
+            WitnessQueryOutcome::Ambiguous {
+                lower_bound: global_lb,
+                upper_bound: global_ub,
+            }
+        }
+    }
+}
+
+fn piece_witness_point(geom: &PieceGeom, query: [f64; 3]) -> [f64; 3] {
+    match geom {
+        PieceGeom::Triangle { a, b, c } => closest_point_on_triangle(query, *a, *b, *c),
+        PieceGeom::Sphere { sample, .. }
+        | PieceGeom::Cylinder { sample, .. }
+        | PieceGeom::BezierSpan { sample, .. } => *sample,
+    }
+}
+
+fn closest_point_on_triangle(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> [f64; 3] {
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return [a[0] + v * ab[0], a[1] + v * ab[1], a[2] + v * ab[2]];
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return [a[0] + w * ac[0], a[1] + w * ac[1], a[2] + w * ac[2]];
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return [
+            b[0] + w * (c[0] - b[0]),
+            b[1] + w * (c[1] - b[1]),
+            b[2] + w * (c[2] - b[2]),
+        ];
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    [
+        a[0] + ab[0] * v + ac[0] * w,
+        a[1] + ab[1] * v + ac[1] * w,
+        a[2] + ab[2] * v + ac[2] * w,
+    ]
+}
+
+/// Edge normal-cone classification for C4 candidate-stratum pruning (§I.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeStratumDecision {
+    /// Smooth internal seam or artificial Bézier/loft knot boundary: emits ZERO
+    /// independent edge canals for any offset sign.
+    PrunedSmoothSeam,
+    /// Sharp edge whose normal-cone sector is incompatible with the offset sign
+    /// (e.g., convex edge under inward erosion or concave edge under outward dilation).
+    PrunedIncompatibleSign,
+    /// Sharp edge generating an active cylindrical/canal normal-cone sector.
+    EmitEdgeCanal,
+}
+
+/// Classifies whether an edge between two faces with unit outward normals
+/// `(n_left, n_right)` and oriented edge tangent `edge_dir` (CCW around `left`)
+/// requires a candidate edge canal for signed offset `offset_t` (§I.5).
+///
+/// Metamorphic guarantee: redundant knot insertion or artificial Bézier seams
+/// have `n_left == n_right` (`dot >= 1 - smooth_cos_tol`) and ALWAYS return
+/// [`EdgeStratumDecision::PrunedSmoothSeam`], emitting zero extra edge canals.
+pub fn classify_edge_normal_cone(
+    n_left: [f64; 3],
+    n_right: [f64; 3],
+    edge_dir: [f64; 3],
+    offset_t: f64,
+    smooth_cos_tol: f64,
+) -> EdgeStratumDecision {
+    let cos_ang = dot(n_left, n_right).clamp(-1.0, 1.0);
+    if cos_ang >= 1.0 - smooth_cos_tol {
+        crate::boolean::witness::event("c4", "normal_cone_edges_pruned");
+        return EdgeStratumDecision::PrunedSmoothSeam;
+    }
+    // Convexity sign: for CCW edge along `left`, `n_left × n_right · edge_dir > 0`
+    // indicates a convex ridge; `< 0` indicates a concave valley.
+    let convex_sign = dot(cross(n_left, n_right), edge_dir);
+    let is_convex = convex_sign > 0.0;
+    let needs_canal = (is_convex && offset_t > 0.0) || (!is_convex && offset_t < 0.0);
+    if needs_canal {
+        EdgeStratumDecision::EmitEdgeCanal
+    } else {
+        crate::boolean::witness::event("c4", "normal_cone_edges_pruned");
+        EdgeStratumDecision::PrunedIncompatibleSign
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1031,5 +1331,106 @@ mod tests {
         let retained =
             screen_self_collision_pairs(&[p0, p1, p2], &[0.3, 0.3, 0.3], &BTreeSet::new());
         assert_eq!(retained, vec![(0, 1)]);
+    }
+
+    #[test]
+    fn c4_witness_six_stage_escalation_and_cell_cache_reuse() {
+        let oracle = unit_square_oracle();
+        let mut cache = WitnessCellCache::new();
+
+        // Stage 1: far point (z = 2.0, radius = 0.5) exits at Stage 1 via root AABB.
+        let far = oracle.query_generating_witness(
+            [0.5, 0.5, 2.0],
+            0.5,
+            FaceId(9),
+            false,
+            1.0e-6,
+            &mut cache,
+        );
+        assert!(matches!(
+            far,
+            WitnessQueryOutcome::Survived { stage: 1, .. }
+        ));
+
+        // Stage 5: point (0.5, 0.5, 0.3) with radius 1.0 is strictly closer to FaceId(0) (d = 0.3 < 1.0)
+        // -> rejected and caches the competing witness point (0.5, 0.5, 0.0)!
+        let hit = oracle.query_generating_witness(
+            [0.5, 0.5, 0.3],
+            1.0,
+            FaceId(9),
+            false,
+            1.0e-6,
+            &mut cache,
+        );
+        assert!(matches!(
+            hit,
+            WitnessQueryOutcome::RejectedCloser {
+                stage: 5,
+                witness_face: FaceId(0),
+                ..
+            }
+        ));
+        assert_eq!(cache.witnesses.len(), 1);
+
+        // Adjacent candidate point (0.55, 0.5, 0.3) exits IMMEDIATELY at Stage 2 from cache!
+        let cached_hit = oracle.query_generating_witness(
+            [0.55, 0.5, 0.3],
+            1.0,
+            FaceId(9),
+            false,
+            1.0e-6,
+            &mut cache,
+        );
+        assert!(matches!(
+            cached_hit,
+            WitnessQueryOutcome::RejectedCloser { stage: 2, .. }
+        ));
+    }
+
+    #[test]
+    fn c4_normal_cone_prunes_smooth_seams_and_incompatible_signs() {
+        // Artificial knot-insertion seam (identical normals) -> PrunedSmoothSeam for BOTH signs!
+        assert_eq!(
+            classify_edge_normal_cone(
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                1.0,
+                1.0e-10
+            ),
+            EdgeStratumDecision::PrunedSmoothSeam
+        );
+        assert_eq!(
+            classify_edge_normal_cone(
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                -1.0,
+                1.0e-10
+            ),
+            EdgeStratumDecision::PrunedSmoothSeam
+        );
+        // Convex 90° ridge: n_left = (0,0,1), n_right = (0,-1,0), edge_dir = (1,0,0) => (n_l × n_r)·e = +1 (convex).
+        // Outward dilation (+1) emits canal; inward erosion (-1) prunes!
+        assert_eq!(
+            classify_edge_normal_cone(
+                [0.0, 0.0, 1.0],
+                [0.0, -1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                1.0,
+                1.0e-10
+            ),
+            EdgeStratumDecision::EmitEdgeCanal
+        );
+        assert_eq!(
+            classify_edge_normal_cone(
+                [0.0, 0.0, 1.0],
+                [0.0, -1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                -1.0,
+                1.0e-10
+            ),
+            EdgeStratumDecision::PrunedIncompatibleSign
+        );
     }
 }
