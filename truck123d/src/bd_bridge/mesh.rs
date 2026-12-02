@@ -407,6 +407,7 @@ fn stitch_placed_operand(node: &TreeNode) -> Result<crate::bo020_shim::StitchedS
             TreeNode::Boolean { .. } => "Boolean",
             TreeNode::Fillet { .. } => "Fillet",
             TreeNode::BlendRewrite { .. } => "BlendRewrite",
+            TreeNode::ShellRewrite { .. } => "ShellRewrite",
             TreeNode::SkipMarker { .. } => "SkipMarker",
         };
         return Err(envelope_refuse!(
@@ -646,9 +647,9 @@ fn append_node_mesh(
                 Err(fillet_mesh_refusal())
             }
         }
-        TreeNode::BlendRewrite { .. } => Err(envelope_refuse!(
+        TreeNode::BlendRewrite { .. } | TreeNode::ShellRewrite { .. } => Err(envelope_refuse!(
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            "blend_rewrite mesh is emitted through bd_realize_glb"
+            "blend/shell rewrite mesh is emitted through bd_realize_glb"
         )),
         TreeNode::Group { group, .. } => {
             for child in group {
@@ -720,9 +721,9 @@ fn append_node_mesh_cached(
                 Err(fillet_mesh_refusal())
             }
         }
-        TreeNode::BlendRewrite { .. } => Err(envelope_refuse!(
+        TreeNode::BlendRewrite { .. } | TreeNode::ShellRewrite { .. } => Err(envelope_refuse!(
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            "blend_rewrite mesh is emitted through bd_realize_glb"
+            "blend/shell rewrite mesh is emitted through bd_realize_glb"
         )),
         TreeNode::Group { group, .. } => {
             for child in group {
@@ -2324,9 +2325,9 @@ fn collect_node_payloads(
                 Err(fillet_mesh_refusal())
             }
         }
-        TreeNode::BlendRewrite { .. } => Err(envelope_refuse!(
+        TreeNode::BlendRewrite { .. } | TreeNode::ShellRewrite { .. } => Err(envelope_refuse!(
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            "blend_rewrite mesh is emitted through bd_realize_glb"
+            "blend/shell rewrite mesh is emitted through bd_realize_glb"
         )),
         TreeNode::Group { group, .. } => {
             for child in group {

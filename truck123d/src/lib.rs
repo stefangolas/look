@@ -171,8 +171,8 @@ pub use stitch::{StitchRefusal, TAU_COL, boolean_op_stitched, stitch_solid_spec}
 // BO-020 shim, which is not part of every `#[path]` module-tree harness, so it
 // is compiled only for the crate's own (non-test) build.
 pub use bd_bridge::{
-    BlendHandleRow, BlendRewriteNode, BooleanNode, Facts, PartSpec, SolidSpec, TreeNode,
-    tree_facts, tree_mesh_triangles,
+    BlendHandleRow, BlendRewriteNode, BooleanNode, Facts, PartSpec, ShellRewriteNode, SolidSpec,
+    TreeNode, tree_facts, tree_mesh_triangles,
 };
 #[cfg(not(test))]
 pub use bd_bridge::{realized_result_of, record_realized_result, result_facts};
@@ -232,6 +232,8 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(python::bd_realize_facts, m)?)?;
     #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_offset2d, m)?)?;
+    #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_compute_rmf, m)?)?;
     #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_realize_edges, m)?)?;
     #[cfg(not(test))]

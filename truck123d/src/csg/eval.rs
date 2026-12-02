@@ -68,11 +68,12 @@ pub fn eval_tree(tree: &TreeNode, point: [f64; 3]) -> Result<bool, NotBuilt> {
                 | TreeNode::Boolean { .. }
                 | TreeNode::Fillet { .. }
                 | TreeNode::BlendRewrite { .. }
+                | TreeNode::ShellRewrite { .. }
                 | TreeNode::SkipMarker { .. } => return Err(not_built()),
             };
             eval_part(base, Some(fillet), point)
         }
-        TreeNode::BlendRewrite { .. } => Err(not_built()),
+        TreeNode::BlendRewrite { .. } | TreeNode::ShellRewrite { .. } => Err(not_built()),
         TreeNode::Boolean { boolean, placement } => {
             let local = match placement {
                 Some(pl) => {
@@ -120,7 +121,9 @@ fn leaf_membership(recipe: &Recipe, place: &Placement, point: [f64; 3]) -> Resul
     let local = apply(&inverse, point);
     match recipe {
         Recipe::Solid(spec) => solid_membership(spec, local),
-        Recipe::Filleted { .. } | Recipe::BlendRewrite { .. } => Err(not_built()),
+        Recipe::Filleted { .. } | Recipe::BlendRewrite { .. } | Recipe::ShellRewrite { .. } => {
+            Err(not_built())
+        }
     }
 }
 

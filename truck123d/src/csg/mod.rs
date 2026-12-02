@@ -23,7 +23,9 @@ pub mod normalize;
 
 pub use eval::{eval, eval_tree};
 pub use id::NodeId;
-pub use ir::{Affine3, AuthoredEdgeRef, BlendRewriteKind, Csg, Placement, Recipe};
+pub use ir::{
+    Affine3, AuthoredEdgeRef, BlendRewriteKind, Csg, Placement, Recipe, ShellRewriteMode,
+};
 pub use normalize::{GROUP_DENOTATION, GroupDenotation, normalize_tree};
 
 /// An unbuilt stage's honest refusal (ORCHESTRATOR §9.4): names the

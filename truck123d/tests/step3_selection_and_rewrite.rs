@@ -1185,3 +1185,75 @@ print(json.dumps({"ok": True, "v_step3": step3.volume, "tris": glb_info["triangl
         serde_json::from_slice(&output.stdout).expect("json output from corpus pattern script");
     assert_eq!(out["ok"], serde_json::json!(true));
 }
+
+#[test]
+fn shell_rewrite_open_closed_and_boolean_reentry() {
+    use truck123d::ShellRewriteNode;
+
+    // 1. Open-top box shell via M5 `shell_result_table` wired through TreeNode::ShellRewrite:
+    //    Outer Box(10, 8, 6), open top face (+Z), inward wall thickness t = -1.0.
+    //    Cavity is (8, 6, 5) -> V = 480 - 240 = 240.
+    let base_box = box_node(10.0, 8.0, 6.0, 0.0, 0.0, 0.0);
+    let set = realize_tree(&base_box).expect("box realizes");
+    let tbl = set.members()[0].realized().result_table().expect("tbl");
+    let top_face = tbl
+        .faces()
+        .iter()
+        .find(|f| f.centroid[2] > 2.9)
+        .expect("top +Z face");
+    let open_shell = TreeNode::ShellRewrite {
+        shell_rewrite: ShellRewriteNode {
+            base: Box::new(base_box.clone()),
+            thickness: -1.0,
+            opening_faces: vec![top_face.id.0],
+            mode: Some("auto".to_string()),
+            placement: None,
+        },
+    };
+    let open_set = realize_tree(&open_shell).expect("open box shell realizes");
+    let open_facts = solid_set_facts(&open_set);
+    assert_close(
+        open_facts.volume,
+        240.0,
+        1.0e-5,
+        "open-top box shell volume",
+    );
+
+    // 2. Boolean re-entry on a shelled solid: punch a through-hole in the bottom floor.
+    //    Floor spans z in [-3, -2] (thickness 1), cylinder radius 1.5 -> removes pi * 2.25 * 1.
+    let drilled = bool_node(
+        ModeValue::Subtract,
+        open_shell,
+        cyl_node(1.5, 4.0, 0.0, 0.0, -2.5),
+    );
+    let drilled_set = realize_tree(&drilled).expect("drilled shell realizes");
+    let drilled_facts = solid_set_facts(&drilled_set);
+    let expected_drilled = 240.0 - PI * 1.5 * 1.5 * 1.0;
+    assert_close(
+        drilled_facts.volume,
+        expected_drilled,
+        1.0e-4,
+        "drilled open-top box shell volume",
+    );
+
+    // 3. Closed global M7 shell (SharpMiter) on an L-block:
+    //    L-block = Box(10, 4, 4) at (0, -3, 0) U Box(4, 10, 4) at (-3, 0, 0).
+    //    Closed box global shell test: Box(10, 8, 6) with t = -1.0 -> cavity (8, 6, 4) = 192 -> V = 288.
+    let global_shell = TreeNode::ShellRewrite {
+        shell_rewrite: ShellRewriteNode {
+            base: Box::new(base_box),
+            thickness: -1.0,
+            opening_faces: vec![],
+            mode: Some("global_miter".to_string()),
+            placement: None,
+        },
+    };
+    let global_set = realize_tree(&global_shell).expect("global_miter closed shell realizes");
+    let global_facts = solid_set_facts(&global_set);
+    assert_close(
+        global_facts.volume,
+        480.0 - 8.0 * 6.0 * 4.0,
+        1.0e-5,
+        "global_miter closed box shell volume",
+    );
+}

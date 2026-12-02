@@ -92,6 +92,18 @@ pub struct AuthoredEdgeRef {
 }
 
 /// Kind of Step 3 analytic boundary rewrite.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ShellRewriteMode {
+    /// Local analytic shelling (M5 Track D-A), falling back to global M7 arrangement on non-local collisions for closed shells.
+    Auto,
+    /// Local analytic shelling only (M5 Track D-A).
+    Local,
+    /// Global candidate-boundary arrangement with sharp miter joins (M7 Track D-B).
+    GlobalMiter,
+    /// Global candidate-boundary arrangement with rounded Euclidean reflex canals (M7 Track D-B).
+    GlobalRound,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum BlendRewriteKind {
     /// Constant-radius rolling-ball fillet.
@@ -132,6 +144,17 @@ pub enum Recipe {
         kind: BlendRewriteKind,
         /// Manifest-backed replayable edge handles.
         handles: Vec<BlendHandleRow>,
+    },
+    /// M5/M7 analytic shelling rewrite over an arbitrary realized base tree.
+    ShellRewrite {
+        /// Base construction tree.
+        base: Box<TreeNode>,
+        /// Signed offset thickness (`< 0` inward hollowing, `> 0` outward wall).
+        thickness: f64,
+        /// Optional planar opening face IDs (`FaceId`).
+        opening_faces: Vec<u64>,
+        /// Shelling mode selector.
+        mode: ShellRewriteMode,
     },
 }
 

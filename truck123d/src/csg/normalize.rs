@@ -26,7 +26,10 @@ use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 use crate::bd_bridge::{FilletNode, PartSpec, SolidSpec, TreeNode};
 use crate::facade::ModeValue;
 
-use super::{Affine3, AuthoredEdgeRef, BlendRewriteKind, Csg, NodeId, NotBuilt, Placement, Recipe};
+use super::{
+    Affine3, AuthoredEdgeRef, BlendRewriteKind, Csg, NodeId, NotBuilt, Placement, Recipe,
+    ShellRewriteMode,
+};
 
 /// The `realize.yaml` link that owns the input class an R0 refusal names.
 pub(crate) const NORMALIZE_LINK: &str = "R0-normalize";
@@ -93,12 +96,45 @@ fn norm_node(tree: &TreeNode) -> Result<Norm, NotBuilt> {
                 | TreeNode::Boolean { .. }
                 | TreeNode::Fillet { .. }
                 | TreeNode::BlendRewrite { .. }
+                | TreeNode::ShellRewrite { .. }
                 | TreeNode::SkipMarker { .. } => return Err(not_built()),
             };
             if let Some(flat) = box_edge_fillet_flat(base, fillet)? {
                 return Ok(Norm::Flat(flat));
             }
             Ok(Norm::Flat(leaf_flat(base, Some(fillet))?))
+        }
+        TreeNode::ShellRewrite { shell_rewrite } => {
+            let mode = match shell_rewrite.mode.as_deref() {
+                None | Some("auto") => ShellRewriteMode::Auto,
+                Some("local") => ShellRewriteMode::Local,
+                Some("global_miter") => ShellRewriteMode::GlobalMiter,
+                Some("global_round") => ShellRewriteMode::GlobalRound,
+                Some(_) => return Err(not_built()),
+            };
+            let recipe = Recipe::ShellRewrite {
+                base: shell_rewrite.base.clone(),
+                thickness: shell_rewrite.thickness,
+                opening_faces: shell_rewrite.opening_faces.clone(),
+                mode,
+            };
+            let place = match &shell_rewrite.placement {
+                Some(pl) => placement_of_bool(pl)?,
+                None => Placement::new(Affine3::from_rows([
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])),
+            };
+            Ok(Norm::Flat(Flat {
+                leaves: vec![Csg::Leaf {
+                    id: NodeId::from_digest([0u8; 32]),
+                    recipe,
+                    place,
+                }],
+                f: BoolFn::new(Expr::Var(0)),
+            }))
         }
         TreeNode::BlendRewrite { blend_rewrite } => {
             let kind = match blend_rewrite.kind.as_str() {
@@ -590,6 +626,33 @@ fn encode_recipe(recipe: &Recipe, out: &mut Vec<u8>) {
                 out.extend_from_slice(&h.face_b.to_le_bytes());
                 out.extend_from_slice(&h.restriction.to_le_bytes());
                 out.extend_from_slice(&h.id.to_le_bytes());
+            }
+        }
+        Recipe::ShellRewrite {
+            base,
+            thickness,
+            opening_faces,
+            mode,
+        } => {
+            out.push(3u8);
+            match serde_json::to_value(base) {
+                Ok(value) => encode_value(&value, out),
+                Err(error) => {
+                    out.push(9u8);
+                    encode_bytes(error.to_string().as_bytes(), out);
+                }
+            }
+            out.extend_from_slice(&thickness.to_bits().to_le_bytes());
+            let mode_tag: u8 = match mode {
+                ShellRewriteMode::Auto => 0,
+                ShellRewriteMode::Local => 1,
+                ShellRewriteMode::GlobalMiter => 2,
+                ShellRewriteMode::GlobalRound => 3,
+            };
+            out.push(mode_tag);
+            encode_len(opening_faces.len(), out);
+            for f in opening_faces {
+                out.extend_from_slice(&f.to_le_bytes());
             }
         }
     }

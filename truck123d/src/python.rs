@@ -452,9 +452,46 @@ pub fn bd_offset2d(py: Python<'_>, request_json: &str) -> PyResult<String> {
                         sweep: s * (end_angle - start_angle).to_radians(),
                     }
                 }
+                ProfileEdge::Spline { net: Some(net), .. } => {
+                    use crate::realize::leaf::offset2d::{Spline2, offset_spline_to_biarcs};
+                    let knots: Vec<f64> = if !net.knots.is_empty() {
+                        net.knots.clone()
+                    } else {
+                        let mut k = Vec::new();
+                        for &(val, mult) in &net.knot_multiplicities {
+                            for _ in 0..mult {
+                                k.push(val);
+                            }
+                        }
+                        k
+                    };
+                    let ctrl: Vec<[f64; 3]> = net
+                        .control_points
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let w = net.weights.get(i).copied().unwrap_or(1.0);
+                            let q = to2(*p);
+                            [q[0] * w, q[1] * w, w]
+                        })
+                        .collect();
+                    let Some(spline2) = Spline2::new(net.degree, knots, ctrl) else {
+                        return Err(PyValueError::new_err(
+                            "offset refused: invalid spline control net",
+                        ));
+                    };
+                    let fit = offset_spline_to_biarcs(&spline2, 0.0, &[], 1.0e-4, 8);
+                    if fit.segments.is_empty() {
+                        return Err(PyValueError::new_err(
+                            "offset refused: spline biarc fit produced no segments",
+                        ));
+                    }
+                    segs.extend(fit.segments);
+                    continue;
+                }
                 _ => {
                     return Err(PyValueError::new_err(
-                        "offset refused: only line, arc and circle profile edges",
+                        "offset refused: only line, arc, circle, and rational spline profile edges",
                     ));
                 }
             });
@@ -531,6 +568,68 @@ pub fn bd_offset2d(py: Python<'_>, request_json: &str) -> PyResult<String> {
         "grade": "float_decided",
     }))
     .map_err(|e| PyRuntimeError::new_err(format!("offset serialization failed: {e}")))
+}
+
+/// M4 L2: Double-Reflection Rotation-Minimizing Frames (RMF, Theorem 3.2) over
+/// ordered spine stations `(points, tangents)` with explicit holonomy policy.
+#[cfg(not(test))]
+#[pyfunction]
+pub fn bd_compute_rmf(py: Python<'_>, request_json: &str) -> PyResult<String> {
+    use crate::realize::leaf::guided_loft::{HolonomyPolicy, compute_rmf};
+
+    #[derive(serde::Deserialize)]
+    struct RmfRequest {
+        points: Vec<[f64; 3]>,
+        tangents: Vec<[f64; 3]>,
+        #[serde(default)]
+        initial_u: Option<[f64; 3]>,
+        #[serde(default)]
+        policy: Option<String>,
+        #[serde(default)]
+        holonomy_tol: Option<f64>,
+    }
+
+    let req: RmfRequest = serde_json::from_str(request_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid RMF request: {e}")))?;
+    let policy = match req.policy.as_deref() {
+        None | Some("open") => HolonomyPolicy::Open,
+        Some("distribute_twist") => HolonomyPolicy::DistributeLinearTwist,
+        Some("refuse_nonzero") => HolonomyPolicy::RefuseNonZeroHolonomy {
+            tol: req.holonomy_tol.unwrap_or(1.0e-6),
+        },
+        Some(other) => {
+            return Err(PyValueError::new_err(format!(
+                "unknown RMF holonomy policy: {other:?}"
+            )));
+        }
+    };
+    let outcome = gil::with_kernel_gil_released(py, move || {
+        compute_rmf(&req.points, &req.tangents, req.initial_u, policy)
+    });
+    match outcome {
+        Ok(res) => {
+            let frames: Vec<serde_json::Value> = res
+                .frames
+                .iter()
+                .map(|f| {
+                    serde_json::json!({
+                        "origin": f.origin,
+                        "x_dir": f.u_axis,
+                        "y_dir": f.v_axis,
+                        "z_dir": f.tangent,
+                    })
+                })
+                .collect();
+            serde_json::to_string(&serde_json::json!({
+                "ok": true,
+                "frames": frames,
+                "max_ortho_error": res.max_ortho_error,
+                "holonomy_angle": res.holonomy_angle,
+            }))
+            .map_err(|e| PyRuntimeError::new_err(format!("RMF serialization failed: {e}")))
+        }
+        Err(err) => Err(PyValueError::new_err(format!("RMF refused: {err:?}"))),
+    }
 }
 
 /// Step 3 P0d: direct GLB emission from the realized boundary.

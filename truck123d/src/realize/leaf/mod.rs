@@ -1884,9 +1884,9 @@ pub(crate) fn build_local(recipe: &Recipe) -> Result<LeafBuilt, Cause> {
             }
         }
         Recipe::Filleted { base, edges, r } => fillet::build(base, edges, *r),
-        Recipe::BlendRewrite { .. } => Err(refuse(
+        Recipe::BlendRewrite { .. } | Recipe::ShellRewrite { .. } => Err(refuse(
             RefusalKind::ProfileCollapse,
-            "BlendRewrite is built directly by build_leaf",
+            "BlendRewrite/ShellRewrite is built directly by build_leaf",
         )),
     }
 }
@@ -1945,7 +1945,7 @@ pub(crate) fn recipe_contains(recipe: &Recipe, p: P3) -> Option<bool> {
         // A fillet rounds the base's selected edges: the authored blend's own
         // membership when the blend is representable, the base's otherwise.
         Recipe::Filleted { base, edges, r } => fillet::contains(base, edges, *r, p),
-        Recipe::BlendRewrite { .. } => None,
+        Recipe::BlendRewrite { .. } | Recipe::ShellRewrite { .. } => None,
     }
 }
 
@@ -2066,7 +2066,18 @@ pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid
         handles,
     } = recipe
     {
-        return build_blend_rewrite_leaf(base, *kind, handles, place);
+        let table = super::eval_blend_rewrite(base, *kind, handles)?;
+        return place_result_table_as_leaf(&table, place);
+    }
+    if let Recipe::ShellRewrite {
+        base,
+        thickness,
+        opening_faces,
+        mode,
+    } = recipe
+    {
+        let table = super::eval_shell_rewrite(base, *thickness, opening_faces, *mode)?;
+        return place_result_table_as_leaf(&table, place);
     }
     let built = build_authored(recipe, place)?;
     built.k.validate().map_err(|detail| {
@@ -2084,16 +2095,13 @@ pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid
     Ok(LeafSolid::from_boundary(built.k.digest(), boundary))
 }
 
-/// Converts a Step 3 rewritten [`truck_shapeops::boolean::result_table::ResultTable`]
+/// Converts a rewritten [`truck_shapeops::boolean::result_table::ResultTable`]
 /// into a placed [`LeafSolid`] carrying all exact rational nets and planar frames
-/// so the rewritten result can re-enter a subsequent Boolean operation (P0e).
-fn build_blend_rewrite_leaf(
-    base: &crate::bd_bridge::TreeNode,
-    kind: crate::csg::BlendRewriteKind,
-    handles: &[crate::bd_bridge::BlendHandleRow],
+/// so the rewritten result can re-enter a subsequent Boolean operation (P0e / M5-M7).
+fn place_result_table_as_leaf(
+    table: &truck_shapeops::boolean::result_table::ResultTable,
     place: &Placement,
 ) -> Result<LeafSolid, Cause> {
-    let table = super::eval_blend_rewrite(base, kind, handles)?;
     let base_leaf = table.to_leaf_solid().ok_or_else(|| {
         refuse(
             RefusalKind::WindingAuditFailed,

@@ -566,6 +566,32 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
             return Ok(realized);
         }
     }
+    if let Csg::Leaf {
+        recipe:
+            crate::csg::Recipe::ShellRewrite {
+                base,
+                thickness,
+                opening_faces,
+                mode,
+            },
+        place,
+        ..
+    } = csg
+    {
+        if leaf::is_identity_placement(place) {
+            let realized = stage(Stage::R6, node, || {
+                let table = eval_shell_rewrite(base, *thickness, opening_faces, *mode)?;
+                Ok(Realized::from_result_table(table))
+            })?;
+            let _facts = stage(Stage::R7, node, || {
+                observe::facts::facts_of_realized(&realized)
+            })?;
+            let _mesh = stage(Stage::R8, node, || {
+                observe::mesh::tessellate_realized(&realized)
+            })?;
+            return Ok(realized);
+        }
+    }
     if let Some((mat_leaves, mat_f, count)) = materialize::collect_for_member(node) {
         match realize_with_roi(&mat_leaves, &mat_f, node) {
             Ok(realized) => return Ok(realized),
@@ -767,6 +793,119 @@ pub(crate) fn eval_blend_rewrite(
         .map(query::row_to_edge_handle)
         .collect();
     truck_shapeops::boolean::blend_rewrite::rewrite_blend(table, &resolved_handles, blend_kind)
+}
+
+/// Evaluates an M5/M7 analytic shelling rewrite (`ShellRewrite`) by realizing
+/// `base`, invoking `shell_rewrite::shell_result_table` (M5 Track D-A) and/or
+/// `candidate_arrange::global_shell_solid_with_join` (M7 Track D-B).
+pub(crate) fn eval_shell_rewrite(
+    base: &TreeNode,
+    thickness: f64,
+    opening_faces: &[u64],
+    mode: crate::csg::ShellRewriteMode,
+) -> Result<truck_shapeops::boolean::result_table::ResultTable, Cause> {
+    use truck_shapeops::boolean::candidate_arrange::{
+        ShellJoinStyle, ShellRegionMode, global_shell_solid_with_join,
+    };
+    use truck_shapeops::boolean::result_table::FaceId;
+    use truck_shapeops::boolean::shell_rewrite::{ShellRefusal, shell_result_table};
+
+    let base_set = realize_tree(base).map_err(|refusal| Cause::Local {
+        backing: refusal.backing(),
+        kind: refusal.kind(),
+        leaves: Vec::new(),
+        evidence: refusal.evidence().clone(),
+        partial: None,
+    })?;
+    if base_set.members().len() != 1 {
+        return Err(Cause::Local {
+            backing: Backing::Disproven,
+            kind: RefusalKind::AssemblyNonManifold,
+            leaves: Vec::new(),
+            evidence: Evidence {
+                residual: Some(
+                    "analytic shell rewrite requires a single-solid realized base".to_string(),
+                ),
+                ..Evidence::default()
+            },
+            partial: None,
+        });
+    }
+    let table = base_set.members()[0]
+        .realized()
+        .result_table()
+        .ok_or_else(|| Cause::Local {
+            backing: Backing::Disproven,
+            kind: RefusalKind::AssemblyNonManifold,
+            leaves: Vec::new(),
+            evidence: Evidence {
+                residual: Some("realized base carries no ResultTable".to_string()),
+                ..Evidence::default()
+            },
+            partial: None,
+        })?;
+    let openings: Vec<FaceId> = opening_faces.iter().copied().map(FaceId).collect();
+    let region_mode = if thickness < 0.0 {
+        ShellRegionMode::InwardHollow
+    } else {
+        ShellRegionMode::OutwardWall
+    };
+    let map_shell_err = |msg: String| Cause::Local {
+        backing: Backing::Disproven,
+        kind: RefusalKind::AssemblyNonManifold,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            residual: Some(msg),
+            ..Evidence::default()
+        },
+        partial: None,
+    };
+    match mode {
+        crate::csg::ShellRewriteMode::Local => shell_result_table(table, thickness, &openings)
+            .map(|(t, _)| t)
+            .map_err(|e| map_shell_err(format!("shell_rewrite refused: {e:?}"))),
+        crate::csg::ShellRewriteMode::GlobalMiter => {
+            if !openings.is_empty() {
+                return Err(map_shell_err(
+                    "global_miter shelling supports closed shells only".to_string(),
+                ));
+            }
+            global_shell_solid_with_join(table, thickness, region_mode, ShellJoinStyle::SharpMiter)
+                .map(|(t, _)| t)
+                .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))
+        }
+        crate::csg::ShellRewriteMode::GlobalRound => {
+            if !openings.is_empty() {
+                return Err(map_shell_err(
+                    "global_round shelling supports closed shells only".to_string(),
+                ));
+            }
+            global_shell_solid_with_join(
+                table,
+                thickness,
+                region_mode,
+                ShellJoinStyle::RoundedEuclidean { arc_segments: 6 },
+            )
+            .map(|(t, _)| t)
+            .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))
+        }
+        crate::csg::ShellRewriteMode::Auto => {
+            match shell_result_table(table, thickness, &openings) {
+                Ok((t, _)) => Ok(t),
+                Err(
+                    ShellRefusal::NonLocalCollision { .. } | ShellRefusal::TopologyChange { .. },
+                ) if openings.is_empty() => global_shell_solid_with_join(
+                    table,
+                    thickness,
+                    region_mode,
+                    ShellJoinStyle::SharpMiter,
+                )
+                .map(|(t, _)| t)
+                .map_err(|e| map_shell_err(format!("global_shell fallback refused: {e:?}"))),
+                Err(e) => Err(map_shell_err(format!("shell_rewrite refused: {e:?}"))),
+            }
+        }
+    }
 }
 
 /// R2-R8 of one node over its collected leaves and function.
@@ -1288,6 +1427,9 @@ fn collect_sample_origins(tree: &TreeNode, out: &mut Vec<[f64; 3]>) {
         TreeNode::Fillet { fillet } => collect_sample_origins(&fillet.base, out),
         TreeNode::BlendRewrite { blend_rewrite } => {
             collect_sample_origins(&blend_rewrite.base, out)
+        }
+        TreeNode::ShellRewrite { shell_rewrite } => {
+            collect_sample_origins(&shell_rewrite.base, out)
         }
         TreeNode::Group { group, .. } => {
             for child in group {

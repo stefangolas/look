@@ -70,6 +70,27 @@ from pathlib import Path
 
 DOOR_VERSION = "1"
 TRUCK_DOOR_VERSION = "3"
+_REAL_BUILD123D = None
+
+
+def _import_real_build123d():
+    """Import the genuine installed ``build123d`` package even when the caller
+    aliased ``sys.modules['build123d']`` to the truck drop-in module."""
+    global _REAL_BUILD123D
+    if _REAL_BUILD123D is not None:
+        return _REAL_BUILD123D
+    cur = sys.modules.get("build123d")
+    if cur is not None and not getattr(cur, "_IS_TRUCK_DOOR", False):
+        _REAL_BUILD123D = cur
+        return cur
+    saved = sys.modules.pop("build123d", None)
+    try:
+        real = importlib.import_module("build123d")
+        _REAL_BUILD123D = real
+        return real
+    finally:
+        if saved is not None:
+            sys.modules["build123d"] = saved
 
 # The engine regime (TTC-EXECUTOR-BINDING). ``occ`` is the OCC baseline
 # (unchanged, the differential oracle and reference recorder); ``truck`` is
@@ -997,6 +1018,29 @@ class _Frame:
     def _rotation_only(self):
         return _Frame((0.0, 0.0, 0.0), self.x_dir, self.y_dir, self.z_dir)
 
+    def _inverse(self):
+        xd, yd, zd = self.x_dir, self.y_dir, self.z_dir
+        ix = (xd[0], yd[0], zd[0])
+        iy = (xd[1], yd[1], zd[1])
+        iz = (xd[2], yd[2], zd[2])
+        o = self.o
+        io = (
+            -(xd[0] * o[0] + xd[1] * o[1] + xd[2] * o[2]),
+            -(yd[0] * o[0] + yd[1] * o[1] + yd[2] * o[2]),
+            -(zd[0] * o[0] + zd[1] * o[1] + zd[2] * o[2]),
+        )
+        return _Frame(io, ix, iy, iz)
+
+    def _is_identity(self, tol=1e-12):
+        return (
+            abs(self.o[0]) <= tol
+            and abs(self.o[1]) <= tol
+            and abs(self.o[2]) <= tol
+            and abs(self.x_dir[0] - 1.0) <= tol
+            and abs(self.y_dir[1] - 1.0) <= tol
+            and abs(self.z_dir[2] - 1.0) <= tol
+        )
+
     # -- placement algebra -------------------------------------------------
 
     def __mul__(self, other):
@@ -1006,7 +1050,7 @@ class _Frame:
             return [self.__mul__(item) for item in other]
         if isinstance(other, _Part):
             return _place_part(self, other)
-        if isinstance(other, _BlendRewriteResult):
+        if isinstance(other, (_BlendRewriteResult, _ShellRewriteResult)):
             return other._placed(self)
         if isinstance(other, _BooleanResult):
             return other._placed(self)
@@ -1306,6 +1350,14 @@ class Axis:
         p = _point3(self.position)
         return None if p == (0.0, 0.0, 0.0) else p
 
+    @property
+    def location(self):
+        """build123d ``Axis.location``: a frame at ``position`` with +Z along ``direction``."""
+        f = _frame_for_axis(self.position, self.direction)
+        loc = Location.__new__(Location)
+        _Frame.__init__(loc, f.o, f.x_dir, f.y_dir, f.z_dir)
+        return loc
+
     def __repr__(self):
         return f"Axis({self.direction.to_tuple()})"
 
@@ -1369,9 +1421,6 @@ class Edge:
         "end_angle",
     )
 
-    def edge(self):
-        return self
-
     def __init__(self, kind, points, options=None):
         pts = _pad_3(points)
         if len(pts) < 2:
@@ -1416,6 +1465,9 @@ class Edge:
         recorded curve data), so the accessor answers the row itself; a
         ``Wire([...])`` of these edges is the recorded wire carrier."""
         return self
+
+    def edges(self):
+        return _EdgeList([self])
 
     def to_tuple(self):
         return [p.to_tuple() for p in self.points]
@@ -1868,6 +1920,9 @@ class _HelixPath:
 
     def edge(self):
         return self
+
+    def edges(self):
+        return _EdgeList([self])
 
 
 def _screw_sweep_row(section, helix, options):
@@ -2329,7 +2384,15 @@ class Wire:
             return Wire(self.edges + other.edges)
         if isinstance(other, Edge):
             return Wire(self.edges + [other])
+        if isinstance(other, (Face, _PrismBoolean, list, tuple)):
+            return Face(self).__add__(other)
         return NotImplemented
+
+    def __sub__(self, other):
+        return Face(self).__sub__(other)
+
+    def __and__(self, other):
+        return Face(self).__and__(other)
 
     def __repr__(self):
         return f"Wire({len(self.edges)} edges)"
@@ -2565,14 +2628,19 @@ class Face:
                     pb = _PrismBoolean([_oriented_ring(r, n) for r in outer], "subtract", normal=n)
                     return pb._extend(other, mode)
         if len(outer) != 1 or len(inner) != 1:
-            _refuse(
-                "a planar profile boolean of a multi-contour sketch is not a "
-                "kernel-engine row",
-                code="E_NESTING_INVALID",
-                verb=verb,
-                carrier="face_boolean",
-                phase="admission",
+            n = getattr(self, "_normal", None)
+            ni = getattr(other, "_normal", None)
+            base_pb = (
+                _PrismBoolean([_oriented_ring(r, n) for r in outer], "subtract", normal=n)
+                if len(outer) > 1
+                else _PrismBoolean([_oriented_ring(outer[0], n)], mode, normal=n)
             )
+            rhs_pb = (
+                _PrismBoolean([_oriented_ring(r, ni) for r in inner], "subtract", normal=ni)
+                if len(inner) > 1
+                else other
+            )
+            return base_pb._extend(rhs_pb, mode)
         nested = _contour_encloses(outer[0], inner[0])
         if mode == "subtract" and nested:
             # The nested fast path is untouched: a strictly-nested cut is the
@@ -2917,11 +2985,26 @@ def _split_edge(edge, t):
     return head, tail
 
 
+def _flatten_pb_contours(items):
+    rings = []
+    for item in items:
+        if isinstance(item, _PrismBoolean):
+            for _m, sub in item._folded:
+                rings.extend(_flatten_pb_contours(sub))
+            rings.extend(_flatten_pb_contours(item._contours))
+        else:
+            rings.append(item)
+    return rings
+
+
 def _slab_cover_ring(contours):
     """A rectangle (four recorded line edges) in the contours' common plane
     covering all of them with a margin, oriented like the first contour (so
     its prism sweeps the same slab). ``None`` when the contours are not
     coplanar."""
+    contours = _flatten_pb_contours(contours)
+    if not contours:
+        return None
     plane = _contour_plane(contours[0])
     if plane is None:
         return None
@@ -3042,7 +3125,7 @@ def _contour_plane(ring):
 
 def _occ_edge(edge):
     """One recorded edge replayed into the installed OCC kernel (data only)."""
-    import build123d as occ
+    occ = _import_real_build123d()
 
     if edge.kind == "line":
         return occ.Edge.make_line(edge.p0.to_tuple(), edge.p1.to_tuple())
@@ -3082,7 +3165,7 @@ def _occ_face(contours):
 
     A single ring is the landed planar face; a multi-contour section makes the
     OCC face with its hole wires (the probe/area path only)."""
-    import build123d as occ
+    occ = _import_real_build123d()
 
     if not contours or not contours[0]:
         _refuse("an OCC bounds probe of an empty face boundary is not a kernel-engine row")
@@ -3182,17 +3265,31 @@ def make_face(*objs, **kwargs):
     """
     contours = []
     loose = []
-    for obj in objs:
+    def _consume(obj):
         if isinstance(obj, Wire):
             contours.append(list(obj.edges))
         elif isinstance(obj, Face):
             contours.extend([list(ring) for ring in obj.contours])
         elif isinstance(obj, Edge):
             loose.append(obj)
+        elif isinstance(obj, (list, tuple)):
+            sub_edges = []
+            for item in obj:
+                if isinstance(item, Edge):
+                    sub_edges.append(item)
+                else:
+                    if sub_edges:
+                        contours.append(sub_edges)
+                        sub_edges = []
+                    _consume(item)
+            if sub_edges:
+                contours.append(sub_edges)
         elif obj is None:
-            continue
+            return
         else:
             _refuse("make_face is not a corpus kernel-engine carrier")
+    for obj in objs:
+        _consume(obj)
     if loose:
         contours.append(loose)
     if not contours or not contours[0]:
@@ -3816,16 +3913,51 @@ def offset(objects, amount, openings=None, kind=None, **kwargs):
             refuse("openings on a planar face")
         return _offset_face(objects, _num(amount), kind, refuse)
     part = objects
-    if type(part) is not _Part or not _primitive_faces(part):
-        refuse("only a placed, unmirrored, unscaled box or cylinder")
     d = _num(amount)
     if d == 0.0:
         return part
+    open_list = [openings] if isinstance(openings, _FaceRef) else list(openings or [])
+    use_realized_shell = (
+        isinstance(part, _Shape)
+        and _REALIZE
+        and _T123D is not None
+        and hasattr(_T123D, "bd_realize_facts")
+        and (
+            type(part) is not _Part
+            or not _primitive_faces(part)
+            or any(isinstance(f, _FaceRef) and isinstance(f.key, int) for f in open_list)
+        )
+    )
+    if use_realized_shell:
+        opening_ids = []
+        for f in open_list:
+            if not isinstance(f, _FaceRef) or not isinstance(f.key, int):
+                refuse("an opening face without a realized FaceId")
+            opening_ids.append(int(f.key))
+        kind_name = str(getattr(kind, "name", kind) if kind is not None else "AUTO").upper()
+        mode = {
+            "ARC": "auto",
+            "INTERSECTION": "auto",
+            "AUTO": "auto",
+            "LOCAL": "local",
+            "GLOBAL_MITER": "global_miter",
+            "GLOBAL_ROUND": "global_round",
+        }.get(kind_name, "auto")
+        node = {
+            "shell_rewrite": {
+                "base": part._node(),
+                "thickness": float(d),
+                "opening_faces": opening_ids,
+                "mode": mode,
+            }
+        }
+        _T123D.bd_realize_facts(json.dumps(node))
+        return _ShellRewriteResult(node)
+    if type(part) is not _Part or not _primitive_faces(part):
+        refuse("only a placed, unmirrored, unscaled box or cylinder")
     solid = dict(part._solid)
     opened = set()
-    if isinstance(openings, _FaceRef):
-        openings = [openings]
-    for face in list(openings or []):
+    for face in open_list:
         if not isinstance(face, _FaceRef) or face._owner is not part:
             refuse("an opening that is not a face of this part")
         if face.key == "side":
@@ -3928,7 +4060,9 @@ def _offset_face(face, amount, kind, refuse):
                 "radius": edge.radius,
                 "normal": list(edge.normal.to_tuple()),
             }
-        refuse("a profile edge other than a line, arc or circle")
+        if edge.kind == "spline":
+            return _edge3(edge)
+        refuse("a profile edge other than a line, arc, circle or spline")
         return None
 
     loops = [[row(edge) for edge in ring] for ring in contours]
@@ -4113,6 +4247,13 @@ def _certificate_constructive(facts):
     return float(facts.get("volume") or 0.0) > 0.0
 
 
+class _OcpWrappedHolder:
+    __slots__ = ("wrapped",)
+
+    def __init__(self, wrapped):
+        self.wrapped = wrapped
+
+
 def _certified_bbox_carrier(bbox):
     """An OCC box spanning a certified ``[lo, hi]`` bound.
 
@@ -4123,30 +4264,17 @@ def _certified_bbox_carrier(bbox):
     answer and OCC is never consulted for geometry. The box is a fact carrier,
     not the row's geometry.
     """
-    import build123d as occ
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
 
     lo, hi = bbox
-    length = max(float(hi[0]) - float(lo[0]), 1.0e-9)
-    width = max(float(hi[1]) - float(lo[1]), 1.0e-9)
-    height = max(float(hi[2]) - float(lo[2]), 1.0e-9)
-    center = (
-        0.5 * (float(lo[0]) + float(hi[0])),
-        0.5 * (float(lo[1]) + float(hi[1])),
-        0.5 * (float(lo[2]) + float(hi[2])),
+    x0, y0, z0 = float(lo[0]), float(lo[1]), float(lo[2])
+    x1 = max(float(hi[0]), x0 + 1.0e-9)
+    y1 = max(float(hi[1]), y0 + 1.0e-9)
+    z1 = max(float(hi[2]), z0 + 1.0e-9)
+    return _OcpWrappedHolder(
+        BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
     )
-    # Bake the translation into the geometry so the carrier's OCC location is
-    # identity. An OCC probe that bakes a placement (the corpus's wheel
-    # `_bake`) then reads an already-world-space carrier and leaves a
-    # kernel-engine row untouched instead of trying to re-wrap it.
-    matrix = occ.Matrix(
-        [
-            [1.0, 0.0, 0.0, center[0]],
-            [0.0, 1.0, 0.0, center[1]],
-            [0.0, 0.0, 1.0, center[2]],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-    )
-    return occ.Box(length, width, height).transform_geometry(matrix)
 
 
 def _reversed_net(net):
@@ -4293,6 +4421,14 @@ class _Shape:
     executor; this side only records data and frames."""
 
     @property
+    def joints(self):
+        j = getattr(self, "_joints", None)
+        if j is None:
+            j = {}
+            self._joints = j
+        return j
+
+    @property
     def wrapped(self):
         """The probe carrier for a kernel-engine row's OCC idioms.
 
@@ -4416,7 +4552,7 @@ class _Shape:
             return self.locate(loc)
         if isinstance(self, _Part):
             return _apply_frame_to_part(self, loc)
-        if isinstance(self, _BlendRewriteResult):
+        if isinstance(self, (_BlendRewriteResult, _ShellRewriteResult)):
             return self._placed(loc)
         _refuse(
             "Located of a non-placed carrier is not a kernel-engine row",
@@ -4694,7 +4830,7 @@ class _SkipMarker(_Shape):
         count = max(self.tool_count, 1)
         if count == 1:
             return _certified_bbox_carrier(_DECLARED_SKIP_BBOX).wrapped
-        import build123d as occ
+        occ = _import_real_build123d()
 
         boxes = [
             _certified_bbox_carrier(
@@ -4937,7 +5073,10 @@ class _PrismBoolean(_Part):
 
     def __init__(self, contours, mode, amount=None, both=False, normal=None):
         super().__init__(None)
-        self._contours = [list(ring) for ring in contours]
+        self._contours = [
+            item._copy() if isinstance(item, _PrismBoolean) else list(item)
+            for item in contours
+        ]
         self._mode = mode
         # The profile plane normal of the first operand face (``None`` when
         # unrecorded): the direction a plain extrude of this region sweeps.
@@ -4952,7 +5091,7 @@ class _PrismBoolean(_Part):
         until the profile boolean is evaluated."""
         out = _VertexSelection()
         seen = set()
-        for ring in self._contours:
+        for ring in _flatten_pb_contours(self._contours):
             for edge in ring:
                 for point in getattr(edge, "points", None) or []:
                     key = (point.x, point.y, point.z)
@@ -4986,13 +5125,29 @@ class _PrismBoolean(_Part):
             )
         out = self._copy()
         if isinstance(other, _PrismBoolean):
-            other_contours = other._contours
+            if other._folded or other._mode != mode:
+                other_contours = [other._copy()]
+            else:
+                other_contours = [
+                    item._copy() if isinstance(item, _PrismBoolean) else list(item)
+                    for item in other._contours
+                ]
         else:
             n = getattr(other, "_normal", None)
-            other_contours = [_oriented_ring(r, n) for r in other.contours]
+            if len(other.contours) > 1:
+                other_contours = [
+                    _PrismBoolean(
+                        [_oriented_ring(r, n) for r in other.contours],
+                        "subtract",
+                        normal=n,
+                    )
+                ]
+            else:
+                other_contours = [_oriented_ring(r, n) for r in other.contours]
         if mode == self._mode:
             out._contours = self._contours + [
-                list(ring) for ring in other_contours
+                item._copy() if isinstance(item, _PrismBoolean) else list(item)
+                for item in other_contours
             ]
             return out
         # L-region-mode-fold: a mixed-mode planar region composition records as
@@ -5001,9 +5156,18 @@ class _PrismBoolean(_Part):
         # with it; the chain binds left-associatively, matching build123d's
         # cut/add order.
         out._folded = self._folded + [
-            (self._mode, [list(ring) for ring in self._contours])
+            (
+                self._mode,
+                [
+                    item._copy() if isinstance(item, _PrismBoolean) else list(item)
+                    for item in self._contours
+                ],
+            )
         ]
-        out._contours = [list(ring) for ring in other_contours]
+        out._contours = [
+            item._copy() if isinstance(item, _PrismBoolean) else list(item)
+            for item in other_contours
+        ]
         out._mode = mode
         return out
 
@@ -5062,21 +5226,28 @@ class _PrismBoolean(_Part):
                 # shares A's two cap planes (a coincident-cap boolean per hole
                 # otherwise: suspension_front's bolt-hole plates).
                 tool = (node is not None and mode == "subtract") or slab_union
-                part = _Part(
-                    {
-                        "kind": "section_prism",
-                        "profile": [_edge3(edge) for edge in ring],
-                        "holes": [],
-                        # Staggered per operand, so no two extended
-                        # operands share a cap plane either.
-                        "amount": (3.0 + 0.25 * ring_index) * abs(self._amount)
-                        if tool else self._amount,
-                        "both": True if tool else self._both,
-                    }
-                )
-                if frame is not None:
-                    part = _apply_frame_to_part(part, frame)
-                operand = part._node()
+                amt = (3.0 + 0.25 * ring_index) * abs(self._amount) if tool else self._amount
+                both_flag = True if tool else self._both
+                if isinstance(ring, _PrismBoolean):
+                    sub = ring._with_amount(amt, both_flag)
+                    if frame is not None:
+                        sub = _apply_frame_to_part(sub, frame)
+                    operand = sub._node()
+                else:
+                    part = _Part(
+                        {
+                            "kind": "section_prism",
+                            "profile": [_edge3(edge) for edge in ring],
+                            "holes": [],
+                            # Staggered per operand, so no two extended
+                            # operands share a cap plane either.
+                            "amount": amt,
+                            "both": both_flag,
+                        }
+                    )
+                    if frame is not None:
+                        part = _apply_frame_to_part(part, frame)
+                    operand = part._node()
                 if node is None:
                     node = operand
                 else:
@@ -5106,7 +5277,13 @@ class _PrismBoolean(_Part):
             self._contours, self._mode, self._amount, self._both, normal=self._normal
         )
         out._folded = [
-            (mode, [list(ring) for ring in contours])
+            (
+                mode,
+                [
+                    item._copy() if isinstance(item, _PrismBoolean) else list(item)
+                    for item in contours
+                ],
+            )
             for mode, contours in self._folded
         ]
         out._x, out._y, out._z = self._x, self._y, self._z
@@ -5163,6 +5340,18 @@ class _BooleanResult(_Shape):
 
     def solids(self):
         return [self]
+
+    def _leaves(self):
+        return [self]
+
+    def _copy(self):
+        out = _BooleanResult(self._node_data)
+        out._chain_steps = list(self._chain_steps)
+        out.tool_count = self.tool_count
+        out.label = self.label
+        out.color = self.color
+        out._placement = dict(self._placement) if self._placement is not None else None
+        return out
 
     def _placed(self, frame):
         """``frame`` composed over the recorded placement of this result.
@@ -5608,6 +5797,8 @@ def revolve(shape, axis=None, revolution_arc=360.0, start_angle=0.0, **kwargs):
     profile, or a spline whose interpolation options the recorded data cannot
     recover refuses typed.
     """
+    if isinstance(shape, Wire):
+        shape = Face(shape)
     if not isinstance(shape, Face):
         _refuse("revolve of a non-Face shape is not a kernel-engine row")
     offset = axis._offset() if isinstance(axis, Axis) else None
@@ -5620,7 +5811,7 @@ def revolve(shape, axis=None, revolution_arc=360.0, start_angle=0.0, **kwargs):
     if unit is None:
         _refuse("DegenerateRevolveAxis: a zero-length axis is not a kernel-engine row")
     edges = shape.edges
-    if len(edges) < 3:
+    if not edges or (all(e.kind == "line" for e in edges) and len(edges) < 3):
         _refuse(
             "revolve needs a closed profile",
             code="E_NEEDS_CLOSED_PROFILE",
@@ -5944,29 +6135,27 @@ def _spline_rational_net(points, periodic=False, tangents=None):
     curve point on the recorded chain is re-derived.
     """
     try:
-        import build123d as occ
-        from OCP.BRepAdaptor import BRepAdaptor_Curve
-        from OCP.GeomAbs import GeomAbs_CurveType
+        from OCP.GeomAPI import GeomAPI_Interpolate
+        from OCP.TColgp import TColgp_HArray1OfPnt
+        from OCP.gp import gp_Pnt, gp_Vec
 
-        # The authored end tangents (hypercar chassis tub bands) shape the
-        # curve: without them the recorded net is the no-tangent curve and
-        # the chassis tub section areas are ~6% off build123d's. OPT-IN
-        # (DOOR_TANGENT_NET=1) until ProfileEdge carries the tangents and every
-        # kernel consumer interpolates with them: a tangent-true net beside
-        # a samples-only interpolant elsewhere is one curve represented twice
-        # (chassis/aero seeds 1-58 mm off the face nets).
-        extra = {}
-        if tangents is not None and os.environ.get("DOOR_TANGENT_NET"):
-            extra["tangents"] = [[float(c) for c in _point3(t)] for t in tangents]
-        occ_edge = occ.Edge.make_spline(
-            [[float(c) for c in point] for point in points],
-            periodic=bool(periodic),
-            **extra,
-        )
-        adaptor = BRepAdaptor_Curve(occ_edge.wrapped)
-        if adaptor.GetType() != GeomAbs_CurveType.GeomAbs_BSplineCurve:
+        npts = len(points)
+        if periodic and npts >= 2 and math.dist(points[0], points[-1]) <= 1.0e-12:
+            npts -= 1
+        arr = TColgp_HArray1OfPnt(1, npts)
+        for i in range(npts):
+            p = points[i]
+            arr.SetValue(i + 1, gp_Pnt(float(p[0]), float(p[1]), float(p[2])))
+        interp = GeomAPI_Interpolate(arr, bool(periodic), 1.0e-6)
+        if tangents is not None and os.environ.get("DOOR_TANGENT_NET") and len(tangents) >= 2:
+            t0 = _point3(tangents[0])
+            t1 = _point3(tangents[-1])
+            interp.Load(gp_Vec(float(t0[0]), float(t0[1]), float(t0[2])),
+                        gp_Vec(float(t1[0]), float(t1[1]), float(t1[2])))
+        interp.Perform()
+        if not interp.IsDone():
             return None
-        curve = adaptor.BSpline()
+        curve = interp.Curve()
         if curve.IsPeriodic() and len(points) >= 2:
             first = float(curve.FirstParameter())
             last = float(curve.LastParameter())
@@ -6870,10 +7059,36 @@ def _section_reference(loop, z_axis):
 
 def _transport_frames(stations, directions, reference):
     """The parallel-transport station frames, computed by the fixed-order
-    double-reflection discipline. Each frame is (origin, x_dir, y_dir,
-    z_dir): z is the unit station direction, x the transported reference,
-    y = z cross x. A zero station direction refuses
+    double-reflection discipline. Routes through M4's Rust ``bd_compute_rmf``
+    (Theorem 3.2) when staged unless ``LOOK_NO_RUST_RMF=1``. Each frame is
+    (origin, x_dir, y_dir, z_dir): z is the unit station direction, x the
+    transported reference, y = z cross x. A zero station direction refuses
     (``DegenerateSweepPath``)."""
+    if (
+        _T123D is not None
+        and hasattr(_T123D, "bd_compute_rmf")
+        and not os.environ.get("LOOK_NO_RUST_RMF")
+        and len(stations) >= 2
+    ):
+        try:
+            payload = {
+                "points": [list(p) for p in stations],
+                "tangents": [list(d) for d in directions],
+                "initial_u": list(reference),
+                "policy": "open",
+            }
+            res = json.loads(_T123D.bd_compute_rmf(json.dumps(payload)))
+            return [
+                (
+                    tuple(f["origin"]),
+                    tuple(f["x_dir"]),
+                    tuple(f["y_dir"]),
+                    tuple(f["z_dir"]),
+                )
+                for f in res["frames"]
+            ]
+        except ValueError as exc:
+            _refuse("DegenerateSweepPath: " + str(exc))
     z_axes = []
     for direction in directions:
         length = _vlen(direction)
@@ -7630,6 +7845,15 @@ class _BlendRewriteResult(_Shape):
     def solids(self):
         return [self]
 
+    def _leaves(self):
+        return [self]
+
+    def _copy(self):
+        out = _BlendRewriteResult(dict(self._node_data))
+        out.label = self.label
+        out.color = self.color
+        return out
+
     def moved(self, loc):
         return loc * self
 
@@ -7656,6 +7880,72 @@ class _BlendRewriteResult(_Shape):
     def __repr__(self):
         br = self._node_data["blend_rewrite"]
         return "BlendRewriteResult(kind={}, size={})".format(br["kind"], br["size"])
+
+
+class _ShellRewriteResult(_Shape):
+    """M5/M7 analytic shelling rewrite result (``offset(solid, thickness, openings=...)``)."""
+
+    def __init__(self, node):
+        self._node_data = node
+        self.label = ""
+        self.color = None
+        self._type_name = "ShellRewriteResult"
+
+    def _node(self):
+        return self._node_data
+
+    def _facts(self):
+        if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
+            raw = json.loads(_T123D.bd_realize_facts(json.dumps(self._node_data)))
+            vol = float(raw["volume"])
+            return {
+                "volume": vol,
+                "volume_bracket": [vol, vol],
+                "area": float(raw["area"]),
+                "bbox": raw["bbox"],
+                "solid_count": int(raw.get("member_count", 1)),
+                "faces": int(raw.get("faces", 0)),
+                "edges": int(raw.get("edges", 0)),
+                "valid": bool(raw.get("valid", True)),
+            }
+        return super()._facts()
+
+    def solids(self):
+        return [self]
+
+    def _leaves(self):
+        return [self]
+
+    def _copy(self):
+        out = _ShellRewriteResult(dict(self._node_data))
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def moved(self, loc):
+        return loc * self
+
+    def locate(self, loc):
+        return loc * self
+
+    def _placed(self, frame):
+        sr = dict(self._node_data["shell_rewrite"])
+        sr["placement"] = {
+            "x": float(frame.o[0]),
+            "y": float(frame.o[1]),
+            "z": float(frame.o[2]),
+            "rz": 0.0,
+            "rotation": {
+                "x_dir": list(frame.x_dir),
+                "y_dir": list(frame.y_dir),
+                "z_dir": list(frame.z_dir),
+            },
+        }
+        return _ShellRewriteResult({"shell_rewrite": sr})
+
+    def __repr__(self):
+        sr = self._node_data["shell_rewrite"]
+        return "ShellRewriteResult(thickness={})".format(sr["thickness"])
 
 
 def _submit_blend_rewrite(base, edge_list, kind, size):
@@ -9941,10 +10231,15 @@ class _Builder:
         self.workplanes = [w for w in workplanes if w is not None] or [_identity_frame()]
         self.parent = None
         self._outer = [_identity_frame()]
+        self._python_frame = None
 
     def __enter__(self):
-        self.parent = _BUILDERS[-1] if _BUILDERS else None
-        self._outer = _current_locations()
+        frame = sys._getframe(1)
+        self._python_frame = frame
+        active = _BUILDERS[-1] if _BUILDERS else None
+        same_scope = active is not None and active._python_frame is frame
+        self.parent = active if same_scope else None
+        self._outer = _current_locations() if same_scope else [_identity_frame()]
         _BUILDERS.append(self)
         _LOC_STACK.append(self._base_locations())
         return self
@@ -10151,6 +10446,86 @@ fillet = _builder_replacing(fillet)
 chamfer = _builder_replacing(chamfer)
 del _name
 
+def _move_shape_in_place(shape, delta):
+    """Apply rigid motion ``delta`` to ``shape`` in place (joint mating)."""
+    if shape is None or delta._is_identity():
+        return shape
+    if isinstance(shape, _Part):
+        _locate_in_place(shape, delta)
+    elif isinstance(shape, Compound):
+        for leaf in shape._leaves():
+            _move_shape_in_place(leaf, delta)
+    elif isinstance(shape, _BooleanResult):
+        placed = shape._placed(delta)
+        shape._placement = placed._placement
+    elif isinstance(shape, (_BlendRewriteResult, _ShellRewriteResult)):
+        placed = shape._placed(delta)
+        shape._node_data = placed._node_data
+    prev = getattr(shape, "_joint_delta", None)
+    shape._joint_delta = delta if prev is None else delta._compose_after(prev)
+    return shape
+
+
+class RigidJoint:
+    """build123d ``RigidJoint(label, to_part, joint_location)``."""
+
+    def __init__(self, label, to_part=None, joint_location=None):
+        self.label = label
+        self.parent = to_part
+        self.relative_location = (
+            joint_location if isinstance(joint_location, _Frame) else Location()
+        )
+        if to_part is not None:
+            to_part.joints[label] = self
+
+    @property
+    def location(self):
+        d = getattr(self.parent, "_joint_delta", None) if self.parent is not None else None
+        if d is not None:
+            return d._compose_after(self.relative_location)
+        return self.relative_location
+
+    def connect_to(self, other, **kwargs):
+        target = self.location
+        delta = target._compose_after(other.location._inverse())
+        _move_shape_in_place(other.parent, delta)
+
+
+class RevoluteJoint(RigidJoint):
+    """build123d ``RevoluteJoint(label, to_part, axis=..., angular_range=...)``."""
+
+    def __init__(
+        self,
+        label,
+        to_part=None,
+        axis=None,
+        angular_range=None,
+        joint_location=None,
+    ):
+        if axis is not None:
+            if isinstance(axis, Axis):
+                loc = axis.location
+            elif isinstance(axis, _Frame):
+                loc = axis
+            else:
+                loc = _frame_for_axis(axis[0], axis[1])
+        else:
+            loc = joint_location if isinstance(joint_location, _Frame) else Location()
+        self.axis = axis
+        self.angular_range = angular_range
+        super().__init__(label, to_part=to_part, joint_location=loc)
+
+    def connect_to(self, other, angle=None, **kwargs):
+        target = self.location
+        if angle is not None and _num(angle) != 0.0:
+            rot = _Frame(
+                (0.0, 0.0, 0.0), *_rotz_columns(math.radians(_num(angle)))
+            )
+            target = target._compose_after(rot)
+        delta = target._compose_after(other.location._inverse())
+        _move_shape_in_place(other.parent, delta)
+
+
 _TRUCK_NAMES.extend([
     "Mode",
     "BuildPart",
@@ -10159,11 +10534,14 @@ _TRUCK_NAMES.extend([
     "PolarLocations",
     "GridLocations",
     "add",
+    "RigidJoint",
+    "RevoluteJoint",
 ])
 
 
 def _build_truck_module():
     bd = types.ModuleType("bd")
+    bd._IS_TRUCK_DOOR = True
     for name in _TRUCK_NAMES:
         value = globals()[name]
         setattr(bd, name, value)
