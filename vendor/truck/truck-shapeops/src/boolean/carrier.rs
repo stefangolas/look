@@ -511,6 +511,290 @@ pub(super) fn same_carrier_pairs(leaves: &[LeafSolid]) -> BTreeSet<(FaceKey, Fac
     out
 }
 
+/// Closest points on two lines `(p0, d0)` and `(p1, d1)` with unit directions.
+fn closest_points_on_lines(p0: P, d0: P, p1: P, d1: P) -> Option<(P, P)> {
+    let r = sub(p0, p1);
+    let b = dot(d0, d1);
+    let denom = 1.0 - b * b;
+    if denom <= 1.0e-12 {
+        return None;
+    }
+    let d = dot(d0, r);
+    let e = dot(d1, r);
+    let s = (b * e - d) / denom;
+    let t = (e - b * d) / denom;
+    Some((add(p0, scale(d0, s)), add(p1, scale(d1, t))))
+}
+
+/// Recognizes an exact spherical rational patch `(center, radius)`.
+fn face_sphere(leaf: &LeafSolid, face: u32, extent: f64) -> Option<(P, f64)> {
+    let lf = leaf.boundary().faces().get(face as usize)?;
+    let net = lf.net()?;
+    let (du, dv) = net.degrees();
+    if du < 2 || dv < 2 {
+        return None;
+    }
+    let tol = 1.0e-5 * extent.max(1.0);
+    let (p0, du0, dv0) = net.eval_jet_uv([0.25, 0.25])?;
+    let (p1, du1, dv1) = net.eval_jet_uv([0.75, 0.75])?;
+    let n0 = unit(cross(du0, dv0))?;
+    let n1 = unit(cross(du1, dv1))?;
+    if dot(n0, n1).abs() > 1.0 - 1.0e-4 {
+        return None;
+    }
+    let (c0, c1) = closest_points_on_lines(p0, n0, p1, n1)?;
+    if norm(sub(c0, c1)) > tol * 5.0 {
+        return None;
+    }
+    let center = scale(add(c0, c1), 0.5);
+    let radius = norm(sub(p0, center));
+    if !(radius > 1.0e-9 && radius.is_finite()) {
+        return None;
+    }
+    for iu in 0..=4 {
+        let u = iu as f64 / 4.0;
+        for iv in 0..=4 {
+            let v = iv as f64 / 4.0;
+            let p = net.eval_uv([u, v])?;
+            if (norm(sub(p, center)) - radius).abs() > tol {
+                return None;
+            }
+        }
+    }
+    Some((center, radius))
+}
+
+/// Face pairs (sorted, different leaves) where an exact sphere of radius `R`
+/// is strictly inscribed inside a coaxial cylinder of equal radius `R` whose
+/// axial extent strictly brackets the sphere's equatorial plane on both sides.
+///
+/// For any point `P` on the sphere, `r_cyl(P)^2 = R^2 - ((P - C) · a)^2 <= R^2`
+/// with equality only on the 1-D equatorial tangent circle. Because the
+/// cylinder extends past both sides of that plane, the contact is a pure
+/// one-sided tangency with zero transversal crossing (unlike a capsule cap
+/// where the cylinder terminates at the sphere center).
+pub(super) fn inscribed_sphere_cylinder_pairs(
+    leaves: &[LeafSolid],
+) -> BTreeSet<(FaceKey, FaceKey)> {
+    let extent = super::support_audit::model_extent(leaves);
+    let tol = 1.0e-5 * extent.max(1.0);
+    let mut spheres: Vec<(FaceKey, P, f64)> = Vec::new();
+    let mut cylinders: Vec<(FaceKey, P, P, f64, f64, f64)> = Vec::new();
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        let verts = leaf.boundary().vertices();
+        for (fi, lf) in leaf.boundary().faces().iter().enumerate() {
+            let face = fi as u32;
+            if let Some(Carrier::Cylinder { axis, foot, radius }) = face_carrier(leaf, face, extent)
+            {
+                let mut s_min = f64::INFINITY;
+                let mut s_max = f64::NEG_INFINITY;
+                for &vid in lf.loop_() {
+                    if let Some(&v) = verts.get(vid) {
+                        let s = dot(sub(v, foot), axis);
+                        s_min = s_min.min(s);
+                        s_max = s_max.max(s);
+                    }
+                }
+                if s_min.is_finite() && s_max.is_finite() {
+                    cylinders.push(((leaf_index, face), axis, foot, radius, s_min, s_max));
+                }
+            } else if let Some((center, radius)) = face_sphere(leaf, face, extent) {
+                spheres.push(((leaf_index, face), center, radius));
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    if spheres.is_empty() || cylinders.is_empty() {
+        return out;
+    }
+    for &(sk, center, rs) in &spheres {
+        let margin = 1.0e-2 * rs;
+        for &(ck, axis, foot, rc, s_min, s_max) in &cylinders {
+            if sk.0 == ck.0 {
+                continue;
+            }
+            if (rs - rc).abs() > tol {
+                continue;
+            }
+            let d = sub(center, foot);
+            let t0 = dot(d, axis);
+            let off_axis = norm(sub(d, scale(axis, t0)));
+            if off_axis > tol {
+                continue;
+            }
+            if s_min < t0 - margin && s_max > t0 + margin {
+                out.insert(if sk < ck { (sk, ck) } else { (ck, sk) });
+            }
+        }
+    }
+    if !out.is_empty() {
+        super::witness::event_by(
+            "carrier",
+            "inscribed_sphere_cylinder_pairs",
+            out.len() as u64,
+        );
+        // @witness(carrier.inscribed_sphere_cylinder_pairs)
+    }
+    out
+}
+
+/// Returns `(sphere_leaf, cyl_leaf)` index pairs where `sphere_leaf` is a
+/// complete exact sphere `B(C, r_s)` strictly contained inside `cyl_leaf`, a
+/// complete solid right circular cylinder `K(foot, axis, r_c, [s_min, s_max])`
+/// with `C` on the axis, `r_s <= r_c`, and `s_min <= t0 - r_s` / `s_max >= t0 + r_s`.
+///
+/// Used by `roi::prune_leaves` together with `BoolFn::is_absorbed_by` to
+/// eliminate mathematically redundant inscribed spheres before R2–R6.
+pub(crate) fn contained_sphere_in_cylinder_leaves(leaves: &[LeafSolid]) -> Vec<(usize, usize)> {
+    let extent = super::support_audit::model_extent(leaves);
+    let tol = 1.0e-5 * extent.max(1.0);
+    let mut sphere_leaves: Vec<(usize, P, f64)> = Vec::new();
+    let mut cyl_leaves: Vec<(usize, P, P, f64, f64, f64)> = Vec::new();
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        let faces = leaf.boundary().faces();
+        if faces.is_empty() {
+            continue;
+        }
+        // Complete sphere check: first face is a sphere, and every remaining
+        // face shares the same center & radius.
+        if faces.len() >= 6 {
+            if let Some((c0, r0)) = face_sphere(leaf, 0, extent) {
+                let all_same_sphere = (1..faces.len() as u32).all(|fi| {
+                    face_sphere(leaf, fi, extent).is_some_and(|(c, r)| {
+                        norm(sub(c, c0)) <= tol * 5.0 && (r - r0).abs() <= tol * 5.0
+                    })
+                });
+                if all_same_sphere {
+                    sphere_leaves.push((leaf_index, c0, r0));
+                    continue;
+                }
+            }
+        }
+        // Complete solid cylinder check: find first cylindrical face, then
+        // verify every vertex lies at radial distance `rc` and axial coordinate
+        // `s_min` or `s_max` (ruling out hollow tubes, notches, or half-cylinders),
+        // and that the circular rim encloses the axis in all 4 cardinal directions.
+        let mut first_cyl: Option<(P, P, f64)> = None;
+        for fi in 0..faces.len() as u32 {
+            if let Some(Carrier::Cylinder { axis, foot, radius }) = face_carrier(leaf, fi, extent) {
+                first_cyl = Some((axis, foot, radius));
+                break;
+            }
+        }
+        let Some((axis, foot, rc)) = first_cyl else {
+            continue;
+        };
+        let verts = leaf.boundary().vertices();
+        if verts.is_empty() {
+            continue;
+        }
+        let mut s_min = f64::INFINITY;
+        let mut s_max = f64::NEG_INFINITY;
+        let mut all_on_rim = true;
+        for &v in verts {
+            let d = sub(v, foot);
+            let s = dot(d, axis);
+            let r = norm(sub(d, scale(axis, s)));
+            // Every vertex of a solid cylinder (including O-grid cap interior
+            // corners) lies within radius `rc`; hollow tubes and notched
+            // cylinders are ruled out below because every non-cap face must
+            // share the same cylindrical carrier `(axis, foot, rc)`.
+            if r > rc + tol * 5.0 {
+                all_on_rim = false;
+                break;
+            }
+            s_min = s_min.min(s);
+            s_max = s_max.max(s);
+        }
+        if !all_on_rim || !(s_max - s_min > tol * 10.0) {
+            continue;
+        }
+        let all_on_caps = verts.iter().all(|&v| {
+            let s = dot(sub(v, foot), axis);
+            (s - s_min).abs() <= tol * 5.0 || (s - s_max).abs() <= tol * 5.0
+        });
+        if !all_on_caps {
+            continue;
+        }
+        // Verify full 360-degree solid cylinder coverage around the axis.
+        let seed = if axis[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let Some(e1) = unit(cross(axis, seed)) else {
+            continue;
+        };
+        let e2 = cross(axis, e1);
+        let (mut min1, mut max1) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut min2, mut max2) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &v in verts {
+            let d = sub(v, foot);
+            let rad = sub(d, scale(axis, dot(d, axis)));
+            let c1 = dot(rad, e1);
+            let c2 = dot(rad, e2);
+            min1 = min1.min(c1);
+            max1 = max1.max(c1);
+            min2 = min2.min(c2);
+            max2 = max2.max(c2);
+        }
+        if min1 <= -0.9 * rc && max1 >= 0.9 * rc && min2 <= -0.9 * rc && max2 >= 0.9 * rc {
+            // Confirm every face of this leaf is either a planar cap at
+            // `s_min` / `s_max` or a cylindrical patch of the same cylinder.
+            let consistent = (0..faces.len() as u32).all(|fi| {
+                let lf = &faces[fi as usize];
+                let on_min_cap = lf.loop_().iter().all(|&vid| {
+                    verts
+                        .get(vid)
+                        .is_some_and(|&v| (dot(sub(v, foot), axis) - s_min).abs() <= tol * 5.0)
+                });
+                let on_max_cap = lf.loop_().iter().all(|&vid| {
+                    verts
+                        .get(vid)
+                        .is_some_and(|&v| (dot(sub(v, foot), axis) - s_max).abs() <= tol * 5.0)
+                });
+                if on_min_cap || on_max_cap {
+                    true
+                } else {
+                    matches!(
+                        face_carrier(leaf, fi, extent),
+                        Some(Carrier::Cylinder { axis: a2, foot: f2, radius: r2 })
+                        if norm(cross(axis, a2)) <= SAME
+                            && norm(sub(foot, f2)) <= tol * 5.0
+                            && (rc - r2).abs() <= tol * 5.0
+                    )
+                }
+            });
+            if consistent {
+                cyl_leaves.push((leaf_index, axis, foot, rc, s_min, s_max));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if sphere_leaves.is_empty() || cyl_leaves.is_empty() {
+        return out;
+    }
+    for &(si, center, rs) in &sphere_leaves {
+        let cap_margin = 1.0e-3 * rs;
+        for &(ci, axis, foot, rc, s_min, s_max) in &cyl_leaves {
+            if si == ci || rs > rc + tol {
+                continue;
+            }
+            let d = sub(center, foot);
+            let t0 = dot(d, axis);
+            let off_axis = norm(sub(d, scale(axis, t0)));
+            if off_axis > tol {
+                continue;
+            }
+            if s_min <= t0 - rs - cap_margin && s_max >= t0 + rs + cap_margin {
+                out.push((si, ci));
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// The face pairs (sorted, different leaves) of every group.
 pub(super) fn co_surface_pairs(groups: &[Group]) -> BTreeSet<(FaceKey, FaceKey)> {
     let mut out = BTreeSet::new();

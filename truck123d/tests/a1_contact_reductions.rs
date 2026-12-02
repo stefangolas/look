@@ -367,3 +367,40 @@ fn housing_annular_wall_with_two_flush_standoffs() {
         "volume {volume} exact {exact}"
     );
 }
+
+#[test]
+fn tilted_cylinder_plus_concentric_equal_radius_sphere() {
+    // Real geometry from f1/corner_fl group[2] (leaf 9 + leaf 12): an exact
+    // Cobb sphere of R=18 strictly inscribed in a concentric tilted R=18, H=42
+    // cylinder. The contact is a pure 1-D equatorial tangent circle with zero
+    // transversal crossing; the union volume equals the cylinder alone.
+    let cyl = json!({
+        "part": {
+            "solid": { "kind": "cylinder", "radius": 18.0, "height": 42.0, "axis": "z" },
+            "x": 152.0,
+            "y": 736.0,
+            "z": 512.0,
+            "rz": 0.0,
+            "rotation": {
+                "x_dir": [1.0, 0.0, 0.0],
+                "y_dir": [0.0, 0.9998598083372817, 0.016744063775983187],
+                "z_dir": [0.0, -0.016744063775983187, 0.9998598083372817]
+            }
+        }
+    });
+    let sph = part(
+        json!({ "kind": "sphere", "radius": 18.0 }),
+        152.0,
+        736.0,
+        512.0,
+    );
+    let tree = boolean("union", cyl, sph);
+    let set = truck123d::realize::realize_tree(&tree)
+        .expect("inscribed sphere + coaxial equal-radius cylinder unites");
+    let volume = truck123d::realize::solid_set_facts(&set).volume;
+    let exact = std::f64::consts::PI * 18.0_f64.powi(2) * 42.0;
+    assert!(
+        (volume - exact).abs() <= 1.0e-3 * exact,
+        "volume {volume} exact {exact}"
+    );
+}

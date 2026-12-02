@@ -2251,7 +2251,7 @@ fn face_on_one_side_near(face: &FaceData, uv: [f64; 2], other: &FaceData) -> boo
     let Some(centre) = surface_point(surface, uv) else {
         return false;
     };
-    let (mut positive, mut negative) = (0usize, 0usize);
+    let (mut positive, mut negative, mut on_surface) = (0usize, 0usize, 0usize);
     for radius in [1.0e-3, 1.0e-2] {
         for k in 0..32 {
             let angle = k as f64 * std::f64::consts::TAU / 32.0;
@@ -2290,10 +2290,14 @@ fn face_on_one_side_near(face: &FaceData, uv: [f64; 2], other: &FaceData) -> boo
             let offset = p - foot;
             let side = offset.dot(normal) / length;
             if side.abs() <= 1.0e-9 * scale {
-                if crate::boolean::diag::on("LOOK_POINT_TOUCH_TRACE") {
-                    eprintln!("POINTTOUCH on partner at {at:?} side {side:e}");
-                }
-                return false;
+                // A 1-D one-sided tangent curve (e.g. a concentric sphere
+                // inscribed in an equal-radius cylinder) hits `side == 0` where
+                // the ring crosses the tangent curve while staying strictly on
+                // one side everywhere else. Count zero-side hits rather than
+                // rejecting immediately; 2-D coincident patches still fail the
+                // majority-strict-side gate below.
+                on_surface += 1;
+                continue;
             }
             if side > 0.0 {
                 positive += 1;
@@ -2303,9 +2307,12 @@ fn face_on_one_side_near(face: &FaceData, uv: [f64; 2], other: &FaceData) -> boo
         }
     }
     if crate::boolean::diag::on("LOOK_POINT_TOUCH_TRACE") {
-        eprintln!("POINTTOUCH uv={uv:?} positive={positive} negative={negative}");
+        eprintln!(
+            "POINTTOUCH uv={uv:?} positive={positive} negative={negative} on_surface={on_surface}"
+        );
     }
-    positive + negative >= 8 && (positive == 0 || negative == 0)
+    let strict = positive + negative;
+    strict >= 8 && (positive == 0 || negative == 0) && strict * 2 >= strict + on_surface
 }
 
 /// The straight intersection of two planar faces with rational charts, as
@@ -3874,6 +3881,26 @@ pub fn trace_operands(
             (before - seeds.len()) as u64,
         ); // @witness(trace.co_surface_seed_dropped)
     }
+    let inscribed_tangent = if crate::boolean::diag::on("LOOK_NO_SPHERE_CYL_TANGENCY") {
+        BTreeSet::new()
+    } else {
+        super::carrier::inscribed_sphere_cylinder_pairs(leaves)
+    };
+    if !inscribed_tangent.is_empty() {
+        let before = seeds.len();
+        seeds.retain(|seed| {
+            let other = (seed.id.other_leaf, seed.id.other_face);
+            !seed
+                .uv_incident
+                .iter()
+                .any(|(face, _)| inscribed_tangent.contains(&sorted_pair(*face, other)))
+        });
+        crate::boolean::witness::event_by(
+            "trace",
+            "sphere_cyl_tangent_seed_dropped",
+            (before - seeds.len()) as u64,
+        ); // @witness(trace.sphere_cyl_tangent_seed_dropped)
+    }
     let interior_started = std::time::Instant::now();
     // Group the boundary starts by canonical pair.
     let mut groups: BTreeMap<(FaceKey, FaceKey), Vec<PairStart>> = BTreeMap::new();
@@ -3907,7 +3934,11 @@ pub fn trace_operands(
     // The loop-free test and the interior seed search are pure per pair:
     // computed in parallel, applied in pair order (the same groups and
     // counters as the sequential loop).
-    let pair_list: Vec<(FaceKey, FaceKey)> = all_pairs.iter().copied().collect();
+    let pair_list: Vec<(FaceKey, FaceKey)> = all_pairs
+        .iter()
+        .copied()
+        .filter(|pair| !inscribed_tangent.contains(pair))
+        .collect();
     let computed = crate::boolean::contact::par_map(&pair_list, |pair| {
         let (Some(left_data), Some(right_data)) = (data.get(&pair.0), data.get(&pair.1)) else {
             return None;
@@ -4158,6 +4189,7 @@ pub fn trace_operands(
                 .iter()
                 .filter(|&(pair, _)| {
                     if co_surface.contains(pair)
+                        || inscribed_tangent.contains(pair)
                         || tangent_pairs.contains(pair)
                         || tangent_end_pairs.contains(pair)
                     {
@@ -4244,6 +4276,14 @@ pub fn trace_operands(
         // other faces' traces and decided by membership's co-surface rule.
         if co_surface.contains(&pair) {
             crate::boolean::witness::event_by("trace", "co_surface_pair_skipped", offered as u64); // @witness(trace.co_surface_pair_skipped)
+            continue;
+        }
+        if inscribed_tangent.contains(&pair) {
+            crate::boolean::witness::event_by(
+                "trace",
+                "sphere_cyl_tangent_pair_skipped",
+                offered as u64,
+            ); // @witness(trace.sphere_cyl_tangent_pair_skipped)
             continue;
         }
         // Exact planar path: two affine planar faces (planar parallelograms
@@ -4735,6 +4775,15 @@ pub fn trace_operands(
                         },
                     ));
                     continue;
+                } else if !crate::boolean::diag::on("LOOK_NO_POINT_TOUCH_DROP")
+                    && (face_on_one_side_near(left_data, start.uv_left, right_data)
+                        || face_on_one_side_near(right_data, start.uv_right, left_data))
+                {
+                    // An interior seed on a pure one-sided tangency (e.g. a
+                    // concentric sphere inscribed in a tilted equal-radius
+                    // cylinder) has no transversal branch to march.
+                    crate::boolean::witness::event("trace", "singular_point_touch_dropped"); // @witness(trace.singular_point_touch_dropped)
+                    continue;
                 }
             }
             let residual_kind = if unmatched {
@@ -4848,7 +4897,10 @@ pub fn trace_operands(
         arcs_by_pair.entry(arc.pair).or_default().push(index);
     }
     for pair in &traced_pairs {
-        if tangent_pairs.contains(pair) || tangent_end_pairs.contains(pair) {
+        if tangent_pairs.contains(pair)
+            || tangent_end_pairs.contains(pair)
+            || inscribed_tangent.contains(pair)
+        {
             continue;
         }
         // A coplanar pair meets in an area: its two free seeds are edges of

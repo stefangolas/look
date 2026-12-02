@@ -134,6 +134,81 @@ impl BoolFn {
         implied(&self.0).into_iter().collect()
     }
 
+    /// Returns `true` iff `sub` is semantically absorbed by `sup` under the
+    /// geometric containment invariant `sub ⊆ sup` (`Var(sub) => Var(sup)`).
+    ///
+    /// Proof: when `Var(sup) == false`, `sub ⊆ sup` guarantees `Var(sub) == false`,
+    /// so substituting `Var(sub) := false` is unchanged. When `Var(sup) == true`,
+    /// if simplifying `self[Var(sup) := true]` eliminates every occurrence of
+    /// `Var(sub)`, then `self` is independent of `Var(sub)` there too. Hence
+    /// `self` and `self[Var(sub) := false]` agree at every point of `R^3`.
+    pub fn is_absorbed_by(&self, sub: usize, sup: usize) -> bool {
+        if sub == sup {
+            return false;
+        }
+        #[derive(Clone)]
+        enum Simp {
+            Const(bool),
+            Expr(Expr),
+        }
+        fn simp_true(expr: &Expr, sup: usize) -> Simp {
+            match expr {
+                Expr::Var(i) => {
+                    if *i as usize == sup {
+                        Simp::Const(true)
+                    } else {
+                        Simp::Expr(Expr::Var(*i))
+                    }
+                }
+                Expr::Not(inner) => match simp_true(inner, sup) {
+                    Simp::Const(v) => Simp::Const(!v),
+                    Simp::Expr(e) => Simp::Expr(Expr::Not(Box::new(e))),
+                },
+                Expr::And(args) => {
+                    let mut kept = Vec::with_capacity(args.len());
+                    for arg in args {
+                        match simp_true(arg, sup) {
+                            Simp::Const(false) => return Simp::Const(false),
+                            Simp::Const(true) => {}
+                            Simp::Expr(e) => kept.push(e),
+                        }
+                    }
+                    match kept.len() {
+                        0 => Simp::Const(true),
+                        1 => Simp::Expr(kept.into_iter().next().unwrap_or(Expr::And(Vec::new()))),
+                        _ => Simp::Expr(Expr::And(kept)),
+                    }
+                }
+                Expr::Or(args) => {
+                    let mut kept = Vec::with_capacity(args.len());
+                    for arg in args {
+                        match simp_true(arg, sup) {
+                            Simp::Const(true) => return Simp::Const(true),
+                            Simp::Const(false) => {}
+                            Simp::Expr(e) => kept.push(e),
+                        }
+                    }
+                    match kept.len() {
+                        0 => Simp::Const(false),
+                        1 => Simp::Expr(kept.into_iter().next().unwrap_or(Expr::Or(Vec::new()))),
+                        _ => Simp::Expr(Expr::Or(kept)),
+                    }
+                }
+            }
+        }
+        fn mentions(expr: &Expr, target: usize) -> bool {
+            match expr {
+                Expr::Var(i) => *i as usize == target,
+                Expr::Not(inner) => mentions(inner, target),
+                Expr::And(args) | Expr::Or(args) => args.iter().any(|a| mentions(a, target)),
+            }
+        }
+        match simp_true(&self.0, sup) {
+            Simp::Const(_) => true,
+            Simp::Expr(e) => !mentions(&e, sub),
+        }
+    }
+
     /// Substitutes `false` for every variable in `falses`, simplifies constant
     /// branches, and compacts the surviving variables into recorded order
     /// (`0..kept.len()`). Returns `None` when the expression simplifies to a
