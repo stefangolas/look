@@ -2310,6 +2310,62 @@ class _EdgeList(list):
         return self
 
 
+def _edge_endpoints(edge):
+    if getattr(edge, "kind", None) in ("circle", "ellipse"):
+        return None
+    p0 = getattr(edge, "p0", None)
+    p1 = getattr(edge, "p1", None)
+    if p0 is None or p1 is None:
+        return None
+    return (p0.to_tuple(), p1.to_tuple())
+
+
+def _pts_close(a, b, tol=1e-5):
+    return abs(a[0] - b[0]) <= tol and abs(a[1] - b[1]) <= tol and abs(a[2] - b[2]) <= tol
+
+
+def _chain_wire_edges(edges):
+    """Orient and chain edges head-to-tail like OCC ``BRepBuilderAPI_MakeWire``."""
+    if len(edges) < 2:
+        return edges
+    if any(_edge_endpoints(e) is None for e in edges):
+        return edges
+    already = True
+    for i in range(len(edges) - 1):
+        _, e0 = _edge_endpoints(edges[i])
+        s1, _ = _edge_endpoints(edges[i + 1])
+        if not _pts_close(e0, s1):
+            already = False
+            break
+    if already:
+        return edges
+    remaining = list(edges)
+    first = remaining.pop(0)
+    s0, e0 = _edge_endpoints(first)
+    if not any(_pts_close(e0, _edge_endpoints(r)[0]) or _pts_close(e0, _edge_endpoints(r)[1]) for r in remaining):
+        if any(_pts_close(s0, _edge_endpoints(r)[0]) or _pts_close(s0, _edge_endpoints(r)[1]) for r in remaining):
+            first = _reverse_edge(first)
+            s0, e0 = _edge_endpoints(first)
+    chained = [first]
+    cur_end = e0
+    while remaining:
+        matched = None
+        for idx, cand in enumerate(remaining):
+            cs, ce = _edge_endpoints(cand)
+            if _pts_close(cur_end, cs):
+                matched = (idx, cand, ce)
+                break
+            if _pts_close(cur_end, ce):
+                matched = (idx, _reverse_edge(cand), cs)
+                break
+        if matched is None:
+            return edges
+        idx, oriented, cur_end = matched
+        remaining.pop(idx)
+        chained.append(oriented)
+    return chained
+
+
 class Wire:
     """build123d ``Wire``: an ordered list of curve carriers."""
 
@@ -2354,7 +2410,7 @@ class Wire:
                 flat.extend(edge.edges)
             else:
                 flat.append(edge)
-        self.edges = flat
+        self.edges = _chain_wire_edges(flat)
 
     @property
     def wrapped(self):
@@ -5226,10 +5282,36 @@ class _PrismBoolean(_Part):
                 # shares A's two cap planes (a coincident-cap boolean per hole
                 # otherwise: suspension_front's bolt-hole plates).
                 tool = (node is not None and mode == "subtract") or slab_union
-                amt = (3.0 + 0.25 * ring_index) * abs(self._amount) if tool else self._amount
-                both_flag = True if tool else self._both
+                shift_frame = None
+                if tool:
+                    if self._both:
+                        amt = abs(self._amount) * (1.0 + 0.01 * (1.0 + 0.1 * ring_index))
+                        both_flag = True
+                    else:
+                        plane = None if isinstance(ring, _PrismBoolean) else _contour_plane(ring)
+                        ext_n = plane[0] if plane is not None else self._normal
+                        if ext_n is not None and _vlen(ext_n) > 0.0:
+                            ext_n = _vnormalize(ext_n)
+                            sign = 1.0 if self._amount >= 0.0 else -1.0
+                            pad = max(1.0e-3, abs(self._amount) * (0.005 + 0.0005 * ring_index))
+                            amt = sign * (abs(self._amount) + 2.0 * pad)
+                            both_flag = False
+                            shift_frame = _Frame(
+                                _vscaled(ext_n, -sign * pad),
+                                (1.0, 0.0, 0.0),
+                                (0.0, 1.0, 0.0),
+                                (0.0, 0.0, 1.0),
+                            )
+                        else:
+                            amt = (3.0 + 0.25 * ring_index) * abs(self._amount)
+                            both_flag = True
+                else:
+                    amt = self._amount
+                    both_flag = self._both
                 if isinstance(ring, _PrismBoolean):
                     sub = ring._with_amount(amt, both_flag)
+                    if shift_frame is not None:
+                        sub = _apply_frame_to_part(sub, shift_frame)
                     if frame is not None:
                         sub = _apply_frame_to_part(sub, frame)
                     operand = sub._node()
@@ -5245,6 +5327,8 @@ class _PrismBoolean(_Part):
                             "both": both_flag,
                         }
                     )
+                    if shift_frame is not None:
+                        part = _apply_frame_to_part(part, shift_frame)
                     if frame is not None:
                         part = _apply_frame_to_part(part, frame)
                     operand = part._node()

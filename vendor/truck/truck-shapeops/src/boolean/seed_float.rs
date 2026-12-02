@@ -322,6 +322,22 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
             geometry.vertices().get(outer[i])?,
             geometry.vertices().get(outer[(i + 1) % n])?,
         );
+        // Skip zero-area / collinear ear triples so the sample never lands on a
+        // boundary edge (where a coincident check against another leaf would
+        // fire falsely).
+        let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let cross = [
+            ab[1] * ac[2] - ab[2] * ac[1],
+            ab[2] * ac[0] - ab[0] * ac[2],
+            ab[0] * ac[1] - ab[1] * ac[0],
+        ];
+        let cross_sq = cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2];
+        let ab_sq = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+        let ac_sq = ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2];
+        if !(ab_sq > 0.0 && ac_sq > 0.0 && cross_sq > 1.0e-18 * ab_sq * ac_sq) {
+            continue;
+        }
         let ear = [
             (a[0] + b[0] + c[0]) / 3.0,
             (a[1] + b[1] + c[1]) / 3.0,

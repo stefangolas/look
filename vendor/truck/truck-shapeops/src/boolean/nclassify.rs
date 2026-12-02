@@ -981,6 +981,20 @@ fn authored_cells_on_other_leaves(
             continue;
         };
         let (vertices, ids) = (geometry.vertices(), geometry.ids());
+        let net = leaves
+            .get(*owner)
+            .and_then(|leaf| {
+                leaf.boundary()
+                    .face_net(geometry.provenance().face() as usize)
+            })
+            .filter(|n| n.pole().is_none());
+        let uvs: &[[f64; 2]] = if geometry.uvs().len() == vertices.len() {
+            geometry.uvs()
+        } else if let Some(n) = net.filter(|n| n.loop_uv().len() == vertices.len()) {
+            n.loop_uv()
+        } else {
+            &[]
+        };
         for loop_ in geometry.loops() {
             let count = loop_.len();
             for step in 0..count {
@@ -997,11 +1011,32 @@ fn authored_cells_on_other_leaves(
                 if !wanted.contains(&key) || !tested.insert(key) {
                     continue;
                 }
-                let mid = [
+                let chord_mid = [
                     (a[0] + b[0]) / 2.0,
                     (a[1] + b[1]) / 2.0,
                     (a[2] + b[2]) / 2.0,
                 ];
+                // On a curved RationalNet edge (e.g. a circular cap rim meeting
+                // a tangent sphere), the straight chord midpoint sags off the
+                // true curve by R*(1 - cos(dtheta/2)) > band. Evaluate the true
+                // curve midpoint at the UV midpoint when the loop endpoints
+                // agree with the net.
+                let mid = net
+                    .and_then(|n| {
+                        let (&uva, &uvb) = (uvs.get(ia)?, uvs.get(ib)?);
+                        let pa = n.eval_uv(uva)?;
+                        let pb = n.eval_uv(uvb)?;
+                        let tol_sq = (max_band.max(1.0e-3)).powi(2);
+                        let d2 = |p: [f64; 3], q: [f64; 3]| {
+                            (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
+                        };
+                        if d2(pa, a) <= tol_sq && d2(pb, b) <= tol_sq {
+                            n.eval_uv([0.5 * (uva[0] + uvb[0]), 0.5 * (uva[1] + uvb[1])])
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(chord_mid);
                 // P3: the cell is on `other` when its ends and midpoint are
                 // on other's TRUE surface, inside a trim.
                 let hit = surfaces

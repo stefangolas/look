@@ -816,12 +816,19 @@ fn remap_float_cell_resolved(
         ia_from == ib_to && ia_to == ib_from && ia_from != ia_to
     };
     for edges in &mut loop_edges {
-        if edges.len() < 2 {
+        if edges.is_empty() {
             continue;
         }
         let mut stack: std::collections::VecDeque<_> =
             std::collections::VecDeque::with_capacity(edges.len());
         for edge in edges.drain(..) {
+            // A zero-length edge whose two DCEL vertices resolved to the same
+            // canonical identity encloses no area and would emit a duplicate
+            // consecutive vertex (`v -> v`) and a zero-area ear triangle.
+            if ids.get(edge.0) == ids.get(edge.1) {
+                slits_dropped_here += 1;
+                continue;
+            }
             if let Some(&(prev_from, prev_to, _, _, _)) = stack.back() {
                 if is_backtrack(prev_from, prev_to, edge.0, edge.1) {
                     stack.pop_back();

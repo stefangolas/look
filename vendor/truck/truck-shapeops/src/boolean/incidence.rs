@@ -5788,6 +5788,20 @@ pub(super) fn split_own_faces(
     super::witness::event_by("incidence", "list_point_placed", placed as u64); // @witness(incidence.list_point_placed)
     let dropped = drop_border_arcs(incidence, out);
     super::witness::event_by("incidence", "border_arc_dropped", dropped as u64); // @witness(incidence.border_arc_dropped)
+
+    // Recompute `used` after dropping border-only arcs: a point (e.g. a table
+    // sample) whose sole carrier was a dropped border arc has no surviving arc
+    // on the foreign face, so spiking its own edge would subdivide one leaf
+    // without the other. Points still carried by any surviving arc remain used.
+    let used = if dropped > 0 {
+        out.values()
+            .flatten()
+            .flat_map(|arc| arc.ids.iter().copied())
+            .filter(|id| !is_tip(*id))
+            .collect()
+    } else {
+        used
+    };
     let mut spikes: Vec<((usize, u32), super::float_cover::FaceArc)> = Vec::new();
     let mut unplaced = 0usize;
     let traced = split_trace_id();

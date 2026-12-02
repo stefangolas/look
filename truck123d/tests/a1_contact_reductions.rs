@@ -246,6 +246,34 @@ fn cylinder_plus_tangent_cap_sphere_capsule() {
     );
 }
 
+/// Phase A2 (`motorbike/exhaust`): an X-axis cylinder united with two spheres
+/// of the same radius centered on both end caps. With exact Cobb `(4, 4)`
+/// biquartic rational sphere patches, the `x = +/- h/2` equators coincide
+/// exactly with the cylinder's end-cap circles instead of dipping inward by
+/// polyhedral chords.
+#[test]
+fn x_axis_muffler_double_tangent_capsule() {
+    let r = 40.0_f64;
+    let h = 320.0_f64;
+    let cyl = part(
+        json!({ "kind": "cylinder", "radius": r, "height": h, "axis": "x" }),
+        0.0,
+        0.0,
+        0.0,
+    );
+    let front = part(json!({ "kind": "sphere", "radius": r }), h * 0.5, 0.0, 0.0);
+    let rear = part(json!({ "kind": "sphere", "radius": r }), -h * 0.5, 0.0, 0.0);
+    let u1 = serde_json::to_value(boolean("union", cyl, front)).expect("u1");
+    let tree = boolean("union", u1, rear);
+    let set = truck123d::realize::realize_tree(&tree).expect("x-axis muffler unites");
+    let volume = truck123d::realize::solid_set_facts(&set).volume;
+    let exact = std::f64::consts::PI * r * r * h + (4.0 / 3.0) * std::f64::consts::PI * r.powi(3);
+    assert!(
+        (volume - exact).abs() <= 1.0e-3 * exact,
+        "volume {volume} exact {exact}"
+    );
+}
+
 /// Phase A2 (`qdd_actuator/stator`): a narrow tooth box united with a wider
 /// shoe box sharing the exact same outer `+X` plane (same-facing coplanar face
 /// strictly enclosed in the shoe's outer face, plus a yoke cylinder). COVER-1

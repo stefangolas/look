@@ -12,9 +12,11 @@
 //! `super::solid_contains`; the probes below are the authored points at which
 //! the checker compares it against the built `K`.
 
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use truck_epistemics::realize::RefusalKind;
+use truck_shapeops::boolean::nary::RationalNet;
 
 use super::{
     AuthoredK, Cause, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, orient_outward, refuse,
@@ -171,21 +173,270 @@ fn sphere(radius: f64) -> Result<LeafBuilt, Cause> {
             "sphere has a non-positive radius",
         ));
     }
-    let mut profile: Vec<(f64, f64)> = vec![(0.0, -radius)];
-    for i in 1..ARC_SAMPLES {
-        let t = -PI * 0.5 + PI * (i as f64) / (ARC_SAMPLES as f64);
-        profile.push((radius * t.cos(), radius * t.sin()));
-    }
-    profile.push((0.0, radius));
-    let geoms = vec![EdgeGeom::Conic; profile.len()];
-    let k = revolve_profile(&profile, &geoms, 360.0, 0.0, RING_SEGMENTS);
+    let k = build_exact_cobb_sphere(radius)?;
     let vol = 4.0 / 3.0 * PI * radius * radius * radius;
     Ok(LeafBuilt {
         k,
         chi: 2,
-        volume: [vol * 0.9, vol * 1.1],
+        // Each of the 24 exact rational patches carries a degree-(4, 4)
+        // `RationalNet` whose surface lies on `|x| = radius` to ~1e-15; its
+        // chord-polygon `signed_volume()` ratio is ~0.8319 (exact volume comes
+        // from `RationalNet` quadrature).
+        volume: [vol * 0.75, vol * 1.1],
         probes: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 2.0 * radius]],
     })
+}
+
+/// Exact 24-face pole-free rational sphere from Cobb's symmetric `(4, 4)`
+/// biquartic cube-sphere, subdivided `2 x 2` per cube face so all three
+/// principal planes (`x = 0`, `y = 0`, `z = 0`) lie on exact patch seams.
+fn build_exact_cobb_sphere(radius: f64) -> Result<AuthoredK, Cause> {
+    const EDGE_SUBDIV: usize = 4;
+    const BINOM4: [f64; 5] = [1.0, 4.0, 6.0, 4.0, 1.0];
+
+    let s2 = 2.0_f64.sqrt();
+    let s3 = 3.0_f64.sqrt();
+    let c = (s3 - 1.0) * 0.5;
+    let d = (s2 - 1.0 - c) / (s2 + 1.0 + c);
+    let alpha = d / (1.0 - d);
+    let p0 = (s2 - 1.0) * (1.0 + alpha);
+    let p2 = -(s2 + 1.0) * d * (1.0 + alpha);
+
+    // Monomial-to-degree-4-Bernstein matrix on `u = 2*U - 1`, `U in [0, 1]`.
+    let mut m = [[0.0_f64; 5]; 5];
+    for (k, row) in m.iter_mut().enumerate() {
+        let mut poly = [0.0_f64; 5];
+        poly[0] = 1.0;
+        let mut deg = 0usize;
+        for _ in 0..k {
+            for r in (0..=deg).rev() {
+                let v = poly[r];
+                poly[r] = -v;
+                poly[r + 1] += v;
+            }
+            deg += 1;
+        }
+        for _ in 0..(4 - k) {
+            for r in (0..=deg).rev() {
+                let v = poly[r];
+                poly[r] = v;
+                poly[r + 1] += v;
+            }
+            deg += 1;
+        }
+        for i in 0..5 {
+            row[i] = poly[i] / BINOM4[i];
+        }
+    }
+
+    let mul = |a: &[[f64; 5]; 5], b: &[[f64; 5]; 5]| -> [[f64; 5]; 5] {
+        let mut out = [[0.0_f64; 5]; 5];
+        for a1 in 0..5 {
+            for b1 in 0..5 {
+                let v = a[a1][b1];
+                if v == 0.0 {
+                    continue;
+                }
+                for a2 in 0..(5 - a1) {
+                    for b2 in 0..(5 - b1) {
+                        out[a1 + a2][b1 + b2] += v * b[a2][b2];
+                    }
+                }
+            }
+        }
+        out
+    };
+
+    let mut p = [[0.0_f64; 5]; 5];
+    p[1][0] = p0;
+    p[1][2] = p2;
+    let mut r = [[0.0_f64; 5]; 5];
+    r[0][1] = p0;
+    r[2][1] = p2;
+    let mut q = [[0.0_f64; 5]; 5];
+    q[0][0] = 1.0;
+    q[2][0] = alpha;
+    q[0][2] = alpha;
+
+    let pq = mul(&p, &q);
+    let rq = mul(&r, &q);
+    let qq = mul(&q, &q);
+    let pp = mul(&p, &p);
+    let rr = mul(&r, &r);
+
+    // Homogeneous degree-(4, 4) Bernstein net for the `+Z` cube face.
+    let mut base = [[[0.0_f64; 4]; 5]; 5];
+    for i in 0..5 {
+        for j in 0..5 {
+            let mut h = [0.0_f64; 4];
+            for a in 0..5 {
+                for b in 0..5 {
+                    let coeff = m[a][i] * m[b][j];
+                    h[0] += coeff * (2.0 * pq[a][b]);
+                    h[1] += coeff * (2.0 * rq[a][b]);
+                    h[2] += coeff * (qq[a][b] - pp[a][b] - rr[a][b]);
+                    h[3] += coeff * (qq[a][b] + pp[a][b] + rr[a][b]);
+                }
+            }
+            base[i][j] = h;
+        }
+    }
+
+    let split_curve_half = |pts: [[f64; 4]; 5]| -> ([[f64; 4]; 5], [[f64; 4]; 5]) {
+        let mut tri = [[[0.0_f64; 4]; 5]; 5];
+        tri[0] = pts;
+        for level in 1..5 {
+            for idx in 0..(5 - level) {
+                for c_idx in 0..4 {
+                    tri[level][idx][c_idx] =
+                        0.5 * (tri[level - 1][idx][c_idx] + tri[level - 1][idx + 1][c_idx]);
+                }
+            }
+        }
+        let mut left = [[0.0_f64; 4]; 5];
+        let mut right = [[0.0_f64; 4]; 5];
+        for idx in 0..5 {
+            left[idx] = tri[idx][0];
+            right[idx] = tri[4 - idx][idx];
+        }
+        (left, right)
+    };
+
+    // Split `+Z` face into `2 x 2` sub-patches at `U = 0.5, V = 0.5`.
+    let mut left_u = [[[0.0_f64; 4]; 5]; 5];
+    let mut right_u = [[[0.0_f64; 4]; 5]; 5];
+    for j in 0..5 {
+        let col = [base[0][j], base[1][j], base[2][j], base[3][j], base[4][j]];
+        let (l, ri) = split_curve_half(col);
+        for i in 0..5 {
+            left_u[i][j] = l[i];
+            right_u[i][j] = ri[i];
+        }
+    }
+    let mut sub_patches = [[[[0.0_f64; 4]; 5]; 5]; 4];
+    for (u_half, src) in [left_u, right_u].iter().enumerate() {
+        for i in 0..5 {
+            let (l, ri) = split_curve_half(src[i]);
+            sub_patches[u_half * 2][i] = l;
+            sub_patches[u_half * 2 + 1][i] = ri;
+        }
+    }
+
+    // Six proper cube-face rotations (all det = +1, mapping `+Z` outward).
+    let rotations: [fn([f64; 3]) -> [f64; 3]; 6] = [
+        |v| [v[0], v[1], v[2]],   // +Z
+        |v| [v[0], -v[1], -v[2]], // -Z
+        |v| [v[2], v[1], -v[0]],  // +X
+        |v| [-v[2], v[1], v[0]],  // -X
+        |v| [v[0], v[2], -v[1]],  // +Y
+        |v| [v[0], -v[2], v[1]],  // -Y
+    ];
+
+    // Boundary parameter stops in `[0, 1]` for `[0, 45°]` divided into
+    // `EDGE_SUBDIV = 4` equal angular steps (`11.25°`, matching `Cylinder`'s
+    // `RING_SEGMENTS = 32`), solved from `tan(theta/2) = p0*u / (1 + alpha*u^2)`.
+    let mut pos_stops = [0.0_f64; EDGE_SUBDIV + 1];
+    pos_stops[EDGE_SUBDIV] = 1.0;
+    for step in 1..EDGE_SUBDIV {
+        let th = (PI * 0.25) * (step as f64) / (EDGE_SUBDIV as f64);
+        let t = (0.5 * th).tan();
+        let disc = (p0 * p0 - 4.0 * alpha * t * t).max(0.0).sqrt();
+        pos_stops[step] = (p0 - disc) / (2.0 * alpha * t);
+    }
+    let mut neg_stops = [0.0_f64; EDGE_SUBDIV + 1];
+    for step in 0..=EDGE_SUBDIV {
+        neg_stops[step] = 1.0 - pos_stops[EDGE_SUBDIV - step];
+    }
+
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    let geoms = [EdgeGeom::Conic; 4 * EDGE_SUBDIV];
+    let mut k = AuthoredK::default();
+    let mut interned: BTreeMap<[i64; 3], usize> = BTreeMap::new();
+    let quantize = |pt: P3| -> [i64; 3] {
+        [
+            (pt[0] / radius * 1.0e9).round() as i64,
+            (pt[1] / radius * 1.0e9).round() as i64,
+            (pt[2] / radius * 1.0e9).round() as i64,
+        ]
+    };
+
+    for rot in rotations {
+        for (sub_idx, sub) in sub_patches.iter().enumerate() {
+            let u_stops = if sub_idx / 2 == 0 {
+                &neg_stops
+            } else {
+                &pos_stops
+            };
+            let v_stops = if sub_idx % 2 == 0 {
+                &neg_stops
+            } else {
+                &pos_stops
+            };
+            let mut loop_uv = Vec::with_capacity(4 * EDGE_SUBDIV);
+            for &u in &u_stops[..EDGE_SUBDIV] {
+                loop_uv.push([u, 0.0]);
+            }
+            for &v in &v_stops[..EDGE_SUBDIV] {
+                loop_uv.push([1.0, v]);
+            }
+            for step in 0..EDGE_SUBDIV {
+                loop_uv.push([u_stops[EDGE_SUBDIV - step], 1.0]);
+            }
+            for step in 0..EDGE_SUBDIV {
+                loop_uv.push([0.0, v_stops[EDGE_SUBDIV - step]]);
+            }
+
+            let mut points = Vec::with_capacity(25);
+            let mut weights = Vec::with_capacity(25);
+            for j in 0..5 {
+                for sub_row in sub {
+                    let h = sub_row[j];
+                    let w = h[3];
+                    let unit = rot([h[0] / w, h[1] / w, h[2] / w]);
+                    points.push([unit[0] * radius, unit[1] * radius, unit[2] * radius]);
+                    weights.push(w);
+                }
+            }
+            let net = RationalNet::from_parts(
+                4,
+                4,
+                knots.clone(),
+                knots.clone(),
+                points,
+                weights,
+                loop_uv.clone(),
+            )
+            .ok_or_else(|| {
+                refuse(
+                    RefusalKind::ProfileCollapse,
+                    "cobb sphere rational patch failed net construction",
+                )
+            })?;
+
+            let mut loop_vs = Vec::with_capacity(loop_uv.len());
+            for &uv in &loop_uv {
+                let pt = net.eval_uv(uv).ok_or_else(|| {
+                    refuse(
+                        RefusalKind::ProfileCollapse,
+                        "cobb sphere boundary evaluation failed",
+                    )
+                })?;
+                let key = quantize(pt);
+                let vid = match interned.get(&key) {
+                    Some(&id) => id,
+                    None => {
+                        let id = k.vertex(pt);
+                        interned.insert(key, id);
+                        id
+                    }
+                };
+                loop_vs.push(vid);
+            }
+            k.face_with_net(&loop_vs, &geoms, Some(net));
+        }
+    }
+    orient_outward(&mut k);
+    Ok(k)
 }
 
 fn torus(major: f64, minor: f64) -> Result<LeafBuilt, Cause> {
@@ -294,7 +545,25 @@ mod tests {
     fn sphere_is_genus_zero_and_torus_is_genus_one() {
         let s = round_trip(SolidSpec::Sphere { radius: 2.0 });
         assert_eq!(s.chi, 2);
+        assert_eq!(s.k.faces.len(), 24);
         assert!(s.k.validate().is_ok());
+        for (fi, net) in s.k.nets.iter().enumerate() {
+            let net = net
+                .as_ref()
+                .expect("every sphere patch carries an exact RationalNet");
+            for ui in 0..=4 {
+                for vi in 0..=4 {
+                    let pt = net
+                        .eval_uv([ui as f64 / 4.0, vi as f64 / 4.0])
+                        .expect("patch evaluates");
+                    let r = (pt[0] * pt[0] + pt[1] * pt[1] + pt[2] * pt[2]).sqrt();
+                    assert!(
+                        (r - 2.0).abs() < 1.0e-12,
+                        "face {fi} at ({ui},{vi}) radius {r} != 2.0"
+                    );
+                }
+            }
+        }
 
         let t = round_trip(SolidSpec::Torus {
             major: 3.0,
