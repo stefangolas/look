@@ -110,6 +110,8 @@ fn norm_node(tree: &TreeNode) -> Result<Norm, NotBuilt> {
                 Some("local") => ShellRewriteMode::Local,
                 Some("global_miter") => ShellRewriteMode::GlobalMiter,
                 Some("global_round") => ShellRewriteMode::GlobalRound,
+                Some("morph_open") => ShellRewriteMode::MorphOpen,
+                Some("morph_close") => ShellRewriteMode::MorphClose,
                 Some(_) => return Err(not_built()),
             };
             let recipe = Recipe::ShellRewrite {
@@ -648,6 +650,8 @@ fn encode_recipe(recipe: &Recipe, out: &mut Vec<u8>) {
                 ShellRewriteMode::Local => 1,
                 ShellRewriteMode::GlobalMiter => 2,
                 ShellRewriteMode::GlobalRound => 3,
+                ShellRewriteMode::MorphOpen => 4,
+                ShellRewriteMode::MorphClose => 5,
             };
             out.push(mode_tag);
             encode_len(opening_faces.len(), out);

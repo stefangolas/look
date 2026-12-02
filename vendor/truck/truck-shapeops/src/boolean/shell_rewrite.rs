@@ -1,4 +1,4 @@
-#![deny(clippy::unwrap_used)]
+﻿#![deny(clippy::unwrap_used)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 //! M5 (Track D-A): Local Analytic Shelling, Signed Focal Homotopy & Star Audit.
@@ -1520,6 +1520,94 @@ fn dense_collocation_lu(params: &[f64], knots: &[f64], deg: usize) -> Option<Den
     Some(DenseLu { n, lu: a, piv })
 }
 
+// ===========================================================================
+// C5: Declarative Morphological Opening & Closing over C4 Arrangement (§I.5)
+// ===========================================================================
+
+/// Diagnostic report returned by [`morph_open`] and [`morph_close`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct MorphReport {
+    /// Morphology radius `r > 0`.
+    pub radius: f64,
+    /// Surviving face count after step 1 (`M ⊖ B_r` for open, `M ⊕ B_r` for close).
+    pub intermediate_faces: usize,
+    /// Surviving face count after step 2.
+    pub final_faces: usize,
+    /// Shell components in the resulting solid.
+    pub shell_components: usize,
+}
+
+/// C5 declarative morphological opening: `Open_r(M) = (M ⊖ B_r) ⊕ B_r` (§I.5).
+///
+/// Erodes `source` by `-radius` via C4/M7 `global_shell_solid_with_join`
+/// (`ShellRegionMode::OffsetSolid`), then dilates the eroded solid back by
+/// `+radius`. Automatically eliminates protruding ribs/fins thinner than `2r`
+/// while preserving bulk geometry, and refuses typed on exact critical
+/// thicknesses `2r == gap`.
+pub fn morph_open(
+    source: &ResultTable,
+    radius: f64,
+    join: super::candidate_arrange::ShellJoinStyle,
+) -> Result<(ResultTable, MorphReport), super::candidate_arrange::ArrangementError> {
+    use super::candidate_arrange::{
+        global_shell_solid_with_join, ArrangementError, ShellRegionMode,
+    };
+    if !(radius.is_finite() && radius > 1.0e-9) {
+        return Err(ArrangementError::InvalidInput(
+            "morph_open requires finite positive radius".into(),
+        ));
+    }
+    let (eroded, rep1) =
+        global_shell_solid_with_join(source, -radius, ShellRegionMode::OffsetSolid, join)?;
+    let (opened, rep2) =
+        global_shell_solid_with_join(&eroded, radius, ShellRegionMode::OffsetSolid, join)?;
+    crate::boolean::witness::event("c5", "morph_open_built");
+    Ok((
+        opened,
+        MorphReport {
+            radius,
+            intermediate_faces: rep1.kept_faces,
+            final_faces: rep2.kept_faces,
+            shell_components: rep2.shell_components,
+        },
+    ))
+}
+
+/// C5 declarative morphological closing: `Close_r(M) = (M ⊕ B_r) ⊖ B_r` (§I.5).
+///
+/// Dilates `source` by `+radius` via C4/M7 `global_shell_solid_with_join`
+/// (`ShellRegionMode::OffsetSolid`), then erodes back by `-radius`.
+/// Automatically bridges narrow slots/gaps narrower than `2r` while preserving
+/// outer dimensions.
+pub fn morph_close(
+    source: &ResultTable,
+    radius: f64,
+    join: super::candidate_arrange::ShellJoinStyle,
+) -> Result<(ResultTable, MorphReport), super::candidate_arrange::ArrangementError> {
+    use super::candidate_arrange::{
+        global_shell_solid_with_join, ArrangementError, ShellRegionMode,
+    };
+    if !(radius.is_finite() && radius > 1.0e-9) {
+        return Err(ArrangementError::InvalidInput(
+            "morph_close requires finite positive radius".into(),
+        ));
+    }
+    let (dilated, rep1) =
+        global_shell_solid_with_join(source, radius, ShellRegionMode::OffsetSolid, join)?;
+    let (closed, rep2) =
+        global_shell_solid_with_join(&dilated, -radius, ShellRegionMode::OffsetSolid, join)?;
+    crate::boolean::witness::event("c5", "morph_close_built");
+    Ok((
+        closed,
+        MorphReport {
+            radius,
+            intermediate_faces: rep1.kept_faces,
+            final_faces: rep2.kept_faces,
+            shell_components: rep2.shell_components,
+        },
+    ))
+}
+
 /// Helper: constructs a closed box [`ResultTable`] of dimensions `(dx, dy, dz)`
 /// centered at the origin, with exact planar `RationalNet` carriers.
 #[cfg(test)]
@@ -1843,5 +1931,28 @@ mod tests {
         // 3. Focal refusal on excessive negative offset past dome curvature radius!
         let too_deep = fit_spline_offset_net(&dome, -10.0, 1.0e-3, 9);
         assert!(matches!(too_deep, Err(ShellRefusal::FocalCollapse { .. })));
+    }
+
+    #[test]
+    fn c5_morph_open_and_close_preserve_convex_box_and_refuse_bad_radius() {
+        use super::super::candidate_arrange::ShellJoinStyle;
+
+        // 1. Morphological opening & closing on a 6x6x6 convex box are exact identities (V = 216).
+        let cube = make_box_result_table(6.0, 6.0, 6.0);
+        let (opened, rep_o) =
+            morph_open(&cube, 0.75, ShellJoinStyle::SharpMiter).expect("morph_open cube");
+        let (v_o, _) = opened.exact_volume_and_area();
+        assert!((v_o - 216.0).abs() < 1.0e-5, "opened cube V = {v_o}");
+        assert_eq!(rep_o.shell_components, 1);
+
+        let (closed, rep_c) =
+            morph_close(&cube, 0.75, ShellJoinStyle::SharpMiter).expect("morph_close cube");
+        let (v_c, _) = closed.exact_volume_and_area();
+        assert!((v_c - 216.0).abs() < 1.0e-5, "closed cube V = {v_c}");
+        assert_eq!(rep_c.shell_components, 1);
+
+        // 2. Non-positive radius refuses cleanly.
+        assert!(morph_open(&cube, 0.0, ShellJoinStyle::SharpMiter).is_err());
+        assert!(morph_close(&cube, -0.5, ShellJoinStyle::SharpMiter).is_err());
     }
 }

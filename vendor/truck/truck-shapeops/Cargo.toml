@@ -42,7 +42,3 @@ proptest = { version = "1.11.0", features = ["attr-macro"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
-
-[[test]]
-name = "fillet"
-required-features = ["quarantined"]

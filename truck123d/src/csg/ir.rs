@@ -102,6 +102,10 @@ pub enum ShellRewriteMode {
     GlobalMiter,
     /// Global candidate-boundary arrangement with rounded Euclidean reflex canals (M7 Track D-B).
     GlobalRound,
+    /// C5 declarative morphological opening `Open_r(M) = (M ⊖ B_r) ⊕ B_r`.
+    MorphOpen,
+    /// C5 declarative morphological closing `Close_r(M) = (M ⊕ B_r) ⊖ B_r`.
+    MorphClose,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

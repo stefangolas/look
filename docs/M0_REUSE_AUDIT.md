@@ -151,3 +151,16 @@ and what was not ported, with the reason.
 | `construct/offset_strata.rs` | `shell_rewrite::offset_analytic_carrier` (`Plane`/`Cylinder`/`Sphere`/`Cone`/`Torus` exact analytic offsets + focal collapse refusal). | Edge canals and corner spheres for global self-intersecting offsets land in M7's `candidate_arrange.rs`. |
 | `construct/stars.rs`, `construct/graphdisk.rs` | `shell_rewrite::find_star_projection`: positive-projection direction search (`w · n_i > 0`) for local vertex/seam stars. | Graded float star check (`FloatDecided`) matching live `ResultTable` architecture. |
 | `construct/shell.rs` | `shell_rewrite::shell_result_table` + `distance_oracle::DistanceOracle` (Theorem 6.4 threshold-first early exits + Theorem 6.3 sound separation + planar zero-offset openings + atomic `ResultTable` assembly). | Replaces `truck_evidence::contact` flat-patch funnel with shared BVH `DistanceOracle` + exact `LeafBoundary` incidence assembly; supports R2–R6 Boolean re-entry directly. |
+
+---
+
+## C0–C5 Port & Quarantine Retirement Record (2026-12-02)
+
+| Quarantined Source | Live Replacement | Status |
+|---|---|---|
+| `truck-shapeops/src/fillet/` (4 files, 3,154 LOC) + `tests/fillet.rs` (500 LOC) | `boolean/blend_rewrite.rs`, `boolean/blend_curved.rs` (+ `procedural` C3 offset-SSI / `contact3` / variable-radius canals) | **DELETED in C5** |
+| `truck-certified/src/construct/deflate.rs` (768 LOC) | `boolean/proc_geom.rs` (`ChartRegularity`, `deflate_rational_net`, `certify_deflated_interior`, `seam_identified_nets`) | **PORTED in C0** |
+| `truck-certified/src/construct/contact3.rs` (836 LOC) | `boolean/constrained_solve.rs` (`solve_three_support_corner_6x6`) + `boolean/blend_curved.rs::procedural::CurvedTripleCorner` | **PORTED in C2/C3** |
+| `truck-certified/src/construct/normal_cone.rs` (859 LOC) | `boolean/proc_geom.rs::NormalCone` + `boolean/distance_oracle.rs::classify_edge_normal_cone` | **PORTED in C0/C4** |
+| `truck-certified/src/construct/face_consumption.rs` (567 LOC) | `boolean/candidate_arrange.rs::curved::arrange_curved_sheet_uv` (Theorem 1.2) + `LocalityFrontier` (Theorem 1.3) | **PORTED in C4** |
+| Remaining `vendor/truck/truck-certified/` (122k LOC) & `vendor/truck/truck-evidence/` (40k LOC) | All constructive math now lives on `ResultTable` + `SurfaceDag` + `ImplicitArc`. Remaining workspace references live outside `loop/IN_SESSION_EDITS` scope (`Cargo.toml`, `Cargo.lock`, `tests/{admission_v5_battery,certified_phase2_floor}.rs`, `showcases/src/cc_ports.rs`, plus legacy non-realize `truck123d/src/{bd_bridge,atlas,oracle/membership}.rs`). | **Ready for out-of-scope workspace removal packet** |

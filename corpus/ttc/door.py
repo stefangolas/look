@@ -8407,6 +8407,9 @@ _TRUCK_NAMES = [
     "FilletPolyline",
     "ThreePointArc",
     "offset",
+    "morph_open",
+    "morph_close",
+    "draft",
     "Kind",
     "Transition",
     "thicken",
@@ -10647,6 +10650,48 @@ class RevoluteJoint(RigidJoint):
             target = target._compose_after(rot)
         delta = target._compose_after(other.location._inverse())
         _move_shape_in_place(other.parent, delta)
+
+
+def _submit_morph_rewrite(part, radius, mode):
+    """C5 declarative morphological operator (``morph_open`` / ``morph_close``)
+    over any realized solid, returning a ``_ShellRewriteResult`` that supports
+    facts, GLB export, and downstream R2–R6 Boolean re-entry."""
+    r = _num(radius)
+    if not (isinstance(part, _Shape) and r > 0.0):
+        _refuse(
+            f"{mode} requires a realized solid and positive radius",
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb=mode,
+            carrier="morphology",
+            phase="authoring",
+        )
+    node = {
+        "shell_rewrite": {
+            "base": part._node(),
+            "thickness": float(r),
+            "opening_faces": [],
+            "mode": mode,
+        }
+    }
+    if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
+        _T123D.bd_realize_facts(json.dumps(node))
+    return _ShellRewriteResult(node)
+
+
+def morph_open(part, radius):
+    """C5 declarative morphological opening: ``Open_r(M) = (M ⊖ B_r) ⊕ B_r``."""
+    return _submit_morph_rewrite(part, radius, "morph_open")
+
+
+def morph_close(part, radius):
+    """C5 declarative morphological closing: ``Close_r(M) = (M ⊕ B_r) ⊖ B_r``."""
+    return _submit_morph_rewrite(part, radius, "morph_close")
+
+
+def draft(profile, height, angle=0.0, both=False):
+    """C5 ruled draft ergonomics: extrudes ``profile`` along its normal with
+    taper/draft ``angle`` (degrees)."""
+    return extrude(profile, amount=_num(height), both=both, taper=_num(angle))
 
 
 _TRUCK_NAMES.extend([

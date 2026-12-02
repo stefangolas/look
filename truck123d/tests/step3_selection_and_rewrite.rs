@@ -1257,3 +1257,73 @@ fn shell_rewrite_open_closed_and_boolean_reentry() {
         "global_miter closed box shell volume",
     );
 }
+
+#[test]
+fn c5_morph_open_and_close_with_boolean_reentry() {
+    use truck123d::ShellRewriteNode;
+
+    // 1. Morphological opening on a 6x6x6 block with a 1.0-thick protruding rib (r = 0.8 => 2r = 1.6 > 1.0):
+    //    Block [0, 6]^3 (V = 216) U Rib [6, 9] x [2.5, 3.5] x [0, 6] (V = 18) -> V_src = 234.
+    //    Opening removes the thin rib completely, restoring the exact 6x6x6 bulk block (V = 216)!
+    let bulk = box_node(6.0, 6.0, 6.0, 3.0, 3.0, 3.0);
+    let rib = box_node(4.0, 1.0, 6.0, 7.0, 3.0, 3.0); // overlaps bulk on x in [5, 6]
+    let with_rib = bool_node(ModeValue::Add, bulk, rib);
+    let opened = TreeNode::ShellRewrite {
+        shell_rewrite: ShellRewriteNode {
+            base: Box::new(with_rib),
+            thickness: 0.8,
+            opening_faces: vec![],
+            mode: Some("morph_open".to_string()),
+            placement: None,
+        },
+    };
+    let open_set = realize_tree(&opened).expect("morph_open realizes");
+    let open_facts = solid_set_facts(&open_set);
+    assert_close(
+        open_facts.volume,
+        216.0,
+        1.0e-4,
+        "morph_open removes thin rib leaving exact 6x6x6 block",
+    );
+
+    // 2. Downstream Boolean re-entry: subtract a through-hole cylinder R=1.0 from the opened block!
+    let drilled = bool_node(
+        ModeValue::Subtract,
+        opened,
+        cyl_node(1.0, 8.0, 3.0, 3.0, 3.0),
+    );
+    let drilled_set = realize_tree(&drilled).expect("morph_open Boolean re-entry");
+    let drilled_facts = solid_set_facts(&drilled_set);
+    assert_close(
+        drilled_facts.volume,
+        216.0 - PI * 1.0 * 1.0 * 6.0,
+        1.0e-3,
+        "drilled morph_open block volume",
+    );
+
+    // 3. Morphological closing on a 6x6x6 block with a 1.0-wide notch slot (r = 0.8 => 2r = 1.6 > 1.0):
+    //    Notch [4, 7] x [2.5, 3.5] x [-1, 7] cuts V = 12 out of [0, 6]^3 -> V_src = 204.
+    //    Closing bridges the narrow 1.0 slot completely, restoring the exact 6x6x6 block (V = 216)!
+    let slotted = bool_node(
+        ModeValue::Subtract,
+        box_node(6.0, 6.0, 6.0, 3.0, 3.0, 3.0),
+        box_node(3.0, 1.0, 8.0, 5.5, 3.0, 3.0),
+    );
+    let closed = TreeNode::ShellRewrite {
+        shell_rewrite: ShellRewriteNode {
+            base: Box::new(slotted),
+            thickness: 0.8,
+            opening_faces: vec![],
+            mode: Some("morph_close".to_string()),
+            placement: None,
+        },
+    };
+    let closed_set = realize_tree(&closed).expect("morph_close realizes");
+    let closed_facts = solid_set_facts(&closed_set);
+    assert_close(
+        closed_facts.volume,
+        216.0,
+        1.0e-4,
+        "morph_close bridges narrow slot restoring exact 6x6x6 block",
+    );
+}

@@ -32,7 +32,7 @@
 use super::constrained_solve::{solve_linear_n, SolveError};
 use super::contact_witness::Sidedness;
 use super::proc_geom::{orthonormal_basis, ProcGeomRefusal, SurfaceDag, SurfaceId};
-use super::result_table::{add, dot, norm, normalize, scale, sub};
+use super::result_table::{add, dot, normalize, scale, sub};
 use super::witness;
 
 // ---------------------------------------------------------------------------
@@ -672,6 +672,7 @@ pub fn classify_rolling_ridge(
 mod tests {
     use super::*;
     use crate::boolean::proc_geom::AnalyticSurface;
+    use crate::boolean::result_table::norm;
 
     #[test]
     fn morse_a1_isolated_sphere_plane_touch_and_honest_unresolved_without_witness() {

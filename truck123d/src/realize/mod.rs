@@ -808,7 +808,9 @@ pub(crate) fn eval_shell_rewrite(
         ShellJoinStyle, ShellRegionMode, global_shell_solid_with_join,
     };
     use truck_shapeops::boolean::result_table::FaceId;
-    use truck_shapeops::boolean::shell_rewrite::{ShellRefusal, shell_result_table};
+    use truck_shapeops::boolean::shell_rewrite::{
+        ShellRefusal, morph_close, morph_open, shell_result_table,
+    };
 
     let base_set = realize_tree(base).map_err(|refusal| Cause::Local {
         backing: refusal.backing(),
@@ -888,6 +890,26 @@ pub(crate) fn eval_shell_rewrite(
             )
             .map(|(t, _)| t)
             .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))
+        }
+        crate::csg::ShellRewriteMode::MorphOpen => {
+            if !openings.is_empty() {
+                return Err(map_shell_err(
+                    "morph_open does not accept opening faces".to_string(),
+                ));
+            }
+            morph_open(table, thickness.abs(), ShellJoinStyle::SharpMiter)
+                .map(|(t, _)| t)
+                .map_err(|e| map_shell_err(format!("morph_open refused: {e:?}")))
+        }
+        crate::csg::ShellRewriteMode::MorphClose => {
+            if !openings.is_empty() {
+                return Err(map_shell_err(
+                    "morph_close does not accept opening faces".to_string(),
+                ));
+            }
+            morph_close(table, thickness.abs(), ShellJoinStyle::SharpMiter)
+                .map(|(t, _)| t)
+                .map_err(|e| map_shell_err(format!("morph_close refused: {e:?}")))
         }
         crate::csg::ShellRewriteMode::Auto => {
             match shell_result_table(table, thickness, &openings) {
