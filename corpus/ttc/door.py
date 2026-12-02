@@ -324,23 +324,28 @@ def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
     the facts row. The order is the contract: a probe whose facts answer is
     missing may refuse only when no kernel refusal is in flight."""
     if _REALIZE:
+        if hasattr(_T123D, "bd_realize_facts"):
+            try:
+                raw = json.loads(_T123D.bd_realize_facts(json.dumps(_kernel_node(node))))
+            except BaseException as exc:
+                if type(exc).__name__ in ("Refused", "Unresolved"):
+                    _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
+                raise
+            vol = float(raw["volume"])
+            return json.dumps({
+                "volume": vol,
+                "volume_bracket": [vol, vol],
+                "area": float(raw["area"]),
+                "bbox": raw["bbox"],
+                "solid_count": int(raw.get("member_count", 1)),
+                "faces": int(raw.get("faces", 0)),
+                "edges": int(raw.get("edges", 0)),
+                "valid": bool(raw.get("valid", True)),
+            })
         _kernel_realize(node, verb=verb, carrier=carrier, phase=phase, via=via)
         try:
             return _T123D.bd_facts(json.dumps(_kernel_node(node)))
         except BaseException as exc:
-            if hasattr(_T123D, "bd_realize_facts"):
-                raw = json.loads(_T123D.bd_realize_facts(json.dumps(_kernel_node(node))))
-                vol = float(raw["volume"])
-                return json.dumps({
-                    "volume": vol,
-                    "volume_bracket": [vol, vol],
-                    "area": float(raw["area"]),
-                    "bbox": raw["bbox"],
-                    "solid_count": int(raw.get("member_count", 1)),
-                    "faces": int(raw.get("faces", 0)),
-                    "edges": int(raw.get("edges", 0)),
-                    "valid": bool(raw.get("valid", True)),
-                })
             if type(exc).__name__ in ("Refused", "Unresolved"):
                 _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
             raise
@@ -2481,7 +2486,19 @@ class Face:
             # like every other boolean verb; the region algebra stays data.
             return _SkipMarker(verb)
         mode = _REGION_BOOLEAN_MODES.get(verb)
-        if mode is None or not isinstance(other, Face):
+        if isinstance(other, (list, tuple)):
+            result = self
+            for item in other:
+                if mode == "union":
+                    result = result + item
+                elif mode == "subtract":
+                    result = result - item
+                else:
+                    result = result & item
+            return result
+        if isinstance(other, Wire):
+            other = Face(other)
+        if mode is None or not isinstance(other, (Face, _PrismBoolean)):
             _refuse(
                 "a planar profile boolean outside the recorded two-contour section "
                 "is not a kernel-engine row",
@@ -2490,6 +2507,15 @@ class Face:
                 carrier="face_boolean",
                 phase="admission",
             )
+        if isinstance(other, _PrismBoolean):
+            n = getattr(self, "_normal", None)
+            base_rings = [_oriented_ring(r, n) for r in self.contours]
+            base_pb = (
+                _PrismBoolean(base_rings, "subtract", normal=n)
+                if len(base_rings) > 1
+                else _PrismBoolean(base_rings, mode, normal=n)
+            )
+            return base_pb._extend(other, mode)
         outer = [list(ring) for ring in self.contours]
         inner = [list(ring) for ring in other.contours]
         if mode == "subtract" and len(outer) == 1 and len(inner) == 1:
@@ -2526,6 +2552,18 @@ class Face:
                 ):
                     n = getattr(self, "_normal", None)
                     return _PrismBoolean([_oriented_ring(r, n) for r in outer + inner], mode, normal=n)
+        if len(outer) > 1 and len(inner) == 1 and mode in ("union", "intersect"):
+            planes = [_contour_plane(ring) for ring in outer + inner]
+            if all(plane is not None for plane in planes):
+                (n0, d0) = planes[0]
+                if all(
+                    abs(abs(_vdot(n0, n)) - 1.0) <= 1e-9
+                    and abs(abs(d) - abs(d0)) <= 1e-9 * (1.0 + abs(d0))
+                    for (n, d) in planes[1:]
+                ):
+                    n = getattr(self, "_normal", None)
+                    pb = _PrismBoolean([_oriented_ring(r, n) for r in outer], "subtract", normal=n)
+                    return pb._extend(other, mode)
         if len(outer) != 1 or len(inner) != 1:
             _refuse(
                 "a planar profile boolean of a multi-contour sketch is not a "
@@ -4422,16 +4460,40 @@ class _Shape:
         the trims recompute at every step.
         """
         if isinstance(other, (list, tuple)):
-            # BO-060 D4 (L-door-list-subtract): a LIST operand folds to a chain
-            # of sequential same-mode booleans, left-associative. This mirrors
-            # wheels.py's guarded `_cut` fallback order (`base - t` folded over
-            # the tool list) and the `cut`/`intersect` method loops: every step
-            # records its own boolean node and extends the chain ledger, so the
-            # record-time probe sees every step. A single (non-list) operand
-            # skips this branch entirely and stays byte-identical.
-            result = self
-            for tool in other:
-                result = result._boolean(tool, mode, verb=verb)
+            tools = []
+            def _collect_tools(seq):
+                for item in seq:
+                    if isinstance(item, (list, tuple)):
+                        _collect_tools(item)
+                    else:
+                        tools.append(item)
+            _collect_tools(other)
+            if not tools:
+                return self
+            _trace_op(verb or mode, (self,) + tuple(tools))
+            if _dry_trace_active():
+                base_count = getattr(self, "tool_count", 0)
+                return _SkipMarker(verb or mode, tool_count=base_count + len(tools))
+            for tool in tools:
+                if not isinstance(tool, _Shape):
+                    _refuse(
+                        "a boolean operand outside a kernel-engine row is not a kernel-engine row",
+                        code="E_NOT_A_KERNEL_ROW",
+                        verb=verb or mode,
+                        carrier="boolean_operand",
+                        phase="admission",
+                    )
+            node = _grouped_boolean_node(self, tools, mode)
+            if _T123D is not None:
+                _kernel_facts(
+                    node,
+                    verb=verb or mode,
+                    carrier="grouped_{}".format(verb or mode),
+                    phase="admission",
+                    via="boolean",
+                )
+            result = _BooleanResult(node)
+            result._chain_steps = _extend_chain(self, mode)
             return result
         _trace_op(verb or mode, (self, other))
         if _dry_trace_active():
@@ -4906,6 +4968,13 @@ class _PrismBoolean(_Part):
         return out
 
     def _extend(self, other, mode):
+        if isinstance(other, (list, tuple)):
+            result = self
+            for item in other:
+                result = result._extend(item, mode)
+            return result
+        if isinstance(other, Wire):
+            other = Face(other)
         if not isinstance(other, (Face, _PrismBoolean)):
             _refuse(
                 "a planar profile boolean outside the recorded section is not a "
