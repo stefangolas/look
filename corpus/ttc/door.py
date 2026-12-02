@@ -132,13 +132,11 @@ def install_truck_alias():
     def _compound_from_instances(name, instances):
         objs = []
         for prototype, location, instance_name in instances:
-            if isinstance(prototype, Compound):
-                # Compound.moved is pure (returns a placed copy).
+            if isinstance(
+                prototype,
+                (Compound, _Part, _BooleanResult, _BlendRewriteResult, _ShellRewriteResult),
+            ):
                 placed = prototype.moved(location)
-            elif isinstance(prototype, _Part):
-                # _Part.moved is in place by design (the recorded rz path);
-                # copy first so a shared prototype is not accumulated.
-                placed = prototype._copy().moved(location)
             else:
                 _refuse("instance prototype is not a part or compound carrier")
             placed.label = instance_name
@@ -1055,10 +1053,12 @@ class _Frame:
         if isinstance(other, _BooleanResult):
             return other._placed(self)
         if isinstance(other, Compound):
-            return Compound(
+            out = Compound(
                 children=[self.__mul__(child) for child in other._children],
                 label=other.label,
             )
+            out.color = other.color
+            return out
         if isinstance(other, Face):
             return _place_face(self, other)
         if isinstance(other, Wire):
@@ -1281,6 +1281,11 @@ class Location(_Frame):
     __slots__ = ()
 
     def __init__(self, *args):
+        if len(args) == 0:
+            _Frame.__init__(
+                self, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+            )
+            return
         if len(args) == 1:
             position = args[0]
             if isinstance(position, Vector):
@@ -4477,6 +4482,16 @@ class _Shape:
     executor; this side only records data and frames."""
 
     @property
+    def children(self):
+        """build123d ``Shape.children``: empty tuple on non-compound shapes."""
+        return ()
+
+    @property
+    def shape(self):
+        """Compatibility accessor for non-compound/model results."""
+        return self
+
+    @property
     def joints(self):
         j = getattr(self, "_joints", None)
         if j is None:
@@ -4608,7 +4623,7 @@ class _Shape:
             return self.locate(loc)
         if isinstance(self, _Part):
             return _apply_frame_to_part(self, loc)
-        if isinstance(self, (_BlendRewriteResult, _ShellRewriteResult)):
+        if isinstance(self, (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult)):
             return self._placed(loc)
         _refuse(
             "Located of a non-placed carrier is not a kernel-engine row",
@@ -5051,7 +5066,11 @@ class _Part(_Shape):
         return self
 
     def moved(self, loc):
-        return self.locate(loc)
+        """build123d ``Part.moved(location)``: returns a placed copy."""
+        if isinstance(loc, _Frame):
+            return self._copy().locate(loc)
+        _refuse("moved expects a frame carrier")
+        return self
 
     def rotate(self, axis, angle):
         if not isinstance(axis, Axis):
@@ -5697,7 +5716,10 @@ class Compound(_Shape):
         out = Compound(label=self.label)
         out.color = self.color
         for child in self._children:
-            if isinstance(child, (Compound, _Part)):
+            if isinstance(
+                child,
+                (Compound, _Part, _BooleanResult, _BlendRewriteResult, _ShellRewriteResult),
+            ):
                 out._children.append(child._copy())
             else:
                 _refuse("compound copy over a non-part child carrier")
@@ -5708,12 +5730,23 @@ class Compound(_Shape):
         if not isinstance(loc, _Frame):
             _refuse("locate expects a frame carrier")
             return self
-        out = self._copy()
-        for leaf in out._leaves():
-            _locate_in_place(leaf, loc)
+        out = Compound(label=self.label)
+        out.color = self.color
+        for child in self._children:
+            if isinstance(child, _Part):
+                out._children.append(child._copy().locate(loc))
+            elif isinstance(child, Compound):
+                out._children.append(child.locate(loc))
+            elif isinstance(
+                child, (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult)
+            ):
+                out._children.append(child._placed(loc))
+            else:
+                _refuse("compound copy over a non-part child carrier")
         return out
 
     def moved(self, loc):
+        """build123d ``Compound.moved(location)``: returns a placed copy."""
         return self.locate(loc)
 
 
@@ -7954,7 +7987,10 @@ class _BlendRewriteResult(_Shape):
             "rotation": [list(frame.x_dir), list(frame.y_dir), list(frame.z_dir)],
         }
         br["placement"] = pl
-        return _BlendRewriteResult({"blend_rewrite": br})
+        out = _BlendRewriteResult({"blend_rewrite": br})
+        out.label = self.label
+        out.color = self.color
+        return out
 
     def _mirrored(self, axis):
         br = dict(self._node_data["blend_rewrite"])
@@ -8025,7 +8061,10 @@ class _ShellRewriteResult(_Shape):
                 "z_dir": list(frame.z_dir),
             },
         }
-        return _ShellRewriteResult({"shell_rewrite": sr})
+        out = _ShellRewriteResult({"shell_rewrite": sr})
+        out.label = self.label
+        out.color = self.color
+        return out
 
     def __repr__(self):
         sr = self._node_data["shell_rewrite"]
