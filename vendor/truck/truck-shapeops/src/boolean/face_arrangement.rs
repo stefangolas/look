@@ -2833,15 +2833,39 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2])
 /// vertices and every cut edge separates two distinct simple faces (no fins).
 fn cut_face_holes(dcel: &PlanarDcel, face: &DcelFace, cuts: &mut Vec<RawSegment>) {
     let point = |index: usize| dcel.vertices.get(index).copied();
+    let mut degree = vec![0usize; dcel.vertices.len()];
+    for edge in &dcel.edges {
+        if let Some(slot) = degree.get_mut(edge.from) {
+            *slot += 1;
+        }
+        if let Some(slot) = degree.get_mut(edge.to) {
+            *slot += 1;
+        }
+    }
+    let non_slit = |verts: &[usize]| -> Vec<usize> {
+        let mut filtered: Vec<usize> = verts
+            .iter()
+            .copied()
+            .filter(|&v| degree.get(v).copied().unwrap_or(0) >= 2)
+            .collect();
+        if filtered.is_empty() {
+            filtered = verts.to_vec();
+        }
+        filtered.sort_unstable();
+        filtered.dedup();
+        filtered
+    };
     let outer_polygon = cycle_points(&face.cycle, &dcel.vertices);
     let hole_polygons: Vec<Vec<Point2>> = face
         .holes
         .iter()
         .map(|h| cycle_points(h, &dcel.vertices))
         .collect();
-    let mut attached: Vec<usize> = face.cycle.clone();
-    attached.sort_unstable();
-    attached.dedup();
+    // Never attach a hole cut to a degree-1 dangling slit tip (such as an
+    // `edge_split_spike` inward tip at 1e-6 off the boundary): doing so turns
+    // a removable slit into a non-slit edge with no trace partner (R4
+    // `partnerless_edges` refusal on faces with holes + boundary spikes).
+    let mut attached: Vec<usize> = non_slit(&face.cycle);
 
     let mut face_cuts: Vec<(usize, usize)> = Vec::new();
     let mut remaining: Vec<usize> = (0..face.holes.len()).collect();
@@ -2854,7 +2878,7 @@ fn cut_face_holes(dcel: &PlanarDcel, face: &DcelFace, cuts: &mut Vec<RawSegment>
             .iter()
             .map(|&hi| {
                 let mut best = f64::INFINITY;
-                for &hv in &face.holes[hi] {
+                for &hv in &non_slit(&face.holes[hi]) {
                     let Some(hp) = point(hv) else { continue };
                     for &av in &attached {
                         let Some(ap) = point(av) else { continue };
@@ -2871,7 +2895,7 @@ fn cut_face_holes(dcel: &PlanarDcel, face: &DcelFace, cuts: &mut Vec<RawSegment>
 
         let mut attached_any = false;
         for &(_, hi) in &order {
-            let hole = &face.holes[hi];
+            let hole = non_slit(&face.holes[hi]);
             let started = std::time::Instant::now();
             let found = hole_cuts_against(
                 dcel,
@@ -2879,7 +2903,7 @@ fn cut_face_holes(dcel: &PlanarDcel, face: &DcelFace, cuts: &mut Vec<RawSegment>
                 &hole_polygons,
                 &attached,
                 &face_cuts,
-                hole,
+                &hole,
             );
             crate::boolean::dlog::timed("arrangement", "hole_cuts", started)
                 .outcome(if found.is_some() { "cut" } else { "failed" })
@@ -3129,6 +3153,11 @@ fn build_dcel_with(
         });
     }
     for arc in arcs {
+        for &vertex in &arc.vertices {
+            if ring_index.on_boundary(vertex, POINT_TOL) {
+                ring_ends.push(vertex);
+            }
+        }
         for (segment, pair) in arc.vertices.windows(2).enumerate() {
             let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else {
                 continue;
@@ -3155,7 +3184,6 @@ fn build_dcel_with(
         let tolerance = arc.tube_radius.max(POINT_TOL);
         for endpoint in [first, last] {
             if ring_index.on_boundary(endpoint, POINT_TOL) {
-                ring_ends.push(endpoint);
                 continue;
             }
             crate::boolean::witness::event("dcel", "nearest_boundary_search"); // @witness(dcel.nearest_boundary_search)
@@ -3232,7 +3260,22 @@ fn build_dcel_with(
             }
             match intersect_segments(left.a, left.b, right.a, right.b) {
                 Hit::None => {}
-                Hit::Overlap => {}
+                Hit::Overlap => {
+                    for candidate in [right.a, right.b] {
+                        if let Some(parameter) = segment_parameter(left.a, left.b, candidate) {
+                            if let Some(list) = splits.get_mut(first) {
+                                list.push((parameter, candidate));
+                            }
+                        }
+                    }
+                    for candidate in [left.a, left.b] {
+                        if let Some(parameter) = segment_parameter(right.a, right.b, candidate) {
+                            if let Some(list) = splits.get_mut(second) {
+                                list.push((parameter, candidate));
+                            }
+                        }
+                    }
+                }
                 Hit::Point(mut point) => {
                     let mut endpoint: Option<(Point2, f64)> = None;
                     for candidate in [left.a, left.b, right.a, right.b] {

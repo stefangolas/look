@@ -208,7 +208,7 @@ fn decide_one(
                 if !on_boundary_fallback {
                     return None;
                 }
-                let inside = on_boundary_vote(leaves, leaf_index, index, sample, &pts)?;
+                let inside = on_boundary_vote(leaves, leaf_index, face, index, sample, &pts)?;
                 crate::boolean::witness::event("cover", "whole_face_on_boundary");
                 // @witness(cover.whole_face_on_boundary)
                 votes = [Some(inside); 3];
@@ -301,14 +301,20 @@ fn decide_one(
 
 type P3 = [f64; 3];
 
-/// The membership vote of a face sample lying on leaf `other`'s boundary,
-/// back to back with it: one step off the face to the outside of its own
-/// leaf (`seed_float::on_boundary_inside`) lands inside `other`. `None` when
-/// the sample is not on the boundary, the faces face the same way, the face
-/// is degenerate, or a probe is undecided.
+/// The membership vote of a face sample lying on leaf `other`'s boundary:
+/// - back to back with it: one step off the face to the outside of its own
+///   leaf (`seed_float::on_boundary_inside`) lands inside `other` (`Some(true)`);
+/// - same-facing coplanar whole face strictly contained in `other`'s boundary:
+///   outside probe is outside `other`, opposite (inward) probe is inside
+///   `other`, every corner of the planar convex face lies on `other`'s
+///   boundary, and no non-coplanar face of `other` cuts its interior; R4's
+///   coincident-face rule then selects the single lowest-index copy.
+/// `None` when the sample is not on the boundary, the face is degenerate, or a
+/// probe is undecided.
 fn on_boundary_vote(
     leaves: &[LeafSolid],
     owner: usize,
+    face: u32,
     other: usize,
     sample: P3,
     loop_points: &[P3],
@@ -332,17 +338,53 @@ fn on_boundary_vote(
     let unit = [normal[0] / length, normal[1] / length, normal[2] / length];
     let delta = super::seed_float::ON_BOUNDARY_OFFSET
         * super::geomap::leaf_extent(std::slice::from_ref(other_leaf));
-    let (_, probe) = super::seed_float::on_boundary_inside(
+    let (inside, probe) = super::seed_float::on_boundary_inside(
         sample, unit, delta, owner_leaf, owner, other_leaf, other,
     )?;
-    // Only back-to-back faces (the other leaf's interior on this face's
-    // outer side) are decided here: both copies are inside the other leaf
-    // and no copy is kept for a union. Faces facing the same way are a
-    // coincident pair whose single kept copy the signature rule owns; they
-    // keep their refusal.
     match point_in_solid(probe, other_leaf).0 {
         Some(true) => Some(true),
-        _ => None,
+        Some(false) => {
+            // Same-facing coplanar face enclosed in `other`'s boundary: check
+            // that the inward side is inside `other`, every corner lies on
+            // `other`'s boundary, and no non-coplanar face of `other` crosses
+            // this face's interior.
+            let inward = [
+                2.0 * sample[0] - probe[0],
+                2.0 * sample[1] - probe[1],
+                2.0 * sample[2] - probe[2],
+            ];
+            if point_in_solid(inward, other_leaf).0 != Some(true) {
+                return None;
+            }
+            let (_, na, oa) = planar_convex(leaves, (owner, face))?;
+            if !loop_points
+                .iter()
+                .all(|&p| super::membership::on_boundary(p, other_leaf))
+            {
+                return None;
+            }
+            let other_faces = other_leaf.boundary().faces().len();
+            for other_face in 0..other_faces {
+                let key = (other, other_face as u32);
+                let Some((_, nb, ob)) = planar_convex(leaves, key) else {
+                    return None;
+                };
+                let parallel = dot(na, nb).abs() >= 1.0 - 1.0e-6;
+                let same_plane = parallel
+                    && ((dot(na, nb) >= 0.0 && (oa - ob).abs() <= 1.0e-6)
+                        || (dot(na, nb) < 0.0 && (oa + ob).abs() <= 1.0e-6));
+                if same_plane {
+                    continue;
+                }
+                if !zero_measure_contact(leaves, (owner, face), key) {
+                    return None;
+                }
+            }
+            crate::boolean::witness::event("cover", "whole_face_coplanar_enclosed");
+            // @witness(cover.whole_face_coplanar_enclosed)
+            Some(inside)
+        }
+        None => None,
     }
 }
 

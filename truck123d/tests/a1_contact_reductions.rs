@@ -219,3 +219,123 @@ fn a_block_flush_in_the_corner_of_an_l_unites() {
         "volume {volume} exact {exact}"
     );
 }
+
+/// Phase A2 (`motorbike/exhaust`): a cylinder united with a sphere of the same
+/// radius centered on its end cap. The tangent equator arc rides along the
+/// cylinder side's boundary edge `v = 1`; DCEL construction must split
+/// collinear overlapping segments (`Hit::Overlap`) and boundary-riding arc
+/// vertices so the side faces stay planar and liftable.
+#[test]
+fn cylinder_plus_tangent_cap_sphere_capsule() {
+    let r = 30.0_f64;
+    let h = 100.0_f64;
+    let cyl = part(
+        json!({ "kind": "cylinder", "radius": r, "height": h, "axis": "z" }),
+        0.0,
+        0.0,
+        0.0,
+    );
+    let sph = part(json!({ "kind": "sphere", "radius": r }), 0.0, 0.0, h * 0.5);
+    let tree = boolean("union", cyl, sph);
+    let set = truck123d::realize::realize_tree(&tree).expect("tangent capsule unites");
+    let volume = truck123d::realize::solid_set_facts(&set).volume;
+    let exact = std::f64::consts::PI * r * r * h + (2.0 / 3.0) * std::f64::consts::PI * r.powi(3);
+    assert!(
+        (volume - exact).abs() <= 5.0e-3 * exact,
+        "volume {volume} exact {exact}"
+    );
+}
+
+/// Phase A2 (`qdd_actuator/stator`): a narrow tooth box united with a wider
+/// shoe box sharing the exact same outer `+X` plane (same-facing coplanar face
+/// strictly enclosed in the shoe's outer face, plus a yoke cylinder). COVER-1
+/// decides the enclosed same-facing coplanar face whole so R4 keeps one copy.
+#[test]
+fn stator_tooth_shoe_coplanar_enclosed_face() {
+    let stack_h = 14.0_f64;
+    let tooth = part(
+        json!({ "kind": "box", "length": 10.0, "width": 3.0, "height": stack_h }),
+        29.5,
+        0.0,
+        0.0,
+    );
+    let shoe = part(
+        json!({ "kind": "box", "length": 2.5, "width": 5.5, "height": stack_h }),
+        33.25,
+        0.0,
+        0.0,
+    );
+    let tree = boolean("union", tooth, shoe);
+    let (volume, _) = realized_volume(&tree).expect("tooth + shoe unites");
+    let exact = (10.0 * 3.0 + 2.5 * (5.5 - 3.0)) * stack_h;
+    assert!(
+        (volume - exact).abs() <= 1.0e-5 * exact,
+        "volume {volume} exact {exact}"
+    );
+}
+
+/// Phase A2 (`qdd_actuator/housing`): an annular rear wall fused to an outer
+/// barrel and two flush standoffs on the same quadrant face (`z = -22`). The
+/// standoff hole cuts must never attach to degree-1 `edge_split_spike` tips on
+/// the outer rim, which otherwise survive slit-stripping as partnerless trace
+/// edges in R4.
+#[test]
+fn housing_annular_wall_with_two_flush_standoffs() {
+    let barrel = serde_json::to_value(boolean(
+        "subtract",
+        part(
+            json!({ "kind": "cylinder", "radius": 48.0, "height": 60.0, "axis": "z" }),
+            0.0,
+            0.0,
+            0.0,
+        ),
+        part(
+            json!({ "kind": "cylinder", "radius": 45.0, "height": 62.0, "axis": "z" }),
+            0.0,
+            0.0,
+            0.0,
+        ),
+    ))
+    .expect("barrel serializes");
+    let rear_wall = serde_json::to_value(boolean(
+        "subtract",
+        part(
+            json!({ "kind": "cylinder", "radius": 45.0, "height": 4.0, "axis": "z" }),
+            0.0,
+            0.0,
+            -20.0,
+        ),
+        part(
+            json!({ "kind": "cylinder", "radius": 13.0, "height": 6.0, "axis": "z" }),
+            0.0,
+            0.0,
+            -20.0,
+        ),
+    ))
+    .expect("rear_wall serializes");
+    let enc0 = part(
+        json!({ "kind": "cylinder", "radius": 3.0, "height": 2.4, "axis": "z" }),
+        0.0,
+        17.5,
+        -23.2,
+    );
+    let drv0 = part(
+        json!({ "kind": "cylinder", "radius": 3.0, "height": 6.8, "axis": "z" }),
+        40.0 * (30.0_f64.to_radians()).cos(),
+        40.0 * (30.0_f64.to_radians()).sin(),
+        -25.4,
+    );
+    let u1 = serde_json::to_value(boolean("union", barrel, rear_wall)).expect("u1");
+    let u2 = serde_json::to_value(boolean("union", u1, enc0)).expect("u2");
+    let tree = boolean("union", u2, drv0);
+    let set = truck123d::realize::realize_tree(&tree).expect("housing subset unites");
+    let volume = truck123d::realize::solid_set_facts(&set).volume;
+    let pi = std::f64::consts::PI;
+    let exact = pi * (48.0_f64.powi(2) - 45.0_f64.powi(2)) * 60.0
+        + pi * (45.0_f64.powi(2) - 13.0_f64.powi(2)) * 4.0
+        + pi * 9.0 * (2.4 + 6.8);
+    assert!(
+        (volume - exact).abs() <= 5.0e-3 * exact,
+        "volume {volume} exact {exact}"
+    );
+}
