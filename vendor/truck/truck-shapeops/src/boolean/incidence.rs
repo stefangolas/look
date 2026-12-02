@@ -4587,10 +4587,11 @@ pub(super) fn check_end_attachment(
         let n = corners.len();
         for arc in arcs {
             let m = arc.ids.len();
-            if m < 2 || arc.points.len() != m || arc.canonical.len() != m {
+            if m == 0 || arc.points.len() != m || arc.canonical.len() != m {
                 continue;
             }
-            for k in [0, m - 1] {
+            let ends: &[usize] = if m == 1 { &[0] } else { &[0, m - 1] };
+            for &k in ends {
                 let (id, uv, p) = (arc.ids[k], arc.points[k], arc.canonical[k]);
                 if is_tip(id) {
                     continue;
@@ -5285,7 +5286,7 @@ pub(super) fn table_point_rules(
             let mut prev_hints: Vec<(usize, f64)> = Vec::new();
             let mut curr_hints: Vec<(usize, f64)> = Vec::new();
             for arc in arcs {
-                if arc.ids.len() < 2 || arc.canonical.len() != arc.ids.len() {
+                if arc.ids.is_empty() || arc.canonical.len() != arc.ids.len() {
                     continue;
                 }
                 let n = arc.ids.len();
@@ -5627,7 +5628,7 @@ pub(super) fn join_arc_ends_to_lists_only(
         let ends_only = crate::boolean::diag::on("LOOK_JOIN_ENDS_ONLY");
         let mut picks_buf: Vec<usize> = Vec::new();
         for arc in arcs {
-            if arc.ids.len() < 2 || arc.canonical.len() != arc.ids.len() {
+            if arc.ids.is_empty() || arc.canonical.len() != arc.ids.len() {
                 continue;
             }
             let n = arc.ids.len();
@@ -5802,7 +5803,7 @@ pub(super) fn split_own_faces(
     } else {
         used
     };
-    let mut spikes: Vec<((usize, u32), super::float_cover::FaceArc)> = Vec::new();
+    let mut splits: Vec<((usize, u32), super::float_cover::FaceArc)> = Vec::new();
     let mut unplaced = 0usize;
     let traced = split_trace_id();
     if let Some(id) = traced {
@@ -5829,9 +5830,9 @@ pub(super) fn split_own_faces(
             for side in curve.sides() {
                 let face = (key.leaf, side.face);
                 // Carried AT THIS EDGE: the face names q at the edge's own uv
-                // (an arc point placed there in phase 1, or a spike). A face
-                // that carries q only on another of its edges still needs the
-                // split here: a point within the band of two edges of a
+                // (an arc point placed there in phase 1, or a border split). A
+                // face that carries q only on another of its edges still needs
+                // the split here: a point within the band of two edges of a
                 // sub-band sliver (chassis leaf 4 face 1195, seed 0x329 2.8e-3
                 // from vertex d, on edges e-d and f-d) splits both, and the
                 // sub-band tip between them is a zero-area slit the cover drops.
@@ -5846,7 +5847,7 @@ pub(super) fn split_own_faces(
                             .zip(&arc.points)
                             .any(|(id, uv)| *id == q.id && here(uv))
                     })
-                }) || spikes
+                }) || splits
                     .iter()
                     .any(|(f, arc)| *f == face && arc.ids[0] == q.id && here(&arc.points[0]));
                 if traced == Some(q.id) {
@@ -5855,18 +5856,11 @@ pub(super) fn split_own_faces(
                 if carries {
                     continue;
                 }
-                let Some(region) = incidence.region(face) else {
+                if incidence.region(face).is_none() {
                     unplaced += 1;
                     continue;
-                };
+                }
                 let uv = side.uv(q.t);
-                let corners = region.corners_uv();
-                // The spike steps off the side along its own normal, by at
-                // most a quarter of the gap to the face's nearest other side,
-                // on the side whose tip lies inside the trim: a fixed 1e-6
-                // toward the corner centroid lands outside a sub-band sliver
-                // (chassis face 1195 near vertex d) and the arrangement drops
-                // the spike, leaving the edge unsplit on that face.
                 let (a, b) = (side.uv(0.0), side.uv(1.0));
                 let (sx, sy) = (b[0] - a[0], b[1] - a[1]);
                 let length = (sx * sx + sy * sy).sqrt();
@@ -5874,58 +5868,23 @@ pub(super) fn split_own_faces(
                     unplaced += 1;
                     continue;
                 }
-                let normal = [-sy / length, sx / length];
-                let gap = (0..corners.len())
-                    .map(|k| {
-                        super::float_cover::point_segment_gap_uv(
-                            uv,
-                            corners[k],
-                            corners[(k + 1) % corners.len()],
-                        )
-                    })
-                    .filter(|g| *g > 1.0e-15)
-                    .fold(f64::INFINITY, f64::min);
-                let step = 1.0e-6f64.min(0.25 * gap);
-                let candidates = [
-                    [uv[0] + step * normal[0], uv[1] + step * normal[1]],
-                    [uv[0] - step * normal[0], uv[1] - step * normal[1]],
-                ];
-                let Some(inward) = candidates
-                    .into_iter()
-                    .find(|p| step > 0.0 && uv_in_polygon(corners, *p))
-                else {
-                    unplaced += 1;
-                    continue;
-                };
-                let tip = arr(region.surface().subs(inward[0], inward[1]));
                 {
                     let (q_id, q_t) = (q.id, q.t);
                     super::provenance::note(q_id, || {
                         format!(
-                            "split_own_faces: spiked on face {face:?} edge {key:?} at t {q_t:.6}"
+                            "split_own_faces: border split on face {face:?} edge {key:?} at t {q_t:.6}"
                         )
                     });
                 }
-                let serial = spikes.len() as u64 + 1;
-                spikes.push((
+                splits.push((
                     face,
-                    super::float_cover::FaceArc {
-                        points: vec![uv, inward],
-                        ids: vec![
-                            q.id,
-                            super::nassemble::shared_arc_identity(0x00eb_0000 + serial, 0),
-                        ],
-                        canonical: vec![q.point, tip],
-                        partner: None,
-                        origin: None,
-                        also: Vec::new(),
-                    },
+                    super::float_cover::FaceArc::border_split(uv, q.id, q.point),
                 ));
             }
         }
     }
-    let added = spikes.len();
-    for (face, arc) in spikes {
+    let added = splits.len();
+    for (face, arc) in splits {
         out.entry(face).or_default().push(arc);
     }
     (added, unplaced)

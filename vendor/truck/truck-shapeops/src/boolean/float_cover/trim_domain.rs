@@ -970,6 +970,31 @@ pub(in crate::boolean) struct FaceArc {
     pub(in crate::boolean) also: Vec<((u64, u64), usize)>,
 }
 
+impl FaceArc {
+    /// A direct boundary-segment split point with no interior segment or
+    /// synthetic tip: inserted directly into `face_arrangement::build_dcel_with`'s
+    /// `ring_ends`.
+    pub(in crate::boolean) fn border_split(uv: [f64; 2], id: u64, model: [f64; 3]) -> Self {
+        Self {
+            points: vec![uv],
+            ids: vec![id],
+            canonical: vec![model],
+            partner: None,
+            origin: None,
+            also: Vec::new(),
+        }
+    }
+
+    /// Whether this entry is a direct 1-point boundary-segment split.
+    pub(in crate::boolean) fn is_border_split(&self) -> bool {
+        self.points.len() == 1
+            && self.ids.len() == 1
+            && self.canonical.len() == 1
+            && self.partner.is_none()
+            && self.origin.is_none()
+    }
+}
+
 /// The uv distance from a point to the segment `a..b`.
 pub(in crate::boolean) fn point_segment_gap_uv(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let ab = [b[0] - a[0], b[1] - a[1]];

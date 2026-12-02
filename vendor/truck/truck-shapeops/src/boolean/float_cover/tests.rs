@@ -2657,3 +2657,27 @@ fn a_seed_off_the_march_does_not_truncate_it() {
         "arc A keeps its unmatched end"
     );
 }
+
+#[test]
+fn drop_duplicate_arcs_keeps_same_id_border_splits_at_distinct_uvs() {
+    let id = shared_seed_identity(3);
+    let model = [8596.795, 1571.965, 489.691];
+    let mut out = BTreeMap::new();
+    out.insert(
+        (1, 849),
+        vec![
+            FaceArc::border_split([0.9908, 0.9908], id, model),
+            FaceArc::border_split([0.9908, 0.9908], id, model),
+            FaceArc::border_split([1.0, 0.9816], id, model),
+        ],
+    );
+    drop_duplicate_arcs(&mut out);
+    let kept = &out[&(1, 849)];
+    assert_eq!(
+        kept.len(),
+        2,
+        "duplicate at same uv drops while second edge split stays: {kept:?}"
+    );
+    assert_eq!(kept[0].points[0], [0.9908, 0.9908]);
+    assert_eq!(kept[1].points[0], [1.0, 0.9816]);
+}

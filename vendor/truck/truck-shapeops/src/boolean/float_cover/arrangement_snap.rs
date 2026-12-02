@@ -227,6 +227,7 @@ fn canonical_vertices_vec(
     reference: FaceRef,
     certificate: &crate::face_arrangement::FaceArrangementCertificate,
     arc_records: &[Option<(Vec<u64>, Vec<[f64; 3]>)>],
+    split_records: &[([f64; 2], u64, [f64; 3])],
     authored_lookup: impl Fn(&[u64; 3]) -> Option<(u64, [f64; 3])>,
 ) -> Vec<Option<(u64, [f64; 3])>> {
     let n_verts = certificate.dcel.vertices.len();
@@ -282,6 +283,44 @@ fn canonical_vertices_vec(
             } else {
                 super::witness::event("cover", "identity_vertex_missed"); // @witness(cover.identity_vertex_missed)
             }
+        }
+    }
+    for &(uv, identity, coordinate) in split_records {
+        if let Some(vertex) = dcel_index.find(&certificate.dcel.vertices, uv, &mut margins) {
+            if out[vertex].is_none() {
+                out[vertex] = Some((identity, coordinate));
+                named_count += 1;
+            }
+            let second = out[vertex].is_some_and(|existing| existing.0 != identity);
+            super::witness::event_if("cover", "vertex_second_identity", second);
+            // @witness(cover.vertex_second_identity)
+            if second && crate::boolean::diag::on("LOOK_IDENTITY_COLLISION") {
+                let existing = out[vertex].unwrap_or((0, [0.0; 3]));
+                let place = certificate
+                    .dcel
+                    .vertices
+                    .get(vertex)
+                    .copied()
+                    .unwrap_or([f64::NAN; 2]);
+                let duv = (place[0] - uv[0]).hypot(place[1] - uv[1]);
+                let dmodel = (0..3)
+                    .map(|axis| (existing.1[axis] - coordinate[axis]).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                eprintln!(
+                    "IDENTCOLLIDE face={}:{} dcel={vertex} uv={uv:?} vertex_uv={place:?} duv={duv:e} keep={:#x}({})@{:?} drop={:#x}({})@{:?} dmodel={dmodel:e}",
+                    reference.leaf(),
+                    reference.face(),
+                    existing.0,
+                    identity_kind(existing.0),
+                    existing.1,
+                    identity,
+                    identity_kind(identity),
+                    coordinate
+                );
+            }
+        } else {
+            super::witness::event("cover", "identity_vertex_missed"); // @witness(cover.identity_vertex_missed)
         }
     }
     // Authored vertices win over an arc endpoint at the same corner: both
@@ -360,7 +399,7 @@ pub(super) fn canonical_vertices(
     arc_records: &[Option<(Vec<u64>, Vec<[f64; 3]>)>],
     authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
 ) -> BTreeMap<usize, (u64, [f64; 3])> {
-    canonical_vertices_vec(leaf, reference, certificate, arc_records, |bits| {
+    canonical_vertices_vec(leaf, reference, certificate, arc_records, &[], |bits| {
         authored.get(bits).copied()
     })
     .into_iter()
@@ -1605,15 +1644,42 @@ pub fn float_cover(
                     }
                 }
             }
+            let trim_started = std::time::Instant::now();
+            let boundary: Vec<[f64; 2]> = face_trim(leaf_solid, FaceRef::new(leaf, face))
+                .map(|trim| trim.polygon)
+                .unwrap_or_default();
+            let ring = crate::face_arrangement::boundary_ring([[0.0, 0.0], [1.0, 1.0]], &boundary);
+            let ring_index = crate::face_arrangement::RingIndex::new(&ring);
+            out_res.trim_ns = trim_started.elapsed().as_nanos();
             let mut arcs = Vec::new();
             let mut arc_partners: Vec<Option<usize>> = Vec::new();
             let mut arc_keys: Vec<Vec<u64>> = Vec::new();
             let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
+            let mut ring_splits: Vec<[f64; 2]> = Vec::new();
+            let mut split_records: Vec<([f64; 2], u64, [f64; 3])> = Vec::new();
             let mut partners_by_id: BTreeMap<u64, usize> = BTreeMap::new();
             let mut distinct_partner: Option<usize> = None;
             let mut partner_ambiguous = false;
             let mut local_run = item.base_run;
             for polyline in &item.polylines {
+                if polyline.is_border_split() {
+                    let uv = polyline.points[0];
+                    let id = polyline.ids[0];
+                    let model = polyline.canonical[0];
+                    let (dist_to_ring, foot) = ring_index.nearest(uv);
+                    let placed = if dist_to_ring <= POINT_TOL {
+                        Some(uv)
+                    } else if dist_to_ring <= 1.0e-9 {
+                        Some(foot)
+                    } else {
+                        None
+                    };
+                    if let Some(split_uv) = placed {
+                        ring_splits.push(split_uv);
+                        split_records.push((split_uv, id, model));
+                    }
+                    continue;
+                }
                 let face_arc = dedup_face_arc(polyline.clone());
                 if face_arc.points.len() < 2 {
                     continue;
@@ -1665,7 +1731,7 @@ pub fn float_cover(
             } else {
                 distinct_partner
             };
-            if arcs.is_empty() {
+            if arcs.is_empty() && ring_splits.is_empty() {
                 out_res.faces_failed += 1;
                 out_res.faces_restored += 1;
                 super::witness::event("cover", "point_arcs_face_restored"); // @witness(cover.point_arcs_face_restored)
@@ -1680,21 +1746,12 @@ pub fn float_cover(
                 out_res.outcome.residuals = face_residuals;
                 return out_res;
             }
-            out_res.pre_ns = face_started.elapsed().as_nanos();
-            let trim_started = std::time::Instant::now();
-            let boundary: Vec<[f64; 2]> = face_trim(leaf_solid, FaceRef::new(leaf, face))
-                .map(|trim| trim.polygon)
-                .unwrap_or_default();
-            let ring = crate::face_arrangement::boundary_ring([[0.0, 0.0], [1.0, 1.0]], &boundary);
-            let ring_index = crate::face_arrangement::RingIndex::new(&ring);
-            out_res.trim_ns = trim_started.elapsed().as_nanos();
-            let arc_count = arcs.len();
-            let spike_only = arc_keys.iter().all(|ids| {
-                ids.len() == 2
-                    && ids
-                        .iter()
-                        .any(|id| super::identity_census::id_kind(*id) == 2)
-            });
+            out_res.pre_ns = face_started
+                .elapsed()
+                .as_nanos()
+                .saturating_sub(out_res.trim_ns);
+            let arc_count = arcs.len() + ring_splits.len();
+            let spike_only = arcs.is_empty();
             let assemble_started = std::time::Instant::now();
             let assembled = crate::face_arrangement::assemble_float_for_cover(
                 [[0.0, 0.0], [1.0, 1.0]],
@@ -1702,6 +1759,7 @@ pub fn float_cover(
                 arcs,
                 arc_keys,
                 arc_partners,
+                &ring_splits,
             );
             let spent = assemble_started.elapsed().as_nanos();
             out_res.assemble_ns = spent;
@@ -1729,6 +1787,7 @@ pub fn float_cover(
                         reference,
                         &certificate,
                         &arc_records,
+                        &split_records,
                         |bits| authored.get(bits).copied(),
                     );
                     if super::dlog::on() {

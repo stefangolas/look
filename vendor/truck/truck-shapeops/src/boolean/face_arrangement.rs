@@ -1855,7 +1855,7 @@ fn projected_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
 pub fn assemble(
     input: ArrangementInput,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
-    assemble_rows(input, None, &[], Vec::new(), false)
+    assemble_rows(input, None, &[], Vec::new(), false, &[])
 }
 
 /// @rep(entity=Arc, form=float_arrangement_with_ids, role=authoritative)
@@ -1892,18 +1892,23 @@ pub fn assemble_float_owned_in(
         boundary,
         arc_partners,
         false,
+        &[],
     )
 }
 
 /// Float-cover arrangement assembly: identical DCEL, arcs, and signatures to
 /// [`assemble_float_owned_in`], skipping the certified-only `detect_crossings`
 /// and `emit_intersection_cover` summaries that `float_cover` never consumes.
+///
+/// `ring_splits` are direct boundary-segment split points inserted into the
+/// outer ring without emitting synthetic inward spikes.
 pub(crate) fn assemble_float_for_cover(
     domain: [Point2; 2],
     boundary: &[Point2],
     arcs: Vec<ArcDraft>,
     arc_keys: Vec<Vec<u64>>,
     arc_partners: Vec<Option<usize>>,
+    ring_splits: &[Point2],
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
     assemble_rows(
         ArrangementInput {
@@ -1917,6 +1922,7 @@ pub(crate) fn assemble_float_for_cover(
         boundary,
         arc_partners,
         true,
+        ring_splits,
     )
 }
 
@@ -1927,6 +1933,7 @@ fn assemble_rows(
     boundary: &[Point2],
     arc_partners: Vec<Option<usize>>,
     skip_certified_summaries: bool,
+    ring_splits: &[Point2],
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
     let domain = input.domain;
     if !(domain[0][0].is_finite()
@@ -2049,7 +2056,7 @@ fn assemble_rows(
     }
 
     let step_started = std::time::Instant::now();
-    let mut dcel = build_dcel(&arcs, domain, boundary);
+    let mut dcel = build_dcel_with_splits(&arcs, domain, boundary, ring_splits);
     add_step(1, step_started);
     let step_started = std::time::Instant::now();
     let (certified_face_count, hole_face_count) =
@@ -2779,8 +2786,18 @@ fn attach_holes(
 /// The segment marker of a hole cut (an arc-less, non-boundary DCEL edge).
 pub const CUT_SEGMENT: usize = usize::MAX - 1;
 
+#[cfg(test)]
 fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2]) -> PlanarDcel {
-    let first = build_dcel_with(arcs, domain, boundary, &[]);
+    build_dcel_with_splits(arcs, domain, boundary, &[])
+}
+
+fn build_dcel_with_splits(
+    arcs: &[ArcCertificate],
+    domain: [Point2; 2],
+    boundary: &[Point2],
+    ring_splits: &[Point2],
+) -> PlanarDcel {
+    let first = build_dcel_with(arcs, domain, boundary, &[], ring_splits);
     // A face with a hole is not a simple cell: R3 cells chain one loop and
     // R6 assembles one loop per face. Two cuts from the hole ring to the
     // face's outer cycle split it into two simple cells; the arrangement is
@@ -2795,7 +2812,7 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2])
     if cuts.is_empty() {
         return first;
     }
-    let second = build_dcel_with(arcs, domain, boundary, &cuts);
+    let second = build_dcel_with(arcs, domain, boundary, &cuts, ring_splits);
     if crate::boolean::dlog::on() {
         for cut in &cuts {
             crate::boolean::dlog::record("arrangement", "hole_cut")
@@ -2861,10 +2878,9 @@ fn cut_face_holes(dcel: &PlanarDcel, face: &DcelFace, cuts: &mut Vec<RawSegment>
         .iter()
         .map(|h| cycle_points(h, &dcel.vertices))
         .collect();
-    // Never attach a hole cut to a degree-1 dangling slit tip (such as an
-    // `edge_split_spike` inward tip at 1e-6 off the boundary): doing so turns
+    // Never attach a hole cut to a degree-1 dangling slit tip: doing so turns
     // a removable slit into a non-slit edge with no trace partner (R4
-    // `partnerless_edges` refusal on faces with holes + boundary spikes).
+    // `partnerless_edges` refusal on faces with holes + dangling slits).
     let mut attached: Vec<usize> = non_slit(&face.cycle);
 
     let mut face_cuts: Vec<(usize, usize)> = Vec::new();
@@ -3129,18 +3145,20 @@ fn build_dcel_with(
     domain: [Point2; 2],
     boundary: &[Point2],
     cuts: &[RawSegment],
+    ring_splits: &[Point2],
 ) -> PlanarDcel {
     let section = std::time::Instant::now();
     let mut segments: Vec<RawSegment> = Vec::new();
     let ring = boundary_ring(domain, boundary);
     let ring_index = RingIndex::new(&ring);
     let corner_count = ring.len();
-    // Arc ends that lie on the outer ring. Each one is inserted as a split of
-    // the ring segment it lies on (below), not left to the segment
-    // intersection test: on a side that is not axis-aligned (a cap
-    // triangle's diagonal `u = v`) an end exactly on the side can round to a
-    // parameter just outside `[0, 1]` and be missed, leaving the arc a slit.
-    let mut ring_ends: Vec<Point2> = Vec::new();
+    // Arc ends and direct boundary split points that lie on the outer ring.
+    // Each one is inserted as a split of the ring segment it lies on (below),
+    // not left to the segment intersection test: on a side that is not
+    // axis-aligned (a cap triangle's diagonal `u = v`) an end exactly on the
+    // side can round to a parameter just outside `[0, 1]` and be missed,
+    // leaving the arc a slit.
+    let mut ring_ends: Vec<Point2> = ring_splits.to_vec();
     for (index, &a) in ring.iter().enumerate() {
         let Some(&b) = ring.get((index + 1) % corner_count) else {
             continue;
@@ -3261,14 +3279,16 @@ fn build_dcel_with(
             match intersect_segments(left.a, left.b, right.a, right.b) {
                 Hit::None => {}
                 Hit::Overlap => {
-                    for candidate in [right.a, right.b] {
+                    let left_pts: Vec<Point2> = splits[first].iter().map(|&(_, p)| p).collect();
+                    let right_pts: Vec<Point2> = splits[second].iter().map(|&(_, p)| p).collect();
+                    for candidate in right_pts {
                         if let Some(parameter) = segment_parameter(left.a, left.b, candidate) {
                             if let Some(list) = splits.get_mut(first) {
                                 list.push((parameter, candidate));
                             }
                         }
                     }
-                    for candidate in [left.a, left.b] {
+                    for candidate in left_pts {
                         if let Some(parameter) = segment_parameter(right.a, right.b, candidate) {
                             if let Some(list) = splits.get_mut(second) {
                                 list.push((parameter, candidate));
@@ -4471,7 +4491,7 @@ mod tests {
             0,
             vec![[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7], [0.3, 0.3]],
         );
-        let first = build_dcel_with(&[ring.clone()], [[0.0, 0.0], [1.0, 1.0]], &[], &[]);
+        let first = build_dcel_with(&[ring.clone()], [[0.0, 0.0], [1.0, 1.0]], &[], &[], &[]);
         let holed: Vec<&DcelFace> = first
             .faces
             .iter()
@@ -4739,5 +4759,75 @@ mod tests {
             duplicates,
             "the control fires no duplicate identity"
         );
+    }
+
+    #[test]
+    fn ring_splits_subdivide_outer_boundary_without_interior_spikes() {
+        let domain = [[0.0, 0.0], [1.0, 1.0]];
+        let triangle = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+        let splits = [[0.5, 0.0], [1.0, 0.25], [0.5, 0.5]];
+        let cert = assemble_float_for_cover(
+            domain,
+            &triangle,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            &splits,
+        )
+        .expect("ring-split-only face assembles cleanly");
+        let bounded: Vec<&DcelFace> = cert.dcel.faces.iter().filter(|f| f.bounded).collect();
+        assert_eq!(bounded.len(), 1, "one bounded face");
+        assert_eq!(bounded[0].cycle.len(), 6, "3 corners + 3 boundary splits");
+        assert!(
+            cert.dcel.edges.iter().all(|e| e.arc.is_none()),
+            "no synthetic spike arcs emitted"
+        );
+        for split in splits {
+            assert!(
+                cert.dcel.vertices.iter().any(|v| close_points(*v, split)),
+                "split {split:?} missing from DCEL vertices {:?}",
+                cert.dcel.vertices
+            );
+        }
+    }
+
+    #[test]
+    fn ring_splits_coexist_with_interior_hole_cuts_without_slit_tips() {
+        let domain = [[0.0, 0.0], [1.0, 1.0]];
+        let hole = ArcDraft {
+            run: 0,
+            preimages: Vec::new(),
+            vertices: vec![[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7], [0.3, 0.3]],
+            tube_radius: POINT_TOL,
+        };
+        let splits = [[0.5, 0.0], [0.5, 1.0]];
+        let cert = assemble_float_for_cover(
+            domain,
+            &[],
+            vec![hole],
+            vec![vec![1, 2, 3, 4, 1]],
+            vec![Some(1)],
+            &splits,
+        )
+        .expect("hole + ring splits assembles cleanly");
+        let bounded: Vec<&DcelFace> = cert.dcel.faces.iter().filter(|f| f.bounded).collect();
+        assert_eq!(bounded.len(), 3, "2 cut outer halves + 1 interior hole");
+        assert!(bounded.iter().all(|f| f.holes.is_empty()));
+        let mut degree = vec![0usize; cert.dcel.vertices.len()];
+        for edge in &cert.dcel.edges {
+            degree[edge.from] += 1;
+            degree[edge.to] += 1;
+        }
+        assert!(
+            degree.iter().all(|&d| d >= 2),
+            "no degree-1 slit tips: degrees={degree:?}"
+        );
+        for split in splits {
+            assert!(
+                cert.dcel.vertices.iter().any(|v| close_points(*v, split)),
+                "split {split:?} missing from DCEL vertices {:?}",
+                cert.dcel.vertices
+            );
+        }
     }
 }

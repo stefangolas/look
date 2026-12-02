@@ -4985,7 +4985,6 @@ pub(super) fn trace_face_arcs(
         // @witness(cover.edge_pair_two_host_leaves)
     };
     let mut emitted: Vec<((usize, u32), FaceArc)> = Vec::new();
-    let mut spike_serial_border: u64 = 0;
     for (host, chords) in kept_chords {
         for (edge, chord) in &chords {
             if let Some(edge) = edge {
@@ -5563,46 +5562,18 @@ pub(super) fn trace_face_arcs(
                     continue;
                 }
             }
-            let centroid = {
-                let n = loop_uv.len().max(1) as f64;
-                [
-                    loop_uv.iter().map(|p| p[0]).sum::<f64>() / n,
-                    loop_uv.iter().map(|p| p[1]).sum::<f64>() / n,
-                ]
-            };
-            let (cx, cy) = (centroid[0] - on_edge[0], centroid[1] - on_edge[1]);
-            let norm = (cx * cx + cy * cy).sqrt();
-            if !(norm > 0.0) {
-                continue;
-            }
-            let inward = [
-                on_edge[0] + 1.0e-6 * cx / norm,
-                on_edge[1] + 1.0e-6 * cy / norm,
-            ];
-            let inner_point = surface.subs(inward[0], inward[1]);
-            spike_serial_border += 1;
-            super::witness::event("cover", "border_split_spike"); // @witness(cover.border_split_spike)
-            out.entry(key).or_default().push(FaceArc {
-                points: vec![on_edge, inward],
-                ids: vec![
-                    id,
-                    shared_arc_identity(0x00e0_0000 + spike_serial_border, 0),
-                ],
-                canonical: vec![model, [inner_point.x, inner_point.y, inner_point.z]],
-                partner: None,
-                origin: None,
-                also: Vec::new(),
-            });
+            super::witness::event("cover", "border_split_point"); // @witness(cover.border_split_point)
+            out.entry(key)
+                .or_default()
+                .push(FaceArc::border_split(on_edge, id, model));
         }
     }
     // E stays one authored edge on the faces of its own leaf, while the host
     // splits it into a chain at every chord endpoint: a T-junction R6 cannot
-    // weld. Each face bordering E takes a spike at every endpoint not at its
-    // corner: a two-point arc from the endpoint (exactly on E, with its
-    // identity) one millionth into the face. The arrangement inserts the
-    // endpoint into the face's ring like any arc end, and the spike is a slit
-    // the cell remap drops, so E is split at the same identities on both
-    // leaves and no trace 1-cell is added.
+    // weld. Each face bordering E takes a direct boundary split point at every
+    // endpoint not at its corner; the arrangement inserts it directly into
+    // `ring_ends`, so E is split at the same identities on both leaves with no
+    // synthetic interior spike or trace 1-cell.
     // A switch point P on a shared edge is where a transversal curve of two
     // of the four faces meets the edge; the march along that curve stalls
     // just short of P, where the two faces become tangent (airbox m000: arc
@@ -5611,11 +5582,8 @@ pub(super) fn trace_face_arcs(
     // starts). By construction P takes the identity of that curve's end
     // nearest to it (within 1e-3 mm), the curve ends exactly at P on every
     // face carrying it, and both leaves' edges are split at P on all four
-    // faces (the spike pass below). No curve end near P: no split.
+    // faces (the edge-split pass below). No curve end near P: no split.
     main_lap("border_points");
-    // The tip identities of the edge-split spikes, pruned after the
-    // coplanar imprint where an imprinted arc ends at the spike's point.
-    let mut edge_spike_tips: BTreeSet<u64> = BTreeSet::new();
     let mut placed_switches: Vec<[f64; 3]> = Vec::new();
     for (faces, edges, switch) in &shared_switches {
         let p = switch.model;
@@ -5741,7 +5709,6 @@ pub(super) fn trace_face_arcs(
             }
         }
     }
-    let mut spike_serial: u64 = 0;
     main_lap("switches");
     // The faces of each authored edge, per leaf, built once: ascending face
     // order, each face's first loop position on the edge (what a scan of
@@ -6060,24 +6027,11 @@ pub(super) fn trace_face_arcs(
                     continue;
                 };
                 let mut on_edge = [u, v];
-                let mut inward = [u, v];
                 match side {
-                    Some(0) => {
-                        on_edge[0] = 0.0;
-                        inward[0] = 1.0e-6;
-                    }
-                    Some(1) => {
-                        on_edge[0] = 1.0;
-                        inward[0] = 1.0 - 1.0e-6;
-                    }
-                    Some(2) => {
-                        on_edge[1] = 0.0;
-                        inward[1] = 1.0e-6;
-                    }
-                    Some(_) => {
-                        on_edge[1] = 1.0;
-                        inward[1] = 1.0 - 1.0e-6;
-                    }
+                    Some(0) => on_edge[0] = 0.0,
+                    Some(1) => on_edge[0] = 1.0,
+                    Some(2) => on_edge[1] = 0.0,
+                    Some(_) => on_edge[1] = 1.0,
                     None => {
                         let (dx, dy) = (uv_b[0] - uv_a[0], uv_b[1] - uv_a[1]);
                         let length2 = dx * dx + dy * dy;
@@ -6090,20 +6044,6 @@ pub(super) fn trace_face_arcs(
                             continue;
                         }
                         on_edge = [uv_a[0] + t * dx, uv_a[1] + t * dy];
-                        let n = loop_uv.len().max(1) as f64;
-                        let centroid = [
-                            loop_uv.iter().map(|p| p[0]).sum::<f64>() / n,
-                            loop_uv.iter().map(|p| p[1]).sum::<f64>() / n,
-                        ];
-                        let (cx, cy) = (centroid[0] - on_edge[0], centroid[1] - on_edge[1]);
-                        let norm = (cx * cx + cy * cy).sqrt();
-                        if !(norm > 0.0) {
-                            continue;
-                        }
-                        inward = [
-                            on_edge[0] + 1.0e-6 * cx / norm,
-                            on_edge[1] + 1.0e-6 * cy / norm,
-                        ];
                         super::witness::event("cover", "edge_split_spike_off_side");
                         // @witness(cover.edge_split_spike_off_side)
                     }
@@ -6117,21 +6057,10 @@ pub(super) fn trace_face_arcs(
                 if at_corner || !on_this_segment || !key_domain.contains(on_edge) {
                     continue;
                 }
-                let inner_point = surface.subs(inward[0], inward[1]);
-                spike_serial += 1;
-                super::witness::event("cover", "edge_split_spike"); // @witness(cover.edge_split_spike)
-                out.entry(key).or_default().push(FaceArc {
-                    points: vec![on_edge, inward],
-                    ids: vec![*id, {
-                        let tip = shared_arc_identity(0x00f0_0000 + spike_serial, 0);
-                        edge_spike_tips.insert(tip);
-                        tip
-                    }],
-                    canonical: vec![*model, [inner_point.x, inner_point.y, inner_point.z]],
-                    partner: None,
-                    origin: None,
-                    also: Vec::new(),
-                });
+                super::witness::event("cover", "edge_split_point"); // @witness(cover.edge_split_point)
+                out.entry(key)
+                    .or_default()
+                    .push(FaceArc::border_split(on_edge, *id, *model));
             }
         }
     }
@@ -6141,14 +6070,12 @@ pub(super) fn trace_face_arcs(
     // such contacts is decided whole like any uncrossed face.
     // A point contact on the face's border still splits the border there
     // (its neighbour across that edge carries the same identity): it becomes
-    // a spike (the point, then one millionth toward the face's interior),
-    // which the arrangement inserts into the ring and the remap drops as a
-    // slit. One inside the face splits nothing and is dropped.
+    // a direct boundary split point inserted into `ring_ends`. One inside
+    // the face splits nothing and is dropped.
     // The border is the unit square's sides and, on a face whose authored
     // loop runs diagonally in parameter space (a fan triangle), the loop's
     // own segments: the neighbour across such a segment splits it at the
     // point too.
-    let mut point_serial: u64 = 0;
     main_lap("edge_points");
     for (key, arcs) in out.iter_mut() {
         let loop_uv = leaves
@@ -6170,18 +6097,16 @@ pub(super) fn trace_face_arcs(
             .flat_map(|arc| arc.points.first().into_iter().chain(arc.points.last()))
             .copied()
             .collect();
-        let centre = loop_uv
-            .as_ref()
-            .map(|uv| {
-                let n = uv.len().max(1) as f64;
-                [
-                    uv.iter().map(|p| p[0]).sum::<f64>() / n,
-                    uv.iter().map(|p| p[1]).sum::<f64>() / n,
-                ]
-            })
-            .unwrap_or([0.5, 0.5]); // @allow(R2-semantic-default): the unit-square centre is the inward direction of a netless face
-        let mut spikes: Vec<FaceArc> = Vec::new();
+        let existing_splits: Vec<(u64, [f64; 2])> = arcs
+            .iter()
+            .filter(|arc| arc.is_border_split())
+            .map(|arc| (arc.ids[0], arc.points[0]))
+            .collect();
+        let mut border_splits: Vec<FaceArc> = Vec::new();
         arcs.retain(|arc| {
+            if arc.is_border_split() {
+                return true;
+            }
             let degenerate = arc.points.len() <= 2
                 && arc.ids.first().is_some()
                 && arc.ids.first() == arc.ids.last();
@@ -6202,37 +6127,74 @@ pub(super) fn trace_face_arcs(
                 .iter()
                 .any(|end| (end[0] - uv[0]).abs() <= 1.0e-9 && (end[1] - uv[1]).abs() <= 1.0e-9);
             super::witness::event_if("cover", "point_contact_at_arc_end", split_already); // @witness(cover.point_contact_at_arc_end)
-            let on_segment = !on_square
-                && !split_already
-                && loop_uv.as_ref().is_some_and(|loop_uv| {
+            let segment_foot = if !on_square && !split_already {
+                loop_uv.as_ref().and_then(|loop_uv| {
                     let count = loop_uv.len();
-                    count >= 3
-                        && (0..count).any(|index| {
-                            point_segment_gap_uv(uv, loop_uv[index], loop_uv[(index + 1) % count])
-                                <= 1.0e-9
-                        })
-                });
-            super::witness::event_if("cover", "point_contact_on_loop_segment", on_segment); // @witness(cover.point_contact_on_loop_segment)
-            let on_border = (on_square && !split_already) || on_segment;
-            if on_border && !spikes.iter().any(|spike| spike.ids.first() == Some(&id)) {
-                let (dx, dy) = (centre[0] - uv[0], centre[1] - uv[1]);
-                let norm = (dx * dx + dy * dy).sqrt();
-                if norm > 0.0 {
-                    point_serial += 1;
-                    let inward = [uv[0] + 1.0e-6 * dx / norm, uv[1] + 1.0e-6 * dy / norm];
-                    spikes.push(FaceArc {
-                        points: vec![uv, inward],
-                        ids: vec![id, shared_arc_identity(0x00d0_0000 + point_serial, 0)],
-                        canonical: vec![model, model],
-                        partner: None,
-                        origin: None,
-                        also: Vec::new(),
-                    });
+                    if count < 3 {
+                        return None;
+                    }
+                    let mut best: Option<(f64, [f64; 2])> = None;
+                    for index in 0..count {
+                        let a = loop_uv[index];
+                        let b = loop_uv[(index + 1) % count];
+                        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                        let len2 = dx * dx + dy * dy;
+                        let t = if len2 > 0.0 {
+                            (((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let foot = [a[0] + t * dx, a[1] + t * dy];
+                        let gap = (uv[0] - foot[0]).hypot(uv[1] - foot[1]);
+                        if gap <= 1.0e-9 && best.is_none_or(|(d, _)| gap < d) {
+                            best = Some((gap, foot));
+                        }
+                    }
+                    best.map(|(_, foot)| foot)
+                })
+            } else {
+                None
+            };
+            super::witness::event_if(
+                "cover",
+                "point_contact_on_loop_segment",
+                segment_foot.is_some(),
+            ); // @witness(cover.point_contact_on_loop_segment)
+            let snapped = if on_square && !split_already {
+                let mut p = uv;
+                if p[0].abs() <= 1.0e-9 {
+                    p[0] = 0.0;
+                } else if (p[0] - 1.0).abs() <= 1.0e-9 {
+                    p[0] = 1.0;
+                }
+                if p[1].abs() <= 1.0e-9 {
+                    p[1] = 0.0;
+                } else if (p[1] - 1.0).abs() <= 1.0e-9 {
+                    p[1] = 1.0;
+                }
+                Some(p)
+            } else {
+                segment_foot
+            };
+            if let Some(on_edge) = snapped {
+                let same_split = |sid: u64, suv: [f64; 2]| {
+                    sid == id
+                        && (suv[0] - on_edge[0]).abs() <= 1.0e-9
+                        && (suv[1] - on_edge[1]).abs() <= 1.0e-9
+                };
+                if !existing_splits
+                    .iter()
+                    .any(|&(sid, suv)| same_split(sid, suv))
+                    && !border_splits
+                        .iter()
+                        .any(|s| same_split(s.ids[0], s.points[0]))
+                {
+                    border_splits.push(FaceArc::border_split(on_edge, id, model));
                 }
             }
             false
         });
-        arcs.extend(spikes);
+        arcs.extend(border_splits);
     }
     if !crate::boolean::diag::on("LOOK_NO_COPLANAR_IMPRINT") {
         coplanar_imprint(
@@ -6250,75 +6212,6 @@ pub(super) fn trace_face_arcs(
                 .as_ref()
                 .map(|plan| (plan, &table.realizations)),
         );
-    }
-    // An edge-split spike lying along another arc of the face that leaves the
-    // spike's border point (a coplanar footprint edge standing square on the
-    // face's edge) is redundant: that arc splits the border there. Kept, it
-    // cuts the arc at the spike's tip and leaves a vertex off the partner's
-    // single edge. Spikes beside an arc in any other direction stay; dropping
-    // them changes downstream welding.
-    if !crate::boolean::diag::on("LOOK_KEEP_ARC_END_SPIKES") {
-        for arcs in out.values_mut() {
-            let is_spike = |arc: &FaceArc| {
-                arc.points.len() == 2
-                    && arc
-                        .ids
-                        .get(1)
-                        .is_some_and(|tip| edge_spike_tips.contains(tip))
-            };
-            if !arcs.iter().any(|arc| is_spike(arc)) {
-                continue;
-            }
-            // Each other arc's end with the direction it leaves that end.
-            let ends: Vec<([f64; 2], [f64; 2])> = arcs
-                .iter()
-                .filter(|arc| !is_spike(arc) && arc.points.len() >= 2)
-                .flat_map(|arc| {
-                    let n = arc.points.len();
-                    [
-                        (arc.points[0], arc.points[1]),
-                        (arc.points[n - 1], arc.points[n - 2]),
-                    ]
-                })
-                .map(|(end, next)| {
-                    let (dx, dy) = (next[0] - end[0], next[1] - end[1]);
-                    let l = (dx * dx + dy * dy).sqrt();
-                    (
-                        end,
-                        if l > 0.0 {
-                            [dx / l, dy / l]
-                        } else {
-                            [0.0, 0.0]
-                        },
-                    )
-                })
-                .collect();
-            arcs.retain(|arc| {
-                if !is_spike(arc) {
-                    return true;
-                }
-                let (Some(base), Some(tip)) = (arc.points.first(), arc.points.get(1)) else {
-                    return true;
-                };
-                let (dx, dy) = (tip[0] - base[0], tip[1] - base[1]);
-                let l = (dx * dx + dy * dy).sqrt();
-                if !(l > 0.0) {
-                    return true;
-                }
-                let along = [dx / l, dy / l];
-                // Only a spike lying along the arc that leaves its point.
-                let redundant = ends.iter().any(|(end, dir)| {
-                    (end[0] - base[0]).abs() <= 1.0e-9
-                        && (end[1] - base[1]).abs() <= 1.0e-9
-                        && along[0] * dir[0] + along[1] * dir[1] >= 1.0 - 1.0e-9
-                });
-                if redundant {
-                    super::witness::event("cover", "edge_split_spike_arc_end");
-                    // @witness(cover.edge_split_spike_arc_end)
-                }
-                !redundant
-            });
-        }
     }
     // P2/P4: one own-face splitter reads the frozen lists (split_own_faces,
     // below); the per-producer splitters (overlay border, support stretch,
@@ -6816,6 +6709,9 @@ pub(super) fn trace_face_arcs(
                 }
             }
             for arc in arcs {
+                if arc.is_border_split() {
+                    continue;
+                }
                 let chord = arc.points.len() == 2;
                 for (id, uv) in [
                     (arc.ids.first(), arc.points.first()),

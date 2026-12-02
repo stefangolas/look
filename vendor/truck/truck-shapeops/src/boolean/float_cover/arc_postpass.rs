@@ -902,10 +902,11 @@ pub(super) fn unify_face_placements(
             if arc.canonical.len() != arc.points.len() || arc.ids.len() != arc.points.len() {
                 continue;
             }
-            if arc
-                .ids
-                .iter()
-                .any(|id| super::identity_census::id_kind(*id) == 2)
+            if arc.is_border_split()
+                || arc
+                    .ids
+                    .iter()
+                    .any(|id| super::identity_census::id_kind(*id) == 2)
             {
                 continue;
             }
@@ -1572,7 +1573,7 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
     super::witness::event("ran", "drop_duplicate_arcs"); // @witness(ran.drop_duplicate_arcs)
     let mut dropped = 0u64;
     for arcs in out.values_mut() {
-        let mut seen: Vec<Vec<u64>> = Vec::new();
+        let mut seen: Vec<(Vec<u64>, Option<[f64; 2]>)> = Vec::new();
         // (kept index, dropped arc's partner, its 1-cells)
         let mut merged: Vec<(usize, usize, Vec<(u64, u64)>)> = Vec::new();
         let mut keep = vec![true; arcs.len()];
@@ -1580,10 +1581,19 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
             let forward = arc.ids.clone();
             let mut backward = forward.clone();
             backward.reverse();
-            if let Some(first) = seen
-                .iter()
-                .position(|ids| *ids == forward || *ids == backward)
-            {
+            let split_uv = arc.is_border_split().then(|| arc.points[0]);
+            if let Some(first) = seen.iter().position(|(ids, uv)| {
+                if *ids != forward && *ids != backward {
+                    return false;
+                }
+                match (split_uv, *uv) {
+                    (Some(a), Some(b)) => {
+                        (a[0] - b[0]).abs() <= 1.0e-9 && (a[1] - b[1]).abs() <= 1.0e-9
+                    }
+                    (None, None) => true,
+                    _ => false,
+                }
+            }) {
                 dropped += 1;
                 keep[index] = false;
                 // The first arc with these ids is the kept copy.
@@ -1596,7 +1606,7 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
                     merged.push((kept, leaf, pairs));
                 }
             } else {
-                seen.push(forward);
+                seen.push((forward, split_uv));
             }
         }
         for (kept, leaf, pairs) in merged {
