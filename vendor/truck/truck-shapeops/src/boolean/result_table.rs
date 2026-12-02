@@ -521,13 +521,74 @@ pub struct ResultTable {
     witnesses: Vec<ContactWitness>,
 }
 
+/// Minimal per-face source metadata extracted from R1 `leaves` during R6 so
+/// [`ResultTable::from_assembly_with_hints`] can run lazily on first
+/// [`super::nary::Realized::result_table`] access.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceFaceHint {
+    /// Source leaf witness digest (`0` if absent).
+    pub leaf_witness: u64,
+    /// Source face rational net (cloned only when the assembled face lacks one).
+    pub net: Option<RationalNet>,
+    /// Source face planar frame (cloned only when the assembled face lacks one).
+    pub proj: Option<CarrierProjection>,
+}
+
 impl ResultTable {
+    /// Captures the minimal per-face source hints needed by
+    /// [`Self::from_assembly_with_hints`] without retaining full [`LeafSolid`]s.
+    pub fn capture_source_hints(
+        leaves: Option<&[LeafSolid]>,
+        boundary: &LeafBoundary,
+        provenance: &[FaceProvenance],
+    ) -> Vec<SourceFaceHint> {
+        boundary
+            .faces()
+            .iter()
+            .enumerate()
+            .map(|(fi, face)| {
+                let prov = provenance.get(fi).copied();
+                let src_leaf = prov.and_then(|p| leaves.and_then(|ls| ls.get(p.source_leaf())));
+                let src_face = prov.and_then(|p| {
+                    src_leaf.and_then(|l| l.boundary().faces().get(p.source_face() as usize))
+                });
+                let leaf_witness = src_leaf.map(|l| l.witness()).unwrap_or(0);
+                let net = if face.net().is_none() {
+                    src_face.and_then(|sf| sf.net().cloned())
+                } else {
+                    None
+                };
+                let proj = if face.span_uv_domain().is_none() {
+                    src_face.and_then(|sf| sf.span_uv_domain())
+                } else {
+                    None
+                };
+                SourceFaceHint {
+                    leaf_witness,
+                    net,
+                    proj,
+                }
+            })
+            .collect()
+    }
+
     /// Builds a revision-0 [`ResultTable`] directly from an assembled R6
     /// [`LeafBoundary`], its aligned [`FaceProvenance`], and the input leaves.
     pub fn from_assembly(
         leaves: Option<&[LeafSolid]>,
         boundary: &LeafBoundary,
         provenance: &[FaceProvenance],
+    ) -> Self {
+        let hints = Self::capture_source_hints(leaves, boundary, provenance);
+        Self::from_assembly_with_hints(boundary, provenance, &hints)
+    }
+
+    /// Builds a revision-0 [`ResultTable`] from an assembled R6 [`LeafBoundary`],
+    /// its aligned [`FaceProvenance`], and pre-captured [`SourceFaceHint`]s.
+    pub fn from_assembly_with_hints(
+        boundary: &LeafBoundary,
+        provenance: &[FaceProvenance],
+        hints: &[SourceFaceHint],
     ) -> Self {
         let raw_verts = boundary.vertices();
         let scale_ref = raw_verts
@@ -550,17 +611,16 @@ impl ResultTable {
 
         for (fi, face) in boundary.faces().iter().enumerate() {
             let prov = provenance.get(fi).copied();
-            let src_face = prov.and_then(|p| {
-                leaves
-                    .and_then(|ls| ls.get(p.source_leaf()))
-                    .and_then(|l| l.boundary().faces().get(p.source_face() as usize))
-            });
-            let src_leaf_witness = prov
-                .and_then(|p| leaves.and_then(|ls| ls.get(p.source_leaf())))
-                .map(|l| l.witness())
-                .unwrap_or(0);
+            let hint = hints.get(fi);
+            let src_leaf_witness = hint.map(|h| h.leaf_witness).unwrap_or(0);
 
-            let carrier = classify_face_carrier(raw_verts, face, src_face, scale_ref);
+            let carrier = classify_face_carrier(
+                raw_verts,
+                face,
+                hint.and_then(|h| h.net.as_ref()),
+                hint.and_then(|h| h.proj),
+                scale_ref,
+            );
             let ord = if let Some(p) = prov {
                 let entry = src_counts
                     .entry((p.source_leaf(), p.source_face()))
@@ -1746,7 +1806,8 @@ fn planar_polygon_net_with_holes(
 fn classify_face_carrier(
     vertices: &[[f64; 3]],
     face: &super::nary::LeafFace,
-    src_face: Option<&super::nary::LeafFace>,
+    src_net: Option<&RationalNet>,
+    src_proj: Option<CarrierProjection>,
     scale_ref: f64,
 ) -> FaceCarrier {
     let outer = face.outer_loop();
@@ -1754,12 +1815,10 @@ fn classify_face_carrier(
     let loop_normal = normalize(newell);
 
     // Check if the face carries a rational net directly or via its source face.
-    let net_opt = face.net().or_else(|| src_face.and_then(|sf| sf.net()));
+    let net_opt = face.net().or(src_net);
 
     // 1. Check planarity: authored PlanarFrame OR all vertices + net control points coplanar.
-    let authored_planar = face
-        .span_uv_domain()
-        .or_else(|| src_face.and_then(|sf| sf.span_uv_domain()));
+    let authored_planar = face.span_uv_domain().or(src_proj);
     if let Some(CarrierProjection::PlanarFrame { origin, e1, e2 }) = authored_planar {
         let mut n =
             normalize(cross(e1, e2)).unwrap_or_else(|| loop_normal.unwrap_or([0.0, 0.0, 1.0]));
@@ -1868,11 +1927,38 @@ fn recover_face_net(
             return Some(src_net.clone());
         }
     }
-    // Otherwise invert each loop vertex onto `src_net` via coarse grid + Gauss-Newton.
+    // Otherwise invert each loop vertex onto `src_net`, warm-starting from the
+    // previous vertex's UV and caching the 9x9 coarse seed grid once per face.
     let mut loop_uv = Vec::with_capacity(outer.len());
+    let mut cached_grid: Option<Vec<([f64; 2], [f64; 3])>> = None;
+    let mut prev_uv: Option<[f64; 2]> = None;
     for &vi in outer {
         let p = vertices[vi];
-        let uv = invert_point_on_net(src_net, p)?;
+        let tol = 1.0e-4 * (1.0 + norm(p));
+        let mut found: Option<[f64; 2]> = None;
+        if let Some(seed) = prev_uv {
+            if let Some(uv) = gauss_newton_uv_on_net(src_net, p, seed) {
+                if let Some(ep) = src_net.eval_uv(uv) {
+                    if norm(sub(ep, p)) <= tol {
+                        found = Some(uv);
+                    }
+                }
+            }
+        }
+        let uv = match found {
+            Some(uv) => uv,
+            None => {
+                let grid = cached_grid.get_or_insert_with(|| sample_coarse_net_grid(src_net));
+                let seed = nearest_grid_seed(grid, p);
+                let uv = gauss_newton_uv_on_net(src_net, p, seed)?;
+                let ep = src_net.eval_uv(uv)?;
+                if norm(sub(ep, p)) > tol {
+                    return None;
+                }
+                uv
+            }
+        };
+        prev_uv = Some(uv);
         loop_uv.push(uv);
     }
     let (du, dv) = src_net.degrees();
@@ -1887,38 +1973,45 @@ fn recover_face_net(
     )
 }
 
-fn invert_point_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
-    let uv = closest_uv_on_net(net, target)?;
-    let p = net.eval_uv(uv)?;
-    let tol = 1.0e-4 * (1.0 + norm(target));
-    (norm(sub(p, target)) <= tol).then_some(uv)
-}
-
-/// The chart parameter of the point of `net` nearest `target` (coarse grid
-/// seed, Gauss-Newton, clamped to the unit square), without requiring that
-/// `target` lie on the net.
-fn closest_uv_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
-    let mut best_uv = [0.5, 0.5];
-    let mut best_d2 = f64::INFINITY;
+fn sample_coarse_net_grid(net: &RationalNet) -> Vec<([f64; 2], [f64; 3])> {
     const GRID: usize = 8;
+    let mut samples = Vec::with_capacity((GRID + 1) * (GRID + 1));
     for iu in 0..=GRID {
         let u = iu as f64 / GRID as f64;
         for iv in 0..=GRID {
             let v = iv as f64 / GRID as f64;
             if let Some(p) = net.eval_uv([u, v]) {
-                let d2 = dist2(p, target);
-                if d2 < best_d2 {
-                    best_d2 = d2;
-                    best_uv = [u, v];
-                }
+                samples.push(([u, v], p));
             }
         }
     }
-    let mut uv = best_uv;
+    samples
+}
+
+fn nearest_grid_seed(grid: &[([f64; 2], [f64; 3])], target: [f64; 3]) -> [f64; 2] {
+    let mut best_uv = [0.5, 0.5];
+    let mut best_d2 = f64::INFINITY;
+    for &(uv, p) in grid {
+        let d2 = dist2(p, target);
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best_uv = uv;
+        }
+    }
+    best_uv
+}
+
+fn gauss_newton_uv_on_net(
+    net: &RationalNet,
+    target: [f64; 3],
+    seed_uv: [f64; 2],
+) -> Option<[f64; 2]> {
+    let mut uv = seed_uv;
+    let eps = 1.0e-12 * (1.0 + norm(target));
     for _ in 0..12 {
         let (p, du, dv) = net.eval_jet_uv(uv)?;
         let r = sub(p, target);
-        if norm(r) < 1.0e-12 * (1.0 + norm(target)) {
+        if norm(r) < eps {
             break;
         }
         let j00 = dot(du, du);
@@ -1936,6 +2029,22 @@ fn closest_uv_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
         uv[1] = (uv[1] + step_v).clamp(0.0, 1.0);
     }
     Some(uv)
+}
+
+fn invert_point_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
+    let uv = closest_uv_on_net(net, target)?;
+    let p = net.eval_uv(uv)?;
+    let tol = 1.0e-4 * (1.0 + norm(target));
+    (norm(sub(p, target)) <= tol).then_some(uv)
+}
+
+/// The chart parameter of the point of `net` nearest `target` (coarse grid
+/// seed, Gauss-Newton, clamped to the unit square), without requiring that
+/// `target` lie on the net.
+fn closest_uv_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
+    let grid = sample_coarse_net_grid(net);
+    let seed = nearest_grid_seed(&grid, target);
+    gauss_newton_uv_on_net(net, target, seed)
 }
 
 /// Recognizes an exact circular cylinder from a [`RationalNet`].
@@ -2630,7 +2739,14 @@ fn assign_smooth_face_groups(
                 (&carriers[fi], &carriers[fj]),
                 (FaceCarrier::Rational { .. }, FaceCarrier::Rational { .. })
             )
-            && rational_faces_tangent_at(vertices, &carriers[fi], &carriers[fj], &[a, b]);
+            && rational_faces_tangent_at(
+                vertices,
+                &faces[fi],
+                &faces[fj],
+                &carriers[fi],
+                &carriers[fj],
+                &[a, b],
+            );
         if rational_g1 || (is_curved && carriers[fi].same_smooth_surface(&carriers[fj], scale_ref))
         {
             let ri = find(&mut parent, fi);
@@ -2651,6 +2767,8 @@ fn assign_smooth_face_groups(
 /// the shared vertices `at` (cosine at least `1 - 1e-6`).
 fn rational_faces_tangent_at(
     vertices: &[[f64; 3]],
+    fa: &super::nary::LeafFace,
+    fb: &super::nary::LeafFace,
     a: &FaceCarrier,
     b: &FaceCarrier,
     at: &[usize],
@@ -2658,7 +2776,11 @@ fn rational_faces_tangent_at(
     let (Some(na), Some(nb)) = (a.rational_net(), b.rational_net()) else {
         return false;
     };
-    let oriented = |net: &RationalNet, p: [f64; 3]| -> Option<[f64; 3]> {
+    let oriented = |face: &super::nary::LeafFace,
+                    net: &RationalNet,
+                    vi: usize,
+                    p: [f64; 3]|
+     -> Option<[f64; 3]> {
         let area: f64 = {
             let uv = net.loop_uv();
             let m = uv.len();
@@ -2669,7 +2791,15 @@ fn rational_faces_tangent_at(
         if area == 0.0 || !area.is_finite() {
             return None;
         }
-        let uv = invert_point_on_net(net, p)?;
+        let uv = if face.outer_loop().len() == net.loop_uv().len() {
+            face.outer_loop()
+                .iter()
+                .position(|&idx| idx == vi)
+                .map(|pos| net.loop_uv()[pos])
+                .or_else(|| invert_point_on_net(net, p))?
+        } else {
+            invert_point_on_net(net, p)?
+        };
         let (_, su, sv) = net.eval_jet_uv(uv)?;
         normalize(scale(cross(su, sv), area.signum()))
     };
@@ -2677,7 +2807,7 @@ fn rational_faces_tangent_at(
         let Some(&p) = vertices.get(v) else {
             return false;
         };
-        match (oriented(na, p), oriented(nb, p)) {
+        match (oriented(fa, na, v, p), oriented(fb, nb, v, p)) {
             (Some(x), Some(y)) => dot(x, y) >= 1.0 - 1.0e-6,
             _ => false,
         }
@@ -3187,9 +3317,19 @@ fn face_area_and_centroid(
     holes: &[Vec<usize>],
     carrier: &FaceCarrier,
 ) -> (f64, [f64; 3]) {
+    // Fast area estimate for ResultFace sorting/weighting (exact volume & area
+    // queries use `exact_volume_and_area`, which integrates rational nets via
+    // Green's theorem on demand). Avoids running O(N * spans * 64) quadrature
+    // on every face during ResultTable construction.
     if let Some(net) = carrier.rational_net() {
-        if holes.is_empty() && net.loop_uv().len() == outer.len() {
-            let (_, area) = integrate_rational_net_face(net);
+        if holes.is_empty() && net.loop_uv().len() == outer.len() && outer.len() <= 8 {
+            let poly = net.loop_uv();
+            let tris = triangulate_2d_polygon(poly);
+            let mut area = 0.0;
+            for [i, j, k] in tris {
+                let (_, a) = net_tri_rule(net, poly[i], poly[j], poly[k]);
+                area += a;
+            }
             let centroid = net
                 .eval_uv([0.5, 0.5])
                 .unwrap_or_else(|| loop_centroid(vertices, outer));
@@ -3202,7 +3342,11 @@ fn face_area_and_centroid(
     for h in holes {
         area += 0.5 * dot(loop_newell(vertices, h), n_hat);
     }
-    (area.abs(), loop_centroid(vertices, outer))
+    let centroid = carrier
+        .rational_net()
+        .and_then(|net| net.eval_uv([0.5, 0.5]))
+        .unwrap_or_else(|| loop_centroid(vertices, outer));
+    (area.abs(), centroid)
 }
 
 fn loop_centroid(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {

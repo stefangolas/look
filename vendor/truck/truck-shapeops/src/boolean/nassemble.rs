@@ -976,8 +976,9 @@ fn nary_assemble_inner(
     let witness_started = std::time::Instant::now();
     let witness = assembly_witness(&boundary, &provenance);
     super::witness::stage_time("R6.witness_hash", witness_started, "");
-    let table = super::result_table::ResultTable::from_assembly(leaves, &boundary, &provenance);
-    Ok(Realized::from_assembly(witness, boundary, provenance).with_result_table(table))
+    let hints =
+        super::result_table::ResultTable::capture_source_hints(leaves, &boundary, &provenance);
+    Ok(Realized::from_assembly(witness, boundary, provenance).with_lazy_result_table(hints))
 }
 
 /// Upgrades an assembled [`Realized`] solid into a leaf-grade [`LeafSolid`]
@@ -1387,12 +1388,12 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
     )
     .unwrap_or((boundary, provenance));
     let witness = assembly_witness(&boundary, &provenance);
-    let table = super::result_table::ResultTable::from_assembly(
+    let hints = super::result_table::ResultTable::capture_source_hints(
         Some(std::slice::from_ref(leaf)),
         &boundary,
         &provenance,
     );
-    Some(Realized::from_assembly(witness, boundary, provenance).with_result_table(table))
+    Some(Realized::from_assembly(witness, boundary, provenance).with_lazy_result_table(hints))
 }
 
 /// Whether the assembled boundary clears the landed chi/homology gate.

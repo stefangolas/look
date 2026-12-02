@@ -4287,10 +4287,19 @@ impl FaceProvenance {
     }
 }
 
+#[derive(Clone, Debug)]
+enum ResultTableSlot {
+    Ready(std::sync::Arc<super::result_table::ResultTable>),
+    Lazy {
+        hints: std::sync::Arc<Vec<super::result_table::SourceFaceHint>>,
+        cell: std::sync::Arc<std::sync::OnceLock<super::result_table::ResultTable>>,
+    },
+}
+
 /// The R6 assembly output: a closed, manifold, oriented result solid. Carries
 /// the assembled boundary geometry and the face provenance rows, in addition to
 /// the identity digest. Fields are private; the constructors are producer-only.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Realized {
     witness: u64,
     assembled: Option<LeafBoundary>,
@@ -4300,7 +4309,30 @@ pub struct Realized {
     survey: Option<super::nassemble::RealizeSurvey>,
     /// Step 3 P0c: persistent result-level identity table with exact carriers,
     /// logical faces/edges, revision stamp, and transactional replacement.
-    result_table: Option<super::result_table::ResultTable>,
+    /// Materialized lazily on first `.result_table()` access for R6 assemblies
+    /// so intermediate Boolean nodes and non-table consumers pay zero cost.
+    result_table: Option<ResultTableSlot>,
+}
+
+impl PartialEq for Realized {
+    fn eq(&self, other: &Self) -> bool {
+        if self.witness != other.witness
+            || self.assembled != other.assembled
+            || self.provenance != other.provenance
+            || self.survey != other.survey
+        {
+            return false;
+        }
+        match (&self.result_table, &other.result_table) {
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+            (
+                Some(ResultTableSlot::Lazy { hints: ha, .. }),
+                Some(ResultTableSlot::Lazy { hints: hb, .. }),
+            ) if ha == hb => true,
+            (Some(_), Some(_)) => self.result_table() == other.result_table(),
+        }
+    }
 }
 
 impl Realized {
@@ -4342,7 +4374,7 @@ impl Realized {
             assembled: Some(assembled),
             provenance,
             survey: None,
-            result_table: Some(table),
+            result_table: Some(ResultTableSlot::Ready(std::sync::Arc::new(table))),
         }
     }
 
@@ -4370,13 +4402,40 @@ impl Realized {
     /// Attach the persistent result-level identity table (Step 3 P0c).
     #[doc(hidden)]
     pub fn with_result_table(mut self, table: super::result_table::ResultTable) -> Self {
-        self.result_table = Some(table);
+        self.result_table = Some(ResultTableSlot::Ready(std::sync::Arc::new(table)));
         self
     }
 
-    /// The persistent result-level identity table, when attached.
+    /// Attach deferred R6 source hints so [`Self::result_table`] builds the
+    /// persistent identity table on demand rather than eagerly in R6.
+    #[doc(hidden)]
+    pub fn with_lazy_result_table(
+        mut self,
+        hints: Vec<super::result_table::SourceFaceHint>,
+    ) -> Self {
+        self.result_table = Some(ResultTableSlot::Lazy {
+            hints: std::sync::Arc::new(hints),
+            cell: std::sync::Arc::new(std::sync::OnceLock::new()),
+        });
+        self
+    }
+
+    /// The persistent result-level identity table, when attached (materialized
+    /// on first access when attached lazily by R6).
     pub fn result_table(&self) -> Option<&super::result_table::ResultTable> {
-        self.result_table.as_ref()
+        match self.result_table.as_ref()? {
+            ResultTableSlot::Ready(table) => Some(table.as_ref()),
+            ResultTableSlot::Lazy { hints, cell } => {
+                let boundary = self.assembled.as_ref()?;
+                Some(cell.get_or_init(|| {
+                    super::result_table::ResultTable::from_assembly_with_hints(
+                        boundary,
+                        &self.provenance,
+                        hints,
+                    )
+                }))
+            }
+        }
     }
 
     /// The R3-R6 survey, when the composed production entry attached one.
