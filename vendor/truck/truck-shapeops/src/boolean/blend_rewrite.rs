@@ -1893,26 +1893,44 @@ fn rewrite_circular_rim(
     // toward torus center circle for concave (boss root where cyl_side > 0).
     let torus_outward = cyl_side < 0.0;
 
-    // Extract the unique ordered ring of rim vertices (excluding duplicate closing vertex).
-    let ring_len = edge.chain.len().saturating_sub(1);
-    if ring_len < 3 {
+    // Extract the unique ordered ring of rim vertices (excluding duplicate closing vertex)
+    // and track the adjacent cylinder face per segment so cone/torus chunks align
+    // identically to the cylinder quadrant seams.
+    let base_len = edge.chain.len().saturating_sub(1);
+    if base_len < 3 {
         return Err(blend_refusal("rim ring has fewer than 3 vertices"));
     }
     // Orient ring in the plane face's traversal direction (`plane_loop_ring`).
-    let ring: Vec<usize> = if plane_is_left {
-        edge.chain[..ring_len].to_vec()
+    let (mut ring, mut ring_cyl_faces): (Vec<usize>, Vec<usize>) = if plane_is_left {
+        (
+            edge.chain[..base_len].to_vec(),
+            edge.segment_faces.iter().map(|&(_, fr)| fr).collect(),
+        )
     } else {
-        let mut r = edge.chain[..ring_len].to_vec();
+        let mut r = edge.chain[..base_len].to_vec();
         r.reverse();
-        r
+        let seg_c: Vec<usize> = (0..base_len)
+            .map(|i| {
+                let k = (2 * base_len - 2 - i) % base_len;
+                edge.segment_faces[k].0
+            })
+            .collect();
+        (r, seg_c)
     };
+    if ring_cyl_faces.len() == base_len {
+        if let Some(first_seam) = (0..base_len)
+            .find(|&i| ring_cyl_faces[i] != ring_cyl_faces[(i + base_len - 1) % base_len])
+        {
+            ring.rotate_left(first_seam);
+            ring_cyl_faces.rotate_left(first_seam);
+        }
+    }
 
     let mut pool: Vec<[f64; 3]> = verts.iter().map(|v| v.point).collect();
 
     // Compute unit radial directions at every original rim vertex, then subdivide
     // rim segments when a large-radius planar polygon chord would exceed the
     // construction sagitta budget against the exact circular cone/torus rim.
-    let base_len = ring.len();
     let mut base_hats: Vec<[f64; 3]> = Vec::with_capacity(base_len);
     for &rv in &ring {
         let p = verts[rv].point;
@@ -2084,9 +2102,29 @@ fn rewrite_circular_rim(
     }
 
     // 3. Author exact blend band patches around the full circle!
-    //    Split the ring into chunks of at most `ring_len / 4` (so every angular turn <= 90 deg,
-    //    keeping rational quadratic weight `w_turn >= sqrt(2)/2`).
-    let num_chunks = 4usize.min(ring_len).max(1);
+    //    Align chunk boundaries to the cylinder quadrant seams (subdividing any
+    //    span > 90 deg) so every shared circular edge has identical rational
+    //    quadratic parameterization on both sides.
+    let mut seam_bounds: Vec<usize> = vec![0];
+    if ring_cyl_faces.len() == base_len {
+        for i in 1..base_len {
+            if ring_cyl_faces[i] != ring_cyl_faces[i - 1] {
+                seam_bounds.push(i * sub_per_seg);
+            }
+        }
+    }
+    seam_bounds.push(ring_len);
+    let max_chunk_segs = (ring_len / 4).max(1);
+    let mut chunk_bounds: Vec<usize> = vec![0];
+    for w in seam_bounds.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let span = b - a;
+        let parts = span.div_ceil(max_chunk_segs).max(1);
+        for p in 1..=parts {
+            chunk_bounds.push(a + (p * span) / parts);
+        }
+    }
+    let num_chunks = chunk_bounds.len().saturating_sub(1);
     let blend_gid = hash_authored_face(table.revision(), b"rim_blend_grp", idx as u64);
 
     if kind.is_fillet() {
@@ -2123,12 +2161,6 @@ fn rewrite_circular_rim(
             lat_rings.push(lr);
         }
         lat_rings.push(c_ring.clone());
-
-        // Partition ring indices into `num_chunks` contiguous arcs covering `[0..ring_len]`.
-        let mut chunk_bounds = Vec::with_capacity(num_chunks + 1);
-        for c in 0..=num_chunks {
-            chunk_bounds.push((c * ring_len) / num_chunks);
-        }
 
         // Determine traversal sign around `plane_n` so we build the torus net with exact turn angle.
         let r0 = rad_hats[0];
@@ -2201,11 +2233,7 @@ fn rewrite_circular_rim(
             });
         }
     } else {
-        // Chamfer Rim: exact revolved linear segment (frustum cone) in `num_chunks` exact degree-(2,1) patches!
-        let mut chunk_bounds = Vec::with_capacity(num_chunks + 1);
-        for c in 0..=num_chunks {
-            chunk_bounds.push((c * ring_len) / num_chunks);
-        }
+        // Chamfer Rim: exact revolved linear segment (frustum cone) in seam-aligned exact degree-(2,1) patches!
         let r0 = rad_hats[0];
         let r1 = rad_hats[1 % ring_len];
         let ring_ccw_around_plane_n = dot(cross(r0, r1), plane_n) > 0.0;

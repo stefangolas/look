@@ -1020,14 +1020,22 @@ pub struct Placement {
     /// by the mirror arm: `"x"`, `"y"` or `"z"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror: Option<String>,
+    /// Optional per-axis scale `[sx, sy, sz]` applied in the local frame before
+    /// rotation, mirror, and translation (identical to `PartSpec::scale`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<[f64; 3]>,
 }
 
 impl Placement {
-    /// Applies the placement's congruence to one point: the recorded rotation
-    /// (or the pure-z `rz`) first, then the mirror reflection, then the
-    /// translation -- exactly the composition [`place_part_triangles`] bakes
-    /// into a placed part.
+    /// Applies the placement's affine map to one point: the optional local
+    /// scale first, then the recorded rotation (or the pure-z `rz`), then the
+    /// mirror reflection, then the translation -- exactly the composition
+    /// [`place_part_triangles`] bakes into a placed part.
     fn place_point(&self, p: [f64; 3]) -> [f64; 3] {
+        let p = match self.scale {
+            Some([sx, sy, sz]) => [p[0] * sx, p[1] * sy, p[2] * sz],
+            None => p,
+        };
         let [px, py, pz] = p;
         let rotated = match self.rotation {
             Some(frame) => frame.apply(p),
@@ -2202,6 +2210,12 @@ impl CanonicalHash for Placement {
         hash_f64(state, self.rz);
         self.rotation.canonical_hash(state);
         self.mirror.canonical_hash(state);
+        if let Some(scale) = &self.scale {
+            hash_tag(state, 7);
+            for factor in scale {
+                hash_f64(state, *factor);
+            }
+        }
     }
 }
 

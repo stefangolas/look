@@ -1016,6 +1016,13 @@ class _Frame:
     def _rotation_only(self):
         return _Frame((0.0, 0.0, 0.0), self.x_dir, self.y_dir, self.z_dir)
 
+    @property
+    def position(self):
+        return Vector(*self.o)
+
+    def inverse(self):
+        return self._inverse()
+
     def _inverse(self):
         xd, yd, zd = self.x_dir, self.y_dir, self.z_dir
         ix = (xd[0], yd[0], zd[0])
@@ -1375,18 +1382,10 @@ Axis.Z = Axis((0, 0, 1))
 def _frame_for_axis(center, direction):
     """A frame whose z axis is ``direction`` and whose origin is ``center``."""
     d = _vnormalize(_point3(direction))
-    if abs(d[2]) > 0.999999:
-        x = (1.0, 0.0, 0.0)
-    else:
-        x = (0.0, 0.0, 0.0)
-        if abs(d[0]) < 0.999999:
-            x = (0.0, 0.0, 1.0)
-        ref = x
-        x = _vnormalize(_vsub(ref, _vscaled(d, _vdot(ref, d))))
-    y = _vcross(d, x)
-    y = _vnormalize(y)
-    x = _vcross(y, d)
-    x = _vnormalize(x)
+    ref = (1.0, 0.0, 0.0) if abs(d[2]) > 0.999999 else (0.0, 0.0, 1.0)
+    x = _vnormalize(_vsub(ref, _vscaled(d, _vdot(ref, d))))
+    y = _vnormalize(_vcross(d, x))
+    x = _vnormalize(_vcross(y, d))
     return _Frame(_point3(center), x, y, d)
 
 
@@ -4500,6 +4499,15 @@ class _Shape:
         return j
 
     @property
+    def location(self):
+        d = getattr(self, "_joint_delta", None)
+        if d is not None:
+            loc = Location.__new__(Location)
+            _Frame.__init__(loc, d.o, d.x_dir, d.y_dir, d.z_dir)
+            return loc
+        return Location()
+
+    @property
     def wrapped(self):
         """The probe carrier for a kernel-engine row's OCC idioms.
 
@@ -5402,6 +5410,47 @@ class _PrismBoolean(_Part):
         return f"PrismBoolean({len(self._contours)} contours, {self._mode})"
 
 
+def _compose_placement_dict(prior, frame):
+    """Compose ``frame`` after a serialized ``placement`` dict ``prior``."""
+    prior = prior or {}
+    mirror = prior.get("mirror")
+    rot = prior.get("rotation")
+    if rot is not None:
+        cols = (tuple(rot["x_dir"]), tuple(rot["y_dir"]), tuple(rot["z_dir"]))
+    else:
+        cols = _rotz_columns(math.radians(float(prior.get("rz", 0.0))))
+    t = (float(prior.get("x", 0.0)), float(prior.get("y", 0.0)), float(prior.get("z", 0.0)))
+    if mirror is None:
+        apply_f = frame._map_dir
+    else:
+        k = "xyz".index(mirror)
+
+        def reflect(v):
+            return tuple(-v[i] if i == k else v[i] for i in range(3))
+
+        def apply_f(v):
+            return reflect(frame._map_dir(reflect(v)))
+
+    new_cols = [list(apply_f(c)) for c in cols]
+    o = frame._map_point(t)
+    pl = {
+        "x": o[0],
+        "y": o[1],
+        "z": o[2],
+        "rz": 0.0,
+        "rotation": {
+            "x_dir": new_cols[0],
+            "y_dir": new_cols[1],
+            "z_dir": new_cols[2],
+        },
+    }
+    if mirror is not None:
+        pl["mirror"] = mirror
+    if prior.get("scale") is not None:
+        pl["scale"] = list(prior["scale"])
+    return pl
+
+
 class _BooleanResult(_Shape):
     """One recorded BooleanOp row over two placed operand nodes.
 
@@ -5508,6 +5557,8 @@ class _BooleanResult(_Shape):
         }
         if mirror is not None:
             out._placement["mirror"] = mirror
+        if prior.get("scale") is not None:
+            out._placement["scale"] = list(prior["scale"])
         return out
 
     def __repr__(self):
@@ -6945,13 +6996,20 @@ def scale(objects, by, **kwargs):
         return out
     if uniform and isinstance(part, (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult)):
         s = factors[0]
-        def _scale_pl(pl):
+        def _scale_pl_translation(pl):
             if not isinstance(pl, dict):
                 return pl
             out_pl = dict(pl)
             for k in ("x", "y", "z"):
                 if k in out_pl:
                     out_pl[k] = float(out_pl[k]) * s
+            return out_pl
+        def _scale_pl_full(pl):
+            out_pl = dict(pl) if isinstance(pl, dict) else {"x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0}
+            for k in ("x", "y", "z"):
+                out_pl[k] = float(out_pl.get(k, 0.0)) * s
+            old_sc = out_pl.get("scale") or [1.0, 1.0, 1.0]
+            out_pl["scale"] = [float(old_sc[0]) * s, float(old_sc[1]) * s, float(old_sc[2]) * s]
             return out_pl
         def _scale_node(node):
             if not isinstance(node, dict):
@@ -6970,23 +7028,21 @@ def scale(objects, by, **kwargs):
                 b["b"] = _scale_node(b["b"])
                 res = {"boolean": b}
                 if "placement" in node:
-                    res["placement"] = _scale_pl(node["placement"])
+                    res["placement"] = _scale_pl_translation(node["placement"])
                 return res
             if "blend_rewrite" in node:
+                # Keep `base`, `size`, and manifest `handles` intact so the
+                # rewrite resolves against its original ResultTable, and apply
+                # the uniform world-origin scale through `placement`.
                 br = dict(node["blend_rewrite"])
-                br["base"] = _scale_node(br["base"])
-                if "size" in br:
-                    br["size"] = float(br["size"]) * s
-                if "placement" in br:
-                    br["placement"] = _scale_pl(br["placement"])
+                br["placement"] = _scale_pl_full(br.get("placement"))
                 return {"blend_rewrite": br}
             if "shell_rewrite" in node:
+                # Keep `base`, `thickness`, and `opening_faces` intact so the
+                # shell rewrite resolves against its original ResultTable, and
+                # apply the uniform world-origin scale through `placement`.
                 sr = dict(node["shell_rewrite"])
-                sr["base"] = _scale_node(sr["base"])
-                if "thickness" in sr:
-                    sr["thickness"] = float(sr["thickness"]) * s
-                if "placement" in sr:
-                    sr["placement"] = _scale_pl(sr["placement"])
+                sr["placement"] = _scale_pl_full(sr.get("placement"))
                 return {"shell_rewrite": sr}
             if "group" in node:
                 g = dict(node["group"])
@@ -8124,14 +8180,8 @@ class _BlendRewriteResult(_Shape):
 
     def _placed(self, frame):
         br = dict(self._node_data["blend_rewrite"])
-        pl = {
-            "x": float(frame.o[0]),
-            "y": float(frame.o[1]),
-            "z": float(frame.o[2]),
-            "rz": 0.0,
-            "rotation": [list(frame.x_dir), list(frame.y_dir), list(frame.z_dir)],
-        }
-        br["placement"] = pl
+        prior = br.get("placement") or {}
+        br["placement"] = _compose_placement_dict(prior, frame)
         out = _BlendRewriteResult({"blend_rewrite": br})
         out.label = self.label
         out.color = self.color
@@ -8139,8 +8189,17 @@ class _BlendRewriteResult(_Shape):
 
     def _mirrored(self, axis):
         br = dict(self._node_data["blend_rewrite"])
-        br["placement"] = {"x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0, "mirror": axis}
-        return _BlendRewriteResult({"blend_rewrite": br})
+        prior = dict(br.get("placement") or {"x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0})
+        k = "xyz".index(axis)
+        prior["xyz"[k]] = -float(prior.get("xyz"[k], 0.0))
+        prior["mirror"] = None if prior.get("mirror") == axis else axis
+        if prior["mirror"] is None:
+            prior.pop("mirror", None)
+        br["placement"] = prior
+        out = _BlendRewriteResult({"blend_rewrite": br})
+        out.label = self.label
+        out.color = self.color
+        return out
 
     def __repr__(self):
         br = self._node_data["blend_rewrite"]
@@ -8200,17 +8259,8 @@ class _ShellRewriteResult(_Shape):
 
     def _placed(self, frame):
         sr = dict(self._node_data["shell_rewrite"])
-        sr["placement"] = {
-            "x": float(frame.o[0]),
-            "y": float(frame.o[1]),
-            "z": float(frame.o[2]),
-            "rz": 0.0,
-            "rotation": {
-                "x_dir": list(frame.x_dir),
-                "y_dir": list(frame.y_dir),
-                "z_dir": list(frame.z_dir),
-            },
-        }
+        prior = sr.get("placement") or {}
+        sr["placement"] = _compose_placement_dict(prior, frame)
         out = _ShellRewriteResult({"shell_rewrite": sr})
         out.label = self.label
         out.color = self.color
@@ -10748,9 +10798,9 @@ class RigidJoint:
     def __init__(self, label, to_part=None, joint_location=None):
         self.label = label
         self.parent = to_part
-        self.relative_location = (
-            joint_location if isinstance(joint_location, _Frame) else Location()
-        )
+        loc = joint_location if isinstance(joint_location, _Frame) else Location()
+        d = getattr(to_part, "_joint_delta", None) if to_part is not None else None
+        self.relative_location = d._inverse()._compose_after(loc) if d is not None else loc
         if to_part is not None:
             to_part.joints[label] = self
 
@@ -10778,15 +10828,28 @@ class RevoluteJoint(RigidJoint):
         angular_range=None,
         joint_location=None,
     ):
+        d = getattr(to_part, "_joint_delta", None) if to_part is not None else None
         if axis is not None:
             if isinstance(axis, Axis):
-                loc = axis.location
+                ax_world = axis
             elif isinstance(axis, _Frame):
-                loc = axis
+                ax_world = Axis(axis.o, axis.z_dir)
             else:
-                loc = _frame_for_axis(axis[0], axis[1])
+                ax_world = Axis(axis[0], axis[1])
+            if d is not None:
+                inv = d._inverse()
+                rel_ax = Axis(
+                    inv._map_point(ax_world.position.to_tuple()),
+                    inv._map_dir(ax_world.direction.to_tuple()),
+                )
+            else:
+                rel_ax = ax_world
+            self.relative_axis = rel_ax
+            loc = d._compose_after(rel_ax.location) if d is not None else rel_ax.location
         else:
             loc = joint_location if isinstance(joint_location, _Frame) else Location()
+            rel_loc = d._inverse()._compose_after(loc) if d is not None else loc
+            self.relative_axis = Axis(rel_loc.o, rel_loc.z_dir)
         self.axis = axis
         self.angular_range = angular_range
         super().__init__(label, to_part=to_part, joint_location=loc)
@@ -10798,6 +10861,57 @@ class RevoluteJoint(RigidJoint):
                 (0.0, 0.0, 0.0), *_rotz_columns(math.radians(_num(angle)))
             )
             target = target._compose_after(rot)
+        delta = target._compose_after(other.location._inverse())
+        _move_shape_in_place(other.parent, delta)
+
+
+class LinearJoint(RigidJoint):
+    """build123d ``LinearJoint(label, to_part, axis=..., linear_range=...)``."""
+
+    def __init__(
+        self,
+        label,
+        to_part=None,
+        axis=None,
+        linear_range=None,
+        joint_location=None,
+    ):
+        d = getattr(to_part, "_joint_delta", None) if to_part is not None else None
+        if axis is not None:
+            if isinstance(axis, Axis):
+                ax_world = axis
+            elif isinstance(axis, _Frame):
+                ax_world = Axis(axis.o, axis.z_dir)
+            else:
+                ax_world = Axis(axis[0], axis[1])
+            if d is not None:
+                inv = d._inverse()
+                rel_ax = Axis(
+                    inv._map_point(ax_world.position.to_tuple()),
+                    inv._map_dir(ax_world.direction.to_tuple()),
+                )
+            else:
+                rel_ax = ax_world
+            self.relative_axis = rel_ax
+            loc = d._compose_after(rel_ax.location) if d is not None else rel_ax.location
+        else:
+            loc = joint_location if isinstance(joint_location, _Frame) else Location()
+            rel_loc = d._inverse()._compose_after(loc) if d is not None else loc
+            self.relative_axis = Axis(rel_loc.o, rel_loc.z_dir)
+        self.axis = axis
+        self.linear_range = linear_range
+        super().__init__(label, to_part=to_part, joint_location=loc)
+
+    def connect_to(self, other, position=None, **kwargs):
+        target = self.location
+        if position is not None and _num(position) != 0.0:
+            shift = _Frame(
+                (0.0, 0.0, float(_num(position))),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            )
+            target = target._compose_after(shift)
         delta = target._compose_after(other.location._inverse())
         _move_shape_in_place(other.parent, delta)
 
@@ -10904,6 +11018,7 @@ _TRUCK_NAMES.extend([
     "add",
     "RigidJoint",
     "RevoluteJoint",
+    "LinearJoint",
 ])
 
 

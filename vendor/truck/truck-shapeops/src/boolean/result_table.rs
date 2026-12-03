@@ -1031,7 +1031,29 @@ impl ResultTable {
     /// rational nets and planar frames so a rewritten solid can re-enter a
     /// subsequent Boolean operation as an operand (Step 3 P0e).
     pub fn to_leaf_solid(&self) -> Option<LeafSolid> {
-        let pts: Vec<[f64; 3]> = self.vertices.iter().map(|v| v.point).collect();
+        let mut pts: Vec<[f64; 3]> = self.vertices.iter().map(|v| v.point).collect();
+        let mut twin_face: HashMap<(usize, usize), usize> = HashMap::new();
+        for (fi, face) in self.faces.iter().enumerate() {
+            let n = face.outer.len();
+            for k in 0..n {
+                twin_face.insert((face.outer[k], face.outer[(k + 1) % n]), fi);
+            }
+            for h in &face.holes {
+                let m = h.len();
+                for k in 0..m {
+                    twin_face.insert((h[k], h[(k + 1) % m]), fi);
+                }
+            }
+        }
+        let mut seg_circle_edge: HashMap<(usize, usize), usize> = HashMap::new();
+        for (ei, edge) in self.edges.iter().enumerate() {
+            if matches!(edge.carrier, EdgeCarrier::Circle { .. }) {
+                for w in edge.chain.windows(2) {
+                    seg_circle_edge.insert((w[0], w[1]), ei);
+                    seg_circle_edge.insert((w[1], w[0]), ei);
+                }
+            }
+        }
         let mut face_inputs: Vec<LeafFaceInput> = Vec::with_capacity(self.faces.len());
         for (fi, face) in self.faces.iter().enumerate() {
             // R3 `float_cover` expects simply-connected planar faces (`holes: []`).
@@ -1059,6 +1081,30 @@ impl ResultTable {
                         }
                         continue;
                     }
+                }
+            }
+            if face.holes.is_empty() && matches!(face.carrier, FaceCarrier::Plane { .. }) {
+                if emit_planar_disk_ogrid(
+                    &mut pts,
+                    &face.outer,
+                    &face.carrier,
+                    &self.edges,
+                    &seg_circle_edge,
+                    &twin_face,
+                    &mut face_inputs,
+                ) {
+                    continue;
+                }
+                if emit_planar_open_arc_wings(
+                    &mut pts,
+                    &face.outer,
+                    &face.carrier,
+                    &self.edges,
+                    &seg_circle_edge,
+                    &twin_face,
+                    &mut face_inputs,
+                ) {
+                    continue;
                 }
             }
             let (carriers, hole_carriers, net, outer_uv, hole_uvs, span_uv_domain) =
@@ -1799,6 +1845,681 @@ fn planar_polygon_net_with_holes(
         loop_uv
     };
     Some((net, outer_uv, hole_uvs))
+}
+
+/// Emits an exact rational quadratic O-grid (`m` outer circular wings + 1 inner
+/// polygon) for a hole-free circular planar disk cap so its circular rim edges
+/// agree with adjacent cylinder/cone/torus patches to machine precision (zero
+/// chord sagitta on coplanar Boolean re-entry).
+fn emit_planar_disk_ogrid(
+    pts: &mut Vec<[f64; 3]>,
+    outer: &[usize],
+    carrier: &FaceCarrier,
+    edges: &[ResultEdge],
+    seg_circle_edge: &HashMap<(usize, usize), usize>,
+    twin_face: &HashMap<(usize, usize), usize>,
+    face_inputs: &mut Vec<LeafFaceInput>,
+) -> bool {
+    let FaceCarrier::Plane { origin, normal, .. } = *carrier else {
+        return false;
+    };
+    let n = outer.len();
+    if n < 4 {
+        return false;
+    }
+    let Some(&ei) = seg_circle_edge.get(&(outer[0], outer[1])) else {
+        return false;
+    };
+    let EdgeCarrier::Circle {
+        center,
+        radius,
+        periodic: true,
+        ..
+    } = edges[ei].carrier
+    else {
+        return false;
+    };
+    if !(radius > 1.0e-6) {
+        return false;
+    }
+    for k in 0..n {
+        if seg_circle_edge.get(&(outer[k], outer[(k + 1) % n])) != Some(&ei) {
+            return false;
+        }
+    }
+    let c_plane = sub(center, scale(normal, dot(sub(center, origin), normal)));
+    let r_tol = 1.0e-4 * radius.max(1.0);
+    let mut ring: Vec<usize> = outer.to_vec();
+    let mut rad_hats: Vec<[f64; 3]> = Vec::with_capacity(n);
+    let mut opps: Vec<Option<usize>> = Vec::with_capacity(n);
+    for k in 0..n {
+        let Some(&p) = pts.get(ring[k]) else {
+            return false;
+        };
+        let rel = sub(p, c_plane);
+        let rad = sub(rel, scale(normal, dot(rel, normal)));
+        let r = norm(rad);
+        if (r - radius).abs() > r_tol {
+            return false;
+        }
+        let Some(rh) = normalize(rad) else {
+            return false;
+        };
+        rad_hats.push(rh);
+        opps.push(twin_face.get(&(ring[(k + 1) % n], ring[k])).copied());
+    }
+    if dot(cross(rad_hats[0], rad_hats[1]), normal) <= 0.0 {
+        return false;
+    }
+
+    if let Some(first_seam) = (0..n).find(|&k| opps[k] != opps[(k + n - 1) % n]) {
+        ring.rotate_left(first_seam);
+        rad_hats.rotate_left(first_seam);
+        opps.rotate_left(first_seam);
+    }
+
+    let mut seam_bounds: Vec<usize> = vec![0];
+    for k in 1..n {
+        if opps[k] != opps[k - 1] {
+            seam_bounds.push(k);
+        }
+    }
+    seam_bounds.push(n);
+
+    let sweep_ccw = |i_a: usize, i_b: usize| -> f64 {
+        let mut total = 0.0;
+        for k in i_a..i_b {
+            let r0 = rad_hats[k % n];
+            let r1 = rad_hats[(k + 1) % n];
+            let c = dot(r0, r1).clamp(-1.0, 1.0);
+            let s = dot(cross(r0, r1), normal);
+            let mut a = s.atan2(c);
+            if a <= 0.0 {
+                a += std::f64::consts::TAU;
+            }
+            total += a;
+        }
+        total
+    };
+
+    let mut chunk_bounds: Vec<usize> = vec![0];
+    for w in seam_bounds.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let turn = sweep_ccw(a, b);
+        let parts = ((turn / (std::f64::consts::FRAC_PI_2 + 0.02)).ceil() as usize).max(1);
+        let span = b - a;
+        for p in 1..=parts {
+            let idx = a + (p * span) / parts;
+            if idx > *chunk_bounds.last().unwrap_or(&0) {
+                chunk_bounds.push(idx);
+            }
+        }
+    }
+    if chunk_bounds.len() < 4 {
+        chunk_bounds = (0..=4).map(|c| (c * n) / 4).collect();
+    }
+    let m = chunk_bounds.len() - 1;
+    if m < 3 {
+        return false;
+    }
+
+    let base_pt_len = pts.len();
+    let mut inner_pts: Vec<[f64; 3]> = Vec::with_capacity(m);
+    let mut inner_ids: Vec<usize> = Vec::with_capacity(m);
+    for c in 0..m {
+        let rh = rad_hats[chunk_bounds[c] % n];
+        inner_ids.push(base_pt_len + c);
+        inner_pts.push(add(c_plane, scale(rh, 0.5 * radius)));
+    }
+
+    let knots_u = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let knots_v = vec![0.0, 0.0, 1.0, 1.0];
+    let mut staged: Vec<LeafFaceInput> = Vec::with_capacity(m + 1);
+    for c in 0..m {
+        let i_start = chunk_bounds[c];
+        let i_end = chunk_bounds[c + 1];
+        if i_end <= i_start {
+            return false;
+        }
+        let turn = sweep_ccw(i_start, i_end);
+        if !(turn > 1.0e-6 && turn < std::f64::consts::PI - 1.0e-3) {
+            return false;
+        }
+        let wu = (0.5 * turn).cos();
+        let r_a = rad_hats[i_start % n];
+        let r_b = rad_hats[i_end % n];
+        let Some(r_mid) = normalize(add(r_a, r_b)) else {
+            return false;
+        };
+        let p0_0 = pts[ring[i_start % n]];
+        let p0_1 = add(c_plane, scale(r_mid, radius / wu));
+        let p0_2 = pts[ring[i_end % n]];
+        let q0 = inner_pts[c];
+        let q2 = inner_pts[(c + 1) % m];
+        let q1 = scale(add(q0, q2), 0.5);
+
+        let segs = i_end - i_start;
+        let mut loop_ = Vec::with_capacity(segs + 3);
+        let mut carriers = Vec::with_capacity(segs + 3);
+        let mut loop_uv = Vec::with_capacity(segs + 3);
+        for k in i_start..=i_end {
+            loop_.push(ring[k % n]);
+            if k < i_end {
+                carriers.push(CarrierClass::Circle);
+            } else {
+                carriers.push(CarrierClass::Line);
+            }
+            let u = if k == i_start {
+                0.0
+            } else if k == i_end {
+                1.0
+            } else {
+                let r_k = rad_hats[k % n];
+                let ck = dot(r_a, r_k).clamp(-1.0, 1.0);
+                let sk = dot(cross(r_a, r_k), normal);
+                let alpha = sk.atan2(ck).clamp(0.0, turn);
+                super::blend_rewrite::rational_quad_arc_param(alpha, turn)
+            };
+            loop_uv.push([u, 0.0]);
+        }
+        loop_.push(inner_ids[(c + 1) % m]);
+        carriers.push(CarrierClass::Line);
+        loop_uv.push([1.0, 1.0]);
+        loop_.push(inner_ids[c]);
+        carriers.push(CarrierClass::Line);
+        loop_uv.push([0.0, 1.0]);
+
+        let Some(net) = RationalNet::from_parts(
+            2,
+            1,
+            knots_u.clone(),
+            knots_v.clone(),
+            vec![p0_0, p0_1, p0_2, q0, q1, q2],
+            vec![1.0, wu, 1.0, 1.0, wu, 1.0],
+            loop_uv,
+        ) else {
+            return false;
+        };
+        staged.push(LeafFaceInput {
+            loop_,
+            carriers,
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net: Some(net),
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        });
+    }
+
+    pts.extend_from_slice(&inner_pts);
+    let (carriers, hole_carriers, net, outer_uv, hole_uvs, span_uv_domain) =
+        face_input_carriers_and_net(pts, &inner_ids, &[], carrier);
+    staged.push(LeafFaceInput {
+        loop_: inner_ids,
+        carriers,
+        holes: Vec::new(),
+        hole_carriers,
+        net,
+        outer_uv,
+        hole_uvs,
+        carrier_id: None,
+        span_uv_domain,
+    });
+    face_inputs.extend(staged);
+    true
+}
+
+/// Emits exact rational quadratic planar wings along open circular arc runs
+/// (e.g. filleted box caps) and keeps the remaining straight-edged interior as
+/// a planar polygon, eliminating chord sagitta on coplanar Boolean re-entry.
+fn emit_planar_open_arc_wings(
+    pts: &mut Vec<[f64; 3]>,
+    outer: &[usize],
+    carrier: &FaceCarrier,
+    edges: &[ResultEdge],
+    seg_circle_edge: &HashMap<(usize, usize), usize>,
+    twin_face: &HashMap<(usize, usize), usize>,
+    face_inputs: &mut Vec<LeafFaceInput>,
+) -> bool {
+    let FaceCarrier::Plane {
+        origin,
+        normal,
+        u_axis,
+        v_axis,
+    } = *carrier
+    else {
+        return false;
+    };
+    let n = outer.len();
+    if n < 4 {
+        return false;
+    }
+    let mut ring: Vec<usize> = outer.to_vec();
+    let mut seg_ei: Vec<Option<usize>> = (0..n)
+        .map(|k| seg_circle_edge.get(&(ring[k], ring[(k + 1) % n])).copied())
+        .collect();
+    if seg_ei.iter().all(Option::is_none) {
+        return false;
+    }
+    let Some(rot) = (0..n).find(|&k| seg_ei[k] != seg_ei[(k + n - 1) % n]) else {
+        return false;
+    };
+    ring.rotate_left(rot);
+    seg_ei.rotate_left(rot);
+
+    let to_2d = |p: [f64; 3]| -> [f64; 2] {
+        let rel = sub(p, origin);
+        [dot(rel, u_axis), dot(rel, v_axis)]
+    };
+    let poly_2d: Vec<[f64; 2]> = ring
+        .iter()
+        .filter_map(|&vi| pts.get(vi).copied().map(to_2d))
+        .collect();
+    if poly_2d.len() != n {
+        return false;
+    }
+
+    // Collect maximal contiguous circular runs `(a, b, ei)` with `b - a >= 2`.
+    // Each run is built as a single connected open O-grid ribbon sharing
+    // interior seam vertices across its `<= 90 deg` chunks (zero duplicate
+    // vertices and zero zero-width slits on `inner_outer`).
+    let mut runs: Vec<(usize, usize, usize, [f64; 3], f64, bool, Vec<usize>)> = Vec::new();
+    let mut k = 0;
+    while k < n {
+        let Some(ei) = seg_ei[k] else {
+            k += 1;
+            continue;
+        };
+        let mut end = k + 1;
+        while end < n && seg_ei[end] == Some(ei) {
+            end += 1;
+        }
+        if end - k >= 2 {
+            if let EdgeCarrier::Circle { center, radius, .. } = edges[ei].carrier {
+                if radius > 1.0e-6 {
+                    let c_plane = sub(center, scale(normal, dot(sub(center, origin), normal)));
+                    let r_tol = 1.0e-4 * radius.max(1.0);
+                    let mut hats = Vec::with_capacity(end - k + 1);
+                    let mut ok = true;
+                    for idx in k..=end {
+                        let p = pts[ring[idx % n]];
+                        let rel = sub(p, c_plane);
+                        let rad = sub(rel, scale(normal, dot(rel, normal)));
+                        if (norm(rad) - radius).abs() > r_tol {
+                            ok = false;
+                            break;
+                        }
+                        if let Some(rh) = normalize(rad) {
+                            hats.push(rh);
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok && hats.len() >= 3 {
+                        let arc_ccw = dot(cross(hats[0], hats[1]), normal) > 0.0;
+                        let turn_axis = if arc_ccw { normal } else { neg(normal) };
+                        let mut seam_stops = vec![k];
+                        for idx in (k + 1)..end {
+                            let prev_opp = twin_face
+                                .get(&(ring[idx % n], ring[(idx - 1) % n]))
+                                .copied();
+                            let curr_opp = twin_face
+                                .get(&(ring[(idx + 1) % n], ring[idx % n]))
+                                .copied();
+                            if curr_opp != prev_opp {
+                                seam_stops.push(idx);
+                            }
+                        }
+                        seam_stops.push(end);
+                        let mut stations = vec![k];
+                        for sw in seam_stops.windows(2) {
+                            let (sa, sb) = (sw[0], sw[1]);
+                            let mut sub_turn = 0.0;
+                            for idx in sa..sb {
+                                let w0 = hats[idx - k];
+                                let w1 = hats[idx + 1 - k];
+                                let c = dot(w0, w1).clamp(-1.0, 1.0);
+                                let s = dot(cross(w0, w1), turn_axis);
+                                let mut a = s.atan2(c);
+                                if a <= 0.0 {
+                                    a += std::f64::consts::TAU;
+                                }
+                                sub_turn += a;
+                            }
+                            let parts = ((sub_turn / (std::f64::consts::FRAC_PI_2 + 0.02)).ceil()
+                                as usize)
+                                .max(1);
+                            let sub_span = sb - sa;
+                            for p in 1..=parts {
+                                let idx = sa + (p * sub_span) / parts;
+                                if idx > *stations.last().unwrap_or(&k) {
+                                    stations.push(idx);
+                                }
+                            }
+                        }
+                        if stations.len() >= 2 && *stations.last().unwrap_or(&0) == end {
+                            runs.push((k, end, ei, c_plane, radius, arc_ccw, stations));
+                        }
+                    }
+                }
+            }
+        }
+        k = end;
+    }
+    if runs.is_empty() {
+        return false;
+    }
+
+    let point_in_poly = |p: [f64; 2]| -> bool {
+        let mut inside = false;
+        let mut j = n - 1;
+        for i in 0..n {
+            let a = poly_2d[i];
+            let b = poly_2d[j];
+            if ((a[1] > p[1]) != (b[1] > p[1]))
+                && (p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0])
+            {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    };
+    let seg_dist_sq = |p: [f64; 2], a: [f64; 2], b: [f64; 2]| -> f64 {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 0.0 {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let qx = a[0] + t * dx - p[0];
+        let qy = a[1] + t * dy - p[1];
+        qx * qx + qy * qy
+    };
+    let orient2 = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> f64 {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let segs_intersect = |a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]| -> bool {
+        let o1 = orient2(a, b, c);
+        let o2 = orient2(a, b, d);
+        let o3 = orient2(c, d, a);
+        let o4 = orient2(c, d, b);
+        (o1 * o2 < 0.0) && (o3 * o4 < 0.0)
+    };
+
+    let knots_u = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let knots_v = vec![0.0, 0.0, 1.0, 1.0];
+    // Each accepted ribbon replaces `ring[run_start..=run_end]` in `inner_outer`
+    // by `[ring[run_start], q_ids[0], ..., q_ids[p], ring[run_end]]`.
+    let mut accepted_ribbons: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+    let mut accepted_wings: Vec<LeafFaceInput> = Vec::new();
+    let mut added_pts: Vec<[f64; 3]> = Vec::new();
+    let mut added_pts_2d: Vec<[f64; 2]> = Vec::new();
+    let mut added_segs_2d: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    let base_pt_len = pts.len();
+
+    for (run_start, run_end, _ei, c_plane, radius, arc_ccw, stations) in runs {
+        let turn_axis = if arc_ccw { normal } else { neg(normal) };
+        let rad_sign = if arc_ccw { -1.0 } else { 1.0 };
+        let mut st_hats: Vec<[f64; 3]> = Vec::with_capacity(stations.len());
+        for &st in &stations {
+            let Some(rh) = normalize(sub(pts[ring[st % n]], c_plane)) else {
+                st_hats.clear();
+                break;
+            };
+            st_hats.push(rh);
+        }
+        if st_hats.len() != stations.len() {
+            continue;
+        }
+        let mut chunk_turns: Vec<f64> = Vec::with_capacity(stations.len() - 1);
+        let mut turns_ok = true;
+        for w in st_hats.windows(2) {
+            let c_ab = dot(w[0], w[1]).clamp(-1.0, 1.0);
+            let s_ab = dot(cross(w[0], w[1]), turn_axis);
+            let mut turn = s_ab.atan2(c_ab);
+            if turn <= 0.0 {
+                turn += std::f64::consts::TAU;
+            }
+            if !(turn > 1.0e-6 && turn < std::f64::consts::PI - 1.0e-3) {
+                turns_ok = false;
+                break;
+            }
+            chunk_turns.push(turn);
+        }
+        if !turns_ok {
+            continue;
+        }
+
+        let mut chosen_q: Option<Vec<[f64; 3]>> = None;
+        for frac in [0.25_f64, 0.12, 0.05] {
+            let r_in = radius + rad_sign * frac * radius;
+            if r_in <= 1.0e-5 {
+                continue;
+            }
+            let q_pts: Vec<[f64; 3]> = st_hats
+                .iter()
+                .map(|&rh| add(c_plane, scale(rh, r_in)))
+                .collect();
+            let q_2d: Vec<[f64; 2]> = q_pts.iter().copied().map(to_2d).collect();
+            let mut valid = q_2d.iter().all(|&q| point_in_poly(q));
+            if valid {
+                for w in q_2d.windows(2) {
+                    let mid = [0.5 * (w[0][0] + w[1][0]), 0.5 * (w[0][1] + w[1][1])];
+                    if !point_in_poly(mid) {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if !valid {
+                continue;
+            }
+            let min_clear_sq = (1.0e-4 * radius).powi(2);
+            for &q in &q_2d {
+                if added_pts_2d.iter().any(|&prev| {
+                    let dx = q[0] - prev[0];
+                    let dy = q[1] - prev[1];
+                    dx * dx + dy * dy <= min_clear_sq
+                }) {
+                    valid = false;
+                    break;
+                }
+            }
+            if !valid {
+                continue;
+            }
+            let mut cand_segs: Vec<([f64; 2], [f64; 2])> = Vec::with_capacity(2 * stations.len());
+            for (j, &st) in stations.iter().enumerate() {
+                cand_segs.push((poly_2d[st % n], q_2d[j]));
+            }
+            for w in q_2d.windows(2) {
+                cand_segs.push((w[0], w[1]));
+            }
+            for edge_k in 0..n {
+                let ea = poly_2d[edge_k];
+                let eb = poly_2d[(edge_k + 1) % n];
+                let in_run = edge_k >= run_start && edge_k < run_end;
+                if !in_run && q_2d.iter().any(|&q| seg_dist_sq(q, ea, eb) <= min_clear_sq) {
+                    valid = false;
+                    break;
+                }
+                for &(sa, sb) in &cand_segs {
+                    if segs_intersect(sa, sb, ea, eb) {
+                        valid = false;
+                        break;
+                    }
+                }
+                if !valid {
+                    break;
+                }
+            }
+            if valid {
+                for &(pa, pb) in &added_segs_2d {
+                    for &(sa, sb) in &cand_segs {
+                        if segs_intersect(sa, sb, pa, pb) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    if !valid {
+                        break;
+                    }
+                }
+            }
+            if valid {
+                chosen_q = Some(q_pts);
+                break;
+            }
+        }
+        let Some(q_pts) = chosen_q else {
+            continue;
+        };
+
+        let saved_pt_len = added_pts.len();
+        let mut q_ids: Vec<usize> = Vec::with_capacity(q_pts.len());
+        for &qp in &q_pts {
+            q_ids.push(base_pt_len + added_pts.len());
+            added_pts.push(qp);
+        }
+
+        let mut ribbon_wings: Vec<LeafFaceInput> = Vec::with_capacity(stations.len() - 1);
+        let mut ribbon_ok = true;
+        for c in 0..(stations.len() - 1) {
+            let s0 = stations[c];
+            let s1 = stations[c + 1];
+            let r_a = st_hats[c];
+            let r_b = st_hats[c + 1];
+            let turn = chunk_turns[c];
+            let wu = (0.5 * turn).cos();
+            let Some(r_mid) = normalize(add(r_a, r_b)) else {
+                ribbon_ok = false;
+                break;
+            };
+            let p0 = pts[ring[s0 % n]];
+            let p1 = pts[ring[s1 % n]];
+            let p0_1 = add(c_plane, scale(r_mid, radius / wu));
+            let q0 = q_pts[c];
+            let q1 = q_pts[c + 1];
+            let q_mid = scale(add(q0, q1), 0.5);
+            let segs = s1 - s0;
+            let mut loop_ = Vec::with_capacity(segs + 3);
+            let mut carriers = Vec::with_capacity(segs + 3);
+            let mut loop_uv = Vec::with_capacity(segs + 3);
+            for idx in s0..=s1 {
+                loop_.push(ring[idx % n]);
+                if idx < s1 {
+                    carriers.push(CarrierClass::Circle);
+                } else {
+                    carriers.push(CarrierClass::Line);
+                }
+                let u = if idx == s0 {
+                    0.0
+                } else if idx == s1 {
+                    1.0
+                } else {
+                    let Some(r_k) = normalize(sub(pts[ring[idx % n]], c_plane)) else {
+                        break;
+                    };
+                    let ck = dot(r_a, r_k).clamp(-1.0, 1.0);
+                    let sk = dot(cross(r_a, r_k), turn_axis);
+                    let alpha = sk.atan2(ck).clamp(0.0, turn);
+                    super::blend_rewrite::rational_quad_arc_param(alpha, turn)
+                };
+                loop_uv.push([u, 0.0]);
+            }
+            if loop_uv.len() != segs + 1 {
+                ribbon_ok = false;
+                break;
+            }
+            loop_.push(q_ids[c + 1]);
+            carriers.push(CarrierClass::Line);
+            loop_uv.push([1.0, 1.0]);
+            loop_.push(q_ids[c]);
+            carriers.push(CarrierClass::Line);
+            loop_uv.push([0.0, 1.0]);
+
+            let Some(net) = RationalNet::from_parts(
+                2,
+                1,
+                knots_u.clone(),
+                knots_v.clone(),
+                vec![p0, p0_1, p1, q0, q_mid, q1],
+                vec![1.0, wu, 1.0, 1.0, wu, 1.0],
+                loop_uv,
+            ) else {
+                ribbon_ok = false;
+                break;
+            };
+            ribbon_wings.push(LeafFaceInput {
+                loop_,
+                carriers,
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net: Some(net),
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            });
+        }
+        if !ribbon_ok {
+            added_pts.truncate(saved_pt_len);
+            continue;
+        }
+
+        let q_2d: Vec<[f64; 2]> = q_pts.iter().copied().map(to_2d).collect();
+        for (j, &st) in stations.iter().enumerate() {
+            added_segs_2d.push((poly_2d[st % n], q_2d[j]));
+        }
+        for w in q_2d.windows(2) {
+            added_segs_2d.push((w[0], w[1]));
+        }
+        added_pts_2d.extend(q_2d);
+        accepted_wings.extend(ribbon_wings);
+        accepted_ribbons.push((run_start, run_end, q_ids));
+    }
+
+    if accepted_ribbons.is_empty() {
+        return false;
+    }
+
+    pts.extend_from_slice(&added_pts);
+    let mut inner_outer: Vec<usize> = Vec::with_capacity(n + added_pts.len());
+    let mut r_idx = 0;
+    let mut idx = 0;
+    while idx < n {
+        if r_idx < accepted_ribbons.len() && accepted_ribbons[r_idx].0 == idx {
+            let (run_start, run_end, q_ids) = &accepted_ribbons[r_idx];
+            inner_outer.push(ring[*run_start % n]);
+            inner_outer.extend_from_slice(q_ids);
+            idx = *run_end;
+            r_idx += 1;
+        } else {
+            inner_outer.push(ring[idx]);
+            idx += 1;
+        }
+    }
+    face_inputs.extend(accepted_wings);
+    let (carriers, hole_carriers, net, outer_uv, hole_uvs, span_uv_domain) =
+        face_input_carriers_and_net(pts, &inner_outer, &[], carrier);
+    face_inputs.push(LeafFaceInput {
+        loop_: inner_outer,
+        carriers,
+        holes: Vec::new(),
+        hole_carriers,
+        net,
+        outer_uv,
+        hole_uvs,
+        carrier_id: None,
+        span_uv_domain,
+    });
+    true
 }
 
 /// Classifies the exact surface carrier of an assembled face from its vertices

@@ -1694,12 +1694,13 @@ fn clip_contact_ruling(face: &FaceData, uv: [[f64; 2]; 2], range: &mut [f64; 2])
             return None;
         }
         let [start, end] = uv.map(side);
-        if start < 0.0 && end < 0.0 {
+        let eps = 64.0 * f64::EPSILON;
+        if start < -eps && end < -eps {
             return None;
         }
-        if start < 0.0 {
+        if start < -eps {
             range[0] = range[0].max(start / (start - end));
-        } else if end < 0.0 {
+        } else if end < -eps {
             range[1] = range[1].min(start / (start - end));
         }
     }
@@ -1716,7 +1717,7 @@ fn clip_contact_ruling(face: &FaceData, uv: [[f64; 2]; 2], range: &mut [f64; 2])
 fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSample> {
     let flat = plane.surface.as_ref()?;
     let patch = curved.surface.as_ref()?;
-    if !flat.is_affine_planar()
+    if !flat.is_planar()
         || patch.is_planar()
         || !patch.is_single_span_fast()
         || !patch.domain().is_unit()
@@ -1852,11 +1853,40 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
         .map(|t| (true, t))
         .or_else(|| common_root(false).map(|t| (false, t)))?;
     let ruling_uv = |v: f64| if quadratic_u { [t, v] } else { [v, t] };
+    let project = plane.project();
+    let project_exact = |pt: Point3| -> Option<[f64; 2]> {
+        let mut uv = project(pt)?;
+        if !flat.is_planar_fast() {
+            // Refine `search_nearest_parameter` (which stops at 1e-6) to
+            // machine precision on curved-parameter planar faces (e.g. O-grid
+            // disk cap petals).
+            for _ in 0..6 {
+                let (s, du, dv) = flat.eval_ders1(uv[0], uv[1]);
+                let r = pt - s;
+                let a00 = du.dot(du);
+                let a01 = du.dot(dv);
+                let a11 = dv.dot(dv);
+                let det = a00 * a11 - a01 * a01;
+                if det.abs() <= 1.0e-30 {
+                    break;
+                }
+                let b0 = r.dot(du);
+                let b1 = r.dot(dv);
+                let step_u = (a11 * b0 - a01 * b1) / det;
+                let step_v = (a00 * b1 - a01 * b0) / det;
+                uv[0] += step_u;
+                uv[1] += step_v;
+                if step_u.abs().max(step_v.abs()) <= 1.0e-14 {
+                    break;
+                }
+            }
+        }
+        Some(uv)
+    };
     let interval = (|| {
         let patch_uv = [0.0, 1.0].map(ruling_uv);
         let mut range = [0.0, 1.0];
         clip_contact_ruling(curved, patch_uv, &mut range)?;
-        let project = plane.project();
         // Two control lines of equal weights make the contact affine in both
         // charts, with one common line parameter: clip it in the plane chart.
         let affine = match (quadratic_u, rows, cols) {
@@ -1867,41 +1897,90 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
                 .all(|(a, b)| a.w == b.w),
             _ => false,
         };
-        if affine {
+        if flat.is_affine_planar() && affine {
             let plane_uv = [
-                project(surface_point(patch, patch_uv[0])?)?,
-                project(surface_point(patch, patch_uv[1])?)?,
+                project_exact(surface_point(patch, patch_uv[0])?)?,
+                project_exact(surface_point(patch, patch_uv[1])?)?,
             ];
             clip_contact_ruling(plane, plane_uv, &mut range)?;
             return Some([plane_uv, patch_uv].map(|[a, b]| {
                 range.map(|v| [a[0] + v * (b[0] - a[0]), a[1] + v * (b[1] - a[1])])
             }));
         }
-        // A curved contact in the plane chart: its samples must all lie in
-        // the plane's trim.
+        // Non-affine planar face (e.g. an exact rational O-grid disk cap petal)
+        // or non-uniformly weighted ruling: clip the 1D ruling parameter `v`
+        // directly against the planar face's trimmed domain and bisect the
+        // entry/exit transitions.
         let inside = plane.inside();
-        const SAMPLES: usize = 32;
-        let mut plane_ends = [[0.0; 2]; 2];
-        for k in 0..=SAMPLES {
-            let v = range[0] + (range[1] - range[0]) * k as f64 / SAMPLES as f64;
-            let uv = project(surface_point(patch, ruling_uv(v))?)?;
+        let in_plane = |v: f64| -> Option<[f64; 2]> {
+            let pt = surface_point(patch, ruling_uv(v))?;
+            let uv = project_exact(pt)?;
             if !inside(uv) {
                 return None;
             }
-            if k == 0 {
-                plane_ends[0] = uv;
-            } else if k == SAMPLES {
-                plane_ends[1] = uv;
+            let flat_pt = surface_point(flat, uv)?;
+            (distance(pt, flat_pt) <= distance_band).then_some(uv)
+        };
+        const SAMPLES: usize = 64;
+        let sample_v = |k: usize| range[0] + (range[1] - range[0]) * k as f64 / SAMPLES as f64;
+        let mut first_in: Option<usize> = None;
+        let mut last_in: Option<usize> = None;
+        let mut saw_gap = false;
+        for k in 0..=SAMPLES {
+            if in_plane(sample_v(k)).is_some() {
+                if first_in.is_none() {
+                    first_in = Some(k);
+                } else if saw_gap {
+                    return None;
+                }
+                last_in = Some(k);
+            } else if first_in.is_some() {
+                saw_gap = true;
             }
         }
-        Some([plane_ends, range.map(ruling_uv)])
+        let (k0, k1) = (first_in?, last_in?);
+        let mut v_lo = sample_v(k0);
+        if k0 > 0 {
+            let mut out_v = sample_v(k0 - 1);
+            let mut in_v = v_lo;
+            for _ in 0..44 {
+                let mid = 0.5 * (out_v + in_v);
+                if in_plane(mid).is_some() {
+                    in_v = mid;
+                } else {
+                    out_v = mid;
+                }
+            }
+            v_lo = in_v;
+        }
+        let mut v_hi = sample_v(k1);
+        if k1 < SAMPLES {
+            let mut in_v = v_hi;
+            let mut out_v = sample_v(k1 + 1);
+            for _ in 0..44 {
+                let mid = 0.5 * (in_v + out_v);
+                if in_plane(mid).is_some() {
+                    in_v = mid;
+                } else {
+                    out_v = mid;
+                }
+            }
+            v_hi = in_v;
+        }
+        if !(v_hi > v_lo) {
+            return None;
+        }
+        let uv_lo = in_plane(v_lo)?;
+        let uv_hi = in_plane(v_hi)?;
+        let _ = in_plane(0.5 * (v_lo + v_hi))?;
+        Some([[uv_lo, uv_hi], [ruling_uv(v_lo), ruling_uv(v_hi)]])
     })();
     let on_patch = interval.map_or_else(
         || ruling_uv(0.5),
         |[_, [a, b]]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
     );
     let (point, du, dv) = patch.eval_ders1(on_patch[0], on_patch[1]);
-    let on_plane = plane.project()(point)?;
+    let on_plane = project_exact(point)?;
     if !curved.inside()(on_patch) || !plane.inside()(on_plane) {
         return None;
     }
@@ -4104,11 +4183,11 @@ pub fn trace_operands(
                 continue;
             };
             // Rim starts are matched against a planar contact face only.
-            let planar = |key| data[&key].surface.as_ref().is_some_and(affine_planar);
+            let planar = |key| data[&key].surface.as_ref().is_some_and(surface_is_planar);
             if !planar(left) && !planar(right) {
                 continue;
             }
-            let (flat, ruled, uv) = if data[&left].surface.as_ref().is_some_and(affine_planar) {
+            let (flat, ruled, uv) = if data[&left].surface.as_ref().is_some_and(surface_is_planar) {
                 (left, right, ends[1])
             } else {
                 (right, left, ends[0])

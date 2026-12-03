@@ -456,7 +456,18 @@ pub(crate) fn placement_of_bool(
         Some(axis) => mirror_matrix(axis)?,
         None => identity3(),
     };
-    let linear = mul3(&mirror, &rotation);
+    let mut linear = mul3(&mirror, &rotation);
+    if let Some(scale) = placement.scale {
+        if scale.iter().any(|f| !f.is_finite() || *f == 0.0) {
+            return Err(not_built());
+        }
+        let diag = [
+            [scale[0], 0.0, 0.0],
+            [0.0, scale[1], 0.0],
+            [0.0, 0.0, scale[2]],
+        ];
+        linear = mul3(&linear, &diag);
+    }
     Ok(Placement::new(affine(
         linear,
         [placement.x, placement.y, placement.z],
