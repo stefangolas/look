@@ -873,6 +873,8 @@ mod tests {
                 mode,
                 a: Box::new(a),
                 b: Box::new(b),
+                label: None,
+                color: None,
             },
             placement: None,
         }

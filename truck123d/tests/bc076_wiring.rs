@@ -86,6 +86,8 @@ fn boolean(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
             mode,
             a: Box::new(a),
             b: Box::new(b),
+            label: None,
+            color: None,
         },
         placement: None,
     }
@@ -247,6 +249,8 @@ fn legacy_direct_entry_is_byte_identical() {
         mode: ModeValue::Subtract,
         a: Box::new(a),
         b: Box::new(b),
+        label: None,
+        color: None,
     };
     let first = bd_bridge::canonical_boolean_volume(&node).expect("the legacy entry measures");
     let second =

@@ -93,6 +93,8 @@ fn every_tree_node_variant_round_trips() {
             mode: ModeValue::Subtract,
             a: Box::new(p.clone()),
             b: Box::new(p.clone()),
+            label: None,
+            color: None,
         },
         placement: None,
     };

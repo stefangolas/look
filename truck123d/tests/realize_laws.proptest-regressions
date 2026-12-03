@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc fed9e145acc983c514cd63541feb1988fbd5f9a1d6c760e48acb1b923f90771e # shrinks to a = Part { part: PartSpec { solid: Box { length: 0.4, width: 0.4, height: 0.4 }, x: 0.0, y: 0.0, z: 0.0, rz: 0.0, rotation: None, mirror: None, label: None, color: None, scale: None } }, b = Part { part: PartSpec { solid: Box { length: 0.4, width: 0.4, height: 0.4 }, x: 0.0, y: 0.0, z: -2.9242525492917504, rz: 0.0, rotation: None, mirror: None, label: None, color: None, scale: None } }, p = [0.0, 0.0, 0.0]

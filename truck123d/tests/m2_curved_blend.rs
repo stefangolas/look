@@ -58,6 +58,8 @@ fn bool_node(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
             mode,
             a: Box::new(a),
             b: Box::new(b),
+            label: None,
+            color: None,
         },
         placement: None,
     }
@@ -367,6 +369,8 @@ fn filleted_tee_reenters_a_boolean() {
                 id: h.id.0,
             }],
             placement: None,
+            label: None,
+            color: None,
         },
     };
     let ends = bool_node(
@@ -690,6 +694,8 @@ fn symmetric_cuts_through_the_fillet_halve_its_volume() {
                 id: h.id.0,
             }],
             placement: None,
+            label: None,
+            color: None,
         },
     };
     for (label, x, y, w, l) in [
@@ -863,6 +869,8 @@ fn four_valent_apex_setback_corner_reenters_and_is_symmetric() {
                     })
                     .collect(),
                 placement: None,
+                label: None,
+                color: None,
             },
         };
         (node, out.exact_volume_and_area().0)
@@ -945,6 +953,8 @@ fn curved_chamfer_matches_pappus_and_reenters() {
                 id: h.id.0,
             }],
             placement: None,
+            label: None,
+            color: None,
         },
     };
     let slab = || box_node(20.0, 20.0, 2.0, 0.0, 0.0, 4.6);

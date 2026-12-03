@@ -41,6 +41,8 @@ fn cut_tree() -> TreeNode {
             mode: ModeValue::Subtract,
             a: Box::new(corpus_part("mono_skin.json")),
             b: Box::new(corpus_part("mono_cavity.json")),
+            label: None,
+            color: None,
         },
         placement: None,
     }

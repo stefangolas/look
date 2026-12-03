@@ -6,11 +6,11 @@
 - **Constructive CAD kernel (`truck123d` + `truck-shapeops`)** — flat N-ary CSG Booleans, lazy procedural `SurfaceDag` / `ImplicitArc` geometry, variable-radius rolling-ball fillets, guided RMF lofts, analytic & self-intersecting shelling, and declarative morphology (`morph_open` / `morph_close`), driven either from Rust or from Python via `build123d` syntax (`corpus/ttc/door.py`).
 
 <p>
-  <img src="docs/images/f1-atlas.png" width="420" alt="Formula 1 concept car — 28 subsystems (815 members) built by truck123d and rendered as a 2x2 GPU atlas by look">
-  <img src="docs/images/centrifugal-impeller-pbr-atlas.png" width="340" alt="12-blade centrifugal compressor impeller with 24 variable-radius root fillets built by truck123d in 33 ms and rendered by look">
+  <img src="docs/images/f1-iso-truecolor.png" width="460" alt="Formula 1 concept car — 28 subsystems (815 members) built by truck123d in true color and rendered by look">
+  <img src="docs/images/centrifugal-impeller-pbr-atlas.png" width="300" alt="12-blade centrifugal compressor impeller with 24 variable-radius root fillets built by truck123d in 33 ms and rendered by look">
 </p>
 
-*Left (signature example): 28-subsystem, 815-member Formula 1 concept car built by `truck123d` from unmodified `build123d` Python scripts (`corpus/ttc/trees/f1/src`) and rendered as a single-pass 2×2 GPU atlas in `look`. Right: 12-blade centrifugal impeller with 24 variable-radius root fillets (`33.0 ms` in `truck123d`, rendered with `--material-mode source`).*
+*Left (signature example): 28-subsystem, 815-member Formula 1 concept car built by `truck123d` from unmodified `build123d` Python scripts (`corpus/ttc/trees/f1/src`) and rendered in true color (`--material-mode source --antialias`) by `look`. Right: 12-blade centrifugal impeller with 24 variable-radius root fillets (`33.0 ms` in `truck123d`, 2×2 PBR atlas).*
 
 <img src="docs/images/damaged-helmet-look-vs-f3d.png" width="640" alt="Khronos Damaged Helmet rendered side by side by look and F3D 3.5">
 

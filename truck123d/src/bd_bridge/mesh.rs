@@ -1944,8 +1944,8 @@ fn triangles_to_glb_mesh(triangles: &[Triangle]) -> GlbMesh {
 
 /// Parses the client color record (the door's `_color_record` textual form:
 /// an sRGB hex string, or the JSON of an RGB(A) tuple in 0-1 or 0-255 scale).
-/// Unrecognized records fall back to the neutral steel gray.
-fn parse_client_color(recorded: &str) -> SrgbColor {
+/// Returns `None` when the record cannot be parsed as a valid sRGB color.
+pub(crate) fn parse_client_color_opt(recorded: &str) -> Option<SrgbColor> {
     let channel = |v: f64| -> f32 {
         let scaled = if v > 1.0 { v / 255.0 } else { v };
         scaled.clamp(0.0, 1.0) as f32
@@ -1963,27 +1963,33 @@ fn parse_client_color(recorded: &str) -> SrgbColor {
                         value & 0xff,
                     ),
                 };
-                return SrgbColor::new(
+                return Some(SrgbColor::new(
                     r as f32 / 255.0,
                     g as f32 / 255.0,
                     b as f32 / 255.0,
                     a as f32 / 255.0,
-                );
+                ));
             }
         }
-        return SrgbColor::new(0.62, 0.65, 0.70, 1.0);
+        return None;
     }
     if let Ok(values) = serde_json::from_str::<Vec<f64>>(text) {
-        if values.len() >= 3 {
-            return SrgbColor::new(
+        if values.len() >= 3 && values.iter().all(|v| v.is_finite()) {
+            return Some(SrgbColor::new(
                 channel(values[0]),
                 channel(values[1]),
                 channel(values[2]),
                 values.get(3).map(|a| channel(*a)).unwrap_or(1.0),
-            );
+            ));
         }
     }
-    SrgbColor::new(0.62, 0.65, 0.70, 1.0)
+    None
+}
+
+/// Parses the client color record, falling back to neutral steel gray when
+/// unrecognized.
+fn parse_client_color(recorded: &str) -> SrgbColor {
+    parse_client_color_opt(recorded).unwrap_or_else(default_part_color)
 }
 
 /// Writes the tree as a colored indexed GLB at `path`, one node per placed

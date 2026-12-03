@@ -33,6 +33,8 @@ fn row_tree() -> TreeNode {
             mode: ModeValue::Add,
             a: Box::new(fixture("mono_skin.json")),
             b: Box::new(fixture("rim_bead")),
+            label: None,
+            color: None,
         },
         placement: None,
     }

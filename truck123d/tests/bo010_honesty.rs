@@ -124,6 +124,8 @@ fn boolean(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
             mode,
             a: Box::new(a),
             b: Box::new(b),
+            label: None,
+            color: None,
         },
         placement: None,
     }

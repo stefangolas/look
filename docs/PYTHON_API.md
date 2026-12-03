@@ -157,4 +157,4 @@ Defined in [`truck123d/src/lib.rs`](../truck123d/src/lib.rs) and [`truck123d/src
 | **C3 variable-radius rolling-ball fillets & coupled `6×6` curved triple corners** | **Rust API ready** (`truck_shapeops::boolean::blend_curved::procedural`, see `truck123d/examples/centrifugal_impeller.rs`); Python hook in `door.py` not yet exposed |
 | **Curved opening faces in `offset` / `ShellRewrite`** | Planar opening faces only at top level; curved opening dispatch pending |
 | **Curved open-sheet `thicken`** | Planar `Face` only in `door.py`; curved-sheet thickening (`TreeNode::ThickenSheet`) not yet wired |
-| **Per-part color propagation in `bd_realize_glb`** | Currently emits default neutral color in `write_solid_set_glb`; constitutive per-part `TreeNode` color propagation is queued next |
+| **Per-part color & label propagation in `bd_realize_glb`** | **Supported end-to-end** — `Part`, `Group` inheritance, `Boolean`, `BlendRewrite`, and `ShellRewrite` propagate client sRGB color & label constitutively through `SolidMember` into emitted GLB materials & node names |

@@ -55,6 +55,8 @@ fn tree_of(spec: &Value) -> Result<TreeNode, String> {
                     mode,
                     a: child("a")?,
                     b: child("b")?,
+                    label: None,
+                    color: None,
                 },
                 placement: None,
             })

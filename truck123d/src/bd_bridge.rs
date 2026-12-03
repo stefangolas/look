@@ -1076,6 +1076,12 @@ pub struct BooleanNode {
     pub a: Box<TreeNode>,
     /// The tool operand node.
     pub b: Box<TreeNode>,
+    /// Optional client label metadata (never read by geometry or hashing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Optional client sRGB color metadata (never read by geometry or hashing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// One recorded fillet row: the base part node, the blend radius and the
@@ -1112,6 +1118,12 @@ pub struct BlendRewriteNode {
     /// Optional placement applied to the rewritten result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<Placement>,
+    /// Optional client label metadata (never read by geometry or hashing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Optional client sRGB color metadata (never read by geometry or hashing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// One M5/M7 analytic shelling rewrite node (`offset(solid, thickness, openings=...)`)
@@ -1133,6 +1145,12 @@ pub struct ShellRewriteNode {
     /// Optional placement applied to the rewritten result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<Placement>,
+    /// Optional client label metadata (never read by geometry or hashing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Optional client sRGB color metadata (never read by geometry or hashing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// One recorded fillet row over a base part node (AUTHOR-EXT-FILLET-HALO):
@@ -2622,6 +2640,8 @@ pub fn canonical_boolean_with_policy(
         mode: op,
         a: Box::new(a.clone()),
         b: Box::new(b.clone()),
+        label: None,
+        color: None,
     };
 
     // The facade routing is the existing canonical dispatch. A swept pair
@@ -3484,6 +3504,8 @@ fn fold_binary_tree(
                 mode,
                 a: Box::new(acc),
                 b: Box::new(tool.clone()),
+                label: None,
+                color: None,
             },
             placement: None,
         };
@@ -5837,6 +5859,7 @@ pub fn admit_swept_pair(
 
 #[path = "bd_bridge/mesh.rs"]
 mod mesh;
+pub(crate) use mesh::parse_client_color_opt;
 
 pub use mesh::*;
 
@@ -8392,6 +8415,8 @@ print(json.dumps([z_row, loft_row]))
                 mode,
                 a: Box::new(a),
                 b: Box::new(b),
+                label: None,
+                color: None,
             },
             placement: None,
         }
@@ -8435,6 +8460,8 @@ print(json.dumps([z_row, loft_row]))
             mode: crate::facade::ModeValue::Subtract,
             a: Box::new(part(loft_carrier(), 0.0, 0.0, 0.0)),
             b: Box::new(part(canonical_carrier(), 0.0, 0.0, 0.0)),
+            label: None,
+            color: None,
         };
         let event = dispatch_boolean(&node)
             .expect("a swept x canonical cut routes")
@@ -8461,6 +8488,8 @@ print(json.dumps([z_row, loft_row]))
             mode: crate::facade::ModeValue::Add,
             a: Box::new(part(loft_carrier(), 0.0, 0.0, 0.0)),
             b: Box::new(part(revolved_carrier(), 0.0, 0.0, 0.0)),
+            label: None,
+            color: None,
         };
         let event = dispatch_boolean(&node)
             .expect("a swept x revolved fuse routes")
@@ -8485,6 +8514,8 @@ print(json.dumps([z_row, loft_row]))
             mode: crate::facade::ModeValue::Intersect,
             a: Box::new(part(revolved_carrier(), 0.0, 0.0, 0.0)),
             b: Box::new(part(canonical_carrier(), 0.0, 0.0, 0.0)),
+            label: None,
+            color: None,
         };
         let event = dispatch_boolean(&node)
             .expect("a revolved x canonical intersect routes")
@@ -8511,6 +8542,8 @@ print(json.dumps([z_row, loft_row]))
             mode: crate::facade::ModeValue::Subtract,
             a: Box::new(placed_base),
             b: Box::new(part(canonical_carrier(), 0.0, 0.0, 0.0)),
+            label: None,
+            color: None,
         };
         let event = dispatch_boolean(&node)
             .expect("a placed swept base routes")
@@ -8616,6 +8649,8 @@ print(json.dumps([z_row, loft_row]))
                 0.0,
                 0.0,
             )),
+            label: None,
+            color: None,
         };
         let volume =
             boolean_product_volume_certified(&canonical).expect("the canonical product measures");
@@ -8625,6 +8660,8 @@ print(json.dumps([z_row, loft_row]))
             mode: crate::facade::ModeValue::Subtract,
             a: Box::new(part(canonical_carrier(), 0.0, 0.0, 0.0)),
             b: Box::new(part(loft_carrier(), 0.0, 0.0, 0.0)),
+            label: None,
+            color: None,
         };
         assert_eq!(
             boolean_product_volume_certified(&swept),
@@ -9293,6 +9330,8 @@ print(json.dumps([z_row, loft_row]))
                     0.0,
                     0.0,
                 )),
+                label: None,
+                color: None,
             },
             placement: None,
         };

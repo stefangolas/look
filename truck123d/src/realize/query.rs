@@ -362,9 +362,15 @@ pub fn write_solid_set_glb(set: &SolidSet, path: &str) -> Result<(usize, usize),
     for (idx, member) in set.members().iter().enumerate() {
         let mesh = realized_to_glb_mesh(member.realized())?;
         total_tris += mesh.indices.len() / 3;
+        let name = member
+            .label()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("realized_{idx}"));
+        let color = member.color().unwrap_or(default_color);
         payloads.push(GlbNodePayload {
-            name: format!("realized_{idx}"),
-            color: default_color,
+            name,
+            color,
             mesh: Some(mesh),
             parent: None,
             matrix: [

@@ -103,6 +103,8 @@ fn row_tree(row: &str) -> TreeNode {
             mode: truck123d::ModeValue::Add,
             a: Box::new(load_row_fixture(a)),
             b: Box::new(load_row_fixture(b)),
+            label: None,
+            color: None,
         },
         placement: None,
     }
@@ -444,6 +446,8 @@ fn the_monocoque_cut_keeps_its_face_and_triangle_counts() {
             b: Box::new(load_row_fixture(
                 "corpus/ttc/trees/f1/fixtures/mono_cavity.json",
             )),
+            label: None,
+            color: None,
         },
         placement: None,
     };

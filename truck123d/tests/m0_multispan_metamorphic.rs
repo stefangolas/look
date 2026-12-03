@@ -271,6 +271,8 @@ fn refine_tree_lofts(tree: &TreeNode, mode: PartitionMode) -> (TreeNode, f64) {
                         mode: boolean.mode,
                         a: Box::new(a),
                         b: Box::new(b),
+                        label: None,
+                        color: None,
                     },
                     placement: placement.clone(),
                 },

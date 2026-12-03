@@ -91,10 +91,112 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
 /// V6 (RZ-45) is opt-in (`LOOK_V6_CHECK=1`): the funnel interval MUST contain `Facts.volume`.
 pub fn realize_tree(tree: &TreeNode) -> Result<SolidSet, Refusal> {
     truck_epistemics::realize::reset_stage_trace();
-    if let Some(set) = realize_mirrored(tree) {
-        return set;
+    let mut set = if let Some(result) = realize_mirrored(tree) {
+        result?
+    } else {
+        realize_tree_direct(tree)?
+    };
+    let mut metadata = Vec::new();
+    collect_tree_metadata(tree, None, &mut metadata);
+    if metadata.len() == set.len() {
+        set.attach_member_metadata(&metadata);
     }
-    realize_tree_direct(tree)
+    Ok(set)
+}
+
+/// Resolves the primary operand color along a construction spine (`Part`,
+/// `Boolean.a`, `Fillet.base`, `BlendRewrite.base`, `ShellRewrite.base`).
+fn spine_color(tree: &TreeNode) -> Option<crate::glb_emit::SrgbColor> {
+    use crate::bd_bridge::parse_client_color_opt;
+    match tree {
+        TreeNode::Part { part } => part.color.as_deref().and_then(parse_client_color_opt),
+        TreeNode::Group { group, color, .. } => color
+            .as_deref()
+            .and_then(parse_client_color_opt)
+            .or_else(|| group.iter().find_map(spine_color)),
+        TreeNode::Boolean { boolean, .. } => boolean
+            .color
+            .as_deref()
+            .and_then(parse_client_color_opt)
+            .or_else(|| spine_color(&boolean.a))
+            .or_else(|| spine_color(&boolean.b)),
+        TreeNode::Fillet { fillet } => spine_color(&fillet.base),
+        TreeNode::BlendRewrite { blend_rewrite } => blend_rewrite
+            .color
+            .as_deref()
+            .and_then(parse_client_color_opt)
+            .or_else(|| spine_color(&blend_rewrite.base)),
+        TreeNode::ShellRewrite { shell_rewrite } => shell_rewrite
+            .color
+            .as_deref()
+            .and_then(parse_client_color_opt)
+            .or_else(|| spine_color(&shell_rewrite.base)),
+        TreeNode::SkipMarker { .. } => None,
+    }
+}
+
+/// Collects `(label, color)` per realized member in depth-first `Group`
+/// flattening order, matching [`SolidSet::members`] 1-to-1.
+fn collect_tree_metadata(
+    tree: &TreeNode,
+    inherited_color: Option<crate::glb_emit::SrgbColor>,
+    out: &mut Vec<(Option<String>, Option<crate::glb_emit::SrgbColor>)>,
+) {
+    use crate::bd_bridge::parse_client_color_opt;
+    match tree {
+        TreeNode::Group { group, color, .. } => {
+            let group_color = color
+                .as_deref()
+                .and_then(parse_client_color_opt)
+                .or(inherited_color);
+            for child in group {
+                collect_tree_metadata(child, group_color, out);
+            }
+        }
+        TreeNode::Part { part } => {
+            let color = part
+                .color
+                .as_deref()
+                .and_then(parse_client_color_opt)
+                .or(inherited_color);
+            out.push((part.label.clone(), color));
+        }
+        TreeNode::Boolean { boolean, .. } => {
+            let color = boolean
+                .color
+                .as_deref()
+                .and_then(parse_client_color_opt)
+                .or_else(|| spine_color(&boolean.a))
+                .or_else(|| spine_color(&boolean.b))
+                .or(inherited_color);
+            out.push((boolean.label.clone(), color));
+        }
+        TreeNode::Fillet { fillet } => {
+            let color = spine_color(&fillet.base).or(inherited_color);
+            out.push((None, color));
+        }
+        TreeNode::BlendRewrite { blend_rewrite } => {
+            let color = blend_rewrite
+                .color
+                .as_deref()
+                .and_then(parse_client_color_opt)
+                .or_else(|| spine_color(&blend_rewrite.base))
+                .or(inherited_color);
+            out.push((blend_rewrite.label.clone(), color));
+        }
+        TreeNode::ShellRewrite { shell_rewrite } => {
+            let color = shell_rewrite
+                .color
+                .as_deref()
+                .and_then(parse_client_color_opt)
+                .or_else(|| spine_color(&shell_rewrite.base))
+                .or(inherited_color);
+            out.push((shell_rewrite.label.clone(), color));
+        }
+        TreeNode::SkipMarker { .. } => {
+            out.push((None, inherited_color));
+        }
+    }
 }
 
 /// The axis of a placement that is a pure reflection about a coordinate plane
@@ -1531,6 +1633,8 @@ mod tests {
                 mode,
                 a: Box::new(a),
                 b: Box::new(b),
+                label: None,
+                color: None,
             },
             placement: None,
         }

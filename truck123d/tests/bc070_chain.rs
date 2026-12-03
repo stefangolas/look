@@ -417,6 +417,8 @@ fn two_tool_binary_path_is_byte_identical() {
         mode: ModeValue::Subtract,
         a: Box::new(a),
         b: Box::new(b),
+        label: None,
+        color: None,
     })
     .expect("the old path measures");
     assert!((old - 7.0).abs() < 1.0e-4); // H-3

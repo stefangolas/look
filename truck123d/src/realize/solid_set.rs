@@ -17,18 +17,27 @@ use truck_shapeops::boolean::nary::{LeafBoundary, Realized};
 
 use crate::bd_bridge::InterMemberEvidence;
 use crate::csg::Csg;
+use crate::glb_emit::SrgbColor;
 
-/// One realized member of a [`SolidSet`]: its normalized subtree identity and
-/// the certified solid that subtree produced.
+/// One realized member of a [`SolidSet`]: its normalized subtree identity,
+/// the certified solid that subtree produced, and optional client display
+/// metadata (`label`, `color`) propagated constitutively from the authoring tree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SolidMember {
     node: NodeId,
     realized: Realized,
+    label: Option<String>,
+    color: Option<SrgbColor>,
 }
 
 impl SolidMember {
     fn new(node: NodeId, realized: Realized) -> Self {
-        Self { node, realized }
+        Self {
+            node,
+            realized,
+            label: None,
+            color: None,
+        }
     }
 
     /// The member subtree's content-addressed identity.
@@ -40,6 +49,16 @@ impl SolidMember {
     /// member subtree standalone).
     pub const fn realized(&self) -> &Realized {
         &self.realized
+    }
+
+    /// Optional client-authored label propagated from the construction tree.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    /// Optional client-authored sRGB color propagated from the construction tree.
+    pub const fn color(&self) -> Option<SrgbColor> {
+        self.color
     }
 }
 
@@ -62,6 +81,23 @@ impl SolidSet {
     /// The realized members, in recorded tree order.
     pub fn members(&self) -> &[SolidMember] {
         &self.members
+    }
+
+    /// Attaches constitutive client display metadata (`label`, `color`) to
+    /// each realized member in recorded tree order. Pure display metadata:
+    /// never influences geometry, classification, or witnesses.
+    pub(crate) fn attach_member_metadata(
+        &mut self,
+        metadata: &[(Option<String>, Option<SrgbColor>)],
+    ) {
+        for (member, (label, color)) in self.members.iter_mut().zip(metadata.iter()) {
+            if let Some(l) = label {
+                member.label = Some(l.clone());
+            }
+            if let Some(c) = color {
+                member.color = Some(*c);
+            }
+        }
     }
 
     /// The number of independent solids in the set.

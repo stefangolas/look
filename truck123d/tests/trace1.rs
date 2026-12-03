@@ -42,6 +42,8 @@ fn cut() -> TreeNode {
             mode: ModeValue::Subtract,
             a: Box::new(fixture("mono_skin.json")),
             b: Box::new(fixture("mono_cavity.json")),
+            label: None,
+            color: None,
         },
         placement: None,
     }
@@ -53,6 +55,8 @@ fn union(a: TreeNode, b: TreeNode) -> TreeNode {
             mode: ModeValue::Add,
             a: Box::new(a),
             b: Box::new(b),
+            label: None,
+            color: None,
         },
         placement: None,
     }

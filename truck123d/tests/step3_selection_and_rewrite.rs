@@ -71,6 +71,8 @@ fn bool_node(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
             mode,
             a: Box::new(a),
             b: Box::new(b),
+            label: None,
+            color: None,
         },
         placement: None,
     }
@@ -145,6 +147,8 @@ fn box_minus_cylinder_straight_edge_fillet_exact_volume_and_glb() {
             size: r,
             handles: vec![target.handle],
             placement: None,
+            label: None,
+            color: None,
         },
     };
     let rw_set = realize_tree(&rewritten_tree).expect("fillet rewrite constructs");
@@ -568,6 +572,8 @@ fn rewritten_fillet_reenters_second_boolean_exact_volume() {
             size: r,
             handles: vec![handle_row(top_x.handle)],
             placement: None,
+            label: None,
+            color: None,
         },
     };
     // Cut right in half at x >= 0 using a box spanning [0..8] x [-8..8] x [-8..8]:
@@ -1208,6 +1214,8 @@ fn shell_rewrite_open_closed_and_boolean_reentry() {
             opening_faces: vec![top_face.id.0],
             mode: Some("auto".to_string()),
             placement: None,
+            label: None,
+            color: None,
         },
     };
     let open_set = realize_tree(&open_shell).expect("open box shell realizes");
@@ -1246,6 +1254,8 @@ fn shell_rewrite_open_closed_and_boolean_reentry() {
             opening_faces: vec![],
             mode: Some("global_miter".to_string()),
             placement: None,
+            label: None,
+            color: None,
         },
     };
     let global_set = realize_tree(&global_shell).expect("global_miter closed shell realizes");
@@ -1275,6 +1285,8 @@ fn c5_morph_open_and_close_with_boolean_reentry() {
             opening_faces: vec![],
             mode: Some("morph_open".to_string()),
             placement: None,
+            label: None,
+            color: None,
         },
     };
     let open_set = realize_tree(&opened).expect("morph_open realizes");
@@ -1316,6 +1328,8 @@ fn c5_morph_open_and_close_with_boolean_reentry() {
             opening_faces: vec![],
             mode: Some("morph_close".to_string()),
             placement: None,
+            label: None,
+            color: None,
         },
     };
     let closed_set = realize_tree(&closed).expect("morph_close realizes");
@@ -1325,5 +1339,130 @@ fn c5_morph_open_and_close_with_boolean_reentry() {
         216.0,
         1.0e-4,
         "morph_close bridges narrow slot restoring exact 6x6x6 block",
+    );
+}
+
+#[test]
+fn constitutive_color_and_label_propagate_to_glb() {
+    use truck123d::bd_bridge::ShellRewriteNode;
+    use truck123d::realize::write_solid_set_glb;
+
+    let mut red_part = box_node(4.0, 4.0, 4.0, 0.0, 0.0, 0.0);
+    if let TreeNode::Part { ref mut part } = red_part {
+        part.label = Some("bodywork_red".to_string());
+        part.color = Some("[0.52, 0.043, 0.038]".to_string());
+    }
+
+    let mut inherited_base = box_node(6.0, 6.0, 6.0, 10.0, 0.0, 0.0);
+    if let TreeNode::Part { ref mut part } = inherited_base {
+        part.color = Some("#ff0000".to_string());
+    }
+    let bool_inherited = TreeNode::Boolean {
+        boolean: BooleanNode {
+            mode: ModeValue::Subtract,
+            a: Box::new(inherited_base),
+            b: Box::new(cyl_node(1.2, 8.0, 10.0, 0.0, 0.0)),
+            label: Some("drilled_red".to_string()),
+            color: None,
+        },
+        placement: None,
+    };
+
+    let shelled_override = TreeNode::ShellRewrite {
+        shell_rewrite: ShellRewriteNode {
+            base: Box::new(box_node(6.0, 6.0, 6.0, 20.0, 0.0, 0.0)),
+            thickness: -0.8,
+            opening_faces: vec![],
+            mode: Some("local".to_string()),
+            placement: None,
+            label: Some("green_shell".to_string()),
+            color: Some("#00ff00".to_string()),
+        },
+    };
+
+    let uncolored_in_blue_group = box_node(3.0, 3.0, 3.0, 30.0, 0.0, 0.0);
+    let assembly = TreeNode::Group {
+        group: vec![
+            red_part,
+            bool_inherited,
+            shelled_override,
+            TreeNode::Group {
+                group: vec![uncolored_in_blue_group],
+                label: Some("blue_group".to_string()),
+                color: Some("#0000ff".to_string()),
+            },
+        ],
+        label: Some("colored_assembly".to_string()),
+        color: None,
+    };
+
+    let set = realize_tree(&assembly).expect("colored assembly realizes");
+    assert_eq!(set.len(), 4);
+    assert_eq!(set.members()[0].label(), Some("bodywork_red"));
+    assert_eq!(set.members()[1].label(), Some("drilled_red"));
+    assert_eq!(set.members()[2].label(), Some("green_shell"));
+    assert_eq!(set.members()[3].label(), None);
+
+    let c0 = set.members()[0].color().expect("red part carries color");
+    assert!((c0.r - 0.52).abs() < 1e-4 && (c0.g - 0.043).abs() < 1e-4);
+    let c1 = set.members()[1]
+        .color()
+        .expect("boolean inherits a-spine color");
+    assert!((c1.r - 1.0).abs() < 1e-4 && c1.g.abs() < 1e-4 && c1.b.abs() < 1e-4);
+    let c2 = set.members()[2]
+        .color()
+        .expect("shell rewrite keeps explicit color");
+    assert!(c2.r.abs() < 1e-4 && (c2.g - 1.0).abs() < 1e-4 && c2.b.abs() < 1e-4);
+    let c3 = set.members()[3]
+        .color()
+        .expect("uncolored child inherits group color");
+    assert!(c3.r.abs() < 1e-4 && c3.g.abs() < 1e-4 && (c3.b - 1.0).abs() < 1e-4);
+
+    let tmp = std::env::temp_dir().join(format!("constitutive_color_{}.glb", std::process::id()));
+    let (parts, tris) =
+        write_solid_set_glb(&set, &tmp.to_string_lossy()).expect("colored GLB writes");
+    assert_eq!(parts, 4);
+    assert!(tris > 0);
+
+    let bytes = std::fs::read(&tmp).expect("read emitted GLB");
+    let _ = std::fs::remove_file(&tmp);
+    let json_len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+    let gltf: serde_json::Value =
+        serde_json::from_slice(&bytes[20..20 + json_len]).expect("valid glTF JSON chunk");
+    let nodes = gltf["nodes"].as_array().expect("nodes array");
+    assert_eq!(nodes[0]["name"].as_str(), Some("bodywork_red"));
+    assert_eq!(nodes[1]["name"].as_str(), Some("drilled_red"));
+    assert_eq!(nodes[2]["name"].as_str(), Some("green_shell"));
+    assert_eq!(nodes[3]["name"].as_str(), Some("realized_3"));
+
+    let mats = gltf["materials"].as_array().expect("materials array");
+    let mat_rgb = |node_idx: usize| -> [f64; 3] {
+        let mesh_idx = nodes[node_idx]["mesh"].as_u64().expect("mesh") as usize;
+        let mat_idx = gltf["meshes"][mesh_idx]["primitives"][0]["material"]
+            .as_u64()
+            .expect("material") as usize;
+        let f = mats[mat_idx]["pbrMetallicRoughness"]["baseColorFactor"]
+            .as_array()
+            .expect("baseColorFactor");
+        [
+            f[0].as_f64().unwrap(),
+            f[1].as_f64().unwrap(),
+            f[2].as_f64().unwrap(),
+        ]
+    };
+    let m1 = mat_rgb(1);
+    assert!(
+        m1[0] > 0.99 && m1[1] < 1e-4 && m1[2] < 1e-4,
+        "node 1 red: {m1:?}"
+    );
+    let m2 = mat_rgb(2);
+    assert!(
+        m2[0] < 1e-4 && m2[1] > 0.99 && m2[2] < 1e-4,
+        "node 2 green: {m2:?}"
+    );
+    let m3 = mat_rgb(3);
+    assert!(
+        m3[0] < 1e-4 && m3[1] < 1e-4 && m3[2] > 0.99,
+        "node 3 blue: {m3:?}"
     );
 }

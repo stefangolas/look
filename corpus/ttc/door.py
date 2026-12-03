@@ -5426,12 +5426,17 @@ class _BooleanResult(_Shape):
         self._placement = None
 
     def _node(self):
+        inner = dict(self._node_data["boolean"])
+        if self.label:
+            inner["label"] = self.label
+        if self.color is not None:
+            inner["color"] = _color_record(self.color)
         if self._placement is not None:
             return {
-                "boolean": self._node_data["boolean"],
+                "boolean": inner,
                 "placement": self._placement,
             }
-        return self._node_data
+        return {"boolean": inner}
 
     def moved(self, loc):
         """A rigid placement of a boolean result distributes over its
@@ -7941,7 +7946,12 @@ class _BlendRewriteResult(_Shape):
         self._type_name = "BlendRewriteResult"
 
     def _node(self):
-        return self._node_data
+        inner = dict(self._node_data["blend_rewrite"])
+        if self.label:
+            inner["label"] = self.label
+        if self.color is not None:
+            inner["color"] = _color_record(self.color)
+        return {"blend_rewrite": inner}
 
     def _facts(self):
         if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
@@ -8012,7 +8022,12 @@ class _ShellRewriteResult(_Shape):
         self._type_name = "ShellRewriteResult"
 
     def _node(self):
-        return self._node_data
+        inner = dict(self._node_data["shell_rewrite"])
+        if self.label:
+            inner["label"] = self.label
+        if self.color is not None:
+            inner["color"] = _color_record(self.color)
+        return {"shell_rewrite": inner}
 
     def _facts(self):
         if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
