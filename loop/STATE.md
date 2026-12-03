@@ -1,77 +1,55 @@
 # Autobuild loop — STATE
 
-> **Live control file** (compacted 2026-11-30, handoff updated 2026-12-01). Full historical logs through Session 2ai (6,545 lines) are archived verbatim in `loop/STATE_ARCHIVE_2026_11.md`.
+> **Live control file** (compacted 2026-11-30, handoff updated 2026-12-03). Historical logs through Session 2ai remain in git history.
 
-## 0. Next-Session Handoff (START HERE — 2026-12-02)
+## 0. Next-Session Handoff (START HERE — 2026-12-03)
 
-- **Branch tips:** **`integration/kernel-bg`** and **`session/cover-domain`** (`loop/slots/10/wt`) both at **`cae1c089`** (`--ff-only` merged `4ba61994..cae1c089`: `door.py` bugfix `6661b089` + Stage 0 & C0–C4 primitives `f555cd16` + C5 morphology/ergonomics/fillet retirement `369f19bd` + C3 centrifugal impeller variable-fillet suite/example & Cone offset fix `cae1c089`).
+- **Branch tips:** **`integration/kernel-bg`**, **`origin/integration/kernel-bg`**, and **`session/cover-domain`** (`loop/slots/10/wt`) all aligned on scrubbed history at **`cac9c188`** (+ this STATE commit): Wave Q1 `f4cbec1f` + Wave Q2 `4117f02b` + Wave Q3a–d `cac9c188` (`GH001` unblocked via `git-filter-repo`; 0 blobs >= 10 MB; 52.59 MiB pack; 1,042 tracked files / 28.68 MB; quick compile 5.4× faster: 24m 27s → 4m 33s).
 - **Ready-to-reuse artifacts on disk (no rebuild needed to probe):**
-  - Release `sweep_row` (at `cae1c089`): `C:\Users\stefa\look\target\release\deps\sweep_row-2b8968a4938adfc3.exe` (and pinned `4ba61994`: `target\session\sweep_row_4ba61994.exe` — **55/55 enrolled guard PASS**, `0` invalid edges, **`111.4 s`**, ~4.24× faster than OCCT `472.85 s`)
+  - Release `sweep_row` (at pre-cleanup `cae1c089`): `C:\Users\stefa\look\target\release\deps\sweep_row-2b8968a4938adfc3.exe` (and pinned `4ba61994`: `target\session\sweep_row_4ba61994.exe` — **55/55 enrolled guard PASS**, `0` invalid edges, **`111.4 s`**, ~4.24× faster than OCCT `472.85 s`)
   - Release `centrifugal_impeller.exe` (at `cae1c089`): `C:\Users\stefa\look\target\release\examples\centrifugal_impeller.exe` (**`33.0 ms`** median fresh-process for 12-blade impeller + 24 variable fillets + 33k-tri GLB vs. OCCT `9,456.7 ms` `MakeFillet` / `114,180.9 ms` total on scaled radii, and OCCT `FAILED` on full radii)
   - Paired 1t-vs-1t `hypercar/body` release run (`cae1c089`): `look` **`8.10 s` build / `0.19 s` tess (`8.29 s` total)** vs. strictly 1t `force_serial_occt()` **`153.70 s` build / `0.61 s` tess (`154.31 s` total, `18.6×` faster)** (vs. multi-threaded default OCCT `27.8–38.6 s`: `3.4–4.8×` faster at 1t, `11–15×` at 4t).
   - Latest 55-row release CSV: `C:\Users\stefa\look\scratch\guard_2aq_rows_4ba61994\comparison.csv`
-  - Quick `truck123d.dll` (at **`369f19bd`**): `C:\Users\stefa\look\target\session_fast\quick\truck123d.dll` (copy to a temp dir as `truck123d.pyd` for live probes — includes C0–C5 + C2 Tier-2 clearance!)
+  - Quick `truck123d.dll`: `C:\Users\stefa\look\target\session_fast\quick\truck123d.dll` (copy to a temp dir as `truck123d.pyd` for live probes)
   - Phase A3 Visual Proof GLBs, interactive HTML viewer & 2×2 `look` PNG atlases (6/6 assemblies + centrifugal impeller rendered on RTX 5050): `C:\Users\stefa\look\scratch\phase_a3_renders\` (`f1`, `hypercar`, `falcon_heavy`, `motorbike`, `f14d`, `qdd_actuator`, `centrifugal_impeller.html`, `centrifugal_impeller_pbr_atlas.png`)
-  - Upstream `earthtojake/text-to-cad` shallow clone: `C:\Users\stefa\look\scratch\ttc_upstream`
-- **Constructive Closure Progress (`docs/CONSTRUCTIVE_CLOSURE_BUILD_SPEC.md`):**
+  - Upstream `earthtojake/text-to-cad` fetcher: `scripts/fetch_ttc.py` (clones pinned upstream SHA into ignored `.cache/ttc/`; existing shallow clone at `C:\Users\stefa\look\scratch\ttc_upstream`).
+- **Constructive Closure & Cleanup Progress (`docs/CONSTRUCTIVE_CLOSURE_BUILD_SPEC.md`):**
   1. ~~**Small `door.py` bugfix uncovered by Phase A3 visual proof**~~ — **DONE (`6661b089`, Session 2ar).**
-  2. ~~**Stage 0 + C0–C4 Constructive Closure Primitives**~~ — **DONE (`f555cd16`, Session 2as; 26/26 C0–C4 + 27/27 regression bar PASS).**
-  3. ~~**C5 (In-Scope): Declarative Morphology, `door.py` Ergonomics & `fillet/` Retirement**~~ — **DONE (`369f19bd`, Session 2at; +273/-3,720 LOC, 0 code warnings).**
-  4. ~~**C3 Turbomachinery Variable-Fillet Suite & Centrifugal Impeller Example + Merge**~~ — **DONE (`cae1c089`, Session 2au; merged `--ff-only` into `integration/kernel-bg`).**
-  5. **Next — Quarantined Crate Retirement Plan (Waves Q1 & Q2, ~163k LOC total):**
-     - **Wave Q1 — Retire `truck-certified` (−122,395 LOC, zero `truck-shapeops` impact):**
-       - Audit confirmed **zero** files inside `vendor/truck/truck-shapeops` or any other `vendor/truck/*` crate import `truck_certified`; every code reference lives in legacy certified-funnel modules/tests.
-       - *Scope expansion required (`loop/IN_SESSION_EDITS`):* add `Cargo.toml`, `Cargo.lock`, `tests/admission_v5_battery.rs`, `tests/certified_phase2_floor.rs` (46 total code/manifest files across Q1+Q2; Q1 touches only workspace root + `truck123d` legacy funnel).
-       - *Steps:* (1) detach the 4 `volume_facts`/`megaport` lines in `truck123d/src/bd_bridge.rs`; (2) remove dead legacy certified-funnel modules/tests (`truck123d/src/{binding.rs,atlas/*}`, `truck123d/src/oracle/membership.rs` certified hooks, `truck123d/tests/{lp_w2_g2_hull_histogram,lp_wave2_hull_gate,lpadm_2n1_homogeneous,lpadm_ri1d_tube_port,megaport_protocol}.rs`, root `tests/{admission_v5_battery,certified_phase2_floor}.rs`); (3) delete `vendor/truck/truck-certified/` and remove it from `Cargo.toml` + `truck123d/Cargo.toml`.
-     - **Wave Q2 — Retire `truck-evidence` (−40,648 LOC + legacy binary Boolean funnel):**
-       - Live `truck-shapeops` (`carrier_spline.rs`, `carrier_ssi.rs`, `float_cover/*`, `nassemble.rs`, `ray_cert.rs`, `fast_surface.rs`, `seam_quotient.rs`) plus legacy binary Boolean funnel (`assemble.rs`, `split.rs`, `classify.rs`, `sweep_lift.rs`) and `truck-{meshalgo,modeling,topology}` only pull 4 narrow pieces: `Interval`/`enclosure::Interval` (over `inari`, already in `Cargo.lock`), `num::roots::isolate_roots` / `num::krawczyk` (C2 already has `krawczyk_certify_n`), `analytic::*`/`contact::*` (legacy binary funnel + `shell_contact.rs`/`section.rs`), and `SplinePairOutcome`/`SplineCertifiedBox` (legacy `truck123d/src/spline_ssi.rs`).
-       - *Steps:* (1) add a ~250-LOC internal `boolean/interval.rs` (direct `inari` dep) + `isolate_roots` in `truck-shapeops` and repoint live `truck-shapeops` modules; (2) retire the legacy binary Boolean funnel (`boolean/{assemble,split,classify,sweep_lift}.rs`, `truck123d/src/spline_ssi.rs`, `bo020`/`bc030`/`bc060` legacy tests) and the tiny `truck-evidence` hooks in `truck-{meshalgo,modeling,topology}` (`same_parameter.rs`, `until.rs`, `cad.rs`, `tessellation/mod.rs`); (3) delete `vendor/truck/truck-evidence/` and clean `Cargo.toml` / `Cargo.lock`.
-  6. **Booked — Full Repo Slimdown & Orchestration Purge (Wave Q3, ~5,205 → ~700 tracked files, ~1.51 GB → ~20 MB):**
-     - **6a. `loop/` (~98% purge — currently 3,181 files / 1,349.3 MB = 89% of tracked repo):**
-       - Delete tracked `loop/{results,geomap,packets,registry,adjudications,archive,audits,baselines,cargoq,claims,fixtures,nightly_ops,probes,questions,references,scratch,solver_coverage,surveys,triage}/` and old root logs (`STATE_ARCHIVE_2026_11.md`, `OPERATOR_ESCALATIONS.md`, etc.).
-       - Keep only living state & active tools (~10–15 files): `STATE.md`, `IN_SESSION_EDITS` (if retained), and the ~5 active scripts (`corpus_compare.py`, `known.py` + small ref JSON, `diag.py`, `mem.py`) moved cleanly into `scripts/`.
-       - Retire the ~20 legacy diagnostic/packet tests in `truck123d/tests/` (`rep1`, `rep2`, `flow1_cells`, `geomap_rows`, `census1_cells`, `gm1`/`gm3`/`gm4`, `wit1`, `render1`, `g8_trim_order`, `lp_*`, `tests/geometry_fingerprint.rs`) that read `loop/geomap/` or `loop/results/`; keep `sweep_row.rs`, `g6_mixed_loft_nets.rs`, and `headrest1_caps.rs` cleanly pointed at retained/fetched fixtures.
-     - **6b. `probe_out/` (100% delete — 165 files / 72.4 MB):**
-       - Zero live readers (`bd_bridge/telemetry.rs` only writes when `TOPO_PROBE_OUT` is set; only 3 legacy tests `bc040`/`lp_bridge1`/`lp_bridge2` touch it). Delete completely and add `probe_out/` to `.gitignore`.
-     - **6c. `corpus/` (trim 208 files / 42.2 MB → keep `door.py` + vendored `f1/src/` + fetch script for the rest):**
-       - **KEEP** `corpus/ttc/door.py` (~180 KB — our live build123d→`truck123d` adapter, move to `truck123d/python/door.py` or keep under `corpus/ttc/`), **KEEP** vendored `f1/src/` Python scripts (~300 KB, locally edited & flagship benchmark), plus tiny `hazard` fixture (`10 KB`) and `<100 KB` `reference/*.json` volume/bbox checks.
-       - **DELETE** the other vendored upstream trees (`hypercar/src/`, `falcon_heavy/src/`) and the heavy pre-captured JSON tree dumps (`corpus/ttc/trees/f1/fixtures/`, `41.13 MB` — 97.5% of `corpus/`), keeping at most a curated ~2–3 MB subset of offline JSON pins for `sweep_row`/`mono_cut` (or regenerating them via `door.py`).
-       - Add `scripts/fetch_ttc.py` to shallow-clone `earthtojake/text-to-cad` at a pinned SHA into ignored `.cache/ttc/` for `hypercar`, `falcon_heavy`, `motorbike`, `f14d`, `qdd_actuator`, etc.
-     - **6d. `docs/` (~90% delete — 221 files / 14.7 MB → ~15–20 live docs / ~1.5 MB):**
-       - Keep only living product docs (`README.md`, `AGENTS.md`, `docs/BENCHMARKS.md`, `docs/CROSS_PLATFORM_TESTING.md`, active CLI/STEP docs) and active kernel specs (`CONSTRUCTIVE_CLOSURE_BUILD_SPEC.md`, `CONSTRUCTIVE_FEATURES_BUILD_SPEC.md`, `CSG_REALIZATION_BUILD_SPEC.md`, `CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md`, `STAGE0_OBLIGATION_LEDGER.md`, `M0_REUSE_AUDIT.md`).
-       - Delete the other ~200 historical/superseded docs (`docs/defects/`, `docs/handoffs/`, old Aug–Oct admission/boolean plans, point-in-time census reports, `MARKDOWN_AUDIT.md`); git history retains them.
-     - **6e. Local git & GitHub `GH001` push unblock:**
-       - Prune stale worktrees (`loop/pf_rows/wt`, prunable `target/corpus-ci/actions-*`), remove untracked `loop/{slots,pf_rows,target-shared,loop,renders,scratch}`, and delete ~747 old `packet/*` local branches (keeping `main`, `integration/kernel-bg`, `session/cover-domain`).
-       - Run owner-approved `git filter-repo` on `integration/kernel-bg` to strip the 4 historical >100 MB `.stl` files in `loop/results/` (`falcon_heavy__cutaway.stl` 213.3 MB, `falcon_heavy__vehicle.stl` 212.8 MB, 2× `f1__cockpit.stl` 114.5 MB) — or all of `loop/results/` + `probe_out/` — to unblock `git push origin integration/kernel-bg` (`GH001`).
-  7. **Booked — Flagship Hero Showcase: Cutaway Industrial / Axi-Centrifugal Gas Turbine (~12–16 hero parts, zero filler):**
-     - One meridional gas-path profile `(r_hub(z), r_tip(z))` driving 6 reusable parametric generators (~1,200–2,000 LOC):
-       1. Bellmouth intake + Inlet Guide Vanes (IGVs).
-       2. Multi-stage axial compressor rotor (4–6 twisted NACA-65/DCA blisks, or 3–4 axial stages + final centrifugal impeller) with C3 variable-radius root fillets on every blade.
-       3. Can-annular combustor ring (6–8 thin-shelled perforated flame cans + circular-to-annular lofted/shelled transition ducts).
-       4. 2-stage axial turbine (HP + free power turbine disks/blades + double-ended filleted NGV stator rings).
-       5. Split horizontal bolted pressure casing (top 180° half cut away via Boolean re-entry to expose internal flow path & rotors).
-       6. Strutted exhaust diffuser / tailcone + output drive shaft flange.
-     - High-impact visual & kernel stress test (100+ variable-radius root fillets, guided lofts, thin-wall shelling, 180° cutaway Booleans, interactive `look ui` + PBR atlas render).
-  8. **Also queued:** Release thin-LTO checkpoint (`sweep_row` 55-row census + 208-case `known.py`), Stage 0 `LOOK_NO_*` ledger retirements, and Tier 2–3 models (`lyra`, `juno`, `w16`, `moonwatch`, `galatea`, `qdd_actuator` `make_connector('signal')` R6).
+  2. ~~**Stage 0 + C0–C4 Constructive Closure Primitives**~~ — **DONE (`b612957f`, Session 2as; 26/26 C0–C4 + 27/27 regression bar PASS).**
+  3. ~~**C5 (In-Scope): Declarative Morphology, `door.py` Ergonomics & `fillet/` Retirement**~~ — **DONE (`e40e1951`, Session 2at; +273/-3,720 LOC, 0 code warnings).**
+  4. ~~**C3 Turbomachinery Variable-Fillet Suite & Centrifugal Impeller Example + Merge**~~ — **DONE (`093326ef`, Session 2au).**
+  5. ~~**Waves Q1–Q3: Quarantined Crate Retirement, Full Repo Slimdown & GitHub `GH001` Scrub/Push**~~ — **DONE (`f4cbec1f`, `4117f02b`, `cac9c188`, Session 2av):**
+     - `truck-certified` slimmed to 4 live STEP/meshalgo/shapeops modules (`domain/`, `formal/`, `meshable.rs`, `source_evidence.rs`), `truck-evidence` & legacy binary Boolean funnel DELETED, `atlas/`/`oracle/`/`spline_ssi.rs` DELETED (−333k LOC dead Rust code).
+     - Full repo slimdown: `5,205 → 1,042` tracked files, `~1,510 MB → 28.68 MB` tracked working tree (−98.1%), live scripts moved to `scripts/`, `scripts/fetch_ttc.py` added, 718 stale `packet/*` branches deleted, `git-filter-repo` scrubbed `loop/results` + `probe_out` (`52.59 MiB` pack, 0 blobs >= 10 MB), force-pushed to `origin/integration/kernel-bg`.
+  6. **Next — Candidate Tracks (Owner to Pick):**
+     - **A. Flagship Hero Showcase — Cutaway Industrial / Axi-Centrifugal Gas Turbine (~12–16 hero parts, zero filler):**
+       - One meridional gas-path profile `(r_hub(z), r_tip(z))` driving 6 reusable parametric generators (~1,200–2,000 LOC): bellmouth + IGVs, multi-stage axial compressor + centrifugal impeller with C3 variable-radius root fillets, can-annular combustor ring + lofted/shelled transition ducts, 2-stage axial turbine + filleted NGVs, 180° cutaway bolted casing via Boolean re-entry, strutted exhaust diffuser + shaft flange.
+     - **B. Release Thin-LTO Checkpoint + `main` PR / Release Readiness:**
+       - Run clean post-cleanup `target/release` thin-LTO build, 55-row three-corpora `sweep_row` census, 208-case `known.py` guard, and GPU smoke test (`cargo test --release --test gpu_smoke -- --ignored --test-threads=1`); tighten `loop/IN_SESSION_EDITS` (or remove it) and prepare `integration/kernel-bg` → `main` merge/release.
+     - **C. Tier 2–3 Upstream `text-to-cad` Closure:**
+       - `lyra` (`palm.py:151` R3 `ClassificationParity`), `juno` (`pelvis.py:131` R3 `ClassificationParity`), `qdd_actuator` `make_connector('signal')` (R6 `AssemblyNonManifold`), `w16`, `moonwatch`, `galatea`, plus `g6_mixed_loft_nets::the_track_rod_group_leaves_no_missing_net` (`R2-contact` higher-degree band net).
+     - **D. Architectural Polish / Stage 0 Retirements:**
+       - Retire `LOOK_NO_*` kill-switches from `docs/STAGE0_OBLIGATION_LEDGER.md`, make `LOOK_LOFT_APEX` default-on (24/24 exact to `<= 2.9e-13`), and clean remaining legacy `bd_bridge` / `truck-topology` hooks.
 
 ---
 
 ## 1. Active Branch, Tip & Open Owner Decisions
 
-- **Active branch / worktree:** `integration/kernel-bg` (`C:\Users\stefa\look`, at **`cae1c089`**) and `session/cover-domain` (`loop/slots/10/wt`, at **`cae1c089`**)
-- **Branch tip:** **`cae1c089`** (session 2au: C3 centrifugal impeller variable-fillet suite/example, Cone offset fix & `ShellRewrite` test arms `cae1c089`, merged `--ff-only` into `integration/kernel-bg`; session 2at: C5 morphology/ergonomics/fillet retirement `369f19bd`; session 2as: Stage 0 ledger + C0–C4 constructive closure primitives `f555cd16`; session 2ar: `door.py` pure `.moved`, 0-arg `Location()`, `_Shape.children`/`.shape` `6661b089`; session 2aq: exact sphere-in-cylinder set absorption + one-sided tangency `4ba61994`, 55/55 release census **GREEN**, `--ff-only` merge `41bfd22e..4ba61994`, Phase A3 6/6 visual proof; session 2ap: spike retirement `d659bb62`; session 2ao: Phase A2 batch 2 `2f0d2d0a` — 100% Tier-1 upstream closure; session 2an: Phase A1 `12757ce1`, Phase A2 batch 1 `b2bcd5ba`; session 2am: M3–M8 `cdf450f0`..`bcb1aefe`, R6 lazy `ResultTable` perf fix `f35f9f77`, `door.py` grouped-list + planar-profile fix `787413b3`; session 2al: M2 `3da6f85c`..`7b6bc70f`; session 2ak: probe harness `237d15bc`, door wins `820a039e`, flush-face fixes `70155059`/`1b3b83aa`, M0 `bba2c344`, M1 `202ca958`/`0a1fb130`; Step 3 at `b6590157`)
-- **Active in-session scope (`loop/IN_SESSION_EDITS`):** `vendor/truck/**`, `truck123d/**`, `corpus/ttc/**`, `docs/**`
+- **Active branch / worktree:** `integration/kernel-bg` (`C:\Users\stefa\look`, at **`cac9c188`**) and `session/cover-domain` (`loop/slots/10/wt`, at **`cac9c188`**), synced with `origin/integration/kernel-bg`
+- **Branch tip:** **`cac9c188`** (session 2av: Waves Q1 `f4cbec1f` + Q2 `4117f02b` + Q3a–d `cac9c188` + `git-filter-repo` history scrub & force-push to `origin/integration/kernel-bg`; rewritten ancestor SHAs: 2au `093326ef`, 2at `e40e1951`, 2as `b612957f`)
+- **Active in-session scope (`loop/IN_SESSION_EDITS`):** `**` (widened with owner approval for Waves Q1–Q3; ready to narrow back to kernel scope or revoke)
 - **Release baselines:**
   - **Latest merged (`4ba61994`, 2026-12-02):** `target/session/sweep_row_4ba61994.exe` — **55/55 three-corpora release census** (`0` invalid boundary edges, **`111.4 s`** total vs. `f35f9f77` `115.81 s`, vs. pre-Step-3 `155.50 s` = **~28% faster**, vs. OCCT `472.85 s` = **~4.24× faster 1t-vs-1t**); `known.py` 208 cases: `167 exact / 17 close / 2 faceted / 18 refused / 4 wrong` (**0 regressions**).
   - Prior post-M8 (`f35f9f77`, 2026-12-01): `target/session/sweep_row_f35f9f77.exe` (55/55 in `115.81 s`).
   - Pre-Step-3 baseline: `loop/scripts/session/sweep_row_2ai_chord.exe`, guard tag `release_2ai_chord_1130e` (69/69 construct), members `memall_2ai_chord` (815/815 F1 members), 55/55 in `155.50 s`.
 
 ### Open Owner Decisions
-1. **Workspace cleanup scope + GitHub `GH001` push unblock (recommended first task for next session):** `session/cover-domain` (`cae1c089`) is `--ff-only` merged into `integration/kernel-bg` and passes all pre-push gates (`cargo clippy --locked --all-targets -- -D warnings` + `cargo fmt --check`), but `git push` was blocked by GitHub `GH001` on 4 pre-existing >100 MB `.stl` files in historical commits under `loop/results/`. For the next session, owner approves: (a) widening scope to the full repo (`Cargo.toml`, `Cargo.lock`, `tests/`, `loop/`, `probe_out/`, `corpus/`, `docs/`, `scripts/`) for **Waves Q1 (`truck-certified`), Q2 (`truck-evidence`), and Q3 (full repo slimdown)**; (b) `git filter-repo` to strip `loop/results/` + `probe_out/` from history and force-push `integration/kernel-bg`; and (c) whether to keep ~2–3 MB of offline `sweep_row` JSON pins or auto-skip corpus tests until `scripts/fetch_ttc.py` runs.
+1. ~~**Workspace cleanup scope + GitHub `GH001` push unblock:**~~ **RESOLVED (Session 2av):** Waves Q1–Q3 landed (`f4cbec1f`, `4117f02b`, `cac9c188`), `git-filter-repo` stripped `loop/results` + `probe_out`, and `origin/integration/kernel-bg` force-pushed cleanly (`52.59 MiB` pack, 0 blobs >= 10 MB).
 2. **`LOOK_LOFT_APEX` default:** evidence from 2ai apex grid is 24/24 construct, exact to `<= 2.9e-13`; currently still opt-in (required for `f14d` empennage/wings).
 3. **Airbox faceted pin (`airbox_m000_constructs_across_shared_rim_edges`):** only expected `sweep_row` failure; surface-volume pin `airbox_m000_surface_volume_matches_the_ruled_reference` passes.
 4. **Pre-existing `known.py` delta (2026-11-22 -> `539870d1`):** 4 wrong + flush/contact refusals from 2ak, plus re-baselining volumes taken from `exact_volume_and_area`.
 5. **Step 2 OCC reference guard** (requires OCC Booleans; ask owner before running).
+6. **Next major track:** choose among (A) Flagship cutaway gas turbine showcase, (B) Release thin-LTO checkpoint + `integration/kernel-bg` → `main` merge/release prep, (C) Tier 2–3 `text-to-cad` closure (`lyra`, `juno`, `qdd_actuator` `make_connector('signal')`, `w16`, `moonwatch`), or (D) Stage 0 `LOOK_NO_*` retirements + `LOOK_LOFT_APEX` default-on.
 
 ---
 
@@ -150,8 +128,8 @@ Consolidates remaining constructive-geometry gaps (curved triple corners, mid-ed
 | `truck123d/src/probe_tub.rs` | 1 | 2,539 | **DELETED** in M0 (`bba2c344`) |
 | `vendor/truck/truck-shapeops/src/transversal/` | 4 | ~627 | Legacy boolean **DELETED** in M0; `intersection_curve` + `polyline_construction` kept `#[cfg(test)]` (float_cover tests use them) |
 | `vendor/truck/truck-shapeops/src/fillet/` | 0 | 0 | **DELETED** in **C5** (`369f19bd`, -3,720 LOC incl. `tests/fillet.rs`) |
-| `vendor/truck/truck-certified/src/` | 160 | 122,395 | **QUARANTINED → WAVE Q1** — zero `vendor/truck/*` imports; all refs are legacy `truck123d/{binding,atlas,oracle,bd_bridge}` & root `tests/{admission_v5_battery,certified_phase2_floor}.rs`. Delete in Wave Q1 once root `Cargo.toml`/`Cargo.lock`/`tests/` are added to scope. |
-| `vendor/truck/truck-evidence/src/` | 56 | 40,648 | **QUARANTINED → WAVE Q2** — replace `Interval`/`isolate_roots` in live `truck-shapeops` with ~250-LOC `boolean/interval.rs` (direct `inari`), retire legacy binary funnel (`assemble`/`split`/`classify`/`spline_ssi`), then delete entire crate in Wave Q2. |
+| `vendor/truck/truck-certified/src/` | ~43k | ~43k | **SLIMMED in WAVE Q1 (`f4cbec1f`)** — 18 dead certified-Boolean modules + 62 dead tests + `truck-evidence` dep DELETED (−256.7k LOC total across Q1). Only 4 live STEP/meshalgo/shapeops modules remain (`domain/`, `formal/`, `meshable.rs`, `source_evidence.rs`). |
+| `vendor/truck/truck-evidence/src/` | 0 | 0 | **DELETED in WAVE Q2 (`4117f02b`)** — replaced by 360-LOC `truck-shapeops/src/boolean/interval.rs` (direct `inari`) & direct `inari` in `truck-modeling`; legacy binary Boolean funnel (`assemble`/`split`/`classify`/`sweep_lift`/`bo020_shim`/`stitch`/`showcases` crate) retired (−76.7k LOC). |
 | `vendor/truck/truck-{topology,geometry,modeling,polymesh,meshalgo}/src/` | 136 | 79,798 | **LEGACY** (`arrange.rs` used as M1 ref; sever remaining `bd_bridge` consumers in **C5**) |
 
 ---
@@ -177,6 +155,24 @@ Consolidates remaining constructive-geometry gaps (curved triple corners, mid-ed
 ---
 
 ## 6. Recent Session Log
+
+### SESSION 2av (2026-12-03) — Waves Q1–Q3 Quarantined Crate Retirement, Repo Slimdown & `git-filter-repo` Push Unblock (`f4cbec1f`, `4117f02b`, `cac9c188`)
+- **Commits** (scrubbed SHAs on `session/cover-domain`, `--ff-only` merged into `integration/kernel-bg`, force-pushed to `origin/integration/kernel-bg`):
+  - **Wave Q1 (`f4cbec1f`, 409 files, +307 / −256,718 LOC):** slimmed `vendor/truck/truck-certified/` to the 4 live STEP/meshalgo/shapeops modules (`domain/`, `formal/`, `meshable.rs`, `source_evidence.rs`) + `tests/sphere_conformance.rs`; deleted 18 dead certified-Boolean modules + 62 dead tests; dropped `truck-certified` from root `Cargo.toml` and `truck123d/Cargo.toml`; retired `truck123d/src/{atlas/*,oracle/*,spline_ssi.rs}`, legacy `binding.rs` impls, dead `bd_bridge` certified funnel calls, root `tests/{admission_v5_battery,certified_phase2_floor}.rs`, and ~155 dead certified-funnel tests.
+  - **Wave Q2 (`4117f02b`, 148 files, +734 / −76,720 LOC):** added self-contained `vendor/truck/truck-shapeops/src/boolean/interval.rs` (~360 LOC over `inari`) and repointed live `truck-shapeops` modules; replaced `truck-evidence` in `truck-modeling/{cad,until}.rs` with direct `inari` enclosures; retired legacy binary Boolean funnel (`boolean/{assemble,split,classify,sweep_lift}`, `section.rs`, `facade.rs`, `rewrite.rs`, `bo020_shim.rs`, `stitch.rs`, `same_parameter.rs`, `showcases/{Cargo.toml,src/,tests/}` while keeping `gates/` and `showcases/tables/*.json`); deleted `vendor/truck/truck-evidence/` completely.
+  - **Wave Q3a–d (`cac9c188`, 3,674 files, +2,276 / −2,505,850 LOC):** purged ~98% of legacy `loop/` history (retaining live `loop/STATE.md`), moved active scripts into `scripts/` (`diag.py`, `sweep_rows.py`, `corpus_compare.py`, `mem.py`, `known/`, `ttc_probe/`), added `scripts/fetch_ttc.py` (pinned upstream `earthtojake/text-to-cad` @ `bc9d27d8b271c797c9d3d3ede56ddbca1eb0cd24`), deleted tracked `probe_out/` (72.4 MB) and `scratch/`, trimmed `corpus/` to `door.py` + `f1/src/` + `hazard/` + `reference/` + ~3.1 MB curated offline pins, trimmed `docs/` (~221 → 19 living docs), relocated `loop/geomap/rows.json` → `truck123d/tests/fixtures/headrest_rows.json`, retired 15 obsolete diagnostic tests, updated `.gitignore`.
+  - **Wave Q3e (git hygiene + `GH001` scrub):** removed stale worktree `loop/pf_rows/wt` + 2 prunable worktrees, deleted all **718** local `packet/*` branches, ran `git-filter-repo --invert-paths --path loop/results --path probe_out` across 4,832 commits (bit-identical tip tree `5cd13d17904d04d28d4b243ea16dd5a38c2923b1`, 0 blobs >= 10 MB, pack shrunk `273.7 MiB → 52.59 MiB`), and force-pushed `origin integration/kernel-bg` (`+ 1138aa15...cac9c188`).
+- **Headline metrics:**
+  - Tracked files: `5,205 → 1,042` (−80.0%); tracked working-tree size: `~1,510 MB → 28.68 MB` (−98.1%).
+  - Full `quick` workspace compile time: `24m 27s → 4m 33s` (**5.4× faster**).
+- **Evidence (quick profile, `CARGO_TARGET_DIR=target/session_fast`, `-j 1`, tip tree `5cd13d17`):**
+  - `cargo fmt --all -- --check`: **PASS**
+  - `cargo check --profile quick --all-targets -j 1 --workspace`: **PASS** (`49.75 s`)
+  - `truck-certified --test sphere_conformance`: **8/8 PASS**; `truck-modeling --test cad_p1 --test until_p4`: **10/10 + 9/9 PASS**
+  - `truck-shapeops --lib` C0–C5 + `select`: **32/32 PASS** (`0.01 s`)
+  - `truck123d --test a1_contact_reductions`: **11/11 PASS** (`1.38 s`); `c3_variable_fillets`: **5/5 PASS** (`0.00 s`); `headrest1_caps`: **4/4 PASS** (3 ignored, `0.01 s`); `step3_selection_and_rewrite`: **13/13 PASS** (`2.80 s`); `--lib offset2d`: **12/12 PASS**
+  - `truck123d --test sweep_row` 4 pins (`ruled_tangency`, `grazing`, `loft_apex`, `airbox_m000_surface_volume`): **4/4 PASS** (`19.35 s`)
+- **Next step:** Owner chooses next track from Section 0 item 6 (Gas Turbine hero showcase, Release thin-LTO checkpoint & `main` merge/release, Tier 2–3 upstream models, or Stage 0 retirements).
 
 ### SESSION 2au (2026-12-02) — C3 Centrifugal Impeller Variable-Fillet Suite, GLB Example, Cone Offset Fix & Merge (`cae1c089`)
 - **Commit** (committed on `session/cover-domain`, `--ff-only` merged `4ba61994..cae1c089` into `integration/kernel-bg`): **`cae1c089`** (8 files, +1,455/-23):
