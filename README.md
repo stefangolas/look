@@ -6,11 +6,11 @@
 - **Constructive CAD kernel (`truck123d` + `truck-shapeops`)** — flat N-ary CSG Booleans, lazy procedural `SurfaceDag` / `ImplicitArc` geometry, variable-radius rolling-ball fillets, guided RMF lofts, analytic & self-intersecting shelling, and declarative morphology (`morph_open` / `morph_close`), driven either from Rust or from Python via `build123d` syntax (`corpus/ttc/door.py`).
 
 <p>
-  <img src="docs/images/centrifugal-impeller-pbr-atlas.png" width="380" alt="12-blade centrifugal compressor impeller with 24 variable-radius root fillets built by truck123d in 33 ms and rendered by look">
-  <img src="docs/images/f1-atlas.png" width="380" alt="F1 assembly built by truck123d and rendered as a 2x2 GPU atlas by look">
+  <img src="docs/images/f1-atlas.png" width="420" alt="Formula 1 concept car — 28 subsystems (815 members) built by truck123d and rendered as a 2x2 GPU atlas by look">
+  <img src="docs/images/centrifugal-impeller-pbr-atlas.png" width="340" alt="12-blade centrifugal compressor impeller with 24 variable-radius root fillets built by truck123d in 33 ms and rendered by look">
 </p>
 
-*Left: 12-blade centrifugal impeller with 24 variable-radius root fillets (`33.0 ms` in `truck123d`, rendered in `look --material-mode source`). Right: full F1 assembly built on the kernel and rendered as a single-pass 2×2 GPU atlas.*
+*Left (signature example): 28-subsystem, 815-member Formula 1 concept car built by `truck123d` from unmodified `build123d` Python scripts (`corpus/ttc/trees/f1/src`) and rendered as a single-pass 2×2 GPU atlas in `look`. Right: 12-blade centrifugal impeller with 24 variable-radius root fillets (`33.0 ms` in `truck123d`, rendered with `--material-mode source`).*
 
 <img src="docs/images/damaged-helmet-look-vs-f3d.png" width="640" alt="Khronos Damaged Helmet rendered side by side by look and F3D 3.5">
 
@@ -136,35 +136,45 @@ Unknown YAML fields fail validation. Every subcommand also exposes built-in help
 
 ---
 
-## Constructive CAD kernel (`truck123d`)
+## Signature example: Formula 1 end to end (`truck123d` + `look`)
 
-### Native Rust example — 12-blade centrifugal impeller
+The full **28-subsystem, 815-member Formula 1 concept car** (`corpus/ttc/trees/f1/src`) is vendored in this repository and runs directly on our constructive kernel via `corpus/ttc/door.py` using unmodified `build123d` Python syntax — emitting both a colored indexed GLB and a fingerprint STL, with structured machine-readable refusals (see [docs/REFUSALS.md](docs/REFUSALS.md)):
 
-Generate a 12-blade centrifugal compressor impeller (6 full twisted bicubic blades + 6 splitter blades on a quarter-torus hub, with 24 variable-radius root fillets solved directly via `SurfaceDag` + procedural rolling-ball canals) and render a 2×2 PBR atlas:
+```console
+# 1. Build F1 subsystems directly on the truck123d kernel (no external CAD install needed)
+python corpus/ttc/door.py --engine truck corpus/ttc/trees/f1/src \
+  lib.front_wing build_front_wing "[]" front_wing.stl --glb front_wing.glb
+
+python corpus/ttc/door.py --engine truck corpus/ttc/trees/f1/src \
+  lib.monocoque build_monocoque "[]" monocoque.stl --glb monocoque.glb
+
+python corpus/ttc/door.py --engine truck corpus/ttc/trees/f1/src \
+  lib.power_unit build_power_unit "[]" power_unit.stl --glb power_unit.glb
+
+# 2. Render a 2x2 PBR atlas PNG in a single GPU pass
+look front_wing.glb --views front,right,top,iso --atlas 2 --resolution 512x512 \
+  --material-mode source --output front_wing_atlas.png --json
+
+# 3. Or open it in the self-contained interactive offline HTML viewer
+look ui front_wing.glb --performance --json
+```
+
+All 28 F1 subsystems (`front_wing`, `nose`, `monocoque`, `halo`, `cockpit`, `sidepod_{left,right}`, `engine_cover`, `airbox`, `floor`, `diffuser`, `power_unit`, `drivetrain`, `rear_wing`, `drs_{flap,actuator}`, `beam_wing`, `suspension_{front,rear}`, `corner_{fl,fr,rl,rr}`, `steering_rack`, `track_rod_{left,right}`, `details`) construct cleanly on the release kernel with `0` invalid boundary edges.
+
+To fetch the rest of the pinned upstream `earthtojake/text-to-cad` assemblies (`hypercar`, `falcon_heavy`, `motorbike`, `f14d`, `qdd_actuator`, etc.) into gitignored `.cache/ttc/`:
+
+```console
+python scripts/fetch_ttc.py
+```
+
+### Native Rust C3 example — 12-blade centrifugal impeller
+
+To exercise the kernel directly from Rust (twisted bicubic `RationalNet` blades on a quarter-torus hub + 24 variable-radius root fillets solved in `33.0 ms` via `SurfaceDag` + procedural rolling-ball canals):
 
 ```console
 cargo run --release --locked -p truck123d --example centrifugal_impeller -- impeller.glb
 look impeller.glb --views front,right,top,iso --atlas 2 --resolution 512x512 \
   --material-mode source --output impeller.png --json
-```
-
-### Python (`build123d` syntax via `corpus/ttc/door.py`)
-
-Existing `build123d` scripts run through the kernel via `corpus/ttc/door.py` and emit both a colored indexed GLB and a fingerprint STL, with structured machine-readable refusals (see [docs/REFUSALS.md](docs/REFUSALS.md)):
-
-```console
-# Build a vendored F1 subsystem directly from this repo
-python corpus/ttc/door.py --engine truck corpus/ttc/trees/f1/src \
-  lib.front_wing build_front_wing "[]" front_wing.stl --glb front_wing.glb
-
-# Render or inspect the generated GLB
-look ui front_wing.glb --performance --json
-```
-
-To pull the pinned upstream `earthtojake/text-to-cad` assemblies (`hypercar`, `falcon_heavy`, `motorbike`, `f14d`, `qdd_actuator`, etc.) into gitignored `.cache/ttc/`:
-
-```console
-python scripts/fetch_ttc.py
 ```
 
 ---
