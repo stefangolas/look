@@ -7807,8 +7807,62 @@ def _multisection_circle_sweep(sections, edge, options):
     return _loft_row(rows, False)
 
 
+def _guided_rings(profiles, rails, centerline):
+    """Match polygon sections to ordered polyline guides at common stations."""
+    guides = [[_point3(p) for p in rail] for rail in rails] if rails is not None else []
+    spine = [_point3(p) for p in centerline] if centerline is not None else []
+    n = len(spine) if spine else (len(guides[0]) if guides else 0)
+    if n < 2 or not profiles or any(len(g) != n for g in guides):
+        raise ValueError("guided loft needs at least two common guide stations")
+    m = len(profiles[0])
+    if m < 3 or any(len(p) != m for p in profiles) or (guides and len(guides) != m):
+        raise ValueError("guided loft needs a matching polygon vertex for every rail")
+    if len(profiles) not in (1, 2, n):
+        raise ValueError(
+            "provide one profile, the two end profiles, or one per station"
+        )
+    frames = None
+    if spine:
+        if any(a == b for a, b in zip(spine, spine[1:])):
+            raise ValueError("consecutive centerline stations must be distinct")
+        directions = [
+            _vsub(spine[min(i + 1, n - 1)], spine[max(0, i - 1)]) for i in range(n)
+        ]
+        tangents = [_vnormalize(d) for d in directions]
+        reference = (1.0, 0.0, 0.0) if abs(tangents[0][0]) < 0.9 else (0.0, 1.0, 0.0)
+        frames = _transport_frames(spine, tangents, reference)
+    rings = []
+    for i in range(n):
+        t = i / (n - 1)
+        if len(profiles) == 2:
+            polygon = [
+                tuple(a + t * (b - a) for a, b in zip(p, q))
+                for p, q in zip(profiles[0], profiles[1])
+            ]
+        else:
+            polygon = profiles[i if len(profiles) == n else 0]
+        if frames:
+            if any(abs(p[2]) > 1e-10 for p in polygon):
+                raise ValueError("centerline sections must lie in local XY")
+            polygon = [_frame_world(frames[i], p) for p in polygon]
+        if guides:
+            vertices = [g[i] for g in guides]
+            if frames and any(
+                abs(_frame_local(frames[i], p)[2]) > 1e-8 for p in vertices
+            ):
+                raise ValueError(
+                    f"guide leaves the centerline section plane at station {i}"
+                )
+            if i in (0, n - 1) or len(profiles) == n:
+                if any(math.dist(p, q) > 1e-8 for p, q in zip(vertices, polygon)):
+                    raise ValueError(f"guide misses a profile vertex at station {i}")
+            polygon = vertices
+        rings.append(polygon)
+    return rings
+
+
 @_authoring_build("loft")
-def loft(*sections, ruled=False, mode=None, closed=False, **kwargs):
+def loft(*sections, ruled=False, mode=None, closed=False, rails=None, centerline=None, **kwargs):
     """build123d ``loft(sections, ruled=...)``: the recording arm.
 
     Records the ordered section profiles (each a Face carrier's boundary, in
@@ -7863,6 +7917,20 @@ def loft(*sections, ruled=False, mode=None, closed=False, **kwargs):
                 phase="extraction",
             )
         recorded.append(_wire_profile_edges(face))
+    if rails is not None or centerline is not None:
+        if (
+            closed
+            or any(not isinstance(f, Face) or len(f.contours) > 1 for f in faces)
+            or any(e["kind"] != "line" for ring in recorded for e in ring)
+        ):
+            _refuse("guided loft requires open station chains and polygon sections")
+        profiles = [[e["a"] for e in ring] for ring in recorded]
+        rings = _guided_rings(profiles, rails, centerline)
+        loops = [
+            [dict(kind="line", a=a, b=b) for a, b in zip(ring, ring[1:] + ring[:1])]
+            for ring in rings
+        ]
+        return _Part(dict(kind="loft", sections=loops, closed=False, reconcile=False))
     return _loft_row(recorded, closed)
 
 
@@ -10693,6 +10761,32 @@ def _submit_morph_rewrite(part, radius, mode):
     return _ShellRewriteResult(node)
 
 
+def variable_fillet(
+    left, right, *, signs, fixed_idx, stations, seed, radius, corner=None
+):
+    """Build C3 canal sections on two parametric supports.
+
+    Radius coefficients are in ascending powers of the fixed UV coordinate.
+    Each section carries both support contacts and its characteristic circle.
+    """
+    request = dict(
+        left=left,
+        right=right,
+        signs=signs,
+        fixed_idx=fixed_idx,
+        stations=stations,
+        seed=seed,
+        radius=radius,
+        corner=corner,
+    )
+    return json.loads(_T123D.bd_variable_fillet(json.dumps(request, allow_nan=False)))
+
+
+def faceted_solid(vertices, faces):
+    """Realize a closed indexed boundary of outward-oriented planar faces."""
+    return _Part(dict(kind="polyhedron", vertices=vertices, faces=faces))
+
+
 def morph_open(part, radius):
     """C5 declarative morphological opening: ``Open_r(M) = (M ⊖ B_r) ⊕ B_r``."""
     return _submit_morph_rewrite(part, radius, "morph_open")
@@ -10710,6 +10804,8 @@ def draft(profile, height, angle=0.0, both=False):
 
 
 _TRUCK_NAMES.extend([
+    "variable_fillet",
+    "faceted_solid",
     "Mode",
     "BuildPart",
     "BuildSketch",
@@ -10759,7 +10855,72 @@ def install_cadgen_alias() -> None:
     import build123d as real
 
     cadgen = types.ModuleType("cadgen")
-    cadgen.build123d = real
+
+    def occ_fillet(*args, **kwargs):
+        from occ_variable_fillet import variable_fillet
+
+        return variable_fillet(*args, **kwargs)
+
+    def occ_loft(*sections, rails=None, centerline=None, **kwargs):
+        if rails is None and centerline is None:
+            return real.loft(*sections, **kwargs)
+        if kwargs.get("closed"):
+            raise ValueError("guided loft requires an open station chain")
+        faces = [
+            f for s in sections for f in (s if isinstance(s, (tuple, list)) else [s])
+        ]
+        profiles = []
+        for face in faces:
+            edges = face.outer_wire().order_edges()
+            if face.inner_wires() or any(
+                e.geom_type != real.GeomType.LINE for e in edges
+            ):
+                raise ValueError("guided loft requires polygon sections")
+            profiles.append([tuple(e.position_at(0)) for e in edges])
+        rings = _guided_rings(profiles, rails, centerline)
+        return real.Solid.make_loft(
+            [real.Wire.make_polygon(ring) for ring in rings], ruled=True
+        )
+
+    # Keep project extensions local to the corpus alias.
+    facade = types.ModuleType("cadgen.build123d")
+    facade.__dict__.update(vars(real))
+    facade.variable_fillet = occ_fillet
+
+    def occ_faceted_solid(vertices, faces):
+        from OCP.BRep import BRep_Builder
+        from OCP.BRepBuilderAPI import (
+            BRepBuilderAPI_MakeShapeOnMesh,
+            BRepBuilderAPI_MakeSolid,
+        )
+        from OCP.Poly import Poly_Triangle, Poly_Triangulation
+        from OCP.TopAbs import TopAbs_FACE
+        from OCP.TopExp import TopExp_Explorer
+        from OCP.TopoDS import TopoDS_Shell
+        from OCP.gp import gp_Pnt
+
+        mesh = Poly_Triangulation(len(vertices), sum(len(f) - 2 for f in faces), False)
+        for i, point in enumerate(vertices, 1):
+            mesh.SetNode(i, gp_Pnt(*point))
+        i = 0
+        for face in faces:
+            for b, c in zip(face[1:], face[2:]):
+                i += 1
+                mesh.SetTriangle(i, Poly_Triangle(face[0] + 1, b + 1, c + 1))
+        builder = BRepBuilderAPI_MakeShapeOnMesh(mesh)
+        builder.Build()
+        shell = TopoDS_Shell()
+        topology = BRep_Builder()
+        topology.MakeShell(shell)
+        explorer = TopExp_Explorer(builder.Shape(), TopAbs_FACE)
+        while explorer.More():
+            topology.Add(shell, explorer.Current())
+            explorer.Next()
+        return real.Solid(BRepBuilderAPI_MakeSolid(shell).Solid())
+
+    facade.faceted_solid = occ_faceted_solid
+    facade.loft = occ_loft
+    cadgen.build123d = facade
     cadgen.__path__ = []
     sys.modules["cadgen"] = cadgen
 
@@ -11157,14 +11318,18 @@ def _truck_export_stl(obj, stl_path: str, deflection=None) -> None:
 
 
 def _truck_export_glb(obj, glb_path: str, deflection=None) -> None:
-    """Export the tree as a colored indexed GLB (one node per placed part,
-    material colors from the recorded client metadata) - the render
-    artifact. Ships at 0.4 mm deflection (the public demo density); pass
-    --deflection explicitly to override. The certification artifact stays
-    the STL path, which still defaults to the dense deterministic rule."""
+    """Export a colored GLB using the native review settings or --deflection."""
+    tree = json.dumps(_kernel_node(obj._node()))
     if _REALIZE:
-        _kernel_realize(obj._node())
-    _T123D.bd_glb(json.dumps(_kernel_node(obj._node())), str(glb_path), 0.4 if deflection is None else deflection)
+        options = {} if deflection is None else {"deflection": deflection}
+        try:
+            _T123D.bd_realize_glb(tree, str(glb_path), **options)
+        except BaseException as exc:
+            if type(exc).__name__ in ("Refused", "Unresolved"):
+                _augment_refusal(exc, verb="export_glb")
+            raise
+    else:
+        _T123D.bd_glb(tree, str(glb_path), 0.4 if deflection is None else deflection)
 
 
 def _error_record(exc, module=None, entry=None):

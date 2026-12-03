@@ -88,7 +88,7 @@ pub(crate) fn emit_tube_shell_diag(sections: &[Vec<ProfileEdge>], deflection: Op
 /// deflection. `None` keeps the landed fixed `MESH_SEGMENTS` (the
 /// deterministic fingerprint rule) bit-for-bit; the result is clamped to
 /// `[8, 16384]`.
-fn sweep_segments(radius: f64, deflection: Option<f64>) -> usize {
+pub(crate) fn sweep_segments(radius: f64, deflection: Option<f64>) -> usize {
     match deflection {
         Some(d) if d.is_finite() && d > 0.0 => {
             let ratio = (1.0 - d / radius).clamp(-1.0, 1.0);
@@ -165,7 +165,7 @@ fn tree_mesh(root: &TreeNode, deflection: Option<f64>) -> Result<Vec<Triangle>, 
 /// the world reflection `M Ã¢Ë†Ëœ (translate(o) Ã¢Ë†Ëœ R)` for ANY rotation frame -- the
 /// reflected origin is already recorded on the row, so the mirror is not
 /// applied to the translation a second time.
-fn place_part_triangles(part: &PartSpec, local: &[Triangle]) -> Vec<Triangle> {
+pub(crate) fn place_part_triangles(part: &PartSpec, local: &[Triangle]) -> Vec<Triangle> {
     let rz = part.rz.to_radians();
     let cos = rz.cos();
     let sin = rz.sin();
@@ -1919,7 +1919,7 @@ fn part_node_matrix(part: &PartSpec) -> [f32; 16] {
 
 /// Converts a triangle soup into an indexed mesh: bitwise-identical vertices
 /// share one position record (the glTF indexed form the viewers stream).
-fn triangles_to_glb_mesh(triangles: &[Triangle]) -> GlbMesh {
+pub(crate) fn triangles_to_glb_mesh(triangles: &[Triangle]) -> GlbMesh {
     let mut index_map = std::collections::HashMap::<[u32; 3], u32>::new();
     let mut positions = Vec::with_capacity(triangles.len() * 3);
     let mut indices = Vec::with_capacity(triangles.len() * 3);

@@ -21,6 +21,18 @@ use truck_base::evidence::{Modulus, ModulusShape, Refusal};
 #[path = "binding.rs"]
 pub mod binding;
 
+#[path = "python_variable_fillet.rs"]
+mod variable_fillet;
+
+/// Solve the support contacts and characteristic circles of a C3 canal.
+#[cfg(not(test))]
+#[pyfunction]
+pub fn bd_variable_fillet(py: Python<'_>, request_json: &str) -> PyResult<String> {
+    gil::with_kernel_gil_released(py, || variable_fillet::solve(request_json))
+        .map(|v| v.to_string())
+        .map_err(PyValueError::new_err)
+}
+
 /// Opaque kernel-solid handle (PB-004 scope decision 2): no kernel type is
 /// ever a `#[pyclass]`. This class owns the Rust-side value behind a closed
 /// door; the concrete kernel `Solid` is injected by PB-006 (the assembly
@@ -634,17 +646,28 @@ pub fn bd_compute_rmf(py: Python<'_>, request_json: &str) -> PyResult<String> {
 
 /// Step 3 P0d: direct GLB emission from the realized boundary.
 #[cfg(not(test))]
-#[pyfunction]
-pub fn bd_realize_glb(py: Python<'_>, tree_json: &str, path: &str) -> PyResult<String> {
+#[pyfunction(signature=(tree_json, path, deflection=Some(0.02)), text_signature="(tree_json, path, deflection=0.02)")]
+pub fn bd_realize_glb(
+    py: Python<'_>,
+    tree_json: &str,
+    path: &str,
+    deflection: Option<f64>,
+) -> PyResult<String> {
+    if deflection.is_some_and(|d| !d.is_finite() || d <= 0.) {
+        return Err(PyValueError::new_err(
+            "GLB deflection must be finite and positive",
+        ));
+    }
     let tree = parse_tree(tree_json)?;
     let owned_path = path.to_string();
     let key = tree_json.to_string();
     let outcome = gil::with_kernel_gil_released(py, move || {
         on_tree_stack(move || {
             let set = crate::realize::query::realize_tree_cached(&key, &tree)?;
-            Ok::<_, truck_epistemics::realize::Refusal>(crate::realize::write_solid_set_glb(
+            Ok::<_, truck_epistemics::realize::Refusal>(crate::realize::query::write_render_glb(
                 &set,
                 &owned_path,
+                deflection.map(|d| (&tree, d)),
             ))
         })
     });

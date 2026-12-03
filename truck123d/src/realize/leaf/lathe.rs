@@ -23,6 +23,109 @@ use crate::bd_bridge::{LatheEdge, SolidSpec};
 
 use super::{Cause, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, refuse, revolve_profile};
 
+/// Sample the same oriented, capped revolution at the requested display density.
+pub(crate) fn display_triangles(
+    spec: &SolidSpec,
+    deflection: f64,
+) -> Result<Option<Vec<[f64; 9]>>, String> {
+    use std::f64::consts::{PI, TAU};
+    let mut arc = 360.;
+    let mut start = 0.;
+    let mut axis = "z";
+    let ring = match spec {
+        SolidSpec::Lathe {
+            profile,
+            arc_deg,
+            start_deg,
+        } => {
+            arc = *arc_deg;
+            start = *start_deg;
+            contour(profile)
+                .map_err(|e| format!("display profile: {e:?}"))?
+                .0
+        }
+        SolidSpec::Cylinder {
+            radius,
+            height,
+            axis: dir,
+        } => {
+            axis = dir;
+            vec![
+                (0., -height / 2.),
+                (*radius, -height / 2.),
+                (*radius, height / 2.),
+                (0., height / 2.),
+            ]
+        }
+        SolidSpec::Cone {
+            bottom_radius,
+            top_radius,
+            height,
+        } => {
+            let mut r = vec![
+                (0., -height / 2.),
+                (*bottom_radius, -height / 2.),
+                (*top_radius, height / 2.),
+                (0., height / 2.),
+            ];
+            r.dedup();
+            r
+        }
+        SolidSpec::Sphere { radius } => {
+            let n = crate::bd_bridge::sweep_segments(*radius, Some(deflection / 2.)).div_ceil(2);
+            (0..=n)
+                .map(|i| {
+                    let angle = PI * i as f64 / n as f64;
+                    (
+                        if i == 0 || i == n {
+                            0.
+                        } else {
+                            radius * angle.sin()
+                        },
+                        -radius * angle.cos(),
+                    )
+                })
+                .collect()
+        }
+        SolidSpec::Torus { major, minor } => {
+            let n = crate::bd_bridge::sweep_segments(*minor, Some(deflection / 2.));
+            (0..n)
+                .map(|i| {
+                    let angle = TAU * i as f64 / n as f64;
+                    (major + minor * angle.cos(), minor * angle.sin())
+                })
+                .collect()
+        }
+        _ => return Ok(None),
+    };
+    let edges = vec![EdgeGeom::Line; ring.len()];
+    let radius = ring.iter().map(|p| p.0).fold(0., f64::max);
+    let full = crate::bd_bridge::sweep_segments(radius, Some(deflection));
+    let n = ((full as f64 * arc / 360.).ceil() as usize).max(3);
+    if n.saturating_mul(ring.len()) > 2_000_000 {
+        return Err("display deflection exceeds the per-member mesh budget".into());
+    }
+    let boundary = revolve_profile(&ring, &edges, arc, start, n)
+        .boundary()
+        .ok_or("invalid display revolution")?;
+    let vertices = boundary.vertices();
+    let mut result = Vec::new();
+    for face in boundary.faces() {
+        for [a, b, c] in truck_shapeops::boolean::nassemble::triangulate_leaf_face(vertices, face) {
+            let [a, b, c] = [a, b, c].map(|i| {
+                let [x, y, z] = vertices[i];
+                match axis {
+                    "x" => [z, y, -x],
+                    "y" => [x, z, -y],
+                    _ => [x, y, z],
+                }
+            });
+            result.push([a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]]);
+        }
+    }
+    Ok(Some(result))
+}
+
 /// Builds a Lathe or SectionLathe `K`.
 pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
     match spec {

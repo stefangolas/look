@@ -11,7 +11,8 @@ use truck_shapeops::boolean::result_table::{
     EdgeCarrier, EdgeConvexity, EdgeHandle, EdgeId, FaceId, ResultTable,
 };
 
-use crate::glb_emit::{GlbMesh, GlbNodePayload, SrgbColor, emit_glb};
+use crate::bd_bridge::TreeNode;
+use crate::glb_emit::{GlbMesh, GlbNodePayload, SrgbColor, emit_with_normals};
 
 use super::SolidSet;
 
@@ -356,11 +357,110 @@ pub fn realized_to_glb_mesh(realized: &Realized) -> Result<GlbMesh, String> {
 /// Emits a [`SolidSet`] directly to a GLB file from its realized boundary
 /// (Step 3 P0d), returning `(parts, triangles)`.
 pub fn write_solid_set_glb(set: &SolidSet, path: &str) -> Result<(usize, usize), String> {
+    write_render_glb(set, path, None)
+}
+
+fn render_members<'a>(tree: &'a TreeNode, rows: &mut Vec<&'a TreeNode>) {
+    if let TreeNode::Group { group, .. } = tree {
+        for member in group {
+            render_members(member, rows);
+        }
+    } else {
+        rows.push(tree);
+    }
+}
+
+/// Split vertex attributes at sharp creases before emitting interpolated normals.
+fn render_normals(mesh: &GlbMesh) -> Result<(GlbMesh, Vec<f32>), String> {
+    use truck_meshalgo::prelude::{
+        Faces, InnerSpace, NormalFilters, Point3, PolygonMesh, StandardAttributes,
+    };
+    let positions: Vec<_> = mesh
+        .positions
+        .chunks_exact(3)
+        .map(|p| Point3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])))
+        .collect();
+    let mut faces = Faces::default();
+    for f in mesh.indices.chunks_exact(3) {
+        let ids = [f[0] as usize, f[1] as usize, f[2] as usize];
+        let [a, b, c] = ids.map(|i| positions[i]);
+        if (b - a).cross(c - a).magnitude2() > 0. {
+            faces.push(ids);
+        }
+    }
+    if faces.tri_faces().is_empty() {
+        return Err("display mesh contains no nondegenerate triangle".into());
+    }
+    let mut poly = PolygonMesh::new(
+        StandardAttributes {
+            positions,
+            ..Default::default()
+        },
+        faces,
+    );
+    poly.add_smooth_normals(45_f64.to_radians(), true);
+    let mut keys = std::collections::HashMap::new();
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut indices = Vec::with_capacity(mesh.indices.len());
+    for v in poly.tri_faces().iter().flatten() {
+        let n = poly.normals()[v.nor.ok_or("missing render normal")?];
+        let normal = [n.x as f32, n.y as f32, n.z as f32];
+        if !normal.iter().all(|x| x.is_finite()) {
+            return Err("degenerate render triangle".into());
+        }
+        let key = (v.pos, normal.map(f32::to_bits));
+        let index = match keys.entry(key) {
+            std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let id =
+                    u32::try_from(positions.len() / 3).map_err(|_| "render vertex overflow")?;
+                positions.extend_from_slice(&mesh.positions[3 * v.pos..3 * v.pos + 3]);
+                normals.extend(normal);
+                *e.insert(id)
+            }
+        };
+        indices.push(index);
+    }
+    Ok((GlbMesh { positions, indices }, normals))
+}
+
+pub(crate) fn write_render_glb(
+    set: &SolidSet,
+    path: &str,
+    source: Option<(&TreeNode, f64)>,
+) -> Result<(usize, usize), String> {
+    let mut rows = Vec::new();
+    if let Some((tree, _)) = source {
+        render_members(tree, &mut rows);
+    }
+    let mut normals = Vec::new();
     let default_color = SrgbColor::new(0.75, 0.78, 0.82, 1.0);
     let mut payloads: Vec<GlbNodePayload> = Vec::with_capacity(set.len());
     let mut total_tris = 0usize;
     for (idx, member) in set.members().iter().enumerate() {
-        let mesh = realized_to_glb_mesh(member.realized())?;
+        let mut mesh = realized_to_glb_mesh(member.realized())?;
+        if let Some((_, deflection)) = source {
+            if rows.len() == set.len()
+                && let Some(TreeNode::Part { part }) = rows.get(idx).copied()
+            {
+                let scale = part
+                    .scale
+                    .unwrap_or([1.; 3])
+                    .iter()
+                    .map(|s| s.abs())
+                    .fold(0., f64::max);
+                let d = deflection / scale;
+                if let Some(tris) = super::leaf::lathe_display_triangles(&part.solid, d)? {
+                    mesh = crate::bd_bridge::triangles_to_glb_mesh(
+                        &crate::bd_bridge::place_part_triangles(part, &tris),
+                    );
+                }
+            }
+            let (shaded, n) = render_normals(&mesh)?;
+            mesh = shaded;
+            normals.push(n);
+        }
         total_tris += mesh.indices.len() / 3;
         let name = member
             .label()
@@ -378,7 +478,8 @@ pub fn write_solid_set_glb(set: &SolidSet, path: &str) -> Result<(usize, usize),
             ],
         });
     }
-    let bytes = emit_glb(&payloads).map_err(|e| format!("GLB emission failed: {e:?}"))?;
+    let bytes = emit_with_normals(&payloads, &normals)
+        .map_err(|e| format!("GLB emission failed: {e:?}"))?;
     std::fs::write(path, bytes).map_err(|e| format!("failed to write GLB {path}: {e}"))?;
     Ok((payloads.len(), total_tris))
 }

@@ -35,6 +35,7 @@ mod analytic;
 mod fillet;
 pub mod guided_loft;
 mod lathe;
+pub(crate) use lathe::display_triangles as lathe_display_triangles;
 mod loft;
 mod member;
 pub mod offset2d;

@@ -168,6 +168,8 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_compute_rmf, m)?)?;
     #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_variable_fillet, m)?)?;
+    #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_realize_edges, m)?)?;
     #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_realize_faces, m)?)?;

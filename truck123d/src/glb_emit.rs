@@ -152,6 +152,14 @@ struct GlbLayout {
 /// list, an out-of-range parent or an out-of-range triangle index refuses
 /// with [`Refusal::Empty`] (zero new `Refusal` arms).
 pub fn emit_glb(payloads: &[GlbNodePayload]) -> Result<Vec<u8>, Refusal> {
+    emit_with_normals(payloads, &[])
+}
+
+/// Emit optional per-member render normals indexed by the mesh positions.
+pub(crate) fn emit_with_normals(
+    payloads: &[GlbNodePayload],
+    normals: &[Vec<f32>],
+) -> Result<Vec<u8>, Refusal> {
     let layout = validate_and_layout(payloads)?;
 
     let mut binary: Vec<u8> = Vec::new();
@@ -166,6 +174,24 @@ pub fn emit_glb(payloads: &[GlbNodePayload]) -> Result<Vec<u8>, Refusal> {
         if let Some(mesh) = &payload.mesh {
             let position_accessor =
                 append_geometry(&mut binary, &mut buffer_views, &mut accessors, mesh)?;
+            let mut attributes = json!({ "POSITION": position_accessor.0 });
+            if let Some(values) = normals.get(index) {
+                if values.len() != mesh.positions.len() || values.iter().any(|v| !v.is_finite()) {
+                    return Err(Refusal::Empty);
+                }
+                let offset = len_u32(&binary)?;
+                for v in values {
+                    binary.extend_from_slice(&v.to_le_bytes());
+                }
+                let view = index_of(&buffer_views)?;
+                buffer_views.push(json!({"buffer":0, "byteOffset":offset,
+                    "byteLength":len_u32_checked(values.len()*4)?, "target":TARGET_ARRAY_BUFFER}));
+                attributes["NORMAL"] = json!(index_of(&accessors)?);
+                accessors.push(
+                    json!({"bufferView":view,"componentType":COMPONENT_TYPE_FLOAT,
+                    "type":"VEC3","count":values.len()/3}),
+                );
+            }
             let material_index = index_of(&materials)?;
             let this_mesh_index = index_of(&meshes)?;
             materials.push(json!({
@@ -182,7 +208,7 @@ pub fn emit_glb(payloads: &[GlbNodePayload]) -> Result<Vec<u8>, Refusal> {
             }));
             meshes.push(json!({
                 "primitives": [{
-                    "attributes": { "POSITION": position_accessor.0 },
+                    "attributes": attributes,
                     "indices": position_accessor.1,
                     "material": material_index,
                     "mode": MODE_TRIANGLES,

@@ -2,7 +2,7 @@
 
 This document is the current, authoritative reference for the two Python layers that drive the constructive geometry kernel:
 
-1. **Authoring layer (`corpus/ttc/door.py`)** — a `build123d`-compatible Python API (**71 exported names**) that records declarative CSG trees, executes them through `truck123d`, and exports colored GLBs / STLs.
+1. **Authoring layer (`corpus/ttc/door.py`)** — a `build123d`-compatible Python API (**73 exported names**) that records declarative CSG trees, executes them through `truck123d`, and exports colored GLBs / STLs.
 2. **Native extension module (`truck123d`)** — the PyO3 Rust module (`truck123d/src/lib.rs`, `truck123d/src/python.rs`) exposing realization, persistent `ResultTable` queries, 2D analytic/spline offsets, RMF frames, and GLB/STL emission.
 
 > **Note:** [docs/PY_BRIDGE_CONTRACT.md](PY_BRIDGE_CONTRACT.md) is a frozen historical contract (2026-09-05) for the retired `truck_shapeops::facade` layer. Use this document for all active development and agent authoring.
@@ -41,7 +41,7 @@ Every unmapped attribute on the drop-in `bd` module raises a typed `truck123d.Re
 
 ---
 
-## 2. High-Level Authoring API (`corpus/ttc/door.py`, 71 Exported Names)
+## 2. High-Level Authoring API (`corpus/ttc/door.py`, 73 Exported Names)
 
 ### 2.1 3D Analytic Primitives
 
@@ -137,9 +137,79 @@ Defined in [`truck123d/src/lib.rs`](../truck123d/src/lib.rs) and [`truck123d/src
 | `bd_realize_facts` | `bd_realize_facts(tree_json: str) -> str` | Realizes (cached by tree JSON) and returns authoritative `ResultTable` volume, area, bbox, face/edge counts |
 | `bd_realize_edges` | `bd_realize_edges(tree_json: str) -> str` | Returns authoritative logical `EdgeHandle` manifest (`id`, endpoints, midpoint, length, curve `GeomType`, adjacent faces) |
 | `bd_realize_faces` | `bd_realize_faces(tree_json: str) -> str` | Returns authoritative logical `FaceId` manifest (`id`, centroid, normal, area, surface `GeomType`, bounding edges) |
-| `bd_realize_glb` | `bd_realize_glb(tree_json: str, path: str) -> str` | Realizes (cached) and writes an indexed binary `.glb` directly from the `ResultTable` (`{"ok": true, "parts": N, "triangles": M}`) |
+| `bd_realize_glb` | `bd_realize_glb(tree_json: str, path: str, deflection=0.02) -> str` | Realizes (cached) and writes an indexed binary `.glb` directly from the `ResultTable` (`{"ok": true, "parts": N, "triangles": M}`) |
 | `bd_offset2d` | `bd_offset2d(request_json: str) -> str` | M1/M6 exact 2D planar offset over `Line`, `Arc`, and `Spline2` contours (round Euclidean vs. miter/bevel joins) |
 | `bd_compute_rmf` | `bd_compute_rmf(request_json: str) -> str` | M4 Double-Reflection Rotation-Minimizing Frames along a 3D path |
+
+### Variable-radius canals and guided polygon lofts
+
+Both corpus aliases expose `bd.variable_fillet(left, right, *, signs, fixed_idx,
+stations, seed, radius, corner=None)`. The native binding takes the same fields
+as one JSON object in `truck123d.bd_variable_fillet(request_json)`.
+
+Supply two support dictionaries. Analytic supports use `kind` of `plane`,
+`cylinder`, `cone` or `torus` and a right-handed orthonormal frame. A bicubic
+support takes a 4 by 4 `grid[v][u]` of XYZ poles with optional positive
+`weights[v][u]`. The seed contains both UV pairs and an initial radius.
+`fixed_idx` selects one of the four UV coordinates. The increasing stations
+are values of that coordinate, and the radius polynomial coefficients run
+from constant term upward. Signs select each side of the supports.
+
+The result includes the floating-point grade, converged contact pairs,
+residuals, and characteristic circle frames. A third support passed as
+`corner=dict(support=..., sign=..., uv=..., at_end=True)` also returns the
+spherical corner contacts, inherited seeds and three boundary arcs. The OCCT
+reference evaluates OCP surfaces and independently solves the contact equations.
+The operation returns geometry data. Construct a solid explicitly to export
+it through `bd_realize_glb`. See `corpus/ttc/tests/impeller_parity.py`.
+
+For `loft(..., centerline=..., rails=...)`, supply polygon faces in local XY
+when using a centerline. Pass an ordered XYZ station sequence for the spine.
+The first local axis is projected world X (world Y near the X pole). Rotation-
+minimizing frames transport the profiles. Optional polyline rails run in world
+coordinates, one per polygon vertex, all sampled at the common stations.
+Rails must pass through each specified profile. The resulting panels are ruled
+between consecutive stations. With rails alone, profiles are in world coordinates.
+
+### Compressor model and display tessellation
+
+The same `assembly.compressor_module()` entry builds through either corpus
+alias. `faceted_solid(vertices, faces)` takes a closed indexed boundary with
+outward-oriented planar convex faces. Each bladed row joins its solved and
+trimmed blade sides, sampled fillets, hub and rim into one such boundary.
+The reference creates shared OCCT edges and planar B-rep faces.
+
+Run the following in a fresh Python process from the worktree with the staged
+extension on `PYTHONPATH`. For an OCCT run set `door.ENGINE = "occ"` before
+calling `run_entry`.
+
+```python
+import json, sys
+sys.path.insert(0, "corpus/ttc")
+import door
+import truck123d
+
+door.ENGINE = "truck"
+assembly = door.run_entry("corpus/ttc/trees/gas_turbine/src", "assembly", "compressor_module", [])
+truck123d.bd_realize_glb(json.dumps(assembly._node()), "compressor.glb")
+```
+
+Choose a display tolerance for the **closest intended view**. In an orthographic
+view spanning 100 mm at 512 pixels, a quarter pixel corresponds to about
+0.049 mm. The default review export uses 0.02 model units (0.02 mm in this model). An enlarged detail view may need
+a smaller tolerance.
+
+A positive GLB deflection controls angular sampling on standalone cylinders,
+cones, spheres, tori and revolved profiles. The display mesh carries explicit
+vertex normals, split at 45-degree creases. Results of Boolean operations use
+their realized boundary. A polyhedral input retains its authored facets.
+For a curved blade, sample the source surface at sufficient chordwise and
+spanwise resolution to resolve its silhouette. Rerender with half the
+deflection and denser source sampling at the same camera and resolution.
+Compare the silhouette, curved highlights and machined edges.
+The two-argument call and the truck door?s standard GLB export use the review settings.
+Pass a positive `deflection` (or CLI `--deflection`) to override the display density.
+Pass `deflection=None` directly to `bd_realize_glb` for the original boundary triangulation.
 
 ### 3.3 Legacy / Diagnostic Exports
 
@@ -154,7 +224,7 @@ Defined in [`truck123d/src/lib.rs`](../truck123d/src/lib.rs) and [`truck123d/src
 | Feature | Current Python API Status |
 |---|---|
 | Constant-radius analytic & curved fillets (`fillet`), chamfers (`chamfer`), analytic + global shelling (`offset`), `morph_open`, `morph_close`, `draft`, guided/apex lofts, N-ary Booleans | **Supported end-to-end** |
-| **C3 variable-radius rolling-ball fillets & coupled `6×6` curved triple corners** | **Rust API ready** (`truck_shapeops::boolean::blend_curved::procedural`, see `truck123d/examples/centrifugal_impeller.rs`); Python hook in `door.py` not yet exposed |
+| C3 variable-radius rolling-ball contacts and three-support corners | Both corpus backends expose `variable_fillet`. The result contains section and corner geometry for constructing trims and lofts. |
 | **Curved opening faces in `offset` / `ShellRewrite`** | Planar opening faces only at top level; curved opening dispatch pending |
 | **Curved open-sheet `thicken`** | Planar `Face` only in `door.py`; curved-sheet thickening (`TreeNode::ThickenSheet`) not yet wired |
 | **Per-part color & label propagation in `bd_realize_glb`** | **Supported end-to-end** — `Part`, `Group` inheritance, `Boolean`, `BlendRewrite`, and `ShellRewrite` propagate client sRGB color & label constitutively through `SolidMember` into emitted GLB materials & node names |
