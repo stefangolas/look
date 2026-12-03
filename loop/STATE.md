@@ -1,1142 +1,404 @@
-# Autobuild loop - STATE
+# Autobuild loop — STATE
 
-Live state of the kernel program, rewritten 2026-10-28 (HEAD 0f9a726a); **handoff
-section and scoreboard rewritten 2026-11-08.** Read in this order: the ROW
-SCOREBOARD, HANDOFF 2026-11-08 early, then `loop/ORCHESTRATOR.md` and
-`python loop/slot_status.py`. Older NEXT and CURRENT LINE text is history.
-The claim register comes first only because the claims tools parse it from the
-top.
+> **Live control file** (compacted 2026-11-30, handoff updated 2026-12-01). Full historical logs through Session 2ai (6,545 lines) are archived verbatim in `loop/STATE_ARCHIVE_2026_11.md`.
 
-History lives elsewhere and is NOT instructions: everything this file held
-through 2026-10-28 (handoffs, NEXT lists, decision trees, operator refreshes)
-is verbatim in `loop/archive/STATE_through_2026-10-28.md`; text lost to the
-old register-tool bug is in `loop/STATE_RECOVERED_2026-10-27.md`; git history
-has the rest. Never act on a NEXT list from the archive.
+## 0. Next-Session Handoff (START HERE — 2026-12-02)
 
-## CLAIM REGISTER (load-bearing claims only; notation and rules: ORCHESTRATOR.md "Program epistemics: K1 applied to the loop"). Through C-25 / D-6 / H-13 / B-6, 2026-10-28. Add entries ONLY with loop/register_claims.py.
+- **Branch tips:** **`integration/kernel-bg`** and **`session/cover-domain`** (`loop/slots/10/wt`) both at **`cae1c089`** (`--ff-only` merged `4ba61994..cae1c089`: `door.py` bugfix `6661b089` + Stage 0 & C0–C4 primitives `f555cd16` + C5 morphology/ergonomics/fillet retirement `369f19bd` + C3 centrifugal impeller variable-fillet suite/example & Cone offset fix `cae1c089`).
+- **Ready-to-reuse artifacts on disk (no rebuild needed to probe):**
+  - Release `sweep_row` (at `cae1c089`): `C:\Users\stefa\look\target\release\deps\sweep_row-2b8968a4938adfc3.exe` (and pinned `4ba61994`: `target\session\sweep_row_4ba61994.exe` — **55/55 enrolled guard PASS**, `0` invalid edges, **`111.4 s`**, ~4.24× faster than OCCT `472.85 s`)
+  - Release `centrifugal_impeller.exe` (at `cae1c089`): `C:\Users\stefa\look\target\release\examples\centrifugal_impeller.exe` (**`33.0 ms`** median fresh-process for 12-blade impeller + 24 variable fillets + 33k-tri GLB vs. OCCT `9,456.7 ms` `MakeFillet` / `114,180.9 ms` total on scaled radii, and OCCT `FAILED` on full radii)
+  - Paired 1t-vs-1t `hypercar/body` release run (`cae1c089`): `look` **`8.10 s` build / `0.19 s` tess (`8.29 s` total)** vs. strictly 1t `force_serial_occt()` **`153.70 s` build / `0.61 s` tess (`154.31 s` total, `18.6×` faster)** (vs. multi-threaded default OCCT `27.8–38.6 s`: `3.4–4.8×` faster at 1t, `11–15×` at 4t).
+  - Latest 55-row release CSV: `C:\Users\stefa\look\scratch\guard_2aq_rows_4ba61994\comparison.csv`
+  - Quick `truck123d.dll` (at **`369f19bd`**): `C:\Users\stefa\look\target\session_fast\quick\truck123d.dll` (copy to a temp dir as `truck123d.pyd` for live probes — includes C0–C5 + C2 Tier-2 clearance!)
+  - Phase A3 Visual Proof GLBs, interactive HTML viewer & 2×2 `look` PNG atlases (6/6 assemblies + centrifugal impeller rendered on RTX 5050): `C:\Users\stefa\look\scratch\phase_a3_renders\` (`f1`, `hypercar`, `falcon_heavy`, `motorbike`, `f14d`, `qdd_actuator`, `centrifugal_impeller.html`, `centrifugal_impeller_pbr_atlas.png`)
+  - Upstream `earthtojake/text-to-cad` shallow clone: `C:\Users\stefa\look\scratch\ttc_upstream`
+- **Constructive Closure Progress (`docs/CONSTRUCTIVE_CLOSURE_BUILD_SPEC.md`):**
+  1. ~~**Small `door.py` bugfix uncovered by Phase A3 visual proof**~~ — **DONE (`6661b089`, Session 2ar).**
+  2. ~~**Stage 0 + C0–C4 Constructive Closure Primitives**~~ — **DONE (`f555cd16`, Session 2as; 26/26 C0–C4 + 27/27 regression bar PASS).**
+  3. ~~**C5 (In-Scope): Declarative Morphology, `door.py` Ergonomics & `fillet/` Retirement**~~ — **DONE (`369f19bd`, Session 2at; +273/-3,720 LOC, 0 code warnings).**
+  4. ~~**C3 Turbomachinery Variable-Fillet Suite & Centrifugal Impeller Example + Merge**~~ — **DONE (`cae1c089`, Session 2au; merged `--ff-only` into `integration/kernel-bg`).**
+  5. **Next — Quarantined Crate Retirement Plan (Waves Q1 & Q2, ~163k LOC total):**
+     - **Wave Q1 — Retire `truck-certified` (−122,395 LOC, zero `truck-shapeops` impact):**
+       - Audit confirmed **zero** files inside `vendor/truck/truck-shapeops` or any other `vendor/truck/*` crate import `truck_certified`; every code reference lives in legacy certified-funnel modules/tests.
+       - *Scope expansion required (`loop/IN_SESSION_EDITS`):* add `Cargo.toml`, `Cargo.lock`, `tests/admission_v5_battery.rs`, `tests/certified_phase2_floor.rs` (46 total code/manifest files across Q1+Q2; Q1 touches only workspace root + `truck123d` legacy funnel).
+       - *Steps:* (1) detach the 4 `volume_facts`/`megaport` lines in `truck123d/src/bd_bridge.rs`; (2) remove dead legacy certified-funnel modules/tests (`truck123d/src/{binding.rs,atlas/*}`, `truck123d/src/oracle/membership.rs` certified hooks, `truck123d/tests/{lp_w2_g2_hull_histogram,lp_wave2_hull_gate,lpadm_2n1_homogeneous,lpadm_ri1d_tube_port,megaport_protocol}.rs`, root `tests/{admission_v5_battery,certified_phase2_floor}.rs`); (3) delete `vendor/truck/truck-certified/` and remove it from `Cargo.toml` + `truck123d/Cargo.toml`.
+     - **Wave Q2 — Retire `truck-evidence` (−40,648 LOC + legacy binary Boolean funnel):**
+       - Live `truck-shapeops` (`carrier_spline.rs`, `carrier_ssi.rs`, `float_cover/*`, `nassemble.rs`, `ray_cert.rs`, `fast_surface.rs`, `seam_quotient.rs`) plus legacy binary Boolean funnel (`assemble.rs`, `split.rs`, `classify.rs`, `sweep_lift.rs`) and `truck-{meshalgo,modeling,topology}` only pull 4 narrow pieces: `Interval`/`enclosure::Interval` (over `inari`, already in `Cargo.lock`), `num::roots::isolate_roots` / `num::krawczyk` (C2 already has `krawczyk_certify_n`), `analytic::*`/`contact::*` (legacy binary funnel + `shell_contact.rs`/`section.rs`), and `SplinePairOutcome`/`SplineCertifiedBox` (legacy `truck123d/src/spline_ssi.rs`).
+       - *Steps:* (1) add a ~250-LOC internal `boolean/interval.rs` (direct `inari` dep) + `isolate_roots` in `truck-shapeops` and repoint live `truck-shapeops` modules; (2) retire the legacy binary Boolean funnel (`boolean/{assemble,split,classify,sweep_lift}.rs`, `truck123d/src/spline_ssi.rs`, `bo020`/`bc030`/`bc060` legacy tests) and the tiny `truck-evidence` hooks in `truck-{meshalgo,modeling,topology}` (`same_parameter.rs`, `until.rs`, `cad.rs`, `tessellation/mod.rs`); (3) delete `vendor/truck/truck-evidence/` and clean `Cargo.toml` / `Cargo.lock`.
+  6. **Booked — Full Repo Slimdown & Orchestration Purge (Wave Q3, ~5,205 → ~700 tracked files, ~1.51 GB → ~20 MB):**
+     - **6a. `loop/` (~98% purge — currently 3,181 files / 1,349.3 MB = 89% of tracked repo):**
+       - Delete tracked `loop/{results,geomap,packets,registry,adjudications,archive,audits,baselines,cargoq,claims,fixtures,nightly_ops,probes,questions,references,scratch,solver_coverage,surveys,triage}/` and old root logs (`STATE_ARCHIVE_2026_11.md`, `OPERATOR_ESCALATIONS.md`, etc.).
+       - Keep only living state & active tools (~10–15 files): `STATE.md`, `IN_SESSION_EDITS` (if retained), and the ~5 active scripts (`corpus_compare.py`, `known.py` + small ref JSON, `diag.py`, `mem.py`) moved cleanly into `scripts/`.
+       - Retire the ~20 legacy diagnostic/packet tests in `truck123d/tests/` (`rep1`, `rep2`, `flow1_cells`, `geomap_rows`, `census1_cells`, `gm1`/`gm3`/`gm4`, `wit1`, `render1`, `g8_trim_order`, `lp_*`, `tests/geometry_fingerprint.rs`) that read `loop/geomap/` or `loop/results/`; keep `sweep_row.rs`, `g6_mixed_loft_nets.rs`, and `headrest1_caps.rs` cleanly pointed at retained/fetched fixtures.
+     - **6b. `probe_out/` (100% delete — 165 files / 72.4 MB):**
+       - Zero live readers (`bd_bridge/telemetry.rs` only writes when `TOPO_PROBE_OUT` is set; only 3 legacy tests `bc040`/`lp_bridge1`/`lp_bridge2` touch it). Delete completely and add `probe_out/` to `.gitignore`.
+     - **6c. `corpus/` (trim 208 files / 42.2 MB → keep `door.py` + vendored `f1/src/` + fetch script for the rest):**
+       - **KEEP** `corpus/ttc/door.py` (~180 KB — our live build123d→`truck123d` adapter, move to `truck123d/python/door.py` or keep under `corpus/ttc/`), **KEEP** vendored `f1/src/` Python scripts (~300 KB, locally edited & flagship benchmark), plus tiny `hazard` fixture (`10 KB`) and `<100 KB` `reference/*.json` volume/bbox checks.
+       - **DELETE** the other vendored upstream trees (`hypercar/src/`, `falcon_heavy/src/`) and the heavy pre-captured JSON tree dumps (`corpus/ttc/trees/f1/fixtures/`, `41.13 MB` — 97.5% of `corpus/`), keeping at most a curated ~2–3 MB subset of offline JSON pins for `sweep_row`/`mono_cut` (or regenerating them via `door.py`).
+       - Add `scripts/fetch_ttc.py` to shallow-clone `earthtojake/text-to-cad` at a pinned SHA into ignored `.cache/ttc/` for `hypercar`, `falcon_heavy`, `motorbike`, `f14d`, `qdd_actuator`, etc.
+     - **6d. `docs/` (~90% delete — 221 files / 14.7 MB → ~15–20 live docs / ~1.5 MB):**
+       - Keep only living product docs (`README.md`, `AGENTS.md`, `docs/BENCHMARKS.md`, `docs/CROSS_PLATFORM_TESTING.md`, active CLI/STEP docs) and active kernel specs (`CONSTRUCTIVE_CLOSURE_BUILD_SPEC.md`, `CONSTRUCTIVE_FEATURES_BUILD_SPEC.md`, `CSG_REALIZATION_BUILD_SPEC.md`, `CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md`, `STAGE0_OBLIGATION_LEDGER.md`, `M0_REUSE_AUDIT.md`).
+       - Delete the other ~200 historical/superseded docs (`docs/defects/`, `docs/handoffs/`, old Aug–Oct admission/boolean plans, point-in-time census reports, `MARKDOWN_AUDIT.md`); git history retains them.
+     - **6e. Local git & GitHub `GH001` push unblock:**
+       - Prune stale worktrees (`loop/pf_rows/wt`, prunable `target/corpus-ci/actions-*`), remove untracked `loop/{slots,pf_rows,target-shared,loop,renders,scratch}`, and delete ~747 old `packet/*` local branches (keeping `main`, `integration/kernel-bg`, `session/cover-domain`).
+       - Run owner-approved `git filter-repo` on `integration/kernel-bg` to strip the 4 historical >100 MB `.stl` files in `loop/results/` (`falcon_heavy__cutaway.stl` 213.3 MB, `falcon_heavy__vehicle.stl` 212.8 MB, 2× `f1__cockpit.stl` 114.5 MB) — or all of `loop/results/` + `probe_out/` — to unblock `git push origin integration/kernel-bg` (`GH001`).
+  7. **Booked — Flagship Hero Showcase: Cutaway Industrial / Axi-Centrifugal Gas Turbine (~12–16 hero parts, zero filler):**
+     - One meridional gas-path profile `(r_hub(z), r_tip(z))` driving 6 reusable parametric generators (~1,200–2,000 LOC):
+       1. Bellmouth intake + Inlet Guide Vanes (IGVs).
+       2. Multi-stage axial compressor rotor (4–6 twisted NACA-65/DCA blisks, or 3–4 axial stages + final centrifugal impeller) with C3 variable-radius root fillets on every blade.
+       3. Can-annular combustor ring (6–8 thin-shelled perforated flame cans + circular-to-annular lofted/shelled transition ducts).
+       4. 2-stage axial turbine (HP + free power turbine disks/blades + double-ended filleted NGV stator rings).
+       5. Split horizontal bolted pressure casing (top 180° half cut away via Boolean re-entry to expose internal flow path & rotors).
+       6. Strutted exhaust diffuser / tailcone + output drive shaft flange.
+     - High-impact visual & kernel stress test (100+ variable-radius root fillets, guided lofts, thin-wall shelling, 180° cutaway Booleans, interactive `look ui` + PBR atlas render).
+  8. **Also queued:** Release thin-LTO checkpoint (`sweep_row` 55-row census + 208-case `known.py`), Stage 0 `LOOK_NO_*` ledger retirements, and Tier 2–3 models (`lyra`, `juno`, `w16`, `moonwatch`, `galatea`, `qdd_actuator` `make_connector('signal')` R6).
 
+---
 
-Objects: p₀ = the recorded smallest real mono pair (leaf 0 face 1256 / leaf
-1 face 7; cubic x linear rational, knots [0,1]; coordinate_scale ~676).
-cell₀ = `[0, 0.9999999] x [0,1]^3`. slab = {u >= 0.9999999}. B = drive
-subdivision budget. P_ij = the drive's `bernstein_exclusion` (interval_jet).
-All R certificates below are at 16bb12b5 unless stated (arrangement.rs,
-carrier_bspline.rs, coincidence_diagnostic.rs unchanged since 43433603).
+## 1. Active Branch, Tip & Open Owner Decisions
 
-**Facts (Proven)**
+- **Active branch / worktree:** `integration/kernel-bg` (`C:\Users\stefa\look`, at **`cae1c089`**) and `session/cover-domain` (`loop/slots/10/wt`, at **`cae1c089`**)
+- **Branch tip:** **`cae1c089`** (session 2au: C3 centrifugal impeller variable-fillet suite/example, Cone offset fix & `ShellRewrite` test arms `cae1c089`, merged `--ff-only` into `integration/kernel-bg`; session 2at: C5 morphology/ergonomics/fillet retirement `369f19bd`; session 2as: Stage 0 ledger + C0–C4 constructive closure primitives `f555cd16`; session 2ar: `door.py` pure `.moved`, 0-arg `Location()`, `_Shape.children`/`.shape` `6661b089`; session 2aq: exact sphere-in-cylinder set absorption + one-sided tangency `4ba61994`, 55/55 release census **GREEN**, `--ff-only` merge `41bfd22e..4ba61994`, Phase A3 6/6 visual proof; session 2ap: spike retirement `d659bb62`; session 2ao: Phase A2 batch 2 `2f0d2d0a` — 100% Tier-1 upstream closure; session 2an: Phase A1 `12757ce1`, Phase A2 batch 1 `b2bcd5ba`; session 2am: M3–M8 `cdf450f0`..`bcb1aefe`, R6 lazy `ResultTable` perf fix `f35f9f77`, `door.py` grouped-list + planar-profile fix `787413b3`; session 2al: M2 `3da6f85c`..`7b6bc70f`; session 2ak: probe harness `237d15bc`, door wins `820a039e`, flush-face fixes `70155059`/`1b3b83aa`, M0 `bba2c344`, M1 `202ca958`/`0a1fb130`; Step 3 at `b6590157`)
+- **Active in-session scope (`loop/IN_SESSION_EDITS`):** `vendor/truck/**`, `truck123d/**`, `corpus/ttc/**`, `docs/**`
+- **Release baselines:**
+  - **Latest merged (`4ba61994`, 2026-12-02):** `target/session/sweep_row_4ba61994.exe` — **55/55 three-corpora release census** (`0` invalid boundary edges, **`111.4 s`** total vs. `f35f9f77` `115.81 s`, vs. pre-Step-3 `155.50 s` = **~28% faster**, vs. OCCT `472.85 s` = **~4.24× faster 1t-vs-1t**); `known.py` 208 cases: `167 exact / 17 close / 2 faceted / 18 refused / 4 wrong` (**0 regressions**).
+  - Prior post-M8 (`f35f9f77`, 2026-12-01): `target/session/sweep_row_f35f9f77.exe` (55/55 in `115.81 s`).
+  - Pre-Step-3 baseline: `loop/scripts/session/sweep_row_2ai_chord.exe`, guard tag `release_2ai_chord_1130e` (69/69 construct), members `memall_2ai_chord` (815/815 F1 members), 55/55 in `155.50 s`.
 
-```
-C-1  ⊢ μ(cell₀) = 0.9999999;  Σ_{other 81 TypedU} μ ≈ 9.9e-8, all ⊂ slab;
-       ρ_f(p₀; B=8192, P_ij) = 0.99999999856 is cell₀
-       Proven  M[loop/results/RZ-73-RESIDUE.json; sum of Π(hi−lo) per residue; 45a8bf00]
-C-2  ⊢ TT-5 @ B=8192 on p₀: cells_evaluated 16457 = 2·8192 + 73;
-       cells_subdivided 8192; bernstein_exclusions 0; krawczyk_exclusions 3388
-       Proven  M[loop/results/TT-5.json budget_8192.counters]
-C-3  ⊢ the drive evaluated cell₀ (cell₀ ⊆ an initial piece; FIFO pops every piece)
-       Proven  I[C-1, C-2, R[vendor/truck/truck-shapeops/src/boolean/arrangement.rs:2851-2926], R[vendor/truck/truck-shapeops/src/boolean/arrangement.rs:2327-2390];
-               lemma: drive and partition subtract the same Graph boxes; FIFO is exhaustive until budget]
-C-4  ⊢ no Graph box and no Exclude witness overlaps int(cell₀)
-       Proven  I[C-1, R[vendor/truck/truck-shapeops/src/boolean/arrangement.rs:2236-2242, 2366-2389]; lemma: priority carving
-               (Exclude 2 > Graph 1 > TypedU 0) carves any overlapped TypedU piece]
-C-5  ⊢ cell₀'s cause label "boundary" is census_pair's fallback, not a drive verdict
-       Proven  I[C-3, R[vendor/truck/truck-shapeops/src/boolean/arrangement.rs:3074-3086, 2907-2919];
-               lemma: drive emits Boundary only when split_cell returns None (width < 1e-12)]
-C-6  ⊢ P_ij = natural interval extension Σ wᵢPᵢ[Bᵢ(u)][Bⱼ(v)] (independent basis ranges),
-       width ∝ absolute coordinates; sound, not a hull
-       Proven  R[vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs:1590-1615, 923-943, 513-553]
-C-7  ⊢ the Krawczyk exclusion is sound for any preconditioner A; at the point
-       Jacobian, I − A·J has eigenvalue 1 on ker J (J is 3x4)
-       Proven  I[R[vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs:1620-1718]; lemma: componentwise mean value;
-               rank(A·J) <= 3]
-C-8  ⊢ cell₀: all four 3x3 DF minors exclude 0; gap_sq_lo = −3e-323 (≤ 0)
-       Proven  M[RZ-73-RESIDUE.json residues[0]]
-C-9  ⊢ an interval-certified sub-net hull exists (RZ-73 instrument)
-       Proven  R[truck123d/tests/coincidence_diagnostic.rs:760, 1409, 1469, 1486 @ 23c25712]
-C-10 ⊢ a float restricted-net hull RationalPatch::enclose exists in the SAME file
-       as P_ij and is NOT called by it
-       Proven  R[vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs:415-509, 1590-1615]
-C-11 ⊢ the build spec requires Bernstein-HULL exclusion and lists "range hull" landed
-       Proven  R[docs/TRACE_TOPOLOGY_BUILD_SPEC.md:79, 160 @16bb12b5]
-C-12 ⊢ TT-6 landed (machinery accepted); real face filed at row 5 (whole-domain hole,
-       ρ_f = 0.99999999856); restricted first theorem NOT claimed
-       Proven  M[loop/results/TT-6.json; merge 3f346405, bookkeeping 16bb12b5]
-C-13  ⊢ rho_f(p0; B=8192, P=sub-net-hull) = 1.9131e-12 (1592 drive residue
-       cells, measure 1.91e-12); was 0.99999999856 under P=interval_jet;
-       bernstein_exclusions 0 -> 6670
-       Proven  M[loop/results/RZ-75.json; the recorded-pair census re-run; 5a993f57]
-C-14  ⊢ the 124-pair staged sweep under the fixed predicate: exclude_accepts
-       1522 -> 26483, typed_u 46170 -> 8504, rho_f 1.0 -> 0.751 at budget 16
-       Proven  M[loop/results/RZ-75.json sweep; two bit-identical passes; 5a993f57]
-C-15  ⊢ D5a: all six Graph boxes have u in [0.9999999, 1]; the certified
-       root sits at u = 0.9999999 - cell #0's interior is curve-free
-       Proven  M[loop/results/RZ-75.json Stage 0; the chain; 5a993f57]
-C-16  ⊢ a Compound tree realizes as N independent certified members; each
-       member Realized is bit-identical to its standalone realization;
-       track_rod_left is past R0 - its real frontier is R2-contact
-       Proven  M[loop/results/RZ-76.json; the lib suite 195/0 at merged HEAD; a7492642]
-C-17  ⊢ the five-stage A3.3 checker accepts the real face's arrangement
-       with holes; certified_face_count = 2; the Graph arc carries an A3.2
-       immersion certificate (excised_arcs = 0) post-RZ-75
-       Proven  M[truck123d/src/realize/leaf/loft.rs; c87cd3d3]
-C-18  ⊢ the pre-fix real-face accept was row 5 (whole-domain hole,
-       certified_face_count = 0) - predicted by the soundness audit before
-       the worker RESULT landed
-       Proven  M[loop/results/TT-6.json; 35386f08]
-C-19  ⊢ the recorded tree's certified pair set carries a merged global
-       IntersectionCover with 2 regular leaves lifted from certified DCEL
-       faces (trim loops tracing to accepted half-edges); the merged
-       five-stage verdict accepts (the meet + cross-pair invariants);
-       the ladder resolves at 8192 (rho_f 1.913e-12, no near-tangency or
-       undecomposed residue)
-       Proven  M[loop/results/TT-6B.json; the ladder+merge+checker run; 20a240ed]
-C-20  ⊢ R3 on the real pair refuses with the itemized residual:
-       trace-crossed=0 singular=0 coincident=0 disconnected=0
-       carrier-refused=968 (cover tier incomplete) - the residual is the
-       thin band's TypedU population at measure ~1.9e-12
-       Proven  M[loop/results/TT-6B.json r3_verdict; bit-identical 2x; 20a240ed]
-C-21  ⊢ engine_cover sheets: 0 of 10679 candidate pairs certified
-       (10575 unresolved, 104 refused); the R2 failure vocabulary:
-       10348 "no transverse contact could be certified within the
-       search budget", 204 R2-contact, 23 analytic-carrier-does-not-
-       serve-spline, 104 proven-no-contact; 3069 crossed faces
-       Proven  M[loop/results/RZ-77-EC-CENSUS.json; two bit-identical passes; fa58d4c4]
-C-22  ⊢ the row's blocker is UPSTREAM of the exclusion predicate: R2
-       transverse-contact certification on spline pairs, not the cover
-       Proven  M[loop/results/RZ-77-EC-CENSUS.json; the empty TT-5 population; fa58d4c4]
-C-23  ⊢ TT-6B's real test runs the budget ladder, merge and R3 feed on ONE
-       pair: candidates sorted by chain length, candidates[0] = (0,1256)/(1,7);
-       the "multi-pair merged cover" has met one real pair (merged verdict
-       pairs[0:accept]), not the ~154 chain-carrying pairs of skin - cavity
-       Proven  R[truck123d/src/realize/leaf/loft.rs:2644-2680 @ 2fa50bcf]
-C-24  ⊢ the monocoque's downstream operands (14 grown bodies, hoop, 2 stays)
-       record net-carrying through the landed door, two recordings
-       byte-identical each; under realize 17/17 probes refuse, deterministic 2x:
-       skin + blister / rim_bead / headrest_shoulder x2 at R2-contact
-       classification_parity (trace-crossed 212 / 416 / 154 / 154, the cut's
-       class); the other 13 bodies refuse ALONE at R2 not_built
-       Proven  M[loop/results/G-4.json; g4_downstream_probe.py twice; 7251adc1]
-C-25  ⊢ the 13 not_built refusals are NOT a recording gap: every spline edge in
-       the 13 recorded fixtures carries a net; the refusal is
-       first_uncarried_spline_cell (a Spline-tagged face with face.net() None
-       from the leaf builder); the failing bodies mix line and spline section
-       edges, the building ones are all-spline
-       Proven  R[vendor/truck/truck-shapeops/src/boolean/contact.rs:607-641 @ 7251adc1]
-C-26  ⊢ on the real cut (mono_skin - mono_cavity) production R2's cover is
-       regular=3832 excluded=176 singular=0 tier=Incomplete; all 176
-       exclusions are trace-crossed (56 on leaf 0, 120 on leaf 1); p0 is one
-       of them
-       Proven  M[loop/results/G-1.json stage0; the real loft.rs test; 3a40e803]
-C-27  ⊢ p0's merged cover grades certified=2 snapped=0 float_decided=968,
-       uncertified measure 1.9131e-12 (1.00x the TT-6B selected partition);
-       R3 materializes 970 fragments for p0's faces (2 certified, 968
-       float-decided); determinism 2x
-       Proven  M[loop/results/G-1.json grade_census_p0; the real loft.rs test; 3a40e803]
-C-28  ⊢ no graded constructor can mint a Certified leaf, exclusion or
-       fragment: RegularLeaf::graded_with_cell, ExcludedLeaf::graded and
-       Fragment::graded all refuse a Certified grade
-       Proven  R[vendor/truck/truck-shapeops/src/boolean/select.rs @ 94c1c042]
-C-29  ⊢ on the real cut production R2 + the float cover gives
-       regular=3854 excluded=156 singular=0 tier=Incomplete, grades
-       certified=3832 snapped=0 float_decided=22 (2 crossed faces split into
-       4 FloatDecided leaves; 18 unresolved no-curve faces restored whole-face
-       FloatDecided); the 156 exclusions carry the typed witness "float
-       arrangement incomplete: n dangling ends"; R3 refuses itemized;
-       determinism 2x
-       Proven  M[loop/results/G-2.json L5_cover; cargo test -p truck123d --test g2_mono_cut_graded_cover; 0c7563bb]
-C-30  ⊢ of the float arcs' dangling ends on the 176 crossed faces,
-       before/after cross-pair chaining within tau_in=0.1 model units:
-       partner-boundary 8/0, adjacent-arc 875/0, own-trim-far 194/194,
-       interior 827/827 (interior ends up to 28.4 units from any boundary
-       or arc)
-       Proven  M[loop/results/G-2.json; cargo test -p truck123d --test g2_mono_cut_graded_cover; 0c7563bb]
-C-31  ⊢ on the real cut, marching the exact intersection (Newton on both
-       NURBS surfaces + a plane constraint, adaptive step) from all 1021
-       dangling arc ends stops LeftDomain 427, MetArc 379, PartnerDomain 215,
-       and Singular/StepFloor/MaxSteps/OffIntersection 0; max Newton
-       residual 8.79e-11 model units
-       Proven  M[loop/results/G-2B.json L2_march_outcomes_real_cut; cargo test -p truck123d --test g2_mono_cut_graded_cover; c5666440]
-C-32  ⊢ after marching and re-chaining, dangling ends fall 1021 -> 179
-       (interior 827 -> 63, own-trim-far 194 -> 116); crossed faces split
-       2 -> 67; the cover is regular=12082 excluded=91 tier=Incomplete,
-       grades certified=3832 snapped=0 float_decided=8250; R3 refuses on the
-       91; determinism 2x
-       Proven  M[loop/results/G-2B.json L4_cover_census_and_grades; cargo test -p truck123d --test g2_mono_cut_graded_cover; c5666440]
-C-33  ⊢ on the whole CENSUS-1 population (13 rows, 552 excluded cells), the
-       dispositions re-derived from positive proofs are: cover_proven 70,
-       contact_requires_arc 80, search_budget 37,
-       unknown:arc_on_face_cell_domain_absent 75,
-       unknown:no_other_leaf_faces 18, unknown:coarse_loft_row 272,
-       identity_partnerless 108, identity_shared 2,
-       unknown:other_unpaired_relation 2; face pairs 1,614,066
-       Proven  M[loop/geomap/flow1/cells.csv + summary.json; cargo test --profile quick -p truck123d --test flow1_cells -- --ignored --nocapture flow1_measure; 518b84a2]
-C-34  ⊢ every CENSUS-1 bin is accounted for by the measured population (no
-       advisory bin remains): cover_whole 360 = cover_proven 70 + no_other_leaf 18
-       + coarse 272; need_arc 155 = contact_requires_arc 80 +
-       arc_on_face_cell_domain_absent 75; contact_search 37 = search_budget 37;
-       the reconciliation counts match the CENSUS-1 denominators
-       (3, 18, 1, 2, 117, 2, 112, 1)
-       Proven  M[loop/geomap/flow1/summary.json census1_diff + reconciliation; the flow1_measure test; 518b84a2]
-C-35  ⊢ the f1/grown/rim_bead_skin R4 cycle (fragments 3735/3736 on leaf 0
-       face 1526) is graph-internal: both conflicting paths descend from root
-       seed fragment 0, and the public seam carries no seed override
-       (seed_rerun = not_carried)
-       Proven  M[loop/geomap/flow1/cycles.csv; the flow1_measure test; 518b84a2]
-C-36  ⊢ two full runs of f1/grown/rim_bead_skin + f1/track_rod_left are
-       byte-identical on cells.csv, faces.csv, unpaired.csv, cycles.csv,
-       summary.json and REPORT.md
-       Proven  M[loop/results/FLOW-1.json; cargo test --profile quick -p truck123d --test flow1_cells -- --ignored --nocapture flow1_determinism_two_rows; 518b84a2]
-C-37  ⊢ the 112 unpaired 1-cells are 108 identity_partnerless, 2 identity_shared
-       (the shared-authored-edge cases) and 2 unknown:other_unpaired_relation;
-       the "sliver" reading is not supported
-       Proven  M[loop/geomap/flow1/unpaired.csv; the flow1_measure test; 518b84a2]
-```
+### Open Owner Decisions
+1. **Workspace cleanup scope + GitHub `GH001` push unblock (recommended first task for next session):** `session/cover-domain` (`cae1c089`) is `--ff-only` merged into `integration/kernel-bg` and passes all pre-push gates (`cargo clippy --locked --all-targets -- -D warnings` + `cargo fmt --check`), but `git push` was blocked by GitHub `GH001` on 4 pre-existing >100 MB `.stl` files in historical commits under `loop/results/`. For the next session, owner approves: (a) widening scope to the full repo (`Cargo.toml`, `Cargo.lock`, `tests/`, `loop/`, `probe_out/`, `corpus/`, `docs/`, `scripts/`) for **Waves Q1 (`truck-certified`), Q2 (`truck-evidence`), and Q3 (full repo slimdown)**; (b) `git filter-repo` to strip `loop/results/` + `probe_out/` from history and force-push `integration/kernel-bg`; and (c) whether to keep ~2–3 MB of offline `sweep_row` JSON pins or auto-skip corpus tests until `scripts/fetch_ttc.py` runs.
+2. **`LOOK_LOFT_APEX` default:** evidence from 2ai apex grid is 24/24 construct, exact to `<= 2.9e-13`; currently still opt-in (required for `f14d` empennage/wings).
+3. **Airbox faceted pin (`airbox_m000_constructs_across_shared_rim_edges`):** only expected `sweep_row` failure; surface-volume pin `airbox_m000_surface_volume_matches_the_ruled_reference` passes.
+4. **Pre-existing `known.py` delta (2026-11-22 -> `539870d1`):** 4 wrong + flush/contact refusals from 2ak, plus re-baselining volumes taken from `exact_volume_and_area`.
+5. **Step 2 OCC reference guard** (requires OCC Booleans; ask owner before running).
 
-**Refuted (Disproven)** — reopening conditions stated
+---
 
-```
-D-1  ✗ p₀ is an exact direct-parameterization coincidence
-       Disproven  M[RZ-72-COINCIDENCE.json functional_identity=false; exact i128]
-       reopen: only for reparameterized coincidence (separately booked)
-D-2  ✗ the TT-5 TypedU residue on p₀ contains tiny-residual cells (tolerance semantics)
-       Disproven  M[RZ-73-RESIDUE.json joint_table: tiny = 0]
-       reopen: if RZ-73's thresholds change, or on another pair
-D-3  ✗ "the drive never visited cell₀" (this session's first reading)
-       Disproven  by C-3
-D-4  ✗ "TT-5's frontier is near-coincidence" (TT-5 worker; adopted 2026-10-24)
-       Disproven  by D-2 + C-1 (the measure is cell₀; K1.3: 0 exclusions licenses no geometric claim)
-D-5  ✗ the RZ-73 certified_residual PRODUCT form is sound on 4D cells with
-       independent (u,v)/(s,t) boxes
-       Disproven  M[loop/results/RZ-75.json; witness cell with a certified
-       root: claimed F_x <= -0.045 where F_x ~ 0; 5a993f57]
-D-6  ✗ the n-ary fuse is a frontier distinct from the pairwise probes
-       (worker row O4 "differs")
-       Disproven  M[loop/results/G-4.json; outcome row O4 blocking_leaves = wb_lower_fwd x2; 7251adc1]
-       (the probe stops at the first netless leaf, contact.rs:63-70, before any pair is decided)
-       reopen: re-measure after G-6, once no leaf is netless (the n-ary fuse is
-       UNMEASURED until then)
-```
+## 2. Permanent Host & Build Rules
 
-**Open (Inconclusive) — each with its falsifier**
+- **NEVER run multiple OCC Booleans in one Python process** (host crash hazard recorded in Session 2ah).
+- **Build target dir & parallelism:** always use `$env:CARGO_TARGET_DIR = 'C:/Users/stefa/look/target/session_fast'` (quick) or `target/session` (release) with `-j 1` (memory-constrained host). Never pass `--target x86_64-pc-windows-gnullvm` (it is already the host target).
+- **Never quote `target/quick/` or `target/session_fast/` for recorded performance numbers** — authoritative benchmarks must use `target/release/`.
+- **Economical release-build cadence (owner directive, 2026-12-01):** Release thin-LTO builds + 55-row corpus sweeps are expensive on this host (~15–20 min); run them as coarse checkpoints (roughly every ~5k+ LOC of new production code or before a merge), and use `quick` profile for inner-loop feature and corpus iteration.
+- **`truck123d --lib` tests require Python's directory on `PATH`** (for `python314.dll`).
+- **Pre-existing test failures (do not treat as regressions):** `cover1` has 3 synthetic failures (`an_outside_whole_face...`, `an_inside_whole_face...`, `the_whole_face_record_is_deterministic`: the fixture never covers leaf 1); they fail identically without the 2ak changes. The old broken targets (`coincidence_diagnostic`, `engine_cover_census`) were deleted in M0, and `cargo check --workspace --all-targets` is clean again.
+- **Mandatory quick verification bar before committing:**
+  ```powershell
+  Set-Location C:\Users\stefa\look\loop\slots\10\wt
+  $env:CARGO_TARGET_DIR = 'C:/Users/stefa/look/target/session_fast'
+  cargo fmt --all -- --check
+  cargo check --profile quick --locked -j 1 -p truck-shapeops -p truck123d
+  cargo test  --profile quick --locked -j 1 -p truck123d --test step3_selection_and_rewrite --test a1_contact_reductions
+  cargo test  --profile quick --locked -j 1 -p truck123d --lib offset2d
+  cargo test  --profile quick --locked -j 1 -p truck123d --test sweep_row -- `
+    ruled_tangency_survives_a_second_boolean `
+    grazing_cuts_trace_to_the_closed_form `
+    loft_apex_cuts_match_the_closed_form `
+    airbox_m000_surface_volume_matches_the_ruled_reference
+  ```
 
-```
-H-1  strongly indicated by H-6 (reported); becomes Proven when H-6's artifact exists.
-H-2  narrowed by H-7 (reported): Z ∩ cell₀ ⊆ {u ≥ 15/16}. Residual open part:
-       ? Z ∩ int(cell₀) = ∅ (the curve sits in the slab, not just near u=1)
-       Inconclusive; falsifier: the straddle u_min/v/s/t extents at 32^4+ or certified
-       roots. NOT load-bearing for RZ-75: exclusion terminates to a thin band either way;
-       it matters only for where TT-6's IntersectionCover expects the curve.
-H-6  ? M1 on cell₀, uniform grids, probe = the_measure_wall_probe_natural_vs_hull_inside_cell_zero:
-       8^4:  natural extension (reproduced P_ij quality) excludes 0/4096;
-             certified sub-net hull (C-9) excludes 4094/4096
-       16^4: natural 5.2% by count; hull 65533/65536
-       Inconclusive(REPORTED, not Proven: readings transcribed from console into STATE
-               c807a6b4; no artifact exists, so M[artifact; command; sha] cannot be formed)
-       falsifier: add a loop/results JSON write to the probe at 23c25712 and rerun
-               `cargo test -p truck123d --test coincidence_diagnostic the_measure_wall_probe`
-       if confirmed ⇒ promotes H-1: a hull in place of P_ij excludes ≥ 99.95% of cell₀'s cells at drive
-         resolution. Scope: the probe's natural extension reproduces P_ij's formula; C-2
-         is the direct measurement that the real P_ij excludes 0.
-H-7  ? every hull-straddling cell of H-6 lies in cell₀'s last u-column
-       (straddle cells with u_hi < 0.9999999: 0 at 8^4 and 16^4); straddle measure
-       4.9e-4 → 4.6e-5 of μ(cell₀) per halving (ratio ≈ 10.6; a 1-D zero set predicts ≥ 8)
-       Inconclusive(REPORTED; same missing artifact as H-6); falsifier: same rerun
-       if confirmed ⇒ Z ∩ cell₀ ⊆ {u ≥ 1 − 1/16}. This is an UPPER bound on where the curve can be;
-         it does NOT prove Z meets that column, and it bounds u only (v, s, t unconstrained).
-H-3  ? with a hull in the drive, ρ_f(p₀; B) decreases materially from 8192 to 65536
-       Inconclusive(not run); falsifier M3
-H-4  ? the 124-pair sweep's ρ_f = 1.0 (46,170 TypedU leaves) has the same cause as p₀
-       Inconclusive; falsifier: per-pair top-cell measure + bernstein counter after the fix
-H-5  ? RationalPatch::enclose (C-10) is certified under GO-5 (rounding inside split_u/
-       split_v is bounded by its final 1-ulp widening)
-       Inconclusive(not audited); falsifier: R audit of split_u/split_v rounding, or
-       M: compare against the C-9 interval hull on a cell set
-H-8  ? the thin band shrinks with budget (drive 1.9e-12 at 8192)
-       Inconclusive(the 65536 checked leg unrun); falsifier: census V8 at
-       B=65536 reading rho_f and the band measure
-H-9  ? track_rod's members ride the trace line (their pair set reads like
-       mono's once measured)
-       Inconclusive(the members' pair census unrun); falsifier: the
-       track_rod member pair census at the V8 budget
-H-10  ? R3's carrier-refused cells are consumable under the A3.3 excised
-       accounting (explicit-unresolved regions) rather than refusing the
-       cover - the measure-vs-count question
-       Inconclusive(nary_split's excised semantics unimplemented);
-       falsifier: the excised-semantics packet - if Fragments emerge with
-       explicit-unresolved regions, Proven; if the fragments are wrong,
-       the budget escalation route instead
-H-11  ? the 968-cell count collapses under higher budgets (4096->8192
-       halved nothing at the top of the ladder - the band is budget-stable
-       so far)
-       Inconclusive(ladder maxed at 8192); falsifier: the 65536 leg
-H-12  ? the search-budget class (10348) collapses under a larger R2
-       search budget (the mono R2 budget does not transfer)
-       Inconclusive(untested); falsifier: the R2 budget sweep on the
-       sheets row's dominant pairs
-H-13  ? the netless faces come from station reconciliation inserting points
-       that segment_nets leaves SegmentNet::Missing (loft.rs ~179-188)
-       Inconclusive(code-read hypothesis); falsifier: G-6 Stage 0's per-body
-       Missing-net cause table
-H-14  ? R4-R6's refusal on p0-only fragments ("the kept fragments do not form
-       a closed, consistently oriented boundary") says nothing about the
-       full cut: a two-face subset cannot close
-       Inconclusive(subset input); falsifier: G-2/G-3 - R4-R6 on the WHOLE
-       cut's fragments
-H-15  ? the 827 interior ends are breaks in the upstream mesh-interference
-       SSI polylines (mesh pairs failing to cross near shallow-angle
-       contact), not ends of the true intersection; marching the exact
-       intersection from each end (Newton on both surfaces) reaches a face
-       boundary or another arc
-       Inconclusive(no march run); falsifier: G-2B - interior ends after
-       marching, and where the marches stop
-H-16  ? the remaining 179 dangling ends are cross-pair continuations: the
-       true curve leaves partner face B and continues against B's neighbour
-       B' on the same face A, where no arc exists; marching across B's edge
-       onto B' closes them
-       Inconclusive(no cross-pair march run); falsifier: a march that
-       continues across the partner's trim edge onto the adjacent face
-H-17  ? the 18 f1/mono_downstream/wb_upper_aft excluded faces have no
-       other-leaf face in their pair closure at all (the carrier enclosure is not
-       a finite cell box and no pair exists), so their cover_whole bin is not a
-       no-contact proof; hypothesis: the recorded row's operand pair set is
-       effectively single-leaf / the pair broadphase has no candidate
-       Inconclusive(the row's recording was not inspected); falsifier: read the
-       recorded row's leaf count and the R2 broadphase pair list for those faces
-H-18  ? the other 11 rows' measurements are deterministic too
-       Inconclusive(only the two-row determinism test ran); falsifier: the 2x
-       byte comparison per row (about 4-6 h of compute for the slow rows)
-```
+---
 
-**Decisions**
+## 3. Active Program Status
 
-```
-B-1  ✓ executed in-session (23c25712) → H-6, H-7 (reported; archive pending). Route A+X of the decision tree.
-B-2  ▷ RZ-75 per Amendment 1: port a certified hull into P_ij; ρ_f claim; fix the
-       fallback label  ⇐ C-1 ∧ C-5 ∧ C-6 ∧ C-11 ∧ H-1
-       still formally a bet on H-1, now low-risk (H-6 reported 4094/4096).
-       Note: H-6/H-7 were first entered here as Proven (24700861) without an artifact,
-       violating the M form; corrected to Inconclusive. Remaining premise risk is H-3
-       (convergence vs budget) and H-5 (which hull). Graded-refinement and GraphCell
-       re-routes deprioritized by H-6/H-7. Dispatched at base bbbf292b (slot 4), so the
-       worker's packet predates H-6/H-7: its Stage 0 re-derives them; adjudication
-       should check its Stage 0 numbers against H-6 (a positive control, free)
-       hull choice: C-10's `enclose` is the cheapest wiring IF H-5 holds; else the
-       C-9 interval form
-B-3  ▷ census V8 waits until after RZ-75  ⇐ C-1 (count readouts uninformative on p₀)
-B-4  ▷ RZ-74 (R0-CSE) independent of this line; dispatchable  ⇐ R[loop/packets/RZ-74.md write_allow]
-B-5  ▷ the TT-6 anchor amendments executed (exclude 3388->6673, TypedU
-       82->968, the excised-arc pin -> the certified-arc assertion)
-       ⇐ H-8; bet: the band stays thin; re-route: re-open the predicate
-       if it grows
-       ✓ executed  M[the amended anchor test 1/1 in 1980s; c87cd3d3]
-B-6  ✓ graded realization adopted (owner, 2026-10-27): realize constructs
-       with every P2 decision graded Certified / Snapped / FloatDecided;
-       refusal = construction failed; certification reported as coverage,
-       never a gate; nothing FloatDecided reported as certified. Withdrawn
-       (superseded, NOT resolved): H-10 (absorbed into G-1), H-11 (65536 leg),
-       H-12 (R2 search-budget sweep). Line budget: mono cut renders within
-       4 packets (G-1..G-3 + 1 amendment)
-       R[docs/CSG_REALIZATION_BUILD_SPEC.md §16]
-```
+### Step 3 (`docs/STEP3_PLAN.md`) — **COMPLETE (Quick-Profile Verified at `b6590157`)**
 
-Staleness notice (2026-10-26, rule 8): C-3, C-4, C-5, C-6, C-7 and C-10 cite
-arrangement.rs / carrier_bspline.rs at 16bb12b5; RZ-75 changed both files
-(merge 7bce4dbc). Treat them as Inconclusive(stale) until re-read; C-6 is
-superseded in substance (the drive uses the sub-net hull, C-13). C-2/C-8 carry
-M_ARTIFACT format warnings only. B-2..B-4 are executed (history). H-10, H-11,
-H-12 are WITHDRAWN by B-6 (superseded, not resolved).
-
-**End of claim register.** (Bold line: the register parser stops here.)
-
-## ROW SCOREBOARD
-
-Standing rule (ORCHESTRATOR "Directive: build first, certify as coverage"):
-lead with this table; update it at every landing. Stall tripwire: no row moves
-a stage in 4 landed packets or 3 days -> stall review for the owner before any
-further dispatch on the line.
-
-Measured 2026-11-06 by `loop/geomap/sweep/t0` (SWEEP-1 tier 1: quick build, 120 s per row,
-integration eb2b7909 + the sweep test, V6 off). Wall times are not performance numbers. **Nothing
-here is certified:** a constructed row is FloatDecided at best. "Constructs alone" for one leaf
-means the leaf builds and passes through R6 with no Boolean in it.
-
-**FLOW-1 disposition census (2026-11-08, merge `0ffa0195`):** the whole 552-cell
-population re-derived from positive proofs - `cover_proven` 70 (ladder/07 14,
-/09 28, /15 28), `contact_requires_arc` 80, `search_budget` 37,
-`unknown:arc_on_face_cell_domain_absent` 75 (FLOW-2), `unknown:no_other_leaf_faces`
-18 (wb_upper_aft, H-17), `unknown:coarse_loft_row` 272. This replaces the
-advisory CENSUS-1 bins below wherever the two differ; the tables' `next` columns
-are updated to the proof classes.
-
-### Monocoque and its parts (fixtures exist; measured)
-
-| row | first refusing stage | blocker | next |
-|---|---|---|---|
-| `f1/monocoque` whole row | **not attempted as a real row** | needs the ladder below | ladder |
-| cut (skin - cavity; `f1/ladder/00_cut`) | **constructs** | none. 3,570 faces, 18,038 triangles, volume 607,077,602 vs OCC 608,993,433 (-0.31%) | surface distance, SURFDIST-1 |
-| `f1/ladder/01..17` (cut + 1..17 bodies) | measured at 20 min (tier 2) | **01: constructs** (TRACE-1, landed 11-07 `2347059f`) - invariant 1 only. **02:** R3 `r3_incidence`, 112 unpaired = 108 partnerless + 2 shared-edge + 2 other (FLOW-1, C-37; TRACE-1 inv 2). **03-17:** R3 `cover_complete` carrier-refused; FLOW-1 classes: headrest 3 `contact_requires_arc` (03-06), wb_upper_aft 18 `no_other_leaf_faces` (07-08, H-17), ladder/07-09-15 70 `cover_proven` (14+28+28) with 6+6+28 `contact_requires_arc` + 4+8+8 `search_budget` + 3+6 cell-domain-absent. | COVER-1 (running) / START-1 |
-| `f1/grown/blister_skin` | **R4** | `SeedUncertified` fragment 2856 (no box seed); SEEDFLOAT-1 landed and the census run reaches **R4 with no refusal** (R5/R6 not rerun); FLOW-1: 0 excluded cells | re-run / FLOW-2 |
-| `f1/grown/rim_bead_skin` | **R4** | With SEEDFLOAT-1 the census reaches R4 and refuses on a T3 parity cycle at leaf 0 face **1526** (fragments 3735/3736); FLOW-1: the cycle is **graph_internal** - both paths descend from root seed fragment 0, no seed override in the seam (C-35) | TRACE-1 invariant 3 |
-| `f1/grown/headrest_shoulder_skin`, `_mirror_skin` | **R3** | `no_arcs` on 3 cells: leaf 1 faces 216, 217 (fan caps), leaf 0 face 2132 (mirror 2151). FLOW-1: all 3 `contact_requires_arc` (certified contact + measured empty face trace) - not COVER | START-1 |
-| `f1/mono_downstream/wb_upper_aft`, `_mirror` | **R3, alone** | `carrier-refused` on faces 96-100, 108, 111-113, ... FLOW-1: the 18 `cover_whole` are `unknown:no_other_leaf_faces` (no other-leaf face in the closure; not a no-contact proof) | H-17 (read the row's pair set); not COVER-1 |
-| other 15 bodies alone (blister, rim_bead, 2 headrests, hoop, 2 stays, 2 racks, wb_lower x4, wb_upper_fwd x2) | **construct alone** | none alone; faces 143-1,228 | the ladder |
-
-### Other F1 rows with fixtures
-
-| row | first refusing stage | blocker | next |
-|---|---|---|---|
-| `f1/engine_cover_core` | timed out at 120 s (was R3 at about 50 min) | FLOW-1: 117 cells = 36 `contact_requires_arc` + 15 `search_budget` + 66 `unknown:arc_on_face_cell_domain_absent` (the arc is on the face but no cell key crosses the cover boundary) | START-1 (36); CONTACT-1 (15); FLOW-2 (66) |
-| `f1/engine_cover_sheets` | timed out at 120 s (R2, no return after 40 min on 11-05) | FLOW-1: 2 cells `search_budget` (leaf 1 faces 19, 1526; 5 and 10 Unresolved pairs, no Certified) | CONTACT-1 |
-| `f1/engine_cover_sill_trimmed` | **constructs alone** | none alone | the composed row |
-| `f1/track_rod_left` | **R3** | FLOW-1: 1 cell `contact_requires_arc` (6 Certified pairs + a measured empty face trace, leaf 0 face 38) | START-1 |
-| `f1/loft_cut_pair` | **R3** | census: 272 `cover_whole` (disconnected, no contact, unanimous point) - COVER-1 needs the face-level positive proof | COVER-1 / FLOW-1 |
-
-### Rows from REC-1 (branch `packet/REC-1`, NOT merged; **legacy route, `LOOK_REALIZE=0`, so not trustworthy**)
-
-| rows | stops at | blocker |
+| Phase | Deliverable | Status |
 |---|---|---|
-| `f1/beam_wing` | passes R4 by dump; R5-R6 unmeasured | disjoint bodies, every pair float-decided; not a real Boolean |
-| `f1/diffuser` | R1 | authored leaf not closed: edge 2351 (1166-1277) used once |
-| `hypercar/wheels` | R1 | `RefinementImpossible`: loft station 0's runs don't chain into a ring |
-| `f1/drs_flap`, `f1/halo` | R2 | timed out at 300 s, possibly just short |
-| `f1/front_wing` | input layer | timed out at 300 s |
-| `f1/power_unit`, `f1/suspension_front` | recording | timed out |
-| 17 other F1 rows: airbox, cockpit, 4 corners, details, drivetrain, drs_actuator, floor, nose, rear_wing, 2 sidepods, steering_rack, suspension_rear, track_rod_right | authoring | `unsupported_envelope` or `uncertified_containment` |
-| 12 other hypercar rows: aero, body, brakes, chassis, details, glazing, hinge, interior, lighting, powertrain, 2 suspensions | authoring | same, plus `hypercar/interior` (`_BooleanResult` placement) and `hypercar/powertrain` (spline-profile revolve) door gaps |
-
-Row moves: cut constructs 11-05 (EC-1); rim bead skin R3 -> R4 11-06 (RIMBEAD-1); **ladder/01_blister R4 -> constructed 11-07 (TRACE-1, merge `2347059f`, verified at `51d99f84`)**. Since then: RELWARN-1 (mechanical, merge `113f8051`) and FLOW-1 (measurement, merge `0ffa0195`) landed with `row delta: none`; the clock restarts at TRACE-1's move. COVER-1 is running on FLOW-1's 70 cover_proven cells. Re-sweep tier 1 pending; ladder 02-17 still carries the 11-06 tier-2 numbers. Tripwire: not tripped.
-SEEDFLOAT-1 landed c308fd24 (row delta: none; rim bead's next blocker is the face-257 parity, now TRACE-1). repscan follow-up 8991f65b (seed_float scanned; boundary_extent tag restored; failopen 166 = true count).
-
-Tripwire 2026-11-01: TRIPPED (GM-3, GM-3B, TH-1, G-8 landed; mono at R4
-since 10-31). Stall review loop/STALL_REVIEW_2026-11-01.md; no dispatch on
-the mono line until the owner answers.
-
-## HANDOFF 2026-11-08 early (read this first; supersedes the 11-07 late block and every operator block; the operator cycles are archived verbatim in loop/archive/STATE_operator_blocks_2026-11-07.md)
-
-### State at handoff (verified by slot_status/git at 04:10 local)
-
-- **LANDED - RELWARN-1** (merge `113f8051`, filed DONE `249bfe2b`): `vendor/truck`
-  at the merged HEAD is byte-identical to the packet head `ffcb6c5e`, and the
-  packet's L3 done-when was reproduced by the orchestrator: release build exit 0;
-  `render1_mono_glb --release --no-run` exit 0 (the PERF-0 artifact exists); the
-  real cut control `faces=3570 vertices=9021 triangles=18038`, volume
-  `607077601.6857116` (identical to RENDER-1/EC-1); repscan 1345 items/535
-  geometric green; quick boolean lib 226/2, both failures pre-existing at base
-  ab5be797. **No verify.py run**: its resource preflight refused on commit
-  headroom (< 3 GB) all night; the landing rests on the packet's done-when at the
-  merged source, recorded in the LEDGER (the CENSUS-1 precedent).
-- **LANDED - FLOW-1** (merge `0ffa0195`, filed DONE `cd6d2d1c`): 13/13 rows,
-  552 excluded cells re-derived from **positive proofs**: `cover_proven` 70
-  (ladder/07 14, /09 28, /15 28), `contact_requires_arc` 80, `search_budget` 37,
-  `unknown:arc_on_face_cell_domain_absent` 75, `unknown:no_other_leaf_faces` 18
-  (wb_upper_aft), `unknown:coarse_loft_row` 272; the 112 unpaired 1-cells are
-  108 `identity_partnerless` + 2 `identity_shared` + 2 `other`; the rim_bead
-  cycle is **graph_internal**. Determinism: the dedicated two-row test is
-  byte-identical on all six artifacts. Claims C-33..C-37, H-17, H-18 registered.
-  The worker wedged in a model turn at 23:10:35 (no tool, no child, >80 min) at
-  the 3 h budget; the WIP was committed (`50a57d1c`), the takeover RESULT filed,
-  the worker killed, and the per-row cargoq jobs it had submitted finished all 13
-  rows server-side by 03:46. Orchestrator amendments to `merge.py`: the CENSUS-1
-  path (`ROOT = HERE.parents[2]`) and the `faces_by_face.csv` aggregate +
-  `faces_raw.json` hashes instead of the 558 MB raw concatenation. The raw
-  tables lived in slot 0's worktree and were removed when the slot was re-created
-  for COVER-1; they are reproducible from the deterministic test and pinned by
-  the sha256s in `loop/geomap/flow1/faces_raw.json`.
-- **RUNNING - COVER-1** (slot 0, base `cd6d2d1`, `packet/COVER-1`): the first
-  construction packet on the proven population. Its rule must use the FLOW-1
-  proofs: decide whole only the 70 `cover_proven` cells; the 18 wb_upper_aft
-  `no_other_leaf_faces` are OUT of the rule by name (H-17); never decide a
-  certified-contact face (`contact_requires_arc` 80 -> START-1) or a
-  search-budget face (37 -> CONTACT-1).
-- **Machine at handoff:** commit headroom ~4.3 GB, disk ~19 GB (both above
-  floor); cargoq idle before the COVER-1 dispatch; one worker. PERF-0 is held for
-  the first quiet window; COVER-1 makes the machine busy for hours.
-
-### COVER-1 attempt 1 landed; G9 rework running (2026-11-08 09:50 update)
-
-- Attempt 1 (`e3fb5936`, the strict whole-face predicate + `cover_term.rs` +
-  tests + stage0/1/2) finished at ~07:16; its RESULT write was lost to a stale
-  2026-10-10 `RESULT.json` in the reused slot; the operator landed it on a
-  scoped check (merge `ff9d3a0a`, filed DONE `c74e9b1a`: `cargo check` +
-  `cover1` 6 passed/2 ignored, cut 3570/18038/607077601.6857116, row delta
-  none; ladder/07 decides 14 of 24 whole, 10 remain for START-1/CONTACT-1).
-- **G9 is RED at integration**: `loop/verify.py --only G9 --base cd6d2d1`
-  (run after the landing) says `nary.rs: new file 4242 > 1500` - the whole-face
-  record grew nary.rs 4139 -> 4242. The operator's scoped landing did not run
-  G9. Evidence filed at `loop/results/COVER-1/0001-VERDICT-g9-fail.json` and
-  the attempt RESULT at `loop/results/COVER-1/0001-orchestrator-reconstruction.json`.
-- **The packet now carries `REWORK 1`** (`68d317ac`): move `WholeFaceDecision`
-  and its cover attachment out of nary.rs (`nary.rs <= 4139`; the record need
-  not be a cover field), keep the already-verified cover1/cut/repscan evidence.
-  A fresh worker is running attempt 2 from `68d317ac` (slot 0); when it lands
-  the fix will be a corrective commit on the already-DONE row.
-
-### Next, in order
-
-1. **COVER-1** (running): read its RESULT; the test population is the 70
-   cover_proven cells (ladder/07-09-15), with wb_upper_aft, headrest, track_rod
-   and engine_sheets as negative controls. Land through the standard path or the
-   scoped-check path if verify's preflight still refuses.
-2. **START-1** (to write): the 80 `contact_requires_arc` cells (certified
-   contact + a measured empty face trace); this is the arc-production gap, not a
-   cover gap. Use `loop/geomap/flow1/cells.csv`.
-3. **CONTACT-1**: code+tests are on `packet/CONTACT-1@b1c21bfb` (partial - the
-   Stage 0 pair table is missing). Re-dispatch only the Stage 0/2 measurement leg
-   on an idle machine (`LOOK_R2_PROGRESS=1`, 25-min external watchdog), then
-   verify `b1c21bfb`+amendment and land; the 37 `search_budget` cells are its
-   population.
-4. **FLOW-2** (to write): carry a typed failure kind + a cell/domain key across
-   the cover boundary. The 75 `unknown:arc_on_face_cell_domain_absent` cells
-   (engine_core 66, ladder/09 3, /15 6) are the measured need - the arc exists on
-   the face but cannot be tied to the cell without the key.
-5. **TRACE-1 invariant 2/3**: invariant 2 on the 2 `identity_shared` cells (a
-   shared authored edge with a measured partner crossing), NOT the 108
-   partnerless ones; invariant 3 on the graph-internal rim_bead cycle (C-35).
-6. **PERF-0**: held until a quiet window (busy_check at both ends binding); the
-   release artifact exists.
-7. **H-17**: read the recorded wb_upper_aft row's leaf count and R2 broadphase
-   for the 18 `no_other_leaf_faces` faces - a class outside FLOW-1's table.
-
-### Scoreboard consequences (ledger: 2 landings, both row delta none)
-
-- `f1/ladder/07|09|15`: the first positive no-contact proofs exist (14+28+28
-  `cover_proven`); the rows still refuse at R3 until COVER-1 lands.
-- `f1/grown/headrest_shoulder_skin`: the 3 cells are `contact_requires_arc`
-  (START-1), not COVER.
-- `f1/mono_downstream/wb_upper_aft`: the 18 `cover_whole` are
-  `unknown:no_other_leaf_faces` (H-17), NOT a no-contact proof.
-- `f1/engine_cover_core`: 36 `contact_requires_arc` + 15 `search_budget` + 66
-  cell-domain-absent (FLOW-2); `f1/engine_cover_sheets`: 2 `search_budget`.
-- `f1/track_rod_left`: 1 `contact_requires_arc` (START-1).
-- `f1/grown/blister_skin`: 0 excluded cells; R4 `SeedUncertified` remains.
-- `f1/ladder/02_rim_bead`: 112 unpaired = 108 partnerless + 2 shared-edge + 2
-  other; do not scope invariant 2 on the partnerless class.
-- `f1/grown/rim_bead_skin`: the face-1526 cycle is graph-internal (inv 3).
-
-No production row moved a stage this session (RELWARN-1 mechanical, FLOW-1
-measurement: both `row delta: none`). Last row move: TRACE-1 (11-07,
-`01_blister` R4 -> constructed). Tripwire: the clock restarts at that move; not
-tripped.
-
-### Traps confirmed this session (do not relearn)
-
-- **verify.py's 3 GB commit-headroom floor is unreachable with the orchestrator
-  session resident on this machine** (1.2-2.6 GB all night, even after the
-  worker exited). The documented substitute is the packet's done-when scoped
-  checks at the merged source, recorded in the LEDGER (RELWARN-1 row).
-- **The cargoq shim falls back to DIRECT after `CARGOQ_TIMEOUT+60 s`** in its
-  urlopen; with the queue saturated by a long measurement, an orchestrator's
-  queued check silently becomes a direct run (`loop/cargoq/fallback.log`).
-  Check `/stats` queue depth before submitting orchestrator jobs; a direct check
-  is safe only while no cargo holds the shared target lock.
-- **The 100-minute cargoq slot cannot hold the 13-row FLOW-1 population**
-  (attempt 1 was killed at 22:47 mid-row). The per-row strategy is the
-  workaround; engine_cover_core alone still took 6,540 s.
-- **A 558 MB raw section-A table is not a git artifact.** Aggregate per face
-  (`faces_by_face.csv`) and pin the raw table with a sha256 (`faces_raw.json`);
-  cell-level counts already live in `cells.csv`.
-- **A hand-landing must run G9.** It is a diff-scoped static check (no build):
-  `python loop/verify.py --slot N --packet ... --base <base> --only G9`. The
-  COVER-1 operator landing (`ff9d3a0a`) used `cargo check` + the packet's tests
-  and merged `nary.rs` 4139 -> 4242; the G9-only run then reported `nary.rs:
-  new file 4242 > 1500`. G4/G6/G7 are the same class - run them before any
-  hand-landing.
-- **A reused slot can carry a stale `RESULT.json` at the worktree root.** The
-  COVER-1 attempt found a 2026-10-10 RESULT.json left by an old slot generation,
-  assumed its own write had landed, and never wrote one; the orchestrator
-  reconstructed it from the worker's final message. Check the RESULT's `packet`
-  and mtime before filing, and delete a stale root RESULT.json on reset
-  (machinery fix booked).
-
-<!-- [operator 2026-11-08T14:05Z] measured-state block: replace this block each cycle -->
-**[operator 2026-11-08T14:05Z] Measured state, as left.** HEAD `c74e9b1a` on
-`integration/kernel-bg` (no new commits this cycle). Board: 11 slots,
-**0 live workers**. **0 landings**: COVER-1 is already in HEAD (merge
-`ff9d3a0a`, bookkeeping `c74e9b1a`, worker `e3fb5936` is an ancestor); other
-FINISHED/IDLE slots are non-DONE or already landed -> nothing mechanically
-landable this cycle. Slot states: 0 COVER-1 landed (IDLE now); 1 RZ-42
-`SPEC_GAP` (owner-held, `5f6f4c91` = base); 2 CONTACT-1 `partial` (`b1c21bfb`
-NOT in HEAD; Stage 0/2 measurement leg unfinished); 3 TRACE-1 in HEAD
-(`51d99f84`); 10 RELWARN-1 landed (`ffcb6c5e`); 4 REC-1 `complete` (not
-registry/DONE), 5 GM-2B `partial` (owner-held, already merged `3b492643`), 6
-REC-2 owner-held, 7 V6HOIST-1 `COMPLETE_WITH_MEASUREMENT_INCONCLUSIVE`, 9
-RENDER-1 landed; 8 pid 33116 = recycled DefenderSessionHelper, no worktree,
-RZ-44 already landed (`771bee4c`). Registry: `check_registry` **803 good /
-0 bad**; `packet_lint` **clean** on CONTACT-1; `gen_packet --check`
-CONTACT-1 = no runnable `anchors:` block (unchecked) + path-WARN only for
-not-yet-at-HEAD files. **0 flips** (only unheld READY row is CONTACT-1; the
-stale satisfied-needs BLOCKED backlog stays parked per the 2026-11-06
-directive). No worker re-dispatches/resets. Dispatch:
-`dispatch_ready --max-workers=4` (dry-run then real) -> 11 slots (0 running,
-8 free), 5 slot-assigned, **0 dispatched** (CONTACT-1 is slot-assigned; all
-other READY rows are owner-held/blocked); no warm-build failures. Machine:
-disk **16.2 GiB** free (>15 floor), RAM **4.08 GB** free, heartbeat exactly one
-(11448), watchdog alive (13916), loop ping ok (`queued 0, running false`),
-`busy_check` quiet=false (cpu ~30%, no build procs - background load). One
-stale `opencode.exe` (pid 40072, created 11-07 22:39, no worker children) is
-an old-session leftover, not a slot worker - left for adjudication (see
-ESCALATIONS). Blocker on the active line: no dispatchable READY packet; the
-unblock is CONTACT-1's Stage 0/2 measurement leg (`LOOK_R2_PROGRESS=1`, idle
-machine) which needs adjudication of its `partial`, plus writing START-1/FLOW-2.
-**Tripwire:** 4 no-move landings since TRACE-1's row move (CENSUS-1, RELWARN-1,
-FLOW-1, COVER-1) -> stall review outstanding (orchestrator deliverable; carried
-in ESCALATIONS). Owner holds unchanged (REC-2, EVID-1/2/3/4, RZ-42, BC-090,
-GM-2B; PERF-0 blocked).
-<!-- end [operator 2026-11-08T14:05Z] block -->
-
-### Roadmap: state of each item
-
-| item | state |
-|---|---|
-| V6OPT-1, RENDER-1, CORR-1, RIMBEAD-1, HEADREST-1, EC-1, G-6, WIT-1, GM-2B, TRACE-1, CENSUS-1, RELWARN-1 | **merged** |
-| FLOW-1 | **merged** (0ffa0195): 13/13 rows, 552 cells re-derived from positive proofs; claims C-33..C-37, H-17, H-18 |
-| COVER-1 | **running** (slot 0, base cd6d2d1) on the 70 cover_proven cells |
-| START-1 | **to write**: the 80 contact_requires_arc cells (certified contact + measured empty face trace) |
-| FLOW-2 | **to write**: the typed failure kind + cell/domain key at the cover boundary (75 cells) |
-| filter_continue rule in R2-silent-loss | **merged**, 19 sites baselined; a bool computed above the `if` (`float_trace.rs:1293 close_to_existing`) is still missed |
-| SEEDFLOAT-1 | worker done (3c657edc) + 2 mechanical amendments; full verify queued behind tier 2 |
-| SWEEP-1 tool | **merged**; tier 1 done and committed; tier 2 running; tier 3 (1 h, overnight) not started |
-| REC-1 | done on `packet/REC-1` (slot 4), held on purpose: 75 MB of fixtures in git. Merge once, with REC-2 |
-| REC-2 | written, READY: re-record all 37 rows with `LOOK_REALIZE=1`, re-probe at 3600 s. Decides recorder work. Run from REC-1's branch after merging integration |
-| PERF-0 | written, BLOCKED (quiet window): needs `busy_check.py` clean at both ends; the release artifact exists (RELWARN-1). OCC script ready: `loop/scripts/occ_cut_timing.py` |
-| R2T-1 | written, not sent; SUPERSEDED by CONTACT-1 |
-| V6HOIST-1 | code done (slot 7, 2fec8002), bit-identical; speedup unproven (135-156 s base vs 147 s). Needs idle A/B; low value now V6 is opt-in |
-| STAGEPAR-1 (parallel R2/R3) | **to write**, from PERF-0; "PAR-1" name is taken |
-| RIMBEAD-2 | **superseded as a separate packet**: the face-1526 cycle is graph-internal (FLOW-1 C-35) -> TRACE-1 invariant 3. The march-overshoot note (`float_trace.rs:1557,:1600`) stays open |
-| HEADREST-2 | **superseded**: the 3 cells are `contact_requires_arc` (FLOW-1) -> START-1 |
-| wb_upper_aft packet | **H-17**: read the recorded row's leaf count and R2 broadphase (no other-leaf face in the closure); the 18 faces are not a no-contact proof |
-| track_rod_left packet | **superseded**: 1 `contact_requires_arc` cell -> START-1 |
-| FUSE / n>2 | **to write**, after tier 2 |
-| SURFDIST-1 | **to write**: finer re-facet first (does -0.31% shrink?), then two-sided distance to OCC |
-| DIFFUSER-1, WHEELS-1, DOOR-1 | **to write**; REC-2 may change them |
-| Witnesses at the 8 R2-b sites plus `close_to_existing` | **to write** (small kernel packet), then join to sweep rows to rank the 490 linter sites by evidence. Owner approved 11-06 |
-| Containment for disconnected operands, recorder packets, R2 cost packet | depend on results above |
-| Backlog, parked until rows move | WIT-2/@witness rule, CheckerVerdict, Inversion{uv,residual}, GEO-004, R2 triage, census skips tests, R2-e witness loophole, cross-function R2-a (slit shape), TST-2, 46+ UNDECIDED contracts, REP-3 step 4 labels |
-
-### Owner decisions on record, 11-05/06
-
-- Re-pins approved for HEADREST-1 (crossed 176 -> 177, regular 3832 -> 3831, excluded 176 -> 177,
-  capped-leaf witnesses). Evidence: arcs byte-identical, all 4,008 faces keep fragments, areas, labels.
-- V6 is opt-in (`LOOK_V6_CHECK=1`). Sweep plan and witness join approved. REC-1 merges once.
-- `.vscode/settings.json` has `rust-analyzer.checkOnSave: false` (untracked), my change under "fix
-  whatever you can". Tell the owner if it should come back.
-
-### Traps found in these two days
-
-- **Editor fills the disk:** rust-analyzer's `cargo check --workspace --all-targets` ignores the target
-  dir setting and rebuilt target/debug; disk hit 0.0 GB mid-verify (os error 112). `target/debug` came back
-  after check-on-save was set off, so **ask the owner to reload the window**. Check for it first when disk falls.
-- **Machine sleeps on battery after 10 min;** AC sleep is off. It lost most of a night and two naps. Wall-clock
-  test timeouts near a sleep may be false.
-- Verify runs now use a private TEMP removed at exit (aca1ccc5): no shared-temp pile-up. Each run still
-  holds about 8 GB while it runs. `loop/verify_queue.py` runs verifies detached and waits for 15 GB. **Always
-  set a waiter on its log:** a 15:13 rejection sat unseen for 2 h.
-- `verify_queue.py` logs exit 1 as "REJECTED or harness stop": read the verdict before believing it. `--only`
-  gives PARTIAL; a landing on two runs must say so in the ledger.
-- **Test filters:** `the_recorded_mono_pair` also matches a known hang, and the queue re-runs after its 40 min
-  timeout. Name tests exactly, and search for every pin before re-pinning.
-- Test binaries need Python's and LLVM-MinGW's bin on PATH or they fail with no output.
-- geomap_rows regenerates tracked `loop/geomap/*` tables: `git checkout` them after a probe.
-- Workers' final code often fails V3 on clippy or rustfmt; those are mechanical amendments.
-- A merge in a slot with registry conflicts: regenerate with repscan, then `git add loop/registry` and
-  `git commit --no-edit`. A path-limited commit fails silently during a merge.
-- Read every worker's predicate: RIMBEAD-1's first drop rule never checked the retrace its name claimed.
-- REC-1's "recorder gap 29" is legacy-route only. The dump's "R4 passes" note was not reliable: blister_skin refuses R4.
-
-## STANDING DIRECTION
-
-- Graded realization (`docs/CSG_REALIZATION_BUILD_SPEC.md` §16): construction
-  proceeds with every decision graded Certified / Snapped / FloatDecided; a
-  refusal means construction failed; nothing FloatDecided is ever reported as
-  certified.
-- Build first, certify as coverage (ORCHESTRATOR, top section; AGENTS.md short
-  form). Certification packets are coverage work, at most 1 in 3 dispatches
-  while any row does not construct.
-- Mono first. Mono's cut renders (2026-11-05), so other rows are unparked as far as the sweep
-  measures them. The full monocoque row is still the first goal.
-
-## CURRENT LINE: the G packets (CSG spec §16.3)
-
-**History as of 2026-11-06; the HANDOFF section above supersedes it.**
-
-Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
-2 packets + 2 amendments (G-1; G-2 x3). Landed without a row move: G-4,
-G-1, G-2 = 3 of the tripwire's 4. If G-2B does not take the cut past R3,
-the tripwire trips: stall review for the owner before any further dispatch.
-
-| id | what | status |
-|---|---|---|
-| G-0 | probe: truck's tolerance Boolean on the mono leaves | DONE in-session (3787bb5f): the stitcher refuses both operands; no off-the-shelf float fallback, G-2 builds from the realize path's own chains |
-| G-1 | grade plumbing; R3 accepts a graded cover; p0's band FloatDecided | DONE (merge 94c1c042; C-26..C-28): Stage 0 = 176 trace-crossed exclusions on the cut; p0 certified=2 float_decided=968; row delta none |
-| G-2 | production float cover: exact patch->NURBS, upstream SSI curves, model-space joins, cross-pair chaining, float face arrangement | DONE partial (merge 93de0208; C-29, C-30, H-15; 3 attempts): 2 faces split, 18 restored, 156 excluded on 827 interior dangling ends = SSI fragmentation; row delta none |
-| G-2B | march the exact intersection from each dangling end (OCCT walking); the mesh SSI only seeds | DONE partial (merge 39c55e3c; C-31, C-32, H-16): 1021 ends marched, 0 Singular; dangling -> 179; split 67; excluded 91; row delta none |
-| G-2C | march across the partner's trim edge onto the neighbour pair (H-16) + arc dedup / leaf-size report | HELD, not merged (branch packet/G-2C @5f11be38): excluded 91->90; 158/191 continuations loop back to their own exit (lassos -> 1085 sliver leaves); split 67->50 unexplained; RE-ARMED TRIPWIRE TRIPPED |
-| G-2D | trace from the complete start set (V2 §6, §9.1-9.3): edge-face points, loop-free test, seed-to-seed arcs glued by identity; replaces mesh seeds + proximity joins + repair passes | DONE (merge 8814542f): excluded 0, R3 Fragments 4152, R4 refuses ClassificationParity; ROW MOVED R3 -> R4; root cause: transposed loop_uv on netted faces |
-| GM-1 | the cut's geometry map (`loop/geomap/f1_monocoque.json`): every GEOMETRY_PATTERNS field + R4 hand-off attribution (R4-a seed reuse, R4-b adjacency across arcs, R4-c faceted membership, R4-d boundary seeds) | DONE (merge 8ebe9a39; tables loop/geomap/f1__monocoque/): R4 refusal = R4-b (adjacency across arc 1-cells); R4-a latent on all 144 split faces (288 fragments seeded outside themselves); S3 confirmed (arc 1-cells not shared across sides) |
-| G-3A | R4 by T3 propagation (one far certified seed per component, flips across trace cells, cycle check); orchestrator-designed from the measured 3847/3853 cause (thin strips beside arcs, seeds 1.3-1.8 from the fan, bulge up to 14.7) | DONE (merge ab421f74): R4 by propagation works; refusal moved to an island (3836/3922) = R3 incidence defect |
-| G-3B | R3 identity + incidence contract (checker at the end of nary_split; canonical ids) | DONE 2026-10-31, merge 924e848f: foreign ids 1366->0, unpaired 584->53; mono now refuses at R3 r3_incidence |
-| G-3C | boundary-seed conformity (exact chart-side placement; one id per edge-edge corner) | DONE 2026-10-31, merge 8f4657c3: unpaired 53->16, corners=2; exposed 259 silent slit drops (build_dcel two-values-per-crossing) |
-| G-3C2 | single-point arrangement in build_dcel (one stored point per crossing, cluster vertices) | DONE 2026-10-31, merge 32f25f54: R3 0/0 (ROW R3 -> R4); slits 259->158; 0 regressions (quick nextest + base comparison; LEDGER) |
-| GM-3 | the R4 conflict site: geometry + every enumerated cause (atlas S1-S9, C1-C5) | DONE 2026-11-01, merge 42a798aa: **S7 (outside its table) + C1**. The 158 slits are two complete mirrored transversal arcs; each arc's end 1 is on the uv side but 0.335 from the authored edge (leaf 1 edge 182-183) in model space = an L0 edge/surface disagreement whose L3 image is a free end. Conflict on face 139 via face 140. Point-in-solid fallback: at-risk 22.5% of cut area -> not low-risk. H-21 (to confirm): the end-1 vertex is free because of the 0.335 gap -> G-8-class leaf fix |
-| TH-1 | test architecture + hygiene (TH-2 merged): test_internals door replaces 173 #[path] re-inclusions; ladder determinism leg cheaper; diagnostics/census/timing to loop/milestone_tests.md | BLOCKED until GM-3 settles (one code packet at a time) |
-| G-3D | faceted STL render once R6 constructs (or R6 fix from its verdict) | after G-3C |
-| G-7 | curved result faces: provenance carrier + fragment trim per result face; R7/R8 evaluate carriers (spec §18.2) | booked, after G-3 |
-| G-8 | leaf builder (loft.rs) trim order on netted faces + check_leaf T0(b) side gap / corner gap (spec §18.3) | booked |
-| REF-1 | OCC reference for the cut alone (lib.mono_tub._tub_solid; door fails 'Null TopoDS_Shape' 2026-10-30) | booked |
-| G-3 (SPLIT 2026-10-31: bundled 4 stages, worker churned 3 sessions -> G-3A + G-3B; WIP on wip/G-3) | R4-R6 on real fragments -> the cut solid, P1, render, grade counts | to author after G-2 |
-| G-4 | survey of the downstream mono Booleans | DONE (merge 7251adc1; C-24, C-25, D-6, H-13) |
-| G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | not needed for the cut (min contact angle 80 deg, no coincidence); gated on GM-2 for the downstream bodies (spec §18.4) |
-| G-6 | mixed line/spline loft leaves carry exact face nets (13 bodies) | attempt 1 WIP in slot 10 (+67 loft.rs, uncommitted; worker stopped 2026-10-29); verify alone after G-2B dispatch is settled (one code packet at a time) |
-
-## WORKER CONTEXT (2026-10-31)
-
-One packet attempt = one opencode session (deepseek-flash). `slot_status.py`
-now prints `ctx=` (the session's prompt size from its last step) and flags
-`CTX-HIGH` at 400k. At CTX-HIGH, or on any hang/crash: commit the WIP with a
-state-of-play commit message, keep it on `wip/<id>`, add a resume note to the
-packet, and dispatch a FRESH session with `--context-diff <base>..wip/<id>`
-(a fresh dispatch re-aligns the slot branch to integration, so the worker's
-first action is `git cherry-pick <base>..wip/<id>`). Resuming a large session
-(`--resume-interrupted`) is the exception, not the default. G-3 so far:
-session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
-
-## NEXT (in order)
-
-**History as of 2026-11-06. Never act on this list; the HANDOFF section above supersedes it.**
-
--2. **2026-11-02 — queue now.**
-   - **FV-1 DONE**, merge 77d6c3ab, orchestrator-adjudicated with owner
-     approval:
-     - V5: 2964 tests vs 2961 at base, 0 regressions,
-       two_cluster_union fixed;
-     - V9 PASS;
-     - G4/G6/G7 PASS once diff-scoped (a82d40db);
-     - G9: +13 lines on bd_bridge.rs, landed as debt payable by FCT-1
-       step 0, which splits the facts walk into bd_bridge/facts.rs; the
-       ratchet is never raised.
-   - **RUNNING in parallel** (write sets disjoint): GM-4 in slot 9
-     (`packet/GM-4`), FCT-1 in slot 7 (`packet/FCT-1`).
-   - GM-4 gained an identity-path audit and the M4 R4 contradiction witness
-     (parity union-find; edges binned W-RELABEL / W-FALLBACK / W-REBUILD /
-     W-SLIT / W-CLEAN), from verified external reviews.
-   - REP-1 gained fail-open checks (4b).
-   - **REP-2** written and BLOCKED on REP-1: data-flow rules, recovered-
-     identity census = the EC-1 metric.
-   - Plan of record: `loop/LINT_PLAN.md`.
-   - Then: GM-2 (every-row layered dump on GM-4's exporter, on GM-4's merge)
-     → REP-1 → REP-2 → hardening (only the sites M4 names) → EC-1 → G-3D
-     → G-7.
-   - **Booked after GM-2 (decided 2026-11-02):**
-     - **Verify V11 geometry diff:** for packets touching the boolean
-       scope, re-dump the scoreboard rows at HEAD, compare with the base
-       dump, and attach the report to VERDICT. Cached by source key like
-       the V5 baselines. Informational first; it gates only packets that
-       claim a geometric outcome.
-     - **Generated scoreboard** from the latest dumps.
-     - **Geometry health panel** (`loop/GEOMETRY_PANEL.md`): classes A–J
-       plus the risk-site conjunction alarm; the compact panel goes in git,
-       full dumps in an untracked cache (the 43 MB GM-4 dump is not
-       committed at merge).
-     - **Dev-mode flight recorder:** on a refusal, keep the cheap layers
-       (input, contact, split, R4 graph, identity counters); the
-       expensive oracles run only on demand.
-     - **Never in production `look` runs.**
-   - Slot 10 is held by the stray cargoq client pid 35844 (owner kill only).
-   - The owner wants work launched without asking (memory
-     launch-without-asking); background reaping is off via user settings.
-   - Disk: `loop/clean_stale.sh` (allowlisted) also clears kernel-test
-     scratch dirs older than 2 h; it freed 15 GB.
-
--1. **Queue after FV-1 (owner 2026-11-01):** GM-4 (dump + atlas table),
-   then **REP-1** (representation registry generated from `@rep`
-   annotations, with a lint in both directions; the assembly map checked
-   in verify in both directions: a stage call missing from the map, or a
-   map symbol missing from the code, rejects), then FCT-1. The map's
-   callers were re-pointed (51b1d3fe; islands 9 -> 0).
-
-0. **2026-11-01 (owner: fix the correctness bug first).** FV-1 READY,
-   dispatching to slot 10 when the stale G-8 `cargo check` lease clears
-   (held on RAM). Repro + bisection in `loop/packets/FV-1.md`: two
-   non-singleton union components -> the second sub-fold returns 9 with a
-   certified-width bracket in ~50% of processes (total 17 vs 16); survives
-   RAYON_NUM_THREADS=1 (hash/address order x cross-sub-fold state, I-ISO).
-   The test oracle (16) is right. Also: grouped fuse grades a coarse
-   [max,sum] fallback as Certified. Owner question (record only): bd_facts
-   bbox/solid_count of a union are the BASE operand's (documented design).
-   Theory: `loop/STAGE_CONTRACTS.md` (stage pass theorems vs measured
-   geometry; I-SEED is one invariant under four stages; missing
-   measurements M1-M7; M1 = sharpened GM-3C over all 132 E2 ends). Mono
-   line still waits on the owner's answers to STALL_REVIEW_2026-11-01 (d)1-2.
-
-1. GM-3B DONE (merge 2e9d8996): the trim transposition (P1) is on ALL 158
-   crossed faces; 132/316 arc ends disagree with their authored edge by
-   > tau_in (52 by > 16 tau_in = transposition images; the slit ends' 0.335
-   = sagitta of a straight authored chord vs the curved spline side); the
-   slit end's seed id is not in the face's trim-loop ids. -> G-8 (authoring
-   now): loop_uv by corner matching at the leaf builder, shared-edge
-   incidence against the surface side curve (not the chord), check_leaf
-   corner + geometric side gap. Expected: slits 158 -> 0, R4 moves.
-   ROOT CAUSE LOCATED (orchestrator, code read): leaf/mod.rs reverses face
-   loops in orient_outward and AuthoredK::reverse() without permuting the
-   net's loop_uv -> an exact u<->v transpose (corner residual 0). G-8
-   authored + linted (loop/packets/G-8.md), BLOCKED until TH-1 lands.
-2. TH-1 DONE (merge 6d582380). G-8 DONE (merge 91269f90): the loop-reversal
-   transposition is fixed everywhere; slits unchanged (cause = spline-span
-   chord, E2). STALL REVIEW 2026-11-01 open (owner): GM-3C mechanism probe,
-   GM-2 breadth, the non-deterministic volume bug
-   (loop/triage/2026-11-01_nondeterministic_volume.md). verify.py now
-   runs every test gate and its baseline under `--profile quick` (done
-   2026-11-01; profile is in the baseline cache key). Still to do: a
-   per-test cap (nextest) and baseline reuse (the merged tree's results as
-   the next packet's baseline); and G4/G6/G7/G9 scan the whole realize
-   scope, so they fail on pre-existing files - make them diff-scoped. Until then verify's V5
-   cannot finish on truck123d packets: land on a quick nextest run of the
-   affected crates + a base comparison of every failing binary (G-3C2's
-   LEDGER row is the template).
-3. Triage `loop/triage/2026-10-31_base_failures.tsv` (116 tests failing or
-   timing out at 7dcbc5bf, unseen because the full suite was never run).
-   Includes the G-3B regression on the certified path (the ladder test:
-   `G1 R3 p0 refused after grading: foreign_ids count=3884`) - a small
-   packet: the TT-6 merge path must emit canonical cell ids. Also the flaky
-   proptest `law_inclusion_exclusion_on_volume_intervals` (mismatched
-   tolerance between its two asserts).
-4. GM-2 after GM-3 (needs GM-3; bins against loop/POSSIBILITY_ATLAS.md).
-5. G-3D (R5/R6 + faceted render vs REF-1) once R4 passes; G-7 after.
-6. G-6 (BLOCKED): gains a Formal model, then runs alone.
-
-STANDING (2026-10-31, owner): `loop/POSSIBILITY_ATLAS.md` is the binning
-scheme for every measurement (predefined bins incl. AMBIG and OUT; the
-generator closure; §10b correctness integration; §10c OCCT rules; §10d
-AMBIG resolution policy - decisions terminate in code, never in packets).
-
-## OPEN OWNER DECISIONS
-
-- DECIDED 2026-11-01 (owner: "yes"): `class: measurement` packets skip the
-  full suite (V5/V8/V9) when `verify.py`'s `measurement_fast_path_ok`
-  proves the diff behaviour-neutral: free edits only in
-  MEASUREMENT_ONLY_FILES (geomap.rs); elsewhere, additions of whole new
-  items only. They still get `cargo check --all-targets` plus their changed
-  test files. Anything unclassifiable falls back to the full suite.
-  Checked on history: GM-3B YES, G-8 NO, TH-1 NO.
-
-- Carried, not blocking the G line: BO-070 (the door's legacy grouped fuse:
-  convert or retire), TT-8 full assembly semantics, the standalone OCC timing
-  script, the pyo3 binding translation (deferred behind the CG core).
-
-## PARKED / BOOKED
-
-- **DONE 2026-11-01:** verify's V5/V8 and their baselines run under nextest
-  (`loop/nextest-verify.toml`: `-j VERIFY_TEST_THREADS` (default 6), with a
-  15 min per-test timeout; the 13 known hangs are excluded by exact name
-  and named in the verdict). Baselines are keyed by a hash of the SOURCE
-  tree (loop bookkeeping excluded), and every packet's HEAD results are
-  saved under its key, so the next packet's baseline is a cache hit. V8
-  builds the base only when something fails downstream. Fixed the same
-  day: truck123d (a root-level crate) read as "new at base", giving it an
-  empty baseline.
-- **Booked 2026-11-01 (owner: registry + map only for now).** MET-1
-  (metamorphic laws: inclusion-exclusion, operand-order and mirror
-  invariance, two-process determinism), ATL-1 (an atlas-cell generator and
-  a computed coverage matrix), a hypothesis ledger per theorem, certificate
-  re-checking, a generated row scoreboard. Rationale and design:
-  conversation of 2026-11-01. Revisit when the registry/map is live, or
-  when a failure lands outside what they catch.
-
-- engine_cover: R2-contact on spline sheets (C-21/C-22); under §16 likely the
-  float path + Snapped coincidence (G-5). track_rod: R2-contact (C-16).
-  hypercar: dump the fixture, re-census.
-- Consolidation (CSG spec Wave 5): LOOK_REALIZE default on, atlas/oracle
-  deletion (owner decision D3, 2026-10-15), test rewrites, refusal-type
-  collapse; then `docs/KERNEL_PARSIMONY_BUILD_SPEC.md`.
-- Registry READY rows that are NOT this line: EVID-1..4 (anchor checks fail;
-  EVID-4 blocked on EVID-1). Do not dispatch without re-review.
-
-## MACHINERY
-
-- cargoq: `curl 127.0.0.1:8231/ping`; restart with
-  `Start-Process python loop/cargoq/server.py` (hidden; logs to
-  loop/cargoq/server_console*.log). Shell PATH for cargo work: `loop/cargoq`
-  first, then `C:\Program Files\PyManager\runtime`.
-- Disk: `python loop/janitor.py ensure --need 25` (reclaims known-safe caches;
-  never a live slot's target). Keep >= 25 GB free before a heavy build.
-- Dispatch: `python loop/dispatch_ready.py --dry-run`, then without the flag.
-  It has no single-packet option: hold a packet by setting its registry
-  status BLOCKED with a note. Operator runner: OFF.
-- Landing: survey/no-code packets are landed by hand (merge --no-ff, RESULT ->
-  loop/results/<ID>.json, LEDGER row with a `row delta:` statement, registry
-  DONE, claims via loop/adjudications/<ID>.claims.md + register_claims.py).
-  A slot's VERDICT.json can be stale from an older packet - check its
-  `packet` field.
-
-## TRAPS (do not relearn; deduplicated)
-
-- **Monocoque hot path (2026-11-05, RIP sampler, quick + line tables, 297
-  in-module samples):** V6's membership funnel 31% of samples, exact
-  arithmetic 12%, homology 5%, bd_bridge on V6's path 6%, V6 facts 3%, the
-  Boolean stages about 5%, std-only 36%. About 63% of the attributable
-  samples are V6, which agrees with stage timing (stages about 53 s of a
-  195–368 s `realize_tree`). The hottest line is `oracle/membership.rs:276`
-  `Patch::unit_weight`, re-scanned for every control point inside
-  `solid_bounds`, which `cast_ray_with` calls twice per ray. Fix: hoist
-  `unit_weight` per patch, and compute the bounds and scale once. The sampler
-  (`loop/scripts/native_rip_sampler.py`) enumerates threads only once at
-  start, so later worker threads are not sampled; re-enumerate each round
-  before trusting a stage share.
-
-- **Do not quote M3 bin C as a correctness number** (2026-11-05). M3
-  (`geomap.rs` fragment labels + `loop/geomap/gm4/m3_label_oracle.py`) bins a
-  fragment C when 3-axis ray parity against the OTHER operand disagrees with
-  ray parity against OCC's STL of the CUT RESULT. Those are different
-  predicates, the sample point lies on the result's boundary, and the
-  fallback sample (vertex centroid) sits off curved faces. Bin C then mostly
-  says which side of OCC's coarse mesh our surface falls on. CORR-1's bin A
-  control has the same distance profile as bin C. Use volume and two-sided
-  surface distance against the OCC reference instead.
-
-- **0 tests is not a pass** (2026-11-01): verify launched from a bare shell
-  lacked the python dir and the gnullvm `bin` on PATH, so the pyo3 test
-  binary died 0xc0000135 at nextest's `--list` step. Base and packet both
-  ran 0 tests, and V5 reported "no regressions". Fixed: verify now sets up
-  its own DLL path (`ensure_test_dll_path`), and an empty or list-failed
-  run is a FAIL and is never cached as a baseline (`nextest_run_failed`).
-
-- **A second cargoq server can deadlock on itself** (2026-11-01): a server
-  started from Git bash (`CARGOQ_PORT=8232 CARGOQ_MIN_FREE_GB=1.0`, pid
-  30700) resolved `cargo` to `loop/cargoq/cargo.bat` (its PATH filter
-  compares abspath, which misses the bash spelling), so each job re-enters
-  the client on the same port and waits for itself, renewing slot 10's
-  cargoq-wait lease forever. The dispatcher then refuses that slot. Run one
-  server only (port 8231), and start it from PowerShell or cmd, not bash.
-
-- **Incremental caches fill the disk (2026-11-01).** The quick profile is
-  incremental; a full-suite worker build left 17.9 GB in
-  `loop/target-shared/quick/incremental` (one dir per test binary) and
-  4.1 GB in `debug/incremental`. Both are pure cache: delete
-  `loop/target-shared/*/incremental` whenever no worker is live. verify.py
-  already sets CARGO_INCREMENTAL=0. The C: drive is 475 GB at ~99%.
-- **Every packet that runs a batch job states a wall-clock budget
-  (2026-11-03).** CI-1 had only a context budget. Its worker ran all 52 build
-  scripts under OCC serially (~7 h projected) and starved REP-1's verify
-  into fake paging-file failures. The packet must say "≤ N minutes of
-  compute; sample or cache rather than run every row", and the worker stops
-  at that budget.
-- **Test-running packets name the profile and the cost of "representative"
-  (2026-11-03).** TST-1 (the test-speed packet) ran its changed tests in
-  the default unoptimized dev profile, one thread: ttc_harness 594 s, a
-  4-file job stalled 45 min, and its "representative" shrink kept
-  `hypercar/suspension_rear`, which built for 20+ min in debug. It blew its
-  2 h budget by 1.5 h and the owner had it killed. Every packet that runs
-  tests says `--profile quick` explicitly, defines "representative" as "the
-  CHEAPEST row/case that still exercises the checked behaviour (time each
-  candidate once in quick)", and the orchestrator enforces the compute
-  budget as a hard stop: at budget it stops the worker, not waits.
-- **The cargo queue runs one job at a time; orchestrator ad-hoc jobs
-  block workers (2026-11-04).** The TST-1 census (a 40-min job, then six
-  more queued) held REP-2 in WAITING_CARGO for 36 min. While a worker is
-  live, run long orchestrator measurements only between its jobs or after
-  it finishes; the queue's job timeout is 2400 s, so split censuses into
-  one function per job.
-- **Never delete a slot's target while that slot is being verified
-  (2026-11-02).** verify's V2/V3 build into `loop/slots/N/target`; only the
-  test baselines use `loop/target-shared`. Deleting slot 7's target mid-V2
-  produced a fake BUILD_FAIL ("failed to link or copy ... os error 3").
-  `loop/clean_stale.sh` already refuses during a verify; do not go around it.
-- **A low-disk worker run produces fake test failures (2026-11-01, TH-1).**
-  At ~3 GB free, nextest hit exec failures (0xc0000142 / 0xc000012d /
-  0xc0000409) and "error writing to output"; 2 tests failed that pass in a
-  clean run. Re-run any surprising failure in a clean environment before
-  attributing it.
-
-- **A packet commit that adds RESULT.json at the repo root gets merged
-  with it (2026-11-01, GM-3B).** The next dispatch then sees "1 uncommitted
-  change" (the slot setup deletes it) and refuses. At landing, `git rm
-  RESULT.json` if the merge brought it in; packets now say "do not commit
-  RESULT.json".
-
-- **Memory commit, not RAM, kills cold builds (2026-10-31).** Commit limit is
-  16 GB RAM + a fixed 8 GB pagefile; desktop apps hold ~13 GB (a game took
-  7.85 GB). A cold build at one rustc per core exhausts commit: rustc dies
-  0xc0000409 and reports FAKE "invalid metadata for crate core / only
-  metadata stub" errors (the toolchain is fine). Set CARGO_BUILD_JOBS=2 in
-  every verify/test launcher; check free commit before a heavy build.
-- **The janitor deletes whole build trees (2026-10-31).** `janitor ensure`
-  reclaimed 23-25 GB by deleting slot and base target dirs, including a
-  45-min quick build. Expect a cold rebuild after it runs. A full quick
-  truck123d test build needs ~25 GB; a separate base tree for comparisons
-  needs its own ~15 GB (sharing a target dir across trees is unsafe - same
-  metadata hash, see ONE CODE PACKET AT A TIME).
-- **verify V5 cannot finish on a truck123d packet (2026-10-31).** Debug
-  profile, 273 test binaries (173 re-include the crate via #[path]), the
-  ladder test run 3x: >3 h, over the 3 h native timeout. Use the G-3C2
-  landing procedure until TH-1 + the verify.py quick switch land.
-- verify.py killed mid-run leaves %TEMP%/look-verify-baseline-* (the
-  classifier refuses an rm -rf sweep of %TEMP%; the janitor removes it).
-
-- **ONE CODE PACKET AT A TIME (2026-10-29).** Every slot builds into the one
-  shared `loop/target-shared`, and cargo gives a workspace path crate the
-  same metadata hash in every worktree: two slots editing the same crate
-  overwrite each other's rlib, and a test in one slot can run the OTHER
-  slot's code (G-2's 21:13 truck-shapeops rlib had none of G-2's code; G-6
-  was building beside it). Dispatch a second code packet only with a
-  disjoint crate set, or after per-slot target dirs (~5 GB each).
-- `dispatch_ready.py --help` is NOT help: unknown flags are ignored and it
-  dispatches for real (2026-10-30: launched G-6 beside G-2B). Use
-  `--dry-run` only. Hold a packet you do not want started by setting it
-  BLOCKED in PACKETS.jsonl.
-- The full `cargo test -p truck123d --lib` takes ~72 min (non-ignored
-  real-mono tests). Never put it in a worker's done-when; run it at merge.
-- cargoq timeout path used to block forever on `communicate()` after the
-  kill missed a grandchild test exe (11 h stall, 2026-10-28). Fixed
-  8f12ef65 (taskkill /T + 120 s grace); live from the 2026-10-29 restart.
-
-- Worker wedges: events stale + step_start tail = hung model turn. Judge by
-  the PROCESS TREE (cmd -> opencode -> rustc), never slot_status's
-  DEAD?/STALLED flag alone. SAVE THE WORKTREE DIFF BEFORE KILLING (auto-reset
-  does not archive uncommitted work).
-- A slot whose events.jsonl changed < 3 min ago counts as RUNNING to the
-  dispatcher (dispatch_ready.py ~770-783); after killing a worker, wait
-  3 min or you get a false write-set clash.
-- A session that ends right after dispatching leaves an orphaned worker
-  (RZ-78, 2026-10-27). Check slot_status at every pickup.
-- WMI `cmd /c "set X=Y && ..."` yields "Y " (trailing space). Use a batch
-  file for env-sensitive runs.
-- Claims register: a bold line inside it terminates the parse. Add entries
-  only with loop/register_claims.py (fixed 2026-10-27: it used to overwrite
-  as many lines after the register as it inserted). M-certificates:
-  M[artifact; command; sha], every token must resolve.
-- all-targets RAM ceiling (0xc0000409): scoped checks + the lib suite are the
-  accepted substitute. 0xc0000135 on truck123d tests: PyManager runtime on
-  PATH.
-- Registry/ledger: read utf-8-sig, write utf-8; re-serializing JSONL rewrites
-  \u-escaped rows - edit the one line, keep the rest byte-identical.
-- The tolerance stitcher (`stitch_solid_spec`) cannot build the real mono
-  lofts (G-0); do not route production through it.
-
-## SESSION LOG (most recent first; one short entry per session)
-
-- **2026-11-07/08 (main, session pickup):** Landed RELWARN-1 (merge 113f8051; verify preflight refused on commit headroom all night, so the packet's L3 done-when was reproduced at the merged source - release build, PERF-0 artifact, cut bit-identical, repscan green) and FLOW-1 (merge 0ffa0195; the worker wedged in a model turn at 23:10:35, WIP committed 50a57d1c, takeover RESULT, worker killed; its per-row cargoq jobs finished all 13 rows server-side; merged with two orchestrator amendments to merge.py - the census path and the faces aggregate). Registered C-33..C-37/H-17/H-18; filed the FLOW-1/RELWARN results, corrected the TRACE-1 results misfiling; unblocked and dispatched COVER-1 (slot 0). Outcome check: no row moved a stage (both landings row delta none); FLOW-1 gives the next packets their scoped populations. COVER-1 attempt 1 then finished (worker e3fb5936, RESULT lost to a stale root RESULT.json) and the operator landed it (merge ff9d3a0a, filed c74e9b1a) on a scoped check; the orchestrator's G9-only run found nary.rs 4242 > base 4139, so the packet now carries REWORK 1 (68d317ac) and a fresh worker is reworking it from 68d317ac (running at handoff). Next: COVER-1 rework, then START-1/FLOW-2/CONTACT-1 leg per the HANDOFF.
-
-- **2026-11-05/06 (main):** Merged CORR-1 (694ee1dc, M3 not a correctness measure), V6OPT-1 (054eed06; cut
-  368 s -> 26 s, quick), RENDER-1 (b3ae9dbf, first render, -0.31% vs OCC), RIMBEAD-1 (cccd98f4, rim bead skin
-  R3 -> R4), HEADREST-1 (19 -> 3 refused cells, row stays R3), filter_continue rule (eb2b7909), SWEEP-1 tool
-  (ab5be797). Tier 1: 18 construct (the cut twice, as `f1/monocoque` and `f1/ladder/00_cut`; 15 bodies alone; sill_trimmed), 8 refuse, 19 time out at
-  120 s (all 17 ladder rungs and 2 engine-cover rows). Written: REC-2, PERF-0, SEEDFLOAT-1. Harness:
-  verify_queue.py, busy_check.py, private verify TEMP, lint MEASUREMENT_ROUTE and TIMING_QUIET. Outcome check:
-  one row moved a stage; full row not attempted to completion. Next: HANDOFF section.
-
-- **2026-11-04/05 (main, overnight):** REP-2 attempt 1 found the slit
-  sites only through a hard-coded function-name anchor list (Review 1);
-  the rework removed it and R2-a then could not see the slit (merge
-  c135bed3). An orchestrator read of the shipped `dataflow.rs` found R2-a
-  mostly name heuristics, a contract check that could never fail, and
-  count-only ratchets (memory: read instrument code before merging).
-  **REP-3 step 1** (orchestrator-authored, merge e4abe87d, after an external
-  review; proposal loop/audits/2026-11-05_linter_and_witness_proposal.md):
-  provenance {known, unknown, diff}, difference-shaped proximity only,
-  untagged calls -> unknown, scopes and branch joins, site-set ratchet keyed
-  by producer pair, contract check that can fail, R2-b on syntax, name
-  checks moved to census R2-a-proxy; 13/13 unit tests incl. 10 adversarial;
-  R2-a 97 -> 1 on the tree; 46/77 comparisons unresolved (labels are
-  name-generated). `.gitattributes` pins loop/registry to LF
-  (core.autocrlf had broken every freshness test after a checkout, incl. the
-  long-standing registry_json_is_fresh base failure). **EC-0** (unmerged
-  experiment, results loop/results/EC-0.json): the seed split is causal; the
-  chord is not; a literal identity merge breaks corner seeds (Lemma 4).
-  **EC-1 MERGED 8cef5a65**: the monocoque cut constructs. Orchestrator
-  amendments to the worker's commit: three mechanical lint fixes and
-  **one test whose precondition changed (owner ACCEPTED 2026-11-05):**
-  `rep1_map_and_registry::the_mono_cut_trace_is_a_prefix_of_the_map`
-  required the cut to refuse; it now asserts the same trace/map property
-  for both outcomes (a0053fb1). Harness: run_packet --dry-run reset a
-  packet branch (fixed 1cb225ee: dry runs never move branches; a fresh
-  dispatch keeps a branch with unmerged commits). Disk: the IDE's
-  rust-analyzer rebuilds target/debug (3.2 GB) and trips verify's 15 GB
-  floor; loop/target-shared (5.4 GB, idle) deleted. The stray cargoq server on port 8232 (pids 32212/32592/30700, started 11-01; it had resumed running `cargo check` jobs in slot 10) was killed on the owner's instruction 2026-11-05. WIT-1 (runtime
-  witnesses) dispatched to slot 7 at 02:35; GM-2B re-sequenced after it.
-- **2026-11-03/04 (main):** TST-1 (slow-test diet). The worker ran its
-  tests in the dev profile and blew its 2 h budget by 1.5 h; the owner had
-  it killed (pids 31476/21388/24784). Orchestrator finished it in quick
-  (557358f9, 9eded4b0): 14 slow tests 5,597 s -> 238 s kept in suite;
-  realize_oracle 413 -> 1.6 s (cost was realize_path on sphere∪sphere 236 s
-  and sphere∩sphere 288 s: a kernel speed finding); data_row 601 -> 150 s;
-  surface_residue 118 -> 16 s (its dropped rows added to row_census). Five
-  planted regressions, all caught except P4 (law_t1 cannot see a wrong
-  mirror axis: every generated solid is axis-symmetric; TST-2). Findings
-  for TST-2: door rows run ~4.5x slower inside the test than direct (cause
-  unknown); the four realize_laws known hangs finish at 64 cases.
-  Harness: packet_lint TEST_PROFILE (tests in write set => `--profile
-  quick` named); verify defaults CARGO_BUILD_JOBS=2 (d1a617d1; -j=CPUs
-  exhausted commit, os error 1455, with the owner's apps at 13.7 GB of a
-  22.8 GB limit); V5 `retires_tests:` (69b54ddb: exact names, stale
-  declarations fail). The PC slept 23:59-08:14 mid-verify (AC sleep now
-  off). loft_multistation::floor_shaped_stack (wall-bound test) failed at
-  1,104 s under contention, 10 s alone: a contention flake, not TST-1.
-  Stray deadlocked cargoq server on port 8232 (pids 30700/32592) still
-  awaits an owner kill.
-
-- **2026-11-01 (main, later):** reproduced the fold bug outside the test
-  harness and bisected it (two non-singleton components, process-random,
-  not threads); FV-1 authored; STAGE_CONTRACTS.md written. Janitor
-  reclaimed 12.4 GB (slot 10 wt/target). A permission check denied killing
-  the orphaned cargoq client (pid 14344), so the dispatch waits for it.
-
-- **2026-10-31 (main):** G-3C2 landed (32f25f54; ROW R3 -> R4) after verify
-  could not finish (memory, disk, >3 h debug suite): quick nextest +
-  base comparison, 0 regressions; 116 pre-existing base failures found
-  (loop/triage/). Stall review written and answered (measure first).
-  POSSIBILITY_ATLAS.md (owner principle: predefined bins, generator
-  closure, OCCT rules, AMBIG termination policy). GM-3 authored (S1-S9,
-  C1-C5, at-risk bound; row-agnostic census for GM-2); TH-1 (TH-2 merged)
-  authored from measured test costs.
-
-- **2026-10-27/28 (main):** graded realization adopted (57c1bd01, B-6); the
-  build-first directive (bf335817); register-tool bug fixed + lost text
-  recovered; G-0 probe (3787bb5f); G-1/G-4/G-6 authored; RZ-78 superseded and
-  its orphaned worker stopped (WIP archived); disk 5 -> 34 GB; G-4 landed
-  (7251adc1); STATE rewritten (b25fe19f, old file archived verbatim);
-  ORCHESTRATOR regrouped into Parts I-III (ba02abb8, superseded text archived).
-
-## 2026-11-28 in-session verification on `session/cover-domain`
-
-- Lever #3 is committed as `e94f0b45`. The resumed Lever #1a work
-  uses the active slot 10 worktree. The inherited quick build with
-  `LOOK_NO_CONIC_LATHE=1` constructed all 55 census rows. Drivetrain
-  advanced through R6 with all 37 members measured, 104 shells, and
-  8,589 B-rep faces. Smooth-volume checks for drivetrain Group[20],
-  m022 and corner_fl m009 agreed with independent OCCT references.
-- The worktree adds regression coverage for exact versus faceted
-  volume, bounding edge incidence, and a UV chord spanning subdivided
-  authored edges. General conic lathes are opt-in while their Boolean
-  parity is open. Latest-build checks and the serial release/OCCT
-  comparison are tracked in [the handoff](../docs/KERNEL_LEVERS_1A_3_HANDOFF.md).
-- Lever #1a committed as `d9f120e3`. Its no-flag quick census constructed
-  all 55 rows, with zero invalid boundary edges and component counts,
-  face counts and faceted volumes matching the inherited quick results.
-  The m017 member now constructs on the committed code. The committed
-  serial release also constructed all 55 with the same geometry and
-  triangle counts. The OCCT retry for drivetrain completed. The
-  per-row data covers 54 completed OCCT meshes. The engine-cover core
-  retry was stopped at the owner's direction during the airbox-envelope
-  cut after the outer-minus-cavity and sill cuts completed. The row
-  retains its first watchdog result. Mesh quality settings differ
-  between the two output tessellators.
-
-### Hosted corpus comparison
-
-- The 55-row Windows comparison is running in [GitHub Actions run 46217243221](https://github.com/stefangolas/look/actions/runs/46217243221)
-  from `bench/corpus-actions-squashed` at `f0ce7a60`, a single commit
-  based on public `main`. It packages the verified LOOK release sweep
-  from `d9f120e3`, the captured fixtures, and the corresponding OCCT
-  model inputs.
-- The three family jobs run concurrently on separate Windows runners.
-  Each job runs LOOK and OCCT serially, one thread per engine and one
-  row at a time. Each artifact contains a comparison CSV with separate
-  construction, tessellation, and process-wall timings, B-rep face and
-  mesh triangle counts, and per-row JSON and logs.
-- As of the 2026-11-28 check, Falcon Heavy completed with 14/14 LOOK
-  rows constructed and 14/14 OCCT meshes successful, verified from its
-  uploaded CSV. F1 (28 rows) and Hypercar (13 rows) were still running.
-  The F1 live log showed OCCT rear-left at 90.72 s process wall versus
-  30.95 s for front-left. In the local release comparison, OCCT took
-  624.51 s to construct rear-left and 212.51 s to construct front-left,
-  with tessellation at 27.53 s and 43.87 s, respectively. The hosted
-  F1 CSV is needed for the same phase breakdown.
+| **P0 contact/grazing** | Plane-on-ruling contact rules (default on, `LOOK_NO_RULED_TANGENCY=1` opts out) + grazing/near-edge/apex grids | **Done** (`sweep_row` 4/4 PASS) |
+| **P0c `ResultTable`** | `vendor/truck/truck-shapeops/src/boolean/result_table.rs` (3,096 LOC): wired into R6 (`nassemble.rs`) & single-leaf realization; exact `FaceCarrier`, smooth patch grouping, coplanar planar-face merging, manifest-backed `EdgeHandle`, Dunavant + pole-departure quadrature, trimmed-UV `bbox()`, atomic `replace_faces`, `to_leaf_solid()` | **Done** (`b6590157`) |
+| **P0d Facts & GLB** | `truck123d/src/realize/query.rs` (341 LOC), `python.rs`: `bd_realize_facts`, `bd_realize_glb` | **Done** (`b6590157`) |
+| **P0e Boolean re-entry** | `TreeNode::BlendRewrite`, `Recipe::BlendRewrite`, `to_leaf_solid()` triangulating holed planar faces for R3 | **Done** (`b6590157`) |
+| **P1 Selection** | `bd_realize_edges`/`faces`; unified `ResultTable` selection in `corpus/ttc/door.py` under `_REALIZE = True` (`filter_by` Axis/Plane/GeomType/callable/reverse/tolerance, `filter_by_position`, `sort_by`, `group_by`, `face.edges()`, `vertices()`) | **Done** (`b6590157`) |
+| **P2–P5 & §7 Rewrite** | `vendor/truck/truck-shapeops/src/boolean/blend_rewrite.rs` (2,135 LOC): planar convex/concave arbitrary-dihedral fillets & chamfers, perpendicular/oblique trims, all 4 perpendicular plane–cylinder rim cases (convex boss, convex hole lip, concave boss root, concave blind-pocket floor) as exact torus/cone nets, deg-1/2/3 joint vertices, deg > 3 refusal, §7 admissibility + atomic rollback | **Done** (`b6590157`) |
+| **P6 Verification** | `step3_selection_and_rewrite`: **11/11 PASS** (5.21 s); `sweep_row` pins: **4/4 PASS** (25.05 s); `csg::normalize`: **7/7 PASS** (0.00 s); `cargo fmt` & `cargo check`: PASS | **Done (quick)** |
+
+*Deferred P0a cleanup:* 5 legacy weld/clamp passes in `trace_reconcile.rs` remain live (non-blocking).
+
+### Next Program: Constructive Features Roadmap (`docs/CONSTRUCTIVE_FEATURES_BUILD_SPEC.md`, Rev 2 at `4f91787d`)
+
+Dual-part specification incorporating the 2026-11-30 external CG audit (Part I generic CG theory with zero repo jargon; Part II codebase blueprint):
+
+| Gate | Deliverable | Est. Prod LOC | Status |
+|---|---|---:|---|
+| **M0** | Live reuse audit, baseline runtime counters, small dead-code cleanup (`probe_tub.rs`, `transversal/`, broken diagnostic tests) | 200–400 | **Done** `bba2c344` (`docs/M0_REUSE_AUDIT.md`) |
+| **M1** | **Track A (Phase 1):** Analytic planar offsets (`Line` + `Arc`, separate round Euclidean vs. miter/bevel selectors) | 1,100–1,600 | **Done** `202ca958`+`0a1fb130` (`realize/leaf/offset2d.rs`, `bd_offset2d`) |
+| **M2** | **Track C (Tier 1–2) + Curved Fillet Migration:** Restricted `ContactWitness` (with sidedness), analytic quadric contacts, joint center+spring rolling-ball fillet, $n \ge 4$ setback, UV face consumption | 2,800–4,200 | **Mostly done** (`3da6f85c`..`7b6bc70f`; port record in `docs/M0_REUSE_AUDIT.md` "M2 port record"). **Remaining:** curved triple corner (port `contact3.rs`); spring crossing a seam mid-edge (general face-consumption arrangement); open curved edges ending on oblique/curved faces; Boolean slab through a blend band refuses R3. |
+| **M3** | Shared lazy separable Bézier extraction ($B = E_u P E_v^T$) + parametric–implicit scalar SSI | 1,200–1,800 | **Done** `cdf450f0` (`nary.rs` `eval_jet2_uv`, `carrier_spline.rs` `SeparableExtractor`, `scalar_ssi.rs`, `float_trace.rs` wiring) |
+| **M4** | **Track B:** Guide-rail & centerline lofts L1–L4 (explicit/margin correspondence, Double-Reflection RMF, exact affine crossing sync, factorized Gordon, rational log-cycle & denominator checks) | 1,600–2,300 | **Done** `3e192155` (`realize/leaf/guided_loft.rs`; port record in `docs/M0_REUSE_AUDIT.md`) |
+| **M5** | Shared threshold-first 1-Lipschitz distance oracle + **Track D-A** (local analytic shelling, signed focal homotopy, planar zero-offset openings) | 2,400–3,400 | **Done** `bf45a2e1` (`boolean/distance_oracle.rs`, `boolean/shell_rewrite.rs`; port record in `docs/M0_REUSE_AUDIT.md`) |
+| **M6** | Source-domain trimming for curved spline 2-D offsets (**Track A Phase 2**) + spline 3-D offsets (**Track D-C**) | 2,200–3,200 | **Done** `2027eb1d` (`offset2d.rs` Track A-2 `Spline2`/Prop 2.4/biarcs; `shell_rewrite.rs` Track D-C `SplineOffsetEvaluator`/cell trimming/constrained fit) |
+| **M7** | Internal Candidate-Boundary Arrangement (factored from R2–R6) + **Track D-B** (global self-intersecting shelling) | 1,800–2,800 | **Done** `fded809f` (`boolean/candidate_arrange.rs` boundary-first $b^+\ne b^-$ arrangement, `SharpMiter` vs normal-cone-pruned `RoundedEuclidean`, ear-clipping in `distance_oracle.rs`) |
+| **M8** | Hotspot-driven difficult-SSI optimizations (monotone continuation; relative-height filter only if profiled) | 800–1,400 | **Done** `bcb1aefe` (`float_march.rs` Theorem 4.6 `cofactor_tangent_4d` predictor + cached `ders` + conditioned 3×3 `monotone_3x3_corrector_and_deriv` / `ArcChart` / `march_intersection_monotone`; `LOOK_NO_MONOTONE_MARCH=1` opts out) |
+
+### Post-M8 Audit Draft: Constructive Geometric Closure (`docs/CONSTRUCTIVE_CLOSURE_BUILD_SPEC.md`, Rev 1 at `fded809f`)
+Consolidates remaining constructive-geometry gaps (curved triple corners, mid-edge seam consumption, variable-radius canals, rolling tangencies, curved openings/general freeform shelling, degenerate poles) into 4 reusable primitives across milestones **C0–C5** (~7,000–11,200 prod LOC; retires quarantined `truck-certified`/`truck-evidence`/`fillet` at C5). Ready for external mathematical/architectural audit.
+
+---
+
+## 4. Live vs. Quarantined / Dead Code Inventory & Migration Action Item
+
+**Owner directive (2026-11-30):** Do **not** delete the high-value quarantined math modules before migrating them onto live `ResultTable` + `RationalNet`. Retire dead code in waves as M0/M2/M4–M5 land:
+
+| Area (`loop/slots/10/wt`) | Files | LOC | Status & Retirement Wave |
+|---|---:|---:|---|
+| `vendor/truck/truck-shapeops/src/boolean/` | 69 | 121,587 | **LIVE** (R2–R6 Boolean, `ResultTable`, `blend_rewrite.rs`; incl. unit tests) |
+| `truck123d/src/realize/` | 15 | 16,104 | **LIVE** (R1 leaves, realize orchestration, `query.rs`) |
+| `truck123d/src/csg/` | 5 | 1,674 | **LIVE** (R0 CSG IR, normalization, eval) |
+| `truck123d/src/bd_bridge*` | 8 | 23,517 | **MIXED** (`TreeNode`/`SolidSpec` live; legacy stitch/facts/mesh retire post-M6) |
+| `truck123d/src/probe_tub.rs` | 1 | 2,539 | **DELETED** in M0 (`bba2c344`) |
+| `vendor/truck/truck-shapeops/src/transversal/` | 4 | ~627 | Legacy boolean **DELETED** in M0; `intersection_curve` + `polyline_construction` kept `#[cfg(test)]` (float_cover tests use them) |
+| `vendor/truck/truck-shapeops/src/fillet/` | 0 | 0 | **DELETED** in **C5** (`369f19bd`, -3,720 LOC incl. `tests/fillet.rs`) |
+| `vendor/truck/truck-certified/src/` | 160 | 122,395 | **QUARANTINED → WAVE Q1** — zero `vendor/truck/*` imports; all refs are legacy `truck123d/{binding,atlas,oracle,bd_bridge}` & root `tests/{admission_v5_battery,certified_phase2_floor}.rs`. Delete in Wave Q1 once root `Cargo.toml`/`Cargo.lock`/`tests/` are added to scope. |
+| `vendor/truck/truck-evidence/src/` | 56 | 40,648 | **QUARANTINED → WAVE Q2** — replace `Interval`/`isolate_roots` in live `truck-shapeops` with ~250-LOC `boolean/interval.rs` (direct `inari`), retire legacy binary funnel (`assemble`/`split`/`classify`/`spline_ssi`), then delete entire crate in Wave Q2. |
+| `vendor/truck/truck-{topology,geometry,modeling,polymesh,meshalgo}/src/` | 136 | 79,798 | **LEGACY** (`arrange.rs` used as M1 ref; sever remaining `bd_bridge` consumers in **C5**) |
+
+---
+
+## 5. Corpus Status
+
+### Enrolled Corpora (55/55 Constructed in Release at `f35f9f77`, 2026-12-01)
+- Falcon Heavy: **14/14**; Hypercar: **13/13**; F1: **28/28** (815/815 members) — **55/55 constructed, 0 invalid edges, `115.81 s` total** (`hypercar/chassis` `9.6 s -> 2.01 s`, `hypercar/brakes` `7.5 s -> 4.37 s`, `f1/drivetrain` `29.0 s -> 24.7 s`).
+
+### Upstream `earthtojake/text-to-cad` Live Probe (session 2ao `2f0d2d0a`, realize path)
+- Harness: `loop/scripts/session/ttc_probe/` on `session/cover-domain` (upstream shallow-cloned at `scratch/ttc_upstream`, release baseline JSONL at `scratch/ttc_probe_release_f35f9f77.jsonl`).
+- **Construct (100% of Tier-1 models!):**
+  - `branding` **3/3**, `dfm-process-comparison` **5/5**
+  - `examples` **30/30** (all 30 scripts run cleanly with `examples/src` on `PYTHONPATH`, including all 28 3-D parts, all 4 joint scripts, and `clevis_bracket_lightening_cutouts`)
+  - `qdd_actuator` **15/15 (100%)** (`housing` V=26,003.54, `stator` stack 26,276.0 / windings 7,998.4, `sun_gear` V=3,897.82)
+  - `motorbike` **21/21 (100%)** (`exhaust` 1 solid, V=1,859,847.8 via exact 24-face Cobb sphere + curved R4 midpoint + post-drop `used` recompute)
+  - `f14d` **10/10 (100%)** (`main_gear`, `empennage`, `wings`, `details`, `cockpit` 139 solids, `nose_gear` 432 solids, `aft` 385 solids 7.3 s, `airframe` 41.4 s, `nozzles` 366 solids V=582,623,993.2 via `Wire` edge chaining, `inlets` 208 solids V=949,506,727.0 via zero-length self-edge stripping + zero-area ear guard)
+- **Next wave (`lyra`, `juno`, `w16`, `moonwatch`, `galatea`):**
+  - `lyra` & `juno`: execute full Python/door cleanly and stop at single R3 `ClassificationParity` refusals (`palm.py:151`, `pelvis.py:131`).
+  - `w16` & `moonwatch`: all tested parts (`cams`, `crank`, `exhaust`, `turbos`, `valvetrain`, `covers`, `ancillaries`, `block`, `bracelet`, `chrono_works`, `movement`, `movement_base`) now clear `door.py` vocabulary and enter kernel testing.
+  - `galatea`: requires external RobStride STEP vendor files (`RS04.xbf`) + loft apex.
+
+---
+
+## 6. Recent Session Log
+
+### SESSION 2au (2026-12-02) — C3 Centrifugal Impeller Variable-Fillet Suite, GLB Example, Cone Offset Fix & Merge (`cae1c089`)
+- **Commit** (committed on `session/cover-domain`, `--ff-only` merged `4ba61994..cae1c089` into `integration/kernel-bg`): **`cae1c089`** (8 files, +1,455/-23):
+  - `truck123d/tests/c3_variable_fillets.rs`: 5-test turbomachinery variable-fillet & curved triple-corner integration suite over C0 `SurfaceDag` + C3 `blend_curved::procedural`:
+    1. Twisted backswept bicubic `RationalNet` impeller blade on doubly-curved quarter-torus hub (`AnalyticSurface::Torus`) with tapered root fillet (`2.6 -> 1.15 mm`) on BOTH pressure & suction sides.
+    2. Splitter blade on flared conical hub (`AnalyticSurface::Cone`) with non-monotone quadratic-belly radius law (`0.85 -> 1.75 -> 0.85 mm`, `λ` smoothly changing sign through 0).
+    3. Periodic full-360° azimuthal modulation `r(θ) = 2.0 + 0.65 cos(2θ)` on toroidal shroud × cylindrical diffuser closing to `< 1e-10`.
+    4. Coupled `6 × 6` `CurvedTripleCorner` (`contact3`) where curved blade + conical hub + planar exducer backplate meet, inheriting exact corner incidence into pairwise `ConstantRadiusOffsetBlend`.
+    5. `EnvelopeSingularity` refusal on a steep radius ramp across a near-tangent `0.001 rad` diffuser lip.
+  - `truck123d/examples/centrifugal_impeller.rs`: runnable 12-blade centrifugal compressor impeller (6 full twisted backswept blades + 6 mid-chord splitter blades on quarter-torus hub + nosecone + backplate + bore) solving all **24 variable-radius root fillets (576 stations)** live with C3 `build_variable_radius_canal` and exporting a 3-material PBR `.glb` (`33,336` triangles, max residual `8.14e-13`, max contact gap `6.64e-13 mm`, max rolling-sphere deviation `4.66e-15 mm`, max `|λ| = 0.1245`).
+  - `vendor/truck/truck-shapeops/src/boolean/blend_curved.rs`: fixed analytic `Cone` offset parameterization bug caught by the triple-corner impeller test (`ConstantRadiusOffsetBlend::build` shifts base cone `v` by `+s·d/tan(α)` into the specialized offset cone chart, and `eval_station` projects structural springs via parameterization-invariant `c - d·n(O_i)`).
+  - Legacy test exhaustiveness: added `TreeNode::ShellRewrite` match arms in `truck123d/tests/{g6_mixed_loft_nets,lpadm_loft_admission,m0_multispan_metamorphic,realize_oracle,row_census}.rs`.
+- **Evidence:**
+  - `cargo fmt --all -- --check`: **PASS**
+  - `cargo check --profile quick --locked --all-targets -j 1 -p truck-shapeops -p truck123d`: **PASS**
+  - `truck-shapeops --lib blend_curved::procedural`: **4/4 PASS** (`0.00 s`)
+  - `truck123d --test c3_variable_fillets`: **5/5 PASS** (`0.00 s`)
+  - `centrifugal_impeller` GLB rendered to `scratch/phase_a3_renders/centrifugal_impeller_pbr_atlas.png` via `target/release/look.exe --material-mode source` (RTX 5050 DX12) and visually verified.
+- **Quarantined-code audit recorded:** exact 46-file code/manifest inventory split into **Wave Q1** (`truck-certified`, −122.4k LOC, zero `truck-shapeops` deps) and **Wave Q2** (`truck-evidence`, −40.6k LOC) in Section 0 above.
+
+### SESSION 2at (2026-12-02) — C5 Declarative Morphology (`morph_open`/`morph_close`), `door.py` Ergonomics & Quarantined `fillet/` Retirement (`369f19bd`)
+- **Commit** (on `session/cover-domain`, 3 commits ahead of `integration/kernel-bg` `4ba61994`): **`369f19bd`** (15 files, +273/-3,720):
+  - `vendor/truck/truck-shapeops/src/boolean/shell_rewrite.rs`: added `MorphReport`, `morph_open` (`(M ⊖ B_r) ⊕ B_r`), and `morph_close` (`(M ⊕ B_r) ⊖ B_r`) over C4/M7 `global_shell_solid_with_join` + unit tests (`c5.morph_open_built`, `c5.morph_close_built`).
+  - `truck123d/src/csg/{ir,normalize}.rs` & `truck123d/src/realize/mod.rs`: added `ShellRewriteMode::{MorphOpen, MorphClose}` (`"morph_open"`, `"morph_close"`), giving declarative morphology automatic `ResultTable` caching, facts, GLB export, and downstream R2–R6 Boolean re-entry; added `c5_morph_open_and_close_with_boolean_reentry` in `truck123d/tests/step3_selection_and_rewrite.rs`.
+  - `corpus/ttc/door.py`: added and exported `morph_open`, `morph_close`, and `draft` ergonomics in `_TRUCK_NAMES`.
+  - Deleted retired quarantined `vendor/truck/truck-shapeops/src/fillet/` (4 files) and `vendor/truck/truck-shapeops/tests/fillet.rs` (-3,720 LOC); removed `pub mod fillet` (`lib.rs`) and `[[test]] name = "fillet"` (`Cargo.toml`); recorded full C0–C5 port/retirement map + out-of-scope workspace consumers of `truck-certified`/`truck-evidence` in `docs/M0_REUSE_AUDIT.md`.
+  - Warning hygiene: moved test-only `norm` import in `boolean/relative_contact.rs` inside `#[cfg(test)]` (0 code warnings across `truck-shapeops` and `truck123d`).
+- **Evidence (quick profile, `CARGO_TARGET_DIR=target/session_fast`, `-j 1`, at `369f19bd`):**
+  - `cargo fmt --all -- --check`: **PASS**
+  - `cargo check --profile quick --locked -j 1 -p truck-shapeops -p truck123d`: **PASS** (**0** code warnings)
+  - `truck-shapeops --lib c5_morph`: **1/1 PASS** (`0.00 s`)
+  - `truck123d --test a1_contact_reductions`: **11/11 PASS** (`2.32 s`)
+  - `truck123d --test step3_selection_and_rewrite`: **13/13 PASS** (`3.55 s`)
+  - `cargo build --profile quick --locked -j 1 -p truck123d` (`1m 23s`) + live Python probe:
+    - `door.py` `morph_open=216.000`, drilled Boolean re-entry `197.150`, `morph_close=216.000`: **PASS**
+    - `qdd_actuator` `make_connector('signal')`: advanced past R4 `ClassificationParity` (`conflicts=0`, C2 Tier-2 clearance escalation) → R6 `AssemblyNonManifold`.
+- **Next step:** Owner decision on (a) running the pre-merge 55-row release census + 208-case `known.py` guard and merging `session/cover-domain` (`369f19bd`) → `integration/kernel-bg`, and (b) approving out-of-scope workspace cleanup to delete `truck-certified` & `truck-evidence`.
+
+### SESSION 2as (2026-12-02) — Stage 0 + C0–C4 Constructive Closure Primitives (`f555cd16`, within 2-cycle quick budget)
+- **Commit** (on `session/cover-domain`, 2 commits ahead of `integration/kernel-bg` `4ba61994`): **`f555cd16`** (10 files, +8,045 lines incl. tests & docs):
+  - **Stage 0 (`docs/STAGE0_OBLIGATION_LEDGER.md`):** pinned `4ba61994`/`6661b089` baseline, locked A1–A4 single-authority write boundaries, and inventoried all 78 unique `LOOK_NO_*` guards (88 file-guard pairs) mapped to target retirement gates.
+  - **C0 (`vendor/truck/truck-shapeops/src/boolean/proc_geom.rs`):** interned `SurfaceDag` (`Analytic`, `Rational`, `Offset`, `Canal`, `Draft`, `Transformed`, `Restricted`), exact local rewrites (`O_0(S)=S`, focal-regular `O_b(O_a(S))=O_{a+b}(S)`, analytic offset specialization, rigid-transform folding, domain intersection), demand-driven 1/2/3-jets + `AuxNormalSystem`, `ChartRegularity` Bernstein pole deflation ported from `deflate.rs` (distinguishing removable poles from intrinsic cone apexes) + `seam_identified_nets`, versioned `ChartCache` (`c0.dag_rewrites`, `c0.pole_deflations`, `c0.chart_cache_hits`).
+  - **C1 (`vendor/truck/truck-shapeops/src/boolean/implicit_arc.rs`):** 3-tier `ImplicitArc` (`ArcId`, `EndpointUses::{Open, ClosedLoop}`, `ImplicitChart`), free `y'`/`y''` from shared `Lu3x3`, `march_procedural_arc` with dynamic `MonotoneAxis` switching & exact boundary-axis clamping (`0.0` UV exit gap), `validate_containment`, `shadow_compare_arc_midpoints` (`c1.implicit_arc_evals`, `c1.axis_switches`).
+  - **C2 (`constrained_solve.rs`, `relative_contact.rs`, `nclassify.rs`):** stack-allocated `solve_linear_n` + `krawczyk_certify_n` + CSI 3×3 / SSI critical 4×4 / variable-radius 5×4 / 3-support 6×6 solvers + `DomainCoverage`; `CommonGraphChart` Morse $A_1$ touch/4-branch saddle & regular stationary ridge $g_w = 0$ with explicit `ZeroRelationWitness` and honest `UnresolvedContact`; 4-category tolerance audit + opt-out Tier-2 exact-surface clearance escalation (`LOOK_NO_TIER2_CLEARANCE=1`) in `nclassify.rs`.
+  - **C3 (`blend_curved.rs::procedural`):** `ConstantRadiusOffsetBlend` (`SSI(O_0, O_1)`), shared 6×6 `CurvedTripleCorner` (`contact3`) inheriting exact incidence into all 3 pairwise spines + exact characteristic arcs, `build_variable_radius_canal` (5×4 station law + direct contact-vector characteristic circles, no RMF/arc-length), ordered mixed-convexity procedural canal re-entry.
+  - **C4 (`distance_oracle.rs`, `candidate_arrange.rs::curved`):** 6-stage generating-support witness query + `WitnessCellCache`, `classify_edge_normal_cone` (pruning smooth/knot-insertion seams to zero canals), Theorem 1.3 `LocalityFrontier` + adaptive overflow expansion, Theorem 1.2 `arrange_curved_sheet_uv` (`b^+ != b^-` handling partial mid-edge seam consumption, oblique canal end trims, disappearing faces, ruled `Draft` faces).
+- **Evidence (quick profile, `CARGO_TARGET_DIR=target/session_fast`, `-j 1`, at `f555cd16` — completed in 2 build/test cycles total):**
+  - `cargo fmt --all -- --check`: **PASS**
+  - `cargo check --profile quick --locked -j 1 -p truck-shapeops -p truck123d`: **PASS** (1 minor unused-import warning `norm` in `relative_contact.rs:35` in non-test builds)
+  - `truck-shapeops --lib` C0–C4 suite: **26/26 PASS** (`0.02 s`: `proc_geom` 7/7, `implicit_arc` 3/3, `constrained_solve` 4/4, `relative_contact` 3/3, `blend_curved::procedural` 4/4, `distance_oracle::tests::c4` 2/2, `candidate_arrange::curved` 3/3)
+  - `truck123d --test a1_contact_reductions`: **11/11 PASS** (`1.38 s`)
+  - `truck123d --test step3_selection_and_rewrite`: **12/12 PASS** (`3.46 s`)
+  - `truck123d --test sweep_row` 4 pins (`ruled_tangency`, `grazing`, `loft_apex`, `airbox_m000_surface_volume`): **4/4 PASS** (`107.04 s`)
+- **Next step:** Proceed to **C5** (declarative `morph_open`/`morph_close`, `door.py` ergonomics, quarantine retirement of `truck-certified`/`truck-evidence`/`fillet/`, Tier-2/3 live probes including `qdd_actuator` `make_connector('signal')`, and release 55-row census + 208-case `known.py` before merging into `integration/kernel-bg`).
+
+### SESSION 2ar (2026-12-02) — `door.py` pure `.moved` copy semantics, 0-arg `Location()`, and `_Shape.children`/`.shape` (`6661b089`)
+- **Commit** (on `session/cover-domain`, 1 commit ahead of `integration/kernel-bg` `4ba61994`): **`6661b089`** (1 file, +54/-15):
+  - `corpus/ttc/door.py`:
+    - `_Part.moved(loc)` now returns `self._copy().locate(loc)` instead of mutating `self` in place via `self.locate(loc)` (eliminates ~150× accumulated fastener drift in `f14d` `wings`/`inlets`/`details`, while preserving pure-z `_rz` recording).
+    - `Compound._copy()` and `Compound.locate()`/`moved()` now copy and place mixed child carriers (`_Part`, `Compound`, `_BooleanResult`, `_BlendRewriteResult`, `_ShellRewriteResult`) purely while preserving `label`/`color` (also preserved in `_Frame.__mul__` and `_BlendRewriteResult`/`_ShellRewriteResult._placed`; `_BooleanResult` added to `_Shape.Located` and `_compound_from_instances`).
+    - `Location.__init__` now accepts 0 arguments as the identity frame (used by `qdd_actuator` and `RigidJoint`/`RevoluteJoint`).
+    - `_Shape` now provides `@property children -> ()` and `@property shape -> self` for non-compound results (`Compound.children` still overrides with its child list).
+- **Evidence (quick staged `truck123d.dll` at `4ba61994`):**
+  - Unit checks PASS: 150× `_Part.moved` without prototype mutation, mixed `_Part`+`_BooleanResult` `Compound.moved` purity + `label`/`color` preservation, pure-z 90° `_rz` preservation, 0-arg `Location()` identity, `_Shape.children`/`.shape`.
+  - `f14d` (`LOOK_LOFT_APEX=1`, `.children` tree walk): `wings` 384 leaves (`max 12,047.7 mm`), `inlets` 208 leaves (`max 7,893.4 mm`), `details` 531 leaves (`max 18,858.6 mm`) — zero 1.8 km fastener drift.
+  - `falcon_heavy`: **14/14** manifest rows build cleanly via `door.run_entry`.
+  - `motorbike`: `frame().shape` + `handlebar().shape` PASS; `qdd_actuator`: `RigidJoint` + 0-arg `Location()` PASS.
+  - `cargo fmt --all -- --check`: PASS.
+- **Next step:** Hold Stage 0 / C0–C2 reconciliation until owner provides external-agent plan and go-ahead.
+
+### SESSION 2aq (2026-12-02) — Exact sphere-in-cylinder set absorption (`4ba61994`), 55/55 release census GREEN, fast-forward merge into `integration/kernel-bg`, and Phase A3 6/6 visual proof
+- **Commit** (fast-forward merged into `integration/kernel-bg`, `41bfd22e..4ba61994`): **`4ba61994`** (5 files, +485/-9):
+  - `vendor/truck/truck-shapeops/src/boolean/carrier.rs`: added exact analytic `face_sphere`, `inscribed_sphere_cylinder_pairs` (strictly-bracketing coaxial equal-radius sphere-cylinder pairs; capsule end caps where the cylinder ends at the sphere center are excluded), and `contained_sphere_in_cylinder_leaves` (complete exact sphere strictly contained inside a solid right circular cylinder, handling O-grid planar caps while ruling out hollow/notched shapes).
+  - `vendor/truck/truck-shapeops/src/boolean/boolfn.rs` & `roi.rs`: added `BoolFn::is_absorbed_by(sub, sup)` (exact set-theoretic absorption under `sub ⊆ sup`) and pruned absorbed inscribed sphere leaves in `roi::prune_leaves` before R2–R6 (eliminates both the Cobb-sphere one-sided tangency AND unmatched tangent T-junctions on third leaves in `f1/corner_{fl,fr,rl,rr}` `group[2]` and `f1/drivetrain` `group[31]`).
+  - `vendor/truck/truck-shapeops/src/boolean/float_trace.rs`: skipped `inscribed_sphere_cylinder_pairs` alongside `co_surface`; updated `face_on_one_side_near` to count zero-side crossings on 1-D tangent curves and handled singular interior touches.
+  - `truck123d/tests/a1_contact_reductions.rs`: added `tilted_cylinder_plus_concentric_equal_radius_sphere` (`f1/corner_fl` `leaf 9 + leaf 12` real-geometry pin).
+- **Pre-merge verification & release gate (`4ba61994`):**
+  - Quick bar (`CARGO_TARGET_DIR=target/session_fast`, `-j 1`): `cargo fmt --all -- --check` PASS; `cargo check --profile quick --locked --all-targets -j 1` PASS (9.03 s); `a1_contact_reductions` **11/11 PASS** (1.34 s); `step3_selection_and_rewrite` **12/12 PASS** (3.07 s); `truck123d --lib offset2d` **12/12 PASS**; `sweep_row` 4 pins **4/4 PASS** (19.27 s).
+  - Release thin-LTO `sweep_row_4ba61994.exe` (`CARGO_TARGET_DIR=target/session`, `-j 1`, 7m 03s):
+    - **55/55 three-corpora release census PASS** (`C:\Users\stefa\look\scratch\guard_2aq_rows_4ba61994\comparison.csv`): `f1` **28/28**, `falcon_heavy` **14/14**, `hypercar` **13/13**, **`0` invalid boundary edges**, **`111.4 s` total** (down from `115.8 s` at `f35f9f77`, **~4.24× faster** than OCCT `472.85 s`).
+    - **208-case `known.py`:** `167 exact / 17 close / 2 faceted / 18 refused / 4 wrong` — **0 regressions**.
+  - **Merge:** Clean `--ff-only` merge `session/cover-domain` → `integration/kernel-bg` (`41bfd22e..4ba61994`) in `C:\Users\stefa\look` with live `loop/STATE.md` preserved.
+- **Phase A3 Visual Proof — 6/6 Full Assemblies Exported & Rendered (`C:\Users\stefa\look\scratch\phase_a3_renders\`, RTX 5050 DX12 via `target/release/look.exe`, 2×2 `front,right,top,iso` 512×512/tile technical atlases, visually inspected):**
+  - `f1`: **815 parts**, **1,672,270 tris** (`29.29 MB`), `look` 444.7 ms → `f1_atlas.png` (crisp full F1 car)
+  - `hypercar`: **1,449 parts**, **1,546,972 tris** (`27.57 MB`) → `hypercar_atlas.png` (crisp full hypercar)
+  - `falcon_heavy`: **2,142 parts**, **707,724 tris** (`13.63 MB`), `look` 879.6 ms → `falcon_heavy_atlas.png` (crisp 3-core FH + 27 Merlin bells + fairing)
+  - `f14d`: **3,034 parts**, **1,328,650 tris** (`25.01 MB`, exact `19.24 m × 19.54 m × 4.87 m` Tomcat bounds), `look` 689.9 ms → `f14d_atlas.png` (crisp full F-14D; visual inspection caught real `door.py:5053` `_Part.moved` in-place mutation bug that had shifted 929 fasteners by 1.8 km)
+  - `motorbike`: **46 parts**, **99,415 tris** (`1.74 MB`), `look` 445.9 ms → `motorbike_atlas.png` (crisp full scooter/motorbike from its 23 world-posed sub-parts; note `motorbike.py` `_revolute_mate` assembly path hit a 6-edge R3 unpaired_cells refusal to inspect later)
+  - `qdd_actuator`: **153 parts**, **132,596 tris** (`2.38 MB`) → `qdd_actuator_atlas.png` (crisp full actuator with cooling fins, retainer bolts, planetary gears, output flange, connectors; excludes only pre-existing `make_connector('signal')` 0.5 mm O-ring groove cut)
+- **Next step:** Hold Stage 0 / C0–C2 reconciliation until owner provides external-agent plan; first small follow-on is fixing `_Part.moved` / `Compound.moved` copy semantics in `corpus/ttc/door.py`.
+
+### SESSION 2ap (2026-12-02) — Retired `edge_split_spike` / `border_split_spike` via direct `ring_splits` in DCEL
+- **Commit** (on `session/cover-domain`, NOT merged): **`d659bb62`** (7 files, +362/-299):
+  - `vendor/truck/truck-shapeops/src/boolean/float_cover/trim_domain.rs`: added `FaceArc::border_split(uv, id, model)` and `FaceArc::is_border_split()` for 1-point direct boundary-segment split records (no synthetic interior segment or `1e-6` tip).
+  - `vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs`: plumbed `ring_splits: &[Point2]` into `assemble_float_for_cover` / `assemble_rows` / `build_dcel_with_splits` / `build_dcel_with`'s `ring_ends`; propagated `ring_end` splits across `Hit::Overlap` collinear segments; added 2 unit tests (`ring_splits_subdivide_outer_boundary_without_interior_spikes`, `ring_splits_coexist_with_interior_hole_cuts_without_slit_tips`).
+  - `vendor/truck/truck-shapeops/src/boolean/float_cover/arrangement_snap.rs`: partitioned `FaceArc::border_split` into `ring_splits` + `split_records` (snapping points within `1e-9` onto the ring foot), allowed ring-split-only faces (`arcs.is_empty() && !ring_splits.is_empty()`) to assemble cleanly without synthetic spike arcs, and registered `split_records` in `canonical_vertices_vec`.
+  - `vendor/truck/truck-shapeops/src/boolean/float_cover/trace_reconcile.rs` & `incidence.rs`: retired all four `1e-6` inward spike producers (`border_split_spike` `0x5000e0...`, `edge_split_spike` `0x5000f0...`, point-contact spikes `0x5000d0...`, and `split_own_faces` spikes `0x5000eb...`) plus the redundant `LOOK_KEEP_ARC_END_SPIKES` (`edge_split_spike_arc_end`) pruning pass; allowed 1-point border splits in `table_point_rules` (Rule B), `join_arc_ends_to_lists_only`, and `check_end_attachment`.
+  - `vendor/truck/truck-shapeops/src/boolean/float_cover/arc_postpass.rs` & `tests.rs`: skipped `FaceArc::border_split` in `unify_face_placements`; updated `drop_duplicate_arcs` to deduplicate 1-point border splits by `(id, uv within 1e-9)` rather than `id` alone (caught on `f14d/inlets` sliver face `1:849` where one seed splits two edges) + added unit test `drop_duplicate_arcs_keeps_same_id_border_splits_at_distinct_uvs`.
+- **Evidence (quick profile, `CARGO_TARGET_DIR=target/session_fast`, `-j 1`, at `d659bb62`):**
+  - `cargo fmt --all -- --check`: **PASS**
+  - `cargo check --profile quick --locked -j 1 -p truck-shapeops -p truck123d`: **PASS**
+  - `truck-shapeops --lib`: `face_arrangement` **13/13**, `incidence` **26/26**, `drop_duplicate_arcs` **1/1**: **PASS**
+  - `truck123d --lib offset2d`: **12/12 PASS**
+  - `a1_contact_reductions`: **10/10 PASS** (1.47 s); `step3_selection_and_rewrite`: **12/12 PASS** (4.21 s)
+  - `sweep_row` 4 pins (`ruled_tangency`, `grazing`, `loft_apex`, `airbox_m000_surface_volume`): **4/4 PASS** (19.44 s, down from 27.40 s at `2f0d2d0a`)
+  - Live Tier-1 quick-pyd probes: `f14d` (`inlets` 949,506,727.0, `nozzles` 582,383,958.0, `empennage`, `wings`, `aft`, `cockpit` — with `LOOK_LOFT_APEX=1`), `motorbike/exhaust` (1,859,847.8), `qdd_actuator` builders (`housing` 26,003.54, `stator` 26,276.0, `sun_gear` 3,897.82, `planet_gear` 7,621.1, `rear_cover` 23,176.14, `carrier` 13,620.51, `output_flange` 15,769.73, `driver_pcb` 8,886.94/150.0, `make_connector('power')`), `examples` (`clevis_bracket_lightening_cutouts`, `l_bracket`): **PASS** (note: `qdd_actuator.make_connector('signal')` R4 `ClassificationParity` confirmed pre-existing on `f35f9f77`).
+- **Next step:** Owner decision on merging `session/cover-domain` (`d659bb62`) → `integration/kernel-bg`, or continuing with Phase A2 Tier-2 follow-ons (`lyra/palm.py:151`, `juno/pelvis.py:131`, `qdd_actuator` `make_connector('signal')`) / Phase A3 visual proof renders.
+
+### SESSION 2ao (2026-12-02) — Phase A2 batch 2 complete: 100% Tier-1 upstream closure (`qdd_actuator` 15/15, `motorbike` 21/21, `f14d` 10/10)
+- **Commit** (on `session/cover-domain`, NOT merged): **`2f0d2d0a`** (7 files, +467/-14):
+  - `truck123d/src/realize/leaf/analytic.rs`: replaced faceted 192-face `revolve_profile` sphere (`0.34 mm` chord dip against exact rational cylinders) with **Cobb's exact 24-face pole-free `(4, 4)` biquartic rational cube-sphere**, subdivided `2 × 2` per cube face so `x=0, y=0, z=0` lie on exact patch seams, with exact `11.25°` angular boundary stops matching `Cylinder`'s `RING_SEGMENTS = 32` (`min_w = 1.0`, radial error `< 1e-12`). Also eliminates spheres from C0 pole deflation.
+  - `vendor/truck/truck-shapeops/src/boolean/nclassify.rs`: `authored_cells_on_other_leaves` now evaluates curved `RationalNet` edge midpoints at `0.5 * (uv_a + uv_b)` instead of the straight-line chord midpoint `0.5 * (a + b)` (which sagged `0.19 mm > band` off `R = 40` circular rims on tangent spheres).
+  - `vendor/truck/truck-shapeops/src/boolean/incidence.rs`: `split_own_faces` now recomputes `used` after `drop_border_arcs` when `dropped > 0`, preventing orphaned table samples (`0x5000cc...`) whose sole carrier was a dropped border arc from one-sidedly spiking their own leaf (`0x5000eb...`).
+  - `vendor/truck/truck-shapeops/src/boolean/float_cover/arrangement_snap.rs` & `seed_float.rs`: `remap_float_cell_resolved` now strips zero-length collapsed self-edges (`ids[from] == ids[to]`) alongside `X -> Y -> X` backtracks, eliminating duplicate consecutive loop vertices `[0, 0, ...]` (`f14d/inlets` stance `aft` face `0:869 #2`); `fragment_sample_from_ear` skips zero-area/collinear ear triples so ear sampling cannot land on a boundary edge and trigger false coincidence drops.
+  - `corpus/ttc/door.py`: added head-to-tail edge chaining/reversal in `Wire.__init__` (`_chain_wire_edges`, fixing `f14d/nozzles` bowtie meridional loop R1 `WindingAuditFailed`); tightened staggered tool extrusion padding in `_PrismBoolean._node` (from `3×–9×` / `36–108 mm` over-extrusion down to `0.5%` staggered padding, fixing `qdd_actuator/sun_gear` R6 `AssemblyNonManifold`). Note: also recorded a latent 3-leaf kernel edge case uncovered during `sun_gear` triage (cylinder passing through two coplanar annuli sharing its bore radius at `z = 6.8`).
+  - `truck123d/tests/a1_contact_reductions.rs`: added `x_axis_muffler_double_tangent_capsule` real-geometry regression test.
+- **Evidence (quick profile, `CARGO_TARGET_DIR=target/session_fast`, `-j 1`, at `2f0d2d0a`):**
+  - `cargo fmt --all -- --check`: **PASS**
+  - `cargo check --profile quick --locked -j 1 -p truck-shapeops -p truck123d`: **PASS**
+  - `a1_contact_reductions`: **10/10 PASS** (1.40 s)
+  - `step3_selection_and_rewrite`: **12/12 PASS** (3.28 s)
+  - `truck123d --lib analytic`: **8/8 PASS** (0.02 s); `--lib offset2d`: **12/12 PASS** (0.01 s)
+  - `sweep_row` 4 pins (`ruled_tangency`, `grazing`, `loft_apex`, `airbox_m000_surface_volume`): **4/4 PASS** (27.40 s)
+  - Live Tier-1 quick-pyd checks: `qdd_actuator` **15/15** (`housing` 26,003.54, `stator` stack 26,276.0 / windings 7,998.4, `sun_gear` 3,897.82), `motorbike` **21/21** (`exhaust` 1,859,847.8), `f14d` **10/10** (`nozzles` 366 solids 582,623,993.2, `inlets` 208 solids 949,506,727.0), `examples` **30/30**.
+- **Next step (owner-approved):** retire `edge_split_spike` (`0x5000f0...`) and `border_split_spike` (`0x5000e0...`, plus `0x5000eb...`/`0x5000d0...`) by passing boundary split points directly into `face_arrangement::build_dcel_with`'s `ring_ends`, eliminating synthetic `1e-6` degree-1 interior geometry.
+
+### SESSION 2an (2026-12-01) — Phase A1 complete + Phase A2 batch 1 (examples 28/30, qdd_actuator 14/15, f14d lofts)
+- **Commits** (on `session/cover-domain`, NOT merged):
+  - `12757ce1` **Phase A1 (thin `door.py` vocabulary + M4–M7 Rust/Python wiring):**
+    - `corpus/ttc/door.py`: added `RigidJoint`/`RevoluteJoint` (+ `_Frame._inverse`, `Axis.location`, `_Shape.joints`, `_move_shape_in_place`), `make_face` list flattening, `Edge.edges`, `Wire +/-/& Face/list`, nested `_PrismBoolean`, `revolve(Wire)` & curved closed profiles; fixed `_Builder.__enter__` `BuildPart` scoping (`same_scope = active._python_frame is sys._getframe(1)`, fixing `examples/clevis_bracket_lightening_cutouts` phantom unmoved lug); replaced `import build123d` inside `_spline_rational_net`/`_certified_bbox_carrier` with direct `OCP.GeomAPI.GeomAPI_Interpolate`/`OCP.BRepPrimAPI.BRepPrimAPI_MakeBox` (fixed `f14d` D9 and `w16` `Matrix` collision, cut per-process startup `5.29 s -> 0.49 s`); wired `_ShellRewriteResult`, `bd_compute_rmf`, and spline 2-D offset.
+    - `truck123d`: added `TreeNode::ShellRewrite` / `Recipe::ShellRewrite` (`ShellRewriteMode::{Auto, Local, GlobalMiter, GlobalRound}`) exposing M5 `shell_result_table` + M7 `global_shell_solid_with_join` with Boolean re-entry (`place_result_table_as_leaf`); added `bd_compute_rmf` (M4); wired `ProfileEdge::Spline` biarc offset into `bd_offset2d` (M6); added `shell_rewrite_open_closed_and_boolean_reentry` in `tests/step3_selection_and_rewrite.rs`.
+  - `b2bcd5ba` **Phase A2 batch 1 (surgical Tier 1–2 kernel fixes):**
+    - `vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs`: (1) `build_dcel_with` now splits collinear overlapping segments on `Hit::Overlap` and inserts all boundary-riding arc vertices (within `POINT_TOL` of the outer ring) into `ring_ends` (fixes tangent equator arc `no_faces=4` on `Cylinder(30,100) + Sphere(30)` capsule); (2) `cut_face_holes` computes DCEL vertex degrees and excludes degree-1 dangling slit tips (e.g. `edge_split_spike` inward tips at `1e-6` off the boundary) from hole-cut endpoints so hole cuts never convert removable boundary spikes into surviving partnerless trace edges (fixes `qdd_actuator/housing` R4 `SeedUncertified: partnerless_edges`).
+    - `vendor/truck/truck-shapeops/src/boolean/cover_term.rs`: `on_boundary_vote` now decides a planar convex same-facing coplanar face strictly enclosed in another leaf's boundary (outward probe outside, inward probe inside, all corners on boundary, all non-coplanar faces zero-measure contact) whole so R4's coincident-face rule keeps the single lowest-index copy (fixes `qdd_actuator/stator`).
+    - `truck123d/tests/a1_contact_reductions.rs`: added 3 real-geometry regression tests (`cylinder_plus_tangent_cap_sphere_capsule`, `stator_tooth_shoe_coplanar_enclosed_face`, `housing_annular_wall_with_two_flush_standoffs`).
+- **Evidence (quick profile, `CARGO_TARGET_DIR=target/session_fast`, `-j 1`, at `b2bcd5ba`):**
+  - `cargo fmt --all -- --check`: **PASS**
+  - `cargo check --profile quick --locked -j 1 -p truck-shapeops -p truck123d`: **PASS**
+  - `a1_contact_reductions`: **9/9 PASS** (0.96 s)
+  - `step3_selection_and_rewrite`: **12/12 PASS** (3.17 s)
+  - `truck123d --lib offset2d`: **12/12 PASS** (0.00 s)
+  - `sweep_row` 4 pins (`ruled_tangency`, `grazing`, `loft_apex`, `airbox_m000_surface_volume`): **4/4 PASS** (112.05 s)
+  - Live quick-pyd checks: M4 RMF (3 frames), M6 spline offset (104 edges), M5/M7 open box shell (424.0) + Boolean re-entry (411.43); `examples` **28/30** (all 28 3-D scripts); `qdd_actuator` **14/15** (`housing` OK V=26,003.5, `stator` OK V=34,274.4); `f14d` `empennage`/`wings`/`details` OK; `motorbike/exhaust` cleared R3 `no_faces=4` -> R6.
+- **Diagnosed next (ready for Phase A2 batch 2 without rediscovery):**
+  - `qdd_actuator/sun_gear`: `gear + [neck, flange]` R6 `AssemblyNonManifold` on shared bore circle `r = 7.5, z = 8.3` (leaf 26 cylinder has 88 vertices vs leaf 27 planar annulus 32 authored vertices).
+  - `motorbike/exhaust`: later union R6 `AssemblyNonManifold` after capsule clears R3.
+  - `f14d/nozzles` (R1 `WindingAuditFailed`: `edge 3 (0-1) is not oriented once each way (uses 1, forward 0)`) & `f14d/inlets` (R6 `AssemblyNonManifold`).
+  - `lyra` (`palm.py:151`) & `juno` (`pelvis.py:131`) single R3 refusals.
+
+### SESSION 2am (2026-12-01) — M3–M8 complete + C0–C5 closure spec draft
+- **Commits** (on `session/cover-domain`, NOT merged):
+  - `cdf450f0` **M3:** `RationalNet::eval_jet2_uv` (`nary.rs`), Proposition 1.4 cached univariate separable Bézier extraction `B = E_u P E_v^T` (`carrier_spline.rs`, witnesses `m3.extraction_ops_computed` / `m3.extraction_cache_hits`), and Theorem 4.3 exact homogenized Bernstein parametric–implicit scalar SSI (`scalar_ssi.rs`: all 5 analytic types, extraneous cone-nappe hull exclusion, 2-D subdivision for interior closed loops & Morse critical zeros, 2-D UV continuation with `ride_edge` + chart-linearity sag check wired into `float_trace.rs`, opt-out `LOOK_NO_SCALAR_SSI=1`).
+  - `3e192155` **M4:** `truck123d/src/realize/leaf/guided_loft.rs` (L1 correspondence with explicit anchors + separation margin, no forced `r=2` bypass; Theorem 3.1 exact piecewise-affine crossing reparameterization; L2 Double-Reflection RMF with `HolonomyPolicy`; L3/L4 `BandedFactor` + factorized Gordon with explicit `CrossingPolicy`, rational log-weight bipartite cycle check, and M3 `SeparableExtractor` denominator audit). Port record added to `docs/M0_REUSE_AUDIT.md`.
+  - `bf45a2e1` **M5:** `boolean/distance_oracle.rs` (shared BVH with Theorem 6.4 threshold-first early exit & ball-vs-level-set pruning, Theorem 6.3 non-adjacent collision screening retaining folded same-face pairs) and `boolean/shell_rewrite.rs` (Theorem 6.1 signed focal-homotopy check across `[0, t]` catching double-inverted post-focal regions, exact offsets for all 5 analytic carriers, `stars.rs`/`graphdisk.rs` star projection, closed & planar zero-offset open-rim `shell_result_table` + R2–R6 Boolean re-entry). Port record added to `docs/M0_REUSE_AUDIT.md`.
+  - `2027eb1d` **M6:** Track A-2 in `offset2d.rs` (`Spline2` 0/1/2-jet, even-multiplicity curvature root isolation via `f'=0`, Theorem 2.1 surviving intervals, Prop 2.4 source-domain trimming, adaptive bounded-error $G^1$ biarc fit) + Track D-C in `shell_rewrite.rs` (lazy borrowed `SplineOffsetEvaluator` with fused Weingarten jet via `eval_jet2_uv`, Theorem 6.4 source-domain cell rejection with `m6.fit_spans_*` witnesses, deferred constrained bicubic `RationalNet` fit + post-fit error & boundary-attachment audit).
+  - `fded809f` **M7 + C0–C5 spec:** `boolean/candidate_arrange.rs` (boundary-first two-sided classification $b^+(f)\ne b^-(f)$ with zero explicit 3-D cells, pluggable `RegionSelector`, 2-D planar DCEL + T-junction splitting, pinch-edge/pinch-vertex `CriticalNonManifold` refusal, `global_shell_solid` with `SharpMiter` vs normal-cone-pruned `RoundedEuclidean` modes; exact 2-D ear-clipping added to `distance_oracle.rs`), plus audit-ready `docs/CONSTRUCTIVE_CLOSURE_BUILD_SPEC.md` (Part I zero-jargon theory + Part II C0–C5 4-primitive implementation blueprint).
+  - `bcb1aefe` **M8:** `boolean/float_march.rs` (Theorem 4.6 `cofactor_tangent_4d` with scale-invariant `MonotoneAxis` selection, column-equilibrated `Factor3x3`, parameter-convergent `monotone_3x3_corrector_and_deriv` returning exact implicit derivative `y' = -F_y^{-1} F_t`, `ArcChart` with $O(h^4)$ cubic Hermite + 3×3 `eval_at`, `build_arc_charts`, `march_intersection_monotone`; default `march_intersection_with` upgraded to `CofactorPredictor4x4` with cached 1st derivatives + conditioned 3×3 monotone rescue before step halving; `LOOK_NO_MONOTONE_MARCH=1` opts out).
+  - `f35f9f77` **R6 perf:** Lazy `ResultTable` via `OnceLock` + `SourceFaceHint` in `nary.rs`/`nassemble.rs` (zero cost for intermediate Booleans and non-table consumers) + fast `face_area_and_centroid` (1-pass Dunavant7 / Newell instead of 40k-eval `integrate_net_boundary` during `from_assembly`; `exact_volume_and_area` stays exact) + warm-started UV inversion & cached per-face 9×9 grid in `recover_face_net` + direct `loop_uv` lookup in `rational_faces_tangent_at`. Dropped `f1/corner_fl` `R6-assemble` from `61.0 s` (release) to `0.35 s` (quick) and total 55-row release census to `115.81 s`.
+  - `787413b3` **`door.py` perf + planar profile booleans:** `_Part._boolean` list operands now use `_grouped_boolean_node` (single realization instead of $O(N^2)$ sequential per-element realizations: `qdd_actuator` `housing` dropped `>60 s -> 0.29 s`), `_kernel_facts` under `_REALIZE=1` calls cached `bd_realize_facts` directly (1 realize instead of 2–3), and `Face._profile_boolean`/`_PrismBoolean._extend` accept list operands, multi-contour `Face` bases, and closed `Wire` operands (unlocking `qdd_actuator` 30T `planet_gear` 0.49 s and 84T `ring_gear` 2.73 s).
+- **Key traps resolved:**
+  - `scalar_ssi` needed `ride_edge`, chart-linearity sag check, and `out.length > tau_in` guard so `torus_t_then_half` passes R6 cleanly.
+  - Replacing orthogonal-plane stationing wholesale with fixed-coordinate stationing in `march_intersection_with` shifted sample phase slightly on `airbox_m000` `pair=((0, 35), (1, 4))` and landed inside a 0.024 mm faceted-rim chordal trim sliver; keeping orthogonal-plane stationing fed by the Theorem 4.6 4-D cofactor predictor (`CofactorPredictor4x4`) + conditioned 3×3 rescue preserves exact stationing while still reducing `ders` evaluations, and exposes `march_intersection_monotone` + `ArcChart` cleanly for C1.
+  - Eager `ResultTable::from_assembly` inside `R6-assemble` calling `integrate_net_boundary` on every curved face caused a 50–200× `R6-assemble` regression on `f1/corner_fl` and `f1/drivetrain`, fixed in `f35f9f77`.
+- **Evidence:**
+  - **Release (`f35f9f77`):** 55/55 enrolled corpus guard **PASS** (`0` invalid edges, `115.81 s` total vs. `155.50 s` pre-Step-3); 208-case `known.py` **0 regressions** vs. 2al (`167 exact / 17 close / 2 faceted / 18 refused / 4 wrong`); upstream `ttc_probe` (`branding` 3/3, `dfm` 5/5, `motorbike` 20/21, `examples` 23/30, `qdd_actuator` 12/15 sub-parts at `787413b3`).
+  - **Quick (`bcb1aefe`..`787413b3`):** `cargo fmt --all -- --check` PASS; `cargo check` PASS; `truck-shapeops` M3–M8 lib 40/40 PASS + `result_table`/blend/shell/arrange 24/24 PASS; `truck123d` lib (`offset2d` 12/12, `guided_loft` 4/4) 16/16 PASS; `a1_contact_reductions` 6/6 PASS; `step3_selection_and_rewrite` 11/11 PASS (3.08 s); `sweep_row` 4/4 pins PASS.
+- **Next session start:** (1) Close the remaining 3 `qdd_actuator` sub-parts (`housing` R4 `SeedUncertified`, `stator` R3 `carrier-refused`, `sun_gear` R6 `AssemblyNonManifold`) + `motorbike/exhaust` + `examples/clevis_bracket` + `RigidJoint`/`RevoluteJoint` (~4 examples) in quick profile; (2) add the small `door.py` vocabulary items unlocking `w16` (`make_face`, `Matrix`, `revolve(Wire)`) and inspect `lyra`/`juno` single R3 refusals; (3) incorporate external audit feedback on `docs/CONSTRUCTIVE_CLOSURE_BUILD_SPEC.md` before starting C0–C5.
+
+### SESSION 2al, continued (2026-12-01) — M2 nearly done; handoff
+- **Commits** (on `session/cover-domain`, not merged): `29ec030e`, `f5fc692c`, `18926d1c`, `88169410`, `05e4cf04` (five fixes, above), then:
+  - `bdd9d699` incidence alignment + volume:
+    - Fillet re-entry had 192 edges whose two faces disagreed (`incidence.edge_nets_disagree_kept` 576): planar faces given a degree-(1,1) polygon net by `to_leaf_solid` counted their chord sides as exact. Now `incidence::is_chord_net` (item W10, `LOOK_NO_W10=1` = old).
+    - `exact_volume_and_area` integrates rational faces by Green's theorem over the chart polygon (`integrate_net_boundary`; inner integral split at knots, sides split at knot lines, GL8, x4 pieces on rational nets; `LOOK_NET_FLUX_TRIANGLES=1` = old triangles). Loft fillet vs Pappus 1.3e-4 -> 2.1e-7.
+    - `one_sided_touch` uses exact coincidence (`incidence::exact_at`, approved near-band policy; `LOOK_NO_EXACT_TOUCH=1`); the whole-face offset sample only moves when `membership::classify_point` says Boundary.
+    - The ruled-tangent boundary snap uses the trace's `ROOT_UV_SNAP`. **Trap (tried, dropped):** a model-space root-on-side rule (`exact_at`) admits 3.6e-6 mm at |x| ~ 3600, far above root precision; it moved m017's run end 1e-6 mm and m022's volume (both tests caught it).
+  - `7b6bc70f` M2 features:
+    - **Edge agreement:** canal-support edges are subdivided (`agree_shared_edge`) until both faces' straight chart sides trace one curve within the identity band; zero E1 disagreements on re-entry (asserted in tests).
+    - **Setback corners n >= 4** (planar network, port of `setback.rs` construction): cut 1.5x past the spring crossings, 2n rim, Hermite ribbons with exact rational arc rows, hub quads; corner advance = largest of 0.5, 0.25, ... of each cut keeping hub rails >= half their chord (0.5 folded the pyramid). Float-checked (regular + outward), interval counts not ported.
+    - **Curved chamfer** (`BlendSection::Flat`): springs at chord distance from the TRUE edge point in the section plane (a chord point is off the edge by the sag: ~5% too much material on the rim before the fix).
+    - **Strip consumption** (closed-chord case of `face_consumption.rs`): springs past a support seam -> the strip patches vanish, the patch beyond takes the rail.
+    - Port record and departures (`experiment.rs` superseded; `deflate.rs` no M2 consumer; `contact3.rs` not built) in `docs/M0_REUSE_AUDIT.md`.
+- **Evidence (quick):** m2_curved_blend 18/18 (pyramid apex: quarter turn 1e-10, slab IE 1e-8; rim chamfer vs Pappus 1e-7; seam-crossing fillet vs prism 1.3e-13; tee chamfer slab IE 1e-8); Step 3 11/11, a1 6/6, offset2d 11/11, sweep_row 15/16 (known airbox), lib `boolean::` 390/395 = HEAD (5 pre-existing: checks r3_to_r6, grade_census, 3 float_trace tests; verified on a HEAD worktree build). Guard A=`05e4cf04` vs B: known-answer set no bin changed; gridshell totals identical (15 ok / 79 wrong / 17 refused on both: check the gridshell exe mode before reading those absolute numbers).
+- **Open, in order:**
+  1. Release build + 55-row guard (`corpus_compare.py --engine look`, `loop/scripts/session/guard_ab.ps1` with `GUARD_ROWS=1`, row diff `compare_rows.py`; scripts live in the MAIN checkout `loop/scripts/session`, not the worktree's copy).
+  2. Bisect the known-answer regression since 2026-11-22 (first suspects `70155059`/`1b3b83aa`).
+  3. M2 rest: curved triple corner (`contact3.rs`), seam crossed mid-edge, oblique/curved end faces, slab through a blend band (R3 r3_incidence, fillet and chamfer alike), trace along an authored patch boundary (`LOOK_CANAL_ON_SEAMS=1`).
+  4. M3 (lazy separable extraction + scalar SSI).
+- **Host traps this session:** `python -` heredocs hang (PyManager shim) - twice more; a guard script with a wrong script path fails fast and silently inside a background job (read its log first); two concurrent quick builds starve memory (2 GB free) - run one at a time; the M2 suite now takes ~5 min quick.
+
+### SESSION 2al (2026-11-30/12-01) — M2 in progress
+- **`3da6f85c` M2 step 1** on `session/cover-domain`: `boolean/contact_witness.rs` (restricted `ContactWitness` + affine transport/restriction; `ResultTable::witnesses()`, dropped when a support group is replaced; exact analytic contact catalogue incl. equal-R crossing cylinders) and `boolean/blend_curved.rs` (rolling-ball fillet on any closed edge between plane/cylinder/sphere/cone/torus faces: joint centre+spring Newton per station on exact signed-distance offsets, supports re-charted on their own nets, canal = homogeneous cubic through exact station arcs + solved interior sections refined to 1e-7 x scale, sector regularity 1 - r k (N.e) ported from `construct/canal.rs`). `rewrite_blend` routes these edges, so tree/door/Boolean re-entry get it.
+- **Evidence (quick):** `m2_curved_blend` 8/8 (boss-root torus closed form rel 7.2e-7; convex boss rim rel 1.3e-5; pipe tee canal dev 1.0e-7; tee rotation invariance; tee half-cut through the tree = v/2 at 1e-4), lib `contact_witness` 9/9, `blend_curved` 5/5; Step 3 11/11, a1 6/6, offset2d 11/11, sweep_row pins 4/4.
+- **Traps found:** `edge.face_left` is not always the left entry of `segment_faces` (use the segment sets); chord-normal section planes cut the spine behind the end station near segment ends (rotate the plane between end tangents); one patch with ~190 knot spans under-integrates in `integrate_net_tri` (depth cap 4), so patches are capped at 36 sections. Convex boss-rim volume is 1.3e-5 rel off while canal dev is 3.6e-7: the planar support is a chord polygon closed by strip flux; not yet traced.
+- **`truck123d --lib` tests:** PATH needs `C:/Users/stefa/AppData/Local/Python/pythoncore-3.14-64` (the `python` on PATH is the PyManager shim).
+- **`ec14ba65`** door end-to-end: build123d `fillet(tee.edges().filter_by(BSPLINE), 0.4)` constructs.
+- **`fadceea4` M2 step 2:** open curved edges ending on planar faces normal to the edge (exact end section in the end face) + end face consumption (boundary vertices inside the consumed band leave both loops); dispatcher re-finds later batch edges by face pair + midpoint (a rewrite renumbers restriction ordinals). Known answer: half-cylinder boss on a plate (axis 0.5 above), r 0.4: dv 0.263656 vs prism 0.263629; batch of both edges 2x. Note: boss axis exactly in the plate plane refuses at R3 (base Boolean, not investigated).
+- **`539870d1` M2 step 3:** rational supports (`Field::Nets`: closest-point signed distance over a support group's patch nets; unit test matches the analytic cylinder to 1e-12); cone arm added to `same_smooth_surface` (cone patches were separate logical faces, rims split in quarters); cone frustum root fillet vs Pappus: dv 0.451977 vs 0.451953.
+- **Findings:** (1) a spline-section loft refuses at R1 "loft cap triangle has no admitted exact planar chart", so no realize fixture yields rational supports yet; (2) cutting the filleted tee at its symmetry plane (which holds canal patch boundaries) gives run-to-run volumes 0..4e-4 off: Boolean nondeterminism on a coincident configuration, not investigated; the re-entry test now trims the pipe ends (exact, 3/3 at 1e-5).
+- **Departure (recorded):** `kernel/canal.rs` R7 is ported as the float joint station system (signed-distance offsets, closest-point inversion for nets); its interval tube certificate is not ported, so blends grade `FloatDecided` with measured residual and canal deviation.
+- **Follow-up fixes (owner: "fix these"), all on `session/cover-domain`:**
+  - `29ec030e` determinism + chart recovery: `extract_logical_edges` / `assign_smooth_face_groups` / `merge_coplanar_planar_faces` walked half-edge HashMaps (per-process seed), so a closed chain started anywhere and a fillet's patch layout drifted run to run; now BTreeMaps, bit-identical. Boolean results kept a trimmed B-spline face's stale chart unless the net looked quadric or the loop had <= 16 points -> vertex-fan volume; now always `recover_face_net`. Symmetric cuts of the filleted tee keep whole/2 to 1e-10 (were 0..4e-4 off). Canal patch boundaries offset half a patch from primitive seams; `LOOK_CANAL_ON_SEAMS=1` reproduces the remaining gap: **a trace running exactly along an authored B-spline patch boundary is not identified with it (R6 unpaired authored vs traced points)**.
+  - `f5fc692c` `strip_flux` closed chord-vs-curve slivers with 16 straight pieces (O(1/N^2)); now exact across the ruling + 8x8 Gauss-Legendre. Plain R4x6 cylinder volume error -2.5e-3 -> 3.5e-11; torus rim fillets ~1e-10; curved fillets <= 2.4e-8. **Every `exact_volume_and_area` volume moves (toward exact): re-baseline volumes taken from it in the release guard.**
+  - `18926d1c` the "spline loft fails at the cap" was my fixture (a closed spline must repeat its start point exactly). Rational patches of one source leaf that are G1 across a shared edge now group into one logical face; `outward_normal_at` answers for rational faces (closest point, oriented by the chart loop). Loft-supported root fillet vs Pappus: 1.3e-4 (cone 1.5e-7); the loft residual is in integrating its trimmed B-spline faces (depth-8 quadrature: 1.0e-4 at 18x time, not kept). `SplineNet` re-exported.
+  - `88169410` Krawczyk certification of every analytic station (private outward-rounded interval type; plane/cylinder/sphere/cone/torus fields): all stations of tee/cone/rims/boss certify, enclosures ~1e-14; rational supports stay float-decided; surface between stations stays measured.
+  - `05e4cf04` "boss axis in the plate plane" was an internal tangency (cylinder resting on the plate bottom along a seam ruling): boundary double roots snap to [0,1] in `ruled_tangent_sample`; `one_sided_touch` accepts curved faces by control-point hull; `decide_one` moves the sample off a touch line on planar convex faces (`cover.whole_face_offset_sample`). Thin and thick plates exact (4e-14).
+  - Evidence each step: m2 15/15, Step 3 11/11, a1 6/6, offset2d 11/11, sweep_row 15/16 (known airbox only).
+- **Known-answer set A/B (`loop/scripts/session/known/known.py`, 208 cases):** today's five fixes change no bin (base = kernel files at `539870d1`). **But both builds differ from `known/run_hc20.json` (2026-11-22): 4 wrong (gridcurved shift/small union 2.2e-3/1.1e-3, cone_bolt_union_ie 1.4e-4, m022_cone_cylinder_minus_touching_bolt 1.7e-3) and exact->refused on ff_flush/ff_side union d=0 and +-1e-7, vv/ve -1e-7.** These entered between 2026-11-22 and `539870d1`; first suspects `70155059`/`1b3b83aa` (2ak flush faces, arc-end spike prune). Bisect before merging.
+- Tools: scratch exes `sweep_row_base.exe` / `sweep_row_2al.exe` and `known_base.json` in the session scratchpad (not durable).
+- **M2 remaining:** spring crossing a support patch seam at an edge end (refuses today), oblique/curved end faces, n>=4 setback corners (`setback.rs`), curved chamfer.
+
+### SESSION 2ak (2026-11-30)
+- **Commits on `session/cover-domain`:** `237d15bc` probe harness; `820a039e` door builder mode (`BuildPart`/`BuildSketch`/`Mode`/`add`/`Locations`/`PolarLocations`/`GridLocations`), `Frame * BooleanResult`, `Wire.make_polygon`, `Face.make_surface`, `arc_center`, edge `bounding_box`, realize query cache (16 trees; `LOOK_NO_REALIZE_CACHE=1`), unbounded tree depth on a 512 MB stack; `70155059`+`1b3b83aa` flush faces (back-to-back whole faces decided by the on-boundary rule; an edge-split spike lying along an imprinted arc that leaves its point is pruned, `LOOK_KEEP_ARC_END_SPIKES=1` keeps it); `bba2c344` M0; `202ca958`+`0a1fb130` M1.
+- **Upstream text-to-cad probe (quick, realize path, scratchpad harness `ttc_probe.py`/`ttc_drive.py`, upstream re-cloned):** examples 20/30 at `820a039e` (+`l_bracket` after the flush fix), branding 3/3, dfm 5/5, motorbike 17/17 originals still build + `engine`. Remaining: `clevis_bracket` (R6 non-manifold, not investigated), `retainer_plate` (R3 unpaired cells), `exhaust` (swept faces), joints (`RigidJoint`/`RevoluteJoint`, vocabulary), 4 non-part scripts, and quick-profile timeouts (`rear_shock`, `frame`, `qdd_actuator`, `juno`, `radial_engine`, `phone_holder`).
+- **Known answers added:** `a1_contact_reductions` (flush wall both orders, resting cut, corner block in an L); `offset2d` 11 unit tests (Steiner area, miter/bevel incl. curved corners, shrink/vanish, disk, hole fill, neck split vs exact lens, concave L, stadium, rigid/scale invariance).
+- **Host trap:** wall times varied ~3x between identical runs of one build on 2026-11-30 (AC power, idle CPU); an apparent 3.7x regression was this noise. Do not record timings from this host without repeated runs. rustc crashed twice with STATUS_STACK_BUFFER_OVERRUN under low free memory (~2 GB); a retry built.
+- **door.py fixes:** `_contour_contains` built its plane normal from the first three samples, which coincide on line rings, so nesting tests on line rings always failed; it now uses the ring's Newell normal (nested line-ring cuts can now take the multi-contour face path). `offset(face)` goes through `bd_offset2d`; a neck split returns a list of faces whose extrude is a group of separate solids (fusing disjoint prisms is refused by R6).
+- **Owner directive (2026-11-30):** port the quarantined modules the spec names; "unused" is not a reason to skip; any departure needs a stated reason (recorded in `docs/M0_REUSE_AUDIT.md`).
+- **Next session start:** M2 (curved fillets) per the reuse audit; optionally the R6 non-manifold on `clevis_bracket`; release guard before merge.
+
+### SESSION 2aj (2026-11-30)
+- **Commits on `session/cover-domain`:** `b6590157` (Step 3 full implementation + 11-test acceptance suite, 22 files, +8,224/-84) and `4f91787d` (`docs/CONSTRUCTIVE_FEATURES_BUILD_SPEC.md` Rev 2 incorporating all 11 mathematical corrections from the external CG audit + M0–M8 roadmap & LOC plan).
+- **Key bugfixes during Step 3 verification:** coplanar planar-face quotient merging (`merge_coplanar_planar_faces`), pole-departure UV edge strip in `exact_volume_and_area()` (fixed 0.076 volume error on all-12 rounded box spherical corners), active-`loop_uv`-restricted `ResultTable::bbox()`, unified 4-case circular rim `radial_sign`, and holed-planar-face triangulation in `ResultTable::to_leaf_solid()` for R3 Boolean re-entry.
+- **Upstream corpus probe:** Verified **17/21 `motorbike`** parts constructing live and pinpointed the 4 tiny `door.py`/caching gaps blocking `juno`, `lyra`, `branding`, `qdd_actuator`, `dfm/sheet`, and `f14d/{aft,inlets,nozzles}`.
+- **State hygiene:** Archived 6,545 lines of historical logs verbatim to `loop/STATE_ARCHIVE_2026_11.md` and compacted `loop/STATE.md` to this ~150-line live control sheet.
+- **Next session start:** Pick one of: (a) land the 4 tiny `door.py` + `query.rs` memoization wins above to unlock `motorbike` (20+/21), `branding` (3/3), `qdd_actuator`, `juno`, `lyra`, and `dfm`; (b) run release guard to prep `session/cover-domain` for merge into `integration/kernel-bg`; or (c) start **M0 + M1** (dead-code cleanup + analytic curved 2-D offsets) from `docs/CONSTRUCTIVE_FEATURES_BUILD_SPEC.md` Rev 2.

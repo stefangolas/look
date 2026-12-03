@@ -1,0 +1,1244 @@
+{
+ "grid.py:ee_collinear +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear +0e+00 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear +1e-01 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear +1e-03 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear +1e-05 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear +1e-05 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear +1e-07 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear +1e-07 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 999.93,
+  "got": 999.93,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear -1e-01 union": {
+  "bin": "exact",
+  "exp": 1999.93,
+  "got": 1999.93,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear -1e-03 subtract": {
+  "bin": "exact",
+  "exp": 999.999993,
+  "got": 999.999993,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear -1e-03 union": {
+  "bin": "exact",
+  "exp": 1999.99999,
+  "got": 1999.99999,
+  "rel": 0.0
+ },
+ "grid.py:ee_collinear -1e-05 subtract stage: R3, nod": {
+  "bin": "refused",
+  "exp": 1000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ee_collinear -1e-05 union stage: R3, nod": {
+  "bin": "refused",
+  "exp": 2000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ee_collinear -1e-07 subtract stage: R3, nod": {
+  "bin": "refused",
+  "exp": 1000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ee_collinear -1e-07 union stage: R3, nod": {
+  "bin": "refused",
+  "exp": 2000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ef +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef +0e+00 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef +1e-01 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef +1e-03 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef +1e-05 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef +1e-05 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef +1e-07 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef +1e-07 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 999.92,
+  "got": 999.92,
+  "rel": 0.0
+ },
+ "grid.py:ef -1e-01 union": {
+  "bin": "exact",
+  "exp": 1999.92,
+  "got": 1999.92,
+  "rel": 0.0
+ },
+ "grid.py:ef -1e-03 subtract": {
+  "bin": "exact",
+  "exp": 999.999992,
+  "got": 999.999992,
+  "rel": 0.0
+ },
+ "grid.py:ef -1e-03 union": {
+  "bin": "exact",
+  "exp": 1999.99999,
+  "got": 1999.99999,
+  "rel": 0.0
+ },
+ "grid.py:ef -1e-05 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef -1e-05 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ef -1e-07 subtract stage: R3, nod": {
+  "bin": "refused",
+  "exp": 1000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ef -1e-07 union stage: R3, nod": {
+  "bin": "refused",
+  "exp": 2000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ff_flush +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush +0e+00 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush +1e-01 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush +1e-03 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush +1e-05 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush +1e-05 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush +1e-07 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush +1e-07 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 997.5,
+  "got": 997.5,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush -1e-01 union": {
+  "bin": "exact",
+  "exp": 1997.5,
+  "got": 1997.5,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush -1e-03 subtract": {
+  "bin": "exact",
+  "exp": 999.975,
+  "got": 999.975,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush -1e-03 union": {
+  "bin": "exact",
+  "exp": 1999.975,
+  "got": 1999.975,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush -1e-05 subtract": {
+  "bin": "exact",
+  "exp": 999.99975,
+  "got": 999.99975,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush -1e-05 union": {
+  "bin": "exact",
+  "exp": 1999.99975,
+  "got": 1999.99975,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush -1e-07 subtract stage: R3, nod": {
+  "bin": "refused",
+  "exp": 999.999998,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ff_flush -1e-07 union stage: R3, nod": {
+  "bin": "refused",
+  "exp": 2000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ff_flush_rot +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot +0e+00 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot +1e-01 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot +1e-03 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot +1e-05 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot +1e-05 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot +1e-07 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot +1e-07 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 994.026944,
+  "got": 994.026944,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot -1e-01 union": {
+  "bin": "exact",
+  "exp": 1994.02694,
+  "got": 1994.02694,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot -1e-03 subtract": {
+  "bin": "exact",
+  "exp": 999.940269,
+  "got": 999.940269,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot -1e-03 union": {
+  "bin": "exact",
+  "exp": 1999.94027,
+  "got": 1999.94027,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot -1e-05 subtract": {
+  "bin": "exact",
+  "exp": 999.999403,
+  "got": 999.999403,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot -1e-05 union": {
+  "bin": "exact",
+  "exp": 1999.9994,
+  "got": 1999.9994,
+  "rel": 0.0
+ },
+ "grid.py:ff_flush_rot -1e-07 subtract stage: R3, nod": {
+  "bin": "refused",
+  "exp": 999.999994,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ff_flush_rot -1e-07 union stage: R3, nod": {
+  "bin": "refused",
+  "exp": 1999.99999,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ff_side +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side +0e+00 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side +1e-01 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side +1e-03 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side +1e-05 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side +1e-05 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side +1e-07 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side +1e-07 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ff_side -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 996.5,
+  "got": 996.5,
+  "rel": 0.0
+ },
+ "grid.py:ff_side -1e-01 union": {
+  "bin": "exact",
+  "exp": 1996.5,
+  "got": 1996.5,
+  "rel": 0.0
+ },
+ "grid.py:ff_side -1e-03 subtract": {
+  "bin": "exact",
+  "exp": 999.965,
+  "got": 999.965,
+  "rel": 0.0
+ },
+ "grid.py:ff_side -1e-03 union": {
+  "bin": "exact",
+  "exp": 1999.965,
+  "got": 1999.965,
+  "rel": 0.0
+ },
+ "grid.py:ff_side -1e-05 subtract": {
+  "bin": "exact",
+  "exp": 999.99965,
+  "got": 999.99965,
+  "rel": 0.0
+ },
+ "grid.py:ff_side -1e-05 union": {
+  "bin": "exact",
+  "exp": 1999.99965,
+  "got": 1999.99965,
+  "rel": 0.0
+ },
+ "grid.py:ff_side -1e-07 subtract stage: R3, nod": {
+  "bin": "refused",
+  "exp": 999.999996,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ff_side -1e-07 union stage: R3, nod": {
+  "bin": "refused",
+  "exp": 2000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:generic +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 673.685335,
+  "got": 673.685335,
+  "rel": 0.0
+ },
+ "grid.py:generic +0e+00 union": {
+  "bin": "exact",
+  "exp": 1673.68534,
+  "got": 1673.68534,
+  "rel": 0.0
+ },
+ "grid.py:generic +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 678.916673,
+  "got": 678.916673,
+  "rel": 0.0
+ },
+ "grid.py:generic +1e-01 union": {
+  "bin": "exact",
+  "exp": 1678.91667,
+  "got": 1678.91667,
+  "rel": 0.0
+ },
+ "grid.py:generic +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 673.737514,
+  "got": 673.737514,
+  "rel": 0.0
+ },
+ "grid.py:generic +1e-03 union": {
+  "bin": "exact",
+  "exp": 1673.73751,
+  "got": 1673.73751,
+  "rel": 0.0
+ },
+ "grid.py:generic +1e-05 subtract": {
+  "bin": "exact",
+  "exp": 673.685857,
+  "got": 673.685857,
+  "rel": 0.0
+ },
+ "grid.py:generic +1e-05 union": {
+  "bin": "exact",
+  "exp": 1673.68586,
+  "got": 1673.68586,
+  "rel": 0.0
+ },
+ "grid.py:generic +1e-07 subtract": {
+  "bin": "exact",
+  "exp": 673.685341,
+  "got": 673.685341,
+  "rel": 0.0
+ },
+ "grid.py:generic +1e-07 union": {
+  "bin": "exact",
+  "exp": 1673.68534,
+  "got": 1673.68534,
+  "rel": 0.0
+ },
+ "grid.py:generic -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 668.481295,
+  "got": 668.481295,
+  "rel": 0.0
+ },
+ "grid.py:generic -1e-01 union": {
+  "bin": "exact",
+  "exp": 1668.4813,
+  "got": 1668.4813,
+  "rel": 0.0
+ },
+ "grid.py:generic -1e-03 subtract": {
+  "bin": "exact",
+  "exp": 673.63316,
+  "got": 673.63316,
+  "rel": 0.0
+ },
+ "grid.py:generic -1e-03 union": {
+  "bin": "exact",
+  "exp": 1673.63316,
+  "got": 1673.63316,
+  "rel": 0.0
+ },
+ "grid.py:generic -1e-05 subtract": {
+  "bin": "exact",
+  "exp": 673.684814,
+  "got": 673.684814,
+  "rel": 0.0
+ },
+ "grid.py:generic -1e-05 union": {
+  "bin": "exact",
+  "exp": 1673.68481,
+  "got": 1673.68481,
+  "rel": 0.0
+ },
+ "grid.py:generic -1e-07 subtract": {
+  "bin": "exact",
+  "exp": 673.68533,
+  "got": 673.68533,
+  "rel": 0.0
+ },
+ "grid.py:generic -1e-07 union": {
+  "bin": "exact",
+  "exp": 1673.68533,
+  "got": 1673.68533,
+  "rel": 0.0
+ },
+ "grid.py:ve +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve +0e+00 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve +1e-01 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve +1e-03 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve +1e-05 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve +1e-05 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve +1e-07 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve +1e-07 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 999.96,
+  "got": 999.96,
+  "rel": 0.0
+ },
+ "grid.py:ve -1e-01 union": {
+  "bin": "exact",
+  "exp": 1999.96,
+  "got": 1999.96,
+  "rel": 0.0
+ },
+ "grid.py:ve -1e-03 subtract": {
+  "bin": "exact",
+  "exp": 999.999996,
+  "got": 999.999996,
+  "rel": 0.0
+ },
+ "grid.py:ve -1e-03 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:ve -1e-05 subtract stage: R3, nod": {
+  "bin": "refused",
+  "exp": 1000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ve -1e-05 union stage: R3, nod": {
+  "bin": "refused",
+  "exp": 2000.0,
+  "got": null,
+  "rel": null
+ },
+ "grid.py:ve -1e-07 subtract": {
+  "bin": "close",
+  "exp": 1000.0,
+  "got": 999.999997,
+  "rel": 2.999999992425728e-09
+ },
+ "grid.py:ve -1e-07 union": {
+  "bin": "close",
+  "exp": 2000.0,
+  "got": 1999.99999,
+  "rel": 4.999999987376213e-09
+ },
+ "grid.py:vv +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv +0e+00 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv +1e-01 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv +1e-03 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv +1e-05 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv +1e-05 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv +1e-07 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv +1e-07 union": {
+  "bin": "close",
+  "exp": 2000.0,
+  "got": 2000.00001,
+  "rel": 4.999999987376213e-09
+ },
+ "grid.py:vv -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 999.999,
+  "got": 999.999,
+  "rel": 0.0
+ },
+ "grid.py:vv -1e-01 union": {
+  "bin": "exact",
+  "exp": 1999.999,
+  "got": 1999.999,
+  "rel": 0.0
+ },
+ "grid.py:vv -1e-03 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv -1e-03 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv -1e-05 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv -1e-05 union": {
+  "bin": "exact",
+  "exp": 2000.0,
+  "got": 2000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv -1e-07 subtract": {
+  "bin": "exact",
+  "exp": 1000.0,
+  "got": 1000.0,
+  "rel": 0.0
+ },
+ "grid.py:vv -1e-07 union": {
+  "bin": "close",
+  "exp": 2000.0,
+  "got": 1999.99999,
+  "rel": 4.999999987376213e-09
+ },
+ "gridcaps.py:contained +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865474,
+  "rel": 2.6381797837996524e-10
+ },
+ "gridcaps.py:contained +0e+00 union": {
+  "bin": "exact",
+  "exp": 816.563189,
+  "got": 816.5631887320714,
+  "rel": 3.281174270880285e-10
+ },
+ "gridcaps.py:contained +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:contained +1e-01 union": {
+  "bin": "exact",
+  "exp": 816.563189,
+  "got": 816.5631887320718,
+  "rel": 3.281168701839738e-10
+ },
+ "gridcaps.py:contained +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:contained +1e-03 union": {
+  "bin": "exact",
+  "exp": 816.563189,
+  "got": 816.5631887320716,
+  "rel": 3.2811714863600116e-10
+ },
+ "gridcaps.py:contained -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 706.012217,
+  "got": 706.0122171110925,
+  "rel": 1.573520987453518e-10
+ },
+ "gridcaps.py:contained -1e-01 union": {
+  "bin": "exact",
+  "exp": 815.468625,
+  "got": 815.4686246566167,
+  "rel": 4.2108701477796087e-10
+ },
+ "gridcaps.py:contained -1e-03 subtract": {
+  "bin": "exact",
+  "exp": 707.095836,
+  "got": 707.0958355457931,
+  "rel": 6.423554779071498e-10
+ },
+ "gridcaps.py:contained -1e-03 union": {
+  "bin": "exact",
+  "exp": 816.552243,
+  "got": 816.5522430913171,
+  "rel": 1.1183256698308345e-10
+ },
+ "gridcaps.py:hexagon +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:hexagon +0e+00 union": {
+  "bin": "wrong",
+  "exp": 1122.79898,
+  "got": 1122.1441832060725,
+  "rel": 0.0005831825692676679
+ },
+ "gridcaps.py:hexagon +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:hexagon +1e-01 union": {
+  "bin": "close",
+  "exp": 1122.79898,
+  "got": 1122.7989750030779,
+  "rel": 4.450415642182518e-09
+ },
+ "gridcaps.py:hexagon +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:hexagon +1e-03 union": {
+  "bin": "close",
+  "exp": 1122.79898,
+  "got": 1122.7989750030777,
+  "rel": 4.450415844688647e-09
+ },
+ "gridcaps.py:hexagon -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 703.504792,
+  "got": 703.5047920029169,
+  "rel": 4.146349698583466e-12
+ },
+ "gridcaps.py:hexagon -1e-01 union": {
+  "bin": "close",
+  "exp": 1119.19699,
+  "got": 1119.1969858194486,
+  "rel": 3.735313196724381e-09
+ },
+ "gridcaps.py:hexagon -1e-03 subtract": {
+  "bin": "wrong",
+  "exp": 707.070761,
+  "got": 707.0767106069868,
+  "rel": 8.414443525349071e-06
+ },
+ "gridcaps.py:hexagon -1e-03 union": {
+  "bin": "close",
+  "exp": 1122.76296,
+  "got": 1122.7629064439009,
+  "rel": 4.770027250149932e-08
+ },
+ "gridcaps.py:rotated +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865477,
+  "rel": 2.638182999349009e-10
+ },
+ "gridcaps.py:rotated +0e+00 union": {
+  "bin": "close",
+  "exp": 1279.86327,
+  "got": 1279.863273947651,
+  "rel": 3.0844316980117523e-09
+ },
+ "gridcaps.py:rotated +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:rotated +1e-01 union": {
+  "bin": "close",
+  "exp": 1279.86327,
+  "got": 1279.8632739476507,
+  "rel": 3.084431520357091e-09
+ },
+ "gridcaps.py:rotated +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:rotated +1e-03 union": {
+  "bin": "close",
+  "exp": 1279.86327,
+  "got": 1279.8632739476507,
+  "rel": 3.084431520357091e-09
+ },
+ "gridcaps.py:rotated -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 701.818921,
+  "got": 701.8189206168871,
+  "rel": 5.458857290876041e-10
+ },
+ "gridcaps.py:rotated -1e-01 union": {
+  "bin": "close",
+  "exp": 1274.57541,
+  "got": 1274.5754133779872,
+  "rel": 2.6502843335395684e-09
+ },
+ "gridcaps.py:rotated -1e-03 subtract": {
+  "bin": "wrong",
+  "exp": 707.053903,
+  "got": 707.0547631959585,
+  "rel": 1.2165917687702057e-06
+ },
+ "gridcaps.py:rotated -1e-03 union": {
+  "bin": "close",
+  "exp": 1279.8104,
+  "got": 1279.8103454320487,
+  "rel": 4.263752766656547e-08
+ },
+ "gridcaps.py:same_ngon +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:same_ngon +0e+00 union": {
+  "bin": "close",
+  "exp": 1414.21356,
+  "got": 1414.2135623730944,
+  "rel": 1.6780312183737684e-09
+ },
+ "gridcaps.py:same_ngon +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:same_ngon +1e-01 union": {
+  "bin": "close",
+  "exp": 1414.21356,
+  "got": 1414.2135623730944,
+  "rel": 1.6780312183737684e-09
+ },
+ "gridcaps.py:same_ngon +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:same_ngon +1e-03 union": {
+  "bin": "close",
+  "exp": 1414.21356,
+  "got": 1414.2135623730944,
+  "rel": 1.6780312183737684e-09
+ },
+ "gridcaps.py:same_ngon -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 700.035713,
+  "got": 700.0357133746819,
+  "rel": 5.352325753302327e-10
+ },
+ "gridcaps.py:same_ngon -1e-01 union": {
+  "bin": "close",
+  "exp": 1407.14249,
+  "got": 1407.1424945612298,
+  "rel": 3.2414839833332246e-09
+ },
+ "gridcaps.py:same_ngon -1e-03 subtract stage: R6, nod": {
+  "bin": "refused",
+  "exp": 707.036071,
+  "got": null,
+  "rel": null
+ },
+ "gridcaps.py:same_ngon -1e-03 union": {
+  "bin": "close",
+  "exp": 1414.14285,
+  "got": 1414.1428516949752,
+  "rel": 1.1985884265409318e-09
+ },
+ "gridcaps.py:shifted +0e+00 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865471,
+  "rel": 2.6381749604756183e-10
+ },
+ "gridcaps.py:shifted +0e+00 union stage: R6, nod": {
+  "bin": "refused",
+  "exp": 1159.65512,
+  "got": null,
+  "rel": null
+ },
+ "gridcaps.py:shifted +1e-01 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:shifted +1e-01 union": {
+  "bin": "exact",
+  "exp": 1159.65512,
+  "got": 1159.6551211459378,
+  "rel": 9.881712576599844e-10
+ },
+ "gridcaps.py:shifted +1e-03 subtract": {
+  "bin": "exact",
+  "exp": 707.106781,
+  "got": 707.1067811865473,
+  "rel": 2.638178176024974e-10
+ },
+ "gridcaps.py:shifted +1e-03 union": {
+  "bin": "exact",
+  "exp": 1159.65512,
+  "got": 1159.6551211459378,
+  "rel": 9.881712576599844e-10
+ },
+ "gridcaps.py:shifted -1e-01 subtract": {
+  "bin": "exact",
+  "exp": 703.398455,
+  "got": 703.3984550744793,
+  "rel": 1.0588495952276315e-10
+ },
+ "gridcaps.py:shifted -1e-01 union": {
+  "bin": "close",
+  "exp": 1155.9468,
+  "got": 1155.9467950338699,
+  "rel": 4.296157975108956e-09
+ },
+ "gridcaps.py:shifted -1e-03 subtract": {
+  "bin": "wrong",
+  "exp": 707.069698,
+  "got": 707.0708962512712,
+  "rel": 1.694672073400556e-06
+ },
+ "gridcaps.py:shifted -1e-03 union": {
+  "bin": "close",
+  "exp": 1159.61804,
+  "got": 1159.6175840588605,
+  "rel": 3.931821718941552e-07
+ },
+ "gridcaps3.py:fan subtract": {
+  "bin": "exact",
+  "exp": 707.1067812,
+  "got": 707.1067811865476,
+  "rel": 1.9024636983301925e-11
+ },
+ "gridcaps3.py:fan union": {
+  "bin": "exact",
+  "exp": 1114.5581,
+  "got": 1114.5580996958467,
+  "rel": 2.7289130837315946e-10
+ },
+ "gridcaps3.py:pair subtract": {
+  "bin": "exact",
+  "exp": 707.1067812,
+  "got": 707.1067811865476,
+  "rel": 1.9024636983301925e-11
+ },
+ "gridcaps3.py:pair union stage: R6,": {
+  "bin": "refused",
+  "exp": 1361.46801,
+  "got": null,
+  "rel": null
+ },
+ "gridcurved.py:same subtract": {
+  "bin": "exact",
+  "exp": 669806.9178963369,
+  "got": 669806.9178963369,
+  "rel": 0.0
+ },
+ "gridcurved.py:same union": {
+  "bin": "exact",
+  "exp": 1339613.8357926842,
+  "got": 1339613.8357926738,
+  "rel": 7.821193454772283e-15
+ },
+ "gridcurved.py:shift subtract": {
+  "bin": "exact",
+  "exp": 669806.9178963369,
+  "got": 669806.9178963375,
+  "rel": 8.690214949747049e-16
+ },
+ "gridcurved.py:shift union": {
+  "bin": "wrong",
+  "exp": 1098483.3453499987,
+  "got": 1098850.8074188924,
+  "rel": 0.0003345176514957841
+ },
+ "gridcurved.py:small subtract": {
+  "bin": "exact",
+  "exp": 669806.9178963369,
+  "got": 669806.917896337,
+  "rel": 1.7380429899494097e-16
+ },
+ "gridcurved.py:small union": {
+  "bin": "wrong",
+  "exp": 837258.6473704252,
+  "got": 837311.8409540958,
+  "rel": 6.353303586379096e-05
+ },
+ "relation:cone_bolt_union_ie": {
+  "bin": "exact",
+  "exp": 165200.93202062164,
+  "got": 165200.93202067292,
+  "rel": 3.104156171368543e-13
+ },
+ "relation:cylinder_cone_bolt_union": {
+  "bin": "exact",
+  "exp": 3599650.5495840516,
+  "got": 3599650.549584037,
+  "rel": 4.010250358387698e-15
+ },
+ "relation:cylinder_touching_cone_union": {
+  "bin": "exact",
+  "exp": 3599650.5495840516,
+  "got": 3599650.549584037,
+  "rel": 4.010250358387698e-15
+ }
+}

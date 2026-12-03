@@ -1,1 +1,0 @@
-{"row": "f1/grown/blister_skin", "tree": {"mode": "union", "a": "corpus/ttc/trees/f1/fixtures/mono_skin.json", "b": "corpus/ttc/trees/f1/fixtures/mono_downstream/blister.json"}}

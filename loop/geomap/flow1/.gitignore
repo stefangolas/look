@@ -1,7 +1,0 @@
-# Raw section-A pair tables: 1.6M rows / ~560 MB across the 13 rows is not a
-# git artifact. cells.csv carries the per-cell pair counts and the derived face
-# verdict; faces_by_face.csv is the per-face aggregate; faces_raw.json records
-# each raw table's path, row count and sha256. The raw tables stay on disk in
-# loop/geomap/flow1/rows/<row>/faces.csv.
-rows/*/faces.csv
-faces.csv

@@ -1,1 +1,0 @@
-{"row": "f1/ladder/02_rim_bead", "tree": {"mode": "union", "a": {"mode": "union", "a": {"mode": "subtract", "a": "corpus/ttc/trees/f1/fixtures/mono_skin.json", "b": "corpus/ttc/trees/f1/fixtures/mono_cavity.json"}, "b": "corpus/ttc/trees/f1/fixtures/mono_downstream/blister.json"}, "b": "corpus/ttc/trees/f1/fixtures/mono_downstream/rim_bead.json"}}

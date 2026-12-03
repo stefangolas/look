@@ -1,1 +1,0 @@
-LANDING VERDICT: PASS (merges b22d322f SPLIT-M3 + cd4b3450 C6-FIX, all scoped checks green)

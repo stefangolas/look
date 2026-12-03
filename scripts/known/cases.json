@@ -1,0 +1,31 @@
+[
+ {
+  "name": "cylinder_touching_cone_union",
+  "tree": "cyl_cone.tree.json",
+  "equals": [
+   "a"
+  ],
+  "why": "m017 leaves 0|2: the cone lies inside the cylinder, touching its wall along the base rim; the union is the cylinder"
+ },
+ {
+  "name": "cylinder_cone_bolt_union",
+  "tree": "cyl_cone_bolt.tree.json",
+  "equals": [
+   "a",
+   "a"
+  ],
+  "why": "m017 leaves 0|2|30: cone and bolt both inside the cylinder; the union is the cylinder"
+ },
+ {
+  "name": "cone_bolt_union_ie",
+  "tree": "cone_bolt.tree.json",
+  "ie": true,
+  "why": "m017 leaves 2|30: the bolt pierces the cone; inclusion-exclusion"
+ },
+ {
+  "name": "m022_cone_cylinder_minus_touching_bolt",
+  "tree": "m022_cone0cyl_minus_bolt.tree.json",
+  "expected": 305357.7786,
+  "why": "drivetrain m022 leaves 0|1 minus 4 (tilted axis): the bolt's bottom cap is coplanar with the cone's top cap inside the cylinder and its rim crosses the cone's r=46 rim on the cylinder wall. The bolt cuts only the cylinder: vol(cone|cyl) - (vol(cyl) - vol(cyl - bolt)) = 309246.3158 - (277409.0736 - 273520.5364). Refuses R6 at 2026-11-21 (5b1e7870), overlay on or off."
+ }
+]

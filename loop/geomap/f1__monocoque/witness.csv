@@ -1,3 +1,0 @@
-row,site,what,count,kind,bins,decisions,min_cliff
-f1/monocoque,dcel,bridge_skipped,1232,event,,,
-f1/monocoque,dcel.merge_margin,margin,,margin,"[47912, 0, 0, 5585488]",5633400,1.0

@@ -1,8 +1,0 @@
-row,stage,leaves,faces,excluded,singular,graded,cells,unpaired
-f1/grown/headrest_shoulder_skin,R3-split,2,3168,3,0,0,3,0
-f1/ladder/02_rim_bead,R3-split,4,5568,0,0,0,54,54
-f1/ladder/07_wb_upper_aft,R3-split,9,6493,18,0,0,18,0
-f1/track_rod_left,R3-split,3,322,0,0,0,238,238
-f1/ladder/01_blister,passed_R4,3,4340,0,0,0,0,0
-f1/grown/blister_skin,passed_R4,2,3252,0,0,0,0,0
-f1/mono_downstream/wb_upper_aft,passed_R4,1,143,0,0,0,0,0

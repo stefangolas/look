@@ -1,6 +1,0 @@
-GATE-4 (BG-TOL-001): 114 unscaled_legacy() call sites, ceiling is 111.
-  unscaled_legacy is Stage-A scaffolding carrying the legacy absolute tolerance.
-  If this packet is a Stage-A migration shard, raise the ceiling in scripts/unscaled_legacy_ceiling.txt
-  in the same commit and say in the message how many sites it covers.
-  Otherwise thread a real model_scale instead -- the ceiling is not a target.
-kernel-gates: FAILED

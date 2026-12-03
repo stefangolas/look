@@ -72,9 +72,10 @@ fn load_row_fixture(relative: &str) -> TreeNode {
 }
 
 fn row_tree(row: &str) -> TreeNode {
-    let document: serde_json::Value =
-        serde_json::from_str(&read_text(repo_root().join("loop/geomap/rows.json")))
-            .expect("rows.json parses");
+    let document: serde_json::Value = serde_json::from_str(&read_text(
+        repo_root().join("truck123d/tests/fixtures/headrest_rows.json"),
+    ))
+    .expect("rows.json parses");
     let entry = document
         .get("rows")
         .and_then(serde_json::Value::as_array)
