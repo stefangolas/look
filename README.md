@@ -6,26 +6,31 @@
 - **Constructive CAD kernel (`truck123d` + `truck-shapeops`)** — flat N-ary CSG Booleans, lazy procedural `SurfaceDag` / `ImplicitArc` geometry, variable-radius rolling-ball fillets, guided RMF lofts, analytic & self-intersecting shelling, and declarative morphology (`morph_open` / `morph_close`), driven either from Rust or from Python via `build123d` syntax (`corpus/ttc/door.py`).
 
 <p align="center">
-  <img src="docs/images/f1-showroom-turntable.gif" width="760" alt="Formula 1 concept car — 28 subsystems, 815 parts, 1.67M triangles built by truck123d in true color and rendered as a smooth 60-frame 90-degree showroom sweep in 1.04 seconds by look">
+  <img src="docs/images/f1-showroom-turntable.gif" width="760" alt="Formula 1 concept car — 27 subsystems, 1.73M triangles built by truck123d in true color and rendered as a smooth 60-frame 90-degree dark-room showroom sweep by look">
 </p>
 
-**Headline end-to-end demo (Formula 1 concept car — 28 subsystems, 815 parts, 1.67M triangles, release builds on RTX 5050 DX12):**
+<p align="center">
+  <img src="docs/images/f1-occt-vs-look.png" width="760" alt="Side-by-side comparison of the complete 27-subsystem Formula 1 car: OCCT (build123d, 3.61M tris, 18m 36s) vs LOOK (truck123d, 1.73M tris, 1m 25s, 13.1x faster)">
+</p>
 
-| Stage | OCCT / F3D 3.5 | `truck123d` + `look` (`release`) | Speedup |
+**Headline end-to-end demo (Formula 1 concept car — 27 subsystems, 1.73M triangles, release builds on RTX 5050 DX12):**
+
+| Stage | OCCT / F3D 3.5 | `truck123d` + `look` (`release`) | Result |
 |---|---|---|---:|
-| **55-row CAD build + tess** (`f1` 28 + `falcon_heavy` 14 + `hypercar` 13, 1t vs. 1t) | `472.85 s` | **`111.4 s`** (`55/55`, `0` invalid edges; `f1` 28 rows: `72.6 s`) | **4.24× faster** |
+| **Full 27-subsystem Formula 1 car** (build + tess, 1t vs. 1t) | `1,115.6 s` (`18m 36s`, `3.61M` tris) | **`85.2 s`** (`1m 25s`, `1.73M` tris, `0` invalid edges) | **13.1× faster · 0.48× tris** |
+| **Hardest F1 shells:** `monocoque` / `engine_cover` / `sidepods` | `175.9 s` / `171.7 s` / `258.1 s` | **`0.41 s`** / **`5.80 s`** / **`7.76 s`** | **30–429× faster** |
+| **55-row 3-corpora census** (`f1` + `falcon_heavy` + `hypercar`, 1t) | `472.85 s` | **`111.4 s`** (`55/55`, `0` invalid edges) | **4.24× faster** |
 | **`hypercar/body` paired build + tess** (1t vs. 1t) | `154.31 s` | **`8.29 s`** (`8.10 s` build + `0.19 s` tess) | **18.6× faster** |
-| **60-frame 90° F1 showroom sweep** (`800×450`, AA PBR, 1.67M tris) | — | **`1.04 s` total** (~`17 ms`/frame in one `look run`) | Native GPU pass |
-| **F1 showroom still** (`1600×900`, AA PBR, 80% frame) | — | **`1.99 s`** fresh-process (2×2 atlas: `445 ms`) | Native GPU pass |
+| **60-frame 90° F1 showroom sweep** (`800×450`, AA PBR, 1.73M tris) | — | **`1.04–2.16 s` total** (~`17–36 ms`/frame in one `look run`) | Native GPU pass |
 | **`core_xy.step` STEP → PNG** (5,623 faces, 512×512) | `6,442 ms` (F3D/OCCT) | **`2,005 ms`** (`look` native STEP) | **3.21× faster** |
 | **12-blade centrifugal impeller** (24 variable-radius root fillets) | Full radii: **FAILED**; scaled: `114.2 s` (`9.46 s` `MakeFillet`) | **`33.0 ms`** median fresh-process (full radii) | **~287×** vs. scaled `MakeFillet` |
 
 <p>
-  <img src="docs/images/f1-iso-showroom.png" width="460" alt="Formula 1 concept car — 1600x900 brightly lit showroom isometric render at 80% frame occupancy">
+  <img src="docs/images/f1-iso-showroom.png" width="460" alt="Formula 1 concept car — 1600x900 dark-room showroom spotlight render at 80% frame occupancy">
   <img src="docs/images/centrifugal-impeller-pbr-atlas.png" width="300" alt="12-blade centrifugal compressor impeller with 24 variable-radius root fillets built by truck123d in 33 ms and rendered by look">
 </p>
 
-*Left: `1600×900` showroom isometric render of all 815 F1 parts (`1.99 s` in `look --material-mode source --antialias`). Right: 12-blade centrifugal impeller with 24 variable-radius root fillets (`33.0 ms` in `truck123d`, 2×2 PBR atlas).*
+*Left: `1600×900` dark-room showroom render of the complete F1 car (`look --material-mode source --antialias`). Right: 12-blade centrifugal impeller with 24 variable-radius root fillets (`33.0 ms` in `truck123d`, 2×2 PBR atlas).*
 
 <img src="docs/images/damaged-helmet-look-vs-f3d.png" width="640" alt="Khronos Damaged Helmet rendered side by side by look and F3D 3.5">
 
