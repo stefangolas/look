@@ -6937,9 +6937,76 @@ def scale(objects, by, **kwargs):
     if any(not math.isfinite(f) or f <= 0.0 for f in factors):
         refuse("a zero, negative or non-finite factor")
     part = objects
+    uniform = factors[0] == factors[1] == factors[2]
+    if uniform and type(part) is Compound:
+        out = Compound(children=[scale(c, factors[0]) for c in part.children])
+        out.label = getattr(part, "label", "")
+        out.color = getattr(part, "color", None)
+        return out
+    if uniform and isinstance(part, (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult)):
+        s = factors[0]
+        def _scale_pl(pl):
+            if not isinstance(pl, dict):
+                return pl
+            out_pl = dict(pl)
+            for k in ("x", "y", "z"):
+                if k in out_pl:
+                    out_pl[k] = float(out_pl[k]) * s
+            return out_pl
+        def _scale_node(node):
+            if not isinstance(node, dict):
+                return node
+            if "part" in node:
+                p = dict(node["part"])
+                for k in ("x", "y", "z"):
+                    if k in p:
+                        p[k] = float(p[k]) * s
+                old_sc = p.get("scale") or [1.0, 1.0, 1.0]
+                p["scale"] = [float(old_sc[0]) * s, float(old_sc[1]) * s, float(old_sc[2]) * s]
+                return {"part": p}
+            if "boolean" in node:
+                b = dict(node["boolean"])
+                b["a"] = _scale_node(b["a"])
+                b["b"] = _scale_node(b["b"])
+                res = {"boolean": b}
+                if "placement" in node:
+                    res["placement"] = _scale_pl(node["placement"])
+                return res
+            if "blend_rewrite" in node:
+                br = dict(node["blend_rewrite"])
+                br["base"] = _scale_node(br["base"])
+                if "size" in br:
+                    br["size"] = float(br["size"]) * s
+                if "placement" in br:
+                    br["placement"] = _scale_pl(br["placement"])
+                return {"blend_rewrite": br}
+            if "shell_rewrite" in node:
+                sr = dict(node["shell_rewrite"])
+                sr["base"] = _scale_node(sr["base"])
+                if "thickness" in sr:
+                    sr["thickness"] = float(sr["thickness"]) * s
+                if "placement" in sr:
+                    sr["placement"] = _scale_pl(sr["placement"])
+                return {"shell_rewrite": sr}
+            if "group" in node:
+                g = dict(node["group"])
+                g["children"] = [_scale_node(c) for c in g.get("children", ())]
+                return {"group": g}
+            return node
+        scaled_node = _scale_node(part._node())
+        if type(part) is _BooleanResult:
+            out = _BooleanResult(scaled_node)
+            out.tool_count = part.tool_count
+            out._placement = scaled_node.get("placement")
+        elif type(part) is _BlendRewriteResult:
+            out = _BlendRewriteResult(scaled_node)
+        else:
+            out = _ShellRewriteResult(scaled_node)
+        out.label = getattr(part, "label", "")
+        out.color = getattr(part, "color", None)
+        return out
     if type(part) is not _Part:
         refuse("only a placed part")
-    uniform = factors[0] == factors[1] == factors[2]
     identity = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
     rotated = part._rot is not None and tuple(
         tuple(_point3(axis)) for axis in part._rot
@@ -10782,9 +10849,29 @@ def variable_fillet(
     return json.loads(_T123D.bd_variable_fillet(json.dumps(request, allow_nan=False)))
 
 
-def faceted_solid(vertices, faces):
-    """Realize a closed indexed boundary of outward-oriented planar faces."""
-    return _Part(dict(kind="polyhedron", vertices=vertices, faces=faces))
+def faceted_solid(vertices, faces, nets=None, face_nets=None):
+    """Realize a closed indexed boundary of outward-oriented faces, optionally
+    carrying exact rational B-spline surface carriers on curved faces."""
+    spec = dict(kind="polyhedron", vertices=vertices, faces=faces)
+    if nets:
+        spec["nets"] = nets
+    if face_nets:
+        spec["face_nets"] = face_nets
+    return _Part(spec)
+
+
+def brep_solid(vertices, faces, nets, face_nets):
+    """Realize a closed B-rep solid with explicit rational B-spline surface
+    carriers on curved faces."""
+    return faceted_solid(vertices, faces, nets=nets, face_nets=face_nets)
+
+
+def realize_accuracy(obj, surface_tol=0.01):
+    """Evaluate adaptive curved-surface tessellation and return the end-to-end
+    accuracy report (`fit`, `construction`, `tessellation`, `total_error`,
+    `within_budget`, `grade`)."""
+    tree = json.dumps(_kernel_node(obj._node()))
+    return json.loads(_T123D.bd_realize_accuracy(tree, float(surface_tol)))
 
 
 def morph_open(part, radius):
@@ -10806,6 +10893,8 @@ def draft(profile, height, angle=0.0, both=False):
 _TRUCK_NAMES.extend([
     "variable_fillet",
     "faceted_solid",
+    "brep_solid",
+    "realize_accuracy",
     "Mode",
     "BuildPart",
     "BuildSketch",
@@ -10887,7 +10976,7 @@ def install_cadgen_alias() -> None:
     facade.__dict__.update(vars(real))
     facade.variable_fillet = occ_fillet
 
-    def occ_faceted_solid(vertices, faces):
+    def occ_faceted_solid(vertices, faces, nets=None, face_nets=None):
         from OCP.BRep import BRep_Builder
         from OCP.BRepBuilderAPI import (
             BRepBuilderAPI_MakeShapeOnMesh,
@@ -10899,14 +10988,68 @@ def install_cadgen_alias() -> None:
         from OCP.TopoDS import TopoDS_Shell
         from OCP.gp import gp_Pnt
 
-        mesh = Poly_Triangulation(len(vertices), sum(len(f) - 2 for f in faces), False)
+        curved_uv = {b["face"]: b["loop_uv"] for b in (face_nets or ())}
+
+        def _ear_clip_2d(poly, loop_ids):
+            n = len(poly)
+            if n <= 3:
+                return [tuple(loop_ids)] if n == 3 else []
+            area = sum(
+                poly[i][0] * poly[(i + 1) % n][1] - poly[(i + 1) % n][0] * poly[i][1]
+                for i in range(n)
+            )
+            sign = 1.0 if area >= 0.0 else -1.0
+            rem = list(range(n))
+            tris = []
+            guard = n * n
+            while len(rem) > 3 and guard > 0:
+                guard -= 1
+                m = len(rem)
+                clipped = False
+                for k in range(m):
+                    ia, ib, ic = rem[(k - 1) % m], rem[k], rem[(k + 1) % m]
+                    a, b, c = poly[ia], poly[ib], poly[ic]
+                    cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+                    if cross * sign <= 1e-14:
+                        continue
+                    inside = False
+                    for j in rem:
+                        if j in (ia, ib, ic):
+                            continue
+                        p = poly[j]
+                        c1 = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) * sign
+                        c2 = ((c[0] - b[0]) * (p[1] - b[1]) - (c[1] - b[1]) * (p[0] - b[0])) * sign
+                        c3 = ((a[0] - c[0]) * (p[1] - c[1]) - (a[1] - c[1]) * (p[0] - c[0])) * sign
+                        if c1 >= -1e-12 and c2 >= -1e-12 and c3 >= -1e-12:
+                            inside = True
+                            break
+                    if not inside:
+                        tris.append((loop_ids[ia], loop_ids[ib], loop_ids[ic]))
+                        rem.pop(k)
+                        clipped = True
+                        break
+                if not clipped:
+                    break
+            if len(rem) == 3:
+                tris.append((loop_ids[rem[0]], loop_ids[rem[1]], loop_ids[rem[2]]))
+            else:
+                for k in range(1, len(rem) - 1):
+                    tris.append((loop_ids[rem[0]], loop_ids[rem[k]], loop_ids[rem[k + 1]]))
+            return tris
+
+        all_tris = []
+        for fi, face in enumerate(faces):
+            if fi in curved_uv:
+                all_tris.extend(_ear_clip_2d(curved_uv[fi], face))
+            else:
+                for b, c in zip(face[1:], face[2:]):
+                    all_tris.append((face[0], b, c))
+
+        mesh = Poly_Triangulation(len(vertices), len(all_tris), False)
         for i, point in enumerate(vertices, 1):
             mesh.SetNode(i, gp_Pnt(*point))
-        i = 0
-        for face in faces:
-            for b, c in zip(face[1:], face[2:]):
-                i += 1
-                mesh.SetTriangle(i, Poly_Triangle(face[0] + 1, b + 1, c + 1))
+        for i, (a, b, c) in enumerate(all_tris, 1):
+            mesh.SetTriangle(i, Poly_Triangle(a + 1, b + 1, c + 1))
         builder = BRepBuilderAPI_MakeShapeOnMesh(mesh)
         builder.Build()
         shell = TopoDS_Shell()
@@ -10919,6 +11062,7 @@ def install_cadgen_alias() -> None:
         return real.Solid(BRepBuilderAPI_MakeSolid(shell).Solid())
 
     facade.faceted_solid = occ_faceted_solid
+    facade.brep_solid = occ_faceted_solid
     facade.loft = occ_loft
     cadgen.build123d = facade
     cadgen.__path__ = []
@@ -11317,19 +11461,26 @@ def _truck_export_stl(obj, stl_path: str, deflection=None) -> None:
     _T123D.bd_stl(json.dumps(_kernel_node(obj._node())), str(stl_path), deflection)
 
 
-def _truck_export_glb(obj, glb_path: str, deflection=None) -> None:
-    """Export a colored GLB using the native review settings or --deflection."""
+def _truck_export_glb(obj, glb_path: str, deflection=None, surface_tol=None) -> dict | None:
+    """Export a colored GLB using the native review settings, --deflection, or
+    an end-to-end surface_tol budget."""
     tree = json.dumps(_kernel_node(obj._node()))
     if _REALIZE:
-        options = {} if deflection is None else {"deflection": deflection}
+        options = {}
+        if deflection is not None:
+            options["deflection"] = deflection
+        if surface_tol is not None:
+            options["surface_tol"] = surface_tol
         try:
-            _T123D.bd_realize_glb(tree, str(glb_path), **options)
+            raw = _T123D.bd_realize_glb(tree, str(glb_path), **options)
+            return json.loads(raw) if raw else None
         except BaseException as exc:
             if type(exc).__name__ in ("Refused", "Unresolved"):
                 _augment_refusal(exc, verb="export_glb")
             raise
     else:
         _T123D.bd_glb(tree, str(glb_path), 0.4 if deflection is None else deflection)
+        return None
 
 
 def _error_record(exc, module=None, entry=None):

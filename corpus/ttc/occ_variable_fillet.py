@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 from OCP.Geom import (
+    Geom_BSplineSurface,
     Geom_BezierSurface,
     Geom_ConicalSurface,
     Geom_CylindricalSurface,
@@ -11,9 +12,30 @@ from OCP.Geom import (
     Geom_ToroidalSurface,
 )
 from OCP.TColgp import TColgp_Array2OfPnt
-from OCP.TColStd import TColStd_Array2OfReal
+from OCP.TColStd import (
+    TColStd_Array1OfInteger,
+    TColStd_Array1OfReal,
+    TColStd_Array2OfReal,
+)
 from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Vec
 from scipy.optimize import root
+
+
+def _knots_and_mults(knots):
+    uniq = []
+    mults = []
+    for k in knots:
+        if uniq and abs(k - uniq[-1]) <= 1e-14:
+            mults[-1] += 1
+        else:
+            uniq.append(float(k))
+            mults.append(1)
+    k_arr = TColStd_Array1OfReal(1, len(uniq))
+    m_arr = TColStd_Array1OfInteger(1, len(mults))
+    for idx, (kv, mv) in enumerate(zip(uniq, mults), start=1):
+        k_arr.SetValue(idx, kv)
+        m_arr.SetValue(idx, mv)
+    return k_arr, m_arr
 
 
 def _surface(spec):
@@ -28,6 +50,22 @@ def _surface(spec):
                 poles.SetValue(u + 1, v + 1, gp_Pnt(*grid[v][u]))
                 weights.SetValue(u + 1, v + 1, w[v][u])
         return Geom_BezierSurface(poles, weights), 1
+    if kind == "bspline":
+        grid = spec["grid"]
+        nv = len(grid)
+        nu = len(grid[0])
+        poles = TColgp_Array2OfPnt(1, nu, 1, nv)
+        w = spec.get("weights")
+        weights = TColStd_Array2OfReal(1, nu, 1, nv)
+        for v in range(nv):
+            for u in range(nu):
+                poles.SetValue(u + 1, v + 1, gp_Pnt(*grid[v][u]))
+                weights.SetValue(u + 1, v + 1, 1.0 if w is None else w[v][u])
+        uk, um = _knots_and_mults(spec["knots_u"])
+        vk, vm = _knots_and_mults(spec["knots_v"])
+        return Geom_BSplineSurface(
+            poles, weights, uk, vk, um, vm, spec["degree_u"], spec["degree_v"]
+        ), 1
     origin = spec.get("origin", spec.get("center", spec.get("apex")))
     frame = gp_Ax3(
         gp_Pnt(*origin),

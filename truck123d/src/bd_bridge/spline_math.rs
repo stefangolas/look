@@ -198,7 +198,9 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             lead,
             turn,
         } => screw_sweep_volume(section, *origin, *axis, *lead, *turn),
-        SolidSpec::Polyhedron { vertices, faces } => polyhedron_volume(vertices, faces),
+        SolidSpec::Polyhedron {
+            vertices, faces, ..
+        } => polyhedron_volume(vertices, faces),
         SolidSpec::Tube {
             radius,
             x_dir,
@@ -5410,13 +5412,38 @@ pub(crate) fn reflect_solid(solid: &SolidSpec, axis: &str) -> Result<SolidSpec, 
         // A reflected tube keeps its pieces but flips each arc's turn sense;
         // the test helper does not author it.
         SolidSpec::Tube { .. } => return Err(Refusal::Empty),
-        SolidSpec::Polyhedron { vertices, faces } => {
-            // A reflection reverses every loop.
+        SolidSpec::Polyhedron {
+            vertices,
+            faces,
+            nets,
+            face_nets,
+        } => {
+            // A reflection reverses every loop and reflects every net control point.
             SolidSpec::Polyhedron {
                 vertices: vertices.iter().map(|v| reflect_point3(*v, axis)).collect(),
                 faces: faces
                     .iter()
                     .map(|f| f.iter().rev().copied().collect())
+                    .collect(),
+                nets: nets
+                    .iter()
+                    .map(|n| crate::bd_bridge::BsplineNetSpec {
+                        degree_u: n.degree_u,
+                        degree_v: n.degree_v,
+                        knots_u: n.knots_u.clone(),
+                        knots_v: n.knots_v.clone(),
+                        points: n.points.iter().map(|p| reflect_point3(*p, axis)).collect(),
+                        weights: n.weights.clone(),
+                        fit_error: n.fit_error,
+                    })
+                    .collect(),
+                face_nets: face_nets
+                    .iter()
+                    .map(|b| crate::bd_bridge::FaceNetBinding {
+                        face: b.face,
+                        net: b.net,
+                        loop_uv: b.loop_uv.iter().rev().copied().collect(),
+                    })
                     .collect(),
             }
         }

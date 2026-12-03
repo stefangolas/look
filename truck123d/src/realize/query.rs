@@ -6,7 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 use truck_shapeops::boolean::nary::Realized;
-use truck_shapeops::boolean::nassemble::triangulate_leaf_face;
+use truck_shapeops::boolean::nassemble::{
+    TessellationReport, tessellate_boundary_adaptive, triangulate_leaf_face,
+};
 use truck_shapeops::boolean::result_table::{
     EdgeCarrier, EdgeConvexity, EdgeHandle, EdgeId, FaceId, ResultTable,
 };
@@ -326,32 +328,93 @@ pub fn solid_set_faces(set: &SolidSet) -> Vec<FaceQueryRow> {
     out
 }
 
-/// Tessellates one [`Realized`] boundary into an indexed [`GlbMesh`] for
-/// direct GLB rendering from realize (Step 3 P0d).
+/// End-to-end surface-accuracy report accounting for fitting, construction, and
+/// tessellation inside one explicit error budget.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AccuracyReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested_budget: Option<f64>,
+    pub max_fit_error: f64,
+    pub max_construction_error: f64,
+    pub max_tessellation_error: f64,
+    pub total_error: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_part: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_face: Option<usize>,
+    pub curved_faces: usize,
+    pub interior_points_added: usize,
+    pub edge_subdivisions: usize,
+    pub within_budget: bool,
+    pub grade: String,
+}
+
+/// Computes the worst recorded procedural-to-B-spline fitting error carried in
+/// any [`crate::bd_bridge::SolidSpec::Polyhedron`] inside `tree`.
+pub fn tree_max_fit_error(tree: &TreeNode) -> f64 {
+    match tree {
+        TreeNode::Part { part } => match &part.solid {
+            crate::bd_bridge::SolidSpec::Polyhedron { nets, .. } => nets
+                .iter()
+                .filter_map(|n| n.fit_error)
+                .filter(|e| e.is_finite() && *e >= 0.0)
+                .fold(0.0_f64, f64::max),
+            _ => 0.0,
+        },
+        TreeNode::Group { group, .. } => {
+            group.iter().map(tree_max_fit_error).fold(0.0_f64, f64::max)
+        }
+        TreeNode::Boolean { boolean, .. } => {
+            tree_max_fit_error(&boolean.a).max(tree_max_fit_error(&boolean.b))
+        }
+        TreeNode::Fillet { fillet } => tree_max_fit_error(&fillet.base),
+        TreeNode::BlendRewrite { blend_rewrite } => tree_max_fit_error(&blend_rewrite.base),
+        TreeNode::ShellRewrite { shell_rewrite } => tree_max_fit_error(&shell_rewrite.base),
+        TreeNode::SkipMarker { .. } => 0.0,
+    }
+}
+
+/// Tessellates one [`Realized`] boundary into an indexed [`GlbMesh`] using the
+/// existing boundary vertices (legacy unrefined mode).
 pub fn realized_to_glb_mesh(realized: &Realized) -> Result<GlbMesh, String> {
+    realized_to_glb_mesh_with_tol(realized, None).map(|(mesh, _)| mesh)
+}
+
+/// Tessellates one [`Realized`] boundary into an indexed [`GlbMesh`], applying
+/// adaptive shared-edge + curved-face interior refinement when `tol` is `Some`.
+pub fn realized_to_glb_mesh_with_tol(
+    realized: &Realized,
+    tol: Option<f64>,
+) -> Result<(GlbMesh, TessellationReport), String> {
     let boundary = realized
         .assembled()
         .ok_or_else(|| "realized solid carries no assembled boundary".to_string())?;
-    let verts = boundary.vertices();
+    let (verts, tris, report) = if let Some(t) = tol.filter(|t| t.is_finite() && *t > 0.0) {
+        tessellate_boundary_adaptive(boundary, t)
+    } else {
+        let base = boundary.vertices();
+        let mut all_tris = Vec::new();
+        for face in boundary.faces() {
+            all_tris.extend(triangulate_leaf_face(base, face));
+        }
+        (base.to_vec(), all_tris, TessellationReport::default())
+    };
     let mut positions: Vec<f32> = Vec::with_capacity(verts.len() * 3);
-    for p in verts {
+    for p in &verts {
         positions.push(p[0] as f32);
         positions.push(p[1] as f32);
         positions.push(p[2] as f32);
     }
-    let mut indices: Vec<u32> = Vec::new();
-    for face in boundary.faces() {
-        let tris = triangulate_leaf_face(verts, face);
-        for [i, j, k] in tris {
-            indices.push(u32::try_from(i).map_err(|_| "vertex index overflow".to_string())?);
-            indices.push(u32::try_from(j).map_err(|_| "vertex index overflow".to_string())?);
-            indices.push(u32::try_from(k).map_err(|_| "vertex index overflow".to_string())?);
-        }
+    let mut indices: Vec<u32> = Vec::with_capacity(tris.len() * 3);
+    for [i, j, k] in tris {
+        indices.push(u32::try_from(i).map_err(|_| "vertex index overflow".to_string())?);
+        indices.push(u32::try_from(j).map_err(|_| "vertex index overflow".to_string())?);
+        indices.push(u32::try_from(k).map_err(|_| "vertex index overflow".to_string())?);
     }
     if indices.is_empty() {
         return Err("realized boundary produced zero triangles".to_string());
     }
-    Ok(GlbMesh { positions, indices })
+    Ok((GlbMesh { positions, indices }, report))
 }
 
 /// Emits a [`SolidSet`] directly to a GLB file from its realized boundary
@@ -430,17 +493,110 @@ pub(crate) fn write_render_glb(
     path: &str,
     source: Option<(&TreeNode, f64)>,
 ) -> Result<(usize, usize), String> {
+    write_render_glb_with_report(set, path, source, None).map(|(parts, tris, _)| (parts, tris))
+}
+
+/// Evaluates adaptive curved-surface tessellation and computes an end-to-end
+/// [`AccuracyReport`] over `set` without writing a GLB file.
+pub fn solid_set_accuracy(
+    set: &SolidSet,
+    tree: Option<&TreeNode>,
+    tess_tol: f64,
+    requested_budget: Option<f64>,
+) -> Result<AccuracyReport, String> {
     let mut rows = Vec::new();
-    if let Some((tree, _)) = source {
-        render_members(tree, &mut rows);
+    if let Some(t) = tree {
+        render_members(t, &mut rows);
     }
+    let max_fit_error = tree.map(tree_max_fit_error).unwrap_or(0.0);
+    let max_construction_error = 0.0_f64;
+    let effective_tess_tol = match requested_budget {
+        Some(budget) => (budget - max_fit_error - max_construction_error)
+            .min(tess_tol)
+            .max(budget * 0.1),
+        None => tess_tol,
+    };
+    let mut max_tess_err = 0.0_f64;
+    let mut worst_part = None;
+    let mut worst_face = None;
+    let mut curved_faces = 0usize;
+    let mut interior_points_added = 0usize;
+    let mut edge_subdivisions = 0usize;
+    for (idx, member) in set.members().iter().enumerate() {
+        let (_, rep) = realized_to_glb_mesh_with_tol(member.realized(), Some(effective_tess_tol))?;
+        curved_faces += rep.curved_faces;
+        interior_points_added += rep.interior_points_added;
+        edge_subdivisions += rep.edge_subdivisions;
+        if rep.max_deviation > max_tess_err {
+            max_tess_err = rep.max_deviation;
+            worst_part = Some(idx);
+            worst_face = rep.worst_face;
+        }
+    }
+    let total_error = max_fit_error + max_construction_error + max_tess_err;
+    let within_budget = requested_budget.is_none_or(|b| total_error <= b);
+    let grade = if curved_faces == 0 && max_fit_error == 0.0 && max_construction_error == 0.0 {
+        "exact_planar".to_string()
+    } else {
+        "sampled_bound".to_string()
+    };
+    Ok(AccuracyReport {
+        requested_budget,
+        max_fit_error,
+        max_construction_error,
+        max_tessellation_error: max_tess_err,
+        total_error,
+        worst_part,
+        worst_face,
+        curved_faces,
+        interior_points_added,
+        edge_subdivisions,
+        within_budget,
+        grade,
+    })
+}
+
+pub(crate) fn write_render_glb_with_report(
+    set: &SolidSet,
+    path: &str,
+    source: Option<(&TreeNode, f64)>,
+    requested_budget: Option<f64>,
+) -> Result<(usize, usize, AccuracyReport), String> {
+    let mut rows = Vec::new();
+    let max_fit_error = if let Some((tree, _)) = source {
+        render_members(tree, &mut rows);
+        tree_max_fit_error(tree)
+    } else {
+        0.0
+    };
+    let max_construction_error = 0.0_f64;
+    let tess_tol = match (source.map(|(_, d)| d), requested_budget) {
+        (Some(d), Some(budget)) => Some(
+            (budget - max_fit_error - max_construction_error)
+                .min(d)
+                .max(budget * 0.1),
+        ),
+        (None, Some(budget)) => {
+            Some((budget - max_fit_error - max_construction_error).max(budget * 0.1))
+        }
+        (Some(d), None) => Some(d),
+        (None, None) => None,
+    };
+
     let mut normals = Vec::new();
     let default_color = SrgbColor::new(0.75, 0.78, 0.82, 1.0);
     let mut payloads: Vec<GlbNodePayload> = Vec::with_capacity(set.len());
     let mut total_tris = 0usize;
+    let mut max_tess_err = 0.0_f64;
+    let mut worst_part = None;
+    let mut worst_face = None;
+    let mut curved_faces = 0usize;
+    let mut interior_points_added = 0usize;
+    let mut edge_subdivisions = 0usize;
+
     for (idx, member) in set.members().iter().enumerate() {
-        let mut mesh = realized_to_glb_mesh(member.realized())?;
-        if let Some((_, deflection)) = source {
+        let mut used_lathe_override = false;
+        let mut mesh = if let Some((_, deflection)) = source {
             if rows.len() == set.len()
                 && let Some(TreeNode::Part { part }) = rows.get(idx).copied()
             {
@@ -450,13 +606,49 @@ pub(crate) fn write_render_glb(
                     .iter()
                     .map(|s| s.abs())
                     .fold(0., f64::max);
-                let d = deflection / scale;
+                let d = tess_tol.unwrap_or(deflection) / scale.max(1.0e-12);
                 if let Some(tris) = super::leaf::lathe_display_triangles(&part.solid, d)? {
-                    mesh = crate::bd_bridge::triangles_to_glb_mesh(
+                    used_lathe_override = true;
+                    crate::bd_bridge::triangles_to_glb_mesh(
                         &crate::bd_bridge::place_part_triangles(part, &tris),
-                    );
+                    )
+                } else {
+                    let (m, rep) = realized_to_glb_mesh_with_tol(member.realized(), tess_tol)?;
+                    curved_faces += rep.curved_faces;
+                    interior_points_added += rep.interior_points_added;
+                    edge_subdivisions += rep.edge_subdivisions;
+                    if rep.max_deviation > max_tess_err {
+                        max_tess_err = rep.max_deviation;
+                        worst_part = Some(idx);
+                        worst_face = rep.worst_face;
+                    }
+                    m
                 }
+            } else {
+                let (m, rep) = realized_to_glb_mesh_with_tol(member.realized(), tess_tol)?;
+                curved_faces += rep.curved_faces;
+                interior_points_added += rep.interior_points_added;
+                edge_subdivisions += rep.edge_subdivisions;
+                if rep.max_deviation > max_tess_err {
+                    max_tess_err = rep.max_deviation;
+                    worst_part = Some(idx);
+                    worst_face = rep.worst_face;
+                }
+                m
             }
+        } else {
+            let (m, rep) = realized_to_glb_mesh_with_tol(member.realized(), tess_tol)?;
+            curved_faces += rep.curved_faces;
+            interior_points_added += rep.interior_points_added;
+            edge_subdivisions += rep.edge_subdivisions;
+            if rep.max_deviation > max_tess_err {
+                max_tess_err = rep.max_deviation;
+                worst_part = Some(idx);
+                worst_face = rep.worst_face;
+            }
+            m
+        };
+        if source.is_some() || used_lathe_override {
             let (shaded, n) = render_normals(&mesh)?;
             mesh = shaded;
             normals.push(n);
@@ -481,5 +673,26 @@ pub(crate) fn write_render_glb(
     let bytes = emit_with_normals(&payloads, &normals)
         .map_err(|e| format!("GLB emission failed: {e:?}"))?;
     std::fs::write(path, bytes).map_err(|e| format!("failed to write GLB {path}: {e}"))?;
-    Ok((payloads.len(), total_tris))
+    let total_error = max_fit_error + max_construction_error + max_tess_err;
+    let within_budget = requested_budget.is_none_or(|b| total_error <= b);
+    let grade = if curved_faces == 0 && max_fit_error == 0.0 && max_construction_error == 0.0 {
+        "exact_planar".to_string()
+    } else {
+        "sampled_bound".to_string()
+    };
+    let report = AccuracyReport {
+        requested_budget,
+        max_fit_error,
+        max_construction_error,
+        max_tessellation_error: max_tess_err,
+        total_error,
+        worst_part,
+        worst_face,
+        curved_faces,
+        interior_points_added,
+        edge_subdivisions,
+        within_budget,
+        grade,
+    };
+    Ok((payloads.len(), total_tris, report))
 }

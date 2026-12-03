@@ -645,13 +645,7 @@ fn station_arc(st: &Station, r: f64) -> Option<[[f64; 4]; 3]> {
 
 /// Rational quadratic parameter of the arc point at angle `phi` of `theta`.
 fn arc_param(phi: f64, theta: f64) -> f64 {
-    let a = (0.5 * phi).tan();
-    let b = (0.5 * (theta - phi)).tan();
-    if a + b > 0.0 {
-        (a / (a + b)).clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
+    super::blend_rewrite::rational_quad_arc_param(phi, theta)
 }
 
 /// Cox-de Boor basis of all `count` functions of degree `p` at `t`.

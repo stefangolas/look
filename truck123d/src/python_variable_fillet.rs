@@ -47,6 +47,14 @@ enum Support {
         grid: [[P3; 4]; 4],
         weights: Option<[[f64; 4]; 4]>,
     },
+    Bspline {
+        degree_u: usize,
+        degree_v: usize,
+        knots_u: Vec<f64>,
+        knots_v: Vec<f64>,
+        grid: Vec<Vec<P3>>,
+        weights: Option<Vec<Vec<f64>>>,
+    },
 }
 
 impl Support {
@@ -126,6 +134,41 @@ impl Support {
                     vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
                 )
                 .ok_or_else(|| "invalid bicubic support".to_owned())?;
+                return Ok(dag.add_rational(Arc::new(net)));
+            }
+            Self::Bspline {
+                degree_u,
+                degree_v,
+                knots_u,
+                knots_v,
+                grid,
+                weights,
+            } => {
+                let nv = grid.len();
+                let nu = grid.first().map_or(0, Vec::len);
+                if nv == 0 || nu == 0 || grid.iter().any(|row| row.len() != nu) {
+                    return Err("bspline support requires a non-empty rectangular grid".to_owned());
+                }
+                let points: Vec<P3> = grid.into_iter().flatten().collect();
+                let flat_weights: Vec<f64> = match weights {
+                    Some(w) => {
+                        if w.len() != nv || w.iter().any(|row| row.len() != nu) {
+                            return Err("bspline weights must match grid shape".to_owned());
+                        }
+                        w.into_iter().flatten().collect()
+                    }
+                    None => vec![1.0; nu * nv],
+                };
+                let net = RationalNet::from_parts(
+                    degree_u,
+                    degree_v,
+                    knots_u,
+                    knots_v,
+                    points,
+                    flat_weights,
+                    vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+                )
+                .ok_or_else(|| "invalid bspline support".to_owned())?;
                 return Ok(dag.add_rational(Arc::new(net)));
             }
         };

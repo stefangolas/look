@@ -184,20 +184,56 @@ impl Policy {
 
     #[doc = "D4/D5/D7 as taken 2026-10-09; D7 is PROVISIONAL (FloatDecided permitted, owner revisits at I2) - see build spec s3"]
     pub fn default_construction() -> Self {
-        Self {
-            tau_in: 0.1,
-            tau_rep: 0.1,
-            tau_col: 0.1,
-            required: PerProperty {
-                p1: Requirement::Required,
-                p2: Requirement::Required,
-                p3: Requirement::Required,
-                p4: Requirement::Reported,
-                p5: Requirement::Required,
-            },
-            required_p2_grade: P2GradeRequirement::SnappedAllowed,
+        SCOPED_POLICY.with(|cell| {
+            cell.borrow().clone().unwrap_or(Self {
+                tau_in: 0.1,
+                tau_rep: 0.1,
+                tau_col: 0.1,
+                required: PerProperty {
+                    p1: Requirement::Required,
+                    p2: Requirement::Required,
+                    p3: Requirement::Required,
+                    p4: Requirement::Reported,
+                    p5: Requirement::Required,
+                },
+                required_p2_grade: P2GradeRequirement::SnappedAllowed,
+            })
+        })
+    }
+
+    /// Returns a construction policy whose input, representation, and collapse
+    /// budgets are capped at `budget` (must be finite and positive).
+    pub fn with_budget(budget: f64) -> Result<Self, PolicyBudgetInvalid> {
+        validate_budget("tau_in", budget)?;
+        let base = Self::default_construction();
+        Ok(Self {
+            tau_in: base.tau_in.min(budget),
+            tau_rep: base.tau_rep.min(budget),
+            tau_col: base.tau_col.min(budget),
+            ..base
+        })
+    }
+}
+
+thread_local! {
+    static SCOPED_POLICY: std::cell::RefCell<Option<Policy>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with `policy` installed as the thread-local construction policy
+/// returned by [`Policy::default_construction`], restoring the previous policy
+/// on return (or panic).
+pub fn with_construction_policy<R>(policy: Policy, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<Policy>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SCOPED_POLICY.with(|cell| {
+                *cell.borrow_mut() = self.0.take();
+            });
         }
     }
+    let prev = SCOPED_POLICY.with(|cell| cell.borrow_mut().replace(policy));
+    let _guard = Guard(prev);
+    f()
 }
 
 fn validate_budget(field: &'static str, value: f64) -> Result<(), PolicyBudgetInvalid> {

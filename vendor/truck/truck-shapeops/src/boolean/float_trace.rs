@@ -3087,7 +3087,18 @@ pub fn trace_operands(
             crate::boolean::witness::event("trace", "edge_geometry_incidence_missing"); // @witness(trace.edge_geometry_incidence_missing)
             continue;
         };
-        let Some(&canonical_face) = faces.iter().min() else {
+        let Some(&canonical_face) = faces
+            .iter()
+            .filter(|&&face| {
+                leaves
+                    .get(leaf)
+                    .and_then(|l| l.boundary().faces().get(face as usize))
+                    .and_then(|f| f.net())
+                    .is_some_and(|net| !super::incidence::is_chord_net(net))
+            })
+            .min()
+            .or_else(|| faces.iter().min())
+        else {
             crate::boolean::witness::event("trace", "edge_geometry_no_face"); // @witness(trace.edge_geometry_no_face)
             continue;
         };

@@ -644,40 +644,101 @@ pub fn bd_compute_rmf(py: Python<'_>, request_json: &str) -> PyResult<String> {
     }
 }
 
-/// Step 3 P0d: direct GLB emission from the realized boundary.
+/// Step 3 P0d: direct GLB emission from the realized boundary, with optional
+/// adaptive curved-face deflection and end-to-end `surface_tol` error budget.
 #[cfg(not(test))]
-#[pyfunction(signature=(tree_json, path, deflection=Some(0.02)), text_signature="(tree_json, path, deflection=0.02)")]
+#[pyfunction(signature=(tree_json, path, deflection=Some(0.02), surface_tol=None), text_signature="(tree_json, path, deflection=0.02, surface_tol=None)")]
 pub fn bd_realize_glb(
     py: Python<'_>,
     tree_json: &str,
     path: &str,
     deflection: Option<f64>,
+    surface_tol: Option<f64>,
 ) -> PyResult<String> {
     if deflection.is_some_and(|d| !d.is_finite() || d <= 0.) {
         return Err(PyValueError::new_err(
             "GLB deflection must be finite and positive",
         ));
     }
+    if surface_tol.is_some_and(|t| !t.is_finite() || t <= 0.) {
+        return Err(PyValueError::new_err(
+            "surface_tol must be finite and positive",
+        ));
+    }
     let tree = parse_tree(tree_json)?;
     let owned_path = path.to_string();
-    let key = tree_json.to_string();
+    let key = match surface_tol {
+        Some(tol) => format!("{tree_json}#tol={tol:.12e}"),
+        None => tree_json.to_string(),
+    };
     let outcome = gil::with_kernel_gil_released(py, move || {
         on_tree_stack(move || {
-            let set = crate::realize::query::realize_tree_cached(&key, &tree)?;
-            Ok::<_, truck_epistemics::realize::Refusal>(crate::realize::query::write_render_glb(
-                &set,
-                &owned_path,
-                deflection.map(|d| (&tree, d)),
-            ))
+            let run = || {
+                let set = crate::realize::query::realize_tree_cached(&key, &tree)?;
+                Ok::<_, truck_epistemics::realize::Refusal>(
+                    crate::realize::query::write_render_glb_with_report(
+                        &set,
+                        &owned_path,
+                        deflection.map(|d| (&tree, d)),
+                        surface_tol,
+                    ),
+                )
+            };
+            if let Some(tol) = surface_tol {
+                let policy = truck_epistemics::Policy::with_budget(tol)
+                    .unwrap_or_else(|_| truck_epistemics::Policy::default_construction());
+                truck_epistemics::with_construction_policy(policy, run)
+            } else {
+                run()
+            }
         })
     });
     match outcome {
-        Ok(Ok((parts, triangles))) => serde_json::to_string(&serde_json::json!({
+        Ok(Ok((parts, triangles, accuracy))) => serde_json::to_string(&serde_json::json!({
             "ok": true,
             "parts": parts,
             "triangles": triangles,
+            "accuracy": accuracy,
         }))
         .map_err(|e| PyRuntimeError::new_err(format!("glb serialization failed: {e}"))),
+        Ok(Err(msg)) => Err(PyRuntimeError::new_err(msg)),
+        Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
+    }
+}
+
+/// Evaluates adaptive curved-surface tessellation and returns an end-to-end
+/// surface-accuracy report (`fit`, `construction`, `tessellation`, `grade`)
+/// without writing a GLB file.
+#[cfg(not(test))]
+#[pyfunction(signature=(tree_json, surface_tol=0.01), text_signature="(tree_json, surface_tol=0.01)")]
+pub fn bd_realize_accuracy(py: Python<'_>, tree_json: &str, surface_tol: f64) -> PyResult<String> {
+    if !(surface_tol.is_finite() && surface_tol > 0.0) {
+        return Err(PyValueError::new_err(
+            "surface_tol must be finite and positive",
+        ));
+    }
+    let tree = parse_tree(tree_json)?;
+    let key = format!("{tree_json}#tol={surface_tol:.12e}");
+    let outcome = gil::with_kernel_gil_released(py, move || {
+        on_tree_stack(move || {
+            let policy = truck_epistemics::Policy::with_budget(surface_tol)
+                .unwrap_or_else(|_| truck_epistemics::Policy::default_construction());
+            truck_epistemics::with_construction_policy(policy, || {
+                let set = crate::realize::query::realize_tree_cached(&key, &tree)?;
+                Ok::<_, truck_epistemics::realize::Refusal>(
+                    crate::realize::query::solid_set_accuracy(
+                        &set,
+                        Some(&tree),
+                        surface_tol,
+                        Some(surface_tol),
+                    ),
+                )
+            })
+        })
+    });
+    match outcome {
+        Ok(Ok(report)) => serde_json::to_string(&report)
+            .map_err(|e| PyRuntimeError::new_err(format!("accuracy serialization failed: {e}"))),
         Ok(Err(msg)) => Err(PyRuntimeError::new_err(msg)),
         Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
     }

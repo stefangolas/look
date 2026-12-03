@@ -23,10 +23,6 @@ use super::{
     revolve_profile,
 };
 
-/// The number of samples used for an analytic curved meridian (sphere) or a
-/// torus minor ring.
-const ARC_SAMPLES: usize = 12;
-
 /// The authored far distance used for the "outside" probe of a family.
 const FAR: f64 = 1.0e3;
 
@@ -446,13 +442,7 @@ fn torus(major: f64, minor: f64) -> Result<LeafBuilt, Cause> {
             "torus needs 0 < minor < major",
         ));
     }
-    let mut profile: Vec<(f64, f64)> = Vec::with_capacity(ARC_SAMPLES + 1);
-    for i in 0..ARC_SAMPLES {
-        let t = 2.0 * PI * (i as f64) / (ARC_SAMPLES as f64);
-        profile.push((major + minor * t.cos(), minor * t.sin()));
-    }
-    let geoms = vec![EdgeGeom::Conic; profile.len()];
-    let k = revolve_profile(&profile, &geoms, 360.0, 0.0, RING_SEGMENTS);
+    let k = build_exact_torus(major, minor)?;
     let vol = 2.0 * PI * PI * major * minor * minor;
     Ok(LeafBuilt {
         k,
@@ -460,6 +450,126 @@ fn torus(major: f64, minor: f64) -> Result<LeafBuilt, Cause> {
         volume: [vol * 0.9, vol * 1.1],
         probes: vec![[major, 0.0, 0.0], [0.0, 0.0, 0.0]],
     })
+}
+
+/// Builds an exact 4x4 (16-patch) degree-(2,2) rational quadratic torus.
+///
+/// Each patch covers one 90-degree major quarter x one 90-degree minor quarter
+/// with exact middle weights `sqrt(2)/2` in both `u` and `v`, so every point on
+/// every patch satisfies `(sqrt(x^2 + y^2) - major)^2 + z^2 == minor^2` to
+/// machine precision. Adjacent patches share bit-identical boundary vertices.
+fn build_exact_torus(major: f64, minor: f64) -> Result<AuthoredK, Cause> {
+    const SUBDIV: usize = 8;
+    const W_QUARTER: f64 = std::f64::consts::FRAC_1_SQRT_2;
+    let inv_w = std::f64::consts::SQRT_2;
+
+    let mut k = AuthoredK::default();
+    let mut interned: BTreeMap<[i64; 3], usize> = BTreeMap::new();
+    let scale = (major + minor).max(1.0);
+    let quant = 1.0e-11 * scale;
+    let quantize = |p: P3| -> [i64; 3] {
+        [
+            (p[0] / quant).round() as i64,
+            (p[1] / quant).round() as i64,
+            (p[2] / quant).round() as i64,
+        ]
+    };
+
+    let stops: Vec<f64> = (0..=SUBDIV)
+        .map(|s| {
+            let alpha = std::f64::consts::FRAC_PI_2 * (s as f64) / (SUBDIV as f64);
+            let a = (0.5 * alpha).sin();
+            let b = (0.5 * (std::f64::consts::FRAC_PI_2 - alpha)).sin();
+            a / (a + b)
+        })
+        .collect();
+    let mut loop_uv = Vec::with_capacity(4 * SUBDIV);
+    for &u in &stops[..SUBDIV] {
+        loop_uv.push([u, 0.0]);
+    }
+    for &v in &stops[..SUBDIV] {
+        loop_uv.push([1.0, v]);
+    }
+    for s in 0..SUBDIV {
+        loop_uv.push([stops[SUBDIV - s], 1.0]);
+    }
+    for s in 0..SUBDIV {
+        loop_uv.push([0.0, stops[SUBDIV - s]]);
+    }
+    let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let geoms = vec![EdgeGeom::Conic; loop_uv.len()];
+    let wus = [1.0, W_QUARTER, 1.0];
+    let wvs = [1.0, W_QUARTER, 1.0];
+
+    for q_maj in 0..4usize {
+        let th0 = std::f64::consts::FRAC_PI_2 * (q_maj as f64);
+        let th1 = th0 + std::f64::consts::FRAC_PI_2;
+        let th_m = 0.5 * (th0 + th1);
+        let e_maj = [
+            [th0.cos(), th0.sin()],
+            [th_m.cos() * inv_w, th_m.sin() * inv_w],
+            [th1.cos(), th1.sin()],
+        ];
+        for q_min in 0..4usize {
+            let ph0 = std::f64::consts::FRAC_PI_2 * (q_min as f64);
+            let ph1 = ph0 + std::f64::consts::FRAC_PI_2;
+            let ph_m = 0.5 * (ph0 + ph1);
+            let prof = [
+                (major + minor * ph0.cos(), minor * ph0.sin()),
+                (
+                    major + minor * ph_m.cos() * inv_w,
+                    minor * ph_m.sin() * inv_w,
+                ),
+                (major + minor * ph1.cos(), minor * ph1.sin()),
+            ];
+            let mut points = Vec::with_capacity(9);
+            let mut weights = Vec::with_capacity(9);
+            for j in 0..3 {
+                let (r_j, z_j) = prof[j];
+                for i in 0..3 {
+                    points.push([r_j * e_maj[i][0], r_j * e_maj[i][1], z_j]);
+                    weights.push(wus[i] * wvs[j]);
+                }
+            }
+            let net = RationalNet::from_parts(
+                2,
+                2,
+                knots.clone(),
+                knots.clone(),
+                points,
+                weights,
+                loop_uv.clone(),
+            )
+            .ok_or_else(|| {
+                refuse(
+                    RefusalKind::ProfileCollapse,
+                    "exact torus rational patch failed net construction",
+                )
+            })?;
+            let mut loop_vs = Vec::with_capacity(loop_uv.len());
+            for &uv in &loop_uv {
+                let pt = net.eval_uv(uv).ok_or_else(|| {
+                    refuse(
+                        RefusalKind::ProfileCollapse,
+                        "exact torus boundary evaluation failed",
+                    )
+                })?;
+                let key = quantize(pt);
+                let vid = match interned.get(&key) {
+                    Some(&id) => id,
+                    None => {
+                        let id = k.vertex(pt);
+                        interned.insert(key, id);
+                        id
+                    }
+                };
+                loop_vs.push(vid);
+            }
+            k.face_with_net(&loop_vs, &geoms, Some(net));
+        }
+    }
+    orient_outward(&mut k);
+    Ok(k)
 }
 
 /// Rotates an axis-z `K` (and its authored control nets) onto the recorded
@@ -570,7 +680,26 @@ mod tests {
             minor: 1.0,
         });
         assert_eq!(t.chi, 0);
+        assert_eq!(t.k.faces.len(), 16);
         assert!(t.k.validate().is_ok());
+        for (fi, net) in t.k.nets.iter().enumerate() {
+            let net = net
+                .as_ref()
+                .expect("every torus patch carries an exact RationalNet");
+            for ui in 0..=4 {
+                for vi in 0..=4 {
+                    let pt = net
+                        .eval_uv([ui as f64 / 4.0, vi as f64 / 4.0])
+                        .expect("torus patch evaluates");
+                    let rho = pt[0].hypot(pt[1]);
+                    let r_tube = (rho - 3.0).hypot(pt[2]);
+                    assert!(
+                        (r_tube - 1.0).abs() < 1.0e-12,
+                        "torus face {fi} at ({ui},{vi}) tube radius {r_tube} != 1.0"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

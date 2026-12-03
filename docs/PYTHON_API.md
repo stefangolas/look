@@ -101,7 +101,7 @@ Every unmapped attribute on the drop-in `bd` module raises a typed `truck123d.Re
 | `morph_close` | `morph_close(part, radius)` | **C5 declarative closing:** $(M \oplus B_r) \ominus B_r$ via `ShellRewriteMode::MorphClose` with full Boolean re-entry |
 | `split` | `split(objects=None, bisect_by=None, keep=Keep.TOP, mode=None)` | Half-space plane split (`Keep.TOP`, `Keep.BOTTOM`, `Keep.BOTH`) |
 | `mirror` | `mirror(shape, about=None, mode=None)` | Mirror across a `Plane` |
-| `scale` | `scale(objects, by)` | Uniform or per-axis scaling about world origin |
+| `scale` | `scale(objects, by)` | Uniform or per-axis scaling about world origin (uniform scale also distributes across Boolean, BlendRewrite, ShellRewrite, and Compound results) |
 
 ### 2.5 Frames, Placement, Builders, Joints & Selection
 
@@ -137,7 +137,8 @@ Defined in [`truck123d/src/lib.rs`](../truck123d/src/lib.rs) and [`truck123d/src
 | `bd_realize_facts` | `bd_realize_facts(tree_json: str) -> str` | Realizes (cached by tree JSON) and returns authoritative `ResultTable` volume, area, bbox, face/edge counts |
 | `bd_realize_edges` | `bd_realize_edges(tree_json: str) -> str` | Returns authoritative logical `EdgeHandle` manifest (`id`, endpoints, midpoint, length, curve `GeomType`, adjacent faces) |
 | `bd_realize_faces` | `bd_realize_faces(tree_json: str) -> str` | Returns authoritative logical `FaceId` manifest (`id`, centroid, normal, area, surface `GeomType`, bounding edges) |
-| `bd_realize_glb` | `bd_realize_glb(tree_json: str, path: str, deflection=0.02) -> str` | Realizes (cached) and writes an indexed binary `.glb` directly from the `ResultTable` (`{"ok": true, "parts": N, "triangles": M}`) |
+| `bd_realize_glb` | `bd_realize_glb(tree_json: str, path: str, deflection=0.02, surface_tol=None) -> str` | Realizes (cached) and writes an indexed binary `.glb` with adaptive shared-edge + curved-face interior tessellation (`{"ok": true, "parts": N, "triangles": M, "accuracy": {...}}`). Setting `surface_tol` applies an end-to-end error budget across fitting, construction `Policy`, and tessellation |
+| `bd_realize_accuracy` | `bd_realize_accuracy(tree_json: str, surface_tol=0.01) -> str` | Runs adaptive curved-surface tessellation under `surface_tol` and returns the end-to-end `AccuracyReport` (`requested_budget`, `max_fit_error`, `max_construction_error`, `max_tessellation_error`, `total_error`, `worst_part`, `worst_face`, `curved_faces`, `edge_subdivisions`, `interior_points_added`, `within_budget`, `grade`) |
 | `bd_offset2d` | `bd_offset2d(request_json: str) -> str` | M1/M6 exact 2D planar offset over `Line`, `Arc`, and `Spline2` contours (round Euclidean vs. miter/bevel joins) |
 | `bd_compute_rmf` | `bd_compute_rmf(request_json: str) -> str` | M4 Double-Reflection Rotation-Minimizing Frames along a 3D path |
 
@@ -150,7 +151,9 @@ as one JSON object in `truck123d.bd_variable_fillet(request_json)`.
 Supply two support dictionaries. Analytic supports use `kind` of `plane`,
 `cylinder`, `cone` or `torus` and a right-handed orthonormal frame. A bicubic
 support takes a 4 by 4 `grid[v][u]` of XYZ poles with optional positive
-`weights[v][u]`. The seed contains both UV pairs and an initial radius.
+`weights[v][u]`. A general multi-span B-spline support uses `kind="bspline"`
+with `degree_u`, `degree_v`, clamped `knots_u`, `knots_v`, `grid[v][u]`, and
+optional positive `weights[v][u]`. The seed contains both UV pairs and an initial radius.
 `fixed_idx` selects one of the four UV coordinates. The increasing stations
 are values of that coordinate, and the radius polynomial coefficients run
 from constant term upward. Signs select each side of the supports.
@@ -174,10 +177,17 @@ between consecutive stations. With rails alone, profiles are in world coordinate
 ### Compressor model and display tessellation
 
 The same `assembly.compressor_module()` entry builds through either corpus
-alias. `faceted_solid(vertices, faces)` takes a closed indexed boundary with
-outward-oriented planar convex faces. Each bladed row joins its solved and
-trimmed blade sides, sampled fillets, hub and rim into one such boundary.
-The reference creates shared OCCT edges and planar B-rep faces.
+alias. `faceted_solid(vertices, faces, nets=None, face_nets=None)` and
+`brep_solid(vertices, faces, nets, face_nets)` take a closed indexed boundary
+with outward-oriented faces and optional rational B-spline surface carriers
+(`RationalNet` + per-face `loop_uv` + recorded `fit_error`) on curved faces.
+Each compressor blade side carries an adaptively fitted multi-span cubic
+B-spline surface (fit error `<= 0.002 mm`) through construction; the general
+realized GLB path (`bd_realize_glb(..., surface_tol=0.01)` /
+`bd.realize_accuracy(obj, 0.01)`) subdivides shared curved topological edges
+once and adaptively refines curved face interiors with a metric-scaled 2D CDT
+so the combined fit + construction + tessellation bound meets the requested
+end-to-end budget without cracking seams.
 
 Run the following in a fresh Python process from the worktree with the staged
 extension on `PYTHONPATH`. For an OCCT run set `door.ENGINE = "occ"` before

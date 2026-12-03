@@ -3104,6 +3104,15 @@ impl EdgeLists {
                 };
                 let band = curve.band();
                 for &(id, point) in list {
+                    // Never allow a seed-named overlay support node to outrank an
+                    // immutable authored vertex (`0x76...`) on another leaf's face.
+                    let overlay_rank = if id >= super::nassemble::SHARED_ID_BASE
+                        && id < super::nassemble::SHARED_ARC_BASE
+                    {
+                        RANK_SEED
+                    } else {
+                        RANK_OVERLAY
+                    };
                     // An overlay node is a named point of its support side by construction,
                     // and of every OTHER edge it lies on by the certified predicate, so a
                     // trace arc ending at the node finds it listed on every edge there.
@@ -3136,7 +3145,7 @@ impl EdgeLists {
                             super::witness::event("incidence", "overlay_node_listed_on_other_edge"); // @witness(incidence.overlay_node_listed_on_other_edge)
                             raw.entry(other.key)
                                 .or_default()
-                                .push((RANK_OVERLAY, EdgePoint { t, id, point }));
+                                .push((overlay_rank, EdgePoint { t, id, point }));
                         }
                     }
                     let projection = curve.project(point);
@@ -3183,7 +3192,7 @@ impl EdgeLists {
                         .emit();
                     ev.insert((key, id), evidence);
                     raw.entry(key).or_default().push((
-                        RANK_OVERLAY,
+                        overlay_rank,
                         EdgePoint {
                             t: projection.t,
                             id,

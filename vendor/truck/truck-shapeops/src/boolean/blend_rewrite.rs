@@ -64,9 +64,41 @@ impl BlendKind {
     }
 }
 
-/// Number of chord segments used to represent a circular blend arc in the
-/// manifold boundary loop (matching the exact `RationalNet` `loop_uv`).
+/// Minimum number of chord segments used to represent a circular blend arc in
+/// the manifold boundary loop (matching the exact `RationalNet` `loop_uv`).
 const ARC_CHORDS: usize = 8;
+
+/// Exact rational quadratic parameter `u in [0, 1]` for angle `alpha in [0, span]`
+/// along a symmetric circular arc of sweep `span` with middle weight `cos(span / 2)`.
+///
+/// The homogeneous curve `(1-u)^2 e^{-i span/2} + 2 u(1-u) + u^2 e^{i span/2}`
+/// factors as `((1-u) e^{-i span/4} + u e^{i span/4})^2`, so by the Law of Sines
+/// `u / (1 - u) = sin(alpha / 2) / sin((span - alpha) / 2)`.
+pub(crate) fn rational_quad_arc_param(alpha: f64, span: f64) -> f64 {
+    let a = (0.5 * alpha).sin().max(0.0);
+    let b = (0.5 * (span - alpha)).sin().max(0.0);
+    if a + b > 0.0 {
+        (a / (a + b)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Adaptive chord count for a quarter-circle planar fillet arc of radius `radius`,
+/// keeping chord sagitta `<= 0.005` model units (`<< tau_in`) while staying compact.
+fn adaptive_arc_chords(radius: f64) -> usize {
+    const TARGET_SAGITTA: f64 = 0.005;
+    if !(radius.is_finite() && radius > TARGET_SAGITTA * 2.0) {
+        return ARC_CHORDS;
+    }
+    let cos_half = (1.0 - TARGET_SAGITTA / radius).clamp(-1.0, 1.0);
+    let half_step = cos_half.acos();
+    if !(half_step > 1.0e-9) {
+        return 32;
+    }
+    let needed = (std::f64::consts::FRAC_PI_4 / half_step).ceil() as usize;
+    needed.clamp(ARC_CHORDS, 32)
+}
 
 /// Applies an atomic analytic boundary rewrite to `table` along `handles`.
 ///
@@ -417,6 +449,8 @@ fn rewrite_planar_network(
     // Newly authored corner faces (degree-3 rolling-ball spherical patches or chamfer triangles).
     let mut extra_corner_faces: Vec<FacePatchSpec> = Vec::new();
 
+    let arc_chords = adaptive_arc_chords(kind.size());
+
     // 3. Solve every affected vertex jointly by its degree in the selected graph.
     for (&v, incident) in &sel_at_vertex {
         let p_v = verts[v].point;
@@ -468,12 +502,12 @@ fn rewrite_planar_network(
                     let c2 = sp
                         .project_onto_plane(raw_ctrl[2], p_v, n_term)
                         .ok_or_else(|| blend_refusal("oblique projection failed"))?;
-                    let mut cvs = Vec::with_capacity(ARC_CHORDS + 1);
-                    for k in 0..=ARC_CHORDS {
-                        let u = k as f64 / ARC_CHORDS as f64;
+                    let mut cvs = Vec::with_capacity(arc_chords + 1);
+                    for k in 0..=arc_chords {
+                        let u = k as f64 / arc_chords as f64;
                         let pt = if k == 0 {
                             c0
-                        } else if k == ARC_CHORDS {
+                        } else if k == arc_chords {
                             c2
                         } else {
                             eval_rational_quad(c0, c1, c2, wm, u)
@@ -648,12 +682,12 @@ fn rewrite_planar_network(
                     } else {
                         [shared_so[2], shared_so[1], shared_so[0]]
                     };
-                    let mut vs = Vec::with_capacity(ARC_CHORDS + 1);
-                    for k in 0..=ARC_CHORDS {
-                        let u = k as f64 / ARC_CHORDS as f64;
+                    let mut vs = Vec::with_capacity(arc_chords + 1);
+                    for k in 0..=arc_chords {
+                        let u = k as f64 / arc_chords as f64;
                         let pt = if k == 0 {
                             shared_so[0]
-                        } else if k == ARC_CHORDS {
+                        } else if k == arc_chords {
                             shared_so[2]
                         } else {
                             eval_rational_quad(shared_so[0], shared_so[1], shared_so[2], wm, u)
@@ -796,10 +830,10 @@ fn rewrite_planar_network(
                             .ok_or_else(|| blend_refusal("antipodal normals at corner"))?;
                         let mid_ctrl = add(center, scale(em, r / wm));
                         let ctrl = [t_pts[i], mid_ctrl, t_pts[j]];
-                        let mut arc_v = Vec::with_capacity(ARC_CHORDS + 1);
+                        let mut arc_v = Vec::with_capacity(arc_chords + 1);
                         arc_v.push(t_verts[i]);
-                        for k in 1..ARC_CHORDS {
-                            let u = k as f64 / ARC_CHORDS as f64;
+                        for k in 1..arc_chords {
+                            let u = k as f64 / arc_chords as f64;
                             let pt = eval_rational_quad(ctrl[0], ctrl[1], ctrl[2], wm, u);
                             arc_v.push(push_vertex(pt));
                         }
@@ -851,10 +885,10 @@ fn rewrite_planar_network(
                     let (a01, _, _) = &pair_arcs[&(f_ord[0], f_ord[1])];
                     let (a12, _, _) = &pair_arcs[&(f_ord[1], f_ord[2])];
                     let (a20, _, _) = &pair_arcs[&(f_ord[2], f_ord[0])];
-                    let mut corner_loop: Vec<usize> = Vec::with_capacity(3 * ARC_CHORDS);
-                    corner_loop.extend_from_slice(&a01[..ARC_CHORDS]);
-                    corner_loop.extend_from_slice(&a12[..ARC_CHORDS]);
-                    corner_loop.extend_from_slice(&a20[..ARC_CHORDS]);
+                    let mut corner_loop: Vec<usize> = Vec::with_capacity(3 * arc_chords);
+                    corner_loop.extend_from_slice(&a01[..arc_chords]);
+                    corner_loop.extend_from_slice(&a12[..arc_chords]);
+                    corner_loop.extend_from_slice(&a20[..arc_chords]);
 
                     // Build exact rational sphere patch with pole when one face is perpendicular
                     // to the other two (all boxes and straight prisms!).
@@ -1018,12 +1052,12 @@ fn rewrite_planar_network(
                     let (ctrl, wm) = sp
                         .section_arc_ctrl(at)
                         .ok_or_else(|| blend_refusal("setback arc dihedral too sharp"))?;
-                    let mut vs = Vec::with_capacity(ARC_CHORDS + 1);
-                    for m in 0..=ARC_CHORDS {
-                        let u = m as f64 / ARC_CHORDS as f64;
+                    let mut vs = Vec::with_capacity(arc_chords + 1);
+                    for m in 0..=arc_chords {
+                        let u = m as f64 / arc_chords as f64;
                         let pt = if m == 0 {
                             ctrl[0]
-                        } else if m == ARC_CHORDS {
+                        } else if m == arc_chords {
                             ctrl[2]
                         } else {
                             eval_rational_quad(ctrl[0], ctrl[1], ctrl[2], wm, u)
@@ -1352,7 +1386,7 @@ fn rewrite_planar_network(
                 .ctrl
                 .ok_or_else(|| blend_refusal("missing end rational control points"))?;
             let wm = 0.5 * (wm_s + wm_e);
-            let net = build_ruled_arc_net(c_start, c_end, wm, ARC_CHORDS)
+            let net = build_ruled_arc_net(c_start, c_end, wm, arc_chords)
                 .ok_or_else(|| blend_refusal("failed to author exact rational cylinder net"))?;
             let p_v0 = verts[sp.v0].point;
             let origin = sp.center_at(p_v0, 0.0);
@@ -1688,10 +1722,10 @@ fn build_spherical_corner_net(
     // `[ARC_CHORDS..2*ARC_CHORDS]`: `T1 -> T2`
     // `[2*ARC_CHORDS..3*ARC_CHORDS]`: `T2 -> T0`
     // Match each loop vertex to its exact `(u, v)` parameter and pole departure!
-    let n_ch = ARC_CHORDS;
-    if corner_loop.len() != 3 * n_ch {
+    if corner_loop.len() % 3 != 0 || corner_loop.is_empty() {
         return None;
     }
+    let n_ch = corner_loop.len() / 3;
     let mut loop_uv = vec![[0.0; 2]; 3 * n_ch];
     // Segment `p_idx -> a_idx`: u=0, v goes 1 -> 0 (departing pole at `[0.0, 1.0]`).
     // Segment `a_idx -> b_idx`: v=0, u goes 0 -> 1.
@@ -1875,38 +1909,111 @@ fn rewrite_circular_rim(
 
     let mut pool: Vec<[f64; 3]> = verts.iter().map(|v| v.point).collect();
 
-    // Create new plane-contact ring (`p_ring`) and cylinder-contact ring (`c_ring`).
-    let mut p_ring: Vec<usize> = Vec::with_capacity(ring_len);
-    let mut c_ring: Vec<usize> = Vec::with_capacity(ring_len);
-    let mut old_to_p: HashMap<usize, usize> = HashMap::with_capacity(ring_len);
-    let mut old_to_c: HashMap<usize, usize> = HashMap::with_capacity(ring_len);
-    let mut rad_hats: Vec<[f64; 3]> = Vec::with_capacity(ring_len);
-
+    // Compute unit radial directions at every original rim vertex, then subdivide
+    // rim segments when a large-radius planar polygon chord would exceed the
+    // construction sagitta budget against the exact circular cone/torus rim.
+    let base_len = ring.len();
+    let mut base_hats: Vec<[f64; 3]> = Vec::with_capacity(base_len);
     for &rv in &ring {
         let p = verts[rv].point;
         let rel = sub(p, center);
         let rad = sub(rel, scale(plane_n, dot(rel, plane_n)));
         let r_hat =
             normalize(rad).ok_or_else(|| blend_refusal("rim vertex sits on cylinder axis"))?;
-        rad_hats.push(r_hat);
-        let pt_p = add(center, scale(r_hat, r_plane));
-        let pt_c = add(add(center, scale(r_hat, big_r)), scale(plane_n, z_cyl));
-        let vp = pool.len();
-        pool.push(pt_p);
-        let vc = pool.len();
-        pool.push(pt_c);
-        p_ring.push(vp);
-        c_ring.push(vc);
-        old_to_p.insert(rv, vp);
-        old_to_c.insert(rv, vc);
+        base_hats.push(r_hat);
+    }
+    let tau_rim = truck_epistemics::Policy::default_construction().tau_in;
+    let target_sagitta = (0.25 * tau_rim).min(0.02).max(1.0e-4);
+    let max_rim_r = r_plane.max(big_r);
+    let sub_per_seg = if max_rim_r > target_sagitta {
+        let half = (1.0 - target_sagitta / max_rim_r).clamp(-1.0, 1.0).acos();
+        let needed = if half > 1.0e-6 {
+            (std::f64::consts::PI / half).ceil() as usize
+        } else {
+            256
+        };
+        needed.div_ceil(base_len).clamp(1, 8)
+    } else {
+        1
+    };
+    let ring_len = base_len * sub_per_seg;
+
+    // Create new plane-contact ring (`p_ring`) and cylinder-contact ring (`c_ring`).
+    let mut p_ring: Vec<usize> = Vec::with_capacity(ring_len);
+    let mut c_ring: Vec<usize> = Vec::with_capacity(ring_len);
+    let mut old_to_p: HashMap<usize, usize> = HashMap::with_capacity(base_len);
+    let mut old_to_c: HashMap<usize, usize> = HashMap::with_capacity(base_len);
+    let mut seg_mid_p: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut seg_mid_c: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut rad_hats: Vec<[f64; 3]> = Vec::with_capacity(ring_len);
+
+    let ring_ccw_base = dot(cross(base_hats[0], base_hats[1 % base_len]), plane_n) > 0.0;
+    let turn_axis_base = if ring_ccw_base { plane_n } else { neg(plane_n) };
+
+    for i in 0..base_len {
+        let rv_a = ring[i];
+        let rv_b = ring[(i + 1) % base_len];
+        let ra = base_hats[i];
+        let rb = base_hats[(i + 1) % base_len];
+        let d_ang = {
+            let c = dot(ra, rb).clamp(-1.0, 1.0);
+            let s = dot(cross(ra, rb), turn_axis_base);
+            let mut a = s.atan2(c);
+            if a <= 0.0 {
+                a += std::f64::consts::TAU;
+            }
+            a
+        };
+        let tang = cross(turn_axis_base, ra);
+        let mut mids_p = Vec::with_capacity(sub_per_seg.saturating_sub(1));
+        let mut mids_c = Vec::with_capacity(sub_per_seg.saturating_sub(1));
+        for s in 0..sub_per_seg {
+            let r_hat = if s == 0 {
+                ra
+            } else {
+                let ang = d_ang * (s as f64 / sub_per_seg as f64);
+                normalize(add(scale(ra, ang.cos()), scale(tang, ang.sin()))).unwrap_or(ra)
+            };
+            rad_hats.push(r_hat);
+            let pt_p = add(center, scale(r_hat, r_plane));
+            let pt_c = add(add(center, scale(r_hat, big_r)), scale(plane_n, z_cyl));
+            let vp = pool.len();
+            pool.push(pt_p);
+            let vc = pool.len();
+            pool.push(pt_c);
+            p_ring.push(vp);
+            c_ring.push(vc);
+            if s == 0 {
+                old_to_p.insert(rv_a, vp);
+                old_to_c.insert(rv_a, vc);
+            } else {
+                mids_p.push(vp);
+                mids_c.push(vc);
+            }
+        }
+        if !mids_p.is_empty() {
+            seg_mid_p.insert((rv_a, rv_b), mids_p);
+            mids_c.reverse();
+            seg_mid_c.insert((rv_b, rv_a), mids_c);
+        }
     }
 
     // 1. Rebuild the planar face `plane_fi`, replacing the rim ring vertices with `p_ring`.
     let orig_plane = &faces[plane_fi];
     let map_plane_loop = |lp: &[usize]| -> Vec<usize> {
-        lp.iter()
-            .map(|&v| old_to_p.get(&v).copied().unwrap_or(v))
-            .collect()
+        let mut out = Vec::with_capacity(lp.len() * sub_per_seg);
+        let n = lp.len();
+        for k in 0..n {
+            let a = lp[k];
+            let b = lp[(k + 1) % n];
+            out.push(old_to_p.get(&a).copied().unwrap_or(a));
+            if let Some(mids) = seg_mid_p.get(&(a, b)) {
+                out.extend_from_slice(mids);
+            } else if let Some(mids) = seg_mid_p.get(&(b, a)) {
+                out.extend(mids.iter().rev().copied());
+            }
+        }
+        out
     };
     let new_plane_outer = map_plane_loop(&orig_plane.outer);
     let new_plane_holes: Vec<Vec<usize>> =
@@ -1938,23 +2045,26 @@ fn rewrite_circular_rim(
 
     // 2. Rebuild every cylinder patch face in `cyl_faces`, shifting rim vertices to `c_ring`
     //    and updating its exact cylindrical `RationalNet`!
+    let map_cyl_loop = |lp: &[usize]| -> Vec<usize> {
+        let mut out = Vec::with_capacity(lp.len() * sub_per_seg);
+        let n = lp.len();
+        for k in 0..n {
+            let a = lp[k];
+            let b = lp[(k + 1) % n];
+            out.push(old_to_c.get(&a).copied().unwrap_or(a));
+            if let Some(mids) = seg_mid_c.get(&(a, b)) {
+                out.extend_from_slice(mids);
+            } else if let Some(mids) = seg_mid_c.get(&(b, a)) {
+                out.extend(mids.iter().rev().copied());
+            }
+        }
+        out
+    };
     for &cf in &cyl_faces {
         affected.insert(cf);
         let orig_cyl = &faces[cf];
-        let new_outer: Vec<usize> = orig_cyl
-            .outer
-            .iter()
-            .map(|&v| old_to_c.get(&v).copied().unwrap_or(v))
-            .collect();
-        let new_holes: Vec<Vec<usize>> = orig_cyl
-            .holes
-            .iter()
-            .map(|h| {
-                h.iter()
-                    .map(|&v| old_to_c.get(&v).copied().unwrap_or(v))
-                    .collect()
-            })
-            .collect();
+        let new_outer = map_cyl_loop(&orig_cyl.outer);
+        let new_holes: Vec<Vec<usize>> = orig_cyl.holes.iter().map(|h| map_cyl_loop(h)).collect();
         let updated_net =
             rebuild_trimmed_cylinder_net(&pool, &new_outer, center, plane_n, cyl_r, outward_radial);
         new_faces.push(FacePatchSpec {
@@ -2232,35 +2342,17 @@ fn build_torus_rim_patch_net(
         }
     }
 
-    // Compute exact quadratic arc parameter `u` for each chord angle `alpha in [0, turn]`:
-    // For a symmetric rational quadratic arc of angle `turn`, angle `alpha` maps to
-    // `u = t_half / (t_half + t_rem)` where `t_half = sin(alpha/2) / sin(turn/2)`?
-    // Exact formula: `tan(alpha/2) / tan(turn/2) = u / (1 - u)` -> `u = a / (a + b)`
-    // where `a = tan(alpha/2)`, `b = tan((turn - alpha)/2)`! Let's verify:
-    // at `alpha = 0`: `u = 0`; at `alpha = turn/2`: `a = b`, `u = 0.5`; at `alpha = turn`: `b = 0`, `u = 1`!
     let arc_u = |k: usize| -> f64 {
         // `k` runs from `i_end` (alpha=0) down to `i_start` (alpha=turn).
         let r_k = rad_hats[k % ring_len];
         let ck = dot(r_b, r_k).clamp(-1.0, 1.0);
         let sk = dot(cross(r_b, r_k), neg(turn_axis));
         let alpha = sk.atan2(ck).clamp(0.0, turn);
-        let a = (0.5 * alpha).tan();
-        let b = (0.5 * (turn - alpha)).tan();
-        if a + b > 0.0 {
-            (a / (a + b)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
+        rational_quad_arc_param(alpha, turn)
     };
     let lat_v = |s: usize| -> f64 {
         let th = std::f64::consts::FRAC_PI_2 * (s as f64 / n_lat as f64);
-        let a = (0.5 * th).tan();
-        let b = (0.5 * (std::f64::consts::FRAC_PI_2 - th)).tan();
-        if a + b > 0.0 {
-            (a / (a + b)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
+        rational_quad_arc_param(th, std::f64::consts::FRAC_PI_2)
     };
 
     let mut loop_uv = Vec::with_capacity(2 * segs + 2 * n_lat);
@@ -2325,13 +2417,7 @@ fn build_cone_rim_patch_net(
         let ck = dot(r_b, r_k).clamp(-1.0, 1.0);
         let sk = dot(cross(r_b, r_k), neg(turn_axis));
         let alpha = sk.atan2(ck).clamp(0.0, turn);
-        let a = (0.5 * alpha).tan();
-        let b = (0.5 * (turn - alpha)).tan();
-        if a + b > 0.0 {
-            (a / (a + b)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
+        rational_quad_arc_param(alpha, turn)
     };
     let mut loop_uv = Vec::with_capacity(2 * (segs + 1));
     for k in (i_start..=i_end).rev() {
@@ -2412,13 +2498,7 @@ fn rebuild_trimmed_cylinder_net(
     let mut loop_uv = Vec::with_capacity(outer.len());
     for (&ang, &h) in unwrapped.iter().zip(hs.iter()) {
         let alpha = (ang - a_min).clamp(0.0, span);
-        let a = (0.5 * alpha).tan();
-        let b = (0.5 * (span - alpha)).tan();
-        let u = if a + b > 0.0 {
-            (a / (a + b)).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let u = rational_quad_arc_param(alpha, span);
         let v = ((h - h_min) / dh).clamp(0.0, 1.0);
         loop_uv.push([u, v]);
     }
@@ -2634,5 +2714,32 @@ pub(crate) fn blend_refusal(detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
+    }
+}
+
+#[cfg(test)]
+mod arc_param_tests {
+    use super::*;
+
+    #[test]
+    fn rational_quad_arc_param_matches_exact_circle_to_machine_precision() {
+        for &span in &[
+            std::f64::consts::FRAC_PI_4,
+            std::f64::consts::FRAC_PI_2,
+            2.0 * std::f64::consts::FRAC_PI_3,
+        ] {
+            let w = (0.5 * span).cos();
+            let p0 = [1.0, 0.0, 0.0];
+            let p1 = [(0.5 * span).cos() / w, (0.5 * span).sin() / w, 0.0];
+            let p2 = [span.cos(), span.sin(), 0.0];
+            for k in 0..=16 {
+                let alpha = span * (k as f64) / 16.0;
+                let u = rational_quad_arc_param(alpha, span);
+                let pt = eval_rational_quad(p0, p1, p2, w, u);
+                let exact = [alpha.cos(), alpha.sin(), 0.0];
+                let err = norm(sub(pt, exact));
+                assert!(err < 1.0e-14, "span={span} alpha={alpha} u={u} err={err}");
+            }
+        }
     }
 }

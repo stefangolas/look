@@ -57,6 +57,18 @@ pub(crate) fn polyhedron_validate(
     vertices: &[[f64; 3]],
     faces: &[Vec<usize>],
 ) -> Result<i64, String> {
+    polyhedron_validate_with_curved(vertices, faces, &std::collections::HashSet::new())
+}
+
+/// Validates a recorded closed boundary where faces in `curved_faces` carry
+/// explicit curved surface carriers (so only planar faces are checked for
+/// planarity and strict planar convexity; topology, edge pairing, single-cycle
+/// vertex links, and Euler characteristic are audited across all faces).
+pub(crate) fn polyhedron_validate_with_curved(
+    vertices: &[[f64; 3]],
+    faces: &[Vec<usize>],
+    curved_faces: &std::collections::HashSet<usize>,
+) -> Result<i64, String> {
     use std::collections::{HashMap, HashSet};
     if vertices.len() < 4 || faces.len() < 4 {
         return Err("a polyhedron needs at least four vertices and four faces".into());
@@ -83,25 +95,27 @@ pub(crate) fn polyhedron_validate(
         if distinct.len() != m {
             return Err(format!("face {fi} repeats a vertex"));
         }
-        let n = polyhedron_face_normal(vertices, face);
-        let len = dot3(n, n).sqrt();
-        if !(len > 0.0) {
-            return Err(format!("face {fi} has zero area"));
-        }
-        let unit = [n[0] / len, n[1] / len, n[2] / len];
-        let p0 = vertices[face[0]];
-        for &i in face {
-            if dot3(sub3(vertices[i], p0), unit).abs() > tol {
-                return Err(format!("face {fi} is not planar"));
+        if !curved_faces.contains(&fi) {
+            let n = polyhedron_face_normal(vertices, face);
+            let len = dot3(n, n).sqrt();
+            if !(len > 0.0) {
+                return Err(format!("face {fi} has zero area"));
             }
-        }
-        for k in 0..m {
-            let a = vertices[face[k]];
-            let b = vertices[face[(k + 1) % m]];
-            let c = vertices[face[(k + 2) % m]];
-            let turn = dot3(cross3(sub3(b, a), sub3(c, b)), unit);
-            if !(turn > 0.0) {
-                return Err(format!("face {fi} is not strictly convex"));
+            let unit = [n[0] / len, n[1] / len, n[2] / len];
+            let p0 = vertices[face[0]];
+            for &i in face {
+                if dot3(sub3(vertices[i], p0), unit).abs() > tol {
+                    return Err(format!("face {fi} is not planar"));
+                }
+            }
+            for k in 0..m {
+                let a = vertices[face[k]];
+                let b = vertices[face[(k + 1) % m]];
+                let c = vertices[face[(k + 2) % m]];
+                let turn = dot3(cross3(sub3(b, a), sub3(c, b)), unit);
+                if !(turn > 0.0) {
+                    return Err(format!("face {fi} is not strictly convex"));
+                }
             }
         }
         for k in 0..m {

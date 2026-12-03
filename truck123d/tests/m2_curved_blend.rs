@@ -818,6 +818,8 @@ fn pyramid(rz: f64) -> TreeNode {
                 vec![2, 3, 4],
                 vec![3, 0, 4],
             ],
+            nets: Vec::new(),
+            face_nets: Vec::new(),
         },
         0.0,
         0.0,

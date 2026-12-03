@@ -1355,12 +1355,16 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
         let hole_carriers = holes.iter().map(|h| assembled_carriers(h.len())).collect();
         let result_face = u32::try_from(faces.len()).ok()?;
         let src_face_u32 = u32::try_from(src_face_idx).ok()?;
+        let retained_net = face
+            .net()
+            .filter(|n| n.loop_uv().len() == mapped.len())
+            .cloned();
         faces.push(LeafFaceInput {
             loop_: mapped,
             carriers,
             holes,
             hole_carriers,
-            net: None,
+            net: retained_net,
             outer_uv: face.outer_uv().to_vec(),
             hole_uvs: face.hole_uvs().to_vec(),
             carrier_id: face.carrier_id(),
@@ -2048,6 +2052,523 @@ pub fn triangulate_leaf_face(vertices: &[[f64; 3]], face: &LeafFace) -> Vec<[usi
     triangulate_face(vertices, outer, holes)
 }
 
+/// Summary of an adaptive curved-surface tessellation over a [`LeafBoundary`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TessellationReport {
+    /// Worst sampled deviation between any curved face's retained surface and
+    /// its emitted triangles (model units).
+    pub max_deviation: f64,
+    /// Face index attaining `max_deviation`, if any curved face was refined.
+    pub worst_face: Option<usize>,
+    /// Number of faces carrying a non-planar curved `RationalNet`.
+    pub curved_faces: usize,
+    /// Number of interior Steiner vertices inserted on curved face interiors.
+    pub interior_points_added: usize,
+    /// Number of shared topological edge subdivisions emitted across curved rims.
+    pub edge_subdivisions: usize,
+}
+
+fn vec_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn vec_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn vec_norm(a: [f64; 3]) -> f64 {
+    vec_dot(a, a).sqrt()
+}
+
+fn point_segment_dist(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let ab = vec_sub(b, a);
+    let len2 = vec_dot(ab, ab);
+    if !(len2 > 0.0) {
+        return vec_norm(vec_sub(p, a));
+    }
+    let t = (vec_dot(vec_sub(p, a), ab) / len2).clamp(0.0, 1.0);
+    let proj = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
+    vec_norm(vec_sub(p, proj))
+}
+
+fn point_triangle_dist(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+    let ab = vec_sub(b, a);
+    let ac = vec_sub(c, a);
+    let ap = vec_sub(p, a);
+    let d1 = vec_dot(ab, ap);
+    let d2 = vec_dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return vec_norm(ap);
+    }
+    let bp = vec_sub(p, b);
+    let d3 = vec_dot(ab, bp);
+    let d4 = vec_dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return vec_norm(bp);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        let q = [a[0] + v * ab[0], a[1] + v * ab[1], a[2] + v * ab[2]];
+        return vec_norm(vec_sub(p, q));
+    }
+    let cp = vec_sub(p, c);
+    let d5 = vec_dot(ab, cp);
+    let d6 = vec_dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return vec_norm(cp);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        let q = [a[0] + w * ac[0], a[1] + w * ac[1], a[2] + w * ac[2]];
+        return vec_norm(vec_sub(p, q));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        let bc = vec_sub(c, b);
+        let q = [b[0] + w * bc[0], b[1] + w * bc[1], b[2] + w * bc[2]];
+        return vec_norm(vec_sub(p, q));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    let q = [
+        a[0] + ab[0] * v + ac[0] * w,
+        a[1] + ab[1] * v + ac[1] * w,
+        a[2] + ab[2] * v + ac[2] * w,
+    ];
+    vec_norm(vec_sub(p, q))
+}
+
+fn subdivide_curved_edge_uv(
+    net: &super::nary::RationalNet,
+    t0: f64,
+    uv0: [f64; 2],
+    p0: [f64; 3],
+    t1: f64,
+    uv1: [f64; 2],
+    p1: [f64; 3],
+    tol: f64,
+    depth: usize,
+    out: &mut Vec<(f64, [f64; 3])>,
+) {
+    if depth == 0 {
+        return;
+    }
+    let tm = 0.5 * (t0 + t1);
+    let uvm = [0.5 * (uv0[0] + uv1[0]), 0.5 * (uv0[1] + uv1[1])];
+    let Some(pm) = net.eval_uv(uvm) else {
+        return;
+    };
+    let mut dev = point_segment_dist(pm, p0, p1);
+    for frac in [0.25_f64, 0.75_f64] {
+        let uvq = [
+            uv0[0] + frac * (uv1[0] - uv0[0]),
+            uv0[1] + frac * (uv1[1] - uv0[1]),
+        ];
+        if let Some(pq) = net.eval_uv(uvq) {
+            dev = dev.max(point_segment_dist(pq, p0, p1));
+        }
+    }
+    if dev <= tol {
+        return;
+    }
+    subdivide_curved_edge_uv(net, t0, uv0, p0, tm, uvm, pm, tol, depth - 1, out);
+    out.push((tm, pm));
+    subdivide_curved_edge_uv(net, tm, uvm, pm, t1, uv1, p1, tol, depth - 1, out);
+}
+
+/// Adaptively tessellates a [`LeafBoundary`] so every curved face carrying a
+/// non-planar [`super::nary::RationalNet`] meets `tol` across both shared
+/// topological edges and curved face interiors, without cracking seams.
+///
+/// Shared topological edges are sampled **once** along the retained non-chord
+/// surface and reused by every incident face. Curved face interiors are
+/// refined by inserting interior UV Steiner points into a constrained Delaunay
+/// triangulation (`spade` CDT) while keeping all boundary constraints intact.
+pub fn tessellate_boundary_adaptive(
+    boundary: &LeafBoundary,
+    tol: f64,
+) -> (Vec<[f64; 3]>, Vec<[usize; 3]>, TessellationReport) {
+    let base_verts = boundary.vertices();
+    let mut out_verts: Vec<[f64; 3]> = base_verts.to_vec();
+    let mut out_tris: Vec<[usize; 3]> = Vec::new();
+    let mut report = TessellationReport::default();
+
+    if !(tol.is_finite() && tol > 0.0) {
+        for face in boundary.faces() {
+            out_tris.extend(triangulate_leaf_face(base_verts, face));
+        }
+        return (out_verts, out_tris, report);
+    }
+
+    // Pass 1: Sample every shared topological edge ONCE on its best non-chord
+    // curved net so adjacent faces share identical boundary vertices (zero cracks).
+    let edge_tol = 0.5 * tol;
+    let mut edge_carriers: BTreeMap<(usize, usize), (usize, [f64; 2], [f64; 2])> = BTreeMap::new();
+    for (fi, face) in boundary.faces().iter().enumerate() {
+        let Some(net) = face.net() else {
+            continue;
+        };
+        if super::incidence::is_chord_net(net) || !face.holes().is_empty() || net.pole().is_some() {
+            continue;
+        }
+        let outer = face.outer_loop();
+        let luv = net.loop_uv();
+        if outer.len() != luv.len() || outer.len() < 3 {
+            continue;
+        }
+        for k in 0..outer.len() {
+            let a = outer[k];
+            let b = outer[(k + 1) % outer.len()];
+            let (lo, hi, uv_lo, uv_hi) = if a < b {
+                (a, b, luv[k], luv[(k + 1) % outer.len()])
+            } else {
+                (b, a, luv[(k + 1) % outer.len()], luv[k])
+            };
+            edge_carriers.entry((lo, hi)).or_insert((fi, uv_lo, uv_hi));
+        }
+    }
+
+    let mut edge_samples: BTreeMap<(usize, usize), Vec<(f64, usize)>> = BTreeMap::new();
+    for ((lo, hi), (fi, uv_lo, uv_hi)) in edge_carriers {
+        let Some(net) = boundary.faces()[fi].net() else {
+            continue;
+        };
+        let p_lo = base_verts[lo];
+        let p_hi = base_verts[hi];
+        let mut pts = Vec::new();
+        subdivide_curved_edge_uv(
+            net, 0.0, uv_lo, p_lo, 1.0, uv_hi, p_hi, edge_tol, 7, &mut pts,
+        );
+        if !pts.is_empty() {
+            let mut ids = Vec::with_capacity(pts.len());
+            for (t, pt) in pts {
+                let vid = out_verts.len();
+                out_verts.push(pt);
+                ids.push((t, vid));
+                report.edge_subdivisions += 1;
+            }
+            edge_samples.insert((lo, hi), ids);
+        }
+    }
+
+    let expand_loop = |lp: &[usize]| -> Vec<usize> {
+        let mut expanded = Vec::with_capacity(lp.len());
+        for k in 0..lp.len() {
+            let a = lp[k];
+            let b = lp[(k + 1) % lp.len()];
+            expanded.push(a);
+            let key = if a < b { (a, b) } else { (b, a) };
+            if let Some(samples) = edge_samples.get(&key) {
+                if a < b {
+                    for &(_, vid) in samples {
+                        expanded.push(vid);
+                    }
+                } else {
+                    for &(_, vid) in samples.iter().rev() {
+                        expanded.push(vid);
+                    }
+                }
+            }
+        }
+        expanded
+    };
+
+    // Pass 2: Triangulate each face, adaptively refining interiors of curved faces.
+    for (fi, face) in boundary.faces().iter().enumerate() {
+        let outer = face.outer_loop();
+        let holes = face.holes();
+        let curved_net = face.net().filter(|net| {
+            !super::incidence::is_chord_net(net)
+                && holes.is_empty()
+                && net.pole().is_none()
+                && net.loop_uv().len() == outer.len()
+        });
+
+        if let Some(net) = curved_net {
+            report.curved_faces += 1;
+            let luv = net.loop_uv();
+            let mut exp_ids = Vec::with_capacity(outer.len());
+            let mut exp_uv = Vec::with_capacity(outer.len());
+            for k in 0..outer.len() {
+                let a = outer[k];
+                let b = outer[(k + 1) % outer.len()];
+                let uva = luv[k];
+                let uvb = luv[(k + 1) % outer.len()];
+                exp_ids.push(a);
+                exp_uv.push(uva);
+                let key = if a < b { (a, b) } else { (b, a) };
+                if let Some(samples) = edge_samples.get(&key) {
+                    if a < b {
+                        for &(t, vid) in samples {
+                            exp_ids.push(vid);
+                            exp_uv.push([
+                                uva[0] + t * (uvb[0] - uva[0]),
+                                uva[1] + t * (uvb[1] - uva[1]),
+                            ]);
+                        }
+                    } else {
+                        for &(t, vid) in samples.iter().rev() {
+                            let s = 1.0 - t;
+                            exp_ids.push(vid);
+                            exp_uv.push([
+                                uva[0] + s * (uvb[0] - uva[0]),
+                                uva[1] + s * (uvb[1] - uva[1]),
+                            ]);
+                        }
+                    }
+                }
+            }
+
+            let boundary_count = exp_ids.len();
+            let mut interior_uv: Vec<[f64; 2]> = Vec::new();
+            let mut interior_ids: Vec<usize> = Vec::new();
+            let mut seen_uv: BTreeSet<[i64; 2]> = BTreeSet::new();
+            let mut u_min = f64::INFINITY;
+            let mut u_max = f64::NEG_INFINITY;
+            let mut v_min = f64::INFINITY;
+            let mut v_max = f64::NEG_INFINITY;
+            for &uv in &exp_uv {
+                seen_uv.insert([
+                    (uv[0] * 1.0e9).round() as i64,
+                    (uv[1] * 1.0e9).round() as i64,
+                ]);
+                u_min = u_min.min(uv[0]);
+                u_max = u_max.max(uv[0]);
+                v_min = v_min.min(uv[1]);
+                v_max = v_max.max(uv[1]);
+            }
+
+            // Estimate 3D arc-length metric along u and v so 2D Delaunay in
+            // scaled UV builds 3D-isotropic triangles on high-aspect faces.
+            let du_span = (u_max - u_min).max(1.0e-9);
+            let dv_span = (v_max - v_min).max(1.0e-9);
+            let mut len_u = 0.0_f64;
+            let mut len_v = 0.0_f64;
+            let metric_n = 8usize;
+            for iv in [0.25_f64, 0.5, 0.75] {
+                let v = v_min + iv * dv_span;
+                let mut prev = net.eval_uv([u_min, v]);
+                let mut acc = 0.0_f64;
+                for k in 1..=metric_n {
+                    let u = u_min + (k as f64 / metric_n as f64) * du_span;
+                    let cur = net.eval_uv([u, v]);
+                    if let (Some(p0), Some(p1)) = (prev, cur) {
+                        acc += vec_norm(vec_sub(p1, p0));
+                    }
+                    prev = cur;
+                }
+                len_u = len_u.max(acc);
+            }
+            for iu in [0.25_f64, 0.5, 0.75] {
+                let u = u_min + iu * du_span;
+                let mut prev = net.eval_uv([u, v_min]);
+                let mut acc = 0.0_f64;
+                for k in 1..=metric_n {
+                    let v = v_min + (k as f64 / metric_n as f64) * dv_span;
+                    let cur = net.eval_uv([u, v]);
+                    if let (Some(p0), Some(p1)) = (prev, cur) {
+                        acc += vec_norm(vec_sub(p1, p0));
+                    }
+                    prev = cur;
+                }
+                len_v = len_v.max(acc);
+            }
+            let scale_u = if len_u > 1.0e-9 && len_v > 1.0e-9 {
+                (len_u / du_span).max(1.0e-6)
+            } else {
+                1.0
+            };
+            let scale_v = if len_u > 1.0e-9 && len_v > 1.0e-9 {
+                (len_v / dv_span).max(1.0e-6)
+            } else {
+                1.0
+            };
+            // Normalize metric scale so coordinates stay O(1) for spade robustness.
+            let max_s = scale_u.max(scale_v).max(1.0e-9);
+            let su = (scale_u / max_s).clamp(0.02, 1.0);
+            let sv = (scale_v / max_s).clamp(0.02, 1.0);
+            let exp_uv_scaled: Vec<[f64; 2]> =
+                exp_uv.iter().map(|&[u, v]| [u * su, v * sv]).collect();
+
+            // Seed a lightweight coarse interior lattice proportional to the 3D
+            // aspect ratio so Round 0 avoids 100:1 sliver triangles. Points that
+            // land outside the trimmed polygon are safely ignored by the CDT.
+            if len_u > 1.0e-9 && len_v > 1.0e-9 {
+                let ratio = (len_u / len_v).clamp(0.125, 8.0);
+                let (nu, nv) = if ratio >= 1.0 {
+                    (((4.0 * ratio).round() as usize).clamp(4, 24), 4usize)
+                } else {
+                    (4usize, ((4.0 / ratio).round() as usize).clamp(4, 24))
+                };
+                for iu in 1..nu {
+                    let u = u_min + (iu as f64 / nu as f64) * du_span;
+                    for iv in 1..nv {
+                        let v = v_min + (iv as f64 / nv as f64) * dv_span;
+                        let qk = [(u * 1.0e9).round() as i64, (v * 1.0e9).round() as i64];
+                        if seen_uv.insert(qk) {
+                            if let Some(pt) = net.eval_uv([u, v]) {
+                                let vid = out_verts.len();
+                                out_verts.push(pt);
+                                interior_uv.push([u, v]);
+                                interior_ids.push(vid);
+                                report.interior_points_added += 1;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let mut best_tris: Option<Vec<[usize; 3]>> = None;
+            let mut face_max_dev = 0.0_f64;
+            const MAX_ROUNDS: usize = 12;
+            const MAX_INTERIOR: usize = 8192;
+
+            for round in 0..=MAX_ROUNDS {
+                let interior_uv_scaled: Vec<[f64; 2]> =
+                    interior_uv.iter().map(|&[u, v]| [u * su, v * sv]).collect();
+                let Ok(tris) = truck_certified::formal::planar_holes::triangulate_polygon_with_holes_and_points_2d(
+                    &exp_uv_scaled,
+                    &[],
+                    &interior_uv_scaled,
+                ) else {
+                    break;
+                };
+                let mut round_max_dev = 0.0_f64;
+                let mut new_points: Vec<[f64; 2]> = Vec::new();
+
+                let uv_of = |idx: usize| -> [f64; 2] {
+                    if idx < boundary_count {
+                        exp_uv[idx]
+                    } else {
+                        interior_uv[idx - boundary_count]
+                    }
+                };
+                let vid_of = |idx: usize| -> usize {
+                    if idx < boundary_count {
+                        exp_ids[idx]
+                    } else {
+                        interior_ids[idx - boundary_count]
+                    }
+                };
+                let is_boundary_edge = |i: usize, j: usize| -> bool {
+                    i < boundary_count
+                        && j < boundary_count
+                        && ((i + 1) % boundary_count == j || (j + 1) % boundary_count == i)
+                };
+
+                for &[ia, ib, ic] in &tris {
+                    let (ua, ub, uc) = (uv_of(ia), uv_of(ib), uv_of(ic));
+                    let (pa, pb, pc) = (
+                        out_verts[vid_of(ia)],
+                        out_verts[vid_of(ib)],
+                        out_verts[vid_of(ic)],
+                    );
+                    let probes = [
+                        (
+                            [(ua[0] + ub[0] + uc[0]) / 3.0, (ua[1] + ub[1] + uc[1]) / 3.0],
+                            false,
+                        ),
+                        (
+                            [0.5 * (ua[0] + ub[0]), 0.5 * (ua[1] + ub[1])],
+                            is_boundary_edge(ia, ib),
+                        ),
+                        (
+                            [0.5 * (ub[0] + uc[0]), 0.5 * (ub[1] + uc[1])],
+                            is_boundary_edge(ib, ic),
+                        ),
+                        (
+                            [0.5 * (uc[0] + ua[0]), 0.5 * (uc[1] + ua[1])],
+                            is_boundary_edge(ic, ia),
+                        ),
+                    ];
+                    let mut worst_tri_dev = 0.0_f64;
+                    let mut worst_uv = probes[0].0;
+                    for (probe_uv, on_bdy) in probes {
+                        let Some(q) = net.eval_uv(probe_uv) else {
+                            continue;
+                        };
+                        let d = point_triangle_dist(q, pa, pb, pc);
+                        if d > worst_tri_dev {
+                            worst_tri_dev = d;
+                            worst_uv = if on_bdy { probes[0].0 } else { probe_uv };
+                        }
+                    }
+                    round_max_dev = round_max_dev.max(worst_tri_dev);
+                    if round < MAX_ROUNDS
+                        && worst_tri_dev > tol
+                        && interior_uv.len() + new_points.len() < MAX_INTERIOR
+                    {
+                        let qk = [
+                            (worst_uv[0] * 1.0e9).round() as i64,
+                            (worst_uv[1] * 1.0e9).round() as i64,
+                        ];
+                        if seen_uv.insert(qk) {
+                            new_points.push(worst_uv);
+                        }
+                    }
+                }
+
+                face_max_dev = round_max_dev;
+                best_tris = Some(tris);
+                if new_points.is_empty() || round_max_dev <= tol {
+                    break;
+                }
+                for uv in new_points {
+                    if let Some(pt) = net.eval_uv(uv) {
+                        let vid = out_verts.len();
+                        out_verts.push(pt);
+                        interior_uv.push(uv);
+                        interior_ids.push(vid);
+                        report.interior_points_added += 1;
+                    }
+                }
+            }
+
+            if face_max_dev > report.max_deviation {
+                report.max_deviation = face_max_dev;
+                report.worst_face = Some(fi);
+            }
+            if let Some(tris) = best_tris {
+                for [ia, ib, ic] in tris {
+                    let ga = if ia < boundary_count {
+                        exp_ids[ia]
+                    } else {
+                        interior_ids[ia - boundary_count]
+                    };
+                    let gb = if ib < boundary_count {
+                        exp_ids[ib]
+                    } else {
+                        interior_ids[ib - boundary_count]
+                    };
+                    let gc = if ic < boundary_count {
+                        exp_ids[ic]
+                    } else {
+                        interior_ids[ic - boundary_count]
+                    };
+                    out_tris.push([ga, gb, gc]);
+                }
+                continue;
+            }
+        }
+
+        // Planar / holed / pole face: reuse expanded shared boundary vertices so
+        // adjacent subdivided curved faces never crack.
+        let exp_outer = expand_loop(outer);
+        if exp_outer.len() == outer.len() && holes.iter().all(|h| expand_loop(h).len() == h.len()) {
+            out_tris.extend(triangulate_leaf_face(&out_verts, face));
+        } else {
+            let exp_holes: Vec<Vec<usize>> = holes.iter().map(|h| expand_loop(h)).collect();
+            out_tris.extend(triangulate_face(&out_verts, &exp_outer, &exp_holes));
+        }
+    }
+
+    (out_verts, out_tris, report)
+}
+
 /// Triangulates a (possibly multiply-connected) 3D face returning triangles as
 /// global vertex indices into `vertices`, preserving `outer`'s orientation.
 ///
@@ -2584,6 +3105,101 @@ mod tests {
             (survey.volume - 840.0).abs() < 1e-9,
             "expected exact volume 840.0, got {}",
             survey.volume
+        );
+    }
+
+    #[test]
+    fn adaptive_tessellation_refines_curved_face_interior_without_cracks() {
+        use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, RationalNet};
+        // Closed 6-face B-rep box [0,10]x[0,10]x[0,2] whose top face carries a
+        // bicubic Bezier dome bowing +0.8 mm in the interior while keeping flat
+        // boundary edges matching the 4 planar side walls.
+        let vertices = vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 2.0],
+            [10.0, 0.0, 2.0],
+            [10.0, 10.0, 2.0],
+            [0.0, 10.0, 2.0],
+        ];
+        let mut pts = Vec::with_capacity(16);
+        for j in 0..4 {
+            let v = j as f64 / 3.0;
+            for i in 0..4 {
+                let u = i as f64 / 3.0;
+                let dome = if (i == 1 || i == 2) && (j == 1 || j == 2) {
+                    1.6
+                } else {
+                    0.0
+                };
+                pts.push([10.0 * u, 10.0 * v, 2.0 + dome]);
+            }
+        }
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let weights = vec![1.0; 16];
+        let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let net = RationalNet::from_parts(3, 3, knots.clone(), knots, pts, weights, loop_uv)
+            .expect("valid bicubic dome net");
+        let face_in = |loop_: Vec<usize>, net: Option<RationalNet>| LeafFaceInput {
+            carriers: vec![
+                if net.is_some() {
+                    CarrierClass::Spline
+                } else {
+                    CarrierClass::Line
+                };
+                loop_.len()
+            ],
+            loop_,
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        };
+        let boundary = LeafBoundary::from_face_inputs(
+            vertices,
+            vec![
+                face_in(vec![0, 3, 2, 1], None),
+                face_in(vec![4, 5, 6, 7], Some(net)),
+                face_in(vec![0, 1, 5, 4], None),
+                face_in(vec![1, 2, 6, 5], None),
+                face_in(vec![2, 3, 7, 6], None),
+                face_in(vec![3, 0, 4, 7], None),
+            ],
+        )
+        .expect("closed curved-top box");
+
+        let (_verts, tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
+        assert_eq!(report.curved_faces, 1);
+        assert!(
+            report.interior_points_added > 0,
+            "curved dome interior must insert Steiner points"
+        );
+        assert!(
+            report.max_deviation <= 0.01,
+            "adaptive deviation {} exceeded 0.01",
+            report.max_deviation
+        );
+        // Verify zero cracks: every undirected edge appears exactly twice with
+        // opposite half-edge orientations.
+        let mut uses: std::collections::BTreeMap<(usize, usize), (usize, usize)> =
+            std::collections::BTreeMap::new();
+        for [a, b, c] in &tris {
+            for &(u, v) in &[(*a, *b), (*b, *c), (*c, *a)] {
+                let e = uses.entry((u.min(v), u.max(v))).or_default();
+                e.0 += 1;
+                if u < v {
+                    e.1 += 1;
+                }
+            }
+        }
+        assert!(
+            uses.values().all(|&(total, fwd)| total == 2 && fwd == 1),
+            "adaptive mesh must remain closed, oriented, and crack-free"
         );
     }
 }

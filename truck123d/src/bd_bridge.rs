@@ -760,6 +760,14 @@ pub enum SolidSpec {
         vertices: Vec<[f64; 3]>,
         /// The faces as vertex-index loops.
         faces: Vec<Vec<usize>>,
+        /// Optional pool of exact rational B-spline surface carriers carried by
+        /// curved faces on this boundary.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        nets: Vec<BsplineNetSpec>,
+        /// Optional bindings attaching a [`BsplineNetSpec`] and trim `loop_uv`
+        /// to specific face indices in `faces`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        face_nets: Vec<FaceNetBinding>,
     },
     /// A circular tube along a G1 chain of line and arc pieces: the circle of
     /// `radius` centred on the chain start, in the plane spanned by `x_dir`
@@ -799,6 +807,32 @@ pub enum SolidSpec {
         #[serde(default)]
         ruled: bool,
     },
+}
+
+/// One recorded rational B-spline surface patch carried on a B-rep solid.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BsplineNetSpec {
+    pub degree_u: usize,
+    pub degree_v: usize,
+    pub knots_u: Vec<f64>,
+    pub knots_v: Vec<f64>,
+    pub points: Vec<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weights: Vec<f64>,
+    /// Recorded fitting error (model units) when fitted from a procedural surface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_error: Option<f64>,
+}
+
+/// Binds one face index of a [`SolidSpec::Polyhedron`] to a [`BsplineNetSpec`]
+/// and its 2-D trim polygon `loop_uv`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FaceNetBinding {
+    pub face: usize,
+    pub net: usize,
+    pub loop_uv: Vec<[f64; 2]>,
 }
 
 /// The default certified bracket tolerance of a trim-prism row (the door's
@@ -1405,7 +1439,8 @@ pub struct RowFacts {
 #[path = "bd_bridge/polyhedron.rs"]
 mod polyhedron;
 pub(crate) use polyhedron::{
-    polyhedron_bbox, polyhedron_mesh, polyhedron_validate, polyhedron_volume, polyhedron_volume_raw,
+    polyhedron_bbox, polyhedron_mesh, polyhedron_validate_with_curved, polyhedron_volume,
+    polyhedron_volume_raw,
 };
 #[path = "bd_bridge/tube.rs"]
 mod tube;
@@ -2015,7 +2050,12 @@ impl CanonicalHash for SolidSpec {
                 hash_f64(state, *lead);
                 hash_f64(state, *turn);
             }
-            SolidSpec::Polyhedron { vertices, faces } => {
+            SolidSpec::Polyhedron {
+                vertices,
+                faces,
+                nets,
+                face_nets,
+            } => {
                 hash_tag(state, 13);
                 hash_f64(state, vertices.len() as f64);
                 for v in vertices {
@@ -2026,6 +2066,34 @@ impl CanonicalHash for SolidSpec {
                     hash_f64(state, face.len() as f64);
                     for &i in face {
                         hash_f64(state, i as f64);
+                    }
+                }
+                if !nets.is_empty() || !face_nets.is_empty() {
+                    hash_f64(state, nets.len() as f64);
+                    for net in nets {
+                        hash_f64(state, net.degree_u as f64);
+                        hash_f64(state, net.degree_v as f64);
+                        for &k in &net.knots_u {
+                            hash_f64(state, k);
+                        }
+                        for &k in &net.knots_v {
+                            hash_f64(state, k);
+                        }
+                        for p in &net.points {
+                            p.canonical_hash(state);
+                        }
+                        for &w in &net.weights {
+                            hash_f64(state, w);
+                        }
+                    }
+                    hash_f64(state, face_nets.len() as f64);
+                    for bind in face_nets {
+                        hash_f64(state, bind.face as f64);
+                        hash_f64(state, bind.net as f64);
+                        for &[u, v] in &bind.loop_uv {
+                            hash_f64(state, u);
+                            hash_f64(state, v);
+                        }
                     }
                 }
             }

@@ -1728,5 +1728,202 @@ pub fn triangulate_polygon_with_holes_2d(
     })
 }
 
+/// Constrained Delaunay triangulation of a 2D polygon with optional holes and
+/// extra interior Steiner points (`[outer..., hole_0..., ..., interior...]`).
+///
+/// Every boundary edge stays an intact CDT constraint; any interior point that
+/// would land on a constrained boundary edge, duplicate an existing vertex, or
+/// fall outside the certified region is safely skipped so shared topological
+/// boundaries across adjacent faces remain crack-free.
+pub fn triangulate_polygon_with_holes_and_points_2d(
+    outer: &[[f64; 2]],
+    holes: &[&[[f64; 2]]],
+    interior: &[[f64; 2]],
+) -> SliceResult<Vec<[usize; 3]>> {
+    use spade::{
+        ConstrainedDelaunayTriangulation, Point2 as SPoint2, PositionInTriangulation, Triangulation,
+    };
+
+    if interior.is_empty() {
+        return triangulate_polygon_with_holes_2d(outer, holes).map(|r| r.triangles);
+    }
+
+    let outer_loop = build_boundary_loop_2d(0, outer)?;
+    let outer_clockwise = outer_loop.signed_area < 0.0;
+    let mut hole_loops = Vec::with_capacity(holes.len());
+    for (idx, hole) in holes.iter().enumerate() {
+        hole_loops.push(build_boundary_loop_2d(idx + 1, hole)?);
+    }
+    let certificate = certify_region_with_holes(outer_loop, hole_loops)?;
+
+    let mut vertices: Vec<Point2> = Vec::new();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let loops: Vec<&BoundaryLoop> = std::iter::once(&certificate.outer)
+        .chain(certificate.holes.iter())
+        .collect();
+    for boundary in &loops {
+        let start = vertices.len();
+        for point in boundary.cycle() {
+            vertices.push(*point);
+        }
+        ranges.push((start, vertices.len()));
+    }
+
+    let mut cdt: ConstrainedDelaunayTriangulation<SPoint2<f64>> =
+        ConstrainedDelaunayTriangulation::new();
+    let mut handles = Vec::with_capacity(vertices.len());
+    for point in &vertices {
+        let handle = cdt
+            .insert(SPoint2::new(point.x, point.y))
+            .map_err(|_| SliceExit::ExecutionBudgetExhausted)?;
+        handles.push(handle);
+    }
+    let mut index_of = std::collections::HashMap::with_capacity(handles.len() + interior.len());
+    for (index, handle) in handles.iter().enumerate() {
+        if index_of.insert(*handle, index).is_some() {
+            return Err(SliceExit::MeshTopologyInvalid);
+        }
+    }
+    let mut material_dir: std::collections::HashSet<(usize, usize)> =
+        std::collections::HashSet::new();
+    let mut nonmaterial_dir: std::collections::HashSet<(usize, usize)> =
+        std::collections::HashSet::new();
+    for (comp_idx, &(start, end)) in ranges.iter().enumerate() {
+        let count = end - start;
+        let area = loops[comp_idx].signed_area;
+        let forward_is_material = if comp_idx == 0 {
+            area > 0.0
+        } else {
+            area < 0.0
+        };
+        for k in 0..count {
+            let u = start + k;
+            let v = start + (k + 1) % count;
+            if !cdt.can_add_constraint(handles[u], handles[v]) {
+                return Err(SliceExit::TriangulationDidNotComplete);
+            }
+            cdt.add_constraint(handles[u], handles[v]);
+            if forward_is_material {
+                material_dir.insert((u, v));
+                nonmaterial_dir.insert((v, u));
+            } else {
+                material_dir.insert((v, u));
+                nonmaterial_dir.insert((u, v));
+            }
+        }
+    }
+
+    let boundary_len = vertices.len();
+    for (i, &[x, y]) in interior.iter().enumerate() {
+        if !(x.is_finite() && y.is_finite()) {
+            continue;
+        }
+        let sp = SPoint2::new(x, y);
+        let allowed = match cdt.locate(sp) {
+            PositionInTriangulation::OnFace(_) => true,
+            PositionInTriangulation::OnEdge(e) => !cdt.directed_edge(e).is_constraint_edge(),
+            _ => false,
+        };
+        if !allowed {
+            continue;
+        }
+        if let Ok(handle) = cdt.insert(sp) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = index_of.entry(handle) {
+                let idx = boundary_len + i;
+                if vertices.len() <= idx {
+                    vertices.resize(idx + 1, Point2::new(0.0, 0.0));
+                }
+                vertices[idx] = Point2::new(x, y);
+                slot.insert(idx);
+            }
+        }
+    }
+
+    let mut inner_tris: Vec<[usize; 3]> = Vec::new();
+    for face in cdt.inner_faces() {
+        let corners = face.vertices();
+        let mut indices = [0usize; 3];
+        for (slot, corner) in corners.iter().enumerate() {
+            indices[slot] = *index_of
+                .get(&corner.fix())
+                .ok_or(SliceExit::MeshTopologyInvalid)?;
+        }
+        let [a, b, c] = indices;
+        if a == b || b == c || a == c {
+            continue;
+        }
+        let (pa, pb, pc) = (vertices[a], vertices[b], vertices[c]);
+        let orient = robust::orient2d(
+            robust::Coord { x: pa.x, y: pa.y },
+            robust::Coord { x: pb.x, y: pb.y },
+            robust::Coord { x: pc.x, y: pc.y },
+        );
+        if orient == 0.0 || !orient.is_finite() {
+            continue;
+        }
+        let ccw = if orient > 0.0 { [a, b, c] } else { [a, c, b] };
+        inner_tris.push(ccw);
+    }
+
+    let mut label: Vec<Option<bool>> = vec![None; inner_tris.len()];
+    let mut unconstrained: std::collections::HashMap<(usize, usize), Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+
+    for (fi, &[a, b, c]) in inner_tris.iter().enumerate() {
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            if material_dir.contains(&(u, v)) {
+                if label[fi].is_none() {
+                    label[fi] = Some(true);
+                    queue.push_back(fi);
+                }
+            } else if nonmaterial_dir.contains(&(u, v)) {
+                if label[fi].is_none() {
+                    label[fi] = Some(false);
+                    queue.push_back(fi);
+                }
+            } else {
+                let key = if u < v { (u, v) } else { (v, u) };
+                unconstrained.entry(key).or_default().push(fi);
+            }
+        }
+    }
+    while let Some(fi) = queue.pop_front() {
+        let Some(flag) = label[fi] else {
+            continue;
+        };
+        let [a, b, c] = inner_tris[fi];
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            if material_dir.contains(&(u, v)) || nonmaterial_dir.contains(&(u, v)) {
+                continue;
+            }
+            let key = if u < v { (u, v) } else { (v, u) };
+            if let Some(adj) = unconstrained.get(&key) {
+                for &nbr in adj {
+                    if label[nbr].is_none() {
+                        label[nbr] = Some(flag);
+                        queue.push_back(nbr);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for (fi, tri) in inner_tris.into_iter().enumerate() {
+        if label[fi] == Some(true) {
+            out.push(if outer_clockwise {
+                [tri[2], tri[1], tri[0]]
+            } else {
+                tri
+            });
+        }
+    }
+    if out.is_empty() {
+        return Err(SliceExit::TriangulationDidNotComplete);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests;
