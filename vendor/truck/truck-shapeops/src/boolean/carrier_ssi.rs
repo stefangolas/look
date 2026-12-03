@@ -31,14 +31,13 @@
 
 use std::collections::BTreeMap;
 
+use super::interval::{
+    krawczyk, krawczyk_param, Interval, KrawczykProof, KrawczykSystem, ParamKrawczykProof,
+    ParamKrawczykSystem,
+};
 use truck_base::evidence::{Budget, Refusal};
 use truck_certified::formal::quotient::DeckRank;
 use truck_epistemics::P2Grade;
-use truck_evidence::num::krawczyk::{
-    krawczyk, krawczyk_param, KrawczykProof, KrawczykSystem, ParamKrawczykProof,
-    ParamKrawczykSystem,
-};
-use truck_evidence::Interval;
 
 use super::carrier_spline::{
     CrossSpanJet1, InjectivityCert, ParametricContinuity, SpanIndex, SpanIntervalJet, SplineCarrier,

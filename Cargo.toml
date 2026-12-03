@@ -8,13 +8,11 @@ members = [
     ".",
     "tools/repscan",
     "truck123d",
-    "showcases",
     "vendor/truck/truck-assembly",
     "vendor/truck/truck-base",
     "vendor/truck/truck-certified",
     "vendor/truck/truck-derivers",
     "vendor/truck/truck-epistemics",
-    "vendor/truck/truck-evidence",
     "vendor/truck/truck-geometry",
     "vendor/truck/truck-geotrait",
     "vendor/truck/truck-meshalgo",
@@ -94,7 +92,6 @@ truck-topology = { path = "vendor/truck/truck-topology" }
 [dev-dependencies]
 tempfile = "3.20"
 truck-geometry = { path = "vendor/truck/truck-geometry" }
-truck-evidence = { path = "vendor/truck/truck-evidence" }
 
 [profile.release]
 lto = "thin"

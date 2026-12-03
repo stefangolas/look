@@ -1296,14 +1296,6 @@ fn fuse_obs_face_field(faces: Option<usize>) -> String {
 
 /// FUSE-OBS-1: the face count of a node's realized result (the BO-060 memo's
 /// canonical solid), or `None` when no result is recorded for the node.
-#[cfg(not(test))]
-fn fuse_obs_faces(node: &TreeNode) -> Option<usize> {
-    realized_result_of(node).map(|geometry| result_facts(&geometry).faces)
-}
-
-/// FUSE-OBS-1: the realized-result memo is compiled out under `cfg(test)`, so no
-/// face count is reachable there.
-#[cfg(test)]
 fn fuse_obs_faces(_node: &TreeNode) -> Option<usize> {
     None
 }

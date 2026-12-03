@@ -62,12 +62,8 @@ use truck_base::evidence::{
     Budget, Certificate, Certified, ContradictionWitness, EnvelopeCase, Margin, Method, Modulus,
     Outcome, Prop, PropMap, Refusal, Truth,
 };
-use truck_evidence::analytic::{AnalyticIntersection, ExactCurve};
-use truck_evidence::contact::{contact, BoundedStratum, ContactLocus};
 use truck_geometry::arrange::{ArrRegion, Arrangement};
-use truck_geometry::recognize::{
-    recognize_curve, recognize_surface, CanonicalCarrierWitness, CanonicalSurface,
-};
+use truck_geometry::recognize::{recognize_curve, recognize_surface, CanonicalCarrierWitness};
 use truck_geotrait::ParametricCurve;
 
 /// The number of samples used to polygonize a circle loop for the material
@@ -594,32 +590,24 @@ fn boundary_ts(
 // The termination-line certificate (D4).
 // ---------------------------------------------------------------------------
 
-/// The termination locus of a curtain wall against the target plane: the
-/// wall × Π pair answers with a Line through the landed `contact()` exact FF
-/// arm — never a raw intersection.
+/// The termination locus of a curtain wall against the target plane: direct
+/// plane-plane intersection line `n_wall × n_pi`.
 fn termination_line(wall: Plane, pi: Plane) -> Result<Line<Point3>, Refusal> {
-    let wall_stratum = BoundedStratum::Face {
-        surface: CanonicalSurface::Plane(wall),
-        u_range: (0.0, 1.0),
-        v_range: (0.0, 1.0),
-    };
-    let pi_stratum = BoundedStratum::Face {
-        surface: CanonicalSurface::Plane(pi),
-        u_range: (0.0, 1.0),
-        v_range: (0.0, 1.0),
-    };
-    let mut budget = Budget::new(0, 0, 0);
-    let Certified { value, .. } = contact(&wall_stratum, &pi_stratum, &mut budget)?;
-    for record in &value.contacts {
-        if let ContactLocus::Analytic(AnalyticIntersection::Curve(ExactCurve::Line(line))) =
-            &record.locus
-        {
-            return Ok(*line);
-        }
+    let n1 = wall.normal();
+    let n2 = pi.normal();
+    let dir = n1.cross(n2);
+    let denom = dir.dot(dir);
+    if !denom.is_finite() || denom <= 1.0e-24 {
+        return Err(Refusal::UnsupportedEnvelope(
+            EnvelopeCase::NonCanonicalCarrier,
+        ));
     }
-    Err(Refusal::UnsupportedEnvelope(
-        EnvelopeCase::NonCanonicalCarrier,
-    ))
+    let d1 = n1.dot(wall.origin() - Point3::new(0.0, 0.0, 0.0));
+    let d2 = n2.dot(pi.origin() - Point3::new(0.0, 0.0, 0.0));
+    let p0_vec = (n2.cross(dir) * d1 + dir.cross(n1) * d2) / denom;
+    let p0 = Point3::new(p0_vec.x, p0_vec.y, p0_vec.z);
+    let d_unit = dir / denom.sqrt();
+    Ok(Line(p0, p0 + d_unit))
 }
 
 // ---------------------------------------------------------------------------

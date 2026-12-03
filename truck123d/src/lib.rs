@@ -47,10 +47,6 @@ mod assembly_emit;
 mod bd_bridge;
 #[cfg(feature = "test-internals")]
 pub mod bd_bridge;
-#[cfg(not(feature = "test-internals"))]
-mod bo020_shim;
-#[cfg(feature = "test-internals")]
-pub mod bo020_shim;
 // RZ-11: the CSG intermediate representation and the R0/T4 entry stubs (the
 // CSG realization program's seam types; `loop/assembly/realize.yaml`).
 pub mod csg;
@@ -82,10 +78,6 @@ mod python;
 #[cfg(feature = "test-internals")]
 pub mod python;
 pub mod realize;
-#[cfg(not(feature = "test-internals"))]
-mod stitch;
-#[cfg(feature = "test-internals")]
-pub mod stitch;
 mod tables;
 
 // TH-1: the one integration-test door. Only the `test-internals` feature opens
@@ -94,7 +86,6 @@ mod tables;
 #[doc(hidden)]
 pub mod test_internals {
     pub use crate::bd_bridge;
-    pub use crate::bo020_shim;
     pub use crate::csg;
     pub use crate::exceptions;
     pub use crate::facade;
@@ -102,7 +93,6 @@ pub mod test_internals {
     pub use crate::glb_emit;
     pub use crate::marshal;
     pub use crate::python;
-    pub use crate::stitch;
 
     pub mod leaf {
         pub use crate::realize::leaf::{LeafSolid, seam_analytic_box_leaf};
@@ -134,42 +124,10 @@ pub use marshal::{
 pub use python::PyTruckSolid;
 pub use tables::{AmphoraTable, TeapotTable, WaterslideTable};
 
-// BO-020: the contract shim's frozen seam types (the wave base). A declared
-// island producer with no production caller yet by design; the connecting
-// links are BO-030 (`StitchedSolid`), BO-050 (adjacency semantics) and BO-060
-// (`ResultGeometry` / `ResultFacts`).
-pub use bo020_shim::{
-    BoundaryEdgeId, CanonicalSolid, ResultFacts, ResultGeometry, StitchProvenance, StitchedSolid,
-};
-
-// BO-030: the operand stitcher (`L-stitch`): the extracted `SolidSpec` patch
-// rows + provenance become a closed truck-topology `StitchedSolid`, and the
-// first `boolean_op` call on the stitched pair (`L-boolean-op-call`). The
-// `SolidSpec`/`ProfileEdge` vocabulary is re-exported so the `bo030_stitch`
-// suite can build real mono-class carriers.
-pub use bd_bridge::{ProfileEdge, SplineNet};
-pub use stitch::{StitchRefusal, TAU_COL, boolean_op_stitched, stitch_solid_spec};
-
-// BO-060: the consumer-wiring seam. The D2 emit leg and the D3 probe consult a
-// realized boolean result; these entries expose the realization record and the
-// plain-facts projection to the integration suite (and to the wired pipeline
-// that records a result at the integration sweep). The seam depends on the
-// BO-020 shim, which is not part of every `#[path]` module-tree harness, so it
-// is compiled only for the crate's own (non-test) build.
 pub use bd_bridge::{
-    BlendHandleRow, BlendRewriteNode, BooleanNode, Facts, PartSpec, ShellRewriteNode, SolidSpec,
-    TreeNode, tree_facts, tree_mesh_triangles,
+    BlendHandleRow, BlendRewriteNode, BooleanNode, Facts, PartSpec, ProfileEdge, ShellRewriteNode,
+    SolidSpec, SplineNet, TreeNode, tree_facts, tree_mesh_triangles,
 };
-#[cfg(not(test))]
-pub use bd_bridge::{realized_result_of, record_realized_result, result_facts};
-
-// BO-070 L-emit-realization: the production emit leg realizes a boolean row by
-// stitching both operands, running the shapeops boolean and tessellating the
-// result. This counter is the link's observable; it is exported so the
-// integration suite can assert it increments on the real tree. Additive
-// re-export only (BO-060's lib.rs deviation precedent).
-#[cfg(not(test))]
-pub use bd_bridge::{boolean_realizations, reset_boolean_realizations};
 
 use pyo3::prelude::*;
 use pyo3::types::PyModule;

@@ -20,40 +20,8 @@
     clippy::indexing_slicing
 )]
 
-/// BG-SOL-RW2-SPLIT: the fragment splitter.
-pub mod split;
-
-/// BG-SOL-RW3-CLASSIFY: the §12 fragment classifier (seed-and-propagate over
-/// the parity graph, one certified seed per connected component).
-pub mod classify;
-
-/// BG-SOL-RW4-ASSEMBLE: the assembler and the `boolean()` entry.
-pub mod assemble;
-
-use truck_base::cgmath64::Point3;
-use truck_base::evidence::{Budget, EnvelopeCase, Outcome, Refusal};
-use truck_geometry::canonical::{Curve, Surface};
-use truck_topology::Solid;
-
-/// The n-ary realization entry (RZ-50/RZ-45): the ONE Boolean implementation,
-/// with the legacy binary [`assemble::boolean`] as its `n = 2` case.
-///
-/// A two-operand call IS the landed binary pipeline (same lift, sweep, split,
-/// classify and assemble code; there is no parallel copy). The legacy entry
-/// stays reachable for its existing callers. Any operand count other than two
-/// is outside the binary realization envelope and refuses typed.
-pub fn realize_nary(
-    op: BoolOp,
-    operands: &[&Solid<Point3, Curve, Surface>],
-    budget: &mut Budget,
-) -> Outcome<Solid<Point3, Curve, Surface>> {
-    match operands {
-        [a, b] => assemble::boolean(a, op, b, budget),
-        _ => Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
-        )),
-    }
-}
+/// Outward-rounded interval arithmetic, direction cones, root isolation, and Krawczyk.
+pub mod interval;
 
 /// DEF-SEEDRAY-A: certified interval ray×carrier crossings for the four
 /// seed-ray carriers (standalone; does not touch the live classify path).
@@ -214,10 +182,6 @@ pub mod trace_ledger;
 /// WIT-1: process-wide runtime witnesses (counts and tolerance margins). A
 /// witness only records; it never changes a value, branch, grade or refusal.
 pub mod witness;
-
-/// BIE-006-CLASSIFY: the sweep lift/path adapters + windowed sweep output
-/// (the pipeline tie-in that lets a `SpineFrameSweep` face through the funnel).
-mod sweep_lift;
 
 /// Material membership of one side of a boundary fragment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

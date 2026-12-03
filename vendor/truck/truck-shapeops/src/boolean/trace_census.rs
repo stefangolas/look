@@ -92,8 +92,8 @@
 
 use std::collections::BTreeMap;
 
+use super::interval::isolate_roots;
 use truck_base::evidence::Budget;
-use truck_evidence::num::roots::isolate_roots;
 
 use super::nary::{
     face_local_patch, CertifiedTraceChain, Contacts, FacePairContact, LeafSolid, PairOutcome,

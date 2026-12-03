@@ -59,9 +59,9 @@
     clippy::indexing_slicing
 )]
 
+use super::interval::{Box3, Interval};
 use truck_base::cgmath64::{Point3, Vector3};
 use truck_base::evidence::{Budget, EnvelopeCase, Refusal, UnresolvedWitness};
-use truck_evidence::enclosure::{Box3, Interval};
 use truck_geometry::canonical::Surface;
 use truck_geometry::specifieds::{Cone, Cylinder, Plane, Sphere};
 
@@ -557,11 +557,11 @@ pub fn ray_exit_t(b: &Box3, p: Point3, d: Vector3) -> CertifiedInterval {
     clippy::indexing_slicing
 )]
 mod tests {
+    use super::super::interval::Interval;
     use super::*;
     use std::f64::consts::FRAC_PI_4;
     use truck_base::cgmath64::{EuclideanSpace, InnerSpace, Point3, Vector3};
     use truck_base::evidence::{EnvelopeCase, Refusal};
-    use truck_evidence::enclosure::Interval;
 
     /// The float hint oracle: a verbatim transcription of
     /// `classify.rs::surface_ray_crossings` (classify.rs is DEF-SEEDRAY-B's

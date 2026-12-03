@@ -27,11 +27,11 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::sync::{Arc, OnceLock};
 
+use super::interval::{DirCone, Interval};
 use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3, Vector4};
 use truck_base::newton::{self, CalcOutput};
 use truck_certified::formal::quotient::DeckRank;
 use truck_epistemics::realize::Cause;
-use truck_evidence::{DirCone, Interval};
 use truck_geometry::prelude::NurbsSurface;
 
 use super::enclosure::ROUNDING_PAD;

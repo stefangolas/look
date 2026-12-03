@@ -62,19 +62,6 @@ truck-base = { path = "../vendor/truck/truck-base" }
 # enters it. Named here because the consumer cannot `use` a workspace member
 # without a direct edge.
 truck-epistemics = { path = "../vendor/truck/truck-epistemics" }
-# BC-030: the ONE sanctioned manifest edge of the 2026-10-09 SPEC_GAP
-# adjudication (spec C3 amendment 2, the C2 precedent). The frozen spline x
-# spline SSI seam (`SplineSplineSsiEntry`, `SplinePairOutcome`, `Budget`)
-# lives in truck-evidence; `spline_ssi.rs` is its truck123d implementation,
-# so the trait can finally be named. Exactly this one line; no other edge is
-# added.
-truck-evidence = { path = "../vendor/truck/truck-evidence" }
-# BO-020: the contract shim's manifest edges (the wave base). The frozen seam
-# types name the canonical `Solid` (truck-topology + truck-geometry) and the
-# truck-shapeops split/classify vocabulary; truck-modeling is the fixture
-# builder. Path deps into vendor/truck/*; verified acyclic (no vendor crate
-# depends on truck123d). Adding truck-shapeops pulls meshalgo/stepio
-# transitively — expected.
 truck-shapeops = { path = "../vendor/truck/truck-shapeops" }
 truck-topology = { path = "../vendor/truck/truck-topology" }
 truck-geometry = { path = "../vendor/truck/truck-geometry" }

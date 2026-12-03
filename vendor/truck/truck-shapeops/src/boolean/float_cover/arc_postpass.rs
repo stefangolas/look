@@ -3467,12 +3467,30 @@ pub(super) fn weld_triple_points_with(
                         {
                             let h = 1.0e-6;
                             if let (Ok(b0), Ok(b1), Ok(b2), Ok(b3), Ok(b4), Ok(b5)) = (
-                                truck_evidence::Interval::try_from((uvs[0][0] - h, uvs[0][0] + h)),
-                                truck_evidence::Interval::try_from((uvs[0][1] - h, uvs[0][1] + h)),
-                                truck_evidence::Interval::try_from((uvs[1][0] - h, uvs[1][0] + h)),
-                                truck_evidence::Interval::try_from((uvs[1][1] - h, uvs[1][1] + h)),
-                                truck_evidence::Interval::try_from((uvs[2][0] - h, uvs[2][0] + h)),
-                                truck_evidence::Interval::try_from((uvs[2][1] - h, uvs[2][1] + h)),
+                                crate::boolean::interval::Interval::try_from((
+                                    uvs[0][0] - h,
+                                    uvs[0][0] + h,
+                                )),
+                                crate::boolean::interval::Interval::try_from((
+                                    uvs[0][1] - h,
+                                    uvs[0][1] + h,
+                                )),
+                                crate::boolean::interval::Interval::try_from((
+                                    uvs[1][0] - h,
+                                    uvs[1][0] + h,
+                                )),
+                                crate::boolean::interval::Interval::try_from((
+                                    uvs[1][1] - h,
+                                    uvs[1][1] + h,
+                                )),
+                                crate::boolean::interval::Interval::try_from((
+                                    uvs[2][0] - h,
+                                    uvs[2][0] + h,
+                                )),
+                                crate::boolean::interval::Interval::try_from((
+                                    uvs[2][1] - h,
+                                    uvs[2][1] + h,
+                                )),
                             ) {
                                 let mut budget = truck_base::evidence::Budget::new(4, 0, 0);
                                 let _ = crate::boolean::carrier_ssi::certify_triple_carrier_root(

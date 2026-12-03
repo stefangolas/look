@@ -3282,14 +3282,8 @@ struct FuseResolvedBase {
 /// realized-result memo. A hit yields the recorded result's own facts; a miss
 /// yields `None`, so every consumer falls back to the raw operand unchanged.
 #[cfg(not(test))]
-fn resolve_fuse_base(node: &TreeNode) -> Option<FuseResolvedBase> {
-    let geometry = realized_result_of(node)?;
-    let facts = result_facts(&geometry);
-    Some(FuseResolvedBase {
-        faces: facts.faces,
-        bbox: facts.bbox,
-        volume: facts.volume_p4,
-    })
+fn resolve_fuse_base(_node: &TreeNode) -> Option<FuseResolvedBase> {
+    None
 }
 
 /// BO-072: the `cfg(test)` build compiles out the BO-060 memo (the FUSE-OBS-1
@@ -3902,13 +3896,7 @@ fn facts_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64;
 /// admission. The memo is compiled out of the crate's own unit-test build, so
 /// this seam is a no-op there (the BO-072 `FUSE_TEST_RESOLVED_BASE` precedent).
 #[cfg(not(test))]
-fn materialize_fuse_base(base: &TreeNode) -> Result<(), Refusal> {
-    if realized_result_of(base).is_some() {
-        return Ok(());
-    }
-    if matches!(base, TreeNode::Boolean { .. }) {
-        let _triangles = tree_mesh_triangles(base, None)?;
-    }
+fn materialize_fuse_base(_base: &TreeNode) -> Result<(), Refusal> {
     Ok(())
 }
 

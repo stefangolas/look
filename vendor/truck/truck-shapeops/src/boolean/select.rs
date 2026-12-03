@@ -334,8 +334,20 @@ fn decide(f: &BoolFn, signature: &FragmentSignature) -> FragmentDecision {
 mod tests {
     use super::{nary_select, Fragment, FragmentSignature, Fragments, Selected, Signatures};
     use crate::boolean::boolfn::{BoolFn, Expr, Signature};
-    use crate::boolean::classify::{material_state_keep, MaterialState};
     use crate::boolean::{BoolOp, FragmentDecision, State};
+
+    struct MaterialState {
+        minus: u8,
+        plus: u8,
+    }
+
+    fn material_state_keep(state: MaterialState) -> Option<bool> {
+        match (state.minus, state.plus) {
+            (1, 0) => Some(true),
+            (0, 1) => Some(false),
+            _ => None,
+        }
+    }
 
     /// An n-bit signature from the little-endian bit mask `mask`.
     fn sig(n: usize, mask: u32) -> Signature {

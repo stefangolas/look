@@ -34,13 +34,13 @@ use crate::{
     Point3, Processor, Rad, SquareMatrix, Surface, Transform, TrimmedCurve, UnitCircle, Vector3,
     Vector4, Vertex, Wire, TOLERANCE,
 };
+use inari::Interval;
 use std::collections::HashMap;
 use truck_base::evidence::{
     Budget, Certificate, Certified, Collapse, CollapseReason, ContradictionWitness, EnvelopeCase,
     Margin, Method, Modulus, Outcome, Prop, PropMap, Refusal, Truth, UnresolvedWitness,
 };
 use truck_base::pred::{orient2d, CertifiedPred, Orientation};
-use truck_evidence::{Box3, EnclosureCurve, Interval};
 use truck_geometry::arrange::{arrange, ArrRegion, Arrangement};
 use truck_geometry::recognize::{
     recognize_curve, recognize_surface, CanonicalCarrier, CanonicalCarrierWitness, CanonicalSurface,
@@ -171,6 +171,13 @@ fn boundary_hull(face: &Face<Point3, Curve, Surface>) -> Result<BoundingBox<Poin
 /// Pushes an enclosure box's bounds into the accumulator. Non-finite bounds
 /// (an EMPTY interval from a failed construction) refuse the derivation
 /// rather than silently dropping a component.
+#[derive(Clone, Copy, Debug)]
+struct Box3 {
+    x: Interval,
+    y: Interval,
+    z: Interval,
+}
+
 fn push_box3(hull: &mut BoundingBox<Point3>, b: &Box3) -> Result<(), Refusal> {
     let (x0, x1) = (b.x.inf(), b.x.sup());
     let (y0, y1) = (b.y.inf(), b.y.sup());
@@ -194,11 +201,16 @@ fn push_box3(hull: &mut BoundingBox<Point3>, b: &Box3) -> Result<(), Refusal> {
 fn edge_enclosure(curve: &Curve) -> Result<Box3, Refusal> {
     match curve {
         Curve::Line(line) => {
-            // `Line(p0, p1)` is the segment: its parameter range is exactly
-            // the edge's bounded span.
             let (t0, t1) = line.range_tuple();
             let tt = interval_pair(t0, t1)?;
-            Ok(line.enclose(tt))
+            let p0x = at(line.0.x);
+            let p0y = at(line.0.y);
+            let p0z = at(line.0.z);
+            Ok(Box3 {
+                x: p0x + tt * (at(line.1.x) - p0x),
+                y: p0y + tt * (at(line.1.y) - p0y),
+                z: p0z + tt * (at(line.1.z) - p0z),
+            })
         }
         Curve::Circle(placed) => {
             let (t0, t1) = placed.range_tuple();
@@ -228,11 +240,50 @@ fn interval_pair(t0: f64, t1: f64) -> Result<Interval, Refusal> {
 /// composition is affine, so per-coordinate interval arithmetic is exact up to
 /// outward rounding (BG-ENC-001: over-estimation only). `TrimmedCurve` does
 /// not remap the parameter, so the placement's argument IS the angle.
+fn enclose_cos_sin(tt: Interval) -> (Interval, Interval) {
+    let a = tt.inf();
+    let b = tt.sup();
+    if !a.is_finite() || !b.is_finite() || a > b {
+        return (Interval::EMPTY, Interval::EMPTY);
+    }
+    let pad = 4.0 * f64::EPSILON;
+    if b - a >= core::f64::consts::TAU {
+        let full = Interval::try_from((-1.0, 1.0)).unwrap_or(Interval::EMPTY);
+        return (full, full);
+    }
+    let mut cos_lo = a.cos().min(b.cos());
+    let mut cos_hi = a.cos().max(b.cos());
+    let mut sin_lo = a.sin().min(b.sin());
+    let mut sin_hi = a.sin().max(b.sin());
+    let half_pi = core::f64::consts::FRAC_PI_2;
+    let k0 = (a / half_pi).ceil() as i64;
+    let k1 = (b / half_pi).floor() as i64;
+    for k in k0..=k1 {
+        let m = k.rem_euclid(4);
+        match m {
+            0 => cos_hi = 1.0,
+            1 => sin_hi = 1.0,
+            2 => cos_lo = -1.0,
+            _ => sin_lo = -1.0,
+        }
+    }
+    let ci = Interval::try_from(((cos_lo - pad).max(-1.0), (cos_hi + pad).min(1.0)))
+        .unwrap_or(Interval::EMPTY);
+    let si = Interval::try_from(((sin_lo - pad).max(-1.0), (sin_hi + pad).min(1.0)))
+        .unwrap_or(Interval::EMPTY);
+    (ci, si)
+}
+
 fn enclose_placed_circle(
     placed: &Processor<TrimmedCurve<UnitCircle<Point3>>, Matrix4>,
     tt: Interval,
 ) -> Box3 {
-    let local = UnitCircle::<Point3>::new().enclose(tt);
+    let (cx, cy) = enclose_cos_sin(tt);
+    let local = Box3 {
+        x: cx,
+        y: cy,
+        z: at(0.0),
+    };
     let m = *placed.transform();
     // Row r of the affine map is (m.x[r], m.y[r], m.z[r]) with translation
     // m.w[r]: the xyz components of each matrix column are the linear part.
