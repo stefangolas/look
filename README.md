@@ -6,7 +6,7 @@
 - **Constructive CAD kernel (`truck123d` + `truck-shapeops`)** — flat N-ary CSG Booleans, lazy procedural `SurfaceDag` / `ImplicitArc` geometry, variable-radius rolling-ball fillets, guided RMF lofts, analytic & self-intersecting shelling, and declarative morphology (`morph_open` / `morph_close`), driven either from Rust or from Python via `build123d` syntax (`corpus/ttc/door.py`).
 
 <p align="center">
-  <img src="docs/images/f1-showroom-turntable.gif" width="760" alt="Formula 1 concept car — 28 subsystems, 815 parts, 1.67M triangles built by truck123d in true color and rendered as a 48-frame 360-degree showroom turntable in 2.55 seconds by look">
+  <img src="docs/images/f1-showroom-turntable.gif" width="760" alt="Formula 1 concept car — 28 subsystems, 815 parts, 1.67M triangles built by truck123d in true color and rendered as a smooth 90-degree showroom sweep in 1.10 seconds by look">
 </p>
 
 **Headline end-to-end demo (Formula 1 concept car — 28 subsystems, 815 parts, 1.67M triangles, release builds on RTX 5050 DX12):**
@@ -15,7 +15,7 @@
 |---|---|---|---:|
 | **55-row CAD build + tess** (`f1` 28 + `falcon_heavy` 14 + `hypercar` 13, 1t vs. 1t) | `472.85 s` | **`111.4 s`** (`55/55`, `0` invalid edges; `f1` 28 rows: `72.6 s`) | **4.24× faster** |
 | **`hypercar/body` paired build + tess** (1t vs. 1t) | `154.31 s` | **`8.29 s`** (`8.10 s` build + `0.19 s` tess) | **18.6× faster** |
-| **48-frame 360° F1 showroom turntable** (`800×450`, AA PBR, 1.67M tris) | — | **`2.55 s` total** (~`53 ms`/frame in one `look run`) | Native GPU pass |
+| **30-frame 90° F1 showroom sweep** (`800×450`, AA PBR, 1.67M tris) | — | **`1.10 s` total** (~`37 ms`/frame in one `look run`) | Native GPU pass |
 | **F1 showroom still** (`1600×900`, AA PBR, 80% frame) | — | **`1.99 s`** fresh-process (2×2 atlas: `445 ms`) | Native GPU pass |
 | **`core_xy.step` STEP → PNG** (5,623 faces, 512×512) | `6,442 ms` (F3D/OCCT) | **`2,005 ms`** (`look` native STEP) | **3.21× faster** |
 | **12-blade centrifugal impeller** (24 variable-radius root fillets) | Full radii: **FAILED**; scaled: `114.2 s` (`9.46 s` `MakeFillet`) | **`33.0 ms`** median fresh-process (full radii) | **~287×** vs. scaled `MakeFillet` |
