@@ -1,5 +1,7 @@
 # Truck123d Python Bridge — Contract (PB-000-CONTRACT)
 
+> **Historical (2026-09-05):** Frozen contract for the retired `truck_shapeops::facade` and `showcases::cc_ports` layer. For the live Python API (`corpus/ttc/door.py` + `truck123d` PyO3 bindings), see [docs/PYTHON_API.md](PYTHON_API.md).
+
 **Status:** FROZEN by work packet PB-000-CONTRACT. Anchors measured 2026-09-05
 at `90672a7` (A1 facade `^pub fn` = 16, A2 `Selector` enum = 1, A3 `sel()` = 1,
 A4 `showcases` in workspace `Cargo.toml` = 1, A5 table JSONs = 3). The

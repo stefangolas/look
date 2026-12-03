@@ -138,7 +138,9 @@ Unknown YAML fields fail validation. Every subcommand also exposes built-in help
 
 ## Signature example: Formula 1 end to end (`truck123d` + `look`)
 
-The full **28-subsystem, 815-member Formula 1 concept car** (`corpus/ttc/trees/f1/src`) is vendored in this repository and runs directly on our constructive kernel via `corpus/ttc/door.py` using unmodified `build123d` Python syntax — emitting both a colored indexed GLB and a fingerprint STL, with structured machine-readable refusals (see [docs/REFUSALS.md](docs/REFUSALS.md)):
+Existing `build123d` scripts run through the kernel via `corpus/ttc/door.py` — see [docs/PYTHON_API.md](docs/PYTHON_API.md) for all 71 exported operations and `truck123d` PyO3 bindings, and [docs/REFUSALS.md](docs/REFUSALS.md) for the refusal schema.
+
+The full **28-subsystem, 815-member Formula 1 concept car** (`corpus/ttc/trees/f1/src`) is vendored in this repository and runs directly on our constructive kernel via `corpus/ttc/door.py` using unmodified `build123d` Python syntax — emitting both a colored indexed GLB and a fingerprint STL:
 
 ```console
 # 1. Build F1 subsystems directly on the truck123d kernel (no external CAD install needed)
