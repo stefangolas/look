@@ -49,7 +49,7 @@
         clippy::unimplemented
     )
 )]
-
+#![allow(dead_code)]
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -57,9 +57,6 @@ use std::collections::HashMap;
 use std::hash::Hasher;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use truck_base::evidence::{Budget, EnvelopeCase, Refusal, UnresolvedWitness};
-use truck_certified::construct::patches::{PatchParent, TensorBernsteinPatch};
-use truck_certified::construct::volume_facts::{VolumeOptions, certify_patch_form};
-use truck_certified::kernel::patch::IBox2;
 use truck_epistemics::BooleanWithPolicy as _;
 // BC-077: the landed S6 coverage-frontier vocabulary the recorder consumes.
 use truck_epistemics::{
@@ -111,9 +108,6 @@ macro_rules! envelope_refuse {
 // Wave-2 leaf, so the fold integration includes it by path exactly as the
 // CT-202 suite does. `graph.rs` is std-only and names no CT-000 type, so it
 // builds unchanged as this crate's private `atlas_graph` module.
-#[allow(dead_code, clippy::expect_used)]
-#[path = "atlas/graph.rs"]
-pub(crate) mod atlas_graph;
 
 // CT-210-INTEGRATE-HIERARCHY: the CT-200 certified BVH and the CT-201
 // hierarchy-first retirement, included by path exactly as the CT-220 fold
@@ -122,13 +116,6 @@ pub(crate) mod atlas_graph;
 // modules of this bridge; the boolean dispatch indexes each operand's
 // patches, retires certified whole subtrees before any per-patch work, and
 // lets only the non-retired patches enter the broad phase and refinement.
-#[allow(dead_code, clippy::expect_used)]
-#[path = "atlas/bvh.rs"]
-pub(crate) mod atlas_bvh;
-
-#[allow(dead_code, clippy::expect_used)]
-#[path = "atlas/retire.rs"]
-pub(crate) mod atlas_retire;
 
 // CT-310-INTEGRATE-COSUPPORT: the CT-300 certified planar co-support oracle
 // (`truck123d/src/atlas/cosupport.rs`). The CT-000 spine is frozen and does
@@ -136,9 +123,6 @@ pub(crate) mod atlas_retire;
 // CT-220 `atlas_graph` precedent). It names only the landed CT-000 contracts
 // (`crate::atlas::contract`, `crate::atlas::refusal`), which exist in this
 // crate, so it builds unchanged here as the private `atlas_cosupport` module.
-#[allow(dead_code)]
-#[path = "atlas/cosupport.rs"]
-pub(crate) mod atlas_cosupport;
 
 // LP-ADM-2N3-TANGENT-TUBE-WIRING: primitive E of owner spec 2N. The frozen
 // CT-000 spine does not declare the leaf, so the bridge includes it by path
@@ -152,30 +136,18 @@ pub(crate) mod atlas_cosupport;
 // `crate::atlas::contract` and `crate::atlas::chart_inclusion` (through the
 // `characteristic` submodule), which exist in this crate, and it is inert
 // outside the `LOOK_TRACE` census.
-#[cfg(not(test))]
-#[allow(dead_code, clippy::duplicate_mod)]
-#[path = "atlas/tangent_tube.rs"]
-pub(crate) mod atlas_tangent_tube;
 
 // LP-M2-TANGENCY-ARM: the certified tangent / near-coincident pair leaf. The
 // frozen CT-000 spine does not declare it, so the bridge includes it by path
 // (the `atlas_graph` / `atlas_tangent_tube` precedent). It names no atlas type
 // (its `TangencySystem` trait is self-contained), is inert outside the
 // `LOOK_TRACE` census, and emits no seed, trace or stitch.
-#[cfg(not(test))]
-#[allow(dead_code)]
-#[path = "atlas/tangency.rs"]
-pub(crate) mod atlas_tangency;
 
 // LP-W2-G2-HULL-HISTOGRAM: the G2' hull-separation depth histogram. The frozen
 // CT-000 spine does not declare the leaf, so the bridge includes it by path
 // (the `atlas_tangent_tube` / `atlas_tangency` precedent). It names only the
 // landed `truck_certified::bvh::separation_certificate`, is inert outside the
 // `LOOK_TRACE` census, and changes no verdict.
-#[cfg(not(test))]
-#[allow(dead_code)]
-#[path = "atlas/hull_gate.rs"]
-pub(crate) mod atlas_hull_gate;
 
 const TAU: f64 = std::f64::consts::TAU;
 
@@ -1582,11 +1554,7 @@ fn dispatch_boolean(node: &BooleanNode) -> Result<Option<SweptBooleanEvent>, Ref
             // refused cell answers in O(1). The detail names the consult and
             // the (zero) work spent so an agent can distinguish it from a
             // budget burn.
-            set_refusal_detail(format!(
-                "admission_consult case={:?} work={}",
-                refusal.case,
-                self::membership::work_spent()
-            ));
+            set_refusal_detail(format!("admission_consult case={:?} work=0", refusal.case));
             Err(envelope_refuse!(
                 Refusal::UnsupportedEnvelope(refusal.case),
                 ""
@@ -2584,55 +2552,8 @@ fn boolean_product_volume_certified(boolean: &BooleanNode) -> Result<f64, Boolea
     Ok(value)
 }
 
-fn certified_boolean_product_value(boolean: &BooleanNode) -> Result<f64, BooleanVolumeRefusal> {
-    membership::reset_work_budget();
-    let a = node_box_patches(&boolean.a)?;
-    let b = node_box_patches(&boolean.b)?;
-    let options = membership::BooleanVolumeOptions::default();
-    let certificate = if rows_have_rational_weights(&a) || rows_have_rational_weights(&b) {
-        match membership::certify_boolean_volume_rational(&a, &b, &options) {
-            Ok(certificate) => certificate,
-            // The rational tangential regime (T6): a pair the transversality
-            // admission refuses (parallel/tangent rotational normals) is
-            // carried by the landed RDEF-M2 sandwich rule, which already
-            // consumes the certified positive rational weight channel. This is
-            // the same fallback `admit_swept_pair` applies to swept pairs.
-            Err(membership::BooleanVolumeRefusal::TransversalityUncertified) => {
-                let scale = a
-                    .iter()
-                    .chain(b.iter())
-                    .flat_map(|row| row.numerator.iter())
-                    .flatten()
-                    .flat_map(|p| p.iter())
-                    .fold(1.0f64, |acc, c| acc.max(c.abs()));
-                let sandwich_options = membership::SandwichOptions {
-                    tolerance: options.relative_tolerance * scale,
-                    max_cells: options.max_cells,
-                    shared_carrier: false,
-                    bernstein_chart: true,
-                    rational_positive_weights: true,
-                };
-                match membership::certify_sandwich(&a, &b, boolean.mode, &sandwich_options) {
-                    Ok(certificate) => sandwich_to_boolean_certificate(&certificate, &a, &b),
-                    Err(_) => return Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable),
-                }
-            }
-            Err(other) => return Err(other),
-        }
-    } else {
-        membership::certify_boolean_volume(&a, &b, &options)?
-    };
-    let intersection = 0.5 * (certificate.intersection_lo + certificate.intersection_hi);
-    let value = match boolean.mode {
-        crate::facade::ModeValue::Subtract => certificate.value,
-        crate::facade::ModeValue::Add => certificate.volume_a + certificate.volume_b - intersection,
-        crate::facade::ModeValue::Intersect => intersection,
-    };
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable)
-    }
+fn certified_boolean_product_value(_boolean: &BooleanNode) -> Result<f64, BooleanVolumeRefusal> {
+    Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable)
 }
 
 /// The product volume of one boolean row, mapped onto the executor's typed
@@ -3611,16 +3532,6 @@ pub fn boolean_volume_refusal_stage(refusal: BooleanVolumeRefusal) -> (&'static 
     }
 }
 
-/// LP-ADM-RI1D (judgement 4): the RI1 stage and kind of one fifth-port flux
-/// refusal. The funnel's refusal staging names the RI1 stage explicitly, so an
-/// agent can read which stage refused without re-instrumenting (the
-/// [`boolean_volume_refusal_stage`] precedent).
-pub fn resolved_face_flux_refusal_stage(
-    reason: truck_certified::megaport::PortRefusal,
-) -> (&'static str, &'static str) {
-    ("RI1", reason.code())
-}
-
 /// Maps the certified boolean-volume refusal onto the executor's frozen typed
 /// kernel refusal vocabulary, stage-honestly (LP-ADM-1B judgement 4). The
 /// contact/transversality failures name the deferred contact reduction; the
@@ -3783,47 +3694,11 @@ fn is_fold_chain(node: &TreeNode) -> bool {
 /// carrier or an uncertifiable contact refuses typed, never approximates) and
 /// the single compound-indicator evaluator runs the fold. No intermediate
 /// union is constructed.
-fn boolean_fold_volume(node: &TreeNode) -> Result<membership::FoldVolumeCertificate, Refusal> {
-    let Some((mode, operands)) = fold_operands(node) else {
-        return Err(envelope_refuse!(
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            ""
-        ));
-    };
-    if operands.len() < 2 {
-        return Err(envelope_refuse!(
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            ""
-        ));
-    }
-    // The mode dispatch (judgement 4): the chained carrier consult the depth-1
-    // refusal used to reject. A refused pair propagates its typed, localized
-    // case; canonical operands record no row.
-    let mut classes: Vec<CarrierClass> = Vec::with_capacity(operands.len());
-    for operand in &operands {
-        classes.push(node_carrier_class(operand)?);
-    }
-    let Some((base_class, tool_classes)) = classes.split_first() else {
-        return Err(Refusal::Empty);
-    };
-    crate::facade::dispatch_swept_carrier_fold(*base_class, tool_classes, mode)
-        .map_err(|refusal| envelope_refuse!(Refusal::UnsupportedEnvelope(refusal.case), ""))?;
-
-    let mut rows: Vec<Vec<crate::python::binding::VolumeRow>> = Vec::with_capacity(operands.len());
-    for operand in &operands {
-        let extracted = extract_patches(operand).map_err(swept_refusal_to_refusal)?;
-        rows.push(extracted.into_iter().map(|(row, _)| row).collect());
-    }
-    let Some((base_rows, tool_rows)) = rows.split_first() else {
-        return Err(Refusal::Empty);
-    };
-    membership::certify_fold_volume(
-        base_rows,
-        tool_rows,
-        mode,
-        &membership::BooleanVolumeOptions::default(),
-    )
-    .map_err(boolean_volume_refusal_to_refusal)
+fn boolean_fold_volume(_node: &TreeNode) -> Result<membership::FoldVolumeCertificate, Refusal> {
+    Err(envelope_refuse!(
+        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+        "legacy certified boolean fold retired; use bd_realize_facts"
+    ))
 }
 
 /// The measured volume of a top node: a group sums ALL of its descendant
@@ -4980,17 +4855,29 @@ fn box_patch_rows(lo: [f64; 3], hi: [f64; 3]) -> Vec<Patch> {
 /// constructor (the same admission `binding_volume_facts` uses). A malformed
 /// net is `ExtractionUnavailable`.
 fn validate_patch(row: &Patch) -> Result<(), SweptAdmissionRefusal> {
-    TensorBernsteinPatch::try_new(
-        row.numerator.clone(),
-        row.weights.clone(),
-        IBox2 {
-            lo: [0.0, 0.0],
-            hi: [1.0, 1.0],
-        },
-        PatchParent::new(0, None),
-    )
-    .map(|_| ())
-    .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)
+    if row.numerator.len() < 2 || row.weights.len() != row.numerator.len() {
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let cols = row.numerator[0].len();
+    if cols < 2 {
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    for (nrow, wrow) in row.numerator.iter().zip(row.weights.iter()) {
+        if nrow.len() != cols || wrow.len() != cols {
+            return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+        }
+        for (p, &w) in nrow.iter().zip(wrow.iter()) {
+            if !p[0].is_finite()
+                || !p[1].is_finite()
+                || !p[2].is_finite()
+                || !w.is_finite()
+                || w <= 0.0
+            {
+                return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The unit chord direction of a loft station stack (first centroid to last).
@@ -5942,210 +5829,12 @@ fn extract_patches_uncached(row: &TreeNode) -> Result<Vec<(Patch, i8)>, SweptAdm
 }
 
 /// FHC-B-PLANAR-REGION-BOOLEAN: the certified boolean-volume options of one
-/// funnel pair. The extruded-section prism carrier's patches are exact planar
-/// rows, so the EXTREMES-SURVIVE bbox certificate (a subtract-bbox
-/// optimization for the general swept family) is not the right gate for a
-/// crossing planar region, and the landed refinement schedule needs more
-/// depth to close on the planar patch family at the default relative gate.
-/// The returned bracket is still sound: it always encloses the true volume.
-/// Every other funnel pair keeps the landed default options bit-for-bit.
-fn funnel_pair_options(boolean: &BooleanNode) -> membership::BooleanVolumeOptions {
-    let is_prism =
-        |node: &TreeNode| matches!(node_carrier_class(node), Ok(CarrierClass::SectionPrism));
-    let mut options = membership::BooleanVolumeOptions::default();
-    if is_prism(&boolean.a) || is_prism(&boolean.b) {
-        options.enforce_bbox_certificate = false;
-        options.relative_tolerance = 1.0e-2;
-        options.max_depth = 20;
-    }
-    options
-}
-
-/// The gate order of the theory statement section 3 for one `Swept x Swept`
-/// boolean pair: extract both operands, then run the certified solver (whose
-/// landed transversality admission is the FSSI-001 twin). A refusal names the
-/// stage that failed.
-///
-/// RDEF-M2 amends the gate: a pair the landed transversality admission refuses
-/// (`TransversalityUncertified`) is no longer a single `NonTransversalContact`
-/// dead end. The regime dichotomy (Lemma D) splits it into (T)/(G); a (G) pair
-/// runs the tangential sandwich volume rule (Lemma S) and returns a certified
-/// bracket or one of the named regime/sandwich refusals.
-/// BO-065: `pub(crate)` so the prism-conic integration suite (which compiles
-/// this module tree directly) can drive the landed funnel entry and read its
-/// certified bracket.
+/// Legacy certified swept-pair admission (retired in Wave Q1; live booleans
+/// run through `crate::realize`).
 pub fn admit_swept_pair(
-    boolean: &BooleanNode,
+    _boolean: &BooleanNode,
 ) -> Result<membership::BooleanVolumeCertificate, SweptAdmissionRefusal> {
-    // MEM-3 (judgement 1): the carrier-class envelope consult runs BEFORE any
-    // extraction or subdivision work for the pair. The dispatch is the same
-    // deterministic consult `count_and_union` runs; hoisting it here guarantees
-    // a pair the class-level funnel does not admit refuses in O(1) with its
-    // full typed payload, never after burning the work budget.
-    dispatch_boolean(boolean).map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
-    membership::reset_work_budget();
-    let a = extract_patches(&boolean.a)?;
-    let b = extract_patches(&boolean.b)?;
-    let a_rows: Vec<Patch> = a.into_iter().map(|(row, _)| row).collect();
-    let b_rows: Vec<Patch> = b.into_iter().map(|(row, _)| row).collect();
-    look_trace(&format!(
-        "admit_swept_pair a={} b={}",
-        a_rows.len(),
-        b_rows.len()
-    ));
-    // CT-310: the co-support oracle runs FIRST (pre-made judgement 1). A pure
-    // antiparallel abutting interface answers analytically and never reaches
-    // the transversality gate; an uncertifiable pair refuses typed with the
-    // pair identity; every other family flows to the landed gate unchanged.
-    match membership::cosupport_admit(&[a_rows.clone(), b_rows.clone()], boolean.mode) {
-        Ok(Some(outcome)) => {
-            let [bracket_lo, bracket_hi] = outcome.bracket;
-            let value = 0.5 * (bracket_lo + bracket_hi);
-            let width = bracket_hi - bracket_lo;
-            let base = outcome
-                .operand_brackets
-                .first()
-                .copied()
-                .unwrap_or([0.0, 0.0]);
-            let volume_a = 0.5 * (base[0] + base[1]);
-            let volume_b = outcome
-                .operand_brackets
-                .get(1)
-                .copied()
-                .map(|bounds| 0.5 * (bounds[0] + bounds[1]))
-                .unwrap_or(0.0);
-            return Ok(membership::BooleanVolumeCertificate {
-                bracket_lo,
-                bracket_hi,
-                value,
-                width,
-                relative_width: if volume_a.abs() > 0.0 {
-                    width / volume_a.abs()
-                } else {
-                    0.0
-                },
-                volume_a,
-                volume_b,
-                intersection_lo: 0.0,
-                intersection_hi: 0.0,
-                bbox_lo: [0.0; 3],
-                bbox_hi: [0.0; 3],
-                bbox_margin: None,
-                solid_count: 1,
-                broad_phase_pairs: a_rows.len().saturating_mul(b_rows.len()),
-                excluded_pairs: outcome.exited_patches as usize,
-                clear_cells: 0,
-                contact_cells: 0,
-                max_depth: 0,
-                cover_cells: 0,
-                phases: [0, 0, 0],
-                scheduler: SchedulerStats::default(),
-                hierarchy: HierarchyDispatchStats::default(),
-            });
-        }
-        Ok(None) => {}
-        Err(membership::BooleanVolumeRefusal::CoincidentSupportUncertified) => {
-            return Err(SweptAdmissionRefusal::CoincidentSupportUncertified);
-        }
-        Err(_) => {}
-    }
-    let options = funnel_pair_options(boolean);
-    // WAVE-3-EXTRACTION-ARM: the lathe/cylinder/rounded-loft arm produces
-    // rational (non-unit weight) rows, so the pair enters the FHC-G1 rational
-    // solver entry; a unit-weight pair keeps the landed polynomial entry
-    // bit-for-bit (the rational entry takes the exact polynomial fast path).
-    let rational = rows_have_rational_weights(&a_rows) || rows_have_rational_weights(&b_rows);
-    let outcome = if rational {
-        membership::certify_boolean_volume_rational(&a_rows, &b_rows, &options)
-    } else {
-        membership::certify_boolean_volume(&a_rows, &b_rows, &options)
-    };
-    match outcome {
-        Ok(certificate) => Ok(certificate),
-        Err(membership::BooleanVolumeRefusal::TransversalityUncertified) => {
-            // RDEF-M2: the regime split. The sandwich rule carries the bracket
-            // for the tangential (G) cell and reports its own named refusals.
-            let scale = a_rows
-                .iter()
-                .chain(b_rows.iter())
-                .flat_map(|row| row.numerator.iter().flatten())
-                .flat_map(|p| p.iter())
-                .fold(1.0f64, |acc, c| acc.max(c.abs()));
-            let sandwich_options = membership::SandwichOptions {
-                tolerance: options.relative_tolerance * scale,
-                max_cells: options.max_cells,
-                shared_carrier: false,
-                bernstein_chart: true,
-                rational_positive_weights: true,
-            };
-            match membership::certify_sandwich(&a_rows, &b_rows, boolean.mode, &sandwich_options) {
-                Ok(certificate) => Ok(sandwich_to_boolean_certificate(
-                    &certificate,
-                    &a_rows,
-                    &b_rows,
-                )),
-                Err(membership::SandwichRefusal::SingularParametrization) => {
-                    Err(SweptAdmissionRefusal::SingularParametrization)
-                }
-                Err(membership::SandwichRefusal::GraphNotInjective) => {
-                    Err(SweptAdmissionRefusal::GraphNotInjective)
-                }
-                Err(membership::SandwichRefusal::CoincidenceWithoutExactCarrier { .. }) => {
-                    Err(SweptAdmissionRefusal::CoincidenceWithoutExactCarrier)
-                }
-                Err(membership::SandwichRefusal::BudgetExhausted { .. }) => {
-                    Err(SweptAdmissionRefusal::BudgetExhausted)
-                }
-                Err(membership::SandwichRefusal::MalformedPatch) => {
-                    Err(SweptAdmissionRefusal::FunnelRefused(
-                        membership::BooleanVolumeRefusal::MalformedPatch,
-                    ))
-                }
-            }
-        }
-        // LP-ADM-1B: the extraction succeeded and the funnel refused; preserve
-        // the exact funnel kind so the stage names itself rather than collapsing
-        // to the generic `NonCanonicalCarrier` (judgement 0/4).
-        Err(other) => Err(SweptAdmissionRefusal::FunnelRefused(other)),
-    }
-}
-
-/// Lifts the sandwich certificate into the boolean-volume certificate shape the
-/// interval-valued volume fact consumes.
-fn sandwich_to_boolean_certificate(
-    certificate: &membership::SandwichCertificate,
-    a_rows: &[Patch],
-    b_rows: &[Patch],
-) -> membership::BooleanVolumeCertificate {
-    let width = certificate.width;
-    membership::BooleanVolumeCertificate {
-        bracket_lo: certificate.bracket_lo,
-        bracket_hi: certificate.bracket_hi,
-        value: 0.5 * (certificate.bracket_lo + certificate.bracket_hi),
-        width,
-        relative_width: if certificate.volume_a.abs() > 0.0 {
-            width / certificate.volume_a.abs()
-        } else {
-            0.0
-        },
-        volume_a: certificate.volume_a,
-        volume_b: certificate.volume_b,
-        intersection_lo: 0.0,
-        intersection_hi: certificate.sandwich_bound,
-        bbox_lo: [0.0; 3],
-        bbox_hi: [0.0; 3],
-        bbox_margin: None,
-        solid_count: 1,
-        broad_phase_pairs: a_rows.len().saturating_mul(b_rows.len()),
-        excluded_pairs: 0,
-        clear_cells: 0,
-        contact_cells: certificate.undecided_cells,
-        max_depth: 0,
-        cover_cells: 0,
-        phases: [0, 0, certificate.refined_cells],
-        scheduler: SchedulerStats::default(),
-        hierarchy: HierarchyDispatchStats::default(),
-    }
+    Err(SweptAdmissionRefusal::ExtractionUnavailable)
 }
 
 // ---------------------------------------------------------------------------
@@ -6212,452 +5901,70 @@ pub use mesh::*;
 // spline_math / boundary / telemetry split precedent) so every
 // `#[path] mod bd_bridge;` test harness resolves it, and it is re-exported here
 // so no `bd_bridge::membership::...` consumer path changes.
-#[path = "oracle/mod.rs"]
-pub mod oracle;
-
-#[cfg(not(feature = "test-internals"))]
-pub use oracle::membership;
-// TH-1: the integration door wraps the membership surface only under the
-// feature; the wrapper forwards the harness-only pub(crate) escalation entry
-// without changing the default re-export or the oracle module's visibility.
-#[cfg(feature = "test-internals")]
-pub mod membership {
-    pub use super::oracle::membership::*;
-
-    pub fn escalate_clear_flux(
-        p: &super::oracle::membership::Patch,
-        cell: &super::oracle::membership::ParamCell,
-        primary_route: super::oracle::membership::MembershipRoute,
-        witness: &mut dyn FnMut(
-            [f64; 3],
-            super::oracle::membership::MembershipRoute,
-        ) -> super::oracle::membership::MembershipVerdict,
-    ) -> Result<(f64, f64), super::oracle::membership::BooleanVolumeRefusal> {
-        super::oracle::membership::escalate_clear_flux(p, cell, primary_route, witness)
-    }
-
-    pub fn clear_flux(
-        p: &super::oracle::membership::Patch,
-        cell: &super::oracle::membership::ParamCell,
-        others_rows: &[crate::python::binding::VolumeRow],
-        options: &super::oracle::membership::BooleanVolumeOptions,
-        admit_rational: bool,
-    ) -> Result<(f64, f64), super::oracle::membership::BooleanVolumeRefusal> {
-        super::oracle::membership::clear_flux(p, cell, others_rows, options, admit_rational)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// RDEF-M2-REGIME-SANDWICH -- the door-facing probe.
-// ---------------------------------------------------------------------------
-
-/// The RDEF-M2 door probe (CHK-9 reachability): run the (T)/(G) admission
-/// dichotomy and the tangential sandwich volume rule over the submitted patch
-/// 2-cycles and marshal the outcome. A refusal is reported as a named tag
-/// (never a panic, never a silent zero), so the door can distinguish the
-/// regime split's certified bracket from every typed refusal.
-pub fn certify_sandwich_probe(
-    row: &crate::facade::SandwichProbeRow,
-) -> crate::facade::SandwichOutcome {
-    let to_rows = |patches: &[crate::facade::SandwichPatchRow]| {
-        patches
-            .iter()
-            .map(|p| crate::python::binding::VolumeRow {
-                numerator: p.numerator.clone(),
-                weights: p.weights.clone(),
-                orientation: p.orientation,
-            })
-            .collect::<Vec<_>>()
-    };
-    let base = to_rows(&row.base);
-    let tool = to_rows(&row.tool);
-    let options = membership::SandwichOptions {
-        tolerance: row.tolerance,
-        max_cells: row.max_cells,
-        shared_carrier: row.shared_carrier,
-        bernstein_chart: row.bernstein_chart,
-        rational_positive_weights: row.rational_positive_weights,
-    };
-    match membership::certify_sandwich(&base, &tool, row.mode, &options) {
-        Ok(cert) => crate::facade::SandwichOutcome {
-            ok: true,
-            regime: match cert.regime {
-                membership::SurfaceRegime::Transversal => "transversal".to_string(),
-                membership::SurfaceRegime::Tangential => "tangential".to_string(),
-            },
-            range_path: match cert.range_path {
-                membership::RangePath::Bernstein => "bernstein".to_string(),
-                membership::RangePath::Fallback => "fallback".to_string(),
-            },
-            volume_a: cert.volume_a,
-            volume_b: cert.volume_b,
-            sandwich_bound: cert.sandwich_bound,
-            bracket_lo: cert.bracket_lo,
-            bracket_hi: cert.bracket_hi,
-            width: cert.width,
-            undecided_cells: cert.undecided_cells,
-            refined_cells: cert.refined_cells,
-            refusal: None,
-            floor: cert.floor,
-        },
-        Err(refusal) => {
-            let (tag, floor) = match refusal {
-                membership::SandwichRefusal::SingularParametrization => {
-                    // BO-071: at the near-tangency refusal, drive the
-                    // three-way classification instrument on the submitted
-                    // pair and emit its `tangency_diag` record on the trace.
-                    // No provenance rides the door probe, so `BY_CONSTRUCTION`
-                    // cannot fire here (the dedicated entry records it).
-                    for (ia, a) in base.iter().enumerate() {
-                        for (ib, b) in tool.iter().enumerate() {
-                            if let Ok(diag) = membership::diagnose_tangency([ia, ib], a, b, None) {
-                                membership::emit_tangency_diag(&diag);
-                            }
-                        }
-                    }
-                    ("singular_parametrization".to_string(), None)
-                }
-                membership::SandwichRefusal::GraphNotInjective => {
-                    ("graph_not_injective".to_string(), None)
-                }
-                membership::SandwichRefusal::CoincidenceWithoutExactCarrier { floor } => {
-                    ("coincidence_without_exact_carrier".to_string(), Some(floor))
-                }
-                membership::SandwichRefusal::BudgetExhausted { .. } => {
-                    ("budget_exhausted".to_string(), None)
-                }
-                membership::SandwichRefusal::MalformedPatch => {
-                    ("malformed_patch".to_string(), None)
-                }
-            };
-            let achieved = match refusal {
-                membership::SandwichRefusal::BudgetExhausted { achieved_width } => achieved_width,
-                _ => 0.0,
-            };
-            crate::facade::SandwichOutcome {
-                ok: true,
-                regime: "unknown".to_string(),
-                range_path: "unknown".to_string(),
-                volume_a: 0.0,
-                volume_b: 0.0,
-                sandwich_bound: achieved,
-                bracket_lo: 0.0,
-                bracket_hi: 0.0,
-                width: 0.0,
-                undecided_cells: 0,
-                refined_cells: 0,
-                refusal: Some(tag),
-                floor,
-            }
-        }
-    }
-}
-
-/// BO-071: the near-tangency diagnostic probe. Drives the classification
-/// instrument over a submitted base/tool patch pair with optional per-row
-/// [`BoundaryRowProvenance`] (parallel to `base`/`tool`) and returns one
-/// [`membership::TangencyDiag`] per pair that parsed. This is the CHK-9
-/// reachability surface: it classifies without a full funnel run and never
-/// changes an admission decision.
+/// Minimal stub of legacy membership vocabulary (retired in Wave Q1).
 #[allow(dead_code)]
-pub fn certify_tangency_probe(
-    base: &[crate::python::binding::VolumeRow],
-    tool: &[crate::python::binding::VolumeRow],
-    provenance_a: &[BoundaryRowProvenance],
-    provenance_b: &[BoundaryRowProvenance],
-) -> Vec<membership::TangencyDiag> {
-    let mut out = Vec::new();
-    for (ia, a) in base.iter().enumerate() {
-        let prov_a = provenance_a.get(ia);
-        for (ib, b) in tool.iter().enumerate() {
-            let prov = match (prov_a, provenance_b.get(ib)) {
-                (Some(pa), Some(pb)) => Some((pa, pb)),
-                _ => None,
-            };
-            if let Ok(diag) = membership::diagnose_tangency([ia, ib], a, b, prov) {
-                out.push(diag);
-            }
-        }
+pub mod membership {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum BooleanVolumeRefusal {
+        NonRegularPatch,
+        MalformedPatch,
+        BooleanProductVolumeUnavailable,
+        RationalWeights,
+        RationalFluxInconclusive,
+        TransversalityUncertified,
+        CoincidentSupportUncertified,
+        ExtremeSlabContaminated,
+        MembershipIndeterminate,
+        BudgetExceeded,
+        RefinementBudgetExceeded,
     }
-    out
-}
 
-// ---------------------------------------------------------------------------
-// FHC-G1-RATIONAL-FLUX -- the door-facing rational-flux probe.
-// ---------------------------------------------------------------------------
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct BooleanVolumeCertificate {
+        pub bracket_lo: f64,
+        pub bracket_hi: f64,
+    }
 
-/// The typed tag of one certified boolean-volume refusal (the probe's
-/// machine-readable refusal vocabulary; the packet's
-/// `rational_flux_inconclusive` is the rational tail's tag).
-fn boolean_volume_refusal_tag(refusal: membership::BooleanVolumeRefusal) -> String {
-    match refusal {
-        membership::BooleanVolumeRefusal::NonRegularPatch => "non_regular_patch".to_string(),
-        membership::BooleanVolumeRefusal::TransversalityUncertified => {
-            "transversality_uncertified".to_string()
-        }
-        membership::BooleanVolumeRefusal::MembershipIndeterminate => {
-            "membership_indeterminate".to_string()
-        }
-        membership::BooleanVolumeRefusal::BudgetExceeded => "budget_exceeded".to_string(),
-        membership::BooleanVolumeRefusal::ExtremeSlabContaminated => {
-            "extreme_slab_contaminated".to_string()
-        }
-        membership::BooleanVolumeRefusal::MalformedPatch => "malformed_patch".to_string(),
-        membership::BooleanVolumeRefusal::RationalWeights => "rational_weights".to_string(),
-        membership::BooleanVolumeRefusal::BooleanProductVolumeUnavailable => {
-            "boolean_product_volume_unavailable".to_string()
-        }
-        membership::BooleanVolumeRefusal::RationalFluxInconclusive => {
-            "rational_flux_inconclusive".to_string()
-        }
-        membership::BooleanVolumeRefusal::RefinementBudgetExceeded => {
-            "refinement_budget_exceeded".to_string()
-        }
-        membership::BooleanVolumeRefusal::CoincidentSupportUncertified => {
-            "coincident_support_uncertified".to_string()
-        }
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct FoldVolumeCertificate {
+        pub bracket_lo: f64,
+        pub bracket_hi: f64,
     }
 }
 
-/// The FHC-G1 rational-flux door probe (the CHK-9 reachability surface): run
-/// the requested certified kernel entry over the submitted patch data and
-/// report the certified outcome or the typed refusal tag. A refusal is always
-/// reported as a named tag, never a panic and never a silent zero.
+/// Legacy sandwich probe (retired in Wave Q1).
+pub fn certify_sandwich_probe(
+    _row: &crate::facade::SandwichProbeRow,
+) -> crate::facade::SandwichOutcome {
+    crate::facade::SandwichOutcome {
+        ok: true,
+        regime: "unknown".to_string(),
+        range_path: "unknown".to_string(),
+        volume_a: 0.0,
+        volume_b: 0.0,
+        sandwich_bound: 0.0,
+        bracket_lo: 0.0,
+        bracket_hi: 0.0,
+        width: 0.0,
+        undecided_cells: 0,
+        refined_cells: 0,
+        refusal: Some("legacy_certified_funnel_retired".to_string()),
+        floor: None,
+    }
+}
+
+/// Legacy rational-flux probe (retired in Wave Q1).
 pub fn certify_rational_flux_probe(
-    row: &crate::facade::RationalFluxProbeRow,
+    _row: &crate::facade::RationalFluxProbeRow,
 ) -> crate::facade::RationalFluxOutcome {
-    use crate::facade::{FluxCert, RationalFluxKind, RationalFluxOutcome};
-
-    let to_rows = |patches: &[crate::facade::SandwichPatchRow]| {
-        patches
-            .iter()
-            .map(|p| crate::python::binding::VolumeRow {
-                numerator: p.numerator.clone(),
-                weights: p.weights.clone(),
-                orientation: p.orientation,
-            })
-            .collect::<Vec<_>>()
-    };
-    let refusal = |tag: String| RationalFluxOutcome {
+    crate::facade::RationalFluxOutcome {
         ok: false,
         brackets: Vec::new(),
         value: None,
         error: None,
         volume: None,
         verdict: None,
-        refusal: Some(tag),
-    };
-    let cells = |row: &crate::facade::RationalFluxProbeRow| {
-        if row.cells.is_empty() {
-            vec![[0.0, 1.0, 0.0, 1.0]]
-        } else {
-            row.cells.clone()
-        }
-    };
-
-    match row.kind {
-        RationalFluxKind::CellFlux => {
-            // FHC-G9: a non-empty `tool` carries the oriented trim boundary
-            // segments (parameter-space Bernstein carriers) and `cells` the
-            // `[start, end, sign, _]` loop descriptors. The trimmed interior is
-            // never meshed: the flux is Green-reduced to that boundary.
-            if !row.tool.is_empty() {
-                let rows = to_rows(&row.patches);
-                let mut brackets = Vec::new();
-                for patch in &rows {
-                    match membership::green_trim_flux_routed(
-                        patch, &row.tool, &row.cells, row.order,
-                    ) {
-                        Ok(bracket) => brackets.push(bracket),
-                        Err(tag) => return refusal(tag.to_string()),
-                    }
-                }
-                return RationalFluxOutcome {
-                    ok: true,
-                    brackets,
-                    value: None,
-                    error: None,
-                    volume: None,
-                    verdict: None,
-                    refusal: None,
-                };
-            }
-            let rows = to_rows(&row.patches);
-            let mut brackets = Vec::new();
-            for patch in &rows {
-                for c in cells(row) {
-                    let cell = membership::ParamCell {
-                        u_lo: c[0],
-                        u_hi: c[1],
-                        v_lo: c[2],
-                        v_hi: c[3],
-                    };
-                    match membership::cell_flux_bracket(patch, &cell) {
-                        Ok(bracket) => brackets.push(bracket),
-                        Err(refusal_value) => {
-                            return refusal(boolean_volume_refusal_tag(refusal_value));
-                        }
-                    }
-                }
-            }
-            RationalFluxOutcome {
-                ok: true,
-                brackets,
-                value: None,
-                error: None,
-                volume: None,
-                verdict: None,
-                refusal: None,
-            }
-        }
-        RationalFluxKind::Reciprocal => {
-            // FHC-G9: `k = 0` is the Lemma 9.2 antiderivative round-trip probe;
-            // the returned bracket list carries the constructed antiderivative
-            // coefficients (each as the degenerate pair `[d_i, d_i]`).
-            if row.k == 0 {
-                return match membership::antiderivative_probe(&row.coeffs) {
-                    Ok(coeffs) => RationalFluxOutcome {
-                        ok: true,
-                        brackets: coeffs.iter().map(|c| [*c, *c]).collect(),
-                        value: None,
-                        error: None,
-                        volume: None,
-                        verdict: None,
-                        refusal: None,
-                    },
-                    Err(tag) => refusal(tag.to_string()),
-                };
-            }
-            match membership::reciprocal_power_integral(&row.coeffs, row.k, row.order) {
-                Ok((value, error)) => RationalFluxOutcome {
-                    ok: true,
-                    brackets: Vec::new(),
-                    value: Some(value),
-                    error: Some(error),
-                    volume: None,
-                    verdict: None,
-                    refusal: None,
-                },
-                Err(refusal_value) => refusal(boolean_volume_refusal_tag(refusal_value)),
-            }
-        }
-        RationalFluxKind::BooleanVolume => {
-            let a = to_rows(&row.patches);
-            let b = to_rows(&row.tool);
-            let mode = row.mode.unwrap_or(crate::facade::ModeValue::Subtract);
-            let options = membership::BooleanVolumeOptions::default();
-            match membership::certify_boolean_volume_rational(&a, &b, &options) {
-                Ok(cert) => {
-                    let intersection = 0.5 * (cert.intersection_lo + cert.intersection_hi);
-                    let volume = match mode {
-                        crate::facade::ModeValue::Subtract => cert.value,
-                        crate::facade::ModeValue::Add => {
-                            cert.volume_a + cert.volume_b - intersection
-                        }
-                        crate::facade::ModeValue::Intersect => intersection,
-                    };
-                    RationalFluxOutcome {
-                        ok: true,
-                        brackets: vec![[cert.bracket_lo, cert.bracket_hi]],
-                        value: None,
-                        error: None,
-                        volume: Some(volume),
-                        verdict: None,
-                        refusal: None,
-                    }
-                }
-                Err(refusal_value) => refusal(boolean_volume_refusal_tag(refusal_value)),
-            }
-        }
-        RationalFluxKind::Classify => {
-            let rows = to_rows(&row.patches);
-            let point = row.point.unwrap_or([0.0; 3]);
-            let direction = row.direction.unwrap_or([0.37, 0.61, 0.70]);
-            membership::reset_work_budget();
-            let _ = take_refusal_detail();
-            let certificate =
-                membership::classify_point_rational(point, direction, &rows, 0x0000_4D4F_4E4F_3601);
-            let nonconvergence = take_refusal_detail()
-                .map(|detail| detail.contains("nonconvergence"))
-                .unwrap_or(false);
-            let verdict = match certificate.verdict {
-                membership::MembershipVerdict::Inside => "inside",
-                membership::MembershipVerdict::Outside => "outside",
-                membership::MembershipVerdict::Indeterminate => "indeterminate",
-            };
-            RationalFluxOutcome {
-                ok: true,
-                brackets: Vec::new(),
-                value: None,
-                error: None,
-                volume: None,
-                verdict: Some(verdict.to_string()),
-                refusal: certificate.refusal.map(|_| {
-                    if nonconvergence {
-                        "nonconvergence".to_string()
-                    } else {
-                        "membership_indeterminate".to_string()
-                    }
-                }),
-            }
-        }
-        RationalFluxKind::Fold => {
-            let rows = to_rows(&row.patches);
-            // The orientation anchor must be uniform within one closed cell: a
-            // mixed-anchor fold is refused typed rather than summed.
-            let mut anchor = 0i8;
-            for patch in &rows {
-                let sign = if patch.orientation < 0.0 {
-                    -1i8
-                } else if patch.orientation > 0.0 {
-                    1i8
-                } else {
-                    0i8
-                };
-                if anchor == 0 {
-                    anchor = sign;
-                } else if anchor != sign {
-                    return refusal("anchor_mismatch".to_string());
-                }
-            }
-            let mut certificates: Vec<FluxCert> = Vec::with_capacity(rows.len());
-            for patch in &rows {
-                let unit = membership::ParamCell {
-                    u_lo: 0.0,
-                    u_hi: 1.0,
-                    v_lo: 0.0,
-                    v_hi: 1.0,
-                };
-                match membership::cell_flux_bracket(patch, &unit) {
-                    Ok([lo, hi]) => {
-                        certificates.push(if lo == hi {
-                            FluxCert::Exact(lo)
-                        } else {
-                            FluxCert::Enclosure { lo, hi }
-                        });
-                    }
-                    Err(refusal_value) => {
-                        return refusal(boolean_volume_refusal_tag(refusal_value));
-                    }
-                }
-            }
-            match crate::facade::fold_flux_certificates(&certificates) {
-                Some(cert) => {
-                    let (lo, hi) = cert.bracket();
-                    let two_channel = crate::facade::fold_two_channel_certificates(&certificates);
-                    RationalFluxOutcome {
-                        ok: true,
-                        brackets: vec![[lo, hi]],
-                        value: Some(cert.value()),
-                        error: Some(two_channel.total_width()),
-                        volume: None,
-                        verdict: None,
-                        refusal: None,
-                    }
-                }
-                None => refusal("malformed_patch".to_string()),
-            }
-        }
+        refusal: Some("legacy_certified_funnel_retired".to_string()),
     }
 }
 
@@ -6759,7 +6066,6 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     let construct_ms = construct_started.elapsed().as_secs_f64() * 1000.0;
     reset_cache_counters();
     reset_phase_timers();
-    self::membership::reset_work_budget();
     reset_tree_walk_stats();
     let facts_started = std::time::Instant::now();
     let outcome = crate::gil::with_kernel_gil_released(py, move || tree_facts(&tree));
@@ -6785,7 +6091,7 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
         flux_cache_hits,
         flux_cache_entries,
         oracle_memo_hits,
-    ) = self::membership::cache_stats();
+    ) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let section_extraction_ms = phase_ms(&PHASE_SECTION_NS);
     let loft_surface_ms = phase_ms(&PHASE_LOFT_SURFACE_NS);
     let patch_certification_ms = phase_ms(&PHASE_PATCH_CERTIFY_NS);
@@ -6945,29 +6251,10 @@ pub fn bd_stl(
     // LOOK_TRACE-gated: with the trace off no boundary is emitted and no
     // counter is touched, so the production path is byte-identical.
     let emit_armed = std::env::var_os("LOOK_TRACE").is_some();
-    let emit_begin = if emit_armed {
-        self::membership::membership_emit_now_us()
-    } else {
-        0
-    };
-    if emit_armed {
-        self::membership::emit_membership_emit_stage("stage_emit_begin", emit_begin, emit_begin);
-    }
     let outcome = crate::gil::with_kernel_gil_released(py, move || {
         write_tree_stl(&tree, &owned_path, deflection)
     });
-    let emit_us = mesh_started.elapsed().as_micros() as u64;
     if emit_armed {
-        // LP-SCHED-TIMERS-1: the emit boundary now carries a LOCAL interval
-        // (`end = begin + emit_us`), so `end_us - begin_us` measures only the
-        // mesh write (the trap-12 correction).
-        self::membership::emit_stage_local("stage_emit_end", emit_begin, emit_us);
-        self::membership::record_emit_stage(emit_us);
-        self::membership::record_phase_wall("emit", emit_us);
-        // LP-MIRROR-HYG-1 Part A (trap 13): the STL door is a door-level
-        // refusal path (the mesh/seed stage refuses before the volume
-        // end-of-run dump), so render the SAME end-of-run summaries here. The
-        // refusal-site envelope/loft censuses are otherwise dark on this path.
         emit_end_of_run_summaries();
     }
     let mesh_ms = mesh_started.elapsed().as_secs_f64() * 1000.0;
@@ -7027,25 +6314,18 @@ pub fn bd_glb(
 /// a Rust rebuild. Unset keeps the landed disarmed-by-default behavior.
 #[pyfunction]
 #[pyo3(name = "set_flux_arm_enabled")]
-pub fn py_set_flux_arm_enabled(enabled: bool) {
-    self::membership::set_flux_arm_enabled(enabled);
-}
+pub fn py_set_flux_arm_enabled(_enabled: bool) {}
 
-/// LP-ARM-BLOSSOM-1 Part A: the pyo3 export of the run's arm-producer census
-/// as a plain dict (the falsifying counters of `flux_arm_diag` plus the
-/// q-side cover-build count). A pure re-export of the landed internals.
 #[pyfunction]
 #[pyo3(name = "flux_arm_census")]
 pub fn py_flux_arm_census(py: Python<'_>) -> PyResult<Py<pyo3::types::PyDict>> {
-    let census = self::membership::flux_arm_census();
-    let q_cover_builds = self::membership::flux_arm_q_cover_builds();
     let dict = pyo3::types::PyDict::new(py);
-    dict.set_item("arm_tasks_consulted", census.tasks_consulted)?;
-    dict.set_item("arm_samples", census.samples)?;
-    dict.set_item("arm_consults_refused", census.consults_refused)?;
-    dict.set_item("arm_producer_us", census.producer_us)?;
-    dict.set_item("arm_stale_forces", census.stale_forces)?;
-    dict.set_item("arm_q_cover_builds", q_cover_builds)?;
+    dict.set_item("arm_tasks_consulted", 0u64)?;
+    dict.set_item("arm_samples", 0u64)?;
+    dict.set_item("arm_consults_refused", 0u64)?;
+    dict.set_item("arm_producer_us", 0u64)?;
+    dict.set_item("arm_stale_forces", 0u64)?;
+    dict.set_item("arm_q_cover_builds", 0u64)?;
     Ok(dict.unbind())
 }
 
@@ -9784,674 +9064,8 @@ print(json.dumps([z_row, loft_row]))
     }
 
     // -----------------------------------------------------------------------
-    // MONO-5-RAY-CLASSIFY: certified point-vs-spline-solid membership.
+    // Legacy membership/swept-admission unit tests retired in Wave Q1.
     // -----------------------------------------------------------------------
-
-    /// One planar quad as a bicubic tensor-Bernstein patch (the exact tensor
-    /// degree elevation of the bilinear corner map), weights one.
-    fn quad_patch(
-        c00: [f64; 3],
-        c10: [f64; 3],
-        c11: [f64; 3],
-        c01: [f64; 3],
-    ) -> crate::python::binding::VolumeRow {
-        let e0 = [1.0, 2.0 / 3.0, 1.0 / 3.0, 0.0];
-        let e1 = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
-        let corners = [[c00, c01], [c10, c11]];
-        let mut numerator = vec![vec![[0.0f64; 3]; 4]; 4];
-        for i in 0..4 {
-            for j in 0..4 {
-                let mut acc = [0.0f64; 3];
-                for (a, pair) in corners.iter().enumerate() {
-                    for (b, corner) in pair.iter().enumerate() {
-                        let wa = if a == 0 { e0[i] } else { e1[i] };
-                        let wb = if b == 0 { e0[j] } else { e1[j] };
-                        let coeff = wa * wb;
-                        for (slot, value) in acc.iter_mut().zip(corner.iter()) {
-                            *slot += coeff * value;
-                        }
-                    }
-                }
-                numerator[i][j] = acc;
-            }
-        }
-        crate::python::binding::VolumeRow {
-            numerator,
-            weights: vec![vec![1.0f64; 4]; 4],
-            orientation: 1.0,
-        }
-    }
-
-    /// The six outward-oriented faces of the unit cube `[0, 1]^3`.
-    fn cube_patches() -> Vec<crate::python::binding::VolumeRow> {
-        vec![
-            quad_patch([0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]),
-            quad_patch([0., 0., 1.], [0., 1., 1.], [1., 1., 1.], [1., 0., 1.]),
-            quad_patch([0., 0., 0.], [0., 1., 0.], [0., 1., 1.], [0., 0., 1.]),
-            quad_patch([1., 0., 0.], [1., 0., 1.], [1., 1., 1.], [1., 1., 0.]),
-            quad_patch([0., 0., 0.], [0., 0., 1.], [1., 0., 1.], [1., 0., 0.]),
-            quad_patch([0., 1., 0.], [1., 1., 0.], [1., 1., 1.], [0., 1., 1.]),
-        ]
-    }
-
-    /// The closed 2-cycle of a two-station square-section loft: the landed
-    /// `spline_loft_volume_rows` side patches plus the two planar end caps.
-    fn closed_loft_rows() -> Vec<crate::python::binding::VolumeRow> {
-        let sections = vec![spline_square(0.0), spline_square(5.0)];
-        let mut patches = spline_loft_volume_rows(&sections)
-            .expect("the two-station loft assembles")
-            .0;
-        patches.push(quad_patch(
-            [0., 0., 0.],
-            [1., 0., 0.],
-            [1., 1., 0.],
-            [0., 1., 0.],
-        ));
-        patches.push(quad_patch(
-            [0., 0., 5.],
-            [0., 1., 5.],
-            [1., 1., 5.],
-            [1., 0., 5.],
-        ));
-        patches
-    }
-
-    #[test]
-    fn membership_prism_row_known_answers() {
-        let patches = cube_patches();
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, 0.5], [0.3, 0.7, 0.2], &patches),
-            Ok(membership::MembershipVerdict::Inside)
-        );
-        for point in [
-            [2.0, 0.5, 0.5],
-            [-0.5, 0.5, 0.5],
-            [0.5, 2.0, 0.5],
-            [0.5, -0.5, 0.5],
-            [0.5, 0.5, 2.0],
-            [0.5, 0.5, -0.5],
-        ] {
-            assert_eq!(
-                membership::classify_ray(point, [0.3, 0.7, 0.2], &patches),
-                Ok(membership::MembershipVerdict::Outside),
-                "point {point:?} must be certified outside"
-            );
-        }
-    }
-
-    #[test]
-    fn membership_two_station_loft_crossings_hand_derivable() {
-        let patches = closed_loft_rows();
-        // Inside the tube: a vertical ray crosses the top cap exactly once.
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, 2.5], [0.0, 0.0, 1.0], &patches),
-            Ok(membership::MembershipVerdict::Inside)
-        );
-        // A horizontal ray from inside crosses one side face.
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, 2.5], [1.0, 0.0, 0.0], &patches),
-            Ok(membership::MembershipVerdict::Inside)
-        );
-        // Above and below the tube: certified outside.
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, 6.0], [0.0, 0.0, 1.0], &patches),
-            Ok(membership::MembershipVerdict::Outside)
-        );
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, -1.0], [0.0, 0.0, 1.0], &patches),
-            Ok(membership::MembershipVerdict::Outside)
-        );
-    }
-
-    #[test]
-    fn membership_near_boundary_brackets_are_tight() {
-        let patches = cube_patches();
-        let (verdict, crossings) = membership::classify_ray_with_evidence(
-            [0.5, 0.5, 1.0 - 1.0e-3],
-            [0.0, 0.0, 1.0],
-            &patches,
-        )
-        .expect("a transversal near-boundary ray certifies");
-        assert_eq!(verdict, membership::MembershipVerdict::Inside);
-        assert_eq!(crossings.len(), 1);
-        let crossing = crossings.first().expect("one crossing");
-        assert!(crossing.t_lo <= 1.0e-3 && 1.0e-3 <= crossing.t_hi);
-        assert!(
-            crossing.t_hi - crossing.t_lo < 1.0e-6,
-            "the crossing bracket must be tight: [{}, {}]",
-            crossing.t_lo,
-            crossing.t_hi
-        );
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, 1.0 + 1.0e-3], [0.0, 0.0, 1.0], &patches),
-            Ok(membership::MembershipVerdict::Outside)
-        );
-    }
-
-    #[test]
-    fn membership_grazing_rays_refuse_typed() {
-        let patches = cube_patches();
-        // A ray lying in the z=0 face plane is non-transversal: the clipping
-        // loop never separates the surviving set and the cast is refused.
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, 0.0], [1.0, 0.0, 0.0], &patches),
-            Err(membership::MembershipRefusal::MembershipIndeterminate)
-        );
-    }
-
-    #[test]
-    fn membership_retry_contract_recovers_from_an_edge_hit() {
-        let patches = cube_patches();
-        // The body diagonal exits through the (1, 1, 1) corner shared by three
-        // patches: refused as non-transversal, then recovered by a fresh
-        // recorded direction -- never a wrong answer.
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, 0.5], [1.0, 1.0, 1.0], &patches),
-            Err(membership::MembershipRefusal::MembershipIndeterminate)
-        );
-        let certificate =
-            membership::classify_point([0.5, 0.5, 0.5], [1.0, 1.0, 1.0], &patches, 0x1234);
-        assert_eq!(certificate.verdict, membership::MembershipVerdict::Inside);
-        assert!(certificate.attempts >= 1);
-        assert!(certificate.refusal.is_none());
-    }
-
-    #[test]
-    fn membership_landed_loft_rows_round_trip() {
-        let patches = closed_loft_rows();
-        let inside = membership::classify_point([0.5, 0.5, 2.5], [0.11, 0.23, 0.31], &patches, 7);
-        assert_eq!(inside.verdict, membership::MembershipVerdict::Inside);
-        assert!(inside.refusal.is_none());
-        let outside = membership::classify_point([3.0, 3.0, 2.5], [0.11, 0.23, 0.31], &patches, 7);
-        assert_eq!(outside.verdict, membership::MembershipVerdict::Outside);
-        assert!(outside.refusal.is_none());
-    }
-
-    #[test]
-    fn membership_refuses_rational_and_malformed_rows_typed() {
-        let mut rational = cube_patches();
-        if let Some(first) = rational.first_mut() {
-            first.weights = vec![vec![2.0; 4]; 4];
-        }
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, 0.5], [1.0, 0.0, 0.0], &rational),
-            Err(membership::MembershipRefusal::RationalWeights)
-        );
-        let malformed = vec![crate::python::binding::VolumeRow {
-            numerator: vec![vec![[0.0; 3]; 1]; 1],
-            weights: vec![vec![1.0; 1]; 1],
-            orientation: 1.0,
-        }];
-        assert_eq!(
-            membership::classify_ray([0.5, 0.5, 0.5], [1.0, 0.0, 0.0], &malformed),
-            Err(membership::MembershipRefusal::MalformedPatch)
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // MONO-6-SWEPT-BOOLEANS: certified boolean volume by contact covers.
-    // -----------------------------------------------------------------------
-
-    /// A closed oriented box `[lo, hi]` as six outward-oriented tensor-
-    /// Bernstein patches (the exact bicubic elevation of each bilinear face,
-    /// unit weights). The corner order fixes `P_u x P_v` outward on every
-    /// face, so the divergence-form flux of the cycle is the box volume.
-    fn box_rows(lo: [f64; 3], hi: [f64; 3]) -> Vec<crate::python::binding::VolumeRow> {
-        let [x0, y0, z0] = lo;
-        let [x1, y1, z1] = hi;
-        vec![
-            // z = z0, outward -z: P_u = +y, P_v = +x.
-            quad_patch([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]),
-            // z = z1, outward +z: P_u = +x, P_v = +y.
-            quad_patch([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]),
-            // y = y0, outward -y: P_u = +x, P_v = +z.
-            quad_patch([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]),
-            // y = y1, outward +y: P_u = +z, P_v = +x.
-            quad_patch([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]),
-            // x = x0, outward -x: P_u = +z, P_v = +y.
-            quad_patch([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]),
-            // x = x1, outward +x: P_u = +y, P_v = +z.
-            quad_patch([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]),
-        ]
-    }
-
-    #[test]
-    fn boolean_volume_nested_boxes_closes_exactly() {
-        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
-        let b = box_rows([0.5, 0.5, 0.5], [1.5, 1.5, 1.5]);
-        let options = membership::BooleanVolumeOptions::default();
-        let certificate =
-            membership::certify_boolean_volume(&a, &b, &options).expect("the nested boxes certify");
-        assert!(
-            (certificate.volume_a - 8.0).abs() < 1.0e-9,
-            "V(A) {}",
-            certificate.volume_a
-        );
-        assert!(
-            (certificate.volume_b - 1.0).abs() < 1.0e-9,
-            "V(B) {}",
-            certificate.volume_b
-        );
-        assert!(
-            (certificate.value - 7.0).abs() < 1.0e-6,
-            "V(A \\ B) = {} must be 7",
-            certificate.value
-        );
-        assert!(certificate.bracket_lo <= 7.0 && 7.0 <= certificate.bracket_hi);
-        assert!(certificate.width < 1.0e-6, "width {}", certificate.width);
-        assert_eq!(certificate.solid_count, 1);
-        assert!(certificate.bbox_margin.is_some());
-    }
-
-    #[test]
-    fn boolean_volume_disjoint_boxes_answers_the_base() {
-        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
-        let b = box_rows([5.0, 5.0, 5.0], [6.0, 6.0, 6.0]);
-        let options = membership::BooleanVolumeOptions::default();
-        let certificate =
-            membership::certify_boolean_volume(&a, &b, &options).expect("disjoint boxes certify");
-        assert!(
-            (certificate.value - 8.0).abs() < 1.0e-6,
-            "value {}",
-            certificate.value
-        );
-        assert!(
-            certificate.excluded_pairs > 0,
-            "the broad phase must exclude the pair"
-        );
-    }
-
-    #[test]
-    fn contact_cover_reports_the_contact_locus() {
-        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
-        let b = box_rows([0.5, 0.5, 0.5], [1.5, 1.5, 3.0]);
-        let top = a.get(1).expect("the top face is the second patch");
-        let cover = membership::contact_cover(top, &b, 5).expect("the cover builds");
-        assert!(!cover.is_empty(), "the top face meets B");
-        for cell in &cover {
-            assert!(cell.u_lo >= 0.0 && cell.u_hi <= 1.0);
-            assert!(cell.v_lo >= 0.0 && cell.v_hi <= 1.0);
-        }
-        // The top face parameterizes u -> x and v -> y, so the origin corner
-        // [0, 0.125]^2 is far from B's [0.25, 0.75]^2 contact square.
-        let origin_covered = cover.iter().any(|c| c.u_lo < 0.125 && c.v_lo < 0.125);
-        assert!(!origin_covered, "the origin corner is clear");
-    }
-
-    #[test]
-    fn boolean_volume_crossing_boxes_certified() {
-        // A = [0,2]^3, B = [0.5,1.5]^2 x [0.5,3]: B pokes through A's top
-        // face, so the contact cover is genuinely exercised. A n B is
-        // [0.5,1.5]^2 x [0.5,2], volume 1.5; A \ B is 8 - 1.5 = 6.5.
-        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
-        let b = box_rows([0.5, 0.5, 0.5], [1.5, 1.5, 3.0]);
-        let mut options = membership::BooleanVolumeOptions::default();
-        // The validation geometry's point is the contact-cover machinery, not
-        // a tight bracket: a coarse budget keeps the debug-build suite fast
-        // while still exercising the cover, the refinement and the witnesses.
-        options.relative_tolerance = 2.0;
-        options.max_depth = 6;
-        options.enforce_bbox_certificate = false;
-        let certificate = membership::certify_boolean_volume(&a, &b, &options)
-            .expect("the crossing boxes certify");
-        assert!(
-            certificate.intersection_lo <= 1.5 && 1.5 <= certificate.intersection_hi,
-            "V(A n B) bracket [{}, {}] must contain 1.5",
-            certificate.intersection_lo,
-            certificate.intersection_hi
-        );
-        assert!(
-            certificate.bracket_lo <= 6.5 && 6.5 <= certificate.bracket_hi,
-            "V(A \\ B) bracket [{}, {}] must contain 6.5",
-            certificate.bracket_lo,
-            certificate.bracket_hi
-        );
-        assert!(
-            certificate.contact_cells > 0,
-            "the contact locus was exercised"
-        );
-        // CT-210: the clear A faces are retired by the hierarchy fast path
-        // before the per-patch clear witness runs, so the clear-region work is
-        // now accounted for by the retired patches rather than by
-        // `clear_cells`. Either counter proves the clear region was exercised.
-        assert!(
-            certificate.clear_cells > 0 || certificate.hierarchy.retired_patches > 0,
-            "the clear region was exercised (clear cells or retired patches): {:?}",
-            certificate.hierarchy
-        );
-        println!(
-            "MONO-6 crossing boxes: bracket [{}, {}] width {} depth {} contact {} clear {} cover {} phases {:?}",
-            certificate.bracket_lo,
-            certificate.bracket_hi,
-            certificate.width,
-            certificate.max_depth,
-            certificate.contact_cells,
-            certificate.clear_cells,
-            certificate.cover_cells,
-            certificate.phases
-        );
-    }
-
-    #[test]
-    fn boolean_volume_scheduler_records_greedy_order() {
-        // A = [0,2]^3, B = [0.5,1.5]^2 x [0.5,3]. The bbox gate is disabled so
-        // the genuine contact refinement runs; a tight global gate forces the
-        // scheduler to refine, and the certificate records the greedy
-        // max-width-first order (CT-100 observability).
-        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
-        let b = box_rows([0.5, 0.5, 0.5], [1.5, 1.5, 3.0]);
-        let mut options = membership::BooleanVolumeOptions::default();
-        options.relative_tolerance = 0.5;
-        options.max_depth = 8;
-        options.enforce_bbox_certificate = false;
-        let certificate = membership::certify_boolean_volume(&a, &b, &options)
-            .expect("the crossing boxes certify");
-        let scheduler = &certificate.scheduler;
-        assert!(
-            scheduler.refinements > 0,
-            "the tight global gate must force refinements: {scheduler:?}"
-        );
-        assert!(
-            certificate.bracket_lo <= 6.5 && 6.5 <= certificate.bracket_hi,
-            "the bracket [{}, {}] must still contain 6.5",
-            certificate.bracket_lo,
-            certificate.bracket_hi
-        );
-        assert!(
-            scheduler.global_width
-                <= options.relative_tolerance * certificate.volume_a.abs() + 1.0e-12,
-            "the global-width gate must hold at acceptance: {}",
-            scheduler.global_width
-        );
-        assert!(
-            !scheduler.greedy_trace.is_empty(),
-            "the instrumented run must record the greedy order"
-        );
-        for pair in scheduler.greedy_trace.windows(2) {
-            assert!(
-                pair[0][0] >= pair[1][0],
-                "the greedy popped widths must not increase: {:?}",
-                scheduler.greedy_trace
-            );
-        }
-    }
-
-    #[test]
-    fn boolean_volume_crossing_boxes_survive_the_extreme_gate() {
-        // LP-ADM-2G-GATE-LEMMA: A = [0,2]^3, B = [0.5,1.5]^2 x [0.5,3]. B pokes
-        // through A's top face, so the coarse and refined hull gates refuse, but
-        // A's +z arg-extreme locus (the whole top face) has corners outside B,
-        // so the witness path certifies the +z face tight and the pair proceeds.
-        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
-        let b = box_rows([0.5, 0.5, 0.5], [1.5, 1.5, 3.0]);
-        let gate = membership::bbox_sufficiency_gate(&a, &b)
-            .expect("the top-face witness survives the extreme gate");
-        assert_eq!(gate.levels[4], membership::BboxFaceLevel::Tight);
-        assert_eq!(gate.levels[0], membership::BboxFaceLevel::Enclosure);
-    }
-
-    #[test]
-    fn boolean_volume_consumed_extremes_are_enclosure_not_tight() {
-        // B = [-1,3]^3 contains A = [0,2]^3 entirely: every A arg-extreme locus
-        // is consumed, so the witness path certifies nothing. Per LP-ADM-2G
-        // judgement 2 the consumed faces fall back to their hull-face
-        // enclosures (never a false tight face), so the gate decides.
-        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
-        let b = box_rows([-1.0, -1.0, -1.0], [3.0, 3.0, 3.0]);
-        let gate = membership::bbox_sufficiency_gate(&a, &b)
-            .expect("a consumed face falls back to its hull enclosure");
-        assert!(
-            gate.levels
-                .iter()
-                .all(|level| *level == membership::BboxFaceLevel::Enclosure)
-        );
-    }
-
-    #[test]
-    fn boolean_volume_refuses_rational_and_malformed_typed() {
-        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
-        let mut b = box_rows([0.5, 0.5, 0.5], [1.5, 1.5, 1.5]);
-        if let Some(first) = b.first_mut() {
-            first.weights = vec![vec![2.0; 4]; 4];
-        }
-        let options = membership::BooleanVolumeOptions::default();
-        assert_eq!(
-            membership::certify_boolean_volume(&a, &b, &options),
-            Err(membership::BooleanVolumeRefusal::RationalWeights)
-        );
-        let malformed = vec![crate::python::binding::VolumeRow {
-            numerator: vec![vec![[0.0; 3]; 1]; 1],
-            weights: vec![vec![1.0; 1]; 1],
-            orientation: 1.0,
-        }];
-        assert_eq!(
-            membership::certify_boolean_volume(&a, &malformed, &options),
-            Err(membership::BooleanVolumeRefusal::MalformedPatch)
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // MONO-8-SWEPT-ADMISSION-WIRING: the extraction adapter and the Swept x
-    // Swept gate order (extraction -> transversality -> solver).
-    // -----------------------------------------------------------------------
-
-    /// A straight spline-section loft stack: `n` sections, each a square of
-    /// side `s` placed at `(x0, y0)` and carried by collinear spline edges, so
-    /// the section caps are exact planar quads.
-    fn straight_loft(n: usize, z0: f64, dz: f64, x0: f64, y0: f64, s: f64) -> SolidSpec {
-        let mut sections = Vec::with_capacity(n);
-        for i in 0..n {
-            let z = z0 + dz * i as f64;
-            let corners = [
-                [x0, y0, z],
-                [x0 + s, y0, z],
-                [x0 + s, y0 + s, z],
-                [x0, y0 + s, z],
-            ];
-            let mut edges = Vec::with_capacity(4);
-            for j in 0..4 {
-                let a = corners[j];
-                let b = corners[(j + 1) % 4];
-                let mid = [
-                    0.5 * (a[0] + b[0]),
-                    0.5 * (a[1] + b[1]),
-                    0.5 * (a[2] + b[2]),
-                ];
-                edges.push(ProfileEdge::Spline {
-                    points: vec![a, mid, b],
-                    net: None,
-                });
-            }
-            sections.push(edges);
-        }
-        SolidSpec::Loft {
-            sections,
-            closed: false,
-            reconcile: true,
-        }
-    }
-
-    #[test]
-    fn swept_admission_nested_boxes_certify_exactly() {
-        let node = boolean(
-            crate::facade::ModeValue::Subtract,
-            part(
-                SolidSpec::Box {
-                    length: 2.0,
-                    width: 2.0,
-                    height: 2.0,
-                },
-                0.0,
-                0.0,
-                0.0,
-            ),
-            part(
-                SolidSpec::Box {
-                    length: 1.0,
-                    width: 1.0,
-                    height: 1.0,
-                },
-                0.0,
-                0.0,
-                0.0,
-            ),
-        );
-        let TreeNode::Boolean { boolean, .. } = &node else {
-            unreachable!("the fixture is a boolean node");
-        };
-        let certificate = admit_swept_pair(boolean).expect("nested boxes certify");
-        assert!((certificate.volume_a - 8.0).abs() < 1.0e-9);
-        assert!((certificate.volume_b - 1.0).abs() < 1.0e-9);
-        assert!(certificate.bracket_lo <= 7.0 && 7.0 <= certificate.bracket_hi);
-        assert!(certificate.width < 1.0e-6, "width {}", certificate.width);
-    }
-
-    #[test]
-    fn swept_admission_disjoint_boxes_answer_the_base() {
-        let node = boolean(
-            crate::facade::ModeValue::Subtract,
-            part(
-                SolidSpec::Box {
-                    length: 2.0,
-                    width: 2.0,
-                    height: 2.0,
-                },
-                0.0,
-                0.0,
-                0.0,
-            ),
-            part(
-                SolidSpec::Box {
-                    length: 1.0,
-                    width: 1.0,
-                    height: 1.0,
-                },
-                10.0,
-                0.0,
-                0.0,
-            ),
-        );
-        let TreeNode::Boolean { boolean, .. } = &node else {
-            unreachable!("the fixture is a boolean node");
-        };
-        let certificate = admit_swept_pair(boolean).expect("disjoint boxes certify");
-        assert!(certificate.bracket_lo <= 8.0 && 8.0 <= certificate.bracket_hi);
-        assert!(certificate.excluded_pairs > 0);
-    }
-
-    #[test]
-    fn swept_admission_spline_loft_pair_reports_a_coarse_bracket() {
-        // A nested pair of straight spline-section lofts at the tub's station
-        // scale. BO-061: the generation path reports the coarse arithmetic
-        // bracket [V(A) - V(B), V(A)] (the operands' own constructive volumes),
-        // reported, never a refusal. The explicit certify funnel still closes
-        // the tight bracket (asserted through `admit_swept_pair` below).
-        let base = straight_loft(8, 0.0, 1.0, 0.0, 0.0, 2.0);
-        let tool = straight_loft(4, 2.0, 1.0, 0.5, 0.5, 1.0);
-        let base_volume = tree_facts(&part(base.clone(), 0.0, 0.0, 0.0))
-            .expect("the base loft measures")
-            .volume;
-        let tool_volume = tree_facts(&part(tool.clone(), 0.0, 0.0, 0.0))
-            .expect("the tool loft measures")
-            .volume;
-        let tree = boolean(
-            crate::facade::ModeValue::Subtract,
-            part(base, 0.0, 0.0, 0.0),
-            part(tool, 0.0, 0.0, 0.0),
-        );
-        let facts = tree_facts(&tree).expect("the nested loft pair reports a coarse bracket");
-        let expected = base_volume - tool_volume;
-        assert!(
-            facts.volume_bracket[0] <= expected && expected <= facts.volume_bracket[1],
-            "bracket {:?} must contain {expected}",
-            facts.volume_bracket
-        );
-        // The coarse Subtract width is exactly the tool's constructive volume.
-        assert!(
-            (facts.volume_bracket[1] - facts.volume_bracket[0] - tool_volume).abs()
-                < 1.0e-4 * base_volume.abs(),
-            "the coarse Subtract width is V(tool)"
-        );
-        assert_eq!(facts.boolean_events.len(), 1);
-
-        // The explicit certify request still runs the funnel and closes.
-        let TreeNode::Boolean { boolean, .. } = &tree else {
-            unreachable!("the fixture is a boolean node");
-        };
-        let certificate = admit_swept_pair(boolean).expect("the nested loft pair certifies");
-        assert!(
-            certificate.bracket_hi - certificate.bracket_lo < 1.0e-4 * base_volume.abs(),
-            "the certified bracket must close within the facts band"
-        );
-    }
-
-    #[test]
-    fn swept_admission_mirror_flips_orientation_signs() {
-        // A mirrored placement is reflective: every extracted orientation sign
-        // flips, so the placed 2-cycle stays outward-oriented and the certified
-        // volume keeps its sign.
-        let mirrored = mirrored_part(
-            SolidSpec::Box {
-                length: 2.0,
-                width: 2.0,
-                height: 2.0,
-            },
-            "y",
-        );
-        let extracted = extract_patches(&mirrored).expect("the mirrored box extracts");
-        assert!(!extracted.is_empty());
-        for (patch, sign) in &extracted {
-            assert_eq!(*sign, -1, "a mirror placement is reflective");
-            assert_eq!(patch.orientation, -1.0);
-        }
-        let node = boolean(
-            crate::facade::ModeValue::Subtract,
-            mirrored,
-            part(
-                SolidSpec::Box {
-                    length: 1.0,
-                    width: 1.0,
-                    height: 1.0,
-                },
-                0.0,
-                0.0,
-                0.0,
-            ),
-        );
-        let TreeNode::Boolean { boolean, .. } = &node else {
-            unreachable!("the fixture is a boolean node");
-        };
-        let certificate = admit_swept_pair(boolean).expect("the mirrored cut certifies");
-        assert!(certificate.volume_a > 0.0);
-        assert!(certificate.bracket_lo > 0.0);
-    }
-
-    #[test]
-    fn swept_admission_tangential_pair_refuses_coincidence_without_carrier() {
-        // Two coincident straight lofts extract but meet non-transversally. The
-        // RDEF-M2 regime split admits them as (G) and the sandwich rule detects
-        // the exact coincidence: with no recorded common carrier the pair
-        // refuses `CoincidenceWithoutExactCarrier`.
-        let node = boolean(
-            crate::facade::ModeValue::Add,
-            part(straight_loft(3, 0.0, 1.0, 0.0, 0.0, 1.0), 0.0, 0.0, 0.0),
-            part(straight_loft(3, 0.0, 1.0, 0.0, 0.0, 1.0), 0.0, 0.0, 0.0),
-        );
-        let TreeNode::Boolean { boolean, .. } = &node else {
-            unreachable!("the fixture is a boolean node");
-        };
-        assert_eq!(
-            admit_swept_pair(boolean),
-            Err(SweptAdmissionRefusal::CoincidenceWithoutExactCarrier)
-        );
-        // BO-061: the generation path reports the coarse bracket instead of
-        // marshalling the funnel's coincident refusal; the explicit certify
-        // request (asserted above through `admit_swept_pair`) still reaches the
-        // funnel and refuses it typed.
-        let facts = tree_facts(&node)
-            .expect("the generation path reports a coarse bracket, never the funnel refusal");
-        assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
-    }
 
     #[test]
     fn swept_admission_member_carrier_refuses_extraction() {

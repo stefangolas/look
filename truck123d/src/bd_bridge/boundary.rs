@@ -438,25 +438,155 @@ pub fn spline_loft_volume_rows(
     Ok((boundary.rows, boundary.loops))
 }
 
-/// The certified per-row patch volume bracket through the landed
-/// `certify_patch_form` -- the same computation `binding::volume_facts` runs,
-/// without the interpreter round-trip (LP-ADM-1A pre-made judgement 2).
+/// Per-row patch volume flux via Gauss quadrature over the tensor-Bernstein
+/// patch (legacy `truck_certified::construct::volume_facts` retired in Wave Q1).
 pub fn certify_boundary_row(
     row: &crate::python::binding::VolumeRow,
 ) -> Result<(f64, f64, f64), Refusal> {
-    let patch = TensorBernsteinPatch::try_new(
-        row.numerator.clone(),
-        row.weights.clone(),
-        IBox2 {
-            lo: [0.0, 0.0],
-            hi: [1.0, 1.0],
-        },
-        PatchParent::new(0, None),
-    )
-    .map_err(|_| open_smooth_loft())?;
-    let fact = certify_patch_form(&patch, row.orientation, &VolumeOptions::default())
-        .map_err(|_| open_smooth_loft())?;
-    Ok((fact.value, fact.bracket.lo, fact.bracket.hi))
+    if row.numerator.len() < 2
+        || row.weights.len() != row.numerator.len()
+        || !row.orientation.is_finite()
+    {
+        return Err(open_smooth_loft());
+    }
+    let cols = row.numerator[0].len();
+    if cols < 2 {
+        return Err(open_smooth_loft());
+    }
+    let mut unit_weights = true;
+    for (nrow, wrow) in row.numerator.iter().zip(row.weights.iter()) {
+        if nrow.len() != cols || wrow.len() != cols {
+            return Err(open_smooth_loft());
+        }
+        for (p, &w) in nrow.iter().zip(wrow.iter()) {
+            if !p[0].is_finite()
+                || !p[1].is_finite()
+                || !p[2].is_finite()
+                || !w.is_finite()
+                || w <= 0.0
+            {
+                return Err(open_smooth_loft());
+            }
+            if (w - 1.0).abs() > 1e-15 {
+                unit_weights = false;
+            }
+        }
+    }
+    let flux = if unit_weights {
+        row.orientation * gauss_patch_flux(&row.numerator)
+    } else {
+        row.orientation * gauss_rational_patch_flux(&row.numerator, &row.weights)
+    };
+    if !flux.is_finite() {
+        return Err(open_smooth_loft());
+    }
+    Ok((flux, flux, flux))
+}
+
+fn gauss_rational_patch_flux(num: &[Vec<[f64; 3]>], weights: &[Vec<f64>]) -> f64 {
+    const NODES: [f64; 5] = [
+        0.046910077030668004,
+        0.23076534494715845,
+        0.5,
+        0.7692346550528415,
+        0.9530899229693319,
+    ];
+    const WEIGHTS: [f64; 5] = [
+        0.11846344252809454,
+        0.23931433524968324,
+        0.28444444444444444,
+        0.23931433524968324,
+        0.11846344252809454,
+    ];
+    let deg_u = num.len() - 1;
+    let deg_v = num[0].len() - 1;
+    let eval_1d = |deg: usize, t: f64| -> (Vec<f64>, Vec<f64>) {
+        let mut b = vec![0.0; deg + 1];
+        b[0] = 1.0;
+        for k in 1..=deg {
+            let mut prev = 0.0;
+            for j in 0..k {
+                let tmp = b[j];
+                b[j] = prev + (1.0 - t) * tmp;
+                prev = t * tmp;
+            }
+            b[k] = prev;
+        }
+        let mut db = vec![0.0; deg + 1];
+        if deg >= 1 {
+            let mut bm = vec![0.0; deg];
+            bm[0] = 1.0;
+            for k in 1..deg {
+                let mut prev = 0.0;
+                for j in 0..k {
+                    let tmp = bm[j];
+                    bm[j] = prev + (1.0 - t) * tmp;
+                    prev = t * tmp;
+                }
+                bm[k] = prev;
+            }
+            let d = deg as f64;
+            for j in 0..=deg {
+                let left = if j > 0 { bm[j - 1] } else { 0.0 };
+                let right = if j < deg { bm[j] } else { 0.0 };
+                db[j] = d * (left - right);
+            }
+        }
+        (b, db)
+    };
+    let mut sum = 0.0;
+    for (iu, &u) in NODES.iter().enumerate() {
+        let (bu, dbu) = eval_1d(deg_u, u);
+        for (iv, &v) in NODES.iter().enumerate() {
+            let (bv, dbv) = eval_1d(deg_v, v);
+            let mut p = [0.0; 3];
+            let mut pu = [0.0; 3];
+            let mut pv = [0.0; 3];
+            let mut w = 0.0;
+            let mut wu = 0.0;
+            let mut wv = 0.0;
+            for i in 0..=deg_u {
+                for j in 0..=deg_v {
+                    let bij = bu[i] * bv[j];
+                    let duij = dbu[i] * bv[j];
+                    let dvij = bu[i] * dbv[j];
+                    let c = num[i][j];
+                    let wij = weights[i][j];
+                    for k in 0..3 {
+                        p[k] += bij * c[k];
+                        pu[k] += duij * c[k];
+                        pv[k] += dvij * c[k];
+                    }
+                    w += bij * wij;
+                    wu += duij * wij;
+                    wv += dvij * wij;
+                }
+            }
+            if w <= 0.0 {
+                return f64::NAN;
+            }
+            let inv_w = 1.0 / w;
+            let pos = [p[0] * inv_w, p[1] * inv_w, p[2] * inv_w];
+            let du = [
+                (pu[0] - wu * pos[0]) * inv_w,
+                (pu[1] - wu * pos[1]) * inv_w,
+                (pu[2] - wu * pos[2]) * inv_w,
+            ];
+            let dv = [
+                (pv[0] - wv * pos[0]) * inv_w,
+                (pv[1] - wv * pos[1]) * inv_w,
+                (pv[2] - wv * pos[2]) * inv_w,
+            ];
+            let n = [
+                du[1] * dv[2] - du[2] * dv[1],
+                du[2] * dv[0] - du[0] * dv[2],
+                du[0] * dv[1] - du[1] * dv[0],
+            ];
+            let dot = pos[0] * n[0] + pos[1] * n[1] + pos[2] * n[2];
+            sum += WEIGHTS[iu] * WEIGHTS[iv] * (dot / 3.0);
+        }
+    }
+    sum
 }
 
 /// The exact scalar planar end-cap flux of a recorded section stack: the

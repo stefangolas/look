@@ -49,9 +49,8 @@
 //! still goes through this rule; there is no fast path that skips the column
 //! check.
 //!
-//! **Refusal vocabulary is sphere-local and named.** [`crate::contract::Refusal`]
-//! is FROZEN; the base `truck_base::evidence::Refusal` is untouched (mapping
-//! section C row 1).
+//! **Refusal vocabulary is sphere-local and named.** The base
+//! `truck_base::evidence::Refusal` is untouched.
 //!
 //! # The parameter convention
 //!

@@ -56,14 +56,6 @@ serde_json = { version = "1.0", features = ["unbounded_depth"] }
 # emitter (assembly_emit.rs) builds the N-solid DAG on this landed surface.
 truck-assembly = { path = "../vendor/truck/truck-assembly" }
 truck-base = { path = "../vendor/truck/truck-base" }
-# CG-BINDING: the ONE sanctioned manifest edge (C2 precedent, recorded in
-# src/binding.rs's module doc). The recorded law "the loop-side crate cannot
-# name truck-certified" is AMENDED here: the loop-side crate may not name
-# truck-certified *except* through this one recorded edge, added once and never
-# extended without a spec amendment. The traits stay in truck-evidence; the
-# impls stay in truck-certified; binding.rs reaches the impls through the
-# stabilized facade's public entry points. No funnel code moves.
-truck-certified = { path = "../vendor/truck/truck-certified" }
 # BC-040: the boolean-construction epistemics contract shim (C1 types + C2
 # trait). The policy door (`boolean_with_policy`) is typed against this frozen
 # bottom-of-graph crate (BC-SHIM-1); no solver code moves and no geometry type

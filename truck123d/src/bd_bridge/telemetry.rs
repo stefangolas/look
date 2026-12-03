@@ -148,20 +148,6 @@ pub fn emit_loft_refuse_summary() {
 /// order; every callee is LOOK_TRACE-gated, so with the trace off this is a
 /// strict no-op.
 pub fn emit_end_of_run_summaries() {
-    membership::emit_membership_emit_summary();
-    membership::emit_membership_escalation_summary();
-    membership::emit_containment_summary();
-    membership::emit_cover_work_summary();
-    membership::emit_phase0_summary();
-    membership::emit_local_eval_width_summary();
-    membership::emit_region_witness_summary();
-    membership::emit_arc_atlas_summary();
-    membership::emit_flux_reduction_summary();
-    membership::emit_net_memo_summary();
-    membership::emit_cand_inherit_summary();
-    // LP-SCHED-TIMERS-1: the one per-run phase-wall summary (wall-clock keys
-    // excluded from the census determinism bar).
-    membership::emit_phase_wall_diag();
     emit_envelope_summary();
     emit_loft_refuse_summary();
     emit_e4net_summary();
@@ -293,23 +279,17 @@ fn e4net_census_handle() -> &'static Mutex<E4NetRefusalCensus> {
 /// gated exactly like the landed `record_envelope_refusal`: with the trace off
 /// this returns before touching the census, so the production path (the same
 /// `Option`) is unchanged.
-pub fn record_e4net_refusal(
-    reason: membership::PairNetRefusal,
-    pair_a: u64,
-    pair_b: u64,
-    site: &str,
-) {
+pub fn record_e4net_refusal(reason: &str, pair_a: u64, pair_b: u64, site: &str) {
     if std::env::var_os("LOOK_TRACE").is_none() {
         return;
     }
     if let Ok(mut census) = e4net_census_handle().lock() {
         census.total = census.total.saturating_add(1);
-        *census.reasons.entry(reason.code().to_string()).or_insert(0) += 1;
+        *census.reasons.entry(reason.to_string()).or_insert(0) += 1;
         *census.sites.entry(site.to_string()).or_insert(0) += 1;
     }
     look_trace(&format!(
-        "e4net_diag pair=({pair_a},{pair_b}) reason={} site={site}",
-        reason.code()
+        "e4net_diag pair=({pair_a},{pair_b}) reason={reason} site={site}"
     ));
 }
 
@@ -873,16 +853,6 @@ pub(crate) fn reset_cache_counters() {
     MIXED_EXTRACTION_FALLBACKS.with(|cell| cell.set(0));
     BRACKET_CACHE_HITS.with(|cell| cell.set(0));
     COUNT_CACHE_HITS.with(|cell| cell.set(0));
-    membership::reset_cache_stats();
-    membership::reset_membership_emit_counters();
-    membership::reset_membership_escalation_census();
-    membership::reset_region_witness_census();
-    membership::reset_flux_reduction_census();
-    membership::reset_net_memo_census();
-    membership::reset_local_eval_width_census();
-    membership::reset_local_eval_width_fold();
-    membership::reset_cand_inherit_census();
-    membership::reset_cover_work_budget();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
     FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
     FOLD_MEMO_HITS.with(|cell| cell.set(0));

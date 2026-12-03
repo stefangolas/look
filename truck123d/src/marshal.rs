@@ -31,12 +31,6 @@ use truck_base::evidence::{
     Budget, Certificate, EnvelopeCase, Method, Modulus, ModulusShape, Prop, Refusal, Truth,
     UnresolvedWitness,
 };
-// CG-BINDING: the certified funnel's refusal vocabularies. Reaching them here
-// is exactly the one sanctioned manifest edge (recorded in src/binding.rs);
-// the construct/kernel refusal kinds are translated into the SAME typed door
-// vocabulary the base `Refusal` mapping already produces, never a bare string.
-use truck_certified::construct::refusal::ConstructRefusal;
-use truck_certified::kernel::evidence::RefusalKind;
 
 /// The two-class Python exception hierarchy (PB-000 §2):
 /// `TruckError` → `Refused` | `Unresolved`. This enum is the class tag of a
@@ -565,21 +559,6 @@ fn refused_payload(case: &str) -> RefusedPayload {
 }
 
 impl Marshaled {
-    /// Marshals a construct-stage `ConstructRefusal` into the typed door
-    /// vocabulary (CERTIFICATE_MAPPING §C row 1): the single booked
-    /// `construct_refused` case, with the construct variant tag carried on the
-    /// payload's `stage` field. Total over the frozen 14-variant set.
-    pub fn from_construct_refusal(refusal: ConstructRefusal) -> Marshaled {
-        let mut payload = refused_payload("construct_refused");
-        payload.envelope = Some("construct_refused".to_string());
-        payload.stage = Some(refusal.tag().to_string());
-        Marshaled {
-            class: ExceptionClass::Refused,
-            message: format!("kernel construct refusal: {}", refusal.tag()),
-            payload: MarshaledPayload::Refused(payload),
-        }
-    }
-
     /// Marshals an unmapped certified refusal kind as the typed
     /// [`UnmappedRefusal`] defect signal: `Refused` class, `unmapped_refusal`
     /// case, the offending kind on the payload. Never a bare string, never a
@@ -595,69 +574,22 @@ impl Marshaled {
     }
 }
 
-/// The snake_case name of a landed kernel-v2 `RefusalKind` (the §17
-/// taxonomy). Exhaustive over the frozen 25-variant set; a new variant breaks
-/// this function on purpose (the mapping table must be extended by spec edit,
-/// not by a silent wildcard).
-// The door-vocabulary surface is consumed by `binding.rs` (and the follow-on
-// door-shim flip); `lib.rs` is outside this packet's write set, so the items
-// cannot be added to the crate-root re-export list yet.
-#[allow(dead_code)]
-pub fn kernel_refusal_kind_name(kind: RefusalKind) -> &'static str {
-    match kind {
-        RefusalKind::SpineNotC1 => "spine_not_c1",
-        RefusalKind::FrameSingular => "frame_singular",
-        RefusalKind::ProfileCollapse => "profile_collapse",
-        RefusalKind::ProfileCorrespondenceMismatch => "profile_correspondence_mismatch",
-        RefusalKind::NonFinite => "non_finite",
-        RefusalKind::WindingAuditFailed => "winding_audit_failed",
-        RefusalKind::NonDyadicSharedRequest => "non_dyadic_shared_request",
-        RefusalKind::CarrierSingularity => "carrier_singularity",
-        RefusalKind::ChartExhausted => "chart_exhausted",
-        RefusalKind::TranscendentalCarrier => "transcendental_carrier",
-        RefusalKind::WeightDegenerate => "weight_degenerate",
-        RefusalKind::DeckExhausted => "deck_exhausted",
-        RefusalKind::Conditioning => "conditioning",
-        RefusalKind::TangentialCurve => "tangential_curve",
-        RefusalKind::HighOrderJet => "high_order_jet",
-        RefusalKind::IncompleteStartSet => "incomplete_start_set",
-        RefusalKind::R5EnclosureFailed => "r5_enclosure_failed",
-        RefusalKind::TrimClipFailed => "trim_clip_failed",
-        RefusalKind::NearOverlap => "near_overlap",
-        RefusalKind::OffsetDegenerate => "offset_degenerate",
-        RefusalKind::OffsetSwallowtail => "offset_swallowtail",
-        RefusalKind::CornerUnsolved => "corner_unsolved",
-        RefusalKind::SliverOrNearOverlap => "sliver_or_near_overlap",
-        RefusalKind::ClaimRefuted => "claim_refuted",
-        RefusalKind::Budget => "budget",
-    }
-}
-
-/// The door case of a landed kernel-v2 `RefusalKind` name. Every §17 variant
-/// is booked here; a name the table does not hold is the typed
-/// [`DoorCase::UnmappedRefusal`] defect signal — never silent, never a guess.
+/// The door case of a landed kernel-v2 refusal kind name.
 #[allow(dead_code)]
 pub fn door_case_of_kernel_refusal_name(name: &str) -> DoorCase {
     match name {
-        // The construct/carrier classes (CERTIFICATE_MAPPING §C row 1).
         "spine_not_c1"
         | "frame_singular"
         | "profile_collapse"
         | "profile_correspondence_mismatch" => DoorCase::ConstructRefused,
-        // The unsupported-envelope classes.
         "non_dyadic_shared_request" | "carrier_singularity" | "transcendental_carrier" => {
             DoorCase::UnsupportedEnvelope
         }
-        // The contradictory-evidence classes.
         "winding_audit_failed" | "weight_degenerate" | "near_overlap" | "claim_refuted" => {
             DoorCase::Contradictory
         }
-        // The collapse classes.
         "offset_degenerate" | "offset_swallowtail" => DoorCase::Collapsed,
-        // The forward-tolerance class.
         "non_finite" => DoorCase::ForwardToleranceExceeded,
-        // Every inconclusive-class §17 variant is the budget/conditioning
-        // unresolved door case.
         "chart_exhausted"
         | "deck_exhausted"
         | "conditioning"
@@ -671,24 +603,6 @@ pub fn door_case_of_kernel_refusal_name(name: &str) -> DoorCase {
         | "budget" => DoorCase::NumericallyUnresolved,
         _ => DoorCase::UnmappedRefusal,
     }
-}
-
-/// The door case of a landed kernel-v2 `RefusalKind`. Total over the frozen
-/// 25-variant set; the name table is the single mapping source.
-#[allow(dead_code)]
-pub fn door_case_of_kernel_refusal_kind(kind: RefusalKind) -> DoorCase {
-    door_case_of_kernel_refusal_name(kernel_refusal_kind_name(kind))
-}
-
-/// The door case of a construct-stage `ConstructRefusal`. Per
-/// CERTIFICATE_MAPPING §C row 1 every construct-stage failure maps onto the
-/// single booked `construct_refused` case; the variant detail rides the
-/// payload (`Marshaled::from_construct_refusal`). Total over the frozen
-/// 14-variant set.
-#[allow(dead_code)]
-pub fn door_case_of_construct_refusal(refusal: ConstructRefusal) -> DoorCase {
-    let _ = refusal.tag();
-    DoorCase::ConstructRefused
 }
 
 // ---------------------------------------------------------------------------

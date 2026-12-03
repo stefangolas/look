@@ -564,17 +564,36 @@ fn union_contribution(boolean: &BooleanNode) -> Result<CountUnion, Refusal> {
     if graph_contributions.is_empty() {
         return Ok(total);
     }
-    let hulls: Vec<atlas_graph::HullBox> = graph_contributions
-        .iter()
-        .map(|c| atlas_graph::HullBox::new(c.min, c.max))
-        .collect();
-    let graph = atlas_graph::InteractionGraph::build(&hulls);
+    let n = graph_contributions.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    let mut edges: Vec<(usize, usize)> = Vec::new();
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let a = &graph_contributions[i];
+            let b = &graph_contributions[j];
+            let overlap = (0..3).all(|k| a.min[k] <= b.max[k] && b.min[k] <= a.max[k]);
+            if overlap {
+                edges.push((i, j));
+                let mut ri = i;
+                while parent[ri] != ri {
+                    ri = parent[ri];
+                }
+                let mut rj = j;
+                while parent[rj] != rj {
+                    rj = parent[rj];
+                }
+                if ri != rj {
+                    parent[rj] = ri;
+                }
+            }
+        }
+    }
     let atomic = graph_contributions
         .iter()
         .all(|c| c.count == 1 && c.solid_count_grade == SolidCountGrade::Exact);
     if atomic {
-        let components = graph.components().len() as u64;
-        let certified = graph.edges().iter().all(|&(i, j)| {
+        let components = (0..n).filter(|&i| parent[i] == i).count() as u64;
+        let certified = edges.iter().all(|&(i, j)| {
             certified_positive_overlap(
                 graph_operands[i],
                 graph_operands[j],

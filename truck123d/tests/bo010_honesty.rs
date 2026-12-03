@@ -30,7 +30,6 @@
     unused_imports
 )]
 
-use truck123d::test_internals::atlas;
 use truck123d::test_internals::bd_bridge;
 use truck123d::test_internals::exceptions;
 use truck123d::test_internals::facade;
