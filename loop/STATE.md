@@ -4,12 +4,13 @@
 
 ## 0. Next-Session Handoff (START HERE — 2026-12-03)
 
-- **Branch tips:** **`integration/kernel-bg`**, **`origin/integration/kernel-bg`**, and **`session/cover-domain`** (`loop/slots/10/wt`) all aligned on scrubbed history at **`cac9c188`** (+ this STATE commit): Wave Q1 `f4cbec1f` + Wave Q2 `4117f02b` + Wave Q3a–d `cac9c188` (`GH001` unblocked via `git-filter-repo`; 0 blobs >= 10 MB; 52.59 MiB pack; 1,042 tracked files / 28.68 MB; quick compile 5.4× faster: 24m 27s → 4m 33s).
+- **Branch tips:** **`main`**, **`origin/main`**, **`integration/kernel-bg`**, **`origin/integration/kernel-bg`**, and **`session/cover-domain`** (`loop/slots/10/wt`) all aligned on clean scrubbed history (`a0734603` + this checkpoint; 52.59 MiB pack, 0 blobs >= 10 MB, 1,042 tracked files / 28.68 MB, quick compile 5.4× faster: 24m 27s → 4m 33s).
 - **Ready-to-reuse artifacts on disk (no rebuild needed to probe):**
-  - Release `sweep_row` (at pre-cleanup `cae1c089`): `C:\Users\stefa\look\target\release\deps\sweep_row-2b8968a4938adfc3.exe` (and pinned `4ba61994`: `target\session\sweep_row_4ba61994.exe` — **55/55 enrolled guard PASS**, `0` invalid edges, **`111.4 s`**, ~4.24× faster than OCCT `472.85 s`)
-  - Release `centrifugal_impeller.exe` (at `cae1c089`): `C:\Users\stefa\look\target\release\examples\centrifugal_impeller.exe` (**`33.0 ms`** median fresh-process for 12-blade impeller + 24 variable fillets + 33k-tri GLB vs. OCCT `9,456.7 ms` `MakeFillet` / `114,180.9 ms` total on scaled radii, and OCCT `FAILED` on full radii)
-  - Paired 1t-vs-1t `hypercar/body` release run (`cae1c089`): `look` **`8.10 s` build / `0.19 s` tess (`8.29 s` total)** vs. strictly 1t `force_serial_occt()` **`153.70 s` build / `0.61 s` tess (`154.31 s` total, `18.6×` faster)** (vs. multi-threaded default OCCT `27.8–38.6 s`: `3.4–4.8×` faster at 1t, `11–15×` at 4t).
-  - Latest 55-row release CSV: `C:\Users\stefa\look\scratch\guard_2aq_rows_4ba61994\comparison.csv`
+  - Release `look.exe` & `sweep_row` (post-cleanup at `a0734603`): `C:\Users\stefa\look\target\release\look.exe`, `C:\Users\stefa\look\target\release\deps\sweep_row-3c94eb53b3c96e52.exe`, `C:\Users\stefa\look\target\release\deps\gpu_smoke-2bfa6bdc6b0caa9a.exe` (**55/55 enrolled census PASS**, `0` invalid edges, `123.36 s` build + `6.98 s` tess = `130.34 s` total; **208/208 `known.py` PASS**, 0 regressions; **2/2 `gpu_smoke` PASS** in `1.59 s` on `NVIDIA GeForce RTX 5050 Laptop GPU` DX12).
+  - Release `centrifugal_impeller.exe`: `C:\Users\stefa\look\target\release\examples\centrifugal_impeller.exe` (**`33.0 ms`** median fresh-process for 12-blade impeller + 24 variable fillets + 33k-tri GLB vs. OCCT `9,456.7 ms` `MakeFillet` / `114,180.9 ms` total on scaled radii, and OCCT `FAILED` on full radii)
+  - Paired 1t-vs-1t `hypercar/body` release run: `look` **`8.10 s` build / `0.19 s` tess (`8.29 s` total)** vs. strictly 1t `force_serial_occt()` **`153.70 s` build / `0.61 s` tess (`154.31 s` total, `18.6×` faster)** (vs. multi-threaded default OCCT `27.8–38.6 s`: `3.4–4.8×` faster at 1t, `11–15×` at 4t).
+  - Latest 55-row release CSV: `C:\Users\stefa\look\scratch\guard_2av_release_a0734603\comparison.csv` (and prior baseline `scratch\guard_2aq_rows_4ba61994\comparison.csv`)
+  - Cached census trees & `known.py` grid assets (gitignored): `C:\Users\stefa\look\.cache\all_n7\`, `C:\Users\stefa\look\.cache\census_f1_fixtures\`, `C:\Users\stefa\look\.cache\known_assets\`
   - Quick `truck123d.dll`: `C:\Users\stefa\look\target\session_fast\quick\truck123d.dll` (copy to a temp dir as `truck123d.pyd` for live probes)
   - Phase A3 Visual Proof GLBs, interactive HTML viewer & 2×2 `look` PNG atlases (6/6 assemblies + centrifugal impeller rendered on RTX 5050): `C:\Users\stefa\look\scratch\phase_a3_renders\` (`f1`, `hypercar`, `falcon_heavy`, `motorbike`, `f14d`, `qdd_actuator`, `centrifugal_impeller.html`, `centrifugal_impeller_pbr_atlas.png`)
   - Upstream `earthtojake/text-to-cad` fetcher: `scripts/fetch_ttc.py` (clones pinned upstream SHA into ignored `.cache/ttc/`; existing shallow clone at `C:\Users\stefa\look\scratch\ttc_upstream`).
@@ -18,28 +19,35 @@
   2. ~~**Stage 0 + C0–C4 Constructive Closure Primitives**~~ — **DONE (`b612957f`, Session 2as; 26/26 C0–C4 + 27/27 regression bar PASS).**
   3. ~~**C5 (In-Scope): Declarative Morphology, `door.py` Ergonomics & `fillet/` Retirement**~~ — **DONE (`e40e1951`, Session 2at; +273/-3,720 LOC, 0 code warnings).**
   4. ~~**C3 Turbomachinery Variable-Fillet Suite & Centrifugal Impeller Example + Merge**~~ — **DONE (`093326ef`, Session 2au).**
-  5. ~~**Waves Q1–Q3: Quarantined Crate Retirement, Full Repo Slimdown & GitHub `GH001` Scrub/Push**~~ — **DONE (`f4cbec1f`, `4117f02b`, `cac9c188`, Session 2av):**
+  5. ~~**Waves Q1–Q3: Quarantined Crate Retirement, Full Repo Slimdown, GitHub `GH001` Scrub/Push & Release Checkpoint → `main`**~~ — **DONE (`f4cbec1f`, `4117f02b`, `cac9c188`, `a0734603`, Session 2av):**
      - `truck-certified` slimmed to 4 live STEP/meshalgo/shapeops modules (`domain/`, `formal/`, `meshable.rs`, `source_evidence.rs`), `truck-evidence` & legacy binary Boolean funnel DELETED, `atlas/`/`oracle/`/`spline_ssi.rs` DELETED (−333k LOC dead Rust code).
-     - Full repo slimdown: `5,205 → 1,042` tracked files, `~1,510 MB → 28.68 MB` tracked working tree (−98.1%), live scripts moved to `scripts/`, `scripts/fetch_ttc.py` added, 718 stale `packet/*` branches deleted, `git-filter-repo` scrubbed `loop/results` + `probe_out` (`52.59 MiB` pack, 0 blobs >= 10 MB), force-pushed to `origin/integration/kernel-bg`.
-  6. **Next — Candidate Tracks (Owner to Pick):**
-     - **A. Flagship Hero Showcase — Cutaway Industrial / Axi-Centrifugal Gas Turbine (~12–16 hero parts, zero filler):**
-       - One meridional gas-path profile `(r_hub(z), r_tip(z))` driving 6 reusable parametric generators (~1,200–2,000 LOC): bellmouth + IGVs, multi-stage axial compressor + centrifugal impeller with C3 variable-radius root fillets, can-annular combustor ring + lofted/shelled transition ducts, 2-stage axial turbine + filleted NGVs, 180° cutaway bolted casing via Boolean re-entry, strutted exhaust diffuser + shaft flange.
-     - **B. Release Thin-LTO Checkpoint + `main` PR / Release Readiness:**
-       - Run clean post-cleanup `target/release` thin-LTO build, 55-row three-corpora `sweep_row` census, 208-case `known.py` guard, and GPU smoke test (`cargo test --release --test gpu_smoke -- --ignored --test-threads=1`); tighten `loop/IN_SESSION_EDITS` (or remove it) and prepare `integration/kernel-bg` → `main` merge/release.
-     - **C. Tier 2–3 Upstream `text-to-cad` Closure:**
+     - Full repo slimdown: `5,205 → 1,042` tracked files, `~1,510 MB → 28.68 MB` tracked working tree (−98.1%), live scripts moved to `scripts/`, `scripts/fetch_ttc.py` added, 718 stale `packet/*` branches deleted, `git-filter-repo` scrubbed `loop/results` + `probe_out` (`52.59 MiB` pack, 0 blobs >= 10 MB), ~4.2 GB untracked `loop/` logs cleaned, `loop/IN_SESSION_EDITS` narrowed back to kernel/corpus/docs.
+     - Post-cleanup `target/release` thin-LTO checkpoint verified (`55/55` census `0` invalid edges, `208/208` `known.py` `0` regressions, `2/2` `gpu_smoke` PASS, `cargo clippy --locked --all-targets -- -D warnings` + `cargo fmt --check` PASS) and pushed cleanly to `origin/integration/kernel-bg` & `origin/main`.
+  6. **Next — Candidate Tracks:**
+     - **A. Flagship Hero Showcase — Cutaway Axi-Centrifugal Gas Turbine (T700 / Solar Saturn class, strictly physically authentic, zero filler):**
+       - One meridional gas-path `(r_hub(z), r_tip(z))` driving 6 authentic parametric subsystems:
+         1. Bellmouth intake + double-ended filleted IGV stator ring (C3 smooth chord-tapered root & tip fillets).
+         2. 3-stage axial compressor blisks + final centrifugal impeller (`RationalNet` twisted blades, C3 tapered/belly root fillets, `6×6` `CurvedTripleCorner` at exducer backplate).
+         3. Can-annular flame cans (6–8 thin-walled `ShellRewrite` liners with planar openings + single flat N-ary subtraction of primary/secondary cooling-hole rings).
+         4. Circular-to-annular transition ducts (M4 guided RMF lofts connecting circular can exits to annular HP NGV inlet).
+         5. 2-stage axial turbine + double-ended filleted NGV stator rings + 180° cutaway horizontally-split bolted pressure casing (Boolean re-entry via `ResultTable::to_leaf_solid()`).
+         6. Strutted exhaust diffuser / tailcone + output drive shaft flange.
+       - *Deliberately omitted:* no shoehorned `morph_open`/`morph_close` on flow hardware where it isn't physically natural.
+     - **B. Tier 2–3 Upstream `text-to-cad` Closure:**
        - `lyra` (`palm.py:151` R3 `ClassificationParity`), `juno` (`pelvis.py:131` R3 `ClassificationParity`), `qdd_actuator` `make_connector('signal')` (R6 `AssemblyNonManifold`), `w16`, `moonwatch`, `galatea`, plus `g6_mixed_loft_nets::the_track_rod_group_leaves_no_missing_net` (`R2-contact` higher-degree band net).
-     - **D. Architectural Polish / Stage 0 Retirements:**
-       - Retire `LOOK_NO_*` kill-switches from `docs/STAGE0_OBLIGATION_LEDGER.md`, make `LOOK_LOFT_APEX` default-on (24/24 exact to `<= 2.9e-13`), and clean remaining legacy `bd_bridge` / `truck-topology` hooks.
+     - **C. Curved Open-Sheet `thicken` & Freeform Solid Shelling Glue + Stage 0 Retirements:**
+       - Wire `TreeNode::ThickenSheet` over M6 `fit_spline_offset_net` + curved opening faces in `ShellRewrite`; retire `LOOK_NO_*` kill-switches from `docs/STAGE0_OBLIGATION_LEDGER.md` and make `LOOK_LOFT_APEX` default-on (24/24 exact to `<= 2.9e-13`).
 
 ---
 
 ## 1. Active Branch, Tip & Open Owner Decisions
 
-- **Active branch / worktree:** `integration/kernel-bg` (`C:\Users\stefa\look`, at **`cac9c188`**) and `session/cover-domain` (`loop/slots/10/wt`, at **`cac9c188`**), synced with `origin/integration/kernel-bg`
-- **Branch tip:** **`cac9c188`** (session 2av: Waves Q1 `f4cbec1f` + Q2 `4117f02b` + Q3a–d `cac9c188` + `git-filter-repo` history scrub & force-push to `origin/integration/kernel-bg`; rewritten ancestor SHAs: 2au `093326ef`, 2at `e40e1951`, 2as `b612957f`)
-- **Active in-session scope (`loop/IN_SESSION_EDITS`):** `**` (widened with owner approval for Waves Q1–Q3; ready to narrow back to kernel scope or revoke)
+- **Active branch / worktree:** `main` / `integration/kernel-bg` (`C:\Users\stefa\look`) and `session/cover-domain` (`loop/slots/10/wt`), all aligned with `origin/main` and `origin/integration/kernel-bg`
+- **Branch tip:** **`a0734603`** (+ this post-checkpoint STATE commit; Waves Q1 `f4cbec1f` + Q2 `4117f02b` + Q3a–d `cac9c188` + `git-filter-repo` history scrub & push to `origin/integration/kernel-bg` and `origin/main`; rewritten ancestor SHAs: 2au `093326ef`, 2at `e40e1951`, 2as `b612957f`)
+- **Active in-session scope (`loop/IN_SESSION_EDITS`):** `vendor/truck/**`, `truck123d/**`, `corpus/ttc/**`, `docs/**` (narrowed back from `**` after Waves Q1–Q3)
 - **Release baselines:**
-  - **Latest merged (`4ba61994`, 2026-12-02):** `target/session/sweep_row_4ba61994.exe` — **55/55 three-corpora release census** (`0` invalid boundary edges, **`111.4 s`** total vs. `f35f9f77` `115.81 s`, vs. pre-Step-3 `155.50 s` = **~28% faster**, vs. OCCT `472.85 s` = **~4.24× faster 1t-vs-1t**); `known.py` 208 cases: `167 exact / 17 close / 2 faceted / 18 refused / 4 wrong` (**0 regressions**).
+  - **Latest post-cleanup (`a0734603`, 2026-12-03):** `target/release/deps/sweep_row-3c94eb53b3c96e52.exe` — **55/55 three-corpora release census** (`0` invalid boundary edges, `123.36 s` build + `6.98 s` tess = `130.34 s` total / `137.25 s` process wall; `scratch/guard_2av_release_a0734603/comparison.csv`); **`known.py` 208 cases:** `167 exact / 17 close / 2 faceted / 18 refused / 4 wrong` (**0 regressions**, `scratch/known_2av_release_a0734603.json`); **`gpu_smoke`:** `2/2 PASS` in `1.59 s` on `NVIDIA GeForce RTX 5050 Laptop GPU` (DX12).
+  - Prior merged (`4ba61994`, 2026-12-02): `target/session/sweep_row_4ba61994.exe` — **55/55 three-corpora release census** (`0` invalid boundary edges, **`111.4 s`** total vs. OCCT `472.85 s` = **~4.24× faster 1t-vs-1t**); `known.py` 208 cases: `167 exact / 17 close / 2 faceted / 18 refused / 4 wrong`.
   - Prior post-M8 (`f35f9f77`, 2026-12-01): `target/session/sweep_row_f35f9f77.exe` (55/55 in `115.81 s`).
   - Pre-Step-3 baseline: `loop/scripts/session/sweep_row_2ai_chord.exe`, guard tag `release_2ai_chord_1130e` (69/69 construct), members `memall_2ai_chord` (815/815 F1 members), 55/55 in `155.50 s`.
 
@@ -172,7 +180,15 @@ Consolidates remaining constructive-geometry gaps (curved triple corners, mid-ed
   - `truck-shapeops --lib` C0–C5 + `select`: **32/32 PASS** (`0.01 s`)
   - `truck123d --test a1_contact_reductions`: **11/11 PASS** (`1.38 s`); `c3_variable_fillets`: **5/5 PASS** (`0.00 s`); `headrest1_caps`: **4/4 PASS** (3 ignored, `0.01 s`); `step3_selection_and_rewrite`: **13/13 PASS** (`2.80 s`); `--lib offset2d`: **12/12 PASS**
   - `truck123d --test sweep_row` 4 pins (`ruled_tangency`, `grazing`, `loft_apex`, `airbox_m000_surface_volume`): **4/4 PASS** (`19.35 s`)
-- **Next step:** Owner chooses next track from Section 0 item 6 (Gas Turbine hero showcase, Release thin-LTO checkpoint & `main` merge/release, Tier 2–3 upstream models, or Stage 0 retirements).
+  - **Post-cleanup release checkpoint (`a0734603`, `target/release` thin-LTO):**
+    - `cargo clippy --locked --all-targets -- -D warnings` (`1m 12s`, 0 warnings) + `cargo fmt --all -- --check`: **PASS**
+    - `cargo test --release --locked --test gpu_smoke -- --ignored --nocapture --test-threads=1`: **2/2 PASS** (`1.59 s`, `NVIDIA GeForce RTX 5050 Laptop GPU`, DX12)
+    - `cargo test --profile quick --locked -j 1 -p look`: **231/231 PASS** (`187` lib + `5` `assembly` + `2` `geometry_fingerprint` + `4` `spline_carrier` + `8` `step` + `25` `torus_deck`)
+    - 55-row three-corpora release census (`scratch/guard_2av_release_a0734603/comparison.csv`): **55/55 constructed**, **`0` invalid boundary edges**, `123.36 s` build + `6.98 s` tess = `130.34 s` total (`137.25 s` process wall)
+    - 208-case `known.py` release guard (`scratch/known_2av_release_a0734603.json`): **`167 exact / 17 close / 2 faceted / 18 refused / 4 wrong`** (**0 regressions**)
+    - Untracked `loop/` logs & legacy dirs cleaned (~4.2 GB reclaimed; `all_n7` + `known_assets` preserved in `.cache/`); `loop/IN_SESSION_EDITS` narrowed back to `vendor/truck/**`, `truck123d/**`, `corpus/ttc/**`, `docs/**`.
+    - Owner-approved force-update of `origin/main` to `integration/kernel-bg` (`--force-with-lease`) so `main` shares the clean scrubbed 52.59 MiB history.
+- **Next step:** Proceed with the flagship cutaway axi-centrifugal gas turbine showcase (Section 0 item 6A) or Tier 2–3 models / curved `thicken`.
 
 ### SESSION 2au (2026-12-02) — C3 Centrifugal Impeller Variable-Fillet Suite, GLB Example, Cone Offset Fix & Merge (`cae1c089`)
 - **Commit** (committed on `session/cover-domain`, `--ff-only` merged `4ba61994..cae1c089` into `integration/kernel-bg`): **`cae1c089`** (8 files, +1,455/-23):
