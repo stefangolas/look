@@ -3,7 +3,9 @@
 /.cache/
 /probe_out/
 /scratch/
+/.vscode/
 *.png
+!/docs/images/*.png
 /benchmarks/threejs/node_modules/
 __pycache__/
 *.exe
@@ -15,15 +17,10 @@ test_viewer.html
 # Generated census artifacts
 no_odd_parity_census.csv
 
-# Machine-local agent guidance & session working dirs
+# Machine-local agent guidance, editor config & session loop state
 /AGENTS.local.md
-/loop/IN_SESSION_EDITS
-/loop/slots/
-/loop/pf_rows/
-/loop/target-shared/
-/loop/renders/
-/loop/scratch/
-/loop/geomap/
+/opencode.json
+/loop/
 /RESULT.json
 /CONTEXT.md
 /PACKET.md
