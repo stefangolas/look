@@ -270,3 +270,62 @@ fn lyra_finger_fork_multi_chunk_arc_ribbon_bore_constructs() {
         facts.volume
     );
 }
+
+/// Pin 6 (holed planar circular collars): bored cylindrical flange/washer with BOTH
+/// outer and inner circular rims chamfered, fused with a coplanar box crossing both rims.
+#[test]
+fn holed_chamfered_washer_fuse_coplanar_blade_constructs() {
+    let outer_cyl = cyl("y", 40.0, 14.0, 0.0, 50.0, 0.0);
+    let bore_cyl = cyl("y", 15.0, 20.0, 0.0, 50.0, 0.0);
+    let washer_base = bool_op(ModeValue::Subtract, outer_cyl, bore_cyl);
+    let washer_r = realize_tree(&washer_base).expect("washer base realizes");
+    let rim_handles: Vec<BlendHandleRow> = solid_set_edges(&washer_r)
+        .into_iter()
+        .filter(|e| e.geom_type == "CIRCLE")
+        .map(|e| e.handle)
+        .collect();
+    assert_eq!(rim_handles.len(), 4);
+    let washer = TreeNode::BlendRewrite {
+        blend_rewrite: BlendRewriteNode {
+            base: Box::new(washer_base),
+            kind: "chamfer".to_string(),
+            size: 2.0,
+            handles: rim_handles,
+            placement: None,
+            label: None,
+            color: None,
+        },
+    };
+    let blade = box_part(16.0, 14.0, 60.0, 0.0, 50.0, -42.0);
+    let fused = bool_op(ModeValue::Add, washer, blade);
+    let realized =
+        realize_tree(&fused).expect("chamfered holed washer + coplanar blade constructs");
+    let facts = solid_set_facts(&realized);
+    assert!(facts.valid);
+    assert!(
+        facts.volume > 60_000.0 && facts.volume < 85_000.0,
+        "volume={}",
+        facts.volume
+    );
+}
+
+/// Pin 7 (curved-vs-curved ruling tangency): parallel cylinder protruding through
+/// a larger cylinder while internally tangent along a shared vertical ruling,
+/// exercising refined UV projection in `ruled_pair_tangent_sample`.
+#[test]
+fn tangent_parallel_cylinders_ruling_contact_constructs() {
+    let big = cyl("z", 12.0, 16.0, 0.0, 0.0, 0.0);
+    let small = cyl("z", 5.0, 20.0, 7.0, 0.0, 0.0);
+    let fused = bool_op(ModeValue::Add, big, small);
+    let realized =
+        realize_tree(&fused).expect("internally tangent parallel cylinders must construct");
+    let facts = solid_set_facts(&realized);
+    assert!(facts.valid);
+    let expected = std::f64::consts::PI * (12.0 * 12.0 * 16.0 + 5.0 * 5.0 * 4.0);
+    assert!(
+        (facts.volume - expected).abs() / expected < 1.0e-3,
+        "volume {} != expected {}",
+        facts.volume,
+        expected
+    );
+}

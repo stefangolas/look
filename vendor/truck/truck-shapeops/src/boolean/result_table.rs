@@ -1060,6 +1060,18 @@ impl ResultTable {
             // Split any holed planar face via exact existing-vertex triangulation so
             // all outer/hole half-edges and internal diagonals stay closed manifold.
             if !face.holes.is_empty() && matches!(face.carrier, FaceCarrier::Plane { .. }) {
+                if emit_holed_planar_circular_collars(
+                    &mut pts,
+                    &face.outer,
+                    &face.holes,
+                    &face.carrier,
+                    &self.edges,
+                    &seg_circle_edge,
+                    &twin_face,
+                    &mut face_inputs,
+                ) {
+                    continue;
+                }
                 if let Some(lf) = self.boundary.faces().get(fi) {
                     let tris = super::nassemble::triangulate_leaf_face(&pts, lf);
                     if !tris.is_empty() {
@@ -2519,6 +2531,491 @@ fn emit_planar_open_arc_wings(
         carrier_id: None,
         span_uv_domain,
     });
+    true
+}
+
+/// Emits exact degree-(2,1) rational circular collar ribbons around any
+/// periodic circular outer or hole loop of a holed planar face (e.g. a
+/// chamfered/filleted washer, flange, or bored plate), then triangulates only
+/// the remaining straight-edged inner annulus so circular rims have zero chord
+/// sagitta on coplanar Boolean re-entry.
+#[allow(clippy::too_many_arguments)]
+fn emit_holed_planar_circular_collars(
+    pts: &mut Vec<[f64; 3]>,
+    outer: &[usize],
+    holes: &[Vec<usize>],
+    carrier: &FaceCarrier,
+    edges: &[ResultEdge],
+    seg_circle_edge: &HashMap<(usize, usize), usize>,
+    twin_face: &HashMap<(usize, usize), usize>,
+    face_inputs: &mut Vec<LeafFaceInput>,
+) -> bool {
+    let FaceCarrier::Plane {
+        origin,
+        normal,
+        u_axis,
+        v_axis,
+    } = *carrier
+    else {
+        return false;
+    };
+    let to_2d = |p: [f64; 3]| -> [f64; 2] {
+        let rel = sub(p, origin);
+        [dot(rel, u_axis), dot(rel, v_axis)]
+    };
+    let point_in_loop = |p: [f64; 2], poly: &[[f64; 2]]| -> bool {
+        let m = poly.len();
+        if m < 3 {
+            return false;
+        }
+        let mut inside = false;
+        let mut j = m - 1;
+        for i in 0..m {
+            let a = poly[i];
+            let b = poly[j];
+            if ((a[1] > p[1]) != (b[1] > p[1]))
+                && (p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0])
+            {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    };
+    let seg_dist_sq = |p: [f64; 2], a: [f64; 2], b: [f64; 2]| -> f64 {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 0.0 {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let qx = a[0] + t * dx - p[0];
+        let qy = a[1] + t * dy - p[1];
+        qx * qx + qy * qy
+    };
+    let orient2 = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> f64 {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let segs_intersect = |a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]| -> bool {
+        let o1 = orient2(a, b, c);
+        let o2 = orient2(a, b, d);
+        let o3 = orient2(c, d, a);
+        let o4 = orient2(c, d, b);
+        (o1 * o2 < 0.0) && (o3 * o4 < 0.0)
+    };
+
+    let mut cur_outer: Vec<usize> = outer.to_vec();
+    let mut cur_holes: Vec<Vec<usize>> = holes.to_vec();
+    let mut cur_outer_2d: Vec<[f64; 2]> = cur_outer
+        .iter()
+        .filter_map(|&vi| pts.get(vi).copied().map(to_2d))
+        .collect();
+    if cur_outer_2d.len() != cur_outer.len() {
+        return false;
+    }
+    let mut cur_holes_2d: Vec<Vec<[f64; 2]>> = Vec::with_capacity(cur_holes.len());
+    for h in &cur_holes {
+        let h2: Vec<[f64; 2]> = h
+            .iter()
+            .filter_map(|&vi| pts.get(vi).copied().map(to_2d))
+            .collect();
+        if h2.len() != h.len() {
+            return false;
+        }
+        cur_holes_2d.push(h2);
+    }
+
+    let knots_u = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let knots_v = vec![0.0, 0.0, 1.0, 1.0];
+    let base_pt_len = pts.len();
+    let mut added_pts: Vec<[f64; 3]> = Vec::new();
+    let mut collar_wings: Vec<LeafFaceInput> = Vec::new();
+
+    // Helper: attempt to replace one periodic circular loop (outer or hole `h_idx`)
+    // with a seam-aligned collar of degree-(2,1) rational wings and a straight inner polygon.
+    let try_build_collar =
+        |ring_in: &[usize],
+         is_hole: bool,
+         active_outer_2d: &[[f64; 2]],
+         active_holes_2d: &[Vec<[f64; 2]>],
+         skip_hole: Option<usize>,
+         cur_pt_base: usize|
+         -> Option<(Vec<usize>, Vec<[f64; 3]>, Vec<[f64; 2]>, Vec<LeafFaceInput>)> {
+            let n = ring_in.len();
+            if n < 4 {
+                return None;
+            }
+            let &ei = seg_circle_edge.get(&(ring_in[0], ring_in[1]))?;
+            let EdgeCarrier::Circle {
+                center,
+                radius,
+                periodic: true,
+                ..
+            } = edges[ei].carrier
+            else {
+                return None;
+            };
+            if !(radius > 1.0e-6) {
+                return None;
+            }
+            for k in 0..n {
+                if seg_circle_edge.get(&(ring_in[k], ring_in[(k + 1) % n])) != Some(&ei) {
+                    return None;
+                }
+            }
+            let c_plane = sub(center, scale(normal, dot(sub(center, origin), normal)));
+            let r_tol = 1.0e-4 * radius.max(1.0);
+            let mut ring = ring_in.to_vec();
+            let mut rad_hats = Vec::with_capacity(n);
+            let mut opps = Vec::with_capacity(n);
+            for k in 0..n {
+                let p = *pts.get(ring[k])?;
+                let rel = sub(p, c_plane);
+                let rad = sub(rel, scale(normal, dot(rel, normal)));
+                if (norm(rad) - radius).abs() > r_tol {
+                    return None;
+                }
+                rad_hats.push(normalize(rad)?);
+                opps.push(twin_face.get(&(ring[(k + 1) % n], ring[k])).copied());
+            }
+            let loop_ccw = dot(cross(rad_hats[0], rad_hats[1]), normal) > 0.0;
+            if is_hole && loop_ccw {
+                return None;
+            }
+            if !is_hole && !loop_ccw {
+                return None;
+            }
+            let turn_axis = if loop_ccw { normal } else { neg(normal) };
+
+            if let Some(first_seam) = (0..n).find(|&k| opps[k] != opps[(k + n - 1) % n]) {
+                ring.rotate_left(first_seam);
+                rad_hats.rotate_left(first_seam);
+                opps.rotate_left(first_seam);
+            }
+            let mut seam_bounds = vec![0usize];
+            for k in 1..n {
+                if opps[k] != opps[k - 1] {
+                    seam_bounds.push(k);
+                }
+            }
+            seam_bounds.push(n);
+
+            let sweep = |i_a: usize, i_b: usize| -> f64 {
+                let mut total = 0.0;
+                for k in i_a..i_b {
+                    let r0 = rad_hats[k % n];
+                    let r1 = rad_hats[(k + 1) % n];
+                    let c = dot(r0, r1).clamp(-1.0, 1.0);
+                    let s = dot(cross(r0, r1), turn_axis);
+                    let mut a = s.atan2(c);
+                    if a <= 0.0 {
+                        a += std::f64::consts::TAU;
+                    }
+                    total += a;
+                }
+                total
+            };
+
+            // For holes, split into <= 45 deg chunks so the circumscribed inner polygon
+            // stays tightly hugging the hole (`1 / cos(22.5 deg) = 1.082`).
+            let max_chunk_angle = if is_hole {
+                std::f64::consts::FRAC_PI_4 + 0.02
+            } else {
+                std::f64::consts::FRAC_PI_2 + 0.02
+            };
+            let mut chunk_bounds = vec![0usize];
+            for w in seam_bounds.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let turn = sweep(a, b);
+                let parts = ((turn / max_chunk_angle).ceil() as usize).max(1);
+                let span = b - a;
+                for p in 1..=parts {
+                    let idx = a + (p * span) / parts;
+                    if idx > *chunk_bounds.last().unwrap_or(&0) {
+                        chunk_bounds.push(idx);
+                    }
+                }
+            }
+            let min_chunks = if is_hole { 8 } else { 4 };
+            if chunk_bounds.len() <= min_chunks && n >= min_chunks {
+                chunk_bounds = (0..=min_chunks).map(|c| (c * n) / min_chunks).collect();
+            }
+            let m = chunk_bounds.len().saturating_sub(1);
+            if m < 3 {
+                return None;
+            }
+            let mut chunk_turns = Vec::with_capacity(m);
+            let mut max_turn = 0.0_f64;
+            for c in 0..m {
+                let turn = sweep(chunk_bounds[c], chunk_bounds[c + 1]);
+                if !(turn > 1.0e-6 && turn < std::f64::consts::PI - 1.0e-3) {
+                    return None;
+                }
+                max_turn = max_turn.max(turn);
+                chunk_turns.push(turn);
+            }
+            let cos_half_max = (0.5 * max_turn).cos();
+            if !(cos_half_max > 0.1) {
+                return None;
+            }
+
+            let in_holed_face = |p: [f64; 2]| -> bool {
+                if !point_in_loop(p, active_outer_2d) {
+                    return false;
+                }
+                for h2 in active_holes_2d {
+                    if point_in_loop(p, h2) {
+                        return false;
+                    }
+                }
+                true
+            };
+
+            let mut chosen_inner: Option<(Vec<[f64; 3]>, Vec<[f64; 2]>)> = None;
+            for frac in [0.18_f64, 0.10, 0.04, 0.015] {
+                let r_in = if is_hole {
+                    // Divide by `cos(max_turn / 2)` so every straight inner chord
+                    // midpoint stays strictly outside the circular hole by >= `frac * radius`.
+                    (radius * (1.0 + frac)) / cos_half_max
+                } else {
+                    radius * (1.0 - frac)
+                };
+                if r_in <= 1.0e-5 {
+                    continue;
+                }
+                let inner_pts: Vec<[f64; 3]> = (0..m)
+                    .map(|c| add(c_plane, scale(rad_hats[chunk_bounds[c] % n], r_in)))
+                    .collect();
+                let inner_2d: Vec<[f64; 2]> = inner_pts.iter().copied().map(to_2d).collect();
+                let mut valid = inner_2d.iter().all(|&p| in_holed_face(p));
+                if valid {
+                    for c in 0..m {
+                        let a = inner_2d[c];
+                        let b = inner_2d[(c + 1) % m];
+                        let mid = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+                        if !in_holed_face(mid) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+                if !valid {
+                    continue;
+                }
+                let min_clear_sq = (1.0e-4 * radius).powi(2);
+                let mut cand_segs: Vec<([f64; 2], [f64; 2])> = Vec::with_capacity(2 * m);
+                for c in 0..m {
+                    cand_segs.push((to_2d(pts[ring[chunk_bounds[c] % n]]), inner_2d[c]));
+                    cand_segs.push((inner_2d[c], inner_2d[(c + 1) % m]));
+                }
+                // Check clearance and non-intersection against all other boundary loops.
+                let check_other_loop = |other_2d: &[[f64; 2]]| -> bool {
+                    let len = other_2d.len();
+                    for j in 0..len {
+                        let ea = other_2d[j];
+                        let eb = other_2d[(j + 1) % len];
+                        if inner_2d
+                            .iter()
+                            .any(|&p| seg_dist_sq(p, ea, eb) <= min_clear_sq)
+                        {
+                            return false;
+                        }
+                        if cand_segs
+                            .iter()
+                            .any(|&(sa, sb)| segs_intersect(sa, sb, ea, eb))
+                        {
+                            return false;
+                        }
+                    }
+                    true
+                };
+                if is_hole && !check_other_loop(active_outer_2d) {
+                    valid = false;
+                }
+                if valid {
+                    for (hi, h2) in active_holes_2d.iter().enumerate() {
+                        if skip_hole == Some(hi) {
+                            continue;
+                        }
+                        if !check_other_loop(h2) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+                if valid {
+                    chosen_inner = Some((inner_pts, inner_2d));
+                    break;
+                }
+            }
+            let (inner_pts, inner_2d) = chosen_inner?;
+            let inner_ids: Vec<usize> = (0..m).map(|c| cur_pt_base + c).collect();
+
+            let mut wings = Vec::with_capacity(m);
+            for c in 0..m {
+                let i_start = chunk_bounds[c];
+                let i_end = chunk_bounds[c + 1];
+                let turn = chunk_turns[c];
+                let wu = (0.5 * turn).cos();
+                let r_a = rad_hats[i_start % n];
+                let r_b = rad_hats[i_end % n];
+                let r_mid = normalize(add(r_a, r_b))?;
+                let p0_0 = pts[ring[i_start % n]];
+                let p0_1 = add(c_plane, scale(r_mid, radius / wu));
+                let p0_2 = pts[ring[i_end % n]];
+                let q0 = inner_pts[c];
+                let q2 = inner_pts[(c + 1) % m];
+                let q1 = scale(add(q0, q2), 0.5);
+
+                let segs = i_end - i_start;
+                let mut loop_ = Vec::with_capacity(segs + 3);
+                let mut carriers = Vec::with_capacity(segs + 3);
+                let mut loop_uv = Vec::with_capacity(segs + 3);
+                for k in i_start..=i_end {
+                    loop_.push(ring[k % n]);
+                    if k < i_end {
+                        carriers.push(CarrierClass::Circle);
+                    } else {
+                        carriers.push(CarrierClass::Line);
+                    }
+                    let u = if k == i_start {
+                        0.0
+                    } else if k == i_end {
+                        1.0
+                    } else {
+                        let r_k = rad_hats[k % n];
+                        let ck = dot(r_a, r_k).clamp(-1.0, 1.0);
+                        let sk = dot(cross(r_a, r_k), turn_axis);
+                        let alpha = sk.atan2(ck).clamp(0.0, turn);
+                        super::blend_rewrite::rational_quad_arc_param(alpha, turn)
+                    };
+                    loop_uv.push([u, 0.0]);
+                }
+                loop_.push(inner_ids[(c + 1) % m]);
+                carriers.push(CarrierClass::Line);
+                loop_uv.push([1.0, 1.0]);
+                loop_.push(inner_ids[c]);
+                carriers.push(CarrierClass::Line);
+                loop_uv.push([0.0, 1.0]);
+
+                let net = RationalNet::from_parts(
+                    2,
+                    1,
+                    knots_u.clone(),
+                    knots_v.clone(),
+                    vec![p0_0, p0_1, p0_2, q0, q1, q2],
+                    vec![1.0, wu, 1.0, 1.0, wu, 1.0],
+                    loop_uv,
+                )?;
+                wings.push(LeafFaceInput {
+                    loop_,
+                    carriers,
+                    holes: Vec::new(),
+                    hole_carriers: Vec::new(),
+                    net: Some(net),
+                    outer_uv: Vec::new(),
+                    hole_uvs: Vec::new(),
+                    carrier_id: None,
+                    span_uv_domain: None,
+                });
+            }
+            Some((inner_ids, inner_pts, inner_2d, wings))
+        };
+
+    if let Some((new_ids, new_pts, new_2d, wings)) = try_build_collar(
+        &cur_outer,
+        false,
+        &cur_outer_2d,
+        &cur_holes_2d,
+        None,
+        base_pt_len + added_pts.len(),
+    ) {
+        added_pts.extend(new_pts);
+        collar_wings.extend(wings);
+        cur_outer = new_ids;
+        cur_outer_2d = new_2d;
+    }
+
+    for hi in 0..cur_holes.len() {
+        if let Some((new_ids, new_pts, new_2d, wings)) = try_build_collar(
+            &cur_holes[hi],
+            true,
+            &cur_outer_2d,
+            &cur_holes_2d,
+            Some(hi),
+            base_pt_len + added_pts.len(),
+        ) {
+            added_pts.extend(new_pts);
+            collar_wings.extend(wings);
+            cur_holes[hi] = new_ids;
+            cur_holes_2d[hi] = new_2d;
+        }
+    }
+
+    if collar_wings.is_empty() {
+        return false;
+    }
+
+    let mut flat_indices: Vec<usize> =
+        Vec::with_capacity(cur_outer.len() + cur_holes.iter().map(Vec::len).sum::<usize>());
+    flat_indices.extend_from_slice(&cur_outer);
+    for h in &cur_holes {
+        flat_indices.extend_from_slice(h);
+    }
+    let hole_slices: Vec<&[[f64; 2]]> = cur_holes_2d.iter().map(Vec::as_slice).collect();
+    let Ok(tri_res) = truck_certified::formal::planar_holes::triangulate_polygon_with_holes_2d(
+        &cur_outer_2d,
+        &hole_slices,
+    ) else {
+        return false;
+    };
+    if tri_res.triangles.is_empty() {
+        return false;
+    }
+    let mut flat_2d: Vec<[f64; 2]> = Vec::with_capacity(flat_indices.len());
+    flat_2d.extend_from_slice(&cur_outer_2d);
+    for h2 in &cur_holes_2d {
+        flat_2d.extend_from_slice(h2);
+    }
+    let mut tri_loops: Vec<Vec<usize>> = Vec::with_capacity(tri_res.triangles.len());
+    for [a, b, c] in tri_res.triangles {
+        let (Some(&ga), Some(&gb), Some(&gc)) = (
+            flat_indices.get(a),
+            flat_indices.get(b),
+            flat_indices.get(c),
+        ) else {
+            return false;
+        };
+        let (Some(&pa), Some(&pb), Some(&pc)) = (flat_2d.get(a), flat_2d.get(b), flat_2d.get(c))
+        else {
+            return false;
+        };
+        if orient2(pa, pb, pc) >= 0.0 {
+            tri_loops.push(vec![ga, gb, gc]);
+        } else {
+            tri_loops.push(vec![ga, gc, gb]);
+        }
+    }
+
+    pts.extend_from_slice(&added_pts);
+    face_inputs.extend(collar_wings);
+    for tri_loop in tri_loops {
+        let (carriers, hole_carriers, net, outer_uv, hole_uvs, span_uv_domain) =
+            face_input_carriers_and_net(pts, &tri_loop, &[], carrier);
+        face_inputs.push(LeafFaceInput {
+            loop_: tri_loop,
+            carriers,
+            holes: Vec::new(),
+            hole_carriers,
+            net,
+            outer_uv,
+            hole_uvs,
+            carrier_id: None,
+            span_uv_domain,
+        });
+    }
     true
 }
 

@@ -1707,6 +1707,39 @@ fn clip_contact_ruling(face: &FaceData, uv: [[f64; 2]; 2], range: &mut [f64; 2])
     (range[0] < range[1]).then_some(())
 }
 
+/// Polishes a surface UV projection to machine precision using 2x2 Gauss-Newton
+/// steps on `surface.eval_ders1` (counteracting `search_nearest_parameter`'s
+/// 1e-6 stopping tolerance on curved and non-affine planar patches).
+fn refine_uv_projection(surface: &SharedSurface, pt: Point3, mut uv: [f64; 2]) -> [f64; 2] {
+    if surface.is_planar_fast() {
+        return uv;
+    }
+    for _ in 0..6 {
+        let (s, du, dv) = surface.eval_ders1(uv[0], uv[1]);
+        let r = pt - s;
+        let a00 = du.dot(du);
+        let a01 = du.dot(dv);
+        let a11 = dv.dot(dv);
+        let det = a00 * a11 - a01 * a01;
+        if !(det.is_finite() && det.abs() > 1.0e-30) {
+            break;
+        }
+        let b0 = r.dot(du);
+        let b1 = r.dot(dv);
+        let step_u = (a11 * b0 - a01 * b1) / det;
+        let step_v = (a00 * b1 - a01 * b0) / det;
+        if !(step_u.is_finite() && step_v.is_finite()) {
+            break;
+        }
+        uv[0] += step_u;
+        uv[1] += step_v;
+        if step_u.abs().max(step_v.abs()) <= 1.0e-14 {
+            break;
+        }
+    }
+    uv
+}
+
 /// Find a common double root of the plane equation on every control line of
 /// a patch that is quadratic or cubic in one direction. The coefficients on a
 /// line are the signed homogeneous distances of its controls. A double root at
@@ -1854,35 +1887,8 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
         .or_else(|| common_root(false).map(|t| (false, t)))?;
     let ruling_uv = |v: f64| if quadratic_u { [t, v] } else { [v, t] };
     let project = plane.project();
-    let project_exact = |pt: Point3| -> Option<[f64; 2]> {
-        let mut uv = project(pt)?;
-        if !flat.is_planar_fast() {
-            // Refine `search_nearest_parameter` (which stops at 1e-6) to
-            // machine precision on curved-parameter planar faces (e.g. O-grid
-            // disk cap petals).
-            for _ in 0..6 {
-                let (s, du, dv) = flat.eval_ders1(uv[0], uv[1]);
-                let r = pt - s;
-                let a00 = du.dot(du);
-                let a01 = du.dot(dv);
-                let a11 = dv.dot(dv);
-                let det = a00 * a11 - a01 * a01;
-                if det.abs() <= 1.0e-30 {
-                    break;
-                }
-                let b0 = r.dot(du);
-                let b1 = r.dot(dv);
-                let step_u = (a11 * b0 - a01 * b1) / det;
-                let step_v = (a00 * b1 - a01 * b0) / det;
-                uv[0] += step_u;
-                uv[1] += step_v;
-                if step_u.abs().max(step_v.abs()) <= 1.0e-14 {
-                    break;
-                }
-            }
-        }
-        Some(uv)
-    };
+    let project_exact =
+        |pt: Point3| -> Option<[f64; 2]> { Some(refine_uv_projection(flat, pt, project(pt)?)) };
     let interval = (|| {
         let patch_uv = [0.0, 1.0].map(ruling_uv);
         let mut range = [0.0, 1.0];
@@ -2068,7 +2074,9 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
     if circular_sections_cannot_touch(a, quadratic_a, b, quadratic_b, reference) {
         return None;
     }
-    let project = second.project();
+    let project_raw = second.project();
+    let project_refined =
+        |p: Point3| -> Option<[f64; 2]> { Some(refine_uv_projection(b, p, project_raw(p)?)) };
     let [lo, hi] = a.bbox();
     let scale = lo
         .iter()
@@ -2077,7 +2085,7 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
     let band = 128.0 * f64::EPSILON * scale;
     let gap_at = |t: f64| -> Option<f64> {
         let p = surface_point(a, uv_a(t, 0.5))?;
-        let q = project(p)?;
+        let q = project_raw(p)?;
         Some(distance(p, surface_point(b, q)?))
     };
     const SCAN: usize = 64;
@@ -2119,7 +2127,7 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
     // the contact: bisect it inside the bracket when it does change sign.
     let twist = |t: f64| -> Option<f64> {
         let (p, du, dv) = a.eval_ders1(uv_a(t, 0.5)[0], uv_a(t, 0.5)[1]);
-        let q = project(p)?;
+        let q = project_refined(p)?;
         let (_, eu, ev) = b.eval_ders1(q[0], q[1]);
         let ruling = if quadratic_a { dv } else { du };
         let (na, nb) = (du.cross(dv), eu.cross(ev));
@@ -2133,6 +2141,9 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
     if f_lo * f_hi < 0.0 {
         for _ in 0..200 {
             let m = 0.5 * (lo + hi);
+            if m == lo || m == hi {
+                break;
+            }
             let f_m = twist(m)?;
             if f_m == 0.0 {
                 lo = m;
@@ -2163,28 +2174,9 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
     let mid = 0.5 * (range[0] + range[1]);
     let mut on_second = [[0.0; 2]; 3];
     let mut gap = 0.0_f64;
-    // The nearest-point search stops at its own tolerance; a few
-    // Gauss-Newton steps on a zero-residual point converge to the precision.
-    let polish = |p: Point3, mut q: [f64; 2]| -> [f64; 2] {
-        for _ in 0..4 {
-            let (s, su, sv) = b.eval_ders1(q[0], q[1]);
-            let r = s - p;
-            let (a11, a12, a22) = (su.dot(su), su.dot(sv), sv.dot(sv));
-            let (g1, g2) = (su.dot(r), sv.dot(r));
-            let det = a11 * a22 - a12 * a12;
-            if !(det.is_finite() && det.abs() > 0.0) {
-                break;
-            }
-            q = [
-                q[0] - (a22 * g1 - a12 * g2) / det,
-                q[1] - (a11 * g2 - a12 * g1) / det,
-            ];
-        }
-        q
-    };
     for (slot, v) in on_second.iter_mut().zip([range[0], mid, range[1]]) {
         let p = surface_point(a, at(v))?;
-        let q = polish(p, project(p)?);
+        let q = project_refined(p)?;
         gap = gap.max(distance(p, surface_point(b, q)?));
         *slot = q;
     }

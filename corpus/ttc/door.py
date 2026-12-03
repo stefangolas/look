@@ -5451,6 +5451,39 @@ def _compose_placement_dict(prior, frame):
     return pl
 
 
+def _mirror_placement_dict(prior, axis):
+    """Compose coordinate-plane reflection ``axis`` ('x'|'y'|'z') on the left
+    of a serialized placement dict ``p -> t + M R diag(s) p``."""
+    prior = dict(prior or {"x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0})
+    k_new = "xyz".index(axis)
+    prior["xyz"[k_new]] = -float(prior.get("xyz"[k_new], 0.0))
+    old_mirror = prior.get("mirror")
+    if old_mirror is None:
+        prior["mirror"] = axis
+    elif old_mirror == axis:
+        prior.pop("mirror", None)
+    else:
+        # Two distinct coordinate-plane reflections compose to a 180-deg proper
+        # rotation `R180` negating coordinates `k_new` and `k_old`.
+        k_old = "xyz".index(old_mirror)
+        rot = prior.get("rotation")
+        if rot is not None:
+            cols = (tuple(rot["x_dir"]), tuple(rot["y_dir"]), tuple(rot["z_dir"]))
+        else:
+            cols = _rotz_columns(math.radians(float(prior.get("rz", 0.0))))
+        r180 = lambda v: [
+            -v[i] if i in (k_new, k_old) else v[i] for i in range(3)
+        ]
+        prior["rz"] = 0.0
+        prior["rotation"] = {
+            "x_dir": r180(cols[0]),
+            "y_dir": r180(cols[1]),
+            "z_dir": r180(cols[2]),
+        }
+        prior.pop("mirror", None)
+    return prior
+
+
 class _BooleanResult(_Shape):
     """One recorded BooleanOp row over two placed operand nodes.
 
@@ -8189,13 +8222,7 @@ class _BlendRewriteResult(_Shape):
 
     def _mirrored(self, axis):
         br = dict(self._node_data["blend_rewrite"])
-        prior = dict(br.get("placement") or {"x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0})
-        k = "xyz".index(axis)
-        prior["xyz"[k]] = -float(prior.get("xyz"[k], 0.0))
-        prior["mirror"] = None if prior.get("mirror") == axis else axis
-        if prior["mirror"] is None:
-            prior.pop("mirror", None)
-        br["placement"] = prior
+        br["placement"] = _mirror_placement_dict(br.get("placement"), axis)
         out = _BlendRewriteResult({"blend_rewrite": br})
         out.label = self.label
         out.color = self.color
@@ -8261,6 +8288,14 @@ class _ShellRewriteResult(_Shape):
         sr = dict(self._node_data["shell_rewrite"])
         prior = sr.get("placement") or {}
         sr["placement"] = _compose_placement_dict(prior, frame)
+        out = _ShellRewriteResult({"shell_rewrite": sr})
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def _mirrored(self, axis):
+        sr = dict(self._node_data["shell_rewrite"])
+        sr["placement"] = _mirror_placement_dict(sr.get("placement"), axis)
         out = _ShellRewriteResult({"shell_rewrite": sr})
         out.label = self.label
         out.color = self.color
@@ -8492,12 +8527,7 @@ def _mirror_boolean_row(result, axis):
     out.label = result.label
     out.color = result.color
     prior = getattr(result, "_placement", None)
-    if prior is not None:
-        if prior.get("mirror") == axis:
-            out._placement = None
-            return out
-        _refuse("a double mirror over two planes is not a kernel-engine row")
-    out._placement = {"x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0, "mirror": axis}
+    out._placement = _mirror_placement_dict(prior, axis)
     return out
 
 
@@ -8526,7 +8556,7 @@ def mirror(shape, about=None, mode=None, **kwargs):
         return _mirror_row(shape, axis)
     if isinstance(shape, _BooleanResult):
         return _mirror_boolean_row(shape, axis)
-    if isinstance(shape, _BlendRewriteResult):
+    if isinstance(shape, (_BlendRewriteResult, _ShellRewriteResult)):
         return shape._mirrored(axis)
     if isinstance(shape, Compound):
         return Compound(children=[mirror(child, about=about) for child in shape._children])
