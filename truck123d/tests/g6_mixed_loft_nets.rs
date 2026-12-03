@@ -153,6 +153,9 @@ fn collect_parts(node: &TreeNode, path: &str, out: &mut Vec<(String, TreeNode)>)
         TreeNode::BlendRewrite { blend_rewrite } => {
             collect_parts(&blend_rewrite.base, &format!("{path}/base"), out);
         }
+        TreeNode::ShellRewrite { shell_rewrite } => {
+            collect_parts(&shell_rewrite.base, &format!("{path}/base"), out);
+        }
         TreeNode::SkipMarker { .. } => {}
     }
 }

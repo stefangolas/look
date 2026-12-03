@@ -2400,7 +2400,9 @@ pub mod procedural {
     use crate::boolean::implicit_arc::{
         march_procedural_arc, ArcId, ImplicitArc, ImplicitArcError, ProceduralMarchConfig,
     };
-    use crate::boolean::proc_geom::{ProcGeomRefusal, SurfaceDag, SurfaceId};
+    use crate::boolean::proc_geom::{
+        AnalyticSurface, ProcGeomRefusal, SurfaceDag, SurfaceDef, SurfaceId,
+    };
     use crate::boolean::result_table::{add, cross, dot, norm, normalize, scale, sub};
     use crate::boolean::witness;
 
@@ -2498,9 +2500,33 @@ pub mod procedural {
             }
             let d0 = signs.0 * radius;
             let d1 = signs.1 * radius;
+            // Exact analytic cone offsetting shifts the cone apex along its axis
+            // by `-s * d / sin(α)`, which shifts the slant coordinate `v` of the
+            // corresponding offset point by `+s * d / tan(α)`. Map base-surface
+            // seeds into the specialized offset chart before marching.
+            let mut offset_seed = seed_q;
+            if let SurfaceDef::Analytic(AnalyticSurface::Cone {
+                half_angle,
+                outward_radial,
+                ..
+            }) = dag.get(supports.0)?
+            {
+                let s = if *outward_radial { 1.0 } else { -1.0 };
+                offset_seed[1] += s * d0 / half_angle.tan();
+            }
+            if let SurfaceDef::Analytic(AnalyticSurface::Cone {
+                half_angle,
+                outward_radial,
+                ..
+            }) = dag.get(supports.1)?
+            {
+                let s = if *outward_radial { 1.0 } else { -1.0 };
+                offset_seed[3] += s * d1 / half_angle.tan();
+            }
             let o0 = dag.add_offset(supports.0, d0, true)?;
             let o1 = dag.add_offset(supports.1, d1, true)?;
-            let spine = march_procedural_arc(arc_id, dag, o0, o1, seed_q, direction_sign, cfg)?;
+            let spine =
+                march_procedural_arc(arc_id, dag, o0, o1, offset_seed, direction_sign, cfg)?;
             witness::event("c3", "offset_ssi_blends_built");
             Ok(Self {
                 supports,
@@ -2520,8 +2546,13 @@ pub mod procedural {
             tol: f64,
         ) -> Result<OffsetBlendStation, ProceduralBlendError> {
             let ev = self.spine.eval_at_fraction(dag, s, tol)?;
-            let spring_0 = dag.eval_jet1(self.supports.0, [ev.q[0], ev.q[1]])?.p;
-            let spring_1 = dag.eval_jet1(self.supports.1, [ev.q[2], ev.q[3]])?.p;
+            // Project springs along the exact offset-surface normals (`c - d_i n_i`),
+            // which is parameterization-invariant even when an analytic offset
+            // (such as `Cone::exact_offset`) shifts its ruling parameter.
+            let j_o0 = dag.eval_jet1(self.offset_surfaces.0, [ev.q[0], ev.q[1]])?;
+            let j_o1 = dag.eval_jet1(self.offset_surfaces.1, [ev.q[2], ev.q[3]])?;
+            let spring_0 = sub(ev.point, scale(j_o0.normal, self.signed_offsets.0));
+            let spring_1 = sub(ev.point, scale(j_o1.normal, self.signed_offsets.1));
             Ok(OffsetBlendStation {
                 fraction: s,
                 q: ev.q,

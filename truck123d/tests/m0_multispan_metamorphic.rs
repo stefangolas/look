@@ -298,9 +298,10 @@ fn refine_tree_lofts(tree: &TreeNode, mode: PartitionMode) -> (TreeNode, f64) {
                 max_err,
             )
         }
-        TreeNode::Fillet { .. } | TreeNode::BlendRewrite { .. } | TreeNode::SkipMarker { .. } => {
-            (tree.clone(), 0.0)
-        }
+        TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
+        | TreeNode::ShellRewrite { .. }
+        | TreeNode::SkipMarker { .. } => (tree.clone(), 0.0),
     }
 }
 

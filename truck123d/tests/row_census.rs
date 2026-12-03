@@ -885,9 +885,10 @@ fn ref_inside(tree: &TreeNode, p: [f64; 3]) -> bool {
             }
         }
         TreeNode::Group { group, .. } => group.iter().any(|child| ref_inside(child, p)),
-        TreeNode::Fillet { .. } | TreeNode::BlendRewrite { .. } | TreeNode::SkipMarker { .. } => {
-            false
-        }
+        TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
+        | TreeNode::ShellRewrite { .. }
+        | TreeNode::SkipMarker { .. } => false,
     }
 }
 
@@ -948,7 +949,10 @@ fn collect_bound(tree: &TreeNode, min: &mut [f64; 3], max: &mut [f64; 3]) {
                 collect_bound(child, min, max);
             }
         }
-        TreeNode::Fillet { .. } | TreeNode::BlendRewrite { .. } | TreeNode::SkipMarker { .. } => {}
+        TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
+        | TreeNode::ShellRewrite { .. }
+        | TreeNode::SkipMarker { .. } => {}
     }
 }
 
@@ -965,9 +969,10 @@ fn tree_clearance(tree: &TreeNode, p: [f64; 3]) -> f64 {
             .iter()
             .map(|child| tree_clearance(child, p))
             .fold(f64::INFINITY, f64::min),
-        TreeNode::Fillet { .. } | TreeNode::BlendRewrite { .. } | TreeNode::SkipMarker { .. } => {
-            0.0
-        }
+        TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
+        | TreeNode::ShellRewrite { .. }
+        | TreeNode::SkipMarker { .. } => 0.0,
     }
 }
 
@@ -1116,7 +1121,10 @@ fn collect_boundary(tree: &TreeNode, out: &mut Vec<[f64; 3]>) {
                 collect_boundary(child, out);
             }
         }
-        TreeNode::Fillet { .. } | TreeNode::BlendRewrite { .. } | TreeNode::SkipMarker { .. } => {}
+        TreeNode::Fillet { .. }
+        | TreeNode::BlendRewrite { .. }
+        | TreeNode::ShellRewrite { .. }
+        | TreeNode::SkipMarker { .. } => {}
     }
 }
 
