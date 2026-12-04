@@ -1274,11 +1274,11 @@ pub(crate) fn collect_effective(member: &Csg) -> Option<(Vec<leaf::LeafSolid>, B
 
 /// Collects the leaves (R1) and the operator's Boolean function from a
 /// normalized subtree, interning exact duplicate leaves by their content digest
-/// (RZ-74). A [`leaf::LeafSolid`] survives once per same-polarity digest; every
+/// (RZ-74). A [`leaf::LeafSolid`] survives once per digest; every
 /// `BoolFn` variable that named a duplicate is remapped to the survivor's index,
 /// so evaluation equivalence (I1) and the recorded leaf order (I2) are preserved
-/// by construction. Mixed-polarity occurrences keep their distinct leaves (see
-/// [`intern_leaves`]).
+/// by construction. Interning ignores polarity: a leaf read both positive and
+/// negated is one variable, so `A - (A & B)` evaluates as `A & !B`.
 fn collect(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), Refusal> {
     let (leaves, f) = collect_uninterned(csg, node)?;
     Ok(intern_leaves(leaves, f))
@@ -1348,7 +1348,12 @@ fn dedup_by_digest(leaves: Vec<leaf::LeafSolid>) -> (Vec<leaf::LeafSolid>, Vec<u
     for leaf in leaves {
         let witness = leaf.witness();
         match seen.get(&witness).copied() {
-            Some(index) => remap.push(index),
+            Some(index) if same_boundary_points(&unique[index], &leaf) => remap.push(index),
+            Some(_) => {
+                // Equal digests over different geometry: keep both leaves.
+                remap.push(unique.len());
+                unique.push(leaf);
+            }
             None => {
                 seen.insert(witness, unique.len());
                 remap.push(unique.len());
@@ -1357,6 +1362,18 @@ fn dedup_by_digest(leaves: Vec<leaf::LeafSolid>) -> (Vec<leaf::LeafSolid>, Vec<u
         }
     }
     (unique, remap)
+}
+
+/// Whether two leaves have bit-identical boundary vertices. A digest is an
+/// index, not a proof of identity: interning merges two leaves only when this
+/// also holds.
+fn same_boundary_points(a: &leaf::LeafSolid, b: &leaf::LeafSolid) -> bool {
+    let (pa, pb) = (a.boundary().vertices(), b.boundary().vertices());
+    pa.len() == pb.len()
+        && pa
+            .iter()
+            .zip(pb)
+            .all(|(p, q)| p.iter().zip(q).all(|(x, y)| x.to_bits() == y.to_bits()))
 }
 
 /// Rewrites every variable in an expression through `remap` (the interning
@@ -1718,6 +1735,32 @@ mod tests {
         assert!((peeled.volume - direct.volume).abs() <= 1.0e-9 * direct.volume.abs().max(1.0));
         // A = [-1, 0.5] x [-1, 1]^2, B = [-2.5, -0.5] x [-1, 1]^2: A - B is a 1x2x2 slab.
         assert!((direct.volume - 4.0).abs() < 1.0e-9, "{}", direct.volume);
+    }
+
+    #[test]
+    fn placed_copies_of_one_rewrite_are_different_leaves() {
+        // Two disjoint placements of one filleted box: interning must not
+        // merge them, so the union holds both copies.
+        let fixture = |name: &str| -> TreeNode {
+            let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("fixtures")
+                .join(name);
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("tree")
+        };
+        let one = solid_set_facts(
+            &realize_tree(&fixture("placed_fillet_copy.tree.json")).expect("one copy constructs"),
+        );
+        let two = solid_set_facts(
+            &realize_tree(&fixture("placed_fillet_copies_union.tree.json"))
+                .expect("two copies construct"),
+        );
+        assert!(
+            (two.volume - 2.0 * one.volume).abs() <= 1.0e-9 * one.volume,
+            "two copies {} vs one copy {}",
+            two.volume,
+            one.volume
+        );
     }
 
     /// RZ-74 supersedes the RZ-59 pin. RZ-61's owner decision is explicit: the

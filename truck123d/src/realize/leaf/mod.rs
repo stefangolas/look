@@ -2190,9 +2190,31 @@ fn place_result_table_as_leaf(
         )
     })?;
     Ok(LeafSolid::from_boundary(
-        table.revision().wrapping_add(1),
+        placed_revision(table.revision(), place),
         boundary,
     ))
+}
+
+/// The identity of a rewritten result placed by `place`: its content
+/// revision together with the exact placement. Two placements of one rewrite
+/// are different solids unless their matrices are bit-identical, so the
+/// placement must be part of the key that interning compares.
+fn placed_revision(revision: u64, place: &Placement) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    mix(&revision.to_le_bytes());
+    for row in place.matrix().rows() {
+        for c in row {
+            mix(&c.to_bits().to_le_bytes());
+        }
+    }
+    mix(&[place.det_sign() as u8]);
+    h
 }
 
 pub(crate) fn is_identity_placement(place: &Placement) -> bool {
