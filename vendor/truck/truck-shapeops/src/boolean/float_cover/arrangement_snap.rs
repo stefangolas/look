@@ -662,7 +662,7 @@ pub(super) fn remap_float_cell(
     face: u32,
     conformity: &mut SeedConformity,
     edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
-    also_by_pair: &BTreeMap<(u64, u64), u128>,
+    also_by_pair: &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
     shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
     let mut ids = Vec::with_capacity(cell.vertices().len());
@@ -719,7 +719,7 @@ fn remap_float_cell_fast(
     face: u32,
     conformity: &mut SeedConformity,
     edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
-    also_by_pair: &BTreeMap<(u64, u64), u128>,
+    also_by_pair: &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
     shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
     let mut ids = Vec::with_capacity(cell.vertices().len());
@@ -776,7 +776,7 @@ fn remap_float_cell_resolved(
     face: u32,
     conformity: &mut SeedConformity,
     edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
-    also_by_pair: &BTreeMap<(u64, u64), u128>,
+    also_by_pair: &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
     shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
     let loops = cell.loops().to_vec();
@@ -994,10 +994,10 @@ fn remap_float_cell_resolved(
             let also = if source == CellSegmentSource::Trace {
                 also_by_pair
                     .get(&(id.min(to_id), id.max(to_id)))
-                    .copied()
-                    .unwrap_or(0)
+                    .cloned()
+                    .unwrap_or_default()
             } else {
-                0
+                crate::boolean::nary::LeafSet::new()
             };
             segments.push(CellSegment::with_partner(id, to_id, source, partner).with_also(also));
         }
@@ -1636,12 +1636,11 @@ pub fn float_cover(
                 out_res.outcome.residuals = face_residuals;
                 return out_res;
             }
-            let mut also_by_pair: BTreeMap<(u64, u64), u128> = BTreeMap::new();
+            let mut also_by_pair: BTreeMap<(u64, u64), crate::boolean::nary::LeafSet> =
+                BTreeMap::new();
             for polyline in &item.polylines {
                 for &(pair, leaf_also) in &polyline.also {
-                    if leaf_also < 128 {
-                        *also_by_pair.entry(pair).or_default() |= 1u128 << leaf_also;
-                    }
+                    also_by_pair.entry(pair).or_default().insert(leaf_also);
                 }
             }
             let trim_started = std::time::Instant::now();

@@ -129,7 +129,7 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
             .with_edge_also(
                 cell.segments()
                     .iter()
-                    .map(|segment| segment.also())
+                    .map(|segment| segment.also().clone())
                     .collect(),
             )
             .with_uvs(cell.uvs().to_vec());

@@ -2722,7 +2722,7 @@ pub struct FragmentGeometry {
     seed: Option<[f64; 3]>,
     /// Further leaves each 1-cell also crosses (aligned with `sources`;
     /// empty means none).
-    also: Vec<u128>,
+    also: Vec<LeafSet>,
     /// Source-face parameter coordinates aligned with `vertices`, when carried
     /// by R3 for leaf-grade assembly.
     uvs: Vec<[f64; 2]>,
@@ -2828,13 +2828,13 @@ impl FragmentGeometry {
 
     /// Further leaves each 1-cell also crosses, aligned with `edge_sources`
     /// (empty when none).
-    pub fn edge_also(&self) -> &[u128] {
+    pub fn edge_also(&self) -> &[LeafSet] {
         &self.also
     }
 
     /// Attach the per-1-cell further-crossed leaves (R3 `nary_split`).
-    pub(crate) fn with_edge_also(mut self, also: Vec<u128>) -> Self {
-        if also.len() == self.sources.len() && also.iter().any(|mask| *mask != 0) {
+    pub(crate) fn with_edge_also(mut self, also: Vec<LeafSet>) -> Self {
+        if also.len() == self.sources.len() && also.iter().any(|set| !set.is_empty()) {
             self.also = also;
         }
         self
@@ -2920,16 +2920,16 @@ pub enum CellSegmentSource {
 /// are the cell's vertex identities (`RegularLeaf::ids`), never coordinates:
 /// adjacency is decided by exact identity, so no tolerance matching enters the
 /// cell incidence certificate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellSegment {
     from: u64,
     to: u64,
     source: CellSegmentSource,
     /// The other leaf of the producing pair (TRACE-1); `None` is a bridge/relabel.
     partner: Option<usize>,
-    /// Further leaves this 1-cell also crosses (bit per leaf index < 128):
-    /// coincident copies of the curve against those leaves were merged.
-    also: u128,
+    /// Further leaves this 1-cell also crosses: coincident copies of the
+    /// curve against those leaves were merged.
+    also: LeafSet,
 }
 
 impl CellSegment {
@@ -2952,7 +2952,7 @@ impl CellSegment {
             to,
             source,
             partner,
-            also: 0,
+            also: LeafSet::new(),
         }
     }
 
@@ -2976,16 +2976,78 @@ impl CellSegment {
         self.partner
     }
 
-    /// Further leaves this 1-cell also crosses (bit per leaf index).
-    pub const fn also(&self) -> u128 {
-        self.also
+    /// Further leaves this 1-cell also crosses.
+    pub fn also(&self) -> &LeafSet {
+        &self.also
     }
 
     /// The same segment, also crossing the leaves in `also`.
     #[doc(hidden)]
-    pub const fn with_also(mut self, also: u128) -> Self {
+    pub fn with_also(mut self, also: LeafSet) -> Self {
         self.also = also;
         self
+    }
+}
+
+/// A set of leaf indices of any size, one bit per leaf. Empty sets do not
+/// allocate, which is the common case: most 1-cells cross one partner only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LeafSet(Vec<u64>);
+
+impl LeafSet {
+    /// The empty set.
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Adds `leaf`.
+    pub fn insert(&mut self, leaf: usize) {
+        let (word, bit) = (leaf / 64, leaf % 64);
+        if self.0.len() <= word {
+            self.0.resize(word + 1, 0);
+        }
+        self.0[word] |= 1u64 << bit;
+    }
+
+    /// Whether `leaf` is in the set.
+    pub fn contains(&self, leaf: usize) -> bool {
+        self.0
+            .get(leaf / 64)
+            .is_some_and(|word| word & (1u64 << (leaf % 64)) != 0)
+    }
+
+    /// Whether the set has no leaf.
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(|word| *word == 0)
+    }
+
+    /// Adds every leaf of `other`.
+    pub fn union_with(&mut self, other: &LeafSet) {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (mine, theirs) in self.0.iter_mut().zip(&other.0) {
+            *mine |= theirs;
+        }
+    }
+
+    /// The leaves in increasing order.
+    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().enumerate().flat_map(|(index, word)| {
+            (0..64)
+                .filter(move |bit| word & (1u64 << bit) != 0)
+                .map(move |bit| index * 64 + bit)
+        })
+    }
+}
+
+impl FromIterator<usize> for LeafSet {
+    fn from_iter<I: IntoIterator<Item = usize>>(iter: I) -> Self {
+        let mut set = Self::new();
+        for leaf in iter {
+            set.insert(leaf);
+        }
+        set
     }
 }
 
@@ -4604,6 +4666,22 @@ pub fn realize_nary_from_contacts(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_leaf_set_holds_any_leaf_index() {
+        let mut set = super::LeafSet::new();
+        assert!(set.is_empty());
+        for leaf in [3, 127, 128, 266] {
+            set.insert(leaf);
+        }
+        assert!(set.contains(266) && set.contains(128) && !set.contains(129));
+        let mut other: super::LeafSet = [5, 1000].into_iter().collect();
+        other.union_with(&set);
+        assert_eq!(
+            other.iter().collect::<Vec<_>>(),
+            vec![3, 5, 127, 128, 266, 1000]
+        );
+    }
+
     use super::{
         BoundaryIncidence, CarrierClass, CertifiedTraceChain, Contacts, FacePairContact,
         FaceProvenance, FaceRef, LeafBoundary, LeafSolid, PairOutcome, RationalNet, Realized,
