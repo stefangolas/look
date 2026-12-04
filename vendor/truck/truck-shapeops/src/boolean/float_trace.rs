@@ -1675,16 +1675,27 @@ impl FaceData {
     }
 }
 
-/// Intersect a linear UV restriction with a convex, hole-free trim.
+/// Intersect a linear UV restriction with a face's trim. A convex, hole-free
+/// trim clips by half-planes; any other trim clips by
+/// [`clip_segment_to_trim`].
 fn clip_contact_ruling(face: &FaceData, uv: [[f64; 2]; 2], range: &mut [f64; 2]) -> Option<()> {
     let trim = face.trim.as_ref()?;
-    if !trim.holes.is_empty() || trim.polygon.len() < 3 {
+    if trim.polygon.len() < 3 {
         return None;
     }
     let edges = trim.polygon.iter().zip(trim.polygon.iter().cycle().skip(1));
     let area: f64 = edges.clone().map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum();
     if area == 0.0 || !area.is_finite() {
         return None;
+    }
+    let convex = edges.clone().all(|(a, b)| {
+        trim.polygon.iter().all(|&p| {
+            area.signum() * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]))
+                >= -64.0 * f64::EPSILON
+        })
+    });
+    if !convex || !trim.holes.is_empty() {
+        return clip_segment_to_trim(&trim.polygon, &trim.holes, uv, range);
     }
     for (a, b) in edges {
         let side = |p: [f64; 2]| {
@@ -1705,6 +1716,102 @@ fn clip_contact_ruling(face: &FaceData, uv: [[f64; 2]; 2], range: &mut [f64; 2])
         }
     }
     (range[0] < range[1]).then_some(())
+}
+
+/// Restricts `range`, a parameter interval of the segment `uv[0] -> uv[1]`, to
+/// the part inside a closed trim (outer `polygon`, `holes`), when that part is
+/// one interval. The segment is cut at every crossing with a trim side; each
+/// piece is inside when its midpoint lies on a side or has odd crossing
+/// parity. A ruling that leaves the face and comes back is two contacts, which
+/// one interval cannot carry, so it gives `None`.
+fn clip_segment_to_trim(
+    polygon: &[[f64; 2]],
+    holes: &[Vec<[f64; 2]>],
+    uv: [[f64; 2]; 2],
+    range: &mut [f64; 2],
+) -> Option<()> {
+    let loops = || std::iter::once(polygon).chain(holes.iter().map(Vec::as_slice));
+    let sides = || {
+        loops().flat_map(|ring| {
+            ring.iter()
+                .zip(ring.iter().cycle().skip(1))
+                .map(|(&a, &b)| (a, b))
+        })
+    };
+    let scale = loops()
+        .flatten()
+        .chain(uv.iter())
+        .fold(1.0_f64, |m, p| m.max(p[0].abs()).max(p[1].abs()));
+    let tol = 64.0 * f64::EPSILON * scale;
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    let sub = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
+    let (p, d) = (uv[0], sub(uv[1], uv[0]));
+    let dd = d[0] * d[0] + d[1] * d[1];
+    if !(dd.is_finite() && dd > 0.0) {
+        return None;
+    }
+    let at = |t: f64| [p[0] + t * d[0], p[1] + t * d[1]];
+    let on_side = |q: [f64; 2]| {
+        sides().any(|(a, b)| {
+            let e = sub(b, a);
+            let ee = e[0] * e[0] + e[1] * e[1];
+            if ee == 0.0 {
+                return sub(q, a).iter().all(|c| c.abs() <= tol);
+            }
+            let s = ((q[0] - a[0]) * e[0] + (q[1] - a[1]) * e[1]) / ee;
+            (-tol..=1.0 + tol).contains(&s) && cross(e, sub(q, a)).abs() <= tol * ee.sqrt()
+        })
+    };
+    let odd = |q: [f64; 2]| {
+        sides().fold(false, |odd, (a, b)| {
+            if (a[1] > q[1]) != (b[1] > q[1])
+                && q[0] < a[0] + (q[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            {
+                !odd
+            } else {
+                odd
+            }
+        })
+    };
+    let mut cuts = vec![range[0], range[1]];
+    for (a, b) in sides() {
+        let e = sub(b, a);
+        let denom = cross(d, e);
+        let w = sub(a, p);
+        if denom.abs() > tol * (dd * (e[0] * e[0] + e[1] * e[1])).sqrt() {
+            let t = cross(w, e) / denom;
+            let s = cross(w, d) / denom;
+            if (0.0..=1.0).contains(&s) {
+                cuts.push(t);
+            }
+        } else {
+            // Parallel: a collinear side bounds the segment at its ends.
+            cuts.push((w[0] * d[0] + w[1] * d[1]) / dd);
+            let wb = sub(b, p);
+            cuts.push((wb[0] * d[0] + wb[1] * d[1]) / dd);
+        }
+    }
+    cuts.retain(|t| t.is_finite() && *t >= range[0] && *t <= range[1]);
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|x, y| (*x - *y).abs() <= f64::EPSILON);
+    let mut span: Option<[f64; 2]> = None;
+    let mut closed = false;
+    for pair in cuts.windows(2) {
+        let (t0, t1) = (pair[0], pair[1]);
+        let mid = at(0.5 * (t0 + t1));
+        if on_side(mid) || odd(mid) {
+            match &mut span {
+                None => span = Some([t0, t1]),
+                Some(s) if !closed => s[1] = t1,
+                Some(_) => return None,
+            }
+        } else if span.is_some() {
+            closed = true;
+        }
+    }
+    let [lo, hi] = span?;
+    *range = [lo, hi];
+    (lo < hi).then_some(())
 }
 
 /// Polishes a surface UV projection to machine precision using 2x2 Gauss-Newton
@@ -5732,6 +5839,71 @@ mod tests {
     use truck_geometry::prelude::{
         BSplineSurface, KnotVec, NurbsSurface, ParametricSurface, Plane,
     };
+
+    #[test]
+    fn a_ruling_clips_to_one_span_of_a_non_convex_trim() {
+        // An L-shaped trim: the notch at x > 1, y > 1 is outside.
+        let ell = [
+            [0.0, 0.0],
+            [2.0, 0.0],
+            [2.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 2.0],
+            [0.0, 2.0],
+        ];
+        // Vertical ruling at x = 0.5 from y = -1 to y = 3: inside for y in [0, 2].
+        let mut range = [0.0, 1.0];
+        assert!(clip_segment_to_trim(&ell, &[], [[0.5, -1.0], [0.5, 3.0]], &mut range).is_some());
+        assert!(
+            (range[0] - 0.25).abs() < 1e-12 && (range[1] - 0.75).abs() < 1e-12,
+            "{range:?}"
+        );
+        // The same ruling through the notch column, x = 1.5: inside for y in [0, 1].
+        let mut range = [0.0, 1.0];
+        assert!(clip_segment_to_trim(&ell, &[], [[1.5, -1.0], [1.5, 3.0]], &mut range).is_some());
+        assert!(
+            (range[0] - 0.25).abs() < 1e-12 && (range[1] - 0.5).abs() < 1e-12,
+            "{range:?}"
+        );
+        // A ruling along the reflex side y = 1 is on the boundary: closed trim keeps it.
+        let mut range = [0.0, 1.0];
+        assert!(clip_segment_to_trim(&ell, &[], [[0.0, 1.0], [2.0, 1.0]], &mut range).is_some());
+        assert_eq!(range, [0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_ruling_that_leaves_and_reenters_a_trim_gives_no_single_span() {
+        // A U-shaped trim: a horizontal ruling at y = 1.5 crosses both arms.
+        let u = [
+            [0.0, 0.0],
+            [3.0, 0.0],
+            [3.0, 2.0],
+            [2.0, 2.0],
+            [2.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 2.0],
+            [0.0, 2.0],
+        ];
+        let mut range = [0.0, 1.0];
+        assert!(clip_segment_to_trim(&u, &[], [[-1.0, 1.5], [4.0, 1.5]], &mut range).is_none());
+        // A hole across the ruling splits it too.
+        let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+        let hole = vec![[1.0, 1.0], [1.0, 3.0], [3.0, 3.0], [3.0, 1.0]];
+        let mut range = [0.0, 1.0];
+        assert!(clip_segment_to_trim(
+            &square,
+            &[hole.clone()],
+            [[2.0, -1.0], [2.0, 5.0]],
+            &mut range
+        )
+        .is_none());
+        // Beside the hole the ruling is one span.
+        let mut range = [0.0, 1.0];
+        assert!(
+            clip_segment_to_trim(&square, &[hole], [[0.5, -1.0], [0.5, 5.0]], &mut range).is_some()
+        );
+        assert!((range[0] - 1.0 / 6.0).abs() < 1e-12 && (range[1] - 5.0 / 6.0).abs() < 1e-12);
+    }
 
     fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
         let corners = [

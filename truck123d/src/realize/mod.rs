@@ -1628,6 +1628,36 @@ mod tests {
     }
 
     #[test]
+    fn a_cylinder_touching_a_non_convex_cap_along_its_seam_constructs() {
+        // A radius-12 cylinder (z -97..-81) whose seam ruling x = -319, y = 139
+        // lies on the planar cap of a prism with reflex profile corners. The
+        // cylinder only touches the cap, so the intersection keeps the
+        // cylinder above the prism floor z = -95 and the cut keeps the rest.
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("cylinder_tangent_reflex_cap_intersect.tree.json");
+        let text = std::fs::read_to_string(&path).expect("tangent cap fixture");
+        let tree: TreeNode = serde_json::from_str(&text).expect("recorded tree");
+        let area = std::f64::consts::PI * 144.0;
+        let inside = solid_set_facts(&realize_tree(&tree).expect("the intersection constructs"));
+        assert!(
+            (inside.volume - area * 14.0).abs() < 1.0e-6 * area,
+            "{}",
+            inside.volume
+        );
+        let mut cut = serde_json::to_value(&tree).expect("tree serializes");
+        cut["boolean"]["mode"] = serde_json::json!("subtract");
+        let cut: TreeNode = serde_json::from_value(cut).expect("subtract tree");
+        let outside = solid_set_facts(&realize_tree(&cut).expect("the cut constructs"));
+        assert!(
+            (outside.volume - area * 2.0).abs() < 1.0e-6 * area,
+            "{}",
+            outside.volume
+        );
+    }
+
+    #[test]
     fn cached_facts_equal_freshly_computed_facts() {
         // Two 2 mm cubes overlapping by half: 8 + 8 - 4 = 12 mm^3.
         let tree = boolean(ModeValue::Add, analytic_box(), analytic_box_at(1.0));
