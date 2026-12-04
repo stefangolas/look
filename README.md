@@ -201,6 +201,98 @@ look impeller.glb --views front,right,top,iso --atlas 2 --resolution 512x512 \
 
 ---
 
+## Writing your own `build123d` scripts for `truck123d`
+
+`corpus/ttc/door.py` is a drop-in replacement for `build123d`. A script written against it runs unchanged on either kernel: `--engine truck` builds on `truck123d`, and `--engine occ` builds on the real `build123d` (OCCT). Use it as a differential oracle.
+
+### 1. Build the Python extension
+
+```console
+cargo build --release --locked -p truck123d
+mkdir -p pyext && cp target/release/truck123d.dll pyext/truck123d.pyd   # .so on Linux/macOS
+export PYTHONPATH="$PWD/pyext:$PWD/corpus/ttc"
+```
+
+`maturin build --release --features wheel-abi3 -m truck123d/Cargo.toml` builds an installable abi3 wheel instead.
+
+### 2. Write the script
+
+Import `build123d` through the `cadgen` alias. The door answers that import with the `truck123d` drop-in on the truck engine, and with real `build123d` on OCC. Expose a plain function that returns the part:
+
+```python
+# my_parts/bracket.py
+from cadgen import build123d as bd
+
+
+def bracket(width=40.0, hole=8.0):
+    plate = bd.Box(width, 20, 6)
+    plate = bd.fillet(plate.edges().filter_by(bd.Axis.Z), radius=3)
+    boss = bd.Pos(0, 0, 8) * bd.Cylinder(radius=7, height=10)
+    part = plate + boss - bd.Cylinder(radius=hole / 2, height=40)
+    part.label = "bracket"
+    part.color = bd.Color(0.43, 0.49, 0.55)   # carried into the GLB
+    return part
+```
+
+### 3. Build and render
+
+```python
+import door
+
+door.ENGINE = "truck"                          # or "occ" for the OCCT reference
+part = door.run_entry("my_parts", "bracket", "bracket", [])   # tree dir, module, entry, args
+print(door.geometry_facts(part))               # solid count, volume, bbox
+door._truck_export_glb(part, "bracket.glb")
+```
+
+```console
+look bracket.glb --view iso --material-mode source --antialias --up-axis z --output bracket.png --json
+```
+
+The bracket builds to a single solid of 5,488.78 mm³, which matches its hand-computed volume. The one-line CLI form (`python corpus/ttc/door.py --engine truck my_parts bracket bracket "[]" out.stl --glb out.glb`) also writes an STL and a JSON record. It is what the corpus census uses.
+
+When the kernel cannot build something, it does not fall back to OCCT. It raises a typed `truck123d.Refused` with a `refusal_code` and payload (see [docs/REFUSALS.md](docs/REFUSALS.md)). Common fixes are reordering the operations (fillet a primitive before the Boolean, not after) or simplifying one feature. [docs/PYTHON_API.md](docs/PYTHON_API.md) lists every exported name.
+
+### Beyond `build123d`: C3 variable-radius fillets (gas turbine excerpt)
+
+The door also exports kernel operations that `build123d` lacks: `variable_fillet`, `brep_solid`, `realize_accuracy`, `morph_open`/`morph_close` and `draft`. The T700-GE-701D compressor tree (`corpus/ttc/trees/gas_turbine/src`) builds every blisk blade root with a rolling-ball canal whose radius varies along the chord. The following excerpt is condensed from `lib/compressor.py` and `lib/blades.py`:
+
+```python
+from cadgen import build123d as bd
+from lib.blades import START, END, cylinder, fit_bspline, taper
+
+hub = cylinder(rh)                         # analytic support: {"kind": "cylinder", "radius": rh, ...}
+blade = fit_bspline(lambda u, v: point(side, u, v))   # one blade face as a bicubic B-spline net
+
+stations = [START + (END - START) * i / 18 for i in range(19)]   # 19 chordwise stations
+law = taper(0.74, 0.38, 0.28)              # radius polynomial in chord u: 0.74 at the leading edge,
+                                           # 0.38 at the trailing edge, bellied mid-chord, flat slope at both ends
+canal = bd.variable_fillet(
+    left=hub,
+    right={k: blade[k] for k in ("kind", "degree_u", "degree_v", "knots_u", "knots_v", "grid")},
+    signs=[1, -side],                      # which side of each support the ball rolls on
+    fixed_idx=2,                           # each station pins state[2], the blade chord parameter u
+    stations=stations,
+    seed=[theta, z, START, v, 0.74],       # state = [hub u, hub v, blade u, blade v, radius]
+    radius=law,
+)
+for s in canal["sections"]:                # one characteristic circle per station
+    u, v = s["state"][2:4]                 # contact point on the blade
+    center, r, sweep = s["center"], s["circle_radius"], s["angle"]   # ball centre, arc radius, arc angle
+```
+
+`blades.py` stitches the sections into a watertight boundary with exact B-spline face carriers, passed to `bd.brep_solid(vertices, faces, nets, face_nets)`. One row builds on its own:
+
+```python
+row = door.run_entry("corpus/ttc/trees/gas_turbine/src", "lib.compressor", "axial_row",
+                     [72, 7.8, 15, False, "Axial blisk 3", [0.62, 0.67, 0.72]])
+door._truck_export_glb(row, "blisk.glb")   # 15 filleted blades, ~39k triangles
+```
+
+For the impeller exducer, `variable_fillet(..., corner=...)` closes the canal where both terminal rolling balls meet the outlet lip plane. See `solve_blade` in `lib/blades.py`. The full cold section is `assembly_701d.compressor_module()`, and `corpus/ttc/trees/gas_turbine/T700_701D.md` describes it.
+
+---
+
 ## Measured performance (release builds)
 
 All numbers below come from authoritative `target/release` thin-LTO builds on one physical Windows x64 machine (`NVIDIA GeForce RTX 5050 Laptop GPU`, DX12); see [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for raw samples, hardware fingerprints, and methodology.
