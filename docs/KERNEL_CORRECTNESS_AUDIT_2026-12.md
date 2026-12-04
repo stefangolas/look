@@ -119,6 +119,11 @@ Front end:
 
 ## Structural remedies
 
+Superseded in detail by `docs/CORRECTNESS_SWEEP_PROPOSAL.md` revision 2
+(seven authorities, rule outcomes with partial residuals, typed stage outputs,
+an independent symmetric-difference oracle). The summary below is kept for
+reference.
+
 1. **One crossed-leaf set.** Replace `partner: Option<usize>` plus the `also`
    side channel with a single `LeafSet` on arcs, segments and cells, so that
    no pass can carry one and drop the other (C4, C6, C7 and the keyed-lookup
