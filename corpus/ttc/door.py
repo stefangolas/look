@@ -748,6 +748,11 @@ class Vector:
         self.y = _num(args[1])
         self.z = _num(args[2]) if len(args) == 3 else 0.0
 
+    def center(self, *args, **kwargs):
+        """A solid's ``vertices()`` answers its points as Vectors; build123d's
+        ``Vertex.center()`` of such a point is the point itself."""
+        return Vector(self)
+
     @property
     def X(self):
         return self.x
@@ -3498,6 +3503,15 @@ class _RealizedEdgeRef:
     def center(self, *args, **kwargs):
         return Vector(*[float(c) for c in self._data["center"]])
 
+    def vertices(self):
+        """build123d ``Edge.vertices()``: the end points as Vectors, one for a
+        closed edge (whose start and end are the same vertex)."""
+        out = _VertexSelection()
+        out.append(Vector(*self.a))
+        if not (self.is_closed or self.a == self.b):
+            out.append(Vector(*self.b))
+        return out
+
     def bounding_box(self, *args, **kwargs):
         """The exact box of the edge: its endpoints, plus each coordinate
         extreme of a circular edge that lies on the arc."""
@@ -4480,6 +4494,20 @@ class _Shape:
     or a compound of child rows. All geometry lives behind the native
     executor; this side only records data and frames."""
 
+    def rotate(self, axis, angle):
+        """build123d ``Shape.rotate(axis, angle)``: a rotated copy, recorded as
+        the rigid frame ``Pos(p) * R(direction, angle) * Pos(-p)`` about the
+        axis through ``p``. Parts override this with their in-place path."""
+        if not isinstance(axis, Axis):
+            _refuse("rotate about an axis carrier is not a kernel-engine row")
+        if _num(angle) == 0.0:
+            return self
+        frame = _axis_angle_frame(_point3(axis.direction), _num(angle))
+        offset = axis._offset()
+        if offset is not None:
+            frame = Pos(*offset) * frame * Pos(*_vscaled(offset, -1.0))
+        return self.moved(frame)
+
     @property
     def children(self):
         """build123d ``Shape.children``: empty tuple on non-compound shapes."""
@@ -4753,8 +4781,16 @@ class _Shape:
     def __and__(self, other):
         return self._boolean(other, "intersect", verb="intersect")
 
-    def fuse(self, *tools):
-        """build123d ``fuse(*tools)``: the grouped n-ary fuse (BC-070).
+    def fuse(self, *tools, glue=False, tol=None):
+        """build123d ``fuse(*tools, glue=False, tol=None)``: the grouped n-ary
+        fuse (BC-070).
+
+        ``tol`` is OCCT's fuzzy value. The kernel does not widen its
+        coincidence decisions to a caller's fuzz: it fuses exactly, deciding
+        near-coincidence by its own graded identity rules, and either
+        constructs or refuses typed. The request is kept on the result as
+        ``requested_fuzzy`` so a caller can see it was not applied. ``glue``
+        is an OCCT speed hint for shared faces and changes no geometry.
 
         The multi-argument fuse records ONE grouped union over the base and the
         tool list. The native executor flattens the same-mode tree into the
@@ -4790,6 +4826,7 @@ class _Shape:
         result = _BooleanResult(node)
         result._chain_steps = _extend_chain(self, "union", grouped=True)
         result.tool_count = len(tools) + 1
+        result.requested_fuzzy = None if tol is None else _num(tol)
         return result
 
     def cut(self, *tools):
