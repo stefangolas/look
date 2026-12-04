@@ -12,6 +12,8 @@ where the upstream file carries one; the upstream model READMEs and the
 `DIMENSIONS.md`/`PROVENANCE.md`/`HIERARCHY.md`/`ENGINE_INSTANCES.md`/
 `RESEARCH.md` notes of the Falcon-Heavy tree are vendored verbatim.
 
+The `gas_turbine/t700_701d` canonical row is an original look model. Its source notes distinguish published architecture from illustrative geometry. [701D model notes](trees/gas_turbine/T700_701D.md)
+
 ## What is vendored
 
 The three harness corpus trees, verbatim from the upstream repo:

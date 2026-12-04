@@ -409,6 +409,7 @@ def bladed_row(
     shroud_radius=None,
     backplate=None,
     hub_ends=None,
+    cutaway=True,
 ):
     mesh = Boundary()
     side_rows = [s["rows"] for s in sides]
@@ -533,7 +534,7 @@ def bladed_row(
                     ]
                 )
             if tip:
-                if sin((k + 0.5) * tau / count) < 0:
+                if cutaway and sin((k + 0.5) * tau / count) < 0:
                     # Cut the outer shroud between vanes on the open half.
                     # Leave both spring lines and their platforms intact.
                     platform([row[:2] for row in passage], True, (-1,))

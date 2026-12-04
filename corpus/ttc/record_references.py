@@ -29,6 +29,7 @@ DOOR = os.path.join(ROOT, "door.py")
 TREES = os.path.join(ROOT, "trees")
 
 ROWS = [
+    ("gas_turbine/t700_701d", "t700_701d", "assembly_701d", "compressor_module", []),
     # The six rows staged 2026-09-10 (annex EXCLUDED_SIX_DEMAND_MAP s6.1,
     # owner decision 1). Recorded as DIAGNOSTICS under the oracle policy
     # change (commit 4e6694d) - a reference mismatch never gates a verdict.

@@ -1,5 +1,8 @@
-"""T700-GE-701D display cutaway. Internal dimensions are illustrative millimetres."""
+"""T700-GE-701D display model. Internal dimensions are illustrative millimetres."""
+from cadgen import build123d as bd
+
 from lib.compressor import axial_row, impeller
+from lib.diffuser import diffuser
 from lib.intake import intake
 from lib.params import BORE, NICKEL, STEEL, TITANIUM, group, turn
 
@@ -15,7 +18,7 @@ ROTOR_SEATS = (
 
 
 def compressor_module():
-    parts = intake(z_offset=34)
+    parts = intake(z_offset=34, cutaway=False)
     carrier = [(29.2, 129), (29.2, 119)]
     for i, (z, hub, tip) in enumerate(ROTOR_SEATS):
         upstream = 118.7 if i == 0 else z + 5
@@ -46,6 +49,7 @@ def compressor_module():
                     f"Interstage stator {i+1}",
                     NICKEL,
                     seat=seat,
+                    cutaway=False,
                 )
             )
             carrier.extend([(seat[1] + 1.2, mid + 3.9), (seat[1] + 1.2, mid - 3.9)])
@@ -61,10 +65,15 @@ def compressor_module():
             ),
             turn(
                 carrier + [(r + 1, z) for r, z in reversed(carrier)],
-                "Split compressor stator carrier",
+                "Compressor stator carrier",
                 STEEL,
-                180,
             ),
         ]
     )
-    return group(parts, "T700-GE-701D illustrative cold section")
+    parts.extend(diffuser())
+    # Place the complete assembly horizontally with the inlet toward +X.
+    display = bd.Plane(origin=(0, 0, 0), x_dir=(0, -1, 1), z_dir=(1, 0, 0))
+    return group(
+        [part.moved(display.location) for part in parts],
+        "T700-GE-701D illustrative cold section",
+    )

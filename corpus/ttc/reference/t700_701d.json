@@ -1,0 +1,27 @@
+{
+  "schema": "ttc_reference.v1",
+  "row_id": "gas_turbine/t700_701d",
+  "door_version": "1",
+  "facts": {
+    "solid_count": 33,
+    "volume": 123094.01944450088,
+    "bbox": [
+      [
+        -17.0,
+        -54.500000000000014,
+        -54.50000000000001
+      ],
+      [
+        139.3,
+        54.50000000000001,
+        54.5
+      ]
+    ]
+  },
+  "tolerances": {
+    "solid_count": "exact",
+    "volume_rel": 0.0001,
+    "volume_abs": 1e-06,
+    "bbox_abs": 0.001
+  }
+}

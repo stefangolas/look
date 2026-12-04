@@ -4,7 +4,7 @@ from .params import BORE, STEEL, TITANIUM, NICKEL, Z_AXIAL, Z_DIFFUSER, gas_path
 from .blades import AXES, START, END, bladed_row, circle, cylinder, solve_blade, taper
 
 
-def axial_row(z, chord, count, stator, label, color, *, seat=None, hub_ends=None):
+def axial_row(z, chord, count, stator, label, color, *, seat=None, hub_ends=None, cutaway=True):
     rh, rt = gas_path(z) if seat is None else seat
     height = rt - rh
     vtip = (height + 2) / (height + 4)
@@ -68,6 +68,7 @@ def axial_row(z, chord, count, stator, label, color, *, seat=None, hub_ends=None
         sides,
         corners,
         rt + 1.2 if stator else None,
+        cutaway=cutaway,
         hub_ends=None if stator else hub_ends or ends.get(z),
     )
 

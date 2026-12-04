@@ -47,6 +47,7 @@
     {"id": "f1/suspension_rear", "family": "f1", "tree": "trees/f1/src", "module": "lib.suspension", "entry": "build_suspension_rear", "args": [], "stage": "skipped"},
     {"id": "f1/track_rod_left", "family": "f1", "tree": "trees/f1/src", "module": "lib.suspension", "entry": "build_track_rod", "args": ["left"], "stage": "skipped"},
     {"id": "f1/track_rod_right", "family": "f1", "tree": "trees/f1/src", "module": "lib.suspension", "entry": "build_track_rod", "args": ["right"], "stage": "skipped"},
+    {"id": "gas_turbine/t700_701d", "family": "gas_turbine", "tree": "trees/gas_turbine/src", "module": "assembly_701d", "entry": "compressor_module", "args": [], "stage": "canonical", "reference": "t700_701d.json"},
     {"id": "hypercar/wheels", "family": "hypercar", "tree": "trees/hypercar/src", "module": "lib.wheels", "entry": "build", "args": [], "stage": "canonical", "reference": "wheels.json"},
     {"id": "hypercar/aero", "family": "hypercar", "tree": "trees/hypercar/src", "module": "lib.aero", "entry": "build", "args": [], "stage": "skipped"},
     {"id": "hypercar/body", "family": "hypercar", "tree": "trees/hypercar/src", "module": "lib.body", "entry": "build", "args": [], "stage": "skipped"},

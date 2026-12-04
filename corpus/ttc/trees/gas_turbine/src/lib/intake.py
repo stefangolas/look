@@ -4,7 +4,7 @@ from .params import ALUMINIUM, BORE, NICKEL, STEEL, Z_IGV, gas_path, turn
 from .compressor import axial_row
 
 
-def intake(z_offset=0):
+def intake(z_offset=0, *, cutaway=True):
     tip = gas_path(Z_IGV)[1]
     # A meridional quarter ellipse accelerates the inlet into the IGV seat.
     lip = [
@@ -45,5 +45,6 @@ def intake(z_offset=0):
             "Inlet guide vane ring",
             NICKEL,
             seat=gas_path(Z_IGV),
+            cutaway=cutaway,
         ),
     ]

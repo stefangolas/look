@@ -249,7 +249,7 @@ door._truck_export_glb(part, "bracket.glb")
 look bracket.glb --view iso --material-mode source --antialias --up-axis z --output bracket.png --json
 ```
 
-The bracket builds to a single solid of 5,488.78 mm³, which matches its hand-computed volume. The one-line CLI form (`python corpus/ttc/door.py --engine truck my_parts bracket bracket "[]" out.stl --glb out.glb`) also writes an STL and a JSON record. It is what the corpus census uses.
+The bracket builds to a single solid of 5,488.78 mm³, which matches its hand-computed volume. The corpus census uses the one-line CLI form, `python corpus/ttc/door.py --engine truck TREE MODULE ENTRY "[]" out.stl --glb out.glb`, which also writes an STL fingerprint and a JSON record. Its STL comes from an older fixed-resolution mesher that refuses some carriers, the filleted bracket among them (`E_UNSUPPORTED_ENVELOPE`). Use the GLB export above when the CLI refuses.
 
 When the kernel cannot build something, it does not fall back to OCCT. It raises a typed `truck123d.Refused` with a `refusal_code` and payload (see [docs/REFUSALS.md](docs/REFUSALS.md)). Common fixes are reordering the operations (fillet a primitive before the Boolean, not after) or simplifying one feature. [docs/PYTHON_API.md](docs/PYTHON_API.md) lists every exported name.
 
