@@ -1,12 +1,17 @@
 //! The recorded closed polyhedron (`SolidSpec::Polyhedron`): validation,
 //! exact facts and triangles.
 //!
-//! Every face is a planar convex loop, counter-clockwise seen from outside.
+//! Every planar face is a convex loop, counter-clockwise seen from outside.
 //! The facts are exact for the authored boundary: the volume is the
 //! divergence-theorem sum over the fan triangles of each face (a planar
 //! convex loop's fan is its own triangulation), the box is the vertex hull.
+//! A face bound to a curved carrier (`face_nets`) is exempt from the planar
+//! checks; its fan is the chord facet of its authored loop, so the volume and
+//! triangles of such a boundary describe the chorded loop, not the carrier.
 
-use super::Refusal;
+use std::collections::HashSet;
+
+use super::{FaceNetBinding, Refusal};
 
 /// The relative planarity allowance of a recorded face: the recorder computes
 /// face vertices from closed forms, so a face is planar to rounding.
@@ -187,12 +192,19 @@ pub(crate) fn polyhedron_volume_raw(vertices: &[[f64; 3]], faces: &[Vec<usize>])
     six_v / 6.0
 }
 
-/// The validated volume of a recorded polyhedron.
+/// The faces of a recorded boundary that carry a curved surface carrier.
+pub(crate) fn curved_face_set(face_nets: &[FaceNetBinding]) -> HashSet<usize> {
+    face_nets.iter().map(|bind| bind.face).collect()
+}
+
+/// The validated volume of a recorded polyhedron; `curved` names the faces
+/// exempt from the planar checks.
 pub(crate) fn polyhedron_volume(
     vertices: &[[f64; 3]],
     faces: &[Vec<usize>],
+    curved: &HashSet<usize>,
 ) -> Result<f64, Refusal> {
-    polyhedron_validate(vertices, faces).map_err(|_| Refusal::Empty)?;
+    polyhedron_validate_with_curved(vertices, faces, curved).map_err(|_| Refusal::Empty)?;
     let v = polyhedron_volume_raw(vertices, faces);
     if v.is_finite() && v > 0.0 {
         Ok(v)
@@ -218,12 +230,14 @@ pub(crate) fn polyhedron_bbox(vertices: &[[f64; 3]]) -> Result<[[f64; 3]; 2], Re
     }
 }
 
-/// The render triangles of a recorded polyhedron.
+/// The render triangles of a recorded polyhedron; `curved` names the faces
+/// exempt from the planar checks.
 pub(crate) fn polyhedron_mesh(
     vertices: &[[f64; 3]],
     faces: &[Vec<usize>],
+    curved: &HashSet<usize>,
 ) -> Result<Vec<[f64; 9]>, Refusal> {
-    polyhedron_validate(vertices, faces).map_err(|_| Refusal::Empty)?;
+    polyhedron_validate_with_curved(vertices, faces, curved).map_err(|_| Refusal::Empty)?;
     Ok(polyhedron_triangles(vertices, faces)
         .into_iter()
         .map(|[a, b, c]| {
@@ -263,7 +277,29 @@ mod tests {
     fn cube_validates_with_unit_volume() {
         let (v, f) = cube();
         assert_eq!(polyhedron_validate(&v, &f), Ok(2));
-        assert!((polyhedron_volume(&v, &f).expect("volume") - 1.0).abs() < 1.0e-15);
+        let planar = HashSet::new();
+        assert!((polyhedron_volume(&v, &f, &planar).expect("volume") - 1.0).abs() < 1.0e-15);
+    }
+
+    #[test]
+    fn a_face_bound_to_a_curved_carrier_meshes_but_an_unbound_one_refuses() {
+        // Lift one top corner so the three faces meeting there are no longer planar.
+        let (mut v, f) = cube();
+        v[6][2] = 1.25;
+        let planar = HashSet::new();
+        assert!(polyhedron_mesh(&v, &f, &planar).is_err());
+        assert!(polyhedron_volume(&v, &f, &planar).is_err());
+        // Faces 1 (top), 3 and 4 touch the lifted vertex.
+        let binding = |face| FaceNetBinding {
+            face,
+            net: 0,
+            loop_uv: vec![[0.0, 0.0]; 4],
+        };
+        let curved = curved_face_set(&[binding(1), binding(3), binding(4)]);
+        assert_eq!(polyhedron_mesh(&v, &f, &curved).expect("mesh").len(), 12);
+        let volume = polyhedron_volume(&v, &f, &curved).expect("volume");
+        // The chorded loops add a wedge above the unit cube.
+        assert!(volume > 1.0 && volume < 1.25, "{volume}");
     }
 
     #[test]

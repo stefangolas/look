@@ -199,8 +199,11 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             turn,
         } => screw_sweep_volume(section, *origin, *axis, *lead, *turn),
         SolidSpec::Polyhedron {
-            vertices, faces, ..
-        } => polyhedron_volume(vertices, faces),
+            vertices,
+            faces,
+            face_nets,
+            ..
+        } => polyhedron_volume(vertices, faces, &curved_face_set(face_nets)),
         SolidSpec::Tube {
             radius,
             x_dir,

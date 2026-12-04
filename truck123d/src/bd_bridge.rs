@@ -1447,8 +1447,8 @@ pub struct RowFacts {
 #[path = "bd_bridge/polyhedron.rs"]
 mod polyhedron;
 pub(crate) use polyhedron::{
-    polyhedron_bbox, polyhedron_mesh, polyhedron_validate_with_curved, polyhedron_volume,
-    polyhedron_volume_raw,
+    curved_face_set, polyhedron_bbox, polyhedron_mesh, polyhedron_validate_with_curved,
+    polyhedron_volume, polyhedron_volume_raw,
 };
 #[path = "bd_bridge/tube.rs"]
 mod tube;

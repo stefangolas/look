@@ -524,8 +524,11 @@ pub(crate) fn solid_mesh(
             deflection,
         ),
         SolidSpec::Polyhedron {
-            vertices, faces, ..
-        } => polyhedron_mesh(vertices, faces),
+            vertices,
+            faces,
+            face_nets,
+            ..
+        } => polyhedron_mesh(vertices, faces, &curved_face_set(face_nets)),
         SolidSpec::Tube {
             radius,
             x_dir,
