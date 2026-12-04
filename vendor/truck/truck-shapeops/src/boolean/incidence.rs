@@ -2087,6 +2087,9 @@ pub(super) struct CurveGrid {
     boxes: Vec<([f64; 3], [f64; 3])>,
     lo: [f64; 3],
     hi: [f64; 3],
+    /// Curves whose box spans too many cells (or is not finite): tested on
+    /// every query, so no curve is missing from any candidate list.
+    always: Vec<usize>,
 }
 
 impl CurveGrid {
@@ -2100,6 +2103,7 @@ impl CurveGrid {
             boxes: Vec::with_capacity(n),
             lo: [f64::INFINITY; 3],
             hi: [f64::NEG_INFINITY; 3],
+            always: Vec::new(),
         };
         for (index, curve) in curves.iter().enumerate() {
             let bounds = curve.bounds();
@@ -2108,9 +2112,12 @@ impl CurveGrid {
                 grid.lo[k] = grid.lo[k].min(bounds.0[k]);
                 grid.hi[k] = grid.hi[k].max(bounds.1[k]);
             }
+            let finite = (0..3).all(|k| bounds.0[k].is_finite() && bounds.1[k].is_finite());
             let (a, b) = (grid.key(bounds.0), grid.key(bounds.1));
-            let count = (b[0] - a[0] + 1) * (b[1] - a[1] + 1) * (b[2] - a[2] + 1);
-            if !(1..=4096).contains(&count) {
+            let span = |k: usize| b[k].saturating_sub(a[k]).saturating_add(1);
+            let count = span(0).saturating_mul(span(1)).saturating_mul(span(2));
+            if !finite || !(1..=4096).contains(&count) {
+                grid.always.push(index);
                 continue;
             }
             for x in a[0]..=b[0] {
@@ -2127,6 +2134,17 @@ impl CurveGrid {
     #[inline]
     fn overlaps(&self, lo: [f64; 3], hi: [f64; 3]) -> bool {
         (0..3).all(|k| lo[k] <= self.hi[k] && hi[k] >= self.lo[k])
+    }
+
+    /// Every curve that may pass near `p`: those binned in `p`'s cell and
+    /// those too large to bin.
+    fn candidates(&self, p: [f64; 3]) -> impl Iterator<Item = usize> + '_ {
+        self.cells
+            .get(&self.key(p))
+            .into_iter()
+            .flatten()
+            .chain(self.always.iter())
+            .copied()
     }
 
     fn key(&self, p: [f64; 3]) -> [i64; 3] {
@@ -2151,10 +2169,7 @@ impl CurveGrid {
         hints: &[(usize, f64)],
     ) -> Vec<(usize, f64)> {
         let mut found = Vec::new();
-        let Some(list) = self.cells.get(&self.key(p)) else {
-            return found;
-        };
-        for &index in list {
+        for index in self.candidates(p) {
             let (lo, hi) = self.boxes[index];
             if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
                 continue;
@@ -2179,10 +2194,7 @@ impl CurveGrid {
         p: [f64; 3],
         own_leaf: usize,
     ) -> bool {
-        let Some(list) = self.cells.get(&self.key(p)) else {
-            return false;
-        };
-        for &index in list {
+        for index in self.candidates(p) {
             let curve = &curves[index];
             if curve.key.leaf == own_leaf
                 || !super::interact::leaves_interact(curve.key.leaf, own_leaf)
@@ -6393,6 +6405,61 @@ mod tests {
                 assert_eq!(
                     first_least_sample(samples, gap).to_bits(),
                     expected.to_bits()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn curve_grid_finds_an_edge_spanning_the_whole_model() {
+        // A sheared box whose side edges run along the model's space
+        // diagonal: each side edge's box covers every grid cell, more than
+        // any cell list holds.
+        use super::super::nary::{CarrierClass, LeafBoundary};
+        let base = [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+        ];
+        let mut corners: Vec<[f64; 3]> = base.to_vec();
+        corners.extend(
+            base.iter()
+                .map(|p| [p[0] + 100.0, p[1] + 100.0, p[2] + 100.0]),
+        );
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let boundary = LeafBoundary::from_parts(
+            corners,
+            quads
+                .iter()
+                .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("the sheared box is closed and oriented");
+        let leaves = vec![LeafSolid::from_boundary(0, boundary)];
+        let incidence = Incidence::build(&leaves);
+        let curves: Vec<EdgeCurve> = incidence.edge_curves().cloned().collect();
+        let grid = incidence.curve_grid(&leaves);
+        assert_eq!(curves.len(), 12, "every box edge has a curve");
+        for (index, curve) in curves.iter().enumerate() {
+            for step in 1..8 {
+                let s = step as f64 / 8.0;
+                let p = [
+                    curve.lo_point[0] + s * (curve.hi_point[0] - curve.lo_point[0]),
+                    curve.lo_point[1] + s * (curve.hi_point[1] - curve.lo_point[1]),
+                    curve.lo_point[2] + s * (curve.hi_point[2] - curve.lo_point[2]),
+                ];
+                let found = grid.on_edges(&curves, p);
+                assert!(
+                    found.iter().any(|&(i, _)| i == index),
+                    "edge {index} not found at {p:?}: {found:?}"
                 );
             }
         }
