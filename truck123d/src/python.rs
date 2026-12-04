@@ -303,10 +303,7 @@ pub fn bd_realize_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     let tree = parse_tree(tree_json)?;
     let key = tree_json.to_string();
     let outcome = gil::with_kernel_gil_released(py, move || {
-        on_tree_stack(move || {
-            crate::realize::query::realize_tree_cached(&key, &tree)
-                .map(|set| crate::realize::solid_set_facts(&set))
-        })
+        on_tree_stack(move || crate::realize::query::realize_facts_cached(&key, &tree))
     });
     match outcome {
         Ok(facts) => serde_json::to_string(&serde_json::json!({

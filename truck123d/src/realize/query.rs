@@ -37,6 +37,10 @@ pub use crate::bd_bridge::BlendHandleRow as EdgeHandleRow;
 /// Most recent realizations kept by [`realize_tree_cached`].
 const REALIZE_CACHE_CAPACITY: usize = 16;
 
+/// Most recently used facts kept by [`realize_facts_cached`]. An entry is a
+/// handful of numbers, so it holds far more trees than the realization cache.
+const FACTS_CACHE_CAPACITY: usize = 1024;
+
 type CachedRealization = Result<std::sync::Arc<SolidSet>, truck_epistemics::realize::Refusal>;
 
 static REALIZE_CACHE: std::sync::Mutex<std::collections::VecDeque<(String, CachedRealization)>> =
@@ -69,6 +73,42 @@ pub fn realize_tree_cached(key: &str, tree: &crate::bd_bridge::TreeNode) -> Cach
         }
     }
     outcome
+}
+
+static FACTS_CACHE: std::sync::Mutex<std::collections::VecDeque<(String, RealizedFacts)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+/// The facts of `tree`'s realization, reusing those of an identical recent
+/// tree. Exact volume and area integrate every curved face, which costs far
+/// more than a cached realization; soundness probes ask for the same facts
+/// several times per shape. Keyed like [`realize_tree_cached`]; a hit moves to
+/// the back, so the least recently used entry is evicted first.
+pub fn realize_facts_cached(
+    key: &str,
+    tree: &crate::bd_bridge::TreeNode,
+) -> Result<RealizedFacts, truck_epistemics::realize::Refusal> {
+    let enabled = std::env::var_os("LOOK_NO_REALIZE_CACHE").is_none();
+    if enabled {
+        if let Ok(mut cache) = FACTS_CACHE.lock() {
+            if let Some(i) = cache.iter().position(|(k, _)| k == key) {
+                let entry = cache.remove(i).expect("position is in range");
+                let hit = entry.1.clone();
+                cache.push_back(entry);
+                return Ok(hit);
+            }
+        }
+    }
+    let set = realize_tree_cached(key, tree)?;
+    let facts = solid_set_facts(&set);
+    if enabled {
+        if let Ok(mut cache) = FACTS_CACHE.lock() {
+            if cache.len() >= FACTS_CACHE_CAPACITY {
+                cache.pop_front();
+            }
+            cache.push_back((key.to_string(), facts.clone()));
+        }
+    }
+    Ok(facts)
 }
 
 fn edge_handle_to_row(h: EdgeHandle) -> EdgeHandleRow {

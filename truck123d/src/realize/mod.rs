@@ -1627,6 +1627,19 @@ mod tests {
         analytic_box_at(0.0)
     }
 
+    #[test]
+    fn cached_facts_equal_freshly_computed_facts() {
+        // Two 2 mm cubes overlapping by half: 8 + 8 - 4 = 12 mm^3.
+        let tree = boolean(ModeValue::Add, analytic_box(), analytic_box_at(1.0));
+        let key = serde_json::to_string(&tree).expect("tree serializes");
+        let fresh = solid_set_facts(&realize_tree(&tree).expect("union realizes"));
+        let first = query::realize_facts_cached(&key, &tree).expect("facts");
+        let again = query::realize_facts_cached(&key, &tree).expect("cached facts");
+        assert_eq!(first, fresh);
+        assert_eq!(again, fresh);
+        assert!((fresh.volume - 12.0).abs() < 1.0e-9, "{}", fresh.volume);
+    }
+
     fn boolean(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
         TreeNode::Boolean {
             boolean: BooleanNode {
