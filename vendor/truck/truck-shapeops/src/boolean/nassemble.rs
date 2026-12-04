@@ -611,9 +611,22 @@ fn nary_assemble_inner(
     }
 
     if faces.is_empty() {
-        return Err(assembly_error(
-            "the kept set is empty: there is no closed result boundary",
-        ));
+        // No kept face is the empty set (A - A, a disjoint intersection). That
+        // is a valid result with no representation here, not a disproven
+        // boundary.
+        return Err(Cause::Local {
+            backing: Backing::NotBuilt,
+            kind: RefusalKind::NotBuilt {
+                link: "R6-assemble".to_string(),
+            },
+            leaves: Vec::new(),
+            evidence: Evidence {
+                residual: Some("R6-assemble".to_string()),
+                predicate: Some("the kept set is empty: the result is the empty set".to_string()),
+                ..Evidence::default()
+            },
+            partial: None,
+        });
     }
 
     super::witness::stage_time("R6.weld", weld_started, &format!("faces={}", faces.len()));

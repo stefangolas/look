@@ -29,7 +29,7 @@ pub use query::{
 };
 pub use solid_set::{SolidMember, SolidSet};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -1243,47 +1243,12 @@ fn shift_member_expr(expr: &Expr, offset: usize) -> Expr {
 }
 
 /// [`intern_leaves`] over several members' expressions at once, returning the
-/// position remap instead of one remapped function. A digest read with both
-/// polarities anywhere stays distinct, as there.
+/// position remap instead of one remapped function.
 fn intern_leaves_remap(
     leaves: Vec<leaf::LeafSolid>,
-    exprs: &[Expr],
+    _exprs: &[Expr],
 ) -> (Vec<leaf::LeafSolid>, Vec<usize>) {
-    let union = Expr::Or(exprs.to_vec());
-    let polarities = variable_polarities(&union, leaves.len());
-    let mut digest_polarity: HashMap<u64, bool> = HashMap::new();
-    let mut mixed: HashSet<u64> = HashSet::new();
-    for (index, leaf) in leaves.iter().enumerate() {
-        let Some(polarity) = polarities.get(index).copied().flatten() else {
-            continue;
-        };
-        match digest_polarity.insert(leaf.witness(), polarity) {
-            Some(previous) if previous != polarity => {
-                mixed.insert(leaf.witness());
-            }
-            Some(_) | None => {}
-        }
-    }
-    let mut unique: Vec<leaf::LeafSolid> = Vec::with_capacity(leaves.len());
-    let mut seen: HashMap<u64, usize> = HashMap::new();
-    let mut remap: Vec<usize> = Vec::with_capacity(leaves.len());
-    for leaf in leaves {
-        let witness = leaf.witness();
-        if mixed.contains(&witness) {
-            remap.push(unique.len());
-            unique.push(leaf);
-            continue;
-        }
-        match seen.get(&witness).copied() {
-            Some(index) => remap.push(index),
-            None => {
-                seen.insert(witness, unique.len());
-                remap.push(unique.len());
-                unique.push(leaf);
-            }
-        }
-    }
-    (unique, remap)
+    dedup_by_digest(leaves)
 }
 
 /// The leaf digests of one member (R1 builds; cached per digest).
@@ -1365,73 +1330,33 @@ fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>,
 /// order, so nothing is reordered or factored (the RZ-61 OCC order-sensitivity
 /// is respected by construction).
 ///
-/// A digest whose occurrences reach the expression with BOTH polarities is kept
-/// distinct: there the whole-leaf COINCIDENT class is load-bearing (the RZ-61
-/// case), and sharing the leaves would turn a classifier question into a
-/// Boolean contradiction. Same-polarity occurrences - the RZ-74 engine-cover
-/// case - are interned as designed.
+/// Two occurrences with one digest are one point set, so they are one Boolean
+/// variable whatever polarity each is read with: `A - (A & B)` evaluates as
+/// `A & !B`, and `A - A` as the empty set, by identity rather than by
+/// classifying the coincident faces of two copies.
 fn intern_leaves(leaves: Vec<leaf::LeafSolid>, f: BoolFn) -> (Vec<leaf::LeafSolid>, BoolFn) {
-    let polarities = variable_polarities(f.expr(), leaves.len());
-    let mut digest_polarity: HashMap<u64, bool> = HashMap::new();
-    let mut mixed: HashSet<u64> = HashSet::new();
-    for (index, leaf) in leaves.iter().enumerate() {
-        let Some(polarity) = polarities.get(index).copied().flatten() else {
-            continue;
-        };
-        match digest_polarity.insert(leaf.witness(), polarity) {
-            Some(previous) if previous != polarity => {
-                mixed.insert(leaf.witness());
-            }
-            Some(_) | None => {}
-        }
-    }
+    let (unique, remap) = dedup_by_digest(leaves);
+    (unique, BoolFn::new(remap_expr(f.expr(), &remap)))
+}
 
+/// The leaves with one survivor per digest, in first-occurrence order, and the
+/// position of each input leaf's survivor.
+fn dedup_by_digest(leaves: Vec<leaf::LeafSolid>) -> (Vec<leaf::LeafSolid>, Vec<usize>) {
     let mut unique: Vec<leaf::LeafSolid> = Vec::with_capacity(leaves.len());
     let mut seen: HashMap<u64, usize> = HashMap::new();
     let mut remap: Vec<usize> = Vec::with_capacity(leaves.len());
     for leaf in leaves {
         let witness = leaf.witness();
-        if mixed.contains(&witness) {
-            let index = unique.len();
-            unique.push(leaf);
-            remap.push(index);
-            continue;
-        }
         match seen.get(&witness).copied() {
             Some(index) => remap.push(index),
             None => {
-                let index = unique.len();
-                seen.insert(witness, index);
+                seen.insert(witness, unique.len());
+                remap.push(unique.len());
                 unique.push(leaf);
-                remap.push(index);
             }
         }
     }
-    (unique, BoolFn::new(remap_expr(f.expr(), &remap)))
-}
-
-/// The polarity each Boolean variable is read with (`Some(true)` = negated,
-/// `Some(false)` = positive, `None` = unread).
-fn variable_polarities(expr: &Expr, arity: usize) -> Vec<Option<bool>> {
-    fn visit(expr: &Expr, negated: bool, polarity: &mut [Option<bool>]) {
-        match expr {
-            Expr::Var(i) => {
-                if let Some(slot) = polarity.get_mut(*i as usize) {
-                    *slot = Some(negated);
-                }
-            }
-            Expr::Not(inner) => visit(inner, !negated, polarity),
-            Expr::And(args) | Expr::Or(args) => {
-                for arg in args {
-                    visit(arg, negated, polarity);
-                }
-            }
-        }
-    }
-
-    let mut polarity = vec![None; arity];
-    visit(expr, false, &mut polarity);
-    polarity
+    (unique, remap)
 }
 
 /// Rewrites every variable in an expression through `remap` (the interning
@@ -1765,19 +1690,34 @@ mod tests {
     }
 
     #[test]
-    fn mixed_polarity_duplicates_keep_their_distinct_leaves() {
-        // A - A reads the same digest once positively and once negatively. The
-        // whole-leaf COINCIDENT pair is load-bearing there, so interning must
-        // not collapse it into a Boolean contradiction.
+    fn mixed_polarity_duplicates_share_one_leaf() {
+        // A - A reads one digest positively and negatively: one point set, so
+        // one leaf and one variable.
         let tree = boolean(ModeValue::Subtract, analytic_box(), analytic_box());
         let csg = csg::normalize_tree(&tree).expect("the self-difference normalizes");
         let (leaves, f) = collect(&csg, &node_of_tree()).expect("the row collects");
-        assert_eq!(
-            leaves.len(),
-            2,
-            "mixed-polarity occurrences stay distinct leaves"
+        assert_eq!(leaves.len(), 1, "both occurrences are one leaf");
+        assert_eq!(f.arity(), 1, "the expression reads one variable");
+    }
+
+    #[test]
+    fn subtracting_a_shape_s_own_slice_equals_subtracting_the_slicer() {
+        // A - (A & B) is A - B. The subtrahend's faces lie on A's own faces;
+        // with one shared leaf they are decided by identity, not by
+        // classifying coincident faces of two copies.
+        let a = boolean(ModeValue::Subtract, analytic_box(), analytic_box_at(1.5));
+        let b = analytic_box_at(-1.5);
+        let peeled = boolean(
+            ModeValue::Subtract,
+            a.clone(),
+            boolean(ModeValue::Intersect, a.clone(), b.clone()),
         );
-        assert_eq!(f.arity(), 2, "the expression keeps both variables");
+        let direct = boolean(ModeValue::Subtract, a, b);
+        let peeled = solid_set_facts(&realize_tree(&peeled).expect("A - (A & B) constructs"));
+        let direct = solid_set_facts(&realize_tree(&direct).expect("A - B constructs"));
+        assert!((peeled.volume - direct.volume).abs() <= 1.0e-9 * direct.volume.abs().max(1.0));
+        // A = [-1, 0.5] x [-1, 1]^2, B = [-2.5, -0.5] x [-1, 1]^2: A - B is a 1x2x2 slab.
+        assert!((direct.volume - 4.0).abs() < 1.0e-9, "{}", direct.volume);
     }
 
     /// RZ-74 supersedes the RZ-59 pin. RZ-61's owner decision is explicit: the
