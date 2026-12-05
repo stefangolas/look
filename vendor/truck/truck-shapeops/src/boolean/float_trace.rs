@@ -171,6 +171,9 @@ const COINCIDENT_EDGE_GAP: f64 = 1.0e-6;
 pub const LOOP_FREE_GRID: usize = 5;
 /// The parameter samples per axis used by [`interior_seeds`].
 pub const INTERIOR_SAMPLES: usize = 12;
+/// The pieces a sample interval is cut into when both its ends lie within a
+/// chord of the other surface (two crossings may hide between them).
+pub const SUBSAMPLES: usize = 8;
 /// The small parameter step used to pick the tracing direction at a seed.
 const DIRECTION_EPS: f64 = 1.0e-4;
 /// The root dedup tolerance in the edge parameter `tau`.
@@ -999,6 +1002,55 @@ where
             if let Some(root) = solve(hint_tau, hint_uv) {
                 roots.push(root);
             }
+        }
+    }
+    // Two crossings between neighbouring samples leave the signed gap with
+    // one sign at both, and Newton from either sample finds only the nearer
+    // crossing. Where both samples lie within a chord of the other surface a
+    // dip across it fits between them: subdivide and bracket again. Samples
+    // on the other surface (a coincident run) are left to the run logic.
+    for index in 0..EDGE_SAMPLES {
+        let (tau0, uv0, phi0, _) = samples[index];
+        let (tau1, uv1, phi1, _) = samples[index + 1];
+        let (Some(phi0), Some(phi1), Some(uv0), Some(uv1)) = (phi0, phi1, uv0, uv1) else {
+            continue;
+        };
+        let reach = local_chords[index].min(local_chords[index + 1]);
+        if !(phi0.is_finite() && phi1.is_finite())
+            || phi0 == 0.0
+            || phi1 == 0.0
+            || phi0.signum() != phi1.signum()
+            || phi0.abs() > reach
+            || phi1.abs() > reach
+            || phi0.abs().max(phi1.abs()) <= COINCIDENT_EDGE_GAP
+        {
+            continue;
+        }
+        let mut prev = (tau0, uv0, phi0);
+        for step in 1..=SUBSAMPLES {
+            let tau = tau0 + (tau1 - tau0) * step as f64 / SUBSAMPLES as f64;
+            let next = if step == SUBSAMPLES {
+                Some((tau1, uv1, phi1))
+            } else {
+                surface_point(edge, edge_point(tau)).and_then(|point| {
+                    let other_uv = project_hinted(point, None)?;
+                    let other_point = surface_point(other, other_uv)?;
+                    let n = normal(other, other_uv);
+                    (n.magnitude().is_finite() && n.magnitude() >= 1.0e-12)
+                        .then(|| (tau, other_uv, n.normalize().dot(point - other_point)))
+                })
+            };
+            let Some(next) = next else {
+                continue;
+            };
+            if next.2.is_finite() && next.2.signum() != prev.2.signum() {
+                crate::boolean::witness::event("trace", "edge_root_between_samples"); // @witness(trace.edge_root_between_samples)
+                let hint_uv = [(prev.1[0] + next.1[0]) * 0.5, (prev.1[1] + next.1[1]) * 0.5];
+                if let Some(root) = solve(0.5 * (prev.0 + next.0), hint_uv) {
+                    roots.push(root);
+                }
+            }
+            prev = next;
         }
     }
     // Multi-start Newton at every candidate sample. The signed-gap bracket can

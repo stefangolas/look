@@ -921,18 +921,10 @@ fn sweep_one_row_inner() -> Result<(), String> {
     std::fs::write(&out_path, text).map_err(|error| format!("{out_path}: {error}"))
 }
 
-#[test]
-fn a_blade_with_a_thin_trailing_edge_fuses_with_its_platform() {
-    // A lofted blade whose trailing edge is 0.09 mm thick (under tau_in)
-    // stands in a revolved platform sector. Its intersection with one
-    // platform patch is a single open arc around the edge, from one strip
-    // edge crossing to the other. A march that stays within tau_in of its
-    // boundary start is not a closed loop: the union must build closed, and
-    // obey inclusion-exclusion against the kernel's own intersection.
-    let tree = parse_fixture(
-        &root().join("truck123d/tests/fixtures/blade_platform_thin_edge_union.tree.json"),
-    )
-    .expect("recorded blade/platform union");
+/// A blade/platform union builds closed and obeys inclusion-exclusion
+/// against the kernel's own intersection, on exact volumes.
+fn assert_blade_fuses_with_its_platform(fixture: &str) {
+    let tree = parse_fixture(&root().join(fixture)).expect("recorded blade/platform union");
     let TreeNode::Boolean {
         boolean:
             BooleanNode {
@@ -975,5 +967,27 @@ fn a_blade_with_a_thin_trailing_edge_fuses_with_its_platform() {
     assert!(
         (union - expected).abs() <= 1e-6 * expected,
         "union {union} is not {a} + {b} - {meet} = {expected}"
+    );
+}
+
+#[test]
+fn a_blade_with_a_thin_trailing_edge_fuses_with_its_platform() {
+    // The trailing edge is 0.09 mm thick (under tau_in). Its intersection
+    // with one platform patch is a single open arc around the edge, from one
+    // strip edge crossing to the other: a march that stays within tau_in of
+    // its boundary start is not a closed loop.
+    assert_blade_fuses_with_its_platform(
+        "truck123d/tests/fixtures/blade_platform_thin_edge_union.tree.json",
+    );
+}
+
+#[test]
+fn a_blade_whose_root_wiggles_across_a_platform_seam_fuses() {
+    // The blade/platform curve crosses the seam between two platform
+    // patches twice, about 0.54 mm apart, between two neighbouring samples
+    // of the seam edge. Both crossings are seeds; with only one, the arc
+    // reaching the other dangles and R6 refuses.
+    assert_blade_fuses_with_its_platform(
+        "truck123d/tests/fixtures/blade_platform_seam_wiggle_union.tree.json",
     );
 }
