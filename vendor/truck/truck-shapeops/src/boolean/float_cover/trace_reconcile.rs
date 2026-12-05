@@ -92,6 +92,56 @@ fn covered_by_uv_edges(a: [f64; 2], b: [f64; 2], edges: &[([f64; 2], [f64; 2])])
 
 #[cfg(test)]
 #[test]
+fn the_inward_normal_points_into_every_segment_of_a_non_convex_loop() {
+    // A U-shaped loop: the centroid sits in the notch, outside the face,
+    // so a step toward it points out across the notch's inner sides.
+    let u = [
+        [0.0, 0.0],
+        [3.0, 0.0],
+        [3.0, 3.0],
+        [2.0, 3.0],
+        [2.0, 0.5],
+        [1.0, 0.5],
+        [1.0, 3.0],
+        [0.0, 3.0],
+    ];
+    let inside = |q: [f64; 2], ring: &[[f64; 2]]| {
+        let mut odd = false;
+        for k in 0..ring.len() {
+            let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+            if (a[1] > q[1]) != (b[1] > q[1])
+                && q[0] < a[0] + (q[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            {
+                odd = !odd;
+            }
+        }
+        odd
+    };
+    let mut reversed = u.to_vec();
+    reversed.reverse();
+    for ring in [u.to_vec(), reversed] {
+        let n = ring.len();
+        let centre = ring.iter().fold([0.0, 0.0], |s, p| {
+            [s[0] + p[0] / n as f64, s[1] + p[1] / n as f64]
+        });
+        assert!(!inside(centre, &ring), "the centroid is in the notch");
+        for k in 0..n {
+            let (a, b) = (ring[k], ring[(k + 1) % n]);
+            let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            let inward = left_or_right_normal(
+                loop_uv_ccw(&ring),
+                (b[0] - a[0]) / length,
+                (b[1] - a[1]) / length,
+            );
+            let mid = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+            let probe = [mid[0] + 1.0e-3 * inward[0], mid[1] + 1.0e-3 * inward[1]];
+            assert!(inside(probe, &ring), "segment {k} steps out of the face");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn uv_edge_cover_distinguishes_subdivisions_from_an_interior_chord() {
     let edges = [
         ([0.0, 0.0], [0.4, 0.0]),
@@ -2561,7 +2611,31 @@ pub(super) fn interior_retrace_mean_step_ratio(
 
 /// The authored loop segment of `face` a uv point lies on (within 1e-9 in
 /// uv): its edge `(leaf, lo, hi)`, the segment's two uvs, and the unit uv
-/// direction into the face from it (toward the loop's uv centroid).
+/// direction into the face from it.
+/// Whether a uv loop runs counter-clockwise (positive signed area).
+fn loop_uv_ccw(loop_uv: &[[f64; 2]]) -> bool {
+    let n = loop_uv.len();
+    let twice_area: f64 = (0..n)
+        .map(|k| {
+            let (a, b) = (loop_uv[k], loop_uv[(k + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    twice_area > 0.0
+}
+
+/// The unit normal into a loop's interior from a segment with unit direction
+/// `(dx, dy)`: on the left of a counter-clockwise loop, the right of a
+/// clockwise one. This holds on every segment of a non-convex loop, where a
+/// step toward the loop's centroid can point out of it.
+fn left_or_right_normal(ccw: bool, dx: f64, dy: f64) -> [f64; 2] {
+    if ccw {
+        [-dy, dx]
+    } else {
+        [dy, -dx]
+    }
+}
+
 pub(super) fn border_segment_at(
     leaf: &LeafSolid,
     face: (usize, u32),
@@ -2578,9 +2652,6 @@ pub(super) fn border_segment_at(
     if count < 3 || loop_uv.len() != count {
         return None;
     }
-    let centre = loop_uv.iter().fold([0.0, 0.0], |sum, p| {
-        [sum[0] + p[0] / count as f64, sum[1] + p[1] / count as f64]
-    });
     (0..count).find_map(|index| {
         let next = (index + 1) % count;
         let (a, b) = (loop_uv[index], loop_uv[next]);
@@ -2592,11 +2663,7 @@ pub(super) fn border_segment_at(
         if !(length > 0.0) {
             return None;
         }
-        let mut inward = [-dy / length, dx / length];
-        let mid = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
-        if (centre[0] - mid[0]) * inward[0] + (centre[1] - mid[1]) * inward[1] < 0.0 {
-            inward = [-inward[0], -inward[1]];
-        }
+        let inward = left_or_right_normal(loop_uv_ccw(&loop_uv), dx / length, dy / length);
         let (lo, hi) = (loop_[index], loop_[next]);
         Some(((face.0, lo.min(hi), lo.max(hi)), a, b, inward))
     })
@@ -2626,19 +2693,12 @@ pub(super) fn face_across_edge(
     let loop_uv = authored_loop_uv(leaf, FaceRef::new(edge.0, other))?;
     let count = loop_uv.len();
     let (a, b) = (*loop_uv.get(segment)?, *loop_uv.get((segment + 1) % count)?);
-    let mid = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let length = (dx * dx + dy * dy).sqrt();
     if !(length > 0.0) {
         return None;
     }
-    let centre = loop_uv.iter().fold([0.0, 0.0], |sum, p| {
-        [sum[0] + p[0] / count as f64, sum[1] + p[1] / count as f64]
-    });
-    let mut inward = [-dy / length, dx / length];
-    if (centre[0] - mid[0]) * inward[0] + (centre[1] - mid[1]) * inward[1] < 0.0 {
-        inward = [-inward[0], -inward[1]];
-    }
+    let inward = left_or_right_normal(loop_uv_ccw(&loop_uv), dx / length, dy / length);
     Some((other, a, b, inward))
 }
 
@@ -2773,16 +2833,13 @@ pub(super) fn shared_edge_stations(
         }
         samples.iter().take(3).find_map(|&(_, hint)| accept(hint))
     };
-    let pair_loops: [Option<(Vec<[f64; 2]>, [f64; 2], [f64; 2])>; 2] = [pair.0, pair.1].map(|f| {
+    let pair_loops: [Option<(Vec<[f64; 2]>, [f64; 2])>; 2] = [pair.0, pair.1].map(|f| {
         let leaf = leaves.get(f.0)?;
         let loop_uv = authored_loop_uv(leaf, FaceRef::new(f.0, f.1))?;
         let count = loop_uv.len();
         if count < 3 {
             return None;
         }
-        let centre = loop_uv.iter().fold([0.0, 0.0], |sum, p| {
-            [sum[0] + p[0] / count as f64, sum[1] + p[1] / count as f64]
-        });
         let mid_pt = if f == pair.0 { left[mid] } else { right[mid] };
         let mid_inward = (0..count).find_map(|idx| {
             let (sa, sb) = (loop_uv[idx], loop_uv[(idx + 1) % count]);
@@ -2794,17 +2851,13 @@ pub(super) fn shared_edge_stations(
             if !(len > 0.0) {
                 return None;
             }
-            let mut inward = [-dy / len, dx / len];
-            let m = [0.5 * (sa[0] + sb[0]), 0.5 * (sa[1] + sb[1])];
-            if (centre[0] - m[0]) * inward[0] + (centre[1] - m[1]) * inward[1] < 0.0 {
-                inward = [-inward[0], -inward[1]];
-            }
+            let inward = left_or_right_normal(loop_uv_ccw(&loop_uv), dx / len, dy / len);
             Some(inward)
         })?;
-        Some((loop_uv, centre, mid_inward))
+        Some((loop_uv, mid_inward))
     });
     let cached_inward = |side: usize, uv: [f64; 2]| -> Option<[f64; 2]> {
-        let (loop_uv, centre, fallback) = pair_loops[side].as_ref()?;
+        let (loop_uv, fallback) = pair_loops[side].as_ref()?;
         let count = loop_uv.len();
         (0..count)
             .find_map(|idx| {
@@ -2817,11 +2870,7 @@ pub(super) fn shared_edge_stations(
                 if !(len > 0.0) {
                     return None;
                 }
-                let mut inward = [-dy / len, dx / len];
-                let m = [0.5 * (sa[0] + sb[0]), 0.5 * (sa[1] + sb[1])];
-                if (centre[0] - m[0]) * inward[0] + (centre[1] - m[1]) * inward[1] < 0.0 {
-                    inward = [-inward[0], -inward[1]];
-                }
+                let inward = left_or_right_normal(loop_uv_ccw(&loop_uv), dx / len, dy / len);
                 Some(inward)
             })
             .or(Some(*fallback))
@@ -3404,9 +3453,6 @@ pub(super) fn trace_face_arcs(
             if count < 3 || loop_uv.len() != count {
                 return None;
             }
-            let centre = loop_uv.iter().fold([0.0, 0.0], |sum, uv| {
-                [sum[0] + uv[0] / count as f64, sum[1] + uv[1] / count as f64]
-            });
             (0..count).find_map(|index| {
                 let next = (index + 1) % count;
                 let (a, b) = (*loop_uv.get(index)?, *loop_uv.get(next)?);
@@ -3431,11 +3477,7 @@ pub(super) fn trace_face_arcs(
                 if !(length > 0.0) {
                     return None;
                 }
-                let mut inward = [-dy / length, dx / length];
-                let mid = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
-                if (centre[0] - mid[0]) * inward[0] + (centre[1] - mid[1]) * inward[1] < 0.0 {
-                    inward = [-inward[0], -inward[1]];
-                }
+                let inward = left_or_right_normal(loop_uv_ccw(&loop_uv), dx / length, dy / length);
                 let (lo, hi) = (loop_[index], loop_[next]);
                 Some(((face.0, lo.min(hi), lo.max(hi)), inward))
             })
@@ -5486,11 +5528,10 @@ pub(super) fn trace_face_arcs(
             if !(length2 > 0.0) {
                 continue;
             }
-            // The point on the edge's uv segment nearest the projection, and
-            // a step one millionth toward the loop's uv centroid. When the
-            // projection fails (a degenerate chart near a collinear corner:
-            // airbox cap face 0:421), the point's position along the edge
-            // between its two authored vertices stands in for it.
+            // The point on the edge's uv segment nearest the projection. When
+            // the projection fails (a degenerate chart near a collinear
+            // corner), the point's position along the edge between its two
+            // authored vertices stands in for it.
             let t = match surface.search_nearest_parameter(
                 Point3::new(model[0], model[1], model[2]),
                 None,
@@ -5769,8 +5810,7 @@ pub(super) fn trace_face_arcs(
             });
             // `None`: E is not a side of the face's unit square (a cap
             // triangle's diagonal, a planar polygon net edge); the spike is
-            // placed on E's own uv segment and stepped toward the loop's uv
-            // centroid, as the border points are.
+            // placed on E's own uv segment, as the border points are.
             if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
                 if let Ok(face_surface) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
                     slot.insert(face_surface.surface);

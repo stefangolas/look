@@ -5869,26 +5869,24 @@ mod tests {
             |[a, b, c, d]: [f64; 4]| [d, d + c / 3.0, d + 2.0 * c / 3.0 + b / 3.0, a + b + c + d];
         // (t - 0.3)^2 (t - r) = t^3 - (0.6 + r) t^2 + (0.09 + 0.6 r) t - 0.09 r
         let touching = |r: f64| bernstein([1.0, -(0.6 + r), 0.09 + 0.6 * r, -0.09 * r]);
-        assert!(super::cubic_crosses_beyond_double_root(
+        assert!(cubic_crosses_beyond_double_root(
             touching(0.8),
             0.3,
             1.0e-12
         ));
-        assert!(!super::cubic_crosses_beyond_double_root(
+        assert!(!cubic_crosses_beyond_double_root(
             touching(1.5),
             0.3,
             1.0e-12
         ));
-        assert!(!super::cubic_crosses_beyond_double_root(
+        assert!(!cubic_crosses_beyond_double_root(
             touching(-0.4),
             0.3,
             1.0e-12
         ));
         // A degree-elevated quadratic (t - 0.3)^2: no third root.
         let quadratic = bernstein([0.0, 1.0, -0.6, 0.09]);
-        assert!(!super::cubic_crosses_beyond_double_root(
-            quadratic, 0.3, 1.0e-12
-        ));
+        assert!(!cubic_crosses_beyond_double_root(quadratic, 0.3, 1.0e-12));
     }
 
     #[test]

@@ -26,22 +26,45 @@ pub(super) fn separate(
     vertices: &[[f64; 3]],
     loops: &[&[usize]],
 ) -> Option<(Vec<[f64; 3]>, Vec<Vec<usize>>)> {
-    if loops.is_empty()
-        || loops
-            .iter()
-            .any(|face| face.len() < 3 || face.iter().any(|&v| v >= vertices.len()))
+    let faces: Vec<Vec<&[usize]>> = loops.iter().map(|ring| vec![*ring]).collect();
+    let (points, separated) = separate_faces(vertices, &faces)?;
+    Some((
+        points,
+        separated
+            .into_iter()
+            .map(|mut rings| rings.swap_remove(0))
+            .collect(),
+    ))
+}
+
+/// [`separate`] over faces of several rings each, the outer ring first, then
+/// its holes. A hole's edges are its face's edges and its vertices its
+/// face's vertices; every ring of a face moves to the face's shell.
+pub(super) fn separate_faces(
+    vertices: &[[f64; 3]],
+    faces: &[Vec<&[usize]>],
+) -> Option<(Vec<[f64; 3]>, Vec<Vec<Vec<usize>>>)> {
+    if faces.is_empty()
+        || faces.iter().any(|rings| {
+            rings.is_empty()
+                || rings
+                    .iter()
+                    .any(|ring| ring.len() < 3 || ring.iter().any(|&v| v >= vertices.len()))
+        })
     {
         return None;
     }
     let mut uses: BTreeMap<Edge, Uses> = BTreeMap::new();
-    for (face, points) in loops.iter().enumerate() {
-        for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
-            if a == b {
-                return None;
+    for (face, rings) in faces.iter().enumerate() {
+        for points in rings {
+            for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
+                if a == b {
+                    return None;
+                }
+                uses.entry((a.min(b), a.max(b)))
+                    .or_default()
+                    .push((face, a < b));
             }
-            uses.entry((a.min(b), a.max(b)))
-                .or_default()
-                .push((face, a < b));
         }
     }
     // A boundary or orientation defect cannot be repaired by separating
@@ -53,7 +76,7 @@ pub(super) fn separate(
     {
         return None;
     }
-    let mut parent: Vec<_> = (0..loops.len()).collect();
+    let mut parent: Vec<_> = (0..faces.len()).collect();
     for list in uses.values().filter(|list| list.len() == 2) {
         if list[0].0 == list[1].0 {
             return None;
@@ -61,13 +84,13 @@ pub(super) fn separate(
         let (a, b) = (root(&mut parent, list[0].0), root(&mut parent, list[1].0));
         parent[a.max(b)] = a.min(b);
     }
-    let owners: Vec<_> = (0..loops.len()).map(|i| root(&mut parent, i)).collect();
+    let owners: Vec<_> = (0..faces.len()).map(|i| root(&mut parent, i)).collect();
     let mut component_vertices: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for (face, points) in loops.iter().enumerate() {
+    for (face, rings) in faces.iter().enumerate() {
         component_vertices
             .entry(owners[face])
             .or_default()
-            .extend(points.iter().copied());
+            .extend(rings.iter().flat_map(|ring| ring.iter().copied()));
     }
     if component_vertices.len() < 2 {
         return None;
@@ -94,7 +117,9 @@ pub(super) fn separate(
                     let candidates = pieces[&a]
                         .iter()
                         .chain(&pieces[&b])
-                        .flat_map(|(face, _)| loops[*face].iter().copied())
+                        .flat_map(|(face, _)| {
+                            faces[*face].iter().flat_map(|ring| ring.iter().copied())
+                        })
                         .filter(|v| *v != edge.0 && *v != edge.1)
                         .collect();
                     (edge, candidates)
@@ -115,21 +140,25 @@ pub(super) fn separate(
     }
     let mut indices: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     let mut points = Vec::new();
-    let mut faces = Vec::with_capacity(loops.len());
-    for (face, old) in loops.iter().enumerate() {
-        let mut new = Vec::with_capacity(old.len());
-        for &vertex in *old {
-            let index = *indices.entry((owners[face], vertex)).or_insert_with(|| {
-                let index = points.len();
-                points.push(vertices[vertex]);
-                index
-            });
-            new.push(index);
+    let mut out = Vec::with_capacity(faces.len());
+    for (face, rings) in faces.iter().enumerate() {
+        let mut new_rings = Vec::with_capacity(rings.len());
+        for old in rings {
+            let mut new = Vec::with_capacity(old.len());
+            for &vertex in *old {
+                let index = *indices.entry((owners[face], vertex)).or_insert_with(|| {
+                    let index = points.len();
+                    points.push(vertices[vertex]);
+                    index
+                });
+                new.push(index);
+            }
+            new_rings.push(new);
         }
-        faces.push(new);
+        out.push(new_rings);
     }
     super::witness::event_by("r6", "line_contact_shells_separated", pairs.len() as u64); // @witness(r6.line_contact_shells_separated)
-    Some((points, faces))
+    Some((points, out))
 }
 
 fn sign(vertices: &[[f64; 3]], edge: Edge, corner: usize, point: usize) -> Option<CertifiedSign> {

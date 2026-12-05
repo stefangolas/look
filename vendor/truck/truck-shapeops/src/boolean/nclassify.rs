@@ -1630,9 +1630,19 @@ fn fragment_components_pruned(
 fn seed_candidates(leaf: &LeafSolid, geometry: &FragmentGeometry, split: bool) -> Vec<Point> {
     let mut candidates = Vec::new();
     if split {
-        if let Some(seed) = geometry.seed() {
+        // A cell's seed is chosen from its outer cycle before its holes are
+        // known, so it can lie in one of them, off the fragment.
+        let in_own_hole = |seed: Point| {
+            geometry
+                .loops()
+                .iter()
+                .skip(1)
+                .any(|hole| point_in_loop(seed, geometry.vertices(), hole))
+        };
+        if let Some(seed) = geometry.seed().filter(|seed| !in_own_hole(*seed)) {
             candidates.push(seed);
-        } else if let Some(seed) = interior_seed(leaf, geometry) {
+        } else if let Some(seed) = interior_seed(leaf, geometry).filter(|seed| !in_own_hole(*seed))
+        {
             candidates.push(seed);
         }
         candidates.extend(
@@ -2679,6 +2689,34 @@ mod tests {
     use truck_epistemics::realize::{CauseInfo, RefusalKind};
 
     use super::trace1_tests::box_boundary;
+
+    #[test]
+    fn a_cell_seed_in_its_own_hole_is_not_used() {
+        let leaf = LeafSolid::from_boundary(40, box_boundary([0.0, 0.0, -1.0], [10.0, 10.0, 0.0]));
+        let vertices = vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [4.0, 4.0, 0.0],
+            [4.0, 6.0, 0.0],
+            [6.0, 6.0, 0.0],
+            [6.0, 4.0, 0.0],
+        ];
+        let geometry = FragmentGeometry::from_parts(
+            FaceRef::new(0, 0),
+            0,
+            vertices,
+            vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7]],
+            (1..=8).collect(),
+        )
+        .expect("a cell with a hole")
+        .with_seed(Some([5.0, 5.0, 0.0]));
+        let candidates = super::seed_candidates(&leaf, &geometry, true);
+        let in_hole = |p: &[f64; 3]| (4.0..=6.0).contains(&p[0]) && (4.0..=6.0).contains(&p[1]);
+        assert!(!candidates.is_empty());
+        assert!(!candidates.iter().any(in_hole), "{candidates:?}");
+    }
 
     fn cell_sources(groups: &[(CellSegmentSource, usize)]) -> Vec<CellSegmentSource> {
         let mut sources = Vec::new();

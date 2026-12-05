@@ -54,6 +54,7 @@ static REALIZE_CACHE: std::sync::Mutex<std::collections::VecDeque<(String, Cache
 /// Refusals are cached too. `LOOK_NO_REALIZE_CACHE=1` turns the cache off.
 pub fn realize_tree_cached(key: &str, tree: &crate::bd_bridge::TreeNode) -> CachedRealization {
     let enabled = std::env::var_os("LOOK_NO_REALIZE_CACHE").is_none();
+    let key = &format!("{key}#ctx={:016x}", super::decision_context());
     if enabled {
         if let Ok(cache) = REALIZE_CACHE.lock() {
             if let Some((_, hit)) = cache.iter().find(|(k, _)| k == key) {
@@ -88,9 +89,10 @@ pub fn realize_facts_cached(
     tree: &crate::bd_bridge::TreeNode,
 ) -> Result<RealizedFacts, truck_epistemics::realize::Refusal> {
     let enabled = std::env::var_os("LOOK_NO_REALIZE_CACHE").is_none();
+    let context_key = format!("{key}#ctx={:016x}", super::decision_context());
     if enabled {
         if let Ok(mut cache) = FACTS_CACHE.lock() {
-            if let Some(i) = cache.iter().position(|(k, _)| k == key) {
+            if let Some(i) = cache.iter().position(|(k, _)| *k == context_key) {
                 let entry = cache.remove(i).expect("position is in range");
                 let hit = entry.1.clone();
                 cache.push_back(entry);
@@ -105,7 +107,7 @@ pub fn realize_facts_cached(
             if cache.len() >= FACTS_CACHE_CAPACITY {
                 cache.pop_front();
             }
-            cache.push_back((key.to_string(), facts.clone()));
+            cache.push_back((context_key, facts.clone()));
         }
     }
     Ok(facts)

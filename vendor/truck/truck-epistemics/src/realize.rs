@@ -172,8 +172,9 @@ pub enum RefusalKind {
     /// §6.3 kind 5 — **Inconclusive**, raised by R4 (property P2): no certified
     /// seed point exists for a connected component of the classification graph.
     SeedUncertified,
-    /// §6.3 kind 6 — **Disproven**, raised by R6 (property P1): the assembled
-    /// result's boundary fails the closed-manifold check. A witness is attached.
+    /// §6.3 kind 6 — **Inconclusive**, raised by R6 (property P1): the kernel's
+    /// fragments do not assemble into a closed, manifold, oriented boundary.
+    /// That is a failure of the construction, not a proof about the result.
     AssemblyNonManifold,
 }
 

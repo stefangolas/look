@@ -588,6 +588,17 @@ pub(super) fn unify_coincident_shared_points(
 /// ends into the kept polyline (host uv, edge uv, model, id), ordered by its
 /// parameter along E.
 #[allow(clippy::type_complexity)]
+/// The fixed parameter of domain side `side` (0: u low, 1: u high, 2: v
+/// low, 3: v high), on the surface's own domain rather than the unit square.
+pub(super) fn side_parameter(domain: UvDomain, side: usize) -> f64 {
+    match side {
+        0 => domain.u[0],
+        1 => domain.u[1],
+        2 => domain.v[0],
+        _ => domain.v[1],
+    }
+}
+
 pub(super) fn insert_named_on_edge(
     host: &SharedSurface,
     edge: &SharedSurface,
@@ -602,10 +613,7 @@ pub(super) fn insert_named_on_edge(
         return;
     }
     let along = if side < 2 { 1 } else { 0 };
-    let fixed = match side {
-        0 | 2 => 0.0,
-        _ => 1.0,
-    };
+    let fixed = side_parameter(edge.domain(), side);
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for m in models.iter() {
@@ -821,14 +829,10 @@ pub(super) fn exact_curved_chord(
     let mut edge_uv = vec![edge_points[0]];
     let mut models = vec![a];
     let mut kept = vec![ids[0]];
+    let side_value = side_parameter(edge.domain(), side);
     for i in 1..n - 1 {
         let mut uv = edge_points[i];
-        match side {
-            0 => uv[0] = 0.0,
-            1 => uv[0] = 1.0,
-            2 => uv[1] = 0.0,
-            _ => uv[1] = 1.0,
-        }
+        uv[usize::from(side >= 2)] = side_value;
         let p = edge.subs(uv[0], uv[1]);
         let model = [p.x, p.y, p.z];
         let last = models[models.len() - 1];
@@ -1764,7 +1768,27 @@ pub(super) fn insert_arc_t_junctions_with(
                             continue;
                         }
                         let t = ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / length2;
-                        if !(t > 1.0e-6 && t < 1.0 - 1.0e-6) {
+                        // An end at a segment vertex is that vertex: within
+                        // the weld gap of it in model space, the weld names
+                        // them one point; past the gap it is a T-junction,
+                        // however long the segment.
+                        let model_length = {
+                            let (ca, cb) =
+                                (hit.canonical.get(segment), hit.canonical.get(segment + 1));
+                            match (ca, cb) {
+                                (Some(ca), Some(cb)) => ((cb[0] - ca[0]).powi(2)
+                                    + (cb[1] - ca[1]).powi(2)
+                                    + (cb[2] - ca[2]).powi(2))
+                                .sqrt(),
+                                _ => 0.0,
+                            }
+                        };
+                        let end_margin = if model_length > 0.0 {
+                            (ARC_POINT_WELD_GAP / model_length).min(1.0e-6)
+                        } else {
+                            1.0e-6
+                        };
+                        if !(t > end_margin && t < 1.0 - end_margin) {
                             continue;
                         }
                         let gx = uv[0] - a[0] - t * dx;
@@ -2292,6 +2316,13 @@ pub(super) fn coplanar_imprint(
             let (Some(h), Some(g)) = (polygon(host), polygon(guest)) else {
                 continue;
             };
+            // The clip below keeps one interval inside H's outer polygon; a
+            // hole in H would leave a chord across it, where H has no face.
+            // Such a host is left to the marched trace, as a non-convex one is.
+            if leaves[host.0].boundary().faces()[host.1 as usize].has_holes() {
+                super::witness::event("cover", "imprint_holed_host_left_to_trace"); // @witness(cover.imprint_holed_host_left_to_trace)
+                continue;
+            }
             if h.len() < 3 || g.len() < 2 {
                 continue;
             }
@@ -3114,8 +3145,11 @@ pub(super) fn identity_table_audit(
     }
 }
 
+/// Arc points closer than this in model space are one point.
+pub(super) const ARC_POINT_WELD_GAP: f64 = 1.0e-6;
+
 pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
-    const GAP: f64 = 1.0e-6;
+    const GAP: f64 = ARC_POINT_WELD_GAP;
     // Spike tips (arc ordinals 0x00d0_0000 and up) only split a border and
     // are dropped as slits; two tips a fraction of GAP from one border point
     // on two faces are different points and never weld.
@@ -3226,26 +3260,52 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
         }
     }
     pairs.sort_unstable();
-    let mut target: rustc_hash::FxHashMap<u64, (u64, [f64; 3])> = rustc_hash::FxHashMap::default();
+    // Coincidence is an equivalence: every point of one connected cluster
+    // takes the cluster's least id and that id's model point, whatever order
+    // the pairs arrive in.
+    let mut parent: Vec<usize> = (0..points.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let mut first_of: rustc_hash::FxHashMap<u64, usize> = rustc_hash::FxHashMap::default();
+    for (index, (id, _)) in points.iter().enumerate() {
+        let first = *first_of.entry(*id).or_insert(index);
+        let (a, b) = (root(&mut parent, first), root(&mut parent, index));
+        if a != b {
+            parent[b] = a;
+        }
+    }
     for (index, other_index) in pairs {
         let ((id, model), (other, other_model)) = (&points[index], &points[other_index]);
-        {
-            if other == id {
-                continue;
-            }
-            let gap = ((model[0] - other_model[0]).powi(2)
-                + (model[1] - other_model[1]).powi(2)
-                + (model[2] - other_model[2]).powi(2))
-            .sqrt();
-            if gap <= GAP {
-                let (keep, keep_model, drop) = if id < other {
-                    (*id, *model, *other)
+        if other == id {
+            continue;
+        }
+        let gap = ((model[0] - other_model[0]).powi(2)
+            + (model[1] - other_model[1]).powi(2)
+            + (model[2] - other_model[2]).powi(2))
+        .sqrt();
+        if gap <= GAP {
+            let (a, b) = (root(&mut parent, index), root(&mut parent, other_index));
+            if a != b {
+                let (keep, drop) = if points[a].0 <= points[b].0 {
+                    (a, b)
                 } else {
-                    (*other, *other_model, *id)
+                    (b, a)
                 };
-                let resolved = target.get(&keep).copied().unwrap_or((keep, keep_model)); // @allow(R2-semantic-default): an unmapped keeper maps to itself
-                target.entry(drop).or_insert(resolved);
+                parent[drop] = keep;
             }
+        }
+    }
+    let mut target: rustc_hash::FxHashMap<u64, (u64, [f64; 3])> = rustc_hash::FxHashMap::default();
+    for index in 0..points.len() {
+        let keep = root(&mut parent, index);
+        let (id, keep_point) = (points[index].0, points[keep]);
+        if keep_point.0 != id {
+            target.insert(id, keep_point);
         }
     }
     if target.is_empty() {

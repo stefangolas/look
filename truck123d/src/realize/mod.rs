@@ -1523,7 +1523,41 @@ fn node_of_tree() -> NodeId {
     NodeId::new([0u8; 32])
 }
 
-type Memo = Mutex<HashMap<NodeId, Result<Realized, Refusal>>>;
+/// What decides a realization besides the tree: the construction policy in
+/// force and every `LOOK_*` switch that does more than observe. Caches of
+/// realizations key on it, so a changed tolerance or switch is a miss.
+pub(crate) fn decision_context() -> u64 {
+    let observe = |name: &str| {
+        name.contains("DIAG")
+            || name.contains("TIMING")
+            || name == "LOOK_MEMBER_THREADS"
+            || name == "LOOK_NO_REALIZE_CACHE"
+    };
+    let mut switches: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
+        .filter(|(k, _)| k.starts_with("LOOK_") && !observe(k))
+        .collect();
+    switches.sort();
+    let policy = serde_json::to_string(&truck_epistemics::Policy::default_construction())
+        .unwrap_or_default();
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    let mut eat = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    eat(policy.as_bytes());
+    for (k, v) in &switches {
+        eat(k.as_bytes());
+        eat(v.as_bytes());
+    }
+    h
+}
+
+type Memo = Mutex<HashMap<(NodeId, u64), Result<Realized, Refusal>>>;
 
 fn memo() -> &'static Memo {
     static MEMO: OnceLock<Memo> = OnceLock::new();
@@ -1531,12 +1565,14 @@ fn memo() -> &'static Memo {
 }
 
 fn memo_get(node: &NodeId) -> Option<Result<Realized, Refusal>> {
-    memo().lock().ok().and_then(|m| m.get(node).cloned())
+    let key = (*node, decision_context());
+    memo().lock().ok().and_then(|m| m.get(&key).cloned())
 }
 
 fn memo_put(node: NodeId, outcome: Result<Realized, Refusal>) {
+    let key = (node, decision_context());
     if let Ok(mut m) = memo().lock() {
-        m.insert(node, outcome);
+        m.insert(key, outcome);
     }
 }
 
@@ -1738,6 +1774,23 @@ mod tests {
         assert!((peeled.volume - direct.volume).abs() <= 1.0e-9 * direct.volume.abs().max(1.0));
         // A = [-1, 0.5] x [-1, 1]^2, B = [-2.5, -0.5] x [-1, 1]^2: A - B is a 1x2x2 slab.
         assert!((direct.volume - 4.0).abs() < 1.0e-9, "{}", direct.volume);
+    }
+
+    #[test]
+    fn the_decision_context_moves_with_the_policy_and_the_switches() {
+        let base = decision_context();
+        let tight = truck_epistemics::Policy::with_budget(0.003).expect("a valid budget");
+        let under_policy = truck_epistemics::with_construction_policy(tight, decision_context);
+        assert_ne!(base, under_policy);
+        // An observation-only switch does not move it.
+        // SAFETY: test-only variables no other code reads.
+        unsafe { std::env::set_var("LOOK_DIAG_CONTEXT_PROBE", "1") };
+        assert_eq!(decision_context(), base);
+        unsafe { std::env::set_var("LOOK_CONTEXT_PROBE_SWITCH", "1") };
+        let switched = decision_context();
+        unsafe { std::env::remove_var("LOOK_CONTEXT_PROBE_SWITCH") };
+        unsafe { std::env::remove_var("LOOK_DIAG_CONTEXT_PROBE") };
+        assert_ne!(switched, base);
     }
 
     #[test]

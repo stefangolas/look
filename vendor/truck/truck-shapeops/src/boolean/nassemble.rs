@@ -834,19 +834,23 @@ fn nary_assemble_inner(
     };
     let boundary = match LeafBoundary::from_face_inputs(vertices.clone(), make_face_inputs(&faces))
         .or_else(|| {
-            if faces.iter().any(|(_, holes)| !holes.is_empty()) {
-                return None;
-            }
-            let loops: Vec<_> = faces.iter().map(|(outer, _)| outer.as_slice()).collect();
-            let (points, separated) = super::shell_contact::separate(&vertices, &loops)?;
-            let separated = separated
-                .into_iter()
-                .map(|face| {
-                    let carriers = assembled_carriers(face.len());
-                    (face, carriers)
+            let rings: Vec<Vec<&[usize]>> = faces
+                .iter()
+                .map(|(outer, holes)| {
+                    std::iter::once(outer.as_slice())
+                        .chain(holes.iter().map(Vec::as_slice))
+                        .collect()
                 })
                 .collect();
-            LeafBoundary::from_parts(points, separated)
+            let (points, separated) = super::shell_contact::separate_faces(&vertices, &rings)?;
+            let separated: Vec<(Vec<usize>, Vec<Vec<usize>>)> = separated
+                .into_iter()
+                .map(|mut face_rings| {
+                    let outer = face_rings.remove(0);
+                    (outer, face_rings)
+                })
+                .collect();
+            LeafBoundary::from_face_inputs(points, make_face_inputs(&separated))
         }) {
         Some(boundary) => boundary,
         None => {
@@ -1553,9 +1557,11 @@ const SHARED_CELL: f64 = 2.0e-9;
 /// The grid cell of the authored-to-shared weld: twice its 1e-6 mm band.
 const AUTHORED_CELL: f64 = 2.0e-6;
 
+/// R6 sees only the kernel's own fragments failing to assemble, never a
+/// proof that the result solid cannot exist, so the refusal is inconclusive.
 fn assembly_error(detail: impl Into<String>) -> Cause {
     Cause::Local {
-        backing: Backing::Disproven,
+        backing: Backing::Inconclusive,
         kind: RefusalKind::AssemblyNonManifold,
         leaves: Vec::new(),
         evidence: Evidence {
@@ -3081,6 +3087,87 @@ mod tests {
             cause.kind(),
             truck_epistemics::realize::RefusalKind::AssemblyNonManifold
         );
+        assert_eq!(
+            cause.backing(),
+            truck_epistemics::realize::Backing::Inconclusive
+        );
+    }
+
+    #[test]
+    fn a_holed_shell_touching_another_along_an_edge_separates() {
+        // The tunnelled cube [0,10]^3 and the box [10,20]x[10,20]x[0,10]
+        // share the vertical edge x = y = 10: four uses of one edge, two
+        // shells, and two faces of the first carry holes.
+        let mut coords: Vec<[f64; 3]> = vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+            [10.0, 0.0, 10.0],
+            [10.0, 10.0, 10.0],
+            [0.0, 10.0, 10.0],
+            [3.0, 3.0, 0.0],
+            [7.0, 3.0, 0.0],
+            [7.0, 7.0, 0.0],
+            [3.0, 7.0, 0.0],
+            [3.0, 3.0, 10.0],
+            [7.0, 3.0, 10.0],
+            [7.0, 7.0, 10.0],
+            [3.0, 7.0, 10.0],
+        ];
+        coords.extend([
+            [20.0, 10.0, 0.0],
+            [20.0, 20.0, 0.0],
+            [10.0, 20.0, 0.0],
+            [20.0, 10.0, 10.0],
+            [20.0, 20.0, 10.0],
+            [10.0, 20.0, 10.0],
+        ]);
+        let ids: Vec<u64> = (0..coords.len())
+            .map(|v| super::SHARED_ID_BASE + v as u64)
+            .collect();
+        let make_frag = |leaf: usize, face: u32, loops: Vec<Vec<usize>>| {
+            let geom = FragmentGeometry::from_parts(
+                FaceRef::new(leaf, face),
+                0,
+                coords.clone(),
+                loops,
+                ids.clone(),
+            )
+            .expect("valid fragment geometry");
+            Fragment::certified(Signature::from_bits(&[true]), geom)
+        };
+        let frags = vec![
+            make_frag(0, 0, vec![vec![0, 3, 2, 1], vec![8, 9, 10, 11]]),
+            make_frag(0, 1, vec![vec![4, 5, 6, 7], vec![12, 15, 14, 13]]),
+            make_frag(0, 2, vec![vec![0, 1, 5, 4]]),
+            make_frag(0, 3, vec![vec![1, 2, 6, 5]]),
+            make_frag(0, 4, vec![vec![2, 3, 7, 6]]),
+            make_frag(0, 5, vec![vec![3, 0, 4, 7]]),
+            make_frag(0, 6, vec![vec![8, 12, 13, 9]]),
+            make_frag(0, 7, vec![vec![9, 13, 14, 10]]),
+            make_frag(0, 8, vec![vec![10, 14, 15, 11]]),
+            make_frag(0, 9, vec![vec![11, 15, 12, 8]]),
+            make_frag(1, 0, vec![vec![2, 18, 17, 16]]),
+            make_frag(1, 1, vec![vec![6, 19, 20, 21]]),
+            make_frag(1, 2, vec![vec![2, 16, 19, 6]]),
+            make_frag(1, 3, vec![vec![16, 17, 20, 19]]),
+            make_frag(1, 4, vec![vec![17, 18, 21, 20]]),
+            make_frag(1, 5, vec![vec![18, 2, 6, 21]]),
+        ];
+        let fragments = Fragments::new(frags);
+        let kept = [FragmentDecision::Keep { flip: false }; 16];
+        let realized = nary_assemble(&fragments, &selected(&kept))
+            .expect("the edge contact separates into two shells");
+        let boundary = realized.assembled().expect("assembled boundary");
+        assert_eq!(boundary.faces().len(), 16);
+        assert_eq!(
+            boundary.vertices().len(),
+            24,
+            "the shared edge's two vertices are copied"
+        );
+        assert_eq!(boundary.faces()[0].holes().len(), 1);
     }
 
     #[test]

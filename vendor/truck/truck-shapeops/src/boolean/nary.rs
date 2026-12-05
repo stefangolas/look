@@ -4482,6 +4482,15 @@ impl Realized {
         self
     }
 
+    /// The deferred per-face source hints the result table is built from,
+    /// when the table was attached lazily and not yet replaced.
+    pub fn source_hints(&self) -> Option<&[super::result_table::SourceFaceHint]> {
+        match self.result_table.as_ref()? {
+            ResultTableSlot::Lazy { hints, .. } => Some(hints.as_slice()),
+            ResultTableSlot::Ready(_) => None,
+        }
+    }
+
     /// The persistent result-level identity table, when attached (materialized
     /// on first access when attached lazily by R6).
     pub fn result_table(&self) -> Option<&super::result_table::ResultTable> {

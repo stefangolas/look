@@ -2702,3 +2702,46 @@ fn drop_duplicate_arcs_keeps_same_id_border_splits_at_distinct_uvs() {
     assert_eq!(kept[0].points[0], [0.9908, 0.9908]);
     assert_eq!(kept[1].points[0], [1.0, 0.9816]);
 }
+
+#[test]
+fn a_chain_of_coincident_arc_points_welds_to_one_name() {
+    // A ~ C and C ~ B within the weld gap, A and B farther apart: all three
+    // are one point and take the least id.
+    let base = crate::boolean::nassemble::SHARED_ARC_BASE;
+    let (a, b, c) = (base + 1, base + 2, base + 3);
+    let arc = |y: f64, x: f64, ids: [u64; 3], origin: usize| {
+        run_arc(vec![[0.0, y], [x, 0.0], [10.0, y]], ids.to_vec(), origin)
+    };
+    let mut out = BTreeMap::new();
+    out.insert(
+        (0usize, 1u32),
+        vec![
+            arc(1.0, 5.0, [1, a, 2], 0),
+            arc(2.0, 5.0 + 0.9e-6, [3, c, 4], 1),
+            arc(3.0, 5.0 + 1.8e-6, [5, b, 6], 2),
+        ],
+    );
+    weld_coincident_arc_points(&mut out);
+    let middles: Vec<u64> = out[&(0, 1)].iter().map(|arc| arc.ids[1]).collect();
+    assert_eq!(middles, vec![a, a, a]);
+}
+
+#[test]
+fn an_arc_end_past_the_weld_gap_from_a_vertex_splits_a_long_segment() {
+    // The end lies 5e-6 along a 100-long segment: farther from the vertex
+    // than the weld gap, so it is a T-junction, not the vertex.
+    let hit = run_arc(
+        vec![[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]],
+        vec![1, 2, 3],
+        0,
+    );
+    let other = run_arc(vec![[5.0e-6, 0.0], [5.0e-6, 10.0]], vec![4, 5], 1);
+    let mut out = BTreeMap::new();
+    out.insert((0usize, 1u32), vec![hit, other]);
+    insert_arc_t_junctions(&mut out);
+    let hit = out[&(0, 1)]
+        .iter()
+        .find(|arc| arc.ids.contains(&1))
+        .expect("the hit arc");
+    assert_eq!(hit.ids, vec![1, 4, 2, 3], "{:?}", hit.ids);
+}

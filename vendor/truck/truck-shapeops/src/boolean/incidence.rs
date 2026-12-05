@@ -315,8 +315,11 @@ impl EdgeCurve {
     }
 
     /// The box every point within the band of this curve lies in: exact ends
-    /// for a straight edge, else nine samples padded by 1% of the chord plus
-    /// the band (the edge lists' discovery box, `CurveGrid`).
+    /// for a straight edge, else nine samples padded by the largest step
+    /// between consecutive samples, 1% of the chord and the band (the edge
+    /// lists' discovery box, `CurveGrid`). Between two samples a curve turning
+    /// less than half a turn stays within one step of them, so the box holds
+    /// arcs past half a turn, whose chord says nothing of their extent.
     pub(super) fn bounds(&self) -> ([f64; 3], [f64; 3]) {
         let pad = 0.01 * dist(self.lo_point, self.hi_point) + self.band();
         if self.straight {
@@ -333,18 +336,8 @@ impl EdgeCurve {
                 ],
             );
         }
-        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for k in 0..=8 {
-            let p = self.eval(k as f64 / 8.0);
-            for i in 0..3 {
-                lo[i] = lo[i].min(p[i]);
-                hi[i] = hi[i].max(p[i]);
-            }
-        }
-        (
-            [lo[0] - pad, lo[1] - pad, lo[2] - pad],
-            [hi[0] + pad, hi[1] + pad, hi[2] + pad],
-        )
+        let samples: Vec<[f64; 3]> = (0..=8).map(|k| self.eval(k as f64 / 8.0)).collect();
+        sample_box(&samples, pad)
     }
 
     /// A certified box of the whole edge (the Bernstein enclosure of its
@@ -2096,6 +2089,27 @@ fn band_match(
         .map(|&i| merged[i])
         .find(|q| merges(dist(q.point, point.point)))
         .or_else(|| candidates.first().map(|&i| merged[i]))
+}
+
+/// The box of a curve's ordered samples, padded by `pad` plus the largest
+/// step between consecutive samples.
+fn sample_box(samples: &[[f64; 3]], pad: f64) -> ([f64; 3], [f64; 3]) {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in samples {
+        for i in 0..3 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    let step = samples
+        .windows(2)
+        .map(|pair| dist(pair[0], pair[1]))
+        .fold(0.0_f64, f64::max);
+    let pad = pad + step;
+    (
+        [lo[0] - pad, lo[1] - pad, lo[2] - pad],
+        [hi[0] + pad, hi[1] + pad, hi[2] + pad],
+    )
 }
 
 /// A spatial index of every built edge curve: cells of 1/64 of the model
@@ -6450,6 +6464,26 @@ mod tests {
         // Nothing exact: the first candidate is reported.
         let near = band_match(&merged, &candidates, at(0.2, 9, 0.07), &exact);
         assert_eq!(near.map(|q| q.id), Some(1));
+    }
+
+    #[test]
+    fn the_sample_box_of_an_arc_past_half_a_turn_holds_the_whole_arc() {
+        // A 340 degree arc of radius 10: its chord is short, nine samples
+        // miss its bulge between them by up to 0.7.
+        let arc = |t: f64| {
+            let angle = t * 340.0_f64.to_radians();
+            [10.0 * angle.cos(), 10.0 * angle.sin(), 0.0]
+        };
+        let samples: Vec<[f64; 3]> = (0..=8).map(|k| arc(k as f64 / 8.0)).collect();
+        let chord = dist(arc(0.0), arc(1.0));
+        let (lo, hi) = sample_box(&samples, 0.01 * chord);
+        for k in 0..=1000 {
+            let p = arc(k as f64 / 1000.0);
+            assert!(
+                (0..3).all(|i| p[i] >= lo[i] && p[i] <= hi[i]),
+                "{p:?} outside {lo:?}..{hi:?}"
+            );
+        }
     }
 
     #[test]

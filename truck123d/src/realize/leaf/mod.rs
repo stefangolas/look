@@ -2130,12 +2130,12 @@ fn place_result_table_as_leaf(
             .and_then(|n| n.map_points(|p| place_point(place, p)));
         if flip {
             outer.reverse();
-            carriers.reverse();
+            carriers = reversed_edge_labels(&carriers);
             for h in &mut holes {
                 h.reverse();
             }
             for hc in &mut hole_carriers {
-                hc.reverse();
+                *hc = reversed_edge_labels(hc);
             }
             net = net.and_then(|n| n.reversed_loop(false));
         }
@@ -2193,6 +2193,15 @@ fn place_result_table_as_leaf(
         placed_revision(table.revision(), place),
         boundary,
     ))
+}
+
+/// Per-edge labels of a loop after the loop's vertex order is reversed.
+/// Edge `k` runs from vertex `k` to vertex `k + 1`; in the reversed loop it
+/// runs from old vertex `n - 1 - k` to `n - 2 - k`, which is old edge
+/// `n - 2 - k`, not `n - 1 - k`.
+pub(crate) fn reversed_edge_labels<T: Copy>(labels: &[T]) -> Vec<T> {
+    let n = labels.len();
+    (0..n).map(|k| labels[(2 * n - 2 - k) % n]).collect()
 }
 
 /// The identity of a rewritten result placed by `place`: its content
@@ -2725,6 +2734,77 @@ mod tests {
     fn placement(rows: [[f64; 4]; 4], det_sign: i8) -> Placement {
         let value = serde_json::json!({ "m": { "rows": rows }, "det_sign": det_sign });
         serde_json::from_value(value).expect("a recorded placement deserializes")
+    }
+
+    #[test]
+    fn a_mirrored_rewrite_keeps_each_edge_carrier_on_its_own_edge() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("placed_fillet_copy.tree.json");
+        let tree: crate::bd_bridge::TreeNode =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("tree");
+        let crate::bd_bridge::TreeNode::BlendRewrite { blend_rewrite } = tree else {
+            panic!("the fixture is a blend rewrite");
+        };
+        assert_eq!(blend_rewrite.kind, "fillet");
+        let recipe = Recipe::BlendRewrite {
+            base: blend_rewrite.base.clone(),
+            kind: crate::csg::BlendRewriteKind::Fillet {
+                radius: blend_rewrite.size,
+            },
+            handles: blend_rewrite.handles.clone(),
+        };
+        let mirror = placement(
+            [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            -1,
+        );
+        let plain = build_leaf(&recipe, &identity()).expect("the rewrite builds");
+        let mirrored = build_leaf(&recipe, &mirror).expect("the mirrored rewrite builds");
+        let key = |a: [f64; 3], b: [f64; 3]| {
+            let q = |p: [f64; 3]| p.map(|c| (c * 1.0e6).round() as i64);
+            let (a, b) = (q(a), q(b));
+            if a <= b { (a, b) } else { (b, a) }
+        };
+        let flip = |p: [f64; 3]| [-p[0], p[1], p[2]];
+        // Two faces may label their shared edge differently (a fillet's rim
+        // is an arc on the fillet, a line on a planar neighbour's chord), so
+        // each mirrored face is compared with its own source face.
+        let (pv, mv) = (plain.boundary().vertices(), mirrored.boundary().vertices());
+        assert_eq!(
+            plain.boundary().faces().len(),
+            mirrored.boundary().faces().len()
+        );
+        let mut curved = 0usize;
+        for (source, image) in plain
+            .boundary()
+            .faces()
+            .iter()
+            .zip(mirrored.boundary().faces())
+        {
+            let mut expected = std::collections::HashMap::new();
+            let lp = source.outer_loop();
+            for (k, carrier) in source.carriers().iter().enumerate() {
+                let (a, b) = (pv[lp[k]], pv[lp[(k + 1) % lp.len()]]);
+                expected.insert(key(flip(a), flip(b)), *carrier);
+                curved += usize::from(*carrier != CarrierClass::Line);
+            }
+            let lp = image.outer_loop();
+            for (k, carrier) in image.carriers().iter().enumerate() {
+                let (a, b) = (mv[lp[k]], mv[lp[(k + 1) % lp.len()]]);
+                assert_eq!(
+                    expected.get(&key(a, b)),
+                    Some(carrier),
+                    "edge {k} of a face"
+                );
+            }
+        }
+        assert!(curved > 0, "the fillet has curved edges");
     }
 
     fn identity() -> Placement {

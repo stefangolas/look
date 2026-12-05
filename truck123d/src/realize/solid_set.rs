@@ -293,32 +293,38 @@ fn member_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mat_ctx = super::materialize::current_ctx();
+    // The construction policy is thread-local: each worker decides under the
+    // caller's policy, not the default.
+    let policy = truck_epistemics::Policy::default_construction();
     let mut indexed: Vec<(usize, R)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads.min(items.len()))
             .map(|_| {
-                let (next, f, mat_ctx) = (&next, &f, mat_ctx.clone());
+                let (next, f, mat_ctx, policy) = (&next, &f, mat_ctx.clone(), policy.clone());
                 std::thread::Builder::new()
                     .stack_size(64 * 1024 * 1024)
                     .spawn_scoped(scope, move || {
-                        super::materialize::with_ctx(mat_ctx, || {
-                            let mut out = Vec::new();
-                            loop {
-                                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                let Some(item) = items.get(index) else {
-                                    break;
-                                };
-                                let started = std::time::Instant::now();
-                                let result = f(item);
-                                if std::env::var_os("LOOK_TABLE_TIMING").is_some() {
-                                    eprintln!(
-                                        "MEMBERTIME index={index} ms={:.1} thread={:?}",
-                                        started.elapsed().as_secs_f64() * 1e3,
-                                        std::thread::current().id()
-                                    );
+                        truck_epistemics::with_construction_policy(policy, || {
+                            super::materialize::with_ctx(mat_ctx, || {
+                                let mut out = Vec::new();
+                                loop {
+                                    let index =
+                                        next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    let Some(item) = items.get(index) else {
+                                        break;
+                                    };
+                                    let started = std::time::Instant::now();
+                                    let result = f(item);
+                                    if std::env::var_os("LOOK_TABLE_TIMING").is_some() {
+                                        eprintln!(
+                                            "MEMBERTIME index={index} ms={:.1} thread={:?}",
+                                            started.elapsed().as_secs_f64() * 1e3,
+                                            std::thread::current().id()
+                                        );
+                                    }
+                                    out.push((index, result));
                                 }
-                                out.push((index, result));
-                            }
-                            out
+                                out
+                            })
                         })
                     })
             })
@@ -551,6 +557,31 @@ fn transform_point(p: [f64; 3], op: SymmetryOp) -> [f64; 3] {
     ]
 }
 
+/// A face's carrier projection moved by `op`: a planar frame's origin and
+/// axes are transformed, its axes swapped under a reflection so the frame
+/// keeps the face's orientation; a span in carrier uv is unchanged.
+fn transform_projection(
+    proj: truck_shapeops::boolean::nary::CarrierProjection,
+    op: SymmetryOp,
+) -> truck_shapeops::boolean::nary::CarrierProjection {
+    use truck_shapeops::boolean::nary::CarrierProjection;
+    match proj {
+        CarrierProjection::PlanarFrame { origin, e1, e2 } => {
+            let o = transform_point(origin, op);
+            let axis = |e: [f64; 3]| {
+                let p = transform_point([origin[0] + e[0], origin[1] + e[1], origin[2] + e[2]], op);
+                [p[0] - o[0], p[1] - o[1], p[2] - o[2]]
+            };
+            let (mut e1, mut e2) = (axis(e1), axis(e2));
+            if op.is_improper() {
+                std::mem::swap(&mut e1, &mut e2);
+            }
+            CarrierProjection::PlanarFrame { origin: o, e1, e2 }
+        }
+        span => span,
+    }
+}
+
 fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
     if op.is_identity() {
         return Some(realized.clone());
@@ -562,26 +593,54 @@ fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
         .map(|&v| transform_point(v, op))
         .collect();
     let improper = op.is_improper();
+    // The result table of a transformed solid is built from the source's
+    // per-face hints (exact nets and planar frames that the assembled faces
+    // do not carry themselves), moved by the same transform, so the
+    // transformed solid keeps exact facts.
+    let table = realized.result_table();
+    let source_hints = realized.source_hints();
+    let mut hints = Vec::with_capacity(boundary.faces().len());
     let mut faces = Vec::with_capacity(boundary.faces().len());
-    for face in boundary.faces() {
+    for (fi, face) in boundary.faces().iter().enumerate() {
+        let (net, proj, leaf_witness) = match source_hints.and_then(|h| h.get(fi)) {
+            Some(hint) => (hint.net.as_ref(), hint.proj, hint.leaf_witness),
+            None => (
+                match face.net() {
+                    Some(_) => None,
+                    None => table
+                        .and_then(|t| t.faces().get(fi))
+                        .and_then(|f| f.carrier.rational_net()),
+                },
+                None,
+                0,
+            ),
+        };
+        let net = match net {
+            Some(net) => {
+                let mapped = net.map_points(|p| transform_point(p, op))?;
+                Some(if improper {
+                    mapped.reversed_loop(false)?
+                } else {
+                    mapped
+                })
+            }
+            None => None,
+        };
+        hints.push(truck_shapeops::boolean::result_table::SourceFaceHint {
+            leaf_witness,
+            net,
+            proj: proj.map(|proj| transform_projection(proj, op)),
+        });
         let loop_ = face.loop_();
         let carriers = face.carriers();
-        let count = loop_.len();
         if improper {
             let reversed: Vec<usize> = loop_.iter().rev().copied().collect();
-            let reversed_carriers = (0..count)
-                .map(|j| carriers[(count + count - 2 - j) % count])
-                .collect();
+            let reversed_carriers = super::leaf::reversed_edge_labels(carriers);
             let mut holes = Vec::with_capacity(face.holes().len());
             let mut hole_carriers = Vec::with_capacity(face.hole_carriers().len());
             for (hole, hc) in face.holes().iter().zip(face.hole_carriers().iter()) {
-                let hcount = hole.len();
                 holes.push(hole.iter().rev().copied().collect());
-                hole_carriers.push(
-                    (0..hcount)
-                        .map(|j| hc[(hcount + hcount - 2 - j) % hcount])
-                        .collect(),
-                );
+                hole_carriers.push(super::leaf::reversed_edge_labels(hc));
             }
             let hole_uvs: Vec<Vec<[f64; 2]>> = face
                 .hole_uvs()
@@ -659,11 +718,16 @@ fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
         }
         h
     };
-    Some(Realized::from_assembly(
+    let placed = Realized::from_assembly(
         realized.witness() ^ mix,
         transformed,
         realized.provenance().to_vec(),
-    ))
+    );
+    Some(if table.is_some() {
+        placed.with_lazy_result_table(hints)
+    } else {
+        placed
+    })
 }
 
 fn boundary_bbox(boundary: &LeafBoundary) -> Option<[[f64; 3]; 2]> {
@@ -1067,9 +1131,7 @@ fn boundary_matches(a: &LeafBoundary, b: &LeafBoundary, op: SymmetryOp) -> bool 
             if improper {
                 (
                     fa.loop_().iter().rev().map(|&v| vmap[v]).collect(),
-                    (0..count)
-                        .map(|j| fa.carriers()[(count + count - 2 - j) % count])
-                        .collect(),
+                    super::leaf::reversed_edge_labels(fa.carriers()),
                 )
             } else {
                 (
@@ -1521,6 +1583,55 @@ mod tests {
     use crate::bd_bridge::{PartSpec, SolidSpec, TreeNode};
     use crate::csg;
     use crate::realize::{Stage, realize_solid_set, realize_tree};
+
+    #[test]
+    fn member_workers_decide_under_the_callers_policy() {
+        let policy = truck_epistemics::Policy::with_budget(0.003).expect("a valid budget");
+        let items: Vec<usize> = (0..16).collect();
+        let seen = truck_epistemics::with_construction_policy(policy, || {
+            member_map(&items, |_| {
+                (
+                    truck_epistemics::Policy::default_construction().tau_in,
+                    std::thread::current().id(),
+                )
+            })
+        });
+        let caller = std::thread::current().id();
+        assert!(
+            seen.iter().any(|(_, id)| *id != caller),
+            "the items ran on worker threads"
+        );
+        for (tau_in, _) in seen {
+            assert_eq!(tau_in, 0.003);
+        }
+    }
+
+    #[test]
+    fn a_mirrored_member_keeps_its_exact_facts() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("cylinder_tangent_plane_cut.tree.json");
+        let tree: TreeNode =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("tree");
+        let set = realize_tree(&tree).expect("the fixture constructs");
+        let realized = set.members()[0].realized();
+        let original = crate::realize::realized_member_facts(realized);
+        assert!(realized.result_table().is_some());
+        assert!(original.edges > 0);
+        for axis in 0..3 {
+            let mirrored = transform_realized(realized, SymmetryOp::mirror(axis))
+                .expect("the mirror transforms");
+            let facts = crate::realize::realized_member_facts(&mirrored);
+            assert_eq!(facts.edges, original.edges, "axis {axis}");
+            assert!(
+                (facts.volume - original.volume).abs() <= 1.0e-9 * original.volume,
+                "axis {axis}: mirrored {} vs original {}",
+                facts.volume,
+                original.volume
+            );
+        }
+    }
 
     fn box_at(x: f64) -> TreeNode {
         TreeNode::Part {
