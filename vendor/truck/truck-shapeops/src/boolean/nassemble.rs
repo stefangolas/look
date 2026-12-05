@@ -2202,14 +2202,6 @@ fn subdivide_curved_edge_uv(
     subdivide_curved_edge_uv(net, tm, uvm, pm, t1, uv1, p1, tol, depth - 1, out);
 }
 
-/// Adaptively tessellates a [`LeafBoundary`] so every curved face carrying a
-/// non-planar [`super::nary::RationalNet`] meets `tol` across both shared
-/// topological edges and curved face interiors, without cracking seams.
-///
-/// Shared topological edges are sampled **once** along the retained non-chord
-/// surface and reused by every incident face. Curved face interiors are
-/// refined by inserting interior UV Steiner points into a constrained Delaunay
-/// triangulation (`spade` CDT) while keeping all boundary constraints intact.
 /// Whether `face` lies on a curved surface: it carries a non-chord net, or
 /// its loops are not coplanar.
 fn lies_on_curved_carrier(verts: &[[f64; 3]], face: &LeafFace) -> bool {
@@ -2248,6 +2240,14 @@ fn lies_on_curved_carrier(verts: &[[f64; 3]], face: &LeafFace) -> bool {
     })
 }
 
+/// Adaptively tessellates a [`LeafBoundary`] so every curved face carrying a
+/// non-planar [`super::nary::RationalNet`] meets `tol` across both shared
+/// topological edges and curved face interiors, without cracking seams.
+///
+/// Shared topological edges are sampled **once** along the retained non-chord
+/// surface and reused by every incident face. Curved face interiors are
+/// refined by inserting interior UV Steiner points into a constrained Delaunay
+/// triangulation (`spade` CDT) while keeping all boundary constraints intact.
 pub fn tessellate_boundary_adaptive(
     boundary: &LeafBoundary,
     tol: f64,

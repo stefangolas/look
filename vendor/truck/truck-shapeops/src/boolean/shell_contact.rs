@@ -22,24 +22,10 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
     i
 }
 
-pub(super) fn separate(
-    vertices: &[[f64; 3]],
-    loops: &[&[usize]],
-) -> Option<(Vec<[f64; 3]>, Vec<Vec<usize>>)> {
-    let faces: Vec<Vec<&[usize]>> = loops.iter().map(|ring| vec![*ring]).collect();
-    let (points, separated) = separate_faces(vertices, &faces)?;
-    Some((
-        points,
-        separated
-            .into_iter()
-            .map(|mut rings| rings.swap_remove(0))
-            .collect(),
-    ))
-}
-
-/// [`separate`] over faces of several rings each, the outer ring first, then
-/// its holes. A hole's edges are its face's edges and its vertices its
-/// face's vertices; every ring of a face moves to the face's shell.
+/// Separates the shells of faces given as rings, the outer ring first, then
+/// its holes, at a proven line contact. A hole's edges are its face's edges
+/// and its vertices its face's vertices; every ring of a face moves to the
+/// face's shell.
 pub(super) fn separate_faces(
     vertices: &[[f64; 3]],
     faces: &[Vec<&[usize]>],
