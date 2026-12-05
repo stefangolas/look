@@ -315,6 +315,10 @@ pub struct DcelEdge {
     pub to: usize,
     /// The owning arc, when the edge is a projected trace piece.
     pub arc: Option<usize>,
+    /// Every other arc that landed on this edge. Each is the same curve
+    /// produced against another leaf, so crossing the edge crosses those
+    /// leaves too.
+    pub also_arcs: Vec<usize>,
     /// The segment index inside the arc (`usize::MAX` for a boundary bridge).
     pub segment: usize,
     /// The face to the left of the forward dart.
@@ -1221,33 +1225,43 @@ pub(crate) fn lift_float_leaves_with_precomputed(
                 let arc_partner = dcel_edge
                     .and_then(|edge| edge.arc)
                     .and_then(|arc| certificate.arc_partners.get(arc).copied().flatten());
+                // The leaves of the other arcs on this edge are crossed too.
+                let also: crate::boolean::nary::LeafSet = dcel_edge
+                    .map(|edge| edge.also_arcs.as_slice())
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter_map(|&arc| certificate.arc_partners.get(arc).copied().flatten())
+                    .collect();
                 // TRACE-1: a trace 1-cell names the other leaf of the
                 // producing pair, when the certificate records the pair.
-                Some(CellSegment::with_partner(
-                    *from,
-                    *to,
-                    if trace {
-                        CellSegmentSource::Trace
-                    } else if cut {
-                        CellSegmentSource::Cut
-                    } else {
-                        CellSegmentSource::FaceBoundary
-                    },
-                    if trace {
-                        certificate
-                            .incidence
-                            .map(|pair| {
-                                if pair.left().leaf() == face.leaf() {
-                                    pair.right().leaf()
-                                } else {
-                                    pair.left().leaf()
-                                }
-                            })
-                            .or(arc_partner)
-                    } else {
-                        None
-                    },
-                ))
+                Some(
+                    CellSegment::with_partner(
+                        *from,
+                        *to,
+                        if trace {
+                            CellSegmentSource::Trace
+                        } else if cut {
+                            CellSegmentSource::Cut
+                        } else {
+                            CellSegmentSource::FaceBoundary
+                        },
+                        if trace {
+                            certificate
+                                .incidence
+                                .map(|pair| {
+                                    if pair.left().leaf() == face.leaf() {
+                                        pair.right().leaf()
+                                    } else {
+                                        pair.left().leaf()
+                                    }
+                                })
+                                .or(arc_partner)
+                        } else {
+                            None
+                        },
+                    )
+                    .with_also(if trace { also } else { Default::default() }),
+                )
             })
             .collect::<Vec<_>>();
         if segments.len() != trim.len() {
@@ -3369,6 +3383,7 @@ fn build_dcel_with(
     );
     let section = std::time::Instant::now();
     let mut edges: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
+    let mut also_arcs: Vec<Vec<usize>> = Vec::new();
     let mut edge_slot: rustc_hash::FxHashMap<(usize, usize), usize> =
         rustc_hash::FxHashMap::with_capacity_and_hasher(segments.len(), Default::default());
     let mut index_margins = crate::boolean::witness::MarginRecord::default();
@@ -3394,13 +3409,19 @@ fn build_dcel_with(
                 continue;
             }
             let key = if from < to { (from, to) } else { (to, from) };
-            if let Some(existing) = edge_slot.get(&key).and_then(|&slot| edges.get_mut(slot)) {
-                if existing.2.is_none() && segment.arc.is_some() {
-                    *existing = (key.0, key.1, segment.arc, segment.segment);
+            if let Some(&slot) = edge_slot.get(&key) {
+                let existing = &mut edges[slot];
+                match (existing.2, segment.arc) {
+                    (None, Some(_)) => *existing = (key.0, key.1, segment.arc, segment.segment),
+                    (Some(kept), Some(arc)) if kept != arc && !also_arcs[slot].contains(&arc) => {
+                        also_arcs[slot].push(arc);
+                    }
+                    _ => {}
                 }
             } else {
                 edge_slot.insert(key, edges.len());
                 edges.push((key.0, key.1, segment.arc, segment.segment));
+                also_arcs.push(Vec::new());
             }
         }
     }
@@ -3570,6 +3591,7 @@ fn build_dcel_with(
                 from: *from,
                 to: *to,
                 arc: *arc,
+                also_arcs: also_arcs[index].clone(),
                 segment: *segment,
                 left_face,
                 right_face,
@@ -4532,6 +4554,25 @@ mod tests {
                 "a cut joins existing vertices"
             );
         }
+    }
+
+    #[test]
+    fn an_edge_shared_by_two_arcs_records_both() {
+        // Two copies of one cut across the unit square, produced against
+        // different leaves: the edge keeps one arc and lists the other.
+        let first = make_arc(0, vec![[0.5, 0.0], [0.5, 1.0]]);
+        let second = make_arc(1, vec![[0.5, 0.0], [0.5, 1.0]]);
+        let dcel = build_dcel(&[first, second], [[0.0, 0.0], [1.0, 1.0]], &[]);
+        let cut: Vec<_> = dcel
+            .edges
+            .iter()
+            .filter(|edge| edge.arc.is_some())
+            .collect();
+        assert_eq!(cut.len(), 1, "one geometric edge: {cut:?}");
+        let mut arcs = vec![cut[0].arc.unwrap()];
+        arcs.extend(cut[0].also_arcs.iter().copied());
+        arcs.sort_unstable();
+        assert_eq!(arcs, vec![0, 1]);
     }
 
     #[test]

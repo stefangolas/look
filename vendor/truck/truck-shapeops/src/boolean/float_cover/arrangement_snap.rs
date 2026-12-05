@@ -785,15 +785,23 @@ fn remap_float_cell_resolved(
         .iter()
         .map(|segment| segment.source())
         .collect();
-    // The partner the lift read off each segment's producing arc.
+    // The partner the lift read off each segment's producing arc, and the
+    // leaves of any other arcs that landed on the same edge.
     let arc_partners: Vec<Option<usize>> = cell
         .segments()
         .iter()
         .map(|segment| segment.partner())
         .collect();
+    let arc_also: Vec<crate::boolean::nary::LeafSet> = cell
+        .segments()
+        .iter()
+        .map(|segment| segment.also().clone())
+        .collect();
     let mut cursor = 0usize;
-    let mut loop_edges: Vec<Vec<(usize, usize, CellSegmentSource, bool, Option<usize>)>> =
-        Vec::new();
+    #[allow(clippy::type_complexity)]
+    let mut loop_edges: Vec<
+        Vec<(usize, usize, CellSegmentSource, bool, Option<usize>, usize)>,
+    > = Vec::new();
     for loop_ in &loops {
         let count = loop_.len();
         let mut edges = Vec::with_capacity(count);
@@ -802,6 +810,7 @@ fn remap_float_cell_resolved(
                 continue;
             };
             let arc_partner = arc_partners.get(cursor).copied().flatten();
+            let segment_index = cursor;
             let mut source = match sources.get(cursor).copied() {
                 Some(source) => source,
                 None => {
@@ -833,7 +842,7 @@ fn remap_float_cell_resolved(
                 source = CellSegmentSource::Trace;
                 produced = false;
             }
-            edges.push((from, to, source, produced, arc_partner));
+            edges.push((from, to, source, produced, arc_partner, segment_index));
         }
         loop_edges.push(edges);
     }
@@ -868,7 +877,7 @@ fn remap_float_cell_resolved(
                 slits_dropped_here += 1;
                 continue;
             }
-            if let Some(&(prev_from, prev_to, _, _, _)) = stack.back() {
+            if let Some(&(prev_from, prev_to, _, _, _, _)) = stack.back() {
                 if is_backtrack(prev_from, prev_to, edge.0, edge.1) {
                     stack.pop_back();
                     slits_dropped_here += 1;
@@ -878,8 +887,10 @@ fn remap_float_cell_resolved(
             stack.push_back(edge);
         }
         while stack.len() >= 2 {
-            let (Some(&(last_from, last_to, _, _, _)), Some(&(first_from, first_to, _, _, _))) =
-                (stack.back(), stack.front())
+            let (
+                Some(&(last_from, last_to, _, _, _, _)),
+                Some(&(first_from, first_to, _, _, _, _)),
+            ) = (stack.back(), stack.front())
             else {
                 break;
             };
@@ -908,7 +919,7 @@ fn remap_float_cell_resolved(
     let mut segments = Vec::new();
     for edges in &loop_edges {
         let mut loop_ = Vec::with_capacity(edges.len());
-        for &(from, to, source, produced, arc_partner) in edges {
+        for &(from, to, source, produced, arc_partner, segment_index) in edges {
             let (Some(&id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
                 super::witness::event("cover", "cell_edge_without_id"); // @witness(cover.cell_edge_without_id)
                 continue;
@@ -992,10 +1003,14 @@ fn remap_float_cell_resolved(
                 None => (source, partner),
             };
             let also = if source == CellSegmentSource::Trace {
-                also_by_pair
+                let mut also = also_by_pair
                     .get(&(id.min(to_id), id.max(to_id)))
                     .cloned()
-                    .unwrap_or_default()
+                    .unwrap_or_default();
+                if let Some(lifted) = arc_also.get(segment_index) {
+                    also.union_with(lifted);
+                }
+                also
             } else {
                 crate::boolean::nary::LeafSet::new()
             };
