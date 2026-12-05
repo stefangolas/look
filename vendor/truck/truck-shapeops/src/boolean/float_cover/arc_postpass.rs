@@ -1574,7 +1574,7 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
     let mut dropped = 0u64;
     for arcs in out.values_mut() {
         let mut seen: Vec<(Vec<u64>, Option<[f64; 2]>)> = Vec::new();
-        // (kept index, dropped arc's partner, its 1-cells)
+        // (kept index, a leaf the dropped arc crosses, the 1-cells it crosses it on)
         let mut merged: Vec<(usize, usize, Vec<(u64, u64)>)> = Vec::new();
         let mut keep = vec![true; arcs.len()];
         for (index, arc) in arcs.iter().enumerate() {
@@ -1604,6 +1604,12 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
                         .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
                         .collect();
                     merged.push((kept, leaf, pairs));
+                }
+                // The dropped arc's own per-1-cell crossings carry over too:
+                // the kept arc has the same 1-cells, so each entry applies
+                // unchanged.
+                for &(pair, leaf) in &arc.also {
+                    merged.push((kept, leaf, vec![pair]));
                 }
             } else {
                 seen.push((forward, split_uv));

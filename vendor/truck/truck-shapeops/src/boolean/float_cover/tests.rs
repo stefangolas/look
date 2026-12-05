@@ -1134,6 +1134,27 @@ fn a_dropped_duplicate_arc_against_another_leaf_is_a_partner_too() {
 }
 
 #[test]
+fn a_dropped_duplicate_arc_keeps_the_leaves_it_also_crosses() {
+    // The dropped copy crosses leaf 6 (its partner) and, on its first 1-cell,
+    // leaf 9 (merged into it earlier). The kept copy must cross both there.
+    let first = run_arc(vec![[0.2, 0.2], [0.25, 0.2], [0.3, 0.2]], vec![1, 5, 2], 3);
+    let mut second = run_arc(vec![[0.3, 0.2], [0.25, 0.2], [0.2, 0.2]], vec![2, 5, 1], 6);
+    second.also.push(((1, 5), 9));
+    let mut out = BTreeMap::new();
+    out.insert((0usize, 8u32), vec![first, second]);
+    drop_duplicate_arcs(&mut out);
+    let arcs = &out[&(0, 8)];
+    assert_eq!(arcs.len(), 1);
+    assert!(arcs[0].also.contains(&((1, 5), 6)));
+    assert!(arcs[0].also.contains(&((2, 5), 6)));
+    assert!(arcs[0].also.contains(&((1, 5), 9)), "{:?}", arcs[0].also);
+    assert!(!arcs[0]
+        .also
+        .iter()
+        .any(|&(pair, leaf)| leaf == 9 && pair == (2, 5)));
+}
+
+#[test]
 fn a_thin_lens_between_two_points_is_two_cuts() {
     // corner_rl m011: two curves between the same seeds, 0.015 over 1.4
     // (ratio 5e-3), bound a sliver; both stay.

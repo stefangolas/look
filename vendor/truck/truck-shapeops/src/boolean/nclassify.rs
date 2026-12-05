@@ -149,14 +149,16 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     lap("partner_sets");
     let checked: Vec<Vec<GraphEdge>> = adjacency
         .iter()
-        .map(|edges| {
+        .enumerate()
+        .map(|(fragment, edges)| {
+            let owner = owners[fragment];
             edges
                 .iter()
                 .copied()
                 .filter(|&(_, kind, cell, partner)| {
                     !(kind == EdgeKind::Trace
                         && partner.is_none()
-                        && also_cells.contains(&(cell.0.min(cell.1), cell.0.max(cell.1))))
+                        && also_cells.contains(&(owner, cell.0.min(cell.1), cell.0.max(cell.1))))
                 })
                 .collect()
         })
@@ -728,8 +730,16 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                             let Some(value) = labels[neighbor][bit] else {
                                 continue;
                             };
-                            let flip = trace_flip(kind, partner, owners[neighbor], leaf_count);
-                            let implied = if flip == Some(bit) { !value } else { value };
+                            let flip = crosses(
+                                kind,
+                                partner,
+                                owners[neighbor],
+                                cell,
+                                bit,
+                                leaf_count,
+                                &also_flips,
+                            );
+                            let implied = if flip { !value } else { value };
                             if implied {
                                 yes += 1;
                             } else {
@@ -866,8 +876,16 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                                 let Some(value) = labels[neighbor][bit] else {
                                     continue;
                                 };
-                                let flip = trace_flip(kind, partner, owners[neighbor], leaf_count);
-                                let implied = if flip == Some(bit) { !value } else { value };
+                                let flip = crosses(
+                                    kind,
+                                    partner,
+                                    owners[neighbor],
+                                    cell,
+                                    bit,
+                                    leaf_count,
+                                    &also_flips,
+                                );
+                                let implied = if flip { !value } else { value };
                                 if implied {
                                     yes += 1;
                                 } else {
@@ -1347,6 +1365,31 @@ pub(crate) type GraphEdge = (usize, EdgeKind, (u64, u64), Option<usize>);
 
 /// Builds every leaf's fragment graph: one edge per undirected 1-cell used by
 /// exactly two fragments of that leaf, plus the authored/trace/unpaired counts.
+/// The leaves whose side changes across one 1-cell of `owner`'s face, as
+/// a test for one leaf `bit`: the cell's partner (or the other leaf of a
+/// two-leaf boolean) and every leaf in its partner set. Propagation, the
+/// neighbour votes and the conflict census all read this one rule.
+pub(crate) fn crosses(
+    kind: EdgeKind,
+    partner: Option<usize>,
+    owner: usize,
+    cell: (u64, u64),
+    bit: usize,
+    leaf_count: usize,
+    also_flips: &rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
+) -> bool {
+    if kind != EdgeKind::Trace {
+        return false;
+    }
+    if trace_flip(kind, partner, owner, leaf_count) == Some(bit) {
+        return true;
+    }
+    bit != owner
+        && also_flips
+            .get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
+            .is_some_and(|set| set.contains(bit))
+}
+
 pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
     let (adjacency, authored, trace, unpaired, _, _) =
         fragment_graph_and_partner_sets(fragments, &[], false, false);
@@ -1367,7 +1410,7 @@ fn fragment_graph_and_partner_sets(
     usize,
     usize,
     usize,
-    rustc_hash::FxHashSet<(u64, u64)>,
+    rustc_hash::FxHashSet<(usize, u64, u64)>,
     rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
 ) {
     type UseEntry = (usize, CellSegmentSource, Option<usize>);
@@ -1379,7 +1422,7 @@ fn fragment_graph_and_partner_sets(
     let mut adjacency: Vec<Vec<GraphEdge>> = vec![Vec::new(); fragments.len()];
     let mut uses: rustc_hash::FxHashMap<(usize, u64, u64), EdgeUse> =
         rustc_hash::FxHashMap::default();
-    let mut also_cells: rustc_hash::FxHashSet<(u64, u64)> = rustc_hash::FxHashSet::default();
+    let mut also_cells: rustc_hash::FxHashSet<(usize, u64, u64)> = rustc_hash::FxHashSet::default();
     let mut also_flips: rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet> =
         rustc_hash::FxHashMap::default();
     // (first_partner, every partner seen, multi_flag)
@@ -1409,7 +1452,7 @@ fn fragment_graph_and_partner_sets(
                 if let Some(mask) = also.get(edge_idx) {
                     if !mask.is_empty() {
                         if check_partner_set {
-                            also_cells.insert((lo, hi));
+                            also_cells.insert(key);
                         }
                         also_flips.entry(key).or_default().union_with(mask);
                     }
@@ -1459,7 +1502,7 @@ fn fragment_graph_and_partner_sets(
     }
     for (key, (_, mask, multi)) in seen_partners {
         if multi {
-            also_cells.insert((key.1, key.2));
+            also_cells.insert(key);
             also_flips.entry(key).or_default().union_with(&mask);
         }
     }
@@ -2390,6 +2433,7 @@ fn propagate_with_parents(
     components: &[Vec<usize>],
     enclosures: &[Option<[[f64; 3]; 2]>],
     exclude: Option<(usize, u64, u64)>,
+    also_flips: &rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
 ) -> (
     Vec<Vec<Option<bool>>>,
     Vec<Option<ParentEdge>>,
@@ -2461,12 +2505,12 @@ fn propagate_with_parents(
             if exclude == Some((owner, cell.0, cell.1)) {
                 continue;
             }
-            let flip = trace_flip(kind, partner, owner, leaf_count);
             let incoming: Vec<Option<bool>> = source
                 .iter()
                 .enumerate()
                 .map(|(bit, value)| {
-                    value.map(|inside| if flip == Some(bit) { !inside } else { inside })
+                    let flip = crosses(kind, partner, owner, cell, bit, leaf_count, also_flips);
+                    value.map(|inside| if flip { !inside } else { inside })
                 })
                 .collect();
             let mut changed = false;
@@ -2552,7 +2596,8 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
                 .map_or(0, |geometry| geometry.provenance().leaf()),
         );
     }
-    let (adjacency, _authored, _trace, _unpaired) = fragment_graph(fragments);
+    let (adjacency, _authored, _trace, _unpaired, _also_cells, also_flips) =
+        fragment_graph_and_partner_sets(fragments, &[], false, true);
     let enclosures: Vec<Option<[[f64; 3]; 2]>> = leaves.iter().map(leaf_enclosure).collect();
     let components = fragment_components(&owners, &adjacency, leaf_count);
     let (labels, parents, seeds, pending) = propagate_with_parents(
@@ -2563,6 +2608,7 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
         &components,
         &enclosures,
         None,
+        &also_flips,
     );
 
     let Some(pending) = pending else {
@@ -2606,6 +2652,7 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
         &components,
         &enclosures,
         Some((left_leaf, pending.cell.0, pending.cell.1)),
+        &also_flips,
     );
     ConflictCensus {
         conflict: Some(site),
@@ -3027,6 +3074,36 @@ mod tests {
     /// its partner set, both from the cell's own `also` set and from a second
     /// fragment that names a different partner.
     #[test]
+    fn a_trace_cell_crosses_its_partner_and_every_leaf_in_its_partner_set() {
+        let mut also = rustc_hash::FxHashMap::default();
+        also.insert(
+            (0usize, 3u64, 7u64),
+            [5usize, 200]
+                .into_iter()
+                .collect::<crate::boolean::nary::LeafSet>(),
+        );
+        let cross =
+            |kind: super::EdgeKind, bit| super::crosses(kind, Some(1), 0, (7, 3), bit, 300, &also);
+        assert!(cross(super::EdgeKind::Trace, 1));
+        assert!(cross(super::EdgeKind::Trace, 5));
+        assert!(cross(super::EdgeKind::Trace, 200));
+        assert!(!cross(super::EdgeKind::Trace, 0));
+        assert!(!cross(super::EdgeKind::Trace, 4));
+        assert!(!cross(super::EdgeKind::Authored, 5));
+        // The set belongs to leaf 0's face: the same cell ids on another
+        // leaf's face cross nothing extra.
+        assert!(!super::crosses(
+            super::EdgeKind::Trace,
+            Some(1),
+            2,
+            (3, 7),
+            5,
+            300,
+            &also
+        ));
+    }
+
+    #[test]
     fn a_partner_set_keeps_leaves_past_one_hundred_twenty_eight() {
         use crate::boolean::nary::LeafSet;
         let leaves = 201;
@@ -3087,7 +3164,7 @@ mod tests {
         let fragments = Fragments::new(vec![left, right]);
         let (_, _, _, _, cells, flips) =
             super::fragment_graph_and_partner_sets(&fragments, &[], true, true);
-        assert!(cells.contains(&(1, 2)));
+        assert!(cells.contains(&(0, 1, 2)));
         let set = flips
             .get(&(0, 1, 2))
             .expect("the shared trace cell has a partner set");
