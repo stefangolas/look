@@ -1206,10 +1206,35 @@ impl ResultTable {
 
         for face in &self.faces {
             if let Some(net) = face.carrier.rational_net() {
-                if face.holes.is_empty() && net.loop_uv().len() == face.outer.len() {
+                let hole_uvs = if net.loop_uv().len() == face.outer.len() {
+                    hole_loops_on_net(&pts, &face.holes, net)
+                } else {
+                    None
+                };
+                if let Some(hole_uvs) = hole_uvs {
                     let (flux, area) = integrate_rational_net_face(net);
                     total_flux += flux;
                     total_area += area;
+                    // A hole runs against the outer loop in the chart too, so
+                    // its Green integral is the material it removes, negated.
+                    for (hole, uvs) in face.holes.iter().zip(&hole_uvs) {
+                        let (flux, area) = integrate_net_boundary(net, uvs);
+                        total_flux += flux;
+                        total_area += area;
+                        let m = hole.len();
+                        for k in 0..m {
+                            let (a, b) = (hole[k], hole[(k + 1) % m]);
+                            edge_images.entry((a.min(b), a.max(b))).or_default().push((
+                                a,
+                                b,
+                                EdgeStrip::NetEdge {
+                                    net,
+                                    ua: uvs[k],
+                                    ub: uvs[(k + 1) % m],
+                                },
+                            ));
+                        }
+                    }
                     let n = face.outer.len();
                     let uvs = net.loop_uv();
                     let pole = net.pole();
@@ -1354,6 +1379,37 @@ fn strip_flux(img0: &EdgeStrip<'_>, img1: &EdgeStrip<'_>) -> f64 {
 
 /// Adaptive degree-5 Dunavant quadrature of `(flux_x3, area)` over a [`RationalNet`]'s
 /// `loop_uv` polygon.
+/// The chart loops of `holes` on `net`, whose loop is the face's outer
+/// loop: `Some(vec![])` for a face without holes, `None` when a hole vertex
+/// is off the net or a hole does not run against the outer loop in the
+/// chart (its integral would then add material instead of removing it).
+fn hole_loops_on_net(
+    vertices: &[[f64; 3]],
+    holes: &[Vec<usize>],
+    net: &RationalNet,
+) -> Option<Vec<Vec<[f64; 2]>>> {
+    if net.pole().is_some() && !holes.is_empty() {
+        return None;
+    }
+    let outer_sense = shoelace(net.loop_uv()).signum();
+    holes
+        .iter()
+        .map(|hole| {
+            let uvs = loop_uv_on_net(vertices, hole, net)?;
+            let sense = shoelace(&uvs).signum();
+            (uvs.len() >= 3 && sense != 0.0 && sense == -outer_sense).then_some(uvs)
+        })
+        .collect()
+}
+
+fn shoelace(poly: &[[f64; 2]]) -> f64 {
+    let n = poly.len();
+    (0..n)
+        .map(|k| poly[k][0] * poly[(k + 1) % n][1] - poly[(k + 1) % n][0] * poly[k][1])
+        .sum::<f64>()
+        / 2.0
+}
+
 fn integrate_rational_net_face(net: &RationalNet) -> (f64, f64) {
     let mut poly: Vec<[f64; 2]> = Vec::with_capacity(net.loop_uv().len() + 1);
     for (k, &uv) in net.loop_uv().iter().enumerate() {
@@ -3116,15 +3172,55 @@ fn classify_face_carrier(
     FaceCarrier::Faceted
 }
 
-/// Attempts to build a clipped [`RationalNet`] whose `loop_uv` matches `face.outer_loop()`.
+/// The assembled boundary of `realized` with each face that lacks a net
+/// given its source face's net, clipped to the face's own loop, so a
+/// tessellation refines curved faces instead of triangulating their corners.
+/// `None` when `realized` has no assembled boundary or no source hints, or
+/// when no face gains a net (the assembled boundary is then already the
+/// best available).
+pub fn assembled_with_source_nets(realized: &super::nary::Realized) -> Option<LeafBoundary> {
+    let boundary = realized.assembled()?;
+    let hints = realized.source_hints()?;
+    let vertices = boundary.vertices();
+    let mut attached = 0usize;
+    let inputs: Vec<LeafFaceInput> = boundary
+        .faces()
+        .iter()
+        .enumerate()
+        .map(|(fi, face)| {
+            let net = face.net().cloned().or_else(|| {
+                let source = hints.get(fi)?.net.as_ref()?;
+                let clipped = recover_face_net(vertices, face, source)?;
+                attached += 1;
+                Some(clipped)
+            });
+            LeafFaceInput {
+                loop_: face.loop_().to_vec(),
+                carriers: face.carriers().to_vec(),
+                holes: face.holes().to_vec(),
+                hole_carriers: face.hole_carriers().to_vec(),
+                net,
+                outer_uv: face.outer_uv().to_vec(),
+                hole_uvs: face.hole_uvs().to_vec(),
+                carrier_id: face.carrier_id(),
+                span_uv_domain: face.span_uv_domain(),
+            }
+        })
+        .collect();
+    if attached == 0 {
+        return None;
+    }
+    LeafBoundary::from_face_inputs(vertices.to_vec(), inputs)
+}
+
+/// Attempts to build a clipped [`RationalNet`] whose `loop_uv` matches
+/// `face.outer_loop()`. A face with holes keeps them out of the net: its hole
+/// loops map onto the same chart with [`loop_uv_on_net`].
 fn recover_face_net(
     vertices: &[[f64; 3]],
     face: &super::nary::LeafFace,
     src_net: &RationalNet,
 ) -> Option<RationalNet> {
-    if !face.holes().is_empty() {
-        return None;
-    }
     let outer = face.outer_loop();
     // Fast check: if the source net's own loop_uv already evaluates to `outer`, keep it.
     if src_net.loop_uv().len() == outer.len() {
@@ -3145,40 +3241,7 @@ fn recover_face_net(
             return Some(src_net.clone());
         }
     }
-    // Otherwise invert each loop vertex onto `src_net`, warm-starting from the
-    // previous vertex's UV and caching the 9x9 coarse seed grid once per face.
-    let mut loop_uv = Vec::with_capacity(outer.len());
-    let mut cached_grid: Option<Vec<([f64; 2], [f64; 3])>> = None;
-    let mut prev_uv: Option<[f64; 2]> = None;
-    for &vi in outer {
-        let p = vertices[vi];
-        let tol = 1.0e-4 * (1.0 + norm(p));
-        let mut found: Option<[f64; 2]> = None;
-        if let Some(seed) = prev_uv {
-            if let Some(uv) = gauss_newton_uv_on_net(src_net, p, seed) {
-                if let Some(ep) = src_net.eval_uv(uv) {
-                    if norm(sub(ep, p)) <= tol {
-                        found = Some(uv);
-                    }
-                }
-            }
-        }
-        let uv = match found {
-            Some(uv) => uv,
-            None => {
-                let grid = cached_grid.get_or_insert_with(|| sample_coarse_net_grid(src_net));
-                let seed = nearest_grid_seed(grid, p);
-                let uv = gauss_newton_uv_on_net(src_net, p, seed)?;
-                let ep = src_net.eval_uv(uv)?;
-                if norm(sub(ep, p)) > tol {
-                    return None;
-                }
-                uv
-            }
-        };
-        prev_uv = Some(uv);
-        loop_uv.push(uv);
-    }
+    let loop_uv = loop_uv_on_net(vertices, outer, src_net)?;
     let (du, dv) = src_net.degrees();
     RationalNet::from_parts(
         du,
@@ -3189,6 +3252,50 @@ fn recover_face_net(
         src_net.weights().to_vec(),
         loop_uv,
     )
+}
+
+/// The chart parameters of the vertices of `loop_` on `net`, each within
+/// `1e-4 * (1 + |p|)` of its vertex; `None` when any vertex is off the net.
+pub(crate) fn loop_uv_on_net(
+    vertices: &[[f64; 3]],
+    loop_: &[usize],
+    net: &RationalNet,
+) -> Option<Vec<[f64; 2]>> {
+    // Invert each loop vertex onto the net, warm-starting from the
+    // previous vertex's UV and caching the 9x9 coarse seed grid once per face.
+    let mut loop_uv = Vec::with_capacity(loop_.len());
+    let mut cached_grid: Option<Vec<([f64; 2], [f64; 3])>> = None;
+    let mut prev_uv: Option<[f64; 2]> = None;
+    for &vi in loop_ {
+        let p = vertices[vi];
+        let tol = 1.0e-4 * (1.0 + norm(p));
+        let mut found: Option<[f64; 2]> = None;
+        if let Some(seed) = prev_uv {
+            if let Some(uv) = gauss_newton_uv_on_net(net, p, seed) {
+                if let Some(ep) = net.eval_uv(uv) {
+                    if norm(sub(ep, p)) <= tol {
+                        found = Some(uv);
+                    }
+                }
+            }
+        }
+        let uv = match found {
+            Some(uv) => uv,
+            None => {
+                let grid = cached_grid.get_or_insert_with(|| sample_coarse_net_grid(net));
+                let seed = nearest_grid_seed(grid, p);
+                let uv = gauss_newton_uv_on_net(net, p, seed)?;
+                let ep = net.eval_uv(uv)?;
+                if norm(sub(ep, p)) > tol {
+                    return None;
+                }
+                uv
+            }
+        };
+        prev_uv = Some(uv);
+        loop_uv.push(uv);
+    }
+    Some(loop_uv)
 }
 
 fn sample_coarse_net_grid(net: &RationalNet) -> Vec<([f64; 2], [f64; 3])> {

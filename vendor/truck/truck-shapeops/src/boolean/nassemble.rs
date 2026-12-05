@@ -2341,9 +2341,17 @@ pub fn tessellate_boundary_adaptive(
     for (fi, face) in boundary.faces().iter().enumerate() {
         let outer = face.outer_loop();
         let holes = face.holes();
+        // A hole's vertices map onto the outer loop's chart; a face whose
+        // holes do not is triangulated flat below.
+        let hole_uvs: Option<Vec<Vec<[f64; 2]>>> = face.net().and_then(|net| {
+            holes
+                .iter()
+                .map(|hole| super::result_table::loop_uv_on_net(base_verts, hole, net))
+                .collect()
+        });
         let curved_net = face.net().filter(|net| {
             !super::incidence::is_chord_net(net)
-                && holes.is_empty()
+                && (holes.is_empty() || hole_uvs.is_some())
                 && net.pole().is_none()
                 && net.loop_uv().len() == outer.len()
         });
@@ -2353,37 +2361,51 @@ pub fn tessellate_boundary_adaptive(
         }
         if let Some(net) = curved_net {
             report.curved_faces += 1;
-            let luv = net.loop_uv();
             let mut exp_ids = Vec::with_capacity(outer.len());
             let mut exp_uv = Vec::with_capacity(outer.len());
-            for k in 0..outer.len() {
-                let a = outer[k];
-                let b = outer[(k + 1) % outer.len()];
-                let uva = luv[k];
-                let uvb = luv[(k + 1) % outer.len()];
-                exp_ids.push(a);
-                exp_uv.push(uva);
-                let key = if a < b { (a, b) } else { (b, a) };
-                if let Some(samples) = edge_samples.get(&key) {
-                    if a < b {
-                        for &(t, vid) in samples {
-                            exp_ids.push(vid);
-                            exp_uv.push([
-                                uva[0] + t * (uvb[0] - uva[0]),
-                                uva[1] + t * (uvb[1] - uva[1]),
-                            ]);
-                        }
-                    } else {
-                        for &(t, vid) in samples.iter().rev() {
-                            let s = 1.0 - t;
-                            exp_ids.push(vid);
-                            exp_uv.push([
-                                uva[0] + s * (uvb[0] - uva[0]),
-                                uva[1] + s * (uvb[1] - uva[1]),
-                            ]);
+            // `[start, end)` of each loop in `exp_ids`: the outer loop, then
+            // each hole, in the order the triangulation numbers them.
+            let mut loop_ranges: Vec<(usize, usize)> = Vec::with_capacity(1 + holes.len());
+            let no_holes = Vec::new();
+            let hole_uvs = hole_uvs.as_ref().unwrap_or(&no_holes);
+            let loops = std::iter::once((outer, net.loop_uv())).chain(
+                holes
+                    .iter()
+                    .map(Vec::as_slice)
+                    .zip(hole_uvs.iter().map(Vec::as_slice)),
+            );
+            for (ring, luv) in loops {
+                let start = exp_ids.len();
+                for k in 0..ring.len() {
+                    let a = ring[k];
+                    let b = ring[(k + 1) % ring.len()];
+                    let uva = luv[k];
+                    let uvb = luv[(k + 1) % ring.len()];
+                    exp_ids.push(a);
+                    exp_uv.push(uva);
+                    let key = if a < b { (a, b) } else { (b, a) };
+                    if let Some(samples) = edge_samples.get(&key) {
+                        if a < b {
+                            for &(t, vid) in samples {
+                                exp_ids.push(vid);
+                                exp_uv.push([
+                                    uva[0] + t * (uvb[0] - uva[0]),
+                                    uva[1] + t * (uvb[1] - uva[1]),
+                                ]);
+                            }
+                        } else {
+                            for &(t, vid) in samples.iter().rev() {
+                                let s = 1.0 - t;
+                                exp_ids.push(vid);
+                                exp_uv.push([
+                                    uva[0] + s * (uvb[0] - uva[0]),
+                                    uva[1] + s * (uvb[1] - uva[1]),
+                                ]);
+                            }
                         }
                     }
                 }
+                loop_ranges.push((start, exp_ids.len()));
             }
 
             let boundary_count = exp_ids.len();
@@ -2493,9 +2515,16 @@ pub fn tessellate_boundary_adaptive(
             for round in 0..=MAX_ROUNDS {
                 let interior_uv_scaled: Vec<[f64; 2]> =
                     interior_uv.iter().map(|&[u, v]| [u * su, v * sv]).collect();
+                let (outer_end, hole_slices): (usize, Vec<&[[f64; 2]]>) = (
+                    loop_ranges[0].1,
+                    loop_ranges[1..]
+                        .iter()
+                        .map(|&(start, end)| &exp_uv_scaled[start..end])
+                        .collect(),
+                );
                 let Ok(tris) = truck_certified::formal::planar_holes::triangulate_polygon_with_holes_and_points_2d(
-                    &exp_uv_scaled,
-                    &[],
+                    &exp_uv_scaled[..outer_end],
+                    &hole_slices,
                     &interior_uv_scaled,
                 ) else {
                     break;
@@ -2518,9 +2547,14 @@ pub fn tessellate_boundary_adaptive(
                     }
                 };
                 let is_boundary_edge = |i: usize, j: usize| -> bool {
-                    i < boundary_count
-                        && j < boundary_count
-                        && ((i + 1) % boundary_count == j || (j + 1) % boundary_count == i)
+                    loop_ranges.iter().any(|&(start, end)| {
+                        let len = end - start;
+                        let inside = |x: usize| (start..end).contains(&x);
+                        inside(i)
+                            && inside(j)
+                            && ((i - start + 1) % len == j - start
+                                || (j - start + 1) % len == i - start)
+                    })
                 };
 
                 for &[ia, ib, ic] in &tris {

@@ -431,8 +431,10 @@ pub fn realized_to_glb_mesh_with_tol(
     realized: &Realized,
     tol: Option<f64>,
 ) -> Result<(GlbMesh, TessellationReport), String> {
-    let boundary = realized
-        .assembled()
+    let with_nets = truck_shapeops::boolean::result_table::assembled_with_source_nets(realized);
+    let boundary = with_nets
+        .as_ref()
+        .or_else(|| realized.assembled())
         .ok_or_else(|| "realized solid carries no assembled boundary".to_string())?;
     let (verts, tris, report) = if let Some(t) = tol.filter(|t| t.is_finite() && *t > 0.0) {
         tessellate_boundary_adaptive(boundary, t)
@@ -770,4 +772,98 @@ pub(crate) fn write_render_glb_with_report(
         grade,
     };
     Ok((payloads.len(), total_tris, report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(super) fn mesh_volume(mesh: &GlbMesh) -> f64 {
+        let p = |i: u32| {
+            let k = i as usize * 3;
+            [
+                f64::from(mesh.positions[k]),
+                f64::from(mesh.positions[k + 1]),
+                f64::from(mesh.positions[k + 2]),
+            ]
+        };
+        mesh.indices
+            .chunks(3)
+            .map(|t| {
+                let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+                a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                    + a[2] * (b[0] * c[1] - b[1] * c[0])
+            })
+            .sum::<f64>()
+            / 6.0
+    }
+
+    #[test]
+    fn a_union_tessellates_its_untouched_cylinder_like_the_cylinder_alone() {
+        // The box does not touch the cylinder, so every cylinder face reaches
+        // the result whole. Each must still be refined on its source surface,
+        // not triangulated from its corners.
+        let cylinder = r#"{"part": {"solid": {"kind": "cylinder", "radius": 13.0, "height": 104.0, "axis": "z"}, "x": 0, "y": 0, "z": 0}}"#;
+        let tree: TreeNode = serde_json::from_str(&format!(
+            r#"{{"boolean": {{"a": {cylinder}, "b": {{"part": {{"solid": {{"kind": "box", "length": 1, "width": 1, "height": 1}}, "x": 100, "y": 0, "z": 0}}}}, "mode": "union"}}}}"#
+        ))
+        .expect("tree");
+        let set = crate::realize::realize_tree(&tree).expect("the union builds");
+        let realized = set.members()[0].realized();
+        let (mesh, report) = realized_to_glb_mesh_with_tol(realized, Some(1.0e-2)).expect("a mesh");
+        assert_eq!(report.unrefined_curved_faces, 0);
+        assert!(report.curved_faces > 0);
+        let exact = std::f64::consts::PI * 13.0 * 13.0 * 104.0 + 1.0;
+        let volume = mesh_volume(&mesh);
+        assert!(
+            (volume - exact).abs() <= 1.0e-3 * exact,
+            "mesh volume {volume} against {exact}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod holed_face_tests {
+    use super::*;
+
+    fn exact_volume(tree: &str) -> f64 {
+        let tree: TreeNode = serde_json::from_str(tree).expect("tree");
+        let set = crate::realize::realize_tree(&tree).expect("the tree builds");
+        let volume = solid_set_facts(&set).volume;
+        // The rendered mesh refines every curved face, holes included, and
+        // encloses the exact volume to within its sag.
+        let (mesh, report) =
+            realized_to_glb_mesh_with_tol(set.members()[0].realized(), Some(1.0e-2))
+                .expect("a mesh");
+        assert_eq!(report.unrefined_curved_faces, 0);
+        let meshed = super::tests::mesh_volume(&mesh);
+        assert!(
+            (meshed - volume).abs() <= 1.0e-3 * volume,
+            "mesh volume {meshed} against exact {volume}"
+        );
+        volume
+    }
+
+    #[test]
+    fn a_curved_face_with_a_hole_keeps_its_exact_volume() {
+        // A bolt crosses the wall of a large cylinder radially, away from its
+        // seams: the union's wall face has a hole where the bolt leaves it,
+        // the intersection's pieces have none. Union plus intersection is
+        // the two volumes.
+        let wall = r#"{"part": {"solid": {"kind": "cylinder", "radius": 62.0, "height": 300.0, "axis": "z"}, "x": 0, "y": 0, "z": 0}}"#;
+        let bolt = r#"{"part": {"solid": {"kind": "cylinder", "radius": 13.0, "height": 40.0, "axis": "z"}, "x": 43.84062043356595, "y": 43.84062043356595, "z": 0, "rotation": {"x_dir": [0.0, 0.0, 1.0], "y_dir": [0.7071067811865476, -0.7071067811865476, 0.0], "z_dir": [0.7071067811865476, 0.7071067811865476, 0.0]}}}"#;
+        let union = exact_volume(&format!(
+            r#"{{"boolean": {{"a": {wall}, "b": {bolt}, "mode": "union"}}}}"#
+        ));
+        let meet = exact_volume(&format!(
+            r#"{{"boolean": {{"a": {wall}, "b": {bolt}, "mode": "intersect"}}}}"#
+        ));
+        let pi = std::f64::consts::PI;
+        let expected = pi * 62.0 * 62.0 * 300.0 + pi * 13.0 * 13.0 * 40.0;
+        assert!(meet > 0.0 && meet < pi * 13.0 * 13.0 * 40.0);
+        assert!(
+            (union + meet - expected).abs() <= 1.0e-6 * expected,
+            "union {union} + intersection {meet} is not {expected}"
+        );
+    }
 }
