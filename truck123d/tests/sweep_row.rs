@@ -1004,3 +1004,44 @@ fn a_stepped_flange_seated_in_a_half_shell_fuses() {
         "truck123d/tests/fixtures/stepped_flange_on_half_shell_union.tree.json",
     );
 }
+
+#[test]
+fn a_casing_flange_over_a_wall_step_fuses() {
+    // A split-line flange seated 1 mm into a revolved casing half over a
+    // 1.9 mm step down in the wall, 10 mm of it. The flange's top face is not
+    // convex at its step corner, so the line along its step edge runs on into
+    // the face: the cut there is not the face's own edge and must be kept.
+    // Near the split plane the faceted half (32 steps over 180 degrees) is the
+    // chord x = r - y tan(pi / 64), so on both sides of the step the flange,
+    // 1 mm in and 12 mm thick, overlaps it by 12 - 72 tan(pi / 64) per mm.
+    if std::env::var_os("LOOK_CONIC_LATHE").is_some() {
+        return;
+    }
+    let tree = parse_fixture(
+        &root().join("truck123d/tests/fixtures/casing_flange_step_down_union.tree.json"),
+    )
+    .expect("recorded casing flange union");
+    let TreeNode::Boolean {
+        boolean: BooleanNode {
+            a: shell,
+            b: flange,
+            ..
+        },
+        ..
+    } = &tree
+    else {
+        panic!("the fixture is one union");
+    };
+    let volume_of = |node: &TreeNode| -> f64 {
+        let result = realize_tree(node).expect("builds");
+        let measured = measure(result.assembled().expect("assembled")).expect("measurable");
+        assert_eq!(measured["invalid_boundary_edges"], 0);
+        truck123d::realize::query::solid_set_facts(&result).volume
+    };
+    let overlap = 10.0 * (12.0 - 72.0 * (std::f64::consts::PI / 64.0).tan());
+    let (union, a, b) = (volume_of(&tree), volume_of(shell), volume_of(flange));
+    assert!(
+        (union - (a + b - overlap)).abs() <= 1.0e-6 * union,
+        "union {union} is not {a} + {b} - {overlap}"
+    );
+}

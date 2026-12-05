@@ -3599,31 +3599,25 @@ pub(super) fn trace_face_arcs(
     // elsewhere keeps its arc. `LOOK_NO_CURVED_OWN_EDGE=1` = off.
     let curved_own = !crate::boolean::diag::on("LOOK_NO_CURVED_OWN_EDGE");
     let mut loop_uv_cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
-    let mut on_own_curved_edge =
-        |host: (usize, u32), partner: (usize, u32), uv: &[[f64; 2]]| -> bool {
-            if !curved_own || uv.len() < 2 {
-                return false;
+    // Whether every segment of the host-uv arc lies on one of the host's
+    // edges shared with a neighbour coplanar with the partner: `None` when
+    // the host's authored chart is not available to decide it.
+    let mut on_shared_coplanar_edges =
+        |host: (usize, u32), partner: (usize, u32), uv: &[[f64; 2]]| -> Option<bool> {
+            if uv.len() < 2 {
+                return None;
             }
-            let Some(neighbours) = face_neighbours.get(&host) else {
-                return false;
-            };
-            let Some(leaf) = leaves.get(host.0) else {
-                return false;
-            };
+            let neighbours = face_neighbours.get(&host)?;
+            let leaf = leaves.get(host.0)?;
             let faces = leaf.boundary().faces();
-            let Some(face) = faces.get(host.1 as usize) else {
-                return false;
-            };
+            let face = faces.get(host.1 as usize)?;
             let corners = loop_uv_cache
                 .entry(host)
                 .or_insert_with(|| authored_loop_uv(leaf, FaceRef::new(host.0, host.1)))
-                .clone();
-            let Some(corners) = corners else {
-                return false;
-            };
+                .clone()?;
             let loop_ = face.loop_();
             if corners.len() != loop_.len() {
-                return false;
+                return None;
             }
             let shared_uv_edges: Vec<([f64; 2], [f64; 2])> = (0..loop_.len())
                 .filter_map(|i| {
@@ -3642,8 +3636,10 @@ pub(super) fn trace_face_arcs(
                     shared_with_coplanar.then(|| (corners[i], corners[(i + 1) % loop_.len()]))
                 })
                 .collect();
-            uv.windows(2)
-                .all(|pair| covered_by_uv_edges(pair[0], pair[1], &shared_uv_edges))
+            Some(
+                uv.windows(2)
+                    .all(|pair| covered_by_uv_edges(pair[0], pair[1], &shared_uv_edges)),
+            )
         };
     // The partner's copy of an arc whose host copy is the host's own edge:
     // replaced by the coplanar imprint's exact chord when there is one.
@@ -3723,9 +3719,16 @@ pub(super) fn trace_face_arcs(
             continue;
         }
         // Only the host's copy is its border; the partner's copy is a cut.
+        // A planar host meets the partner's plane along the line of its
+        // shared edge, but a host that is not convex there continues past the
+        // edge along that line: a copy that leaves the edge is a cut.
         let (planar_left, planar_right) = (
-            on_own_edge(arc.pair.0, arc.pair.1),
-            on_own_edge(arc.pair.1, arc.pair.0),
+            on_own_edge(arc.pair.0, arc.pair.1)
+                && on_shared_coplanar_edges(arc.pair.0, arc.pair.1, &arc.left_points)
+                    != Some(false),
+            on_own_edge(arc.pair.1, arc.pair.0)
+                && on_shared_coplanar_edges(arc.pair.1, arc.pair.0, &arc.right_points)
+                    != Some(false),
         );
         // The curved rule only contributes to a FULL drop (both copies go:
         // each is its face's own edge or covered by the imprint; hypercar
@@ -3734,8 +3737,11 @@ pub(super) fn trace_face_arcs(
         // the edge-side face at the kept copy's points (dropping it alone
         // left body's rear-station cells unpaired).
         let (curved_left, curved_right) = (
-            on_own_curved_edge(arc.pair.0, arc.pair.1, &arc.left_points),
-            on_own_curved_edge(arc.pair.1, arc.pair.0, &arc.right_points),
+            curved_own
+                && on_shared_coplanar_edges(arc.pair.0, arc.pair.1, &arc.left_points) == Some(true),
+            curved_own
+                && on_shared_coplanar_edges(arc.pair.1, arc.pair.0, &arc.right_points)
+                    == Some(true),
         );
         let drops = |own_left: bool, own_right: bool| {
             (
