@@ -1110,6 +1110,7 @@ where
     }];
     let mut eta = res0;
     let mut total_len = 0.0_f64;
+    let mut farthest = 0.0_f64;
     let Some((mut prev_t, sin0, mut prev_su, mut prev_sv)) =
         scalar_tangent_and_sin(surface, implicit, start_uv)
     else {
@@ -1346,7 +1347,10 @@ where
             };
             let closest = cur_p + seg * t_proj;
             let dist_to_start = (closest - p0).magnitude();
-            if dist_to_start <= (0.5 * used_h).max(tau_in) {
+            // A boundary start closes only by coming back from farther away
+            // (see `MarchStepConfig::start_on_boundary`).
+            let came_back = !config.start_on_boundary || dist_to_start <= 0.25 * farthest;
+            if dist_to_start <= (0.5 * used_h).max(tau_in) && came_back {
                 eta = eta.max(res0);
                 total_len += (p0 - cur_p).magnitude();
                 points.push(MarchPoint {
@@ -1372,6 +1376,7 @@ where
             uv1: uv1_next,
             residual: res_next,
         });
+        farthest = farthest.max((p_next - p0).magnitude());
         cur_uv = uv_next;
         cur_p = p_next;
         prev_t = next_t;

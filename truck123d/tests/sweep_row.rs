@@ -920,3 +920,60 @@ fn sweep_one_row_inner() -> Result<(), String> {
     let text = serde_json::to_string_pretty(&record).map_err(|error| error.to_string())?;
     std::fs::write(&out_path, text).map_err(|error| format!("{out_path}: {error}"))
 }
+
+#[test]
+fn a_blade_with_a_thin_trailing_edge_fuses_with_its_platform() {
+    // A lofted blade whose trailing edge is 0.09 mm thick (under tau_in)
+    // stands in a revolved platform sector. Its intersection with one
+    // platform patch is a single open arc around the edge, from one strip
+    // edge crossing to the other. A march that stays within tau_in of its
+    // boundary start is not a closed loop: the union must build closed, and
+    // obey inclusion-exclusion against the kernel's own intersection.
+    let tree = parse_fixture(
+        &root().join("truck123d/tests/fixtures/blade_platform_thin_edge_union.tree.json"),
+    )
+    .expect("recorded blade/platform union");
+    let TreeNode::Boolean {
+        boolean:
+            BooleanNode {
+                a: blade,
+                b: platform,
+                ..
+            },
+        ..
+    } = &tree
+    else {
+        panic!("the fixture is one union");
+    };
+    let volume_of = |node: &TreeNode, what: &str| -> f64 {
+        let result = realize_tree(node).unwrap_or_else(|error| panic!("{what} refused: {error:?}"));
+        let measured = measure(result.assembled().expect("assembled"))
+            .unwrap_or_else(|error| panic!("{what} unmeasurable: {error}"));
+        assert_eq!(
+            measured["invalid_boundary_edges"], 0,
+            "{what} is not closed"
+        );
+        truck123d::realize::query::solid_set_facts(&result).volume
+    };
+    let union = volume_of(&tree, "union");
+    let meet = volume_of(
+        &TreeNode::Boolean {
+            boolean: BooleanNode {
+                mode: ModeValue::Intersect,
+                a: blade.clone(),
+                b: platform.clone(),
+                label: None,
+                color: None,
+            },
+            placement: None,
+        },
+        "intersection",
+    );
+    let (a, b) = (volume_of(blade, "blade"), volume_of(platform, "platform"));
+    assert!(meet > 0.0, "the blade root is buried in the platform");
+    let expected = a + b - meet;
+    assert!(
+        (union - expected).abs() <= 1e-6 * expected,
+        "union {union} is not {a} + {b} - {meet} = {expected}"
+    );
+}

@@ -4438,7 +4438,8 @@ pub fn trace_operands(
                     left_data.inside(),
                     right_data.inside(),
                 );
-                let march_cfg = march_step_config(left_surface, right_surface);
+                let mut march_cfg = march_step_config(left_surface, right_surface);
+                march_cfg.start_on_boundary = !start.interior;
                 march_pair_with_scalar(
                     left_surface,
                     right_surface,
@@ -4717,7 +4718,8 @@ pub fn trace_operands(
                         left_data.inside(),
                         right_data.inside(),
                     );
-                    let march_cfg = march_step_config(left_surface, right_surface);
+                    let mut march_cfg = march_step_config(left_surface, right_surface);
+                    march_cfg.start_on_boundary = !start.interior;
                     march_pair_with_scalar(
                         left_surface,
                         right_surface,
@@ -4732,6 +4734,51 @@ pub fn trace_operands(
             };
             let stop = marched.stop;
             let closed = stop == MarchStop::ClosedLoop;
+            // A closed curve encloses something: its far side lies well away
+            // from where it closes. One that closes about as far from its
+            // start as it ever got is a march that stopped early.
+            let (closing_gap, extent) = if closed {
+                let model: Vec<Point3> = marched
+                    .points
+                    .iter()
+                    .filter_map(|point| surface_point(left_surface, point.uv0))
+                    .collect();
+                match (model.first(), model.last()) {
+                    (Some(first), Some(last)) => (
+                        distance(*first, *last),
+                        model
+                            .iter()
+                            .map(|p| distance(*first, *p))
+                            .fold(0.0, f64::max),
+                    ),
+                    _ => (0.0, 0.0),
+                }
+            } else {
+                (0.0, 0.0)
+            };
+            let closed_unverified = closed && closing_gap > 0.25 * extent;
+            crate::boolean::witness::event_if("trace", "closed_loop_unverified", closed_unverified); // @witness(trace.closed_loop_unverified)
+            crate::boolean::dlog::record("trace", "march_stop")
+                .outcome(if closed_unverified {
+                    "closed_unverified"
+                } else {
+                    stop.label()
+                })
+                .face(pair.0)
+                .gap(closing_gap, "extent", extent)
+                .point(start.model)
+                .text(|| {
+                    format!(
+                        "pair {:?} start {:?} boundary {} steps {} length {:.6e} points {}",
+                        pair,
+                        start.seed.map(|seed| seed.key()),
+                        !start.interior,
+                        marched.steps,
+                        marched.length,
+                        marched.points.len()
+                    )
+                })
+                .emit();
             // An exit whose only candidate was another pair's seed beyond
             // the band keeps a fresh name at the march point: not unmatched.
             let mut fresh_exit = false;

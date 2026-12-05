@@ -54,6 +54,10 @@ pub struct MarchStepConfig {
     pub left_uv_span: [f64; 2],
     /// Parametric `(u_span, v_span)` of the partner surface.
     pub right_uv_span: [f64; 2],
+    /// The march starts where the curve crosses a face's boundary. Such a
+    /// curve leaves the face there, so it closes only by coming back to its
+    /// start after going away from it, never by staying near it.
+    pub start_on_boundary: bool,
 }
 
 impl MarchStepConfig {
@@ -65,6 +69,7 @@ impl MarchStepConfig {
             sag_tol: None,
             left_uv_span: [1.0, 1.0],
             right_uv_span: [1.0, 1.0],
+            start_on_boundary: false,
         }
     }
 
@@ -107,6 +112,7 @@ impl MarchStepConfig {
                 right_uv_span[0].abs().max(1.0e-12),
                 right_uv_span[1].abs().max(1.0e-12),
             ],
+            start_on_boundary: false,
         }
     }
 }
@@ -1491,6 +1497,7 @@ where
     let mut step = config.h_init;
     let h_max = config.h_max.max(H_MIN);
     let mut left_start_ball = false;
+    let mut farthest_from_start = 0.0f64;
     let mut cached_ders: Option<[Vector3; 4]> = start_ders;
     let stop;
 
@@ -1811,12 +1818,20 @@ where
             stop = MarchStop::MetArc;
             break;
         }
-        if (steps > 1 && dist_start <= tau_in)
-            || (left_start_ball && point_segment_distance(start_model, point, next_point) <= tau_in)
-        {
+        let returned = point_segment_distance(start_model, point, next_point);
+        let near_start = if config.start_on_boundary {
+            // Staying within tau_in of a boundary start is a short or tightly
+            // curved feature, not a loop: the step must come back toward the
+            // start from at least four times farther away.
+            steps > 1 && returned <= tau_in && returned <= 0.25 * farthest_from_start
+        } else {
+            steps > 1 && dist_start <= tau_in
+        };
+        if near_start || (left_start_ball && returned <= tau_in) {
             stop = MarchStop::ClosedLoop;
             break;
         }
+        farthest_from_start = farthest_from_start.max(dist_start);
         if dist_start > 2.0 * tau_in {
             left_start_ball = true;
         }
@@ -2196,6 +2211,7 @@ mod tests {
                 sag_tol: Some(sag_tol),
                 left_uv_span: [FRAC_PI_2, 200.0],
                 right_uv_span: [1.0, 1.0],
+                start_on_boundary: false,
             },
         );
         assert_eq!(legacy.stop, MarchStop::LeftDomain);
@@ -2220,6 +2236,73 @@ mod tests {
                 "segment sagitta {sag:.3e} exceeded {sag_tol:.3e}"
             );
         }
+    }
+
+    /// A cylinder of radius 0.04 (a curve narrower than tau_in = 0.1 all
+    /// round) cut by the plane z = 0, marched from `(r, 0, 0)` toward +y.
+    fn march_tiny_circle(half_turn: bool, start_on_boundary: bool) -> MarchOutcome {
+        let radius = 0.04_f64;
+        let cyl = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
+            .expect("the cylinder admits")
+            .value;
+        let plane = Plane::new(
+            Point3::new(-1.0, -1.0, 0.0),
+            Point3::new(1.0, -1.0, 0.0),
+            Point3::new(-1.0, 1.0, 0.0),
+        );
+        march_intersection_with(
+            &cyl,
+            &plane,
+            ([0.0, 0.0], [0.5 * (radius + 1.0), 0.5]),
+            Vector3::new(0.0, 1.0, 0.0),
+            |uv: [f64; 2]| !half_turn || (0.0..=PI).contains(&uv[0]),
+            unit_domain,
+            |_| false,
+            0.1,
+            MarchStepConfig {
+                h_init: H_INIT,
+                h_max: 50.0,
+                sag_tol: Some(1.0e-2),
+                left_uv_span: [2.0 * PI, 1.0],
+                right_uv_span: [1.0, 1.0],
+                start_on_boundary,
+            },
+        )
+    }
+
+    #[test]
+    fn a_march_from_a_boundary_round_a_feature_narrower_than_tau_in_is_open() {
+        // Half the tiny circle: the curve enters the half-cylinder at u = 0
+        // and leaves it at u = pi, never farther than 0.08 from its start.
+        let outcome = march_tiny_circle(true, true);
+        assert_eq!(outcome.stop, MarchStop::LeftDomain);
+        assert!(
+            outcome.length > 0.9 * PI * 0.04,
+            "the arc stopped after {:.4} of the half circle's {:.4}",
+            outcome.length,
+            PI * 0.04
+        );
+    }
+
+    #[test]
+    fn a_closed_loop_narrower_than_tau_in_still_closes() {
+        // The whole tiny circle, started on a boundary or in the interior:
+        // either way the march comes back to its start and closes.
+        for start_on_boundary in [true, false] {
+            let outcome = march_tiny_circle(false, start_on_boundary);
+            assert_eq!(
+                outcome.stop,
+                MarchStop::ClosedLoop,
+                "boundary start {start_on_boundary}"
+            );
+        }
+        let from_boundary = march_tiny_circle(false, true);
+        assert!(
+            from_boundary.length > 0.9 * 2.0 * PI * 0.04,
+            "closed after {:.4} of the circle's {:.4}",
+            from_boundary.length,
+            2.0 * PI * 0.04
+        );
     }
 
     #[test]
@@ -2248,6 +2331,7 @@ mod tests {
                 sag_tol: Some(1.0e-2),
                 left_uv_span: [2.0 * PI, 100.0],
                 right_uv_span: [1.0, 1.0],
+                start_on_boundary: false,
             },
         );
         assert_eq!(outcome.stop, MarchStop::ClosedLoop);
@@ -2423,6 +2507,7 @@ mod tests {
             sag_tol: Some(1.0e-3),
             left_uv_span: [1.0, 1.0],
             right_uv_span: [2.0 * PI, 2.0],
+            start_on_boundary: false,
         };
 
         let monotone = march_intersection_monotone(
@@ -2500,6 +2585,7 @@ mod tests {
             sag_tol: Some(1.0e-3),
             left_uv_span: [2.0 * PI, 4.0],
             right_uv_span: [PI, 2.0 * PI],
+            start_on_boundary: false,
         };
 
         let c_left_p = CountingSurface::new(cyl);
@@ -2601,6 +2687,7 @@ mod tests {
                 sag_tol: Some(1.0e-3),
                 left_uv_span: [2.0 * PI, 4.0],
                 right_uv_span: [PI, 2.0 * PI],
+                start_on_boundary: false,
             },
         );
         assert_eq!(outcome.stop, MarchStop::ClosedLoop);
