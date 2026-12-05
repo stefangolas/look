@@ -226,6 +226,63 @@ fn lathe(
     })
 }
 
+/// The largest distance between a lathe leaf as built and the revolution its
+/// recipe names: the chord sag of a faceted ring (none when the revolution is
+/// built from exact conics) and of each profile arc. A spline profile edge is
+/// built from chords between its recorded samples, whose sag is not bounded
+/// here: infinity. Zero for any other recipe.
+pub(crate) fn chord_fit_error(spec: &SolidSpec) -> f64 {
+    let (outer, holes, arc_deg) = match spec {
+        SolidSpec::Lathe {
+            profile, arc_deg, ..
+        } => (profile, &[][..], *arc_deg),
+        SolidSpec::SectionLathe {
+            profile,
+            holes,
+            arc_deg,
+            ..
+        } => (profile, &holes[..], *arc_deg),
+        SolidSpec::Box { .. }
+        | SolidSpec::Cylinder { .. }
+        | SolidSpec::Cone { .. }
+        | SolidSpec::Sphere { .. }
+        | SolidSpec::Torus { .. }
+        | SolidSpec::Prism { .. }
+        | SolidSpec::SectionPrism { .. }
+        | SolidSpec::TrimPrism { .. }
+        | SolidSpec::Member { .. }
+        | SolidSpec::ScrewSweep { .. }
+        | SolidSpec::Polyhedron { .. }
+        | SolidSpec::Tube { .. }
+        | SolidSpec::Loft { .. } => return 0.0,
+    };
+    let half_arc_chord = (crate::bd_bridge::LATHE_ARC_CHORD_DEG / 2.0).to_radians();
+    let mut worst = 0.0_f64;
+    // Holes are revolved through the full turn.
+    for (edges, arc) in
+        std::iter::once((&outer[..], arc_deg)).chain(holes.iter().map(|h| (&h[..], 360.0)))
+    {
+        for edge in edges {
+            match edge {
+                LatheEdge::Line { .. } => {}
+                LatheEdge::Arc { radius, .. } => {
+                    worst = worst.max(radius.abs() * (1.0 - half_arc_chord.cos()));
+                }
+                LatheEdge::Spline { .. } => return f64::INFINITY,
+            }
+        }
+        let Ok((points, _)) = contour(edges) else {
+            return f64::INFINITY;
+        };
+        if super::exact_revolution_chunks(&points, arc, RING_SEGMENTS).is_none() {
+            let radius = points.iter().map(|p| p.0.abs()).fold(0.0_f64, f64::max);
+            let half_step = (arc / (2.0 * RING_SEGMENTS as f64)).to_radians();
+            worst = worst.max(radius * (1.0 - half_step.cos()));
+        }
+    }
+    worst
+}
+
 /// The recipe's own membership predicate: revolve of the outer contour minus
 /// the holes, at the point's `(radius, z)` projection and (for a wedge) its
 /// angular sector.

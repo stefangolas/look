@@ -404,6 +404,10 @@ pub fn tree_max_fit_error(tree: &TreeNode) -> f64 {
                 .filter_map(|n| n.fit_error)
                 .filter(|e| e.is_finite() && *e >= 0.0)
                 .fold(0.0_f64, f64::max),
+            solid @ (crate::bd_bridge::SolidSpec::Lathe { .. }
+            | crate::bd_bridge::SolidSpec::SectionLathe { .. }) => {
+                super::leaf::lathe_chord_fit_error(solid)
+            }
             _ => 0.0,
         },
         TreeNode::Group { group, .. } => {
@@ -553,7 +557,7 @@ fn accuracy_grade(
     max_fit_error: f64,
     max_construction_error: f64,
 ) -> String {
-    if unrefined_curved_faces > 0 {
+    if unrefined_curved_faces > 0 || !max_fit_error.is_finite() {
         "unbounded".to_string()
     } else if curved_faces == 0 && max_fit_error == 0.0 && max_construction_error == 0.0 {
         "exact_planar".to_string()
@@ -865,5 +869,54 @@ mod holed_face_tests {
             (union + meet - expected).abs() <= 1.0e-6 * expected,
             "union {union} + intersection {meet} is not {expected}"
         );
+    }
+}
+
+#[cfg(test)]
+mod lathe_fit_tests {
+    use super::*;
+
+    fn report(tree: &str) -> AccuracyReport {
+        let tree: TreeNode = serde_json::from_str(tree).expect("tree");
+        let set = crate::realize::realize_tree(&tree).expect("the lathe builds");
+        solid_set_accuracy(&set, Some(&tree), 1.0e-2, None).expect("a report")
+    }
+
+    #[test]
+    fn a_faceted_lathe_reports_its_chord_sag_as_fit_error() {
+        // A ring revolved through the faceted 32-step path is a polygon solid
+        // standing in for a revolution: its flat faces are exact, the shape is
+        // not, and the report carries the chord sag of its outer radius.
+        if std::env::var_os("LOOK_CONIC_LATHE").is_some() {
+            return;
+        }
+        let ring = report(
+            r#"{"part": {"solid": {"kind": "lathe", "profile": [
+                {"kind": "line", "a": [20.0, 0.0], "b": [30.0, 0.0]},
+                {"kind": "line", "a": [30.0, 0.0], "b": [30.0, -50.0]},
+                {"kind": "line", "a": [30.0, -50.0], "b": [20.0, -50.0]},
+                {"kind": "line", "a": [20.0, -50.0], "b": [20.0, 0.0]}],
+                "arc_deg": 360.0}, "x": 0, "y": 0, "z": 0}}"#,
+        );
+        let sag = 30.0 * (1.0 - (std::f64::consts::PI / 32.0).cos());
+        assert!(
+            (ring.max_fit_error - sag).abs() <= 1.0e-12,
+            "{}",
+            ring.max_fit_error
+        );
+        assert_ne!(ring.grade, "exact_planar");
+    }
+
+    #[test]
+    fn a_lathe_with_a_chorded_spline_profile_is_unbounded() {
+        let ring = report(
+            r#"{"part": {"solid": {"kind": "lathe", "profile": [
+                {"kind": "line", "a": [20.0, 0.0], "b": [30.0, 0.0]},
+                {"kind": "spline", "points": [[30.0, 0.0], [32.0, -25.0], [30.0, -50.0]]},
+                {"kind": "line", "a": [30.0, -50.0], "b": [20.0, -50.0]},
+                {"kind": "line", "a": [20.0, -50.0], "b": [20.0, 0.0]}],
+                "arc_deg": 360.0}, "x": 0, "y": 0, "z": 0}}"#,
+        );
+        assert_eq!(ring.grade, "unbounded");
     }
 }

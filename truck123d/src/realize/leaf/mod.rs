@@ -35,6 +35,7 @@ mod analytic;
 mod fillet;
 pub mod guided_loft;
 mod lathe;
+pub(crate) use lathe::chord_fit_error as lathe_chord_fit_error;
 pub(crate) use lathe::display_triangles as lathe_display_triangles;
 mod loft;
 mod member;
@@ -1406,40 +1407,29 @@ pub(crate) fn emit_conic_disk_cap_ogrid(
     true
 }
 
-/// Revolves a closed profile in the `(x, z)` half-plane (`x >= 0`) about the
-/// local z axis over `arc_deg` degrees starting at `start_deg`, with `segments`
-/// angular steps. `geoms[i]` is the carrier class of the profile edge from
-/// `profile[i]` to `profile[i + 1]`. A profile vertex on the axis (`x == 0`)
-/// is one shared vertex across every station: a segment touching the axis
-/// sweeps a disk cap, never a welded seam (D3).
-pub(crate) fn revolve_profile(
-    profile: &[(f64, f64)],
-    geoms: &[EdgeGeom],
-    arc_deg: f64,
-    start_deg: f64,
-    segments: usize,
-) -> AuthoredK {
-    let mut k = AuthoredK::default();
-    let m = profile.len();
-    if m < 3 || geoms.len() != m || segments < 3 {
-        return k;
+/// Whether profile edge `i -> j` of a full revolution sweeps a flat disk cap:
+/// one end on the axis, both at one height.
+fn flat_disk_cap(profile: &[(f64, f64)], full: bool, i: usize, j: usize) -> bool {
+    if !full || std::env::var_os("LOOK_EARCLIP_CAPS").is_some() {
+        return false;
     }
+    let (xi, zi) = profile[i];
+    let (xj, zj) = profile[j];
+    ((xi == 0.0) ^ (xj == 0.0)) && zi == zj
+}
+
+/// The number of exact rational quadratic chunks (1, 2 or 4, each at most 90
+/// degrees) [`revolve_profile`] builds this revolution from, or `None` when
+/// it builds the faceted ring of `segments` steps instead. The exact path
+/// applies whenever no non-flat segment touches the axis and the steps divide
+/// into the chunks.
+pub(crate) fn exact_revolution_chunks(
+    profile: &[(f64, f64)],
+    arc_deg: f64,
+    segments: usize,
+) -> Option<usize> {
+    let m = profile.len();
     let full = (arc_deg - 360.0).abs() <= f64::MIN_POSITIVE;
-    let steps = segments;
-    let n_stations = if full { steps } else { steps + 1 };
-
-    let flat_disk_cap = |i: usize, j: usize| -> bool {
-        if !full || std::env::var_os("LOOK_EARCLIP_CAPS").is_some() {
-            return false;
-        }
-        let (xi, zi) = profile[i];
-        let (xj, zj) = profile[j];
-        ((xi == 0.0) ^ (xj == 0.0)) && zi == zj
-    };
-
-    // Exact 4-quarter (or 1..4-chunk partial) rational quadratic conic path:
-    // applies whenever no non-flat segment touches the revolution axis (x == 0)
-    // and `steps` divides cleanly into exact <= 90-degree chunks.
     let has_non_flat_pole = (0..m).any(|i| {
         let j = (i + 1) % m;
         let (xi, zi) = profile[i];
@@ -1447,7 +1437,7 @@ pub(crate) fn revolve_profile(
         if xi == 0.0 && xj == 0.0 {
             return false;
         }
-        if flat_disk_cap(i, j) {
+        if flat_disk_cap(profile, full, i, j) {
             return false;
         }
         xi == 0.0 || xj == 0.0 || (xi == 0.0 && zi != zj)
@@ -1471,14 +1461,40 @@ pub(crate) fn revolve_profile(
         std::env::var_os("LOOK_CONIC_LATHE").is_none()
             || std::env::var_os("LOOK_NO_CONIC_LATHE").is_some()
     };
-    let use_exact_conics = std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_none()
+    (std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_none()
         && !skip_by_kind
         && std::env::var_os("LOOK_EARCLIP_CAPS").is_none()
         && !has_non_flat_pole
-        && steps % n_chunks == 0
-        && (arc_deg / (n_chunks as f64)) <= 90.0 + 1.0e-9;
+        && segments % n_chunks == 0
+        && (arc_deg / (n_chunks as f64)) <= 90.0 + 1.0e-9)
+        .then_some(n_chunks)
+}
 
-    if use_exact_conics {
+/// Revolves a closed profile in the `(x, z)` half-plane (`x >= 0`) about the
+/// local z axis over `arc_deg` degrees starting at `start_deg`, with `segments`
+/// angular steps. `geoms[i]` is the carrier class of the profile edge from
+/// `profile[i]` to `profile[i + 1]`. A profile vertex on the axis (`x == 0`)
+/// is one shared vertex across every station: a segment touching the axis
+/// sweeps a disk cap, never a welded seam (D3).
+pub(crate) fn revolve_profile(
+    profile: &[(f64, f64)],
+    geoms: &[EdgeGeom],
+    arc_deg: f64,
+    start_deg: f64,
+    segments: usize,
+) -> AuthoredK {
+    let mut k = AuthoredK::default();
+    let m = profile.len();
+    if m < 3 || geoms.len() != m || segments < 3 {
+        return k;
+    }
+    let full = (arc_deg - 360.0).abs() <= f64::MIN_POSITIVE;
+    let steps = segments;
+    let n_stations = if full { steps } else { steps + 1 };
+
+    let flat_disk_cap = |i: usize, j: usize| flat_disk_cap(profile, full, i, j);
+
+    if let Some(n_chunks) = exact_revolution_chunks(profile, arc_deg, segments) {
         return revolve_profile_conic(profile, geoms, arc_deg, start_deg, steps, full, n_chunks);
     }
 
