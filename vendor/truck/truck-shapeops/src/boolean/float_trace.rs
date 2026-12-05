@@ -1847,6 +1847,21 @@ fn refine_uv_projection(surface: &SharedSurface, pt: Point3, mut uv: [f64; 2]) -
     uv
 }
 
+/// Whether a cubic Bernstein polynomial with a double root at `t` has its
+/// third root inside `[0, 1]` and apart from `t`. In power form
+/// `A t^3 + B t^2 + C t + D` the roots sum to `-B / A`, so the third is
+/// `-B / A - 2 t`. A leading coefficient within `16 * band` of zero leaves
+/// a quadratic whose double root is both of its roots.
+fn cubic_crosses_beyond_double_root(c: [f64; 4], t: f64, band: f64) -> bool {
+    let a = -c[0] + 3.0 * c[1] - 3.0 * c[2] + c[3];
+    let b = 3.0 * c[0] - 6.0 * c[1] + 3.0 * c[2];
+    if a.abs() <= 16.0 * band {
+        return false;
+    }
+    let third = -b / a - 2.0 * t;
+    (-ROOT_UV_SNAP..=1.0 + ROOT_UV_SNAP).contains(&third) && (third - t).abs() > 1.0e-6
+}
+
 /// Find a common double root of the plane equation on every control line of
 /// a patch that is quadratic or cubic in one direction. The coefficients on a
 /// line are the signed homogeneous distances of its controls. A double root at
@@ -1984,6 +1999,13 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
                 || value.abs() > band
                 || slope.abs() > band
             {
+                return None;
+            }
+            // A cubic touching the plane at `t` may still cross it at its
+            // third root: then the plane is not only a contact and the pair
+            // must be traced.
+            if degree == 3 && cubic_crosses_beyond_double_root(c, t, band) {
+                crate::boolean::witness::event("trace", "tangent_line_also_crosses"); // @witness(trace.tangent_line_also_crosses)
                 return None;
             }
         }
@@ -5839,6 +5861,35 @@ mod tests {
     use truck_geometry::prelude::{
         BSplineSurface, KnotVec, NurbsSurface, ParametricSurface, Plane,
     };
+
+    #[test]
+    fn a_tangent_cubic_line_with_a_third_root_in_the_span_crosses() {
+        // Bernstein coefficients of A t^3 + B t^2 + C t + D.
+        let bernstein =
+            |[a, b, c, d]: [f64; 4]| [d, d + c / 3.0, d + 2.0 * c / 3.0 + b / 3.0, a + b + c + d];
+        // (t - 0.3)^2 (t - r) = t^3 - (0.6 + r) t^2 + (0.09 + 0.6 r) t - 0.09 r
+        let touching = |r: f64| bernstein([1.0, -(0.6 + r), 0.09 + 0.6 * r, -0.09 * r]);
+        assert!(super::cubic_crosses_beyond_double_root(
+            touching(0.8),
+            0.3,
+            1.0e-12
+        ));
+        assert!(!super::cubic_crosses_beyond_double_root(
+            touching(1.5),
+            0.3,
+            1.0e-12
+        ));
+        assert!(!super::cubic_crosses_beyond_double_root(
+            touching(-0.4),
+            0.3,
+            1.0e-12
+        ));
+        // A degree-elevated quadratic (t - 0.3)^2: no third root.
+        let quadratic = bernstein([0.0, 1.0, -0.6, 0.09]);
+        assert!(!super::cubic_crosses_beyond_double_root(
+            quadratic, 0.3, 1.0e-12
+        ));
+    }
 
     #[test]
     fn a_ruling_clips_to_one_span_of_a_non_convex_trim() {

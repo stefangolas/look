@@ -383,6 +383,9 @@ pub struct AccuracyReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worst_face: Option<usize>,
     pub curved_faces: usize,
+    /// Faces on a curved carrier emitted flat without refinement; the
+    /// tessellation error does not bound them.
+    pub unrefined_curved_faces: usize,
     pub interior_points_added: usize,
     pub edge_subdivisions: usize,
     pub within_budget: bool,
@@ -537,6 +540,24 @@ pub(crate) fn write_render_glb(
 }
 
 /// Evaluates adaptive curved-surface tessellation and computes an end-to-end
+/// The grade of an accuracy report: `exact_planar` only when every face is
+/// planar and nothing was fitted or approximated; `unbounded` when some
+/// curved face was emitted flat, so no measured deviation covers it.
+fn accuracy_grade(
+    curved_faces: usize,
+    unrefined_curved_faces: usize,
+    max_fit_error: f64,
+    max_construction_error: f64,
+) -> String {
+    if unrefined_curved_faces > 0 {
+        "unbounded".to_string()
+    } else if curved_faces == 0 && max_fit_error == 0.0 && max_construction_error == 0.0 {
+        "exact_planar".to_string()
+    } else {
+        "sampled_bound".to_string()
+    }
+}
+
 /// [`AccuracyReport`] over `set` without writing a GLB file.
 pub fn solid_set_accuracy(
     set: &SolidSet,
@@ -560,11 +581,13 @@ pub fn solid_set_accuracy(
     let mut worst_part = None;
     let mut worst_face = None;
     let mut curved_faces = 0usize;
+    let mut unrefined_curved_faces = 0usize;
     let mut interior_points_added = 0usize;
     let mut edge_subdivisions = 0usize;
     for (idx, member) in set.members().iter().enumerate() {
         let (_, rep) = realized_to_glb_mesh_with_tol(member.realized(), Some(effective_tess_tol))?;
         curved_faces += rep.curved_faces;
+        unrefined_curved_faces += rep.unrefined_curved_faces;
         interior_points_added += rep.interior_points_added;
         edge_subdivisions += rep.edge_subdivisions;
         if rep.max_deviation > max_tess_err {
@@ -574,12 +597,14 @@ pub fn solid_set_accuracy(
         }
     }
     let total_error = max_fit_error + max_construction_error + max_tess_err;
-    let within_budget = requested_budget.is_none_or(|b| total_error <= b);
-    let grade = if curved_faces == 0 && max_fit_error == 0.0 && max_construction_error == 0.0 {
-        "exact_planar".to_string()
-    } else {
-        "sampled_bound".to_string()
-    };
+    let within_budget =
+        unrefined_curved_faces == 0 && requested_budget.is_none_or(|b| total_error <= b);
+    let grade = accuracy_grade(
+        curved_faces,
+        unrefined_curved_faces,
+        max_fit_error,
+        max_construction_error,
+    );
     Ok(AccuracyReport {
         requested_budget,
         max_fit_error,
@@ -589,6 +614,7 @@ pub fn solid_set_accuracy(
         worst_part,
         worst_face,
         curved_faces,
+        unrefined_curved_faces,
         interior_points_added,
         edge_subdivisions,
         within_budget,
@@ -631,6 +657,7 @@ pub(crate) fn write_render_glb_with_report(
     let mut worst_part = None;
     let mut worst_face = None;
     let mut curved_faces = 0usize;
+    let mut unrefined_curved_faces = 0usize;
     let mut interior_points_added = 0usize;
     let mut edge_subdivisions = 0usize;
 
@@ -655,6 +682,7 @@ pub(crate) fn write_render_glb_with_report(
                 } else {
                     let (m, rep) = realized_to_glb_mesh_with_tol(member.realized(), tess_tol)?;
                     curved_faces += rep.curved_faces;
+                    unrefined_curved_faces += rep.unrefined_curved_faces;
                     interior_points_added += rep.interior_points_added;
                     edge_subdivisions += rep.edge_subdivisions;
                     if rep.max_deviation > max_tess_err {
@@ -667,6 +695,7 @@ pub(crate) fn write_render_glb_with_report(
             } else {
                 let (m, rep) = realized_to_glb_mesh_with_tol(member.realized(), tess_tol)?;
                 curved_faces += rep.curved_faces;
+                unrefined_curved_faces += rep.unrefined_curved_faces;
                 interior_points_added += rep.interior_points_added;
                 edge_subdivisions += rep.edge_subdivisions;
                 if rep.max_deviation > max_tess_err {
@@ -679,6 +708,7 @@ pub(crate) fn write_render_glb_with_report(
         } else {
             let (m, rep) = realized_to_glb_mesh_with_tol(member.realized(), tess_tol)?;
             curved_faces += rep.curved_faces;
+            unrefined_curved_faces += rep.unrefined_curved_faces;
             interior_points_added += rep.interior_points_added;
             edge_subdivisions += rep.edge_subdivisions;
             if rep.max_deviation > max_tess_err {
@@ -714,12 +744,14 @@ pub(crate) fn write_render_glb_with_report(
         .map_err(|e| format!("GLB emission failed: {e:?}"))?;
     std::fs::write(path, bytes).map_err(|e| format!("failed to write GLB {path}: {e}"))?;
     let total_error = max_fit_error + max_construction_error + max_tess_err;
-    let within_budget = requested_budget.is_none_or(|b| total_error <= b);
-    let grade = if curved_faces == 0 && max_fit_error == 0.0 && max_construction_error == 0.0 {
-        "exact_planar".to_string()
-    } else {
-        "sampled_bound".to_string()
-    };
+    let within_budget =
+        unrefined_curved_faces == 0 && requested_budget.is_none_or(|b| total_error <= b);
+    let grade = accuracy_grade(
+        curved_faces,
+        unrefined_curved_faces,
+        max_fit_error,
+        max_construction_error,
+    );
     let report = AccuracyReport {
         requested_budget,
         max_fit_error,
@@ -729,6 +761,7 @@ pub(crate) fn write_render_glb_with_report(
         worst_part,
         worst_face,
         curved_faces,
+        unrefined_curved_faces,
         interior_points_added,
         edge_subdivisions,
         within_budget,

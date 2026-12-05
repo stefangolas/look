@@ -2077,6 +2077,27 @@ pub(super) fn edge_copy_census(
     )
 }
 
+/// The merged point an edge-list point resolves against, from the merged
+/// points within its band (`candidates`, in merge order). The same name
+/// anywhere in the band is the point itself; otherwise the first candidate
+/// the exact test merges with; otherwise the first candidate, which the
+/// caller keeps as a second point of the edge.
+fn band_match(
+    merged: &[EdgePoint],
+    candidates: &[usize],
+    point: EdgePoint,
+    merges: &impl Fn(f64) -> bool,
+) -> Option<EdgePoint> {
+    if candidates.iter().any(|&i| merged[i].id == point.id) {
+        return Some(point);
+    }
+    candidates
+        .iter()
+        .map(|&i| merged[i])
+        .find(|q| merges(dist(q.point, point.point)))
+        .or_else(|| candidates.first().map(|&i| merged[i]))
+}
+
 /// A spatial index of every built edge curve: cells of 1/64 of the model
 /// extent, each edge in every cell its padded sample box touches. Indices
 /// refer directly into `Incidence::curves`.
@@ -3539,9 +3560,10 @@ impl EdgeLists {
             let exact = band * 1.0e-3;
             let merges = |gap: f64| legacy() || gap <= exact;
             let mut merged: Vec<EdgePoint> = Vec::new();
-            // The first merged point within the band, found through a grid of
+            // Every merged point within the band, found through a grid of
             // band-sized cells when the list is large (and directly by linear
-            // scan when small, avoiding HashMap allocations on short lists).
+            // scan when small, avoiding HashMap allocations on short lists),
+            // in merge order.
             let use_grid = points.len() > 32 && band > 0.0 && band.is_finite();
             let cell = if use_grid { band } else { f64::INFINITY };
             let cell_of = |p: [f64; 3]| p.map(|x| (x / cell).floor() as i64);
@@ -3550,10 +3572,11 @@ impl EdgeLists {
             } else {
                 std::collections::HashMap::new()
             };
+            let mut candidates: Vec<usize> = Vec::new();
             for (rank, point) in points {
-                let near = if use_grid {
+                candidates.clear();
+                if use_grid {
                     let home = cell_of(point.point);
-                    let mut first: Option<usize> = None;
                     for dx in -1..=1 {
                         for dy in -1..=1 {
                             for dz in -1..=1 {
@@ -3562,22 +3585,20 @@ impl EdgeLists {
                                     .into_iter()
                                     .flatten()
                                 {
-                                    if dist(merged[i].point, point.point) <= band
-                                        && first.is_none_or(|f| i < f)
-                                    {
-                                        first = Some(i);
+                                    if dist(merged[i].point, point.point) <= band {
+                                        candidates.push(i);
                                     }
                                 }
                             }
                         }
                     }
-                    first.map(|i| merged[i])
+                    candidates.sort_unstable();
                 } else {
-                    merged
-                        .iter()
-                        .find(|q| dist(q.point, point.point) <= band)
-                        .copied()
-                };
+                    candidates.extend(
+                        (0..merged.len()).filter(|&i| dist(merged[i].point, point.point) <= band),
+                    );
+                }
+                let near = band_match(&merged, &candidates, point, &merges);
                 let push = |merged: &mut Vec<EdgePoint>,
                             grid: &mut std::collections::HashMap<[i64; 3], Vec<usize>>,
                             point: EdgePoint| {
@@ -6408,6 +6429,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_edge_point_matches_its_own_name_and_an_exact_twin_anywhere_in_the_band() {
+        let at = |t: f64, id: u64, x: f64| EdgePoint {
+            t,
+            id,
+            point: [x, 0.0, 0.0],
+        };
+        let merged = vec![at(0.0, 1, 0.0), at(0.1, 2, 0.05), at(0.2, 3, 0.08)];
+        let candidates = [0, 1, 2];
+        let exact = |gap: f64| gap <= 1.0e-9;
+        // Its own name is the second candidate, not the first.
+        let own = band_match(&merged, &candidates, at(0.1, 2, 0.05), &exact);
+        assert_eq!(own.map(|q| q.id), Some(2));
+        // An exact twin under another name is the third candidate.
+        let twin = band_match(&merged, &candidates, at(0.2, 9, 0.08), &exact);
+        assert_eq!(twin.map(|q| q.id), Some(3));
+        // Nothing exact: the first candidate is reported.
+        let near = band_match(&merged, &candidates, at(0.2, 9, 0.07), &exact);
+        assert_eq!(near.map(|q| q.id), Some(1));
     }
 
     #[test]

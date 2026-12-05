@@ -2075,6 +2075,9 @@ pub struct TessellationReport {
     pub worst_face: Option<usize>,
     /// Number of faces carrying a non-planar curved `RationalNet`.
     pub curved_faces: usize,
+    /// Number of faces on a curved carrier that were emitted flat without
+    /// refinement; `max_deviation` does not bound them.
+    pub unrefined_curved_faces: usize,
     /// Number of interior Steiner vertices inserted on curved face interiors.
     pub interior_points_added: usize,
     /// Number of shared topological edge subdivisions emitted across curved rims.
@@ -2201,6 +2204,44 @@ fn subdivide_curved_edge_uv(
 /// surface and reused by every incident face. Curved face interiors are
 /// refined by inserting interior UV Steiner points into a constrained Delaunay
 /// triangulation (`spade` CDT) while keeping all boundary constraints intact.
+/// Whether `face` lies on a curved surface: it carries a non-chord net, or
+/// its loops are not coplanar.
+fn lies_on_curved_carrier(verts: &[[f64; 3]], face: &LeafFace) -> bool {
+    if let Some(net) = face.net() {
+        if !super::incidence::is_chord_net(net) {
+            return true;
+        }
+    }
+    let rings = std::iter::once(face.outer_loop()).chain(face.holes().iter().map(|h| h.as_slice()));
+    let points: Vec<[f64; 3]> = rings.flatten().map(|&i| verts[i]).collect();
+    if points.len() < 4 {
+        return false;
+    }
+    let outer = face.outer_loop();
+    let mut normal = [0.0_f64; 3];
+    for k in 0..outer.len() {
+        let a = verts[outer[k]];
+        let b = verts[outer[(k + 1) % outer.len()]];
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let length = vec_norm(normal);
+    let origin = points[0];
+    let extent = points
+        .iter()
+        .map(|&p| vec_norm(vec_sub(p, origin)))
+        .fold(0.0_f64, f64::max);
+    if !(length > 0.0) || extent == 0.0 {
+        return false;
+    }
+    let n = [normal[0] / length, normal[1] / length, normal[2] / length];
+    points.iter().any(|&p| {
+        let d = vec_sub(p, origin);
+        (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]).abs() > 1.0e-9 * extent
+    })
+}
+
 pub fn tessellate_boundary_adaptive(
     boundary: &LeafBoundary,
     tol: f64,
@@ -2301,6 +2342,9 @@ pub fn tessellate_boundary_adaptive(
                 && net.loop_uv().len() == outer.len()
         });
 
+        if curved_net.is_none() && lies_on_curved_carrier(base_verts, face) {
+            report.unrefined_curved_faces += 1;
+        }
         if let Some(net) = curved_net {
             report.curved_faces += 1;
             let luv = net.loop_uv();
@@ -3188,6 +3232,7 @@ mod tests {
 
         let (_verts, tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
         assert_eq!(report.curved_faces, 1);
+        assert_eq!(report.unrefined_curved_faces, 0);
         assert!(
             report.interior_points_added > 0,
             "curved dome interior must insert Steiner points"
@@ -3214,5 +3259,48 @@ mod tests {
             uses.values().all(|&(total, fwd)| total == 2 && fwd == 1),
             "adaptive mesh must remain closed, oriented, and crack-free"
         );
+    }
+
+    #[test]
+    fn a_warped_face_without_a_net_is_counted_as_unrefined() {
+        use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput};
+        // A box with one top corner raised: the side faces stay planar, the
+        // top is a warped quad with no net, so it is emitted flat.
+        let vertices = vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 2.0],
+            [10.0, 0.0, 2.0],
+            [10.0, 10.0, 3.0],
+            [0.0, 10.0, 2.0],
+        ];
+        let face_in = |loop_: Vec<usize>| LeafFaceInput {
+            carriers: vec![CarrierClass::Line; loop_.len()],
+            loop_,
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net: None,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        };
+        let boundary = LeafBoundary::from_face_inputs(
+            vertices,
+            vec![
+                face_in(vec![0, 3, 2, 1]),
+                face_in(vec![4, 5, 6, 7]),
+                face_in(vec![0, 1, 5, 4]),
+                face_in(vec![1, 2, 6, 5]),
+                face_in(vec![2, 3, 7, 6]),
+                face_in(vec![3, 0, 4, 7]),
+            ],
+        )
+        .expect("closed warped box");
+        let (_verts, _tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
+        assert_eq!(report.curved_faces, 0);
+        assert_eq!(report.unrefined_curved_faces, 1);
     }
 }

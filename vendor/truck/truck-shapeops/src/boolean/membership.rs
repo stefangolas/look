@@ -70,6 +70,35 @@ fn unit(a: Point) -> Option<Point> {
     (n > 0.0 && n.is_finite()).then(|| [a[0] / n, a[1] / n, a[2] / n])
 }
 
+/// A face's trimmed parameter domain: the outer loop and its holes.
+struct UvTrim {
+    outer: Vec<[f64; 2]>,
+    holes: Vec<Vec<[f64; 2]>>,
+}
+
+impl UvTrim {
+    fn rings(&self) -> impl Iterator<Item = &Vec<[f64; 2]>> {
+        std::iter::once(&self.outer).chain(self.holes.iter())
+    }
+
+    /// Within `slack` of a side of the outer loop or of any hole.
+    fn on_side(&self, uv: [f64; 2], slack: f64) -> bool {
+        self.rings().any(|ring| {
+            (0..ring.len())
+                .any(|k| point_segment_gap_uv(uv, ring[k], ring[(k + 1) % ring.len()]) <= slack)
+        })
+    }
+
+    /// Inside the outer loop and outside every hole.
+    fn inside(&self, uv: [f64; 2]) -> bool {
+        super::incidence::uv_in_polygon(&self.outer, uv)
+            && !self
+                .holes
+                .iter()
+                .any(|hole| super::incidence::uv_in_polygon(hole, uv))
+    }
+}
+
 /// What one face is, for membership.
 enum Shape {
     /// The exact surface and the loop's uv polygon.
@@ -78,7 +107,7 @@ enum Shape {
         /// Lazy 17x17 sample of the chart and its sag bound, populated only on
         /// non-planar faces that are actually projected or hit by a ray.
         chart: std::sync::OnceLock<(Vec<([f64; 2], Point)>, f64)>,
-        corners: Vec<[f64; 2]>,
+        trim: UvTrim,
         /// `(outward unit normal, offset)` when every control point lies on
         /// one plane (to rounding). Outward is `sign(uv area) * (S_u x S_v)`:
         /// the loop runs counter-clockwise about the outward normal, so its
@@ -90,9 +119,9 @@ enum Shape {
         scale: f64,
     },
     /// A net-less non-quad face: its plane (Newell normal of the loop, which
-    /// is outward) and corner polygon.
+    /// is outward) and its rings, the outer loop first, then the holes.
     Polygon {
-        points: Vec<Point>,
+        rings: Vec<Vec<Point>>,
         normal: Point,
         offset: f64,
     },
@@ -150,6 +179,13 @@ impl Region {
                 return None;
             }
             let orient = area.signum();
+            let mut holes = face.hole_uvs().to_vec();
+            if holes.len() != face.holes().len() {
+                // Hole loops without a parameter image: the region cannot
+                // exclude them. Counted, and the outer loop is used alone.
+                super::witness::event("membership", "hole_without_uv"); // @witness(membership.hole_without_uv)
+                holes.clear();
+            }
             let sbox = surface.bbox();
             grow(sbox[0]);
             grow(sbox[1]);
@@ -171,7 +207,10 @@ impl Region {
                 shape: Shape::Surface {
                     surface,
                     chart: std::sync::OnceLock::new(),
-                    corners,
+                    trim: UvTrim {
+                        outer: corners,
+                        holes,
+                    },
                     plane,
                     orient,
                     scale,
@@ -198,9 +237,20 @@ impl Region {
         {
             return None;
         }
+        let mut rings = vec![points];
+        for hole in face.holes() {
+            let ring: Vec<Point> = hole
+                .iter()
+                .filter_map(|&v| boundary.vertices().get(v).copied())
+                .collect();
+            if ring.len() < 3 || ring.len() != hole.len() {
+                return None;
+            }
+            rings.push(ring);
+        }
         Some(Region {
             shape: Shape::Polygon {
-                points,
+                rings,
                 normal,
                 offset,
             },
@@ -227,7 +277,7 @@ impl Region {
             Shape::Surface {
                 surface,
                 chart,
-                corners,
+                trim,
                 orient,
                 scale,
                 ..
@@ -238,11 +288,7 @@ impl Region {
                 let normal =
                     unit(cross([su.x, su.y, su.z], [sv.x, sv.y, sv.z])).map(|n| scale3(n, *orient));
                 let uv = [u, v];
-                let in_trim = super::incidence::uv_in_polygon(corners, uv)
-                    || (0..corners.len()).any(|k| {
-                        point_segment_gap_uv(uv, corners[k], corners[(k + 1) % corners.len()])
-                            <= UV_SLACK
-                    });
+                let in_trim = trim.inside(uv) || trim.on_side(uv, UV_SLACK);
                 Some(Projection {
                     gap,
                     in_trim,
@@ -250,7 +296,7 @@ impl Region {
                 })
             }
             Shape::Polygon {
-                points,
+                rings,
                 normal,
                 offset,
             } => {
@@ -263,7 +309,7 @@ impl Region {
                 let scale = 1.0 + foot.iter().fold(0.0f64, |m, x| m.max(x.abs()));
                 Some(Projection {
                     gap: d.abs(),
-                    in_trim: polygon_contains(points, *normal, foot, 1.0e-9 * scale),
+                    in_trim: polygon_contains(rings, *normal, foot, 1.0e-9 * scale),
                     normal: Some(*normal),
                 })
             }
@@ -280,7 +326,7 @@ impl Region {
         };
         match &self.shape {
             Shape::Polygon {
-                points,
+                rings,
                 normal,
                 offset,
             } => {
@@ -303,17 +349,17 @@ impl Region {
                     origin[2] + t * d[2],
                 ];
                 let slack = 1.0e-9 * scale;
-                if polygon_edge_gap(points, *normal, q) <= slack {
+                if polygon_edge_gap(rings, *normal, q) <= slack {
                     return None;
                 }
-                Some(usize::from(polygon_contains(points, *normal, q, 0.0)))
+                Some(usize::from(polygon_contains(rings, *normal, q, 0.0)))
             }
             // a planar surface: the one exact plane crossing, placed in the
             // trim by one inversion (the general search samples the ray)
             Shape::Surface {
                 surface,
                 chart,
-                corners,
+                trim,
                 plane: Some((normal, offset)),
                 scale: face_scale,
                 ..
@@ -350,16 +396,10 @@ impl Region {
                         if (-UV_SLACK..=1.0 + UV_SLACK).contains(&u)
                             && (-UV_SLACK..=1.0 + UV_SLACK).contains(&v)
                         {
-                            if (0..corners.len()).any(|k| {
-                                point_segment_gap_uv(
-                                    uv,
-                                    corners[k],
-                                    corners[(k + 1) % corners.len()],
-                                ) <= UV_SLACK
-                            }) {
+                            if trim.on_side(uv, UV_SLACK) {
                                 return None;
                             }
-                            return Some(usize::from(super::incidence::uv_in_polygon(corners, uv)));
+                            return Some(usize::from(trim.inside(uv)));
                         }
                         return Some(0);
                     }
@@ -374,7 +414,7 @@ impl Region {
                         surface,
                         samples,
                         sag,
-                        corners,
+                        trim,
                         origin,
                         d,
                         t0.max(0.0),
@@ -383,18 +423,15 @@ impl Region {
                     );
                 }
                 let uv = [u, v];
-                if (0..corners.len()).any(|k| {
-                    point_segment_gap_uv(uv, corners[k], corners[(k + 1) % corners.len()])
-                        <= UV_SLACK
-                }) {
+                if trim.on_side(uv, UV_SLACK) {
                     return None;
                 }
-                Some(usize::from(super::incidence::uv_in_polygon(corners, uv)))
+                Some(usize::from(trim.inside(uv)))
             }
             Shape::Surface {
                 surface,
                 chart,
-                corners,
+                trim,
                 scale: face_scale,
                 ..
             } => {
@@ -403,7 +440,7 @@ impl Region {
                     surface,
                     samples,
                     sag,
-                    corners,
+                    trim,
                     origin,
                     d,
                     t0.max(0.0),
@@ -524,32 +561,39 @@ fn flat(normal: Point) -> (usize, usize) {
     }
 }
 
-fn polygon_edge_gap(points: &[Point], normal: Point, q: Point) -> f64 {
+fn polygon_edge_gap(rings: &[Vec<Point>], normal: Point, q: Point) -> f64 {
     let (u, v) = flat(normal);
     let target = [q[u], q[v]];
-    (0..points.len())
-        .map(|k| {
-            let (a, b) = (points[k], points[(k + 1) % points.len()]);
-            point_segment_gap_uv(target, [a[u], a[v]], [b[u], b[v]])
+    rings
+        .iter()
+        .flat_map(|points| {
+            (0..points.len()).map(move |k| {
+                let (a, b) = (points[k], points[(k + 1) % points.len()]);
+                point_segment_gap_uv(target, [a[u], a[v]], [b[u], b[v]])
+            })
         })
         .fold(f64::INFINITY, f64::min)
 }
 
-/// Crossing-number containment; within `slack` of a side counts as inside.
-fn polygon_contains(points: &[Point], normal: Point, q: Point, slack: f64) -> bool {
-    if slack > 0.0 && polygon_edge_gap(points, normal, q) <= slack {
+/// Crossing-number containment over the outer loop and its holes (even-odd
+/// across every ring, so a point in a hole is outside); within `slack` of a
+/// side of any ring counts as inside.
+fn polygon_contains(rings: &[Vec<Point>], normal: Point, q: Point, slack: f64) -> bool {
+    if slack > 0.0 && polygon_edge_gap(rings, normal, q) <= slack {
         return true;
     }
     let (u, v) = flat(normal);
     let (x, y) = (q[u], q[v]);
     let mut inside = false;
-    for k in 0..points.len() {
-        let (a, b) = (points[k], points[(k + 1) % points.len()]);
-        let (ay, by) = (a[v], b[v]);
-        if (ay > y) != (by > y) {
-            let cross_x = a[u] + (y - ay) / (by - ay) * (b[u] - a[u]);
-            if x < cross_x {
-                inside = !inside;
+    for points in rings {
+        for k in 0..points.len() {
+            let (a, b) = (points[k], points[(k + 1) % points.len()]);
+            let (ay, by) = (a[v], b[v]);
+            if (ay > y) != (by > y) {
+                let cross_x = a[u] + (y - ay) / (by - ay) * (b[u] - a[u]);
+                if x < cross_x {
+                    inside = !inside;
+                }
             }
         }
     }
@@ -565,7 +609,7 @@ fn surface_ray_hits(
     surface: &super::fast_surface::SharedSurface,
     chart: &[([f64; 2], Point)],
     sag: f64,
-    corners: &[[f64; 2]],
+    trim: &UvTrim,
     origin: Point,
     d: Point,
     t0: f64,
@@ -664,13 +708,10 @@ fn surface_ray_hits(
             continue;
         }
         let uv = [u, v];
-        let on_side = (0..corners.len()).any(|k| {
-            point_segment_gap_uv(uv, corners[k], corners[(k + 1) % corners.len()]) <= UV_SLACK
-        });
-        if on_side {
+        if trim.on_side(uv, UV_SLACK) {
             return None;
         }
-        if !super::incidence::uv_in_polygon(corners, uv) {
+        if !trim.inside(uv) {
             continue;
         }
         let q = ray(t);
@@ -1566,6 +1607,64 @@ mod tests {
             Membership::Outside { agreeing: 0 }
         );
         assert_eq!(classify_point([0.5, 0.5, 1.0], &leaf), Membership::Boundary);
+    }
+
+    /// A hexagonal plate 1 thick with a square through-hole: the cap faces
+    /// are non-quad polygons with one hole each.
+    fn holed_plate() -> LeafSolid {
+        use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafFaceInput};
+        let outer = [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [12.0, 5.0],
+            [10.0, 10.0],
+            [0.0, 10.0],
+            [-2.0, 5.0],
+        ];
+        let hole = [[3.0, 3.0], [7.0, 3.0], [7.0, 7.0], [3.0, 7.0]];
+        let mut vertices: Vec<[f64; 3]> = Vec::new();
+        for z in [0.0, 1.0] {
+            vertices.extend(outer.iter().map(|p| [p[0], p[1], z]));
+        }
+        for z in [0.0, 1.0] {
+            vertices.extend(hole.iter().map(|p| [p[0], p[1], z]));
+        }
+        let face = |loop_: Vec<usize>, holes: Vec<Vec<usize>>| LeafFaceInput {
+            carriers: vec![CarrierClass::Line; loop_.len()],
+            hole_carriers: holes
+                .iter()
+                .map(|h| vec![CarrierClass::Line; h.len()])
+                .collect(),
+            loop_,
+            holes,
+            net: None,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        };
+        let mut faces = vec![
+            face(vec![6, 7, 8, 9, 10, 11], vec![vec![16, 19, 18, 17]]),
+            face(vec![0, 5, 4, 3, 2, 1], vec![vec![12, 13, 14, 15]]),
+        ];
+        for i in 0..6 {
+            let j = (i + 1) % 6;
+            faces.push(face(vec![i, j, 6 + j, 6 + i], Vec::new()));
+        }
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            faces.push(face(vec![12 + j, 12 + i, 16 + i, 16 + j], Vec::new()));
+        }
+        let boundary = LeafBoundary::from_face_inputs(vertices, faces).expect("the plate closes");
+        LeafSolid::from_boundary(0, boundary)
+    }
+
+    #[test]
+    fn a_point_in_a_face_hole_is_outside_the_leaf() {
+        let leaf = holed_plate();
+        assert_eq!(point_in_leaf([1.0, 5.0, 0.5], &leaf), Some(true));
+        assert_eq!(point_in_leaf([5.0, 5.0, 0.5], &leaf), Some(false));
+        assert_eq!(point_in_leaf([5.0, 5.0, 3.0], &leaf), Some(false));
     }
 
     #[test]

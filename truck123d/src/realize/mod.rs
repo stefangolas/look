@@ -200,13 +200,16 @@ fn collect_tree_metadata(
 }
 
 /// The axis of a placement that is a pure reflection about a coordinate plane
-/// through the origin (no translation, rotation or rz).
+/// through the origin (no translation, rotation, rz or scale).
 fn pure_mirror_axis(placement: &crate::bd_bridge::Placement) -> Option<usize> {
     if placement.x != 0.0
         || placement.y != 0.0
         || placement.z != 0.0
         || placement.rz != 0.0
         || placement.rotation.is_some()
+        || placement
+            .scale
+            .is_some_and(|scale| scale != [1.0, 1.0, 1.0])
     {
         return None;
     }
@@ -1735,6 +1738,27 @@ mod tests {
         assert!((peeled.volume - direct.volume).abs() <= 1.0e-9 * direct.volume.abs().max(1.0));
         // A = [-1, 0.5] x [-1, 1]^2, B = [-2.5, -0.5] x [-1, 1]^2: A - B is a 1x2x2 slab.
         assert!((direct.volume - 4.0).abs() < 1.0e-9, "{}", direct.volume);
+    }
+
+    #[test]
+    fn a_mirrored_and_scaled_boolean_keeps_its_scale() {
+        let inner = boolean(ModeValue::Add, analytic_box(), analytic_box_at(1.5));
+        let mut placed = inner.clone();
+        if let TreeNode::Boolean { placement, .. } = &mut placed {
+            *placement = Some(crate::bd_bridge::Placement {
+                mirror: Some("x".to_string()),
+                scale: Some([2.0, 1.0, 1.0]),
+                ..Default::default()
+            });
+        }
+        let plain = solid_set_facts(&realize_tree(&inner).expect("the union constructs"));
+        let placed = solid_set_facts(&realize_tree(&placed).expect("the placed union constructs"));
+        assert!(
+            (placed.volume - 2.0 * plain.volume).abs() <= 1.0e-9 * plain.volume,
+            "scaled {} vs unscaled {}",
+            placed.volume,
+            plain.volume
+        );
     }
 
     #[test]
