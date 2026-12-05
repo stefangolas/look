@@ -1564,12 +1564,7 @@ pub(crate) fn revolve_profile(
     if !full {
         let cap0: Vec<usize> = (0..m).map(|i| vid[0][i]).collect();
         let capn: Vec<usize> = (0..m).map(|i| vid[n_stations - 1][i]).collect();
-        // The revolve carrier has no Result channel (the lathe family consumes
-        // it directly); a cap that cannot be triangulated therefore authors no
-        // triangles and is caught by the boundary audit instead of dropping a
-        // vertex. The loft/prism caps propagate the typed refusal directly.
-        let _ = triangulate_cap(&mut k, &cap0, profile);
-        let _ = triangulate_cap(&mut k, &capn, profile);
+        meridian_caps(&mut k, &cap0, &capn, profile, geoms);
     }
 
     orient_outward(&mut k);
@@ -1730,37 +1725,7 @@ fn revolve_profile_conic(
     if !full {
         let cap0: Vec<usize> = (0..m).map(|i| vid[0][i]).collect();
         let capn: Vec<usize> = (0..m).map(|i| vid[n_stations - 1][i]).collect();
-        let simple = is_simple_2d(profile);
-        let quad_ok = m != 4 || {
-            let mut sign = 0.0_f64;
-            let mut ok = true;
-            for i in 0..4 {
-                let a = profile[i];
-                let b = profile[(i + 1) % 4];
-                let c = profile[(i + 2) % 4];
-                let z = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
-                if z.abs() <= f64::MIN_POSITIVE || (sign != 0.0 && sign * z < 0.0) {
-                    ok = false;
-                    break;
-                }
-                if sign == 0.0 {
-                    sign = z;
-                }
-            }
-            ok
-        };
-        if simple && quad_ok {
-            let cap_geoms = geoms.to_vec();
-            k.face(&cap0, &cap_geoms);
-            let mut capn_rev = capn;
-            capn_rev.reverse();
-            let mut rev_geoms = cap_geoms;
-            rev_geoms.reverse();
-            k.face(&capn_rev, &rev_geoms);
-        } else {
-            let _ = triangulate_cap(&mut k, &cap0, profile);
-            let _ = triangulate_cap(&mut k, &capn, profile);
-        }
+        meridian_caps(&mut k, &cap0, &capn, profile, geoms);
     }
 
     orient_outward(&mut k);
@@ -1769,6 +1734,55 @@ fn revolve_profile_conic(
 
 /// Adds the ear-clipped cap triangles for a planar profile loop whose 3-D
 /// vertex ids are `ring` and whose 2-D coordinates are `poly` (same order).
+/// The two meridian caps of a partial revolution: one planar polygon each
+/// when the profile is a simple polygon (a convex one for a quad), so a cap
+/// carries no internal diagonals another face could take for boundary;
+/// otherwise ear-clipped triangles (`LOOK_EARCLIP_CAPS=1` forces those).
+fn meridian_caps(
+    k: &mut AuthoredK,
+    cap0: &[usize],
+    capn: &[usize],
+    profile: &[(f64, f64)],
+    geoms: &[EdgeGeom],
+) {
+    let m = profile.len();
+    let simple = is_simple_2d(profile);
+    let quad_ok = m != 4 || {
+        let mut sign = 0.0_f64;
+        let mut ok = true;
+        for i in 0..4 {
+            let a = profile[i];
+            let b = profile[(i + 1) % 4];
+            let c = profile[(i + 2) % 4];
+            let z = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+            if z.abs() <= f64::MIN_POSITIVE || (sign != 0.0 && sign * z < 0.0) {
+                ok = false;
+                break;
+            }
+            if sign == 0.0 {
+                sign = z;
+            }
+        }
+        ok
+    };
+    if std::env::var_os("LOOK_EARCLIP_CAPS").is_none() && simple && quad_ok {
+        let cap_geoms = geoms.to_vec();
+        k.face(cap0, &cap_geoms);
+        let mut capn_rev = capn.to_vec();
+        capn_rev.reverse();
+        // Edge i of the reversed loop is old edge (2m - 2 - i) mod m.
+        let rev_geoms: Vec<EdgeGeom> = (0..m).map(|i| cap_geoms[(2 * m - 2 - i) % m]).collect();
+        k.face(&capn_rev, &rev_geoms);
+    } else {
+        // The revolve carrier has no Result channel (the lathe family consumes
+        // it directly); a cap that cannot be triangulated therefore authors no
+        // triangles and is caught by the boundary audit instead of dropping a
+        // vertex. The loft/prism caps propagate the typed refusal directly.
+        let _ = triangulate_cap(k, cap0, profile);
+        let _ = triangulate_cap(k, capn, profile);
+    }
+}
+
 pub(crate) fn triangulate_cap(
     k: &mut AuthoredK,
     ring: &[usize],
@@ -2734,6 +2748,34 @@ mod tests {
     fn placement(rows: [[f64; 4]; 4], det_sign: i8) -> Placement {
         let value = serde_json::json!({ "m": { "rows": rows }, "det_sign": det_sign });
         serde_json::from_value(value).expect("a recorded placement deserializes")
+    }
+
+    #[test]
+    fn a_partial_lathe_has_one_planar_face_per_meridian_cap() {
+        // An L-shaped profile: its meridian caps are non-convex polygons. Each
+        // is one face; no internal diagonal another face could imprint.
+        let profile = [
+            (20.0, 0.0),
+            (30.0, 0.0),
+            (30.0, -25.0),
+            (32.0, -25.0),
+            (32.0, -50.0),
+            (20.0, -50.0),
+        ];
+        let geoms = vec![EdgeGeom::Line; profile.len()];
+        let k = revolve_profile(&profile, &geoms, 180.0, 0.0, RING_SEGMENTS);
+        let caps = k
+            .faces
+            .iter()
+            .filter(|face| face.loop_.len() == profile.len())
+            .count();
+        assert_eq!(caps, 2, "two single-polygon meridian caps");
+        assert!(
+            k.faces
+                .iter()
+                .all(|face| face.loop_.len() >= 4 || face.loop_.len() == profile.len()),
+            "no cap triangles"
+        );
     }
 
     #[test]

@@ -921,17 +921,16 @@ fn sweep_one_row_inner() -> Result<(), String> {
     std::fs::write(&out_path, text).map_err(|error| format!("{out_path}: {error}"))
 }
 
-/// A blade/platform union builds closed and obeys inclusion-exclusion
+/// A two-operand union builds closed and obeys inclusion-exclusion
 /// against the kernel's own intersection, on exact volumes.
-fn assert_blade_fuses_with_its_platform(fixture: &str) {
-    let tree = parse_fixture(&root().join(fixture)).expect("recorded blade/platform union");
+fn assert_union_obeys_inclusion_exclusion(fixture: &str) {
+    let tree = parse_fixture(&root().join(fixture)).expect("recorded union");
     let TreeNode::Boolean {
-        boolean:
-            BooleanNode {
-                a: blade,
-                b: platform,
-                ..
-            },
+        boolean: BooleanNode {
+            a: first,
+            b: second,
+            ..
+        },
         ..
     } = &tree
     else {
@@ -952,8 +951,8 @@ fn assert_blade_fuses_with_its_platform(fixture: &str) {
         &TreeNode::Boolean {
             boolean: BooleanNode {
                 mode: ModeValue::Intersect,
-                a: blade.clone(),
-                b: platform.clone(),
+                a: first.clone(),
+                b: second.clone(),
                 label: None,
                 color: None,
             },
@@ -961,8 +960,11 @@ fn assert_blade_fuses_with_its_platform(fixture: &str) {
         },
         "intersection",
     );
-    let (a, b) = (volume_of(blade, "blade"), volume_of(platform, "platform"));
-    assert!(meet > 0.0, "the blade root is buried in the platform");
+    let (a, b) = (
+        volume_of(first, "first operand"),
+        volume_of(second, "second operand"),
+    );
+    assert!(meet > 0.0, "the operands overlap");
     let expected = a + b - meet;
     assert!(
         (union - expected).abs() <= 1e-6 * expected,
@@ -976,7 +978,7 @@ fn a_blade_with_a_thin_trailing_edge_fuses_with_its_platform() {
     // with one platform patch is a single open arc around the edge, from one
     // strip edge crossing to the other: a march that stays within tau_in of
     // its boundary start is not a closed loop.
-    assert_blade_fuses_with_its_platform(
+    assert_union_obeys_inclusion_exclusion(
         "truck123d/tests/fixtures/blade_platform_thin_edge_union.tree.json",
     );
 }
@@ -987,7 +989,18 @@ fn a_blade_whose_root_wiggles_across_a_platform_seam_fuses() {
     // patches twice, about 0.54 mm apart, between two neighbouring samples
     // of the seam edge. Both crossings are seeds; with only one, the arc
     // reaching the other dangles and R6 refuses.
-    assert_blade_fuses_with_its_platform(
+    assert_union_obeys_inclusion_exclusion(
         "truck123d/tests/fixtures/blade_platform_seam_wiggle_union.tree.json",
+    );
+}
+
+#[test]
+fn a_stepped_flange_seated_in_a_half_shell_fuses() {
+    // A split-line flange whose root follows a step in a revolved half
+    // shell's outer wall, seated 1 mm into it. The flange's bottom face lies
+    // in the shell's end plane and is not convex: the shell's end face must
+    // still be imprinted on it, or the overlap is kept twice and R6 refuses.
+    assert_union_obeys_inclusion_exclusion(
+        "truck123d/tests/fixtures/stepped_flange_on_half_shell_union.tree.json",
     );
 }

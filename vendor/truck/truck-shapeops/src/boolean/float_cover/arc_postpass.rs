@@ -2197,6 +2197,125 @@ pub(super) fn imprint_bow_split(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The parameter intervals of segment `s0 -> s1` that lie strictly inside the
+/// planar polygon `h` (unit normal `n`), off its border by more than `on`.
+/// `h` may be non-convex; a stretch running along one of its sides is border,
+/// not inside. Adjacent inside stretches are merged.
+fn segment_inside_polygon(
+    h: &[[f64; 3]],
+    n: [f64; 3],
+    s0: [f64; 3],
+    s1: [f64; 3],
+    on: f64,
+) -> Vec<(f64, f64)> {
+    type P = [f64; 3];
+    let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: P, b: P| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let helper_axis = if n[0].abs() <= n[1].abs() && n[0].abs() <= n[2].abs() {
+        [1.0, 0.0, 0.0]
+    } else if n[1].abs() <= n[2].abs() {
+        [0.0, 1.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let u = cross(n, helper_axis);
+    let u_len = dot(u, u).sqrt();
+    if !(u_len > 0.0) || h.len() < 3 {
+        return Vec::new();
+    }
+    let u = [u[0] / u_len, u[1] / u_len, u[2] / u_len];
+    let v = cross(n, u);
+    let flat = |x: P| {
+        let r = sub(x, h[0]);
+        [dot(r, u), dot(r, v)]
+    };
+    let poly: Vec<[f64; 2]> = h.iter().map(|&x| flat(x)).collect();
+    let (a, b) = (flat(s0), flat(s1));
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let len2 = d[0] * d[0] + d[1] * d[1];
+    let len = len2.sqrt();
+    if !(len > on) {
+        return Vec::new();
+    }
+    let cross2 = |p: [f64; 2], q: [f64; 2]| p[0] * q[1] - p[1] * q[0];
+    let m = poly.len();
+    let mut cuts = vec![0.0, 1.0];
+    for j in 0..m {
+        let (p, q) = (poly[j], poly[(j + 1) % m]);
+        let e = [q[0] - p[0], q[1] - p[1]];
+        let ap = [p[0] - a[0], p[1] - a[1]];
+        let denom = cross2(d, e);
+        if denom.abs() > 1.0e-12 * len * (e[0] * e[0] + e[1] * e[1]).sqrt() {
+            let t = cross2(ap, e) / denom;
+            let s = cross2(ap, d) / denom;
+            if (0.0..=1.0).contains(&t) && (-1.0e-9..=1.0 + 1.0e-9).contains(&s) {
+                cuts.push(t);
+            }
+        } else if cross2(ap, d).abs() <= on * len {
+            // A side along the segment: its ends cut it.
+            for end in [p, q] {
+                let t = ((end[0] - a[0]) * d[0] + (end[1] - a[1]) * d[1]) / len2;
+                if (0.0..=1.0).contains(&t) {
+                    cuts.push(t);
+                }
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|x, y| (*x - *y).abs() * len <= 0.1 * on);
+    let off_border = |x: [f64; 2]| {
+        (0..m).all(|j| {
+            let (p, q) = (poly[j], poly[(j + 1) % m]);
+            let e = [q[0] - p[0], q[1] - p[1]];
+            let e2 = e[0] * e[0] + e[1] * e[1];
+            let t = if e2 > 0.0 {
+                (((x[0] - p[0]) * e[0] + (x[1] - p[1]) * e[1]) / e2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let c = [p[0] + t * e[0] - x[0], p[1] + t * e[1] - x[1]];
+            (c[0] * c[0] + c[1] * c[1]).sqrt() > on
+        })
+    };
+    let inside = |x: [f64; 2]| {
+        let mut odd = false;
+        for j in 0..m {
+            let (p, q) = (poly[j], poly[(j + 1) % m]);
+            if (p[1] > x[1]) != (q[1] > x[1]) {
+                let at = p[0] + (x[1] - p[1]) / (q[1] - p[1]) * (q[0] - p[0]);
+                if x[0] < at {
+                    odd = !odd;
+                }
+            }
+        }
+        odd
+    };
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for w in cuts.windows(2) {
+        let (t0, t1) = (w[0], w[1]);
+        if (t1 - t0) * len <= 0.1 * on {
+            continue;
+        }
+        let mid = 0.5 * (t0 + t1);
+        let x = [a[0] + mid * d[0], a[1] + mid * d[1]];
+        if !(off_border(x) && inside(x)) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if (last.1 - t0).abs() * len <= 0.1 * on => last.1 = t1,
+            _ => out.push((t0, t1)),
+        }
+    }
+    out
+}
+
 pub(super) fn coplanar_imprint(
     leaves: &[LeafSolid],
     mut out: Option<&mut BTreeMap<(usize, u32), Vec<FaceArc>>>,
@@ -2219,13 +2338,6 @@ pub(super) fn coplanar_imprint(
     }
     fn dot(a: P, b: P) -> f64 {
         a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-    }
-    fn cross(a: P, b: P) -> P {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
     }
     fn dist(a: P, b: P) -> f64 {
         dot(sub(a, b), sub(a, b)).sqrt()
@@ -2338,13 +2450,6 @@ pub(super) fn coplanar_imprint(
                 continue;
             }
             let n = [n[0] / length, n[1] / length, n[2] / length];
-            let convex = (0..h.len()).all(|i| {
-                let (p, q, r) = (h[i], h[(i + 1) % h.len()], h[(i + 2) % h.len()]);
-                dot(cross(sub(q, p), sub(r, q)), n) >= -1.0e-12
-            });
-            if !convex {
-                continue;
-            }
             // All or nothing per footprint: a partly imprinted footprint
             // leaves a chord dangling inside H (a slit; suspension_rear m000
             // face 7:9).
@@ -2392,79 +2497,43 @@ pub(super) fn coplanar_imprint(
                     continue;
                 }
                 let d = sub(s1, s0);
-                let (mut t0, mut t1) = (0.0f64, 1.0f64);
-                let mut empty = false;
-                for j in 0..h.len() {
-                    let (p, q) = (h[j], h[(j + 1) % h.len()]);
-                    let inward = cross(n, sub(q, p));
-                    let scale = dot(inward, inward).sqrt();
-                    let num = dot(inward, sub(s0, p));
-                    let den = dot(inward, d);
-                    if den.abs() <= 1.0e-12 * scale * dot(d, d).sqrt() {
-                        if num < -on * scale {
-                            empty = true;
-                            break;
-                        }
+                // Every stretch of the guest side strictly inside H (not on
+                // its border) is one imprint; H need not be convex.
+                for (t0, t1) in segment_inside_polygon(&h, n, s0, s1, on) {
+                    let pa = [s0[0] + t0 * d[0], s0[1] + t0 * d[1], s0[2] + t0 * d[2]];
+                    let pb = [s0[0] + t1 * d[0], s0[1] + t1 * d[1], s0[2] + t1 * d[2]];
+                    if dist(pa, pb) <= on {
                         continue;
                     }
-                    let t = -num / den;
-                    if den > 0.0 {
-                        t0 = t0.max(t);
-                    } else {
-                        t1 = t1.min(t);
-                    }
-                }
-                if empty || t1 - t0 <= 1.0e-12 {
-                    continue;
-                }
-                let pa = [s0[0] + t0 * d[0], s0[1] + t0 * d[1], s0[2] + t0 * d[2]];
-                let pb = [s0[0] + t1 * d[0], s0[1] + t1 * d[1], s0[2] + t1 * d[2]];
-                if dist(pa, pb) <= on {
-                    continue;
-                }
-                let on_border = (0..h.len()).any(|j| {
-                    let (p, q) = (h[j], h[(j + 1) % h.len()]);
-                    let e = sub(q, p);
-                    let e2 = dot(e, e);
-                    if !(e2 > 0.0) {
-                        return false;
-                    }
-                    let off = |x: P| {
-                        let t = dot(sub(x, p), e) / e2;
-                        dist(x, [p[0] + t * e[0], p[1] + t * e[1], p[2] + t * e[2]])
-                    };
-                    off(pa) <= on && off(pb) <= on
-                });
-                if on_border {
-                    continue;
-                }
-                let (Some(start), Some(end)) = (seed_at(host, pa), seed_at(host, pb)) else {
-                    missing += 1;
-                    unresolved = true;
-                    if crate::boolean::diag::on("LOOK_IMPRINT_TRACE") {
-                        eprintln!(
+                    let (Some(start), Some(end)) = (seed_at(host, pa), seed_at(host, pb)) else {
+                        missing += 1;
+                        unresolved = true;
+                        if crate::boolean::diag::on("LOOK_IMPRINT_TRACE") {
+                            eprintln!(
                             "IMPRINTMISS host={host:?} guest={guest:?} a={pa:?} b={pb:?} found=({},{})",
                             seed_at(host, pa).is_some(),
                             seed_at(host, pb).is_some()
                         );
-                        for seed in seeds {
-                            let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
-                            if dist(model, pa) <= 1.0e-3 || dist(model, pb) <= 1.0e-3 {
-                                eprintln!(
+                            for seed in seeds {
+                                let model =
+                                    seed_models.get(&seed.id).copied().unwrap_or(seed.model);
+                                if dist(model, pa) <= 1.0e-3 || dist(model, pb) <= 1.0e-3 {
+                                    eprintln!(
                                     "IMPRINTSEED id={:?} model={model:?} sid={:?} incident={:?}",
                                     seed_ids.get(&seed.id).map(|v| format!("{v:#x}")),
                                     seed.id,
                                     seed.uv_incident.iter().map(|(f, _)| *f).collect::<Vec<_>>()
                                 );
+                                }
                             }
                         }
+                        continue;
+                    };
+                    if start.0 != end.0 {
+                        let ring = leaves[guest.0].boundary().faces()[guest.1 as usize].loop_();
+                        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                        pieces.push((start, end, (guest.0, a.min(b), a.max(b))));
                     }
-                    continue;
-                };
-                if start.0 != end.0 {
-                    let ring = leaves[guest.0].boundary().faces()[guest.1 as usize].loop_();
-                    let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-                    pieces.push((start, end, (guest.0, a.min(b), a.max(b))));
                 }
             }
             if unresolved || pieces.is_empty() {
