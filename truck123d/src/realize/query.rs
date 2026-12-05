@@ -920,3 +920,44 @@ mod lathe_fit_tests {
         assert_eq!(ring.grade, "unbounded");
     }
 }
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn a_prism_profile_that_doubles_back_refuses_at_its_leaf() {
+        // A square with a zero-width spike: up from (5, 10) to (5, 15) and
+        // straight back. Its two spike sides would be two coincident faces.
+        let line = |a: [f64; 2], b: [f64; 2]| {
+            format!(
+                r#"{{"kind": "line", "a": [{}, {}, 0.0], "b": [{}, {}, 0.0]}}"#,
+                a[0], a[1], b[0], b[1]
+            )
+        };
+        let ring = [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [5.0, 10.0],
+            [5.0, 15.0],
+            [5.0, 10.0],
+            [0.0, 10.0],
+        ];
+        let edges: Vec<String> = (0..ring.len())
+            .map(|i| line(ring[i], ring[(i + 1) % ring.len()]))
+            .collect();
+        let tree: TreeNode = serde_json::from_str(&format!(
+            r#"{{"part": {{"solid": {{"kind": "prism", "profile": [{}], "amount": 3.0, "both": false}}, "x": 0, "y": 0, "z": 0}}}}"#,
+            edges.join(", ")
+        ))
+        .expect("tree");
+        let error = format!(
+            "{:?}",
+            crate::realize::realize_tree(&tree)
+                .err()
+                .expect("a refusal")
+        );
+        assert!(error.contains("doubles back"), "{error}");
+    }
+}

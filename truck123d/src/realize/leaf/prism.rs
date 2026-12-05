@@ -494,6 +494,31 @@ fn try_conic_prism(
     None
 }
 
+/// The index of a ring point where the ring turns straight back along itself
+/// (its two edges anti-parallel): a zero-width spike, whose two sides would
+/// be two coincident faces of the extrusion.
+fn doubles_back(ring: &[P3]) -> Option<usize> {
+    let n = ring.len();
+    if n < 3 {
+        return None;
+    }
+    (0..n).find(|&k| {
+        let (a, b, c) = (ring[(k + n - 1) % n], ring[k], ring[(k + 1) % n]);
+        let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let e2 = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
+        let dot = e1[0] * e2[0] + e1[1] * e2[1] + e1[2] * e2[2];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let sine = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        let lengths = (e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]).sqrt()
+            * (e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2]).sqrt();
+        lengths > 0.0 && dot < 0.0 && sine <= 1.0e-9 * lengths
+    })
+}
+
 fn prism(
     outer: &[ProfileEdge],
     holes: &[Vec<ProfileEdge>],
@@ -507,12 +532,26 @@ fn prism(
             "prism has a zero or non-finite extrusion amount",
         ));
     }
+    let outer_ring = profile_ring(outer);
+    for ring in std::iter::once(&outer_ring.pts).chain(
+        holes
+            .iter()
+            .map(|hole| profile_ring(hole).pts)
+            .collect::<Vec<_>>()
+            .iter(),
+    ) {
+        if let Some(at) = doubles_back(ring) {
+            return Err(refuse(
+                RefusalKind::ProfileCollapse,
+                &format!("prism profile doubles back on itself at point {at}"),
+            ));
+        }
+    }
     if single_polygon_caps {
         if let Some(res) = try_conic_prism(outer, holes, amount, both) {
             return res;
         }
     }
-    let outer_ring = profile_ring(outer);
     let mut op = outer_ring.pts;
     let og = outer_ring.geoms;
     let run_reversals = outer_ring.run_reversals;
