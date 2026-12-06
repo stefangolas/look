@@ -1455,11 +1455,10 @@ pub(crate) fn exact_revolution_chunks(
     let skip_by_kind = if is_simple_cyl_or_cone {
         std::env::var_os("LOOK_NO_CONIC_CYL").is_some()
     } else {
-        // Exact carriers for general revolutions are experimental. The
-        // faceted profile remains the default until their nested Booleans
-        // have construction and geometric parity.
-        std::env::var_os("LOOK_CONIC_LATHE").is_none()
-            || std::env::var_os("LOOK_NO_CONIC_LATHE").is_some()
+        // A faceted ring is a different solid from the revolution: its facet
+        // edges meet other parts where the revolution's surface would not.
+        // `LOOK_NO_CONIC_LATHE=1` = the faceted ring.
+        std::env::var_os("LOOK_NO_CONIC_LATHE").is_some()
     };
     (std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_none()
         && !skip_by_kind

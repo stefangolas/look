@@ -1011,12 +1011,11 @@ fn a_casing_flange_over_a_wall_step_fuses() {
     // 1.9 mm step down in the wall, 10 mm of it. The flange's top face is not
     // convex at its step corner, so the line along its step edge runs on into
     // the face: the cut there is not the face's own edge and must be kept.
-    // Near the split plane the faceted half (32 steps over 180 degrees) is the
-    // chord x = r - y tan(pi / 64), so on both sides of the step the flange,
-    // 1 mm in and 12 mm thick, overlaps it by 12 - 72 tan(pi / 64) per mm.
-    if std::env::var_os("LOOK_CONIC_LATHE").is_some() {
-        return;
-    }
+    // Near the split plane the flange, 1 mm in and 12 mm thick, overlaps the
+    // wall of radius r by the integral of sqrt(r^2 - y^2) - (r - 1) over y in
+    // [0, 12], per mm of station: r = 359.9404 before the step at s = 1422.11,
+    // 358.026 after it. With `LOOK_NO_CONIC_LATHE` the wall is the faceted
+    // chord x = r - y tan(pi / 64) instead (32 steps over 180 degrees).
     let tree = parse_fixture(
         &root().join("truck123d/tests/fixtures/casing_flange_step_down_union.tree.json"),
     )
@@ -1038,10 +1037,48 @@ fn a_casing_flange_over_a_wall_step_fuses() {
         assert_eq!(measured["invalid_boundary_edges"], 0);
         truck123d::realize::query::solid_set_facts(&result).volume
     };
-    let overlap = 10.0 * (12.0 - 72.0 * (std::f64::consts::PI / 64.0).tan());
+    let step = 1422.112465917801;
+    let per_mm = |r: f64| {
+        if std::env::var_os("LOOK_NO_CONIC_LATHE").is_some() {
+            12.0 - 72.0 * (std::f64::consts::PI / 64.0).tan()
+        } else {
+            let area = |y: f64| 0.5 * (y * (r * r - y * y).sqrt() + r * r * (y / r).asin());
+            area(12.0) - 12.0 * (r - 1.0)
+        }
+    };
+    let overlap = (step - 1418.0) * per_mm(359.9404) + (1428.0 - step) * per_mm(358.026);
     let (union, a, b) = (volume_of(&tree), volume_of(shell), volume_of(flange));
     assert!(
         (union - (a + b - overlap)).abs() <= 1.0e-6 * union,
         "union {union} is not {a} + {b} - {overlap}"
+    );
+}
+
+#[test]
+fn rotated_nozzle_vanes_fuse_into_their_band_alike() {
+    // Two copies of one nozzle vane, rotated by four vane pitches, each fused
+    // into the same revolved outer band segment. Rotating the vane about the
+    // band's axis moves nothing the band can see, so both unions have one
+    // volume. The second vane's chord centre lies on a station of the
+    // band's faceted ring (`LOOK_NO_CONIC_LATHE`), where the faceted build
+    // refuses; the exact band has no such station.
+    if std::env::var_os("LOOK_NO_CONIC_LATHE").is_some() {
+        return;
+    }
+    let volume_of = |fixture: &str| -> f64 {
+        let tree = parse_fixture(&root().join(fixture)).expect("recorded nozzle union");
+        let result = realize_tree(&tree).unwrap_or_else(|e| panic!("{fixture} refused: {e:?}"));
+        let measured = measure(result.assembled().expect("assembled")).expect("measurable");
+        assert_eq!(
+            measured["invalid_boundary_edges"], 0,
+            "{fixture} is not closed"
+        );
+        truck123d::realize::query::solid_set_facts(&result).volume
+    };
+    let first = volume_of("truck123d/tests/fixtures/nozzle_band_vane0_union.tree.json");
+    let second = volume_of("truck123d/tests/fixtures/nozzle_band_vane4_union.tree.json");
+    assert!(
+        (first - second).abs() <= 1.0e-9 * first,
+        "rotated vane unions differ: {first} vs {second}"
     );
 }
