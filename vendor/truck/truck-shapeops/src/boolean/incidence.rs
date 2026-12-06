@@ -5939,6 +5939,114 @@ pub(super) fn split_own_faces(
             }
         }
     }
+    // A traced arc that runs along an authored edge of its own face for part
+    // of its length (a step face whose edge lies in the partner's coplanar
+    // face, the arc leaving the edge at its vertex) carries points on that
+    // edge that are on no list. The face's boundary there is the arc's run,
+    // so every other face of the edge takes the same points, or it keeps the
+    // edge whole and the two faces disagree on it. On the edge means within
+    // the edge's exact band, and in a run of at least two such points: a
+    // crossing is one point and is already a list point.
+    // `LOOK_NO_BORDER_RUN_SPLITS=1` = off.
+    if !crate::boolean::diag::on("LOOK_NO_BORDER_RUN_SPLITS") {
+        let mut runs: Vec<((usize, u32), u64, [f64; 2], [f64; 3])> = Vec::new();
+        // The run's points on their own face, at the edge's own uv: a run
+        // left at its marched uv lies a rounding off the border segment, and
+        // the arrangement crosses the two near-collinear segments.
+        let mut own: Vec<((usize, u32), u64, [f64; 2], [f64; 3], f64)> = Vec::new();
+        for (face, arcs) in out.iter() {
+            let Some(region) = incidence.region(*face) else {
+                continue;
+            };
+            for arc in arcs
+                .iter()
+                .filter(|arc| arc.origin.is_some() && arc.canonical.len() >= 3)
+            {
+                for (key, _) in region.edges() {
+                    let Some(curve) = incidence.edge(*key) else {
+                        continue;
+                    };
+                    if curve.sides().len() < 2 {
+                        continue;
+                    }
+                    let exact = curve.exact();
+                    let on: Vec<Option<f64>> = arc
+                        .canonical
+                        .iter()
+                        .map(|p| {
+                            let projection = curve.project(*p);
+                            (projection.gap <= exact
+                                && projection.t > 1.0e-9
+                                && projection.t < 1.0 - 1.0e-9)
+                                .then_some(projection.t)
+                        })
+                        .collect();
+                    for (k, t) in on.iter().enumerate() {
+                        let Some(t) = *t else {
+                            continue;
+                        };
+                        let in_run = (k > 0 && on.get(k - 1).copied().flatten().is_some())
+                            || on.get(k + 1).copied().flatten().is_some();
+                        let (Some(&id), Some(&point)) = (arc.ids.get(k), arc.canonical.get(k))
+                        else {
+                            continue;
+                        };
+                        if !in_run || is_tip(id) {
+                            continue;
+                        }
+                        for side in curve.sides() {
+                            let other = (key.leaf, side.face);
+                            if other != *face {
+                                runs.push((other, id, side.uv(t), point));
+                            } else {
+                                own.push((other, id, side.uv(t), point, curve.band()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // The face's own border is split at the run's points as well: the
+        // arc's segments then are the border's own sub-segments, not a second
+        // polyline the arrangement crosses near-collinearly.
+        for (face, id, uv, point, band) in own {
+            if let (Some(arcs), Some(region)) = (out.get_mut(&face), incidence.region(face)) {
+                place_on_edge(arcs, face, id, uv, point, region, band);
+                let split = arcs
+                    .iter()
+                    .any(|arc| arc.is_border_split() && arc.ids.first() == Some(&id))
+                    || splits
+                        .iter()
+                        .any(|(f, arc)| *f == face && arc.ids.first() == Some(&id));
+                if !split {
+                    super::witness::event("incidence", "border_run_own_split"); // @witness(incidence.border_run_own_split)
+                    splits.push((
+                        face,
+                        super::float_cover::FaceArc::border_split(uv, id, point),
+                    ));
+                }
+            }
+        }
+        for (face, id, uv, point) in runs {
+            let carried = out
+                .get(&face)
+                .is_some_and(|arcs| arcs.iter().any(|arc| arc.ids.contains(&id)))
+                || splits
+                    .iter()
+                    .any(|(f, arc)| *f == face && arc.ids.first() == Some(&id));
+            if carried || incidence.region(face).is_none() {
+                continue;
+            }
+            super::witness::event("incidence", "border_run_split"); // @witness(incidence.border_run_split)
+            super::provenance::note(id, || {
+                format!("split_own_faces: border run split on face {face:?}")
+            });
+            splits.push((
+                face,
+                super::float_cover::FaceArc::border_split(uv, id, point),
+            ));
+        }
+    }
     let added = splits.len();
     for (face, arc) in splits {
         out.entry(face).or_default().push(arc);

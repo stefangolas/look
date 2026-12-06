@@ -1032,6 +1032,21 @@ mod analytic_flux_tests {
     }
 
     #[test]
+    fn a_tilted_cylinder_far_from_the_origin_keeps_its_volume() {
+        // Each side face's flux holds an origin term r * c . rho over the
+        // face; on a ruling the chart angle barely moves, and the closed form
+        // must not divide rounding noise by that tiny step (it lost 3 % of
+        // this cylinder 2 m from the origin).
+        let cylinder = r#"{"part": {"solid": {"kind": "cylinder", "radius": 1.8, "height": 30.0, "axis": "z"}, "x": 342.26107971280794, "y": 7.07893767274513, "z": -2116.0447436290783, "rotation": {"x_dir": [-0.5, 0.8660254037844387, 0.0], "y_dir": [-0.28609185996551896, -0.16517521236405306, 0.9438583563660174], "z_dir": [0.8174053141871969, 0.47192917818300867, 0.33035042472810467]}}}"#;
+        let volume = exact_volume(cylinder);
+        let exact = std::f64::consts::PI * 1.8 * 1.8 * 30.0;
+        assert!(
+            (volume - exact).abs() <= 1.0e-9 * exact,
+            "cylinder {volume} vs {exact}"
+        );
+    }
+
+    #[test]
     fn revolved_volumes_are_exact_off_the_origin() {
         use std::f64::consts::PI;
         // A ring r 20..30 over 50: pi (30^2 - 20^2) 50.

@@ -1128,6 +1128,48 @@ fn a_casing_flange_over_a_wall_step_up_fuses() {
 }
 
 #[test]
+fn three_cylinders_sharing_a_cap_centre_fuse() {
+    // Three equal cylinders tilted out of one start point: every two cap
+    // rims cross and every two walls are tangent there, so one intersection
+    // curve is reached from several members of one seed class. A march that
+    // ends on another member of the class is still a retrace of that curve.
+    // Reference: the exact sum of the three cylinders less their overlap,
+    // the overlap by Monte Carlo (40M samples, 900.752 +- 0.026).
+    let tree = parse_fixture(
+        &root()
+            .join("truck123d/tests/fixtures/three_cylinders_sharing_a_cap_centre_union.tree.json"),
+    )
+    .expect("recorded cylinder union");
+    let result = realize_tree(&tree).unwrap_or_else(|e| panic!("refused: {e:?}"));
+    let measured = measure(result.assembled().expect("assembled")).expect("measurable");
+    assert_eq!(measured["invalid_boundary_edges"], 0);
+    let volume = truck123d::realize::query::solid_set_facts(&result).volume;
+    assert!((volume - 900.752).abs() <= 0.15, "union volume {volume}");
+}
+
+#[test]
+fn rear_case_flange_over_two_wall_steps_fuse() {
+    // A split-line flange seated 1 mm into a half case whose outer wall
+    // steps up and down under it: each flange step face is coplanar with the
+    // wall's step annulus, and the annulus edge runs partly along the
+    // flange's own edge, partly across its face. Reference: the case, plus
+    // the flange, less the root strip inside the wall, integrated with
+    // 64 x 64 Gauss points per wall piece.
+    let tree = parse_fixture(
+        &root().join("truck123d/tests/fixtures/rear_case_flange_two_steps_union.tree.json"),
+    )
+    .expect("recorded flange union");
+    let result = realize_tree(&tree).unwrap_or_else(|e| panic!("refused: {e:?}"));
+    let measured = measure(result.assembled().expect("assembled")).expect("measurable");
+    assert_eq!(measured["invalid_boundary_edges"], 0);
+    let volume = truck123d::realize::query::solid_set_facts(&result).volume;
+    assert!(
+        (volume - 5_458_482.962).abs() <= 1.0e-2,
+        "union volume {volume}"
+    );
+}
+
+#[test]
 fn narrow_sectors_sharing_a_cylinder_face_fuse() {
     // Two 9.47 degree revolved sectors meeting on the r = 204 cylinder: the
     // outer one's inner face and the inner one's outer face coincide, facing

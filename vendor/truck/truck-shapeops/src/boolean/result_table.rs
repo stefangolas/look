@@ -1204,8 +1204,10 @@ impl ResultTable {
         let mut edge_images: BTreeMap<(usize, usize), Vec<(usize, usize, EdgeStrip<'_>)>> =
             BTreeMap::new();
 
+        // `LOOK_NO_ANALYTIC_FLUX=1` measures every curved face in its net chart.
+        let analytic = !super::diag::on("LOOK_NO_ANALYTIC_FLUX");
         for face in &self.faces {
-            if let Some(chart) = AnalyticChart::of(&face.carrier) {
+            if let Some(chart) = AnalyticChart::of(&face.carrier).filter(|_| analytic) {
                 if let Some(measured) = chart.measure(&pts, face) {
                     total_flux += measured.flux;
                     total_area += measured.area;
@@ -1555,15 +1557,19 @@ impl AnalyticChart {
                     ChartKind::Cylinder { radius } => {
                         // r^2 * area: the loop integral of theta dx.
                         signed_area += 0.5 * (a[0] + b[0]) * dx;
-                        // r * the loop integral of (c1 sin - c2 cos)(theta) dx.
-                        let f = |t: f64| c1 * t.sin() - c2 * t.cos();
-                        let g = |t: f64| -c1 * t.cos() - c2 * t.sin();
-                        let line = if dt.abs() > 1.0e-12 {
-                            dx / dt * (g(b[0]) - g(a[0]))
+                        // r * the loop integral of f = (c1 sin - c2 cos)(theta) dx.
+                        // Along the segment it is dx (g(b) - g(a)) / dt with g'
+                        // = f; by the sum-to-product identities that quotient
+                        // is sinc(dt / 2) f(mid), which stays exact as dt -> 0
+                        // (a ruling) where the plain difference cancels.
+                        let mid = 0.5 * (a[0] + b[0]);
+                        let half = 0.5 * dt;
+                        let sinc = if half.abs() < 1.0e-4 {
+                            1.0 - half * half / 6.0
                         } else {
-                            dx * f(0.5 * (a[0] + b[0]))
+                            half.sin() / half
                         };
-                        flux += radius * line;
+                        flux += radius * dx * sinc * (c1 * mid.sin() - c2 * mid.cos());
                     }
                     ChartKind::Cone { half_angle } => {
                         let (sin_b, cos_b) = half_angle.sin_cos();

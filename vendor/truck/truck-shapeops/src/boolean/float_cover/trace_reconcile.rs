@@ -3323,7 +3323,7 @@ pub(super) fn trace_face_arcs(
     let mut truncated = truncate_unmatched_at_seeds(&trace.arcs, &trace.seeds, Some(&seed_ids));
     collapse_stub_marches(&mut truncated);
     let trace_arcs: &[super::float_trace::TraceArc] = &truncated;
-    let anchors = super::sliver_cell::seeded_anchors(trace_arcs);
+    let anchors = super::sliver_cell::seeded_anchors_by_identity(trace_arcs, &seed_ids);
     let mut seeds_by_face: rustc_hash::FxHashMap<(usize, u32), Vec<usize>> =
         rustc_hash::FxHashMap::default();
     for (idx, seed) in trace.seeds.iter().enumerate() {

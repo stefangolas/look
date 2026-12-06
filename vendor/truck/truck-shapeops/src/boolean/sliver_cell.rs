@@ -58,6 +58,46 @@ pub fn seeded_anchors(arcs: &[TraceArc]) -> Anchors {
     anchors
 }
 
+/// [`seeded_anchors`], with every arc also filed under each seed that shares
+/// the identity of the seed it reached: a curve traced to one member of a
+/// seed class and retraced to another is still one curve at one model point.
+/// Lookups that compare the seed itself (the far end of an unmatched return
+/// trace) keep testing exact equality on the anchored arc.
+pub fn seeded_anchors_by_identity(arcs: &[TraceArc], ids: &BTreeMap<SeedId, u64>) -> Anchors {
+    let mut anchors = seeded_anchors(arcs);
+    if crate::boolean::diag::on("LOOK_NO_ANCHOR_IDENTITY") {
+        return anchors;
+    }
+    let mut by_identity: BTreeMap<u64, Vec<SeedId>> = BTreeMap::new();
+    for (seed, id) in ids {
+        by_identity.entry(*id).or_default().push(*seed);
+    }
+    for (index, arc) in arcs.iter().enumerate() {
+        if arc.unmatched {
+            continue;
+        }
+        for reached in [arc.start, arc.end].into_iter().flatten() {
+            let Some(siblings) = ids.get(&reached).and_then(|id| by_identity.get(id)) else {
+                // @allow(R2-if-let-drop): a seed with no identity has no siblings; the exact anchor above already files the arc
+                continue;
+            };
+            for sibling in siblings {
+                if *sibling == reached {
+                    continue;
+                }
+                let slot = anchors
+                    .entry((arc.pair.0, arc.pair.1, *sibling))
+                    .or_default();
+                if !slot.contains(&index) {
+                    crate::boolean::witness::event("cover", "anchor_by_identity"); // @witness(cover.anchor_by_identity)
+                    slot.push(index);
+                }
+            }
+        }
+    }
+    anchors
+}
+
 /// The measurement carried by one dropped retrace.
 #[derive(Debug)]
 pub struct RetraceDrop {
