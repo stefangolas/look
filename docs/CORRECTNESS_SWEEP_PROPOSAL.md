@@ -887,6 +887,36 @@ From `AGENTS.md`:
 - Run `git worktree list` before deleting anything under `target/`.
 - Recorded performance numbers come only from `target/release/`.
 
+### 8.1 Generic fixes (owner directive, 2026-12-06)
+
+The aim is correctness across the kernel, not passing rows. Every fix,
+inside or outside an authority phase:
+
+1. **Names the owner.** It states the single place that owns the decision
+   it corrects (an authority, or the one function every reader calls).
+2. **Changes the owner.** The rule is fixed where it is decided, never by
+   adding a reconciling step where the symptom appears.
+3. **Deletes copies and repairs.** Local copies of the decision and
+   downstream repairs that compensated for it are removed in the same
+   batch, not left beside the fix.
+4. **Keeps a switch for one cycle only.** An opt-out switch (`LOOK_NO_*`)
+   may stay for one regression cycle for A/B evidence; then it and the old
+   path are deleted.
+5. **Reports its net line count.** Each batch states production lines
+   added and removed. A fix that only adds deserves a second look.
+
+Fixes landed before this rule that reconcile or compensate are listed in
+`loop/STATE.md` ("Debt to retire") and are removed by the phase whose
+authority replaces them:
+
+| Patch (2026-12-06) | Removed by |
+|---|---|
+| Local frame for far-placed trees | A6 (one exact band, independent of position) |
+| Border-run splits; curved and straight R6 T-junction repairs; triple-point weld; one-place placement pass | A8 (shared-curve subdivision) |
+| Identity-aware retrace anchors | A5 (class identity at creation) |
+| Lathe turn and frame folds, circle-loft rewrite | One documented R0 normalization; canonical frame chosen in the lathe builder |
+| Vanishing-face weld in the edge blend | A general zero-width face collapse in the shared topology step |
+
 ---
 
 ## 9. Verification procedure
