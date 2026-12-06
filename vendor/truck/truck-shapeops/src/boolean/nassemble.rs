@@ -910,15 +910,78 @@ fn nary_assemble_inner(
                     remap.insert(vertex, target);
                 }
             }
-            if remap.is_empty() {
+            // Repair, likewise: one copy of a cut carries a point v the other
+            // copy passes straight by (a vertex of one leaf that lies on the
+            // other leaf's arc between two of its samples). The edge a-b used
+            // once, beside the path a-v-b used once, with v within tau_in of
+            // the segment a-b and strictly between its ends, is that path:
+            // v is inserted into the loop that runs a-b.
+            let once = |a: usize, b: usize| {
+                uses.get(&(a.min(b), a.max(b)))
+                    .is_some_and(|&(count, _)| count == 1)
+            };
+            let mut ends_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+            for (&(a, b), &(count, _)) in &uses {
+                if count == 1 {
+                    ends_of.entry(a).or_default().push(b);
+                    ends_of.entry(b).or_default().push(a);
+                }
+            }
+            let mut splits: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+            for (&(a, b), &(count, _)) in &uses {
+                if count != 1 {
+                    continue;
+                }
+                let (Some(pa), Some(pb)) = (vertices.get(a), vertices.get(b)) else {
+                    continue;
+                };
+                let d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+                let length2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                if !(length2 > 0.0) {
+                    continue;
+                }
+                let found = ends_of.get(&a).into_iter().flatten().find_map(|&v| {
+                    if v == b || !once(v, b) {
+                        return None;
+                    }
+                    let pv = vertices.get(v)?;
+                    let r = [pv[0] - pa[0], pv[1] - pa[1], pv[2] - pa[2]];
+                    let t = (r[0] * d[0] + r[1] * d[1] + r[2] * d[2]) / length2;
+                    let off = [r[0] - t * d[0], r[1] - t * d[1], r[2] - t * d[2]];
+                    let gap = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt();
+                    // v is not a or b: those are one point, for the merge above.
+                    let margin = 1.0e-6 / length2.sqrt();
+                    (t > margin && t < 1.0 - margin && gap <= tau_in).then_some((v, gap, *pv))
+                });
+                if let Some((v, gap, point)) = found {
+                    super::dlog::record("R6", "t_junction_split")
+                        .outcome("split")
+                        .gap(gap, "tau_in", tau_in)
+                        .point(point)
+                        .text(|| format!("assembly edge {a}-{b} split at {v}"))
+                        .emit();
+                    splits.insert((a, b), v);
+                }
+            }
+            if remap.is_empty() && splits.is_empty() {
                 return Err(assembly_error(
                     "the kept fragments do not form a closed, consistently oriented boundary",
                 ));
             }
             super::witness::event_by("r6", "subtolerance_vertex_merged", remap.len() as u64); // @witness(r6.subtolerance_vertex_merged)
+            super::witness::event_by("r6", "t_junction_split", splits.len() as u64); // @witness(r6.t_junction_split)
             let clean_remapped = |lp: &[usize]| -> Vec<usize> {
-                let mut cleaned: Vec<usize> = Vec::with_capacity(lp.len());
-                for v in lp.iter().map(|v| *remap.get(v).unwrap_or(v)) {
+                let count = lp.len();
+                let mut split_loop: Vec<usize> = Vec::with_capacity(count + 2);
+                for step in 0..count {
+                    let (a, b) = (lp[step], lp[(step + 1) % count]);
+                    split_loop.push(a);
+                    if let Some(&v) = splits.get(&(a.min(b), a.max(b))) {
+                        split_loop.push(v);
+                    }
+                }
+                let mut cleaned: Vec<usize> = Vec::with_capacity(split_loop.len());
+                for v in split_loop.iter().map(|v| *remap.get(v).unwrap_or(v)) {
                     // @allow(R2-semantic-default): an unmapped vertex keeps its own index
                     if cleaned.last() != Some(&v) {
                         cleaned.push(v);

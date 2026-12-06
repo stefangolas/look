@@ -1082,3 +1082,47 @@ fn rotated_nozzle_vanes_fuse_into_their_band_alike() {
         "rotated vane unions differ: {first} vs {second}"
     );
 }
+
+#[test]
+fn a_casing_flange_over_a_wall_step_up_fuses() {
+    // The same casing half and 1 mm flange seat over a 5.6 mm step up in the
+    // wall at s = 1336.77, 15 mm of it. Where the cut along the step leaves
+    // the flange's step edge it passes the flange's corner: that corner is a
+    // point of the cut on both faces, or the casing's copy runs straight by
+    // it and R6 refuses. Overlap per mm as in the step-down test.
+    if std::env::var_os("LOOK_NO_CONIC_LATHE").is_some() {
+        return;
+    }
+    let tree = parse_fixture(
+        &root().join("truck123d/tests/fixtures/casing_flange_step_up_union.tree.json"),
+    )
+    .expect("recorded casing flange union");
+    let TreeNode::Boolean {
+        boolean: BooleanNode {
+            a: shell,
+            b: flange,
+            ..
+        },
+        ..
+    } = &tree
+    else {
+        panic!("the fixture is one union");
+    };
+    let volume_of = |node: &TreeNode| -> f64 {
+        let result = realize_tree(node).expect("builds");
+        let measured = measure(result.assembled().expect("assembled")).expect("measurable");
+        assert_eq!(measured["invalid_boundary_edges"], 0);
+        truck123d::realize::query::solid_set_facts(&result).volume
+    };
+    let per_mm = |r: f64| {
+        let area = |y: f64| 0.5 * (y * (r * r - y * y).sqrt() + r * r * (y / r).asin());
+        area(12.0) - 12.0 * (r - 1.0)
+    };
+    let step = 1336.7703914980457;
+    let overlap = (step - 1330.0) * per_mm(354.216) + (1345.0 - step) * per_mm(359.8642);
+    let (union, a, b) = (volume_of(&tree), volume_of(shell), volume_of(flange));
+    assert!(
+        (union - (a + b - overlap)).abs() <= 1.0e-6 * union,
+        "union {union} is not {a} + {b} - {overlap}"
+    );
+}
