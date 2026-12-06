@@ -5129,11 +5129,18 @@ class _Part(_Shape):
             self.rotate(Axis(axis.direction), angle)
             return _locate_in_place(self, Pos(*offset))
         if _is_z_axis(direction):
+            # A rotation R about the world z axis through the origin moves the
+            # part's origin to R p and turns its orientation by R: with no
+            # frame, rz adds (rotations about z commute); a frame's columns
+            # are each turned by R. A part on the axis keeps its position.
+            a = math.radians(_num(angle))
+            c, s_ = math.cos(a), math.sin(a)
+            turn = lambda v: (v[0] * c - v[1] * s_, v[0] * s_ + v[1] * c, v[2])
+            self._x, self._y, _ = turn((self._x, self._y, self._z))
             if self._rot is None:
-                self._rz += _num(angle)
+                self._rz += math.degrees(a)
             else:
-                rot = _Frame((0.0, 0.0, 0.0), *_euler_rotation((0.0, 0.0, _num(angle))))
-                self._rot = (rot.x_dir, rot.y_dir, rot.z_dir)
+                self._rot = tuple(turn(column) for column in self._rot)
                 self._rz = 0.0
             return self
         # rotate about a non-z axis records a full frame (the method path).
