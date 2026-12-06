@@ -5159,6 +5159,24 @@ pub fn trace_operands(
                 }
                 continue;
             }
+            // A curve that only grazes a face along its border (a plane
+            // touching a rim at one point meets the surface in a curve tangent
+            // to the border there) is followed within tolerance of that border
+            // and leaves where no seed waits. The contact is the point, not
+            // the arc: an unmatched arc lying on one border side of either
+            // face is dropped.
+            if unmatched {
+                let hugs = |domain: UvDomain, points: &[[f64; 2]]| {
+                    let span = (domain.u[1] - domain.u[0])
+                        .abs()
+                        .max((domain.v[1] - domain.v[0]).abs());
+                    domain.side_of_points(points, 1.0e-5 * span).is_some()
+                };
+                if hugs(left_data.domain, &left_points) || hugs(right_data.domain, &right_points) {
+                    crate::boolean::witness::event("trace", "border_graze_dropped"); // @witness(trace.border_graze_dropped)
+                    continue;
+                }
+            }
             if left_points.first() == left_points.last() && left_points.len() > 2 {
                 left_points.pop();
             }

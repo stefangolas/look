@@ -1205,6 +1205,19 @@ impl ResultTable {
             BTreeMap::new();
 
         for face in &self.faces {
+            if let Some(chart) = AnalyticChart::of(&face.carrier) {
+                if let Some(measured) = chart.measure(&pts, face) {
+                    total_flux += measured.flux;
+                    total_area += measured.area;
+                    for (a, b, strip) in measured.strips {
+                        edge_images
+                            .entry((a.min(b), a.max(b)))
+                            .or_default()
+                            .push((a, b, strip));
+                    }
+                    continue;
+                }
+            }
             if let Some(net) = face.carrier.rational_net() {
                 let hole_uvs = if net.loop_uv().len() == face.outer.len() {
                     hole_loops_on_net(&pts, &face.holes, net)
@@ -1304,6 +1317,12 @@ enum EdgeStrip<'a> {
         ua: [f64; 2],
         ub: [f64; 2],
     },
+    /// The image of a segment straight in an analytic chart's `(theta, x)`.
+    Chart {
+        chart: AnalyticChart,
+        a: [f64; 2],
+        b: [f64; 2],
+    },
 }
 
 impl<'a> EdgeStrip<'a> {
@@ -1320,6 +1339,11 @@ impl<'a> EdgeStrip<'a> {
                     None => (self.eval(t), [0.0; 3]),
                 }
             }
+            Self::Chart { chart, a, b } => {
+                let q = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                let (p, d_theta, d_x) = chart.jet(q);
+                (p, add(scale(d_theta, b[0] - a[0]), scale(d_x, b[1] - a[1])))
+            }
         }
     }
 
@@ -1334,7 +1358,247 @@ impl<'a> EdgeStrip<'a> {
                 let uv = [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])];
                 net.eval_uv(uv).unwrap_or([0.0; 3])
             }
+            Self::Chart { chart, a, b } => {
+                chart
+                    .jet([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])
+                    .0
+            }
         }
+    }
+}
+
+/// An analytic surface of revolution with a right-handed frame `(e1, e2,
+/// axis)` and chart `(theta, x)`: a cylinder `origin + r rho(theta) + x
+/// axis`, or a cone `origin + x (cos b axis + sin b rho(theta))` with its
+/// apex at `origin` and `x` the slant distance. The flux of the position
+/// field through a face, `integral p . n dA`, reduces in this chart to
+/// closed forms (cylinder) or one-dimensional rules (cone) over the trim
+/// loops, by Green's theorem.
+#[derive(Clone, Copy)]
+struct AnalyticChart {
+    origin: [f64; 3],
+    axis: [f64; 3],
+    e1: [f64; 3],
+    e2: [f64; 3],
+    kind: ChartKind,
+}
+
+#[derive(Clone, Copy)]
+enum ChartKind {
+    Cylinder { radius: f64 },
+    Cone { half_angle: f64 },
+}
+
+struct ChartMeasure<'a> {
+    flux: f64,
+    area: f64,
+    strips: Vec<(usize, usize, EdgeStrip<'a>)>,
+}
+
+impl AnalyticChart {
+    fn of(carrier: &FaceCarrier) -> Option<Self> {
+        let (origin, axis, kind) = match carrier {
+            FaceCarrier::Cylinder {
+                origin,
+                axis,
+                radius,
+                ..
+            } => (*origin, *axis, ChartKind::Cylinder { radius: *radius }),
+            FaceCarrier::Cone {
+                apex,
+                axis,
+                half_angle,
+                ..
+            } => (
+                *apex,
+                *axis,
+                ChartKind::Cone {
+                    half_angle: *half_angle,
+                },
+            ),
+            _ => return None,
+        };
+        let axis = normalize(axis)?;
+        let seed = if axis[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let e1 = normalize(sub(seed, scale(axis, dot(seed, axis))))?;
+        let e2 = cross(axis, e1);
+        Some(Self {
+            origin,
+            axis,
+            e1,
+            e2,
+            kind,
+        })
+    }
+
+    fn rho(&self, theta: f64) -> [f64; 3] {
+        add(scale(self.e1, theta.cos()), scale(self.e2, theta.sin()))
+    }
+
+    /// The point at `(theta, x)` and its two partial derivatives.
+    fn jet(&self, q: [f64; 2]) -> ([f64; 3], [f64; 3], [f64; 3]) {
+        let (theta, x) = (q[0], q[1]);
+        let rho = self.rho(theta);
+        let rho_d = add(scale(self.e1, -theta.sin()), scale(self.e2, theta.cos()));
+        match self.kind {
+            ChartKind::Cylinder { radius } => (
+                add(add(self.origin, scale(rho, radius)), scale(self.axis, x)),
+                scale(rho_d, radius),
+                self.axis,
+            ),
+            ChartKind::Cone { half_angle } => {
+                let (sin_b, cos_b) = half_angle.sin_cos();
+                let generator = add(scale(self.axis, cos_b), scale(rho, sin_b));
+                (
+                    add(self.origin, scale(generator, x)),
+                    scale(rho_d, x * sin_b),
+                    generator,
+                )
+            }
+        }
+    }
+
+    /// The chart coordinates of the face's loops, unwrapped so each loop is
+    /// continuous and all loops share one branch; `None` when a loop winds
+    /// around the axis, a cone vertex is at the apex or on the far nappe.
+    fn loops(&self, pts: &[[f64; 3]], face: &ResultFace) -> Option<Vec<Vec<[f64; 2]>>> {
+        let tau = std::f64::consts::TAU;
+        let wrap = |d: f64| {
+            let d = d.rem_euclid(tau);
+            if d > std::f64::consts::PI {
+                d - tau
+            } else {
+                d
+            }
+        };
+        let mut reference: Option<f64> = None;
+        let mut out = Vec::with_capacity(1 + face.holes.len());
+        for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
+            if lp.len() < 3 {
+                return None;
+            }
+            let mut coords: Vec<[f64; 2]> = Vec::with_capacity(lp.len());
+            let mut previous: Option<f64> = None;
+            for &vi in lp {
+                let d = sub(*pts.get(vi)?, self.origin);
+                let along = dot(d, self.axis);
+                let raw = dot(d, self.e2).atan2(dot(d, self.e1));
+                let x = match self.kind {
+                    ChartKind::Cylinder { .. } => along,
+                    ChartKind::Cone { .. } => {
+                        let slant = norm(d);
+                        if !(slant > 1.0e-9 * (1.0 + norm(self.origin))) || along <= 0.0 {
+                            return None;
+                        }
+                        slant
+                    }
+                };
+                let theta = match previous {
+                    Some(p) => p + wrap(raw - p),
+                    None => match reference {
+                        Some(r) => r + wrap(raw - r),
+                        None => raw,
+                    },
+                };
+                reference.get_or_insert(theta);
+                previous = Some(theta);
+                coords.push([theta, x]);
+            }
+            let closing = coords[0][0] - coords[coords.len() - 1][0];
+            if (closing - wrap(closing)).abs() > 1.0e-9 {
+                return None;
+            }
+            out.push(coords);
+        }
+        Some(out)
+    }
+
+    /// The face's flux and area, with its edges as chart-straight images;
+    /// `None` when the chart cannot hold the face (see [`Self::loops`]).
+    fn measure<'a>(&self, pts: &[[f64; 3]], face: &ResultFace) -> Option<ChartMeasure<'a>> {
+        // A cone's recognised axis may point at the other nappe: turn the
+        // frame to the side the face is on.
+        let mut chart = *self;
+        if let ChartKind::Cone { .. } = self.kind {
+            let first = *pts.get(*face.outer.first()?)?;
+            if dot(sub(first, self.origin), self.axis) < 0.0 {
+                chart.axis = scale(self.axis, -1.0);
+                chart.e2 = cross(chart.axis, chart.e1);
+            }
+        }
+        chart.measure_oriented(pts, face)
+    }
+
+    fn measure_oriented<'a>(
+        &self,
+        pts: &[[f64; 3]],
+        face: &ResultFace,
+    ) -> Option<ChartMeasure<'a>> {
+        let loops = self.loops(pts, face)?;
+        let (mut flux, mut signed_area) = (0.0, 0.0);
+        let mut strips = Vec::new();
+        let o = self.origin;
+        let (c1, c2, ca) = (dot(o, self.e1), dot(o, self.e2), dot(o, self.axis));
+        for (lp, coords) in std::iter::once(&face.outer)
+            .chain(face.holes.iter())
+            .zip(&loops)
+        {
+            let n = coords.len();
+            for k in 0..n {
+                let (a, b) = (coords[k], coords[(k + 1) % n]);
+                let (dt, dx) = (b[0] - a[0], b[1] - a[1]);
+                match self.kind {
+                    ChartKind::Cylinder { radius } => {
+                        // r^2 * area: the loop integral of theta dx.
+                        signed_area += 0.5 * (a[0] + b[0]) * dx;
+                        // r * the loop integral of (c1 sin - c2 cos)(theta) dx.
+                        let f = |t: f64| c1 * t.sin() - c2 * t.cos();
+                        let g = |t: f64| -c1 * t.cos() - c2 * t.sin();
+                        let line = if dt.abs() > 1.0e-12 {
+                            dx / dt * (g(b[0]) - g(a[0]))
+                        } else {
+                            dx * f(0.5 * (a[0] + b[0]))
+                        };
+                        flux += radius * line;
+                    }
+                    ChartKind::Cone { half_angle } => {
+                        let (sin_b, cos_b) = half_angle.sin_cos();
+                        // The flux density is x sin b [cos b (o . rho) -
+                        // sin b (o . axis)], whose theta-primitive F gives
+                        // the loop integral of F dx; the area density
+                        // x sin b gives theta x sin b.
+                        let mut line = 0.0;
+                        let mut area_line = 0.0;
+                        for (node, weight) in GL8 {
+                            let t = 0.5 * (node + 1.0);
+                            let theta = a[0] + t * dt;
+                            let x = a[1] + t * dx;
+                            let primitive = sin_b
+                                * (cos_b * (c1 * theta.sin() - c2 * theta.cos())
+                                    - sin_b * ca * theta);
+                            line += 0.5 * weight * x * primitive * dx;
+                            area_line += 0.5 * weight * theta * x * sin_b * dx;
+                        }
+                        flux += line;
+                        signed_area += area_line;
+                    }
+                }
+                let (i, j) = (lp[k], lp[(k + 1) % n]);
+                strips.push((i, j, EdgeStrip::Chart { chart: *self, a, b }));
+            }
+        }
+        let (flux, area) = match self.kind {
+            ChartKind::Cylinder { radius } => (
+                radius * radius * signed_area + flux,
+                radius * signed_area.abs(),
+            ),
+            ChartKind::Cone { .. } => (flux, signed_area.abs()),
+        };
+        Some(ChartMeasure { flux, area, strips })
     }
 }
 

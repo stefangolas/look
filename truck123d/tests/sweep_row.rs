@@ -1157,3 +1157,25 @@ fn narrow_sectors_sharing_a_cylinder_face_fuse() {
         "union {union} is not {va} + {vb}"
     );
 }
+
+#[test]
+fn a_tilted_cylinder_cut_through_its_axis_by_a_bounding_half_box_is_half() {
+    // The box's face holds the cylinder's axis and its other faces bound the
+    // cylinder, so two of them touch each cap rim at one point, on a corner
+    // of a wall face. The plane meets the wall surface in a curve tangent to
+    // the face border there and outside the face elsewhere: a point contact.
+    // The intersection is exactly half the cylinder, pi r^2 h / 2.
+    let tree = parse_fixture(
+        &root().join("truck123d/tests/fixtures/tilted_cylinder_axis_half_box_intersect.tree.json"),
+    )
+    .expect("recorded half-box intersection");
+    let result = realize_tree(&tree).unwrap_or_else(|e| panic!("refused: {e:?}"));
+    let measured = measure(result.assembled().expect("assembled")).expect("measurable");
+    assert_eq!(measured["invalid_boundary_edges"], 0);
+    let volume = truck123d::realize::query::solid_set_facts(&result).volume;
+    let half = std::f64::consts::PI * 20.0 * 20.0 * 250.0 / 2.0;
+    assert!(
+        (volume - half).abs() <= 1.0e-9 * half,
+        "volume {volume} vs {half}"
+    );
+}

@@ -1001,3 +1001,62 @@ mod profile_tests {
         assert!(error.contains("doubles back"), "{error}");
     }
 }
+
+#[cfg(test)]
+mod analytic_flux_tests {
+    use super::*;
+
+    fn exact_volume(tree: &str) -> f64 {
+        let tree: TreeNode = serde_json::from_str(tree).expect("tree");
+        let set = crate::realize::realize_tree(&tree).expect("the lathe builds");
+        solid_set_facts(&set).volume
+    }
+
+    /// A lathe of `profile` (radius, axial) pairs, placed off the origin and
+    /// tilted so the position field's origin is far from the axis.
+    fn placed_lathe(profile: &[(f64, f64)]) -> String {
+        let n = profile.len();
+        let edges: Vec<String> = (0..n)
+            .map(|i| {
+                let (a, b) = (profile[i], profile[(i + 1) % n]);
+                format!(
+                    r#"{{"kind": "line", "a": [{}, {}], "b": [{}, {}]}}"#,
+                    a.0, a.1, b.0, b.1
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"part": {{"solid": {{"kind": "lathe", "profile": [{}], "arc_deg": 360.0}}, "x": 140.0, "y": -75.0, "z": 30.0, "rotation": {{"x_dir": [0.0, 0.6, -0.8], "y_dir": [1.0, 0.0, 0.0], "z_dir": [0.0, -0.8, -0.6]}}}}}}"#,
+            edges.join(", ")
+        )
+    }
+
+    #[test]
+    fn revolved_volumes_are_exact_off_the_origin() {
+        use std::f64::consts::PI;
+        // A ring r 20..30 over 50: pi (30^2 - 20^2) 50.
+        let ring = exact_volume(&placed_lathe(&[
+            (20.0, 0.0),
+            (30.0, 0.0),
+            (30.0, 50.0),
+            (20.0, 50.0),
+        ]));
+        let ring_exact = PI * (900.0 - 400.0) * 50.0;
+        assert!(
+            (ring - ring_exact).abs() <= 1.0e-9 * ring_exact,
+            "ring {ring} vs {ring_exact}"
+        );
+        // A hollow frustum: outer cone r 30 -> 18 over 40, bore r 10.
+        let frustum = exact_volume(&placed_lathe(&[
+            (10.0, 0.0),
+            (30.0, 0.0),
+            (18.0, 40.0),
+            (10.0, 40.0),
+        ]));
+        let frustum_exact = PI * 40.0 / 3.0 * (900.0 + 540.0 + 324.0) - PI * 100.0 * 40.0;
+        assert!(
+            (frustum - frustum_exact).abs() <= 1.0e-9 * frustum_exact,
+            "frustum {frustum} vs {frustum_exact}"
+        );
+    }
+}
