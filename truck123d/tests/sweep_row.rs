@@ -1148,6 +1148,32 @@ fn three_cylinders_sharing_a_cap_centre_fuse() {
 }
 
 #[test]
+fn four_cylinders_sharing_a_cap_centre_keep_their_volume_when_moved() {
+    // Four tilted cylinders started from one point: on each start cap the
+    // three cap-cap lines meet at the centre, which is one named point
+    // reached along three curves. Moved 2 m from the origin, rounding gives
+    // that name three uv places on each cap 1e-13 apart; the union must
+    // still build, with the volume it has at the origin.
+    let text = std::fs::read_to_string(
+        root().join("truck123d/tests/fixtures/four_cylinders_sharing_a_cap_centre_moved.json"),
+    )
+    .expect("recorded fixture");
+    let both: serde_json::Value = serde_json::from_str(&text).expect("json");
+    let volume_of = |key: &str| -> f64 {
+        let tree: TreeNode = serde_json::from_value(both[key].clone()).expect("tree");
+        let result = realize_tree(&tree).unwrap_or_else(|e| panic!("{key} refused: {e:?}"));
+        let measured = measure(result.assembled().expect("assembled")).expect("measurable");
+        assert_eq!(measured["invalid_boundary_edges"], 0);
+        truck123d::realize::query::solid_set_facts(&result).volume
+    };
+    let (at_origin, moved) = (volume_of("at_origin"), volume_of("moved"));
+    assert!(
+        (moved - at_origin).abs() <= 1.0e-9 * at_origin,
+        "moved {moved} vs at origin {at_origin}"
+    );
+}
+
+#[test]
 fn rear_case_flange_over_two_wall_steps_fuse() {
     // A split-line flange seated 1 mm into a half case whose outer wall
     // steps up and down under it: each flange step face is coplanar with the

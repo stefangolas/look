@@ -874,6 +874,11 @@ pub(super) fn exact_curved_chord(
 /// to the nearest (in uv) placement on the same face that realizes it within
 /// S9a. Placements that all realize the point (a seam carrying a vertex
 /// twice) never move; with no realizing placement nothing moves.
+/// Copies of one identity on one face closer than this in uv are one place
+/// (H-3: rounding of one point reached along different curves, 1e-13
+/// measured; a seam copy is a whole period away).
+const ONE_PLACE_UV: f64 = 1.0e-9;
+
 pub(super) fn unify_face_placements(
     surfaces: &BTreeMap<(usize, u32), SharedSurface>,
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
@@ -966,6 +971,33 @@ pub(super) fn unify_face_placements(
             let realizing: Vec<usize> = (0..list.len())
                 .filter(|&i| misses[i] <= same_point(&[list[i].3]))
                 .collect();
+            // One identity, one place on a face: copies that each realize
+            // the point but differ in uv by rounding (a point on several
+            // surfaces, reached along each curve through it) take the copy
+            // that misses least. The arrangement compares coordinates
+            // exactly, so three copies 1e-13 apart are three vertices and
+            // the cells between them pair with nothing. Copies a period
+            // apart (a seam) are different places and stay.
+            // `LOOK_NO_ONE_PLACE=1` = off.
+            if !crate::boolean::diag::on("LOOK_NO_ONE_PLACE") {
+                if let Some(&rep) = realizing
+                    .iter()
+                    .min_by(|&&x, &&y| misses[x].total_cmp(&misses[y]))
+                {
+                    let target = list[rep].2;
+                    for &i in &realizing {
+                        let uv = list[i].2;
+                        let gap =
+                            ((uv[0] - target[0]).powi(2) + (uv[1] - target[1]).powi(2)).sqrt();
+                        if uv != target && gap <= ONE_PLACE_UV {
+                            updates.push((list[i].0, list[i].1, target));
+                            moved += 1;
+                            super::witness::event("cover", "one_place_unified");
+                            // @witness(cover.one_place_unified)
+                        }
+                    }
+                }
+            }
             for i in 0..list.len() {
                 if misses[i] <= same_point(&[list[i].3]) {
                     continue;
