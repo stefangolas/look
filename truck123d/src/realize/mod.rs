@@ -352,6 +352,10 @@ fn fold_lathe_turns(tree: &TreeNode) -> Option<TreeNode> {
     use crate::bd_bridge::SolidSpec;
     fn fold(node: &TreeNode, changed: &mut bool) -> TreeNode {
         match node {
+            TreeNode::Part { part } if canonical_lathe_frame(part).is_some() => {
+                *changed = true;
+                canonical_lathe_frame(part).unwrap_or_else(|| node.clone())
+            }
             TreeNode::Part { part }
                 if std::env::var_os("LOOK_NO_ANGLE_LATTICE").is_none()
                     && part.rz != 0.0
@@ -396,6 +400,76 @@ fn fold_lathe_turns(tree: &TreeNode) -> Option<TreeNode> {
     let mut changed = false;
     let out = fold(tree, &mut changed);
     changed.then_some(out)
+}
+
+/// A revolution placed by a full rotation frame is the same solid placed by
+/// the canonical frame of its axis (x chosen from the axis alone) and turned
+/// about the axis by the angle between the two frames' x directions; the
+/// turn is folded into the start angle. Coaxial revolutions then share one
+/// angle lattice in world angles, whatever frames they were authored in.
+/// `None` when the part is no framed revolution, is already canonical, or
+/// carries a mirror or scale. `LOOK_NO_ANGLE_LATTICE=1` = off.
+fn canonical_lathe_frame(part: &crate::bd_bridge::PartSpec) -> Option<TreeNode> {
+    use crate::bd_bridge::{RotationFrame, SolidSpec};
+    if std::env::var_os("LOOK_NO_ANGLE_LATTICE").is_some()
+        || part.mirror.is_some()
+        || part.scale.is_some()
+    {
+        return None;
+    }
+    let frame = part.rotation.as_ref()?;
+    let SolidSpec::Lathe { arc_deg, .. } = &part.solid else {
+        return None;
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let z = frame.z_dir;
+    let seed = if z[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let xr = [
+        seed[0] - z[0] * dot(seed, z),
+        seed[1] - z[1] * dot(seed, z),
+        seed[2] - z[2] * dot(seed, z),
+    ];
+    let l = dot(xr, xr).sqrt();
+    if !(l > 0.0) {
+        return None;
+    }
+    let xc = [xr[0] / l, xr[1] / l, xr[2] / l];
+    let yc = cross(z, xc);
+    // The frame must be right-handed about z for the turn to be a rotation.
+    let handed = dot(cross(frame.x_dir, frame.y_dir), z);
+    if !(handed > 0.5) {
+        return None;
+    }
+    let theta = dot(frame.x_dir, yc)
+        .atan2(dot(frame.x_dir, xc))
+        .to_degrees();
+    if theta.abs() <= 1.0e-12 && (dot(frame.x_dir, xc) - 1.0).abs() <= 1.0e-15 {
+        return None;
+    }
+    let mut out = part.clone();
+    if let SolidSpec::Lathe { start_deg, .. } = &mut out.solid {
+        if *arc_deg < 360.0 {
+            *start_deg += theta;
+        }
+    }
+    out.rotation = Some(RotationFrame {
+        x_dir: xc,
+        y_dir: yc,
+        z_dir: z,
+    });
+    out.rz = 0.0;
+    Some(TreeNode::Part { part: out })
 }
 
 /// A loft between two circles whose planes are both normal to the line

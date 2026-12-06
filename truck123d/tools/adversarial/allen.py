@@ -161,7 +161,7 @@ def main():
     with open(out / "verdicts.jsonl", "w", encoding="utf-8") as f:
         for v in verdicts:
             f.write(json.dumps(v) + "\n")
-    text = summary(verdicts)
+    text = summary(verdicts) + "\n" + adv.signature_summary(verdicts, adv.signatures(out, results))
     (out / "summary.txt").write_text(text, encoding="utf-8")
     print(text)
 

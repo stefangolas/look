@@ -7,6 +7,7 @@ Each input line is {"id": str, "tree": {...}}. Each output line is
 parent that kills a hung worker knows exactly which case hung.
 """
 import json
+import os
 import sys
 import time
 

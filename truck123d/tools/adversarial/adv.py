@@ -303,9 +303,12 @@ def run_cases(ext, cases, out_dir, timeout):
             f.write(json.dumps({"id": c["id"], "tree": c["tree"]}) + "\n")
     skip = []
     while True:
+        env = dict(os.environ)
+        if os.environ.get("ADV_SIGNATURES", "1") != "0":
+            env["LOOK_DIAG"] = str(out_dir / "diag.jsonl")
         proc = subprocess.Popen([sys.executable, str(HERE / "worker.py"), ext, str(cases_path),
                                  str(res_path), *skip], stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+                                stderr=subprocess.DEVNULL, env=env)
         last, mark = time.time(), -1
         while proc.poll() is None:
             time.sleep(0.5)
@@ -352,6 +355,56 @@ def oracle_volume(tree, samples=400_000, seed=7):
         n += len(p)
     v = float(np.prod(hi - lo))
     return hit / n * v, v * math.sqrt(max(hit * (1 - hit / n), 1.0)) / n
+
+
+FAILURE_RULES = ("refusal", "refused", "unpaired_before_repair", "not_built")
+
+
+def signatures(out_dir, results):
+    """Each failed case's root-cause signature: the earliest stage that
+    recorded a refusal or repair, and the rules it recorded, from the slice
+    of the decision log the case wrote."""
+    path = Path(out_dir) / "diag.jsonl"
+    if not path.exists():
+        return {}
+    data = path.read_bytes()
+    out = {}
+    for cid, r in results.items():
+        span = r.get("diag")
+        if r.get("ok") or not span:
+            continue
+        recs = []
+        for line in data[span[0]:span[1]].splitlines():
+            try:
+                recs.append(json.loads(line))
+            except ValueError:
+                continue
+        hits = [x for x in recs if x.get("outcome") in FAILURE_RULES or x.get("rule") in FAILURE_RULES]
+        if not hits:
+            out[cid] = "no-record"
+            continue
+        first = hits[0]
+        rules = sorted({f"{x.get('stage')}.{x.get('rule')}" for x in hits})
+        out[cid] = f"{first.get('stage')}.{first.get('rule')} [{', '.join(rules[:4])}]"
+    return out
+
+
+def signature_summary(verdicts, sigs):
+    from collections import Counter, defaultdict
+    by = Counter()
+    fams = defaultdict(set)
+    ex = {}
+    for v in verdicts:
+        if not v["fails"] or v["id"] not in sigs:
+            continue
+        sig = sigs[v["id"]]
+        by[sig] += 1
+        fams[sig].add(v["family"].split(":")[0])
+        ex.setdefault(sig, v["id"])
+    lines = ["by root-cause signature (all families):"]
+    for sig, n in by.most_common(25):
+        lines.append(f"  {n:5d}  {sig[:90]:90s} families={','.join(sorted(fams[sig]))[:60]} e.g. {ex[sig]}")
+    return "\n".join(lines)
 
 
 def refusal_kind(text):
@@ -493,7 +546,7 @@ def main():
         with open(out / "verdicts.jsonl", "w", encoding="utf-8") as f:
             for v in verdicts:
                 f.write(json.dumps(v) + "\n")
-        text = summary(verdicts)
+        text = summary(verdicts) + "\n" + signature_summary(verdicts, signatures(out, results))
         (out / "summary.txt").write_text(text, encoding="utf-8")
         print(text)
     elif args.cmd == "report":

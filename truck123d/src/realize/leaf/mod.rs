@@ -1645,7 +1645,13 @@ fn revolve_profile_conic(
     // share a circle share the vertices on it (a sector standing on a ring).
     // `LOOK_NO_ANGLE_LATTICE=1` = uniform stations over the arc.
     let uniform = full || std::env::var_os("LOOK_NO_ANGLE_LATTICE").is_some();
-    let lattice = 360.0 / (steps as f64);
+    // The coarsest step of the nested lattice 360 / (steps 2^j) no wider
+    // than the uniform spacing the arc had: a small arc keeps its station
+    // density, and every coarser lattice (a full ring's) is a subset of it.
+    let mut lattice = 360.0 / (steps as f64);
+    while lattice > arc_deg / (steps as f64) * (1.0 + 1.0e-12) && lattice > 1.0e-6 {
+        lattice *= 0.5;
+    }
     let mut station_deg: Vec<f64> = Vec::new();
     let mut chunk_bounds: Vec<usize> = vec![0];
     if uniform {

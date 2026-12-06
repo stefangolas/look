@@ -164,6 +164,8 @@ def worker(ext, cases_path, out_path, skip):
                 continue
             out.write(json.dumps({"id": case["id"], "started": True}) + "\n")
             out.flush()
+            diag = os.environ.get("LOOK_DIAG")
+            d0 = os.path.getsize(diag) if diag and os.path.exists(diag) else 0
             t0 = time.time()
             try:
                 fn = RECIPES[case["recipe"]][0]
@@ -225,8 +227,11 @@ def run(ext, cases, out_dir, timeout):
             f.write(json.dumps(c) + "\n")
     skip = []
     while True:
+        env = dict(os.environ)
+        if os.environ.get("ADV_SIGNATURES", "1") != "0":
+            env["LOOK_DIAG"] = str(out_dir / "diag.jsonl")
         proc = subprocess.Popen([sys.executable, __file__, "_worker", ext, str(cases_path), str(res_path), *skip],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(ROOT))
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(ROOT), env=env)
         last, mark = time.time(), -1
         while proc.poll() is None:
             time.sleep(0.5)
@@ -268,7 +273,7 @@ def main():
     with open(out / "verdicts.jsonl", "w", encoding="utf-8") as f:
         for v in verdicts:
             f.write(json.dumps(v) + "\n")
-    text = adv.summary(verdicts)
+    text = adv.summary(verdicts) + "\n" + adv.signature_summary(verdicts, adv.signatures(out, results))
     (out / "summary.txt").write_text(text, encoding="utf-8")
     print(text)
 
