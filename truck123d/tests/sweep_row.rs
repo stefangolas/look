@@ -1126,3 +1126,34 @@ fn a_casing_flange_over_a_wall_step_up_fuses() {
         "union {union} is not {a} + {b} - {overlap}"
     );
 }
+
+#[test]
+fn narrow_sectors_sharing_a_cylinder_face_fuse() {
+    // Two 9.47 degree revolved sectors meeting on the r = 204 cylinder: the
+    // outer one's inner face and the inner one's outer face coincide, facing
+    // opposite ways, so the union is the two volumes and both faces go. A
+    // fragment's sample on such a narrow face sits on a chord, 0.25 mm off
+    // the cylinder; its coincidence must still be found.
+    let tree = parse_fixture(
+        &root().join("truck123d/tests/fixtures/narrow_sectors_sharing_a_cylinder_union.tree.json"),
+    )
+    .expect("recorded sector union");
+    let TreeNode::Boolean {
+        boolean: BooleanNode { a, b, .. },
+        ..
+    } = &tree
+    else {
+        panic!("the fixture is one union");
+    };
+    let volume_of = |node: &TreeNode| -> f64 {
+        let result = realize_tree(node).unwrap_or_else(|e| panic!("refused: {e:?}"));
+        let measured = measure(result.assembled().expect("assembled")).expect("measurable");
+        assert_eq!(measured["invalid_boundary_edges"], 0);
+        truck123d::realize::query::solid_set_facts(&result).volume
+    };
+    let (union, va, vb) = (volume_of(&tree), volume_of(a), volume_of(b));
+    assert!(
+        (union - (va + vb)).abs() <= 1.0e-9 * union,
+        "union {union} is not {va} + {vb}"
+    );
+}

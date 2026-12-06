@@ -1487,7 +1487,10 @@ fn co_surface_coincident(
     if partners.is_empty() {
         return Vec::new();
     }
-    let Some(own_normal) = region.project(sample).and_then(|p| p.normal) else {
+    let Some(own) = region.project(sample) else {
+        return Vec::new();
+    };
+    let Some(own_normal) = own.normal else {
         return Vec::new();
     };
     let own_band = regions(&leaves[owner]).coincident_band();
@@ -1501,14 +1504,17 @@ fn co_surface_coincident(
         let Some(Some(candidate)) = theirs.faces.get(other_face as usize) else {
             continue;
         };
-        if !candidate.near(sample, band) {
+        if !candidate.near(sample, band + own.gap) {
             continue;
         }
         let Some(projection) = candidate.project(sample) else {
             continue;
         };
+        // The sample need not lie on its own face (a fragment's sample on a
+        // narrow curved face sits on a chord, off the surface): two coincident
+        // surfaces are equally far from it, so the gaps are compared.
         if let (true, true, Some(normal)) = (
-            projection.gap <= band,
+            (projection.gap - own.gap).abs() <= band,
             projection.in_trim,
             projection.normal,
         ) {
