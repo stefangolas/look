@@ -34,6 +34,20 @@ const BOUNDARY_BAND: f64 = super::geomap::BOUNDARY_BAND;
 /// bands of the rule it replaces: `nclassify::COINCIDENT_BAND` / `_FLOOR`).
 const COINCIDENT_BAND: f64 = 1.0e-9;
 const COINCIDENT_FLOOR: f64 = 1.0e-6;
+
+/// The absolute floor of the coincidence band: the exact band of the
+/// coordinates (1e-9 per unit of `scale` = 1 + the largest coordinate), the
+/// band identity and splitting decide coincidence with. An absolute 1e-6 mm
+/// made faces 1e-8 .. 1e-6 apart coincident here while the trace and the
+/// identity table kept them apart, and the two decisions did not stitch.
+/// `LOOK_COINCIDENT_FLOOR_ABS=1` = the absolute 1e-6.
+pub(super) fn coincident_floor(scale: f64) -> f64 {
+    if crate::boolean::diag::on("LOOK_COINCIDENT_FLOOR_ABS") {
+        COINCIDENT_FLOOR
+    } else {
+        1.0e-9 * scale
+    }
+}
 /// The largest sine between two normals still called parallel.
 const COINCIDENT_SINE: f64 = 1.0e-6;
 /// A uv within this of a trim side counts as on the trim (inclusive).
@@ -791,7 +805,7 @@ impl LeafRegions {
     }
 
     fn coincident_band(&self) -> f64 {
-        (COINCIDENT_BAND * self.extent).max(COINCIDENT_FLOOR)
+        (COINCIDENT_BAND * self.extent).max(coincident_floor(self.scale))
     }
 }
 

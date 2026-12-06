@@ -23,6 +23,7 @@ import argparse
 import itertools
 import json
 import math
+import re
 import os
 import subprocess
 import sys
@@ -383,9 +384,17 @@ def signatures(out_dir, results):
         if not hits:
             out[cid] = "no-record"
             continue
-        first = hits[0]
-        rules = sorted({f"{x.get('stage')}.{x.get('rule')}" for x in hits})
-        out[cid] = f"{first.get('stage')}.{first.get('rule')} [{', '.join(rules[:4])}]"
+        # The pattern most of the failing records share: rule, the kinds of
+        # the ids involved (seed, local, vertex, arc, triple) and the use
+        # count (2 on a duplicated edge, 1 or 3 on an unpaired one).
+        from collections import Counter
+        patterns = Counter()
+        for x in hits:
+            kinds = "+".join(sorted({(n.split() or ["?"])[0] for n in x.get("names") or []}))
+            m = re.search(r"uses (\d+)", x.get("text") or "")
+            uses = f" uses{m.group(1)}" if m else ""
+            patterns[f"{x.get('stage')}.{x.get('rule')} {kinds}{uses}"] += 1
+        out[cid] = patterns.most_common(1)[0][0]
     return out
 
 

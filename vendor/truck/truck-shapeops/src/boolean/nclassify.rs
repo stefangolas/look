@@ -1225,8 +1225,18 @@ struct FacetIndex {
 impl FacetIndex {
     fn of(leaf: &LeafSolid) -> Self {
         let boundary = leaf.boundary();
-        let band = (COINCIDENT_BAND * boundary_extent(boundary)).max(COINCIDENT_FLOOR);
         let vertices = boundary.vertices();
+        let scale = 1.0
+            + vertices
+                .iter()
+                .flat_map(|p| p.iter())
+                .fold(0.0f64, |m, x| m.max(x.abs()));
+        let floor = if crate::boolean::diag::on("LOOK_COINCIDENT_FLOOR_ABS") {
+            COINCIDENT_FLOOR
+        } else {
+            super::membership::coincident_floor(scale)
+        };
+        let band = (COINCIDENT_BAND * boundary_extent(boundary)).max(floor);
         let boxes: Vec<[[f64; 3]; 2]> = boundary
             .faces()
             .iter()
