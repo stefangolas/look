@@ -37,10 +37,10 @@ const COINCIDENT_FLOOR: f64 = 1.0e-6;
 
 /// The absolute floor of the coincidence band: the exact band of the
 /// coordinates (1e-9 per unit of `scale` = 1 + the largest coordinate), the
-/// band identity and splitting decide coincidence with. An absolute 1e-6 mm
-/// made faces 1e-8 .. 1e-6 apart coincident here while the trace and the
-/// identity table kept them apart, and the two decisions did not stitch.
-/// `LOOK_COINCIDENT_FLOOR_ABS=1` = the absolute 1e-6.
+/// band identity and splitting decide coincidence with. Classification must
+/// call two faces one surface exactly when those stages do: a wider band
+/// here reads faces they keep apart as coincident, and the cells do not
+/// stitch. `LOOK_COINCIDENT_FLOOR_ABS=1` = an absolute 1e-6 mm.
 pub(super) fn coincident_floor(scale: f64) -> f64 {
     if crate::boolean::diag::on("LOOK_COINCIDENT_FLOOR_ABS") {
         COINCIDENT_FLOOR

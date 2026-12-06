@@ -291,9 +291,8 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
     // A sample on the fragment's own boundary is no interior sample: the
     // vertex centroid of an L-shaped cell is its reflex corner, and there
     // the membership test meets the other leaf's edge and reads the cell as
-    // coincident (a union of two boxes sharing a face dropped the part of
-    // the face outside the other box). Candidates must lie off every loop
-    // edge by more than the exact band. `LOOK_NO_STRICT_SAMPLE=1` = off.
+    // coincident with it. Candidates must lie off every loop edge by more
+    // than the exact band. `LOOK_NO_STRICT_SAMPLE=1` = off.
     let strict = !crate::boolean::diag::on("LOOK_NO_STRICT_SAMPLE");
     let band = {
         let scale = geometry.vertices().iter().fold(0.0f64, |m, p| {
