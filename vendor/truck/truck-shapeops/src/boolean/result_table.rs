@@ -1397,6 +1397,11 @@ struct ChartMeasure<'a> {
     strips: Vec<(usize, usize, EdgeStrip<'a>)>,
 }
 
+/// How far, relative to a face's size, its net may sit off the surface its
+/// closed-form flux integrates (H-3: rounding of an exact conic net is
+/// ~1e-13 of its size; a recognized-but-different surface is 1e-5 off).
+const CHART_FIT: f64 = 1.0e-9;
+
 impl AnalyticChart {
     fn of(carrier: &FaceCarrier) -> Option<Self> {
         let (origin, axis, kind) = match carrier {
@@ -1421,6 +1426,47 @@ impl AnalyticChart {
             _ => return None,
         };
         let axis = normalize(axis)?;
+        // The closed form integrates the recognized surface, which recognition
+        // accepts within a loose band (a cone of half-angle 5e-5 passes as a
+        // cylinder 3 m from the origin). It stands for the face only where
+        // the face's exact net lies on it to rounding; otherwise the net is
+        // integrated as it is. `LOOK_NO_CHART_FIT_CHECK=1` = trust the label.
+        if !crate::boolean::diag::on("LOOK_NO_CHART_FIT_CHECK") {
+            if let Some(net) = carrier.rational_net() {
+                let mut samples = Vec::with_capacity(49);
+                for iu in 0..=6 {
+                    for iv in 0..=6 {
+                        samples.push(net.eval_uv([iu as f64 / 6.0, iv as f64 / 6.0])?);
+                    }
+                }
+                let mut lo = [f64::INFINITY; 3];
+                let mut hi = [f64::NEG_INFINITY; 3];
+                for p in &samples {
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(p[k]);
+                        hi[k] = hi[k].max(p[k]);
+                    }
+                }
+                let size = norm(sub(hi, lo));
+                let residual = |p: [f64; 3]| {
+                    let rel = sub(p, origin);
+                    let along = dot(rel, axis);
+                    let radial = norm(sub(rel, scale(axis, along)));
+                    match kind {
+                        ChartKind::Cylinder { radius } => (radius - radial).abs(),
+                        ChartKind::Cone { half_angle } => {
+                            let (s, c) = half_angle.sin_cos();
+                            (radial * c - along.abs() * s).abs()
+                        }
+                    }
+                };
+                let band = CHART_FIT * size.max(1.0e-9);
+                if samples.iter().any(|p| residual(*p) > band) {
+                    super::witness::event("result_table", "chart_fit_rejected"); // @witness(result_table.chart_fit_rejected)
+                    return None;
+                }
+            }
+        }
         let seed = if axis[0].abs() < 0.9 {
             [1.0, 0.0, 0.0]
         } else {

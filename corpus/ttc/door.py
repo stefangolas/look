@@ -8599,6 +8599,20 @@ def mirror(shape, about=None, mode=None, **kwargs):
         axis = {"xz": "y", "yz": "x", "xy": "z"}.get(getattr(about, "name", None))
     if axis is None:
         _refuse("mirror is not a kernel-engine row")
+    # A coordinate plane moved along its normal (``Plane.YZ.offset(d)``):
+    # the reflection about it is the reflection about the coordinate plane
+    # through the origin followed by a shift of twice the offset.
+    k = "xyz".index(axis)
+    shift = 2.0 * float(about.o[k]) if getattr(about, "o", None) is not None else 0.0
+    if shift != 0.0:
+        if isinstance(shape, (Wire, Edge)):
+            _refuse("a mirror of a wire or edge about an offset plane is not a kernel-engine row")
+        if isinstance(shape, (list, tuple)):
+            return [mirror(child, about=about) for child in shape]
+        reflected = mirror(shape, about=Plane(marker=getattr(about, "name", None)))
+        move = [0.0, 0.0, 0.0]
+        move[k] = shift
+        return reflected.moved(Location(tuple(move)))
     if isinstance(shape, _Part):
         return _mirror_row(shape, axis)
     if isinstance(shape, _BooleanResult):

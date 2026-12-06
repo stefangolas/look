@@ -2732,9 +2732,12 @@ fn solve_3x3(r0: [f64; 3], r1: [f64; 3], r2: [f64; 3], rhs: [f64; 3]) -> Option<
     ])
 }
 
+/// A blend this builder does not construct. It proves nothing about the
+/// blended solid (a fillet as wide as its face exists, but no builder path
+/// covers it), so it is `NotBuilt`, never `Disproven`.
 pub(crate) fn blend_refusal(detail: &str) -> Cause {
     Cause::Local {
-        backing: Backing::Disproven,
+        backing: Backing::NotBuilt,
         kind: RefusalKind::AssemblyNonManifold,
         leaves: Vec::new(),
         evidence: Evidence {

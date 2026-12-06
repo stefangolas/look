@@ -432,6 +432,17 @@ pub(crate) fn mirrored(set: SolidSet, axis: usize, node: NodeId) -> Option<Solid
     Some(SolidSet::new(members))
 }
 
+/// Every member moved by `shift`, with its exact facts. `None` when a member
+/// carries no assembled boundary.
+pub(crate) fn translated(set: SolidSet, shift: [f64; 3]) -> Option<SolidSet> {
+    let mut members = Vec::with_capacity(set.members.len());
+    for member in set.members {
+        let realized = transform_realized(&member.realized, SymmetryOp::translate(shift))?;
+        members.push(SolidMember { realized, ..member });
+    }
+    Some(SolidSet::new(members))
+}
+
 /// Reflects a single realized solid about the coordinate plane normal to `axis`
 /// and wraps it as a [`SolidMember`] with `node`.
 pub(crate) fn mirrored_member(

@@ -1637,10 +1637,41 @@ fn revolve_profile_conic(
 ) -> AuthoredK {
     let mut k = AuthoredK::default();
     let m = profile.len();
-    let n_stations = if full { steps } else { steps + 1 };
-    let chunk_steps = steps / n_chunks;
     let chunk_deg = arc_deg / (n_chunks as f64);
     let chunk_rad = chunk_deg.to_radians();
+    // Station angles. A full revolution keeps its uniform stations. A
+    // partial one takes its chunk ends plus every multiple of the full
+    // revolution's step inside each chunk, so two coaxial revolutions that
+    // share a circle share the vertices on it (a sector standing on a ring).
+    // `LOOK_NO_ANGLE_LATTICE=1` = uniform stations over the arc.
+    let uniform = full || std::env::var_os("LOOK_NO_ANGLE_LATTICE").is_some();
+    let lattice = 360.0 / (steps as f64);
+    let mut station_deg: Vec<f64> = Vec::new();
+    let mut chunk_bounds: Vec<usize> = vec![0];
+    if uniform {
+        let per = steps / n_chunks;
+        for st in 0..=steps {
+            station_deg.push(start_deg + arc_deg * (st as f64) / (steps as f64));
+        }
+        for q in 1..=n_chunks {
+            chunk_bounds.push(q * per);
+        }
+    } else {
+        station_deg.push(start_deg);
+        for q in 0..n_chunks {
+            let a = start_deg + (q as f64) * chunk_deg;
+            let b = a + chunk_deg;
+            let margin = 1.0e-6 * lattice;
+            let mut t = ((a + margin) / lattice).ceil() * lattice;
+            while t < b - margin {
+                station_deg.push(t);
+                t += lattice;
+            }
+            station_deg.push(b);
+            chunk_bounds.push(station_deg.len() - 1);
+        }
+    }
+    let n_stations = if full { steps } else { station_deg.len() };
 
     let flat_disk_cap = |i: usize, j: usize| -> bool {
         if !full {
@@ -1664,7 +1695,7 @@ fn revolve_profile_conic(
     let mut vid = vec![vec![0usize; m]; n_stations];
     for (st, row) in vid.iter_mut().enumerate() {
         let kk = if full { st % steps } else { st };
-        let theta = (start_deg + arc_deg * (kk as f64) / (steps as f64)).to_radians();
+        let theta = station_deg[kk].to_radians();
         let (s, c) = theta.sin_cos();
         for (i, &(x, z)) in profile.iter().enumerate() {
             row[i] = if x == 0.0 {
@@ -1676,12 +1707,13 @@ fn revolve_profile_conic(
     }
 
     let wrap = |st: usize| -> usize { if full { st % steps } else { st } };
-    let u_params: Vec<f64> = (0..=chunk_steps)
-        .map(|s| {
-            let th = chunk_rad * (s as f64) / (chunk_steps as f64);
-            conic_arc_u(th, 0.0, chunk_rad)
-        })
-        .collect();
+    // The u parameter of each station of chunk `q` along its arc.
+    let chunk_u = |q: usize| -> Vec<f64> {
+        let a = station_deg[chunk_bounds[q]];
+        (chunk_bounds[q]..=chunk_bounds[q + 1])
+            .map(|st| conic_arc_u((station_deg[st] - a).to_radians(), 0.0, chunk_rad))
+            .collect()
+    };
     let ax = [1.0, 0.0, 0.0];
     let ay = [0.0, 1.0, 0.0];
     let start_rad = start_deg.to_radians();
@@ -1726,7 +1758,9 @@ fn revolve_profile_conic(
         let band_h = ((xj - xi).hypot(zj - zi)).max(1.0e-6);
         let arc_len = (0.5 * (xi + xj) * chunk_rad).max(1.0e-6);
         for q in 0..n_chunks {
-            let st0 = q * chunk_steps;
+            let st0 = chunk_bounds[q];
+            let chunk_steps = chunk_bounds[q + 1] - st0;
+            let u_params = chunk_u(q);
             let th_a = start_rad + (q as f64) * chunk_rad;
             let th_b = th_a + chunk_rad;
             let net = conic_ruled_arc_net(

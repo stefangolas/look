@@ -91,8 +91,12 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
 /// V6 (RZ-45) is opt-in (`LOOK_V6_CHECK=1`): the funnel interval MUST contain `Facts.volume`.
 pub fn realize_tree(tree: &TreeNode) -> Result<SolidSet, Refusal> {
     truck_epistemics::realize::reset_stage_trace();
+    let folded = fold_lathe_turns(tree);
+    let tree = folded.as_ref().unwrap_or(tree);
     let mut set = if let Some(result) = realize_mirrored(tree) {
         result?
+    } else if let Some(set) = realize_in_local_frame(tree) {
+        set?
     } else {
         realize_tree_direct(tree)?
     };
@@ -338,6 +342,279 @@ fn realize_mirrored(tree: &TreeNode) -> Option<Result<SolidSet, Refusal>> {
         _ => None,
     }
 }
+
+/// A partial revolution turned about its own axis (`rz`, no other rotation,
+/// mirror or scale) is the same solid revolved from `start_deg + rz`. Folding
+/// the turn into the start angle puts its stations on the angle lattice of
+/// the frame it is placed in, shared by every coaxial revolution there.
+/// `None` when nothing folds. `LOOK_NO_ANGLE_LATTICE=1` = off.
+fn fold_lathe_turns(tree: &TreeNode) -> Option<TreeNode> {
+    use crate::bd_bridge::SolidSpec;
+    fn fold(node: &TreeNode, changed: &mut bool) -> TreeNode {
+        match node {
+            TreeNode::Part { part }
+                if std::env::var_os("LOOK_NO_ANGLE_LATTICE").is_none()
+                    && part.rz != 0.0
+                    && part.rotation.is_none()
+                    && part.mirror.is_none()
+                    && part.scale.is_none()
+                    && matches!(part.solid, SolidSpec::Lathe { arc_deg, .. } if arc_deg < 360.0) =>
+            {
+                let mut part = part.clone();
+                if let SolidSpec::Lathe { start_deg, .. } = &mut part.solid {
+                    *start_deg += part.rz;
+                }
+                part.rz = 0.0;
+                *changed = true;
+                TreeNode::Part { part }
+            }
+            TreeNode::Part { part } if coaxial_circle_loft(part).is_some() => {
+                *changed = true;
+                coaxial_circle_loft(part).unwrap_or_else(|| node.clone())
+            }
+            TreeNode::Boolean { boolean, placement } => {
+                let mut boolean = boolean.clone();
+                boolean.a = Box::new(fold(&boolean.a, changed));
+                boolean.b = Box::new(fold(&boolean.b, changed));
+                TreeNode::Boolean {
+                    boolean,
+                    placement: placement.clone(),
+                }
+            }
+            TreeNode::Group {
+                group,
+                label,
+                color,
+            } => TreeNode::Group {
+                group: group.iter().map(|m| fold(m, changed)).collect(),
+                label: label.clone(),
+                color: color.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    let mut changed = false;
+    let out = fold(tree, &mut changed);
+    changed.then_some(out)
+}
+
+/// A loft between two circles whose planes are both normal to the line
+/// through their centres is a revolution: a cylinder or a cone frustum about
+/// that line. It is rewritten as that exact revolution (a lathe in the frame
+/// of the circles' axis, composed with the part's placement), in place of
+/// lofting sampled polygons. `None` when the part is no such loft, or carries
+/// a mirror or a scale. `LOOK_NO_EXACT_CIRCLE_LOFT=1` = off.
+fn coaxial_circle_loft(part: &crate::bd_bridge::PartSpec) -> Option<TreeNode> {
+    use crate::bd_bridge::{LatheEdge, ProfileEdge, RotationFrame, SolidSpec};
+    if std::env::var_os("LOOK_NO_EXACT_CIRCLE_LOFT").is_some()
+        || part.mirror.is_some()
+        || part.scale.is_some()
+    {
+        return None;
+    }
+    let SolidSpec::Loft {
+        sections, closed, ..
+    } = &part.solid
+    else {
+        return None;
+    };
+    if *closed || sections.len() != 2 {
+        return None;
+    }
+    let circle = |section: &Vec<ProfileEdge>| match section.as_slice() {
+        [
+            ProfileEdge::Circle {
+                center,
+                radius,
+                normal,
+            },
+        ] if *radius > 0.0 => Some((*center, *radius, *normal)),
+        _ => None,
+    };
+    let (c0, r0, n0) = circle(&sections[0])?;
+    let (c1, r1, n1) = circle(&sections[1])?;
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let norm = |a: [f64; 3]| dot(a, a).sqrt();
+    let d = sub(c1, c0);
+    let h = norm(d);
+    if !(h > 0.0) {
+        return None;
+    }
+    let z = [d[0] / h, d[1] / h, d[2] / h];
+    for n in [n0, n1] {
+        let len = norm(n);
+        if !(len > 0.0) || norm(cross(n, z)) > 1.0e-12 * len {
+            return None;
+        }
+    }
+    let seed = if z[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let xr = sub(
+        seed,
+        [
+            z[0] * dot(seed, z),
+            z[1] * dot(seed, z),
+            z[2] * dot(seed, z),
+        ],
+    );
+    let x = {
+        let l = norm(xr);
+        [xr[0] / l, xr[1] / l, xr[2] / l]
+    };
+    let y = cross(z, x);
+    // The part's rotation R and the new frame F compose as R F; the origin
+    // moves to R c0 + t.
+    let rot = |v: [f64; 3]| -> [f64; 3] {
+        match &part.rotation {
+            Some(f) => [
+                f.x_dir[0] * v[0] + f.y_dir[0] * v[1] + f.z_dir[0] * v[2],
+                f.x_dir[1] * v[0] + f.y_dir[1] * v[1] + f.z_dir[1] * v[2],
+                f.x_dir[2] * v[0] + f.y_dir[2] * v[1] + f.z_dir[2] * v[2],
+            ],
+            None => {
+                let (s, c) = part.rz.to_radians().sin_cos();
+                [c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]]
+            }
+        }
+    };
+    let origin = rot(c0);
+    let mut out = part.clone();
+    out.solid = SolidSpec::Lathe {
+        profile: vec![
+            LatheEdge::Line {
+                a: [0.0, 0.0],
+                b: [r0, 0.0],
+            },
+            LatheEdge::Line {
+                a: [r0, 0.0],
+                b: [r1, h],
+            },
+            LatheEdge::Line {
+                a: [r1, h],
+                b: [0.0, h],
+            },
+            LatheEdge::Line {
+                a: [0.0, h],
+                b: [0.0, 0.0],
+            },
+        ],
+        arc_deg: 360.0,
+        start_deg: 0.0,
+    };
+    out.x = part.x + origin[0];
+    out.y = part.y + origin[1];
+    out.z = part.z + origin[2];
+    out.rz = 0.0;
+    out.rotation = Some(RotationFrame {
+        x_dir: rot(x),
+        y_dir: rot(y),
+        z_dir: rot(z),
+    });
+    truck_shapeops::boolean::witness::event("realize", "exact_circle_loft"); // @witness(realize.exact_circle_loft)
+    Some(TreeNode::Part { part: out })
+}
+
+/// Realizes a tree placed far from the origin in a frame near it, then moves
+/// the result back. Rounding grows with coordinate magnitude, and so did the
+/// geometric bands derived from it: the same part 3 m away merged features
+/// 1e-4 mm apart. The shift is a whole number of millimetres, so each
+/// translated coordinate is exact, and the result is moved back exactly.
+/// Only trees of placed parts, unplaced booleans and groups qualify: a
+/// reflection is about the origin, and a rewrite names its base's faces.
+/// `None` when the tree does not qualify or already sits near the origin.
+/// `LOOK_NO_LOCAL_FRAME=1` = off.
+fn realize_in_local_frame(tree: &TreeNode) -> Option<Result<SolidSet, Refusal>> {
+    if std::env::var_os("LOOK_NO_LOCAL_FRAME").is_some() {
+        return None;
+    }
+    fn placements(node: &TreeNode, out: &mut Vec<[f64; 3]>) -> bool {
+        match node {
+            TreeNode::Part { part } => {
+                if part.mirror.is_some() {
+                    return false;
+                }
+                out.push([part.x, part.y, part.z]);
+                true
+            }
+            TreeNode::Boolean {
+                boolean,
+                placement: None,
+            } => placements(&boolean.a, out) && placements(&boolean.b, out),
+            TreeNode::Group { group, .. } => group.iter().all(|m| placements(m, out)),
+            _ => false,
+        }
+    }
+    let mut at = Vec::new();
+    if !placements(tree, &mut at) || at.is_empty() {
+        return None;
+    }
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in &at {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let shift: [f64; 3] = std::array::from_fn(|k| (0.5 * (lo[k] + hi[k])).round());
+    if !shift.iter().all(|v| v.is_finite()) || shift.iter().all(|v| v.abs() < LOCAL_FRAME_MIN) {
+        return None;
+    }
+    fn moved(node: &TreeNode, shift: [f64; 3]) -> TreeNode {
+        match node {
+            TreeNode::Part { part } => {
+                let mut part = part.clone();
+                part.x -= shift[0];
+                part.y -= shift[1];
+                part.z -= shift[2];
+                TreeNode::Part { part }
+            }
+            TreeNode::Boolean { boolean, placement } => {
+                let mut boolean = boolean.clone();
+                boolean.a = Box::new(moved(&boolean.a, shift));
+                boolean.b = Box::new(moved(&boolean.b, shift));
+                TreeNode::Boolean {
+                    boolean,
+                    placement: placement.clone(),
+                }
+            }
+            TreeNode::Group {
+                group,
+                label,
+                color,
+            } => TreeNode::Group {
+                group: group.iter().map(|m| moved(m, shift)).collect(),
+                label: label.clone(),
+                color: color.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    let local = moved(tree, shift);
+    let set = match realize_tree_direct(&local) {
+        Ok(set) => set,
+        Err(refusal) => return Some(Err(refusal)),
+    };
+    let back = solid_set::translated(set, shift);
+    truck_shapeops::boolean::witness::event_if("realize", "local_frame", back.is_some()); // @witness(realize.local_frame)
+    // A result the transform cannot carry is realized where it was placed.
+    back.map(Ok)
+}
+
+/// Trees placed closer than this to the origin (mm) are realized where
+/// they are (H-3: below it the coordinate term is under 1e-13 mm).
+const LOCAL_FRAME_MIN: f64 = 100.0;
 
 /// [`realize_tree`] without the mirror rewrite.
 fn realize_tree_direct(tree: &TreeNode) -> Result<SolidSet, Refusal> {
@@ -859,7 +1136,7 @@ pub(crate) fn eval_blend_rewrite(
     })?;
     if base_set.members().len() != 1 {
         return Err(Cause::Local {
-            backing: Backing::Disproven,
+            backing: Backing::NotBuilt,
             kind: RefusalKind::AssemblyNonManifold,
             leaves: Vec::new(),
             evidence: Evidence {
@@ -926,7 +1203,7 @@ pub(crate) fn eval_shell_rewrite(
     })?;
     if base_set.members().len() != 1 {
         return Err(Cause::Local {
-            backing: Backing::Disproven,
+            backing: Backing::NotBuilt,
             kind: RefusalKind::AssemblyNonManifold,
             leaves: Vec::new(),
             evidence: Evidence {
@@ -958,7 +1235,7 @@ pub(crate) fn eval_shell_rewrite(
         ShellRegionMode::OutwardWall
     };
     let map_shell_err = |msg: String| Cause::Local {
-        backing: Backing::Disproven,
+        backing: Backing::NotBuilt,
         kind: RefusalKind::AssemblyNonManifold,
         leaves: Vec::new(),
         evidence: Evidence {
