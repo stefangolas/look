@@ -178,6 +178,14 @@ fn lathe(
             "lathe outer profile has fewer than three points",
         ));
     }
+    if let Some((i, j)) = super::touching_edges_2d(&op) {
+        return Err(refuse(
+            RefusalKind::ProfileCollapse,
+            &format!(
+                "lathe profile touches itself: edges {i} and {j} meet, so the revolved wall is pinched to zero thickness there"
+            ),
+        ));
+    }
     let full = arc_deg >= 360.0;
     if !full && !holes.is_empty() {
         return Err(refuse(

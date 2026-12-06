@@ -928,6 +928,44 @@ mod profile_tests {
     use super::*;
 
     #[test]
+    fn a_lathe_profile_that_touches_itself_refuses_at_its_leaf() {
+        // A wall that steps out by more than its thickness: the band r 50..64
+        // below s = 10 and r 72..86 above it meet only along r 64..72 at
+        // s = 10, where the two step edges run along each other.
+        let ring = [
+            [50.0, 0.0],
+            [64.0, 0.0],
+            [64.0, 10.0],
+            [86.0, 10.0],
+            [86.0, 20.0],
+            [72.0, 20.0],
+            [72.0, 10.0],
+            [50.0, 10.0],
+        ];
+        let edges: Vec<String> = (0..ring.len())
+            .map(|i| {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                format!(
+                    r#"{{"kind": "line", "a": [{}, {}], "b": [{}, {}]}}"#,
+                    a[0], a[1], b[0], b[1]
+                )
+            })
+            .collect();
+        let tree: TreeNode = serde_json::from_str(&format!(
+            r#"{{"part": {{"solid": {{"kind": "lathe", "profile": [{}], "arc_deg": 180.0}}, "x": 0, "y": 0, "z": 0}}}}"#,
+            edges.join(", ")
+        ))
+        .expect("tree");
+        let error = format!(
+            "{:?}",
+            crate::realize::realize_tree(&tree)
+                .err()
+                .expect("a refusal")
+        );
+        assert!(error.contains("touches itself"), "{error}");
+    }
+
+    #[test]
     fn a_prism_profile_that_doubles_back_refuses_at_its_leaf() {
         // A square with a zero-width spike: up from (5, 10) to (5, 15) and
         // straight back. Its two spike sides would be two coincident faces.

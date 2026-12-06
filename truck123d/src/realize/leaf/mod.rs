@@ -980,6 +980,42 @@ pub(crate) fn is_simple_2d(poly: &[(f64, f64)]) -> bool {
     true
 }
 
+/// A pair of non-adjacent edges `(i, j)` of the closed polygon `poly` that
+/// touch: a vertex of one lies on the other (including two edges running
+/// along each other). [`is_simple_2d`] admits these, as they do not cross,
+/// but such a ring bounds a region pinched to zero thickness there.
+pub(crate) fn touching_edges_2d(poly: &[(f64, f64)]) -> Option<(usize, usize)> {
+    let n = poly.len();
+    let scale = poly
+        .iter()
+        .fold(1.0_f64, |m, p| m.max(p.0.abs()).max(p.1.abs()));
+    let on = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        let length2 = (b.0 - a.0).powi(2) + (b.1 - a.1).powi(2);
+        if !(length2 > 0.0) || orient2(a, b, p).abs() > 1.0e-12 * scale * length2.sqrt() {
+            return false;
+        }
+        let t = ((p.0 - a.0) * (b.0 - a.0) + (p.1 - a.1) * (b.1 - a.1)) / length2;
+        t > 0.0 && t < 1.0
+    };
+    for i in 0..n {
+        let ni = (i + 1) % n;
+        for j in (i + 1)..n {
+            let nj = (j + 1) % n;
+            if j == ni || nj == i {
+                continue;
+            }
+            if on(poly[j], poly[i], poly[ni])
+                || on(poly[nj], poly[i], poly[ni])
+                || on(poly[i], poly[j], poly[nj])
+                || on(poly[ni], poly[j], poly[nj])
+            {
+                return Some((i, j));
+            }
+        }
+    }
+    None
+}
+
 fn orient2(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
     (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
 }
