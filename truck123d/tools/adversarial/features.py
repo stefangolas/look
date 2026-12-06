@@ -175,6 +175,8 @@ def worker(ext, cases_path, out_path, skip):
             except Exception as exc:
                 record = {"id": case["id"], "ok": False, "refusal": f"{type(exc).__name__}: {exc}"[:600]}
             record["seconds"] = round(time.time() - t0, 3)
+            if diag:
+                record["diag"] = [d0, os.path.getsize(diag) if os.path.exists(diag) else d0]
             out.write(json.dumps(record) + "\n")
             out.flush()
 

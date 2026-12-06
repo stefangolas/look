@@ -288,6 +288,35 @@ pub(crate) fn point_in_solid(label: Point, leaf: &LeafSolid) -> (Option<bool>, [
 /// An interior sample of a fragment: its R2 seed when it lies inside the
 /// sub-loop, otherwise the outer sub-loop centroid when that is inside.
 pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point> {
+    // A sample on the fragment's own boundary is no interior sample: the
+    // vertex centroid of an L-shaped cell is its reflex corner, and there
+    // the membership test meets the other leaf's edge and reads the cell as
+    // coincident (a union of two boxes sharing a face dropped the part of
+    // the face outside the other box). Candidates must lie off every loop
+    // edge by more than the exact band. `LOOK_NO_STRICT_SAMPLE=1` = off.
+    let strict = !crate::boolean::diag::on("LOOK_NO_STRICT_SAMPLE");
+    let band = {
+        let scale = geometry.vertices().iter().fold(0.0f64, |m, p| {
+            m.max(p[0].abs()).max(p[1].abs()).max(p[2].abs())
+        });
+        1.0e-9 * (1.0 + scale)
+    };
+    let point_in_fragment = |p: Point, vertices: &[[f64; 3]], loops: &[Vec<usize>]| -> bool {
+        if !point_in_fragment(p, vertices, loops) {
+            return false;
+        }
+        if !strict {
+            return true;
+        }
+        loops.iter().all(|lp| {
+            (0..lp.len()).all(|k| {
+                match (vertices.get(lp[k]), vertices.get(lp[(k + 1) % lp.len()])) {
+                    (Some(&a), Some(&b)) => point_segment_distance(p, a, b) > band,
+                    _ => true,
+                }
+            })
+        })
+    };
     if let Some(seed) = geometry.seed() {
         if point_in_fragment(seed, geometry.vertices(), geometry.loops()) {
             return Some(seed);

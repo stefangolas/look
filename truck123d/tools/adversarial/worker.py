@@ -30,6 +30,8 @@ with open(cases_path, encoding="utf-8") as cases, open(out_path, "a", encoding="
             continue
         out.write(json.dumps({"id": case["id"], "started": True}) + "\n")
         out.flush()
+        diag = os.environ.get("LOOK_DIAG")
+        d0 = os.path.getsize(diag) if diag and os.path.exists(diag) else 0
         t0 = time.time()
         try:
             facts = json.loads(t.bd_realize_facts(json.dumps(case["tree"])))
@@ -37,5 +39,7 @@ with open(cases_path, encoding="utf-8") as cases, open(out_path, "a", encoding="
         except Exception as exc:  # a typed refusal crosses as an exception
             record = {"id": case["id"], "ok": False, "refusal": str(exc)[:600]}
         record["seconds"] = round(time.time() - t0, 3)
+        if diag:
+            record["diag"] = [d0, os.path.getsize(diag) if os.path.exists(diag) else d0]
         out.write(json.dumps(record) + "\n")
         out.flush()

@@ -1289,7 +1289,15 @@ fn rewrite_planar_network(
 
     let mut new_faces: Vec<FacePatchSpec> =
         Vec::with_capacity(affected_faces.len() + specs.len() + extra_corner_faces.len());
-    let tau_vanish = truck_epistemics::Policy::default_construction().tau_in;
+    // A face vanishes only when its width is zero to rounding: the exact
+    // band of the model's coordinates. The input tolerance (0.1 mm) would
+    // drop real sliver faces and change the volume.
+    let tau_vanish = {
+        let scale = pool.iter().fold(0.0f64, |m, p| {
+            m.max(p[0].abs()).max(p[1].abs()).max(p[2].abs())
+        });
+        1.0e-9 * (1.0 + scale)
+    };
     let mut collapsed_loops: Vec<Vec<usize>> = Vec::new();
 
     for &fi in &affected_faces {
@@ -1341,8 +1349,8 @@ fn rewrite_planar_network(
             v_axis,
         } = orig.carrier
         {
-            // A planar face the blends trimmed to below the input tolerance
-            // in width (a fillet as wide as its face) vanishes: its two
+            // A planar face the blends trimmed to zero width, to rounding
+            // (a fillet as wide as its face), vanishes: its two
             // long sides are one line, and the blends on either side meet
             // there. It is dropped and its coincident vertices welded
             // below, graded snapped. `LOOK_NO_VANISHING_FACE=1` = refuse.
@@ -1370,7 +1378,7 @@ fn rewrite_planar_network(
                 if width <= tau_vanish {
                     super::dlog::record("blend", "vanishing_face")
                         .outcome("snapped")
-                        .gap(width, "tau_in", tau_vanish)
+                        .gap(width, "exact", tau_vanish)
                         .text(|| format!("planar face {fi} trimmed to width {width:.3e}"))
                         .emit();
                     super::witness::event("blend", "vanishing_face"); // @witness(blend.vanishing_face)
