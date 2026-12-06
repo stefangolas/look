@@ -4690,7 +4690,7 @@ class _Shape:
         props._volume = self.volume
         return props
 
-    def _boolean(self, other, mode, verb=None):
+    def _boolean(self, other, mode, verb=None, admit=True):
         """Record one BooleanOp row over two kernel-engine solids and dispatch.
 
         The operands' LOCAL geometry is what dispatches; a placed operand's
@@ -4757,7 +4757,7 @@ class _Shape:
                 phase="admission",
             )
         node = _boolean_node(self, other, mode)
-        if _T123D is not None:
+        if _T123D is not None and admit:
             _kernel_facts(
                 node,
                 verb=verb or mode,
@@ -4830,15 +4830,18 @@ class _Shape:
         return result
 
     def cut(self, *tools):
+        # The chain is admitted once, at its last step: that node holds every
+        # tool and the kernel flattens it into one n-ary operation, so an
+        # intermediate admission would only re-measure a growing prefix.
         result = self
-        for tool in tools:
-            result = result._boolean(tool, "subtract", verb="cut")
+        for k, tool in enumerate(tools):
+            result = result._boolean(tool, "subtract", verb="cut", admit=k + 1 == len(tools))
         return result
 
     def intersect(self, *tools):
         result = self
-        for tool in tools:
-            result = result._boolean(tool, "intersect", verb="intersect")
+        for k, tool in enumerate(tools):
+            result = result._boolean(tool, "intersect", verb="intersect", admit=k + 1 == len(tools))
         return result
 
 
