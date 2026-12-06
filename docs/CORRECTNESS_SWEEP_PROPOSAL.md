@@ -1,7 +1,9 @@
 # Correctness sweep proposal: shared authorities for the boolean kernel
 
-Status: proposal, revision 2, 2026-12-04. Revision 2 adopts an external
-review. Its changes are listed in section 10. This document is written for an
+Status: proposal, revision 3, 2026-12-06. Revision 2 adopted an external
+review; revision 3 adds the evidence of the LM2500 turbine fixes (section
+3.6) and an eighth authority, incidence and subdivision (A8). The changes
+are listed in section 10. This document is written for an
 agent or engineer who has not worked in this codebase before. Line numbers
 refer to commit `687fa6b4` on branch `session/cover-domain` and may drift.
 Find code by the quoted names, not by line number alone.
@@ -37,10 +39,11 @@ a later transformation. That makes the problem tractable.
 
 This proposal:
 
-1. **Gives each such question one owner (an authority).** There are seven:
+1. **Gives each such question one owner (an authority).** There are eight:
    crossing transitions, leaf identity, enumeration completeness, face region
-   and orientation, entity identity, error and tolerance semantics, and
-   refusal subjects. Each has a written mathematical contract.
+   and orientation, entity identity, error and tolerance semantics, refusal
+   subjects, and incidence and subdivision. Each has a written mathematical
+   contract.
 2. **Makes authority outputs typed objects passed between stages.** A later
    stage consumes them and never re-derives them. Each stage output carries
    its value, its evidence and its unresolved obligations. Construction is
@@ -243,6 +246,39 @@ Refuted: "filleting all 12 box edges builds a faceted solid". It measures
 exactly (99821.074 for a 100x100x10 box, r = 1), because R0 rewrites that
 case exactly.
 
+### 3.6 The LM2500 turbine (2026-12-05 to 12-06)
+
+Building an LM2500 gas turbine model on the kernel produced a second,
+larger batch of failures. Turbine CAD is full of exact coincidences:
+flanges seated on stepped walls, blades cut from one cylinder, many slots
+starting from one point, parts placed 2 m from the origin. Each fix below
+landed with a fixture that fails without it.
+
+| Commit | Defect | Degeneracy | Revision 2 would have caught it? |
+|---|---|---|---|
+| cc5927a9 | Coplanar imprint clip assumed a convex host | Coplanar overlap, non-convex region | Yes: A4 reader |
+| 3a61018f | Planar own-edge rule dropped a curve that only partly lay on the edge | Curve partly on an edge | Yes: A4 reader |
+| 85c45ffe | Edge root scan missed two close roots where an edge grazes a surface | Near-tangent roots | Yes: A3 (C9's class) |
+| 99acc4b6 | Cylinder flux origin term divided rounding noise by a near-zero step; 3 % low 2 m from the origin | Conditioning at large coordinates | Likely: 6.2 rigid motion, if translations are large |
+| 99acc4b6 | Retrace test keyed anchors by raw `SeedId`; a curve reached from two members of one seed class was kept five times | One point, many names | Maybe: A5, but the anchors were not on its reader list |
+| dcabec13 | Carrier coincidence decided from a sample on a chord, 0.25 mm off the cylinder | Coincident faces on narrow sectors | Maybe: no authority owned carrier coincidence |
+| 99acc4b6 | `intersect_segments` intersected two near-collinear segments as lines and invented a vertex | Near-collinear segments | Maybe: an exact-zero test, which A6 would not flag |
+| ce7a6407, 805ca7ea | Curve closure and border grazing decided by distance | Tangency at a boundary | Unlikely |
+| 99acc4b6 | Points of a curve running along an edge split one face of the edge, not the other | Curve partly on an edge (T-junction) | **No**: no authority owned subdivision |
+| 1a5536f1 | The same T-junction, caught at R6 | T-junction | **No** |
+| open | Four or more surfaces through one point: the triple-point weld groups exactly three, so the point unfolds into several crossings 1e-12 apart | Point concurrency | **No** |
+
+Three lessons:
+- **One question had no owner.** The cluster revision 2 misses (border
+  runs, T-junctions, the four-surface point) is one question: which
+  accepted points lie on each shared curve or edge, in what order. Section
+  5.2 adds A8 for it.
+- **A test finds a bug only if some input reaches it.** The rows held no
+  step-on-step flanges or concurrent caps. Section 6.2 adds a degeneracy
+  grid that generates them.
+- **Large coordinates are a degeneracy of their own.** Three of the failures
+  appeared only away from the origin. Rigid-motion tests must translate far.
+
 ---
 
 ## 4. Diagnosis
@@ -263,6 +299,11 @@ Every confirmed defect is one or more of these patterns.
    identity displacement) are treated as one number. (Unverified items.)
 6. **Comments that overclaim.** "Exact", "asserted at build", "identity, not
    distance" where the code approximates.
+7. **Non-general position resolved locally.** A coincidence (a point on four
+   surfaces, a curve along an edge, two segments on one line) is computed
+   independently by every consumer that meets it. Rounding makes the copies
+   disagree, and the disagreement surfaces later as an unpaired cell.
+   (Section 3.6.)
 
 Stated as one principle: **every transformation of a geometric
 representation must preserve its denotation and every piece of semantic
@@ -433,6 +474,11 @@ evidence first. Make it a gate only after the corpus shows it holds.
 There are 166 `loop_()` reads in 27 files. Most are legitimate uses of
 authored loops; each must be classified.
 
+**Coincident regions.** A face that coincides with another face over part
+of its domain (coplanar overlaps, faces on one carrier) gets the overlap as
+a region, not a whole-face yes or no. Carrier coincidence is decided from
+the carriers, never from a sample of a face's tessellation or chords.
+
 **Orientation.** The face-local material side lives here. Shell-level
 orientation is checked at R6 with one rule: a fragment bounds the result iff
 f(σ⁻) ≠ f(σ⁺), with σ⁻ and σ⁺ the signatures on its two sides. Its outward
@@ -515,6 +561,56 @@ The R6 sub-tolerance repair (an absolute 0.1 mm vertex merge) records a
 `Snapped` grade. Before accepting a result it checks volume, connectivity,
 and that no face collapsed.
 
+#### A8. Incidence and subdivision
+
+**Question.** Which accepted points lie on each shared curve branch or
+authored edge, in what order, and which faces carry that curve?
+
+**Model.** A curve C shared by faces F_1 ... F_m (an intersection branch on
+its two faces, an authored edge on its incident faces, a coincident run on
+the faces it lies on) has one ordered vertex sequence V(C). Each face's copy
+of C is the restriction of V(C) to that face's domain, with orientation and
+parameter mapped. A point on C comes from one of:
+- an edge-face crossing (a seed);
+- a crossing with another curve on a face, which is a point of three or
+  more surfaces;
+- the end of an overlap where a curve runs along an edge.
+
+**Representation.**
+- An incidence point carries the set of surfaces through it, of any size,
+  with a grade. There is no triple type.
+- An overlap interval records where a curve lies on an edge, with its two
+  ends.
+- Subdivision obligations ("V(C) gains v") are closed by a work queue until
+  no face copy of any curve lacks a point of V(C).
+
+**Contract.**
+- Every face copy of C carries exactly V(C), restricted and mapped.
+- A higher-order point is one vertex, not several. Proximity only proposes
+  a cluster, because it is not transitive. A cluster is accepted when a
+  least-squares solve over all its surfaces has a residual within the input
+  tolerance (grade `Snapped`), or certified where an enclosure proves it.
+  Otherwise it stays unmerged, with a residual.
+- Merging vertices preserves the local embedding (postcondition in 6.3).
+
+**Postcondition (restriction consistency).** For every shared curve, all
+face copies carry the same vertex identity sequence. This is checked before
+the face arrangements are classified. Today the same defect surfaces later,
+as an R3 unpaired cell or an R6 non-manifold edge.
+
+**Readers and writers to consolidate.**
+- The frozen edge lists and `incidence::split_own_faces` (already one
+  own-face splitter; it becomes the closure).
+- The border-run phase in `split_own_faces`.
+- `weld_triple_points_with`, generalised from triples to any arity.
+- `insert_arc_t_junctions_with` and its late pass.
+- The edge-chord path in `trace_face_arcs`.
+- The R6 T-junction split in `nassemble`. It becomes a fallback that records
+  each firing; once the closure holds it should not fire.
+
+A8 depends on A5 for canonical representatives, and its coincident runs
+share A4's overlap regions.
+
 ### 5.3 Rule outcomes
 
 Every specialised rule (contact typing, exact chords, planar fast paths,
@@ -556,6 +652,7 @@ struct FaceArrangement {
     region: FaceRegionId,          // A4
     cells: CellComplex,
     incidence: CanonicalIncidence, // A5
+    subdivision: SharedSubdivision, // A8
     transitions: CrossingCochain,  // A1
     coverage: CoverageEvidence,    // A4 postcondition
 }
@@ -655,6 +752,26 @@ All of them must give d_V = 0. This exercises normalization, leaf identity,
 trace completeness, coplanarity, classification and assembly at once. It is
 expected to be the strongest single bug-finder.
 
+**Rigid motions translate far.** The rigid motions above include
+translations of 10^3 to 10^4 mm and rotations by irrational angles, not only
+small moves: three turbine failures (3.6) appeared only away from the origin.
+
+**Degeneracy grid.** Captured rows contain few deliberate coincidences, and
+a test only finds a bug some input reaches. A generator builds small
+known-answer trees that each break general position in one way:
+
+| Family | Cases |
+|---|---|
+| Point concurrency | k = 3, 4, 5, 6, 12 surfaces through one point (planes; cylinders sharing a start point) |
+| Curve on edge | A curve running along part of an edge; steps aligned with steps |
+| Coincident faces | Coplanar overlaps, convex and not; faces on one carrier, including narrow sectors |
+| Near-collinear | Segments and edges on one line to rounding |
+| Tangency | Grazing edges, tangent cylinders, near-tangent roots |
+| Near but distinct | Nearly concurrent but distinct points; chains of close roots. These check that merging does not chain |
+
+Each case runs at the origin and under the transforms above, and is judged
+by the independent oracle (6.1). A failing case becomes a fixture.
+
 **Pass rule.** A failure is a bug unless it is a typed refusal that also
 occurs on the untransformed input. "Constructs but wrong" is always a bug.
 
@@ -675,6 +792,13 @@ production:
 - A4 face tiling at R3.
 - A5 identity class diameter, and no duplicate id on one edge list.
 - A6 every comparison names its tolerance kind (compile-time once migrated).
+- A8 restriction consistency: every face copy of a shared curve carries the
+  same vertex sequence.
+- Local embedding after a merge: when vertices, arcs or crossings are merged
+  (A5 welds, A8 clusters, R6 repairs), the incident curves around the merged
+  vertex keep their cyclic order and their material sides, and no edge or
+  cell collapses. Where curves are tangent at the vertex, order them by
+  stepping along each curve, not by first-order tangents.
 
 ### 6.4 Failure inventory and budget
 
@@ -685,10 +809,22 @@ The suites carry pre-existing failures:
 
 Phase 0 records each failure with a cause class and an owning authority. The
 budget then only shrinks: no phase may add a failure, and each phase reports
-which inventoried failures it closed. The two known wrong-result cases
-(`cone_bolt_union_ie`, `m022_cone_cylinder_minus_touching_bolt`) are
-diagnosed in Phase 0. They are wrong answers, not refusals, so they outrank
-refusal work.
+which inventoried failures it closed.
+
+The two known wrong-result cases (`cone_bolt_union_ie`,
+`m022_cone_cylinder_minus_touching_bolt`) were diagnosed on 2026-12-06. They
+are relations between volumes, and `known.py` judges them on
+`faceted_volume`, the only volume the `sweep_row` record carries. Sub-trees
+are tessellated differently, so the gap is mesh error. On exact volume
+(`bd_realize_facts`) both relations hold to about 1e-13. The fix belongs to
+the harness: records carry exact volume, and relation cases are judged on
+it. Until then they are not counted as kernel wrong results.
+
+Phase 0 also inventories the repairs: every weld, snap, heal, T-junction
+split, reconcile and post-pass. Each is mapped to the defect it repairs, the
+stage where that defect originates, and the authority whose postcondition
+would make it unnecessary. No repair is removed until that postcondition
+holds on the corpus; until then it records every firing.
 
 ---
 
@@ -702,19 +838,23 @@ assumes many need real redesign.
 
 | Phase | Content | Production | Tests / tools | Sessions |
 |---|---|---|---|---|
-| 0. Instruments | Repair the known-answer harness. Independent CSG membership oracle and d_V sampler. Equivalence-test generator and runner over captured trees. Failure inventory. Witnesses at the audited silent-drop sites. Diagnose the 2 wrong cases. | 150-300 (witnesses) | 1,500-2,200 (Python harness, oracle, generator) | 2-3 |
+| 0. Instruments | Repair the known-answer harness (exact volume in records). Independent CSG membership oracle and d_V sampler. Equivalence-test generator and runner over captured trees. Degeneracy grid with far translations. Failure and repair inventories. Witnesses at the audited silent-drop sites. A8's restriction-consistency check in diagnostic mode. | 250-450 (witnesses, check) | 1,900-2,800 (Python harness, oracle, generators) | 2-4 |
 | 1. A1 crossing transitions | One `LeafSet` field replacing `partner` + `also` (about 490 references, 32 files). `crossing()` used by propagation, votes and census. Crossing-versus-contact merge rule. Cycle-consistency check and second-sample cross-check. Introduce the `CrossingCochain` part of the R3→R4 type. | 1,200-1,800 | 500-700 | 2-3 |
+| 1b. A8 incidence and subdivision | Incidence points of any arity with a graded solve. Overlap intervals. Subdivision closure over the edge lists and trace arcs. Generalise `weld_triple_points` and fold the arc T-junction passes into the closure. R6 T-junction split records each firing. Restriction consistency as recorded evidence. | 800-1,500 | 400-600 | 2-3 |
 | 2. A2 leaf identity | `CanonicalLeafKey` for every leaf kind (4 witness construction sites, about 10 recipe kinds, rewrites with parameters). `LeafEquivalence`. Key comparison on fingerprint hits. Placement scale in the mirror rewrite. Cache-key update. | 500-800 | 250-400 | 1-2 |
 | 3. A3 enumeration + rule outcomes | `CurveGrid` overflow list. Cubic remaining-root check. Interior-loop seeding residual. `RuleOutcome` with `Partial` residuals. Classify about 125 `return None` exits in the special-rule files. | 1,200-2,000 | 400-700 | 2-4 |
 | 4. A4 face region and orientation | `FaceRegion` with holes, nesting, curved trims, seams, poles, real uv domain, `RegionLocation`. Edge material side from orientation. Migrate the classified share of 166 `loop_()` reads (27 files). R3 tiling evidence. Introduce the region part of the R3→R4 type. | 2,000-3,200 | 600-900 | 3-5 |
 | 5. A5 entity identity + A6 error semantics | Route edge-list merges, renames and welds through the identity table; class-diameter postcondition. Tolerance newtypes and conversions; classify and migrate tolerance decision sites (estimated 200-400). | 2,000-3,500 | 500-800 | 3-5 |
 | 6. Stage interfaces | `StageOutput<T>` for R0-R6. Remove old fields and private derivations. Bind evidence to entity revisions. | 1,500-2,500 (net may be negative after removals) | 300-500 | 2-4 |
 | 7. A7 refusal subjects + R6 | `Proposition` subjects in an evidence-layer crate. Re-label R6 refusals with stage attribution. Graded, checked sub-tolerance repair. Update the loop tooling that counts refusals. | 500-900 | 200-350 | 1-2 |
-| **Total** | | **9,000-15,000** | **4,200-6,500** | **16-28** |
+| **Total** | | **9,900-16,650** | **5,000-7,700** | **18-32** |
 
 **Ordering rationale.**
 - Phase 0 comes first because every later phase is judged by its tools.
 - Phase 1 closes the most confirmed defects, and its cycle check finds more.
+- Phase 1b follows because the turbine showed its defects in production, and
+  its check localises failures the other phases will meet. It uses A5's
+  canonical representatives where they exist and extends them where it must.
 - Phase 2 is small and fixes a reproduced wrong-result bug.
 - Phase 3 is cheap for C2 and C9; the outcome type is the larger part.
 - Phases 4 and 5 are the largest migrations and benefit from the harness
@@ -826,6 +966,32 @@ Not adopted, or adopted in reduced form:
 - Stage-level proof obligations that block construction. They are carried,
   per the build-first directive.
 
+### Changes in revision 3
+
+From the LM2500 turbine fixes (3.6):
+- **A8 incidence and subdivision:** new. It owns shared-curve subdivision,
+  points of any arity and curve-on-edge overlaps. It absorbs the triple-point
+  weld, the border-run splits and the arc T-junction passes, and demotes the
+  R6 T-junction repair to a recorded fallback.
+- **A4:** coincident faces get the overlap region, not a whole-face answer;
+  carrier coincidence is decided from carriers, never from chords.
+- **Diagnosis:** pattern 7, non-general position resolved locally.
+- **Postconditions:** A8 restriction consistency, and local embedding after
+  any merge.
+- **Verification:** a degeneracy grid, and far translations in the
+  rigid-motion tests.
+- **Phase 0:** a repair inventory and exact volume in the harness. The two
+  wrong-result cases are diagnosed as harness measurements.
+
+Considered and not adopted:
+- A separate contact authority. Curve-on-edge contact belongs to A8 and
+  region coincidence to A4.
+- A formal theorem registry for textbook results (quotients, common
+  refinement, monotone closure, the boundary of a boundary). They are cited
+  where used. Results a kernel decision depends on are stated with their
+  assumptions: non-transitivity of proximity, identity of one isolated root,
+  and preservation of the local embedding under a merge.
+
 ---
 
 ## 11. Risks and open questions
@@ -842,6 +1008,9 @@ Not adopted, or adopted in reduced form:
   only after asking.
 - **Unverified items.** One of ten checked reports was wrong. Check before
   building on any item.
+- **A8 merge band.** A cluster band that is too loose merges distinct close
+  points (a thin feature's two triple points). The "near but distinct" grid
+  family must pass before clusters merge in production.
 - **Owner decisions needed:**
   - Does A2's key change invalidate on-disk caches?
   - How should the loop tooling count A7's re-labelled refusals?
