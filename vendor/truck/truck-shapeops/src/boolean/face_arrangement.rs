@@ -2721,10 +2721,9 @@ struct HalfDart {
 /// inside and every ring edge was used from one side only (ladder/16: the hoop
 /// stay's footprint is a closed ring inside skin face 2885; 55 one-sided
 /// edges). A non-positive cycle with no vertex on the domain boundary is such
-/// a hole. Each cycle's face lies to the left of its darts, so a point just
-/// left of one hole edge is inside the containing face; the hole is attached
-/// to the smallest bounded face whose outer cycle contains that point. A
-/// face seed that falls inside one of its holes moves to that probe point.
+/// a hole. It is attached to the smallest bounded face whose outer cycle
+/// contains one of its vertices. A face seed that falls inside one of its
+/// holes moves to a point just left of a hole edge, inside the face.
 fn attach_holes(
     faces: &mut [DcelFace],
     vertices: &[Point2],
@@ -2753,24 +2752,24 @@ fn attach_holes(
         if touches_domain {
             continue;
         }
-        let (Some(&a), Some(&b)) = (face.cycle.first(), face.cycle.get(1)) else {
+        let Some(&a) = face.cycle.first() else {
             continue;
         };
-        let (Some(pa), Some(pb)) = (vertices.get(a), vertices.get(b)) else {
+        let Some(&corner) = vertices.get(a) else {
             continue;
         };
-        // H-3: dimensionless offset, a millionth of the edge length.
-        let probe = [
-            0.5 * (pa[0] + pb[0]) - (pb[1] - pa[1]) * 1.0e-6,
-            0.5 * (pa[1] + pb[1]) + (pb[0] - pa[0]) * 1.0e-6,
-        ];
+        // The hole shares no vertex with any other cycle, so each of its
+        // vertices lies strictly inside the face that contains it, however
+        // close the hole comes to that face's boundary. The containing face
+        // is the smallest bounded face around a hole vertex, other than the
+        // hole's own inside.
         let mut best: Option<(usize, f64)> = None;
         for (index, candidate) in faces.iter().enumerate() {
-            if !candidate.bounded {
+            if !candidate.bounded || candidate.cycle.contains(&a) {
                 continue;
             }
             let polygon = cycle_points(&candidate.cycle, vertices);
-            if !point_in_polygon(probe, &polygon) {
+            if !point_in_polygon(corner, &polygon) {
                 continue;
             }
             let area = polygon_area(&polygon);
@@ -2778,10 +2777,30 @@ fn attach_holes(
                 best = Some((index, area));
             }
         }
-        match best {
-            Some((index, _)) => attach.push((index, face.cycle.clone(), probe)),
-            None => crate::boolean::witness::event("dcel", "hole_orphan"), // @witness(dcel.hole_orphan)
-        }
+        let Some((index, _)) = best else {
+            crate::boolean::witness::event("dcel", "hole_orphan"); // @witness(dcel.hole_orphan)
+            continue;
+        };
+        // A point just left of a hole edge, inside the containing face: the
+        // face's seed when its own seed falls inside the hole.
+        let outer = cycle_points(&faces[index].cycle, vertices);
+        let hole = cycle_points(&face.cycle, vertices);
+        let count = hole.len();
+        let probe_at = |k: usize, offset: f64| {
+            let (pa, pb) = (hole[k], hole[(k + 1) % count]);
+            [
+                0.5 * (pa[0] + pb[0]) - (pb[1] - pa[1]) * offset,
+                0.5 * (pa[1] + pb[1]) + (pb[0] - pa[0]) * offset,
+            ]
+        };
+        // H-3: dimensionless offsets, fractions of the edge length.
+        let probe = [1.0e-6, 1.0e-9, 1.0e-12]
+            .iter()
+            .flat_map(|&offset| (0..count).map(move |k| (k, offset)))
+            .map(|(k, offset)| probe_at(k, offset))
+            .find(|p| point_in_polygon(*p, &outer) && !point_in_polygon(*p, &hole))
+            .unwrap_or(corner);
+        attach.push((index, face.cycle.clone(), probe));
     }
     for (index, hole, probe) in attach {
         let Some(face) = faces.get_mut(index) else {
@@ -4841,6 +4860,48 @@ mod tests {
                 cert.dcel.vertices.iter().any(|v| close_points(*v, split)),
                 "split {split:?} missing from DCEL vertices {:?}",
                 cert.dcel.vertices
+            );
+        }
+    }
+
+    #[test]
+    fn a_hole_any_distance_from_the_border_belongs_to_its_face() {
+        let domain = [[0.0, 0.0], [1.0, 1.0]];
+        for gap in [1.0e-1, 1.0e-6, 1.0e-9] {
+            let hole = ArcDraft {
+                run: 0,
+                preimages: Vec::new(),
+                vertices: vec![[0.3, gap], [0.7, gap], [0.7, 0.6], [0.3, 0.6], [0.3, gap]],
+                tube_radius: POINT_TOL,
+            };
+            let cert = assemble_float_for_cover(
+                domain,
+                &[],
+                vec![hole],
+                vec![vec![1, 2, 3, 4, 1]],
+                vec![Some(1)],
+                &[],
+            )
+            .expect("a hole near the border assembles");
+            // Every point of the domain is in exactly one bounded face: the
+            // face around the hole has it removed.
+            let covered: f64 = cert
+                .dcel
+                .faces
+                .iter()
+                .filter(|f| f.bounded)
+                .map(|f| {
+                    let hole_area: f64 = f
+                        .holes
+                        .iter()
+                        .map(|h| polygon_area(&cycle_points(h, &cert.dcel.vertices)).abs())
+                        .sum();
+                    polygon_area(&cycle_points(&f.cycle, &cert.dcel.vertices)) - hole_area
+                })
+                .sum();
+            assert!(
+                (covered - 1.0).abs() < 1.0e-12,
+                "gap {gap:e}: bounded faces cover {covered}, not the unit domain"
             );
         }
     }
