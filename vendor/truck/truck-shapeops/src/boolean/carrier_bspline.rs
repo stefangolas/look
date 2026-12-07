@@ -469,8 +469,9 @@ impl RationalPatch {
         Some((numerator, denominator))
     }
 
-    /// A certified world enclosure of the patch over the parameter box
-    /// `[u0, u1] x [v0, v1]`.
+    /// A certified outward-rounded world enclosure of the patch over the
+    /// parameter box `[u0, u1] x [v0, v1]`, verifying strictly positive
+    /// rational weights across the restricted sub-net.
     pub fn enclose(&self, u0: f64, u1: f64, v0: f64, v1: f64) -> Result<[[f64; 3]; 2], Cause> {
         if !u0.is_finite()
             || !u1.is_finite()
@@ -485,11 +486,17 @@ impl RationalPatch {
                 "the enclosure domain is not a finite ordered box",
             ));
         }
-        let net = self.restrict([u0, u1], [v0, v1]);
+        let Some(net) = self.interval_euclidean_points([u0, u1], [v0, v1]) else {
+            return Err(uncertifiable(
+                RefusalKind::ChartExhausted,
+                Backing::Inconclusive,
+                "the outward-rounded Bernstein enclosure could not certify positive weights",
+            ));
+        };
         if net.is_empty() {
             return Err(uncertifiable(
                 RefusalKind::ChartExhausted,
-                Backing::Disproven,
+                Backing::Inconclusive,
                 "the restricted Bernstein net is empty",
             ));
         }
@@ -497,13 +504,9 @@ impl RationalPatch {
         let mut high = [f64::NEG_INFINITY; 3];
         for point in &net {
             for axis in 0..3 {
-                low[axis] = low[axis].min(point[axis]);
-                high[axis] = high[axis].max(point[axis]);
+                low[axis] = low[axis].min(point[axis][0]);
+                high[axis] = high[axis].max(point[axis][1]);
             }
-        }
-        for axis in 0..3 {
-            low[axis] = low[axis].next_down();
-            high[axis] = high[axis].next_up();
         }
         Ok([low, high])
     }
@@ -724,6 +727,7 @@ impl RationalPatch {
     /// Restricts the patch to a parameter box, returning the Euclidean control
     /// net of the sub-patch. The rational surface over the box lies in this
     /// net's convex hull (the denominator is certified positive).
+    #[allow(dead_code)]
     fn restrict(&self, u: [f64; 2], v: [f64; 2]) -> Vec<[f64; 3]> {
         let degree_u = self.degree_u;
         let degree_v = self.degree_v;

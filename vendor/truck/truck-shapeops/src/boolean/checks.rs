@@ -26,8 +26,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use truck_topology::{Edge, Face, Shell, Vertex, Wire};
-
 use super::boolfn::{BoolFn, Signature};
 use super::nary::{
     Contacts, FragmentGeometry, IntersectionCover, LeafBoundary, LeafSolid, PairOutcome, Realized,
@@ -380,21 +378,43 @@ pub fn check_signatures(
             }
         }
     }
-    for (left, right) in signature_adjacency(fragments) {
-        let (Some(a), Some(b)) = (signatures.get(left), signatures.get(right)) else {
+    let (adjacency, _, _, _) = super::nclassify::fragment_graph(fragments);
+    for (left, neighbors) in adjacency.iter().enumerate() {
+        let Some(a) = signatures.get(left) else {
             continue;
         };
-        let width = a
-            .minus()
-            .width()
-            .max(a.plus().width())
-            .max(b.minus().width())
-            .max(b.plus().width());
-        for bit in 0..width {
-            let minus_equal = a.minus().bit(bit) == b.minus().bit(bit);
-            let plus_equal = a.plus().bit(bit) == b.plus().bit(bit);
-            if !minus_equal || !plus_equal {
-                return Err(SignatureError::CycleParityMismatch { left, right, bit });
+        let Some(owner) = fragments
+            .get(left)
+            .and_then(|f| f.geometry())
+            .map(|g| g.provenance().leaf())
+        else {
+            continue;
+        };
+        for &(right, kind, _cell, partner) in neighbors {
+            if right <= left {
+                continue;
+            }
+            let Some(b) = signatures.get(right) else {
+                continue;
+            };
+            let width = a
+                .minus()
+                .width()
+                .max(a.plus().width())
+                .max(b.minus().width())
+                .max(b.plus().width());
+            let flipped_bit = if kind == super::nclassify::EdgeKind::Trace {
+                partner.or_else(|| (width == 2).then_some(1 - owner))
+            } else {
+                None
+            };
+            for bit in 0..width {
+                let expect_flip = flipped_bit == Some(bit);
+                let minus_ok = (a.minus().bit(bit) ^ b.minus().bit(bit)) == expect_flip;
+                let plus_ok = (a.plus().bit(bit) ^ b.plus().bit(bit)) == expect_flip;
+                if !minus_ok || !plus_ok {
+                    return Err(SignatureError::CycleParityMismatch { left, right, bit });
+                }
             }
         }
     }
@@ -403,6 +423,7 @@ pub fn check_signatures(
 
 /// The fragment adjacency implied by the geometry's 1-cell records (the same
 /// undirected identity R3/the split checker uses).
+#[allow(dead_code)]
 fn signature_adjacency(fragments: &Fragments) -> Vec<(usize, usize)> {
     let mut uses: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
     for (index, fragment) in fragments.fragments().iter().enumerate() {
@@ -423,6 +444,7 @@ fn signature_adjacency(fragments: &Fragments) -> Vec<(usize, usize)> {
 }
 
 /// Accumulate one fragment's directed 1-cell uses under the owning leaf.
+#[allow(dead_code)]
 fn collect_edge_uses(
     geometry: &FragmentGeometry,
     fragment: usize,
@@ -565,46 +587,9 @@ fn check_provenance(realized: &Realized, boundary: &LeafBoundary) -> Result<(), 
     Ok(())
 }
 
-/// Whether the assembled complex clears the landed chi/homology gate.
+/// Whether the assembled complex clears the landed per-component chi/homology gate.
 fn realized_homology_passes(boundary: &LeafBoundary) -> bool {
-    let vertices: Vec<Vertex<[f64; 3]>> = boundary
-        .vertices()
-        .iter()
-        .copied()
-        .map(Vertex::new)
-        .collect();
-    let mut edges: BTreeMap<(usize, usize), Edge<[f64; 3], ()>> = BTreeMap::new();
-    let mut shell: Shell<[f64; 3], (), ()> = Shell::new();
-    for record in boundary.faces() {
-        let mut wires: Vec<Wire<[f64; 3], ()>> = Vec::with_capacity(1 + record.holes().len());
-        for loop_ in record.all_loops() {
-            let count = loop_.len();
-            let mut wire_edges: Vec<Edge<[f64; 3], ()>> = Vec::with_capacity(count);
-            let mut step = 0usize;
-            while step < count {
-                let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count))
-                else {
-                    return false;
-                };
-                let key = if from <= to { (from, to) } else { (to, from) };
-                let (Some(low), Some(high)) = (vertices.get(key.0), vertices.get(key.1)) else {
-                    return false;
-                };
-                let base = edges
-                    .entry(key)
-                    .or_insert_with(|| Edge::new_unchecked(low, high, ()));
-                let mut edge = base.clone();
-                if from > to {
-                    edge.invert();
-                }
-                wire_edges.push(edge);
-                step += 1;
-            }
-            wires.push(Wire::from(wire_edges));
-        }
-        shell.push(Face::new_unchecked(wires, ()));
-    }
-    crate::gates::homology::chi_homology_gate(&shell).is_ok()
+    super::nassemble::homology_passes(boundary)
 }
 
 /// A violation of the R2 contact postcondition (S0-S5): every broadphase-

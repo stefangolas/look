@@ -4452,6 +4452,24 @@ fn trace_operands_inner(
         report,
         ..TraceOutcome::default()
     };
+    // Condemn any crossed face whose surface failed to build so upgrade_contacts
+    // cannot silently restore an uncut RegularLeaf.
+    for &key in &crossed_set {
+        let missing = data.get(&key).is_none_or(|d| d.surface.is_none());
+        if missing {
+            crate::boolean::witness::event("trace", "crossed_face_surface_missing"); // @witness(trace.crossed_face_surface_missing)
+            outcome.bad_faces.insert(key);
+            outcome
+                .per_face_residuals
+                .entry(key)
+                .or_default()
+                .push(TraceResidual {
+                    kind: TraceResidualKind::Degenerate,
+                    distance: None,
+                    detail: format!("crossed face {}:{} surface could not be built", key.0, key.1),
+                });
+        }
+    }
     for &(left, right) in &pair_set {
         let (Some(a), Some(b)) = (data.get(&left), data.get(&right)) else {
             continue;

@@ -5326,7 +5326,7 @@ fn compute_revision_hash(step: u64, faces: &[ResultFace], edges: &[ResultEdge]) 
 
 pub(crate) fn table_refusal(detail: &str) -> Cause {
     Cause::Local {
-        backing: Backing::Disproven,
+        backing: Backing::Inconclusive,
         kind: RefusalKind::AssemblyNonManifold,
         leaves: Vec::new(),
         evidence: Evidence {

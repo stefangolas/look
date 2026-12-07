@@ -208,15 +208,30 @@ impl FragmentSignature {
 
 /// The side signatures R4's `nary_classify` produces, one per fragment,
 /// index-aligned with [`Fragments`].
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Signatures {
     signatures: Vec<FragmentSignature>,
+    grade: super::nary::ConstructionGrade,
 }
 
 impl Signatures {
     /// Wrap a signature list, preserving index order.
     pub fn new(signatures: Vec<FragmentSignature>) -> Self {
-        Self { signatures }
+        Self {
+            signatures,
+            grade: super::nary::ConstructionGrade::CERTIFIED,
+        }
+    }
+
+    /// Attach the worst classification grade produced by R4.
+    pub fn with_grade(mut self, grade: super::nary::ConstructionGrade) -> Self {
+        self.grade = grade;
+        self
+    }
+
+    /// Worst epistemic grade encountered while producing these signatures.
+    pub fn construction_grade(&self) -> &super::nary::ConstructionGrade {
+        &self.grade
     }
 
     /// The number of signature pairs.

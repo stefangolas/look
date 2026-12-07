@@ -1374,11 +1374,26 @@ fn line_near_polygon(
     let mut spans = Vec::new();
     for (index, &a) in polygon.iter().enumerate() {
         let b = polygon[(index + 1) % polygon.len()];
-        let near: Vec<f64> = [a, b]
+        let mut near: Vec<f64> = [a, b]
             .into_iter()
             .filter(|&p| off(p) <= band)
             .map(along)
             .collect();
+        // Also check the closest point on the interior of segment a -> b to
+        // the intersection line so edges crossing within `band` between their
+        // endpoints are never missed.
+        let e = sub(b, a);
+        let e_perp = sub(e, scale(direction, dot(e, direction)));
+        let e_perp2 = dot(e_perp, e_perp);
+        if e_perp2 > 1.0e-30 {
+            let wa = sub(a, point);
+            let wa_perp = sub(wa, scale(direction, dot(wa, direction)));
+            let s = (-dot(wa_perp, e_perp) / e_perp2).clamp(0.0, 1.0);
+            let q = [a[0] + s * e[0], a[1] + s * e[1], a[2] + s * e[2]];
+            if off(q) <= band {
+                near.push(along(q));
+            }
+        }
         if let (Some(lo), Some(hi)) = (
             near.iter().copied().reduce(f64::min),
             near.iter().copied().reduce(f64::max),
@@ -1440,12 +1455,12 @@ fn planar_faces_miss(
     );
     let band = crate::boolean::incidence::exact_at(&[a.as_slice(), b.as_slice()].concat());
     let spans = |polygon: &[[f64; 3]], normal: [f64; 3]| {
-        let crossed = line_in_polygon(polygon, normal, point, direction);
-        if crossed.is_empty() {
-            line_near_polygon(polygon, point, direction, band)
-        } else {
-            crossed
-        }
+        let mut out = line_in_polygon(polygon, normal, point, direction);
+        // Always union near-edge grazing spans so non-convex (e.g. L-shaped)
+        // faces that cross the line in one span and run collinearly along
+        // another never drop the collinear span.
+        out.extend(line_near_polygon(polygon, point, direction, band));
+        out
     };
     let left_spans = spans(&a, na);
     let right_spans = spans(&b, nb);

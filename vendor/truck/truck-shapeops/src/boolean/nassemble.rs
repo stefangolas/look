@@ -672,6 +672,13 @@ fn nary_assemble_inner(
             })
             .collect()
     };
+    let mut construction_grade = super::nary::ConstructionGrade::CERTIFIED;
+    for (frag_idx, _) in selected.kept() {
+        if let Some(frag) = fragments.get(frag_idx) {
+            construction_grade.join(frag.grade(), 0.0);
+        }
+    }
+    let mut repair_max_eta = 0.0_f64;
     let boundary = match LeafBoundary::from_face_inputs(vertices.clone(), make_face_inputs(&faces))
         .or_else(|| {
             let rings: Vec<Vec<&[usize]>> = faces
@@ -747,6 +754,7 @@ fn nary_assemble_inner(
                         .point(*point)
                         .text(|| format!("assembly vertex {vertex} -> {target}"))
                         .emit();
+                    repair_max_eta = repair_max_eta.max(gap);
                     remap.insert(vertex, target);
                 }
             }
@@ -796,7 +804,8 @@ fn nary_assemble_inner(
                     let t = (r[0] * d[0] + r[1] * d[1] + r[2] * d[2]) / length2;
                     let off = [r[0] - t * d[0], r[1] - t * d[1], r[2] - t * d[2]];
                     let gap = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt();
-                    let near = gap <= tau_in || gap <= CURVED_TJ_SAG * length;
+                    let curved_cap = (CURVED_TJ_SAG * length).min(10.0 * tau_in);
+                    let near = gap <= tau_in || gap <= curved_cap;
                     (t > margin && t < 1.0 - margin && near).then_some((t, gap))
                 };
                 // Depth-first along once-used edges, t strictly increasing.
@@ -844,6 +853,7 @@ fn nary_assemble_inner(
                         .point(point)
                         .text(|| format!("assembly edge {a}-{b} split at {chain:?}"))
                         .emit();
+                    repair_max_eta = repair_max_eta.max(gap);
                     splits.insert((a, b), chain);
                 }
             }
@@ -854,6 +864,12 @@ fn nary_assemble_inner(
             }
             super::witness::event_by("r6", "subtolerance_vertex_merged", remap.len() as u64); // @witness(r6.subtolerance_vertex_merged)
             super::witness::event_by("r6", "t_junction_split", splits.len() as u64); // @witness(r6.t_junction_split)
+            construction_grade.join(
+                &P2Grade::Snapped {
+                    eta: repair_max_eta,
+                },
+                repair_max_eta,
+            );
             let clean_remapped = |lp: &[usize]| -> Vec<usize> {
                 let count = lp.len();
                 let mut split_loop: Vec<usize> = Vec::with_capacity(count + 2);
@@ -878,6 +894,29 @@ fn nary_assemble_inner(
                 }
                 while cleaned.len() > 1 && cleaned.first() == cleaned.last() {
                     cleaned.pop();
+                }
+                // Remove cyclic `a -> b -> a` zero-width spikes formed when
+                // subtolerance vertex merges collapse a thin ear.
+                let mut changed = true;
+                while changed && cleaned.len() >= 3 {
+                    changed = false;
+                    let n = cleaned.len();
+                    for i in 0..n {
+                        let prev = cleaned[(i + n - 1) % n];
+                        let next = cleaned[(i + 1) % n];
+                        if prev == next {
+                            let mut reduced = Vec::with_capacity(n - 2);
+                            let drop_next = (i + 1) % n;
+                            for (idx, &v) in cleaned.iter().enumerate() {
+                                if idx != i && idx != drop_next {
+                                    reduced.push(v);
+                                }
+                            }
+                            cleaned = reduced;
+                            changed = true;
+                            break;
+                        }
+                    }
                 }
                 cleaned
             };
@@ -947,7 +986,9 @@ fn nary_assemble_inner(
     super::witness::stage_time("R6.witness_hash", witness_started, "");
     let hints =
         super::result_table::ResultTable::capture_source_hints(leaves, &boundary, &provenance);
-    Ok(Realized::from_assembly(witness, boundary, provenance).with_lazy_result_table(hints))
+    Ok(Realized::from_assembly(witness, boundary, provenance)
+        .with_lazy_result_table(hints)
+        .with_construction_grade(&construction_grade))
 }
 
 /// Upgrades an assembled [`Realized`] solid into a leaf-grade [`LeafSolid`]

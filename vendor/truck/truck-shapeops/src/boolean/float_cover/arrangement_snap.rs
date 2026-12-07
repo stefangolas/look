@@ -1091,7 +1091,10 @@ fn remap_float_cell_resolved(
                 return None;
             }
             conformity.rebuild_rejected += 1;
-            Some(cell.clone())
+            // Do not return the raw cell with provisional per-DCEL ids;
+            // dropping it forces the cell-missing residual / R3 conservation
+            // audit to catch the rejected rebuild honestly.
+            None
         }
     }
 }

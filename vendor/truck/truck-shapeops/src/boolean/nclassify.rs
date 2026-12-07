@@ -1157,13 +1157,18 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
         ));
     }
 
+    let seeds_float = seeds.iter().filter(|seed| !seed.3).count();
+    let mut grade = super::nary::ConstructionGrade::CERTIFIED;
+    if seeds_float > 0 {
+        grade.join(&truck_epistemics::P2Grade::FloatDecided, 0.0);
+    }
     eprintln!(
         "G-3A R4: leaves={leaf_count} components={} seeds_certified={} seeds_float={} authored_edges={authored_edges} trace_edges={trace_edges} unpaired_cells={unpaired_cells} conflicts=0 cross_checks={cross_checks}",
         components.len(),
         seeds.iter().filter(|seed| seed.3).count(),
-        seeds.iter().filter(|seed| !seed.3).count()
+        seeds_float
     );
-    Ok(Signatures::new(sides))
+    Ok(Signatures::new(sides).with_grade(grade))
 }
 
 /// The authored 1-cells (keyed `(owner, low id, high id)`, as the fragment

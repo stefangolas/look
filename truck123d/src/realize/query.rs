@@ -549,17 +549,22 @@ pub(crate) fn write_render_glb(
 
 /// Evaluates adaptive curved-surface tessellation and computes an end-to-end
 /// The grade of an accuracy report: `exact_planar` only when every face is
-/// planar and nothing was fitted or approximated; `unbounded` when some
-/// curved face was emitted flat, so no measured deviation covers it.
+/// planar and nothing was fitted, snapped, or float-decided; `unbounded` when
+/// some curved face was emitted flat, so no measured deviation covers it.
 fn accuracy_grade(
     curved_faces: usize,
     unrefined_curved_faces: usize,
     max_fit_error: f64,
     max_construction_error: f64,
+    all_certified: bool,
 ) -> String {
     if unrefined_curved_faces > 0 || !max_fit_error.is_finite() {
         "unbounded".to_string()
-    } else if curved_faces == 0 && max_fit_error == 0.0 && max_construction_error == 0.0 {
+    } else if curved_faces == 0
+        && max_fit_error == 0.0
+        && max_construction_error == 0.0
+        && all_certified
+    {
         "exact_planar".to_string()
     } else {
         "sampled_bound".to_string()
@@ -578,7 +583,17 @@ pub fn solid_set_accuracy(
         render_members(t, &mut rows);
     }
     let max_fit_error = tree.map(tree_max_fit_error).unwrap_or(0.0);
-    let max_construction_error = 0.0_f64;
+    let max_construction_error = set
+        .members()
+        .iter()
+        .map(|m| m.realized().construction_grade().max_eta())
+        .fold(0.0_f64, f64::max);
+    let all_certified = set.members().iter().all(|m| {
+        matches!(
+            m.realized().construction_grade().worst(),
+            truck_epistemics::P2Grade::Certified
+        )
+    });
     let effective_tess_tol = match requested_budget {
         Some(budget) => (budget - max_fit_error - max_construction_error)
             .min(tess_tol)
@@ -612,6 +627,7 @@ pub fn solid_set_accuracy(
         unrefined_curved_faces,
         max_fit_error,
         max_construction_error,
+        all_certified,
     );
     Ok(AccuracyReport {
         requested_budget,
@@ -643,7 +659,17 @@ pub(crate) fn write_render_glb_with_report(
     } else {
         0.0
     };
-    let max_construction_error = 0.0_f64;
+    let max_construction_error = set
+        .members()
+        .iter()
+        .map(|m| m.realized().construction_grade().max_eta())
+        .fold(0.0_f64, f64::max);
+    let all_certified = set.members().iter().all(|m| {
+        matches!(
+            m.realized().construction_grade().worst(),
+            truck_epistemics::P2Grade::Certified
+        )
+    });
     let tess_tol = match (source.map(|(_, d)| d), requested_budget) {
         (Some(d), Some(budget)) => Some(
             (budget - max_fit_error - max_construction_error)
@@ -759,6 +785,7 @@ pub(crate) fn write_render_glb_with_report(
         unrefined_curved_faces,
         max_fit_error,
         max_construction_error,
+        all_certified,
     );
     let report = AccuracyReport {
         requested_budget,

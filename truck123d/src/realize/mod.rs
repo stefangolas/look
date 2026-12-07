@@ -1061,6 +1061,7 @@ pub(crate) fn realize_as_leaf_solid(
         })?;
         let realized = stage(Stage::R6, node, || {
             truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)
+                .map(|r| r.with_construction_grade(signatures.construction_grade()))
         })?;
         Ok(truck_shapeops::boolean::nassemble::realized_to_leaf_solid(
             &realized,
@@ -1129,7 +1130,7 @@ pub(crate) fn eval_blend_rewrite(
         .realized()
         .result_table()
         .ok_or_else(|| Cause::Local {
-            backing: Backing::Disproven,
+            backing: Backing::Inconclusive,
             kind: RefusalKind::AssemblyNonManifold,
             leaves: Vec::new(),
             evidence: Evidence {
@@ -1196,7 +1197,7 @@ pub(crate) fn eval_shell_rewrite(
         .realized()
         .result_table()
         .ok_or_else(|| Cause::Local {
-            backing: Backing::Disproven,
+            backing: Backing::Inconclusive,
             kind: RefusalKind::AssemblyNonManifold,
             leaves: Vec::new(),
             evidence: Evidence {
@@ -1352,7 +1353,8 @@ fn realize_stages(
     let realized = stage(Stage::R6, node, || {
         let realized = truck_shapeops::boolean::nassemble::nary_assemble_with_leaves(
             leaves, &fragments, &selected,
-        )?;
+        )?
+        .with_construction_grade(signatures.construction_grade());
         // The R3-R6 survey is read-only diagnostics with no production
         // reader; it re-runs the classification census (a third of a large
         // row's wall time), so it is built only on request.
@@ -1455,6 +1457,7 @@ fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
                 truck_shapeops::boolean::nassemble::nary_assemble_with_leaves(
                     &leaves, &fragments, &selected,
                 )
+                .map(|r| r.with_construction_grade(signatures.construction_grade()))
             })
         })
         .and_then(|realized| {

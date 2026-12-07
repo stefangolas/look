@@ -4367,6 +4367,77 @@ enum ResultTableSlot {
 
 /// The R6 assembly output: a closed, manifold, oriented result solid. Carries
 /// the assembled boundary geometry and the face provenance rows, in addition to
+/// Cumulative worst epistemic grade and maximum construction perturbation
+/// propagated monotonically across R3 → R4 → R5 → R6 (A7).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstructionGrade {
+    worst: P2Grade,
+    max_eta: f64,
+}
+
+impl Default for ConstructionGrade {
+    fn default() -> Self {
+        Self::CERTIFIED
+    }
+}
+
+impl ConstructionGrade {
+    /// Clean certified construction with zero perturbation.
+    pub const CERTIFIED: Self = Self {
+        worst: P2Grade::Certified,
+        max_eta: 0.0,
+    };
+
+    /// Worst epistemic grade encountered along the pipeline.
+    pub const fn worst(&self) -> &P2Grade {
+        &self.worst
+    }
+
+    /// Largest recorded geometric perturbation `eta` (e.g. R6 vertex merge or
+    /// T-junction split gap), in model units.
+    pub const fn max_eta(&self) -> f64 {
+        self.max_eta
+    }
+
+    /// Monotonically joins a stage decision grade and perturbation into `self`:
+    /// `Certified < Snapped < FloatDecided`, and `max_eta` never decreases.
+    pub fn join(&mut self, grade: &P2Grade, eta: f64) {
+        if eta.is_finite() && eta > self.max_eta {
+            self.max_eta = eta;
+        }
+        let next_eta = match grade {
+            P2Grade::Snapped { eta: e } if e.is_finite() => {
+                if *e > self.max_eta {
+                    self.max_eta = *e;
+                }
+                self.max_eta
+            }
+            _ => self.max_eta,
+        };
+        let rank = |g: &P2Grade| match g {
+            P2Grade::Certified => 0u8,
+            P2Grade::Snapped { .. } => 1u8,
+            P2Grade::FloatDecided => 2u8,
+        };
+        let r_self = rank(&self.worst);
+        let r_other = rank(grade);
+        if r_other > r_self {
+            self.worst = match grade {
+                P2Grade::Certified => P2Grade::Certified,
+                P2Grade::Snapped { .. } => P2Grade::Snapped { eta: next_eta },
+                P2Grade::FloatDecided => P2Grade::FloatDecided,
+            };
+        } else if r_self == 1 && r_other == 1 {
+            self.worst = P2Grade::Snapped { eta: next_eta };
+        }
+    }
+
+    /// Monotonically merges another [`ConstructionGrade`] into `self`.
+    pub fn join_grade(&mut self, other: &Self) {
+        self.join(&other.worst, other.max_eta);
+    }
+}
+
 /// the identity digest. Fields are private; the constructors are producer-only.
 #[derive(Clone, Debug)]
 pub struct Realized {
@@ -4381,6 +4452,8 @@ pub struct Realized {
     /// Materialized lazily on first `.result_table()` access for R6 assemblies
     /// so intermediate Boolean nodes and non-table consumers pay zero cost.
     result_table: Option<ResultTableSlot>,
+    /// Cumulative worst epistemic grade and construction perturbation (A7).
+    grade: ConstructionGrade,
 }
 
 impl PartialEq for Realized {
@@ -4389,6 +4462,7 @@ impl PartialEq for Realized {
             || self.assembled != other.assembled
             || self.provenance != other.provenance
             || self.survey != other.survey
+            || self.grade != other.grade
         {
             return false;
         }
@@ -4420,6 +4494,7 @@ impl Realized {
             provenance,
             survey: None,
             result_table: None,
+            grade: ConstructionGrade::CERTIFIED,
         }
     }
 
@@ -4444,6 +4519,7 @@ impl Realized {
             provenance,
             survey: None,
             result_table: Some(ResultTableSlot::Ready(std::sync::Arc::new(table))),
+            grade: ConstructionGrade::CERTIFIED,
         }
     }
 
@@ -4458,7 +4534,20 @@ impl Realized {
             provenance: Vec::new(),
             survey: None,
             result_table: None,
+            grade: ConstructionGrade::CERTIFIED,
         }
+    }
+
+    /// Monotonically joins a stage [`ConstructionGrade`] into this realized solid.
+    #[doc(hidden)]
+    pub fn with_construction_grade(mut self, grade: &ConstructionGrade) -> Self {
+        self.grade.join_grade(grade);
+        self
+    }
+
+    /// Cumulative worst epistemic grade and perturbation of this realized solid.
+    pub fn construction_grade(&self) -> &ConstructionGrade {
+        &self.grade
     }
 
     /// Attach the R3-R6 survey computed by the composed production entry.
@@ -4668,7 +4757,8 @@ pub fn realize_nary_from_contacts(
     let selected = nary_select(f, &fragments, &signatures);
     super::nassemble::dump_fragments(&fragments, &selected);
     super::nassemble::dump_signatures(&signatures);
-    let realized = nary_assemble(&fragments, &selected)?;
+    let realized =
+        nary_assemble(&fragments, &selected)?.with_construction_grade(signatures.construction_grade());
     // Read-only diagnostics with no production reader: built on request.
     if !crate::boolean::diag::on("LOOK_SURVEY") {
         return Ok(realized);
@@ -5677,5 +5767,30 @@ mod carrier_tests {
             net.control_net_enclosure().is_none(),
             "negative weight invalidates the convex-hull enclosure"
         );
+    }
+
+    #[test]
+    fn construction_grade_joins_monotonically() {
+        use super::{ConstructionGrade, P2Grade};
+        let mut g = ConstructionGrade::CERTIFIED;
+        assert_eq!(*g.worst(), P2Grade::Certified);
+        assert_eq!(g.max_eta(), 0.0);
+
+        g.join(&P2Grade::Snapped { eta: 2.5e-5 }, 2.5e-5);
+        assert_eq!(*g.worst(), P2Grade::Snapped { eta: 2.5e-5 });
+        assert_eq!(g.max_eta(), 2.5e-5);
+
+        // Joining Certified never upgrades or lowers max_eta.
+        g.join(&P2Grade::Certified, 0.0);
+        assert_eq!(*g.worst(), P2Grade::Snapped { eta: 2.5e-5 });
+        assert_eq!(g.max_eta(), 2.5e-5);
+
+        g.join(&P2Grade::FloatDecided, 1.0e-5);
+        assert_eq!(*g.worst(), P2Grade::FloatDecided);
+        assert_eq!(g.max_eta(), 2.5e-5);
+
+        // Table refusal must report Inconclusive, never Disproven.
+        let cause = super::super::result_table::table_refusal("missing face");
+        assert_eq!(cause.backing(), Backing::Inconclusive);
     }
 }
