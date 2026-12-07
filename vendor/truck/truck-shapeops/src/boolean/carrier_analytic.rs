@@ -88,7 +88,8 @@ impl Carrier for AnalyticCarrier {
         let left_box = left_leaf.boundary().face_bbox(left.face() as usize);
         let right_box = right_leaf.boundary().face_bbox(right.face() as usize);
         if let (Some(a), Some(b)) = (left_box, right_box) {
-            if !boxes_touch(a, b) {
+            let pad = crate::boolean::incidence::exact_at(&[a[0], a[1], b[0], b[1]]);
+            if !crate::boolean::contact::boxes_touch(a, b, pad) {
                 return ClaimVerdict::Refuted(TraceFailure::new(
                     CARRIER_LINK,
                     "the two face boxes are disjoint",
@@ -1356,6 +1357,38 @@ fn line_in_polygon(
         .collect()
 }
 
+/// The parameter spans of `point + t direction` (unit `direction`) along
+/// which an edge of `polygon` lies within `band` of the line: a polygon
+/// beside the line closer than the band touches it.
+fn line_near_polygon(
+    polygon: &[[f64; 3]],
+    point: [f64; 3],
+    direction: [f64; 3],
+    band: f64,
+) -> Vec<(f64, f64)> {
+    let along = |p: [f64; 3]| dot(sub(p, point), direction);
+    let off = |p: [f64; 3]| {
+        let w = sub(p, point);
+        norm(sub(w, scale(direction, dot(w, direction))))
+    };
+    let mut spans = Vec::new();
+    for (index, &a) in polygon.iter().enumerate() {
+        let b = polygon[(index + 1) % polygon.len()];
+        let near: Vec<f64> = [a, b]
+            .into_iter()
+            .filter(|&p| off(p) <= band)
+            .map(along)
+            .collect();
+        if let (Some(lo), Some(hi)) = (
+            near.iter().copied().reduce(f64::min),
+            near.iter().copied().reduce(f64::max),
+        ) {
+            spans.push((lo, hi));
+        }
+    }
+    spans
+}
+
 /// Whether two planar faces are proven apart: the line where their planes
 /// meet passes through each polygon only on parameter intervals that are
 /// separated by more than a relative 1e-9 of the faces' size (or misses a
@@ -1405,8 +1438,17 @@ fn planar_faces_miss(
         cross(sub(scale(nb, oa), scale(na, ob)), cross(na, nb)),
         1.0 / (length * length),
     );
-    let left_spans = line_in_polygon(&a, na, point, direction);
-    let right_spans = line_in_polygon(&b, nb, point, direction);
+    let band = crate::boolean::incidence::exact_at(&[a.as_slice(), b.as_slice()].concat());
+    let spans = |polygon: &[[f64; 3]], normal: [f64; 3]| {
+        let crossed = line_in_polygon(polygon, normal, point, direction);
+        if crossed.is_empty() {
+            line_near_polygon(polygon, point, direction, band)
+        } else {
+            crossed
+        }
+    };
+    let left_spans = spans(&a, na);
+    let right_spans = spans(&b, nb);
     let margin = 1.0e-9 * size;
     !left_spans.iter().any(|&(l0, l1)| {
         right_spans
@@ -1508,16 +1550,6 @@ fn planar_pair_chart(
         witness,
         Vec::new(),
     ))
-}
-fn boxes_touch(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> bool {
-    left[0]
-        .iter()
-        .zip(right[1].iter())
-        .all(|(low, high)| low <= high)
-        && right[0]
-            .iter()
-            .zip(left[1].iter())
-            .all(|(low, high)| low <= high)
 }
 
 #[derive(Clone, Copy, Debug)]

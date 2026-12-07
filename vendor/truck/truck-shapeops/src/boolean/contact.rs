@@ -131,6 +131,10 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
         }
     }
     boxed.sort_by(|a, b| a.2[0][0].total_cmp(&b.2[0][0]));
+    // Two faces closer than the exact band are in contact for every later
+    // stage, so the broadphase keeps them as a pair too.
+    let corners: Vec<[f64; 3]> = boxed.iter().flat_map(|b| b.2).collect();
+    let pad = super::incidence::exact_at(&corners);
     // Region of interest: a pair of two faces outside it is not traced
     // (every pair with a face inside it is).
     let roi_mask = super::roi::current();
@@ -143,11 +147,11 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     let mut keyed: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut active: Vec<usize> = Vec::new();
     for (index, &(leaf, face, bounds)) in boxed.iter().enumerate() {
-        active.retain(|&other| boxed[other].2[1][0] >= bounds[0][0]);
+        active.retain(|&other| boxed[other].2[1][0] + pad >= bounds[0][0]);
         for &other in &active {
             let (other_leaf, other_face, other_bounds) = boxed[other];
             if other_leaf == leaf
-                || !boxes_touch(bounds, other_bounds)
+                || !boxes_touch(bounds, other_bounds, pad)
                 || !super::interact::leaves_interact(leaf, other_leaf)
             {
                 continue;
@@ -1204,15 +1208,16 @@ fn cell_geometry_deferred() -> TraceFailure {
 }
 
 /// The INCLUSIVE AABB overlap predicate (boundary touch counts on all axes).
-fn boxes_touch(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> bool {
+/// Whether two inclusive boxes meet once each is grown by `pad`.
+pub(super) fn boxes_touch(left: [[f64; 3]; 2], right: [[f64; 3]; 2], pad: f64) -> bool {
     left[0]
         .iter()
         .zip(right[1].iter())
-        .all(|(low, high)| low <= high)
+        .all(|(low, high)| *low <= high + pad)
         && right[0]
             .iter()
             .zip(left[1].iter())
-            .all(|(low, high)| low <= high)
+            .all(|(low, high)| *low <= high + pad)
 }
 
 #[cfg(test)]
@@ -1469,6 +1474,54 @@ mod tests {
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
     }
 
+    #[test]
+    fn a_box_resting_inside_the_exact_band_is_in_contact() {
+        // The upper box stands 1e-12 above the lower one's top face, inside
+        // it in x and y. Every later stage treats the two as touching, so
+        // the lower top face must be traced against the upper box's sides:
+        // the box boxes are 1e-12 apart, and the sides miss the line z = 1
+        // by 1e-12 across it.
+        for gap in [0.0, 1.0e-12, 1.0e-10] {
+            let upper = LeafBoundary::from_parts(
+                box_boundary([0.25, 0.25, 1.0 + gap], false)
+                    .vertices()
+                    .iter()
+                    .map(|p| [0.25 + (p[0] - 0.25) * 0.5, 0.25 + (p[1] - 0.25) * 0.5, p[2]])
+                    .collect(),
+                box_boundary([0.0; 3], false)
+                    .faces()
+                    .iter()
+                    .map(|face| (face.loop_().to_vec(), vec![CarrierClass::Line; 4]))
+                    .collect(),
+            )
+            .expect("a scaled box boundary is closed and oriented");
+            let leaves = vec![
+                LeafSolid::from_boundary(21, box_boundary([0.0; 3], false)),
+                LeafSolid::from_boundary(22, upper),
+            ];
+            let contacts = nary_contact(&leaves).expect("touching boxes reach R2");
+            let certified = contacts
+                .pairs()
+                .iter()
+                .filter(|pair| pair.left() == FaceRef::new(0, 1) && pair.outcome().is_certified())
+                .count();
+            assert_eq!(
+                certified, 4,
+                "gap {gap:e}: the top face meets all four sides"
+            );
+        }
+        // Apart by more than the band, nothing is traced.
+        let leaves = vec![
+            LeafSolid::from_boundary(21, box_boundary([0.0; 3], false)),
+            LeafSolid::from_boundary(22, box_boundary([0.0, 0.0, 1.0 + 1.0e-6], false)),
+        ];
+        let contacts = nary_contact(&leaves).expect("apart boxes reach R2");
+        assert!(contacts
+            .pairs()
+            .iter()
+            .all(|pair| !pair.outcome().is_certified()));
+    }
+
     /// RZ-66 pin (a): the raised-centre net counterexample. The face's corner
     /// hull is z = [0, 0] while the evaluated patch centre is z = 0.25; the
     /// certified face box must contain that image point.
@@ -1522,7 +1575,7 @@ mod tests {
             .face_bbox(0)
             .expect("the bottom corner box");
         assert!(
-            !boxes_touch(left_corner, right_corner),
+            !boxes_touch(left_corner, right_corner, 0.0),
             "the authored corner boxes are disjoint: {left_corner:?} vs {right_corner:?}"
         );
         let contacts = nary_contact(&[left, right]).expect("the bulged pair reaches R2");
