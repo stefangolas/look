@@ -176,9 +176,10 @@ fn on_boundary_seed(
         let Some(geometry) = fragments.get(fragment).and_then(|item| item.geometry()) else {
             continue;
         };
-        let Some(sample) = fragment_sample_point(geometry) else {
+        let Some(raw_sample) = fragment_sample_point(geometry) else {
             continue;
         };
+        let sample = surface_projected_sample(owner_leaf, geometry, raw_sample);
         // P3: "on the other leaf's boundary" is the authority's band on the
         // true surface (the band its point query refuses in), not the fan's.
         if !super::membership::on_boundary(sample, other) {
@@ -364,6 +365,19 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
         }
     }
     None
+}
+
+/// Projects `sample` onto the fragment's exact source surface when an exact
+/// surface is available and yields a valid on-surface point; falls back to
+/// `sample` on planar/un-netted faces where the polygon sample already lies on
+/// the plane.
+pub(super) fn surface_projected_sample(
+    owner_leaf: &LeafSolid,
+    geometry: &FragmentGeometry,
+    sample: Point,
+) -> Point {
+    let inradius = fragment_inradius(geometry, sample).unwrap_or(0.0);
+    on_surface_sample(owner_leaf, geometry, sample, inradius).unwrap_or(sample)
 }
 
 /// The fragment sample moved onto the fragment's exact source surface: the

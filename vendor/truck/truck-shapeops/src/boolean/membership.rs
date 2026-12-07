@@ -189,44 +189,101 @@ impl Region {
             }
             let orient = area.signum();
             let mut holes = face.hole_uvs().to_vec();
-            if holes.len() != face.holes().len() {
-                // Hole loops without a parameter image: the region cannot
-                // exclude them. Counted, and the outer loop is used alone.
-                super::witness::event("membership", "hole_without_uv"); // @witness(membership.hole_without_uv)
-                holes.clear();
-            }
-            let sbox = surface.bbox();
-            grow(sbox[0]);
-            grow(sbox[1]);
-            // Reuse FastSurface's precomputed plane, oriented to match
-            // `orient * (S_u x S_v)` at the patch centre.
-            let plane = surface.plane().and_then(|(origin, pn, _)| {
-                let (_, su, sv) = surface.eval_ders1(0.5, 0.5);
-                let raw = cross([su.x, su.y, su.z], [sv.x, sv.y, sv.z]);
-                let raw_unit = unit(raw)?;
-                let n = if dot(pn, raw_unit) * orient < 0.0 {
-                    [-pn[0], -pn[1], -pn[2]]
+            let mut holes_ok = holes.len() == face.holes().len();
+            if !holes_ok {
+                // Reconstruct missing hole UVs by projecting each hole's 3D
+                // vertices onto the exact surface (O(1) on planar quads) rather
+                // than silently dropping holes and treating them as solid.
+                use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
+                let mut projected = Vec::with_capacity(face.holes().len());
+                let mut all_projected = true;
+                let dom = surface.domain();
+                let u_pad = 1.0e-6 * (dom.u[1] - dom.u[0]).abs().max(1.0);
+                let v_pad = 1.0e-6 * (dom.v[1] - dom.v[0]).abs().max(1.0);
+                for hole in face.holes() {
+                    let mut ring = Vec::with_capacity(hole.len());
+                    for &vi in hole {
+                        let Some(&pt) = boundary.vertices().get(vi) else {
+                            all_projected = false;
+                            break;
+                        };
+                        let target = truck_base::cgmath64::Point3::new(pt[0], pt[1], pt[2]);
+                        let hint = if surface.is_planar_fast() {
+                            None
+                        } else {
+                            Some((
+                                0.5 * (dom.u[0] + dom.u[1]),
+                                0.5 * (dom.v[0] + dom.v[1]),
+                            ))
+                        };
+                        let Some((u, v)) = surface.search_nearest_parameter(target, hint, 30)
+                        else {
+                            all_projected = false;
+                            break;
+                        };
+                        let q = surface.subs(u, v);
+                        let gap = norm(sub([q.x, q.y, q.z], pt));
+                        if !(u >= dom.u[0] - u_pad
+                            && u <= dom.u[1] + u_pad
+                            && v >= dom.v[0] - v_pad
+                            && v <= dom.v[1] + v_pad
+                            && gap <= 1.0e-5 * scale)
+                        {
+                            all_projected = false;
+                            break;
+                        }
+                        ring.push([u, v]);
+                    }
+                    if !all_projected {
+                        break;
+                    }
+                    projected.push(ring);
+                }
+                if all_projected {
+                    holes = projected;
+                    holes_ok = true;
+                    super::witness::event("membership", "hole_uv_projected"); // @witness(membership.hole_uv_projected)
                 } else {
-                    pn
-                };
-                let offset = dot(n, origin);
-                Some((n, offset))
-            });
-            return Some(Region {
-                shape: Shape::Surface {
-                    surface,
-                    chart: std::sync::OnceLock::new(),
-                    trim: UvTrim {
-                        outer: corners,
-                        holes,
+                    super::witness::event("membership", "hole_without_uv"); // @witness(membership.hole_without_uv)
+                }
+            }
+            if holes_ok {
+                let sbox = surface.bbox();
+                grow(sbox[0]);
+                grow(sbox[1]);
+                // Reuse FastSurface's precomputed plane, oriented to match
+                // `orient * (S_u x S_v)` at the patch centre.
+                let dom = surface.domain();
+                let u_mid = 0.5 * (dom.u[0] + dom.u[1]);
+                let v_mid = 0.5 * (dom.v[0] + dom.v[1]);
+                let plane = surface.plane().and_then(|(origin, pn, _)| {
+                    let (_, su, sv) = surface.eval_ders1(u_mid, v_mid);
+                    let raw = cross([su.x, su.y, su.z], [sv.x, sv.y, sv.z]);
+                    let raw_unit = unit(raw)?;
+                    let n = if dot(pn, raw_unit) * orient < 0.0 {
+                        [-pn[0], -pn[1], -pn[2]]
+                    } else {
+                        pn
+                    };
+                    let offset = dot(n, origin);
+                    Some((n, offset))
+                });
+                return Some(Region {
+                    shape: Shape::Surface {
+                        surface,
+                        chart: std::sync::OnceLock::new(),
+                        trim: UvTrim {
+                            outer: corners,
+                            holes,
+                        },
+                        plane,
+                        orient,
+                        scale,
                     },
-                    plane,
-                    orient,
-                    scale,
-                },
-                lo,
-                hi,
-            });
+                    lo,
+                    hi,
+                });
+            }
         }
         if face.net().is_some() {
             return None;
@@ -466,10 +523,15 @@ fn build_chart(
     scale: f64,
 ) -> (Vec<([f64; 2], Point)>, f64) {
     const N: usize = 16;
+    let dom = surface.domain();
+    let u0 = dom.u[0];
+    let du = dom.u[1] - dom.u[0];
+    let v0 = dom.v[0];
+    let dv = dom.v[1] - dom.v[0];
     let mut chart = Vec::with_capacity((N + 1) * (N + 1));
     for i in 0..=N {
         for j in 0..=N {
-            let uv = [i as f64 / N as f64, j as f64 / N as f64];
+            let uv = [u0 + du * (i as f64 / N as f64), v0 + dv * (j as f64 / N as f64)];
             let q = surface.subs(uv[0], uv[1]);
             chart.push((uv, [q.x, q.y, q.z]));
         }
@@ -489,7 +551,10 @@ fn build_chart(
                 (p00[1] + p01[1] + p10[1] + p11[1]) / 4.0,
                 (p00[2] + p01[2] + p10[2] + p11[2]) / 4.0,
             ];
-            let c = surface.subs((i as f64 + 0.5) / N as f64, (j as f64 + 0.5) / N as f64);
+            let c = surface.subs(
+                u0 + du * ((i as f64 + 0.5) / N as f64),
+                v0 + dv * ((j as f64 + 0.5) / N as f64),
+            );
             sag = sag.max(norm(sub([c.x, c.y, c.z], mean)));
         }
     }
@@ -517,23 +582,33 @@ fn nearest_uv_lazy(
 ) -> [f64; 2] {
     use truck_geometry::prelude::SearchNearestParameter;
     let target = truck_base::cgmath64::Point3::new(p[0], p[1], p[2]);
+    let dom = surface.domain();
+    let u_lo = dom.u[0];
+    let u_hi = dom.u[1];
+    let v_lo = dom.v[0];
+    let v_hi = dom.v[1];
+    let u_pad = 1.0e-9 * (u_hi - u_lo).abs().max(1.0);
+    let v_pad = 1.0e-9 * (v_hi - v_lo).abs().max(1.0);
     if surface.is_planar_fast() {
         if let Some((u, v)) = surface.search_nearest_parameter(target, None, 1) {
-            if (-1.0e-9..=1.0 + 1.0e-9).contains(&u) && (-1.0e-9..=1.0 + 1.0e-9).contains(&v) {
+            if (u_lo - u_pad..=u_hi + u_pad).contains(&u)
+                && (v_lo - v_pad..=v_hi + v_pad).contains(&v)
+            {
                 return [u, v];
             }
-            return [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)];
+            return [u.clamp(u_lo, u_hi), v.clamp(v_lo, v_hi)];
         }
     }
     let (chart, _) = get_chart(surface, chart_cell, scale);
     let start = chart
         .iter()
         .min_by(|a, b| norm(sub(a.1, p)).total_cmp(&norm(sub(b.1, p))))
-        .map_or([0.5, 0.5], |sample| sample.0);
+        .map_or([0.5 * (u_lo + u_hi), 0.5 * (v_lo + v_hi)], |sample| sample.0);
     surface
         .search_nearest_parameter(target, Some((start[0], start[1])), 30)
         .filter(|&(u, v)| {
-            (-1.0e-9..=1.0 + 1.0e-9).contains(&u) && (-1.0e-9..=1.0 + 1.0e-9).contains(&v)
+            (u_lo - u_pad..=u_hi + u_pad).contains(&u)
+                && (v_lo - v_pad..=v_hi + v_pad).contains(&v)
         })
         .map_or(start, |(u, v)| [u, v])
 }
@@ -648,6 +723,11 @@ fn surface_ray_hits(
     if chart.len() != (N + 1) * (N + 1) {
         return None;
     }
+    let dom = surface.domain();
+    let u_lo = dom.u[0];
+    let du_span = dom.u[1] - dom.u[0];
+    let v_lo = dom.v[0];
+    let dv_span = dom.v[1] - dom.v[0];
     let dd = dot(d, d);
     let mut starts: Vec<([f64; 2], f64)> = Vec::new();
     for i in 0..N {
@@ -666,7 +746,10 @@ fn surface_ray_hits(
             if exit < 0.0 {
                 continue;
             }
-            let uv = [(i as f64 + 0.5) / N as f64, (j as f64 + 0.5) / N as f64];
+            let uv = [
+                u_lo + du_span * ((i as f64 + 0.5) / N as f64),
+                v_lo + dv_span * ((j as f64 + 0.5) / N as f64),
+            ];
             let c = surface.subs(uv[0], uv[1]);
             let t = (dot(sub([c.x, c.y, c.z], origin), d) / dd).max(0.0);
             starts.push((uv, t));
@@ -680,11 +763,19 @@ fn surface_ray_hits(
     for ([u0, v0], t_start) in starts {
         let (mut u, mut v, mut t) = (u0, v0, t_start);
         let mut converged = false;
+        let mut singular_near = false;
+        let mut best_res = f64::INFINITY;
+        let mut best_in_trim = false;
         for _ in 0..40 {
             let (s, su, sv) = surface.eval_ders1(u, v);
             let r = ray(t);
             let res = [s.x - r[0], s.y - r[1], s.z - r[2]];
-            if norm(res) <= 1.0e-10 * scale {
+            let res_norm = norm(res);
+            if res_norm < best_res {
+                best_res = res_norm;
+                best_in_trim = t > 0.0 && (trim.inside([u, v]) || trim.on_side([u, v], UV_SLACK));
+            }
+            if res_norm <= 1.0e-10 * scale {
                 converged = true;
                 break;
             }
@@ -695,6 +786,12 @@ fn surface_ray_hits(
             ];
             let dm = det(m);
             if !(dm.abs() > 1.0e-14 * (1.0 + su.magnitude() * sv.magnitude())) {
+                if t > 0.0
+                    && res_norm <= sag.max(1.0e-6 * scale)
+                    && (trim.inside([u, v]) || trim.on_side([u, v], UV_SLACK))
+                {
+                    singular_near = true;
+                }
                 break;
             }
             let rhs = [-res[0], -res[1], -res[2]];
@@ -713,7 +810,21 @@ fn surface_ray_hits(
                 break;
             }
         }
-        if !converged || t <= 0.0 {
+        if singular_near {
+            // Grazing/singular ray near the trimmed surface: reject this ray
+            // direction instead of silently counting 0 hits.
+            super::witness::event("r4.membership", "ray_singular_rejected"); // @witness(r4.membership.ray_singular_rejected)
+            return None;
+        }
+        if !converged {
+            if best_in_trim && best_res <= 1.0e-6 * scale {
+                // Unconverged near-hit inside the trim: inconclusive ray.
+                super::witness::event("r4.membership", "ray_unconverged_rejected"); // @witness(r4.membership.ray_unconverged_rejected)
+                return None;
+            }
+            continue;
+        }
+        if t <= 0.0 {
             continue;
         }
         let uv = [u, v];
@@ -816,10 +927,17 @@ fn fingerprint(leaf: &LeafSolid) -> u64 {
     leaf.witness().hash(&mut h);
     vertices.len().hash(&mut h);
     faces.len().hash(&mut h);
-    for p in vertices.first().into_iter().chain(vertices.last()) {
-        for x in p {
-            x.to_bits().hash(&mut h);
+    let n = vertices.len();
+    for idx in [0, n / 4, n / 2, (3 * n) / 4, n.saturating_sub(1)] {
+        if let Some(p) = vertices.get(idx) {
+            for x in p {
+                x.to_bits().hash(&mut h);
+            }
         }
+    }
+    for face in [faces.first(), faces.last()].into_iter().flatten() {
+        face.loop_().len().hash(&mut h);
+        face.holes().len().hash(&mut h);
     }
     h.finish()
 }
@@ -1729,5 +1847,54 @@ mod tests {
             coincident([0.5, 0.5, 1.0], 0, top, &wide).unwrap(),
             vec![(1, false)]
         );
+    }
+
+    #[test]
+    fn a_quad_plate_with_hole_without_hole_uvs_still_excludes_the_hole() {
+        use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafFaceInput};
+        // 4-vertex outer loop forces Shape::Surface (quad_surface) while
+        // hole_uvs is empty (matching realized_to_leaf_solid / placed leaves).
+        let outer = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let hole = [[3.0, 3.0], [7.0, 3.0], [7.0, 7.0], [3.0, 7.0]];
+        let mut vertices: Vec<[f64; 3]> = Vec::new();
+        for z in [0.0, 1.0] {
+            vertices.extend(outer.iter().map(|p| [p[0], p[1], z]));
+        }
+        for z in [0.0, 1.0] {
+            vertices.extend(hole.iter().map(|p| [p[0], p[1], z]));
+        }
+        let n = 4usize;
+        let face = |lp: Vec<usize>, holes: Vec<Vec<usize>>| LeafFaceInput {
+            carriers: vec![CarrierClass::Line; lp.len()],
+            hole_carriers: holes.iter().map(|h| vec![CarrierClass::Line; h.len()]).collect(),
+            loop_: lp,
+            holes,
+            net: None,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        };
+        let mut faces = Vec::new();
+        // Bottom cap (z = 0, outward -z): outer CW, hole CCW.
+        faces.push(face((0..n).rev().collect(), vec![(2 * n..3 * n).collect()]));
+        // Top cap (z = 1, outward +z): outer CCW, hole CW.
+        faces.push(face(
+            (n..2 * n).collect(),
+            vec![(3 * n..4 * n).rev().collect()],
+        ));
+        for i in 0..n {
+            let j = (i + 1) % n;
+            faces.push(face(vec![i, j, n + j, n + i], Vec::new()));
+            let hi = 2 * n + i;
+            let hj = 2 * n + j;
+            faces.push(face(vec![hj, hi, hi + n, hj + n], Vec::new()));
+        }
+        let boundary = LeafBoundary::from_face_inputs(vertices, faces).expect("closed quad plate");
+        let leaf = LeafSolid::from_boundary(99, boundary);
+        // Point inside the square through-hole must be Outside (not Inside).
+        assert_eq!(point_in_leaf([5.0, 5.0, 0.5], &leaf), Some(false));
+        // Point in the solid rim must be Inside.
+        assert_eq!(point_in_leaf([1.0, 5.0, 0.5], &leaf), Some(true));
     }
 }

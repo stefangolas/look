@@ -68,8 +68,6 @@ const RAY_DETERMINANT_FLOOR: f64 = 1.0e-12;
 
 /// Relative Tier-2 exact-surface clearance band (C2 clearance escalation).
 const TIER2_CLEARANCE_REL: f64 = 1.0e-5;
-/// Absolute floor for Tier-2 exact-surface clearance (mm).
-const TIER2_CLEARANCE_FLOOR: f64 = 1.0e-6;
 
 /// The relative boundary-proximity band (H-3: dimensionless times the leaf's
 /// own extent, never an absolute length interned in a tolerance table).
@@ -392,7 +390,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // Each fragment's coincident leaves, decided once: four readers below
     // asked membership the same question per fragment (10,782 calls on the
     // monocoque); one answer per fragment, read everywhere.
-    let coincident_all: Vec<Vec<(usize, bool)>> = owners
+    let mut coincident_all: Vec<Vec<(usize, bool)>> = owners
         .iter()
         .enumerate()
         .map(|(fragment, owner)| {
@@ -403,7 +401,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             }
         })
         .collect();
-    let coincident_of: Vec<BTreeSet<usize>> = coincident_all
+    let mut coincident_of: Vec<BTreeSet<usize>> = coincident_all
         .iter()
         .map(|list| list.iter().map(|(other, _)| *other).collect())
         .collect();
@@ -533,12 +531,14 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 if labels[fragment][bit].is_some() || coincident_of[fragment].contains(&bit) {
                     continue;
                 }
-                let Some(sample) = fragments.fragments()[fragment]
-                    .geometry()
-                    .and_then(seed_float::fragment_sample_point)
-                else {
+                let Some(geometry) = fragments.fragments()[fragment].geometry() else {
                     continue;
                 };
+                let Some(raw_sample) = seed_float::fragment_sample_point(geometry) else {
+                    continue;
+                };
+                let sample =
+                    seed_float::surface_projected_sample(&leaves[owners[fragment]], geometry, raw_sample);
                 let (answer, _) = seed_float::point_in_solid(sample, &leaves[bit]);
                 if let Some(inside) = answer {
                     labels[fragment][bit] = Some(inside);
@@ -609,13 +609,16 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             // (gridshell kink_cap_shell: a prism face outside the shell was
             // voted "inside" from across its kink edge). The fragment's
             // inradius then gates thin/near as before.
-            let Some(sample) = geometry.and_then(|geometry| {
+            let Some(raw_sample) = geometry.and_then(|geometry| {
                 seed_float::most_interior_sample(geometry)
                     .or_else(|| seed_float::fragment_sample_point(geometry))
             }) else {
                 undecided += 1;
                 continue;
             };
+            let sample = geometry.map_or(raw_sample, |g| {
+                seed_float::surface_projected_sample(&leaves[*owner], g, raw_sample)
+            });
             // A fragment thinner than the construction tolerance is narrower
             // than the polygon meshes' chord sag the rays test against: its
             // ray answer is not trusted, its neighbours' vote decides below.
@@ -709,7 +712,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                         for &(neighbor, kind, cell, partner) in
                             adjacency.get(fragment).into_iter().flatten()
                         {
-                            if blocked(owners[neighbor], kind, cell, bit) {
+                            if blocked(owners[neighbor], kind, cell, bit)
+                                || coincident_of[neighbor].contains(&bit)
+                            {
                                 continue;
                             }
                             let Some(value) = labels[neighbor][bit] else {
@@ -731,8 +736,20 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                                 no += 1;
                             }
                         }
-                        if yes != no {
-                            assigned.push((fragment, bit, yes > no));
+                        if yes > 0 && no == 0 {
+                            assigned.push((fragment, bit, true));
+                        } else if no > 0 && yes == 0 {
+                            assigned.push((fragment, bit, false));
+                        } else if yes > 0 && no > 0 {
+                            crate::boolean::witness::event("r4", "vote_coboundary_conflict"); // @witness(r4.vote_coboundary_conflict)
+                            super::dlog::record("R4", "vote_coboundary_conflict")
+                                .outcome("conflict")
+                                .text(|| {
+                                    format!(
+                                        "tier1 fragment {fragment} bit {bit}: {yes} yes vs {no} no"
+                                    )
+                                })
+                                .emit();
                         }
                     }
                 }
@@ -777,9 +794,32 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     if labels[fragment][bit].is_none()
                         && neighbours.iter().all(|n| coincident_of[*n].contains(&bit))
                     {
-                        labels[fragment][bit] = Some(false);
-                        crate::boolean::witness::event("r4", "sliver_coincident_inherited");
-                        // @witness(r4.sliver_coincident_inherited)
+                        let mut agreed_same: Option<bool> = None;
+                        let mut consistent = true;
+                        for &n in &neighbours {
+                            if let Some(&(_, same)) =
+                                coincident_all[n].iter().find(|&&(b, _)| b == bit)
+                            {
+                                match agreed_same {
+                                    None => agreed_same = Some(same),
+                                    Some(prev) if prev != same => {
+                                        consistent = false;
+                                        break;
+                                    }
+                                    Some(_) => {}
+                                }
+                            } else {
+                                consistent = false;
+                                break;
+                            }
+                        }
+                        if let (true, Some(same)) = (consistent, agreed_same) {
+                            coincident_all[fragment].push((bit, same));
+                            coincident_of[fragment].insert(bit);
+                            labels[fragment][bit] = Some(false);
+                            crate::boolean::witness::event("r4", "sliver_coincident_inherited");
+                            // @witness(r4.sliver_coincident_inherited)
+                        }
                     }
                 }
             }
@@ -801,12 +841,15 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     continue;
                 }
                 let geometry = fragments.fragments()[fragment].geometry();
-                let Some(sample) = geometry.and_then(|g| {
+                let Some(raw_sample) = geometry.and_then(|g| {
                     seed_float::most_interior_sample(g)
                         .or_else(|| seed_float::fragment_sample_point(g))
                 }) else {
                     continue;
                 };
+                let sample = geometry.map_or(raw_sample, |g| {
+                    seed_float::surface_projected_sample(&leaves[*owner], g, raw_sample)
+                });
                 for (other, leaf) in leaves.iter().enumerate() {
                     if other == *owner || labels[fragment][other].is_some() {
                         continue;
@@ -815,7 +858,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                         .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
                         .unwrap_or(1.0);
                     let tier2_clearance =
-                        (TIER2_CLEARANCE_REL * extent.max(1.0)).max(TIER2_CLEARANCE_FLOOR);
+                        (TIER2_CLEARANCE_REL * extent).max(1.0e-12 * extent.max(1.0));
                     let too_thin = geometry
                         .and_then(|g| seed_float::fragment_inradius(g, sample))
                         .is_some_and(|inradius| inradius < tier2_clearance);
@@ -853,7 +896,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                             for &(neighbor, kind, cell, partner) in
                                 adjacency.get(fragment).into_iter().flatten()
                             {
-                                if blocked(owners[neighbor], kind, cell, bit) {
+                                if blocked(owners[neighbor], kind, cell, bit)
+                                    || coincident_of[neighbor].contains(&bit)
+                                {
                                     continue;
                                 }
                                 let Some(value) = labels[neighbor][bit] else {
@@ -875,8 +920,20 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                                     no += 1;
                                 }
                             }
-                            if yes != no {
-                                assigned.push((fragment, bit, yes > no));
+                            if yes > 0 && no == 0 {
+                                assigned.push((fragment, bit, true));
+                            } else if no > 0 && yes == 0 {
+                                assigned.push((fragment, bit, false));
+                            } else if yes > 0 && no > 0 {
+                                crate::boolean::witness::event("r4", "vote_coboundary_conflict"); // @witness(r4.vote_coboundary_conflict)
+                                super::dlog::record("R4", "vote_coboundary_conflict")
+                                    .outcome("conflict")
+                                    .text(|| {
+                                        format!(
+                                            "tier2 fragment {fragment} bit {bit}: {yes} yes vs {no} no"
+                                        )
+                                    })
+                                    .emit();
                             }
                         }
                     }
@@ -929,6 +986,47 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                 second,
                 &format!("{detail}; direct fallback left {undecided} bits undecided"),
             ));
+        }
+        // Verify post-fallback coboundary consistency across non-coincident,
+        // non-blocked shared 1-cells and record any residual disagreement.
+        let mut post_mismatches = 0u64;
+        for (fragment, edges) in adjacency.iter().enumerate() {
+            for &(neighbor, kind, cell, partner) in edges {
+                if fragment >= neighbor {
+                    continue;
+                }
+                for bit in 0..leaf_count {
+                    if bit == owners[fragment]
+                        || bit == owners[neighbor]
+                        || coincident_of[fragment].contains(&bit)
+                        || coincident_of[neighbor].contains(&bit)
+                        || blocked(owners[fragment], kind, cell, bit)
+                    {
+                        continue;
+                    }
+                    if let (Some(a), Some(b)) = (labels[fragment][bit], labels[neighbor][bit]) {
+                        let flip = crosses(
+                            kind,
+                            partner,
+                            owners[fragment],
+                            cell,
+                            bit,
+                            leaf_count,
+                            &also_flips,
+                        );
+                        if (a ^ flip) != b {
+                            post_mismatches += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if post_mismatches > 0 {
+            crate::boolean::witness::event_by(
+                "r4",
+                "post_fallback_coboundary_mismatch",
+                post_mismatches,
+            ); // @witness(r4.post_fallback_coboundary_mismatch)
         }
         eprintln!(
             "G-3A R4 direct_fallback: {detail}; fragments of leaves {conflict_leaves:?} classified by their own samples"
