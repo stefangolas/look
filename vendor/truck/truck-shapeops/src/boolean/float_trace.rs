@@ -3411,6 +3411,30 @@ fn trace_operands_inner(
         };
         let mut lo_box = [f64::INFINITY; 3];
         let mut hi_box = [f64::NEG_INFINITY; 3];
+        // Continuous-domain enclosure for curved edges so high-sagitta arcs
+        // (e.g., 180-degree rational Bezier semicircles) are never pruned by
+        // 9-point sampling alone.
+        if let Some(span_index) = surface.span_index() {
+            if let Some((e_lo, e_hi)) =
+                span_index.enclose_subbox_fp((from[0], to[0]), (from[1], to[1]))
+            {
+                lo_box = e_lo;
+                hi_box = e_hi;
+            }
+        } else if !surface.is_planar() {
+            if let Some(encloser) = super::enclosure::FaceEncloser::new(surface.nurbs()) {
+                let side_curve = super::enclosure::SideCurve {
+                    encloser: &encloser,
+                    surface: surface.nurbs(),
+                    a: from,
+                    b: to,
+                };
+                if let Some((e_lo, e_hi)) = side_curve.enclose(0.0, 1.0) {
+                    lo_box = e_lo;
+                    hi_box = e_hi;
+                }
+            }
+        }
         let mut valid = true;
         for index in 0..=8usize {
             let tau = index as f64 / 8.0;
@@ -4214,6 +4238,9 @@ fn trace_operands_inner(
         else {
             return None;
         };
+        if left_surface.is_planar() && right_surface.is_planar() {
+            return Some(None);
+        }
         if let (Some(li), Some(ri)) = (left_surface.span_index(), right_surface.span_index()) {
             if li.coupled_disjoint(ri) {
                 return Some(None);
@@ -4235,8 +4262,125 @@ fn trace_operands_inner(
         } else {
             right_surface.domain()
         };
-        if loop_free_in_domains(left_surface, left_active, right_surface, right_active) {
-            return Some(None);
+        // Continuous-domain loop-free certification:
+        // 1. Multi-span spline x spline: outward-rounded CrossSpanJet1 monotonicity.
+        //    When not certified, fall through to interior_seeds (never trust 5x5 grid).
+        // 2. Plane x RationalNet: exact Bernstein scalar SSI (Theorem 4.3) culls
+        //    disjoint spans, certifies loop-freeness when G=0 ^ G_u=0 is empty, and
+        //    supplies certified off-grid dome/loop seeds otherwise.
+        let mut scalar_extra_seeds: Vec<InteriorSeed> = Vec::new();
+        if let (Some(li), Some(ri)) = (left_surface.span_index(), right_surface.span_index()) {
+            let iv = |[a, b]: [f64; 2]| {
+                super::interval::Interval::try_from((a.min(b), a.max(b)))
+                    .unwrap_or(super::interval::Interval::EMPTY)
+            };
+            let box4 = [
+                iv(left_active.u),
+                iv(left_active.v),
+                iv(right_active.u),
+                iv(right_active.v),
+            ];
+            const DIRS: [[f64; 4]; 5] = [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0, 1.0],
+            ];
+            if DIRS
+                .iter()
+                .any(|&dir| super::carrier_ssi::certify_monotone_no_loop(li, ri, &box4, dir).is_some())
+            {
+                crate::boolean::witness::event("trace", "loop_free_certified"); // @witness(trace.loop_free_certified)
+                return Some(None);
+            }
+        } else {
+            let scalar_pair = if let Some((origin, normal, _)) = left_surface.plane() {
+                leaves
+                    .get(pair.1 .0)
+                    .and_then(|l| l.boundary().face_net(pair.1 .1 as usize))
+                    .map(|net| (false, origin, normal, net))
+            } else if let Some((origin, normal, _)) = right_surface.plane() {
+                leaves
+                    .get(pair.0 .0)
+                    .and_then(|l| l.boundary().face_net(pair.0 .1 as usize))
+                    .map(|net| (true, origin, normal, net))
+            } else {
+                None
+            };
+            let mut scalar_certified = false;
+            if let Some((net_is_left, origin, normal, net)) = scalar_pair {
+                if net.weights().iter().all(|&w| w.is_finite() && w > 0.0) {
+                    let implicit = super::scalar_ssi::ImplicitSurface::Plane { origin, normal };
+                    if let Some((active, _culled, s_seeds)) =
+                        super::scalar_ssi::analyze_net_against_implicit(net, &implicit, 6)
+                    {
+                        if active == 0 || s_seeds.is_empty() {
+                            crate::boolean::witness::event("trace", "scalar_loop_free_certified"); // @witness(trace.scalar_loop_free_certified)
+                            return Some(None);
+                        }
+                        scalar_certified = true;
+                        let inside_l = left_data.inside();
+                        let inside_r = right_data.inside();
+                        let proj_l = left_data.project();
+                        let proj_r = right_data.project();
+                        for s_seed in s_seeds {
+                            if net_is_left {
+                                let Some(p_l) = surface_point(left_surface, s_seed.uv) else {
+                                    continue;
+                                };
+                                let Some(uv_r) = proj_r(p_l) else {
+                                    continue;
+                                };
+                                let Some(p_r) = surface_point(right_surface, uv_r) else {
+                                    continue;
+                                };
+                                let residual = distance(p_l, p_r);
+                                if residual <= tau_in && inside_l(s_seed.uv) && inside_r(uv_r) {
+                                    scalar_extra_seeds.push(InteriorSeed {
+                                        uv_left: s_seed.uv,
+                                        uv_right: uv_r,
+                                        model: [
+                                            0.5 * (p_l.x + p_r.x),
+                                            0.5 * (p_l.y + p_r.y),
+                                            0.5 * (p_l.z + p_r.z),
+                                        ],
+                                        residual,
+                                    });
+                                }
+                            } else {
+                                let Some(p_r) = surface_point(right_surface, s_seed.uv) else {
+                                    continue;
+                                };
+                                let Some(uv_l) = proj_l(p_r) else {
+                                    continue;
+                                };
+                                let Some(p_l) = surface_point(left_surface, uv_l) else {
+                                    continue;
+                                };
+                                let residual = distance(p_l, p_r);
+                                if residual <= tau_in && inside_l(uv_l) && inside_r(s_seed.uv) {
+                                    scalar_extra_seeds.push(InteriorSeed {
+                                        uv_left: uv_l,
+                                        uv_right: s_seed.uv,
+                                        model: [
+                                            0.5 * (p_l.x + p_r.x),
+                                            0.5 * (p_l.y + p_r.y),
+                                            0.5 * (p_l.z + p_r.z),
+                                        ],
+                                        residual,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !scalar_certified
+                && loop_free_in_domains(left_surface, left_active, right_surface, right_active)
+            {
+                return Some(None);
+            }
         }
         // Keep the original global interior-seed grid (avoiding oversampling
         // spurious retrace seeds inside a narrow active window), while skipping
@@ -4248,7 +4392,7 @@ fn trace_operands_inner(
                 .max(r_box[1][2] - r_box[0][2])
                 .max(1.0));
         let proj = right_data.project();
-        Some(Some(interior_seeds(
+        let mut seeds_found = interior_seeds(
             left_surface,
             right_surface,
             left_data.inside(),
@@ -4266,7 +4410,19 @@ fn trace_operands_inner(
                 proj(pt)
             },
             tau_in,
-        )))
+        );
+        for extra in scalar_extra_seeds {
+            let dup = seeds_found.iter().any(|existing| {
+                let d_l = (existing.uv_left[0] - extra.uv_left[0]).hypot(existing.uv_left[1] - extra.uv_left[1]);
+                let d_r = (existing.uv_right[0] - extra.uv_right[0]).hypot(existing.uv_right[1] - extra.uv_right[1]);
+                d_l <= 1.0e-3 && d_r <= 1.0e-3
+            });
+            if !dup {
+                crate::boolean::witness::event("trace", "scalar_interior_seed_added"); // @witness(trace.scalar_interior_seed_added)
+                seeds_found.push(extra);
+            }
+        }
+        Some(Some(seeds_found))
     });
     for (pair, result) in pair_list.iter().zip(computed) {
         let Some(result) = result else {

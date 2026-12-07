@@ -282,21 +282,25 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                     &format!("leaf {other} has no face enclosure"),
                 ));
             };
+            let enclosures_certified = leaves[owner].boundary().enclosure_notes().is_empty()
+                && leaves[other].boundary().enclosure_notes().is_empty();
             let scan_started = std::time::Instant::now();
             let mut chosen = None;
-            for &fragment in component {
-                let Some(geometry) = fragments.fragments()[fragment].geometry() else {
-                    // @allow(R2-silent-loss): a geometry-less fragment cannot be a disjoint candidate; choose_seed refuses typed when none is found
-                    continue;
-                };
-                let face = geometry.provenance().face() as usize;
-                let Some(own) = leaves[owner].boundary().face_bbox(face) else {
-                    // @allow(R2-silent-loss): a missing own-face bbox cannot prove disjointness; the candidate is skipped and the seed refuses typed
-                    continue;
-                };
-                if disjoint_enclosures(own, enclosure) {
-                    chosen = Some(fragment);
-                    break;
+            if enclosures_certified {
+                for &fragment in component {
+                    let Some(geometry) = fragments.fragments()[fragment].geometry() else {
+                        // @allow(R2-silent-loss): a geometry-less fragment cannot be a disjoint candidate; choose_seed refuses typed when none is found
+                        continue;
+                    };
+                    let face = geometry.provenance().face() as usize;
+                    let Some(own) = leaves[owner].boundary().face_bbox(face) else {
+                        // @allow(R2-silent-loss): a missing own-face bbox cannot prove disjointness; the candidate is skipped and the seed refuses typed
+                        continue;
+                    };
+                    if disjoint_enclosures(own, enclosure) {
+                        chosen = Some(fragment);
+                        break;
+                    }
                 }
             }
             seed_cost.2 += scan_started.elapsed().as_nanos();
@@ -1294,17 +1298,9 @@ fn fill_coincident_bits(
     labels.iter().flatten().filter(|bit| bit.is_none()).count()
 }
 
-/// One leaf's facet boxes and surface band, built once per classification so
-/// a point query visits only the facets whose box holds the point.
+/// One leaf's surface coincidence band, computed once per classification.
 struct FacetIndex {
     band: f64,
-    boxes: Vec<[[f64; 3]; 2]>,
-    /// A uniform grid over the union of the facet boxes: each cell lists, in
-    /// ascending face order, the facets whose box overlaps it.
-    lo: [f64; 3],
-    cell: [f64; 3],
-    cells: usize,
-    grid: Vec<Vec<u32>>,
 }
 
 impl FacetIndex {
@@ -1318,79 +1314,7 @@ impl FacetIndex {
                 .fold(0.0f64, |m, x| m.max(x.abs()));
         let floor = super::membership::coincident_floor(scale);
         let band = (COINCIDENT_BAND * boundary_extent(boundary)).max(floor);
-        let boxes: Vec<[[f64; 3]; 2]> = boundary
-            .faces()
-            .iter()
-            .map(|face| {
-                let mut lo = [f64::INFINITY; 3];
-                let mut hi = [f64::NEG_INFINITY; 3];
-                for point in face.loop_().iter().filter_map(|&v| vertices.get(v)) {
-                    for axis in 0..3 {
-                        lo[axis] = lo[axis].min(point[axis] - band);
-                        hi[axis] = hi[axis].max(point[axis] + band);
-                    }
-                }
-                [lo, hi]
-            })
-            .collect();
-        let mut lo = [f64::INFINITY; 3];
-        let mut hi = [f64::NEG_INFINITY; 3];
-        for box_ in boxes.iter().filter(|b| b[0][0].is_finite()) {
-            for axis in 0..3 {
-                lo[axis] = lo[axis].min(box_[0][axis]);
-                hi[axis] = hi[axis].max(box_[1][axis]);
-            }
-        }
-        let cells = ((boxes.len() as f64).cbrt().ceil() as usize).clamp(1, 32);
-        let mut cell = [1.0; 3];
-        for axis in 0..3 {
-            let span = hi[axis] - lo[axis];
-            cell[axis] = if span.is_finite() && span > 0.0 {
-                span / cells as f64
-            } else {
-                1.0
-            };
-        }
-        let mut index = Self {
-            band,
-            boxes,
-            lo,
-            cell,
-            cells,
-            grid: vec![Vec::new(); cells * cells * cells],
-        };
-        if !lo[0].is_finite() {
-            return index;
-        }
-        for (face, box_) in index.boxes.iter().enumerate() {
-            if !box_[0][0].is_finite() {
-                continue;
-            }
-            let from = index.cell_of(box_[0]);
-            let to = index.cell_of(box_[1]);
-            for x in from[0]..=to[0] {
-                for y in from[1]..=to[1] {
-                    for z in from[2]..=to[2] {
-                        index.grid[(x * cells + y) * cells + z].push(face as u32);
-                    }
-                }
-            }
-        }
-        index
-    }
-
-    /// The grid cell holding `point`, clamped into the grid.
-    fn cell_of(&self, point: [f64; 3]) -> [usize; 3] {
-        let mut out = [0usize; 3];
-        for axis in 0..3 {
-            let at = ((point[axis] - self.lo[axis]) / self.cell[axis]).floor();
-            out[axis] = if at.is_finite() && at > 0.0 {
-                (at as usize).min(self.cells - 1)
-            } else {
-                0
-            };
-        }
-        out
+        Self { band }
     }
 }
 

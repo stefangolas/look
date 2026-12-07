@@ -323,15 +323,16 @@ impl EdgeCurve {
         SAME_POINT * self.scale
     }
 
-    /// The box every point within the band of this curve lies in: exact ends
-    /// for a straight edge, else nine samples padded by the largest step
-    /// between consecutive samples, 1% of the chord and the band (the edge
-    /// lists' discovery box, `CurveGrid`). Between two samples a curve turning
-    /// less than half a turn stays within one step of them, so the box holds
-    /// arcs past half a turn, whose chord says nothing of their extent.
+    /// The box every point within the band of this curve lies in: prefers the
+    /// certified Bernstein / span enclosure when available, falling back to
+    /// exact ends (for planar straight edges) or nine padded samples only when
+    /// no certified enclosure exists.
     pub(super) fn bounds(&self) -> ([f64; 3], [f64; 3]) {
+        if let Some(certified) = self.certified_box() {
+            return certified;
+        }
         let pad = 0.01 * dist(self.lo_point, self.hi_point) + self.band();
-        if self.straight {
+        if self.straight && self.surface.is_planar() {
             return (
                 [
                     self.lo_point[0].min(self.hi_point[0]) - pad,
@@ -362,7 +363,7 @@ impl EdgeCurve {
     /// within the band, so a projection could not find it within the band
     /// either.
     pub(super) fn may_reach(&self, p: [f64; 3]) -> bool {
-        if self.straight {
+        if self.straight && self.surface.is_planar() {
             let pad = self.band() + STRAIGHT_ROUNDING * self.scale;
             return (0..3).all(|k| {
                 let lo = self.lo_point[k].min(self.hi_point[k]) - pad;
@@ -388,7 +389,7 @@ impl EdgeCurve {
     }
 
     fn enclose_whole(&self) -> Option<([f64; 3], [f64; 3])> {
-        if self.straight {
+        if self.straight && self.surface.is_planar() {
             let pad = self.band() + STRAIGHT_ROUNDING * self.scale;
             return Some((
                 [
@@ -509,6 +510,17 @@ impl EdgeCurve {
     pub(super) fn certified_on(&self, p: [f64; 3], exact: f64) -> super::enclosure::Decision {
         use super::enclosure::{point_on_curve, Decision, SideCurve};
         let projected = self.project(p);
+        if self.agreement > exact {
+            // The edge's two incident sides disagree by more than `exact`, so
+            // the primary side alone cannot certify coincidence within `exact`.
+            if projected.gap <= self.agreement {
+                super::witness::event("incidence", "edge_agreement_blocks_certified"); // @witness(incidence.edge_agreement_blocks_certified)
+                return Decision::Unresolved {
+                    lower: 0.0,
+                    upper: projected.gap.max(self.agreement),
+                };
+            }
+        }
         if projected.gap <= exact {
             return Decision::On { gap: projected.gap };
         }
@@ -7040,5 +7052,53 @@ mod tests {
         });
         assert!(e_micro < 1.0e-11);
         assert!(s_micro < 1.0e-8);
+    }
+
+    #[test]
+    fn edge_curve_agreement_blocks_false_certified_on() {
+        use truck_base::cgmath64::Vector4;
+        use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface};
+        let surface = super::super::fast_surface::SharedSurface::from_nurbs(NurbsSurface::new(
+            BSplineSurface::new(
+                (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+                vec![
+                    vec![
+                        Vector4::new(0.0, 0.0, 0.0, 1.0),
+                        Vector4::new(0.0, 1.0, 0.0, 1.0),
+                    ],
+                    vec![
+                        Vector4::new(1.0, 0.0, 0.0, 1.0),
+                        Vector4::new(1.0, 1.0, 0.0, 1.0),
+                    ],
+                ],
+            ),
+        ));
+        let curve = EdgeCurve {
+            key: EdgeKey::new(0, 0, 1),
+            lo_point: [0.0, 0.0, 0.0],
+            hi_point: [1.0, 0.0, 0.0],
+            sides: vec![Side {
+                face: 0,
+                index: 0,
+                uv_lo: [0.0, 0.0],
+                uv_hi: [1.0, 0.0],
+                netted: true,
+            }],
+            primary: 0,
+            surface,
+            straight: true,
+            scale: 1.0,
+            agreement: 1.0e-5,
+            encloser: std::sync::OnceLock::new(),
+            boxed: std::sync::OnceLock::new(),
+        };
+        let decision = curve.certified_on([0.5, 0.0, 0.0], 1.0e-9);
+        assert!(
+            matches!(
+                decision,
+                super::super::enclosure::Decision::Unresolved { .. }
+            ),
+            "edge side disagreement > exact must not claim Decision::On: {decision:?}"
+        );
     }
 }

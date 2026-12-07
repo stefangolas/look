@@ -552,10 +552,17 @@ impl RationalNet {
     }
 
     /// The outward-rounded axis-aligned hull of the control net. The
-    /// Bernstein convex-hull property encloses the patch image in this hull;
-    /// each bound is widened by one representable step so the result is a
-    /// certified enclosure, never an unrounded float min/max.
+    /// Bernstein convex-hull property encloses the patch image in this hull
+    /// only when every rational weight is strictly positive; each bound is
+    /// widened by one representable step so the result is a certified
+    /// enclosure, never an unrounded float min/max.
     fn control_net_enclosure(&self) -> Option<[[f64; 3]; 2]> {
+        if self.points.is_empty()
+            || self.weights.len() != self.points.len()
+            || self.weights.iter().any(|&w| !w.is_finite() || w <= 0.0)
+        {
+            return None;
+        }
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         for point in &self.points {
@@ -5654,5 +5661,21 @@ mod carrier_tests {
             Some(super::CARRIER_LINK)
         );
         assert_eq!(cause.backing(), Backing::NotBuilt);
+    }
+
+    #[test]
+    fn control_net_enclosure_rejects_non_positive_weights() {
+        let mut net = tetra_net();
+        assert!(net.control_net_enclosure().is_some());
+        net.weights[1] = 0.0;
+        assert!(
+            net.control_net_enclosure().is_none(),
+            "zero weight invalidates the convex-hull enclosure"
+        );
+        net.weights[1] = -0.5;
+        assert!(
+            net.control_net_enclosure().is_none(),
+            "negative weight invalidates the convex-hull enclosure"
+        );
     }
 }
