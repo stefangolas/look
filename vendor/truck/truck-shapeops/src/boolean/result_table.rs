@@ -1204,10 +1204,8 @@ impl ResultTable {
         let mut edge_images: BTreeMap<(usize, usize), Vec<(usize, usize, EdgeStrip<'_>)>> =
             BTreeMap::new();
 
-        // `LOOK_NO_ANALYTIC_FLUX=1` measures every curved face in its net chart.
-        let analytic = !super::diag::on("LOOK_NO_ANALYTIC_FLUX");
         for face in &self.faces {
-            if let Some(chart) = AnalyticChart::of(&face.carrier).filter(|_| analytic) {
+            if let Some(chart) = AnalyticChart::of(&face.carrier) {
                 if let Some(measured) = chart.measure(&pts, face) {
                     total_flux += measured.flux;
                     total_area += measured.area;
@@ -1430,8 +1428,8 @@ impl AnalyticChart {
         // accepts within a loose band (a cone of half-angle 5e-5 passes as a
         // cylinder 3 m from the origin). It stands for the face only where
         // the face's exact net lies on it to rounding; otherwise the net is
-        // integrated as it is. `LOOK_NO_CHART_FIT_CHECK=1` = trust the label.
-        if !crate::boolean::diag::on("LOOK_NO_CHART_FIT_CHECK") {
+        // integrated as it is.
+        {
             if let Some(net) = carrier.rational_net() {
                 let mut samples = Vec::with_capacity(49);
                 for iu in 0..=6 {

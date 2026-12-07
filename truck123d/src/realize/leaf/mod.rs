@@ -1643,8 +1643,7 @@ fn revolve_profile_conic(
     // partial one takes its chunk ends plus every multiple of the full
     // revolution's step inside each chunk, so two coaxial revolutions that
     // share a circle share the vertices on it (a sector standing on a ring).
-    // `LOOK_NO_ANGLE_LATTICE=1` = uniform stations over the arc.
-    let uniform = full || std::env::var_os("LOOK_NO_ANGLE_LATTICE").is_some();
+    let uniform = full;
     // The coarsest step of the nested lattice 360 / (steps 2^j) no wider
     // than the uniform spacing the arc had: a small arc keeps its station
     // density, and every coarser lattice (a full ring's) is a subset of it.

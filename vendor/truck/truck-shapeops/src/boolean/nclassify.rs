@@ -57,7 +57,7 @@ const RAY_DETERMINANT_FLOOR: f64 = 1.0e-12;
 // C2 Tolerance Category Audit (4 distinct uncertainty types — never conflate):
 // 1. Algebraic predicate slack (`BOUNDARY_SLACK = 1e-9`, `RAY_DETERMINANT_FLOOR = 1e-12`):
 //    dimensionless barycentric/determinant floors guarding division-by-zero in ray hits.
-// 2. Coincident-surface band (`COINCIDENT_BAND = 1e-9 * extent`, `COINCIDENT_FLOOR = 1e-6`):
+// 2. Coincident-surface band (`COINCIDENT_BAND = 1e-9 * extent`, floored by the exact band of the coordinates):
 //    exact-carrier geometric coincidence between independently placed faces.
 // 3. Tier-1 conservative mesh-chord clearance (`10 * tau_in = 1.0 mm`, `thin < tau_in`):
 //    guards against faceted chord sag on coarse polygons when propagating via neighbors.
@@ -1231,11 +1231,7 @@ impl FacetIndex {
                 .iter()
                 .flat_map(|p| p.iter())
                 .fold(0.0f64, |m, x| m.max(x.abs()));
-        let floor = if crate::boolean::diag::on("LOOK_COINCIDENT_FLOOR_ABS") {
-            COINCIDENT_FLOOR
-        } else {
-            super::membership::coincident_floor(scale)
-        };
+        let floor = super::membership::coincident_floor(scale);
         let band = (COINCIDENT_BAND * boundary_extent(boundary)).max(floor);
         let boxes: Vec<[[f64; 3]; 2]> = boundary
             .faces()
@@ -1315,9 +1311,6 @@ impl FacetIndex {
 
 /// The relative band within which two parallel facets are one surface.
 const COINCIDENT_BAND: f64 = 1.0e-9;
-/// The absolute floor of that band (mm): independently placed parts carry
-/// rounding of a few ulps of their placement.
-const COINCIDENT_FLOOR: f64 = 1.0e-6;
 
 /// The other leaves a fragment lies flat on, with whether their outward
 /// normals point the same way (`true`) or opposite (`false`): the P3

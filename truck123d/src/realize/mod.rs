@@ -347,7 +347,7 @@ fn realize_mirrored(tree: &TreeNode) -> Option<Result<SolidSet, Refusal>> {
 /// mirror or scale) is the same solid revolved from `start_deg + rz`. Folding
 /// the turn into the start angle puts its stations on the angle lattice of
 /// the frame it is placed in, shared by every coaxial revolution there.
-/// `None` when nothing folds. `LOOK_NO_ANGLE_LATTICE=1` = off.
+/// `None` when nothing folds.
 fn fold_lathe_turns(tree: &TreeNode) -> Option<TreeNode> {
     use crate::bd_bridge::SolidSpec;
     fn fold(node: &TreeNode, changed: &mut bool) -> TreeNode {
@@ -357,8 +357,7 @@ fn fold_lathe_turns(tree: &TreeNode) -> Option<TreeNode> {
                 canonical_lathe_frame(part).unwrap_or_else(|| node.clone())
             }
             TreeNode::Part { part }
-                if std::env::var_os("LOOK_NO_ANGLE_LATTICE").is_none()
-                    && part.rz != 0.0
+                if part.rz != 0.0
                     && part.rotation.is_none()
                     && part.mirror.is_none()
                     && part.scale.is_none()
@@ -408,13 +407,10 @@ fn fold_lathe_turns(tree: &TreeNode) -> Option<TreeNode> {
 /// turn is folded into the start angle. Coaxial revolutions then share one
 /// angle lattice in world angles, whatever frames they were authored in.
 /// `None` when the part is no framed revolution, is already canonical, or
-/// carries a mirror or scale. `LOOK_NO_ANGLE_LATTICE=1` = off.
+/// carries a mirror or scale.
 fn canonical_lathe_frame(part: &crate::bd_bridge::PartSpec) -> Option<TreeNode> {
     use crate::bd_bridge::{RotationFrame, SolidSpec};
-    if std::env::var_os("LOOK_NO_ANGLE_LATTICE").is_some()
-        || part.mirror.is_some()
-        || part.scale.is_some()
-    {
+    if part.mirror.is_some() || part.scale.is_some() {
         return None;
     }
     let frame = part.rotation.as_ref()?;
@@ -477,13 +473,10 @@ fn canonical_lathe_frame(part: &crate::bd_bridge::PartSpec) -> Option<TreeNode> 
 /// that line. It is rewritten as that exact revolution (a lathe in the frame
 /// of the circles' axis, composed with the part's placement), in place of
 /// lofting sampled polygons. `None` when the part is no such loft, or carries
-/// a mirror or a scale. `LOOK_NO_EXACT_CIRCLE_LOFT=1` = off.
+/// a mirror or a scale.
 fn coaxial_circle_loft(part: &crate::bd_bridge::PartSpec) -> Option<TreeNode> {
     use crate::bd_bridge::{LatheEdge, ProfileEdge, RotationFrame, SolidSpec};
-    if std::env::var_os("LOOK_NO_EXACT_CIRCLE_LOFT").is_some()
-        || part.mirror.is_some()
-        || part.scale.is_some()
-    {
+    if part.mirror.is_some() || part.scale.is_some() {
         return None;
     }
     let SolidSpec::Loft {
@@ -607,11 +600,7 @@ fn coaxial_circle_loft(part: &crate::bd_bridge::PartSpec) -> Option<TreeNode> {
 /// Only trees of placed parts, unplaced booleans and groups qualify: a
 /// reflection is about the origin, and a rewrite names its base's faces.
 /// `None` when the tree does not qualify or already sits near the origin.
-/// `LOOK_NO_LOCAL_FRAME=1` = off.
 fn realize_in_local_frame(tree: &TreeNode) -> Option<Result<SolidSet, Refusal>> {
-    if std::env::var_os("LOOK_NO_LOCAL_FRAME").is_some() {
-        return None;
-    }
     fn placements(node: &TreeNode, out: &mut Vec<[f64; 3]>) -> bool {
         match node {
             TreeNode::Part { part } => {

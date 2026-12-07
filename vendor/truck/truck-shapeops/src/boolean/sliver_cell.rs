@@ -65,9 +65,6 @@ pub fn seeded_anchors(arcs: &[TraceArc]) -> Anchors {
 /// trace) keep testing exact equality on the anchored arc.
 pub fn seeded_anchors_by_identity(arcs: &[TraceArc], ids: &BTreeMap<SeedId, u64>) -> Anchors {
     let mut anchors = seeded_anchors(arcs);
-    if crate::boolean::diag::on("LOOK_NO_ANCHOR_IDENTITY") {
-        return anchors;
-    }
     let mut by_identity: BTreeMap<u64, Vec<SeedId>> = BTreeMap::new();
     for (seed, id) in ids {
         by_identity.entry(*id).or_default().push(*seed);

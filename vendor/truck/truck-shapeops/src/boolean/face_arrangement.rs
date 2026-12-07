@@ -4236,15 +4236,12 @@ fn intersect_segments(a: Point2, b: Point2, c: Point2, d: Point2) -> Hit {
     // long one (an arc's run along a border segment, its points on the
     // border to rounding) is an overlap. Its line crossing would be a point
     // of neither, anywhere between two of its points.
-    // `LOOK_NO_NEAR_COLLINEAR_OVERLAP=1` = off.
     let near = |p: Point2, s0: Point2, s1: Point2| {
         let foot = closest_on_segment(p, s0, s1);
         let offset = sub(foot, p);
         dot2(offset, offset).sqrt() <= POINT_TOL
     };
-    if ((near(c, a, b) && near(d, a, b)) || (near(a, c, d) && near(b, c, d)))
-        && !crate::boolean::diag::on("LOOK_NO_NEAR_COLLINEAR_OVERLAP")
-    {
+    if (near(c, a, b) && near(d, a, b)) || (near(a, c, d) && near(b, c, d)) {
         crate::boolean::witness::event("dcel", "near_collinear_overlap"); // @witness(dcel.near_collinear_overlap)
         return Hit::Overlap;
     }

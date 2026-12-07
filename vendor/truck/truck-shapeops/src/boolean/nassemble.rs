@@ -955,14 +955,13 @@ fn nary_assemble_inner(
                 // a-v1-..-vk-b, each edge used once, beside a-b used once,
                 // is that chord's other copy when every v lies within the
                 // sag band and the path advances along a-b.
-                let curved_ok = !crate::boolean::diag::on("LOOK_NO_CURVED_TJ");
                 let place = |v: usize| -> Option<(f64, f64)> {
                     let pv = vertices.get(v)?;
                     let r = [pv[0] - pa[0], pv[1] - pa[1], pv[2] - pa[2]];
                     let t = (r[0] * d[0] + r[1] * d[1] + r[2] * d[2]) / length2;
                     let off = [r[0] - t * d[0], r[1] - t * d[1], r[2] - t * d[2]];
                     let gap = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt();
-                    let near = gap <= tau_in || (curved_ok && gap <= CURVED_TJ_SAG * length);
+                    let near = gap <= tau_in || gap <= CURVED_TJ_SAG * length;
                     (t > margin && t < 1.0 - margin && near).then_some((t, gap))
                 };
                 // Depth-first along once-used edges, t strictly increasing.

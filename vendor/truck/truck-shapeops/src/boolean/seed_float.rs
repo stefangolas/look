@@ -292,8 +292,7 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
     // vertex centroid of an L-shaped cell is its reflex corner, and there
     // the membership test meets the other leaf's edge and reads the cell as
     // coincident with it. Candidates must lie off every loop edge by more
-    // than the exact band. `LOOK_NO_STRICT_SAMPLE=1` = off.
-    let strict = !crate::boolean::diag::on("LOOK_NO_STRICT_SAMPLE");
+    // than the exact band.
     let band = {
         let scale = geometry.vertices().iter().fold(0.0f64, |m, p| {
             m.max(p[0].abs()).max(p[1].abs()).max(p[2].abs())
@@ -303,9 +302,6 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
     let point_in_fragment = |p: Point, vertices: &[[f64; 3]], loops: &[Vec<usize>]| -> bool {
         if !point_in_fragment(p, vertices, loops) {
             return false;
-        }
-        if !strict {
-            return true;
         }
         loops.iter().all(|lp| {
             (0..lp.len()).all(|k| {

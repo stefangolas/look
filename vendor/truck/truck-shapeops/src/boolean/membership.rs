@@ -30,23 +30,18 @@ type Point = [f64; 3];
 /// The boundary band of M1, per unit of the leaf's extent (the band the old
 /// ray membership used, now measured on the true surface).
 const BOUNDARY_BAND: f64 = super::geomap::BOUNDARY_BAND;
-/// M2's distance band: relative to the extent, with an absolute floor (the
-/// bands of the rule it replaces: `nclassify::COINCIDENT_BAND` / `_FLOOR`).
+/// M2's distance band, relative to the extent, floored by
+/// [`coincident_floor`].
 const COINCIDENT_BAND: f64 = 1.0e-9;
-const COINCIDENT_FLOOR: f64 = 1.0e-6;
 
 /// The absolute floor of the coincidence band: the exact band of the
 /// coordinates (1e-9 per unit of `scale` = 1 + the largest coordinate), the
 /// band identity and splitting decide coincidence with. Classification must
 /// call two faces one surface exactly when those stages do: a wider band
 /// here reads faces they keep apart as coincident, and the cells do not
-/// stitch. `LOOK_COINCIDENT_FLOOR_ABS=1` = an absolute 1e-6 mm.
+/// stitch.
 pub(super) fn coincident_floor(scale: f64) -> f64 {
-    if crate::boolean::diag::on("LOOK_COINCIDENT_FLOOR_ABS") {
-        COINCIDENT_FLOOR
-    } else {
-        1.0e-9 * scale
-    }
+    1.0e-9 * scale
 }
 /// The largest sine between two normals still called parallel.
 const COINCIDENT_SINE: f64 = 1.0e-6;

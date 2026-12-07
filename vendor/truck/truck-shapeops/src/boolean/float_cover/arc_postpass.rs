@@ -978,23 +978,19 @@ pub(super) fn unify_face_placements(
             // exactly, so three copies 1e-13 apart are three vertices and
             // the cells between them pair with nothing. Copies a period
             // apart (a seam) are different places and stay.
-            // `LOOK_NO_ONE_PLACE=1` = off.
-            if !crate::boolean::diag::on("LOOK_NO_ONE_PLACE") {
-                if let Some(&rep) = realizing
-                    .iter()
-                    .min_by(|&&x, &&y| misses[x].total_cmp(&misses[y]))
-                {
-                    let target = list[rep].2;
-                    for &i in &realizing {
-                        let uv = list[i].2;
-                        let gap =
-                            ((uv[0] - target[0]).powi(2) + (uv[1] - target[1]).powi(2)).sqrt();
-                        if uv != target && gap <= ONE_PLACE_UV {
-                            updates.push((list[i].0, list[i].1, target));
-                            moved += 1;
-                            super::witness::event("cover", "one_place_unified");
-                            // @witness(cover.one_place_unified)
-                        }
+            if let Some(&rep) = realizing
+                .iter()
+                .min_by(|&&x, &&y| misses[x].total_cmp(&misses[y]))
+            {
+                let target = list[rep].2;
+                for &i in &realizing {
+                    let uv = list[i].2;
+                    let gap = ((uv[0] - target[0]).powi(2) + (uv[1] - target[1]).powi(2)).sqrt();
+                    if uv != target && gap <= ONE_PLACE_UV {
+                        updates.push((list[i].0, list[i].1, target));
+                        moved += 1;
+                        super::witness::event("cover", "one_place_unified");
+                        // @witness(cover.one_place_unified)
                     }
                 }
             }

@@ -1353,8 +1353,8 @@ fn rewrite_planar_network(
             // (a fillet as wide as its face), vanishes: its two
             // long sides are one line, and the blends on either side meet
             // there. It is dropped and its coincident vertices welded
-            // below, graded snapped. `LOOK_NO_VANISHING_FACE=1` = refuse.
-            if new_holes.is_empty() && !crate::boolean::diag::on("LOOK_NO_VANISHING_FACE") {
+            // below, graded snapped.
+            if new_holes.is_empty() {
                 let proj: Vec<[f64; 2]> = new_outer
                     .iter()
                     .map(|&vi| {
