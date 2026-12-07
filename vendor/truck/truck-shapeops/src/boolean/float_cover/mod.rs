@@ -442,6 +442,7 @@ use super::{
 mod arc_postpass;
 mod arrangement_snap;
 mod diagnostics;
+mod subdivision;
 mod surface;
 #[cfg(test)]
 mod tests;

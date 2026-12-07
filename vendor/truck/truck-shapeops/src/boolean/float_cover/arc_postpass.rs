@@ -1873,100 +1873,22 @@ pub(super) fn insert_arc_t_junctions_with(
         return;
     }
     super::witness::event_by("cover", "arc_t_junction_inserted", inserts.len() as u64); // @witness(cover.arc_t_junction_inserted)
-                                                                                        // Apply per arc copy, last segment first so indices stay valid. Copies
-                                                                                        // are matched by origin ordinal (the producing trace arc).
-                                                                                        // Several junctions on one segment: insert in order of parameter along
-                                                                                        // the segment as stored (largest first keeps earlier ones in place).
-    inserts.sort_by(|left, right| right.1.total_cmp(&left.1));
-    // Each arc visits, in the global order, only the inserts whose segment
-    // names an id the arc carries at that moment (an insert whose segment
-    // ids are absent cannot match); an id an insert adds brings in the later
-    // inserts that name it. Same visits, same order, same result as looping
-    // over every insert for every arc.
-    let mut by_id: rustc_hash::FxHashMap<u64, Vec<usize>> = rustc_hash::FxHashMap::default();
-    for (index, ((from, to), _, _, _)) in inserts.iter().enumerate() {
-        by_id.entry(*from).or_default().push(index);
-        by_id.entry(*to).or_default().push(index);
-    }
-    for arcs in out.values_mut() {
-        for arc in arcs.iter_mut() {
-            let mut pending: BTreeSet<usize> = arc
-                .ids
-                .iter()
-                .filter_map(|id| by_id.get(id))
-                .flatten()
-                .copied()
-                .collect();
-            // Ids this pass inserted into this arc: a segment already split by
-            // an earlier junction is the run from `from` to `to` with only
-            // these between (powertrain block face 0:64: junctions e4, e5, e6
-            // all on one segment of arc 19; keyed by the original pair, only
-            // the first applied and e4 was dropped, leaving two copies of one
-            // line). `LOOK_NO_SPLIT_SEGMENT_TJ=1` = old (direct pair only).
-            let mut added: std::collections::HashSet<u64> = std::collections::HashSet::new();
-            let split_runs = !crate::boolean::diag::on("LOOK_NO_SPLIT_SEGMENT_TJ");
-            while let Some(current) = pending.pop_first() {
-                let ((from, to), t, id, model) = &inserts[current];
-                if arc.ids.contains(id) {
-                    continue;
-                }
-                let direct = (0..arc.ids.len().saturating_sub(1)).find(|&index| {
-                    (arc.ids[index] == *from && arc.ids[index + 1] == *to)
-                        || (arc.ids[index] == *to && arc.ids[index + 1] == *from)
-                });
-                let run = direct.map(|segment| (segment, segment + 1)).or_else(|| {
-                    if !split_runs {
-                        return None;
-                    }
-                    (0..arc.ids.len()).find_map(|i| {
-                        if arc.ids[i] != *from && arc.ids[i] != *to {
-                            return None;
-                        }
-                        let other = if arc.ids[i] == *from { *to } else { *from };
-                        let mut j = i + 1;
-                        while j < arc.ids.len() && added.contains(&arc.ids[j]) {
-                            j += 1;
-                        }
-                        (j < arc.ids.len() && j > i + 1 && arc.ids[j] == other).then_some((i, j))
-                    })
-                });
-                let Some((lo, hi)) = run else {
-                    continue;
-                };
-                // The parameter is measured from `from`; a reversed copy
-                // runs the segment the other way.
-                let t = if arc.ids[lo] == *from { *t } else { 1.0 - *t };
-                let (a, b) = (arc.points[lo], arc.points[hi]);
-                let uv = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-                // Place it among the junctions already in the run by their
-                // parameter along the original segment.
-                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                let length2 = (dx * dx + dy * dy).max(f64::MIN_POSITIVE);
-                let mut at = lo + 1;
-                while at < hi {
-                    let p = arc.points[at];
-                    let s = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2;
-                    if s > t {
-                        break;
-                    }
-                    at += 1;
-                }
-                if hi > lo + 1 {
-                    super::witness::event("cover", "arc_t_junction_split_segment");
-                    // @witness(cover.arc_t_junction_split_segment)
-                }
-                arc.points.insert(at, uv);
-                arc.ids.insert(at, *id);
-                arc.canonical.insert(at, *model);
-                added.insert(*id);
-                for &later in by_id.get(id).into_iter().flatten() {
-                    if later > current {
-                        pending.insert(later);
-                    }
-                }
-            }
-        }
-    }
+    let mut obligations: Vec<super::subdivision::Obligation> = inserts
+        .into_iter()
+        .map(
+            |((from, to), t, id, model)| super::subdivision::Obligation {
+                from,
+                to,
+                t,
+                id,
+                model,
+                uv: BTreeMap::new(),
+                curve: None,
+                replaces: false,
+            },
+        )
+        .collect();
+    super::subdivision::close(out, &mut obligations);
     // A tagged junction's point was placed on the hit arc by its parameter,
     // chord sag away from where the other arc ends on the same face. One
     // identity is one place on a face: it takes the uv of the arc that ends
@@ -3447,19 +3369,6 @@ pub(super) struct ArcCrossing {
     model: [f64; 3],
 }
 
-/// One triple-point insertion into both copies of one trace arc: keep points
-/// `..=lo`, insert the point, keep points `hi..`.
-pub(super) struct TripleEdit {
-    lo: usize,
-    hi: usize,
-    /// Position along the arc (segment index plus fraction, mean of the two
-    /// face copies): orders several crossings inside one segment.
-    position: f64,
-    id: u64,
-    model: [f64; 3],
-    uv: BTreeMap<FaceKey2, [f64; 2]>,
-}
-
 /// Welds triple points across faces (I5 for 3-surface vertices).
 ///
 /// A point where faces `a`, `b`, `c` of three operands meet lies on three
@@ -3566,7 +3475,7 @@ pub(super) fn weld_triple_points_with(
         groups.entry(root).or_default().push(index);
     }
 
-    let mut edits: BTreeMap<usize, Vec<TripleEdit>> = BTreeMap::new();
+    let mut obligations: Vec<super::subdivision::Obligation> = Vec::new();
     let mut next_id = 0u64;
     let mut welded_members: BTreeSet<usize> = BTreeSet::new();
     for members in groups.values() {
@@ -3712,17 +3621,31 @@ pub(super) fn weld_triple_points_with(
             };
             let lo = p0.min(p1).floor() as usize;
             let hi = p0.max(p1).floor() as usize + 1;
-            super::witness::event_if("cover", "triple_point_skew", hi - lo > 1); // @witness(cover.triple_point_skew)
+            // Copies that see the crossing on different segments of the arc
+            // resolve the stations between them to the crossing.
+            let skew = hi - lo > 1;
+            super::witness::event_if("cover", "triple_point_skew", skew); // @witness(cover.triple_point_skew)
+            let ends = out.get(&f0).and_then(|arcs| {
+                arcs.iter()
+                    .find(|arc| arc.origin.is_some_and(|origin| origin.0 == ordinal))
+                    .and_then(|arc| Some((*arc.ids.get(lo)?, *arc.ids.get(hi)?)))
+            });
+            let Some((from, to)) = ends else {
+                super::witness::event("cover", "triple_point_copy_mismatch"); // @witness(cover.triple_point_copy_mismatch)
+                continue;
+            };
             let mut uv = BTreeMap::new();
             uv.insert(f0, uv0);
             uv.insert(f1, uv1);
-            edits.entry(ordinal).or_default().push(TripleEdit {
-                lo,
-                hi,
-                position: 0.5 * (p0 + p1),
+            obligations.push(super::subdivision::Obligation {
+                from,
+                to,
+                t: 0.5 * (p0 + p1) - lo as f64,
                 id,
                 model,
                 uv,
+                curve: Some(ordinal),
+                replaces: skew,
             });
             applied = true;
         }
@@ -3809,68 +3732,7 @@ pub(super) fn weld_triple_points_with(
         }
     }
 
-    // Apply per arc, highest range first; an overlapping range on one arc is
-    // skipped on every copy alike (the edit set is per arc, not per copy).
-    for (ordinal, mut list) in edits {
-        // Highest range first, and within one segment the farthest crossing
-        // first: each insertion goes right after `lo`, so applying in
-        // descending position leaves them in order along the arc. Several
-        // crossings inside one single segment do not overlap (an exact
-        // two-point chord crossed by several arcs); only overlapping ranges
-        // conflict.
-        list.sort_by(|left, right| {
-            right
-                .lo
-                .cmp(&left.lo)
-                .then(right.position.total_cmp(&left.position))
-        });
-        let mut accepted: Vec<&TripleEdit> = Vec::new();
-        for edit in &list {
-            let same_segment = |previous: &&TripleEdit| {
-                edit.hi == edit.lo + 1 && previous.lo == edit.lo && previous.hi == edit.hi
-            };
-            if accepted
-                .last()
-                .is_some_and(|previous| edit.hi > previous.lo && !same_segment(previous))
-            {
-                super::witness::event("cover", "triple_point_conflict"); // @witness(cover.triple_point_conflict)
-                continue;
-            }
-            accepted.push(edit);
-        }
-        for (face, arcs) in out.iter_mut() {
-            for arc in arcs
-                .iter_mut()
-                .filter(|arc| arc.origin.is_some_and(|origin| origin.0 == ordinal))
-            {
-                for edit in &accepted {
-                    let Some(&uv) = edit.uv.get(face) else {
-                        // @allow(R2-silent-loss): an edit names only the two face copies of its arc; another face's copy is not this arc
-                        continue;
-                    };
-                    if edit.hi >= arc.points.len()
-                        || arc.ids.len() != arc.points.len()
-                        || arc.canonical.len() != arc.points.len()
-                    {
-                        super::witness::event("cover", "triple_point_copy_mismatch"); // @witness(cover.triple_point_copy_mismatch)
-                        continue;
-                    }
-                    let tail_points = arc.points.split_off(edit.hi);
-                    let tail_ids = arc.ids.split_off(edit.hi);
-                    let tail_canonical = arc.canonical.split_off(edit.hi);
-                    arc.points.truncate(edit.lo + 1);
-                    arc.ids.truncate(edit.lo + 1);
-                    arc.canonical.truncate(edit.lo + 1);
-                    arc.points.push(uv);
-                    arc.ids.push(edit.id);
-                    arc.canonical.push(edit.model);
-                    arc.points.extend(tail_points);
-                    arc.ids.extend(tail_ids);
-                    arc.canonical.extend(tail_canonical);
-                }
-            }
-        }
-    }
+    super::subdivision::close(out, &mut obligations);
 }
 
 /// Every proper crossing between two traced arcs of one face whose other faces

@@ -6511,7 +6511,7 @@ pub(super) fn trace_face_arcs(
     stage("clamp_arc_points_onto_square", &out, false);
     {
         let (added, unplaced) =
-            super::incidence::split_own_faces(&table.incidence, &edge_lists, &mut out);
+            super::incidence::split_own_faces(&table.incidence, &mut edge_lists, &mut out);
         super::witness::event_by("cover", "own_face_splits", added as u64); // @witness(cover.own_face_splits)
         super::witness::event_by("cover", "own_face_splits_unplaced", unplaced as u64); // @witness(cover.own_face_splits_unplaced)
         stage("split_own_faces", &out, false);
@@ -6559,7 +6559,8 @@ pub(super) fn trace_face_arcs(
         eprintln!("PAIRS summary checked={checked} differing={differing}");
     }
     // Invariant checks, always counted as witnesses (LOOK_CHECKS=N prints
-    // N examples each): I-1 one point per name, I-4 one name set per arc.
+    // N examples each): I-1 one point per name, and the copies of each
+    // traced arc agree on the span they share.
     {
         let print = std::env::var("LOOK_CHECKS")
             .ok()
@@ -6567,10 +6568,10 @@ pub(super) fn trace_face_arcs(
             .unwrap_or(0);
         let (names, over) =
             super::incidence::check_class_diameters(&trace.seeds, &table.ids, &edge_lists, print);
-        let (arcs, differ) = super::incidence::check_arc_copies(&out, print);
+        let (arcs, differ) = super::subdivision::arc_copies_disagree(&out, print);
         if print > 0 {
             eprintln!(
-                "CHECKS i1 names={names} over_band={over} i4 arcs={arcs} copies_differ={differ}"
+                "CHECKS i1 names={names} over_band={over} arcs={arcs} copies_disagree={differ}"
             );
         }
     }

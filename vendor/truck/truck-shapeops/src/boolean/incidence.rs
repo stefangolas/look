@@ -4763,76 +4763,6 @@ pub(super) fn check_one_place(
     breaches
 }
 
-/// I-4 (one copy): the copies of one trace arc (same trace
-/// ordinal, on its two faces and any host) carry the same set of names.
-/// Pieces of one arc on one face are pooled. Diagnostic: always counted
-/// (`check.i4_copies_differ`), LOOK_CHECKS=N prints N. Returns (ordinals
-/// with two or more copies, ordinals whose copies differ).
-pub(super) fn check_arc_copies(
-    out: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
-    print: usize,
-) -> (usize, usize) {
-    let mut copies: rustc_hash::FxHashMap<usize, Vec<((usize, u32), Vec<u64>)>> =
-        rustc_hash::FxHashMap::default();
-    for (face, arcs) in out {
-        for arc in arcs {
-            let Some((ordinal, _)) = arc.origin else {
-                continue;
-            };
-            let entry = copies.entry(ordinal).or_default();
-            let list = if let Some((_, existing)) = entry.iter_mut().find(|(f, _)| f == face) {
-                existing
-            } else {
-                entry.push((*face, Vec::with_capacity(arc.ids.len())));
-                match entry.last_mut() {
-                    Some((_, v)) => v,
-                    None => continue,
-                }
-            };
-            for &id in &arc.ids {
-                if super::identity_census::id_kind(id) != 2 {
-                    list.push(id);
-                }
-            }
-        }
-    }
-    let (mut multi, mut differ, mut shown) = (0usize, 0usize, 0usize);
-    for (ordinal, mut faces) in copies {
-        if faces.len() < 2 {
-            continue;
-        }
-        multi += 1;
-        for (_, ids) in &mut faces {
-            ids.sort_unstable();
-            ids.dedup();
-        }
-        let first = &faces[0].1;
-        if faces[1..].iter().all(|(_, ids)| ids == first) {
-            continue;
-        }
-        differ += 1;
-        super::witness::event("check", "i4_copies_differ"); // @witness(check.i4_copies_differ)
-        if shown < print {
-            shown += 1;
-            let all: std::collections::BTreeSet<u64> = faces
-                .iter()
-                .flat_map(|(_, ids)| ids.iter().copied())
-                .collect();
-            let detail: Vec<String> = faces
-                .iter()
-                .map(|(face, ids)| {
-                    let set: std::collections::BTreeSet<u64> = ids.iter().copied().collect();
-                    let missing: Vec<String> =
-                        all.difference(&set).map(|id| format!("{id:#x}")).collect();
-                    format!("{face:?} missing {missing:?}")
-                })
-                .collect();
-            eprintln!("CHECK I4 ordinal={ordinal} {}", detail.join(" ; "));
-        }
-    }
-    (multi, differ)
-}
-
 /// Foreign runs: a run of a face arc that lies along an authored edge (of
 /// any leaf, the arc's own face not being one of the edge's) IS that edge
 /// between the run's ends: its interior is replaced by the edge's table
@@ -5804,7 +5734,7 @@ pub(super) fn join_arc_ends_to_lists_only(
 /// own faces from their own list. Returns (added, unplaced).
 pub(super) fn split_own_faces(
     incidence: &Incidence,
-    lists: &EdgeLists,
+    lists: &mut EdgeLists,
     out: &mut BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
 ) -> (usize, usize) {
     super::witness::event("ran", "split_own_faces"); // @witness(ran.split_own_faces)
@@ -5815,12 +5745,85 @@ pub(super) fn split_own_faces(
         .flat_map(|arc| arc.ids.iter().copied())
         .filter(|id| !is_tip(*id))
         .collect();
-    // Three phases, in this order: (1) place every carried list point at
-    // its edge uv, (2) drop the arcs that then lie on their own face's
-    // border, (3) spike every face of the edge that no longer carries the
-    // point. Deciding "carries" before the drop leaves a face whose only
-    // carrier was a border arc split nowhere (hypercar details face 2:258,
-    // seed 0xd5; suspension_front face 13:301).
+    // A traced arc that runs along an authored edge of its own face for part
+    // of its length (a step face whose edge lies in the partner's coplanar
+    // face, the arc leaving the edge at its vertex) carries points of that
+    // edge. They join the edge's list, which owns the edge's vertex
+    // sequence, so the phases below place them on the own face and split
+    // every other face of the edge at the same parameters. On the edge means
+    // certified within the edge's exact band, in a run of at least two such
+    // points: a crossing is one point and is already a list point.
+    let mut run_points: Vec<(EdgeKey, EdgePoint, f64)> = Vec::new();
+    for (face, arcs) in out.iter() {
+        let Some(region) = incidence.region(*face) else {
+            continue;
+        };
+        for arc in arcs
+            .iter()
+            .filter(|arc| arc.origin.is_some() && arc.canonical.len() >= 3)
+        {
+            for (key, _) in region.edges() {
+                let Some(curve) = incidence.edge(*key) else {
+                    continue;
+                };
+                if curve.sides().len() < 2 {
+                    continue;
+                }
+                let exact = curve.exact();
+                let on: Vec<Option<f64>> = arc
+                    .canonical
+                    .iter()
+                    .map(|p| {
+                        let projection = curve.project(*p);
+                        (projection.gap <= exact
+                            && projection.t > 1.0e-9
+                            && projection.t < 1.0 - 1.0e-9)
+                            .then_some(projection.t)
+                    })
+                    .collect();
+                for (k, t) in on.iter().enumerate() {
+                    let Some(t) = *t else {
+                        continue;
+                    };
+                    let in_run = (k > 0 && on.get(k - 1).copied().flatten().is_some())
+                        || on.get(k + 1).copied().flatten().is_some();
+                    let (Some(&id), Some(&point)) = (arc.ids.get(k), arc.canonical.get(k)) else {
+                        continue;
+                    };
+                    if !in_run || is_tip(id) {
+                        continue;
+                    }
+                    run_points.push((*key, EdgePoint { t, id, point }, exact));
+                }
+            }
+        }
+    }
+    let mut run_listed = 0u64;
+    // A run point is interior to an arc lying along the border, which does
+    // not split the border there: every face of the edge, the own face
+    // included, takes a border split at it.
+    let run_ids: std::collections::BTreeSet<u64> =
+        run_points.iter().map(|(_, q, _)| q.id).collect();
+    for (key, point, exact) in run_points {
+        let Some(curve) = incidence.edge(key) else {
+            continue;
+        };
+        match curve.certified_on(point.point, exact) {
+            super::enclosure::Decision::On { .. } => {
+                if lists.add_point(key, point, curve.band(), Evidence::Certified) {
+                    run_listed += 1;
+                }
+            }
+            _ => super::witness::event("incidence", "border_run_point_unresolved"), // @witness(incidence.border_run_point_unresolved)
+        }
+    }
+    super::witness::event_by("incidence", "border_run_listed", run_listed); // @witness(incidence.border_run_listed)
+                                                                            // Three phases, in this order: (1) place every carried list point at
+                                                                            // its edge uv, (2) drop the arcs that then lie on their own face's
+                                                                            // border, (3) spike every face of the edge that no longer carries the
+                                                                            // point. Deciding "carries" before the drop leaves a face whose only
+                                                                            // carrier was a border arc split nowhere (hypercar details face 2:258,
+                                                                            // seed 0xd5; suspension_front face 13:301).
     let mut placed = 0usize;
     for (key, points) in lists.edges() {
         let Some(curve) = incidence.edge(*key) else {
@@ -5896,12 +5899,15 @@ pub(super) fn split_own_faces(
                 let here = |uv: &[f64; 2]| {
                     (uv[0] - at[0]).abs() <= 1.0e-9 && (uv[1] - at[1]).abs() <= 1.0e-9
                 };
+                let on_run = run_ids.contains(&q.id);
                 let carries = out.get(&face).is_some_and(|arcs| {
                     arcs.iter().any(|arc| {
-                        arc.ids
-                            .iter()
-                            .zip(&arc.points)
-                            .any(|(id, uv)| *id == q.id && here(uv))
+                        (!on_run || arc.is_border_split())
+                            && arc
+                                .ids
+                                .iter()
+                                .zip(&arc.points)
+                                .any(|(id, uv)| *id == q.id && here(uv))
                     })
                 }) || splits
                     .iter()
@@ -5937,114 +5943,6 @@ pub(super) fn split_own_faces(
                     super::float_cover::FaceArc::border_split(uv, q.id, q.point),
                 ));
             }
-        }
-    }
-    // A traced arc that runs along an authored edge of its own face for part
-    // of its length (a step face whose edge lies in the partner's coplanar
-    // face, the arc leaving the edge at its vertex) carries points on that
-    // edge that are on no list. The face's boundary there is the arc's run,
-    // so every other face of the edge takes the same points, or it keeps the
-    // edge whole and the two faces disagree on it. On the edge means within
-    // the edge's exact band, and in a run of at least two such points: a
-    // crossing is one point and is already a list point.
-    // `LOOK_NO_BORDER_RUN_SPLITS=1` = off.
-    if !crate::boolean::diag::on("LOOK_NO_BORDER_RUN_SPLITS") {
-        let mut runs: Vec<((usize, u32), u64, [f64; 2], [f64; 3])> = Vec::new();
-        // The run's points on their own face, at the edge's own uv: a run
-        // left at its marched uv lies a rounding off the border segment, and
-        // the arrangement crosses the two near-collinear segments.
-        let mut own: Vec<((usize, u32), u64, [f64; 2], [f64; 3], f64)> = Vec::new();
-        for (face, arcs) in out.iter() {
-            let Some(region) = incidence.region(*face) else {
-                continue;
-            };
-            for arc in arcs
-                .iter()
-                .filter(|arc| arc.origin.is_some() && arc.canonical.len() >= 3)
-            {
-                for (key, _) in region.edges() {
-                    let Some(curve) = incidence.edge(*key) else {
-                        continue;
-                    };
-                    if curve.sides().len() < 2 {
-                        continue;
-                    }
-                    let exact = curve.exact();
-                    let on: Vec<Option<f64>> = arc
-                        .canonical
-                        .iter()
-                        .map(|p| {
-                            let projection = curve.project(*p);
-                            (projection.gap <= exact
-                                && projection.t > 1.0e-9
-                                && projection.t < 1.0 - 1.0e-9)
-                                .then_some(projection.t)
-                        })
-                        .collect();
-                    for (k, t) in on.iter().enumerate() {
-                        let Some(t) = *t else {
-                            continue;
-                        };
-                        let in_run = (k > 0 && on.get(k - 1).copied().flatten().is_some())
-                            || on.get(k + 1).copied().flatten().is_some();
-                        let (Some(&id), Some(&point)) = (arc.ids.get(k), arc.canonical.get(k))
-                        else {
-                            continue;
-                        };
-                        if !in_run || is_tip(id) {
-                            continue;
-                        }
-                        for side in curve.sides() {
-                            let other = (key.leaf, side.face);
-                            if other != *face {
-                                runs.push((other, id, side.uv(t), point));
-                            } else {
-                                own.push((other, id, side.uv(t), point, curve.band()));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // The face's own border is split at the run's points as well: the
-        // arc's segments then are the border's own sub-segments, not a second
-        // polyline the arrangement crosses near-collinearly.
-        for (face, id, uv, point, band) in own {
-            if let (Some(arcs), Some(region)) = (out.get_mut(&face), incidence.region(face)) {
-                place_on_edge(arcs, face, id, uv, point, region, band);
-                let split = arcs
-                    .iter()
-                    .any(|arc| arc.is_border_split() && arc.ids.first() == Some(&id))
-                    || splits
-                        .iter()
-                        .any(|(f, arc)| *f == face && arc.ids.first() == Some(&id));
-                if !split {
-                    super::witness::event("incidence", "border_run_own_split"); // @witness(incidence.border_run_own_split)
-                    splits.push((
-                        face,
-                        super::float_cover::FaceArc::border_split(uv, id, point),
-                    ));
-                }
-            }
-        }
-        for (face, id, uv, point) in runs {
-            let carried = out
-                .get(&face)
-                .is_some_and(|arcs| arcs.iter().any(|arc| arc.ids.contains(&id)))
-                || splits
-                    .iter()
-                    .any(|(f, arc)| *f == face && arc.ids.first() == Some(&id));
-            if carried || incidence.region(face).is_none() {
-                continue;
-            }
-            super::witness::event("incidence", "border_run_split"); // @witness(incidence.border_run_split)
-            super::provenance::note(id, || {
-                format!("split_own_faces: border run split on face {face:?}")
-            });
-            splits.push((
-                face,
-                super::float_cover::FaceArc::border_split(uv, id, point),
-            ));
         }
     }
     let added = splits.len();
@@ -6835,23 +6733,6 @@ mod tests {
         assert!(merged, "an exactly coincident point is not added twice");
     }
 
-    #[test]
-    fn check_i4_counts_an_arc_whose_copies_carry_different_names() {
-        let copy = |ids: Vec<u64>| super::super::float_cover::FaceArc {
-            points: vec![[0.1, 0.1]; ids.len()],
-            canonical: vec![[0.0, 0.0, 0.0]; ids.len()],
-            ids,
-            origin: Some((42, (1, 0))),
-            ..super::super::float_cover::FaceArc::default()
-        };
-        let mut out: BTreeMap<(usize, u32), Vec<super::super::float_cover::FaceArc>> =
-            BTreeMap::new();
-        out.insert((0, 0), vec![copy(vec![1, 2, 3])]);
-        out.insert((1, 0), vec![copy(vec![1, 2, 3])]);
-        assert_eq!(check_arc_copies(&out, 0), (1, 0));
-        out.insert((1, 0), vec![copy(vec![1, 9, 3])]);
-        assert_eq!(check_arc_copies(&out, 0), (1, 1));
-    }
     use truck_geometry::prelude::{BSplineSurface, KnotVec};
 
     /// The exact quarter-cylinder band: u around (rational quadratic quarter
