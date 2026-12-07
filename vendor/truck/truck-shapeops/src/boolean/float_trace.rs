@@ -5689,7 +5689,15 @@ fn trace_operands_inner(
                         .into_iter()
                         .flatten()
                         .filter_map(|uv| surface_point(surface, *uv))
-                        .any(|end| distance(end, point3(model)) <= tau_in)
+                        .any(|end| {
+                            let end_arr = [end.x, end.y, end.z];
+                            let tol = if arc.pair == pair {
+                                tau_in
+                            } else {
+                                super::incidence::same_point(&[model, end_arr])
+                            };
+                            distance(end, point3(model)) <= tol
+                        })
                 })
         });
         if covered {

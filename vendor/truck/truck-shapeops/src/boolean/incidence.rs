@@ -454,6 +454,17 @@ impl EdgeCurve {
             .map(|side| side.uv(t.clamp(0.0, 1.0)))
     }
 
+    /// The uv of `t` on a specific loop side `side_index` of `face`, preventing
+    /// periodic seam faces that traverse the same edge twice from teleporting
+    /// onto the wrong seam copy.
+    pub(super) fn uv_on_side(&self, face: u32, side_index: usize, t: f64) -> Option<[f64; 2]> {
+        self.sides
+            .iter()
+            .find(|side| side.face == face && side.index == side_index)
+            .or_else(|| self.sides.iter().find(|side| side.face == face))
+            .map(|side| side.uv(t.clamp(0.0, 1.0)))
+    }
+
     /// The nearest curve point to `p`: a coarse scan, golden section around
     /// the best sample, then Newton on `(C(t) - p) . C'(t) = 0`, a step kept
     /// only when it does not increase the gap. One primitive for every
@@ -1358,23 +1369,27 @@ impl Incidence {
                 continue;
             }
             let Some(&(key, _)) = region.edges.get(i) else {
-                break;
+                continue;
             };
             let Some(curve) = self.edge(key) else {
-                break;
+                continue;
             };
             let projection = curve.project(point);
             if projection.gap > band {
                 super::witness::event("incidence", "w3_side_point_off_edge"); // @witness(incidence.w3_side_point_off_edge)
-                return None;
+                // Continue scanning: at a corner shared by two sides, `uv` lies
+                // on both sides while `point` may belong to the adjacent side.
+                continue;
             }
-            // An authored vertex is its corner uv exactly.
-            let at = if projection.t <= 0.0 || dist(point, curve.lo_point) <= band {
-                curve.uv_on(face.1, 0.0)
-            } else if projection.t >= 1.0 || dist(point, curve.hi_point) <= band {
-                curve.uv_on(face.1, 1.0)
+            // An authored vertex is its corner uv exactly; only snap within the
+            // exact band so distinct points inside `band` stay at their true t.
+            let exact = curve.exact();
+            let at = if projection.t <= 0.0 || dist(point, curve.lo_point) <= exact {
+                curve.uv_on_side(face.1, i, 0.0)
+            } else if projection.t >= 1.0 || dist(point, curve.hi_point) <= exact {
+                curve.uv_on_side(face.1, i, 1.0)
             } else {
-                curve.uv_on(face.1, projection.t)
+                curve.uv_on_side(face.1, i, projection.t)
             };
             super::witness::event_if("incidence", "w3_side_placed", at.is_some()); // @witness(incidence.w3_side_placed)
             return at;
@@ -3723,10 +3738,28 @@ impl EdgeLists {
 
     /// Adds renames decided outside the lists (a seed class at a shared
     /// vertex: `identity_table`); an id the lists already rename keeps that.
+    #[allow(dead_code)]
     pub(super) fn add_renames(&mut self, extra: impl IntoIterator<Item = (u64, (u64, [f64; 3]))>) {
         for (loser, winner) in extra {
             if loser != winner.0 {
                 self.renames.entry(loser).or_insert(winner);
+            }
+        }
+    }
+
+    /// Adds external renames while recording each loser's origin coordinates so
+    /// the transitive chain drift bound in [`Self::renamed`] is enforced.
+    pub(super) fn add_renames_with_origins(
+        &mut self,
+        extra: impl IntoIterator<Item = (u64, (u64, [f64; 3]))>,
+        origins: &BTreeMap<u64, [f64; 3]>,
+    ) {
+        for (loser, winner) in extra {
+            if loser != winner.0 {
+                self.renames.entry(loser).or_insert(winner);
+                if let Some(&origin) = origins.get(&loser) {
+                    self.origins.entry(loser).or_insert(origin);
+                }
             }
         }
     }
@@ -5112,6 +5145,19 @@ pub(super) fn table_point_rules(
     super::witness::event("ran", "table_point_rules"); // @witness(ran.table_point_rules)
     let is_tip = |id: u64| super::identity_census::id_kind(id) == 2;
     let vertex_class: rustc_hash::FxHashSet<u64> = vertex_ids.values().copied().collect();
+    // Canonical coordinate per shared vertex class (lowest `(leaf, vertex)`
+    // member), so Rule A assigns one coordinate to a vertex class regardless of
+    // which leaf face triggers the rename.
+    let mut class_canonical_point: rustc_hash::FxHashMap<u64, [f64; 3]> =
+        rustc_hash::FxHashMap::default();
+    for (&(leaf_idx, v_idx), &class_id) in vertex_ids {
+        if let Some(&pt) = leaves
+            .get(leaf_idx)
+            .and_then(|l| l.boundary().vertices().get(v_idx))
+        {
+            class_canonical_point.entry(class_id).or_insert(pt);
+        }
+    }
     // (A) vertex rule: decide the renames over all faces first
     let mut rename: rustc_hash::FxHashMap<u64, Option<(u64, [f64; 3])>> =
         rustc_hash::FxHashMap::default();
@@ -5130,7 +5176,14 @@ pub(super) fn table_point_rules(
             .loop_()
             .iter()
             .zip(region.corners_uv())
-            .filter_map(|(&v, uv)| Some((*vertex_ids.get(&(face.0, v))?, *vertices.get(v)?, *uv)))
+            .filter_map(|(&v, uv)| {
+                let class_id = *vertex_ids.get(&(face.0, v))?;
+                let pt = class_canonical_point
+                    .get(&class_id)
+                    .copied()
+                    .or_else(|| vertices.get(v).copied())?;
+                Some((class_id, pt, *uv))
+            })
             .collect();
         for (class, _, uv) in &corners {
             corner_of.insert((*face, *class), *uv);
@@ -5388,11 +5441,11 @@ pub(super) fn table_point_rules(
     // (C) Misnamed boundary end: an arc end whose uv lies ON a side of its
     // face (the arrangement splits the side there) but whose name's point is
     // outside the band of that side's edge was matched by the trace to a root
-    // on another edge of the face. The end is its own point: the face's
-    // surface at the uv, a fresh name on every copy of the arc (copies share
-    // the trace ordinal), listed on that edge so every face of the edge
-    // splits there.
-    let mut fresh: BTreeMap<(usize, bool), (u64, [f64; 3])> = BTreeMap::new();
+    // on another edge of the face. Keyed by `(ordinal, old_id, old_point)` so
+    // split pieces and reversed arc copies stay aligned, and checked against
+    // `lists.add_point` so an existing edge-list name is reused rather than
+    // silently dropped.
+    let mut fresh: Vec<(usize, u64, [f64; 3], u64, [f64; 3], f64)> = Vec::new();
     let mut serial = 0u64;
     for (face, arcs) in out.iter() {
         let Some(region) = incidence.region(*face) else {
@@ -5410,11 +5463,10 @@ pub(super) fn table_point_rules(
             {
                 continue;
             }
-            for (k, last) in [(0usize, false), (arc.ids.len() - 1, true)] {
-                if fresh.contains_key(&(ordinal, last))
-                    || is_tip(arc.ids[k])
-                    || vertex_class.contains(&arc.ids[k])
-                {
+            for k in [0usize, arc.ids.len() - 1] {
+                let old_id = arc.ids[k];
+                let old_pt = arc.canonical[k];
+                if is_tip(old_id) || vertex_class.contains(&old_id) {
                     continue;
                 }
                 let uv = arc.points[k];
@@ -5431,9 +5483,14 @@ pub(super) fn table_point_rules(
                     continue;
                 };
                 let band = curve.band();
+                if fresh.iter().any(|&(ord, oid, opt, _, _, _)| {
+                    ord == ordinal && oid == old_id && dist(opt, old_pt) <= band
+                }) {
+                    continue;
+                }
                 let at = arr(region.surface().subs(uv[0], uv[1]));
                 super::witness::event("considered", "table_rule_c"); // @witness(considered.table_rule_c)
-                let named_off = curve.project(arc.canonical[k]).gap > band;
+                let named_off = curve.project(old_pt).gap > band;
                 let exit_on = curve.project(at);
                 if !named_off
                     || exit_on.gap > band
@@ -5443,29 +5500,39 @@ pub(super) fn table_point_rules(
                     continue;
                 }
                 serial += 1;
-                let id = super::nassemble::shared_arc_identity(0x00ee_0000 + serial, 1);
-                let (old, named_gap, exit_gap) =
-                    (arc.ids[k], curve.project(arc.canonical[k]).gap, exit_on.gap);
-                super::provenance::note(old, || {
-                    format!(
-                        "table rule C: misnamed end on face {face:?} edge {key:?} (name {named_gap:.3e} off, exit {exit_gap:.3e}); renamed {id:#x}"
-                    )
-                });
-                super::provenance::note(id, || {
-                    format!("table rule C: new name for the exit of {old:#x} on edge {key:?}")
-                });
-                lists.add_point(
+                let candidate_id = super::nassemble::shared_arc_identity(0x00ee_0000 + serial, 1);
+                let (named_gap, exit_gap) = (curve.project(old_pt).gap, exit_on.gap);
+                let (id, resolved_at) = if lists.add_point(
                     *key,
                     EdgePoint {
                         t: exit_on.t,
-                        id,
+                        id: candidate_id,
                         point: at,
                     },
                     band,
                     // the end's uv lies on this side: construction
                     Evidence::Construction,
-                );
-                fresh.insert((ordinal, last), (id, at));
+                ) {
+                    (candidate_id, at)
+                } else if let Some(existing) = lists
+                    .points(*key)
+                    .iter()
+                    .min_by(|a, b| dist(a.point, at).total_cmp(&dist(b.point, at)))
+                    .filter(|q| dist(q.point, at) <= band)
+                {
+                    (existing.id, existing.point)
+                } else {
+                    continue;
+                };
+                super::provenance::note(old_id, || {
+                    format!(
+                        "table rule C: misnamed end on face {face:?} edge {key:?} (name {named_gap:.3e} off, exit {exit_gap:.3e}); renamed {id:#x}"
+                    )
+                });
+                super::provenance::note(id, || {
+                    format!("table rule C: new name for the exit of {old_id:#x} on edge {key:?}")
+                });
+                fresh.push((ordinal, old_id, old_pt, id, resolved_at, band));
                 super::witness::event("incidence", "misnamed_boundary_end"); // @witness(incidence.misnamed_boundary_end)
             }
         }
@@ -5480,16 +5547,20 @@ pub(super) fn table_point_rules(
                 if n < 2 || arc.canonical.len() != n {
                     continue;
                 }
-                for (k, last) in [(0usize, false), (n - 1, true)] {
-                    if let Some((id, at)) = fresh.get(&(ordinal, last)) {
-                        let (old, face) = (arc.ids[k], *copy_face);
-                        super::provenance::note(*id, || {
-                            format!("table rule C: copy on face {face:?} renamed from {old:#x}")
+                for k in [0usize, n - 1] {
+                    let cur_id = arc.ids[k];
+                    let cur_pt = arc.canonical[k];
+                    if let Some(&(_, _, _, id, at, _)) = fresh.iter().find(|&&(ord, oid, opt, _, _, band)| {
+                        ord == ordinal && oid == cur_id && dist(opt, cur_pt) <= band
+                    }) {
+                        let face = *copy_face;
+                        super::provenance::note(id, || {
+                            format!("table rule C: copy on face {face:?} renamed from {cur_id:#x}")
                         });
-                        arc.ids[k] = *id;
-                        arc.canonical[k] = *at;
+                        arc.ids[k] = id;
+                        arc.canonical[k] = at;
                         if let Some(slot) = arc.points.get_mut(k) {
-                            if let Some(uv) = incidence.place_uv(face, *slot, *at) {
+                            if let Some(uv) = incidence.place_uv(face, *slot, at) {
                                 *slot = uv;
                             }
                         }
@@ -6109,7 +6180,15 @@ pub(super) fn run_is_edge(curve: &EdgeCurve, points: &[[f64; 3]]) -> RunGrade {
             (w[0][1] + w[1][1]) / 2.0,
             (w[0][2] + w[1][2]) / 2.0,
         ];
-        if curve.project(mid).gap > band.max(SAMPLE_SAG) {
+        // Straight edges have zero curvature sag; curved edges allow bounded
+        // chord sag relative to segment length so shallow crescents are not
+        // misclassified as authored edges.
+        let sag_limit = if curve.is_straight() {
+            band
+        } else {
+            band.max(SAMPLE_SAG.min(0.05 * dist(w[0], w[1])))
+        };
+        if curve.project(mid).gap > sag_limit {
             return RunGrade::Off;
         }
     }
@@ -7100,5 +7179,57 @@ mod tests {
             ),
             "edge side disagreement > exact must not claim Decision::On: {decision:?}"
         );
+    }
+
+    #[test]
+    fn uv_on_side_disambiguates_periodic_seam_sides() {
+        use truck_base::cgmath64::Vector4;
+        use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface};
+        let surface = super::super::fast_surface::SharedSurface::from_nurbs(NurbsSurface::new(
+            BSplineSurface::new(
+                (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+                vec![
+                    vec![
+                        Vector4::new(0.0, 0.0, 0.0, 1.0),
+                        Vector4::new(0.0, 1.0, 0.0, 1.0),
+                    ],
+                    vec![
+                        Vector4::new(1.0, 0.0, 0.0, 1.0),
+                        Vector4::new(1.0, 1.0, 0.0, 1.0),
+                    ],
+                ],
+            ),
+        ));
+        // Same face traverses one periodic seam edge on side 1 (u=0) and side 3 (u=1).
+        let curve = EdgeCurve {
+            key: EdgeKey::new(0, 0, 1),
+            lo_point: [0.0, 0.0, 0.0],
+            hi_point: [0.0, 1.0, 0.0],
+            sides: vec![
+                Side {
+                    face: 0,
+                    index: 1,
+                    uv_lo: [0.0, 0.0],
+                    uv_hi: [0.0, 1.0],
+                    netted: true,
+                },
+                Side {
+                    face: 0,
+                    index: 3,
+                    uv_lo: [1.0, 0.0],
+                    uv_hi: [1.0, 1.0],
+                    netted: true,
+                },
+            ],
+            primary: 0,
+            surface,
+            straight: true,
+            scale: 1.0,
+            agreement: 0.0,
+            encloser: std::sync::OnceLock::new(),
+            boxed: std::sync::OnceLock::new(),
+        };
+        assert_eq!(curve.uv_on_side(0, 1, 0.5), Some([0.0, 0.5]));
+        assert_eq!(curve.uv_on_side(0, 3, 0.5), Some([1.0, 0.5]));
     }
 }

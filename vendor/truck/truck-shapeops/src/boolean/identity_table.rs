@@ -282,7 +282,13 @@ impl IdentityTable {
         lap("edge_lists");
         let renames = vertex_renames;
         super::witness::event_by("identity", "seed_at_vertex_renamed", renames.len() as u64); // @witness(identity.seed_at_vertex_renamed)
-        table.edge_lists.add_renames(renames);
+        let mut id_origins: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
+        for (seed, &id) in &table.ids {
+            if let Some(&pt) = table.models.get(seed) {
+                id_origins.entry(id).or_insert(pt);
+            }
+        }
+        table.edge_lists.add_renames_with_origins(renames, &id_origins);
         // Every rename is known: a refused chain's loser regains its point.
         let restored = table.edge_lists.restore_refused();
         super::witness::event_by("identity", "refused_rename_restored", restored as u64); // @witness(identity.refused_rename_restored)
@@ -447,7 +453,9 @@ fn seed_vertex_renames(
     // E, is that vertex exactly when the vertex lies on F; with the vertex a
     // corner of F, when it lies on E. Near is not on: a face passing a few
     // micrometres from the vertex crosses each edge there at its own point.
-    // The certified predicate decides; undecided keeps the reason alone.
+    // The certified predicate decides; only certified `On` inside the trim
+    // confirms a construction reason. `Off`, `Unresolved`, and missing
+    // incidence fail closed instead of forcing a vertex rename.
     let lies_on = |decision: Option<super::enclosure::Decision>| match decision {
         Some(super::enclosure::Decision::On { .. }) => true,
         Some(super::enclosure::Decision::Off { .. }) => {
@@ -456,7 +464,7 @@ fn seed_vertex_renames(
         }
         _ => {
             super::witness::event("identity", "seed_vertex_reason_unresolved"); // @witness(identity.seed_vertex_reason_unresolved)
-            true
+            false
         }
     };
     let reason = |class: u64, vertex: u64, at: [f64; 3], exact: f64| {
@@ -473,7 +481,7 @@ fn seed_vertex_renames(
                         incidence
                             .region((s.other_leaf, s.other_face))
                             .and_then(|region| region.certified_on_surface(at, exact))
-                            .map(|(decision, _)| decision),
+                            .and_then(|(decision, in_trim)| in_trim.then_some(decision)),
                     );
                 }
                 if leaf == s.other_leaf && corner_of(leaf, s.other_face, v) {

@@ -2747,11 +2747,15 @@ pub(super) fn coplanar_imprint(
                 if let Some(arcs) = out.get_mut(&host) {
                     let before = arcs.len();
                     // Along the chord: every model point within the coplanar
-                    // run ratio of the chord's length from the segment.
+                    // run ratio of the chord's length from the segment, capped
+                    // at a bounded construction tolerance so wide chords never
+                    // swallow distinct nearby arcs.
                     let chord = sub(end.2, start.2);
                     let chord2 = dot(chord, chord);
+                    let tau_in = Policy::default_construction().tau_in;
                     let along = |arc: &FaceArc| {
-                        let tol = COPLANAR_RUN_RATIO * chord2.sqrt();
+                        let tol = (COPLANAR_RUN_RATIO * chord2.sqrt())
+                            .min(tau_in.max(10.0 * same_point(&[start.2, end.2])));
                         let ends_match = match (arc.canonical.first(), arc.canonical.last()) {
                             (Some(&a), Some(&b)) => {
                                 (dist(a, start.2) <= tol && dist(b, end.2) <= tol)
@@ -2768,7 +2772,7 @@ pub(super) fn coplanar_imprint(
                                     start.2[1] + t * chord[1],
                                     start.2[2] + t * chord[2],
                                 ];
-                                dist(*point, foot) <= COPLANAR_RUN_RATIO * chord2.sqrt()
+                                dist(*point, foot) <= tol
                             })
                     };
                     arcs.retain(|arc| {
@@ -3172,20 +3176,23 @@ pub(super) fn identity_table_audit(
 pub(super) const ARC_POINT_WELD_GAP: f64 = 1.0e-6;
 
 pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
-    const GAP: f64 = ARC_POINT_WELD_GAP;
+    let gap_limit = super::incidence::current_model_extent()
+        .map(|ext| (ARC_POINT_WELD_GAP * ext).max(1.0e-12))
+        .unwrap_or(ARC_POINT_WELD_GAP);
     // Spike tips (arc ordinals 0x00d0_0000 and up) only split a border and
-    // are dropped as slits; two tips a fraction of GAP from one border point
+    // are dropped as slits; two tips a fraction of gap_limit from one border point
     // on two faces are different points and never weld.
     let is_spike = |id: u64| ((id >> 24) & 0x00ff_ffff) >= 0x00d0_0000;
     let is_arc_point =
         |id: u64| (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id) && !is_spike(id);
-    // An interior arc point within GAP of its own arc's end carries no
+    // An interior arc point within gap_limit of its own arc's end carries no
     // geometry (a trace's first or last micro-step). Left in place, two arcs
     // leaving one seed on two faces can weld such points into one identity,
     // putting the same micro-edge inside both faces. Every copy of an arc has
     // the same model points, so the copies stay aligned.
     let near = |a: [f64; 3], b: [f64; 3]| {
-        (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2) <= GAP * GAP
+        let g = same_point(&[a, b]).min(gap_limit);
+        (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2) <= g * g
     };
     let mut trimmed = 0u64;
     for arcs in out.values_mut() {
@@ -3244,7 +3251,7 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
     // |p.d - q.d| <= ||p - q||, so scanning proj_j - proj_i <= sweep_tol has
     // zero false negatives while avoiding 27-cell hash-grid probing.
     const SWEEP_DIR: [f64; 3] = [0.8023039618207144, 0.4958511160448078, 0.3323251789861733];
-    let sweep_tol = GAP * (1.0 + 1.0e-9) + 1.0e-15;
+    let sweep_tol = gap_limit * (1.0 + 1.0e-9) + 1.0e-15;
     let mut swept: Vec<(f64, usize)> = points
         .iter()
         .enumerate()
@@ -3269,9 +3276,9 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             if id_i == id_j {
                 continue;
             }
-            if (pi[0] - pj[0]).abs() <= GAP
-                && (pi[1] - pj[1]).abs() <= GAP
-                && (pi[2] - pj[2]).abs() <= GAP
+            if (pi[0] - pj[0]).abs() <= gap_limit
+                && (pi[1] - pj[1]).abs() <= gap_limit
+                && (pi[2] - pj[2]).abs() <= gap_limit
             {
                 let (lo, hi) = if idx_i < idx_j {
                     (idx_i, idx_j)
@@ -3283,10 +3290,10 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
         }
     }
     pairs.sort_unstable();
-    // Coincidence is an equivalence: every point of one connected cluster
-    // takes the cluster's least id and that id's model point, whatever order
-    // the pairs arrive in.
+    // Coincidence is an equivalence with bounded cluster diameter (<= 2*gap_limit)
+    // to prevent transitive chain drift across distinct nearby curves.
     let mut parent: Vec<usize> = (0..points.len()).collect();
+    let mut cluster_box: Vec<([f64; 3], [f64; 3])> = points.iter().map(|&(_, p)| (p, p)).collect();
     fn root(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
             parent[i] = parent[parent[i]];
@@ -3294,12 +3301,22 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
         }
         i
     }
+    let merge_boxes = |a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])| {
+        (
+            [a.0[0].min(b.0[0]), a.0[1].min(b.0[1]), a.0[2].min(b.0[2])],
+            [a.1[0].max(b.1[0]), a.1[1].max(b.1[1]), a.1[2].max(b.1[2])],
+        )
+    };
+    let box_diag = |b: ([f64; 3], [f64; 3])| {
+        ((b.1[0] - b.0[0]).powi(2) + (b.1[1] - b.0[1]).powi(2) + (b.1[2] - b.0[2]).powi(2)).sqrt()
+    };
     let mut first_of: rustc_hash::FxHashMap<u64, usize> = rustc_hash::FxHashMap::default();
     for (index, (id, _)) in points.iter().enumerate() {
         let first = *first_of.entry(*id).or_insert(index);
         let (a, b) = (root(&mut parent, first), root(&mut parent, index));
         if a != b {
             parent[b] = a;
+            cluster_box[a] = merge_boxes(cluster_box[a], cluster_box[b]);
         }
     }
     for (index, other_index) in pairs {
@@ -3311,15 +3328,21 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             + (model[1] - other_model[1]).powi(2)
             + (model[2] - other_model[2]).powi(2))
         .sqrt();
-        if gap <= GAP {
+        if gap <= gap_limit {
             let (a, b) = (root(&mut parent, index), root(&mut parent, other_index));
             if a != b {
+                let merged = merge_boxes(cluster_box[a], cluster_box[b]);
+                if box_diag(merged) > 2.0 * gap_limit {
+                    super::witness::event("cover", "arc_point_weld_chain_refused"); // @witness(cover.arc_point_weld_chain_refused)
+                    continue;
+                }
                 let (keep, drop) = if points[a].0 <= points[b].0 {
                     (a, b)
                 } else {
                     (b, a)
                 };
                 parent[drop] = keep;
+                cluster_box[keep] = merged;
             }
         }
     }
@@ -3341,6 +3364,35 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
                 if let Some(&(keep, keep_model)) = target.get(id) {
                     *id = keep;
                     *model = keep_model;
+                }
+            }
+            if !arc.also.is_empty() {
+                let mut remapped_also: Vec<((u64, u64), usize)> = Vec::with_capacity(arc.also.len());
+                for ((a, b), leaf) in std::mem::take(&mut arc.also) {
+                    let ra = target.get(&a).map_or(a, |&(k, _)| k);
+                    let rb = target.get(&b).map_or(b, |&(k, _)| k);
+                    if ra != rb {
+                        let entry = ((ra.min(rb), ra.max(rb)), leaf);
+                        if !remapped_also.contains(&entry) {
+                            remapped_also.push(entry);
+                        }
+                    }
+                }
+                arc.also = remapped_also;
+            }
+            // Welding can collapse two adjacent stations into one identity.
+            let mut k = 1;
+            while k < arc.ids.len() {
+                if arc.ids[k] == arc.ids[k - 1] && arc.ids.len() > 2 {
+                    arc.ids.remove(k);
+                    if k < arc.points.len() {
+                        arc.points.remove(k);
+                    }
+                    if k < arc.canonical.len() {
+                        arc.canonical.remove(k);
+                    }
+                } else {
+                    k += 1;
                 }
             }
         }
@@ -3437,9 +3489,13 @@ pub(super) fn weld_triple_points_with(
         }
     }
     // Group copies: per (triple, arc), join each crossing to the nearest
-    // crossing of another face within one segment along the arc.
+    // crossing of another face within one segment along the arc. Also join
+    // crossings sharing an arc within 1 segment and model-space coincidence
+    // (`same_point`) across distinct triples so k >= 4 concurrent surfaces
+    // meeting at a single junction weld into one shared vertex id.
     let mut parent: Vec<usize> = (0..crossings.len()).collect();
     let mut by_arc: BTreeMap<([FaceKey2; 3], usize), Vec<(usize, FaceKey2, f64)>> = BTreeMap::new();
+    let mut by_ordinal: BTreeMap<usize, Vec<(usize, FaceKey2, f64)>> = BTreeMap::new();
     for (index, crossing) in crossings.iter().enumerate() {
         for &(ordinal, segment, t) in &crossing.arcs {
             by_arc.entry((crossing.triple, ordinal)).or_default().push((
@@ -3447,8 +3503,22 @@ pub(super) fn weld_triple_points_with(
                 crossing.face,
                 segment as f64 + t,
             ));
+            by_ordinal.entry(ordinal).or_default().push((
+                index,
+                crossing.face,
+                segment as f64 + t,
+            ));
         }
     }
+    let mut unite = |i: usize, j: usize| {
+        let a = find_seed_root(&mut parent, i);
+        let b = find_seed_root(&mut parent, j);
+        if a != b {
+            if let Some(slot) = parent.get_mut(a.max(b)) {
+                *slot = a.min(b);
+            }
+        }
+    };
     for list in by_arc.values() {
         for &(index, face, position) in list {
             let nearest = list
@@ -3458,12 +3528,31 @@ pub(super) fn weld_triple_points_with(
                 .filter(|other| other.1 <= 1.0)
                 .min_by(|left, right| left.1.total_cmp(&right.1));
             if let Some((other, _)) = nearest {
-                let a = find_seed_root(&mut parent, index);
-                let b = find_seed_root(&mut parent, other);
-                if a != b {
-                    if let Some(slot) = parent.get_mut(a.max(b)) {
-                        *slot = a.min(b);
-                    }
+                unite(index, other);
+            }
+        }
+    }
+    // Cross-triple concurrency (k >= 4 surfaces at one junction): two crossings
+    // on the same arc within 1 segment and within `same_point` in model space
+    // belong to the same k-surface vertex.
+    for list in by_ordinal.values() {
+        if list.len() < 3 {
+            continue;
+        }
+        for i in 0..list.len() {
+            let (idx_a, _fa, pos_a) = list[i];
+            let ma = crossings[idx_a].model;
+            for &(idx_b, _fb, pos_b) in &list[i + 1..] {
+                if (pos_a - pos_b).abs() > 1.0 {
+                    continue;
+                }
+                let mb = crossings[idx_b].model;
+                let gap = ((ma[0] - mb[0]).powi(2)
+                    + (ma[1] - mb[1]).powi(2)
+                    + (ma[2] - mb[2]).powi(2))
+                .sqrt();
+                if gap <= same_point(&[ma, mb]) {
+                    unite(idx_a, idx_b);
                 }
             }
         }
@@ -3477,6 +3566,7 @@ pub(super) fn weld_triple_points_with(
     let mut obligations: Vec<super::subdivision::Obligation> = Vec::new();
     let mut next_id = 0u64;
     let mut welded_members: BTreeSet<usize> = BTreeSet::new();
+    let tau_in = Policy::default_construction().tau_in;
     for members in groups.values() {
         let group: Vec<&ArcCrossing> = members.iter().filter_map(|&m| crossings.get(m)).collect();
         if group.len() < 2 {
@@ -3484,20 +3574,45 @@ pub(super) fn weld_triple_points_with(
             continue;
         }
         let faces: BTreeSet<FaceKey2> = group.iter().map(|c| c.face).collect();
-        if faces.len() != group.len() {
-            super::witness::event("cover", "triple_point_ambiguous"); // @witness(cover.triple_point_ambiguous)
-            continue;
-        }
-        // Only a complete group welds: one copy on each face of its triple.
-        // A partial weld would give two of the three arcs the shared point
-        // while the third still crosses them at a nearby LOCAL vertex.
-        let complete = group.len() == 3
+        let is_exact_triple = faces.len() == 3
+            && group.len() == 3
             && group.first().is_some_and(|first| {
                 group.iter().all(|c| c.triple == first.triple)
                     && first.triple.iter().all(|face| faces.contains(face))
             });
-        if !complete {
-            super::witness::event("cover", "triple_point_incomplete"); // @witness(cover.triple_point_incomplete)
+        let is_k_junction = if !is_exact_triple && faces.len() >= 4 {
+            // Every crossing in a k-surface junction must lie within tau_in of
+            // the group centroid, and every arc ordinal carried by the group
+            // must appear on at least two distinct faces of the group.
+            let mut mean = [0.0f64; 3];
+            for c in &group {
+                for axis in 0..3 {
+                    mean[axis] += c.model[axis] / group.len() as f64;
+                }
+            }
+            let tight = group.iter().all(|c| {
+                let g = ((c.model[0] - mean[0]).powi(2)
+                    + (c.model[1] - mean[1]).powi(2)
+                    + (c.model[2] - mean[2]).powi(2))
+                .sqrt();
+                g <= tau_in
+            });
+            let mut arc_faces: BTreeMap<usize, BTreeSet<FaceKey2>> = BTreeMap::new();
+            for c in &group {
+                for &(ord, _, _) in &c.arcs {
+                    arc_faces.entry(ord).or_default().insert(c.face);
+                }
+            }
+            tight && !arc_faces.is_empty() && arc_faces.values().all(|fs| fs.len() == 2)
+        } else {
+            false
+        };
+        if !is_exact_triple && !is_k_junction {
+            if faces.len() != group.len() {
+                super::witness::event("cover", "triple_point_ambiguous"); // @witness(cover.triple_point_ambiguous)
+            } else {
+                super::witness::event("cover", "triple_point_incomplete"); // @witness(cover.triple_point_incomplete)
+            }
             continue;
         }
         let mut model = [0.0f64; 3];
@@ -3508,127 +3623,162 @@ pub(super) fn weld_triple_points_with(
             }
         }
         let mut solved_uv: BTreeMap<FaceKey2, [f64; 2]> = BTreeMap::new();
-        if let (Some(surfaces), [g0, g1, g2]) = (solve, group.as_slice()) {
-            if let (Some(s0), Some(s1), Some(s2)) = (
-                surfaces.get(&g0.face),
-                surfaces.get(&g1.face),
-                surfaces.get(&g2.face),
-            ) {
-                let doms = [s0.domain(), s1.domain(), s2.domain()];
-                let in_domains = |uvs: &[[f64; 2]; 3]| {
-                    uvs.iter().zip(doms.iter()).all(|(uv, dom)| {
-                        uv[0] >= dom.u[0] - 1.0e-9
-                            && uv[0] <= dom.u[1] + 1.0e-9
-                            && uv[1] >= dom.v[0] - 1.0e-9
-                            && uv[1] <= dom.v[1] + 1.0e-9
-                    })
-                };
-                match super::realization::solve_triple_point([s0, s1, s2], [g0.uv, g1.uv, g2.uv]) {
-                    Some((uvs, point))
-                        if in_domains(&uvs)
-                            && ((point[0] - model[0]).powi(2)
-                                + (point[1] - model[1]).powi(2)
-                                + (point[2] - model[2]).powi(2))
-                            .sqrt()
-                                <= Policy::default_construction().tau_in =>
-                    {
-                        super::witness::event("cover", "triple_point_solved"); // @witness(cover.triple_point_solved)
-                                                                               // M3c non-blocking coverage: when all 3 carriers carry a
-                                                                               // multi-span SpanIndex, attempt coupled 6x6 Krawczyk
-                                                                               // certification around the solved root (emits
-                                                                               // `m3.triple_6x6_certified` without gating construction).
-                        if let (Some(i0), Some(i1), Some(i2)) =
-                            (s0.span_index(), s1.span_index(), s2.span_index())
+        if is_exact_triple {
+            if let (Some(surfaces), [g0, g1, g2]) = (solve, group.as_slice()) {
+                if let (Some(s0), Some(s1), Some(s2)) = (
+                    surfaces.get(&g0.face),
+                    surfaces.get(&g1.face),
+                    surfaces.get(&g2.face),
+                ) {
+                    let doms = [s0.domain(), s1.domain(), s2.domain()];
+                    let in_domains = |uvs: &[[f64; 2]; 3]| {
+                        uvs.iter().zip(doms.iter()).all(|(uv, dom)| {
+                            uv[0] >= dom.u[0] - 1.0e-9
+                                && uv[0] <= dom.u[1] + 1.0e-9
+                                && uv[1] >= dom.v[0] - 1.0e-9
+                                && uv[1] <= dom.v[1] + 1.0e-9
+                        })
+                    };
+                    match super::realization::solve_triple_point(
+                        [s0, s1, s2],
+                        [g0.uv, g1.uv, g2.uv],
+                    ) {
+                        Some((uvs, point))
+                            if in_domains(&uvs)
+                                && ((point[0] - model[0]).powi(2)
+                                    + (point[1] - model[1]).powi(2)
+                                    + (point[2] - model[2]).powi(2))
+                                .sqrt()
+                                    <= tau_in =>
                         {
-                            let h = 1.0e-6;
-                            if let (Ok(b0), Ok(b1), Ok(b2), Ok(b3), Ok(b4), Ok(b5)) = (
-                                crate::boolean::interval::Interval::try_from((
-                                    uvs[0][0] - h,
-                                    uvs[0][0] + h,
-                                )),
-                                crate::boolean::interval::Interval::try_from((
-                                    uvs[0][1] - h,
-                                    uvs[0][1] + h,
-                                )),
-                                crate::boolean::interval::Interval::try_from((
-                                    uvs[1][0] - h,
-                                    uvs[1][0] + h,
-                                )),
-                                crate::boolean::interval::Interval::try_from((
-                                    uvs[1][1] - h,
-                                    uvs[1][1] + h,
-                                )),
-                                crate::boolean::interval::Interval::try_from((
-                                    uvs[2][0] - h,
-                                    uvs[2][0] + h,
-                                )),
-                                crate::boolean::interval::Interval::try_from((
-                                    uvs[2][1] - h,
-                                    uvs[2][1] + h,
-                                )),
-                            ) {
-                                let mut budget = truck_base::evidence::Budget::new(4, 0, 0);
-                                let _ = crate::boolean::carrier_ssi::certify_triple_carrier_root(
-                                    i0,
-                                    i1,
-                                    i2,
-                                    &[b0, b1, b2, b3, b4, b5],
-                                    &mut budget,
-                                );
+                            super::witness::event("cover", "triple_point_solved"); // @witness(cover.triple_point_solved)
+                                                                                   // M3c non-blocking coverage: when all 3 carriers carry a
+                                                                                   // multi-span SpanIndex, attempt coupled 6x6 Krawczyk
+                                                                                   // certification around the solved root (emits
+                                                                                   // `m3.triple_6x6_certified` without gating construction).
+                            if let (Some(i0), Some(i1), Some(i2)) =
+                                (s0.span_index(), s1.span_index(), s2.span_index())
+                            {
+                                let h = 1.0e-6;
+                                if let (Ok(b0), Ok(b1), Ok(b2), Ok(b3), Ok(b4), Ok(b5)) = (
+                                    crate::boolean::interval::Interval::try_from((
+                                        uvs[0][0] - h,
+                                        uvs[0][0] + h,
+                                    )),
+                                    crate::boolean::interval::Interval::try_from((
+                                        uvs[0][1] - h,
+                                        uvs[0][1] + h,
+                                    )),
+                                    crate::boolean::interval::Interval::try_from((
+                                        uvs[1][0] - h,
+                                        uvs[1][0] + h,
+                                    )),
+                                    crate::boolean::interval::Interval::try_from((
+                                        uvs[1][1] - h,
+                                        uvs[1][1] + h,
+                                    )),
+                                    crate::boolean::interval::Interval::try_from((
+                                        uvs[2][0] - h,
+                                        uvs[2][0] + h,
+                                    )),
+                                    crate::boolean::interval::Interval::try_from((
+                                        uvs[2][1] - h,
+                                        uvs[2][1] + h,
+                                    )),
+                                ) {
+                                    let mut budget = truck_base::evidence::Budget::new(4, 0, 0);
+                                    let _ = crate::boolean::carrier_ssi::certify_triple_carrier_root(
+                                        i0,
+                                        i1,
+                                        i2,
+                                        &[b0, b1, b2, b3, b4, b5],
+                                        &mut budget,
+                                    );
+                                }
+                            }
+                            model = point;
+                            for (crossing, uv) in [g0, g1, g2].iter().zip(uvs) {
+                                solved_uv.insert(crossing.face, uv);
                             }
                         }
-                        model = point;
-                        for (crossing, uv) in [g0, g1, g2].iter().zip(uvs) {
-                            solved_uv.insert(crossing.face, uv);
+                        Some(_) => {
+                            super::witness::event("cover", "triple_point_solve_rejected");
+                            // @witness(cover.triple_point_solve_rejected)
                         }
-                    }
-                    Some(_) => {
-                        super::witness::event("cover", "triple_point_solve_rejected");
-                        // @witness(cover.triple_point_solve_rejected)
-                    }
-                    None => {
-                        super::witness::event("cover", "triple_point_solve_failed");
-                        // @witness(cover.triple_point_solve_failed)
+                        None => {
+                            super::witness::event("cover", "triple_point_solve_failed");
+                            // @witness(cover.triple_point_solve_failed)
+                        }
                     }
                 }
             }
+        } else if is_k_junction {
+            super::witness::event("cover", "k_surface_junction_welded"); // @witness(cover.k_surface_junction_welded)
         }
         let id = TRIPLE_POINT_BASE | (next_id & 0x0fff_ffff_ffff_ffff);
         next_id += 1;
-        // Per arc: the members that carry it (one per face copy).
-        let mut carriers: BTreeMap<usize, Vec<(FaceKey2, f64, [f64; 2])>> = BTreeMap::new();
+        // Per (arc, face): average duplicate crossing estimates when k >= 4
+        // surfaces produce multiple pairwise crossings on the same face.
+        let mut carriers_by_face: BTreeMap<usize, BTreeMap<FaceKey2, Vec<(f64, [f64; 2])>>> =
+            BTreeMap::new();
         for crossing in &group {
+            let uv = solved_uv
+                .get(&crossing.face)
+                .copied()
+                .unwrap_or(crossing.uv);
             for &(ordinal, segment, t) in &crossing.arcs {
-                carriers.entry(ordinal).or_default().push((
-                    crossing.face,
-                    segment as f64 + t,
-                    solved_uv
-                        .get(&crossing.face)
-                        .copied()
-                        .unwrap_or(crossing.uv),
-                ));
+                carriers_by_face
+                    .entry(ordinal)
+                    .or_default()
+                    .entry(crossing.face)
+                    .or_default()
+                    .push((segment as f64 + t, uv));
             }
         }
         let mut applied = false;
-        for (ordinal, list) in carriers {
-            let [(f0, p0, uv0), (f1, p1, uv1)] = match list.as_slice() {
+        for (ordinal, by_face) in carriers_by_face {
+            let list: Vec<(FaceKey2, f64, [f64; 2])> = by_face
+                .into_iter()
+                .map(|(face, samples)| {
+                    let n = samples.len() as f64;
+                    let pos = samples.iter().map(|s| s.0).sum::<f64>() / n;
+                    let u = samples.iter().map(|s| s.1[0]).sum::<f64>() / n;
+                    let v = samples.iter().map(|s| s.1[1]).sum::<f64>() / n;
+                    (face, pos, [u, v])
+                })
+                .collect();
+            let [(f0, p0, uv0), (f1, mut p1, uv1)] = match list.as_slice() {
                 [a, b] if a.0 != b.0 => [*a, *b],
                 _ => {
                     super::witness::event("cover", "triple_point_incomplete_arc"); // @witness(cover.triple_point_incomplete_arc)
                     continue;
                 }
             };
-            let lo = p0.min(p1).floor() as usize;
-            let hi = p0.max(p1).floor() as usize + 1;
+            // Account for reversed arc copies between f0 and f1 before
+            // combining segment indices.
+            let f0_arc = out
+                .get(&f0)
+                .and_then(|arcs| arcs.iter().find(|arc| arc.origin.is_some_and(|o| o.0 == ordinal)));
+            let f1_arc = out
+                .get(&f1)
+                .and_then(|arcs| arcs.iter().find(|arc| arc.origin.is_some_and(|o| o.0 == ordinal)));
+            if let (Some(a0), Some(a1)) = (f0_arc, f1_arc) {
+                if a0.ids.len() == a1.ids.len()
+                    && a0.ids.len() >= 2
+                    && a0.ids.first() == a1.ids.last()
+                    && a0.ids.last() == a1.ids.first()
+                    && a0.ids.first() != a0.ids.last()
+                {
+                    p1 = (a0.ids.len() - 1) as f64 - p1;
+                }
+            }
+            let lo = p0.min(p1).floor().max(0.0) as usize;
+            let hi = p0.max(p1).floor().max(0.0) as usize + 1;
             // Copies that see the crossing on different segments of the arc
             // resolve the stations between them to the crossing.
             let skew = hi - lo > 1;
             super::witness::event_if("cover", "triple_point_skew", skew); // @witness(cover.triple_point_skew)
-            let ends = out.get(&f0).and_then(|arcs| {
-                arcs.iter()
-                    .find(|arc| arc.origin.is_some_and(|origin| origin.0 == ordinal))
-                    .and_then(|arc| Some((*arc.ids.get(lo)?, *arc.ids.get(hi)?)))
-            });
+            let ends = f0_arc.and_then(|arc| Some((*arc.ids.get(lo)?, *arc.ids.get(hi)?)));
             let Some((from, to)) = ends else {
                 super::witness::event("cover", "triple_point_copy_mismatch"); // @witness(cover.triple_point_copy_mismatch)
                 continue;

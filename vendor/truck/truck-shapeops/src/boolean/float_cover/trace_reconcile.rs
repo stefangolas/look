@@ -1142,11 +1142,8 @@ pub(in crate::boolean) fn seed_identities_with(
                     }) else {
                         return false;
                     };
-                    // Exact vertex hit only (rounding level, matching `at_corner`'s
-                    // 1e-9 UV tolerance): `same_point` scales with world coordinates
-                    // (~3.4e-3 mm at x=-3429) and would falsely merge planar edge
-                    // crossings 50 nm off a vertex (drivetrain__m032).
-                    let tol = 1.0e-8_f64;
+                    // Exact vertex hit only (translation- and scale-invariant).
+                    let tol = super::incidence::exact_at(&[v_pt, a.model, b.model]);
                     let dist = |p: [f64; 3]| {
                         ((p[0] - v_pt[0]).powi(2)
                             + (p[1] - v_pt[1]).powi(2)
@@ -1247,12 +1244,12 @@ pub(in crate::boolean) fn seed_identities_with(
             .then(left.1.cmp(&right.1))
     });
     let mut cannot: Vec<Vec<usize>> = vec![Vec::new(); seeds.len()];
-    // Cannot-links are off by default: the trace's arc between two seeds does
-    // not prove them distinct. A 1.3 um arc at a near-touching vertex
-    // (drivetrain m001, x = -2880) is an artefact whose ends must merge, the
-    // same configuration as m032's real 40-100 um arcs. LOOK_CANNOT_LINK=1
-    // turns them on for study.
-    if crate::boolean::diag::on("LOOK_CANNOT_LINK") {
+    // Refuse merging the two ends of a real traced arc whose span exceeds the
+    // identity band (2*same_point): preserves real short arcs while still
+    // allowing sub-band numerical micro-artefacts at near-touching vertices to
+    // weld. LOOK_CANNOT_LINK=1 enforces cannot-links unconditionally.
+    let force_cannot_link = crate::boolean::diag::on("LOOK_CANNOT_LINK");
+    {
         let index_of: BTreeMap<super::float_trace::SeedId, usize> = seeds
             .iter()
             .enumerate()
@@ -1263,8 +1260,16 @@ pub(in crate::boolean) fn seed_identities_with(
                 continue;
             };
             if i != j {
-                cannot[i].push(j);
-                cannot[j].push(i);
+                let pa = seeds[i].model;
+                let pb = seeds[j].model;
+                let span = ((pa[0] - pb[0]).powi(2)
+                    + (pa[1] - pb[1]).powi(2)
+                    + (pa[2] - pb[2]).powi(2))
+                .sqrt();
+                if force_cannot_link || span > 2.0 * same_point(&[pa, pb]) {
+                    cannot[i].push(j);
+                    cannot[j].push(i);
+                }
             }
         }
     }
@@ -1615,12 +1620,17 @@ pub(super) fn interior_retrace(
         }
         let left = chord_ratio(&arc.left_points, &anchored.left_points);
         let right = chord_ratio(&arc.right_points, &anchored.right_points);
-        // One curve when the polylines coincide on either face (see
-        // `unmatched_retrace`; sidepod m000 arcs 1096/1098 repeat arc 1092).
+        // Require both charts to agree within `INTERIOR_RETRACE_RATIO`, or one
+        // chart to match tightly (`<= 1e-4` of segment length, proving identical
+        // 3D points on a well-conditioned chart) while the other stays bounded.
         if let (Some(left), Some(right)) = (left, right) {
-            let ratio = left.min(right);
-            if ratio <= INTERIOR_RETRACE_RATIO {
-                return Some(ratio);
+            let max_ratio = left.max(right);
+            let min_ratio = left.min(right);
+            if max_ratio <= INTERIOR_RETRACE_RATIO {
+                return Some(max_ratio);
+            }
+            if min_ratio <= 1.0e-4 && max_ratio <= 0.25 {
+                return Some(min_ratio);
             }
         }
         let ml = interior_retrace_mean_step_ratio(
@@ -1633,10 +1643,8 @@ pub(super) fn interior_retrace(
             &anchored.right_points,
             INTERIOR_RETRACE_RATIO,
         );
-        match (ml, mr) {
-            (Some(a), Some(b)) => return Some(a.min(b)),
-            (Some(one), None) | (None, Some(one)) => return Some(one),
-            (None, None) => {}
+        if let (Some(a), Some(b)) = (ml, mr) {
+            return Some(a.max(b));
         }
     }
     None
@@ -3831,8 +3839,8 @@ pub(super) fn trace_face_arcs(
                                 as u64;
                             retrace_cost.set(cost);
                         }
-                        // One chart within the bound decides; a side above it
-                        // cannot be the minimum, so it stops early.
+                        // Require BOTH charts to agree before dropping a
+                        // duplicate retrace.
                         let left = chord_ratio_up_to(
                             &arc.left_points,
                             &anchored.left_points,
@@ -3843,15 +3851,14 @@ pub(super) fn trace_face_arcs(
                             &anchored.right_points,
                             INTERIOR_RETRACE_RATIO,
                         )?;
-                        if main_timing && (left.is_ok() || right.is_ok()) {
+                        if main_timing && left.is_ok() && right.is_ok() {
                             let mut cost = retrace_cost.get();
                             cost.2 += 1;
                             retrace_cost.set(cost);
                         }
                         return match (left, right) {
-                            (Ok(left), Ok(right)) => Some(left.min(right)),
-                            (Ok(one), Err(())) | (Err(()), Ok(one)) => Some(one),
-                            (Err(()), Err(())) => {
+                            (Ok(left), Ok(right)) => Some(left.max(right)),
+                            _ => {
                                 let ml = coincident_retrace_mean_step_ratio(
                                     &arc.left_points,
                                     &anchored.left_points,
@@ -3863,9 +3870,8 @@ pub(super) fn trace_face_arcs(
                                     INTERIOR_RETRACE_RATIO,
                                 );
                                 match (ml, mr) {
-                                    (Some(a), Some(b)) => Some(a.min(b)),
-                                    (Some(one), None) | (None, Some(one)) => Some(one),
-                                    (None, None) => None,
+                                    (Some(a), Some(b)) => Some(a.max(b)),
+                                    _ => None,
                                 }
                             }
                         };

@@ -114,9 +114,10 @@ pub fn retrace_drop(arc: &TraceArc, arcs: &[TraceArc], anchors: &Anchors) -> Opt
         if anchored.unmatched || anchored.pair != arc.pair {
             continue;
         }
-        let far_at_start = if anchored.end == Some(start) {
+        let start_class = anchors.class_of(start);
+        let far_at_start = if anchored.end.map(|s| anchors.class_of(s)) == Some(start_class) {
             true
-        } else if anchored.start == Some(start) {
+        } else if anchored.start.map(|s| anchors.class_of(s)) == Some(start_class) {
             false
         } else {
             continue;
