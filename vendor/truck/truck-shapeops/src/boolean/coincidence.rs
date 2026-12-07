@@ -219,13 +219,17 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
         ]
     };
     let mut egrid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+    let mut egrid_always: Vec<usize> = Vec::new();
     for (index, (_, a, b)) in edges.iter().enumerate() {
         let (ka, kb) = (ekey(*a), ekey(*b));
         let lo = [ka[0].min(kb[0]), ka[1].min(kb[1]), ka[2].min(kb[2])];
         let hi = [ka[0].max(kb[0]), ka[1].max(kb[1]), ka[2].max(kb[2])];
-        let cells = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
+        let cells = (hi[0] - lo[0] + 1)
+            .saturating_mul(hi[1] - lo[1] + 1)
+            .saturating_mul(hi[2] - lo[2] + 1);
         if cells > 4096 {
-            continue; // a very long edge: skipped by the census (counted below)
+            egrid_always.push(index);
+            continue;
         }
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
@@ -241,7 +245,7 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
         [d[0] / n, d[1] / n, d[2] / n]
     };
     for (index, (key, a, b)) in edges.iter().enumerate() {
-        let mut candidates: BTreeSet<usize> = BTreeSet::new();
+        let mut candidates: BTreeSet<usize> = egrid_always.iter().copied().collect();
         for p in [a, b] {
             if let Some(list) = egrid.get(&ekey(*p)) {
                 candidates.extend(list.iter().copied());
@@ -255,11 +259,12 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
             if okey.0 == key.0 {
                 continue;
             }
+            let edge_band = super::incidence::same_point(&[*a, *b, oa, ob]);
             // An endpoint of this edge strictly inside the other, and parallel.
             let mut on = false;
             for p in [a, b] {
                 let (gap, t) = point_segment(*p, oa, ob);
-                if gap <= SAME_POINT && t > 1.0e-9 && t < 1.0 - 1.0e-9 {
+                if gap <= edge_band && t > 1.0e-9 && t < 1.0 - 1.0e-9 {
                     on = true;
                 }
             }
@@ -274,7 +279,7 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
             ];
             let sin = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
             // Parallel to rounding over the edge's length.
-            if sin * dist(*a, *b) <= SAME_POINT * 4.0 {
+            if sin * dist(*a, *b) <= edge_band * 4.0 {
                 out.collinear.insert(((*key).min(okey), (*key).max(okey)));
             }
         }

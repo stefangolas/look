@@ -1106,6 +1106,14 @@ pub fn float_cover(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> FloatCoverOutcome {
+    super::incidence::with_leaves_extent(leaves, || float_cover_inner(leaves, pairs, trace_state))
+}
+
+fn float_cover_inner(
+    leaves: &[LeafSolid],
+    pairs: &[FacePairContact],
+    trace_state: &[Vec<u8>],
+) -> FloatCoverOutcome {
     let tau_in = Policy::default_construction().tau_in;
     let mut report = FloatCoverReport {
         tau_in,
@@ -1760,7 +1768,10 @@ pub fn float_cover(
                     run: local_run,
                     preimages: Vec::new(),
                     vertices: face_arc.points,
-                    tube_radius: POINT_TOL,
+                    // Align bridge tolerance with TRIM_BOUNDARY_UV (1e-9) and
+                    // border_split snap (1e-9) so diagonal trim sides have no
+                    // (1e-12, 1e-9] dead zone.
+                    tube_radius: 1.0e-9,
                 });
                 arc_keys.push(ids);
                 arc_records.push(record);

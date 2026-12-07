@@ -1237,13 +1237,23 @@ impl SpanIndex {
     /// support-hull AABB overlaps `other_bbox` (`[lo, hi]`), or `None` if zero
     /// spans overlap (instant disjointness pruning for multi-span pairs).
     pub fn overlapping_uv_domain(&self, other_bbox: [[f64; 3]; 2]) -> Option<([f64; 2], [f64; 2])> {
+        // Without strictly positive weights, control-point AABBs are not valid
+        // convex-hull enclosures: conservatively return the full domain.
+        if !self.all_weights_positive() {
+            let u0 = self.u_breaks.first().copied().unwrap_or(0.0);
+            let u1 = self.u_breaks.last().copied().unwrap_or(1.0);
+            let v0 = self.v_breaks.first().copied().unwrap_or(0.0);
+            let v1 = self.v_breaks.last().copied().unwrap_or(1.0);
+            return Some(([u0, u1], [v0, v1]));
+        }
+        let pad = crate::boolean::incidence::exact_at(&[other_bbox[0], other_bbox[1]]);
         let overlaps = |a: Aabb3, b: Aabb3| -> bool {
-            !(a.1[0] < b.0[0]
-                || b.1[0] < a.0[0]
-                || a.1[1] < b.0[1]
-                || b.1[1] < a.0[1]
-                || a.1[2] < b.0[2]
-                || b.1[2] < a.0[2])
+            !(a.1[0] + pad < b.0[0]
+                || b.1[0] + pad < a.0[0]
+                || a.1[1] + pad < b.0[1]
+                || b.1[1] + pad < a.0[1]
+                || a.1[2] + pad < b.0[2]
+                || b.1[2] + pad < a.0[2])
         };
         let target = (other_bbox[0], other_bbox[1]);
         if !overlaps(self.root_aabb(), target) {

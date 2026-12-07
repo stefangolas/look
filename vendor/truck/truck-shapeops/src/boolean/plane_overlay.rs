@@ -439,15 +439,17 @@ pub(super) fn build_with(
     leaves: &[LeafSolid],
     vertex_ids: Option<&BTreeMap<(usize, usize), u64>>,
 ) -> Overlay {
-    let mut stats = Stats::default();
-    let groups = collect_plane_groups(leaves);
-    stats.groups = groups.len();
-    let mut out = Vec::with_capacity(groups.len());
-    for (normal, faces) in groups {
-        let group = build_group(leaves, normal, &faces, &mut stats, vertex_ids);
-        out.push(group);
-    }
-    Overlay { groups: out, stats }
+    super::incidence::with_leaves_extent(leaves, || {
+        let mut stats = Stats::default();
+        let groups = collect_plane_groups(leaves);
+        stats.groups = groups.len();
+        let mut out = Vec::with_capacity(groups.len());
+        for (normal, faces) in groups {
+            let group = build_group(leaves, normal, &faces, &mut stats, vertex_ids);
+            out.push(group);
+        }
+        Overlay { groups: out, stats }
+    })
 }
 
 /// One plane group: frame, regions, events, subdivisions.

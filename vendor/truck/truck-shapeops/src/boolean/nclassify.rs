@@ -80,6 +80,10 @@ const BOUNDARY_BAND: f64 = 1.0e-9;
 /// the `Signatures` view R5 consumes unchanged.
 // @theorem T3
 pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Signatures, Cause> {
+    super::incidence::with_leaves_extent(leaves, || nary_classify_inner(fragments, leaves))
+}
+
+fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Signatures, Cause> {
     let leaf_count = leaves.len();
     let classify_clock = std::time::Instant::now();
     let classify_timing = super::diag::on("LOOK_TABLE_TIMING");

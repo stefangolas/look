@@ -27,9 +27,82 @@ use truck_geometry::prelude::ParametricSurface;
 use super::float_cover::{authored_loop_uv, face_surface};
 use super::nary::{FaceRef, LeafSolid};
 
-/// The rounding band shared with the identity policy (S9a), in mm per unit
-/// of `1 + |coordinate|`.
+/// The rounding band shared with the identity policy (S9a), dimensionless
+/// fraction of the model extent (or coordinate rounding floor far from origin).
 pub(super) const SAME_POINT: f64 = 1.0e-6;
+
+/// Typed arithmetic rounding bound: scales with `max|coordinate|` (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct ArithmeticBound(pub f64);
+
+/// Typed geometric band: scales with the model's translation-invariant extent (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct ModelBand(pub f64);
+
+/// Typed conservative broad-phase expansion pad (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct BroadPhasePad(pub f64);
+
+impl ModelBand {
+    #[inline]
+    pub(super) fn with_floor(self, floor: ArithmeticBound) -> f64 {
+        self.0.max(floor.0)
+    }
+}
+
+std::thread_local! {
+    /// Active model bounding-box extent (translation-invariant) for the current
+    /// Boolean pipeline scope. When `None` (standalone unit tests), `scale_of`
+    /// falls back to `1.0 + max|coordinate|`.
+    static MODEL_EXTENT: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Returns the active scoped model extent, if any.
+pub(crate) fn current_model_extent() -> Option<f64> {
+    MODEL_EXTENT.with(|cell| cell.get())
+}
+
+/// Computes the translation-invariant bounding-box extent `max_k (hi[k] - lo[k])`
+/// across a set of leaves (`>= 1e-12`).
+pub(crate) fn leaves_extent(leaves: &[LeafSolid]) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for leaf in leaves {
+        for &p in leaf.boundary().vertices() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    if lo[0].is_finite() {
+        (hi[0] - lo[0])
+            .max(hi[1] - lo[1])
+            .max(hi[2] - lo[2])
+            .max(1.0e-12)
+    } else {
+        1.0
+    }
+}
+
+/// Runs `f` with the scoped translation-invariant model extent set to `extent`
+/// (preserving and restoring any outer scope even across panics).
+pub(crate) fn with_optional_model_extent<R>(extent: Option<f64>, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<f64>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            MODEL_EXTENT.with(|cell| cell.set(self.0));
+        }
+    }
+    let prev = MODEL_EXTENT.with(|cell| cell.replace(extent.filter(|e| e.is_finite() && *e > 0.0)));
+    let _guard = Guard(prev);
+    f()
+}
+
+/// Runs `f` with the scoped translation-invariant model extent derived from `leaves`.
+pub(crate) fn with_leaves_extent<R>(leaves: &[LeafSolid], f: impl FnOnce() -> R) -> R {
+    with_optional_model_extent(Some(leaves_extent(leaves)), f)
+}
 
 /// How close (per unit of scale) an edge's curve must be to its chord, with
 /// the chord's parameter, for the projection to use the chord: rounding.
@@ -38,19 +111,25 @@ const STRAIGHT_ROUNDING: f64 = 1.0e-12;
 /// Samples of the coarse scan before refinement (curve projection).
 const SCAN: usize = 64;
 
+/// Effective scale for a set of points: translation-invariant model extent when
+/// scoped (floored by `1e-3 * max|coord|` so IEEE-754 rounding at extreme
+/// coordinates >= 1e6 is still respected), else `1.0 + max|coord|` for
+/// unscoped standalone calls.
 fn scale_of(points: &[[f64; 3]]) -> f64 {
-    1.0 + points
+    let max_coord = points
         .iter()
         .flat_map(|p| p.iter())
-        .fold(0.0f64, |m, x| m.max(x.abs()))
+        .fold(0.0f64, |m, x| m.max(x.abs()));
+    let extent = current_model_extent().unwrap_or(1.0 + max_coord);
+    extent.max(1.0e-3 * max_coord).max(1.0e-12)
 }
 
 fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// The identity band at a point: [`SAME_POINT`] per unit of `1 + |x|`
-/// (invariant I-1). The one "same point" every stage reads (W2).
+/// The identity band at a point: [`SAME_POINT`] times the translation-invariant
+/// model scale (invariant I-1 / A6).
 pub(super) fn band_at(point: [f64; 3]) -> f64 {
     SAME_POINT * scale_of(&[point])
 }
@@ -70,17 +149,27 @@ pub(super) fn same_point(points: &[[f64; 3]]) -> f64 {
 /// smaller than the band at the largest coordinate of the set, so every pair
 /// within the band lies in adjacent cells.
 pub(super) fn same_point_cell<'a>(points: impl Iterator<Item = &'a [f64; 3]>) -> f64 {
-    let scale = points.fold(0.0f64, |m, p| {
+    let max_coord = points.fold(0.0f64, |m, p| {
         m.max(p[0].abs()).max(p[1].abs()).max(p[2].abs())
     });
-    (SAME_POINT * (1.0 + scale)).max(1.0e-9)
+    let scale = current_model_extent()
+        .unwrap_or(1.0 + max_coord)
+        .max(1.0e-3 * max_coord)
+        .max(1.0e-12);
+    (SAME_POINT * scale).max(1.0e-12)
 }
 
 /// Exactly coincident (Certified under the near-band policy):
-/// within 1e-9 of the scale. What is Snapped (within the band
-/// but not exact) is preserved as real thin geometry.
+/// within `1e-9` of the translation-invariant model extent, floored by the
+/// coordinate rounding bound `1e-12 * max|coord|` (A6).
 pub(super) fn exact_at(points: &[[f64; 3]]) -> f64 {
-    1.0e-9 * scale_of(points)
+    let max_coord = points
+        .iter()
+        .flat_map(|p| p.iter())
+        .fold(0.0f64, |m, x| m.max(x.abs()));
+    let geom = ModelBand(1.0e-9 * current_model_extent().unwrap_or(1.0 + max_coord));
+    let arith = ArithmeticBound(1.0e-12 * max_coord.max(1.0e-12));
+    geom.with_floor(arith)
 }
 
 /// Whether a face's recorded net is a planar polygon net: degree (1, 1),
@@ -6923,5 +7012,33 @@ mod tests {
         list.insert(mk(0.9, 9.0), 1.0e-6);
         let ts: Vec<f64> = list.points().iter().map(|p| p.t()).collect();
         assert_eq!(ts, vec![0.2, 0.5, 0.9]);
+    }
+
+    #[test]
+    fn exact_at_and_same_point_are_translation_and_scale_invariant_under_extent_scope() {
+        let (e_origin, s_origin) = with_optional_model_extent(Some(10.0), || {
+            (
+                exact_at(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]),
+                same_point(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]),
+            )
+        });
+        let (e_far, s_far) = with_optional_model_extent(Some(10.0), || {
+            (
+                exact_at(&[[3500.0, 0.0, 0.0], [3510.0, 0.0, 0.0]]),
+                same_point(&[[3500.0, 0.0, 0.0], [3510.0, 0.0, 0.0]]),
+            )
+        });
+        assert_eq!(e_origin, e_far);
+        assert_eq!(s_origin, s_far);
+        assert!(e_far < 1.0e-6, "far 10mm model must not swallow 1e-6 gap: {e_far:e}");
+
+        let (e_micro, s_micro) = with_optional_model_extent(Some(1.0e-3), || {
+            (
+                exact_at(&[[0.0, 0.0, 0.0], [1.0e-3, 0.0, 0.0]]),
+                same_point(&[[0.0, 0.0, 0.0], [1.0e-3, 0.0, 0.0]]),
+            )
+        });
+        assert!(e_micro < 1.0e-11);
+        assert!(s_micro < 1.0e-8);
     }
 }

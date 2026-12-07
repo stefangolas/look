@@ -96,6 +96,10 @@ pub fn centre_in_enclosure(lo: [f64; 3], hi: [f64; 3], centre: [f64; 3]) -> bool
 /// geometry.
 // @theorem S0-S5
 pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
+    super::incidence::with_leaves_extent(leaves, || nary_contact_inner(leaves))
+}
+
+fn nary_contact_inner(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     // R2's residual-family selection is the ONLY place a carrier class is read.
     // The spline family needs the authored rational net: when a spline-tagged
     // face carries one, the carrier evaluates it below. When the authored data
@@ -2274,21 +2278,24 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync)
     if threads == 1 || items.len() < 2 {
         return items.iter().map(&f).collect();
     }
+    let parent_extent = super::incidence::current_model_extent();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut indexed: Vec<(usize, R)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads.min(items.len()))
             .map(|_| {
                 let (next, f) = (&next, &f);
                 scope.spawn(move || {
-                    let mut out = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(item) = items.get(index) else {
-                            break;
-                        };
-                        out.push((index, f(item)));
-                    }
-                    out
+                    super::incidence::with_optional_model_extent(parent_extent, || {
+                        let mut out = Vec::new();
+                        loop {
+                            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(item) = items.get(index) else {
+                                break;
+                            };
+                            out.push((index, f(item)));
+                        }
+                        out
+                    })
                 })
             })
             .collect();

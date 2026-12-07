@@ -262,7 +262,9 @@ pub fn nary_assemble_with_leaves(
     fragments: &Fragments,
     selected: &Selected,
 ) -> Result<Realized, Cause> {
-    nary_assemble_inner(Some(leaves), fragments, selected)
+    super::incidence::with_leaves_extent(leaves, || {
+        nary_assemble_inner(Some(leaves), fragments, selected)
+    })
 }
 
 /// The largest offset of a detour vertex from the chord it splits, as a

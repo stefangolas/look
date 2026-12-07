@@ -209,7 +209,11 @@ pub(super) fn seed_groups_agree(
                 + (model_x[1] - model_y[1]).powi(2)
                 + (model_x[2] - model_y[2]).powi(2))
             .sqrt();
-            if gap > PARTNER_REALIZATION_BOUND {
+            let partner_bound = super::incidence::current_model_extent()
+                .map(|ext| (1.0e-3 * ext).min(PARTNER_REALIZATION_BOUND))
+                .unwrap_or(PARTNER_REALIZATION_BOUND)
+                .max(super::incidence::band_between(*model_x, *model_y));
+            if gap > partner_bound {
                 if crate::boolean::diag::on("LOOK_AGREE_TRACE") {
                     eprintln!(
                         "BOUND refused a={:?} b={:?} face={face_x:?} gap={gap:e}",
@@ -233,10 +237,15 @@ pub(super) fn seed_groups_agree(
             // edge where duv > 1e-6): one crossing point, well below
             // PARTNER_REALIZATION_BOUND (10 um).
             if edge_a == edge_b {
-                let d2 = (model_a[0] - model_b[0]).powi(2)
+                let d = ((model_a[0] - model_b[0]).powi(2)
                     + (model_a[1] - model_b[1]).powi(2)
-                    + (model_a[2] - model_b[2]).powi(2);
-                return d2 <= 1.0e-6; // (1e-3 mm)^2
+                    + (model_a[2] - model_b[2]).powi(2))
+                .sqrt();
+                let same_edge_bound = super::incidence::current_model_extent()
+                    .map(|ext| (1.0e-4 * ext).min(1.0e-3))
+                    .unwrap_or(1.0e-3)
+                    .max(super::incidence::band_between(model_a, model_b));
+                return d <= same_edge_bound;
             }
             false
         })
