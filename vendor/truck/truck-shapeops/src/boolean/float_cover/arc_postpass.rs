@@ -289,13 +289,26 @@ pub(super) fn drop_coincident_runs_with(
                     {
                         continue;
                     }
-                    let piece = |range: std::ops::RangeInclusive<usize>| FaceArc {
-                        points: b.points[range.clone()].to_vec(),
-                        ids: b.ids[range.clone()].to_vec(),
-                        canonical: b.canonical[range].to_vec(),
-                        partner: b.partner,
-                        origin: b.origin,
-                        also: b.also.clone(),
+                    let piece = |range: std::ops::RangeInclusive<usize>| {
+                        let sub_ids = b.ids[range.clone()].to_vec();
+                        let sub_pairs: std::collections::BTreeSet<(u64, u64)> = sub_ids
+                            .windows(2)
+                            .map(|w| (w[0].min(w[1]), w[0].max(w[1])))
+                            .collect();
+                        let sub_also: Vec<((u64, u64), usize)> = b
+                            .also
+                            .iter()
+                            .copied()
+                            .filter(|(pair, _)| sub_pairs.contains(pair))
+                            .collect();
+                        FaceArc {
+                            points: b.points[range.clone()].to_vec(),
+                            ids: sub_ids,
+                            canonical: b.canonical[range].to_vec(),
+                            partner: b.partner,
+                            origin: b.origin,
+                            also: sub_also,
+                        }
                     };
                     let mut pieces = Vec::new();
                     if from_b > 0 {
@@ -315,12 +328,24 @@ pub(super) fn drop_coincident_runs_with(
                             gap / chord
                         );
                     }
+                    let run_pairs: Vec<(u64, u64)> = a.ids[low_a..=high_a]
+                        .windows(2)
+                        .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
+                        .collect();
+                    let dropped_b_pairs: std::collections::BTreeSet<(u64, u64)> = b.ids
+                        [from_b..=to_b]
+                        .windows(2)
+                        .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
+                        .collect();
                     if let Some(merged) = b.partner.filter(|leaf| Some(*leaf) != a.partner) {
-                        let run_pairs: Vec<(u64, u64)> = a.ids[low_a..=high_a]
-                            .windows(2)
-                            .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
-                            .collect();
-                        extra.push((earlier, run_pairs, merged));
+                        extra.push((earlier, run_pairs.clone(), merged));
+                    }
+                    // Carry every leaf already recorded in `b.also` along the
+                    // dropped span so 3+-way coplanar merges never lose leaves.
+                    for &(pair, leaf_also) in &b.also {
+                        if dropped_b_pairs.contains(&pair) && Some(leaf_also) != a.partner {
+                            extra.push((earlier, run_pairs.clone(), leaf_also));
+                        }
                     }
                     replaced = Some(pieces);
                     break 'earlier;

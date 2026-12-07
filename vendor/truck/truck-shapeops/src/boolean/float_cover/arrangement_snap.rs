@@ -661,7 +661,7 @@ pub(super) fn remap_float_cell(
     leaf: usize,
     face: u32,
     conformity: &mut SeedConformity,
-    edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
+    edge_traces: Option<&BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>,
     also_by_pair: &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
     shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
@@ -718,7 +718,7 @@ fn remap_float_cell_fast(
     leaf: usize,
     face: u32,
     conformity: &mut SeedConformity,
-    edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
+    edge_traces: Option<&BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>,
     also_by_pair: &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
     shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
@@ -775,7 +775,7 @@ fn remap_float_cell_resolved(
     leaf: usize,
     face: u32,
     conformity: &mut SeedConformity,
-    edge_traces: Option<&BTreeMap<(u64, u64), usize>>,
+    edge_traces: Option<&BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>,
     also_by_pair: &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
     shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
@@ -957,50 +957,58 @@ fn remap_float_cell_resolved(
             } else {
                 None
             };
-            // A boundary 1-cell along an authored edge where the other leaf
-            // crosses this face's leaf (see EdgeTraceCells) is a trace 1-cell
-            // naming the host leaf.
-            let edge_trace = edge_traces
-                .and_then(|cells| cells.get(&(id.min(to_id), id.max(to_id))).copied())
-                .filter(|_| source == CellSegmentSource::FaceBoundary);
-            if edge_trace.is_some() && super::diag::face("LOOK_SHARED_TRACE", leaf, face) {
-                eprintln!(
-                    "EDGETRACECELL {leaf}:{face} {id:#x}->{to_id:#x} host_leaf={edge_trace:?} (chord coverage)"
-                );
+            // A boundary 1-cell along an authored edge where one or more other
+            // leaves cross this face's leaf (EdgeTraceCells + shared_edge_flip)
+            // becomes a trace 1-cell carrying the full LeafSet of crossed leaves.
+            let mut edge_trace_leaves = crate::boolean::nary::LeafSet::new();
+            if source == CellSegmentSource::FaceBoundary {
+                if let Some(leaves_set) = edge_traces
+                    .and_then(|cells| cells.get(&(id.min(to_id), id.max(to_id))))
+                {
+                    edge_trace_leaves.union_with(leaves_set);
+                    if !leaves_set.is_empty() && super::diag::face("LOOK_SHARED_TRACE", leaf, face)
+                    {
+                        eprintln!(
+                            "EDGETRACECELL {leaf}:{face} {id:#x}->{to_id:#x} host_leaves={leaves_set:?} (chord coverage)"
+                        );
+                    }
+                }
+                if let Some(stretches) = shared_edges {
+                    if let (Some(&a), Some(&b)) = (vertices.get(from), vertices.get(to)) {
+                        let found = shared_edge_flip(stretches, a, b);
+                        if super::diag::face("LOOK_SHARED_TRACE", leaf, face) {
+                            let positions: Vec<_> = stretches
+                                .iter()
+                                .map(|st| {
+                                    (
+                                        st.other_leaf,
+                                        polyline_position(&st.points, a),
+                                        polyline_position(&st.points, b),
+                                    )
+                                })
+                                .collect();
+                            eprintln!(
+                                "SHAREDCELL {leaf}:{face} {id:#x}->{to_id:#x} a={a:?} b={b:?} found={found:?} pos={positions:?}"
+                            );
+                        }
+                        super::witness::event_if(
+                            "cover",
+                            "shared_edge_retagged",
+                            !found.is_empty(),
+                        ); // @witness(cover.shared_edge_retagged)
+                        edge_trace_leaves.union_with(&found);
+                    }
+                }
             }
-            // A boundary 1-cell on a stretch shared with another leaf's
-            // authored edge, where the two leaves cross (four-face test).
-            let edge_trace = edge_trace.or_else(|| {
-                let stretches = shared_edges?;
-                if source != CellSegmentSource::FaceBoundary {
-                    return None;
+            let mut extra_edge_leaves = crate::boolean::nary::LeafSet::new();
+            let (source, partner) = if let Some(first_leaf) = edge_trace_leaves.iter().next() {
+                super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
+                for other_leaf in edge_trace_leaves.iter().skip(1) {
+                    extra_edge_leaves.insert(other_leaf);
                 }
-                let (a, b) = (*vertices.get(from)?, *vertices.get(to)?);
-                let found = shared_edge_flip(stretches, a, b);
-                if super::diag::face("LOOK_SHARED_TRACE", leaf, face) {
-                    let positions: Vec<_> = stretches
-                        .iter()
-                        .map(|st| {
-                            (
-                                st.other_leaf,
-                                polyline_position(&st.points, a),
-                                polyline_position(&st.points, b),
-                            )
-                        })
-                        .collect();
-                    eprintln!(
-                        "SHAREDCELL {leaf}:{face} {id:#x}->{to_id:#x} a={a:?} b={b:?} found={found:?} pos={positions:?}"
-                    );
-                }
-                super::witness::event_if("cover", "shared_edge_retagged", found.is_some()); // @witness(cover.shared_edge_retagged)
-                found
-            });
-            let (source, partner) = match edge_trace {
-                Some(host_leaf) => {
-                    super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
-                    (CellSegmentSource::Trace, Some(host_leaf))
-                }
-                None => (source, partner),
+                (CellSegmentSource::Trace, Some(first_leaf))
+            } else {
+                (source, partner)
             };
             let also = if source == CellSegmentSource::Trace {
                 let mut also = also_by_pair
@@ -1010,6 +1018,7 @@ fn remap_float_cell_resolved(
                 if let Some(lifted) = arc_also.get(segment_index) {
                     also.union_with(lifted);
                 }
+                also.union_with(&extra_edge_leaves);
                 also
             } else {
                 crate::boolean::nary::LeafSet::new()
@@ -1667,6 +1676,7 @@ pub fn float_cover(
             out_res.trim_ns = trim_started.elapsed().as_nanos();
             let mut arcs = Vec::new();
             let mut arc_partners: Vec<Option<usize>> = Vec::new();
+            let mut arc_also_rows: Vec<Vec<crate::boolean::nary::LeafSet>> = Vec::new();
             let mut arc_keys: Vec<Vec<u64>> = Vec::new();
             let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
             let mut ring_splits: Vec<[f64; 2]> = Vec::new();
@@ -1704,6 +1714,22 @@ pub fn float_cover(
                     Vec::new()
                 };
                 arc_partners.push(face_arc.partner);
+                let mut seg_also: Vec<crate::boolean::nary::LeafSet> =
+                    vec![
+                        crate::boolean::nary::LeafSet::new();
+                        face_arc.points.len().saturating_sub(1)
+                    ];
+                if !face_arc.also.is_empty() && ids.len() == face_arc.points.len() {
+                    for (seg_idx, w) in ids.windows(2).enumerate() {
+                        let pair = (w[0].min(w[1]), w[0].max(w[1]));
+                        for &(also_pair, leaf_also) in &face_arc.also {
+                            if also_pair == pair {
+                                seg_also[seg_idx].insert(leaf_also);
+                            }
+                        }
+                    }
+                }
+                arc_also_rows.push(seg_also);
                 if let Some(partner) = face_arc.partner {
                     match distinct_partner {
                         None => distinct_partner = Some(partner),
@@ -1780,7 +1806,8 @@ pub fn float_cover(
             out_res.category = Some((usize::from(!spike_only), spent, arc_count));
             out_res.slowest = (spent, leaf, face, arc_count);
             match assembled {
-                Ok(certificate) => {
+                Ok(mut certificate) => {
+                    certificate.arc_also = arc_also_rows;
                     out_res.arrangements_built += 1;
                     let bounded = certificate
                         .dcel

@@ -370,6 +370,9 @@ pub struct FaceArrangementCertificate {
     /// the producer does not record it). A trace 1-cell takes its partner
     /// from the arc that made it, never from its end vertices' identities.
     pub arc_partners: Vec<Option<usize>>,
+    /// Additional crossed leaves per `(arc_index, segment_index)`, inherited
+    /// structurally by every split DCEL edge derived from that arc segment.
+    pub arc_also: Vec<Vec<crate::boolean::nary::LeafSet>>,
     /// The projected rows of the landed 4D cover.
     pub preimages: Vec<FacePreimage>,
     /// The projected intersection arcs.
@@ -1225,13 +1228,33 @@ pub(crate) fn lift_float_leaves_with_precomputed(
                 let arc_partner = dcel_edge
                     .and_then(|edge| edge.arc)
                     .and_then(|arc| certificate.arc_partners.get(arc).copied().flatten());
-                // The leaves of the other arcs on this edge are crossed too.
-                let also: crate::boolean::nary::LeafSet = dcel_edge
+                // The leaves of this arc segment's `also` set plus every other
+                // arc landing on the same DCEL edge are crossed too, preserved
+                // structurally across DCEL splits and corner overrides.
+                let mut also: crate::boolean::nary::LeafSet = dcel_edge
                     .map(|edge| edge.also_arcs.as_slice())
                     .unwrap_or(&[])
                     .iter()
                     .filter_map(|&arc| certificate.arc_partners.get(arc).copied().flatten())
                     .collect();
+                if let Some(edge) = dcel_edge {
+                    if let Some(arc_idx) = edge.arc {
+                        if let Some(seg_also) = certificate
+                            .arc_also
+                            .get(arc_idx)
+                            .and_then(|segs| segs.get(edge.segment))
+                        {
+                            also.union_with(seg_also);
+                        }
+                    }
+                    for &other_arc in &edge.also_arcs {
+                        if let Some(segs) = certificate.arc_also.get(other_arc) {
+                            for seg_also in segs {
+                                also.union_with(seg_also);
+                            }
+                        }
+                    }
+                }
                 // TRACE-1: a trace 1-cell names the other leaf of the
                 // producing pair, when the certificate records the pair.
                 Some(
@@ -2082,6 +2105,7 @@ fn assemble_rows(
         domain,
         boundary: boundary_ring(domain, boundary),
         arc_partners,
+        arc_also: Vec::new(),
         preimages: input.preimages,
         arcs,
         crossings,

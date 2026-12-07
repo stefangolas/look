@@ -3056,11 +3056,12 @@ pub(super) fn shared_edge_flip(
     stretches: &[super::identity_table::SharedEdgeStretch],
     a: [f64; 3],
     b: [f64; 3],
-) -> Option<usize> {
+) -> crate::boolean::nary::LeafSet {
     // The run predicate's chord tolerance (`incidence::SAMPLE_SAG`,
     // never tighter than the band at the ends), not a constant of its own.
     let on_stretch = super::incidence::SAMPLE_SAG.max(super::incidence::band_between(a, b));
-    let (mut crossing, mut touching) = (None, false);
+    let mut crossing = crate::boolean::nary::LeafSet::new();
+    let mut touching = crate::boolean::nary::LeafSet::new();
     for stretch in stretches {
         let count = stretch.points.len();
         if count < 3 || stretch.cross.len() != count {
@@ -3103,29 +3104,28 @@ pub(super) fn shared_edge_flip(
             }
         }
         if inside.iter().any(|c| *c == Some(false)) {
-            touching = true;
+            touching.insert(stretch.other_leaf);
         } else if inside.iter().any(|c| *c == Some(true)) {
-            crossing = Some(stretch.other_leaf);
+            crossing.insert(stretch.other_leaf);
         }
     }
-    super::witness::event_if(
-        "cover",
-        "shared_edge_cell_mixed",
-        touching && crossing.is_some(),
-    ); // @witness(cover.shared_edge_cell_mixed)
-    if touching {
-        None
-    } else {
-        crossing
+    let mixed = !touching.is_empty() && !crossing.is_empty();
+    super::witness::event_if("cover", "shared_edge_cell_mixed", mixed); // @witness(cover.shared_edge_cell_mixed)
+    let mut out = crate::boolean::nary::LeafSet::new();
+    for leaf in crossing.iter() {
+        if !touching.contains(leaf) {
+            out.insert(leaf);
+        }
     }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
 /// Per face of the other leaf: the boundary 1-cells (unordered identity
-/// pairs) along an authored edge E that the host's chords split, with the
-/// host leaf. E is where the other leaf crosses the host, so these 1-cells
-/// flip the host-leaf side bit on that face too.
-pub(in crate::boolean) type EdgeTraceCells = BTreeMap<(usize, u32), BTreeMap<(u64, u64), usize>>;
+/// pairs) along an authored edge E that the host's chords split, with every
+/// host leaf whose bit flips across that cell.
+pub(in crate::boolean) type EdgeTraceCells =
+    BTreeMap<(usize, u32), BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>;
 
 /// Which sides of `face`'s chart (`0 = u_min, 1 = u_max, 2 = v_min,
 /// 3 = v_max`) map to a single model point: a loft apex's pole.
@@ -3359,16 +3359,18 @@ pub(super) fn trace_face_arcs(
     // splits nothing but the edge at its ends. E bounds two faces of its
     // leaf and each traced the same curve, so the host takes the chord once
     // per (host face, end identities); every edge-side face takes its own.
-    let mut host_chords: BTreeSet<((usize, u32), u64, u64)> = BTreeSet::new();
-    // Per chord key: the host arc to add, and every edge-side face along E
-    // with its (edge-side) points; decided after all arcs are seen.
+    let mut host_chords: BTreeSet<((usize, u32), usize, u64, u64)> = BTreeSet::new();
+    // Per (host, partner leaf, end identities): the host arc to add, and every
+    // edge-side face of that partner leaf along E; decided per partner leaf so
+    // two different leaves touching host along one edge never mix side tests.
     struct PendingChord {
         host: (usize, u32),
         arc: FaceArc,
         host_mid: [f64; 2],
         edge_faces: Vec<((usize, u32), Vec<[f64; 2]>)>,
     }
-    let mut pending_chords: BTreeMap<((usize, u32), u64, u64), PendingChord> = BTreeMap::new();
+    let mut pending_chords: BTreeMap<((usize, u32), usize, u64, u64), PendingChord> =
+        BTreeMap::new();
     // Switch points on shared edges (see `shared_edge_stations`): the four
     // faces, the two leaves' edges, the point. Resolved after every arc is
     // placed, below.
@@ -4324,7 +4326,8 @@ pub(super) fn trace_face_arcs(
                     .sqrt()
                 })
                 .sum();
-            let found = if span > 1.0e-6 && canonical.len() >= 3 {
+            let min_span = super::incidence::exact_at(&canonical);
+            let found = if span > min_span && canonical.len() >= 3 {
                 shared_edge_stations(
                     leaves,
                     surfaces,
@@ -4333,6 +4336,39 @@ pub(super) fn trace_face_arcs(
                     &right_points,
                     &canonical,
                 )
+            } else if span > min_span
+                && canonical.len() == 2
+                && left_points.len() == 2
+                && right_points.len() == 2
+            {
+                // A 2-point straight shared edge still carries a crossing/touch
+                // decision: probe its midpoint station rather than dropping it.
+                let lp3 = [
+                    left_points[0],
+                    [
+                        0.5 * (left_points[0][0] + left_points[1][0]),
+                        0.5 * (left_points[0][1] + left_points[1][1]),
+                    ],
+                    left_points[1],
+                ];
+                let rp3 = [
+                    right_points[0],
+                    [
+                        0.5 * (right_points[0][0] + right_points[1][0]),
+                        0.5 * (right_points[0][1] + right_points[1][1]),
+                    ],
+                    right_points[1],
+                ];
+                let cp3 = [
+                    canonical[0],
+                    [
+                        0.5 * (canonical[0][0] + canonical[1][0]),
+                        0.5 * (canonical[0][1] + canonical[1][1]),
+                        0.5 * (canonical[0][2] + canonical[1][2]),
+                    ],
+                    canonical[1],
+                ];
+                shared_edge_stations(leaves, surfaces, arc.pair, &lp3, &rp3, &cp3)
             } else {
                 None
             };
@@ -4598,6 +4634,7 @@ pub(super) fn trace_face_arcs(
                 }
                 let key = (
                     host,
+                    partner.0,
                     ids[0].min(ids[ids.len() - 1]),
                     ids[0].max(ids[ids.len() - 1]),
                 );
@@ -4789,7 +4826,8 @@ pub(super) fn trace_face_arcs(
             let foot = host_surface.subs(u, v);
             let normal = host_surface.normal(u, v);
             let offset = (point - foot).dot(normal);
-            if offset.is_finite() {
+            let noise_floor = super::incidence::exact_at(&chord.arc.canonical);
+            if offset.is_finite() && offset.abs() > noise_floor {
                 sides.push(offset);
             }
         }
@@ -4871,6 +4909,7 @@ pub(super) fn trace_face_arcs(
         let touching = sides.len() >= 2
             && (sides.iter().all(|offset| *offset > 0.0)
                 || sides.iter().all(|offset| *offset < 0.0));
+        super::witness::event_if("cover", "edge_chord_sides_incomplete", sides.len() < 2); // @witness(cover.edge_chord_sides_incomplete)
         super::witness::event_if("cover", "edge_chord_touching", touching); // @witness(cover.edge_chord_touching)
         if !touching {
             let edge = chord
@@ -4906,11 +4945,17 @@ pub(super) fn trace_face_arcs(
     // those, flip that host's bit. One E can lie on hosts of several leaves
     // (a rim along faces of two other bodies), so the leaf belongs to the
     // stretch, not to E.
-    let mut edge_pairs: BTreeMap<(usize, usize, usize), BTreeMap<(u64, u64), usize>> =
-        BTreeMap::new();
-    let note_pair = |pairs: &mut BTreeMap<(u64, u64), usize>, pair: (u64, u64), leaf: usize| {
-        let kept = *pairs.entry(pair).or_insert(leaf);
-        super::witness::event_if("cover", "edge_pair_two_host_leaves", kept != leaf);
+    let mut edge_pairs: BTreeMap<
+        (usize, usize, usize),
+        BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
+    > = BTreeMap::new();
+    let note_pair = |pairs: &mut BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
+                     pair: (u64, u64),
+                     leaf: usize| {
+        let set = pairs.entry(pair).or_default();
+        let had_other = !set.is_empty() && !set.contains(leaf);
+        set.insert(leaf);
+        super::witness::event_if("cover", "edge_pair_two_host_leaves", had_other);
         // @witness(cover.edge_pair_two_host_leaves)
     };
     let mut emitted: Vec<((usize, u32), FaceArc)> = Vec::new();
@@ -5710,8 +5755,8 @@ pub(super) fn trace_face_arcs(
             // (a section ring lying in an end face) would flip only in part.
             if let Some(pairs) = edge_pairs.get(&(leaf_index, lo, hi)) {
                 let cells = edge_traces.entry(key).or_default();
-                for (pair, host_leaf) in pairs {
-                    cells.insert(*pair, *host_leaf);
+                for (pair, host_leaves) in pairs {
+                    cells.entry(*pair).or_default().union_with(host_leaves);
                 }
             }
             let edge_p_a = surface.subs(uv_a[0], uv_a[1]);
