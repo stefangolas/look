@@ -80,7 +80,6 @@ pub(crate) fn component_seed(
     other: &LeafSolid,
     owner_leaf: Option<&LeafSolid>,
 ) -> Option<FloatSeed> {
-    let on_surface = !crate::boolean::diag::on("LOOK_NO_SAMPLE_ON_SURFACE");
     let mut candidates: Vec<(f64, usize, Point)> = Vec::new();
     for &fragment in component {
         let Some(geometry) = fragments.get(fragment).and_then(|item| item.geometry()) else {
@@ -89,7 +88,7 @@ pub(crate) fn component_seed(
         let Some(sample) = fragment_sample_point(geometry) else {
             continue;
         };
-        // P3 membership authority (default on; LOOK_NO_SAMPLE_ON_SURFACE=1 = old): the
+        // P3 membership authority: the
         // question is whether the FRAGMENT is inside the other leaf, so the
         // sample must lie on the fragment's exact surface. A polygon
         // (centroid / ear) sample of a large curved fragment sits off the
@@ -111,17 +110,14 @@ pub(crate) fn component_seed(
         let Some(geometry) = fragments.get(fragment).and_then(|item| item.geometry()) else {
             continue;
         };
-        let sample = if on_surface {
+        let sample =
             match owner_leaf.and_then(|leaf| on_surface_sample(leaf, geometry, sample, inradius)) {
                 Some(projected) => projected,
                 None => {
                     witness::event("r4.membership", "sample_not_projected"); // @witness(r4.membership)
                     sample
                 }
-            }
-        } else {
-            sample
-        };
+            };
         witness::event("r4.float_seed", "attempts"); // @witness(r4.float_seed)
         let (answer, rays) = point_in_solid(sample, other);
         let all_axes = rays.iter().all(Option::is_some);

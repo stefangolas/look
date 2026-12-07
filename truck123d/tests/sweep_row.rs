@@ -378,16 +378,9 @@ fn corner_fl_m009_preserves_closed_supports() {
     // exact coincident-run ends became the default and moved this member's
     // ten seeds that sat up to 7.2e-3 mm off their own surfaces (identity
     // census G2) onto them; outcome, 608 faces and 2 components unchanged.
-    // LOOK_NO_RUN_END_REFINE=1 reproduces the old value.
     // The compact conics sample the same solid differently. The smooth
     // OCCT volume is checked independently under the surface survey.
-    let baseline = if std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_some()
-        || std::env::var_os("LOOK_NO_CONIC_CYL").is_some()
-    {
-        73275.55961167919
-    } else {
-        72608.85266698699
-    };
+    let baseline = 72608.85266698699;
     assert!(
         (measured["faceted_volume"].as_f64().expect("volume") - baseline).abs() < baseline * 1e-9
     );
@@ -420,13 +413,7 @@ fn drivetrain_m022_constructs_with_support_splits() {
     let result = realize_tree(&tree).expect("drivetrain m022 must construct");
     let measured =
         measure(result.assembled().expect("assembled member")).expect("measurable member");
-    let baseline = if std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_some()
-        || std::env::var_os("LOOK_NO_CONIC_CYL").is_some()
-    {
-        437637.84044901596
-    } else {
-        433074.8848517236
-    };
+    let baseline = 433074.8848517236;
     assert!(
         (measured["faceted_volume"].as_f64().expect("volume") - baseline).abs() < baseline * 1e-9
     );
@@ -592,12 +579,11 @@ fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
         json!({"row": "cylinder_contact", "tree": tree_path}).to_string(),
     )
     .expect("write row spec");
-    for (angle, depth, use_contact, partial) in [
-        (45.0_f64, 0.0_f64, false, false),
-        (45.0, 0.0, true, false),
-        (38.0, 0.0, true, false),
-        (45.0, 0.02, true, false),
-        (45.0, 0.0, true, true),
+    for (angle, depth, partial) in [
+        (45.0_f64, 0.0_f64, false),
+        (38.0, 0.0, false),
+        (45.0, 0.02, false),
+        (45.0, 0.0, true),
     ] {
         let mut tree = tree.clone();
         let tool = &mut tree["boolean"]["b"]["part"];
@@ -621,11 +607,6 @@ fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
             .env("LOOK_INCIDENCE_SHADOW", "1")
             .env("LOOK_SURVEY", "1")
             .env("LOOK_SURFACE_VOLUME", "1");
-        if use_contact {
-            command.env_remove("LOOK_NO_RULED_TANGENCY");
-        } else {
-            command.env("LOOK_NO_RULED_TANGENCY", "1");
-        }
         let run = command.output().expect("start sweep process");
         assert!(
             run.status.success(),
@@ -640,25 +621,23 @@ fn ruled_tangency_distinguishes_touch_from_a_shallow_cut() {
             depth == 0.0,
             "angle {angle}, depth {depth}"
         );
-        if use_contact {
-            assert_eq!(row["outcome"], "constructed", "{row}");
-            assert_eq!(
-                witness.contains("trace.ruled_tangent_endpoint="),
-                depth == 0.0 && !partial
-            );
-            let result = &row["result"];
-            assert_eq!(result["invalid_boundary_edges"], 0);
-            assert_eq!(result["surface_unverified"], 0);
-            assert_eq!(result["surface_unmapped"], 0);
-            assert_eq!(result["surface_open_edges"], 0);
-            let x = 1.0 - depth;
-            let expected = 4.0 * (std::f64::consts::PI - x.acos() + x * (1.0 - x * x).sqrt());
-            let volume = result["surface_volume"].as_f64().expect("surface volume");
-            assert!(
-                (volume - expected).abs() < 1.0e-9,
-                "angle {angle}, depth {depth}: {volume} vs {expected}"
-            );
-        }
+        assert_eq!(row["outcome"], "constructed", "{row}");
+        assert_eq!(
+            witness.contains("trace.ruled_tangent_endpoint="),
+            depth == 0.0 && !partial
+        );
+        let result = &row["result"];
+        assert_eq!(result["invalid_boundary_edges"], 0);
+        assert_eq!(result["surface_unverified"], 0);
+        assert_eq!(result["surface_unmapped"], 0);
+        assert_eq!(result["surface_open_edges"], 0);
+        let x = 1.0 - depth;
+        let expected = 4.0 * (std::f64::consts::PI - x.acos() + x * (1.0 - x * x).sqrt());
+        let volume = result["surface_volume"].as_f64().expect("surface volume");
+        assert!(
+            (volume - expected).abs() < 1.0e-9,
+            "angle {angle}, depth {depth}: {volume} vs {expected}"
+        );
     }
     for file in [tree_path, spec, result] {
         std::fs::remove_file(file).expect("remove contact scratch file");
@@ -781,7 +760,6 @@ fn closed_form_cases(fixture: &str, tag: &str, count: usize, env: &[(&str, &str)
             .env("SWEEP_ROW_SPEC", &spec)
             .env("SWEEP_OUT", &result)
             .env("LOOK_INCIDENCE_SHADOW", "1")
-            .env_remove("LOOK_NO_RULED_TANGENCY")
             .env("LOOK_SURVEY", "1")
             .env("LOOK_SURFACE_VOLUME", "1")
             .envs(env.iter().copied())
@@ -1014,8 +992,7 @@ fn a_casing_flange_over_a_wall_step_fuses() {
     // Near the split plane the flange, 1 mm in and 12 mm thick, overlaps the
     // wall of radius r by the integral of sqrt(r^2 - y^2) - (r - 1) over y in
     // [0, 12], per mm of station: r = 359.9404 before the step at s = 1422.11,
-    // 358.026 after it. With `LOOK_NO_CONIC_LATHE` the wall is the faceted
-    // chord x = r - y tan(pi / 64) instead (32 steps over 180 degrees).
+    // 358.026 after it.
     let tree = parse_fixture(
         &root().join("truck123d/tests/fixtures/casing_flange_step_down_union.tree.json"),
     )
@@ -1039,12 +1016,8 @@ fn a_casing_flange_over_a_wall_step_fuses() {
     };
     let step = 1422.112465917801;
     let per_mm = |r: f64| {
-        if std::env::var_os("LOOK_NO_CONIC_LATHE").is_some() {
-            12.0 - 72.0 * (std::f64::consts::PI / 64.0).tan()
-        } else {
-            let area = |y: f64| 0.5 * (y * (r * r - y * y).sqrt() + r * r * (y / r).asin());
-            area(12.0) - 12.0 * (r - 1.0)
-        }
+        let area = |y: f64| 0.5 * (y * (r * r - y * y).sqrt() + r * r * (y / r).asin());
+        area(12.0) - 12.0 * (r - 1.0)
     };
     let overlap = (step - 1418.0) * per_mm(359.9404) + (1428.0 - step) * per_mm(358.026);
     let (union, a, b) = (volume_of(&tree), volume_of(shell), volume_of(flange));
@@ -1059,12 +1032,7 @@ fn rotated_nozzle_vanes_fuse_into_their_band_alike() {
     // Two copies of one nozzle vane, rotated by four vane pitches, each fused
     // into the same revolved outer band segment. Rotating the vane about the
     // band's axis moves nothing the band can see, so both unions have one
-    // volume. The second vane's chord centre lies on a station of the
-    // band's faceted ring (`LOOK_NO_CONIC_LATHE`), where the faceted build
-    // refuses; the exact band has no such station.
-    if std::env::var_os("LOOK_NO_CONIC_LATHE").is_some() {
-        return;
-    }
+    // volume.
     let volume_of = |fixture: &str| -> f64 {
         let tree = parse_fixture(&root().join(fixture)).expect("recorded nozzle union");
         let result = realize_tree(&tree).unwrap_or_else(|e| panic!("{fixture} refused: {e:?}"));
@@ -1090,9 +1058,6 @@ fn a_casing_flange_over_a_wall_step_up_fuses() {
     // the flange's step edge it passes the flange's corner: that corner is a
     // point of the cut on both faces, or the casing's copy runs straight by
     // it and R6 refuses. Overlap per mm as in the step-down test.
-    if std::env::var_os("LOOK_NO_CONIC_LATHE").is_some() {
-        return;
-    }
     let tree = parse_fixture(
         &root().join("truck123d/tests/fixtures/casing_flange_step_up_union.tree.json"),
     )

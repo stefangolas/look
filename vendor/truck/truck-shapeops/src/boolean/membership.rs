@@ -1583,9 +1583,6 @@ pub(crate) fn co_surface_pairs(
     type Pairs = std::sync::Arc<BTreeSet<((usize, u32), (usize, u32))>>;
     static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, Pairs>>> =
         std::sync::OnceLock::new();
-    if crate::boolean::diag::on("LOOK_NO_P5") {
-        return std::sync::Arc::new(BTreeSet::new());
-    }
     let key = leaf_set_key(leaves);
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     if let Some(found) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {

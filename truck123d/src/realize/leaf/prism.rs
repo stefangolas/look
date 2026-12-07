@@ -211,11 +211,6 @@ fn try_conic_prism(
     amount: f64,
     both: bool,
 ) -> Option<Result<LeafBuilt, Cause>> {
-    if std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_some()
-        || std::env::var_os("LOOK_NO_CONIC_PRISM").is_some()
-    {
-        return None;
-    }
     if !(amount.is_finite() && amount != 0.0) || RING_SEGMENTS % 4 != 0 {
         return None;
     }

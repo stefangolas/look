@@ -16,17 +16,11 @@ pub(super) fn overlay_on() -> bool {
     std::env::var("LOOK_OVERLAY").as_deref() != Ok("0")
 }
 
-use truck_epistemics::P2Grade;
-use truck_geometry::prelude::ParametricSurface;
-
-use super::fast_surface::SharedSurface;
-
-use super::float_cover::{
-    affine_chart_uv, authored_loop_uv, face_trim, point_segment_gap_uv, FaceArc,
-};
+use super::float_cover::{affine_chart_uv, FaceArc};
 use super::identity_table::{IdentityTable, CROSSING_CLASS_BASE};
-use super::nary::{FaceRef, LeafSolid};
+use super::nary::LeafSolid;
 use super::plane_overlay::{self, Name};
+use truck_epistemics::P2Grade;
 
 type Face = (usize, u32);
 type Edge = (usize, usize, usize);
@@ -85,47 +79,6 @@ pub(super) struct Plan {
     crossings: Vec<(u64, Point)>,
 }
 
-/// One face's parameter realization of an event, with its model residual.
-/// Identity and realization stay separate: two faces may realize one identity
-/// within `on` each, so their mutual discrepancy can reach twice the band.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct EndpointRealization {
-    pub(super) uv: [f64; 2],
-    pub(super) residual: f64,
-}
-
-/// An existing overlay event adopted by a trace endpoint. The identity and
-/// model point are the event's; both uv images are realizations of that one
-/// point, each verified on its own face surface.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct EndpointEvent {
-    pub(super) id: u64,
-    pub(super) point: Point,
-    pub(super) left: EndpointRealization,
-    pub(super) right: EndpointRealization,
-    /// Whether the identity came from the support index or the incidence-
-    /// checked proximity fallback (missing support information).
-    pub(super) via_support: bool,
-    pub(super) grade: P2Grade,
-}
-
-/// The outcome of looking for an event on the authored side(s) an endpoint
-/// touches. The variants are distinct evidence states and are never merged.
-enum SupportLookup {
-    /// One crossing event, named by the support index.
-    Event { id: u64, point: Point },
-    /// The endpoint is not on an authored side: no support applies.
-    NoSide,
-    /// The endpoint is on authored side(s), none of which carries a support.
-    NoSupport,
-    /// A support exists on a side the endpoint touches but names no crossing
-    /// at this point. This is evidence of absence, not missing information;
-    /// no proximity fallback is allowed.
-    NoEvent,
-    /// More than one crossing identity, or one identity at two points.
-    Ambiguous,
-}
-
 /// A finite model-space gap. Non-finite input never passes a tolerance test.
 fn gap(a: Point, b: Point) -> f64 {
     let distance = (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2]);
@@ -158,29 +111,6 @@ pub(super) fn promote_group_vertices(
 }
 
 impl Plan {
-    pub(super) fn crossing_at(&self, point: Point) -> Option<(u64, Point)> {
-        if self.crossings.is_empty() {
-            return None;
-        }
-        let tol_x = on(&[point]) * 2.0 + 1.0e-5;
-        let lo = self
-            .crossings
-            .partition_point(|&(_, p)| p[0] < point[0] - tol_x);
-        let mut found = None;
-        for &(id, event) in &self.crossings[lo..] {
-            if event[0] > point[0] + tol_x {
-                break;
-            }
-            if gap(event, point) > on(&[event, point]) {
-                continue;
-            }
-            if found.is_some_and(|(other, _)| other != id) {
-                return None;
-            }
-            found = Some((id, event));
-        }
-        found
-    }
     pub(super) fn chart_uv(
         &self,
         owned: &super::realization::Realizations,
@@ -194,233 +124,12 @@ impl Plan {
             .or_else(|| affine_chart_uv(leaves, face, point))
     }
 
-    /// The crossing or seed event(s) named by the authored side(s) the
-    /// endpoint touches. Every qualifying side is accumulated first: at a
-    /// corner two sides may qualify, and their claims must agree before an
-    /// identity is accepted. Crossings are exact and take precedence over
-    /// graded seed joins; a support with no event is evidence of absence,
-    /// never missing information, so it forbids a proximity fallback.
-    fn support_event(
-        &self,
-        leaves: &[LeafSolid],
-        face: Face,
-        uv: [f64; 2],
-        point: Point,
-    ) -> SupportLookup {
-        let Some(leaf) = leaves.get(face.0) else {
-            return SupportLookup::NoSide;
-        };
-        let Some(authored) = leaf.boundary().faces().get(face.1 as usize) else {
-            return SupportLookup::NoSide;
-        };
-        let loop_ = authored.loop_();
-        let Some(corners) = authored_loop_uv(leaf, FaceRef::new(face.0, face.1)) else {
-            return SupportLookup::NoSide;
-        };
-        if corners.len() != loop_.len() || loop_.len() < 2 {
-            return SupportLookup::NoSide;
-        }
-        let count = loop_.len();
-        let mut on_side = false;
-        let mut supported = false;
-        let mut claims: BTreeMap<u64, Point> = BTreeMap::new();
-        for index in 0..count {
-            if point_segment_gap_uv(uv, corners[index], corners[(index + 1) % count]) > 1.0e-9 {
-                continue;
-            }
-            on_side = true;
-            let edge = (
-                face.0,
-                loop_[index].min(loop_[(index + 1) % count]),
-                loop_[index].max(loop_[(index + 1) % count]),
-            );
-            let Some(nodes) = self.supports.get(&edge) else {
-                continue;
-            };
-            supported = true;
-            if super::diag::face("LOOK_ENDPOINT_TRACE", face.0, face.1) {
-                let near: Vec<String> = nodes
-                    .iter()
-                    .filter(|(_, event)| gap(*event, point) <= on(&[*event, point]))
-                    .map(|(id, event)| format!("{id:#x}@{event:.9?} d={:.3e}", gap(*event, point)))
-                    .collect();
-                eprintln!("ENDPOINT_TRACE face={face:?} uv={uv:?} edge={edge:?} near={near:?}");
-            }
-            for &(id, event) in nodes {
-                if id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE
-                    || gap(event, point) > on(&[event, point])
-                {
-                    continue;
-                }
-                match claims.get(&id) {
-                    None => {
-                        claims.insert(id, event);
-                    }
-                    Some(&existing) if gap(existing, event) > on(&[existing, event]) => {
-                        return SupportLookup::Ambiguous;
-                    }
-                    Some(_) => {}
-                }
-            }
-        }
-        if !on_side {
-            return SupportLookup::NoSide;
-        }
-        if !claims.is_empty() {
-            return match claims.len() {
-                1 => {
-                    let (&id, &event) = claims.iter().next().expect("one crossing claim");
-                    SupportLookup::Event { id, point: event }
-                }
-                _ => SupportLookup::Ambiguous,
-            };
-        }
-        if supported {
-            SupportLookup::NoEvent
-        } else {
-            SupportLookup::NoSupport
-        }
-    }
-
-    /// Realizes `point` on `face` from a supplied parameter hint through the
-    /// shared realization validator. The image must be finite, within the
-    /// rounding band of `point`, and inside the authored trim (or on its
-    /// boundary). The residual is kept explicit so identity and geometric
-    /// realization are never conflated.
-    fn realize_on_face(
-        leaves: &[LeafSolid],
-        surfaces: &BTreeMap<Face, SharedSurface>,
-        face: Face,
-        point: Point,
-        hint: [f64; 2],
-    ) -> Option<EndpointRealization> {
-        let surface = surfaces.get(&face)?;
-        let leaf = leaves.get(face.0)?;
-        let trim = face_trim(leaf, FaceRef::new(face.0, face.1))?;
-        if trim.polygon.len() < 3 {
-            return None;
-        }
-        let realized = super::realization::project_and_validate(
-            surface,
-            &trim.polygon,
-            point,
-            hint,
-            on(&[point]),
-        )
-        .ok()?;
-        Some(EndpointRealization {
-            uv: realized.uv,
-            residual: realized.residual,
-        })
-    }
-
-    /// Fits an existing overlay event to a trace endpoint. Identity claims
-    /// from both face copies are collected before any decision; conflicting
-    /// claims are ambiguous, not resolved by order. Only after consensus is
-    /// the event realized on both faces, and only then is replacement at the
-    /// endpoint considered (identity equality, not proximity, suppresses it).
-    pub(super) fn reconcile_endpoint(
-        &self,
-        leaves: &[LeafSolid],
-        surfaces: &BTreeMap<Face, SharedSurface>,
-        pair: (Face, Face),
-        raw: ([f64; 2], [f64; 2]),
-        prior_id: u64,
-    ) -> Option<EndpointEvent> {
-        let mut support_claims: BTreeMap<u64, Point> = BTreeMap::new();
-        let mut proximity_claims: BTreeMap<u64, Point> = BTreeMap::new();
-        for (index, face) in [pair.0, pair.1].into_iter().enumerate() {
-            let Some(surface) = surfaces.get(&face) else {
-                continue;
-            };
-            let candidate = if index == 0 { raw.0 } else { raw.1 };
-            let image = surface.subs(candidate[0], candidate[1]);
-            let point = [image.x, image.y, image.z];
-            let claim =
-                |claims: &mut BTreeMap<u64, Point>, id: u64, event: Point| match claims.get(&id) {
-                    Some(&existing) if gap(existing, event) > on(&[existing, event]) => false,
-                    _ => {
-                        claims.entry(id).or_insert(event);
-                        true
-                    }
-                };
-            match self.support_event(leaves, face, candidate, point) {
-                SupportLookup::Event { id, point: event } => {
-                    if !claim(&mut support_claims, id, event) {
-                        super::witness::event("cover", "endpoint_event_ambiguous"); // @witness(cover.endpoint_event_ambiguous)
-                        return None;
-                    }
-                }
-                SupportLookup::Ambiguous => {
-                    super::witness::event("cover", "endpoint_event_ambiguous"); // @witness(cover.endpoint_event_ambiguous)
-                    return None;
-                }
-                SupportLookup::NoEvent => {
-                    super::witness::event("cover", "endpoint_event_support_without_event");
-                    // @witness(cover.endpoint_event_support_without_event)
-                }
-                SupportLookup::NoSide => {}
-                SupportLookup::NoSupport => {
-                    super::witness::event("cover", "endpoint_event_no_support"); // @witness(cover.endpoint_event_no_support)
-                    if let Some((id, event)) = self.crossing_at(point) {
-                        // The endpoint is on an authored side and the crossing
-                        // lies within the rounding band of that same surface
-                        // point: an incidence check, but not support evidence.
-                        super::witness::event("cover", "endpoint_event_proximity_fallback"); // @witness(cover.endpoint_event_proximity_fallback)
-                        if !claim(&mut proximity_claims, id, event) {
-                            super::witness::event("cover", "endpoint_event_ambiguous"); // @witness(cover.endpoint_event_ambiguous)
-                            return None;
-                        }
-                    }
-                }
-            }
-        }
-        let via_support = !support_claims.is_empty();
-        let claims = if via_support {
-            if !proximity_claims.is_empty() {
-                super::witness::event("cover", "endpoint_event_proximity_superseded");
-                // @witness(cover.endpoint_event_proximity_superseded)
-            }
-            support_claims
-        } else {
-            proximity_claims
-        };
-        let Some((&id, &event)) = claims.iter().next() else {
-            return None;
-        };
-        if claims.len() > 1 {
-            super::witness::event("cover", "endpoint_event_ambiguous"); // @witness(cover.endpoint_event_ambiguous)
-            return None;
-        }
-        if id == prior_id {
-            // The endpoint already names this identity: there is nothing to
-            // reconcile, regardless of how close the prior realization was.
-            return None;
-        }
-        let Some(left) = Self::realize_on_face(leaves, surfaces, pair.0, event, raw.0) else {
-            super::witness::event("cover", "endpoint_event_projection_refused"); // @witness(cover.endpoint_event_projection_refused)
-            return None;
-        };
-        let Some(right) = Self::realize_on_face(leaves, surfaces, pair.1, event, raw.1) else {
-            super::witness::event("cover", "endpoint_event_projection_refused"); // @witness(cover.endpoint_event_projection_refused)
-            return None;
-        };
-        Some(EndpointEvent {
-            id,
-            point: event,
-            left,
-            right,
-            via_support,
-            grade: P2Grade::FloatDecided,
-        })
-    }
     pub(super) fn build(leaves: &[LeafSolid], table: &mut IdentityTable) -> Self {
         let overlay = plane_overlay::build_with(leaves, Some(&table.vertex_ids));
         let mut result = Self::default();
         let mut group_entries: Vec<(Vec<Face>, Vec<Node>)> = Vec::new();
         let mut resolved_aliases = FxHashMap::<u64, (u64, Point)>::default();
         // Reuse the cached incidence table on first curved-support lookup.
-        let exact_curved = !crate::boolean::diag::on("LOOK_NO_CURVED_EXACT");
         let mut incidence: Option<Arc<super::incidence::Incidence>> = None;
         for group in overlay.groups {
             if group.refused.is_some()
@@ -652,7 +361,6 @@ impl Plan {
                 models_by_x.push((p[0], id, p));
             }
             models_by_x.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let no_seed_join = crate::boolean::diag::on("LOOK_NO_OVERLAY_SEED_JOIN");
             let seed_join_trace = crate::boolean::diag::on("LOOK_SEED_JOIN_TRACE");
             let mut aliases = BTreeMap::new();
             for node in &mut points {
@@ -680,10 +388,7 @@ impl Plan {
                     }
                     continue;
                 }
-                if !seeds.is_empty()
-                    || node.id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE
-                    || no_seed_join
-                {
+                if !seeds.is_empty() || node.id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE {
                     continue;
                 }
                 let lo_j = models_by_x.partition_point(|m| m.0 < node.point[0] - SEED_JOIN);
@@ -779,8 +484,6 @@ impl Plan {
                 .map(|(idx, &(_, pt))| (pt[0], idx))
                 .collect();
             cand_by_x.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            let no_curved_support = crate::boolean::diag::on("LOOK_NO_CURVED_SUPPORT");
-            let no_default_curve = crate::boolean::diag::on("LOOK_NO_DEFAULT_CURVE_SUPPORT");
             let mut cand_hits: Vec<usize> = Vec::new();
             let mut support_seeds = BTreeMap::new();
             let mut moved = BTreeMap::<u64, Point>::new();
@@ -826,9 +529,9 @@ impl Plan {
                     }
                     out
                 };
-                let curved = pieces.len() > 1 && !no_curved_support;
-                let default_curve = !curved && pieces.len() == 1 && !no_default_curve;
-                let curve = if (curved && exact_curved) || default_curve {
+                let curved = pieces.len() > 1;
+                let default_curve = !curved && pieces.len() == 1;
+                let curve = if curved || default_curve {
                     incidence
                         .get_or_insert_with(|| super::incidence::Incidence::cached(leaves))
                         .edge(super::incidence::EdgeKey::new(leaf_index, lo, hi))

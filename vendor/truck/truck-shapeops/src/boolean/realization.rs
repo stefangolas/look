@@ -23,9 +23,7 @@
 
 use std::collections::BTreeMap;
 
-use truck_base::cgmath64::Point3;
 use truck_epistemics::P2Grade;
-use truck_geometry::prelude::SearchNearestParameter;
 
 use super::float_cover::{in_trim_polygon, point_segment_gap_uv};
 
@@ -242,102 +240,6 @@ impl Realizations {
     }
 }
 
-/// The exact projection result of one face placement.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ProjectedUv {
-    /// The projected and boundary-snapped parameter.
-    pub(super) uv: [f64; 2],
-    /// The exact surface image.
-    pub(super) image: [f64; 3],
-    /// `|image - query|`.
-    pub(super) residual: f64,
-}
-
-/// Why one face could not realize a model point.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum ProjectionRejection {
-    /// The nearest-parameter solve returned nothing.
-    Projection,
-    /// The solver or the surface produced a non-finite value.
-    NonFinite,
-    /// The surface image is farther than the caller's tolerance from the
-    /// point (the model-space gap, not the parameter distance).
-    OffPoint { residual: f64 },
-    /// The point projects outside the authored trim (and not on its boundary).
-    OutsideTrim,
-}
-
-/// Moves a parameter within rounding of a square side onto the side.
-pub(super) fn snap01(value: f64) -> f64 {
-    if value.abs() <= 1.0e-9 {
-        0.0
-    } else if (value - 1.0).abs() <= 1.0e-9 {
-        1.0
-    } else {
-        value
-    }
-}
-
-/// The shared finite/projection/trim realization used by every consumer that
-/// must place one model point on one face: a nearest-parameter solve from a
-/// supplied hint, finite checks, the model-space residual to `point`, and
-/// authored trim membership (interior or boundary). The identity authority and
-/// the overlay resolver call this one implementation.
-pub(super) fn project_and_validate<S>(
-    surface: &S,
-    trim: &[[f64; 2]],
-    point: [f64; 3],
-    hint: [f64; 2],
-    tolerance: f64,
-) -> Result<ProjectedUv, ProjectionRejection>
-where
-    S: truck_geometry::prelude::ParametricSurface3D
-        + SearchNearestParameter<truck_geometry::prelude::D2, Point = Point3>,
-{
-    if !point.iter().all(|value| value.is_finite())
-        || !hint.iter().all(|value| value.is_finite())
-        || !tolerance.is_finite()
-        || tolerance <= 0.0
-    {
-        return Err(ProjectionRejection::NonFinite);
-    }
-    let query = Point3::new(point[0], point[1], point[2]);
-    let Some((u, v)) = surface.search_nearest_parameter(query, Some(hint.into()), 20) else {
-        return Err(ProjectionRejection::Projection);
-    };
-    let uv = [snap01(u), snap01(v)];
-    if !uv.iter().all(|value| value.is_finite()) {
-        return Err(ProjectionRejection::NonFinite);
-    }
-    let image = surface.subs(uv[0], uv[1]);
-    if !image.x.is_finite() || !image.y.is_finite() || !image.z.is_finite() {
-        return Err(ProjectionRejection::NonFinite);
-    }
-    let residual = (image.x - point[0])
-        .hypot(image.y - point[1])
-        .hypot(image.z - point[2]);
-    if !residual.is_finite() {
-        return Err(ProjectionRejection::NonFinite);
-    }
-    if residual > tolerance {
-        return Err(ProjectionRejection::OffPoint { residual });
-    }
-    if trim.len() < 3 {
-        return Err(ProjectionRejection::OutsideTrim);
-    }
-    let on_boundary = (0..trim.len()).any(|index| {
-        point_segment_gap_uv(uv, trim[index], trim[(index + 1) % trim.len()]) <= 1.0e-9
-    });
-    if !in_trim_polygon(uv, trim) && !on_boundary {
-        return Err(ProjectionRejection::OutsideTrim);
-    }
-    Ok(ProjectedUv {
-        uv,
-        image: [image.x, image.y, image.z],
-        residual,
-    })
-}
-
 /// The common point of three surfaces: Newton on the square system
 /// `S0(u0,v0) = S1(u1,v1) = S2(u2,v2)` (six equations, six unknowns) from
 /// the three faces' own estimates. Returns each face's parameter and the
@@ -489,7 +391,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use truck_base::cgmath64::{Point3, Vector4};
+    use truck_base::cgmath64::Vector4;
     use truck_geometry::prelude::{NurbsSurface, SearchNearestParameter};
 
     use crate::boolean::float_cover::{net_surface, quad_surface_from_corners};
@@ -737,90 +639,6 @@ mod tests {
         );
     }
 
-    /// A local projection from the 21:7 hint reproduces the second measured
-    /// placement, while the partner face projects the same canonical point
-    /// exactly. Both are graded by the residual, not by identity alone.
-    #[test]
-    fn m017_local_projection_reproduces_both_face_realizations() {
-        let fixture = fixture();
-        let measured = &fixture["measured"];
-        let (_, canonical) = measured_seed(&fixture);
-        let face_21_7 = face(&fixture, 21, 7);
-        let face_23_28 = face(&fixture, 23, 28);
-        let surface_21_7 = surface(face_21_7);
-        let surface_23_28 = surface(face_23_28);
-        let hint = uv(&measured["trace_21_7_raw_uv"]);
-        // The raw nearest-parameter solve reproduces the recorded local
-        // placement, but it is not a rounding-accurate realization: the
-        // resolver refuses it at its 1e-6 band instead of widening the band.
-        let (solved, solved_residual) = surface_21_7
-            .search_nearest_parameter(
-                Point3::new(canonical[0], canonical[1], canonical[2]),
-                Some(hint.into()),
-                20,
-            )
-            .map(|(u, v)| {
-                let uv = [u, v];
-                let (_, residual) =
-                    evaluate(&surface_21_7, uv, canonical).expect("the solve evaluates");
-                (uv, residual)
-            })
-            .expect("a local nearest-parameter solution exists");
-        let expected = uv(&measured["projection_21_7_uv"]);
-        for axis in 0..2 {
-            assert_close(
-                solved[axis],
-                expected[axis],
-                1.0e-9,
-                "projected 21:7 parameter",
-            );
-        }
-        assert_close(
-            solved_residual,
-            measured["projection_21_7_residual"]
-                .as_f64()
-                .expect("measured projection residual"),
-            1.0e-12,
-            "projected 21:7 residual",
-        );
-        assert!(matches!(
-            project_and_validate(
-                &surface_21_7,
-                &trim(face_21_7),
-                canonical,
-                hint,
-                1.0e-6,
-            ),
-            Err(ProjectionRejection::OffPoint { residual })
-                if (residual - solved_residual).abs() <= 1.0e-12
-        ));
-        let partner = project_and_validate(
-            &surface_23_28,
-            &trim(face_23_28),
-            canonical,
-            uv(&measured["stay_uv_clamped"]),
-            1.0e-6,
-        )
-        .expect("the partner projection is exact");
-        let expected_partner = uv(&measured["projection_23_28_uv"]);
-        for axis in 0..2 {
-            assert_close(
-                partner.uv[axis],
-                expected_partner[axis],
-                1.0e-9,
-                "projected 23:28 parameter",
-            );
-        }
-        assert_close(
-            partner.residual,
-            measured["projection_23_28_residual"]
-                .as_f64()
-                .expect("measured partner residual"),
-            1.0e-12,
-            "projected 23:28 residual",
-        );
-    }
-
     /// The m017 triangle's true event is the crossing of the two prisms' cap
     /// edges in the shared cap plane y = 86: edge 23:(59,61) (23:28's v = 1
     /// side) meets edge 21:(17,19) (21:7's v = 1 side) at X, computed here in
@@ -1002,51 +820,5 @@ mod tests {
             [[0.4, 0.8], [0.3, 0.7], [0.2, 0.6]],
         )
         .is_none());
-    }
-
-    /// A projection that leaves the authored trim, or whose image is farther
-    /// than the tolerance, is a structured refusal, not a success.
-    #[test]
-    fn projection_refuses_outside_trim_and_off_point() {
-        let fixture = fixture();
-        let (_, canonical) = measured_seed(&fixture);
-        let face_21_7 = face(&fixture, 21, 7);
-        let surface_21_7 = surface(face_21_7);
-        let trim_21_7 = trim(face_21_7);
-        let far = [canonical[0] + 1.0, canonical[1], canonical[2]];
-        assert!(matches!(
-            project_and_validate(
-                &surface_21_7,
-                &trim_21_7,
-                far,
-                uv(&fixture["measured"]["trace_21_7_raw_uv"]),
-                1.0e-6
-            ),
-            Err(ProjectionRejection::OffPoint { .. })
-        ));
-        assert!(matches!(
-            project_and_validate(
-                &surface_21_7,
-                &trim_21_7,
-                canonical,
-                [f64::NAN, 0.5],
-                1.0e-6
-            ),
-            Err(ProjectionRejection::NonFinite)
-        ));
-        // The face's trim is the unit square in its own chart; a point whose
-        // projection lies far inside the parameter domain but outside the
-        // authored polygon is refused by the trim test.
-        let narrow = [[0.0, 0.0], [0.2, 0.0], [0.2, 0.2], [0.0, 0.2]];
-        let face_23_28 = face(&fixture, 23, 28);
-        let surface_23_28 = surface(face_23_28);
-        let projected = project_and_validate(
-            &surface_23_28,
-            &narrow,
-            canonical,
-            uv(&fixture["measured"]["stay_uv_clamped"]),
-            1.0e-6,
-        );
-        assert!(matches!(projected, Err(ProjectionRejection::OutsideTrim)));
     }
 }

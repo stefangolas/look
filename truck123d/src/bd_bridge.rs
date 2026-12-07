@@ -293,7 +293,7 @@ pub(crate) fn transport_circle_stations(
     sections: &[Vec<ProfileEdge>],
     closed: bool,
 ) -> Option<Vec<Vec<ProfileEdge>>> {
-    if closed || sections.len() < 2 || std::env::var_os("LOOK_NO_CIRCLE_TRANSPORT").is_some() {
+    if closed || sections.len() < 2 {
         return None;
     }
     let mut circles = Vec::with_capacity(sections.len());

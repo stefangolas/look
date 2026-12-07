@@ -883,11 +883,8 @@ mod lathe_fit_tests {
     }
 
     #[test]
-    fn a_lathe_reports_the_chord_sag_of_its_ring_only_when_faceted() {
-        // The ring is exact by default; with `LOOK_NO_CONIC_LATHE` it is a
-        // 32-step faceted polygon solid standing in for the revolution: its
-        // flat faces are exact, the shape is not, and the report carries the
-        // chord sag of its outer radius.
+    fn a_lathe_ring_reports_no_chord_sag() {
+        // The ring is exact: the report carries no chord sag.
         let ring = report(
             r#"{"part": {"solid": {"kind": "lathe", "profile": [
                 {"kind": "line", "a": [20.0, 0.0], "b": [30.0, 0.0]},
@@ -896,13 +893,8 @@ mod lathe_fit_tests {
                 {"kind": "line", "a": [20.0, -50.0], "b": [20.0, 0.0]}],
                 "arc_deg": 360.0}, "x": 0, "y": 0, "z": 0}}"#,
         );
-        let sag = if std::env::var_os("LOOK_NO_CONIC_LATHE").is_some() {
-            30.0 * (1.0 - (std::f64::consts::PI / 32.0).cos())
-        } else {
-            0.0
-        };
         assert!(
-            (ring.max_fit_error - sag).abs() <= 1.0e-12,
+            ring.max_fit_error.abs() <= 1.0e-12,
             "{}",
             ring.max_fit_error
         );

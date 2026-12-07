@@ -1059,7 +1059,6 @@ fn loft_ends(
         .collect();
 
     let bands = if closed { n } else { n - 1 };
-    let native_multispan = std::env::var_os("LOOK_NO_MULTISPAN_CARRIERS").is_none();
     let mut next_carrier_id: u32 = 0;
     for b in 0..bands {
         let a = &vertex_rings[b];
@@ -1090,7 +1089,6 @@ fn loft_ends(
                 }
             })
             .collect();
-        let split_creases = std::env::var_os("LOOK_NO_CREASE_SPLIT").is_none();
         let mut carrier_tags: Vec<Option<(u32, CarrierProjection)>> = vec![None; m];
         let mut emitted = vec![false; m];
         // Find a start index at a strip boundary (or 0 if the entire ring is
@@ -1110,9 +1108,7 @@ fn loft_ends(
             while cursor < m {
                 let next_idx = (start + cursor) % m;
                 let last = *run.last().unwrap_or(&idx);
-                if strip_keys[next_idx] == Some(key)
-                    && !(split_creases && band_creased(ga, gc, last, next_idx))
-                {
+                if strip_keys[next_idx] == Some(key) && !band_creased(ga, gc, last, next_idx) {
                     run.push(next_idx);
                     cursor += 1;
                 } else {
@@ -1123,7 +1119,7 @@ fn loft_ends(
                 // Split a full closed periodic smooth ring (`run.len() == m`) into
                 // two open halves so every emitted M3a Rank-0 face has distinct
                 // start/end vertices (no self-seam slit; Rank-1 quotient is M4).
-                let sub_runs: Vec<&[usize]> = if native_multispan && run.len() == m {
+                let sub_runs: Vec<&[usize]> = if run.len() == m {
                     let half = m / 2;
                     vec![&run[..half], &run[half..]]
                 } else {
@@ -1147,46 +1143,44 @@ fn loft_ends(
                         height_sum += dv;
                     }
                     let band_h = (height_sum / sub_run.len() as f64).max(1.0e-6);
-                    if native_multispan {
-                        if let Some(ms_net) = band_multispan_net(ga, gc, sub_run, &chord_lens) {
-                            let r = sub_run.len();
-                            let end_v = (sub_run[r - 1] + 1) % m;
-                            let mut verts = Vec::with_capacity(2 * r + 2);
-                            let mut geoms = Vec::with_capacity(2 * r + 2);
-                            for &i in sub_run {
-                                verts.push(a[i]);
-                                let j = (i + 1) % m;
-                                geoms.push(if j == 0 { wrap_a } else { ga.geoms[i] });
-                            }
-                            verts.push(a[end_v]);
-                            geoms.push(EdgeGeom::Line);
-                            verts.push(c[end_v]);
-                            for &i in sub_run.iter().rev() {
-                                let j = (i + 1) % m;
-                                geoms.push(if j == 0 { wrap_c } else { gc.geoms[i] });
-                                verts.push(c[i]);
-                            }
-                            geoms.push(EdgeGeom::Line);
-                            let total_u: f64 = chord_lens.iter().sum();
-                            let tag = Some((
-                                cid,
-                                CarrierProjection::SpanUv {
-                                    lo: [0.0, 0.0],
-                                    hi: [total_u.max(1.0e-6), band_h],
-                                },
-                            ));
-                            truck_shapeops::boolean::witness::event("m3", "carriers_emitted");
-                            truck_shapeops::boolean::witness::event_by(
-                                "m3",
-                                "natural_boundary_edges",
-                                verts.len() as u64,
-                            );
-                            k.face_with_net_and_carrier(&verts, &geoms, Some(ms_net), tag);
-                            for &i in sub_run {
-                                emitted[i] = true;
-                            }
-                            continue;
+                    if let Some(ms_net) = band_multispan_net(ga, gc, sub_run, &chord_lens) {
+                        let r = sub_run.len();
+                        let end_v = (sub_run[r - 1] + 1) % m;
+                        let mut verts = Vec::with_capacity(2 * r + 2);
+                        let mut geoms = Vec::with_capacity(2 * r + 2);
+                        for &i in sub_run {
+                            verts.push(a[i]);
+                            let j = (i + 1) % m;
+                            geoms.push(if j == 0 { wrap_a } else { ga.geoms[i] });
                         }
+                        verts.push(a[end_v]);
+                        geoms.push(EdgeGeom::Line);
+                        verts.push(c[end_v]);
+                        for &i in sub_run.iter().rev() {
+                            let j = (i + 1) % m;
+                            geoms.push(if j == 0 { wrap_c } else { gc.geoms[i] });
+                            verts.push(c[i]);
+                        }
+                        geoms.push(EdgeGeom::Line);
+                        let total_u: f64 = chord_lens.iter().sum();
+                        let tag = Some((
+                            cid,
+                            CarrierProjection::SpanUv {
+                                lo: [0.0, 0.0],
+                                hi: [total_u.max(1.0e-6), band_h],
+                            },
+                        ));
+                        truck_shapeops::boolean::witness::event("m3", "carriers_emitted");
+                        truck_shapeops::boolean::witness::event_by(
+                            "m3",
+                            "natural_boundary_edges",
+                            verts.len() as u64,
+                        );
+                        k.face_with_net_and_carrier(&verts, &geoms, Some(ms_net), tag);
+                        for &i in sub_run {
+                            emitted[i] = true;
+                        }
+                        continue;
                     }
                     let mut u_acc = 0.0_f64;
                     for (&i, &du) in sub_run.iter().zip(chord_lens.iter()) {
@@ -1336,8 +1330,6 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Re
     // 313/314: rim 295-296 rises to z = 691 where diagonal 293-296 is at
     // 672). Such an ear is inadmissible (quality -1), so the maximin re-clip
     // below picks a triangulation whose diagonals cross no rim curve.
-    // `LOOK_NO_CAP_RIM_CROSS=1` = old.
-    let rim_cross = std::env::var_os("LOOK_NO_CAP_RIM_CROSS").is_none();
     let rims: Vec<Vec<(f64, f64)>> = (0..src.pts.len())
         .map(|i| rim_samples(src, i, o, e1, e2))
         .collect();
@@ -1345,7 +1337,7 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Re
     let m = src.pts.len();
     let diag_cross_cache = std::cell::RefCell::new(vec![0u8; m * m]);
     let diag_crosses = |i: usize, j: usize| -> bool {
-        if !rim_cross || (i + 1) % m == j || (j + 1) % m == i {
+        if (i + 1) % m == j || (j + 1) % m == i {
             return false;
         }
         let (lo, hi) = if i < j { (i, j) } else { (j, i) };
@@ -1359,10 +1351,7 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Re
         hit
     };
     let crosses = |tri: &[usize; 3]| {
-        rim_cross
-            && (diag_crosses(tri[0], tri[1])
-                || diag_crosses(tri[1], tri[2])
-                || diag_crosses(tri[2], tri[0]))
+        diag_crosses(tri[0], tri[1]) || diag_crosses(tri[1], tri[2]) || diag_crosses(tri[2], tri[0])
     };
     let quality = |tri: &[usize; 3]| -> f64 {
         if crosses(tri) {
@@ -1394,47 +1383,44 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Re
     // leaves near or past the ear's chord (hypercar chassis cap 6:74: the
     // march step-floors there). Only then the cap is re-clipped by greedy
     // maximin ears, and the result is used only when its worst ear is better.
-    // `LOOK_NO_CAP_FOLD_RECLIP=1` = old.
-    if std::env::var_os("LOOK_NO_CAP_FOLD_RECLIP").is_none() {
-        let worst = tris.iter().map(&quality).fold(f64::INFINITY, f64::min);
-        if worst < CAP_CHART_MIN_SINE {
-            let mut memo: HashMap<[usize; 3], f64> = HashMap::new();
-            let mut q_memo = |t: &[usize; 3]| *memo.entry(*t).or_insert_with(|| quality(t));
-            let mut reclipped = maximin_earclip(&poly, &mut q_memo);
-            // Every triangulation, not only ear-clip orders: the exact
-            // maximin over all triangulations whose diagonals lie inside the
-            // TRUE (curved) rim and cross no rim curve.
-            // Only when the ear-clip orders leave a crossing or fold (worst <= 0),
-            // and for rings of at most 64 points (O(n^3) chart evaluations;
-            // g6_mixed_loft_nets went 4 s -> 36 s with it unconditional).
-            let ear_worst = reclipped.as_ref().map_or(f64::NEG_INFINITY, |t| {
-                t.iter().map(&mut q_memo).fold(f64::INFINITY, f64::min)
-            });
-            if rim_cross && ear_worst <= 0.0 && poly.len() <= 64 {
-                if let Some(dp) =
-                    maximin_triangulation(&poly, &rims, &rim_boxes, &diag_crosses, &mut q_memo)
-                {
-                    let dp_worst = dp.iter().map(&mut q_memo).fold(f64::INFINITY, f64::min);
-                    if reclipped.is_none() || dp_worst > ear_worst {
-                        reclipped = Some(dp);
-                    }
+    let worst = tris.iter().map(&quality).fold(f64::INFINITY, f64::min);
+    if worst < CAP_CHART_MIN_SINE {
+        let mut memo: HashMap<[usize; 3], f64> = HashMap::new();
+        let mut q_memo = |t: &[usize; 3]| *memo.entry(*t).or_insert_with(|| quality(t));
+        let mut reclipped = maximin_earclip(&poly, &mut q_memo);
+        // Every triangulation, not only ear-clip orders: the exact
+        // maximin over all triangulations whose diagonals lie inside the
+        // TRUE (curved) rim and cross no rim curve.
+        // Only when the ear-clip orders leave a crossing or fold (worst <= 0),
+        // and for rings of at most 64 points (O(n^3) chart evaluations;
+        // g6_mixed_loft_nets went 4 s -> 36 s with it unconditional).
+        let ear_worst = reclipped.as_ref().map_or(f64::NEG_INFINITY, |t| {
+            t.iter().map(&mut q_memo).fold(f64::INFINITY, f64::min)
+        });
+        if ear_worst <= 0.0 && poly.len() <= 64 {
+            if let Some(dp) =
+                maximin_triangulation(&poly, &rims, &rim_boxes, &diag_crosses, &mut q_memo)
+            {
+                let dp_worst = dp.iter().map(&mut q_memo).fold(f64::INFINITY, f64::min);
+                if reclipped.is_none() || dp_worst > ear_worst {
+                    reclipped = Some(dp);
                 }
             }
-            let better = reclipped
-                .as_ref()
-                .map(|t| t.iter().map(&mut q_memo).fold(f64::INFINITY, f64::min));
-            if std::env::var_os("LOOK_CAP_FOLD_TRACE").is_some() {
-                eprintln!(
-                    "CAPFOLD ring_pts={} worst={worst:e} reclipped_worst={better:?}",
-                    src.pts.len()
-                );
-            }
-            if let (Some(t), Some(b)) = (reclipped, better) {
-                if b > worst {
-                    truck_shapeops::boolean::witness::event("leaf", "cap_fold_reclipped");
-                    // @witness(leaf.cap_fold_reclipped)
-                    tris = t;
-                }
+        }
+        let better = reclipped
+            .as_ref()
+            .map(|t| t.iter().map(&mut q_memo).fold(f64::INFINITY, f64::min));
+        if std::env::var_os("LOOK_CAP_FOLD_TRACE").is_some() {
+            eprintln!(
+                "CAPFOLD ring_pts={} worst={worst:e} reclipped_worst={better:?}",
+                src.pts.len()
+            );
+        }
+        if let (Some(t), Some(b)) = (reclipped, better) {
+            if b > worst {
+                truck_shapeops::boolean::witness::event("leaf", "cap_fold_reclipped");
+                // @witness(leaf.cap_fold_reclipped)
+                tris = t;
             }
         }
     }

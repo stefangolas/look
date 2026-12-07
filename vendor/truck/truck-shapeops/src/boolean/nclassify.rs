@@ -137,14 +137,12 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     let any_pruned = pruned.iter().any(|&flag| flag);
 
     lap("fragment_graph");
-    let check_partner_set = !crate::boolean::diag::on("LOOK_NO_PARTNER_SET_CHECK");
-    let check_partner_disagree = !crate::boolean::diag::on("LOOK_NO_PARTNER_DISAGREE_SET");
     let (adjacency, authored_edges, trace_edges, unpaired_cells, also_cells, also_flips) =
         fragment_graph_and_partner_sets(
             fragments,
             if any_pruned { &pruned } else { &[] },
-            check_partner_set,
-            check_partner_disagree,
+            true,
+            true,
         );
     lap("partner_sets");
     let checked: Vec<Vec<GraphEdge>> = adjacency
@@ -391,7 +389,6 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     // neither carried into nor out of such a fragment by propagation, which
     // would otherwise compare a boundary bit across the footprint's edge
     // (drivetrain m012 with the coplanar imprint: T3 conflict).
-    let coincident_free = !crate::boolean::diag::on("LOOK_NO_COINCIDENT_FREE");
     // Each fragment's coincident leaves, decided once: four readers below
     // asked membership the same question per fragment (10,782 calls on the
     // monocoque); one answer per fragment, read everywhere.
@@ -406,15 +403,11 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             }
         })
         .collect();
-    let coincident_of: Vec<BTreeSet<usize>> = if coincident_free {
-        coincident_all
-            .iter()
-            .map(|list| list.iter().map(|(other, _)| *other).collect())
-            .collect()
-    } else {
-        vec![BTreeSet::new(); owners.len()]
-    };
-    let coincident_mask: Vec<u128> = if coincident_free && leaf_count <= 128 {
+    let coincident_of: Vec<BTreeSet<usize>> = coincident_all
+        .iter()
+        .map(|list| list.iter().map(|(other, _)| *other).collect())
+        .collect();
+    let coincident_mask: Vec<u128> = if leaf_count <= 128 {
         coincident_all
             .iter()
             .map(|list| {
@@ -427,11 +420,9 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         Vec::new()
     };
     let use_coinc_mask = !coincident_mask.is_empty();
-    if coincident_free {
-        let count = coincident_of.iter().filter(|set| !set.is_empty()).count();
-        crate::boolean::witness::event_by("r4", "coincident_bit_free", count as u64);
-        // @witness(r4.coincident_bit_free)
-    }
+    let count = coincident_of.iter().filter(|set| !set.is_empty()).count();
+    crate::boolean::witness::event_by("r4", "coincident_bit_free", count as u64);
+    // @witness(r4.coincident_bit_free)
     let mut direct_seeded = 0usize;
     lap("pre_propagate");
     // Outside a shared pass every pair of leaves interacts.
@@ -537,26 +528,24 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         // one of its fragments is classified by its own interior sample
         // (FloatDecided) and propagation resumes from it.
         let mut reseeded = false;
-        if !on_surface.is_empty() || coincident_free {
-            'find: for fragment in 0..labels.len() {
-                for bit in 0..leaf_count {
-                    if labels[fragment][bit].is_some() || coincident_of[fragment].contains(&bit) {
-                        continue;
-                    }
-                    let Some(sample) = fragments.fragments()[fragment]
-                        .geometry()
-                        .and_then(seed_float::fragment_sample_point)
-                    else {
-                        continue;
-                    };
-                    let (answer, _) = seed_float::point_in_solid(sample, &leaves[bit]);
-                    if let Some(inside) = answer {
-                        labels[fragment][bit] = Some(inside);
-                        queue.push_back(fragment);
-                        direct_seeded += 1;
-                        reseeded = true;
-                        break 'find;
-                    }
+        'find: for fragment in 0..labels.len() {
+            for bit in 0..leaf_count {
+                if labels[fragment][bit].is_some() || coincident_of[fragment].contains(&bit) {
+                    continue;
+                }
+                let Some(sample) = fragments.fragments()[fragment]
+                    .geometry()
+                    .and_then(seed_float::fragment_sample_point)
+                else {
+                    continue;
+                };
+                let (answer, _) = seed_float::point_in_solid(sample, &leaves[bit]);
+                if let Some(inside) = answer {
+                    labels[fragment][bit] = Some(inside);
+                    queue.push_back(fragment);
+                    direct_seeded += 1;
+                    reseeded = true;
+                    break 'find;
                 }
             }
         }
@@ -620,12 +609,8 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
             // (gridshell kink_cap_shell: a prism face outside the shell was
             // voted "inside" from across its kink edge). The fragment's
             // inradius then gates thin/near as before.
-            // LOOK_NO_FALLBACK_INTERIOR=1 = old.
-            let interior = !crate::boolean::diag::on("LOOK_NO_FALLBACK_INTERIOR");
             let Some(sample) = geometry.and_then(|geometry| {
-                interior
-                    .then(|| seed_float::most_interior_sample(geometry))
-                    .flatten()
+                seed_float::most_interior_sample(geometry)
                     .or_else(|| seed_float::fragment_sample_point(geometry))
             }) else {
                 undecided += 1;
@@ -770,8 +755,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         // for coincidence itself: it lies flat on leaf `b` when every neighbour
         // does, and takes the same per-side placeholder (hypercar body 1:713
         // fragment 3258 between leaf-0-coplanar fragments).
-        // `LOOK_NO_SLIVER_COINCIDENT=1` = off.
-        if undecided > 0 && !crate::boolean::diag::on("LOOK_NO_SLIVER_COINCIDENT") {
+        if undecided > 0 {
             for fragment in 0..labels.len() {
                 let sampled = fragments.fragments()[fragment]
                     .geometry()
@@ -806,8 +790,7 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
         // bits (e.g. a 0.5 mm O-ring groove where every fragment lies within
         // 1.0 mm of the partner leaf), re-query undecided fragments using exact
         // rational-surface clearance (`1e-5 * extent`) and re-vote neighbors.
-        // `LOOK_NO_TIER2_CLEARANCE=1` opts out.
-        if undecided > 0 && !crate::boolean::diag::on("LOOK_NO_TIER2_CLEARANCE") {
+        if undecided > 0 {
             let mut escalated_any = false;
             for (fragment, owner) in owners.iter().enumerate() {
                 let any_none = labels[fragment]

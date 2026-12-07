@@ -75,17 +75,13 @@ impl MarchStepConfig {
 
     /// OCCT-equivalent domain-relative cap (`0.05` of smaller face diagonal and
     /// `0.05` of each surface UV span) paired with a chordal sagitta bound
-    /// (`DEFAULT_SAG_TOL = 0.01 mm`, override via `LOOK_MARCH_SAG_TOL`; disable
-    /// via `LOOK_NO_ADAPTIVE_MARCH=1`).
+    /// (`DEFAULT_SAG_TOL = 0.01 mm`, override via `LOOK_MARCH_SAG_TOL`).
     pub fn adaptive(
         left_diag: f64,
         right_diag: f64,
         left_uv_span: [f64; 2],
         right_uv_span: [f64; 2],
     ) -> Self {
-        if crate::boolean::diag::on("LOOK_NO_ADAPTIVE_MARCH") {
-            return Self::legacy();
-        }
         static SAG_OVERRIDE: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
         let sag_tol = (*SAG_OVERRIDE.get_or_init(|| {
             std::env::var("LOOK_MARCH_SAG_TOL")
@@ -1279,8 +1275,6 @@ where
 /// Continuation strategy used inside [`march_intersection_core`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MarchMode {
-    /// Legacy 4×4 orthogonal-plane corrector starting from stale `(uv0, uv1)`.
-    LegacyStale4x4,
     /// M8 default: Theorem 4.6 4-D cofactor predictor `q_pred` feeding the
     /// exact 4×4 orthogonal-plane corrector (preserving exact stationing while
     /// giving an O(h^2) initial guess), with conditioned 3×3 monotone rescue
@@ -1335,8 +1329,7 @@ fn cofactor_predictor_4d(
 /// sagitta control ([`MarchStepConfig`]).
 ///
 /// Uses Theorem 4.6 4-D cofactor tangent prediction feeding the orthogonal-plane
-/// corrector (with conditioned 3×3 monotone rescue on difficult crossings) by
-/// default; `LOOK_NO_MONOTONE_MARCH=1` reverts to legacy stale-hint 4×4.
+/// corrector (with conditioned 3×3 monotone rescue on difficult crossings).
 #[allow(clippy::too_many_arguments)]
 pub fn march_intersection_with<S0, S1>(
     left: &S0,
@@ -1353,11 +1346,6 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
-    let mode = if crate::boolean::diag::on("LOOK_NO_MONOTONE_MARCH") {
-        MarchMode::LegacyStale4x4
-    } else {
-        MarchMode::CofactorPredictor4x4
-    };
     march_intersection_core(
         left,
         right,
@@ -1368,7 +1356,7 @@ where
         met_arc,
         tau_in,
         config,
-        mode,
+        MarchMode::CofactorPredictor4x4,
     )
 }
 
@@ -1521,11 +1509,6 @@ where
         }
         let mut step_ders: Option<[Vector3; 4]> = None;
         let solved_step = match mode {
-            MarchMode::LegacyStale4x4 => {
-                let predicted = point + tangent * step;
-                let hint = Vector4::new(uv0[0], uv0[1], uv1[0], uv1[1]);
-                corrector(left, right, hint, predicted, tangent)
-            }
             MarchMode::CofactorPredictor4x4 => {
                 let predicted = point + tangent * step;
                 let stale = Vector4::new(uv0[0], uv0[1], uv1[0], uv1[1]);
@@ -2339,80 +2322,6 @@ mod tests {
         assert!(outcome.length > 2.0 * PI * radius * 0.95);
     }
 
-    #[derive(Clone)]
-    struct CountingSurface<S> {
-        inner: S,
-        ders_calls: std::cell::Cell<usize>,
-    }
-
-    impl<S> CountingSurface<S> {
-        fn new(inner: S) -> Self {
-            Self {
-                inner,
-                ders_calls: std::cell::Cell::new(0),
-            }
-        }
-        fn ders_count(&self) -> usize {
-            self.ders_calls.get()
-        }
-    }
-
-    impl<S: ParametricSurface3D> ParametricSurface for CountingSurface<S> {
-        type Point = Point3;
-        type Vector = Vector3;
-
-        fn subs(&self, u: f64, v: f64) -> Point3 {
-            self.inner.subs(u, v)
-        }
-        fn uder(&self, u: f64, v: f64) -> Vector3 {
-            self.inner.uder(u, v)
-        }
-        fn vder(&self, u: f64, v: f64) -> Vector3 {
-            self.inner.vder(u, v)
-        }
-        fn uuder(&self, u: f64, v: f64) -> Vector3 {
-            self.inner.uuder(u, v)
-        }
-        fn uvder(&self, u: f64, v: f64) -> Vector3 {
-            self.inner.uvder(u, v)
-        }
-        fn vvder(&self, u: f64, v: f64) -> Vector3 {
-            self.inner.vvder(u, v)
-        }
-        fn der_mn(&self, m: usize, n: usize, u: f64, v: f64) -> Vector3 {
-            self.inner.der_mn(m, n, u, v)
-        }
-        fn ders(
-            &self,
-            max_order: usize,
-            u: f64,
-            v: f64,
-        ) -> truck_geometry::prelude::SurfaceDers<Vector3> {
-            self.ders_calls.set(self.ders_calls.get() + 1);
-            self.inner.ders(max_order, u, v)
-        }
-        fn parameter_range(
-            &self,
-        ) -> (
-            truck_geometry::prelude::ParameterRange,
-            truck_geometry::prelude::ParameterRange,
-        ) {
-            self.inner.parameter_range()
-        }
-        fn u_period(&self) -> Option<f64> {
-            self.inner.u_period()
-        }
-        fn v_period(&self) -> Option<f64> {
-            self.inner.v_period()
-        }
-    }
-
-    impl<S: ParametricSurface3D> ParametricSurface3D for CountingSurface<S> {
-        fn normal(&self, u: f64, v: f64) -> Vector3 {
-            self.inner.normal(u, v)
-        }
-    }
-
     #[test]
     fn m8_cofactor_tangent_and_implicit_deriv_match_finite_difference() {
         let radius = 0.5_f64;
@@ -2521,7 +2430,7 @@ mod tests {
             0.1,
             cfg,
         );
-        let legacy4 = march_intersection_core(
+        let four = march_intersection_core(
             &second,
             &first,
             (uv_second, uv_first),
@@ -2531,16 +2440,16 @@ mod tests {
             |_| false,
             0.1,
             cfg,
-            MarchMode::LegacyStale4x4,
+            MarchMode::CofactorPredictor4x4,
         );
         assert_eq!(monotone.stop, MarchStop::LeftDomain);
-        assert_eq!(legacy4.stop, MarchStop::LeftDomain);
+        assert_eq!(four.stop, MarchStop::LeftDomain);
         assert_on_both(&second, &first, &monotone);
         assert!(
-            (monotone.length - legacy4.length).abs() < 1.0e-3,
-            "length mismatch: monotone={} vs legacy4={}",
+            (monotone.length - four.length).abs() < 1.0e-3,
+            "length mismatch: monotone={} vs four={}",
             monotone.length,
-            legacy4.length
+            four.length
         );
 
         // Build procedural ArcCharts and verify O(h^4) Hermite + 3x3 midpoint evaluation.
@@ -2562,93 +2471,6 @@ mod tests {
                 eval.iterations
             );
         }
-    }
-
-    #[test]
-    fn m8_monotone_3x3_uses_fewer_surface_evals_than_stale_hint_4x4() {
-        // Closed intersection curve between a sphere and an offset cylinder:
-        // exercises dozens of curved continuation steps with no boundary bisection.
-        let radius = 1.0_f64;
-        let cyl = Cylinder::new(Point3::new(0.4, 0.0, 0.0), 0.5)
-            .expect("offset cylinder")
-            .value;
-        let sphere = Sphere::new(Point3::new(0.0, 0.0, 0.0), radius);
-        // Point on both: x = 0.9, y = 0.0, z = sqrt(1 - 0.81) = sqrt(0.19).
-        let x = 0.9_f64;
-        let z = (radius * radius - x * x).sqrt();
-        let uv_cyl = [0.0, z];
-        let uv_sph = [z.acos(), 0.0];
-        let dir = Vector3::new(0.0, 1.0, 0.0);
-        let cfg = MarchStepConfig {
-            h_init: 0.05,
-            h_max: 0.1,
-            sag_tol: Some(1.0e-3),
-            left_uv_span: [2.0 * PI, 4.0],
-            right_uv_span: [PI, 2.0 * PI],
-            start_on_boundary: false,
-        };
-
-        let c_left_p = CountingSurface::new(cyl);
-        let c_right_p = CountingSurface::new(sphere);
-        let out_p = march_intersection_core(
-            &c_left_p,
-            &c_right_p,
-            (uv_cyl, uv_sph),
-            dir,
-            |_| true,
-            |_| true,
-            |_| false,
-            0.05,
-            cfg,
-            MarchMode::CofactorPredictor4x4,
-        );
-        let evals_p = c_left_p.ders_count() + c_right_p.ders_count();
-
-        let c_left_m = CountingSurface::new(cyl);
-        let c_right_m = CountingSurface::new(sphere);
-        let out_m = march_intersection_core(
-            &c_left_m,
-            &c_right_m,
-            (uv_cyl, uv_sph),
-            dir,
-            |_| true,
-            |_| true,
-            |_| false,
-            0.05,
-            cfg,
-            MarchMode::Monotone3x3,
-        );
-        let evals_m = c_left_m.ders_count() + c_right_m.ders_count();
-
-        let c_left_4 = CountingSurface::new(cyl);
-        let c_right_4 = CountingSurface::new(sphere);
-        let out_4 = march_intersection_core(
-            &c_left_4,
-            &c_right_4,
-            (uv_cyl, uv_sph),
-            dir,
-            |_| true,
-            |_| true,
-            |_| false,
-            0.05,
-            cfg,
-            MarchMode::LegacyStale4x4,
-        );
-        let evals_4 = c_left_4.ders_count() + c_right_4.ders_count();
-
-        assert_eq!(out_p.stop, MarchStop::ClosedLoop);
-        assert_eq!(out_m.stop, MarchStop::ClosedLoop);
-        assert_eq!(out_4.stop, MarchStop::ClosedLoop);
-        assert_on_both(&cyl, &sphere, &out_p);
-        assert_on_both(&cyl, &sphere, &out_m);
-        assert!(
-            evals_p < evals_4,
-            "expected cofactor predictor 4x4 to use fewer ders evals than stale-hint 4x4: {evals_p} vs {evals_4}"
-        );
-        assert!(
-            evals_m < evals_4,
-            "expected monotone 3x3 to use fewer ders evals than stale-hint 4x4: {evals_m} vs {evals_4}"
-        );
     }
 
     #[test]

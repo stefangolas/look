@@ -256,8 +256,7 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
 }
 
 /// Assembles kept fragments and runs the M1 Certified Seam Quotient transaction
-/// across smooth multi-span carrier strips using `leaves` (guarded by
-/// `LOOK_NO_SEAM_QUOTIENT=1`).
+/// across smooth multi-span carrier strips using `leaves`.
 pub fn nary_assemble_with_leaves(
     leaves: &[LeafSolid],
     fragments: &Fragments,
@@ -357,13 +356,8 @@ fn nary_assemble_inner(
                         // scale, Certified). Two names within the band but
                         // not exact are the table's Snapped decision to keep
                         // two points (the near-band policy), never re-merged
-                        // here. `LOOK_NO_W6=1`: the old absolute 1e-6.
-                        let weld =
-                            if super::incidence::reconcile_off(super::incidence::Reconcile::W6) {
-                                1.0e-6
-                            } else {
-                                super::incidence::exact_at(&[point, coordinate])
-                            };
+                        // here.
+                        let weld = super::incidence::exact_at(&[point, coordinate]);
                         if gap <= weld && first.is_none_or(|current| slot < current) {
                             first = Some(slot);
                         }

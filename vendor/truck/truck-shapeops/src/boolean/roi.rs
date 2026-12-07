@@ -143,25 +143,23 @@ pub fn prune_leaves(f: &BoolFn, leaves: &[LeafSolid]) -> Option<PrunedLeaves> {
     // solid cylinder (`s ⊆ c`) that is Boolean-absorbed by `c` in `cur_f`
     // contributes nothing to the result and would only create tangent
     // T-junctions on third leaves.
-    if !super::diag::on("LOOK_NO_SPHERE_CYL_TANGENCY") {
-        let contained = super::carrier::contained_sphere_in_cylinder_leaves(leaves);
-        if !contained.is_empty() {
-            let mut absorbed = BTreeSet::new();
-            for &(s, c) in &contained {
-                if cur_f.is_absorbed_by(s, c) {
-                    absorbed.insert(s);
-                }
+    let contained = super::carrier::contained_sphere_in_cylinder_leaves(leaves);
+    if !contained.is_empty() {
+        let mut absorbed = BTreeSet::new();
+        for &(s, c) in &contained {
+            if cur_f.is_absorbed_by(s, c) {
+                absorbed.insert(s);
             }
-            if !absorbed.is_empty() {
-                if let Some((next_f, kept_local)) = cur_f.prune_false(&absorbed) {
-                    super::witness::event_by(
-                        "roi",
-                        "absorbed_inscribed_sphere_pruned",
-                        (cur_map.len().saturating_sub(kept_local.len())) as u64,
-                    ); // @witness(roi.absorbed_inscribed_sphere_pruned)
-                    cur_map = kept_local.into_iter().map(|i| cur_map[i]).collect();
-                    cur_f = next_f;
-                }
+        }
+        if !absorbed.is_empty() {
+            if let Some((next_f, kept_local)) = cur_f.prune_false(&absorbed) {
+                super::witness::event_by(
+                    "roi",
+                    "absorbed_inscribed_sphere_pruned",
+                    (cur_map.len().saturating_sub(kept_local.len())) as u64,
+                ); // @witness(roi.absorbed_inscribed_sphere_pruned)
+                cur_map = kept_local.into_iter().map(|i| cur_map[i]).collect();
+                cur_f = next_f;
             }
         }
     }

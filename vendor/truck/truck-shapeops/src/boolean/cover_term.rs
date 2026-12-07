@@ -137,14 +137,13 @@ fn decide_one(
         // plane there cuts the face and keeps the refusal.
         let touching = !zero
             && cause == "no_arcs"
-            && !crate::boolean::diag::on("LOOK_NO_ONE_SIDED_TOUCH")
             && one_sided_touch(leaves, (leaf_index, face), other.leaf());
         if touching {
             crate::boolean::witness::event("cover", "whole_face_one_sided_touch");
             // @witness(cover.whole_face_one_sided_touch)
             continue;
         }
-        if cause != "no_arcs" || crate::boolean::diag::on("LOOK_NO_ZERO_MEASURE_CONTACT") || !zero {
+        if cause != "no_arcs" || !zero {
             if crate::boolean::diag::on("LOOK_COVER1_TRACE") {
                 eprintln!(
                     "COVER1 face=({leaf_index},{face}) cause={cause} detail={detail:?} pair_other=({},{}) zero_measure={}",
@@ -585,8 +584,7 @@ fn zero_measure_contact(leaves: &[LeafSolid], a: (usize, u32), b: (usize, u32)) 
 /// its vertices (a curved face: its control points) in the same closed
 /// half-space of `a`'s plane, not all on the plane. A point is on the plane
 /// only when it coincides with it exactly (`incidence::exact_at`); a point
-/// within the band but not exactly on it is real geometry on its side
-/// (`LOOK_NO_EXACT_TOUCH=1`: the old 1e-6 mm).
+/// within the band but not exactly on it is real geometry on its side.
 fn one_sided_touch(leaves: &[LeafSolid], a: (usize, u32), other: usize) -> bool {
     let Some((_, na, oa)) = planar_convex(leaves, a) else {
         return false;
@@ -611,13 +609,7 @@ fn one_sided_touch(leaves: &[LeafSolid], a: (usize, u32), other: usize) -> bool 
                 _ => return false,
             },
         };
-        let on = |p: &P3| {
-            if crate::boolean::diag::on("LOOK_NO_EXACT_TOUCH") {
-                1.0e-6
-            } else {
-                super::incidence::exact_at(&[*p])
-            }
-        };
+        let on = |p: &P3| super::incidence::exact_at(&[*p]);
         let above = points.iter().any(|p| dot(na, *p) - oa > on(p));
         let below = points.iter().any(|p| dot(na, *p) - oa < -on(p));
         let here = match (above, below) {

@@ -1487,18 +1487,9 @@ pub(crate) fn exact_revolution_chunks(
     } else {
         4usize
     };
-    let is_simple_cyl_or_cone = m <= 4 && profile.iter().any(|&(x, _)| x == 0.0);
-    let skip_by_kind = if is_simple_cyl_or_cone {
-        std::env::var_os("LOOK_NO_CONIC_CYL").is_some()
-    } else {
-        // A faceted ring is a different solid from the revolution: its facet
-        // edges meet other parts where the revolution's surface would not.
-        // `LOOK_NO_CONIC_LATHE=1` = the faceted ring.
-        std::env::var_os("LOOK_NO_CONIC_LATHE").is_some()
-    };
-    (std::env::var_os("LOOK_NO_CONIC_CARRIERS").is_none()
-        && !skip_by_kind
-        && std::env::var_os("LOOK_EARCLIP_CAPS").is_none()
+    // A faceted ring is a different solid from the revolution: its facet
+    // edges meet other parts where the revolution's surface would not.
+    (std::env::var_os("LOOK_EARCLIP_CAPS").is_none()
         && !has_non_flat_pole
         && segments % n_chunks == 0
         && (arc_deg / (n_chunks as f64)) <= 90.0 + 1.0e-9)

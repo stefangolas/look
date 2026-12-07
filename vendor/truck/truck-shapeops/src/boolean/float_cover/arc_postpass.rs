@@ -442,21 +442,9 @@ pub(super) fn unify_coincident_shared_points(
     // Only exactly coincident names collapse (1e-9 of scale). Two names
     // within the band but not exact are two points the table kept apart;
     // merging them here would also move each without its uv.
-    // `LOOK_NO_W2=1`: absolute 1e-6.
-    let exact_mode = !super::incidence::reconcile_off(super::incidence::Reconcile::W2);
-    let coincide = |p: [f64; 3], q: [f64; 3]| {
-        if exact_mode {
-            super::incidence::exact_at(&[p, q])
-        } else {
-            1.0e-6
-        }
-    };
-    let cell = if exact_mode {
-        // the band cell x 1e-3 = 1e-9 x (1 + max abs x)
-        (1.0e-3 * same_point_cell(coords.iter())).max(1.0e-12)
-    } else {
-        1.0e-6
-    };
+    let coincide = |p: [f64; 3], q: [f64; 3]| super::incidence::exact_at(&[p, q]);
+    // the band cell x 1e-3 = 1e-9 x (1 + max abs x)
+    let cell = (1.0e-3 * same_point_cell(coords.iter())).max(1.0e-12);
     // Tilted-axis 1D sort-and-sweep: `cell` upper-bounds `coincide(p, q)` for
     // every pair, and Cauchy-Schwarz guarantees |p.d - q.d| <= ||p - q||.
     const SWEEP_DIR: [f64; 3] = [0.8023039618207144, 0.4958511160448078, 0.3323251789861733];
@@ -802,8 +790,8 @@ pub(super) fn exact_curved_chord(
     // the 3D chord: on a non-affine host chart (a cap triangle with curved
     // rim sides) the uv segment between the ends bows off E (gridshell
     // capcut_flat_bare: 0.125 mm at the midpoint, the cutter line then met
-    // the inner rim at an unnamed vertex). `LOOK_NO_CHART_BOW=1` = old.
-    let bows = !crate::boolean::diag::on("LOOK_NO_CHART_BOW") && {
+    // the inner rim at an unnamed vertex).
+    let bows = {
         let (ua, ub) = (host_points[0], host_points[n - 1]);
         let mid = host.subs(0.5 * (ua[0] + ub[0]), 0.5 * (ua[1] + ub[1]));
         let chord_mid = [
@@ -2346,9 +2334,6 @@ pub(super) fn coplanar_imprint(
                 // ff_flush d = 0) keeps one seed, incident to the other leaf's
                 // faces only. Its identity is that seed's; its host uv is the
                 // host's affine chart at the seed's model point.
-                if crate::boolean::diag::on("LOOK_NO_IMPRINT_AFFINE_END") {
-                    return None;
-                }
                 let (id, model) = seeds.iter().find_map(|seed| {
                     let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
                     (dist(model, point) <= on)
@@ -3391,12 +3376,11 @@ pub(super) fn weld_triple_points(out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>) {
 /// sag, up to 0.1 mm off their surfaces in the 2026-11-20 corpus census: 6,008
 /// placements). A solve that fails, is singular, leaves a face's parameter
 /// square or moves farther than tau_in keeps the mean of the copies.
-/// LOOK_NO_TRIPLE_SOLVE=1 keeps the mean always.
 pub(super) fn weld_triple_points_with(
     out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>,
     surfaces: Option<&BTreeMap<FaceKey2, SharedSurface>>,
 ) {
-    let solve = surfaces.filter(|_| !crate::boolean::diag::on("LOOK_NO_TRIPLE_SOLVE"));
+    let solve = surfaces;
     let started = std::time::Instant::now();
     let crossings = arc_crossings(out);
     if std::env::var("LOOK_TRIPLE_TIMING").is_ok() {

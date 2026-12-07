@@ -24,8 +24,6 @@
 //! 5. **Exact Euler accounting:** `ΔV_dropped - ΔE_canceled + Σ Δ(1 - h_f) == 0`.
 //! 6. **Independent postconditions:** Shell-wide `LeafBoundary::audit` and
 //!    `nassemble::homology_passes` (`mod2_homology` + `chi_homology_gate`).
-//!
-//! Guarded by `LOOK_NO_SEAM_QUOTIENT=1` rollback switch.
 
 use std::collections::BTreeMap;
 
@@ -45,8 +43,8 @@ use super::nassemble::homology_passes;
 ///
 /// Returns `Some((new_boundary, new_provenance))` when one or more smooth
 /// virtual seams were eliminated and all transaction invariants + independent
-/// postconditions passed; returns `None` when disabled (`LOOK_NO_SEAM_QUOTIENT=1`),
-/// when no smooth carrier seams are eligible, or if any postcondition fails
+/// postconditions passed; returns `None` when no smooth carrier seams are
+/// eligible, or if any postcondition fails
 /// (fail-safe rollback to the original boundary).
 pub(crate) fn apply_seam_quotient(
     leaves: &[LeafSolid],
@@ -57,9 +55,6 @@ pub(crate) fn apply_seam_quotient(
     trace_edges: &FxHashSet<(usize, usize)>,
     cut_edges: &FxHashSet<(usize, usize)>,
 ) -> Option<(LeafBoundary, Vec<FaceProvenance>)> {
-    if std::env::var_os("LOOK_NO_SEAM_QUOTIENT").is_some() {
-        return None;
-    }
     if boundary.faces().len() != provenance.len() || provenance.len() != face_flips.len() {
         return None;
     }

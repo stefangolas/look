@@ -55,7 +55,7 @@ fn march_step_config(left: &SharedSurface, right: &SharedSurface) -> MarchStepCo
 
 /// M3 scalar SSI fast path for curved-vs-affine-planar pairs (Theorem 4.3),
 /// falling back cleanly to general 4-D `march_intersection_with` on any
-/// singular/ambiguous exit or when `LOOK_NO_SCALAR_SSI=1` is set.
+/// singular/ambiguous exit.
 #[allow(clippy::too_many_arguments)]
 fn march_pair_with_scalar(
     left: &SharedSurface,
@@ -67,83 +67,81 @@ fn march_pair_with_scalar(
     tau_in: f64,
     march_cfg: MarchStepConfig,
 ) -> MarchOutcome {
-    if !crate::boolean::diag::on("LOOK_NO_SCALAR_SSI") {
-        let left_planar = affine_planar(left);
-        let right_planar = affine_planar(right);
-        if right_planar && !left_planar {
-            if let Some((origin, normal, _)) = surface_plane(right) {
-                let imp = super::scalar_ssi::ImplicitSurface::Plane { origin, normal };
-                let out = super::scalar_ssi::march_scalar_ssi(
-                    left,
-                    &imp,
-                    start.0,
-                    start.1,
-                    direction,
-                    &inside_left,
-                    &inside_right,
-                    |p| right.project_planar(p),
-                    tau_in,
-                    march_cfg,
-                );
-                if out.points.len() >= 2
-                    && out.length > tau_in
-                    && matches!(
-                        out.stop,
-                        MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
-                    )
-                {
-                    return out;
-                }
+    let left_planar = affine_planar(left);
+    let right_planar = affine_planar(right);
+    if right_planar && !left_planar {
+        if let Some((origin, normal, _)) = surface_plane(right) {
+            let imp = super::scalar_ssi::ImplicitSurface::Plane { origin, normal };
+            let out = super::scalar_ssi::march_scalar_ssi(
+                left,
+                &imp,
+                start.0,
+                start.1,
+                direction,
+                &inside_left,
+                &inside_right,
+                |p| right.project_planar(p),
+                tau_in,
+                march_cfg,
+            );
+            if out.points.len() >= 2
+                && out.length > tau_in
+                && matches!(
+                    out.stop,
+                    MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
+                )
+            {
+                return out;
             }
-        } else if left_planar && !right_planar {
-            if let Some((origin, normal, _)) = surface_plane(left) {
-                let imp = super::scalar_ssi::ImplicitSurface::Plane { origin, normal };
-                let swapped_cfg = MarchStepConfig {
-                    left_uv_span: march_cfg.right_uv_span,
-                    right_uv_span: march_cfg.left_uv_span,
-                    ..march_cfg
+        }
+    } else if left_planar && !right_planar {
+        if let Some((origin, normal, _)) = surface_plane(left) {
+            let imp = super::scalar_ssi::ImplicitSurface::Plane { origin, normal };
+            let swapped_cfg = MarchStepConfig {
+                left_uv_span: march_cfg.right_uv_span,
+                right_uv_span: march_cfg.left_uv_span,
+                ..march_cfg
+            };
+            let out = super::scalar_ssi::march_scalar_ssi(
+                right,
+                &imp,
+                start.1,
+                start.0,
+                direction,
+                &inside_right,
+                &inside_left,
+                |p| left.project_planar(p),
+                tau_in,
+                swapped_cfg,
+            );
+            if out.points.len() >= 2
+                && out.length > tau_in
+                && matches!(
+                    out.stop,
+                    MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
+                )
+            {
+                let stop = match out.stop {
+                    MarchStop::LeftDomain => MarchStop::PartnerDomain,
+                    MarchStop::PartnerDomain => MarchStop::LeftDomain,
+                    other => other,
                 };
-                let out = super::scalar_ssi::march_scalar_ssi(
-                    right,
-                    &imp,
-                    start.1,
-                    start.0,
-                    direction,
-                    &inside_right,
-                    &inside_left,
-                    |p| left.project_planar(p),
-                    tau_in,
-                    swapped_cfg,
-                );
-                if out.points.len() >= 2
-                    && out.length > tau_in
-                    && matches!(
-                        out.stop,
-                        MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
-                    )
-                {
-                    let stop = match out.stop {
-                        MarchStop::LeftDomain => MarchStop::PartnerDomain,
-                        MarchStop::PartnerDomain => MarchStop::LeftDomain,
-                        other => other,
-                    };
-                    let points = out
-                        .points
-                        .into_iter()
-                        .map(|pt| MarchPoint {
-                            uv0: pt.uv1,
-                            uv1: pt.uv0,
-                            residual: pt.residual,
-                        })
-                        .collect();
-                    return MarchOutcome {
-                        points,
-                        stop,
-                        eta: out.eta,
-                        length: out.length,
-                        steps: out.steps,
-                    };
-                }
+                let points = out
+                    .points
+                    .into_iter()
+                    .map(|pt| MarchPoint {
+                        uv0: pt.uv1,
+                        uv1: pt.uv0,
+                        residual: pt.residual,
+                    })
+                    .collect();
+                return MarchOutcome {
+                    points,
+                    stop,
+                    eta: out.eta,
+                    length: out.length,
+                    steps: out.steps,
+                };
             }
         }
     }
@@ -591,7 +589,7 @@ fn snap_onto_domain(uv: [f64; 2], domain: UvDomain) -> [f64; 2] {
             *value = value.clamp(bounds[0], bounds[1]);
         }
     }
-    if worst == 0.0 || crate::boolean::diag::on("LOOK_NO_UV_SNAP") {
+    if worst == 0.0 {
         return uv;
     }
     let on_side = |value: f64, bounds: [f64; 2]| {
@@ -619,7 +617,6 @@ fn snap_onto_square(uv: [f64; 2]) -> [f64; 2] {
 /// Gauss-Newton; it is taken only when it satisfies all three equations to
 /// 1e-9 of the coordinate scale (the incidence witness: the point is on both
 /// curves) and lies within sqrt(eps) * (1 + |p|) of the root (ROOT_SIDE_MOVE).
-/// `LOOK_NO_ROOT_ONTO_SIDE=1` = off.
 /// sqrt(f64::EPSILON): the conditioning of a tangent (double) root.
 const ROOT_SIDE_MOVE: f64 = 1.5e-8;
 
@@ -637,9 +634,6 @@ where
     S1: ParametricSurface3D,
 {
     const NEAR_SIDE: f64 = 1.0e-3;
-    if crate::boolean::diag::on("LOOK_NO_ROOT_ONTO_SIDE") {
-        return None;
-    }
     let scale = 1.0 + point.x.abs().max(point.y.abs()).max(point.z.abs());
     let mut best: Option<(f64, EdgeFaceRoot)> = None;
     for axis in 0..2 {
@@ -1093,11 +1087,7 @@ where
             started.elapsed().as_nanos() as u64,
         );
     }
-    let no_run_uv_snap = crate::boolean::diag::on("LOOK_NO_RUN_UV_SNAP");
     let run_snap = |uv: [f64; 2]| -> [f64; 2] {
-        if no_run_uv_snap {
-            return uv;
-        }
         let snap = |value: f64| {
             if (-ROOT_UV_SNAP..0.0).contains(&value) {
                 0.0
@@ -1144,126 +1134,123 @@ where
     // samples is cut at its end by bisection on the same "lies on" test, to
     // rounding. FloatDecided, as the samples were.
     //
-    // Default on (LOOK_NO_RUN_END_REFINE=1 = the old sample ends). It was
-    // opt-in while exact ends let R4 flip parity across a touching contact
+    // It was opt-in while exact ends let R4 flip parity across a touching contact
     // (cylinder | cone built at half the cylinder's volume); the cover's chord
     // side test now probes E's untraced face (eb8852ef) and that case is a
     // default-on known-answer test.
-    if run_end_refine_enabled() {
-        // The run predicate at every sample, from the projections the
-        // sampling loop already made (the same test as `on_other`: the
-        // snapped uv inside the trim and the edge point within the run gap
-        // of its image). Re-projecting here doubled seed root-solving.
-        let on: Vec<bool> = samples
-            .iter()
-            .map(|(tau, uv, _, dist_k)| {
-                uv.is_some_and(|uv| {
-                    let snapped = run_snap(uv);
-                    inside(snapped)
-                        && if snapped == uv {
-                            *dist_k <= COINCIDENT_EDGE_GAP
-                        } else {
-                            surface_point(edge, edge_point(*tau)).is_some_and(|point| {
-                                surface_point(other, snapped).is_some_and(|other_point| {
-                                    distance(point, other_point) <= COINCIDENT_EDGE_GAP
-                                })
+    //
+    // The run predicate at every sample, from the projections the
+    // sampling loop already made (the same test as `on_other`: the
+    // snapped uv inside the trim and the edge point within the run gap
+    // of its image). Re-projecting here doubled seed root-solving.
+    let on: Vec<bool> = samples
+        .iter()
+        .map(|(tau, uv, _, dist_k)| {
+            uv.is_some_and(|uv| {
+                let snapped = run_snap(uv);
+                inside(snapped)
+                    && if snapped == uv {
+                        *dist_k <= COINCIDENT_EDGE_GAP
+                    } else {
+                        surface_point(edge, edge_point(*tau)).is_some_and(|point| {
+                            surface_point(other, snapped).is_some_and(|other_point| {
+                                distance(point, other_point) <= COINCIDENT_EDGE_GAP
                             })
-                        }
-                })
+                        })
+                    }
             })
-            .collect();
-        let mut refined = 0u64;
-        for index in 0..EDGE_SAMPLES {
-            if on[index] == on[index + 1] {
-                continue;
+        })
+        .collect();
+    let mut refined = 0u64;
+    for index in 0..EDGE_SAMPLES {
+        if on[index] == on[index + 1] {
+            continue;
+        }
+        let (inner, outer) = if on[index] {
+            (index, index + 1)
+        } else {
+            (index + 1, index)
+        };
+        let behind = if inner > outer {
+            inner.checked_add(1)
+        } else {
+            inner.checked_sub(1)
+        };
+        if !behind
+            .and_then(|behind| on.get(behind))
+            .copied()
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        // Each step projects from the last in-run parameter (a local
+        // Newton solve) instead of the full presearch: the run predicate
+        // through `project` made this bisection the dominant R3 cost
+        // (drivetrain m012: 40,971 refinements, seed roots 70 -> 159 s).
+        // A step the hinted solve does not show on falls back to `on_other`. The
+        // bracket runs to rounding: two runs meeting at one boundary
+        // (a coplanar cap split into faces) must end at one point, and a
+        // 1e-9 mm stop left them apart (m012 R3/87, m017 R6).
+        // The uv that witnessed "on" at `lo`: the root takes it, so its
+        // trim membership is the test that accepted it (re-projecting the
+        // end point flips in and out of the trim at the last bit).
+        let Some(mut hint) = on_other_uv(samples[inner].0) else {
+            continue;
+        };
+        let (mut lo, mut hi) = (samples[inner].0, samples[outer].0);
+        for _ in 0..80 {
+            let mid = 0.5 * (lo + hi);
+            if mid == lo || mid == hi {
+                break;
             }
-            let (inner, outer) = if on[index] {
-                (index, index + 1)
-            } else {
-                (index + 1, index)
-            };
-            let behind = if inner > outer {
-                inner.checked_add(1)
-            } else {
-                inner.checked_sub(1)
-            };
-            if !behind
-                .and_then(|behind| on.get(behind))
-                .copied()
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            // Each step projects from the last in-run parameter (a local
-            // Newton solve) instead of the full presearch: the run predicate
-            // through `project` made this bisection the dominant R3 cost
-            // (drivetrain m012: 40,971 refinements, seed roots 70 -> 159 s).
-            // A step the hinted solve does not show on falls back to `on_other`. The
-            // bracket runs to rounding: two runs meeting at one boundary
-            // (a coplanar cap split into faces) must end at one point, and a
-            // 1e-9 mm stop left them apart (m012 R3/87, m017 R6).
-            // The uv that witnessed "on" at `lo`: the root takes it, so its
-            // trim membership is the test that accepted it (re-projecting the
-            // end point flips in and out of the trim at the last bit).
-            let Some(mut hint) = on_other_uv(samples[inner].0) else {
-                continue;
-            };
-            let (mut lo, mut hi) = (samples[inner].0, samples[outer].0);
-            for _ in 0..80 {
-                let mid = 0.5 * (lo + hi);
-                if mid == lo || mid == hi {
-                    break;
+            let hinted = surface_point(edge, edge_point(mid)).and_then(|point| {
+                let (u, v) = other.search_nearest_parameter(point, Some((hint[0], hint[1])), 20)?;
+                let uv = run_snap([u, v]);
+                let on = inside(uv)
+                    && surface_point(other, uv).is_some_and(|other_point| {
+                        distance(point, other_point) <= COINCIDENT_EDGE_GAP
+                    });
+                Some((on, uv))
+            });
+            // A hinted "on" is a witness (a surface point inside the trim
+            // within the run gap). A hinted "off" is not: the local solve
+            // can stall on a degenerate chart (m017's triangle cap 21:39
+            // left the seed at tau = 22/33), so it is confirmed by the
+            // full predicate.
+            let on = match hinted {
+                Some((true, uv)) => {
+                    hint = uv;
+                    true
                 }
-                let hinted = surface_point(edge, edge_point(mid)).and_then(|point| {
-                    let (u, v) =
-                        other.search_nearest_parameter(point, Some((hint[0], hint[1])), 20)?;
-                    let uv = run_snap([u, v]);
-                    let on = inside(uv)
-                        && surface_point(other, uv).is_some_and(|other_point| {
-                            distance(point, other_point) <= COINCIDENT_EDGE_GAP
-                        });
-                    Some((on, uv))
-                });
-                // A hinted "on" is a witness (a surface point inside the trim
-                // within the run gap). A hinted "off" is not: the local solve
-                // can stall on a degenerate chart (m017's triangle cap 21:39
-                // left the seed at tau = 22/33), so it is confirmed by the
-                // full predicate.
-                let on = match hinted {
-                    Some((true, uv)) => {
+                Some((false, _)) | None => match on_other_uv(mid) {
+                    Some(uv) => {
                         hint = uv;
                         true
                     }
-                    Some((false, _)) | None => match on_other_uv(mid) {
-                        Some(uv) => {
-                            hint = uv;
-                            true
-                        }
-                        None => false,
-                    },
-                };
-                if on {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            let Some(point) = surface_point(edge, edge_point(lo)) else {
-                continue;
+                    None => false,
+                },
             };
-            let other_uv = snap_onto_domain(hint, other_domain);
-            let Some(other_point) = surface_point(other, other_uv) else {
-                continue;
-            };
-            let gap = distance(point, other_point);
-            if gap.is_finite() && gap <= tau_in {
-                roots.push((lo, other_uv, [point.x, point.y, point.z], gap));
-                refined += 1;
+            if on {
+                lo = mid;
+            } else {
+                hi = mid;
             }
         }
-        crate::boolean::witness::event_by("trace", "coincident_run_end_refined", refined);
-        // @witness(trace.coincident_run_end_refined)
+        let Some(point) = surface_point(edge, edge_point(lo)) else {
+            continue;
+        };
+        let other_uv = snap_onto_domain(hint, other_domain);
+        let Some(other_point) = surface_point(other, other_uv) else {
+            continue;
+        };
+        let gap = distance(point, other_point);
+        if gap.is_finite() && gap <= tau_in {
+            roots.push((lo, other_uv, [point.x, point.y, point.z], gap));
+            refined += 1;
+        }
     }
+    crate::boolean::witness::event_by("trace", "coincident_run_end_refined", refined);
+    // @witness(trace.coincident_run_end_refined)
     roots.sort_by(|left, right| left.0.total_cmp(&right.0));
     let before_dedup = roots.len();
     roots.dedup_by(|left, right| {
@@ -1337,13 +1324,6 @@ where
         ); // @witness(trace.coincident_run_interior_dropped)
     }
     roots
-}
-
-/// Whether coincident-run ends are cut at their true boundary (see
-/// `edge_face_roots`). Default on; `LOOK_NO_RUN_END_REFINE` keeps the sample
-/// ends (always on in unit tests).
-fn run_end_refine_enabled() -> bool {
-    cfg!(test) || !crate::boolean::diag::on("LOOK_NO_RUN_END_REFINE")
 }
 
 /// The sampled Theorem 9.1 test: whether some direction `d` has a consistent
@@ -3192,13 +3172,9 @@ fn edge_face_roots_fast(
             return Vec::new();
         }
     }
-    let fast_roots = !crate::boolean::diag::on("LOOK_NO_FAST_ROOTS");
     let other_bbox = other.bbox();
     let other_si = other.span_index();
     let sample_near = move |point: Point3, pad: f64| -> bool {
-        if !fast_roots {
-            return true;
-        }
         let pt_box = [[point.x, point.y, point.z], [point.x, point.y, point.z]];
         if !bbox_meets(pt_box, other_bbox, pad) {
             return false;
@@ -3216,9 +3192,9 @@ fn edge_face_roots_fast(
         to,
         other,
         inside,
-        move |p, hint| project_hinted(p, if fast_roots { hint } else { None }),
+        move |p, hint| project_hinted(p, hint),
         sample_near,
-        fast_roots,
+        true,
         tau_in,
     )
 }
@@ -3575,7 +3551,6 @@ pub fn trace_operands(
     // changes only the time, never a root. LOOK_SCREEN_SHADOW=1 solves every
     // candidate anyway and reports any rejected candidate that has roots.
     let shadow = crate::boolean::diag::on("LOOK_SCREEN_SHADOW");
-    let fast_roots = !crate::boolean::diag::on("LOOK_NO_FAST_ROOTS");
     type Boxes = Vec<[[f64; 3]; 2]>;
     struct Screened {
         patch: Option<super::nary::carrier_bspline::RationalPatch>,
@@ -3597,9 +3572,6 @@ pub fn trace_operands(
             .and_then(|s| super::nary::carrier_bspline::RationalPatch::from_bezier_nurbs(s.nurbs()))
     };
     let span_of = |key: &FaceKey| {
-        if !fast_roots {
-            return None;
-        }
         data.get(key)
             .and_then(|face| face.surface.as_ref())
             .and_then(|s| s.span_index())
@@ -3647,50 +3619,47 @@ pub fn trace_operands(
         screen.levels[level - 1]
             .get_or_init(|| {
                 let n = 1usize << level;
-                if fast_roots {
-                    if let Some(edge_surf) =
-                        data.get(&geom.canonical).and_then(|f| f.surface.as_ref())
-                    {
-                        if edge_surf.is_affine_planar() {
-                            use truck_geometry::prelude::ParametricSurface;
-                            let p0 = edge_surf.subs(geom.from[0], geom.from[1]);
-                            let p1 = edge_surf.subs(geom.to[0], geom.to[1]);
-                            if p0.x.is_finite()
-                                && p0.y.is_finite()
-                                && p0.z.is_finite()
-                                && p1.x.is_finite()
-                                && p1.y.is_finite()
-                                && p1.z.is_finite()
-                            {
-                                let pad = 1.0e-9;
-                                let mut boxes = Vec::with_capacity(n);
-                                for k in 0..n {
-                                    let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
-                                    let a = [
-                                        p0.x + t0 * (p1.x - p0.x),
-                                        p0.y + t0 * (p1.y - p0.y),
-                                        p0.z + t0 * (p1.z - p0.z),
-                                    ];
-                                    let b = [
-                                        p0.x + t1 * (p1.x - p0.x),
-                                        p0.y + t1 * (p1.y - p0.y),
-                                        p0.z + t1 * (p1.z - p0.z),
-                                    ];
-                                    boxes.push([
-                                        [
-                                            a[0].min(b[0]) - pad,
-                                            a[1].min(b[1]) - pad,
-                                            a[2].min(b[2]) - pad,
-                                        ],
-                                        [
-                                            a[0].max(b[0]) + pad,
-                                            a[1].max(b[1]) + pad,
-                                            a[2].max(b[2]) + pad,
-                                        ],
-                                    ]);
-                                }
-                                return Some(boxes);
+                if let Some(edge_surf) = data.get(&geom.canonical).and_then(|f| f.surface.as_ref())
+                {
+                    if edge_surf.is_affine_planar() {
+                        use truck_geometry::prelude::ParametricSurface;
+                        let p0 = edge_surf.subs(geom.from[0], geom.from[1]);
+                        let p1 = edge_surf.subs(geom.to[0], geom.to[1]);
+                        if p0.x.is_finite()
+                            && p0.y.is_finite()
+                            && p0.z.is_finite()
+                            && p1.x.is_finite()
+                            && p1.y.is_finite()
+                            && p1.z.is_finite()
+                        {
+                            let pad = 1.0e-9;
+                            let mut boxes = Vec::with_capacity(n);
+                            for k in 0..n {
+                                let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
+                                let a = [
+                                    p0.x + t0 * (p1.x - p0.x),
+                                    p0.y + t0 * (p1.y - p0.y),
+                                    p0.z + t0 * (p1.z - p0.z),
+                                ];
+                                let b = [
+                                    p0.x + t1 * (p1.x - p0.x),
+                                    p0.y + t1 * (p1.y - p0.y),
+                                    p0.z + t1 * (p1.z - p0.z),
+                                ];
+                                boxes.push([
+                                    [
+                                        a[0].min(b[0]) - pad,
+                                        a[1].min(b[1]) - pad,
+                                        a[2].min(b[2]) - pad,
+                                    ],
+                                    [
+                                        a[0].max(b[0]) + pad,
+                                        a[1].max(b[1]) + pad,
+                                        a[2].max(b[2]) + pad,
+                                    ],
+                                ]);
                             }
+                            return Some(boxes);
                         }
                     }
                 }
@@ -3751,13 +3720,10 @@ pub fn trace_operands(
         let geom = geoms.get(edge_index)?;
         let edge_screen = edge_screens.get(&edge_index)?;
         let face_screen = face_screens.get(&other_key)?;
-        let other_plane = fast_roots
-            .then(|| {
-                data.get(&other_key)
-                    .and_then(|f| f.surface.as_ref())
-                    .and_then(|s| s.plane())
-            })
-            .flatten();
+        let other_plane = data
+            .get(&other_key)
+            .and_then(|f| f.surface.as_ref())
+            .and_then(|s| s.plane());
         for level in 1..=3 {
             let edge = edge_boxes(edge_screen, geom, level)?;
             if let Some((o, n, _)) = other_plane {
@@ -4144,11 +4110,7 @@ pub fn trace_operands(
             (before - seeds.len()) as u64,
         ); // @witness(trace.co_surface_seed_dropped)
     }
-    let inscribed_tangent = if crate::boolean::diag::on("LOOK_NO_SPHERE_CYL_TANGENCY") {
-        BTreeSet::new()
-    } else {
-        super::carrier::inscribed_sphere_cylinder_pairs(leaves)
-    };
+    let inscribed_tangent = super::carrier::inscribed_sphere_cylinder_pairs(leaves);
     if !inscribed_tangent.is_empty() {
         let before = seeds.len();
         seeds.retain(|seed| {
@@ -4293,50 +4255,37 @@ pub fn trace_operands(
         report,
         ..TraceOutcome::default()
     };
-    // Contact rules are on by default; `LOOK_NO_RULED_TANGENCY=1` turns them
-    // off (the incidence shadow still records samples then).
-    let accept_tangency = !crate::boolean::diag::on("LOOK_NO_RULED_TANGENCY");
-    if accept_tangency || crate::boolean::diag::on("LOOK_INCIDENCE_SHADOW") {
-        // `LOOK_NO_PAIR_TANGENCY=1`: no contact between two curved patches.
-        let pair_tangency = !crate::boolean::diag::on("LOOK_NO_PAIR_TANGENCY");
-        for &(left, right) in &pair_set {
-            let (Some(a), Some(b)) = (data.get(&left), data.get(&right)) else {
-                continue;
-            };
-            if let Some(sample) = ruled_tangent_sample(a, b).or_else(|| {
-                ruled_tangent_sample(b, a).map(|mut sample| {
-                    sample.uv.swap(0, 1);
-                    if let Some(interval) = &mut sample.interval {
-                        interval.swap(0, 1);
-                    }
-                    sample
-                })
-            }) {
-                outcome.tangent_samples.insert((left, right), sample);
-            } else if pair_tangency {
-                if let Some(sample) = ruled_pair_tangent_sample(a, b).or_else(|| {
-                    ruled_pair_tangent_sample(b, a).map(|mut sample| {
-                        sample.uv.swap(0, 1);
-                        if let Some(interval) = &mut sample.interval {
-                            interval.swap(0, 1);
-                        }
-                        sample
-                    })
-                }) {
-                    outcome.tangent_samples.insert((left, right), sample);
+    for &(left, right) in &pair_set {
+        let (Some(a), Some(b)) = (data.get(&left), data.get(&right)) else {
+            continue;
+        };
+        if let Some(sample) = ruled_tangent_sample(a, b).or_else(|| {
+            ruled_tangent_sample(b, a).map(|mut sample| {
+                sample.uv.swap(0, 1);
+                if let Some(interval) = &mut sample.interval {
+                    interval.swap(0, 1);
                 }
-            }
+                sample
+            })
+        }) {
+            outcome.tangent_samples.insert((left, right), sample);
+        } else if let Some(sample) = ruled_pair_tangent_sample(a, b).or_else(|| {
+            ruled_pair_tangent_sample(b, a).map(|mut sample| {
+                sample.uv.swap(0, 1);
+                if let Some(interval) = &mut sample.interval {
+                    interval.swap(0, 1);
+                }
+                sample
+            })
+        }) {
+            outcome.tangent_samples.insert((left, right), sample);
         }
     }
-    let mut tangent_pairs: BTreeSet<_> = if accept_tangency {
-        outcome
-            .tangent_samples
-            .iter()
-            .filter_map(|(&pair, sample)| sample.interval.map(|_| pair))
-            .collect()
-    } else {
-        BTreeSet::new()
-    };
+    let mut tangent_pairs: BTreeSet<_> = outcome
+        .tangent_samples
+        .iter()
+        .filter_map(|(&pair, sample)| sample.interval.map(|_| pair))
+        .collect();
     let mut tangent_end_pairs = BTreeSet::new();
     if !tangent_pairs.is_empty() {
         // A certified intersection graph takes precedence over a float contact.
@@ -4436,10 +4385,8 @@ pub fn trace_operands(
     // the sequential loop below takes the precomputed march for each start
     // it does not skip and replays that march's witnesses. Same decisions,
     // same order, same witness totals as marching inside the loop.
-    // Exact planar path (default on; opt out with `LOOK_NO_PLANAR_PATH=1`).
-    // Skip speculative marching for affine-planar face pairs when active;
-    // any pair that falls back below marches on demand.
-    let planar_path = !crate::boolean::diag::on("LOOK_NO_PLANAR_PATH");
+    // Exact planar path. Skip speculative marching for affine-planar face
+    // pairs; any pair that falls back below marches on demand.
     // Only precompute marches speculatively when `par_map` actually runs on
     // multiple threads: on a single thread, marching lazily inside the loop
     // below skips consumed exit seeds immediately (~2x fewer marches) and
@@ -4464,7 +4411,7 @@ pub fn trace_operands(
                         if coplanar_planar(l, r) {
                             return false;
                         }
-                        if planar_path && affine_planar(l) && affine_planar(r) {
+                        if affine_planar(l) && affine_planar(r) {
                             return false;
                         }
                     }
@@ -4572,8 +4519,7 @@ pub fn trace_operands(
                 }
             }
         };
-        if planar_path
-            && affine_planar(left_surface)
+        if affine_planar(left_surface)
             && affine_planar(right_surface)
             && convex_domain(left_data)
             && convex_domain(right_data)
@@ -4692,10 +4638,7 @@ pub fn trace_operands(
         // inverted into each chart. The march is not used: a rational cap
         // has chart corners on its smooth rim where the derivatives are
         // parallel, and a march into one stalls at the step floor.
-        // `LOOK_NO_PLANAR_RATIONAL_CHORD=1` = march.
-        if planar_path
-            && !crate::boolean::diag::on("LOOK_NO_PLANAR_RATIONAL_CHORD")
-            && surface_is_planar(left_surface)
+        if surface_is_planar(left_surface)
             && surface_is_planar(right_surface)
             && !(affine_planar(left_surface) && affine_planar(right_surface))
             && convex_domain(left_data)
@@ -5016,12 +4959,10 @@ pub fn trace_operands(
             // the corrector losing the side at a domain clip. It is not a
             // residual that condemns both faces (hypercar body 1:748 x 14:24,
             // glazing 0:313 x 1:279: every partner uv on v = 1).
-            // `LOOK_NO_BORDER_RUN_DROP=1` = old residual.
             if !success
                 && stop == MarchStop::StepFloor
                 && marched.points.len() >= 2
                 && (border_run(&left_points) || border_run(&right_points))
-                && !crate::boolean::diag::on("LOOK_NO_BORDER_RUN_DROP")
             {
                 crate::boolean::witness::event("trace", "border_run_stall_dropped"); // @witness(trace.border_run_stall_dropped)
                 continue;
@@ -5033,7 +4974,6 @@ pub fn trace_operands(
             // that edge. There is no transversal curve to trace; it is not a
             // residual that condemns both faces. Chart borders: the unit
             // square's sides and a triangle chart's diagonal u = v.
-            // `LOOK_NO_TANGENT_TOUCH_DROP=1` = old residual.
             let on_border = |uv: [f64; 2]| {
                 const EPS: f64 = 1.0e-9;
                 uv[0].abs() <= EPS
@@ -5047,7 +4987,6 @@ pub fn trace_operands(
                 && marched.points.len() <= 1
                 && on_border(start.uv_left)
                 && on_border(start.uv_right)
-                && !crate::boolean::diag::on("LOOK_NO_TANGENT_TOUCH_DROP")
             {
                 crate::boolean::witness::event("trace", "tangent_boundary_touch_dropped"); // @witness(trace.tangent_boundary_touch_dropped)
                 continue;
@@ -5059,12 +4998,7 @@ pub fn trace_operands(
             // along that edge), the curve network carries the contact and
             // the faces are not condemned (gridshell sliver5_edge_only; F1
             // power_unit m012 knot 10). Identity, not distance.
-            // `LOOK_NO_SINGULAR_DEFER=1` = old residual.
-            if singular
-                && !success
-                && marched.points.len() <= 1
-                && !crate::boolean::diag::on("LOOK_NO_SINGULAR_DEFER")
-            {
+            if singular && !success && marched.points.len() <= 1 {
                 if let Some(seed) = start.seed {
                     deferred_singular.push((
                         pair,
@@ -5085,9 +5019,8 @@ pub fn trace_operands(
                         },
                     ));
                     continue;
-                } else if !crate::boolean::diag::on("LOOK_NO_POINT_TOUCH_DROP")
-                    && (face_on_one_side_near(left_data, start.uv_left, right_data)
-                        || face_on_one_side_near(right_data, start.uv_right, left_data))
+                } else if face_on_one_side_near(left_data, start.uv_left, right_data)
+                    || face_on_one_side_near(right_data, start.uv_right, left_data)
                 {
                     // An interior seed on a pure one-sided tangency (e.g. a
                     // concentric sphere inscribed in a tilted equal-radius
@@ -5277,13 +5210,13 @@ pub fn trace_operands(
         // Two seeds at one point are one point (H-3, below): an edge-edge
         // crossing seeded from both edges (the band's own edge E against the
         // face, and the face's edge against the band, root_onto_side) must
-        // not make the pair look odd. `LOOK_NO_FREE_SEED_DEDUP=1` = old.
-        let free: Vec<&EdgeFaceSeed> = if !crate::boolean::diag::on("LOOK_NO_FREE_SEED_DEDUP") {
+        // not make the pair look odd.
+        let free: Vec<&EdgeFaceSeed> = {
             let mut kept: Vec<&EdgeFaceSeed> = Vec::new();
             for seed in free {
                 if kept.iter().any(|k| {
                     distance(point3(k.model), point3(seed.model))
-                        <= super::incidence::same_point_or(&[k.model, seed.model], 1.0e-6 * tau_in)
+                        <= super::incidence::same_point(&[k.model, seed.model])
                 }) {
                     crate::boolean::witness::event("trace", "free_seed_coincident"); // @witness(trace.free_seed_coincident)
                     continue;
@@ -5291,8 +5224,6 @@ pub fn trace_operands(
                 kept.push(seed);
             }
             kept
-        } else {
-            free
         };
         let [a, b] = free.as_slice() else {
             crate::boolean::witness::event_if(
@@ -5313,7 +5244,7 @@ pub fn trace_operands(
         // Two seeds at one point (an edge-edge crossing) are not a curve.
         // H-3: dimensionless fraction of tau_in, far below any traced step.
         if distance(point3(a.model), point3(b.model))
-            <= super::incidence::same_point_or(&[a.model, b.model], 1.0e-6 * tau_in)
+            <= super::incidence::same_point(&[a.model, b.model])
         {
             crate::boolean::witness::event("trace", "chord_pair_coincident"); // @witness(trace.chord_pair_coincident)
             continue;
@@ -5463,8 +5394,7 @@ pub fn trace_operands(
             other.is_some_and(|other| {
                 other == seed
                     || at.zip(seed_model.get(&other)).is_some_and(|(p, q)| {
-                        distance(point3(p), point3(*q))
-                            <= super::incidence::same_point_or(&[p, *q], 1.0e-6 * tau_in)
+                        distance(point3(p), point3(*q)) <= super::incidence::same_point(&[p, *q])
                     })
             })
         };
@@ -5476,9 +5406,8 @@ pub fn trace_operands(
         // through a loft apex touches the apex faces on its sides at the
         // pole and nowhere else, so no curve starts there. Decided by the
         // face lying strictly on one side of the partner's surface on rings
-        // around the seed in its chart. `LOOK_NO_POINT_TOUCH_DROP=1` = old.
+        // around the seed in its chart.
         let point_touch = !covered
-            && !crate::boolean::diag::on("LOOK_NO_POINT_TOUCH_DROP")
             && seeds.iter().find(|s| s.id == seed).is_some_and(|s| {
                 let (Some(left), Some(right)) = (data.get(&pair.0), data.get(&pair.1)) else {
                     return false;
@@ -5622,8 +5551,7 @@ impl SeedFaceIndex {
 /// only if the two are one point, so it names the exit only within the
 /// identity band. Beyond the band the exit keeps a fresh name at its true
 /// position (the march point), and `beyond_band` is set so the caller does
-/// not report the end as an unmatched exit. `LOOK_NO_W1=1`: cross-pair seeds
-/// within `tau_in`.
+/// not report the end as an unmatched exit.
 #[allow(clippy::too_many_arguments)]
 fn match_exit_seed<'a>(
     pair: &(FaceKey, FaceKey),
@@ -5638,7 +5566,6 @@ fn match_exit_seed<'a>(
 ) -> Option<&'a EdgeFaceSeed> {
     super::witness::event("ran", "match_exit_seed"); // @witness(ran.match_exit_seed)
     *beyond_band = false;
-    let banded = !super::incidence::reconcile_off(super::incidence::Reconcile::W1);
     let exit_face = if stop == MarchStop::LeftDomain {
         pair.0
     } else {
@@ -5801,8 +5728,7 @@ fn match_exit_seed<'a>(
         // seed keeps tau_in even on another edge of the exit face: an arc that
         // runs along one edge into a corner ends at the own-pair root on the
         // next edge, and that root is its true end.
-        if banded
-            && !(pair_here || other_here)
+        if !(pair_here || other_here)
             && distance
                 > super::incidence::band_between(
                     seed.model,
@@ -5893,8 +5819,7 @@ fn match_exit_seed<'a>(
                 }
                 let gap = distance(point3(seed.model), exit_model);
                 // The mirror seed is another pair's root: band only.
-                if banded
-                    && gap <= tau_in
+                if gap <= tau_in
                     && gap
                         > super::incidence::band_between(
                             seed.model,

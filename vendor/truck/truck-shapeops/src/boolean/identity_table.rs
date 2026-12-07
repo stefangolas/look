@@ -621,12 +621,9 @@ fn seed_vertex_renames(
 /// Whether two authored vertices of different leaves are one vertex:
 /// exact coincidence (1e-9 of scale); vertices that share a construction
 /// (a common station plane, a mirror) coincide to rounding. The band under
-/// `LOOK_LEGACY_INCIDENCE=1` or `LOOK_NO_W2=1` (the latter its absolute
-/// 1e-6).
+/// `LOOK_LEGACY_INCIDENCE=1`.
 fn vertex_coincide(points: &[[f64; 3]]) -> f64 {
-    if super::incidence::legacy()
-        || super::incidence::reconcile_off(super::incidence::Reconcile::W2)
-    {
+    if super::incidence::legacy() {
         super::incidence::same_point(points)
     } else {
         super::incidence::exact_at(points)

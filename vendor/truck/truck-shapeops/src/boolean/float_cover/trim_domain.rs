@@ -630,14 +630,9 @@ pub(super) fn append_certified_fallback(
                     else {
                         continue;
                     };
-                    if let Some((id, point)) = fallback_ids.end_identity(
-                        leaves,
-                        seeds,
-                        keys,
-                        [left_uv, right_uv],
-                        model,
-                        tau_in,
-                    ) {
+                    if let Some((id, point)) =
+                        fallback_ids.end_identity(leaves, seeds, keys, [left_uv, right_uv], model)
+                    {
                         if let (Some(slot), Some(coordinate)) =
                             (ids.get_mut(end), canonical.get_mut(end))
                         {
@@ -778,18 +773,12 @@ impl FallbackIds {
         keys: [(usize, u32); 2],
         uv: [[f64; 2]; 2],
         model: [f64; 3],
-        tau_in: f64,
     ) -> Option<(u64, [f64; 3])> {
         // A fallback end is a seed's point, or another fallback end's,
         // only within the identity band (one "same point"); beyond it the
-        // end keeps its own name at its own position. `LOOK_NO_W1=1`: tau_in.
-        let banded = !super::incidence::reconcile_off(super::incidence::Reconcile::W1);
+        // end keeps its own name at its own position.
         let near = |a: [f64; 3], b: [f64; 3]| {
-            let reach = if banded {
-                super::incidence::band_between(a, b)
-            } else {
-                tau_in
-            };
+            let reach = super::incidence::band_between(a, b);
             ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt() <= reach
         };
         for seed in seeds {

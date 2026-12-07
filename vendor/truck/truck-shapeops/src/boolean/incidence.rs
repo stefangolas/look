@@ -49,57 +49,6 @@ fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// The items of the incidence reconciliation. Each is on by default;
-/// `LOOK_NO_W<n>=1` restores the behaviour before that item, so a
-/// regression can be attributed to one item without rebuilding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Reconcile {
-    /// Trace exits name a seed of another pair only within the band.
-    W1 = 0,
-    /// One "same point" (the band) in the cover, overlay, trace, table.
-    W2 = 1,
-    /// Every pass that moves a point's model position re-projects its uv.
-    W3 = 2,
-    /// One run predicate (`run_is_edge`).
-    W4 = 3,
-    /// Overlay nodes are named in the table, read by the cover.
-    W5 = 4,
-    /// Readers (R4 sliver, R6 pairing) use the band.
-    W6 = 5,
-    /// Cheap uv-on-side prefilter for the interior graze scan.
-    W8 = 6,
-    /// A planar polygon net's sides are chords standing for the neighbour's
-    /// edge, not an exact side of it.
-    W10 = 7,
-}
-
-/// Whether a reconciliation item is switched OFF (`LOOK_NO_W<n>=1`).
-pub(super) fn reconcile_off(item: Reconcile) -> bool {
-    use std::sync::OnceLock;
-    static FLAGS: [OnceLock<bool>; 8] = [
-        OnceLock::new(),
-        OnceLock::new(),
-        OnceLock::new(),
-        OnceLock::new(),
-        OnceLock::new(),
-        OnceLock::new(),
-        OnceLock::new(),
-        OnceLock::new(),
-    ];
-    const NAMES: [&str; 8] = [
-        "LOOK_NO_W1",
-        "LOOK_NO_W2",
-        "LOOK_NO_W3",
-        "LOOK_NO_W4",
-        "LOOK_NO_W5",
-        "LOOK_NO_W6",
-        "LOOK_NO_W8",
-        "LOOK_NO_W10",
-    ];
-    let index = item as usize;
-    *FLAGS[index].get_or_init(|| std::env::var_os(NAMES[index]).is_some())
-}
-
 /// The identity band at a point: [`SAME_POINT`] per unit of `1 + |x|`
 /// (invariant I-1). The one "same point" every stage reads (W2).
 pub(super) fn band_at(point: [f64; 3]) -> f64 {
@@ -112,32 +61,15 @@ pub(super) fn band_between(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// "Same point" for a site that used an absolute 1e-6: the band at
-/// the points compared, or the old absolute value under `LOOK_NO_W2=1`.
+/// the points compared.
 pub(super) fn same_point(points: &[[f64; 3]]) -> f64 {
-    if reconcile_off(Reconcile::W2) {
-        1.0e-6
-    } else {
-        SAME_POINT * scale_of(points)
-    }
-}
-
-/// [`same_point`] for a site whose old absolute value was not 1e-6 (the
-/// trace's 1e-6 x tau_in dedups): `old` under `LOOK_NO_W2=1`.
-pub(super) fn same_point_or(points: &[[f64; 3]], old: f64) -> f64 {
-    if reconcile_off(Reconcile::W2) {
-        old
-    } else {
-        SAME_POINT * scale_of(points)
-    }
+    SAME_POINT * scale_of(points)
 }
 
 /// The cell of a spatial hash whose neighbour test is [`same_point`]: no
 /// smaller than the band at the largest coordinate of the set, so every pair
 /// within the band lies in adjacent cells.
 pub(super) fn same_point_cell<'a>(points: impl Iterator<Item = &'a [f64; 3]>) -> f64 {
-    if reconcile_off(Reconcile::W2) {
-        return 1.0e-6;
-    }
     let scale = points.fold(0.0f64, |m, p| {
         m.max(p[0].abs()).max(p[1].abs()).max(p[2].abs())
     });
@@ -153,10 +85,9 @@ pub(super) fn exact_at(points: &[[f64; 3]]) -> f64 {
 
 /// Whether a face's recorded net is a planar polygon net: degree (1, 1),
 /// equal weights, its four controls on one plane. Its straight sides are
-/// chords of a curved neighbour's edge, so its side is no exact restriction
-/// (`LOOK_NO_W10=1`: every net counts as exact).
+/// chords of a curved neighbour's edge, so its side is no exact restriction.
 pub(super) fn is_chord_net(net: &super::nary::RationalNet) -> bool {
-    if reconcile_off(Reconcile::W10) || net.degrees() != (1, 1) {
+    if net.degrees() != (1, 1) {
         return false;
     }
     let (points, weights) = (net.points(), net.weights());
@@ -1222,12 +1153,6 @@ impl Incidence {
                 // gap is kept on the curve (`agreement`) and counted, so its
                 // points are graded FloatDecided, never certified.
                 if agreement > SAME_POINT * scale {
-                    // LOOK_NO_DISAGREE_KEEP=1: the old refusal (A/B only)
-                    if crate::boolean::diag::on("LOOK_NO_DISAGREE_KEEP") {
-                        out.refused
-                            .insert(key, EdgeRefusal::Disagree { gap: agreement });
-                        continue;
-                    }
                     super::witness::event("incidence", "edge_nets_disagree_kept");
                     // @witness(incidence.edge_nets_disagree_kept)
                 }
@@ -1325,16 +1250,13 @@ impl Incidence {
     ///   by the old uv, and the result is kept when it lands within the band.
     ///
     /// `None` keeps the old uv (no face region, or the point is not on the
-    /// face within the band: counted, not forced). `LOOK_NO_W3=1`: `None`.
+    /// face within the band: counted, not forced).
     pub(super) fn place_uv(
         &self,
         face: (usize, u32),
         uv: [f64; 2],
         point: [f64; 3],
     ) -> Option<[f64; 2]> {
-        if reconcile_off(Reconcile::W3) {
-            return None;
-        }
         let region = self.regions.get(&face)?;
         let corners = &region.corners_uv;
         let n = corners.len();
@@ -2393,8 +2315,7 @@ fn edge_samples(
         /// the scan grid, each end confirmed by one hinted inversion. None
         /// without hints (a coplanar guest edge: the scan decides).
         fn hinted_runs(&mut self, host: usize) -> Option<Vec<(f64, f64)>> {
-            // LOOK_NO_RUN_HINTS=1: the scan decides every run (A/B only)
-            if self.hints[host].len() < 2 || crate::boolean::diag::on("LOOK_NO_RUN_HINTS") {
+            if self.hints[host].len() < 2 {
                 return None;
             }
             let ts: Vec<f64> = self.hints[host].iter().map(|(t, _)| *t).collect();
@@ -3163,37 +3084,34 @@ impl EdgeLists {
                     // An overlay node is a named point of its support side by construction,
                     // and of every OTHER edge it lies on by the certified predicate, so a
                     // trace arc ending at the node finds it listed on every edge there.
-                    // `LOOK_NO_W5=1`: the support side only.
-                    if !reconcile_off(Reconcile::W5) {
-                        for (index, t) in grid.on_edges(curves, point) {
-                            let other = &curves[index];
-                            if other.key == key
-                                || dist(point, other.lo_point) <= other.band()
-                                || dist(point, other.hi_point) <= other.band()
-                            {
+                    for (index, t) in grid.on_edges(curves, point) {
+                        let other = &curves[index];
+                        if other.key == key
+                            || dist(point, other.lo_point) <= other.band()
+                            || dist(point, other.hi_point) <= other.band()
+                        {
+                            continue;
+                        }
+                        match incident_elsewhere(other, point) {
+                            Ok(evidence) => {
+                                super::dlog::record("lists", "overlay_node_other_edge")
+                                    .outcome(evidence.name())
+                                    .id(id)
+                                    .edge(other.key.leaf, other.key.lo, other.key.hi)
+                                    .gap(other.project(point).gap, "exact", other.exact())
+                                    .point(point)
+                                    .emit();
+                                ev.entry((other.key, id)).or_insert(evidence);
+                            }
+                            Err(undecided) => {
+                                unresolved += usize::from(undecided);
                                 continue;
                             }
-                            match incident_elsewhere(other, point) {
-                                Ok(evidence) => {
-                                    super::dlog::record("lists", "overlay_node_other_edge")
-                                        .outcome(evidence.name())
-                                        .id(id)
-                                        .edge(other.key.leaf, other.key.lo, other.key.hi)
-                                        .gap(other.project(point).gap, "exact", other.exact())
-                                        .point(point)
-                                        .emit();
-                                    ev.entry((other.key, id)).or_insert(evidence);
-                                }
-                                Err(undecided) => {
-                                    unresolved += usize::from(undecided);
-                                    continue;
-                                }
-                            }
-                            super::witness::event("incidence", "overlay_node_listed_on_other_edge"); // @witness(incidence.overlay_node_listed_on_other_edge)
-                            raw.entry(other.key)
-                                .or_default()
-                                .push((overlay_rank, EdgePoint { t, id, point }));
                         }
+                        super::witness::event("incidence", "overlay_node_listed_on_other_edge"); // @witness(incidence.overlay_node_listed_on_other_edge)
+                        raw.entry(other.key)
+                            .or_default()
+                            .push((overlay_rank, EdgePoint { t, id, point }));
                     }
                     let projection = curve.project(point);
                     if projection.gap > band
@@ -3207,10 +3125,7 @@ impl EdgeLists {
                     // edge near this one is not a point of it. Off the exact
                     // curve, the certified predicate decides, as for every
                     // other point recorded on a foreign edge.
-                    let evidence = if legacy()
-                        || reconcile_off(Reconcile::W5)
-                        || projection.gap <= curve.exact()
-                    {
+                    let evidence = if legacy() || projection.gap <= curve.exact() {
                         Evidence::Construction
                     } else {
                         match incident_elsewhere(curve, point) {
@@ -3499,9 +3414,7 @@ impl EdgeLists {
                 // would split one face's edge at the sample and its neighbour's at the
                 // vertex.
                 let at = curve.eval(t);
-                if (dist(at, curve.lo_point) <= band || dist(at, curve.hi_point) <= band)
-                    && !crate::boolean::diag::on("LOOK_NO_SAMPLE_END_GUARD")
-                {
+                if dist(at, curve.lo_point) <= band || dist(at, curve.hi_point) <= band {
                     continue;
                 }
                 let sample_id = super::nassemble::shared_arc_identity(
@@ -3664,11 +3577,8 @@ impl EdgeLists {
     /// collision dropped it from; otherwise the edge's own faces split at the
     /// winner while the arcs carry the loser, and the copies never pair. Call
     /// after every rename is known (after `add_renames`).
-    /// `LOOK_NO_RESTORE_REFUSED=1`: dropped. Returns the points restored.
+    /// Returns the points restored.
     pub(super) fn restore_refused(&mut self) -> usize {
-        if crate::boolean::diag::on("LOOK_NO_RESTORE_REFUSED") {
-            return 0;
-        }
         let dropped = std::mem::take(&mut self.dropped);
         let mut restored = 0usize;
         for (key, point) in &dropped {
@@ -5243,7 +5153,6 @@ pub(super) fn table_point_rules(
         }
     }
     // (B) edge rule: arc ends on an own edge join its list
-    let prefilter = !reconcile_off(Reconcile::W8);
     let ends_only = crate::boolean::diag::on("LOOK_RULE_B_ENDS_ONLY");
     let rule_b_grazes = crate::boolean::diag::on("LOOK_RULE_B_GRAZES");
     let legacy_b = legacy();
@@ -5261,13 +5170,9 @@ pub(super) fn table_point_rules(
                 .iter()
                 .filter_map(|(key, _)| Some((*key, incidence.edge(*key)?)))
                 .collect();
-            let face_boxes: Vec<([f64; 3], [f64; 3])> = if prefilter {
-                face_edges.iter().map(|(_, curve)| curve.bounds()).collect()
-            } else {
-                Vec::new()
-            };
-            let edge_grid =
-                (prefilter && face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
+            let face_boxes: Vec<([f64; 3], [f64; 3])> =
+                face_edges.iter().map(|(_, curve)| curve.bounds()).collect();
+            let edge_grid = (face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
             let mut picks_buf: Vec<usize> = Vec::new();
             let mut prev_hints: Vec<(usize, f64)> = Vec::new();
             let mut curr_hints: Vec<(usize, f64)> = Vec::new();
@@ -5290,7 +5195,7 @@ pub(super) fn table_point_rules(
                     picks_buf.clear();
                     if let Some(grid) = &edge_grid {
                         picks_buf.extend(grid.containing(p));
-                    } else if prefilter {
+                    } else {
                         for (idx, &(lo, hi)) in face_boxes.iter().enumerate() {
                             if p[0] >= lo[0]
                                 && p[0] <= hi[0]
@@ -5302,8 +5207,6 @@ pub(super) fn table_point_rules(
                                 picks_buf.push(idx);
                             }
                         }
-                    } else {
-                        picks_buf.extend(0..face_edges.len());
                     }
                     curr_hints.clear();
                     for &pick in &picks_buf {
@@ -5442,11 +5345,10 @@ pub(super) fn table_point_rules(
     // on another edge of the face. The end is its own point: the face's
     // surface at the uv, a fresh name on every copy of the arc (copies share
     // the trace ordinal), listed on that edge so every face of the edge
-    // splits there. `LOOK_NO_RULE_C=1` skips it.
-    let rule_c = !crate::boolean::diag::on("LOOK_NO_RULE_C");
+    // splits there.
     let mut fresh: BTreeMap<(usize, bool), (u64, [f64; 3])> = BTreeMap::new();
     let mut serial = 0u64;
-    for (face, arcs) in out.iter().filter(|_| rule_c) {
+    for (face, arcs) in out.iter() {
         let Some(region) = incidence.region(*face) else {
             continue;
         };
@@ -5577,7 +5479,6 @@ pub(super) fn join_arc_ends_to_lists_only(
     only: Option<&std::collections::BTreeSet<u64>>,
 ) -> (usize, usize) {
     super::witness::event("ran", "join_arc_ends_to_lists"); // @witness(ran.join_arc_ends_to_lists)
-    let prefilter = !reconcile_off(Reconcile::W8);
     let mut boxes: BTreeMap<EdgeKey, ([f64; 3], [f64; 3])> = BTreeMap::new();
     let listed: std::collections::BTreeSet<u64> = lists
         .edges()
@@ -5588,29 +5489,24 @@ pub(super) fn join_arc_ends_to_lists_only(
         let Some(region) = incidence.region(*face) else {
             continue;
         };
-        // The face's edges once, and (with the prefilter) a grid over the
+        // The face's edges once, and a grid over the
         // discovery boxes of those with list points (see table_point_rules).
         let face_edges: Vec<(EdgeKey, &EdgeCurve)> = region
             .edges()
             .iter()
             .filter_map(|(key, _)| Some((*key, incidence.edge(*key)?)))
             .collect();
-        let face_boxes: Vec<([f64; 3], [f64; 3])> = if prefilter {
-            face_edges
-                .iter()
-                .map(|(key, curve)| {
-                    if lists.points(*key).is_empty() {
-                        ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3])
-                    } else {
-                        *boxes.entry(curve.key).or_insert_with(|| curve.bounds())
-                    }
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let edge_grid =
-            (prefilter && face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
+        let face_boxes: Vec<([f64; 3], [f64; 3])> = face_edges
+            .iter()
+            .map(|(key, curve)| {
+                if lists.points(*key).is_empty() {
+                    ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3])
+                } else {
+                    *boxes.entry(curve.key).or_insert_with(|| curve.bounds())
+                }
+            })
+            .collect();
+        let edge_grid = (face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
         let ends_only = crate::boolean::diag::on("LOOK_JOIN_ENDS_ONLY");
         let mut picks_buf: Vec<usize> = Vec::new();
         for arc in arcs {
@@ -5636,7 +5532,7 @@ pub(super) fn join_arc_ends_to_lists_only(
                 picks_buf.clear();
                 if let Some(grid) = &edge_grid {
                     picks_buf.extend(grid.containing(at));
-                } else if prefilter {
+                } else {
                     for (idx, &(lo, hi)) in face_boxes.iter().enumerate() {
                         if at[0] >= lo[0]
                             && at[0] <= hi[0]
@@ -5648,8 +5544,6 @@ pub(super) fn join_arc_ends_to_lists_only(
                             picks_buf.push(idx);
                         }
                     }
-                } else {
-                    picks_buf.extend(0..face_edges.len());
                 }
                 for &pick in &picks_buf {
                     let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
@@ -5958,9 +5852,9 @@ pub(super) fn split_own_faces(
 /// against the edge's exact band (1e-9 of scale), never by the identity
 /// band: `Some(Certified)` on, `None` off or undecided (an undecided
 /// candidate is counted by the caller, I-6).
-/// `LOOK_LEGACY_INCIDENCE=1` / `LOOK_NO_PROVENANCE_LISTS=1`: within the band.
+/// `LOOK_LEGACY_INCIDENCE=1`: within the band.
 fn incident_elsewhere(curve: &EdgeCurve, point: [f64; 3]) -> Result<Evidence, bool> {
-    if legacy() || crate::boolean::diag::on("LOOK_NO_PROVENANCE_LISTS") {
+    if legacy() {
         return if curve.project(point).gap <= curve.band() {
             Ok(Evidence::Legacy)
         } else {
@@ -6261,50 +6155,27 @@ fn drop_border_arcs(
         if curves.is_empty() {
             continue;
         }
-        let on = |curve: &EdgeCurve, p: [f64; 3]| curve.project(p).gap <= curve.band();
         let before = arcs.len();
-        let banded = !reconcile_off(Reconcile::W4);
         arcs.retain(|arc| {
             if arc.canonical.len() < 2 || arc.ids.iter().any(|id| is_tip(*id)) {
                 return true;
             }
-            if banded {
-                // The one run predicate decides: only an Exact run is the edge; a
-                // Snapped run is kept as a thin strip, unless the exact edge lies on the
-                // partner face. `LOOK_NO_W4=1`: Snapped collapses.
-                return !curves.iter().any(|curve| {
-                    let grade = run_is_edge(curve, &arc.canonical);
-                    if grade == RunGrade::Snapped {
-                        // the marched points are noisy; decide on the edge
-                        if let Some((_, partner)) = arc.origin {
-                            if edge_lies_on_partner(incidence, curve, partner, &arc.canonical) {
-                                return true;
-                            }
-                        }
-                        super::witness::event("incidence", "border_arc_snapped_kept");
-                        // @witness(incidence.border_arc_snapped_kept)
-                    }
-                    grade == RunGrade::Exact
-                });
-            }
-            let (first, last) = (arc.canonical[0], arc.canonical[arc.canonical.len() - 1]);
+            // The one run predicate decides: only an Exact run is the edge; a
+            // Snapped run is kept as a thin strip, unless the exact edge lies on the
+            // partner face.
             !curves.iter().any(|curve| {
-                // every point and every chord midpoint: a chord across a
-                // curved edge has its ends on the edge but not its middle
-                on(curve, first)
-                    && on(curve, last)
-                    && arc.canonical.iter().all(|p| on(curve, *p))
-                    && arc.canonical.windows(2).all(|w| {
-                        // a polyline along a curved edge sags between its points
-                        // (0.5 mm trace steps on r = 50: 6e-4 mm, over the
-                        // band): the table's own chord tolerance applies
-                        let mid = [
-                            (w[0][0] + w[1][0]) / 2.0,
-                            (w[0][1] + w[1][1]) / 2.0,
-                            (w[0][2] + w[1][2]) / 2.0,
-                        ];
-                        curve.project(mid).gap <= curve.band().max(SAMPLE_SAG)
-                    })
+                let grade = run_is_edge(curve, &arc.canonical);
+                if grade == RunGrade::Snapped {
+                    // the marched points are noisy; decide on the edge
+                    if let Some((_, partner)) = arc.origin {
+                        if edge_lies_on_partner(incidence, curve, partner, &arc.canonical) {
+                            return true;
+                        }
+                    }
+                    super::witness::event("incidence", "border_arc_snapped_kept");
+                    // @witness(incidence.border_arc_snapped_kept)
+                }
+                grade == RunGrade::Exact
             })
         });
         dropped += before - arcs.len();
