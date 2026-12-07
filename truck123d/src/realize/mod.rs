@@ -1605,9 +1605,12 @@ fn dedup_by_digest(leaves: Vec<leaf::LeafSolid>) -> (Vec<leaf::LeafSolid>, Vec<u
     for leaf in leaves {
         let witness = leaf.witness();
         match seen.get(&witness).copied() {
-            Some(index) if same_boundary_points(&unique[index], &leaf) => remap.push(index),
+            // A digest is an index, not a proof: two leaves are one only when
+            // they are the same leaf (digest and whole boundary), the identity
+            // every other reader of leaf coincidence uses.
+            Some(index) if unique[index] == leaf => remap.push(index),
             Some(_) => {
-                // Equal digests over different geometry: keep both leaves.
+                // Equal digests over different leaves: keep both.
                 remap.push(unique.len());
                 unique.push(leaf);
             }
@@ -1619,18 +1622,6 @@ fn dedup_by_digest(leaves: Vec<leaf::LeafSolid>) -> (Vec<leaf::LeafSolid>, Vec<u
         }
     }
     (unique, remap)
-}
-
-/// Whether two leaves have bit-identical boundary vertices. A digest is an
-/// index, not a proof of identity: interning merges two leaves only when this
-/// also holds.
-fn same_boundary_points(a: &leaf::LeafSolid, b: &leaf::LeafSolid) -> bool {
-    let (pa, pb) = (a.boundary().vertices(), b.boundary().vertices());
-    pa.len() == pb.len()
-        && pa
-            .iter()
-            .zip(pb)
-            .all(|(p, q)| p.iter().zip(q).all(|(x, y)| x.to_bits() == y.to_bits()))
 }
 
 /// Rewrites every variable in an expression through `remap` (the interning
