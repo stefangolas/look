@@ -1166,15 +1166,10 @@ pub(in crate::boolean) fn seed_identities_with(
         }
     }
     // One point to rounding is one point: any two seeds whose model points
-    // coincide within the identity band share an identity, whatever
-    // their edges and faces (the identity census found 1855 seed-only and
-    // 4306 seed-at-authored-vertex classes split at 1e-6 mm, and none in
-    // constructed members). The two groups must still agree on every face
-    // they share.
-    // S9a amendment (owner, 2026-11-15): coincidence to rounding
-    // (the identity band) is one point, graded Snapped with the
-    // measured gap (margin cover.seed_round_union); nothing looser merges
-    // without an incidence reason.
+    // coincide within the exact band share an identity, whatever their
+    // edges and faces. Seeds farther apart are two points unless an
+    // incidence rule above names them one: two crossings a micrometre apart
+    // bound a thin cell, and merging them leaves its sides unpaired.
     {
         let cell = same_point_cell(seeds.iter().map(|seed| &seed.model));
         let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
@@ -1196,7 +1191,7 @@ pub(in crate::boolean) fn seed_identities_with(
                                 + (seed.model[1] - b.model[1]).powi(2)
                                 + (seed.model[2] - b.model[2]).powi(2))
                             .sqrt();
-                            if gap > same_point(&[seed.model, b.model]) {
+                            if gap > super::incidence::exact_at(&[seed.model, b.model]) {
                                 continue;
                             }
                             let shares_vertex = seed.id.edge_leaf == b.id.edge_leaf

@@ -3113,11 +3113,22 @@ fn edge_face_roots_fast(
                     }
                     let seg_len = distance(p0, p1);
                     let dd = d0 - d1;
+                    let transverse = dd.abs() > 1.0e-7 * seg_len.max(1.0);
+                    // A straight edge parallel to the plane on one side of it,
+                    // off it by more than the exact band, never touches it:
+                    // contact is exact coincidence, not nearness.
+                    let exact =
+                        super::incidence::exact_at(&[[p0.x, p0.y, p0.z], [p1.x, p1.y, p1.z]]);
+                    if !transverse
+                        && (d0 > 0.0) == (d1 > 0.0)
+                        && d0.abs() > exact
+                        && d1.abs() > exact
+                    {
+                        return Vec::new();
+                    }
                     // Strictly transverse straight-edge x plane crossing (neither
                     // lying in the plane nor nearly parallel to it).
-                    if dd.abs() > 1.0e-7 * seg_len.max(1.0)
-                        && (d0.abs() > 1.0e-4 || d1.abs() > 1.0e-4)
-                    {
+                    if transverse && (d0.abs() > 1.0e-4 || d1.abs() > 1.0e-4) {
                         let tau_raw = d0 / dd;
                         if (-1.0e-9..=1.0 + 1.0e-9).contains(&tau_raw) {
                             let tau = tau_raw.clamp(0.0, 1.0);
