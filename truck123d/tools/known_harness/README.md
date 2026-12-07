@@ -73,3 +73,14 @@ python truck123d/tools/adversarial/adv.py run <PYEXT dir> <out dir>
 ```
 
 `features.py run` and `allen.py run` take the same arguments.
+
+`curved.py run` (same arguments, plus `--quick` and `--families`) covers
+curved degeneracies with exact references (mpmath): thin walls cut near
+tangency (`thin_wall`), k-fold junctions split by delta under four tree
+structures (`junction`), edge crossings and near misses between the root
+scan's stations (`roots`, `wave`), and closed loops on a spline face away
+from every edge (`pierce`). Cases whose smallest feature is under the exact
+band are reported apart as `sub_band`. The kernel's reported area is the
+tessellation's, so area is only a gross check. `curved.py judge OUTDIR`
+rejudges saved results. Pass the extension directory as an absolute
+Windows path (`C:/...`): the features worker runs from the repository root.

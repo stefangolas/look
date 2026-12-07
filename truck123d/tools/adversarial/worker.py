@@ -36,6 +36,9 @@ with open(cases_path, encoding="utf-8") as cases, open(out_path, "a", encoding="
         try:
             facts = json.loads(t.bd_realize_facts(json.dumps(case["tree"])))
             record = {"id": case["id"], "ok": True, "volume": facts.get("volume")}
+            for key in ("area", "faces", "edges"):
+                if key in facts:
+                    record[key] = facts[key]
         except Exception as exc:  # a typed refusal crosses as an exception
             record = {"id": case["id"], "ok": False, "refusal": str(exc)[:600]}
         record["seconds"] = round(time.time() - t0, 3)

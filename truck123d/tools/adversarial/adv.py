@@ -368,14 +368,16 @@ def signatures(out_dir, results):
     path = Path(out_dir) / "diag.jsonl"
     if not path.exists():
         return {}
-    data = path.read_bytes()
     out = {}
+    log = open(path, "rb")
     for cid, r in results.items():
         span = r.get("diag")
         if r.get("ok") or not span:
             continue
+        # Read only this case's slice: the whole log can be gigabytes.
+        log.seek(span[0])
         recs = []
-        for line in data[span[0]:span[1]].splitlines():
+        for line in log.read(span[1] - span[0]).splitlines():
             try:
                 recs.append(json.loads(line))
             except ValueError:
