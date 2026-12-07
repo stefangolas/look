@@ -1892,7 +1892,7 @@ fn projected_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
 pub fn assemble(
     input: ArrangementInput,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
-    assemble_rows(input, None, &[], Vec::new(), false, &[])
+    assemble_rows(input, None, &[], &[], Vec::new(), false, &[])
 }
 
 /// @rep(entity=Arc, form=float_arrangement_with_ids, role=authoritative)
@@ -1927,6 +1927,7 @@ pub fn assemble_float_owned_in(
         },
         Some(arc_keys),
         boundary,
+        &[],
         arc_partners,
         false,
         &[],
@@ -1937,11 +1938,13 @@ pub fn assemble_float_owned_in(
 /// [`assemble_float_owned_in`], skipping the certified-only `detect_crossings`
 /// and `emit_intersection_cover` summaries that `float_cover` never consumes.
 ///
-/// `ring_splits` are direct boundary-segment split points inserted into the
-/// outer ring without emitting synthetic inward spikes.
+/// `trim_holes` are polygonal trim hole rings in UV space excluded from the
+/// bounded face cells. `ring_splits` are direct boundary-segment split points
+/// inserted into the outer ring without emitting synthetic inward spikes.
 pub(crate) fn assemble_float_for_cover(
     domain: [Point2; 2],
     boundary: &[Point2],
+    trim_holes: Vec<Vec<Point2>>,
     arcs: Vec<ArcDraft>,
     arc_keys: Vec<Vec<u64>>,
     arc_partners: Vec<Option<usize>>,
@@ -1957,6 +1960,7 @@ pub(crate) fn assemble_float_for_cover(
         },
         Some(arc_keys),
         boundary,
+        &trim_holes,
         arc_partners,
         true,
         ring_splits,
@@ -1968,6 +1972,7 @@ fn assemble_rows(
     input: ArrangementInput,
     arc_keys: Option<Vec<Vec<u64>>>,
     boundary: &[Point2],
+    trim_holes: &[Vec<Point2>],
     arc_partners: Vec<Option<usize>>,
     skip_certified_summaries: bool,
     ring_splits: &[Point2],
@@ -2093,7 +2098,7 @@ fn assemble_rows(
     }
 
     let step_started = std::time::Instant::now();
-    let mut dcel = build_dcel_with_splits(&arcs, domain, boundary, ring_splits);
+    let mut dcel = build_dcel_with_splits(&arcs, domain, boundary, trim_holes, ring_splits);
     add_step(1, step_started);
     let step_started = std::time::Instant::now();
     let (certified_face_count, hole_face_count) =
@@ -2845,16 +2850,17 @@ pub const CUT_SEGMENT: usize = usize::MAX - 1;
 
 #[cfg(test)]
 fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2], boundary: &[Point2]) -> PlanarDcel {
-    build_dcel_with_splits(arcs, domain, boundary, &[])
+    build_dcel_with_splits(arcs, domain, boundary, &[], &[])
 }
 
 fn build_dcel_with_splits(
     arcs: &[ArcCertificate],
     domain: [Point2; 2],
     boundary: &[Point2],
+    trim_holes: &[Vec<Point2>],
     ring_splits: &[Point2],
 ) -> PlanarDcel {
-    let first = build_dcel_with(arcs, domain, boundary, &[], ring_splits);
+    let first = build_dcel_with(arcs, domain, boundary, trim_holes, &[], ring_splits);
     // A face with a hole is not a simple cell: R3 cells chain one loop and
     // R6 assembles one loop per face. Two cuts from the hole ring to the
     // face's outer cycle split it into two simple cells; the arrangement is
@@ -2869,7 +2875,7 @@ fn build_dcel_with_splits(
     if cuts.is_empty() {
         return first;
     }
-    let second = build_dcel_with(arcs, domain, boundary, &cuts, ring_splits);
+    let second = build_dcel_with(arcs, domain, boundary, trim_holes, &cuts, ring_splits);
     if crate::boolean::dlog::on() {
         for cut in &cuts {
             crate::boolean::dlog::record("arrangement", "hole_cut")
@@ -3201,6 +3207,7 @@ fn build_dcel_with(
     arcs: &[ArcCertificate],
     domain: [Point2; 2],
     boundary: &[Point2],
+    trim_holes: &[Vec<Point2>],
     cuts: &[RawSegment],
     ring_splits: &[Point2],
 ) -> PlanarDcel {
@@ -3226,6 +3233,29 @@ fn build_dcel_with(
             arc: None,
             segment: index,
         });
+    }
+    // Authored trim hole rims enter as boundary segments (`arc: None`) so
+    // intersecting trace arcs split cleanly on hole edges and hole interiors
+    // are excluded from bounded cells below.
+    let mut hole_seg_idx = corner_count;
+    for hole in trim_holes {
+        let hn = hole.len();
+        if hn < 3 {
+            continue;
+        }
+        for i in 0..hn {
+            let a = hole[i];
+            let b = hole[(i + 1) % hn];
+            if !close_points(a, b) {
+                segments.push(RawSegment {
+                    a,
+                    b,
+                    arc: None,
+                    segment: hole_seg_idx,
+                });
+                hole_seg_idx += 1;
+            }
+        }
     }
     for arc in arcs {
         for &vertex in &arc.vertices {
@@ -3577,17 +3607,22 @@ fn build_dcel_with(
             sorted.dedup();
             sorted.len() == cycle.len()
         };
-        let degenerate_cell = area == 0.0
-            && cycle.len() >= 3
-            && distinct;
+        let degenerate_cell = area == 0.0 && cycle.len() >= 3 && distinct;
         crate::boolean::witness::event_if("dcel", "degenerate_cell_kept", degenerate_cell); // @witness(dcel.degenerate_cell_kept)
-        let bounded = area > 0.0 || degenerate_cell;
+        let mut bounded = area > 0.0 || degenerate_cell;
         let seed = if bounded {
             face_seed(&polygon, domain)
         } else {
             crate::boolean::witness::event("dcel", "unbounded_face_seed"); // @witness(dcel.unbounded_face_seed)
             [domain[0][0] - 1.0, domain[0][1] - 1.0]
         };
+        if bounded
+            && trim_holes
+                .iter()
+                .any(|h| h.len() >= 3 && point_in_polygon(seed, h))
+        {
+            bounded = false;
+        }
         faces.push(DcelFace {
             cycle: cycle.clone(),
             seed,
@@ -4563,7 +4598,14 @@ mod tests {
             0,
             vec![[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7], [0.3, 0.3]],
         );
-        let first = build_dcel_with(&[ring.clone()], [[0.0, 0.0], [1.0, 1.0]], &[], &[], &[]);
+        let first = build_dcel_with(
+            &[ring.clone()],
+            [[0.0, 0.0], [1.0, 1.0]],
+            &[],
+            &[],
+            &[],
+            &[],
+        );
         let holed: Vec<&DcelFace> = first
             .faces
             .iter()
@@ -4863,6 +4905,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             &splits,
         )
         .expect("ring-split-only face assembles cleanly");
@@ -4895,6 +4938,7 @@ mod tests {
             let cert = assemble_float_for_cover(
                 domain,
                 &[],
+                Vec::new(),
                 vec![hole],
                 vec![vec![1, 2, 3, 4, 1]],
                 vec![Some(1)],
@@ -4937,6 +4981,7 @@ mod tests {
         let cert = assemble_float_for_cover(
             domain,
             &[],
+            Vec::new(),
             vec![hole],
             vec![vec![1, 2, 3, 4, 1]],
             vec![Some(1)],
@@ -4977,6 +5022,43 @@ mod tests {
             grid.find(&verts, b, &mut margins),
             Some(0),
             "every point deduplicated by canonical_points must be found by VertexGrid2D::find"
+        );
+    }
+
+    #[test]
+    fn assemble_float_for_cover_preserves_hole_on_non_unit_domain() {
+        let domain = [[0.0, 0.0], [2.0, 2.0]];
+        let outer = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
+        // Interior hole [0.5, 1.5] x [0.5, 1.5], cut horizontally across at v = 1.0.
+        let hole = vec![[0.5, 0.5], [0.5, 1.5], [1.5, 1.5], [1.5, 0.5]];
+        let arc_left = ArcDraft {
+            run: 0,
+            preimages: Vec::new(),
+            vertices: vec![[0.0, 1.0], [0.5, 1.0]],
+            tube_radius: 1.0e-9,
+        };
+        let arc_right = ArcDraft {
+            run: 1,
+            preimages: Vec::new(),
+            vertices: vec![[1.5, 1.0], [2.0, 1.0]],
+            tube_radius: 1.0e-9,
+        };
+        let cert = assemble_float_for_cover(
+            domain,
+            &outer,
+            vec![hole],
+            vec![arc_left, arc_right],
+            vec![vec![1, 2], vec![3, 4]],
+            vec![Some(1), Some(1)],
+            &[],
+        )
+        .expect("holed non-unit arrangement must assemble");
+        // Two bounded faces (lower C-strip and upper C-strip), excluding the hole!
+        let bounded: Vec<_> = cert.dcel.faces.iter().filter(|f| f.bounded).collect();
+        assert_eq!(
+            bounded.len(),
+            2,
+            "hole must remain excluded leaving 2 bounded strips: {bounded:?}"
         );
     }
 }

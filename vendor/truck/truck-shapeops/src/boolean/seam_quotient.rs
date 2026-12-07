@@ -296,7 +296,10 @@ pub(crate) fn apply_seam_quotient(
             continue;
         };
         let area = signed_area_2d(&outer_uv);
-        if area.is_finite() && area.abs() > 1.0e-12 {
+        let holes_valid = hole_uvs.iter().all(|h| {
+            h.len() >= 3 && signed_area_2d(h).is_finite() && signed_area_2d(h).abs() > 1.0e-12
+        });
+        if outer_uv.len() >= 3 && area.is_finite() && area.abs() > 1.0e-12 && holes_valid {
             attached_uvs.insert(fi, (outer_uv, hole_uvs));
         }
     }

@@ -2092,11 +2092,14 @@ fn certify_intersection_with(
     let right_box = right.enclose(0.0, 1.0, 0.0, 1.0)?;
     // Pad whole-patch box separation by exact_at so patches inside the exact
     // contact band are never refuted by a zero-pad rounding gap (A6).
-    let pad =
-        crate::boolean::incidence::exact_at(&[left_box[0], left_box[1], right_box[0], right_box[1]]);
+    let pad = crate::boolean::incidence::exact_at(&[
+        left_box[0],
+        left_box[1],
+        right_box[0],
+        right_box[1],
+    ]);
     let disjoint = (0..3).any(|axis| {
-        left_box[1][axis] + pad < right_box[0][axis]
-            || right_box[1][axis] + pad < left_box[0][axis]
+        left_box[1][axis] + pad < right_box[0][axis] || right_box[1][axis] + pad < left_box[0][axis]
     });
     if disjoint {
         return Ok(CertifiedTraceChain::from_charts(Vec::new()));

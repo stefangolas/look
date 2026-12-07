@@ -4757,8 +4757,8 @@ pub fn realize_nary_from_contacts(
     let selected = nary_select(f, &fragments, &signatures);
     super::nassemble::dump_fragments(&fragments, &selected);
     super::nassemble::dump_signatures(&signatures);
-    let realized =
-        nary_assemble(&fragments, &selected)?.with_construction_grade(signatures.construction_grade());
+    let realized = nary_assemble(&fragments, &selected)?
+        .with_construction_grade(signatures.construction_grade());
     // Read-only diagnostics with no production reader: built on request.
     if !crate::boolean::diag::on("LOOK_SURVEY") {
         return Ok(realized);

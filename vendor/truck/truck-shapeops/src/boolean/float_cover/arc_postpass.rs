@@ -3367,7 +3367,8 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
                 }
             }
             if !arc.also.is_empty() {
-                let mut remapped_also: Vec<((u64, u64), usize)> = Vec::with_capacity(arc.also.len());
+                let mut remapped_also: Vec<((u64, u64), usize)> =
+                    Vec::with_capacity(arc.also.len());
                 for ((a, b), leaf) in std::mem::take(&mut arc.also) {
                     let ra = target.get(&a).map_or(a, |&(k, _)| k);
                     let rb = target.get(&b).map_or(b, |&(k, _)| k);
@@ -3503,11 +3504,10 @@ pub(super) fn weld_triple_points_with(
                 crossing.face,
                 segment as f64 + t,
             ));
-            by_ordinal.entry(ordinal).or_default().push((
-                index,
-                crossing.face,
-                segment as f64 + t,
-            ));
+            by_ordinal
+                .entry(ordinal)
+                .or_default()
+                .push((index, crossing.face, segment as f64 + t));
         }
     }
     let mut unite = |i: usize, j: usize| {
@@ -3547,10 +3547,9 @@ pub(super) fn weld_triple_points_with(
                     continue;
                 }
                 let mb = crossings[idx_b].model;
-                let gap = ((ma[0] - mb[0]).powi(2)
-                    + (ma[1] - mb[1]).powi(2)
-                    + (ma[2] - mb[2]).powi(2))
-                .sqrt();
+                let gap =
+                    ((ma[0] - mb[0]).powi(2) + (ma[1] - mb[1]).powi(2) + (ma[2] - mb[2]).powi(2))
+                        .sqrt();
                 if gap <= same_point(&[ma, mb]) {
                     unite(idx_a, idx_b);
                 }
@@ -3687,13 +3686,14 @@ pub(super) fn weld_triple_points_with(
                                     )),
                                 ) {
                                     let mut budget = truck_base::evidence::Budget::new(4, 0, 0);
-                                    let _ = crate::boolean::carrier_ssi::certify_triple_carrier_root(
-                                        i0,
-                                        i1,
-                                        i2,
-                                        &[b0, b1, b2, b3, b4, b5],
-                                        &mut budget,
-                                    );
+                                    let _ =
+                                        crate::boolean::carrier_ssi::certify_triple_carrier_root(
+                                            i0,
+                                            i1,
+                                            i2,
+                                            &[b0, b1, b2, b3, b4, b5],
+                                            &mut budget,
+                                        );
                                 }
                             }
                             model = point;
@@ -3756,12 +3756,14 @@ pub(super) fn weld_triple_points_with(
             };
             // Account for reversed arc copies between f0 and f1 before
             // combining segment indices.
-            let f0_arc = out
-                .get(&f0)
-                .and_then(|arcs| arcs.iter().find(|arc| arc.origin.is_some_and(|o| o.0 == ordinal)));
-            let f1_arc = out
-                .get(&f1)
-                .and_then(|arcs| arcs.iter().find(|arc| arc.origin.is_some_and(|o| o.0 == ordinal)));
+            let f0_arc = out.get(&f0).and_then(|arcs| {
+                arcs.iter()
+                    .find(|arc| arc.origin.is_some_and(|o| o.0 == ordinal))
+            });
+            let f1_arc = out.get(&f1).and_then(|arcs| {
+                arcs.iter()
+                    .find(|arc| arc.origin.is_some_and(|o| o.0 == ordinal))
+            });
             if let (Some(a0), Some(a1)) = (f0_arc, f1_arc) {
                 if a0.ids.len() == a1.ids.len()
                     && a0.ids.len() >= 2

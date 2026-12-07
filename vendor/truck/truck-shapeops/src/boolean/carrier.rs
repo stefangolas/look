@@ -535,8 +535,9 @@ fn face_sphere(leaf: &LeafSolid, face: u32, extent: f64) -> Option<(P, f64)> {
         return None;
     }
     let tol = 1.0e-5 * extent.max(1.0);
-    let (p0, du0, dv0) = net.eval_jet_uv([0.25, 0.25])?;
-    let (p1, du1, dv1) = net.eval_jet_uv([0.75, 0.75])?;
+    let dom = super::fast_surface::UvDomain::from_slices(net.knots_u(), net.knots_v());
+    let (p0, du0, dv0) = net.eval_jet_uv(dom.eval_normalized(0.25, 0.25))?;
+    let (p1, du1, dv1) = net.eval_jet_uv(dom.eval_normalized(0.75, 0.75))?;
     let n0 = unit(cross(du0, dv0))?;
     let n1 = unit(cross(du1, dv1))?;
     if dot(n0, n1).abs() > 1.0 - 1.0e-4 {
@@ -552,10 +553,10 @@ fn face_sphere(leaf: &LeafSolid, face: u32, extent: f64) -> Option<(P, f64)> {
         return None;
     }
     for iu in 0..=4 {
-        let u = iu as f64 / 4.0;
+        let su = iu as f64 / 4.0;
         for iv in 0..=4 {
-            let v = iv as f64 / 4.0;
-            let p = net.eval_uv([u, v])?;
+            let sv = iv as f64 / 4.0;
+            let p = net.eval_uv(dom.eval_normalized(su, sv))?;
             if (norm(sub(p, center)) - radius).abs() > tol {
                 return None;
             }

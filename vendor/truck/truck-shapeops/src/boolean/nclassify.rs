@@ -545,8 +545,11 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                 let Some(raw_sample) = seed_float::fragment_sample_point(geometry) else {
                     continue;
                 };
-                let sample =
-                    seed_float::surface_projected_sample(&leaves[owners[fragment]], geometry, raw_sample);
+                let sample = seed_float::surface_projected_sample(
+                    &leaves[owners[fragment]],
+                    geometry,
+                    raw_sample,
+                );
                 let (answer, _) = seed_float::point_in_solid(sample, &leaves[bit]);
                 if let Some(inside) = answer {
                     labels[fragment][bit] = Some(inside);

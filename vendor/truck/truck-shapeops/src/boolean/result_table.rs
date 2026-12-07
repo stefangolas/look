@@ -3502,8 +3502,8 @@ fn classify_face_carrier(
                 let Some(q) = net.eval_uv(uv) else {
                     return false;
                 };
-                let d = ((q[0] - v[0]).powi(2) + (q[1] - v[1]).powi(2) + (q[2] - v[2]).powi(2))
-                    .sqrt();
+                let d =
+                    ((q[0] - v[0]).powi(2) + (q[1] - v[1]).powi(2) + (q[2] - v[2]).powi(2)).sqrt();
                 d <= 1.0e-5 * scale_ref.max(1.0)
             });
         if net_matches_outer {

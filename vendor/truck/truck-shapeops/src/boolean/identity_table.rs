@@ -288,7 +288,9 @@ impl IdentityTable {
                 id_origins.entry(id).or_insert(pt);
             }
         }
-        table.edge_lists.add_renames_with_origins(renames, &id_origins);
+        table
+            .edge_lists
+            .add_renames_with_origins(renames, &id_origins);
         // Every rename is known: a refused chain's loser regains its point.
         let restored = table.edge_lists.restore_refused();
         super::witness::event_by("identity", "refused_rename_restored", restored as u64); // @witness(identity.refused_rename_restored)

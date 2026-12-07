@@ -1,4 +1,4 @@
-﻿#![deny(clippy::unwrap_used)]
+#![deny(clippy::unwrap_used)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 //! M5 (Track D-A): Local Analytic Shelling, Signed Focal Homotopy & Star Audit.
@@ -616,8 +616,12 @@ pub fn shell_result_table(
             .iter()
             .filter_map(|&fi| src_faces[fi].carrier.outward_normal_at(v.point))
             .collect();
-        if !normals.is_empty() && find_star_projection(&normals).is_some() {
-            stars_certified += 1;
+        if !normals.is_empty() {
+            if find_star_projection(&normals).is_some() {
+                stars_certified += 1;
+            } else {
+                return Err(ShellRefusal::StarNotEmbedded { vertex: vi });
+            }
         }
         let inc_carriers: Vec<&FaceCarrier> = inc.iter().map(|&fi| &offset_carriers[fi]).collect();
         let solved = solve_offset_vertex(v.point, &inc_carriers)
@@ -810,10 +814,53 @@ pub fn shell_result_table(
         )
     };
 
+    let project_holes_uv =
+        |net: &Option<RationalNet>, hole_loops: &[Vec<usize>]| -> Vec<Vec<[f64; 2]>> {
+            let Some(pnet) = net.as_ref() else {
+                return Vec::new();
+            };
+            let p00 = pnet.points()[0];
+            let p10 = pnet.points()[1];
+            let p01 = pnet.points()[2];
+            let eu = sub(p10, p00);
+            let ev = sub(p01, p00);
+            let eu2 = dot(eu, eu).max(1.0e-18);
+            let ev2 = dot(ev, ev).max(1.0e-18);
+            hole_loops
+                .iter()
+                .map(|h| {
+                    h.iter()
+                        .map(|&vi| {
+                            let rel = sub(all_verts[vi], p00);
+                            [
+                                (dot(rel, eu) / eu2).clamp(0.0, 1.0),
+                                (dot(rel, ev) / ev2).clamp(0.0, 1.0),
+                            ]
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+
     for (fi, f) in src_faces.iter().enumerate() {
         let src_loop = f.outer.clone();
         let off_loop: Vec<usize> = f.outer.iter().map(|&vi| vi + n_v).collect();
+        if !matches!(f.carrier, FaceCarrier::Plane { .. }) {
+            // Do not silently flatten a curved wall face into a planar polygon net.
+            return Err(ShellRefusal::NonAnalyticCarrier { face: f.id });
+        }
+        let src_holes: Vec<Vec<usize>> = f.holes.clone();
+        let off_holes: Vec<Vec<usize>> = f
+            .holes
+            .iter()
+            .map(|h| h.iter().map(|&vi| vi + n_v).collect())
+            .collect();
         if open_set.contains(&f.id) {
+            if !src_holes.is_empty() {
+                return Err(ShellRefusal::AssemblyInvalid(
+                    "opening face with interior holes requires multi-rim assembly".into(),
+                ));
+            }
             // Annular planar rim face in the zero-offset opening plane!
             let (outer_l, inner_l) = if inward {
                 (src_loop, off_loop)
@@ -827,33 +874,16 @@ pub fn shell_result_table(
                 .as_ref()
                 .map(|n| n.loop_uv().to_vec())
                 .unwrap_or_default();
-            // Compute hole UV on the same planar net frame.
-            let hole_uv = if let Some(ref pnet) = net {
-                let p00 = pnet.points()[0];
-                let p10 = pnet.points()[1];
-                let p01 = pnet.points()[2];
-                let eu = sub(p10, p00);
-                let ev = sub(p01, p00);
-                let eu2 = dot(eu, eu).max(1.0e-18);
-                let ev2 = dot(ev, ev).max(1.0e-18);
-                vec![hole_l
-                    .iter()
-                    .map(|&vi| {
-                        let rel = sub(all_verts[vi], p00);
-                        [
-                            (dot(rel, eu) / eu2).clamp(0.0, 1.0),
-                            (dot(rel, ev) / ev2).clamp(0.0, 1.0),
-                        ]
-                    })
-                    .collect()]
-            } else {
-                Vec::new()
-            };
-            let hole_carriers = vec![vec![CarrierClass::Line; hole_l.len()]];
+            let holes_vec = vec![hole_l];
+            let hole_uv = project_holes_uv(&net, &holes_vec);
+            let hole_carriers: Vec<Vec<CarrierClass>> = holes_vec
+                .iter()
+                .map(|h| vec![CarrierClass::Line; h.len()])
+                .collect();
             face_inputs.push(LeafFaceInput {
                 carriers: vec![CarrierClass::Line; outer_l.len()],
                 loop_: outer_l,
-                holes: vec![hole_l],
+                holes: holes_vec,
                 hole_carriers,
                 net,
                 outer_uv,
@@ -862,45 +892,59 @@ pub fn shell_result_table(
                 span_uv_domain: None,
             });
         } else {
-            let (outer_l, inner_l) = if inward {
-                (src_loop, off_loop)
+            let (outer_l, outer_holes, inner_l, inner_holes) = if inward {
+                (src_loop, src_holes, off_loop, off_holes)
             } else {
-                (off_loop, src_loop)
+                (off_loop, off_holes, src_loop, src_holes)
             };
             let rev_inner: Vec<usize> = inner_l.into_iter().rev().collect();
+            let rev_inner_holes: Vec<Vec<usize>> = inner_holes
+                .into_iter()
+                .map(|h| h.into_iter().rev().collect())
+                .collect();
 
-            // Outer wall face.
+            // Outer wall face (preserving interior holes).
             let net_out = build_planar_net(&outer_l, &all_verts);
             let uv_out = net_out
                 .as_ref()
                 .map(|n| n.loop_uv().to_vec())
                 .unwrap_or_default();
+            let out_hole_uvs = project_holes_uv(&net_out, &outer_holes);
+            let out_hole_carriers: Vec<Vec<CarrierClass>> = outer_holes
+                .iter()
+                .map(|h| vec![CarrierClass::Line; h.len()])
+                .collect();
             face_inputs.push(LeafFaceInput {
                 carriers: vec![CarrierClass::Line; outer_l.len()],
                 loop_: outer_l,
-                holes: Vec::new(),
-                hole_carriers: Vec::new(),
+                holes: outer_holes,
+                hole_carriers: out_hole_carriers,
                 net: net_out,
                 outer_uv: uv_out,
-                hole_uvs: Vec::new(),
+                hole_uvs: out_hole_uvs,
                 carrier_id: None,
                 span_uv_domain: None,
             });
 
-            // Inner wall face (reversed orientation).
+            // Inner wall face (reversed orientation, preserving interior holes).
             let net_in = build_planar_net(&rev_inner, &all_verts);
             let uv_in = net_in
                 .as_ref()
                 .map(|n| n.loop_uv().to_vec())
                 .unwrap_or_default();
+            let in_hole_uvs = project_holes_uv(&net_in, &rev_inner_holes);
+            let in_hole_carriers: Vec<Vec<CarrierClass>> = rev_inner_holes
+                .iter()
+                .map(|h| vec![CarrierClass::Line; h.len()])
+                .collect();
             face_inputs.push(LeafFaceInput {
                 carriers: vec![CarrierClass::Line; rev_inner.len()],
                 loop_: rev_inner,
-                holes: Vec::new(),
-                hole_carriers: Vec::new(),
+                holes: rev_inner_holes,
+                hole_carriers: in_hole_carriers,
                 net: net_in,
                 outer_uv: uv_in,
-                hole_uvs: Vec::new(),
+                hole_uvs: in_hole_uvs,
                 carrier_id: None,
                 span_uv_domain: None,
             });
@@ -911,6 +955,11 @@ pub fn shell_result_table(
     let boundary = LeafBoundary::from_face_inputs(all_verts, face_inputs).ok_or_else(|| {
         ShellRefusal::AssemblyInvalid("shell boundary failed incidence audit".into())
     })?;
+    if !super::nassemble::homology_passes(&boundary) {
+        return Err(ShellRefusal::AssemblyInvalid(
+            "shell boundary failed chi/homology gate".into(),
+        ));
+    }
     let out_table = ResultTable::from_assembly(None, &boundary, &[]);
 
     Ok((

@@ -1262,10 +1262,9 @@ pub(in crate::boolean) fn seed_identities_with(
             if i != j {
                 let pa = seeds[i].model;
                 let pb = seeds[j].model;
-                let span = ((pa[0] - pb[0]).powi(2)
-                    + (pa[1] - pb[1]).powi(2)
-                    + (pa[2] - pb[2]).powi(2))
-                .sqrt();
+                let span =
+                    ((pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) + (pa[2] - pb[2]).powi(2))
+                        .sqrt();
                 if force_cannot_link || span > 2.0 * same_point(&[pa, pb]) {
                     cannot[i].push(j);
                     cannot[j].push(i);

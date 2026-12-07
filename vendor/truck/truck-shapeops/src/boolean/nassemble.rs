@@ -1083,7 +1083,11 @@ pub fn realized_to_leaf_solid(
                     }
                     match best {
                         Some((_, uv)) if uv[0].is_finite() && uv[1].is_finite() => {
-                            loop_uv.push([uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)]);
+                            let dom = super::fast_surface::UvDomain::from_slices(
+                                src_net.knots_u(),
+                                src_net.knots_v(),
+                            );
+                            loop_uv.push(dom.clamp(uv));
                         }
                         _ => {
                             ok = false;

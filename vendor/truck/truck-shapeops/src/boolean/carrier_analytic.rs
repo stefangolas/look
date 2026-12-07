@@ -1043,13 +1043,15 @@ impl RevFace {
             level_min = level_min.min(level);
             level_max = level_max.max(level);
         }
-        let theta_reference = thetas[0];
-        let mut theta_min = f64::INFINITY;
-        let mut theta_max = f64::NEG_INFINITY;
-        for &theta in &thetas {
-            let theta = theta_reference + wrap_angle(theta - theta_reference);
-            theta_min = theta_min.min(theta);
-            theta_max = theta_max.max(theta);
+        // Sequentially unwrap azimuths around the face loop so revolved faces
+        // spanning > pi radians do not fold back across the +/-pi cut.
+        let mut cur_theta = thetas[0];
+        let mut theta_min = cur_theta;
+        let mut theta_max = cur_theta;
+        for &theta in &thetas[1..] {
+            cur_theta += wrap_angle(theta - cur_theta);
+            theta_min = theta_min.min(cur_theta);
+            theta_max = theta_max.max(cur_theta);
         }
         if !level_min.is_finite()
             || !level_max.is_finite()

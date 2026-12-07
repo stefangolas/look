@@ -632,10 +632,13 @@ where
     S1: ParametricSurface3D,
 {
     const NEAR_SIDE: f64 = 1.0e-3;
+    let dom = surface_domain_of(other);
     let scale = 1.0 + point.x.abs().max(point.y.abs()).max(point.z.abs());
     let mut best: Option<(f64, EdgeFaceRoot)> = None;
     for axis in 0..2 {
-        for side in [0.0, 1.0] {
+        let axis_bounds = if axis == 0 { dom.u } else { dom.v };
+        let free_bounds = if axis == 0 { dom.v } else { dom.u };
+        for side in axis_bounds {
             let off = (uv[axis] - side).abs();
             if off <= ROOT_UV_SNAP || off > NEAR_SIDE {
                 continue;
@@ -670,7 +673,7 @@ where
                     break;
                 }
             }
-            if !ok || !(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&w) {
+            if !ok || !(0.0..=1.0).contains(&t) || !(free_bounds[0]..=free_bounds[1]).contains(&w) {
                 continue;
             }
             let e = edge_point(t);
@@ -985,8 +988,25 @@ where
         }
         if phi0 == 0.0 || phi1 == 0.0 || phi0.signum() != phi1.signum() {
             let hint_tau = 0.5 * (tau0 + tau1);
+            let unwrap_mid = |a: [f64; 2], b: [f64; 2]| -> [f64; 2] {
+                let mid_axis = |x0: f64, x1: f64, period: Option<f64>| {
+                    let mut d = x1 - x0;
+                    if let Some(p) = period.filter(|p| *p > 0.0 && p.is_finite()) {
+                        if d > 0.5 * p {
+                            d -= p;
+                        } else if d < -0.5 * p {
+                            d += p;
+                        }
+                    }
+                    x0 + 0.5 * d
+                };
+                [
+                    mid_axis(a[0], b[0], other.u_period()),
+                    mid_axis(a[1], b[1], other.v_period()),
+                ]
+            };
             let hint_uv = match (uv0, uv1) {
-                (Some(a), Some(b)) => [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
+                (Some(a), Some(b)) => unwrap_mid(a, b),
                 (Some(a), None) => a,
                 (None, Some(b)) => b,
                 (None, None) => continue,
@@ -1042,7 +1062,21 @@ where
             };
             if next.2.is_finite() && next.2.signum() != prev.2.signum() {
                 crate::boolean::witness::event("trace", "edge_root_between_samples"); // @witness(trace.edge_root_between_samples)
-                let hint_uv = [(prev.1[0] + next.1[0]) * 0.5, (prev.1[1] + next.1[1]) * 0.5];
+                let mid_axis = |x0: f64, x1: f64, period: Option<f64>| {
+                    let mut d = x1 - x0;
+                    if let Some(p) = period.filter(|p| *p > 0.0 && p.is_finite()) {
+                        if d > 0.5 * p {
+                            d -= p;
+                        } else if d < -0.5 * p {
+                            d += p;
+                        }
+                    }
+                    x0 + 0.5 * d
+                };
+                let hint_uv = [
+                    mid_axis(prev.1[0], next.1[0], other.u_period()),
+                    mid_axis(prev.1[1], next.1[1], other.v_period()),
+                ];
                 if let Some(root) = solve(0.5 * (prev.0 + next.0), hint_uv) {
                     roots.push(root);
                 }
@@ -3275,29 +3309,30 @@ fn trace_operands_inner(
         partner_leaves.entry(right.0).or_default().insert(left.0);
     }
 
-    // All undirected edges of the leaf, and their incident faces.
+    // All undirected edges of the leaf (outer loop AND hole rims), and their incident faces.
     let mut incident: Vec<BTreeMap<(usize, usize), Vec<u32>>> = vec![BTreeMap::new(); leaves.len()];
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
-            let loop_ = face.loop_();
-            let count = loop_.len();
-            for index in 0..count {
-                let Some(&a) = loop_.get(index) else {
-                    continue;
-                };
-                let Some(&b) = loop_.get((index + 1) % count) else {
-                    continue;
-                };
-                let key = if a <= b { (a, b) } else { (b, a) };
-                incident[leaf_index]
-                    .entry(key)
-                    .or_default()
-                    .push(face_index as u32);
+            for loop_ in face.all_loops() {
+                let count = loop_.len();
+                for index in 0..count {
+                    let Some(&a) = loop_.get(index) else {
+                        continue;
+                    };
+                    let Some(&b) = loop_.get((index + 1) % count) else {
+                        continue;
+                    };
+                    let key = if a <= b { (a, b) } else { (b, a) };
+                    incident[leaf_index]
+                        .entry(key)
+                        .or_default()
+                        .push(face_index as u32);
+                }
             }
         }
     }
 
-    // Unique crossed edges.
+    // Unique crossed edges (outer loop AND hole rims).
     let mut crossed_edges: BTreeSet<(usize, usize, usize)> = BTreeSet::new();
     for &(leaf, face) in &crossed {
         let Some(leaf_solid) = leaves.get(leaf) else {
@@ -3308,16 +3343,17 @@ fn trace_operands_inner(
             crate::boolean::witness::event("trace", "crossed_face_missing"); // @witness(trace.crossed_face_missing)
             continue;
         };
-        let loop_ = authored.loop_();
-        let count = loop_.len();
-        for index in 0..count {
-            let Some(&a) = loop_.get(index) else {
-                continue;
-            };
-            let Some(&b) = loop_.get((index + 1) % count) else {
-                continue;
-            };
-            crossed_edges.insert((leaf, a.min(b), a.max(b)));
+        for loop_ in authored.all_loops() {
+            let count = loop_.len();
+            for index in 0..count {
+                let Some(&a) = loop_.get(index) else {
+                    continue;
+                };
+                let Some(&b) = loop_.get((index + 1) % count) else {
+                    continue;
+                };
+                crossed_edges.insert((leaf, a.min(b), a.max(b)));
+            }
         }
     }
 
@@ -4287,10 +4323,9 @@ fn trace_operands_inner(
                 [0.0, 0.0, 0.0, 1.0],
                 [1.0, 1.0, 1.0, 1.0],
             ];
-            if DIRS
-                .iter()
-                .any(|&dir| super::carrier_ssi::certify_monotone_no_loop(li, ri, &box4, dir).is_some())
-            {
+            if DIRS.iter().any(|&dir| {
+                super::carrier_ssi::certify_monotone_no_loop(li, ri, &box4, dir).is_some()
+            }) {
                 crate::boolean::witness::event("trace", "loop_free_certified"); // @witness(trace.loop_free_certified)
                 return Some(None);
             }
@@ -4413,8 +4448,10 @@ fn trace_operands_inner(
         );
         for extra in scalar_extra_seeds {
             let dup = seeds_found.iter().any(|existing| {
-                let d_l = (existing.uv_left[0] - extra.uv_left[0]).hypot(existing.uv_left[1] - extra.uv_left[1]);
-                let d_r = (existing.uv_right[0] - extra.uv_right[0]).hypot(existing.uv_right[1] - extra.uv_right[1]);
+                let d_l = (existing.uv_left[0] - extra.uv_left[0])
+                    .hypot(existing.uv_left[1] - extra.uv_left[1]);
+                let d_r = (existing.uv_right[0] - extra.uv_right[0])
+                    .hypot(existing.uv_right[1] - extra.uv_right[1]);
                 d_l <= 1.0e-3 && d_r <= 1.0e-3
             });
             if !dup {
@@ -4466,7 +4503,10 @@ fn trace_operands_inner(
                 .push(TraceResidual {
                     kind: TraceResidualKind::Degenerate,
                     distance: None,
-                    detail: format!("crossed face {}:{} surface could not be built", key.0, key.1),
+                    detail: format!(
+                        "crossed face {}:{} surface could not be built",
+                        key.0, key.1
+                    ),
                 });
         }
     }
@@ -5546,12 +5586,15 @@ fn trace_operands_inner(
                     let (u, v) = surf
                         .search_nearest_parameter(target, Some((hint[0], hint[1])), 20)
                         .or_else(|| surf.search_nearest_parameter(target, None, 20))?;
-                    if !(-1.0e-6..=1.0 + 1.0e-6).contains(&u)
-                        || !(-1.0e-6..=1.0 + 1.0e-6).contains(&v)
+                    let dom = surface_domain_of(surf);
+                    let u_pad = 1.0e-6 * (dom.u[1] - dom.u[0]).abs().max(1.0);
+                    let v_pad = 1.0e-6 * (dom.v[1] - dom.v[0]).abs().max(1.0);
+                    if !(dom.u[0] - u_pad..=dom.u[1] + u_pad).contains(&u)
+                        || !(dom.v[0] - v_pad..=dom.v[1] + v_pad).contains(&v)
                     {
                         return None;
                     }
-                    let uv = [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)];
+                    let uv = [u.clamp(dom.u[0], dom.u[1]), v.clamp(dom.v[0], dom.v[1])];
                     let pt = surface_point(surf, uv)?;
                     let g = distance(pt, target);
                     if g > tau_in {

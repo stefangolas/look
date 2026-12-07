@@ -211,10 +211,7 @@ impl Region {
                         let hint = if surface.is_planar_fast() {
                             None
                         } else {
-                            Some((
-                                0.5 * (dom.u[0] + dom.u[1]),
-                                0.5 * (dom.v[0] + dom.v[1]),
-                            ))
+                            Some((0.5 * (dom.u[0] + dom.u[1]), 0.5 * (dom.v[0] + dom.v[1])))
                         };
                         let Some((u, v)) = surface.search_nearest_parameter(target, hint, 30)
                         else {
@@ -531,7 +528,10 @@ fn build_chart(
     let mut chart = Vec::with_capacity((N + 1) * (N + 1));
     for i in 0..=N {
         for j in 0..=N {
-            let uv = [u0 + du * (i as f64 / N as f64), v0 + dv * (j as f64 / N as f64)];
+            let uv = [
+                u0 + du * (i as f64 / N as f64),
+                v0 + dv * (j as f64 / N as f64),
+            ];
             let q = surface.subs(uv[0], uv[1]);
             chart.push((uv, [q.x, q.y, q.z]));
         }
@@ -603,12 +603,13 @@ fn nearest_uv_lazy(
     let start = chart
         .iter()
         .min_by(|a, b| norm(sub(a.1, p)).total_cmp(&norm(sub(b.1, p))))
-        .map_or([0.5 * (u_lo + u_hi), 0.5 * (v_lo + v_hi)], |sample| sample.0);
+        .map_or([0.5 * (u_lo + u_hi), 0.5 * (v_lo + v_hi)], |sample| {
+            sample.0
+        });
     surface
         .search_nearest_parameter(target, Some((start[0], start[1])), 30)
         .filter(|&(u, v)| {
-            (u_lo - u_pad..=u_hi + u_pad).contains(&u)
-                && (v_lo - v_pad..=v_hi + v_pad).contains(&v)
+            (u_lo - u_pad..=u_hi + u_pad).contains(&u) && (v_lo - v_pad..=v_hi + v_pad).contains(&v)
         })
         .map_or(start, |(u, v)| [u, v])
 }
@@ -1866,7 +1867,10 @@ mod tests {
         let n = 4usize;
         let face = |lp: Vec<usize>, holes: Vec<Vec<usize>>| LeafFaceInput {
             carriers: vec![CarrierClass::Line; lp.len()],
-            hole_carriers: holes.iter().map(|h| vec![CarrierClass::Line; h.len()]).collect(),
+            hole_carriers: holes
+                .iter()
+                .map(|h| vec![CarrierClass::Line; h.len()])
+                .collect(),
             loop_: lp,
             holes,
             net: None,

@@ -1232,10 +1232,20 @@ where
             let mut uv_next = uv_next;
             let mut p_next = p_next;
             let mut res_next = res_next;
-            // Ride a boundary edge when rounding noise straddles [0, 1]^2.
+            // Ride a boundary edge when rounding noise straddles the surface domain.
             const EDGE_RIDE_EPS: f64 = 1.0e-6;
+            let (ur, vr) = surface.try_range_tuple();
+            let axis_bounds = |r: Option<(f64, f64)>| {
+                r.filter(|(a, b)| a.is_finite() && b.is_finite() && b > a)
+                    .map_or([0.0, 1.0], |(a, b)| [a, b])
+            };
+            let ub = axis_bounds(ur);
+            let vb = axis_bounds(vr);
             if !inside_left(uv_next) {
-                let snapped = [uv_next[0].clamp(0.0, 1.0), uv_next[1].clamp(0.0, 1.0)];
+                let snapped = [
+                    uv_next[0].clamp(ub[0], ub[1]),
+                    uv_next[1].clamp(vb[0], vb[1]),
+                ];
                 if (snapped[0] - uv_next[0]).abs() <= EDGE_RIDE_EPS
                     && (snapped[1] - uv_next[1]).abs() <= EDGE_RIDE_EPS
                     && inside_left(snapped)

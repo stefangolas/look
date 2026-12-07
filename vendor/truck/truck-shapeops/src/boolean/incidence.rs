@@ -969,10 +969,11 @@ impl FaceRegion {
         self.chart.get_or_init(|| {
             const N: usize = 16;
             let stride = N + 1;
+            let dom = self.surface.domain();
             let mut samples = Vec::with_capacity(stride * stride);
             for i in 0..=N {
                 for j in 0..=N {
-                    let uv = [i as f64 / N as f64, j as f64 / N as f64];
+                    let uv = dom.eval_normalized(i as f64 / N as f64, j as f64 / N as f64);
                     samples.push((uv, arr(self.surface.subs(uv[0], uv[1]))));
                 }
             }
@@ -990,9 +991,9 @@ impl FaceRegion {
                         0.25 * (p00[1] + p01[1] + p10[1] + p11[1]),
                         0.25 * (p00[2] + p01[2] + p10[2] + p11[2]),
                     ];
-                    let c = arr(self
-                        .surface
-                        .subs((i as f64 + 0.5) / N as f64, (j as f64 + 0.5) / N as f64));
+                    let mid_uv = dom
+                        .eval_normalized((i as f64 + 0.5) / N as f64, (j as f64 + 0.5) / N as f64);
+                    let c = arr(self.surface.subs(mid_uv[0], mid_uv[1]));
                     let sag = dist(c, mean);
                     let half_diag = 0.5 * dist(p00, p11).max(dist(p01, p10));
                     max_radius = max_radius.max(half_diag + 2.0 * sag);
@@ -1377,8 +1378,8 @@ impl Incidence {
             let projection = curve.project(point);
             if projection.gap > band {
                 super::witness::event("incidence", "w3_side_point_off_edge"); // @witness(incidence.w3_side_point_off_edge)
-                // Continue scanning: at a corner shared by two sides, `uv` lies
-                // on both sides while `point` may belong to the adjacent side.
+                                                                              // Continue scanning: at a corner shared by two sides, `uv` lies
+                                                                              // on both sides while `point` may belong to the adjacent side.
                 continue;
             }
             // An authored vertex is its corner uv exactly; only snap within the
@@ -5550,9 +5551,11 @@ pub(super) fn table_point_rules(
                 for k in [0usize, n - 1] {
                     let cur_id = arc.ids[k];
                     let cur_pt = arc.canonical[k];
-                    if let Some(&(_, _, _, id, at, _)) = fresh.iter().find(|&&(ord, oid, opt, _, _, band)| {
-                        ord == ordinal && oid == cur_id && dist(opt, cur_pt) <= band
-                    }) {
+                    if let Some(&(_, _, _, id, at, _)) =
+                        fresh.iter().find(|&&(ord, oid, opt, _, _, band)| {
+                            ord == ordinal && oid == cur_id && dist(opt, cur_pt) <= band
+                        })
+                    {
                         let face = *copy_face;
                         super::provenance::note(id, || {
                             format!("table rule C: copy on face {face:?} renamed from {cur_id:#x}")
@@ -7121,7 +7124,10 @@ mod tests {
         });
         assert_eq!(e_origin, e_far);
         assert_eq!(s_origin, s_far);
-        assert!(e_far < 1.0e-6, "far 10mm model must not swallow 1e-6 gap: {e_far:e}");
+        assert!(
+            e_far < 1.0e-6,
+            "far 10mm model must not swallow 1e-6 gap: {e_far:e}"
+        );
 
         let (e_micro, s_micro) = with_optional_model_extent(Some(1.0e-3), || {
             (

@@ -962,8 +962,8 @@ fn remap_float_cell_resolved(
             // becomes a trace 1-cell carrying the full LeafSet of crossed leaves.
             let mut edge_trace_leaves = crate::boolean::nary::LeafSet::new();
             if source == CellSegmentSource::FaceBoundary {
-                if let Some(leaves_set) = edge_traces
-                    .and_then(|cells| cells.get(&(id.min(to_id), id.max(to_id))))
+                if let Some(leaves_set) =
+                    edge_traces.and_then(|cells| cells.get(&(id.min(to_id), id.max(to_id))))
                 {
                     edge_trace_leaves.union_with(leaves_set);
                     if !leaves_set.is_empty() && super::diag::face("LOOK_SHARED_TRACE", leaf, face)
@@ -1679,10 +1679,20 @@ fn float_cover_inner(
                 }
             }
             let trim_started = std::time::Instant::now();
-            let boundary: Vec<[f64; 2]> = face_trim(leaf_solid, FaceRef::new(leaf, face))
-                .map(|trim| trim.polygon)
-                .unwrap_or_default();
-            let ring = crate::face_arrangement::boundary_ring([[0.0, 0.0], [1.0, 1.0]], &boundary);
+            let (boundary, holes): (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>) =
+                face_trim(leaf_solid, FaceRef::new(leaf, face))
+                    .map(|trim| (trim.polygon, trim.holes))
+                    .unwrap_or_default();
+            let face_dom = leaf_solid
+                .boundary()
+                .face_net(face as usize)
+                .map(|net| super::UvDomain::from_slices(net.knots_u(), net.knots_v()))
+                .unwrap_or(super::UvDomain::UNIT);
+            let domain_box = [
+                [face_dom.u[0], face_dom.v[0]],
+                [face_dom.u[1], face_dom.v[1]],
+            ];
+            let ring = crate::face_arrangement::boundary_ring(domain_box, &boundary);
             let ring_index = crate::face_arrangement::RingIndex::new(&ring);
             out_res.trim_ns = trim_started.elapsed().as_nanos();
             let mut arcs = Vec::new();
@@ -1725,8 +1735,7 @@ fn float_cover_inner(
                     Vec::new()
                 };
                 arc_partners.push(face_arc.partner);
-                let mut seg_also: Vec<crate::boolean::nary::LeafSet> =
-                    vec![
+                let mut seg_also: Vec<crate::boolean::nary::LeafSet> = vec![
                         crate::boolean::nary::LeafSet::new();
                         face_arc.points.len().saturating_sub(1)
                     ];
@@ -1808,8 +1817,9 @@ fn float_cover_inner(
             let spike_only = arcs.is_empty();
             let assemble_started = std::time::Instant::now();
             let assembled = crate::face_arrangement::assemble_float_for_cover(
-                [[0.0, 0.0], [1.0, 1.0]],
+                domain_box,
                 &boundary,
+                holes,
                 arcs,
                 arc_keys,
                 arc_partners,

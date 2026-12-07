@@ -837,14 +837,21 @@ pub(crate) fn degenerate_chart_nudge<S: ParametricSurface3D>(
     if !(scale > 0.0) || !(u.cross(v).magnitude() <= DEGENERATE_CHART_SIN * scale) {
         return None;
     }
-    let toward = |x: f64| {
-        if x <= 0.5 {
+    let (ur, vr) = surface.try_range_tuple();
+    let u_mid = ur
+        .filter(|(a, b)| a.is_finite() && b.is_finite())
+        .map_or(0.5, |(a, b)| 0.5 * (a + b));
+    let v_mid = vr
+        .filter(|(a, b)| a.is_finite() && b.is_finite())
+        .map_or(0.5, |(a, b)| 0.5 * (a + b));
+    let toward = |x: f64, mid: f64| {
+        if x <= mid {
             x + DEGENERATE_CHART_NUDGE
         } else {
             x - DEGENERATE_CHART_NUDGE
         }
     };
-    Some([toward(uv[0]), toward(uv[1])])
+    Some([toward(uv[0], u_mid), toward(uv[1], v_mid)])
 }
 
 /// The (unnormalized) surface normal `S_u × S_v`. At a degenerate chart
@@ -1088,15 +1095,27 @@ where
     let mut lo = 0.0_f64;
     let mut hi = 1.0_f64;
     let mut best: Option<(Vector4, f64)> = None;
-    let lerp = |a: f64, b: f64, t: f64| a + t * (b - a);
+    let lerp_periodic = |a: f64, b: f64, t: f64, period: Option<f64>| {
+        let mut d = b - a;
+        if let Some(p) = period.filter(|p| *p > 0.0 && p.is_finite()) {
+            if d > 0.5 * p {
+                d -= p;
+            } else if d < -0.5 * p {
+                d += p;
+            }
+        }
+        a + t * d
+    };
+    let (lu_p, lv_p) = (left.u_period(), left.v_period());
+    let (ru_p, rv_p) = (right.u_period(), right.v_period());
     for _ in 0..BOUNDARY_BISECTIONS {
         let middle = 0.5 * (lo + hi);
         let predicted = previous_point + chord * middle;
         let hint = Vector4::new(
-            lerp(previous_uv.0[0], crossed_uv.0[0], middle),
-            lerp(previous_uv.0[1], crossed_uv.0[1], middle),
-            lerp(previous_uv.1[0], crossed_uv.1[0], middle),
-            lerp(previous_uv.1[1], crossed_uv.1[1], middle),
+            lerp_periodic(previous_uv.0[0], crossed_uv.0[0], middle, lu_p),
+            lerp_periodic(previous_uv.0[1], crossed_uv.0[1], middle, lv_p),
+            lerp_periodic(previous_uv.1[0], crossed_uv.1[0], middle, ru_p),
+            lerp_periodic(previous_uv.1[1], crossed_uv.1[1], middle, rv_p),
         );
         let Some((solution, residual)) = corrector(left, right, hint, predicted, direction) else {
             hi = middle;
@@ -1173,17 +1192,31 @@ where
     S1: ParametricSurface3D,
 {
     let uv = if on_left { uv0 } else { uv1 };
-    let clamped = [uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)];
+    let bounds_of = |r: Option<(f64, f64)>| {
+        r.filter(|(a, b)| a.is_finite() && b.is_finite() && b > a)
+            .map_or([0.0, 1.0], |(a, b)| [a, b])
+    };
+    let (u_bounds, v_bounds) = if on_left {
+        let (ur, vr) = left.try_range_tuple();
+        (bounds_of(ur), bounds_of(vr))
+    } else {
+        let (ur, vr) = right.try_range_tuple();
+        (bounds_of(ur), bounds_of(vr))
+    };
+    let clamped = [
+        uv[0].clamp(u_bounds[0], u_bounds[1]),
+        uv[1].clamp(v_bounds[0], v_bounds[1]),
+    ];
     let overshoot = (clamped[0] - uv[0]).abs().max((clamped[1] - uv[1]).abs());
-    // A point exactly on a square side (zero overshoot), which a trim
+    // A point exactly on a domain side (zero overshoot), which a trim
     // polygon's strict inside test rejects, is snapped only while riding:
     // the previous point lay on the same side. A curve that merely ends on
     // a face's border is an ordinary exit.
     let on_side = |point: [f64; 2], side: usize| match side {
-        0 => point[0].abs() <= EDGE_RIDE_EPS,
-        1 => (point[0] - 1.0).abs() <= EDGE_RIDE_EPS,
-        2 => point[1].abs() <= EDGE_RIDE_EPS,
-        _ => (point[1] - 1.0).abs() <= EDGE_RIDE_EPS,
+        0 => (point[0] - u_bounds[0]).abs() <= EDGE_RIDE_EPS,
+        1 => (point[0] - u_bounds[1]).abs() <= EDGE_RIDE_EPS,
+        2 => (point[1] - v_bounds[0]).abs() <= EDGE_RIDE_EPS,
+        _ => (point[1] - v_bounds[1]).abs() <= EDGE_RIDE_EPS,
     };
     let riding = previous
         .is_some_and(|previous| (0..4).any(|side| on_side(uv, side) && on_side(previous, side)));
@@ -1198,10 +1231,10 @@ where
     // A face's inside test may exclude its boundary itself, so the snap
     // steps a hair inward of the edge it straddled (never past the overshoot
     // bound).
-    let inward = |value: f64, raw: f64, offset: f64| {
-        if raw >= 1.0 {
+    let inward = |value: f64, raw: f64, bounds: [f64; 2], offset: f64| {
+        if raw >= bounds[1] {
             value - offset
-        } else if raw <= 0.0 {
+        } else if raw <= bounds[0] {
             value + offset
         } else {
             value
@@ -1211,8 +1244,8 @@ where
         .into_iter()
         .map(|offset| {
             [
-                inward(clamped[0], uv[0], offset),
-                inward(clamped[1], uv[1], offset),
+                inward(clamped[0], uv[0], u_bounds, offset),
+                inward(clamped[1], uv[1], v_bounds, offset),
             ]
         })
         .find(|candidate| inside(*candidate))?;
