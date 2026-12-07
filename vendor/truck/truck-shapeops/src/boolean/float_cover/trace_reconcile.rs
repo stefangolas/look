@@ -1619,17 +1619,12 @@ pub(super) fn interior_retrace(
         }
         let left = chord_ratio(&arc.left_points, &anchored.left_points);
         let right = chord_ratio(&arc.right_points, &anchored.right_points);
-        // Require both charts to agree within `INTERIOR_RETRACE_RATIO`, or one
-        // chart to match tightly (`<= 1e-4` of segment length, proving identical
-        // 3D points on a well-conditioned chart) while the other stays bounded.
+        // One curve when the polylines coincide on either face (see
+        // `unmatched_retrace`).
         if let (Some(left), Some(right)) = (left, right) {
-            let max_ratio = left.max(right);
-            let min_ratio = left.min(right);
-            if max_ratio <= INTERIOR_RETRACE_RATIO {
-                return Some(max_ratio);
-            }
-            if min_ratio <= 1.0e-4 && max_ratio <= 0.25 {
-                return Some(min_ratio);
+            let ratio = left.min(right);
+            if ratio <= INTERIOR_RETRACE_RATIO {
+                return Some(ratio);
             }
         }
         let ml = interior_retrace_mean_step_ratio(
@@ -1642,8 +1637,10 @@ pub(super) fn interior_retrace(
             &anchored.right_points,
             INTERIOR_RETRACE_RATIO,
         );
-        if let (Some(a), Some(b)) = (ml, mr) {
-            return Some(a.max(b));
+        match (ml, mr) {
+            (Some(a), Some(b)) => return Some(a.min(b)),
+            (Some(one), None) | (None, Some(one)) => return Some(one),
+            (None, None) => {}
         }
     }
     None
@@ -3838,8 +3835,8 @@ pub(super) fn trace_face_arcs(
                                 as u64;
                             retrace_cost.set(cost);
                         }
-                        // Require BOTH charts to agree before dropping a
-                        // duplicate retrace.
+                        // One chart within the bound decides; a side above it
+                        // cannot be the minimum, so it stops early.
                         let left = chord_ratio_up_to(
                             &arc.left_points,
                             &anchored.left_points,
@@ -3850,14 +3847,15 @@ pub(super) fn trace_face_arcs(
                             &anchored.right_points,
                             INTERIOR_RETRACE_RATIO,
                         )?;
-                        if main_timing && left.is_ok() && right.is_ok() {
+                        if main_timing && (left.is_ok() || right.is_ok()) {
                             let mut cost = retrace_cost.get();
                             cost.2 += 1;
                             retrace_cost.set(cost);
                         }
                         return match (left, right) {
-                            (Ok(left), Ok(right)) => Some(left.max(right)),
-                            _ => {
+                            (Ok(left), Ok(right)) => Some(left.min(right)),
+                            (Ok(one), Err(())) | (Err(()), Ok(one)) => Some(one),
+                            (Err(()), Err(())) => {
                                 let ml = coincident_retrace_mean_step_ratio(
                                     &arc.left_points,
                                     &anchored.left_points,
@@ -3869,8 +3867,9 @@ pub(super) fn trace_face_arcs(
                                     INTERIOR_RETRACE_RATIO,
                                 );
                                 match (ml, mr) {
-                                    (Some(a), Some(b)) => Some(a.max(b)),
-                                    _ => None,
+                                    (Some(a), Some(b)) => Some(a.min(b)),
+                                    (Some(one), None) | (None, Some(one)) => Some(one),
+                                    (None, None) => None,
                                 }
                             }
                         };
