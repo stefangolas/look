@@ -1438,7 +1438,10 @@ pub(crate) fn coincident(
         .map(|r| r.coincident_band())
         .fold(own.coincident_band(), f64::max);
     for (other, face_index) in index.candidates(sample, max_band) {
-        if other == owner || found.iter().any(|(leaf, _)| *leaf == other) {
+        if other == owner
+            || !super::interact::leaves_interact(owner, other)
+            || found.iter().any(|(leaf, _)| *leaf == other)
+        {
             continue;
         }
         let theirs = &index.regions[other];
@@ -1505,7 +1508,9 @@ fn co_surface_coincident(
     let own_band = regions(&leaves[owner]).coincident_band();
     let mut found: Vec<(usize, bool)> = Vec::new();
     for (other, other_face) in partners {
-        if found.iter().any(|(leaf, _)| *leaf == other) {
+        if !super::interact::leaves_interact(owner, other)
+            || found.iter().any(|(leaf, _)| *leaf == other)
+        {
             continue;
         }
         let theirs = regions(&leaves[other]);

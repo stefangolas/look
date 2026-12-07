@@ -261,39 +261,54 @@ fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)
             }
         }
     }
-    let mut buckets: BTreeMap<[i64; 4], Vec<usize>> = BTreeMap::new();
-    for (index, (_, normal, offset)) in planes.iter().enumerate() {
-        let key = [
-            (normal[0] * 1.0e6).round() as i64,
-            (normal[1] * 1.0e6).round() as i64,
-            (normal[2] * 1.0e6).round() as i64,
-            (offset * 1.0e3).round() as i64,
+    // Quantize normals at 1e-5 (parallel >= 1 - 1e-12 implies |dn| <= 1.42e-6 < 1e-5)
+    // and offsets at max(1e-9 * extent, 1e-3), probing +/-1 neighbor buckets so
+    // coplanar planes straddling a rounding boundary always land in one group.
+    let offset_step = (1.0e-9 * extent).max(1.0e-3);
+    let mut group_planes: Vec<([f64; 3], f64, Vec<(usize, u32)>)> = Vec::new();
+    let mut bucket_groups: BTreeMap<[i64; 4], Vec<usize>> = BTreeMap::new();
+    for (key, normal, offset) in planes {
+        let cell = [
+            (normal[0] * 1.0e5).round() as i64,
+            (normal[1] * 1.0e5).round() as i64,
+            (normal[2] * 1.0e5).round() as i64,
+            (offset / offset_step).round() as i64,
         ];
-        buckets.entry(key).or_default().push(index);
-    }
-    let mut groups: Vec<([f64; 3], Vec<(usize, u32)>)> = Vec::new();
-    for members in buckets.values() {
-        // Greedy: each member joins the first group whose representative plane
-        // it matches within the rounding band, else opens a new group.
-        let mut local: Vec<([f64; 3], f64, Vec<(usize, u32)>)> = Vec::new();
-        for &index in members {
-            let (key, normal, offset) = planes[index];
-            let mut placed = false;
-            for (other_normal, other_offset, faces) in local.iter_mut() {
-                let parallel = normal[0] * other_normal[0]
-                    + normal[1] * other_normal[1]
-                    + normal[2] * other_normal[2];
-                if parallel >= 1.0 - 1.0e-12 && (offset - *other_offset).abs() <= 1.0e-9 * extent {
-                    faces.push(key);
-                    placed = true;
-                    break;
+        let mut matched: Option<usize> = None;
+        'search: for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    for doff in -1..=1 {
+                        let probe = [cell[0] + dx, cell[1] + dy, cell[2] + dz, cell[3] + doff];
+                        let Some(candidates) = bucket_groups.get(&probe) else {
+                            continue;
+                        };
+                        for &gi in candidates {
+                            let (other_normal, other_offset, _) = &group_planes[gi];
+                            let parallel = normal[0] * other_normal[0]
+                                + normal[1] * other_normal[1]
+                                + normal[2] * other_normal[2];
+                            if parallel >= 1.0 - 1.0e-12
+                                && (offset - *other_offset).abs() <= 1.0e-9 * extent
+                            {
+                                matched = Some(gi);
+                                break 'search;
+                            }
+                        }
+                    }
                 }
             }
-            if !placed {
-                local.push((normal, offset, vec![key]));
-            }
         }
-        for (normal, _, faces) in local {
+        if let Some(gi) = matched {
+            group_planes[gi].2.push(key);
+        } else {
+            let gi = group_planes.len();
+            group_planes.push((normal, offset, vec![key]));
+            bucket_groups.entry(cell).or_default().push(gi);
+        }
+    }
+    let mut groups: Vec<([f64; 3], Vec<(usize, u32)>)> = Vec::new();
+    for (normal, _, faces) in group_planes {
             if faces.is_empty() {
                 continue;
             }
@@ -336,7 +351,6 @@ fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)
             for (_, part) in split {
                 groups.push((normal, part));
             }
-        }
     }
     groups
 }
@@ -2028,5 +2042,22 @@ mod tests {
             .filter(|side| side.breaks.len() > 2)
             .count();
         assert!(hit >= 1, "one side carries the T-junction: {:?}", group);
+    }
+
+    #[test]
+    fn coplanar_faces_straddling_quantization_boundary_group_together() {
+        let leaves = vec![
+            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 0.00049999999]),
+            box_leaf(1, [0.5, 0.5, 0.00050000001], [1.5, 1.5, 1.0]),
+        ];
+        let overlay = build(&leaves);
+        let grouped = overlay
+            .groups
+            .iter()
+            .any(|g| g.regions.len() == 2 && g.refused.is_none());
+        assert!(
+            grouped,
+            "coplanar faces 2e-11 apart across z=0.0005 must land in one plane group"
+        );
     }
 }

@@ -645,7 +645,7 @@ pub(super) fn insert_named_on_edge(
         {
             continue;
         }
-        let at = (1..n).find(|&i| {
+        let at = (1..edge_uv.len()).find(|&i| {
             let (a, b) = (edge_uv[i - 1][along], edge_uv[i][along]);
             (a.min(b)..=a.max(b)).contains(&w)
         });
@@ -1698,8 +1698,8 @@ pub(super) fn insert_arc_t_junctions_with(
     // (origin, segment index, parameter, id, model), found per face.
     // (segment endpoint ids, parameter, id, model): copies of the hit arc
     // share point identities by index, so the segment is found by its ids.
-    let mut inserts: Vec<((u64, u64), f64, u64, [f64; 3])> = Vec::new();
-    let mut insert_keys: rustc_hash::FxHashSet<((u64, u64), u64)> =
+    let mut inserts: Vec<(Option<usize>, (u64, u64), f64, u64, [f64; 3])> = Vec::new();
+    let mut insert_keys: rustc_hash::FxHashSet<(Option<usize>, (u64, u64), u64)> =
         rustc_hash::FxHashSet::default();
     let is_spike_arc = |arc: &FaceArc| {
         arc.ids.last().is_some_and(|&id| {
@@ -1834,12 +1834,13 @@ pub(super) fn insert_arc_t_junctions_with(
                                 .sqrt();
                                 model_gap <= COPLANAR_JOIN_RATIO * segment_length
                             };
-                        if (gap <= UV_GAP || tagged) && insert_keys.insert((key, id)) {
+                        let curve = hit.origin.map(|o| o.0);
+                        if (gap <= UV_GAP || tagged) && insert_keys.insert((curve, key, id)) {
                             if tagged {
                                 super::witness::event("cover", "coplanar_t_junction"); // @witness(cover.coplanar_t_junction)
                                 tagged_ids.insert(id);
                             }
-                            inserts.push((key, t, id, model));
+                            inserts.push((curve, key, t, id, model));
                         }
                     }
                 }
@@ -1853,14 +1854,14 @@ pub(super) fn insert_arc_t_junctions_with(
     let mut obligations: Vec<super::subdivision::Obligation> = inserts
         .into_iter()
         .map(
-            |((from, to), t, id, model)| super::subdivision::Obligation {
+            |(curve, (from, to), t, id, model)| super::subdivision::Obligation {
                 from,
                 to,
                 t,
                 id,
                 model,
                 uv: BTreeMap::new(),
-                curve: None,
+                curve,
                 replaces: false,
             },
         )

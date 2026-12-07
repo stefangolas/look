@@ -3547,17 +3547,13 @@ fn build_dcel_with(
         // collinear arc crossings): its sign is noise, and dropping it would
         // leave its neighbours' 1-cells along it unpaired. A slit
         // (X -> Y -> X, repeated vertices) is not such a cycle.
-        let domain_area = ((domain[1][0] - domain[0][0]) * (domain[1][1] - domain[0][1]))
-            .abs()
-            .max(f64::MIN_POSITIVE);
         let distinct = {
             let mut sorted = cycle.clone();
             sorted.sort_unstable();
             sorted.dedup();
             sorted.len() == cycle.len()
         };
-        let degenerate_cell = !(area > 0.0)
-            && area.abs() <= 1.0e-12 * domain_area // H-3: dimensionless fraction of the domain area
+        let degenerate_cell = area == 0.0
             && cycle.len() >= 3
             && distinct;
         crate::boolean::witness::event_if("dcel", "degenerate_cell_kept", degenerate_cell); // @witness(dcel.degenerate_cell_kept)
@@ -3683,7 +3679,6 @@ impl VertexGrid2D {
         };
         let mut checked = 0usize;
         let mut best: Option<(usize, f64)> = None;
-        let tol2 = POINT_TOL * POINT_TOL;
         for dx_c in -1..=1 {
             for dy_c in -1..=1 {
                 let Some(bucket) = cells.get(&(cx + dx_c, cy + dy_c)) else {
@@ -3698,8 +3693,8 @@ impl VertexGrid2D {
                     }
                     checked += 1;
                     let distance = dx * dx + dy * dy;
-                    margins.record(distance.sqrt(), POINT_TOL); // @witness(dcel.vertex_index)
-                    if distance <= tol2 {
+                    margins.record(dx.abs().max(dy.abs()), POINT_TOL); // @witness(dcel.vertex_index)
+                    if dx.abs() <= POINT_TOL && dy.abs() <= POINT_TOL {
                         match best {
                             Some((best_index, best_distance))
                                 if best_distance < distance
@@ -3870,7 +3865,6 @@ fn vertex_index_in(
     let end = start + vertices[start..].partition_point(|v| v[0] <= u_hi);
     let mut checked = 0usize;
     let mut best: Option<(usize, f64)> = None;
-    let tol2 = POINT_TOL * POINT_TOL;
     let mut scan = |lo: usize, hi: usize| {
         for (offset, &candidate) in vertices[lo..hi].iter().enumerate() {
             let dy = candidate[1] - point[1];
@@ -3880,8 +3874,8 @@ fn vertex_index_in(
             checked += 1;
             let dx = candidate[0] - point[0];
             let distance = dx * dx + dy * dy;
-            margins.record(distance.sqrt(), POINT_TOL); // @witness(dcel.vertex_index)
-            if distance <= tol2 {
+            margins.record(dx.abs().max(dy.abs()), POINT_TOL); // @witness(dcel.vertex_index)
+            if dx.abs() <= POINT_TOL && dy.abs() <= POINT_TOL {
                 let index = lo + offset;
                 match best {
                     Some((_, best_distance)) if best_distance <= distance => {}
@@ -4944,5 +4938,21 @@ mod tests {
                 cert.dcel.vertices
             );
         }
+    }
+
+    #[test]
+    fn canonical_points_and_vertex_grid_find_agree_on_diagonal_point_tol() {
+        let a = [0.0, 0.0];
+        let b = [0.9 * POINT_TOL, 0.9 * POINT_TOL];
+        assert!(close_points(a, b));
+        let verts = canonical_points(&[a, b]);
+        assert_eq!(verts.len(), 1);
+        let grid = VertexGrid2D::new(&verts);
+        let mut margins = crate::boolean::witness::MarginRecord::default();
+        assert_eq!(
+            grid.find(&verts, b, &mut margins),
+            Some(0),
+            "every point deduplicated by canonical_points must be found by VertexGrid2D::find"
+        );
     }
 }

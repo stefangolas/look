@@ -863,29 +863,38 @@ impl ResultTable {
             ));
         }
 
-        let new_faces = collapse_vanishing_faces(&new_vertices, new_faces);
+        let (new_faces, weld_parent) = collapse_vanishing_faces(&new_vertices, new_faces);
 
         let scale_ref = new_vertices
             .iter()
             .flat_map(|p| p.iter())
             .fold(1.0_f64, |acc, c| acc.max(c.abs()));
 
-        let mut assembled_specs: Vec<FacePatchSpec> =
-            Vec::with_capacity(self.faces.len() - removed_faces.len() + new_faces.len());
+        let mut assembled_specs: Vec<FacePatchSpec> = Vec::with_capacity(
+            self.faces.len().saturating_sub(removed_faces.len()) + new_faces.len(),
+        );
 
         // Keep all unaffected faces in original order with their exact FaceIds.
+        // If vanishing-face collapse welded any vertices, apply the exact same
+        // weld + spike cleanup to surviving faces so shared edge vertex indices
+        // stay consistent across the entire boundary.
         for (fi, face) in self.faces.iter().enumerate() {
             if removed_faces.contains(&fi) {
                 continue;
             }
-            assembled_specs.push(FacePatchSpec {
+            let spec = FacePatchSpec {
                 id: face.id,
                 group_id: face.group_id,
                 carrier: face.carrier.clone(),
                 outer: face.outer.clone(),
                 holes: face.holes.clone(),
                 provenance: face.provenance,
-            });
+            };
+            if weld_parent.is_empty() {
+                assembled_specs.push(spec);
+            } else if let Some(welded) = apply_vertex_weld(spec, &weld_parent) {
+                assembled_specs.push(welded);
+            }
         }
         assembled_specs.extend(new_faces);
 
@@ -3482,7 +3491,25 @@ fn classify_face_carrier(
         if let Some(cn) = clipped_net {
             return FaceCarrier::Rational { net: cn };
         }
-        return FaceCarrier::Rational { net: net.clone() };
+        // Only fall back to the unclipped source net if its loop actually
+        // matches this face's vertices (otherwise exact_volume_and_area would
+        // integrate the entire untrimmed source patch).
+        let net_matches_outer = net.loop_uv().len() == outer.len()
+            && net.loop_uv().iter().zip(outer.iter()).all(|(&uv, &vi)| {
+                let Some(v) = vertices.get(vi) else {
+                    return false;
+                };
+                let Some(q) = net.eval_uv(uv) else {
+                    return false;
+                };
+                let d = ((q[0] - v[0]).powi(2) + (q[1] - v[1]).powi(2) + (q[2] - v[2]).powi(2))
+                    .sqrt();
+                d <= 1.0e-5 * scale_ref.max(1.0)
+            });
+        if net_matches_outer {
+            return FaceCarrier::Rational { net: net.clone() };
+        }
+        super::witness::event("result_table", "unclipped_net_rejected"); // @witness(result_table.unclipped_net_rejected)
     }
 
     FaceCarrier::Faceted
@@ -5059,11 +5086,79 @@ fn vanishing_width(pool: &[[f64; 3]], face: &FacePatchSpec) -> Option<f64> {
     (width <= super::incidence::exact_at(pool)).then_some(width)
 }
 
+fn weld_root(parent: &HashMap<usize, usize>, v: usize) -> usize {
+    let mut r = v;
+    while let Some(&p) = parent.get(&r) {
+        if p == r {
+            break;
+        }
+        r = p;
+    }
+    r
+}
+
+fn weld_loop(lp: &[usize], parent: &HashMap<usize, usize>) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::with_capacity(lp.len());
+    for &v in lp {
+        let w = weld_root(parent, v);
+        if out.last() != Some(&w) {
+            out.push(w);
+        }
+    }
+    // Remove adjacent duplicates and a-b-a back-and-forth spikes until fixed point.
+    let mut changed = true;
+    while changed && out.len() >= 2 {
+        changed = false;
+        while out.len() > 1 && out.first() == out.last() {
+            out.pop();
+            changed = true;
+        }
+        let mut i = 0;
+        while i < out.len() && out.len() >= 3 {
+            let prev = if i == 0 { out.len() - 1 } else { i - 1 };
+            let next = (i + 1) % out.len();
+            if out[prev] == out[next] {
+                out.remove(i);
+                changed = true;
+                break;
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+fn apply_vertex_weld(
+    mut face: FacePatchSpec,
+    parent: &HashMap<usize, usize>,
+) -> Option<FacePatchSpec> {
+    let orig_holes = face.holes.len();
+    face.outer = weld_loop(&face.outer, parent);
+    face.holes = face
+        .holes
+        .iter()
+        .map(|h| weld_loop(h, parent))
+        .filter(|h| h.len() >= 3)
+        .collect();
+    if face.holes.len() < orig_holes {
+        super::witness::event("blend", "vanishing_hole_collapsed"); // @witness(blend.vanishing_hole_collapsed)
+    }
+    if face.outer.len() < 3 {
+        super::witness::event("blend", "vanishing_secondary_face"); // @witness(blend.vanishing_secondary_face)
+        return None;
+    }
+    Some(face)
+}
+
 /// Every face a rewrite publishes with zero width (a fillet as wide as its
 /// face) vanishes: its two long sides are one line, and the faces on either
 /// side meet there. It is dropped and its coincident vertices are welded
-/// across the published faces, graded snapped within the exact band.
-fn collapse_vanishing_faces(pool: &[[f64; 3]], faces: Vec<FacePatchSpec>) -> Vec<FacePatchSpec> {
+/// across all published faces (both new and surviving), graded snapped within
+/// the exact band.
+fn collapse_vanishing_faces(
+    pool: &[[f64; 3]],
+    faces: Vec<FacePatchSpec>,
+) -> (Vec<FacePatchSpec>, HashMap<usize, usize>) {
     let tau = super::incidence::exact_at(pool);
     let mut collapsed: Vec<Vec<usize>> = Vec::new();
     let mut kept: Vec<FacePatchSpec> = Vec::with_capacity(faces.len());
@@ -5082,19 +5177,9 @@ fn collapse_vanishing_faces(pool: &[[f64; 3]], faces: Vec<FacePatchSpec>) -> Vec
         }
     }
     if collapsed.is_empty() {
-        return kept;
+        return (kept, HashMap::new());
     }
     let mut parent: HashMap<usize, usize> = HashMap::new();
-    fn root(parent: &HashMap<usize, usize>, v: usize) -> usize {
-        let mut r = v;
-        while let Some(&p) = parent.get(&r) {
-            if p == r {
-                break;
-            }
-            r = p;
-        }
-        r
-    }
     let gap = |a: usize, b: usize| match (pool.get(a), pool.get(b)) {
         (Some(p), Some(q)) => {
             ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
@@ -5105,7 +5190,7 @@ fn collapse_vanishing_faces(pool: &[[f64; 3]], faces: Vec<FacePatchSpec>) -> Vec
         for (i, &a) in lp.iter().enumerate() {
             for &b in &lp[i + 1..] {
                 if a != b && gap(a, b) <= 2.0 * tau {
-                    let (ra, rb) = (root(&parent, a), root(&parent, b));
+                    let (ra, rb) = (weld_root(&parent, a), weld_root(&parent, b));
                     if ra != rb {
                         parent.insert(ra.max(rb), ra.min(rb));
                     }
@@ -5113,31 +5198,11 @@ fn collapse_vanishing_faces(pool: &[[f64; 3]], faces: Vec<FacePatchSpec>) -> Vec
             }
         }
     }
-    let weld = |lp: &[usize]| -> Vec<usize> {
-        let mut out: Vec<usize> = Vec::with_capacity(lp.len());
-        for &v in lp {
-            let w = root(&parent, v);
-            if out.last() != Some(&w) {
-                out.push(w);
-            }
-        }
-        while out.len() > 1 && out.first() == out.last() {
-            out.pop();
-        }
-        out
-    };
-    kept.into_iter()
-        .filter_map(|mut face| {
-            face.outer = weld(&face.outer);
-            face.holes = face
-                .holes
-                .iter()
-                .map(|h| weld(h))
-                .filter(|h| h.len() >= 3)
-                .collect();
-            (face.outer.len() >= 3).then_some(face)
-        })
-        .collect()
+    let welded = kept
+        .into_iter()
+        .filter_map(|face| apply_vertex_weld(face, &parent))
+        .collect();
+    (welded, parent)
 }
 
 pub(crate) fn plane_basis(normal: [f64; 3]) -> ([f64; 3], [f64; 3]) {

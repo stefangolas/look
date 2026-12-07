@@ -96,7 +96,7 @@ pub(super) fn close(
                             id if id == to => from,
                             _ => return None,
                         };
-                        let j = (i + 2..arc.ids.len().min(i + 8)).find(|&j| arc.ids[j] == other)?;
+                        let j = (i + 2..arc.ids.len()).find(|&j| arc.ids[j] == other)?;
                         Some((i, j))
                     });
                     let Some((lo, hi)) = ends else {
@@ -104,7 +104,16 @@ pub(super) fn close(
                     };
                     let uv = obligation.uv.get(face).copied().unwrap_or_else(|| {
                         let (a, b) = (arc.points[lo], arc.points[hi]);
-                        [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])]
+                        let frac = if (0.0..=1.0).contains(&obligation.t) {
+                            if arc.ids[lo] == from {
+                                obligation.t
+                            } else {
+                                1.0 - obligation.t
+                            }
+                        } else {
+                            0.5
+                        };
+                        [a[0] + frac * (b[0] - a[0]), a[1] + frac * (b[1] - a[1])]
                     });
                     arc.points.splice(lo + 1..hi, [uv]);
                     arc.ids.splice(lo + 1..hi, [obligation.id]);
@@ -112,6 +121,16 @@ pub(super) fn close(
                     super::witness::event("cover", "subdivision_replaced"); // @witness(cover.subdivision_replaced)
                     added.insert(obligation.id);
                     inserted += 1;
+                    for &later in by_id.get(&obligation.id).into_iter().flatten() {
+                        if later != current
+                            && !arc.ids.contains(&obligations[later].id)
+                            && obligations[later]
+                                .curve
+                                .is_none_or(|curve| Some(curve) == ordinal)
+                        {
+                            pending.insert(later);
+                        }
+                    }
                     continue;
                 }
                 let direct = (0..arc.ids.len().saturating_sub(1)).find(|&index| {
@@ -168,7 +187,8 @@ pub(super) fn close(
                 added.insert(obligation.id);
                 inserted += 1;
                 for &later in by_id.get(&obligation.id).into_iter().flatten() {
-                    if later > current
+                    if later != current
+                        && !arc.ids.contains(&obligations[later].id)
                         && obligations[later]
                             .curve
                             .is_none_or(|curve| Some(curve) == ordinal)
@@ -371,5 +391,22 @@ mod tests {
         assert_eq!(close(&mut out, &mut obligations), 1);
         assert_eq!(out[&(0, 0)][0].ids, vec![1, 2, 3]);
         assert_eq!(out[&(0, 0)][1].ids, vec![1, 3]);
+    }
+
+    #[test]
+    fn chained_obligations_with_larger_child_parameter_are_not_missed() {
+        let mut out: BTreeMap<FaceKey, Vec<FaceArc>> = BTreeMap::new();
+        out.insert(
+            (0, 0),
+            vec![copy(vec![1, 3], vec![[0.0; 3], [1.0, 0.0, 0.0]])],
+        );
+        // Parent (1->3, t=0.2, id=2) has SMALLER t than child (2->3, t=0.8, id=4),
+        // so descending sort puts child BEFORE parent.
+        let mut obligations = vec![
+            obligation(1, 3, 0.2, 2, [0.2, 0.0, 0.0]),
+            obligation(2, 3, 0.8, 4, [0.84, 0.0, 0.0]),
+        ];
+        assert_eq!(close(&mut out, &mut obligations), 2);
+        assert_eq!(out[&(0, 0)][0].ids, vec![1, 2, 4, 3]);
     }
 }

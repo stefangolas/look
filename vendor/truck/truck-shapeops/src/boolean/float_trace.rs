@@ -4511,6 +4511,9 @@ pub fn trace_operands(
         let convex_domain = |data: &FaceData| match data.trim.as_ref() {
             None => true,
             Some(trim) => {
+                if !trim.holes.is_empty() {
+                    return false;
+                }
                 let poly = &trim.polygon;
                 let n = poly.len();
                 n >= 3 && {
@@ -4980,19 +4983,43 @@ pub fn trace_operands(
             // that edge. There is no transversal curve to trace; it is not a
             // residual that condemns both faces. Chart borders: the unit
             // square's sides and a triangle chart's diagonal u = v.
-            let on_border = |uv: [f64; 2]| {
+            let on_border = |uv: [f64; 2], fdata: &FaceData| {
                 const EPS: f64 = 1.0e-9;
-                uv[0].abs() <= EPS
-                    || (uv[0] - 1.0).abs() <= EPS
-                    || uv[1].abs() <= EPS
-                    || (uv[1] - 1.0).abs() <= EPS
-                    || (uv[0] - uv[1]).abs() <= EPS
+                if let Some(trim) = fdata.trim.as_ref() {
+                    let poly = &trim.polygon;
+                    let n = poly.len();
+                    for i in 0..n {
+                        let a = poly[i];
+                        let b = poly[(i + 1) % n];
+                        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                        let len2 = dx * dx + dy * dy;
+                        if len2 > 0.0 {
+                            let t = (((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / len2)
+                                .clamp(0.0, 1.0);
+                            let px = a[0] + t * dx;
+                            let py = a[1] + t * dy;
+                            if (uv[0] - px).hypot(uv[1] - py) <= EPS {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }
+                let dom = fdata
+                    .surface
+                    .as_ref()
+                    .map(|s| surface_domain_of(s))
+                    .unwrap_or(UvDomain::UNIT);
+                (uv[0] - dom.u[0]).abs() <= EPS
+                    || (uv[0] - dom.u[1]).abs() <= EPS
+                    || (uv[1] - dom.v[0]).abs() <= EPS
+                    || (uv[1] - dom.v[1]).abs() <= EPS
             };
             if singular
                 && !success
                 && marched.points.len() <= 1
-                && on_border(start.uv_left)
-                && on_border(start.uv_right)
+                && on_border(start.uv_left, left_data)
+                && on_border(start.uv_right, right_data)
             {
                 crate::boolean::witness::event("trace", "tangent_boundary_touch_dropped"); // @witness(trace.tangent_boundary_touch_dropped)
                 continue;

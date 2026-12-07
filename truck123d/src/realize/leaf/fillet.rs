@@ -80,7 +80,7 @@ pub(crate) fn contains(base: &Recipe, edges: &[AuthoredEdgeRef], r: f64, p: P3) 
     {
         let (a, b, c) = (length * 0.5, width * 0.5, height * 0.5);
         let min_half = a.min(b).min(c);
-        if r > 0.0 && r < min_half && (edges.is_empty() || edges.len() == 12) {
+        if r > 0.0 && r < min_half && edges.len() == 12 {
             let inner = [a - r, b - r, c - r];
             return Some(rounded_contains(inner, r, p));
         }
@@ -263,5 +263,13 @@ mod tests {
         let leaf = super::super::build_leaf(&recipe, &place).expect("leaf builds");
         let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())));
+    }
+
+    #[test]
+    fn empty_edge_list_contains_matches_unfilleted_box_build() {
+        let base = boxed(2.0, 2.0, 2.0);
+        // A corner near [1, 1, 1] is inside the unfilleted box but outside the rounded box.
+        let corner = [0.99, 0.99, 0.99];
+        assert_eq!(contains(&base, &[], 0.25, corner), Some(true));
     }
 }

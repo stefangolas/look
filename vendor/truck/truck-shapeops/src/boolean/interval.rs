@@ -125,10 +125,14 @@ pub fn isolate_roots(
 
     let initial = *budget;
     let mut found: Vec<Interval> = Vec::new();
-    let mut worklist: Vec<(f64, f64, Vec<f64>)> = vec![(lo, hi, coeffs.to_vec())];
+    let initial_iv: Vec<Interval> = coeffs.iter().map(|&c| interval_at(c)).collect();
+    let mut worklist: Vec<(f64, f64, Vec<Interval>)> = vec![(lo, hi, initial_iv)];
 
     while let Some((blo, bhi, bcoeffs)) = worklist.pop() {
-        if bcoeffs.iter().any(|c| !c.is_finite()) {
+        if bcoeffs
+            .iter()
+            .any(|c| c.is_empty() || !c.inf().is_finite() || !c.sup().is_finite())
+        {
             return Err(Refusal::Empty);
         }
         let (v, has_zero) = sign_changes(&bcoeffs);
@@ -136,7 +140,7 @@ pub fn isolate_roots(
         if v == 0 && !has_zero {
             continue;
         }
-        if v == 1 && width < tau {
+        if v == 1 && !has_zero && width < tau {
             found.push(Interval::try_from((blo, bhi)).unwrap_or(Interval::EMPTY));
             continue;
         }
@@ -182,39 +186,41 @@ pub fn isolate_roots(
     ))
 }
 
-fn sign_changes(coeffs: &[f64]) -> (u32, bool) {
+fn sign_changes(coeffs: &[Interval]) -> (u32, bool) {
     let mut changes: u32 = 0;
     let mut has_zero = false;
-    let mut prev: Option<f64> = None;
+    let mut prev_pos: Option<bool> = None;
     for &c in coeffs {
-        if c == 0.0 {
+        if c.contains(0.0) {
             has_zero = true;
             continue;
         }
-        if let Some(p) = prev {
-            if (p > 0.0) != (c > 0.0) {
+        let pos = c.inf() > 0.0;
+        if let Some(p) = prev_pos {
+            if p != pos {
                 changes += 1;
             }
         }
-        prev = Some(c);
+        prev_pos = Some(pos);
     }
     (changes, has_zero)
 }
 
-fn split_bernstein(coeffs: &[f64]) -> (Vec<f64>, Vec<f64>) {
+fn split_bernstein(coeffs: &[Interval]) -> (Vec<Interval>, Vec<Interval>) {
+    let half = interval_at(0.5);
     let mut left = Vec::with_capacity(coeffs.len());
     let mut right = Vec::with_capacity(coeffs.len());
-    let mut row: Vec<f64> = coeffs.to_vec();
-    left.push(row.first().copied().unwrap_or(0.0));
-    right.push(row.last().copied().unwrap_or(0.0));
+    let mut row: Vec<Interval> = coeffs.to_vec();
+    left.push(row.first().copied().unwrap_or(Interval::EMPTY));
+    right.push(row.last().copied().unwrap_or(Interval::EMPTY));
     while row.len() > 1 {
-        let next: Vec<f64> = row
+        let next: Vec<Interval> = row
             .iter()
             .zip(row.iter().skip(1))
-            .map(|(a, b)| 0.5 * *a + 0.5 * *b)
+            .map(|(&a, &b)| half * a + half * b)
             .collect();
-        left.push(next.first().copied().unwrap_or(0.0));
-        right.push(next.last().copied().unwrap_or(0.0));
+        left.push(next.first().copied().unwrap_or(Interval::EMPTY));
+        right.push(next.last().copied().unwrap_or(Interval::EMPTY));
         row = next;
     }
     right.reverse();
@@ -252,6 +258,7 @@ pub fn krawczyk<const N: usize>(
 ) -> Outcome<KrawczykProof> {
     let initial = *budget;
     let mut stack: Vec<[Interval; N]> = vec![*start];
+    let mut unique_boxes: usize = 0;
     while let Some(q) = stack.pop() {
         if q.iter()
             .any(|c| c.is_empty() || !c.inf().is_finite() || !c.sup().is_finite())
@@ -282,7 +289,14 @@ pub fn krawczyk<const N: usize>(
             .zip(q.iter())
             .all(|(kv, qv)| !kv.is_empty() && kv.inf() > qv.inf() && kv.sup() < qv.sup());
         if strict {
-            return Ok(Certified::new(KrawczykProof::Unique, certificate(budget)));
+            unique_boxes += 1;
+            if unique_boxes > 1 {
+                return Err(Refusal::NumericallyUnresolved {
+                    spent: spent(&initial, budget),
+                    witness: UnresolvedWitness::RootNotIsolated,
+                });
+            }
+            continue;
         }
         if k.iter()
             .zip(q.iter())
@@ -292,7 +306,11 @@ pub fn krawczyk<const N: usize>(
         }
         push_children(&q, &mut stack, &initial, budget)?;
     }
-    Ok(Certified::new(KrawczykProof::NoRoot, certificate(budget)))
+    if unique_boxes == 1 {
+        Ok(Certified::new(KrawczykProof::Unique, certificate(budget)))
+    } else {
+        Ok(Certified::new(KrawczykProof::NoRoot, certificate(budget)))
+    }
 }
 
 fn k_image<const N: usize>(
@@ -575,4 +593,66 @@ pub fn krawczyk_param<const N: usize>(
     }
 
     Err(unresolved())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TwoRoots;
+
+    impl KrawczykSystem<1> for TwoRoots {
+        fn f_point(&self, x: &[f64; 1]) -> [Interval; 1] {
+            let v = interval_at(x[0]);
+            [v * v - interval_at(1.0)]
+        }
+
+        fn jacobian(&self, b: &[Interval; 1]) -> [[Interval; 1]; 1] {
+            [[interval_at(2.0) * b[0]]]
+        }
+
+        fn preconditioner(&self, x: &[f64; 1]) -> Option<[[f64; 1]; 1]> {
+            let d = 2.0 * x[0];
+            (d.abs() > 1.0e-12).then_some([[1.0 / d]])
+        }
+    }
+
+    #[test]
+    fn krawczyk_does_not_claim_unique_when_two_roots_exist_in_start() {
+        let start = [Interval::try_from((-2.0, 2.0)).unwrap_or(Interval::EMPTY)];
+        let mut budget = Budget::new(32, 0, 8);
+        let outcome = krawczyk(&TwoRoots, &start, &mut budget);
+        assert!(
+            outcome.is_err(),
+            "x^2 - 1 on [-2, 2] has two roots and must never certify Unique, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn krawczyk_certifies_unique_after_draining_non_root_siblings() {
+        let start = [Interval::try_from((0.2, 2.0)).unwrap_or(Interval::EMPTY)];
+        let mut budget = Budget::new(32, 0, 8);
+        let outcome = krawczyk(&TwoRoots, &start, &mut budget);
+        assert!(
+            matches!(outcome, Ok(ref cert) if cert.value == KrawczykProof::Unique),
+            "x^2 - 1 on [0.2, 2.0] has a single root at +1, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn isolate_roots_never_falsely_certifies_empty_on_near_double_root() {
+        // p(t) = (t - 1/3)^2 - 1e-16 in Bernstein basis on [0, 1]:
+        // B_0 = 1/9 - 1e-16, B_1 = -2/9 - 1e-16, B_2 = 4/9 - 1e-16.
+        // Wait: (t - 1/3)^2 = (1 - t)^2*(1/9) + 2*t*(1-t)*(-2/9) + t^2*(4/9).
+        let eps = 1.0e-16;
+        let coeffs = [1.0 / 9.0 - eps, -2.0 / 9.0 - eps, 4.0 / 9.0 - eps];
+        let mut budget = Budget::new(128, 0, 32);
+        let outcome = isolate_roots(&coeffs, (0.0, 1.0), 1.0e-6, &mut budget);
+        if let Ok(cert) = outcome {
+            assert!(
+                !cert.value.is_empty(),
+                "near-double root must never certify zero roots"
+            );
+        }
+    }
 }

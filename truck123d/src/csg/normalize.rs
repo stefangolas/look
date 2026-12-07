@@ -498,15 +498,28 @@ pub(crate) fn recipe_of_part(part: &PartSpec, fillet: Option<&FilletNode>) -> Re
     match fillet {
         None => Recipe::Solid(part.solid.clone()),
         Some(fillet) => {
-            let edges = fillet
-                .edges
-                .iter()
-                .enumerate()
-                .map(|(i, _)| AuthoredEdgeRef {
-                    face: 0,
-                    edge: i as u32,
-                })
-                .collect();
+            // Deduplicate identical undirected edge selectors so duplicate
+            // copies of the same edge cannot inflate the edge count (e.g., to 12).
+            let pt_key = |p: [f64; 3]| {
+                [
+                    if p[0] == 0.0 { 0.0_f64 } else { p[0] }.to_bits(),
+                    if p[1] == 0.0 { 0.0_f64 } else { p[1] }.to_bits(),
+                    if p[2] == 0.0 { 0.0_f64 } else { p[2] }.to_bits(),
+                ]
+            };
+            let mut seen: std::collections::BTreeSet<([u64; 3], [u64; 3])> =
+                std::collections::BTreeSet::new();
+            let mut edges = Vec::with_capacity(fillet.edges.len());
+            for edge in &fillet.edges {
+                let (ka, kb) = (pt_key(edge.a), pt_key(edge.b));
+                let key = if ka <= kb { (ka, kb) } else { (kb, ka) };
+                if seen.insert(key) {
+                    edges.push(AuthoredEdgeRef {
+                        face: 0,
+                        edge: edges.len() as u32,
+                    });
+                }
+            }
             Recipe::Filleted {
                 base: Box::new(Recipe::Solid(part.solid.clone())),
                 edges,
