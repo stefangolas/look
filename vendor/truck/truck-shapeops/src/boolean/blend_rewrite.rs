@@ -1289,17 +1289,6 @@ fn rewrite_planar_network(
 
     let mut new_faces: Vec<FacePatchSpec> =
         Vec::with_capacity(affected_faces.len() + specs.len() + extra_corner_faces.len());
-    // A face vanishes only when its width is zero to rounding: the exact
-    // band of the model's coordinates. The input tolerance (0.1 mm) would
-    // drop real sliver faces and change the volume.
-    let tau_vanish = {
-        let scale = pool.iter().fold(0.0f64, |m, p| {
-            m.max(p[0].abs()).max(p[1].abs()).max(p[2].abs())
-        });
-        1.0e-9 * (1.0 + scale)
-    };
-    let mut collapsed_loops: Vec<Vec<usize>> = Vec::new();
-
     for &fi in &affected_faces {
         let orig = &faces[fi];
         let rebuild_loop = |lp: &[usize]| -> Vec<usize> {
@@ -1342,63 +1331,36 @@ fn rewrite_planar_network(
         // (a) signed area stays strictly positive (same outward normal, never flipped/consumed!),
         // (b) no self-intersecting edges,
         // (c) every interior hole stays strictly inside the trimmed outer loop!
-        if let FaceCarrier::Plane {
-            origin,
-            normal,
-            u_axis,
-            v_axis,
-        } = orig.carrier
-        {
-            // A planar face the blends trimmed to zero width, to rounding
-            // (a fillet as wide as its face), vanishes: its two
-            // long sides are one line, and the blends on either side meet
-            // there. It is dropped and its coincident vertices welded
-            // below, graded snapped.
-            if new_holes.is_empty() {
-                let proj: Vec<[f64; 2]> = new_outer
-                    .iter()
-                    .map(|&vi| {
-                        let rel = sub(pool[vi], origin);
-                        [dot(rel, u_axis), dot(rel, v_axis)]
-                    })
-                    .collect();
-                let area = signed_area_2d(&proj).abs();
-                let perimeter: f64 = (0..new_outer.len())
-                    .map(|k| {
-                        let (a, b) = (new_outer[k], new_outer[(k + 1) % new_outer.len()]);
-                        let d = sub(pool[b], pool[a]);
-                        dot(d, d).sqrt()
-                    })
-                    .sum();
-                let width = if perimeter > 0.0 {
-                    2.0 * area / perimeter
-                } else {
-                    0.0
-                };
-                if width <= tau_vanish {
-                    super::dlog::record("blend", "vanishing_face")
-                        .outcome("snapped")
-                        .gap(width, "exact", tau_vanish)
-                        .text(|| format!("planar face {fi} trimmed to width {width:.3e}"))
-                        .emit();
-                    super::witness::event("blend", "vanishing_face"); // @witness(blend.vanishing_face)
-                    collapsed_loops.push(new_outer);
-                    continue;
-                }
-            }
-            validate_trimmed_planar_face(
-                &pool, &new_outer, &new_holes, origin, normal, u_axis, v_axis,
-            )?;
-        }
-
-        new_faces.push(FacePatchSpec {
+        let face = FacePatchSpec {
             id: orig.id,
             group_id: orig.group_id,
             carrier: orig.carrier.clone(),
             outer: new_outer,
             holes: new_holes,
             provenance: orig.provenance,
-        });
+        };
+        // A face the blends trimmed to zero width vanishes at publication
+        // (`ResultTable::replace_faces`); only a face with width is checked.
+        if let FaceCarrier::Plane {
+            origin,
+            normal,
+            u_axis,
+            v_axis,
+        } = face.carrier
+        {
+            if !super::result_table::is_vanishing_face(&pool, &face) {
+                validate_trimmed_planar_face(
+                    &pool,
+                    &face.outer,
+                    &face.holes,
+                    origin,
+                    normal,
+                    u_axis,
+                    v_axis,
+                )?;
+            }
+        }
+        new_faces.push(face);
     }
 
     // 6. Author one exact blend face per selected straight edge.
@@ -1470,62 +1432,6 @@ fn rewrite_planar_network(
     }
 
     new_faces.extend(extra_corner_faces);
-
-    // A vanished face's coincident vertices (its two sides, one line) are
-    // one vertex each: every new face takes the welded ids.
-    if !collapsed_loops.is_empty() {
-        let mut parent: HashMap<usize, usize> = HashMap::new();
-        fn root(parent: &mut HashMap<usize, usize>, v: usize) -> usize {
-            let mut r = v;
-            while let Some(&p) = parent.get(&r) {
-                if p == r {
-                    break;
-                }
-                r = p;
-            }
-            r
-        }
-        for lp in &collapsed_loops {
-            for (i, &a) in lp.iter().enumerate() {
-                for &b in &lp[i + 1..] {
-                    let d = sub(pool[a], pool[b]);
-                    if a != b && dot(d, d).sqrt() <= 2.0 * tau_vanish {
-                        let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
-                        if ra != rb {
-                            parent.insert(ra.max(rb), ra.min(rb));
-                        }
-                    }
-                }
-            }
-        }
-        let weld = |lp: &[usize], parent: &mut HashMap<usize, usize>| -> Vec<usize> {
-            let mut out: Vec<usize> = Vec::with_capacity(lp.len());
-            for &v in lp {
-                let w = root(parent, v);
-                if out.last() != Some(&w) {
-                    out.push(w);
-                }
-            }
-            while out.len() > 1 && out.first() == out.last() {
-                out.pop();
-            }
-            out
-        };
-        let mut kept = Vec::with_capacity(new_faces.len());
-        for mut face in new_faces {
-            face.outer = weld(&face.outer, &mut parent);
-            face.holes = face
-                .holes
-                .iter()
-                .map(|h| weld(h, &mut parent))
-                .filter(|h| h.len() >= 3)
-                .collect();
-            if face.outer.len() >= 3 {
-                kept.push(face);
-            }
-        }
-        new_faces = kept;
-    }
 
     // 7. Atomic publication through `ResultTable::replace_faces`!
     table.replace_faces(pool, &affected_faces, new_faces)

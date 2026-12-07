@@ -72,13 +72,6 @@ pub(super) struct IdentityTable {
     /// named point strictly inside it, one name per point. Built after the
     /// overlay's aliases, so it carries the final seed names.
     pub(super) edge_lists: super::incidence::EdgeLists,
-    /// The certified seed classes, before any resolution-aware contraction
-    /// (`ids` holds the resolved names every consumer reads).
-    pub(super) certified_ids: BTreeMap<SeedId, u64>,
-    /// Traced arcs a contraction removed (both copies).
-    pub(super) dropped_arcs: std::collections::BTreeSet<usize>,
-    /// The committed contractions, with their bounds.
-    pub(super) contractions: Vec<super::resolution::Contraction>,
 }
 
 /// One shared stretch on one face (see `IdentityTable::shared_edges`).
@@ -194,50 +187,12 @@ impl IdentityTable {
             tangent_samples: trace.tangent_samples.clone(),
             incidence: super::incidence::Incidence::cached(leaves),
             edge_lists: super::incidence::EdgeLists::default(),
-            certified_ids: BTreeMap::new(),
-            dropped_arcs: std::collections::BTreeSet::new(),
-            contractions: Vec::new(),
         };
         for (faces, sample) in &table.tangent_samples {
             super::witness::event("incidence", "ruled_tangent_sample"); // @witness(incidence.ruled_tangent_sample)
             eprintln!("INCIDENCE tangent {faces:?} {sample:?}");
         }
         lap("incidence");
-        // Resolution-aware contraction: the certified classes stay as they
-        // are; contracted classes resolve to one name and point, and the arcs
-        // a contraction removes are dropped by every consumer.
-        let delta = super::resolution::resolution();
-        table.certified_ids = table.ids.clone();
-        let resolution = super::resolution::resolve(
-            trace,
-            &table.ids,
-            &table.models,
-            &table.vertex_ids,
-            &table.vertex_points,
-            &table.incidence,
-            delta,
-        );
-        for (seed, class) in table.ids.iter_mut() {
-            if let Some(&(resolved, point)) = resolution.class_map.get(class) {
-                *class = resolved;
-                table.models.insert(*seed, point);
-            }
-        }
-        eprintln!(
-            "RESOLUTION delta_mm={delta:e} certified_hash={:016x} contractions={} dropped_arcs={}",
-            super::resolution::certified_hash(&table.certified_ids),
-            resolution.log.len(),
-            resolution.dropped_arcs.len()
-        );
-        for c in &resolution.log {
-            eprintln!(
-                "CONTRACTION kind={} resolved={:#x} members={:x?} arcs={:?} bound={:.3e}",
-                c.kind, c.resolved, c.members, c.arcs, c.bound
-            );
-        }
-        table.dropped_arcs = resolution.dropped_arcs.clone();
-        table.contractions = resolution.log.clone();
-
         if super::plane_consume::overlay_on() {
             table.overlay = Some(super::plane_consume::Plan::build(leaves, &mut table));
         }
@@ -264,7 +219,7 @@ impl IdentityTable {
         // One decision "this seed is that vertex", read by the edge lists
         // (a seed near an edge end is dropped only when it IS that end) and
         // by the renames below.
-        let mut vertex_renames = seed_vertex_renames(
+        let vertex_renames = seed_vertex_renames(
             leaves,
             &table.ids,
             &table.models,
@@ -272,11 +227,6 @@ impl IdentityTable {
             &table.vertex_points,
             Some(&table.incidence),
         );
-        for (class, (vertex, point)) in &resolution.vertex_map {
-            if !vertex_renames.iter().any(|(c, _)| c == class) {
-                vertex_renames.push((*class, (*vertex, *point)));
-            }
-        }
         let at_vertex: BTreeMap<u64, u64> = vertex_renames
             .iter()
             .map(|(class, (vertex, _))| (*class, *vertex))
@@ -375,11 +325,10 @@ impl IdentityTable {
 /// `(leaf << 32) | vertex`; a shared class takes [`VERTEX_CLASS_BASE`] plus its
 /// ordinal in (leaf, vertex) order. The table gives one answer per vertex, so
 /// no later pass decides authored-vertex coincidence by distance.
-/// The test view: the S9a union always on (production reads
-/// [`authored_vertex_classes`], which honours `LOOK_VERTEX_CLASSES`).
+/// The class ids alone (tests).
 #[cfg(test)]
 pub(super) fn authored_vertex_identities(leaves: &[LeafSolid]) -> BTreeMap<(usize, usize), u64> {
-    authored_vertex_classes_with(leaves, true).0
+    authored_vertex_classes_with(leaves).0
 }
 
 /// The classes of [`authored_vertex_identities`] plus each class's one model
@@ -429,10 +378,8 @@ fn compute_authored_vertex_classes(
     BTreeMap<(usize, usize), [f64; 3]>,
 ) {
     // R6 validates each edge-connected shell, so point identity can be
-    // shared without conflating shells. Keep an explicit diagnostic OFF
-    // switch for comparisons with the pre-table path.
-    let union = std::env::var("LOOK_VERTEX_CLASSES").as_deref() != Ok("0");
-    let (mut ids, points) = authored_vertex_classes_with(leaves, union);
+    // shared without conflating shells.
+    let (mut ids, points) = authored_vertex_classes_with(leaves);
     if super::plane_consume::overlay_on() {
         // An imprint carries a plane group's authored vertices onto other
         // leaves' faces, where I-ID admits only this leaf's own ids and the
@@ -565,11 +512,11 @@ fn seed_vertex_renames(
         let Some(&point) = models.get(seed) else {
             continue;
         };
-        let band = SAME_POINT * (1.0 + point.iter().fold(0.0f64, |m, x| m.max(x.abs())));
+        let band = super::incidence::band_at(point);
         // A seed IS a shared vertex when its root lies at it (a root at its
         // edge's end, or a foreign vertex on its edge); evaluation shows that as
         // coincidence to rounding: exact, 1e-9 of scale. Within the band but not
-        // exact it is a second point. `LOOK_LEGACY_INCIDENCE=1`: the band.
+        // exact it is a second point.
         let exact = band * 1.0e-3;
         let home = cell_of(point);
         // the search must reach the whole band: at |x| ~ 3600 the band is
@@ -586,12 +533,8 @@ fn seed_vertex_renames(
                         .flatten()
                     {
                         let gap = point_gap(point, q);
-                        let by_reason = gap <= band
-                            && gap > exact
-                            && !super::incidence::legacy()
-                            && reason(id, vertex, q, exact);
-                        let is_vertex =
-                            super::incidence::legacy() && gap <= band || gap <= exact || by_reason;
+                        let by_reason = gap <= band && gap > exact && reason(id, vertex, q, exact);
+                        let is_vertex = gap <= exact || by_reason;
                         if gap <= 4.0 * band && gap > exact {
                             super::dlog::record("identity", "seed_vertex")
                                 .outcome(if is_vertex { "is_vertex" } else { "kept_apart" })
@@ -618,22 +561,9 @@ fn seed_vertex_renames(
     renames
 }
 
-/// Whether two authored vertices of different leaves are one vertex:
-/// exact coincidence (1e-9 of scale); vertices that share a construction
-/// (a common station plane, a mirror) coincide to rounding. The band under
-/// `LOOK_LEGACY_INCIDENCE=1`.
-fn vertex_coincide(points: &[[f64; 3]]) -> f64 {
-    if super::incidence::legacy() {
-        super::incidence::same_point(points)
-    } else {
-        super::incidence::exact_at(points)
-    }
-}
-
-/// [`authored_vertex_classes`] with the union decision explicit (tests).
+/// [`authored_vertex_classes`] without the memo and the promotions.
 pub(super) fn authored_vertex_classes_with(
     leaves: &[LeafSolid],
-    union: bool,
 ) -> (
     BTreeMap<(usize, usize), u64>,
     BTreeMap<(usize, usize), [f64; 3]>,
@@ -644,17 +574,6 @@ pub(super) fn authored_vertex_classes_with(
             vertices.push((leaf_index, vertex, *point));
         }
     }
-    if !union {
-        let ids = vertices
-            .iter()
-            .map(|(leaf, vertex, _)| ((*leaf, *vertex), *vertex as u64))
-            .collect();
-        let points = vertices
-            .iter()
-            .map(|(leaf, vertex, point)| ((*leaf, *vertex), *point))
-            .collect();
-        return (ids, points);
-    }
     let mut parent: Vec<usize> = (0..vertices.len()).collect();
     let mut members: Vec<Vec<usize>> = (0..vertices.len()).map(|i| vec![i]).collect();
     fn root(parent: &mut [usize], mut i: usize) -> usize {
@@ -664,8 +583,7 @@ pub(super) fn authored_vertex_classes_with(
         }
         i
     }
-    // The vertex classes use the band (scale-relative), as every other
-    // identity decision of the table does; LOOK_NO_W2=1: absolute 1e-6.
+    // Cells of the band: every exactly coincident pair is in adjacent cells.
     let cell = super::incidence::same_point_cell(vertices.iter().map(|v| &v.2));
     let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
     for (index, (_, _, point)) in vertices.iter().enumerate() {
@@ -700,7 +618,11 @@ pub(super) fn authored_vertex_classes_with(
                             + (point[1] - q[1]).powi(2)
                             + (point[2] - q[2]).powi(2))
                         .sqrt();
-                        if gap <= vertex_coincide(&[*point, q]) {
+                        // One vertex only on exact coincidence (1e-9 of
+                        // scale): vertices that share a construction (a
+                        // common station plane, a mirror) coincide to
+                        // rounding.
+                        if gap <= super::incidence::exact_at(&[*point, q]) {
                             let (mut left, mut right) =
                                 (root(&mut parent, index), root(&mut parent, other));
                             if left != right {
@@ -712,7 +634,10 @@ pub(super) fn authored_vertex_classes_with(
                                     members[right].iter().all(|&b| {
                                         vertices[a].0 != vertices[b].0
                                             && point_gap(vertices[a].2, vertices[b].2)
-                                                <= vertex_coincide(&[vertices[a].2, vertices[b].2])
+                                                <= super::incidence::exact_at(&[
+                                                    vertices[a].2,
+                                                    vertices[b].2,
+                                                ])
                                     })
                                 });
                                 if !compatible {
@@ -1003,7 +928,7 @@ mod tests {
                 box_leaf(i, [x, 0.0, 0.0], [1.0 + x, 1.0, 1.0])
             })
             .collect();
-        let (ids, points) = authored_vertex_classes_with(&leaves, true);
+        let (ids, points) = authored_vertex_classes_with(&leaves);
         for (leaf, solid) in leaves.iter().enumerate() {
             for (vertex, p) in solid.boundary().vertices().iter().enumerate() {
                 let q = points[&(leaf, vertex)];
@@ -1018,20 +943,14 @@ mod tests {
         let grades = authored_vertex_grades(&leaves, &ids, &points);
         // Vertices of different leaves are one vertex only when they coincide
         // exactly (1e-9 of scale). 0.75 * SAME_POINT apart is within the band
-        // but not exact: two vertices, each Certified as itself. Under
-        // `LOOK_LEGACY_INCIDENCE=1` the band merges leaves 0 and 1 instead.
-        if crate::boolean::incidence::legacy() {
-            assert_eq!(ids[&(0, 0)], ids[&(1, 0)]);
-            assert_eq!(grades[&(0, 0)], P2Grade::Snapped { eta: 0.75 * band });
-        } else {
-            assert_ne!(ids[&(0, 0)], ids[&(1, 0)]);
-            assert_eq!(grades[&(0, 0)], P2Grade::Certified);
-            assert_eq!(grades[&(1, 0)], P2Grade::Certified);
-        }
+        // but not exact: two vertices, each Certified as itself.
+        assert_ne!(ids[&(0, 0)], ids[&(1, 0)]);
+        assert_eq!(grades[&(0, 0)], P2Grade::Certified);
+        assert_eq!(grades[&(1, 0)], P2Grade::Certified);
         assert_eq!(grades[&(2, 0)], P2Grade::Certified);
         assert_eq!(
             (ids, points),
-            authored_vertex_classes_with(&leaves, true),
+            authored_vertex_classes_with(&leaves),
             "class partition and representative are deterministic"
         );
     }
@@ -1059,7 +978,7 @@ mod tests {
             box_leaf(0, [0.0; 3], [1.0; 3]),
             box_leaf(1, [1.0e-200, 0.0, 0.0], [1.0; 3]),
         ];
-        let (ids, points) = authored_vertex_classes_with(&leaves, true);
+        let (ids, points) = authored_vertex_classes_with(&leaves);
         let grades = authored_vertex_grades(&leaves, &ids, &points);
         assert_eq!(grades[&(0, 0)], P2Grade::Snapped { eta: 1.0e-200 });
         assert_eq!(grades[&(1, 0)], grades[&(0, 0)]);
@@ -1083,15 +1002,8 @@ mod tests {
         let vertex_ids = BTreeMap::from([((1usize, 7usize), 0x7600_0001_0000_00a6_u64)]);
         let vertex_points = BTreeMap::from([((1usize, 7usize), vertex)]);
         let renames = seed_vertex_renames(&[], &ids, &models, &vertex_ids, &vertex_points, None);
-        if crate::boolean::incidence::legacy() {
-            // the band rule renames a seed anywhere within the band
-            assert_eq!(renames.len(), 1);
-            assert_eq!(renames[0].0, 0x4000_0000_0000_008d);
-            assert_eq!(renames[0].1 .0, 0x7600_0001_0000_00a6);
-        } else {
-            // 3.45e-3 away is a second point, not the vertex
-            assert!(renames.is_empty());
-        }
+        // 3.45e-3 away is a second point, not the vertex
+        assert!(renames.is_empty());
         // a seed at the vertex to rounding IS the vertex
         let at = [vertex[0] + 1.0e-12, vertex[1], vertex[2]];
         let models = BTreeMap::from([(seed, at)]);

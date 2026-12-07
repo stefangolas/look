@@ -832,7 +832,7 @@ fn seeds_at_one_point_to_rounding_share_an_identity() {
         ids.get(&a.id) == ids.get(&b.id)
     };
     assert!(pair(1.0e-12), "coincident to rounding: one point");
-    assert_eq!(pair(4.0e-7), crate::boolean::incidence::legacy());
+    assert!(!pair(4.0e-7), "within the band but not exact: two points");
 }
 
 #[test]
@@ -1449,11 +1449,7 @@ fn a_planar_corner_merges_only_to_rounding() {
     let rounding = seed(1, 0, 4, 0, [1.0, 0.0, 0.5 + 1.0e-12]);
     assert!(merged(&rounding), "coincident to rounding: one point");
     let near = seed(1, 0, 4, 0, [1.0, 0.0, 0.5 + 5.0e-7]);
-    assert_eq!(
-        merged(&near),
-        crate::boolean::incidence::legacy(),
-        "within the band but not exact: two points (one under the legacy band rule)"
-    );
+    assert!(!merged(&near), "within the band but not exact: two points");
     let far = seed(1, 0, 4, 0, [1.0, 0.0, 0.5 + 1.0e-3]);
     let (ids, ..) = seed_identities_with(
         &[a.clone(), far.clone()],

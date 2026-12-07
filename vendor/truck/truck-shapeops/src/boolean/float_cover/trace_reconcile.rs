@@ -1026,9 +1026,8 @@ pub(in crate::boolean) fn seed_identities_with(
                 // if each lies on the OTHER's edge, within the identity band. Then the
                 // class is one point on both edges and the edge table lists it on both.
                 // Seeds within tau_in whose edges do not meet there are two points.
-                // `LOOK_SEED_CORNER_TAU=1`: the tau_in-only corner rule (A/B).
                 super::witness::event("considered", "seed_corner_union"); // @witness(considered.seed_corner_union)
-                if !crate::boolean::diag::on("LOOK_SEED_CORNER_TAU") {
+                {
                     let scale = 1.0
                         + a.model
                             .iter()
@@ -1296,8 +1295,7 @@ pub(in crate::boolean) fn seed_identities_with(
         // identity band. Union-find is transitive, so pairwise tests alone can
         // chain neighbours into one class far wider than the band (a fan of
         // edges into one vertex, crossed near the vertex).
-        // `LOOK_SEED_UNION_CHAIN=1`: no diameter bound.
-        if !separated && !crate::boolean::diag::on("LOOK_SEED_UNION_CHAIN") {
+        if !separated {
             let mut diameter = 0.0f64;
             let mut scale = 0.0f64;
             for &m in &class_members[root_a] {
@@ -1332,13 +1330,11 @@ pub(in crate::boolean) fn seed_identities_with(
         // crossing agree only to the solver's accuracy). Two edges that pass
         // within the band without meeting give two roots that are two points;
         // merging them would give one name two places on a thin face.
-        // `LOOK_LEGACY_INCIDENCE=1`: the band.
         let (sa, sb) = (&seeds[a_index], &seeds[b_index]);
         let edge_of = |seed: &super::float_trace::EdgeFaceSeed| {
             (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi)
         };
         if (rule == UnionRule::Corner || rule == UnionRule::Round)
-            && !super::incidence::legacy()
             && distance > super::incidence::exact_at(&[sa.model, sb.model])
             && !leaves.is_some_and(|leaves| {
                 // The edge whose crossing identifies the two roots: the other
@@ -3310,7 +3306,7 @@ pub(super) fn trace_face_arcs(
     let mut truncated = truncate_unmatched_at_seeds(&trace.arcs, &trace.seeds, Some(&seed_ids));
     collapse_stub_marches(&mut truncated);
     let trace_arcs: &[super::float_trace::TraceArc] = &truncated;
-    let anchors = super::sliver_cell::seeded_anchors_by_identity(trace_arcs, &seed_ids);
+    let anchors = super::sliver_cell::seeded_anchors_in_classes(trace_arcs, &seed_ids);
     let mut seeds_by_face: rustc_hash::FxHashMap<(usize, u32), Vec<usize>> =
         rustc_hash::FxHashMap::default();
     for (idx, seed) in trace.seeds.iter().enumerate() {
@@ -3682,12 +3678,6 @@ pub(super) fn trace_face_arcs(
     let mut fresh_exit_ids: BTreeSet<u64> = BTreeSet::new();
     for (ordinal, arc) in trace_arcs.iter().enumerate() {
         arc_tick("checks");
-        // An arc a resolution-aware contraction removed: both copies go.
-        if table.dropped_arcs.contains(&ordinal) {
-            super::witness::event("resolution", "arc_dropped_by_contraction"); // @witness(resolution.arc_dropped_by_contraction)
-            arc_fate(ordinal, arc, "dropped:contracted");
-            continue;
-        }
         if arc.left_points.len() != arc.right_points.len() {
             arc_fate(ordinal, arc, "skipped:point_count_mismatch");
             continue;
@@ -6149,8 +6139,14 @@ pub(super) fn trace_face_arcs(
     out.retain(|_, arcs| !arcs.is_empty());
     let audit = super::diag::on("LOOK_COPY_AUDIT");
     let invariants = super::diag::on("LOOK_IDENTITY_INVARIANTS");
+    // Postcondition of the identity table: no point class is wider than the
+    // construction tolerance (its members are one point).
+    let (worst, over) = table.diameter_census(trace, tau_in);
+    super::witness::event_by("check", "class_wider_than_tau", over as u64); // @witness(check.class_wider_than_tau)
+    if worst > 0.0 {
+        super::witness::margin("check.class_diameter", worst, tau_in); // @margin(check.class_diameter)
+    }
     if invariants {
-        let (worst, over) = table.diameter_census(trace, tau_in);
         let vertex_eta = table
             .vertex_grades
             .values()

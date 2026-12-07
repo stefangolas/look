@@ -26,7 +26,7 @@ type Face = (usize, u32);
 type Edge = (usize, usize, usize);
 type Point = [f64; 3];
 /// "On" (one point) in the consumer: the identity band at the points
-/// compared (W2; `LOOK_NO_W2=1`: the overlay's absolute 1e-6).
+/// compared.
 fn on(points: &[Point]) -> f64 {
     super::incidence::same_point(points)
 }

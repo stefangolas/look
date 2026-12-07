@@ -718,12 +718,6 @@ pub(super) fn table_edge_chord(
         .points(key)
         .iter()
         .filter(|q| q.t > lo && q.t < hi && gap(q.point, a) > band && gap(q.point, b) > band)
-        // LOOK_TABLE_NO_SAMPLES (debug only): named points only
-        .filter(|q| {
-            !crate::boolean::diag::on("LOOK_TABLE_NO_SAMPLES")
-                || !(((q.id >> 24) & 0x00ff_ffff) >= super::incidence::SAMPLE_ORDINAL_BASE
-                    && ((q.id >> 24) & 0x00ff_ffff) < 0x00d0_0000)
-        })
         .copied()
         .collect();
     if ta > tb {
@@ -1713,7 +1707,6 @@ pub(super) fn insert_arc_t_junctions_with(
                 && ((id >> 24) & 0x00ff_ffff) >= 0x00d0_0000
         })
     };
-    let spikes_closed = !crate::boolean::diag::on("LOOK_TJ_INTO_SPIKES");
     let has_coplanar = !coplanar.is_empty();
     let mut arc_boxes: Vec<[f64; 4]> = Vec::new();
     for arcs in out.values() {
@@ -1738,7 +1731,7 @@ pub(super) fn insert_arc_t_junctions_with(
             arc_boxes.push(bb);
         }
         for (hit_index, hit) in arcs.iter().enumerate() {
-            if hit.points.len() < 2 || (spikes_closed && is_spike_arc(hit)) {
+            if hit.points.len() < 2 || is_spike_arc(hit) {
                 continue;
             }
             let hbb = arc_boxes[hit_index];

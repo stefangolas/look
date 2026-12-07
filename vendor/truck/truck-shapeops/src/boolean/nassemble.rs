@@ -284,107 +284,9 @@ fn nary_assemble_inner(
     }
 
     let weld_started = std::time::Instant::now();
-    // Shared (cross-operand) vertices of the kept fragments by coordinate: an
-    // authored vertex of one leaf lying on a shared vertex (a leaf's own
-    // corner where the other leaf's chain passes, e.g. a cavity section
-    // vertex on the cover's end face) is that vertex. Each leaf names it its
-    // own way (its authored id, the other leaf's seed id), so it is welded
-    // by position: within 1e-6 mm of a shared vertex, the authored key maps to
-    // the shared one.
-    let mut shared_points: Vec<([f64; 3], u64)> = Vec::new();
-    let mut shared_seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
-    for (index, _) in selected.kept() {
-        let Some(geometry) = fragments
-            .get(index)
-            .and_then(|fragment| fragment.geometry())
-        else {
-            continue;
-        };
-        for (&identity, &coordinate) in geometry.ids().iter().zip(geometry.vertices().iter()) {
-            if is_shared_identity(identity) && shared_seen.insert(identity) {
-                shared_points.push((coordinate, identity));
-            }
-        }
-    }
-    // A grid over `shared_points` with cells twice the 1e-6 band: a point
-    // within the band of another lies in the same or an adjacent cell. The
-    // lookup returns the first (lowest-slot) point within the band, as the
-    // linear scan did.
-    // The weld is exact (1e-9 of scale), which exceeds 1e-6 at |x| above
-    // ~1000, so the cell grows with the largest coordinate.
-    let weld_cell = AUTHORED_CELL.max(
-        2.0 * super::incidence::exact_at(&[shared_points.iter().map(|(p, _)| *p).fold(
-            [0.0f64; 3],
-            |m, p| {
-                [
-                    m[0].max(p[0].abs()),
-                    m[1].max(p[1].abs()),
-                    m[2].max(p[2].abs()),
-                ]
-            },
-        )]),
-    );
-    let band_cell = |point: [f64; 3]| -> [i64; 3] {
-        [
-            (point[0] / weld_cell).floor() as i64,
-            (point[1] / weld_cell).floor() as i64,
-            (point[2] / weld_cell).floor() as i64,
-        ]
-    };
-    let mut shared_grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
-        std::collections::HashMap::new();
-    for (slot, (point, _)) in shared_points.iter().enumerate() {
-        shared_grid.entry(band_cell(*point)).or_default().push(slot);
-    }
-    let shared_at = |coordinate: [f64; 3]| {
-        let [cx, cy, cz] = band_cell(coordinate);
-        let mut first: Option<usize> = None;
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let Some(slots) = shared_grid.get(&[cx + dx, cy + dy, cz + dz]) else {
-                        continue;
-                    };
-                    for &slot in slots {
-                        let (point, _) = shared_points[slot];
-                        let gap = ((point[0] - coordinate[0]).powi(2)
-                            + (point[1] - coordinate[1]).powi(2)
-                            + (point[2] - coordinate[2]).powi(2))
-                        .sqrt();
-                        // R6 pairs by name; coordinates weld two shared
-                        // names only when they are exactly one point (1e-9 of
-                        // scale, Certified). Two names within the band but
-                        // not exact are the table's Snapped decision to keep
-                        // two points (the near-band policy), never re-merged
-                        // here.
-                        let weld = super::incidence::exact_at(&[point, coordinate]);
-                        if gap <= weld && first.is_none_or(|current| slot < current) {
-                            first = Some(slot);
-                        }
-                    }
-                }
-            }
-        }
-        first.map(|slot| (shared_points[slot].1, shared_points[slot].0))
-    };
     let mut indices: std::collections::HashMap<(Option<usize>, u64), usize> =
         std::collections::HashMap::new();
     let mut vertices: Vec<[f64; 3]> = Vec::new();
-    // Shared (cross-operand) vertices already interned, by coordinate: two
-    // shared identities minted for one point (a seed and a border spike at
-    // the same place) are one vertex of the result.
-    let mut shared_by_point: Vec<([f64; 3], usize)> = Vec::new();
-    // A grid over `shared_by_point` with cells twice the 1e-9 match band: a
-    // point within the band of another lies in the same or an adjacent cell.
-    let mut shared_cells: std::collections::HashMap<[i64; 3], Vec<usize>> =
-        std::collections::HashMap::new();
-    let cell_of = |point: [f64; 3]| -> [i64; 3] {
-        [
-            (point[0] / SHARED_CELL).floor() as i64,
-            (point[1] / SHARED_CELL).floor() as i64,
-            (point[2] / SHARED_CELL).floor() as i64,
-        ]
-    };
     let mut faces: Vec<(Vec<usize>, Vec<Vec<usize>>)> = Vec::new();
     let mut provenance: Vec<FaceProvenance> = Vec::new();
     let mut face_flips: Vec<bool> = Vec::new();
@@ -460,20 +362,11 @@ fn nary_assemble_inner(
                         "kept fragment {index} names an out-of-range sub-vertex"
                     )));
                 };
-                // A cross-operand arc vertex welds by its shared identity
-                // alone; every authored (or face-local) vertex keeps the
+                // Vertices pair by name: the identity table decided which
+                // references are one point. A cross-operand vertex's name is
+                // global; every authored (or face-local) vertex keeps the
                 // owning leaf in its key.
-                let (key, coordinate) = if is_shared_identity(identity) {
-                    ((None, identity), coordinate)
-                } else {
-                    match shared_at(coordinate) {
-                        Some((shared, point)) => {
-                            super::witness::event("r6", "authored_welded_to_shared"); // @witness(r6.authored_welded_to_shared)
-                            ((None, shared), point)
-                        }
-                        None => ((Some(leaf), identity), coordinate),
-                    }
-                };
+                let key = vertex_key(leaf, identity);
                 match indices.get(&key).copied() {
                     Some(global) => {
                         let Some(existing) = vertices.get(global) else {
@@ -489,54 +382,8 @@ fn nary_assemble_inner(
                         }
                     }
                     None => {
-                        // The first interned shared vertex (lowest insertion
-                        // slot) within the band, as a linear scan would find.
-                        let same_point = if key.0.is_none() {
-                            let [cx, cy, cz] = cell_of(coordinate);
-                            let mut first: Option<usize> = None;
-                            for dx in -1..=1 {
-                                for dy in -1..=1 {
-                                    for dz in -1..=1 {
-                                        let Some(slots) =
-                                            shared_cells.get(&[cx + dx, cy + dy, cz + dz])
-                                        else {
-                                            continue;
-                                        };
-                                        for &slot in slots {
-                                            let (point, _) = shared_by_point[slot];
-                                            if (point[0] - coordinate[0]).abs() <= 1.0e-9
-                                                && (point[1] - coordinate[1]).abs() <= 1.0e-9
-                                                && (point[2] - coordinate[2]).abs() <= 1.0e-9
-                                                && first.is_none_or(|current| slot < current)
-                                            {
-                                                first = Some(slot);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            first.map(|slot| shared_by_point[slot].1)
-                        } else {
-                            None
-                        };
-                        match same_point {
-                            Some(global) => {
-                                super::witness::event("r6", "shared_identities_one_point"); // @witness(r6.shared_identities_one_point)
-                                indices.insert(key, global);
-                            }
-                            None => {
-                                let global = vertices.len();
-                                indices.insert(key, global);
-                                vertices.push(coordinate);
-                                if key.0.is_none() {
-                                    shared_cells
-                                        .entry(cell_of(coordinate))
-                                        .or_default()
-                                        .push(shared_by_point.len());
-                                    shared_by_point.push((coordinate, global));
-                                }
-                            }
-                        }
+                        indices.insert(key, vertices.len());
+                        vertices.push(coordinate);
                     }
                 }
                 let Some(global) = indices.get(&key).copied() else {
@@ -558,18 +405,10 @@ fn nary_assemble_inner(
         // Record undirected global edges originating from `CellSegmentSource::Trace`
         // so the post-R5 seam quotient never eliminates a physical intersection edge.
         if leaves.is_some() {
-            let mut local_to_global: Vec<Option<usize>> = vec![None; ids.len()];
-            for (slot, (&identity, &coordinate)) in ids.iter().zip(coordinates.iter()).enumerate() {
-                let key = if is_shared_identity(identity) {
-                    (None, identity)
-                } else {
-                    match shared_at(coordinate) {
-                        Some((shared, _)) => (None, shared),
-                        None => (Some(leaf), identity),
-                    }
-                };
-                local_to_global[slot] = indices.get(&key).copied();
-            }
+            let local_to_global: Vec<Option<usize>> = ids
+                .iter()
+                .map(|&identity| indices.get(&vertex_key(leaf, identity)).copied())
+                .collect();
             let mut seg_idx = 0usize;
             let sources = geometry.edge_sources();
             for lp in geometry.loops() {
@@ -1654,6 +1493,16 @@ pub(crate) fn assembly_witness(boundary: &LeafBoundary, provenance: &[FaceProven
 }
 
 /// Exact bit equality of two authored coordinates (no tolerance interning).
+/// The assembly key of a vertex reference: a shared (cross-operand) name is
+/// global, any other name is local to its leaf.
+fn vertex_key(leaf: usize, identity: u64) -> (Option<usize>, u64) {
+    if is_shared_identity(identity) {
+        (None, identity)
+    } else {
+        (Some(leaf), identity)
+    }
+}
+
 fn same_point(left: [f64; 3], right: [f64; 3]) -> bool {
     left.iter()
         .zip(right.iter())
@@ -1661,13 +1510,6 @@ fn same_point(left: [f64; 3], right: [f64; 3]) -> bool {
 }
 
 /// The typed assembly refusal (R6, §6.3 kind 6).
-/// The grid cell of the shared-vertex weld: twice its 1e-9 band, so rounding
-/// in the cell division cannot put two points within the band two cells apart.
-const SHARED_CELL: f64 = 2.0e-9;
-
-/// The grid cell of the authored-to-shared weld: twice its 1e-6 mm band.
-const AUTHORED_CELL: f64 = 2.0e-6;
-
 /// R6 sees only the kernel's own fragments failing to assemble, never a
 /// proof that the result solid cannot exist, so the refusal is inconclusive.
 fn assembly_error(detail: impl Into<String>) -> Cause {

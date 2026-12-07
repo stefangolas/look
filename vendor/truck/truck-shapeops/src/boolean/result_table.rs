@@ -863,6 +863,8 @@ impl ResultTable {
             ));
         }
 
+        let new_faces = collapse_vanishing_faces(&new_vertices, new_faces);
+
         let scale_ref = new_vertices
             .iter()
             .flat_map(|p| p.iter())
@@ -5007,6 +5009,135 @@ fn loop_newell(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
         n[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     n
+}
+
+/// Whether a planar face without holes has zero width to rounding: twice its
+/// area over its perimeter is within the exact band of the model's
+/// coordinates. The input tolerance (0.1 mm) would drop real sliver faces and
+/// change the volume, so only the exact band decides.
+pub(crate) fn is_vanishing_face(pool: &[[f64; 3]], face: &FacePatchSpec) -> bool {
+    vanishing_width(pool, face).is_some()
+}
+
+/// The width of a vanishing face (see [`is_vanishing_face`]), `None` when the
+/// face is not planar, has holes, or is wider than the exact band.
+fn vanishing_width(pool: &[[f64; 3]], face: &FacePatchSpec) -> Option<f64> {
+    let FaceCarrier::Plane {
+        origin,
+        u_axis,
+        v_axis,
+        ..
+    } = face.carrier
+    else {
+        return None;
+    };
+    if !face.holes.is_empty() || face.outer.len() < 3 {
+        return None;
+    }
+    let point = |v: usize| pool.get(v).copied();
+    let mut doubled_area = 0.0f64;
+    let mut perimeter = 0.0f64;
+    let count = face.outer.len();
+    for k in 0..count {
+        let (a, b) = (point(face.outer[k])?, point(face.outer[(k + 1) % count])?);
+        let project = |p: [f64; 3]| {
+            let rel = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+            [
+                rel[0] * u_axis[0] + rel[1] * u_axis[1] + rel[2] * u_axis[2],
+                rel[0] * v_axis[0] + rel[1] * v_axis[1] + rel[2] * v_axis[2],
+            ]
+        };
+        let (pa, pb) = (project(a), project(b));
+        doubled_area += pa[0] * pb[1] - pb[0] * pa[1];
+        perimeter += ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+    }
+    let width = if perimeter > 0.0 {
+        doubled_area.abs() / perimeter
+    } else {
+        0.0
+    };
+    (width <= super::incidence::exact_at(pool)).then_some(width)
+}
+
+/// Every face a rewrite publishes with zero width (a fillet as wide as its
+/// face) vanishes: its two long sides are one line, and the faces on either
+/// side meet there. It is dropped and its coincident vertices are welded
+/// across the published faces, graded snapped within the exact band.
+fn collapse_vanishing_faces(pool: &[[f64; 3]], faces: Vec<FacePatchSpec>) -> Vec<FacePatchSpec> {
+    let tau = super::incidence::exact_at(pool);
+    let mut collapsed: Vec<Vec<usize>> = Vec::new();
+    let mut kept: Vec<FacePatchSpec> = Vec::with_capacity(faces.len());
+    for face in faces {
+        match vanishing_width(pool, &face) {
+            Some(width) => {
+                super::dlog::record("blend", "vanishing_face")
+                    .outcome("snapped")
+                    .gap(width, "exact", tau)
+                    .text(|| format!("planar face {:?} trimmed to width {width:.3e}", face.id))
+                    .emit();
+                super::witness::event("blend", "vanishing_face"); // @witness(blend.vanishing_face)
+                collapsed.push(face.outer);
+            }
+            None => kept.push(face),
+        }
+    }
+    if collapsed.is_empty() {
+        return kept;
+    }
+    let mut parent: HashMap<usize, usize> = HashMap::new();
+    fn root(parent: &HashMap<usize, usize>, v: usize) -> usize {
+        let mut r = v;
+        while let Some(&p) = parent.get(&r) {
+            if p == r {
+                break;
+            }
+            r = p;
+        }
+        r
+    }
+    let gap = |a: usize, b: usize| match (pool.get(a), pool.get(b)) {
+        (Some(p), Some(q)) => {
+            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+        }
+        _ => f64::INFINITY,
+    };
+    for lp in &collapsed {
+        for (i, &a) in lp.iter().enumerate() {
+            for &b in &lp[i + 1..] {
+                if a != b && gap(a, b) <= 2.0 * tau {
+                    let (ra, rb) = (root(&parent, a), root(&parent, b));
+                    if ra != rb {
+                        parent.insert(ra.max(rb), ra.min(rb));
+                    }
+                }
+            }
+        }
+    }
+    let weld = |lp: &[usize]| -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::with_capacity(lp.len());
+        for &v in lp {
+            let w = root(&parent, v);
+            if out.last() != Some(&w) {
+                out.push(w);
+            }
+        }
+        while out.len() > 1 && out.first() == out.last() {
+            out.pop();
+        }
+        out
+    };
+    kept.into_iter()
+        .filter_map(|mut face| {
+            face.outer = weld(&face.outer);
+            face.holes = face
+                .holes
+                .iter()
+                .map(|h| weld(h))
+                .filter(|h| h.len() >= 3)
+                .collect();
+            (face.outer.len() >= 3).then_some(face)
+        })
+        .collect()
 }
 
 pub(crate) fn plane_basis(normal: [f64; 3]) -> ([f64; 3], [f64; 3]) {

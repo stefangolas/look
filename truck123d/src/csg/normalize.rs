@@ -265,8 +265,15 @@ fn shift_expr(expr: &Expr, offset: usize) -> Expr {
 }
 
 /// One leaf's set-valued flat: its recipe and folded placement, a single
-/// variable.
+/// variable. An unfilleted revolution is placed in the canonical frame of its
+/// axis first; a fillet's edge selectors name the authored frame, so a
+/// filleted part keeps it.
 fn leaf_flat(part: &PartSpec, fillet: Option<&FilletNode>) -> Result<Flat, NotBuilt> {
+    let canonical = match fillet {
+        None => canonical_lathe_part(part),
+        Some(_) => None,
+    };
+    let part = canonical.as_ref().unwrap_or(part);
     let place = placement_of_part(part)?;
     let recipe = recipe_of_part(part, fillet);
     let leaf = Csg::Leaf {
@@ -278,6 +285,98 @@ fn leaf_flat(part: &PartSpec, fillet: Option<&FilletNode>) -> Result<Flat, NotBu
         leaves: vec![leaf],
         f: BoolFn::new(Expr::Var(0)),
     })
+}
+
+/// The same revolution in the canonical frame of its axis, so coaxial
+/// revolutions share one angle lattice in world angles whatever frames they
+/// were authored in. A full rotation frame is replaced by the frame whose x is
+/// chosen from the axis alone; a pure `rz` turn of a partial revolution is
+/// folded into its start angle. `None` when the part is no revolution, is
+/// already canonical, or carries a mirror or scale.
+fn canonical_lathe_part(part: &PartSpec) -> Option<PartSpec> {
+    if let Some(out) = canonical_lathe_frame(part) {
+        return Some(out);
+    }
+    if part.rz != 0.0
+        && part.rotation.is_none()
+        && part.mirror.is_none()
+        && part.scale.is_none()
+        && matches!(part.solid, SolidSpec::Lathe { arc_deg, .. } if arc_deg < 360.0)
+    {
+        let mut out = part.clone();
+        if let SolidSpec::Lathe { start_deg, .. } = &mut out.solid {
+            *start_deg += part.rz;
+        }
+        out.rz = 0.0;
+        return Some(out);
+    }
+    None
+}
+
+/// A revolution placed by a full rotation frame is the same solid placed by
+/// the canonical frame of its axis (x chosen from the axis alone) and turned
+/// about the axis by the angle between the two frames' x directions; the turn
+/// is folded into the start angle of a partial revolution. `None` when the
+/// part is no framed revolution, is already canonical, or carries a mirror or
+/// scale.
+fn canonical_lathe_frame(part: &PartSpec) -> Option<PartSpec> {
+    use crate::bd_bridge::RotationFrame;
+    if part.mirror.is_some() || part.scale.is_some() {
+        return None;
+    }
+    let frame = part.rotation.as_ref()?;
+    let SolidSpec::Lathe { arc_deg, .. } = &part.solid else {
+        return None;
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let z = frame.z_dir;
+    let seed = if z[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let xr = [
+        seed[0] - z[0] * dot(seed, z),
+        seed[1] - z[1] * dot(seed, z),
+        seed[2] - z[2] * dot(seed, z),
+    ];
+    let l = dot(xr, xr).sqrt();
+    if !(l > 0.0) {
+        return None;
+    }
+    let xc = [xr[0] / l, xr[1] / l, xr[2] / l];
+    let yc = cross(z, xc);
+    // The frame must be right-handed about z for the turn to be a rotation.
+    let handed = dot(cross(frame.x_dir, frame.y_dir), z);
+    if !(handed > 0.5) {
+        return None;
+    }
+    let theta = dot(frame.x_dir, yc)
+        .atan2(dot(frame.x_dir, xc))
+        .to_degrees();
+    if theta.abs() <= 1.0e-12 && (dot(frame.x_dir, xc) - 1.0).abs() <= 1.0e-15 {
+        return None;
+    }
+    let mut out = part.clone();
+    if let SolidSpec::Lathe { start_deg, .. } = &mut out.solid {
+        if *arc_deg < 360.0 {
+            *start_deg += theta;
+        }
+    }
+    out.rotation = Some(RotationFrame {
+        x_dir: xc,
+        y_dir: yc,
+        z_dir: z,
+    });
+    out.rz = 0.0;
+    Some(out)
 }
 
 /// A box fillet as exact CSG over existing leaves: the box minus, for each

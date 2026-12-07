@@ -75,21 +75,14 @@ impl MarchStepConfig {
 
     /// OCCT-equivalent domain-relative cap (`0.05` of smaller face diagonal and
     /// `0.05` of each surface UV span) paired with a chordal sagitta bound
-    /// (`DEFAULT_SAG_TOL = 0.01 mm`, override via `LOOK_MARCH_SAG_TOL`).
+    /// (`DEFAULT_SAG_TOL = 0.01 mm`).
     pub fn adaptive(
         left_diag: f64,
         right_diag: f64,
         left_uv_span: [f64; 2],
         right_uv_span: [f64; 2],
     ) -> Self {
-        static SAG_OVERRIDE: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
-        let sag_tol = (*SAG_OVERRIDE.get_or_init(|| {
-            std::env::var("LOOK_MARCH_SAG_TOL")
-                .ok()
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v > 0.0)
-        }))
-        .unwrap_or(DEFAULT_SAG_TOL);
+        let sag_tol = DEFAULT_SAG_TOL;
         let pair_diag = if left_diag.is_finite() && right_diag.is_finite() {
             left_diag.min(right_diag)
         } else {

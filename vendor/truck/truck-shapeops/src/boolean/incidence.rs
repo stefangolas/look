@@ -119,8 +119,6 @@ pub(super) enum Evidence {
     Construction,
     /// The certified predicate proved it within the edge's exact band.
     Certified,
-    /// Recorded by the legacy (band) rule (`LOOK_LEGACY_INCIDENCE=1`).
-    Legacy,
 }
 
 impl Evidence {
@@ -129,17 +127,8 @@ impl Evidence {
         match self {
             Evidence::Construction => "construction",
             Evidence::Certified => "certified",
-            Evidence::Legacy => "legacy",
         }
     }
-}
-
-/// `LOOK_LEGACY_INCIDENCE=1`: the incidence record's rules are off and the
-/// band decides incidence and identity (A/B only).
-pub(super) fn legacy() -> bool {
-    use std::sync::OnceLock;
-    static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::boolean::diag::on("LOOK_LEGACY_INCIDENCE"))
 }
 
 fn arr(p: Point3) -> [f64; 3] {
@@ -1313,12 +1302,7 @@ impl Incidence {
         if !region.edges.iter().any(|(k, _)| *k == key) {
             return false;
         }
-        // diagnostic: LOOK_INCIDENCE_I2_BAND scales the identity band
-        let factor = std::env::var("LOOK_INCIDENCE_I2_BAND")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(1.0);
-        let band = curve.band() * factor;
+        let band = curve.band();
         let mut ts = Vec::with_capacity(points.len());
         for uv in points {
             let p = arr(region.surface.subs(uv[0], uv[1]));
@@ -1343,11 +1327,7 @@ impl Incidence {
         let (Some(region), Some(curve)) = (self.regions.get(&face), self.edge(key)) else {
             return false;
         };
-        let factor = std::env::var("LOOK_INCIDENCE_CHORD_BAND")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(1.0e-3);
-        let band = curve.band() * factor;
+        let band = curve.band() * 1.0e-3;
         // per point: 0 on the edge, 1 off and inside the trim, 2 off and outside
         let states: Vec<u8> = points
             .iter()
@@ -3125,7 +3105,7 @@ impl EdgeLists {
                     // edge near this one is not a point of it. Off the exact
                     // curve, the certified predicate decides, as for every
                     // other point recorded on a foreign edge.
-                    let evidence = if legacy() || projection.gap <= curve.exact() {
+                    let evidence = if projection.gap <= curve.exact() {
                         Evidence::Construction
                     } else {
                         match incident_elsewhere(curve, point) {
@@ -3182,7 +3162,7 @@ impl EdgeLists {
                 if gap > band {
                     return false;
                 }
-                if legacy() || gap <= exact {
+                if gap <= exact {
                     return true;
                 }
                 match (at_vertex, vertex_ids.get(&(curve.key.leaf, vertex))) {
@@ -3483,9 +3463,8 @@ impl EdgeLists {
             // stay, two points of the edge at their own parameters (the
             // near-band policy: Snapped geometry is kept). A sample is shape,
             // not identity: within the band of a named point it is dropped.
-            // `LOOK_LEGACY_INCIDENCE=1`: any two within the band merge.
             let exact = band * 1.0e-3;
-            let merges = |gap: f64| legacy() || gap <= exact;
+            let merges = |gap: f64| gap <= exact;
             let mut merged: Vec<EdgePoint> = Vec::new();
             // Every merged point within the band, found through a grid of
             // band-sized cells when the list is large (and directly by linear
@@ -3704,8 +3683,7 @@ impl EdgeLists {
     /// evidence, unless the list already carries that name or a point that
     /// coincides with it exactly (1e-9 of scale: `band * 1e-3`). A different
     /// name within the band but not exact is a second point of the edge
-    /// (near-band policy). `LOOK_LEGACY_INCIDENCE=1`: refused within `band`.
-    /// Returns whether added.
+    /// (near-band policy). Returns whether added.
     pub(super) fn add_point(
         &mut self,
         key: EdgeKey,
@@ -3713,7 +3691,7 @@ impl EdgeLists {
         band: f64,
         evidence: Evidence,
     ) -> bool {
-        let same = if legacy() { band } else { band * 1.0e-3 };
+        let same = band * 1.0e-3;
         let list = self.lists.entry(key).or_default();
         if list
             .iter()
@@ -3730,10 +3708,7 @@ impl EdgeLists {
             .point(point.point)
             .text(|| format!("t {:.9}", point.t))
             .emit();
-        self.evidence.insert(
-            (key, point.id),
-            if legacy() { Evidence::Legacy } else { evidence },
-        );
+        self.evidence.insert((key, point.id), evidence);
         true
     }
 
@@ -4744,10 +4719,8 @@ pub(super) fn complete_foreign_runs(
                 // own edge and may be a real sliver within the band, which R4 keeps:
                 // it collapses only when the run is the edge exactly (every run point
                 // within 1e-9 of scale, or the exact edge on this copy's face), the same
-                // answer the border dropper gives. LOOK_FOREIGN_RUNS_ALL=1: every foreign
-                // copy (A/B).
-                if partner.0 == curve.key.leaf && !crate::boolean::diag::on("LOOK_FOREIGN_RUNS_ALL")
-                {
+                // answer the border dropper gives.
+                if partner.0 == curve.key.leaf {
                     let Some(arc) = out.get(&copy.face).and_then(|arcs| arcs.get(arc_index)) else {
                         continue;
                     };
@@ -4812,7 +4785,7 @@ pub(super) fn complete_foreign_runs(
                 continue;
             }
             let leaf = found.curves[chain.edges[0].0].key.leaf;
-            if partner.0 == leaf && !crate::boolean::diag::on("LOOK_FOREIGN_RUNS_ALL") {
+            if partner.0 == leaf {
                 continue;
             }
             let Some(leaf_verts) = leaves.get(leaf).map(|l| l.boundary().vertices()) else {
@@ -5044,7 +5017,6 @@ pub(super) fn table_point_rules(
     let mut corner_of: rustc_hash::FxHashMap<((usize, u32), u64), [f64; 2]> =
         rustc_hash::FxHashMap::default();
     let mut rule_a_considered = 0u64;
-    let legacy_mode = legacy();
     for (face, arcs) in out.iter() {
         let (Some(region), Some(leaf)) = (incidence.region(*face), leaves.get(face.0)) else {
             continue;
@@ -5069,7 +5041,7 @@ pub(super) fn table_point_rules(
                 // the other arc points.
                 if is_tip(*id)
                     || vertex_class.contains(id)
-                    || (!legacy_mode && super::identity_census::id_kind(*id) == 0)
+                    || super::identity_census::id_kind(*id) == 0
                 {
                     continue;
                 }
@@ -5153,9 +5125,6 @@ pub(super) fn table_point_rules(
         }
     }
     // (B) edge rule: arc ends on an own edge join its list
-    let ends_only = crate::boolean::diag::on("LOOK_RULE_B_ENDS_ONLY");
-    let rule_b_grazes = crate::boolean::diag::on("LOOK_RULE_B_GRAZES");
-    let legacy_b = legacy();
     let face_entries: Vec<(&(usize, u32), &Vec<super::float_cover::FaceArc>)> =
         out.iter().collect();
     let rule_b_per_face = super::contact::par_map(&face_entries, |&(face, arcs)| {
@@ -5181,7 +5150,6 @@ pub(super) fn table_point_rules(
                     continue;
                 }
                 let n = arc.ids.len();
-                let step = if ends_only && n > 2 { n - 1 } else { 1 };
                 prev_hints.clear();
                 let mut k = 0usize;
                 while k < n {
@@ -5189,7 +5157,7 @@ pub(super) fn table_point_rules(
                     let interior = k != 0 && k + 1 != n;
                     if is_tip(id) || vertex_class.contains(&id) {
                         prev_hints.clear();
-                        k += step;
+                        k += 1;
                         continue;
                     }
                     picks_buf.clear();
@@ -5246,30 +5214,7 @@ pub(super) fn table_point_rules(
                                     ) <= 1.0e-12
                             })
                         });
-                        let evidence = if legacy_b {
-                            if interior && !rule_b_grazes {
-                                let exact = projection.gap <= 1.0e-9 * scale_of(&[p]);
-                                let on_side = arc.points.get(k).is_some_and(|uv| {
-                                    let corners = region.corners_uv();
-                                    let n = corners.len();
-                                    (0..n).any(|i| {
-                                        super::float_cover::point_segment_gap_uv(
-                                            *uv,
-                                            corners[i],
-                                            corners[(i + 1) % n],
-                                        ) <= 1.0e-12
-                                    })
-                                });
-                                if !exact && !on_side {
-                                    super::witness::event(
-                                        "incidence",
-                                        "rule_b_interior_graze_left",
-                                    ); // @witness(incidence.rule_b_interior_graze_left)
-                                    continue;
-                                }
-                            }
-                            Evidence::Legacy
-                        } else if on_own_side {
+                        let evidence = if on_own_side {
                             Evidence::Construction
                         } else if projection.gap > band {
                             continue;
@@ -5286,7 +5231,7 @@ pub(super) fn table_point_rules(
                                 }
                             }
                         };
-                        let same = if legacy_b { band } else { curve.exact() };
+                        let same = curve.exact();
                         if projection.gap > band
                             || dist(p, curve.lo_point) <= band
                             || dist(p, curve.hi_point) <= band
@@ -5316,7 +5261,7 @@ pub(super) fn table_point_rules(
                         ));
                     }
                     std::mem::swap(&mut prev_hints, &mut curr_hints);
-                    k += step;
+                    k += 1;
                 }
             }
             (local_adds, local_considered)
@@ -5507,14 +5452,12 @@ pub(super) fn join_arc_ends_to_lists_only(
             })
             .collect();
         let edge_grid = (face_edges.len() > 16).then(|| BoxGrid::new(face_boxes.clone()));
-        let ends_only = crate::boolean::diag::on("LOOK_JOIN_ENDS_ONLY");
         let mut picks_buf: Vec<usize> = Vec::new();
         for arc in arcs {
             if arc.ids.is_empty() || arc.canonical.len() != arc.ids.len() {
                 continue;
             }
             let n = arc.ids.len();
-            let step = if ends_only && n > 2 { n - 1 } else { 1 };
             let mut k = 0usize;
             while k < n {
                 let (id, at) = (arc.ids[k], arc.canonical[k]);
@@ -5522,7 +5465,7 @@ pub(super) fn join_arc_ends_to_lists_only(
                     || super::identity_census::id_kind(id) == 2
                     || only.is_some_and(|only| !only.contains(&id))
                 {
-                    k += step;
+                    k += 1;
                     continue;
                 }
                 if k != 0 && k + 1 != n {
@@ -5556,7 +5499,7 @@ pub(super) fn join_arc_ends_to_lists_only(
                     // An interior point joins a list point only where its face's
                     // boundary meets it (exact, or uv on a side): renaming a graze
                     // would move it onto the edge (as rule B's interior case).
-                    if k != 0 && k + 1 != n && !crate::boolean::diag::on("LOOK_RULE_B_GRAZES") {
+                    if k != 0 && k + 1 != n {
                         let exact = gap <= 1.0e-9 * scale_of(&[at]);
                         let on_side = arc.points.get(k).is_some_and(|uv| {
                             let corners = region.corners_uv();
@@ -5577,8 +5520,8 @@ pub(super) fn join_arc_ends_to_lists_only(
                     // One name per point by coincidence, not proximity: an end takes a list
                     // point's name only when the two coincide exactly (1e-9 of scale). A
                     // different end within the band is a second point of the edge, listed by
-                    // rule B under its own name. `LOOK_LEGACY_INCIDENCE=1`: within the band.
-                    let same = if legacy() { band } else { curve.exact() };
+                    // rule B under its own name.
+                    let same = curve.exact();
                     for q in points.iter().filter(|q| dist(q.point, at) <= same) {
                         match map.get(&id) {
                             None => {
@@ -5591,7 +5534,7 @@ pub(super) fn join_arc_ends_to_lists_only(
                         }
                     }
                 }
-                k += step;
+                k += 1;
             }
         }
     }
@@ -5852,15 +5795,7 @@ pub(super) fn split_own_faces(
 /// against the edge's exact band (1e-9 of scale), never by the identity
 /// band: `Some(Certified)` on, `None` off or undecided (an undecided
 /// candidate is counted by the caller, I-6).
-/// `LOOK_LEGACY_INCIDENCE=1`: within the band.
 fn incident_elsewhere(curve: &EdgeCurve, point: [f64; 3]) -> Result<Evidence, bool> {
-    if legacy() {
-        return if curve.project(point).gap <= curve.band() {
-            Ok(Evidence::Legacy)
-        } else {
-            Err(false)
-        };
-    }
     match curve.certified_on(point, curve.exact()) {
         super::enclosure::Decision::On { .. } => Ok(Evidence::Certified),
         super::enclosure::Decision::Off { .. } => Err(false),
@@ -6095,7 +6030,7 @@ fn edge_lies_on_partner(
     partner: (usize, u32),
     run: &[[f64; 3]],
 ) -> bool {
-    if legacy() || run.len() < 2 {
+    if run.len() < 2 {
         return false;
     }
     let Some(region) = incidence.region(partner) else {
@@ -6596,11 +6531,7 @@ mod tests {
         let kept = lists.add_point(key, point(2, q), curve.band(), Evidence::Construction);
         // a third name at the first point exactly: the same point, refused
         let merged = !lists.add_point(key, point(3, p), curve.band(), Evidence::Construction);
-        if legacy() {
-            assert!(!kept);
-        } else {
-            assert!(kept, "a Snapped neighbour is a second point of the edge");
-        }
+        assert!(kept, "a Snapped neighbour is a second point of the edge");
         assert!(merged, "an exactly coincident point is not added twice");
     }
 

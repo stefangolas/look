@@ -140,7 +140,6 @@ mod realization;
 /// C2 (Primitive 2): unified geometric contact oracle (common graph chart,
 /// Morse A_1 touch/saddle handoff, and regular stationary ridge g_w = 0).
 pub mod relative_contact;
-mod resolution;
 /// Step 3 P0c: Persistent result-level identity table, revision stamps, exact
 /// face/edge carriers, selection views, and transactional boundary replacement.
 pub mod result_table;

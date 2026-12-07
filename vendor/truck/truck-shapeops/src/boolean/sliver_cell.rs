@@ -31,65 +31,62 @@ const RETRACE_TAIL_DEVIATION: f64 = 1.0e-2; // H-3: measured 1.83e-3 uv, one sho
 /// gap on arc 53: 1.38e-3 uv.
 const RETRACE_TAIL_SPAN: f64 = 1.0e-2; // H-3: measured 1.38e-3 uv, one short march step
 
-/// The `(left, right, seed)` anchors of the arcs that reached a seed at an end.
-pub type Anchors = BTreeMap<(FaceKey, FaceKey, SeedId), Vec<usize>>;
-
-/// Collects every seed an arc already reached, in either direction, with the
-/// arc indices that name it.
-pub fn seeded_anchors(arcs: &[TraceArc]) -> Anchors {
-    let mut anchors = Anchors::new();
-    for (index, arc) in arcs.iter().enumerate() {
-        if arc.unmatched {
-            continue;
-        }
-        if let Some(start) = arc.start {
-            // @allow(R2-if-let-drop): a missing start means the arc reached no start seed and contributes no anchor; the arc keeps its typed stop
-            let slot = anchors.entry((arc.pair.0, arc.pair.1, start)).or_default();
-            crate::boolean::witness::event_if("cover", "anchor_reused", !slot.is_empty()); // @witness(cover.anchor_reused)
-            slot.push(index);
-        }
-        if let Some(end) = arc.end {
-            // @allow(R2-if-let-drop): a missing end means the exit matched no seed; the unmatched exit is a typed residual elsewhere
-            let slot = anchors.entry((arc.pair.0, arc.pair.1, end)).or_default();
-            crate::boolean::witness::event_if("cover", "anchor_reused", !slot.is_empty()); // @witness(cover.anchor_reused)
-            slot.push(index);
-        }
-    }
-    anchors
+/// The arcs that reached each point class at an end, per face pair. A seed is
+/// looked up through its class, so a curve traced to one member of a seed
+/// class and retraced to another is one curve at one model point. Lookups
+/// that compare the seed itself (the far end of an unmatched return trace)
+/// test exact equality on the anchored arc.
+#[derive(Debug, Default)]
+pub struct Anchors {
+    arcs: BTreeMap<(FaceKey, FaceKey, SeedId), Vec<usize>>,
+    /// Each seed's class representative (its lowest member); a seed absent
+    /// here is its own class.
+    class: BTreeMap<SeedId, SeedId>,
 }
 
-/// [`seeded_anchors`], with every arc also filed under each seed that shares
-/// the identity of the seed it reached: a curve traced to one member of a
-/// seed class and retraced to another is still one curve at one model point.
-/// Lookups that compare the seed itself (the far end of an unmatched return
-/// trace) keep testing exact equality on the anchored arc.
-pub fn seeded_anchors_by_identity(arcs: &[TraceArc], ids: &BTreeMap<SeedId, u64>) -> Anchors {
-    let mut anchors = seeded_anchors(arcs);
-    let mut by_identity: BTreeMap<u64, Vec<SeedId>> = BTreeMap::new();
+impl Anchors {
+    fn class_of(&self, seed: SeedId) -> SeedId {
+        self.class.get(&seed).copied().unwrap_or(seed)
+    }
+
+    /// The arcs anchored at `seed`'s class on the face pair, in arc order.
+    pub fn get(&self, key: &(FaceKey, FaceKey, SeedId)) -> Option<&Vec<usize>> {
+        self.arcs.get(&(key.0, key.1, self.class_of(key.2)))
+    }
+
+    /// Whether any arc is anchored at `seed`'s class on the face pair.
+    pub fn contains_key(&self, key: &(FaceKey, FaceKey, SeedId)) -> bool {
+        self.get(key).is_some()
+    }
+}
+
+/// Every seed an arc reached, in either direction, each its own class.
+pub fn seeded_anchors(arcs: &[TraceArc]) -> Anchors {
+    seeded_anchors_in_classes(arcs, &BTreeMap::new())
+}
+
+/// Every seed class an arc reached, in either direction, with the arc indices
+/// that name it; `ids` is the identity table's class of each seed.
+pub fn seeded_anchors_in_classes(arcs: &[TraceArc], ids: &BTreeMap<SeedId, u64>) -> Anchors {
+    let mut anchors = Anchors::default();
+    let mut first: BTreeMap<u64, SeedId> = BTreeMap::new();
     for (seed, id) in ids {
-        by_identity.entry(*id).or_default().push(*seed);
+        let rep = *first.entry(*id).or_insert(*seed);
+        anchors.class.insert(*seed, rep);
     }
     for (index, arc) in arcs.iter().enumerate() {
         if arc.unmatched {
             continue;
         }
         for reached in [arc.start, arc.end].into_iter().flatten() {
-            let Some(siblings) = ids.get(&reached).and_then(|id| by_identity.get(id)) else {
-                // @allow(R2-if-let-drop): a seed with no identity has no siblings; the exact anchor above already files the arc
+            // @allow(R2-if-let-drop): an end that reached no seed contributes no anchor; the arc keeps its typed stop
+            let key = (arc.pair.0, arc.pair.1, anchors.class_of(reached));
+            let slot = anchors.arcs.entry(key).or_default();
+            if slot.contains(&index) {
                 continue;
-            };
-            for sibling in siblings {
-                if *sibling == reached {
-                    continue;
-                }
-                let slot = anchors
-                    .entry((arc.pair.0, arc.pair.1, *sibling))
-                    .or_default();
-                if !slot.contains(&index) {
-                    crate::boolean::witness::event("cover", "anchor_by_identity"); // @witness(cover.anchor_by_identity)
-                    slot.push(index);
-                }
             }
+            crate::boolean::witness::event_if("cover", "anchor_reused", !slot.is_empty()); // @witness(cover.anchor_reused)
+            slot.push(index);
         }
     }
     anchors

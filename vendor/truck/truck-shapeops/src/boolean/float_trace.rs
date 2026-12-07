@@ -1615,13 +1615,8 @@ impl FaceData {
     fn inside(&self) -> impl Fn([f64; 2]) -> bool + '_ {
         // The closed trim (default): a point on a trim side belongs to the
         // face; the strict parity test decided it by its last bit.
-        // LOOK_STRICT_TRIM=1 restores the strict test. It was opt-in until
-        // place_on_incident_sides put boundary seeds exactly on the sides
-        // they lie on (gridcaps3 fan refused without it).
-        let strict = crate::boolean::diag::on("LOOK_STRICT_TRIM");
         let domain = self.domain;
         move |uv| match self.trim.as_ref() {
-            Some(trim) if strict => trim.contains_strict(uv),
             Some(trim) => trim.contains_closed(uv),
             None => domain.contains(uv),
         }

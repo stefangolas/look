@@ -289,12 +289,7 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
     // the membership test meets the other leaf's edge and reads the cell as
     // coincident with it. Candidates must lie off every loop edge by more
     // than the exact band.
-    let band = {
-        let scale = geometry.vertices().iter().fold(0.0f64, |m, p| {
-            m.max(p[0].abs()).max(p[1].abs()).max(p[2].abs())
-        });
-        1.0e-9 * (1.0 + scale)
-    };
+    let band = super::incidence::exact_at(geometry.vertices());
     let point_in_fragment = |p: Point, vertices: &[[f64; 3]], loops: &[Vec<usize>]| -> bool {
         if !point_in_fragment(p, vertices, loops) {
             return false;
