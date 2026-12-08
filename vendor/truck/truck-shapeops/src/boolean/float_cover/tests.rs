@@ -2741,3 +2741,66 @@ fn an_arc_end_past_the_weld_gap_from_a_vertex_splits_a_long_segment() {
         .expect("the hit arc");
     assert_eq!(hit.ids, vec![1, 4, 2, 3], "{:?}", hit.ids);
 }
+
+#[test]
+fn same_pair_interior_crossing_welds_to_one_shared_identity() {
+    // Two arcs of the SAME face pair (0:1, 1:3) crossing in the interior of
+    // both faces (e.g. a rotated-seam Steinmetz figure-8 crossing) must get
+    // one shared TRIPLE_POINT_BASE identity inserted on both arcs and both
+    // faces so R6 does not see independent local vertices.
+    let make = |origin: usize,
+                partner: (usize, u32),
+                pts: Vec<[f64; 2]>,
+                canon: Vec<[f64; 3]>,
+                ids: Vec<u64>| {
+        FaceArc {
+            points: pts,
+            canonical: canon,
+            ids,
+            partner: Some(partner.0),
+            origin: Some((origin, partner)),
+            also: Vec::new(),
+        }
+    };
+    let f0 = (0usize, 1u32);
+    let f1 = (1usize, 3u32);
+    let c_a = vec![[-5.0, -1.0, -1.0], [-5.0, 1.0, 1.0]];
+    let c_b = vec![[-5.0, -1.0, 1.0], [-5.0, 1.0, -1.0]];
+    let mut out = BTreeMap::new();
+    out.insert(
+        f0,
+        vec![
+            make(
+                0,
+                f1,
+                vec![[0.2, 0.2], [0.8, 0.8]],
+                c_a.clone(),
+                vec![10, 11],
+            ),
+            make(
+                1,
+                f1,
+                vec![[0.2, 0.8], [0.8, 0.2]],
+                c_b.clone(),
+                vec![20, 21],
+            ),
+        ],
+    );
+    out.insert(
+        f1,
+        vec![
+            make(0, f0, vec![[0.2, 0.2], [0.8, 0.8]], c_a, vec![10, 11]),
+            make(1, f0, vec![[0.2, 0.8], [0.8, 0.2]], c_b, vec![20, 21]),
+        ],
+    );
+    weld_triple_points(&mut out);
+    let m0: Vec<u64> = out[&f0].iter().map(|a| a.ids[1]).collect();
+    let m1: Vec<u64> = out[&f1].iter().map(|a| a.ids[1]).collect();
+    assert_eq!(out[&f0][0].ids.len(), 3);
+    assert_eq!(out[&f0][1].ids.len(), 3);
+    assert_eq!(out[&f1][0].ids.len(), 3);
+    assert_eq!(out[&f1][1].ids.len(), 3);
+    assert_eq!(m0[0], m0[1]);
+    assert_eq!(m0, m1);
+    assert!(m0[0] >= TRIPLE_POINT_BASE);
+}

@@ -4593,6 +4593,12 @@ fn trace_operands_inner(
     let mut closed_model_points: Vec<Vec<Point3>> = Vec::new();
     let mut deferred_starts: Vec<((FaceKey, FaceKey), [f64; 3])> = Vec::new();
     let mut deferred_singular: Vec<((FaceKey, FaceKey), SeedId, TraceResidual)> = Vec::new();
+    let mut deferred_interior_singular: Vec<(
+        (FaceKey, FaceKey),
+        [f64; 2],
+        [f64; 2],
+        TraceResidual,
+    )> = Vec::new();
     crate::boolean::witness::stage_time(
         "R3.trace.group_and_interior",
         interior_started,
@@ -5238,12 +5244,16 @@ fn trace_operands_inner(
                     || (uv[1] - dom.v[0]).abs() <= EPS
                     || (uv[1] - dom.v[1]).abs() <= EPS
             };
-            if singular
-                && !success
-                && marched.points.len() <= 1
-                && on_border(start.uv_left, left_data)
-                && on_border(start.uv_right, right_data)
-            {
+            let border_point_touch = if marched.points.len() <= 1 {
+                on_border(start.uv_left, left_data) && on_border(start.uv_right, right_data)
+            } else if marched.points.len() == 2 {
+                let l_all = left_points.iter().all(|&uv| on_border(uv, left_data));
+                let r_all = right_points.iter().all(|&uv| on_border(uv, right_data));
+                l_all && r_all && marched.length <= super::incidence::same_point(&[start.model])
+            } else {
+                false
+            };
+            if singular && !success && border_point_touch {
                 crate::boolean::witness::event("trace", "tangent_boundary_touch_dropped"); // @witness(trace.tangent_boundary_touch_dropped)
                 continue;
             }
@@ -5254,26 +5264,23 @@ fn trace_operands_inner(
             // along that edge), the curve network carries the contact and
             // the faces are not condemned (gridshell sliver5_edge_only; F1
             // power_unit m012 knot 10). Identity, not distance.
-            if singular && !success && marched.points.len() <= 1 {
+            if singular && !success && marched.points.len() <= 2 {
+                let make_residual = || TraceResidual {
+                    kind: TraceResidualKind::Singular,
+                    distance: Some(marched.eta),
+                    detail: format!(
+                        "{}:{} x {}:{} trace stopped {} after {} points, eta {:.6e}",
+                        pair.0 .0,
+                        pair.0 .1,
+                        pair.1 .0,
+                        pair.1 .1,
+                        typed_stop,
+                        marched.points.len(),
+                        marched.eta
+                    ),
+                };
                 if let Some(seed) = start.seed {
-                    deferred_singular.push((
-                        pair,
-                        seed,
-                        TraceResidual {
-                            kind: TraceResidualKind::Singular,
-                            distance: Some(marched.eta),
-                            detail: format!(
-                                "{}:{} x {}:{} trace stopped {} after {} points, eta {:.6e}",
-                                pair.0 .0,
-                                pair.0 .1,
-                                pair.1 .0,
-                                pair.1 .1,
-                                typed_stop,
-                                marched.points.len(),
-                                marched.eta
-                            ),
-                        },
-                    ));
+                    deferred_singular.push((pair, seed, make_residual()));
                     continue;
                 } else if face_on_one_side_near(left_data, start.uv_left, right_data)
                     || face_on_one_side_near(right_data, start.uv_right, left_data)
@@ -5282,6 +5289,19 @@ fn trace_operands_inner(
                     // concentric sphere inscribed in a tilted equal-radius
                     // cylinder) has no transversal branch to march.
                     crate::boolean::witness::event("trace", "singular_point_touch_dropped"); // @witness(trace.singular_point_touch_dropped)
+                    continue;
+                } else {
+                    // Defer interior singular starts too: at a transverse
+                    // figure-8 / Steinmetz tangency away from seams, an
+                    // interior seed can land dead-center on the singular
+                    // crossing while boundary-seeded arcs of the same pair
+                    // already trace all branches through it.
+                    deferred_interior_singular.push((
+                        pair,
+                        start.uv_left,
+                        start.uv_right,
+                        make_residual(),
+                    ));
                     continue;
                 }
             }
@@ -5689,6 +5709,49 @@ fn trace_operands_inner(
                     residual.detail
                 );
             }
+            outcome
+                .per_face_residuals
+                .entry(pair.0)
+                .or_default()
+                .push(residual.clone());
+            outcome
+                .per_face_residuals
+                .entry(pair.1)
+                .or_default()
+                .push(residual);
+            outcome.bad_faces.insert(pair.0);
+            outcome.bad_faces.insert(pair.1);
+        }
+    }
+    let pt_to_poly_uv = |p: [f64; 2], poly: &[[f64; 2]]| -> f64 {
+        let mut best = f64::INFINITY;
+        for seg in poly.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0.0 {
+                (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let d = (p[0] - (a[0] + t * dx)).hypot(p[1] - (a[1] + t * dy));
+            if d < best {
+                best = d;
+            }
+        }
+        best
+    };
+    for (pair, uv_l, uv_r, residual) in deferred_interior_singular {
+        let covered = outcome.arcs.iter().any(|arc| {
+            arc.pair == pair
+                && pt_to_poly_uv(uv_l, &arc.left_points) <= 5.0e-3
+                && pt_to_poly_uv(uv_r, &arc.right_points) <= 5.0e-3
+        });
+        if covered {
+            crate::boolean::witness::event("trace", "singular_interior_covered");
+        } else {
+            crate::boolean::witness::event("trace", "singular_start_condemns");
             outcome
                 .per_face_residuals
                 .entry(pair.0)

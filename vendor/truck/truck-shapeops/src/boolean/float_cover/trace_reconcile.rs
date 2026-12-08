@@ -3328,32 +3328,21 @@ pub(super) fn trace_face_arcs(
         ),
         Vec<usize>,
     > = BTreeMap::new();
-    // Index seeded non-closed arcs by (pair, endpoint_id) so a sub-arc retrace
-    // sharing one endpoint with a longer arc on the same face pair (e.g. a seed
-    // at an intermediate boundary vertex of a multi-span loft face) is caught.
-    let mut seeded_by_pair_end: rustc_hash::FxHashMap<
-        (
-            (super::float_trace::FaceKey, super::float_trace::FaceKey),
-            u64,
-        ),
+    // Index seeded non-closed arcs by face pair so a sub-arc or mutual-cover
+    // retrace on the same face pair (sharing one endpoint or zero endpoints,
+    // e.g. two nearly-coincident seeds at each end of a shifted coaxial cut)
+    // is caught and deduplicated to a single copy.
+    let mut seeded_by_pair: rustc_hash::FxHashMap<
+        (super::float_trace::FaceKey, super::float_trace::FaceKey),
         Vec<usize>,
     > = rustc_hash::FxHashMap::default();
     for (idx, ta) in trace_arcs.iter().enumerate() {
-        if ta.closed || ta.unmatched {
+        if ta.closed || ta.unmatched || ta.left_points.len() != ta.right_points.len() {
             continue;
         }
         if let (Some(s), Some(e)) = (ta.start, ta.end) {
-            if let (Some(&a), Some(&b)) = (seed_ids.get(&s), seed_ids.get(&e)) {
-                seeded_by_pair_end
-                    .entry((ta.pair, a))
-                    .or_default()
-                    .push(idx);
-                if b != a {
-                    seeded_by_pair_end
-                        .entry((ta.pair, b))
-                        .or_default()
-                        .push(idx);
-                }
+            if seed_ids.contains_key(&s) && seed_ids.contains_key(&e) {
+                seeded_by_pair.entry(ta.pair).or_default().push(idx);
             }
         }
     }
@@ -3911,57 +3900,90 @@ pub(super) fn trace_face_arcs(
                 arc_fate(ordinal, arc, "dropped:coincident_seed_retrace");
                 continue;
             }
-            // Sub-arc retrace: when a multi-span face has intermediate vertices
-            // along an intersection curve, the tracer can march both the full
-            // arc A->C and a shorter half B->C sharing one endpoint C on the
-            // same face pair. Drop the strictly covered sub-arc when both
-            // charts agree within INTERIOR_RETRACE_RATIO and the covering arc
-            // is not covered in return.
+            // Sub-arc & mutual-cover retrace on the same face pair:
+            // - Strict containment (`arc` covered by `other`, `other` not covered
+            //   by `arc`): requires sharing at least one endpoint ID (multi-span
+            //   intermediate vertex sub-arc).
+            // - Mutual coverage (both charts agree in both directions within
+            //   INTERIOR_RETRACE_RATIO): the two arcs trace the exact same curve
+            //   from distinct seed IDs (sharing 0 or 1 endpoints). Keeping both
+            //   double-counts the cut and flips R4 parity twice; break the tie
+            //   deterministically by preferring smaller endpoint UV overshoot
+            //   outside the face domains, then lower ordinal.
             if key.1 != key.2 {
-                let sub_retrace = [key.1, key.2].into_iter().find_map(|shared_id| {
-                    seeded_by_pair_end
-                        .get(&(key.0, shared_id))?
-                        .iter()
-                        .find_map(|&other_idx| {
-                            if other_idx == ordinal {
+                let sub_retrace = seeded_by_pair.get(&key.0).and_then(|list| {
+                    list.iter().find_map(|&other_idx| {
+                        if other_idx == ordinal {
+                            return None;
+                        }
+                        let other = trace_arcs.get(other_idx)?;
+                        let (oa, ob) = (seed_ids.get(&other.start?)?, seed_ids.get(&other.end?)?);
+                        let (olo, ohi) = ((*oa).min(*ob), (*oa).max(*ob));
+                        if (olo, ohi) == (key.1, key.2) {
+                            return None;
+                        }
+                        let shares_end =
+                            olo == key.1 || olo == key.2 || ohi == key.1 || ohi == key.2;
+                        let lr = chord_ratio_up_to(
+                            &arc.left_points,
+                            &other.left_points,
+                            INTERIOR_RETRACE_RATIO,
+                        )?
+                        .ok()?;
+                        let rr = chord_ratio_up_to(
+                            &arc.right_points,
+                            &other.right_points,
+                            INTERIOR_RETRACE_RATIO,
+                        )?
+                        .ok()?;
+                        let rev_l = chord_ratio_up_to(
+                            &other.left_points,
+                            &arc.left_points,
+                            INTERIOR_RETRACE_RATIO,
+                        );
+                        let rev_r = chord_ratio_up_to(
+                            &other.right_points,
+                            &arc.right_points,
+                            INTERIOR_RETRACE_RATIO,
+                        );
+                        let mutual = matches!(rev_l, Some(Ok(_))) && matches!(rev_r, Some(Ok(_)));
+                        if !mutual {
+                            if !shares_end {
                                 return None;
                             }
-                            let other = trace_arcs.get(other_idx)?;
-                            let (oa, ob) =
-                                (seed_ids.get(&other.start?)?, seed_ids.get(&other.end?)?);
-                            let (olo, ohi) = ((*oa).min(*ob), (*oa).max(*ob));
-                            if (olo, ohi) == (key.1, key.2) {
-                                return None;
-                            }
-                            let lr = chord_ratio_up_to(
-                                &arc.left_points,
-                                &other.left_points,
-                                INTERIOR_RETRACE_RATIO,
-                            )?
-                            .ok()?;
-                            let rr = chord_ratio_up_to(
-                                &arc.right_points,
-                                &other.right_points,
-                                INTERIOR_RETRACE_RATIO,
-                            )?
-                            .ok()?;
-                            // Require strict containment: `other` must NOT be
-                            // covered by `arc` on both charts.
-                            let rev_l = chord_ratio_up_to(
-                                &other.left_points,
-                                &arc.left_points,
-                                INTERIOR_RETRACE_RATIO,
-                            );
-                            let rev_r = chord_ratio_up_to(
-                                &other.right_points,
-                                &arc.right_points,
-                                INTERIOR_RETRACE_RATIO,
-                            );
-                            if matches!(rev_l, Some(Ok(_))) && matches!(rev_r, Some(Ok(_))) {
-                                return None;
-                            }
-                            Some(lr.max(rr))
-                        })
+                            return Some(lr.max(rr));
+                        }
+                        let uv_overshoot = |a: &super::float_trace::TraceArc| -> f64 {
+                            let dom_l = surfaces
+                                .get(&a.pair.0)
+                                .map(|s| s.domain())
+                                .unwrap_or(UvDomain::UNIT);
+                            let dom_r = surfaces
+                                .get(&a.pair.1)
+                                .map(|s| s.domain())
+                                .unwrap_or(UvDomain::UNIT);
+                            let exc = |pts: &[[f64; 2]], dom: UvDomain| -> f64 {
+                                let mut m = 0.0f64;
+                                for p in [pts.first(), pts.last()].into_iter().flatten() {
+                                    m = m
+                                        .max(dom.u[0] - p[0])
+                                        .max(p[0] - dom.u[1])
+                                        .max(dom.v[0] - p[1])
+                                        .max(p[1] - dom.v[1]);
+                                }
+                                m
+                            };
+                            exc(&a.left_points, dom_l).max(exc(&a.right_points, dom_r))
+                        };
+                        let my_over = uv_overshoot(arc);
+                        let other_over = uv_overshoot(other);
+                        let other_wins = if (my_over - other_over).abs() > 1.0e-12 {
+                            other_over < my_over
+                        } else {
+                            other_idx < ordinal
+                        };
+                        other_wins.then(|| lr.max(rr))
+                    })
                 });
                 if let Some(ratio) = sub_retrace {
                     super::witness::event_by("cover", "coincident_seed_retrace_dropped", 1); // @witness(cover.coincident_seed_retrace_dropped)

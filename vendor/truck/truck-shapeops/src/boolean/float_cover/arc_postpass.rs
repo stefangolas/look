@@ -3462,6 +3462,12 @@ pub(super) fn weld_triple_points_with(
         );
     }
     if crossings.is_empty() {
+        let mut next_id = 0u64;
+        let mut obligations: Vec<super::subdivision::Obligation> = Vec::new();
+        collect_same_pair_crossings(out, solve, &mut next_id, &mut obligations);
+        if !obligations.is_empty() {
+            super::subdivision::close(out, &mut obligations);
+        }
         return;
     }
 
@@ -3799,7 +3805,300 @@ pub(super) fn weld_triple_points_with(
         }
     }
 
+    collect_same_pair_crossings(out, solve, &mut next_id, &mut obligations);
     super::subdivision::close(out, &mut obligations);
+}
+
+/// Proper interior crossings between two distinct traced arcs of the SAME face
+/// pair (e.g. a Steinmetz figure-8 tangency or skew internal pinch when the
+/// singular point lies away from face seams). Without welding them here, each
+/// face's DCEL assigns its own `local` vertex identity and R6 refuses with
+/// unpaired edges at the crossing.
+fn collect_same_pair_crossings(
+    out: &BTreeMap<FaceKey2, Vec<FaceArc>>,
+    surfaces: Option<&BTreeMap<FaceKey2, SharedSurface>>,
+    next_id: &mut u64,
+    obligations: &mut Vec<super::subdivision::Obligation>,
+) {
+    #[derive(Clone)]
+    struct PairHit {
+        sa: usize,
+        ta: f64,
+        sb: usize,
+        tb: f64,
+        uv: [f64; 2],
+        model: [f64; 3],
+    }
+
+    let find_hits_on_face =
+        |a: &FaceArc, b: &FaceArc, box_a: [f64; 4], box_b: [f64; 4]| -> Vec<PairHit> {
+            let mut hits = Vec::new();
+            if !uv_boxes_meet(box_a, box_b) {
+                return hits;
+            }
+            let inside = |x: f64| x > CROSSING_END_MARGIN && x < 1.0 - CROSSING_END_MARGIN;
+            for (sa, (pa, ca)) in a.points.windows(2).zip(a.canonical.windows(2)).enumerate() {
+                let (Some(&p0), Some(&p1), Some(&c0), Some(&c1)) =
+                    (pa.first(), pa.get(1), ca.first(), ca.get(1))
+                else {
+                    continue;
+                };
+                let (px0, px1) = (p0[0].min(p1[0]), p0[0].max(p1[0]));
+                let (py0, py1) = (p0[1].min(p1[1]), p0[1].max(p1[1]));
+                if px0 > box_b[2] || box_b[0] > px1 || py0 > box_b[3] || box_b[1] > py1 {
+                    continue;
+                }
+                for (sb, pb) in b.points.windows(2).enumerate() {
+                    let (Some(&q0), Some(&q1)) = (pb.first(), pb.get(1)) else {
+                        continue;
+                    };
+                    if px0 > q0[0].max(q1[0])
+                        || q0[0].min(q1[0]) > px1
+                        || py0 > q0[1].max(q1[1])
+                        || q0[1].min(q1[1]) > py1
+                    {
+                        continue;
+                    }
+                    let Some((ta, tb)) = segment_crossing(p0, p1, q0, q1) else {
+                        continue;
+                    };
+                    if !inside(ta) || !inside(tb) {
+                        continue;
+                    }
+                    hits.push(PairHit {
+                        sa,
+                        ta,
+                        sb,
+                        tb,
+                        uv: [p0[0] + ta * (p1[0] - p0[0]), p0[1] + ta * (p1[1] - p0[1])],
+                        model: [
+                            c0[0] + ta * (c1[0] - c0[0]),
+                            c0[1] + ta * (c1[1] - c0[1]),
+                            c0[2] + ta * (c1[2] - c0[2]),
+                        ],
+                    });
+                }
+            }
+            hits
+        };
+
+    let arc_reversed = |a0: &FaceArc, a1: &FaceArc| -> bool {
+        a0.ids.len() == a1.ids.len()
+            && a0.ids.len() >= 2
+            && a0.ids.first() == a1.ids.last()
+            && a0.ids.last() == a1.ids.first()
+            && a0.ids.first() != a0.ids.last()
+    };
+
+    let tau_in = Policy::default_construction().tau_in;
+    // Group traced arcs by unordered face pair (f0 < f1).
+    let mut pairs: BTreeSet<(FaceKey2, FaceKey2)> = BTreeSet::new();
+    for (&face, arcs) in out {
+        for arc in arcs {
+            if let Some((_, other)) = arc.origin {
+                if face < other {
+                    pairs.insert((face, other));
+                }
+            }
+        }
+    }
+
+    for (f0, f1) in pairs {
+        let (Some(arcs0), Some(arcs1)) = (out.get(&f0), out.get(&f1)) else {
+            continue;
+        };
+        let list0: Vec<(usize, &FaceArc, [f64; 4])> = arcs0
+            .iter()
+            .filter_map(|arc| {
+                let (ord, partner) = arc.origin?;
+                if partner != f1 || arc.points.len() < 2 || arc.canonical.len() != arc.points.len()
+                {
+                    return None;
+                }
+                Some((ord, arc, uv_box(&arc.points)))
+            })
+            .collect();
+        if list0.len() < 2 {
+            continue;
+        }
+        let map1: BTreeMap<usize, (&FaceArc, [f64; 4])> = arcs1
+            .iter()
+            .filter_map(|arc| {
+                let (ord, partner) = arc.origin?;
+                if partner != f0 || arc.points.len() < 2 || arc.canonical.len() != arc.points.len()
+                {
+                    return None;
+                }
+                Some((ord, (arc, uv_box(&arc.points))))
+            })
+            .collect();
+
+        for (i, &(oi, ai0, bi0)) in list0.iter().enumerate() {
+            let Some(&(ai1, bi1)) = map1.get(&oi) else {
+                continue;
+            };
+            let rev_i = arc_reversed(ai0, ai1);
+            for &(oj, aj0, bj0) in list0.iter().skip(i + 1) {
+                if oi == oj {
+                    continue;
+                }
+                let Some(&(aj1, bj1)) = map1.get(&oj) else {
+                    continue;
+                };
+                let hits0 = find_hits_on_face(ai0, aj0, bi0, bj0);
+                if hits0.is_empty() {
+                    continue;
+                }
+                let hits1 = find_hits_on_face(ai1, aj1, bi1, bj1);
+                if hits1.is_empty() {
+                    continue;
+                }
+                let rev_j = arc_reversed(aj0, aj1);
+                let mut used1 = vec![false; hits1.len()];
+                for h0 in &hits0 {
+                    let pi0 = h0.sa as f64 + h0.ta;
+                    let pj0 = h0.sb as f64 + h0.tb;
+                    let best = hits1
+                        .iter()
+                        .enumerate()
+                        .filter(|&(idx, _)| !used1[idx])
+                        .filter_map(|(idx, h1)| {
+                            let pi1_raw = h1.sa as f64 + h1.ta;
+                            let pj1_raw = h1.sb as f64 + h1.tb;
+                            let pi1 = if rev_i {
+                                (ai0.ids.len() - 1) as f64 - pi1_raw
+                            } else {
+                                pi1_raw
+                            };
+                            let pj1 = if rev_j {
+                                (aj0.ids.len() - 1) as f64 - pj1_raw
+                            } else {
+                                pj1_raw
+                            };
+                            let di = (pi0 - pi1).abs();
+                            let dj = (pj0 - pj1).abs();
+                            if di > 1.0 || dj > 1.0 {
+                                return None;
+                            }
+                            let gap = ((h0.model[0] - h1.model[0]).powi(2)
+                                + (h0.model[1] - h1.model[1]).powi(2)
+                                + (h0.model[2] - h1.model[2]).powi(2))
+                            .sqrt();
+                            if gap > tau_in {
+                                return None;
+                            }
+                            Some((idx, di + dj, pi1, pj1, h1))
+                        })
+                        .min_by(|a, b| a.1.total_cmp(&b.1));
+                    let Some((idx1, _, pi1, pj1, h1)) = best else {
+                        continue;
+                    };
+                    used1[idx1] = true;
+                    let mut uv0 = h0.uv;
+                    let mut uv1 = h1.uv;
+                    let mut model = [
+                        0.5 * (h0.model[0] + h1.model[0]),
+                        0.5 * (h0.model[1] + h1.model[1]),
+                        0.5 * (h0.model[2] + h1.model[2]),
+                    ];
+                    if let (Some(s0), Some(s1)) = (
+                        surfaces.and_then(|m| m.get(&f0)),
+                        surfaces.and_then(|m| m.get(&f1)),
+                    ) {
+                        let (dom0, dom1) = (s0.domain(), s1.domain());
+                        let project_step = |s: &SharedSurface,
+                                            dom: UvDomain,
+                                            uv: [f64; 2],
+                                            target: [f64; 3]|
+                         -> [f64; 2] {
+                            let p = s.subs(uv[0], uv[1]);
+                            let du = s.uder(uv[0], uv[1]);
+                            let dv = s.vder(uv[0], uv[1]);
+                            let r = [target[0] - p.x, target[1] - p.y, target[2] - p.z];
+                            let g00 = du.x * du.x + du.y * du.y + du.z * du.z;
+                            let g01 = du.x * dv.x + du.y * dv.y + du.z * dv.z;
+                            let g11 = dv.x * dv.x + dv.y * dv.y + dv.z * dv.z;
+                            let det = g00 * g11 - g01 * g01;
+                            if !(det.is_finite() && det.abs() > 1.0e-24) {
+                                return uv;
+                            }
+                            let b0 = du.x * r[0] + du.y * r[1] + du.z * r[2];
+                            let b1 = dv.x * r[0] + dv.y * r[1] + dv.z * r[2];
+                            let su = (g11 * b0 - g01 * b1) / det;
+                            let sv = (g00 * b1 - g01 * b0) / det;
+                            if !(su.is_finite() && sv.is_finite()) {
+                                return uv;
+                            }
+                            [
+                                (uv[0] + su).clamp(dom.u[0], dom.u[1]),
+                                (uv[1] + sv).clamp(dom.v[0], dom.v[1]),
+                            ]
+                        };
+                        let mut c_uv0 = [
+                            uv0[0].clamp(dom0.u[0], dom0.u[1]),
+                            uv0[1].clamp(dom0.v[0], dom0.v[1]),
+                        ];
+                        let mut c_uv1 = [
+                            uv1[0].clamp(dom1.u[0], dom1.u[1]),
+                            uv1[1].clamp(dom1.v[0], dom1.v[1]),
+                        ];
+                        for _ in 0..8 {
+                            let q0 = s0.subs(c_uv0[0], c_uv0[1]);
+                            let q1 = s1.subs(c_uv1[0], c_uv1[1]);
+                            let mid = [
+                                0.5 * (q0.x + q1.x),
+                                0.5 * (q0.y + q1.y),
+                                0.5 * (q0.z + q1.z),
+                            ];
+                            c_uv0 = project_step(s0, dom0, c_uv0, mid);
+                            c_uv1 = project_step(s1, dom1, c_uv1, mid);
+                        }
+                        let q0 = s0.subs(c_uv0[0], c_uv0[1]);
+                        let q1 = s1.subs(c_uv1[0], c_uv1[1]);
+                        let gap_s =
+                            ((q0.x - q1.x).powi(2) + (q0.y - q1.y).powi(2) + (q0.z - q1.z).powi(2))
+                                .sqrt();
+                        let move_d = ((0.5 * (q0.x + q1.x) - model[0]).powi(2)
+                            + (0.5 * (q0.y + q1.y) - model[1]).powi(2)
+                            + (0.5 * (q0.z + q1.z) - model[2]).powi(2))
+                        .sqrt();
+                        if gap_s.is_finite() && gap_s <= tau_in && move_d <= tau_in {
+                            uv0 = c_uv0;
+                            uv1 = c_uv1;
+                            model = [
+                                0.5 * (q0.x + q1.x),
+                                0.5 * (q0.y + q1.y),
+                                0.5 * (q0.z + q1.z),
+                            ];
+                        }
+                    }
+                    let id = TRIPLE_POINT_BASE | (*next_id & 0x0fff_ffff_ffff_ffff);
+                    *next_id += 1;
+                    for (ord, arc0, p0, p1) in [(oi, ai0, pi0, pi1), (oj, aj0, pj0, pj1)] {
+                        let lo = p0.min(p1).floor().max(0.0) as usize;
+                        let hi = p0.max(p1).floor().max(0.0) as usize + 1;
+                        let Some((&from, &to)) = arc0.ids.get(lo).zip(arc0.ids.get(hi)) else {
+                            continue;
+                        };
+                        let mut uv = BTreeMap::new();
+                        uv.insert(f0, uv0);
+                        uv.insert(f1, uv1);
+                        obligations.push(super::subdivision::Obligation {
+                            from,
+                            to,
+                            t: 0.5 * (p0 + p1) - lo as f64,
+                            id,
+                            model,
+                            uv,
+                            curve: Some(ord),
+                            replaces: hi - lo > 1,
+                        });
+                    }
+                    super::witness::event("cover", "pair_self_crossing_welded");
+                }
+            }
+        }
+    }
 }
 
 /// Every proper crossing between two traced arcs of one face whose other faces
