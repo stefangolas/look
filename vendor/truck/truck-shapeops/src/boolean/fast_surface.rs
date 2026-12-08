@@ -292,8 +292,8 @@ impl FastSurface {
         self.plane.is_some()
     }
 
-    /// Whether this surface is an exactly planar affine 2x2 parallelogram in
-    /// its own `(u, v)` parameters (unit weights, exact orient3d coplanarity).
+    /// Whether this surface is an affine planar 2x2 parallelogram in its own
+    /// `(u, v)` parameters (unit weights, planar, parallelogram to `1e-12 * scale`).
     #[inline]
     pub(super) fn is_affine_planar(&self) -> bool {
         self.affine_planar
@@ -866,13 +866,13 @@ fn detect_affine_planar(surface: &NurbsSurface<Vector4>, is_planar: bool) -> boo
         .iter()
         .flat_map(|p| p.iter())
         .fold(1.0f64, |m, v| m.max(v.abs()));
-    if !(0..3).all(|k| (p00[k] + p11[k] - p10[k] - p01[k]).abs() <= 1.0e-12 * scale) {
-        return false;
-    }
-    use truck_certified::formal::exact::CertifiedSign;
-    use truck_certified::formal::implicit::{orient3d, ImplicitPoint};
-    let e = ImplicitPoint::Explicit;
-    orient3d(&e(p00), &e(p01), &e(p10), &e(p11)) == Some(CertifiedSign::Zero)
+    // Parallelogram check `|p00 + p11 - p10 - p01| <= 1e-12 * scale` already
+    // bounds the bilinear twist (and out-of-plane deviation of p11) to
+    // 1e-12 * scale, matching `SurfaceKind::Planar` below. Requiring exact
+    // arbitrary-precision `orient3d == Zero` rejected every rotated planar
+    // face whose corners carry ~1 ULP rotation rounding, kicking rotated
+    // box-box intersections out of `planar_exact_chord` into curved marching.
+    (0..3).all(|k| (p00[k] + p11[k] - p10[k] - p01[k]).abs() <= 1.0e-12 * scale)
 }
 
 fn is_single_span_unit_knots(knots: &KnotVec, deg: usize) -> bool {
@@ -1403,5 +1403,40 @@ mod tests {
             SurfaceKind::MultiSpanBezier { .. }
         ));
         assert_matches_nurbs(multispan);
+    }
+
+    #[test]
+    fn rotated_planar_parallelogram_is_affine_planar() {
+        // Rotating a 10x10 square by an arbitrary orthonormal frame introduces
+        // ~1 ULP non-zero exact orient3d while staying a parallelogram to 1e-12.
+        let ux = [
+            0.7589622509833059_f64,
+            0.5759964666592057,
+            -0.30365172810057234,
+        ];
+        let uy = [
+            -0.5018310054232997_f64,
+            0.8145863469102353,
+            0.29088610386760966,
+        ];
+        let origin = [1.234_f64, -2.345, 3.456];
+        let pt = |s: f64, t: f64| {
+            Vector4::new(
+                origin[0] + s * ux[0] + t * uy[0],
+                origin[1] + s * ux[1] + t * uy[1],
+                origin[2] + s * ux[2] + t * uy[2],
+                1.0,
+            )
+        };
+        let surf = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            vec![
+                vec![pt(0.0, 0.0), pt(0.0, 10.0)],
+                vec![pt(10.0, 0.0), pt(10.0, 10.0)],
+            ],
+        ));
+        let fast = SharedSurface::from_nurbs(surf);
+        assert!(fast.is_planar());
+        assert!(fast.is_affine_planar());
     }
 }

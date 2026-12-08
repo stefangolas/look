@@ -4758,9 +4758,11 @@ fn trace_operands_inner(
                 .collect();
             let mut points: Vec<&EdgeFaceSeed> = Vec::new();
             for seed in &on_pair {
+                // Deduplicate coincident seeds at the exact band (not `same_point`,
+                // which at extent 10 is ~1.1e-5 and merges distinct ends of a 1e-6 chord).
                 if !points.iter().any(|kept| {
                     distance(point3(kept.model), point3(seed.model))
-                        <= super::incidence::same_point(&[kept.model, seed.model])
+                        <= super::incidence::exact_at(&[kept.model, seed.model])
                 }) {
                     points.push(seed);
                 }
@@ -4782,7 +4784,11 @@ fn trace_operands_inner(
                             if !(len > 0.0) {
                                 return false;
                             }
-                            let (nx, ny) = (-dy / len * 1.0e-7, dx / len * 1.0e-7);
+                            // Use 1e-9 (matching `same_side` below) so a border-riding
+                            // chord is rejected while a 1e-6 thin slab at UV offset ~1e-7
+                            // still takes the exact 2-point planar chord instead of
+                            // falling back to a 12-step curved march.
+                            let (nx, ny) = (-dy / len * 1.0e-9, dx / len * 1.0e-9);
                             let mid = [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])];
                             inside([mid[0] + nx, mid[1] + ny]) && inside([mid[0] - nx, mid[1] - ny])
                         };

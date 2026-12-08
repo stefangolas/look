@@ -1207,6 +1207,21 @@ impl ResultTable {
     /// quadrature on rational nets + boundary strip closure).
     pub fn exact_volume_and_area(&self) -> (f64, f64) {
         let pts: Vec<[f64; 3]> = self.vertices.iter().map(|v| v.point).collect();
+        // Shift flux integration to the solid's vertex centroid so thin slabs
+        // far from the world origin do not suffer O(R^3) cancellation. By
+        // Gauss's theorem on a closed boundary, div(x - c) = 3 identically.
+        let ref_pt = if pts.is_empty() {
+            [0.0; 3]
+        } else {
+            let n = pts.len() as f64;
+            let mut sum = [0.0; 3];
+            for p in &pts {
+                sum[0] += p[0];
+                sum[1] += p[1];
+                sum[2] += p[2];
+            }
+            [sum[0] / n, sum[1] / n, sum[2] / n]
+        };
         let mut total_flux = 0.0;
         let mut total_area = 0.0;
         // Track edge images so a planar face meeting a curved face closes the
@@ -1217,7 +1232,7 @@ impl ResultTable {
 
         for face in &self.faces {
             if let Some(chart) = AnalyticChart::of(&face.carrier) {
-                if let Some(measured) = chart.measure(&pts, face) {
+                if let Some(measured) = chart.measure(&pts, face, ref_pt) {
                     total_flux += measured.flux;
                     total_area += measured.area;
                     for (a, b, strip) in measured.strips {
@@ -1236,13 +1251,13 @@ impl ResultTable {
                     None
                 };
                 if let Some(hole_uvs) = hole_uvs {
-                    let (flux, area) = integrate_rational_net_face(net);
+                    let (flux, area) = integrate_rational_net_face(net, ref_pt);
                     total_flux += flux;
                     total_area += area;
                     // A hole runs against the outer loop in the chart too, so
                     // its Green integral is the material it removes, negated.
                     for (hole, uvs) in face.holes.iter().zip(&hole_uvs) {
-                        let (flux, area) = integrate_net_boundary(net, uvs);
+                        let (flux, area) = integrate_net_boundary(net, uvs, ref_pt);
                         total_flux += flux;
                         total_area += area;
                         let m = hole.len();
@@ -1296,7 +1311,24 @@ impl ResultTable {
                         .entry((from.min(to), from.max(to)))
                         .or_default()
                         .push((from, to, EdgeStrip::Segment(a, b)));
-                    total_flux += det3(p0, a, b) / 2.0;
+                    // Cross the two shortest edges of triangle (p0, a, b) to avoid
+                    // O(L^2 / w) cancellation on high-aspect thin strips (e.g. 10 x 1e-6).
+                    let tri_area2 = {
+                        let e0 = sub(a, p0);
+                        let e1 = sub(b, a);
+                        let e2 = sub(p0, b);
+                        let l0 = dot(e0, e0);
+                        let l1 = dot(e1, e1);
+                        let l2 = dot(e2, e2);
+                        if l0 >= l1 && l0 >= l2 {
+                            cross(e1, e2)
+                        } else if l1 >= l0 && l1 >= l2 {
+                            cross(e2, e0)
+                        } else {
+                            cross(e0, e1)
+                        }
+                    };
+                    total_flux += dot(sub(p0, ref_pt), tri_area2) / 2.0;
                 }
             }
         }
@@ -1314,7 +1346,7 @@ impl ResultTable {
             if matches!(img0, EdgeStrip::Segment(..)) && matches!(img1, EdgeStrip::Segment(..)) {
                 continue;
             }
-            total_flux += strip_flux(img0, img1);
+            total_flux += strip_flux(img0, img1, ref_pt);
         }
 
         (total_flux / 3.0, total_area)
@@ -1576,7 +1608,12 @@ impl AnalyticChart {
 
     /// The face's flux and area, with its edges as chart-straight images;
     /// `None` when the chart cannot hold the face (see [`Self::loops`]).
-    fn measure<'a>(&self, pts: &[[f64; 3]], face: &ResultFace) -> Option<ChartMeasure<'a>> {
+    fn measure<'a>(
+        &self,
+        pts: &[[f64; 3]],
+        face: &ResultFace,
+        ref_pt: [f64; 3],
+    ) -> Option<ChartMeasure<'a>> {
         // A cone's recognised axis may point at the other nappe: turn the
         // frame to the side the face is on.
         let mut chart = *self;
@@ -1587,18 +1624,19 @@ impl AnalyticChart {
                 chart.e2 = cross(chart.axis, chart.e1);
             }
         }
-        chart.measure_oriented(pts, face)
+        chart.measure_oriented(pts, face, ref_pt)
     }
 
     fn measure_oriented<'a>(
         &self,
         pts: &[[f64; 3]],
         face: &ResultFace,
+        ref_pt: [f64; 3],
     ) -> Option<ChartMeasure<'a>> {
         let loops = self.loops(pts, face)?;
         let (mut flux, mut signed_area) = (0.0, 0.0);
         let mut strips = Vec::new();
-        let o = self.origin;
+        let o = sub(self.origin, ref_pt);
         let (c1, c2, ca) = (dot(o, self.e1), dot(o, self.e2), dot(o, self.axis));
         for (lp, coords) in std::iter::once(&face.outer)
             .chain(face.holes.iter())
@@ -1671,7 +1709,7 @@ impl AnalyticChart {
 /// ruling direction integrates exactly:
 /// `-(p . (p' x d) + p . (d' x d) / 2)`; the edge direction is integrated by
 /// composite Gauss-Legendre.
-fn strip_flux(img0: &EdgeStrip<'_>, img1: &EdgeStrip<'_>) -> f64 {
+fn strip_flux(img0: &EdgeStrip<'_>, img1: &EdgeStrip<'_>, ref_pt: [f64; 3]) -> f64 {
     const PIECES: usize = 8;
     // 8-point Gauss-Legendre on [-1, 1].
     const GL: [(f64, f64); 8] = [
@@ -1695,7 +1733,8 @@ fn strip_flux(img0: &EdgeStrip<'_>, img1: &EdgeStrip<'_>) -> f64 {
             let dq = scale(dq_rev, -1.0);
             let d = sub(q, p);
             let dd = sub(dq, dp);
-            let integrand = -(det3(p, dp, d) + 0.5 * det3(p, dd, d));
+            let ps = sub(p, ref_pt);
+            let integrand = -(det3(ps, dp, d) + 0.5 * det3(ps, dd, d));
             flux += 0.5 * h * w * integrand;
         }
     }
@@ -1735,7 +1774,7 @@ fn shoelace(poly: &[[f64; 2]]) -> f64 {
         / 2.0
 }
 
-fn integrate_rational_net_face(net: &RationalNet) -> (f64, f64) {
+fn integrate_rational_net_face(net: &RationalNet, ref_pt: [f64; 3]) -> (f64, f64) {
     let mut poly: Vec<[f64; 2]> = Vec::with_capacity(net.loop_uv().len() + 1);
     for (k, &uv) in net.loop_uv().iter().enumerate() {
         poly.push(uv);
@@ -1749,13 +1788,13 @@ fn integrate_rational_net_face(net: &RationalNet) -> (f64, f64) {
         return (0.0, 0.0);
     }
     if !super::diag::on("LOOK_NET_FLUX_TRIANGLES") {
-        return integrate_net_boundary(net, &poly);
+        return integrate_net_boundary(net, &poly, ref_pt);
     }
     let tris = triangulate_2d_polygon(&poly);
     let mut flux = 0.0;
     let mut area = 0.0;
     for [i, j, k] in tris {
-        let (f, a) = integrate_net_tri(net, poly[i], poly[j], poly[k], 0);
+        let (f, a) = integrate_net_tri(net, poly[i], poly[j], poly[k], 0, ref_pt);
         flux += f;
         area += a;
     }
@@ -1800,7 +1839,7 @@ fn interior_knots(knots: &[f64]) -> Vec<f64> {
 /// rational) piece and the result does not depend on how dense or thin the
 /// trim is. The inner direction is the one with fewer knot spans. The area
 /// takes the polygon's orientation out (it is unsigned).
-fn integrate_net_boundary(net: &RationalNet, poly: &[[f64; 2]]) -> (f64, f64) {
+fn integrate_net_boundary(net: &RationalNet, poly: &[[f64; 2]], ref_pt: [f64; 3]) -> (f64, f64) {
     let (ku, kv) = (interior_knots(net.knots_u()), interior_knots(net.knots_v()));
     // `inner` is the chart axis integrated first.
     let inner = usize::from(kv.len() < ku.len());
@@ -1846,7 +1885,7 @@ fn integrate_net_boundary(net: &RationalNet, poly: &[[f64; 2]]) -> (f64, f64) {
             for (g, wt) in GL8 {
                 let s = lo + 0.5 * h * (g + 1.0);
                 let uv = at(s, y);
-                let (ff, aa) = eval_net_flux_area(net, uv[0], uv[1]);
+                let (ff, aa) = eval_net_flux_area(net, uv[0], uv[1], ref_pt);
                 f += 0.5 * h * wt * ff;
                 a += 0.5 * h * wt * aa;
             }
@@ -1925,22 +1964,28 @@ const DUNAVANT7: [(f64, f64, f64); 7] = [
     ),
 ];
 
-fn eval_net_flux_area(net: &RationalNet, u: f64, v: f64) -> (f64, f64) {
+fn eval_net_flux_area(net: &RationalNet, u: f64, v: f64, ref_pt: [f64; 3]) -> (f64, f64) {
     let Some((p, du, dv)) = net.eval_jet_uv([u, v]) else {
         return (0.0, 0.0);
     };
     let n = cross(du, dv);
-    (dot(p, n), norm(n))
+    (dot(sub(p, ref_pt), n), norm(n))
 }
 
-fn net_tri_rule(net: &RationalNet, a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> (f64, f64) {
+fn net_tri_rule(
+    net: &RationalNet,
+    a: [f64; 2],
+    b: [f64; 2],
+    c: [f64; 2],
+    ref_pt: [f64; 3],
+) -> (f64, f64) {
     let det = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     let mut sf = 0.0;
     let mut sa = 0.0;
     for (s, t, w) in DUNAVANT7 {
         let u = a[0] + s * (b[0] - a[0]) + t * (c[0] - a[0]);
         let v = a[1] + s * (b[1] - a[1]) + t * (c[1] - a[1]);
-        let (f, ar) = eval_net_flux_area(net, u, v);
+        let (f, ar) = eval_net_flux_area(net, u, v, ref_pt);
         sf += w * f;
         sa += w * ar;
     }
@@ -1957,28 +2002,29 @@ fn integrate_net_tri(
     b: [f64; 2],
     c: [f64; 2],
     depth: usize,
+    ref_pt: [f64; 3],
 ) -> (f64, f64) {
-    let coarse = net_tri_rule(net, a, b, c);
+    let coarse = net_tri_rule(net, a, b, c, ref_pt);
     if depth >= NET_TRI_MAX_DEPTH {
         return coarse;
     }
     let ab = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
     let bc = [0.5 * (b[0] + c[0]), 0.5 * (b[1] + c[1])];
     let ca = [0.5 * (c[0] + a[0]), 0.5 * (c[1] + a[1])];
-    let s0 = net_tri_rule(net, a, ab, ca);
-    let s1 = net_tri_rule(net, ab, b, bc);
-    let s2 = net_tri_rule(net, ca, bc, c);
-    let s3 = net_tri_rule(net, ab, bc, ca);
+    let s0 = net_tri_rule(net, a, ab, ca, ref_pt);
+    let s1 = net_tri_rule(net, ab, b, bc, ref_pt);
+    let s2 = net_tri_rule(net, ca, bc, c, ref_pt);
+    let s3 = net_tri_rule(net, ab, bc, ca, ref_pt);
     let fine = (s0.0 + s1.0 + s2.0 + s3.0, s0.1 + s1.1 + s2.1 + s3.1);
     let tol_f = 1.0e-11 * (1.0 + fine.0.abs());
     let tol_a = 1.0e-11 * (1.0 + fine.1.abs());
     if (fine.0 - coarse.0).abs() <= tol_f && (fine.1 - coarse.1).abs() <= tol_a {
         return fine;
     }
-    let r0 = integrate_net_tri(net, a, ab, ca, depth + 1);
-    let r1 = integrate_net_tri(net, ab, b, bc, depth + 1);
-    let r2 = integrate_net_tri(net, ca, bc, c, depth + 1);
-    let r3 = integrate_net_tri(net, ab, bc, ca, depth + 1);
+    let r0 = integrate_net_tri(net, a, ab, ca, depth + 1, ref_pt);
+    let r1 = integrate_net_tri(net, ab, b, bc, depth + 1, ref_pt);
+    let r2 = integrate_net_tri(net, ca, bc, c, depth + 1, ref_pt);
+    let r3 = integrate_net_tri(net, ab, bc, ca, depth + 1, ref_pt);
     (r0.0 + r1.0 + r2.0 + r3.0, r0.1 + r1.1 + r2.1 + r3.1)
 }
 
@@ -4995,7 +5041,7 @@ fn face_area_and_centroid(
             let tris = triangulate_2d_polygon(poly);
             let mut area = 0.0;
             for [i, j, k] in tris {
-                let (_, a) = net_tri_rule(net, poly[i], poly[j], poly[k]);
+                let (_, a) = net_tri_rule(net, poly[i], poly[j], poly[k], [0.0; 3]);
                 area += a;
             }
             let centroid = net

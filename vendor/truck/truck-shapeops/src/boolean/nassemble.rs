@@ -2780,7 +2780,243 @@ pub fn triangulate_face(
             _ => [p[0], p[1]],
         }
     };
-    try_cdt(&project_axis).unwrap_or_default()
+    if let Some(tris) = try_cdt(&project_axis) {
+        return tris;
+    }
+    bridge_holes_and_triangulate(vertices, outer, holes, &project_orthonormal)
+}
+
+/// Bridges holes into the outer loop (handling both holes that touch an outer
+/// vertex/edge and strictly interior holes via Eberly's rightmost-vertex ray
+/// bridge) and ear-clips the resulting simple loop. Only invoked when exact
+/// 2D CDT refuses (e.g. a degenerate/touching hole vertex on an outer edge).
+fn bridge_holes_and_triangulate(
+    vertices: &[[f64; 3]],
+    outer: &[usize],
+    holes: &[Vec<usize>],
+    proj: &dyn Fn([f64; 3]) -> [f64; 2],
+) -> Vec<[usize; 3]> {
+    let area2d = |loop_idx: &[usize]| -> f64 {
+        let mut a = 0.0;
+        let n = loop_idx.len();
+        for i in 0..n {
+            let (Some(&p), Some(&q)) = (
+                vertices.get(loop_idx[i]),
+                vertices.get(loop_idx[(i + 1) % n]),
+            ) else {
+                return 0.0;
+            };
+            let (u, v) = (proj(p), proj(q));
+            a += u[0] * v[1] - v[0] * u[1];
+        }
+        0.5 * a
+    };
+
+    let mut merged: Vec<usize> = outer.to_vec();
+    let outer_reversed = area2d(&merged) < 0.0;
+    if outer_reversed {
+        merged.reverse();
+    }
+
+    let mut hole_list: Vec<(f64, Vec<usize>)> = Vec::with_capacity(holes.len());
+    for hole in holes {
+        if hole.len() < 3 {
+            continue;
+        }
+        let mut h = hole.clone();
+        if area2d(&h) > 0.0 {
+            h.reverse();
+        }
+        let max_x = h
+            .iter()
+            .filter_map(|&vi| vertices.get(vi).map(|&p| proj(p)[0]))
+            .fold(f64::NEG_INFINITY, f64::max);
+        hole_list.push((max_x, h));
+    }
+    hole_list.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let scale = merged
+        .iter()
+        .filter_map(|&vi| vertices.get(vi))
+        .flat_map(|p| p.iter())
+        .fold(1.0_f64, |m, v| m.max(v.abs()));
+    let touch_tol = 1.0e-9 * scale;
+
+    for (_, hole) in hole_list {
+        let hn = hole.len();
+        let mn = merged.len();
+        // 1. Direct shared/coincident vertex with outer loop.
+        let mut spliced = false;
+        'shared: for hk in 0..hn {
+            let Some(hp) = vertices.get(hole[hk]).map(|&p| proj(p)) else {
+                continue;
+            };
+            for mi in 0..mn {
+                let Some(mp) = vertices.get(merged[mi]).map(|&p| proj(p)) else {
+                    continue;
+                };
+                if merged[mi] == hole[hk] || ((hp[0] - mp[0]).hypot(hp[1] - mp[1]) <= touch_tol) {
+                    let mut insert = Vec::with_capacity(hn + 1);
+                    for step in 0..hn {
+                        insert.push(hole[(hk + step) % hn]);
+                    }
+                    insert.push(merged[mi]);
+                    merged.splice(mi..=mi, insert);
+                    spliced = true;
+                    break 'shared;
+                }
+            }
+        }
+        if spliced {
+            continue;
+        }
+
+        // 2. Hole vertex lying on the interior of an outer edge (T-junction touch).
+        'edge_touch: for hk in 0..hn {
+            let Some(hp) = vertices.get(hole[hk]).map(|&p| proj(p)) else {
+                continue;
+            };
+            for mi in 0..mn {
+                let (Some(a), Some(b)) = (
+                    vertices.get(merged[mi]).map(|&p| proj(p)),
+                    vertices.get(merged[(mi + 1) % mn]).map(|&p| proj(p)),
+                ) else {
+                    continue;
+                };
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len2 = dx * dx + dy * dy;
+                if !(len2 > 0.0) {
+                    continue;
+                }
+                let t = ((hp[0] - a[0]) * dx + (hp[1] - a[1]) * dy) / len2;
+                if t > 0.0 && t < 1.0 {
+                    let px = a[0] + t * dx;
+                    let py = a[1] + t * dy;
+                    if (hp[0] - px).hypot(hp[1] - py) <= touch_tol {
+                        let mut insert = Vec::with_capacity(hn + 1);
+                        for step in 0..hn {
+                            insert.push(hole[(hk + step) % hn]);
+                        }
+                        insert.push(hole[hk]);
+                        merged.splice((mi + 1)..(mi + 1), insert);
+                        spliced = true;
+                        break 'edge_touch;
+                    }
+                }
+            }
+        }
+        if spliced {
+            continue;
+        }
+
+        // 3. Strictly interior hole: Eberly rightmost-vertex +x visibility bridge.
+        let mut best_hk = 0usize;
+        let mut best_hx = f64::NEG_INFINITY;
+        for (hk, &vi) in hole.iter().enumerate() {
+            if let Some(&p) = vertices.get(vi) {
+                let x = proj(p)[0];
+                if x > best_hx {
+                    best_hx = x;
+                    best_hk = hk;
+                }
+            }
+        }
+        let Some(m_pt) = vertices.get(hole[best_hk]).map(|&p| proj(p)) else {
+            return Vec::new();
+        };
+        let mut best_ix = f64::INFINITY;
+        let mut best_edge: Option<(usize, usize)> = None;
+        for mi in 0..mn {
+            let (Some(a), Some(b)) = (
+                vertices.get(merged[mi]).map(|&p| proj(p)),
+                vertices.get(merged[(mi + 1) % mn]).map(|&p| proj(p)),
+            ) else {
+                continue;
+            };
+            // Edge crossing horizontal ray y = m_pt[1] to the right of m_pt[0].
+            let straddles =
+                (a[1] <= m_pt[1] && b[1] > m_pt[1]) || (b[1] <= m_pt[1] && a[1] > m_pt[1]);
+            if !straddles {
+                continue;
+            }
+            let t = (m_pt[1] - a[1]) / (b[1] - a[1]);
+            let ix = a[0] + t * (b[0] - a[0]);
+            if ix >= m_pt[0] && ix < best_ix {
+                best_ix = ix;
+                best_edge = Some((mi, (mi + 1) % mn));
+            }
+        }
+        let Some((ea, eb)) = best_edge else {
+            return Vec::new();
+        };
+        let (Some(pa), Some(pb)) = (
+            vertices.get(merged[ea]).map(|&p| proj(p)),
+            vertices.get(merged[eb]).map(|&p| proj(p)),
+        ) else {
+            return Vec::new();
+        };
+        let mut bridge_mi = if pa[0] >= pb[0] { ea } else { eb };
+        let mut bridge_pt = if pa[0] >= pb[0] { pa } else { pb };
+        let i_pt = [best_ix, m_pt[1]];
+        // Check if any reflex vertex of `merged` lies inside triangle (m_pt, i_pt, bridge_pt).
+        let tri_ccw = cross2(m_pt, i_pt, bridge_pt) >= 0.0;
+        let mut best_cos = f64::NEG_INFINITY;
+        for mi in 0..mn {
+            if mi == bridge_mi {
+                continue;
+            }
+            let (Some(prev), Some(curr), Some(next)) = (
+                vertices.get(merged[(mi + mn - 1) % mn]).map(|&p| proj(p)),
+                vertices.get(merged[mi]).map(|&p| proj(p)),
+                vertices.get(merged[(mi + 1) % mn]).map(|&p| proj(p)),
+            ) else {
+                continue;
+            };
+            if cross2(prev, curr, next) >= 0.0 {
+                continue; // convex
+            }
+            let inside = if tri_ccw {
+                point_in_triangle(curr, m_pt, i_pt, bridge_pt)
+            } else {
+                point_in_triangle(curr, m_pt, bridge_pt, i_pt)
+            };
+            if inside {
+                let (dx, dy) = (curr[0] - m_pt[0], curr[1] - m_pt[1]);
+                let d = dx.hypot(dy);
+                if d > 0.0 {
+                    let cos_a = dx / d;
+                    if cos_a > best_cos {
+                        best_cos = cos_a;
+                        bridge_mi = mi;
+                        bridge_pt = curr;
+                    }
+                }
+            }
+        }
+        let _ = bridge_pt;
+        let mut insert = Vec::with_capacity(hn + 2);
+        for step in 0..hn {
+            insert.push(hole[(best_hk + step) % hn]);
+        }
+        insert.push(hole[best_hk]);
+        insert.push(merged[bridge_mi]);
+        merged.splice((bridge_mi + 1)..(bridge_mi + 1), insert);
+    }
+
+    if outer_reversed {
+        merged.reverse();
+    }
+    let pts: Vec<[f64; 3]> = merged
+        .iter()
+        .filter_map(|&vi| vertices.get(vi).copied())
+        .collect();
+    if pts.len() != merged.len() {
+        return Vec::new();
+    }
+    triangulate_loop(&pts)
+        .into_iter()
+        .map(|[a, b, c]| [merged[a], merged[b], merged[c]])
+        .collect()
 }
 
 /// Ear-clips a closed 3D loop in its best-fit plane.
@@ -2842,6 +3078,9 @@ pub fn triangulate_loop(points: &[[f64; 3]]) -> Vec<[usize; 3]> {
                 let Some(point) = points.get(other).map(|value| project(*value)) else {
                     continue;
                 };
+                if point == a || point == b || point == c {
+                    continue;
+                }
                 if point_in_triangle(point, a, b, c) {
                     contains = true;
                     break;
@@ -3423,5 +3662,41 @@ mod tests {
         let (_verts, _tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
         assert_eq!(report.curved_faces, 0);
         assert_eq!(report.unrefined_curved_faces, 1);
+    }
+
+    #[test]
+    fn triangulate_face_recovers_hole_touching_outer_edge() {
+        // Reproduces grid.py ef -1e-7: a 10x10 face on x=5 with a 3-vertex
+        // triangular hole touching the interior of the top edge z=5 at y=1+1e-7.
+        let vertices = vec![
+            [5.0, -5.0, -5.0],
+            [5.0, 5.0, -5.0],
+            [5.0, 5.0, 5.0],
+            [5.0, -5.0, 5.0],
+            [5.0, 1.000_000_1, 5.0],
+            [5.0, 1.000_000_1, -3.0],
+            [5.0, 0.999_999_9, -3.0],
+        ];
+        let outer = vec![0, 1, 2, 3];
+        let holes = vec![vec![4, 5, 6]];
+        let tris = super::triangulate_face(&vertices, &outer, &holes);
+        assert!(
+            !tris.is_empty(),
+            "touching-edge hole must triangulate instead of dropping the face"
+        );
+        let mut area = 0.0;
+        for [a, b, c] in &tris {
+            let u = super::vec_sub(vertices[*b], vertices[*a]);
+            let v = super::vec_sub(vertices[*c], vertices[*a]);
+            let cr = super::cross(u, v);
+            area += 0.5 * cr[0];
+        }
+        let expected = 100.0 - 0.5 * 2.0e-7 * 8.0;
+        assert!(
+            (area.abs() - expected).abs() <= 1.0e-9,
+            "triangulated area {} vs expected {}",
+            area,
+            expected
+        );
     }
 }
