@@ -82,11 +82,19 @@ impl MarchStepConfig {
         left_uv_span: [f64; 2],
         right_uv_span: [f64; 2],
     ) -> Self {
-        let sag_tol = DEFAULT_SAG_TOL;
         let pair_diag = if left_diag.is_finite() && right_diag.is_finite() {
             left_diag.min(right_diag)
         } else {
             0.0
+        };
+        // Scale chordal sagitta with local feature diagonal (`1e-4 * pair_diag`,
+        // clamped to `[1e-4, DEFAULT_SAG_TOL]`): large panels keep `DEFAULT_SAG_TOL`
+        // (0.01 mm, zero perf impact), while tight-radius curved pairs refine to
+        // sub-ppm volume accuracy.
+        let sag_tol = if pair_diag > 0.0 {
+            (1.0e-4 * pair_diag).clamp(1.0e-4, DEFAULT_SAG_TOL)
+        } else {
+            DEFAULT_SAG_TOL
         };
         let h_max = (MAX_UV_STEP * pair_diag).clamp(H_MAX, ADAPTIVE_H_MAX_CAP);
         Self {
@@ -1473,10 +1481,12 @@ where
         );
         return MarchOutcome::refused(MarchStop::Singular, raw);
     }
-    let mut tangent = cross.normalize();
-    if tangent.dot(direction) < 0.0 {
-        tangent = -tangent;
-    }
+    let mut orientation = if cross.dot(direction) < 0.0 {
+        -1.0_f64
+    } else {
+        1.0_f64
+    };
+    let mut tangent = cross.normalize() * orientation;
     let start_plane = start_point0 + (start_point1 - start_point0) * 0.5;
     let hint = Vector4::new(start_uv0[0], start_uv0[1], start_uv1[0], start_uv1[1]);
     let Some((solution, start_residual, start_ders)) =
@@ -1598,14 +1608,13 @@ where
                 }
             }
         };
-        let Some((solution, residual)) = solved_step else {
-            step *= 0.5;
-            continue;
+        let (solution, residual) = match solved_step {
+            Some((sol, res)) if res.is_finite() && res <= tau_in => (sol, res),
+            _ => {
+                step *= 0.5;
+                continue;
+            }
         };
-        if !residual.is_finite() || residual > tau_in {
-            step *= 0.5;
-            continue;
-        }
         let mut next_uv0 = wrap_periodic(left, [solution.x, solution.y]);
         let mut next_uv1 = wrap_periodic(right, [solution.z, solution.w]);
         // A curve that runs along a face's boundary edge (the edge lies on
@@ -1662,11 +1671,69 @@ where
             stop = MarchStop::Singular;
             break;
         }
-        let mut next_tangent = next_normal.normalize();
-        if next_tangent.dot(tangent) < 0.0 {
+        // Preserve the canonical branch orientation sign of `n0 x n1`: along any
+        // connected regular component of S0 ∩ S1, `orientation * (n0 x n1)` is
+        // continuous and never reverses sign. A non-positive dot product means
+        // either:
+        //  (a) Newton jumped across a hyperbolic saddle onto an opposite branch
+        //      (e.g. `r2 = r1 +- 1e-4` or `1e-6`): the midpoint between `uv` and
+        //      `next_uv` lies in the saddle gap (`mid_gap >= |r1 - r2|`), so
+        //      halving `step` resolves the hairpin cleanly on the true branch;
+        //  (b) the curve passed straight through an exact isolated double point
+        //      (e.g. Steinmetz `r1 == r2`, skew pinch `d == |r1 - r2|`): collinear
+        //      continuation (`-cos_turn >= cos(TURN_MAX)`, `sec_dot >= cos(TURN_MAX)`)
+        //      with `mid_gap <= 1e-6` flips `step_orientation` cleanly at normal
+        //      step size without Zeno micro-steps; or
+        //  (c) `step <= H_MIN` on a microscopic tangency oval.
+        // Never mutate `orientation` until the step is accepted (after `turn`
+        // and `sag_tol` checks), so rejected steps never corrupt branch state.
+        let mut step_orientation = orientation;
+        let mut next_tangent = next_normal.normalize() * orientation;
+        let mut cos_turn = next_tangent.dot(tangent).clamp(-1.0, 1.0);
+        if cos_turn <= 0.0 {
+            let sec = next_point - point;
+            let sec_len = sec.magnitude();
+            let d0 = unwrap_delta(left, uv0, next_uv0);
+            let d1 = unwrap_delta(right, uv1, next_uv1);
+            let m0 = [uv0[0] + 0.5 * d0[0], uv0[1] + 0.5 * d0[1]];
+            let m1 = [uv1[0] + 0.5 * d1[0], uv1[1] + 0.5 * d1[1]];
+            let pm0 = left.subs(m0[0], m0[1]);
+            let pm1 = right.subs(m1[0], m1[1]);
+            let dm = pm0 - pm1;
+            let nm0 = surface_normal(left, m0);
+            let nm1 = surface_normal(right, m1);
+            // Project the midpoint offset onto both surface normals: along a
+            // true exact double-point crossing, differing rational parameter
+            // speeds shift `pm0` and `pm1` tangentially (normal gap ~ O(h^4) ~ 1e-9),
+            // whereas a hyperbolic saddle jump separates the surfaces normally by
+            // `>= |r1 - r2|` (`1e-4` or `1e-6`).
+            let mid_normal_gap = if nm0.magnitude() > 0.0 && nm1.magnitude() > 0.0 {
+                dm.dot(nm0.normalize())
+                    .abs()
+                    .max(dm.dot(nm1.normalize()).abs())
+            } else {
+                distance(pm0, pm1)
+            };
+            let sec_dot = if sec_len > 0.0 {
+                (sec / sec_len).dot(tangent)
+            } else {
+                0.0
+            };
+            let exact_crossing = mid_normal_gap.is_finite()
+                && mid_normal_gap <= 1.0e-7
+                && -cos_turn >= TURN_MAX.cos()
+                && sec_dot >= TURN_MAX.cos();
+            if !exact_crossing && step > H_MIN {
+                step *= 0.5;
+                continue;
+            }
+            step_orientation = -orientation;
             next_tangent = -next_tangent;
+            cos_turn = next_tangent.dot(tangent).clamp(-1.0, 1.0);
+            crate::boolean::witness::event("march", "branch_orientation_flipped");
+            // @witness(march.branch_orientation_flipped)
         }
-        let turn = next_tangent.dot(tangent).clamp(-1.0, 1.0).acos();
+        let turn = cos_turn.acos();
         if turn > TURN_MAX && step > H_MIN {
             step *= 0.5;
             continue;
@@ -1686,8 +1753,8 @@ where
                     continue;
                 }
             }
-            const SAG_STEP_FLOOR: f64 = 1.0e-3;
-            if steps >= 2 && step > SAG_STEP_FLOOR {
+            let sag_step_floor = (0.1 * sag_tol).clamp(1.0e-5, 1.0e-3);
+            if steps >= 2 && step > sag_step_floor {
                 let sag_arc = 0.5 * step_len * (0.25 * turn).tan();
                 let mid_uv0 = [uv0[0] + 0.5 * d0[0], uv0[1] + 0.5 * d0[1]];
                 let mid_uv1 = [uv1[0] + 0.5 * d1[0], uv1[1] + 0.5 * d1[1]];
@@ -1697,7 +1764,7 @@ where
                     point_segment_distance(right.subs(mid_uv1[0], mid_uv1[1]), point, next_point);
                 let sag = sag_arc.max(perp0).max(perp1);
                 if !sag.is_finite() || sag > sag_tol {
-                    step = (step * 0.5).max(SAG_STEP_FLOOR);
+                    step = (step * 0.5).max(sag_step_floor);
                     continue;
                 }
                 measured_sag = Some(sag);
@@ -1847,6 +1914,7 @@ where
         uv0 = next_uv0;
         uv1 = next_uv1;
         point = next_point;
+        orientation = step_orientation;
         tangent = next_tangent;
         cached_ders = step_ders;
         step = match (config.sag_tol, measured_sag) {

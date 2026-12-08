@@ -1346,7 +1346,12 @@ fn coincident_leaves(
     else {
         return Vec::new();
     };
-    let Some(sample) = seed_float::fragment_sample_point(geometry) else {
+    // Use an exact interior sample (sampled in 2D parameter space and lifted
+    // through `surface.subs` on non-affine rational faces such as cylinder caps
+    // and walls, or max-inradius 3D sample on affine planar faces) so coarse
+    // 3D boundary chord sagitta can never place a thin crescent's sample inside
+    // the partner leaf and misclassify it as coincident.
+    let Some(sample) = seed_float::exact_interior_sample(&leaves[owner], geometry) else {
         return Vec::new();
     };
     super::membership::coincident(sample, owner, geometry.provenance().face(), leaves)

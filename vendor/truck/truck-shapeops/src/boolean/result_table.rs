@@ -56,6 +56,20 @@ pub struct FaceHandle {
     pub id: FaceId,
 }
 
+/// Topological invariants of a [`ResultTable`]'s boundary 2-manifold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TopologySummary {
+    /// Connected boundary shell components (`beta_0`).
+    pub shells: usize,
+    /// Boundary Euler characteristic `chi = V - E + sum_f (1 - H_f)`.
+    pub euler_characteristic: i64,
+    /// Undirected boundary edges with half-edge use count `== 1`.
+    pub open_edges: usize,
+    /// Undirected edges violating closed orientable 2-manifoldness (`uses > 2`
+    /// or `uses == 2` with mismatched orientation).
+    pub nonmanifold_edges: usize,
+}
+
 /// Local convexity of an edge derived from the two incident faces' outward normals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EdgeConvexity {
@@ -1146,6 +1160,86 @@ impl ResultTable {
         }
         let boundary = LeafBoundary::from_face_inputs(pts, face_inputs)?;
         Some(LeafSolid::from_boundary(self.revision, boundary))
+    }
+
+    /// Topological invariants of the realized boundary 2-manifold: connected
+    /// shell count (`beta_0`), Euler characteristic `chi = V - E + sum_f(1 - H_f)`,
+    /// open boundary edges (`uses == 1`), and non-manifold or inconsistently
+    /// oriented edges (`uses > 2` or `uses == 2` with mismatched orientation).
+    pub fn topology_summary(&self) -> TopologySummary {
+        let face_count = self.faces.len();
+        if face_count == 0 {
+            return TopologySummary::default();
+        }
+        let mut used_vertices: BTreeSet<usize> = BTreeSet::new();
+        let mut edge_uses: BTreeMap<(usize, usize), (usize, usize, Vec<usize>)> = BTreeMap::new();
+        let mut face_euler: i64 = 0;
+        for (fi, face) in self.faces.iter().enumerate() {
+            face_euler += 1 - face.holes.len() as i64;
+            for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
+                let n = lp.len();
+                if n < 2 {
+                    continue;
+                }
+                for k in 0..n {
+                    let a = lp[k];
+                    let b = lp[(k + 1) % n];
+                    if a == b {
+                        continue;
+                    }
+                    used_vertices.insert(a);
+                    used_vertices.insert(b);
+                    let key = (a.min(b), a.max(b));
+                    let entry = edge_uses.entry(key).or_insert_with(|| (0, 0, Vec::new()));
+                    if a < b {
+                        entry.0 += 1;
+                    } else {
+                        entry.1 += 1;
+                    }
+                    if entry.2.last().copied() != Some(fi) {
+                        entry.2.push(fi);
+                    }
+                }
+            }
+        }
+        let mut parent: Vec<usize> = (0..face_count).collect();
+        fn find(parent: &mut [usize], mut x: usize) -> usize {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        }
+        let mut open_edges = 0usize;
+        let mut nonmanifold_edges = 0usize;
+        for (fwd, rev, faces) in edge_uses.values() {
+            let total = fwd + rev;
+            if total == 1 {
+                open_edges += 1;
+            } else if total > 2 || (total == 2 && !(*fwd == 1 && *rev == 1)) {
+                nonmanifold_edges += 1;
+            }
+            if let Some(&first) = faces.first() {
+                let r0 = find(&mut parent, first);
+                for &other in faces.iter().skip(1) {
+                    let r1 = find(&mut parent, other);
+                    if r0 != r1 {
+                        parent[r1] = r0;
+                    }
+                }
+            }
+        }
+        let mut roots: BTreeSet<usize> = BTreeSet::new();
+        for i in 0..face_count {
+            roots.insert(find(&mut parent, i));
+        }
+        let euler_characteristic = used_vertices.len() as i64 - edge_uses.len() as i64 + face_euler;
+        TopologySummary {
+            shells: roots.len(),
+            euler_characteristic,
+            open_edges,
+            nonmanifold_edges,
+        }
     }
 
     /// Exact bounding box `[min, max]` of the realized solid (including curved

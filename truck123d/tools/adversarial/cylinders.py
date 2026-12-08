@@ -1635,8 +1635,10 @@ def judge(cases, results):
             if not r.get("ok"):
                 kind = adv.refusal_kind(r.get("refusal", ""))
                 v["refusal"] = kind
-                # Empty result refusal is informational (matches allen.py & curved.py)
-                if abs(ref) <= 1e-9:
+                # Only exact-empty targets (ref == 0.0) are informational empty
+                # refusals; positive thin/grazing solids must not be masked by an
+                # absolute volume cutoff.
+                if ref == 0.0:
                     fails.append(("empty_refused", kind))
                 elif tname != "id" and base_r and base_r.get("ok"):
                     fails.append(("refusal_not_invariant", kind))
@@ -1645,14 +1647,30 @@ def judge(cases, results):
             else:
                 vol = float(r["volume"])
                 v["volume"] = vol
-                if abs(ref) <= 1e-12:
+                if ref == 0.0:
                     if abs(vol) > 1e-6 * char_vol:
                         fails.append(("wrong_volume", f"expected empty, got {vol:.3e}"))
                 else:
+                    if vol < -1e-9 * char_vol:
+                        fails.append(("negative_volume", f"got {vol:.6g}, ref {ref:.6g}"))
                     rel = abs(vol - ref) / abs(ref)
                     v["ref_rel"] = rel
                     if rel > 1e-6:
                         fails.append(("wrong_volume", f"rel {rel:.1e} (got {vol:.6g}, ref {ref:.6g})"))
+
+                # Independent topological invariants (closed orientable 2-manifold)
+                if "open_edges" in r and "nonmanifold_edges" in r:
+                    open_e = int(r["open_edges"])
+                    nm_e = int(r["nonmanifold_edges"])
+                    if open_e > 0 or nm_e > 0:
+                        fails.append(("topo_invalid", f"open={open_e} nonmanifold={nm_e}"))
+                if "euler_characteristic" in r and "shells" in r:
+                    chi = int(r["euler_characteristic"])
+                    shells = int(r["shells"])
+                    v["shells"] = shells
+                    v["euler_characteristic"] = chi
+                    if shells > 0 and (chi % 2) != 0:
+                        fails.append(("topo_invalid", f"odd euler chi={chi} shells={shells}"))
 
                 if tname != "id" and base_r and base_r.get("ok"):
                     bvol = float(base_r["volume"])
@@ -1662,6 +1680,21 @@ def judge(cases, results):
                     if rel_inv > 1e-7:
                         check = "not_commutative" if tname == "swap" else "not_invariant"
                         fails.append((check, f"rel {rel_inv:.1e}"))
+                    if (
+                        "shells" in r
+                        and "shells" in base_r
+                        and "euler_characteristic" in r
+                        and "euler_characteristic" in base_r
+                    ):
+                        t_now = (int(r["shells"]), int(r["euler_characteristic"]))
+                        t_base = (int(base_r["shells"]), int(base_r["euler_characteristic"]))
+                        if t_now != t_base:
+                            fails.append(
+                                (
+                                    "topo_not_invariant",
+                                    f"shells/chi {t_base[0]}/{t_base[1]} -> {t_now[0]}/{t_now[1]}",
+                                )
+                            )
                     if "faces" in r and "faces" in base_r:
                         if (r.get("faces"), r.get("edges")) != (base_r.get("faces"), base_r.get("edges")):
                             v["topo_diff"] = f"{base_r.get('faces')}/{base_r.get('edges')} -> {r.get('faces')}/{r.get('edges')}"

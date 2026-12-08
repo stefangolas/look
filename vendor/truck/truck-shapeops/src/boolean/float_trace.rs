@@ -1133,6 +1133,7 @@ where
         };
         [snap(uv[0]), snap(uv[1])]
     };
+    let coincident_edge_gap = COINCIDENT_EDGE_GAP;
     let on_other_uv = |tau: f64| -> Option<[f64; 2]> {
         let point = surface_point(edge, edge_point(tau))?;
         let other_uv = project_hinted(point, None)?;
@@ -1151,7 +1152,7 @@ where
         // would also take an edge that merely passes close to a face (a
         // flush stay end on the monocoque) and drop crossings it needs.
         surface_point(other, other_uv)
-            .is_some_and(|other_point| distance(point, other_point) <= COINCIDENT_EDGE_GAP)
+            .is_some_and(|other_point| distance(point, other_point) <= coincident_edge_gap)
             .then_some(other_uv)
     };
     let on_other = |tau: f64| -> bool { on_other_uv(tau).is_some() };
@@ -1184,11 +1185,11 @@ where
                 let snapped = run_snap(uv);
                 inside(snapped)
                     && if snapped == uv {
-                        *dist_k <= COINCIDENT_EDGE_GAP
+                        *dist_k <= coincident_edge_gap
                     } else {
                         surface_point(edge, edge_point(*tau)).is_some_and(|point| {
                             surface_point(other, snapped).is_some_and(|other_point| {
-                                distance(point, other_point) <= COINCIDENT_EDGE_GAP
+                                distance(point, other_point) <= coincident_edge_gap
                             })
                         })
                     }
@@ -1242,7 +1243,7 @@ where
                 let uv = run_snap([u, v]);
                 let on = inside(uv)
                     && surface_point(other, uv).is_some_and(|other_point| {
-                        distance(point, other_point) <= COINCIDENT_EDGE_GAP
+                        distance(point, other_point) <= coincident_edge_gap
                     });
                 Some((on, uv))
             });
@@ -1278,9 +1279,26 @@ where
             continue;
         };
         let gap = distance(point, other_point);
-        if gap.is_finite() && gap <= tau_in {
+        // Only emit a refined run-end root when the run terminated at `other`'s
+        // trim boundary, not when two non-coincident near-tangent surfaces
+        // peeled apart past `coincident_edge_gap` strictly inside `other`'s face.
+        // Test `hi` (one bracket step past `lo`): if `hi` still projects inside
+        // `other`'s trim and only fails the distance test, the run ended on an
+        // arbitrary distance contour rather than a geometric trim boundary.
+        let peeled_in_interior = surface_point(edge, edge_point(hi))
+            .and_then(|p_hi| {
+                let (u, v) = other.search_nearest_parameter(p_hi, Some((hint[0], hint[1])), 20)?;
+                let uv_hi = run_snap([u, v]);
+                let p_other = surface_point(other, uv_hi)?;
+                Some(inside(uv_hi) && distance(p_hi, p_other) > coincident_edge_gap)
+            })
+            .unwrap_or(false);
+        if gap.is_finite() && !peeled_in_interior {
             roots.push((lo, other_uv, [point.x, point.y, point.z], gap));
             refined += 1;
+        } else if gap.is_finite() {
+            crate::boolean::witness::event("trace", "coincident_run_surface_peel_skipped");
+            // @witness(trace.coincident_run_surface_peel_skipped)
         }
     }
     crate::boolean::witness::event_by("trace", "coincident_run_end_refined", refined);
@@ -1875,6 +1893,114 @@ fn clip_segment_to_trim(
     (lo < hi).then_some(())
 }
 
+/// Clips the segment `uv[0] -> uv[1]` (restricted to `range`) against a closed
+/// trim (outer `polygon` + `holes`) and returns ALL valid parameter intervals
+/// `[t0, t1]` lying inside or on the trim boundary.
+fn clip_segment_to_trim_intervals(
+    polygon: &[[f64; 2]],
+    holes: &[Vec<[f64; 2]>],
+    uv: [[f64; 2]; 2],
+    range: [f64; 2],
+) -> Vec<[f64; 2]> {
+    let loops = || std::iter::once(polygon).chain(holes.iter().map(Vec::as_slice));
+    let sides = || {
+        loops().flat_map(|ring| {
+            ring.iter()
+                .zip(ring.iter().cycle().skip(1))
+                .map(|(&a, &b)| (a, b))
+        })
+    };
+    let scale = loops()
+        .flatten()
+        .chain(uv.iter())
+        .fold(1.0_f64, |m, p| m.max(p[0].abs()).max(p[1].abs()));
+    let tol = 1.0e-9 * scale;
+    let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+    let sub = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
+    let (p, d) = (uv[0], sub(uv[1], uv[0]));
+    let dd = d[0] * d[0] + d[1] * d[1];
+    if !(dd.is_finite() && dd > 0.0) || !(range[0] < range[1]) {
+        return Vec::new();
+    }
+    let at = |t: f64| [p[0] + t * d[0], p[1] + t * d[1]];
+    let on_side = |q: [f64; 2]| {
+        sides().any(|(a, b)| {
+            let e = sub(b, a);
+            let ee = e[0] * e[0] + e[1] * e[1];
+            if ee == 0.0 {
+                return sub(q, a).iter().all(|c| c.abs() <= tol);
+            }
+            let s = ((q[0] - a[0]) * e[0] + (q[1] - a[1]) * e[1]) / ee;
+            (-tol..=1.0 + tol).contains(&s) && cross(e, sub(q, a)).abs() <= tol * ee.sqrt()
+        })
+    };
+    let odd = |q: [f64; 2]| {
+        sides().fold(false, |odd, (a, b)| {
+            if (a[1] > q[1]) != (b[1] > q[1])
+                && q[0] < a[0] + (q[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            {
+                !odd
+            } else {
+                odd
+            }
+        })
+    };
+    let mut cuts = vec![range[0], range[1]];
+    for (a, b) in sides() {
+        let e = sub(b, a);
+        let denom = cross(d, e);
+        let w = sub(a, p);
+        if denom.abs() > tol * (dd * (e[0] * e[0] + e[1] * e[1])).sqrt() {
+            let t = cross(w, e) / denom;
+            let s = cross(w, d) / denom;
+            if (-tol..=1.0 + tol).contains(&s) {
+                cuts.push(t);
+            }
+        } else {
+            cuts.push((w[0] * d[0] + w[1] * d[1]) / dd);
+            let wb = sub(b, p);
+            cuts.push((wb[0] * d[0] + wb[1] * d[1]) / dd);
+        }
+    }
+    cuts.retain(|t| t.is_finite() && *t >= range[0] - tol && *t <= range[1] + tol);
+    for t in &mut cuts {
+        *t = t.clamp(range[0], range[1]);
+    }
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|x, y| (*x - *y).abs() <= 1.0e-12);
+    let mut intervals: Vec<[f64; 2]> = Vec::new();
+    for pair in cuts.windows(2) {
+        let (t0, t1) = (pair[0], pair[1]);
+        if t1 - t0 <= 1.0e-12 {
+            continue;
+        }
+        let mid = at(0.5 * (t0 + t1));
+        if on_side(mid) || odd(mid) {
+            if let Some(last) = intervals
+                .last_mut()
+                .filter(|s| (t0 - s[1]).abs() <= 1.0e-12)
+            {
+                last[1] = t1;
+            } else {
+                intervals.push([t0, t1]);
+            }
+        }
+    }
+    intervals
+}
+
+/// Clips a ruling segment `uv[0] -> uv[1]` to all valid parameter intervals
+/// inside `face`'s trim (or `[0, 1]` when untrimmed).
+fn clip_contact_ruling_intervals(face: &FaceData, uv: [[f64; 2]; 2]) -> Vec<[f64; 2]> {
+    let Some(trim) = face.trim.as_ref() else {
+        return vec![[0.0, 1.0]];
+    };
+    if trim.polygon.len() < 3 {
+        return Vec::new();
+    }
+    clip_segment_to_trim_intervals(&trim.polygon, &trim.holes, uv, [0.0, 1.0])
+}
+
 /// Polishes a surface UV projection to machine precision using 2x2 Gauss-Newton
 /// steps on `surface.eval_ders1` (counteracting `search_nearest_parameter`'s
 /// 1e-6 stopping tolerance on curved and non-affine planar patches).
@@ -1943,7 +2069,11 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
     let (origin, normal, scale) = flat.plane()?;
     let controls = patch.control_points();
     let (rows, cols) = (controls.len(), controls.first()?.len());
-    let distance_band = 128.0 * f64::EPSILON * scale.max(1.0);
+    // World-space quantization baked into `far_rot` control points before
+    // local-frame shifting can reach ~1e-12 even when local `scale ~ 10`; keep
+    // the tangency-contact tolerance above that floor while staying orders of
+    // magnitude below 1e-9 sub-band / 1e-6 resolved separations.
+    let distance_band = (1.0e-11 * scale.max(1.0)).max(128.0 * f64::EPSILON * scale.max(1.0));
     // The Bernstein coefficients of the plane distance on one control line
     // along the curved direction (degree 2 or 3), and their tolerance band.
     let line = |quadratic_u: bool, side: usize, degree: usize| -> Option<([f64; 4], f64)> {
@@ -2199,6 +2329,14 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
 /// midpoint over the curved parameter. It is admitted only when its clipped
 /// ends and its midpoint lie on `second`, their projections lie on one ruling
 /// of `second`, and the normals agree; the sample is float-decided.
+/// Order-two contact between two ruled quadratic patches with a common ruling
+/// direction (parallel cylinders, fillets, swept arcs).
+///
+/// Formulated via a canonical shared line support `L(s) = p + s * d` with
+/// independently restricted trimmed domains `D_A` and `D_B`, intersecting to
+/// `D_contact = D_A ∩ D_B`. This is symmetric in `(first, second)` and handles
+/// partial axial overlap, full containment, seam-aligned tangencies, and holed
+/// trims uniformly.
 fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<TangentSample> {
     let a = first.surface.as_ref()?;
     let b = second.surface.as_ref()?;
@@ -2225,10 +2363,23 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
         return None;
     };
     let uv_a = |t: f64, v: f64| if quadratic_a { [t, v] } else { [v, t] };
+    let uv_b = |t: f64, v: f64| if quadratic_b { [t, v] } else { [v, t] };
     // Necessary conditions first: the control boxes meet, and every control
     // ruling of both patches has one direction.
     let ([alo, ahi], [blo, bhi]) = (a.bbox(), b.bbox());
-    if (0..3).any(|k| alo[k] > bhi[k] || blo[k] > ahi[k]) {
+    let scale = alo
+        .iter()
+        .chain(&ahi)
+        .chain(&blo)
+        .chain(&bhi)
+        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
+    let band = 128.0 * f64::EPSILON * scale;
+    // World-space quantization baked into `far_rot` control points before
+    // local-frame shifting can reach ~1e-12 even when local `scale ~ 10`; keep
+    // the tangency-contact tolerance above that floor while staying orders of
+    // magnitude below 1e-9 sub-band / 1e-6 resolved separations.
+    let contact_band = (1.0e-11 * scale).max(band);
+    if (0..3).any(|k| alo[k] > bhi[k] + band || blo[k] > ahi[k] + band) {
         return None;
     }
     let directions = |s: &SharedSurface, quadratic_u: bool| -> Vec<Vector3> {
@@ -2250,167 +2401,318 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
         .chain(directions(b, quadratic_b))
         .collect();
     let reference = rulings[0];
+    let ref_mag = reference.magnitude();
+    if !(ref_mag > 0.0 && ref_mag.is_finite()) {
+        return None;
+    }
     if rulings
         .iter()
-        .any(|d| d.cross(reference).magnitude() > 1.0e-9 * d.magnitude() * reference.magnitude())
+        .any(|d| d.cross(reference).magnitude() > 1.0e-9 * d.magnitude() * ref_mag)
     {
         return None;
     }
-    // Both patches are cylinders over their sections in the plane across
-    // the rulings, so a contact is a point where the two sections touch.
-    // When both sections are circles that cannot touch (concentric bores and
-    // shafts, separated or crossing circles) or are one circle, no contact
-    // ruling is shared.
-    if circular_sections_cannot_touch(a, quadratic_a, b, quadratic_b, reference) {
-        return None;
-    }
-    let project_raw = second.project();
-    let project_refined =
-        |p: Point3| -> Option<[f64; 2]> { Some(refine_uv_projection(b, p, project_raw(p)?)) };
-    let [lo, hi] = a.bbox();
-    let scale = lo
-        .iter()
-        .chain(hi.iter())
-        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
-    let band = 128.0 * f64::EPSILON * scale;
-    let gap_at = |t: f64| -> Option<f64> {
-        let p = surface_point(a, uv_a(t, 0.5))?;
-        let q = project_raw(p)?;
-        Some(distance(p, surface_point(b, q)?))
+    let d_hat = reference / ref_mag;
+    let seed_dir = if d_hat.x.abs() < 0.9 {
+        Vector3::unit_x()
+    } else {
+        Vector3::unit_y()
     };
-    const SCAN: usize = 64;
-    let (mut t, coarse) = (0..=SCAN)
-        .filter_map(|k| {
-            let t = k as f64 / SCAN as f64;
-            gap_at(t).map(|g| (t, g))
-        })
-        .min_by(|x, y| x.1.total_cmp(&y.1))?;
-    // Near a contact the gap grows with the square of the offset, so the
-    // nearest scan sample is within a small fraction of the patch size; a
-    // pair that stays apart by more is not refined.
-    let diagonal = (0..3)
-        .map(|k| (ahi[k] - alo[k]).powi(2))
-        .sum::<f64>()
-        .sqrt();
-    if coarse > 1.0e-2 * diagonal {
-        reject(&format!("coarse gap {coarse:e} diagonal {diagonal:e}"));
+    let e1 = d_hat.cross(seed_dir).normalize();
+    let e2 = d_hat.cross(e1);
+
+    // Axial span of each patch along `d_hat` to locate the shared overlap
+    // slice `s_mid` before section-contact discovery.
+    let axial_span = |s: &SharedSurface| -> (f64, f64) {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for row in s.control_points() {
+            for h in row {
+                let v = Vector3::new(h.x / h.w, h.y / h.w, h.z / h.w).dot(d_hat);
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+        (lo, hi)
+    };
+    let (sa_lo, sa_hi) = axial_span(a);
+    let (sb_lo, sb_hi) = axial_span(b);
+    let s_ov_lo = sa_lo.max(sb_lo);
+    let s_ov_hi = sa_hi.min(sb_hi);
+    if s_ov_lo > s_ov_hi + band {
+        reject("disjoint axial spans");
         return None;
     }
-    let (mut left, mut right) = (
-        (t - 1.0 / SCAN as f64).max(0.0),
-        (t + 1.0 / SCAN as f64).min(1.0),
-    );
-    let ratio = 0.5 * (5.0_f64.sqrt() - 1.0);
-    for _ in 0..80 {
-        let x1 = right - ratio * (right - left);
-        let x2 = left + ratio * (right - left);
-        if gap_at(x1)? <= gap_at(x2)? {
-            right = x2;
+    let s_mid = 0.5 * (s_ov_lo + s_ov_hi);
+
+    // Snap a near-boundary unit-square parameter onto `[0, 1]`.
+    let snap01 = |v: f64| -> Option<f64> {
+        if (-1.0e-9..=1.0 + 1.0e-9).contains(&v) {
+            Some(v.clamp(0.0, 1.0))
         } else {
-            left = x1;
+            None
         }
-    }
-    t = 0.5 * (left + right);
-    // The gap is quadratic in the offset from the contact, so its minimum
-    // places the ruling only to about the square root of the precision. The
-    // normals' cross product along the ruling changes sign linearly through
-    // the contact: bisect it inside the bracket when it does change sign.
-    let twist = |t: f64| -> Option<f64> {
-        let (p, du, dv) = a.eval_ders1(uv_a(t, 0.5)[0], uv_a(t, 0.5)[1]);
-        let q = project_refined(p)?;
-        let (_, eu, ev) = b.eval_ders1(q[0], q[1]);
-        let ruling = if quadratic_a { dv } else { du };
-        let (na, nb) = (du.cross(dv), eu.cross(ev));
-        Some(na.cross(nb).dot(ruling) / (na.magnitude() * nb.magnitude() * ruling.magnitude()))
     };
-    let (mut lo, mut hi) = (
-        (t - 1.0 / SCAN as f64).max(0.0),
-        (t + 1.0 / SCAN as f64).min(1.0),
-    );
-    let (mut f_lo, f_hi) = (twist(lo)?, twist(hi)?);
-    if f_lo * f_hi < 0.0 {
-        for _ in 0..200 {
-            let m = 0.5 * (lo + hi);
-            if m == lo || m == hi {
-                break;
-            }
-            let f_m = twist(m)?;
-            if f_m == 0.0 {
-                lo = m;
-                hi = m;
-                break;
-            }
-            if f_m * f_lo < 0.0 {
-                hi = m;
+    let project_a_raw = first.project();
+    let project_b_raw = second.project();
+    let project_a_ref =
+        |p: Point3| -> Option<[f64; 2]> { Some(refine_uv_projection(a, p, project_a_raw(p)?)) };
+    let project_b_ref =
+        |p: Point3| -> Option<[f64; 2]> { Some(refine_uv_projection(b, p, project_b_raw(p)?)) };
+
+    // Discover the canonical contact parameters `(t_a, t_b)` on `[0, 1]^2`.
+    // For circular cylinders (the common case), compute the exact analytical
+    // tangency point from the two section circles: symmetric, machine-exact,
+    // and immune to seam-boundary golden-section/bisection stagnation.
+    let (t_a, t_b) = if let (Some((ca, ra)), Some((cb, rb))) = (
+        circular_section(a, quadratic_a, [e1, e2], scale),
+        circular_section(b, quadratic_b, [e1, e2], scale),
+    ) {
+        let dx = cb[0] - ca[0];
+        let dy = cb[1] - ca[1];
+        let between = dx.hypot(dy);
+        let coincident = 1.0e3 * band;
+        if between <= coincident && (ra - rb).abs() <= coincident {
+            return None;
+        }
+        let ext_def = (between - (ra + rb)).abs();
+        let int_def = (between - (ra - rb).abs()).abs();
+        if ext_def.min(int_def) > 1.0e-6 * scale || !(between > 0.0) {
+            return None;
+        }
+        let ux = dx / between;
+        let uy = dy / between;
+        // Exact 2D contact point in the `(e1, e2)` section plane.
+        let p2d = if ext_def <= int_def {
+            [ca[0] + ra * ux, ca[1] + ra * uy]
+        } else if ra >= rb {
+            [ca[0] + ra * ux, ca[1] + ra * uy]
+        } else {
+            [cb[0] - rb * ux, cb[1] - rb * uy]
+        };
+        let p_vec = e1 * p2d[0] + e2 * p2d[1] + d_hat * s_mid;
+        let p_mid = Point3::new(p_vec.x, p_vec.y, p_vec.z);
+        let qa = project_a_ref(p_mid)?;
+        let qb = project_b_ref(p_mid)?;
+        let ta = snap01(if quadratic_a { qa[0] } else { qa[1] })?;
+        let tb = snap01(if quadratic_b { qb[0] } else { qb[1] })?;
+        // Verify the projected points on both patches actually lie at `p_mid`
+        // (checks that both patches' angular arcs reach the tangency point).
+        let pa = surface_point(
+            a,
+            uv_a(
+                ta,
+                (if quadratic_a { qa[1] } else { qa[0] }).clamp(0.0, 1.0),
+            ),
+        )?;
+        let pb = surface_point(
+            b,
+            uv_b(
+                tb,
+                (if quadratic_b { qb[1] } else { qb[0] }).clamp(0.0, 1.0),
+            ),
+        )?;
+        if distance(pa, p_mid) > contact_band || distance(pb, p_mid) > contact_band {
+            reject(&format!(
+                "circular contact off patch arcs da={:e} db={:e}",
+                distance(pa, p_mid),
+                distance(pb, p_mid)
+            ));
+            return None;
+        }
+        (ta, tb)
+    } else {
+        // General non-circular ruled patch fallback, evaluated at the axial
+        // overlap midpoint `s_mid`.
+        if circular_sections_cannot_touch(a, quadratic_a, b, quadratic_b, reference) {
+            return None;
+        }
+        let va_mid = if (sa_hi - sa_lo).abs() > 1.0e-15 {
+            ((s_mid - sa_lo) / (sa_hi - sa_lo)).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let gap_at = |t: f64| -> Option<f64> {
+            let p = surface_point(a, uv_a(t, va_mid))?;
+            let q = project_b_raw(p)?;
+            Some(distance(p, surface_point(b, q)?))
+        };
+        const SCAN: usize = 64;
+        let (mut t, coarse) = (0..=SCAN)
+            .filter_map(|k| {
+                let t = k as f64 / SCAN as f64;
+                gap_at(t).map(|g| (t, g))
+            })
+            .min_by(|x, y| x.1.total_cmp(&y.1))?;
+        let diagonal = (0..3)
+            .map(|k| (ahi[k] - alo[k]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        if coarse > 1.0e-2 * diagonal {
+            reject(&format!("coarse gap {coarse:e} diagonal {diagonal:e}"));
+            return None;
+        }
+        let (mut left, mut right) = (
+            (t - 1.0 / SCAN as f64).max(0.0),
+            (t + 1.0 / SCAN as f64).min(1.0),
+        );
+        let ratio = 0.5 * (5.0_f64.sqrt() - 1.0);
+        for _ in 0..80 {
+            let x1 = right - ratio * (right - left);
+            let x2 = left + ratio * (right - left);
+            if gap_at(x1)? <= gap_at(x2)? {
+                right = x2;
             } else {
-                lo = m;
-                f_lo = f_m;
+                left = x1;
             }
         }
-        t = 0.5 * (lo + hi);
-    }
-    let ends = [uv_a(t, 0.0), uv_a(t, 1.0)];
-    let mut range = [0.0, 1.0];
-    if clip_contact_ruling(first, ends, &mut range).is_none() {
-        reject("first trim clip");
+        t = 0.5 * (left + right);
+        let twist = |t: f64| -> Option<f64> {
+            let (p, du, dv) = a.eval_ders1(uv_a(t, va_mid)[0], uv_a(t, va_mid)[1]);
+            let q = project_b_ref(p)?;
+            let (_, eu, ev) = b.eval_ders1(q[0], q[1]);
+            let ruling = if quadratic_a { dv } else { du };
+            let (na, nb) = (du.cross(dv), eu.cross(ev));
+            Some(na.cross(nb).dot(ruling) / (na.magnitude() * nb.magnitude() * ruling.magnitude()))
+        };
+        let (mut lo, mut hi) = (
+            (t - 1.0 / SCAN as f64).max(0.0),
+            (t + 1.0 / SCAN as f64).min(1.0),
+        );
+        let (mut f_lo, f_hi) = (twist(lo)?, twist(hi)?);
+        if f_lo.abs() <= 1.0e-12 && gap_at(lo)? <= band {
+            t = lo;
+        } else if f_hi.abs() <= 1.0e-12 && gap_at(hi)? <= band {
+            t = hi;
+        } else if f_lo * f_hi < 0.0 {
+            for _ in 0..200 {
+                let m = 0.5 * (lo + hi);
+                if m == lo || m == hi {
+                    break;
+                }
+                let f_m = twist(m)?;
+                if f_m == 0.0 {
+                    lo = m;
+                    hi = m;
+                    break;
+                }
+                if f_m * f_lo < 0.0 {
+                    hi = m;
+                } else {
+                    lo = m;
+                    f_lo = f_m;
+                }
+            }
+            t = 0.5 * (lo + hi);
+        }
+        let p = surface_point(a, uv_a(t, va_mid))?;
+        let qb = project_b_ref(p)?;
+        let tb = snap01(if quadratic_b { qb[0] } else { qb[1] })?;
+        (snap01(t)?, tb)
+    };
+
+    // Map each patch's ruling linearly onto the shared line parameter `s = p · d_hat`,
+    // clip independently against each patch's trim (`D_A`, `D_B`), and intersect
+    // `D_contact = D_A ∩ D_B`.
+    let p_a0 = surface_point(a, uv_a(t_a, 0.0))?;
+    let p_a1 = surface_point(a, uv_a(t_a, 1.0))?;
+    let p_b0 = surface_point(b, uv_b(t_b, 0.0))?;
+    let p_b1 = surface_point(b, uv_b(t_b, 1.0))?;
+    let s_a0 = Vector3::new(p_a0.x, p_a0.y, p_a0.z).dot(d_hat);
+    let s_a1 = Vector3::new(p_a1.x, p_a1.y, p_a1.z).dot(d_hat);
+    let s_b0 = Vector3::new(p_b0.x, p_b0.y, p_b0.z).dot(d_hat);
+    let s_b1 = Vector3::new(p_b1.x, p_b1.y, p_b1.z).dot(d_hat);
+    let da_len = s_a1 - s_a0;
+    let db_len = s_b1 - s_b0;
+    if !(da_len.abs() > 1.0e-12 * scale && db_len.abs() > 1.0e-12 * scale) {
+        reject("degenerate ruling length");
         return None;
     }
-    let at = |v: f64| {
-        [
-            ends[0][0] + v * (ends[1][0] - ends[0][0]),
-            ends[0][1] + v * (ends[1][1] - ends[0][1]),
-        ]
+    let to_s_intervals = |raw: Vec<[f64; 2]>, s0: f64, ds: f64| -> Vec<[f64; 2]> {
+        raw.into_iter()
+            .map(|[u0, u1]| {
+                let x0 = s0 + u0 * ds;
+                let x1 = s0 + u1 * ds;
+                if x0 <= x1 {
+                    [x0, x1]
+                } else {
+                    [x1, x0]
+                }
+            })
+            .collect()
     };
-    let mid = 0.5 * (range[0] + range[1]);
-    let mut on_second = [[0.0; 2]; 3];
-    let mut gap = 0.0_f64;
-    for (slot, v) in on_second.iter_mut().zip([range[0], mid, range[1]]) {
-        let p = surface_point(a, at(v))?;
-        let q = project_refined(p)?;
-        gap = gap.max(distance(p, surface_point(b, q)?));
-        *slot = q;
+    let d_a = to_s_intervals(
+        clip_contact_ruling_intervals(first, [uv_a(t_a, 0.0), uv_a(t_a, 1.0)]),
+        s_a0,
+        da_len,
+    );
+    let d_b = to_s_intervals(
+        clip_contact_ruling_intervals(second, [uv_b(t_b, 0.0), uv_b(t_b, 1.0)]),
+        s_b0,
+        db_len,
+    );
+    let mut d_contact: Vec<[f64; 2]> = Vec::new();
+    for &[a0, a1] in &d_a {
+        for &[b0, b1] in &d_b {
+            let lo = a0.max(b0);
+            let hi = a1.min(b1);
+            if hi - lo > 1.0e-9 * scale {
+                d_contact.push([lo, hi]);
+            }
+        }
     }
-    if gap > band {
-        reject(&format!("gap {gap:e} band {band:e} t {t}"));
+    if d_contact.is_empty() {
+        reject("empty contact domain D_A ∩ D_B");
+        return None;
+    }
+    let [c_lo, c_hi] = d_contact[0];
+    let c_mid = 0.5 * (c_lo + c_hi);
+    let va_of = |s: f64| ((s - s_a0) / da_len).clamp(0.0, 1.0);
+    let vb_of = |s: f64| ((s - s_b0) / db_len).clamp(0.0, 1.0);
+    let a_ends = [uv_a(t_a, va_of(c_lo)), uv_a(t_a, va_of(c_hi))];
+    let b_ends = [uv_b(t_b, vb_of(c_lo)), uv_b(t_b, vb_of(c_hi))];
+    let a_mid = uv_a(t_a, va_of(c_mid));
+    let b_mid = uv_b(t_b, vb_of(c_mid));
+
+    let mut gap = 0.0_f64;
+    for (ua, ub) in [
+        (a_ends[0], b_ends[0]),
+        (a_mid, b_mid),
+        (a_ends[1], b_ends[1]),
+    ] {
+        let pa = surface_point(a, ua)?;
+        let pb = surface_point(b, ub)?;
+        gap = gap.max(distance(pa, pb));
+    }
+    if gap > contact_band {
+        reject(&format!("gap {gap:e} band {band:e} t_a={t_a} t_b={t_b}"));
         return None;
     }
     // A contact, not a shared area: away from the ruling the surfaces part.
-    let apart = [t - 0.25, t + 0.25]
+    let va_check = va_of(c_mid);
+    let apart = [t_a - 0.25, t_a + 0.25]
         .into_iter()
         .filter(|probe| (0.0..=1.0).contains(probe))
-        .filter_map(|probe| gap_at(probe))
+        .filter_map(|probe| {
+            let p = surface_point(a, uv_a(probe, va_check))?;
+            let q = project_b_raw(p)?;
+            Some(distance(p, surface_point(b, q)?))
+        })
         .fold(0.0_f64, f64::max);
     if apart <= 1.0e3 * band {
         reject(&format!("surfaces do not part off the ruling ({apart:e})"));
         return None;
     }
-    let curved = if quadratic_b { 0 } else { 1 };
-    if (on_second[0][curved] - on_second[2][curved]).abs() > 1.0e-9
-        || (on_second[1][curved] - on_second[0][curved]).abs() > 1.0e-9
-    {
-        reject(&format!("not one ruling {on_second:?}"));
-        return None;
-    }
-    // The contact must lie in the second trim as a whole.
-    let mut inner = [0.0, 1.0];
-    if clip_contact_ruling(second, [on_second[0], on_second[2]], &mut inner).is_none() {
-        reject("second trim clip");
-        return None;
-    }
-    if inner[0] > 1.0e-9 || inner[1] < 1.0 - 1.0e-9 {
-        reject(&format!("partly outside second trim {inner:?}"));
-        return None;
-    }
-    let (_, du, dv) = a.eval_ders1(at(mid)[0], at(mid)[1]);
-    let (_, eu, ev) = b.eval_ders1(on_second[1][0], on_second[1][1]);
+    let (_, du, dv) = a.eval_ders1(a_mid[0], a_mid[1]);
+    let (_, eu, ev) = b.eval_ders1(b_mid[0], b_mid[1]);
     let (na, nb) = (du.cross(dv), eu.cross(ev));
     let normal_sine = na.cross(nb).magnitude() / (na.magnitude() * nb.magnitude());
     if normal_sine > 1.0e-9 {
         reject(&format!("normal sine {normal_sine:e}"));
+        return None;
     }
-    (normal_sine <= 1.0e-9).then_some(TangentSample {
-        uv: [at(mid), on_second[1]],
-        interval: Some([[at(range[0]), at(range[1])], [on_second[0], on_second[2]]]),
+    Some(TangentSample {
+        uv: [a_mid, b_mid],
+        interval: Some([a_ends, b_ends]),
         gap,
         normal_sine,
         grade: truck_epistemics::P2Grade::FloatDecided,

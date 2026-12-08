@@ -30,6 +30,14 @@ pub struct RealizedFacts {
     pub valid: bool,
     pub revision: u64,
     pub member_count: usize,
+    #[serde(default)]
+    pub shells: usize,
+    #[serde(default)]
+    pub euler_characteristic: i64,
+    #[serde(default)]
+    pub open_edges: usize,
+    #[serde(default)]
+    pub nonmanifold_edges: usize,
 }
 
 pub use crate::bd_bridge::BlendHandleRow as EdgeHandleRow;
@@ -178,6 +186,7 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
         let bbox = table.bbox();
         let logical_faces = table.logical_faces().len();
         let edges = table.logical_edges().count();
+        let topo = table.topology_summary();
         return RealizedFacts {
             volume,
             area,
@@ -188,6 +197,10 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
             valid: true,
             revision: table.revision(),
             member_count: 1,
+            shells: topo.shells,
+            euler_characteristic: topo.euler_characteristic,
+            open_edges: topo.open_edges,
+            nonmanifold_edges: topo.nonmanifold_edges,
         };
     }
     // Fallback when a Realized has an assembled boundary without a ResultTable.
@@ -233,6 +246,10 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
             valid: true,
             revision: realized.witness(),
             member_count: 1,
+            shells: 0,
+            euler_characteristic: 0,
+            open_edges: 0,
+            nonmanifold_edges: 0,
         };
     }
     RealizedFacts {
@@ -245,6 +262,10 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
         valid: false,
         revision: realized.witness(),
         member_count: 0,
+        shells: 0,
+        euler_characteristic: 0,
+        open_edges: 0,
+        nonmanifold_edges: 0,
     }
 }
 
@@ -257,6 +278,10 @@ pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
     let mut faces = 0usize;
     let mut logical_faces = 0usize;
     let mut edges = 0usize;
+    let mut shells = 0usize;
+    let mut euler_characteristic = 0i64;
+    let mut open_edges = 0usize;
+    let mut nonmanifold_edges = 0usize;
     let mut valid = !set.is_empty();
     for member in set.members() {
         let f = realized_member_facts(member.realized());
@@ -265,6 +290,10 @@ pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
         faces += f.faces;
         logical_faces += f.logical_faces;
         edges += f.edges;
+        shells += f.shells;
+        euler_characteristic += f.euler_characteristic;
+        open_edges += f.open_edges;
+        nonmanifold_edges += f.nonmanifold_edges;
         valid &= f.valid;
         for k in 0..3 {
             lo[k] = lo[k].min(f.bbox[0][k]);
@@ -285,6 +314,10 @@ pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
         valid,
         revision: set.witness(),
         member_count: set.len(),
+        shells,
+        euler_characteristic,
+        open_edges,
+        nonmanifold_edges,
     }
 }
 

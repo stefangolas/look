@@ -1131,9 +1131,12 @@ where
             steps: 0,
         };
     }
-    if prev_t.dot(direction) < 0.0 {
-        prev_t = -prev_t;
-    }
+    let orientation = if prev_t.dot(direction) < 0.0 {
+        -1.0_f64
+    } else {
+        1.0_f64
+    };
+    prev_t *= orientation;
 
     let mut h = config.h_init.clamp(H_MIN, config.h_max);
     let mut cur_uv = start_uv;
@@ -1176,7 +1179,7 @@ where
                 attempt_h *= 0.5;
                 continue;
             }
-            let Some((mut next_t, sin_next, next_su, next_sv)) =
+            let Some((next_t_raw, sin_next, next_su, next_sv)) =
                 scalar_tangent_and_sin(surface, implicit, uv_next)
             else {
                 return MarchOutcome {
@@ -1196,11 +1199,10 @@ where
                     steps: step,
                 };
             }
-            if next_t.dot(prev_t) < 0.0 {
-                next_t = -next_t;
-            }
-            let turn = next_t.dot(prev_t).clamp(-1.0, 1.0).acos();
-            if turn > TURN_MAX {
+            let next_t = next_t_raw * orientation;
+            let cos_turn = next_t.dot(prev_t).clamp(-1.0, 1.0);
+            let turn = cos_turn.acos();
+            if cos_turn <= 0.0 || turn > TURN_MAX {
                 attempt_h *= 0.5;
                 continue;
             }
@@ -1293,9 +1295,14 @@ where
         let in_r = inside_right(uv1_next);
         if !in_l || !in_r {
             // Clip to domain boundary by bisection on step length in [0, used_h].
+            // Track which domain `hi` actually exited at the earliest crossing:
+            // when the unbisected step overshot BOTH domains, checking the
+            // unbisected `!in_l` mislabels a partner-domain exit as LeftDomain.
             let mut lo = 0.0_f64;
             let mut hi = used_h;
             let mut best = (uv_next, uv1_next, p_next, res_next);
+            let mut hi_exited_left = !in_l;
+            let mut hi_exited_right = !in_r;
             for _ in 0..48 {
                 let mid = 0.5 * (lo + hi);
                 let dp = [prev_t.x * mid, prev_t.y * mid, prev_t.z * mid];
@@ -1316,11 +1323,15 @@ where
                 let Some(uv1m) = project_partner(pm) else {
                     break;
                 };
-                if inside_left(uvm) && inside_right(uv1m) {
+                let in_lm = inside_left(uvm);
+                let in_rm = inside_right(uv1m);
+                if in_lm && in_rm {
                     lo = mid;
                     best = (uvm, uv1m, pm, rm);
                 } else {
                     hi = mid;
+                    hi_exited_left = !in_lm;
+                    hi_exited_right = !in_rm;
                 }
             }
             eta = eta.max(best.3);
@@ -1330,7 +1341,11 @@ where
                 uv1: best.1,
                 residual: best.3,
             });
-            let stop = if !in_l {
+            let stop = if hi_exited_left && !hi_exited_right {
+                MarchStop::LeftDomain
+            } else if hi_exited_right && !hi_exited_left {
+                MarchStop::PartnerDomain
+            } else if !in_l {
                 MarchStop::LeftDomain
             } else {
                 MarchStop::PartnerDomain

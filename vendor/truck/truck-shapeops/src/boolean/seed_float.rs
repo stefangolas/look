@@ -427,31 +427,70 @@ fn on_surface_sample(
     None
 }
 
+/// An exact interior point of a fragment for surface-coincidence and membership
+/// queries. On any face with a non-affine rational chart (curved surfaces and
+/// rational disk caps whose 3D polygon rims suffer chord sagitta), samples the
+/// maximum-inradius interior point directly in 2D parameter space and lifts it
+/// through `surface.subs(u, v)` so chord sagitta can never push the sample
+/// across a curved boundary onto a partner leaf. Falls back to the 3D
+/// `most_interior_sample` projected onto the surface on affine planar faces.
+pub(super) fn exact_interior_sample(
+    owner_leaf: &LeafSolid,
+    geometry: &FragmentGeometry,
+) -> Option<Point> {
+    use truck_geometry::prelude::ParametricSurface;
+    let face = geometry.provenance().face();
+    let reference = super::nary::FaceRef::new(0, face);
+    if let Ok(face_surf) = super::float_cover::face_surface(owner_leaf, reference) {
+        let surface = &face_surf.surface;
+        if !surface.is_affine_planar() {
+            if let Some(uv) = uv_interior_sample(owner_leaf, reference, geometry) {
+                let p = surface.subs(uv[0], uv[1]);
+                let p = [p.x, p.y, p.z];
+                if p.iter().all(|c| c.is_finite()) {
+                    witness::event("r4.membership", "sample_on_surface"); // @witness(r4.membership)
+                    return Some(p);
+                }
+            }
+        }
+    }
+    let raw = most_interior_sample(geometry).or_else(|| fragment_sample_point(geometry))?;
+    Some(surface_projected_sample(owner_leaf, geometry, raw))
+}
+
 /// An interior 2D parameter point of a fragment (strictly inside its outer UV
-/// loop and outside every hole UV loop), read from `geometry.uvs()` when
-/// carried or from the authored face's `loop_uv` for an unsplit single-loop
-/// fragment.
+/// loop and outside every hole UV loop), maximizing UV distance to all outer
+/// and hole boundary segments so thin crescents stay strictly inside their true
+/// curved boundaries.
 fn uv_interior_sample(
     owner_leaf: &LeafSolid,
     reference: super::nary::FaceRef,
     geometry: &FragmentGeometry,
 ) -> Option<[f64; 2]> {
-    let uv_in_loops = |loops_uv: &[Vec<[f64; 2]>], pt: [f64; 2]| -> bool {
-        let Some(outer) = loops_uv.first() else {
-            return false;
-        };
-        let on_any_edge = loops_uv.iter().any(|ring| {
-            let m = ring.len();
-            (0..m).any(|k| {
-                super::float_cover::point_segment_gap_uv(pt, ring[k], ring[(k + 1) % m]) <= 1.0e-7
-            })
-        });
-        if on_any_edge || !super::incidence::uv_in_polygon(outer, pt) {
-            return false;
+    let uv_tol = 1.0e-12_f64;
+    let uv_in_loops = |loops_uv: &[Vec<[f64; 2]>], pt: [f64; 2]| -> Option<f64> {
+        let outer = loops_uv.first()?;
+        if !super::incidence::uv_in_polygon(outer, pt) {
+            return None;
         }
-        loops_uv[1..]
+        if loops_uv[1..]
             .iter()
-            .all(|hole| !super::incidence::uv_in_polygon(hole, pt))
+            .any(|hole| super::incidence::uv_in_polygon(hole, pt))
+        {
+            return None;
+        }
+        let mut min_d = f64::INFINITY;
+        for ring in loops_uv {
+            let m = ring.len();
+            for k in 0..m {
+                let d = super::float_cover::point_segment_gap_uv(pt, ring[k], ring[(k + 1) % m]);
+                if d <= uv_tol {
+                    return None;
+                }
+                min_d = min_d.min(d);
+            }
+        }
+        min_d.is_finite().then_some(min_d)
     };
     let loops_uv: Vec<Vec<[f64; 2]>> =
         if !geometry.uvs().is_empty() && geometry.uvs().len() == geometry.vertices().len() {
@@ -485,27 +524,30 @@ fn uv_interior_sample(
     if n < 3 {
         return None;
     }
-    // 1. Try UV centroid of the outer loop.
-    let c = [
+    let mut candidates: Vec<[f64; 2]> = Vec::with_capacity(n + 1);
+    candidates.push([
         outer.iter().map(|p| p[0]).sum::<f64>() / n as f64,
         outer.iter().map(|p| p[1]).sum::<f64>() / n as f64,
-    ];
-    if uv_in_loops(&loops_uv, c) {
-        return Some(c);
-    }
-    // 2. Try UV ear centroids of the outer loop (preferring the largest-area ear).
-    let mut best: Option<(f64, [f64; 2])> = None;
+    ]);
     for i in 0..n {
         let a = outer[(i + n - 1) % n];
         let b = outer[i];
         let d = outer[(i + 1) % n];
-        let area2 = ((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])).abs();
-        if !(area2 > 1.0e-14) {
-            continue;
+        candidates.push([(a[0] + b[0] + d[0]) / 3.0, (a[1] + b[1] + d[1]) / 3.0]);
+    }
+    let base = candidates.len().min(64);
+    for i in 0..base {
+        for j in i + 1..base {
+            let (p, q) = (candidates[i], candidates[j]);
+            candidates.push([0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])]);
         }
-        let ear = [(a[0] + b[0] + d[0]) / 3.0, (a[1] + b[1] + d[1]) / 3.0];
-        if uv_in_loops(&loops_uv, ear) && best.is_none_or(|(best_a, _)| area2 > best_a) {
-            best = Some((area2, ear));
+    }
+    let mut best: Option<(f64, [f64; 2])> = None;
+    for pt in candidates {
+        if let Some(inrad) = uv_in_loops(&loops_uv, pt) {
+            if best.is_none_or(|(best_r, _)| inrad > best_r) {
+                best = Some((inrad, pt));
+            }
         }
     }
     best.map(|(_, pt)| pt)
@@ -559,23 +601,27 @@ pub(crate) fn most_interior_sample(geometry: &FragmentGeometry) -> Option<Point>
             ]);
         }
     }
-    let mut edges: Vec<(Point, Point)> = Vec::with_capacity(n);
-    for index in 0..n {
-        let a = *vertices.get(*outer.get(index)?)?;
-        let b = *vertices.get(*outer.get((index + 1) % n)?)?;
-        edges.push((a, b));
+    let band = super::incidence::exact_at(vertices);
+    let mut edges: Vec<(Point, Point)> = Vec::new();
+    for lp in geometry.loops() {
+        for index in 0..lp.len() {
+            let a = *vertices.get(*lp.get(index)?)?;
+            let b = *vertices.get(*lp.get((index + 1) % lp.len())?)?;
+            edges.push((a, b));
+        }
     }
     let mut best: Option<(f64, Point)> = None;
     for p in candidates {
-        // Early-exit inradius check: if any boundary edge is strictly closer
-        // than the current best inradius, this candidate cannot win (skipping
-        // the rest of the edges and the full `point_in_fragment` test).
-        let threshold = best.map_or(-1.0, |(r, _)| r);
+        // Early-exit inradius check: if any boundary edge (outer or hole) is
+        // closer than the current best inradius (or within the exact band),
+        // this candidate cannot win (skipping the rest of the edges and the
+        // full `point_in_fragment` test).
+        let threshold = best.map_or(band, |(r, _)| r);
         let mut min_d = f64::INFINITY;
         let mut pruned = false;
         for &(a, b) in &edges {
             let d = point_segment_distance(p, a, b);
-            if d < threshold {
+            if d < threshold || d <= band {
                 pruned = true;
                 break;
             }
