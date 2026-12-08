@@ -3730,6 +3730,56 @@ impl EdgeLists {
         }
     }
 
+    /// Rewrites every listed [`EdgePoint`] through the finalized rename table so
+    /// the edge lists carry the exact same canonical names and coordinates that
+    /// [`Self::apply_renames`] applies to trace arcs. Any point renamed to one
+    /// of its own edge's end vertices is dropped, and duplicate canonical names
+    /// on an edge list collapse to the first occurrence.
+    pub(super) fn sync_lists_with_renames(
+        &mut self,
+        vertex_ids: &BTreeMap<(usize, usize), u64>,
+    ) -> usize {
+        if self.renames.is_empty() {
+            return 0;
+        }
+        let keys: Vec<EdgeKey> = self.lists.keys().copied().collect();
+        let mut updated = 0usize;
+        for key in keys {
+            let lo_id = vertex_ids.get(&(key.leaf, key.lo)).copied();
+            let hi_id = vertex_ids.get(&(key.leaf, key.hi)).copied();
+            let Some(old_list) = self.lists.get(&key) else {
+                continue;
+            };
+            if !old_list.iter().any(|p| self.renamed(p.id).is_some()) {
+                continue;
+            }
+            let mut new_list: Vec<EdgePoint> = Vec::with_capacity(old_list.len());
+            let mut evidence_moves: Vec<(u64, u64)> = Vec::new();
+            for &(mut pt) in old_list {
+                let orig_id = pt.id;
+                if let Some((winner_id, winner_pt)) = self.renamed(orig_id) {
+                    updated += 1;
+                    if lo_id == Some(winner_id) || hi_id == Some(winner_id) {
+                        continue;
+                    }
+                    pt.id = winner_id;
+                    pt.point = winner_pt;
+                    evidence_moves.push((orig_id, winner_id));
+                }
+                if !new_list.iter().any(|q| q.id == pt.id) {
+                    new_list.push(pt);
+                }
+            }
+            for (from_id, to_id) in evidence_moves {
+                if let Some(ev) = self.evidence.get(&(key, from_id)).copied() {
+                    self.evidence.entry((key, to_id)).or_insert(ev);
+                }
+            }
+            self.lists.insert(key, new_list);
+        }
+        updated
+    }
+
     /// Applies the renames to every arc: one name, one point (P2 table mode).
     /// Returns the number of placements renamed.
     pub(super) fn apply_renames(

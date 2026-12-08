@@ -1419,30 +1419,50 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
 /// The gate consumes a `Shell`; the assembly builds the same finite complex
 /// with shared edge objects (so the gate sees each 1-cell once, not once per
 /// incident face) and the boundary's own vertex identities. A point identity
-/// may belong to two closed shells: validate each edge-connected shell, not
-/// the homology of their vertex-glued union. Shared edges remain shared and
-/// an edge with more than two incident faces still fails the unchanged gate.
+/// may belong to two closed shells or to two disjoint face umbrellas on one
+/// shell (e.g. a pinched tangent contact): validate the unpinched manifold
+/// components, not the homology of their vertex-glued quotient. Shared edges
+/// remain shared and any open, irregular, or misoriented edge still fails the
+/// unchanged gate.
 pub(crate) fn homology_passes(boundary: &LeafBoundary) -> bool {
-    let vertices: Vec<Vertex<[f64; 3]>> = boundary
-        .vertices()
+    let face_loops: Vec<Vec<&[usize]>> = boundary
+        .faces()
         .iter()
-        .copied()
-        .map(Vertex::new)
+        .map(|face| face.all_loops().collect())
         .collect();
+    let unpinched = super::result_table::unpinch_vertex_umbrellas(&face_loops);
+    if unpinched.irregular_vertex_links > 0 {
+        if crate::boolean::diag::on("LOOK_ASSEMBLY_TRACE") {
+            eprintln!(
+                "ASSEMBLY gate: irregular_vertex_links={}",
+                unpinched.irregular_vertex_links
+            );
+        }
+        return false;
+    }
+    let mut vertices: Vec<Vertex<[f64; 3]>> =
+        Vec::with_capacity(unpinched.unpinched_vertices.len());
+    for &orig in &unpinched.unpinched_vertices {
+        let Some(&point) = boundary.vertices().get(orig) else {
+            return false;
+        };
+        vertices.push(Vertex::new(point));
+    }
     let mut edges: rustc_hash::FxHashMap<(usize, usize), Edge<[f64; 3], ()>> =
         rustc_hash::FxHashMap::with_capacity_and_hasher(
             boundary.faces().len() * 2,
             Default::default(),
         );
     let mut shell: Shell<[f64; 3], (), ()> = Shell::new();
-    for face in boundary.faces() {
-        let mut wires: Vec<Wire<[f64; 3], ()>> = Vec::with_capacity(1 + face.holes().len());
-        for loop_ in face.all_loops() {
+    for (fi, loops) in face_loops.iter().enumerate() {
+        let mut wires: Vec<Wire<[f64; 3], ()>> = Vec::with_capacity(loops.len());
+        for (li, loop_) in loops.iter().enumerate() {
+            let u_loop = &unpinched.corner_vertex[fi][li];
             let count = loop_.len();
             let mut wire_edges: Vec<Edge<[f64; 3], ()>> = Vec::with_capacity(count);
             let mut step = 0usize;
             while step < count {
-                let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count))
+                let (Some(&from), Some(&to)) = (u_loop.get(step), u_loop.get((step + 1) % count))
                 else {
                     return false;
                 };

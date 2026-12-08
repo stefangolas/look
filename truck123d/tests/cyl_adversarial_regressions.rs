@@ -372,3 +372,229 @@ fn skew_one_loop_volume_accuracy_and_topology() {
     assert_eq!(sub_facts.open_edges, 0);
     assert_eq!(sub_facts.nonmanifold_edges, 0);
 }
+
+#[test]
+fn par_int_tan_seam_perturbed_constructs_manifold_ops() {
+    // Internally tangent parallel cylinders (r1=5, h1=16 at origin; r2=3, h2=20
+    // at x=2) with B's seam rotated by +-1e-6 / +-1e-9 rad: seed_vertex_renames
+    // must propagate into EdgeLists so edge-border splits and trace arcs share
+    // the same canonical vertex id at [5, 0, +-8].
+    // (a_minus_b is a genuine 1D tangent-line non-manifold edge along [5,0,+-8].)
+    let c1 = make_cyl(5.0, 16.0, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0);
+    for seam_rad in [1.0e-6_f64 / 3.0, -1.0e-6_f64 / 3.0, 1.0e-9_f64 / 3.0] {
+        let c2 = make_cyl(
+            3.0,
+            20.0,
+            [2.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            seam_rad.to_degrees(),
+        );
+        assert_rel(
+            bool_vol("union", &c1, &c2),
+            1369.73439696515,
+            &format!("par_int_tan_seam union {seam_rad:e}"),
+        );
+        assert_rel(
+            bool_vol("intersect", &c1, &c2),
+            452.3893421169302,
+            &format!("par_int_tan_seam intersect {seam_rad:e}"),
+        );
+        assert_rel(
+            bool_vol("subtract", &c2, &c1),
+            113.09733552923255,
+            &format!("par_int_tan_seam b_minus_a {seam_rad:e}"),
+        );
+    }
+}
+
+#[test]
+fn skew_pinch_single_shell_and_two_lobes_topology() {
+    // Internally tangent perpendicular skew cylinders (r1=5, h1=22 at origin;
+    // r2=3, h2=24 at x=2 along Y): a_minus_b is a single connected shell with
+    // one pinch vertex at [5, 0, 0] (unpinched chi=2, shells=1, pinch=1);
+    // b_minus_a is two lobes touching at [5, 0, 0] (unpinched chi=4, shells=2, pinch=1).
+    let c1 = make_cyl(5.0, 22.0, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0);
+    let c2 = make_cyl(3.0, 24.0, [2.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0);
+
+    let amb_val = json!({ "boolean": { "mode": "subtract", "a": c1, "b": c2 } });
+    let amb_tree: TreeNode = serde_json::from_value(amb_val.clone()).expect("valid tree");
+    let amb = realize_facts_cached(&amb_val.to_string(), &amb_tree)
+        .expect("skew_pinch a_minus_b must realize");
+    assert_rel(amb.volume, 1488.1295306477905, "skew_pinch a_minus_b");
+    assert_eq!(amb.shells, 1);
+    assert_eq!(amb.components, 1);
+    assert_eq!(amb.euler_characteristic, 1);
+    assert_eq!(amb.normalized_euler_characteristic, 2);
+    assert_eq!(amb.open_edges, 0);
+    assert_eq!(amb.nonmanifold_edges, 0);
+    assert_eq!(amb.pinch_vertices, 1);
+    assert_eq!(amb.irregular_vertex_links, 0);
+
+    let bma_val = json!({ "boolean": { "mode": "subtract", "a": c2, "b": c1 } });
+    let bma_tree: TreeNode = serde_json::from_value(bma_val.clone()).expect("valid tree");
+    let bma = realize_facts_cached(&bma_val.to_string(), &bma_tree)
+        .expect("skew_pinch b_minus_a must realize");
+    assert_rel(bma.volume, 438.8375843487994, "skew_pinch b_minus_a");
+    assert_eq!(bma.shells, 2);
+    assert_eq!(bma.components, 1);
+    assert_eq!(bma.euler_characteristic, 3);
+    assert_eq!(bma.normalized_euler_characteristic, 4);
+    assert_eq!(bma.open_edges, 0);
+    assert_eq!(bma.nonmanifold_edges, 0);
+    assert_eq!(bma.pinch_vertices, 1);
+    assert_eq!(bma.irregular_vertex_links, 0);
+}
+
+fn far_rot_matrix() -> [[f64; 3]; 3] {
+    // Rodrigues rotation around (1, 2, 3) by 0.7371 rad (matches adv.ROT).
+    let inv = 1.0 / (1.0_f64 + 4.0 + 9.0).sqrt();
+    let (kx, ky, kz) = (1.0 * inv, 2.0 * inv, 3.0 * inv);
+    let (c, s) = (0.7371_f64.cos(), 0.7371_f64.sin());
+    let omc = 1.0 - c;
+    [
+        [
+            c + kx * kx * omc,
+            kx * ky * omc - kz * s,
+            kx * kz * omc + ky * s,
+        ],
+        [
+            ky * kx * omc + kz * s,
+            c + ky * ky * omc,
+            ky * kz * omc - kx * s,
+        ],
+        [
+            kz * kx * omc - ky * s,
+            kz * ky * omc + kx * s,
+            c + kz * kz * omc,
+        ],
+    ]
+}
+
+fn mat_vec(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    [
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ]
+}
+
+fn apply_far_rot(part: &Value) -> Value {
+    let m = far_rot_matrix();
+    let shift = [1234.5678, -2345.6789, 3456.7891];
+    let p = part.get("part").expect("part");
+    let pos = [
+        p["x"].as_f64().unwrap(),
+        p["y"].as_f64().unwrap(),
+        p["z"].as_f64().unwrap(),
+    ];
+    let pos2 = mat_vec(&m, pos);
+    let rot = &p["rotation"];
+    let read_v = |k: &str| {
+        let a = rot[k].as_array().unwrap();
+        [
+            a[0].as_f64().unwrap(),
+            a[1].as_f64().unwrap(),
+            a[2].as_f64().unwrap(),
+        ]
+    };
+    let xd = mat_vec(&m, read_v("x_dir"));
+    let yd = mat_vec(&m, read_v("y_dir"));
+    let zd = mat_vec(&m, read_v("z_dir"));
+    json!({
+        "part": {
+            "solid": p["solid"],
+            "x": pos2[0] + shift[0],
+            "y": pos2[1] + shift[1],
+            "z": pos2[2] + shift[2],
+            "rz": 0.0,
+            "rotation": { "x_dir": xd, "y_dir": yd, "z_dir": zd }
+        }
+    })
+}
+
+#[test]
+fn cap_inside_and_meets_far_rot_no_seed_chord_override() {
+    // Under far_rot, a real marched SSI curve must always outrank a synthetic
+    // fallback `seed_chord` under mutual coverage (clears the 11 Phase-0
+    // cap+-1e-09 far_rot R6 refusals).
+    let c1 = apply_far_rot(&make_cyl(5.0, 20.0, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0));
+    for d in [1.0e-9, -1.0e-9] {
+        let c2 = apply_far_rot(&make_cyl(3.0, 10.0, [0.0, d, 0.0], [0.0, 1.0, 0.0], 0.0));
+        assert_rel(
+            bool_vol("union", &c1, &c2),
+            1584.169338045561,
+            &format!("cap_inside far_rot union d={d:e}"),
+        );
+        assert_rel(
+            bool_vol("intersect", &c1, &c2),
+            269.370327523285,
+            &format!("cap_inside far_rot intersect d={d:e}"),
+        );
+        assert_rel(
+            bool_vol("subtract", &c1, &c2),
+            1301.425999271612,
+            &format!("cap_inside far_rot a_minus_b d={d:e}"),
+        );
+    }
+    let c_meets = apply_far_rot(&make_cyl(
+        3.0,
+        10.0,
+        [0.0, 10.0 - 1.0e-9, 0.0],
+        [0.0, 1.0, 0.0],
+        0.0,
+    ));
+    assert_rel(
+        bool_vol("union", &c1, &c_meets),
+        1853.5396656462362,
+        "cap_meets far_rot union cap-1e-09",
+    );
+    assert_rel(
+        bool_vol("subtract", &c1, &c_meets),
+        1570.7963267948966,
+        "cap_meets far_rot a_minus_b cap-1e-09",
+    );
+}
+
+#[test]
+fn coaxial_rad_1e6_far_rot_topology_invariant() {
+    // Coaxial cylinders with a 1e-6 radial gap must stay cleanly separated at
+    // both id and far_rot (`exact_at` coincident_edge_gap, no spurious face
+    // split or pinch vertex).
+    let c1 = make_cyl(5.0, 16.0, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0);
+    let c2 = make_cyl(5.0 + 1.0e-6, 24.0, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0);
+    for (label, a, b) in [
+        ("id", c2.clone(), c1.clone()),
+        ("far_rot", apply_far_rot(&c2), apply_far_rot(&c1)),
+    ] {
+        let val = json!({ "boolean": { "mode": "subtract", "a": a, "b": b } });
+        let tree: TreeNode = serde_json::from_value(val.clone()).expect("valid tree");
+        let f = realize_facts_cached(&val.to_string(), &tree).expect("must realize");
+        assert_eq!(f.shells, 2, "{label} shells");
+        assert_eq!(f.components, 2, "{label} components");
+        assert_eq!(f.euler_characteristic, 4, "{label} global chi");
+        assert_eq!(
+            f.normalized_euler_characteristic, 4,
+            "{label} normalized chi"
+        );
+        assert_eq!(f.pinch_vertices, 0, "{label} pinch_vertices");
+        assert_eq!(f.irregular_vertex_links, 0, "{label} irregular links");
+    }
+}
+
+#[test]
+fn skew_crit_sum_tan_lens_sub_ppm_accuracy() {
+    // Resolved near-tangent skew lenses (d = -1e-4, -1e-6) must achieve
+    // sub-ppm volume accuracy via local curvature sagitta refinement.
+    let c1 = make_cyl(5.0, 22.0, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0);
+    for (d, ref_vol) in [
+        (1.0e-4_f64, 1.2167254912190076e-7),
+        (1.0e-6_f64, 1.21673352190785e-11),
+    ] {
+        let c2 = make_cyl(3.0, 24.0, [8.0 - d, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0);
+        assert_rel(
+            bool_vol("intersect", &c1, &c2),
+            ref_vol,
+            &format!("skew crit_sum_tan intersect d=-{d:e}"),
+        );
+    }
+}

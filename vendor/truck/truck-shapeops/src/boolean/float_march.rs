@@ -1719,8 +1719,10 @@ where
             } else {
                 0.0
             };
+            let pair_scale = (config.h_max / MAX_UV_STEP).max(1.0);
+            let crossing_tol = (1.0e-8 * pair_scale).clamp(1.0e-9, 1.0e-6);
             let exact_crossing = mid_normal_gap.is_finite()
-                && mid_normal_gap <= 1.0e-7
+                && mid_normal_gap <= crossing_tol
                 && -cos_turn >= TURN_MAX.cos()
                 && sec_dot >= TURN_MAX.cos();
             if !exact_crossing && step > H_MIN {
@@ -1739,7 +1741,7 @@ where
             continue;
         }
         let step_len = distance(point, next_point);
-        let mut measured_sag: Option<f64> = None;
+        let mut measured_sag: Option<(f64, f64)> = None;
         if let Some(sag_tol) = config.sag_tol {
             let d0 = unwrap_delta(left, uv0, next_uv0);
             let d1 = unwrap_delta(right, uv1, next_uv1);
@@ -1753,8 +1755,19 @@ where
                     continue;
                 }
             }
-            let sag_step_floor = (0.1 * sag_tol).clamp(1.0e-5, 1.0e-3);
-            if steps >= 2 && step > sag_step_floor {
+            // Local geometric error budget: cap absolute sagitta at `sag_tol`
+            // and relative curvature sagitta `sag / R <= 3e-4` (equivalently
+            // `turn <= ~0.049 rad`, ~32 steps per quarter-circle) so small
+            // high-curvature intersection loops refine proportionally to their
+            // own radius instead of freezing at `TURN_MAX = 0.5`.
+            let eff_sag_tol = if turn > 1.0e-9 && step_len > 0.0 {
+                let local_r = step_len / turn;
+                sag_tol.min(3.0e-4 * local_r)
+            } else {
+                sag_tol
+            };
+            let sag_step_floor = (0.1 * eff_sag_tol).clamp(H_MIN, 1.0e-3);
+            if step > sag_step_floor {
                 let sag_arc = 0.5 * step_len * (0.25 * turn).tan();
                 let mid_uv0 = [uv0[0] + 0.5 * d0[0], uv0[1] + 0.5 * d0[1]];
                 let mid_uv1 = [uv1[0] + 0.5 * d1[0], uv1[1] + 0.5 * d1[1]];
@@ -1763,11 +1776,11 @@ where
                 let perp1 =
                     point_segment_distance(right.subs(mid_uv1[0], mid_uv1[1]), point, next_point);
                 let sag = sag_arc.max(perp0).max(perp1);
-                if !sag.is_finite() || sag > sag_tol {
+                if !sag.is_finite() || sag > eff_sag_tol {
                     step = (step * 0.5).max(sag_step_floor);
                     continue;
                 }
-                measured_sag = Some(sag);
+                measured_sag = Some((sag, eff_sag_tol));
             }
         }
         let left_out = !inside_left(next_uv0);
@@ -1895,14 +1908,12 @@ where
             break;
         }
         let returned = point_segment_distance(start_model, point, next_point);
-        let near_start = if config.start_on_boundary {
-            // Staying within tau_in of a boundary start is a short or tightly
-            // curved feature, not a loop: the step must come back toward the
-            // start from at least four times farther away.
-            steps > 1 && returned <= tau_in && returned <= 0.25 * farthest_from_start
-        } else {
-            steps > 1 && dist_start <= tau_in
-        };
+        // Staying within tau_in while still moving away from the start is a
+        // short or finely-stepped feature, not a loop: the march must come
+        // back toward the start from at least four times farther away (or
+        // leave the 2*tau_in ball first).
+        let _ = config.start_on_boundary;
+        let near_start = steps > 1 && returned <= tau_in && returned <= 0.25 * farthest_from_start;
         if near_start || (left_start_ball && returned <= tau_in) {
             stop = MarchStop::ClosedLoop;
             break;
@@ -1918,8 +1929,8 @@ where
         tangent = next_tangent;
         cached_ders = step_ders;
         step = match (config.sag_tol, measured_sag) {
-            (Some(sag_tol), Some(sag)) if sag <= 0.25 * sag_tol => (step * 1.8).min(h_max),
-            (Some(sag_tol), Some(sag)) if sag <= 0.5 * sag_tol => (step * 1.25).min(h_max),
+            (Some(_), Some((sag, eff_tol))) if sag <= 0.25 * eff_tol => (step * 1.8).min(h_max),
+            (Some(_), Some((sag, eff_tol))) if sag <= 0.5 * eff_tol => (step * 1.25).min(h_max),
             (Some(_), Some(_)) => step.min(h_max),
             (Some(_), None) => (step * 1.5).min(H_MAX),
             (None, _) => (step * 1.5).min(h_max),

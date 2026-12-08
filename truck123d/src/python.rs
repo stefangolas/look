@@ -318,9 +318,13 @@ pub fn bd_realize_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
             "revision": facts.revision,
             "member_count": facts.member_count,
             "shells": facts.shells,
+            "components": facts.components,
             "euler_characteristic": facts.euler_characteristic,
+            "normalized_euler_characteristic": facts.normalized_euler_characteristic,
             "open_edges": facts.open_edges,
             "nonmanifold_edges": facts.nonmanifold_edges,
+            "pinch_vertices": facts.pinch_vertices,
+            "irregular_vertex_links": facts.irregular_vertex_links,
         }))
         .map_err(|e| PyRuntimeError::new_err(format!("facts serialization failed: {e}"))),
         Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),

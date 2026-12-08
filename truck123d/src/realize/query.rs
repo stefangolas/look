@@ -33,11 +33,19 @@ pub struct RealizedFacts {
     #[serde(default)]
     pub shells: usize,
     #[serde(default)]
+    pub components: usize,
+    #[serde(default)]
     pub euler_characteristic: i64,
+    #[serde(default)]
+    pub normalized_euler_characteristic: i64,
     #[serde(default)]
     pub open_edges: usize,
     #[serde(default)]
     pub nonmanifold_edges: usize,
+    #[serde(default)]
+    pub pinch_vertices: usize,
+    #[serde(default)]
+    pub irregular_vertex_links: usize,
 }
 
 pub use crate::bd_bridge::BlendHandleRow as EdgeHandleRow;
@@ -198,9 +206,13 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
             revision: table.revision(),
             member_count: 1,
             shells: topo.shells,
+            components: topo.components,
             euler_characteristic: topo.euler_characteristic,
+            normalized_euler_characteristic: topo.normalized_euler_characteristic,
             open_edges: topo.open_edges,
             nonmanifold_edges: topo.nonmanifold_edges,
+            pinch_vertices: topo.pinch_vertices,
+            irregular_vertex_links: topo.irregular_vertex_links,
         };
     }
     // Fallback when a Realized has an assembled boundary without a ResultTable.
@@ -247,9 +259,13 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
             revision: realized.witness(),
             member_count: 1,
             shells: 0,
+            components: 0,
             euler_characteristic: 0,
+            normalized_euler_characteristic: 0,
             open_edges: 0,
             nonmanifold_edges: 0,
+            pinch_vertices: 0,
+            irregular_vertex_links: 0,
         };
     }
     RealizedFacts {
@@ -263,9 +279,13 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
         revision: realized.witness(),
         member_count: 0,
         shells: 0,
+        components: 0,
         euler_characteristic: 0,
+        normalized_euler_characteristic: 0,
         open_edges: 0,
         nonmanifold_edges: 0,
+        pinch_vertices: 0,
+        irregular_vertex_links: 0,
     }
 }
 
@@ -279,9 +299,13 @@ pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
     let mut logical_faces = 0usize;
     let mut edges = 0usize;
     let mut shells = 0usize;
+    let mut components = 0usize;
     let mut euler_characteristic = 0i64;
+    let mut normalized_euler_characteristic = 0i64;
     let mut open_edges = 0usize;
     let mut nonmanifold_edges = 0usize;
+    let mut pinch_vertices = 0usize;
+    let mut irregular_vertex_links = 0usize;
     let mut valid = !set.is_empty();
     for member in set.members() {
         let f = realized_member_facts(member.realized());
@@ -291,9 +315,13 @@ pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
         logical_faces += f.logical_faces;
         edges += f.edges;
         shells += f.shells;
+        components += f.components;
         euler_characteristic += f.euler_characteristic;
+        normalized_euler_characteristic += f.normalized_euler_characteristic;
         open_edges += f.open_edges;
         nonmanifold_edges += f.nonmanifold_edges;
+        pinch_vertices += f.pinch_vertices;
+        irregular_vertex_links += f.irregular_vertex_links;
         valid &= f.valid;
         for k in 0..3 {
             lo[k] = lo[k].min(f.bbox[0][k]);
@@ -315,9 +343,13 @@ pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
         revision: set.witness(),
         member_count: set.len(),
         shells,
+        components,
         euler_characteristic,
+        normalized_euler_characteristic,
         open_edges,
         nonmanifold_edges,
+        pinch_vertices,
+        irregular_vertex_links,
     }
 }
 

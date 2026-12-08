@@ -1018,6 +1018,13 @@ where
             }
         }
     }
+    // Exact-band run threshold (audit claim 4): scale-relative `1e-9 * scale`
+    // rather than an absolute 1e-6 cutoff that straddles the 1e-6 stratum.
+    let coincident_edge_gap = if p_lo[0].is_finite() {
+        super::incidence::exact_at(&[p_lo, p_hi])
+    } else {
+        COINCIDENT_EDGE_GAP
+    };
     // Two crossings between neighbouring samples leave the signed gap with
     // one sign at both, and Newton from either sample finds only the nearer
     // crossing. Where both samples lie within a chord of the other surface a
@@ -1036,7 +1043,7 @@ where
             || phi0.signum() != phi1.signum()
             || phi0.abs() > reach
             || phi1.abs() > reach
-            || phi0.abs().max(phi1.abs()) <= COINCIDENT_EDGE_GAP
+            || phi0.abs().max(phi1.abs()) <= coincident_edge_gap
         {
             continue;
         }
@@ -1133,7 +1140,6 @@ where
         };
         [snap(uv[0]), snap(uv[1])]
     };
-    let coincident_edge_gap = COINCIDENT_EDGE_GAP;
     let on_other_uv = |tau: f64| -> Option<[f64; 2]> {
         let point = surface_point(edge, edge_point(tau))?;
         let other_uv = project_hinted(point, None)?;

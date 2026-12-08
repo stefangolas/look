@@ -1658,19 +1658,28 @@ def judge(cases, results):
                     if rel > 1e-6:
                         fails.append(("wrong_volume", f"rel {rel:.1e} (got {vol:.6g}, ref {ref:.6g})"))
 
-                # Independent topological invariants (closed orientable 2-manifold)
-                if "open_edges" in r and "nonmanifold_edges" in r:
-                    open_e = int(r["open_edges"])
-                    nm_e = int(r["nonmanifold_edges"])
-                    if open_e > 0 or nm_e > 0:
-                        fails.append(("topo_invalid", f"open={open_e} nonmanifold={nm_e}"))
+                # Independent topological invariants (stratified closed boundary
+                # + manifold normalization + consistency identity chi(X) = chi(X~) - pinch)
+                open_e = int(r.get("open_edges", 0))
+                nm_e = int(r.get("nonmanifold_edges", 0))
+                irreg_v = int(r.get("irregular_vertex_links", 0))
+                if open_e > 0 or nm_e > 0 or irreg_v > 0:
+                    fails.append(("topo_invalid", f"open={open_e} nonmanifold={nm_e} irregular_links={irreg_v}"))
                 if "euler_characteristic" in r and "shells" in r:
                     chi = int(r["euler_characteristic"])
+                    norm_chi = int(r.get("normalized_euler_characteristic", chi))
                     shells = int(r["shells"])
+                    comps = int(r.get("components", shells))
+                    pinch = int(r.get("pinch_vertices", 0))
                     v["shells"] = shells
+                    v["components"] = comps
                     v["euler_characteristic"] = chi
-                    if shells > 0 and (chi % 2) != 0:
-                        fails.append(("topo_invalid", f"odd euler chi={chi} shells={shells}"))
+                    v["normalized_euler_characteristic"] = norm_chi
+                    v["pinch_vertices"] = pinch
+                    if shells > 0 and (norm_chi % 2) != 0:
+                        fails.append(("topo_invalid", f"odd normalized euler chi={norm_chi} global={chi} shells={shells}"))
+                    if open_e == 0 and nm_e == 0 and irreg_v == 0 and chi != norm_chi - pinch:
+                        fails.append(("topo_invalid", f"euler mismatch chi={chi} != norm={norm_chi} - pinch={pinch}"))
 
                 if tname != "id" and base_r and base_r.get("ok"):
                     bvol = float(base_r["volume"])
@@ -1686,13 +1695,25 @@ def judge(cases, results):
                         and "euler_characteristic" in r
                         and "euler_characteristic" in base_r
                     ):
-                        t_now = (int(r["shells"]), int(r["euler_characteristic"]))
-                        t_base = (int(base_r["shells"]), int(base_r["euler_characteristic"]))
+                        t_now = (
+                            int(r["shells"]),
+                            int(r.get("components", r["shells"])),
+                            int(r["euler_characteristic"]),
+                            int(r.get("normalized_euler_characteristic", r["euler_characteristic"])),
+                            int(r.get("pinch_vertices", 0)),
+                        )
+                        t_base = (
+                            int(base_r["shells"]),
+                            int(base_r.get("components", base_r["shells"])),
+                            int(base_r["euler_characteristic"]),
+                            int(base_r.get("normalized_euler_characteristic", base_r["euler_characteristic"])),
+                            int(base_r.get("pinch_vertices", 0)),
+                        )
                         if t_now != t_base:
                             fails.append(
                                 (
                                     "topo_not_invariant",
-                                    f"shells/chi {t_base[0]}/{t_base[1]} -> {t_now[0]}/{t_now[1]}",
+                                    f"shells/comp/chi/norm/pinch {t_base} -> {t_now}",
                                 )
                             )
                     if "faces" in r and "faces" in base_r:

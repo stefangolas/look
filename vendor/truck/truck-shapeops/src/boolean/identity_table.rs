@@ -291,9 +291,13 @@ impl IdentityTable {
         table
             .edge_lists
             .add_renames_with_origins(renames, &id_origins);
-        // Every rename is known: a refused chain's loser regains its point.
+        // Every rename is known: a refused chain's loser regains its point, and
+        // every accepted rename propagates into the edge lists themselves so
+        // face-border splits and trace arcs carry the exact same canonical name.
         let restored = table.edge_lists.restore_refused();
         super::witness::event_by("identity", "refused_rename_restored", restored as u64); // @witness(identity.refused_rename_restored)
+        let synced = table.edge_lists.sync_lists_with_renames(&table.vertex_ids);
+        super::witness::event_by("identity", "edge_list_renames_synced", synced as u64); // @witness(identity.edge_list_renames_synced)
         table
     }
 

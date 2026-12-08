@@ -41,9 +41,13 @@ with open(cases_path, encoding="utf-8") as cases, open(out_path, "a", encoding="
                 "faces",
                 "edges",
                 "shells",
+                "components",
                 "euler_characteristic",
+                "normalized_euler_characteristic",
                 "open_edges",
                 "nonmanifold_edges",
+                "pinch_vertices",
+                "irregular_vertex_links",
             ):
                 if key in facts:
                     record[key] = facts[key]

@@ -3977,7 +3977,13 @@ pub(super) fn trace_face_arcs(
                         };
                         let my_over = uv_overshoot(arc);
                         let other_over = uv_overshoot(other);
-                        let other_wins = if (my_over - other_over).abs() > 1.0e-12 {
+                        let my_is_chord = arc.stop == "seed_chord";
+                        let other_is_chord = other.stop == "seed_chord";
+                        let other_wins = if my_is_chord != other_is_chord {
+                            // A real marched intersection curve always outranks a
+                            // synthetic fallback seed chord covering the same curve.
+                            my_is_chord
+                        } else if (my_over - other_over).abs() > 1.0e-12 {
                             other_over < my_over
                         } else {
                             other_idx < ordinal

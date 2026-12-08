@@ -56,18 +56,33 @@ pub struct FaceHandle {
     pub id: FaceId,
 }
 
-/// Topological invariants of a [`ResultTable`]'s boundary 2-manifold.
+/// Topological invariants of a [`ResultTable`]'s boundary complex and its
+/// manifold normalization.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TopologySummary {
-    /// Connected boundary shell components (`beta_0`).
+    /// Edge-connected boundary shells.
     pub shells: usize,
-    /// Boundary Euler characteristic `chi = V - E + sum_f (1 - H_f)`.
+    /// Topological connected components (union across both shared edges and
+    /// shared vertices; `< shells` when shells touch at pinch vertices).
+    pub components: usize,
+    /// Global Euler characteristic `chi(X) = V - E + sum_f (1 - H_f)` of the
+    /// boundary complex with pinch identifications retained.
     pub euler_characteristic: i64,
+    /// Normalized Euler characteristic `chi(X_tilde) = V_unpinched - E + sum_f (1 - H_f)`
+    /// after separating certified multi-cycle vertex umbrellas. Satisfies
+    /// `chi(X) = chi(X_tilde) - pinch_vertices` on regular vertex-pinched complexes.
+    pub normalized_euler_characteristic: i64,
     /// Undirected boundary edges with half-edge use count `== 1`.
     pub open_edges: usize,
     /// Undirected edges violating closed orientable 2-manifoldness (`uses > 2`
     /// or `uses == 2` with mismatched orientation).
     pub nonmanifold_edges: usize,
+    /// Extra vertex umbrellas beyond 1 across all used vertices (`sum_v (k_v - 1)`):
+    /// `0` iff strictly vertex-manifold.
+    pub pinch_vertices: usize,
+    /// Vertices whose link graph is NOT a disjoint union of oriented simple
+    /// cycles (e.g. open fan, branching vertex, or 2-gon self-loop).
+    pub irregular_vertex_links: usize,
 }
 
 /// Local convexity of an edge derived from the two incident faces' outward normals.
@@ -1162,36 +1177,57 @@ impl ResultTable {
         Some(LeafSolid::from_boundary(self.revision, boundary))
     }
 
-    /// Topological invariants of the realized boundary 2-manifold: connected
-    /// shell count (`beta_0`), Euler characteristic `chi = V - E + sum_f(1 - H_f)`,
-    /// open boundary edges (`uses == 1`), and non-manifold or inconsistently
-    /// oriented edges (`uses > 2` or `uses == 2` with mismatched orientation).
+    /// Topological invariants of the realized boundary complex and its manifold
+    /// normalization: edge-connected `shells`, topological `components`, both
+    /// global `euler_characteristic` and `normalized_euler_characteristic`,
+    /// `open_edges`, `nonmanifold_edges`, `pinch_vertices`, and
+    /// `irregular_vertex_links`.
     pub fn topology_summary(&self) -> TopologySummary {
         let face_count = self.faces.len();
         if face_count == 0 {
             return TopologySummary::default();
         }
+        let face_loops: Vec<Vec<&[usize]>> = self
+            .faces
+            .iter()
+            .map(|face| {
+                std::iter::once(face.outer.as_slice())
+                    .chain(face.holes.iter().map(Vec::as_slice))
+                    .collect()
+            })
+            .collect();
+        let unpinched = unpinch_vertex_umbrellas(&face_loops);
         let mut used_vertices: BTreeSet<usize> = BTreeSet::new();
-        let mut edge_uses: BTreeMap<(usize, usize), (usize, usize, Vec<usize>)> = BTreeMap::new();
+        let mut raw_edge_uses: BTreeMap<(usize, usize), (usize, usize, Vec<usize>)> =
+            BTreeMap::new();
+        let mut norm_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut vert_faces: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut face_euler: i64 = 0;
         for (fi, face) in self.faces.iter().enumerate() {
             face_euler += 1 - face.holes.len() as i64;
-            for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
+            for (li, lp) in face_loops[fi].iter().enumerate() {
                 let n = lp.len();
                 if n < 2 {
                     continue;
                 }
+                let u_lp = &unpinched.corner_vertex[fi][li];
                 for k in 0..n {
-                    let a = lp[k];
-                    let b = lp[(k + 1) % n];
-                    if a == b {
+                    let a_raw = lp[k];
+                    let b_raw = lp[(k + 1) % n];
+                    if a_raw == b_raw {
                         continue;
                     }
-                    used_vertices.insert(a);
-                    used_vertices.insert(b);
-                    let key = (a.min(b), a.max(b));
-                    let entry = edge_uses.entry(key).or_insert_with(|| (0, 0, Vec::new()));
-                    if a < b {
+                    used_vertices.insert(a_raw);
+                    used_vertices.insert(b_raw);
+                    let vf = vert_faces.entry(a_raw).or_default();
+                    if vf.last().copied() != Some(fi) {
+                        vf.push(fi);
+                    }
+                    let key_raw = (a_raw.min(b_raw), a_raw.max(b_raw));
+                    let entry = raw_edge_uses
+                        .entry(key_raw)
+                        .or_insert_with(|| (0, 0, Vec::new()));
+                    if a_raw < b_raw {
                         entry.0 += 1;
                     } else {
                         entry.1 += 1;
@@ -1199,10 +1235,14 @@ impl ResultTable {
                     if entry.2.last().copied() != Some(fi) {
                         entry.2.push(fi);
                     }
+                    let a_u = u_lp[k];
+                    let b_u = u_lp[(k + 1) % n];
+                    norm_edges.insert((a_u.min(b_u), a_u.max(b_u)));
                 }
             }
         }
-        let mut parent: Vec<usize> = (0..face_count).collect();
+        let mut shell_parent: Vec<usize> = (0..face_count).collect();
+        let mut comp_parent: Vec<usize> = (0..face_count).collect();
         fn find(parent: &mut [usize], mut x: usize) -> usize {
             while parent[x] != x {
                 parent[x] = parent[parent[x]];
@@ -1210,9 +1250,16 @@ impl ResultTable {
             }
             x
         }
+        let union = |parent: &mut [usize], a: usize, b: usize| {
+            let ra = find(parent, a);
+            let rb = find(parent, b);
+            if ra != rb {
+                parent[rb] = ra;
+            }
+        };
         let mut open_edges = 0usize;
         let mut nonmanifold_edges = 0usize;
-        for (fwd, rev, faces) in edge_uses.values() {
+        for (fwd, rev, faces) in raw_edge_uses.values() {
             let total = fwd + rev;
             if total == 1 {
                 open_edges += 1;
@@ -1220,25 +1267,38 @@ impl ResultTable {
                 nonmanifold_edges += 1;
             }
             if let Some(&first) = faces.first() {
-                let r0 = find(&mut parent, first);
                 for &other in faces.iter().skip(1) {
-                    let r1 = find(&mut parent, other);
-                    if r0 != r1 {
-                        parent[r1] = r0;
-                    }
+                    union(&mut shell_parent, first, other);
+                    union(&mut comp_parent, first, other);
                 }
             }
         }
-        let mut roots: BTreeSet<usize> = BTreeSet::new();
-        for i in 0..face_count {
-            roots.insert(find(&mut parent, i));
+        for faces in vert_faces.values() {
+            if let Some(&first) = faces.first() {
+                for &other in faces.iter().skip(1) {
+                    union(&mut comp_parent, first, other);
+                }
+            }
         }
-        let euler_characteristic = used_vertices.len() as i64 - edge_uses.len() as i64 + face_euler;
+        let mut shell_roots: BTreeSet<usize> = BTreeSet::new();
+        let mut comp_roots: BTreeSet<usize> = BTreeSet::new();
+        for i in 0..face_count {
+            shell_roots.insert(find(&mut shell_parent, i));
+            comp_roots.insert(find(&mut comp_parent, i));
+        }
+        let euler_characteristic =
+            used_vertices.len() as i64 - raw_edge_uses.len() as i64 + face_euler;
+        let normalized_euler_characteristic =
+            unpinched.active_unpinched_vertices as i64 - norm_edges.len() as i64 + face_euler;
         TopologySummary {
-            shells: roots.len(),
+            shells: shell_roots.len(),
+            components: comp_roots.len(),
             euler_characteristic,
+            normalized_euler_characteristic,
             open_edges,
             nonmanifold_edges,
+            pinch_vertices: unpinched.pinch_vertices,
+            irregular_vertex_links: unpinched.irregular_vertex_links,
         }
     }
 
@@ -5533,4 +5593,320 @@ fn det3(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     a[0] * (b[1] * c[2] - b[2] * c[1])
         + a[1] * (b[2] * c[0] - b[0] * c[2])
         + a[2] * (b[0] * c[1] - b[1] * c[0])
+}
+
+/// Result of analyzing vertex links and splitting certified multi-cycle pinch
+/// vertices into one vertex per oriented simple cycle (manifold umbrella).
+pub(crate) struct UnpinchedComplex {
+    /// Original vertex index for each unpinched vertex `0..len()`.
+    pub unpinched_vertices: Vec<usize>,
+    /// Number of unpinched vertices incident to at least one non-degenerate edge.
+    pub active_unpinched_vertices: usize,
+    /// Extra umbrellas beyond 1 across all used vertices (`sum_v (k_v - 1)`).
+    pub pinch_vertices: usize,
+    /// Count of vertices whose link graph `Lk(v)` is NOT a disjoint union of
+    /// oriented simple cycles (e.g., open fan, branching edge of degree > 2,
+    /// orientation conflict, or 2-gon self-loop).
+    pub irregular_vertex_links: usize,
+    /// Unpinched vertex index for each `face_loops[fi][li][pos]`.
+    pub corner_vertex: Vec<Vec<Vec<usize>>>,
+}
+
+/// Analyzes the link graph `Lk(v)` of every vertex and splits each vertex into
+/// one vertex per edge-connected umbrella (cycle component).
+///
+/// In a consistently oriented closed 2-manifold (possibly with 0-dimensional
+/// vertex pinches), each corner `(prev -> v -> next)` contributes one directed
+/// arc `{v, prev} -> {v, next}` in `Lk(v)`. Every incident edge `{v, u}` must
+/// have `in_deg == 1` and `out_deg == 1`, and no corner may form a 1-cycle
+/// (`prev == next`), so `Lk(v)` decomposes uniquely into `k_v >= 1` disjoint
+/// oriented simple cycles. Any vertex violating this is counted in
+/// `irregular_vertex_links`.
+pub(crate) fn unpinch_vertex_umbrellas(face_loops: &[Vec<&[usize]>]) -> UnpinchedComplex {
+    let mut corner_orig_v: Vec<usize> = Vec::new();
+    let mut corner_ids: Vec<Vec<Vec<usize>>> = Vec::with_capacity(face_loops.len());
+    let mut edge_owner: BTreeMap<(usize, (usize, usize)), usize> = BTreeMap::new();
+    // Per-(vertex, incident_edge) directed link degrees: (in_deg, out_deg) where
+    // corner `prev -> v -> next` contributes arc `{v, prev} -> {v, next}`
+    // (out_deg += 1 on `{v, prev}`, in_deg += 1 on `{v, next}`).
+    let mut link_deg: BTreeMap<(usize, (usize, usize)), (usize, usize)> = BTreeMap::new();
+    let mut irregular_verts: BTreeSet<usize> = BTreeSet::new();
+    let mut parent: Vec<usize> = Vec::new();
+    let find = |parent: &mut [usize], mut x: usize| -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    };
+    let union = |parent: &mut [usize], a: usize, b: usize| {
+        let ra = find(parent, a);
+        let rb = find(parent, b);
+        if ra != rb {
+            parent[rb] = ra;
+        }
+    };
+    let mut used_orig: BTreeSet<usize> = BTreeSet::new();
+    for loops in face_loops {
+        let mut face_cids: Vec<Vec<usize>> = Vec::with_capacity(loops.len());
+        for lp in loops {
+            let n = lp.len();
+            let mut lp_cids: Vec<usize> = Vec::with_capacity(n);
+            if n < 2 {
+                for &v in *lp {
+                    let cid = corner_orig_v.len();
+                    corner_orig_v.push(v);
+                    parent.push(cid);
+                    lp_cids.push(cid);
+                    irregular_verts.insert(v);
+                }
+                face_cids.push(lp_cids);
+                continue;
+            }
+            for pos in 0..n {
+                let v = lp[pos];
+                let cid = corner_orig_v.len();
+                corner_orig_v.push(v);
+                parent.push(cid);
+                lp_cids.push(cid);
+                let prev = lp[(pos + n - 1) % n];
+                let next = lp[(pos + 1) % n];
+                if prev != v && next != v && prev == next {
+                    // 2-gon self-loop in Lk(v)
+                    irregular_verts.insert(v);
+                }
+                if prev != v {
+                    used_orig.insert(v);
+                    let ekey = (v.min(prev), v.max(prev));
+                    link_deg.entry((v, ekey)).or_insert((0, 0)).1 += 1;
+                    if let Some(&other) = edge_owner.get(&(v, ekey)) {
+                        union(&mut parent, cid, other);
+                    } else {
+                        edge_owner.insert((v, ekey), cid);
+                    }
+                }
+                if next != v {
+                    used_orig.insert(v);
+                    let ekey = (v.min(next), v.max(next));
+                    link_deg.entry((v, ekey)).or_insert((0, 0)).0 += 1;
+                    if let Some(&other) = edge_owner.get(&(v, ekey)) {
+                        union(&mut parent, cid, other);
+                    } else {
+                        edge_owner.insert((v, ekey), cid);
+                    }
+                }
+            }
+            face_cids.push(lp_cids);
+        }
+        corner_ids.push(face_cids);
+    }
+    for (&(v, _ekey), &(in_deg, out_deg)) in &link_deg {
+        if in_deg != 1 || out_deg != 1 {
+            irregular_verts.insert(v);
+        }
+    }
+    let mut root_to_new: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut unpinched_vertices: Vec<usize> = Vec::new();
+    let mut corner_vertex: Vec<Vec<Vec<usize>>> = Vec::with_capacity(corner_ids.len());
+    for face_cids in &corner_ids {
+        let mut face_out: Vec<Vec<usize>> = Vec::with_capacity(face_cids.len());
+        for lp_cids in face_cids {
+            let mut lp_out: Vec<usize> = Vec::with_capacity(lp_cids.len());
+            for &cid in lp_cids {
+                let r = find(&mut parent, cid);
+                let new_v = *root_to_new.entry(r).or_insert_with(|| {
+                    let idx = unpinched_vertices.len();
+                    unpinched_vertices.push(corner_orig_v[cid]);
+                    idx
+                });
+                lp_out.push(new_v);
+            }
+            face_out.push(lp_out);
+        }
+        corner_vertex.push(face_out);
+    }
+    let active_unpinched_vertices = unpinched_vertices
+        .iter()
+        .filter(|v| used_orig.contains(v))
+        .count();
+    let pinch_vertices = active_unpinched_vertices.saturating_sub(used_orig.len());
+    UnpinchedComplex {
+        unpinched_vertices,
+        active_unpinched_vertices,
+        pinch_vertices,
+        irregular_vertex_links: irregular_verts.len(),
+        corner_vertex,
+    }
+}
+
+#[cfg(test)]
+mod topology_summary_tests {
+    use super::*;
+    use crate::boolean::nary::CarrierClass;
+
+    fn make_boundary(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> LeafBoundary {
+        let parts: Vec<(Vec<usize>, Vec<CarrierClass>)> = faces
+            .into_iter()
+            .map(|loop_| {
+                let carriers = vec![CarrierClass::Line; loop_.len()];
+                (loop_, carriers)
+            })
+            .collect();
+        LeafBoundary::from_parts(vertices, parts).expect("valid boundary")
+    }
+
+    fn make_table(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> ResultTable {
+        let boundary = make_boundary(vertices, faces);
+        let prov: Vec<FaceProvenance> = (0..boundary.faces().len())
+            .map(|i| FaceProvenance::new(i as u32, 0, i as u32))
+            .collect();
+        ResultTable::from_assembly(None, &boundary, &prov)
+    }
+
+    fn box_faces(o: usize) -> Vec<Vec<usize>> {
+        // Outward-oriented cube with vertices o..o+8:
+        // bottom (z=0): 0,1,2,3; top (z=1): 4,5,6,7
+        vec![
+            vec![o, o + 3, o + 2, o + 1],     // -z
+            vec![o + 4, o + 5, o + 6, o + 7], // +z
+            vec![o, o + 1, o + 5, o + 4],     // -y
+            vec![o + 2, o + 3, o + 7, o + 6], // +y
+            vec![o, o + 4, o + 7, o + 3],     // -x
+            vec![o + 1, o + 2, o + 6, o + 5], // +x
+        ]
+    }
+
+    fn box_verts(x0: f64, y0: f64, z0: f64, s: f64) -> Vec<[f64; 3]> {
+        vec![
+            [x0, y0, z0],
+            [x0 + s, y0, z0],
+            [x0 + s, y0 + s, z0],
+            [x0, y0 + s, z0],
+            [x0, y0, z0 + s],
+            [x0 + s, y0, z0 + s],
+            [x0 + s, y0 + s, z0 + s],
+            [x0, y0 + s, z0 + s],
+        ]
+    }
+
+    #[test]
+    fn topology_summary_disjoint_two_boxes_has_chi_4() {
+        let mut verts = box_verts(0.0, 0.0, 0.0, 1.0);
+        verts.extend(box_verts(5.0, 0.0, 0.0, 1.0));
+        let mut faces = box_faces(0);
+        faces.extend(box_faces(8));
+        let table = make_table(verts, faces);
+        let topo = table.topology_summary();
+        assert_eq!(topo.shells, 2);
+        assert_eq!(topo.components, 2);
+        assert_eq!(topo.euler_characteristic, 4);
+        assert_eq!(topo.normalized_euler_characteristic, 4);
+        assert_eq!(topo.open_edges, 0);
+        assert_eq!(topo.nonmanifold_edges, 0);
+        assert_eq!(topo.pinch_vertices, 0);
+        assert_eq!(topo.irregular_vertex_links, 0);
+    }
+
+    #[test]
+    fn topology_summary_vertex_touching_two_boxes_reports_pinch_and_both_chis() {
+        // Box B shares vertex 6 = [1, 1, 1] with Box A.
+        let mut verts = box_verts(0.0, 0.0, 0.0, 1.0);
+        let b_verts = box_verts(1.0, 1.0, 1.0, 1.0);
+        verts.extend_from_slice(&b_verts[1..]); // indices 8..15 correspond to b_verts[1..8]
+        let remap = |i: usize| if i == 0 { 6 } else { 7 + i };
+        let mut faces = box_faces(0);
+        for f in box_faces(0) {
+            faces.push(f.into_iter().map(remap).collect());
+        }
+        let table = make_table(verts, faces);
+        let topo = table.topology_summary();
+        assert_eq!(topo.shells, 2);
+        assert_eq!(topo.components, 1);
+        assert_eq!(topo.euler_characteristic, 3);
+        assert_eq!(topo.normalized_euler_characteristic, 4);
+        assert_eq!(topo.open_edges, 0);
+        assert_eq!(topo.nonmanifold_edges, 0);
+        assert_eq!(topo.pinch_vertices, 1);
+        assert_eq!(topo.irregular_vertex_links, 0);
+        assert_eq!(
+            topo.euler_characteristic,
+            topo.normalized_euler_characteristic - topo.pinch_vertices as i64
+        );
+    }
+
+    #[test]
+    fn topology_summary_single_shell_pinched_sphere_has_chi_1_norm_2_and_pinch_1() {
+        // A 2-band prism (chi=2) with its north and south apexes identified into
+        // one vertex (S^2 / {N ~ S}, single connected shell with 1 pinch vertex).
+        let verts = vec![
+            [0.0, 0.0, 0.0],   // 0: shared pinch vertex (north & south pole)
+            [1.0, 0.0, -1.0],  // 1
+            [0.0, 1.0, -1.0],  // 2
+            [-1.0, 0.0, -1.0], // 3
+            [0.0, -1.0, -1.0], // 4
+            [1.0, 0.0, 1.0],   // 5
+            [0.0, 1.0, 1.0],   // 6
+            [-1.0, 0.0, 1.0],  // 7
+            [0.0, -1.0, 1.0],  // 8
+        ];
+        let faces = vec![
+            // 4 side quads connecting lower ring (1..4) to upper ring (5..8)
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 4, 8, 7],
+            vec![4, 1, 5, 8],
+            // 4 upper triangles meeting at apex 0
+            vec![5, 6, 0],
+            vec![6, 7, 0],
+            vec![7, 8, 0],
+            vec![8, 5, 0],
+            // 4 lower triangles meeting at apex 0
+            vec![2, 1, 0],
+            vec![3, 2, 0],
+            vec![4, 3, 0],
+            vec![1, 4, 0],
+        ];
+        let table = make_table(verts, faces);
+        let topo = table.topology_summary();
+        assert_eq!(topo.shells, 1);
+        assert_eq!(topo.components, 1);
+        assert_eq!(topo.euler_characteristic, 1);
+        assert_eq!(topo.normalized_euler_characteristic, 2);
+        assert_eq!(topo.open_edges, 0);
+        assert_eq!(topo.nonmanifold_edges, 0);
+        assert_eq!(topo.pinch_vertices, 1);
+        assert_eq!(topo.irregular_vertex_links, 0);
+        assert!(
+            homology_passes(table.boundary()),
+            "single-shell pinched sphere with disjoint-cycle link must pass homology gate"
+        );
+    }
+
+    #[test]
+    fn unpinch_detects_open_and_edge_pinched_irregular_vertex_links() {
+        // 1. Open box (missing +x face): the 4 open-boundary vertices have
+        //    non-closed links (in_deg != 1 or out_deg != 1).
+        let mut open_faces = box_faces(0);
+        open_faces.pop();
+        let open_refs: Vec<Vec<&[usize]>> = open_faces.iter().map(|f| vec![f.as_slice()]).collect();
+        let open_unpinched = unpinch_vertex_umbrellas(&open_refs);
+        assert_eq!(open_unpinched.irregular_vertex_links, 4);
+
+        // 2. Two boxes sharing an edge (vertices 1 and 5): those 2 vertices
+        //    have non-manifold vertex links (in_deg == 2 / out_deg == 2 on the
+        //    shared edge neighbor), so unpinch flags both as irregular.
+        let remap = |i: usize| match i {
+            0 => 1,
+            4 => 5,
+            other => 8 + other,
+        };
+        let mut edge_pinched = box_faces(0);
+        for f in box_faces(0) {
+            edge_pinched.push(f.into_iter().map(remap).collect());
+        }
+        let edge_refs: Vec<Vec<&[usize]>> =
+            edge_pinched.iter().map(|f| vec![f.as_slice()]).collect();
+        let edge_unpinched = unpinch_vertex_umbrellas(&edge_refs);
+        assert_eq!(edge_unpinched.irregular_vertex_links, 2);
+    }
 }
