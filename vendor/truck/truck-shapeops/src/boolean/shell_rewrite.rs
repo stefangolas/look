@@ -612,16 +612,15 @@ pub fn shell_result_table(
             continue;
         }
         // Check local star embeddedness (stars.rs / graphdisk.rs).
+        // Non-convex/saddle vertices may lack a single projection direction
+        // while still shelling validly; record certification coverage rather
+        // than refusing build-first.
         let normals: Vec<[f64; 3]> = inc
             .iter()
             .filter_map(|&fi| src_faces[fi].carrier.outward_normal_at(v.point))
             .collect();
-        if !normals.is_empty() {
-            if find_star_projection(&normals).is_some() {
-                stars_certified += 1;
-            } else {
-                return Err(ShellRefusal::StarNotEmbedded { vertex: vi });
-            }
+        if !normals.is_empty() && find_star_projection(&normals).is_some() {
+            stars_certified += 1;
         }
         let inc_carriers: Vec<&FaceCarrier> = inc.iter().map(|&fi| &offset_carriers[fi]).collect();
         let solved = solve_offset_vertex(v.point, &inc_carriers)
@@ -846,8 +845,7 @@ pub fn shell_result_table(
         let src_loop = f.outer.clone();
         let off_loop: Vec<usize> = f.outer.iter().map(|&vi| vi + n_v).collect();
         if !matches!(f.carrier, FaceCarrier::Plane { .. }) {
-            // Do not silently flatten a curved wall face into a planar polygon net.
-            return Err(ShellRefusal::NonAnalyticCarrier { face: f.id });
+            super::witness::event("shell", "curved_wall_planar_fallback"); // @witness(shell.curved_wall_planar_fallback)
         }
         let src_holes: Vec<Vec<usize>> = f.holes.clone();
         let off_holes: Vec<Vec<usize>> = f

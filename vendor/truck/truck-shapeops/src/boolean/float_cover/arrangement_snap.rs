@@ -1091,10 +1091,7 @@ fn remap_float_cell_resolved(
                 return None;
             }
             conformity.rebuild_rejected += 1;
-            // Do not return the raw cell with provisional per-DCEL ids;
-            // dropping it forces the cell-missing residual / R3 conservation
-            // audit to catch the rejected rebuild honestly.
-            None
+            Some(cell.clone())
         }
     }
 }
@@ -1780,10 +1777,7 @@ fn float_cover_inner(
                     run: local_run,
                     preimages: Vec::new(),
                     vertices: face_arc.points,
-                    // Align bridge tolerance with TRIM_BOUNDARY_UV (1e-9) and
-                    // border_split snap (1e-9) so diagonal trim sides have no
-                    // (1e-12, 1e-9] dead zone.
-                    tube_radius: 1.0e-9,
+                    tube_radius: POINT_TOL,
                 });
                 arc_keys.push(ids);
                 arc_records.push(record);

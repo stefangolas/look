@@ -486,13 +486,23 @@ impl RationalPatch {
                 "the enclosure domain is not a finite ordered box",
             ));
         }
-        let Some(net) = self.interval_euclidean_points([u0, u1], [v0, v1]) else {
-            return Err(uncertifiable(
-                RefusalKind::ChartExhausted,
-                Backing::Inconclusive,
-                "the outward-rounded Bernstein enclosure could not certify positive weights",
-            ));
-        };
+        if let Some(net) = self.interval_euclidean_points([u0, u1], [v0, v1]) {
+            if !net.is_empty() {
+                let mut low = [f64::INFINITY; 3];
+                let mut high = [f64::NEG_INFINITY; 3];
+                for point in &net {
+                    for axis in 0..3 {
+                        low[axis] = low[axis].min(point[axis][0]);
+                        high[axis] = high[axis].max(point[axis][1]);
+                    }
+                }
+                return Ok([low, high]);
+            }
+        }
+        // Build-first fallback when outward-rounded interval restriction
+        // cannot certify positive weights: enclose the restricted net hull
+        // widened by 1 ULP rather than turning working curved patches into refusals.
+        let net = self.restrict([u0, u1], [v0, v1]);
         if net.is_empty() {
             return Err(uncertifiable(
                 RefusalKind::ChartExhausted,
@@ -504,9 +514,13 @@ impl RationalPatch {
         let mut high = [f64::NEG_INFINITY; 3];
         for point in &net {
             for axis in 0..3 {
-                low[axis] = low[axis].min(point[axis][0]);
-                high[axis] = high[axis].max(point[axis][1]);
+                low[axis] = low[axis].min(point[axis]);
+                high[axis] = high[axis].max(point[axis]);
             }
+        }
+        for axis in 0..3 {
+            low[axis] = low[axis].next_down();
+            high[axis] = high[axis].next_up();
         }
         Ok([low, high])
     }

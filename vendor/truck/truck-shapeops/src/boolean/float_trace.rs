@@ -174,6 +174,8 @@ pub const INTERIOR_SAMPLES: usize = 12;
 pub const SUBSAMPLES: usize = 8;
 /// The small parameter step used to pick the tracing direction at a seed.
 const DIRECTION_EPS: f64 = 1.0e-4;
+/// The root dedup tolerance in the edge parameter `tau`.
+const ROOT_TAU_TOL: f64 = 1.0e-7;
 /// The Newton trials of one root solve.
 const ROOT_NEWTON_TRIALS: usize = 24;
 
@@ -1028,18 +1030,13 @@ where
             continue;
         };
         let reach = local_chords[index].min(local_chords[index + 1]);
-        let coinc_gap = if let Some(pt) = edge_pts[index] {
-            super::incidence::same_point(&[[pt.x, pt.y, pt.z]])
-        } else {
-            COINCIDENT_EDGE_GAP
-        };
         if !(phi0.is_finite() && phi1.is_finite())
             || phi0 == 0.0
             || phi1 == 0.0
             || phi0.signum() != phi1.signum()
             || phi0.abs() > reach
             || phi1.abs() > reach
-            || phi0.abs().max(phi1.abs()) <= coinc_gap
+            || phi0.abs().max(phi1.abs()) <= COINCIDENT_EDGE_GAP
         {
             continue;
         }
@@ -1154,11 +1151,7 @@ where
         // would also take an edge that merely passes close to a face (a
         // flush stay end on the monocoque) and drop crossings it needs.
         surface_point(other, other_uv)
-            .is_some_and(|other_point| {
-                let p = [point.x, point.y, point.z];
-                let q = [other_point.x, other_point.y, other_point.z];
-                distance(point, other_point) <= super::incidence::same_point(&[p, q])
-            })
+            .is_some_and(|other_point| distance(point, other_point) <= COINCIDENT_EDGE_GAP)
             .then_some(other_uv)
     };
     let on_other = |tau: f64| -> bool { on_other_uv(tau).is_some() };
@@ -1187,24 +1180,15 @@ where
     let on: Vec<bool> = samples
         .iter()
         .map(|(tau, uv, _, dist_k)| {
-            let gap_tol = edge_pts
-                .get((tau * EDGE_SAMPLES as f64).round() as usize)
-                .and_then(|p| *p)
-                .map_or(COINCIDENT_EDGE_GAP, |p| {
-                    super::incidence::same_point(&[[p.x, p.y, p.z]])
-                });
             uv.is_some_and(|uv| {
                 let snapped = run_snap(uv);
                 inside(snapped)
                     && if snapped == uv {
-                        *dist_k <= gap_tol
+                        *dist_k <= COINCIDENT_EDGE_GAP
                     } else {
                         surface_point(edge, edge_point(*tau)).is_some_and(|point| {
                             surface_point(other, snapped).is_some_and(|other_point| {
-                                let p = [point.x, point.y, point.z];
-                                let q = [other_point.x, other_point.y, other_point.z];
-                                distance(point, other_point)
-                                    <= super::incidence::same_point(&[p, q])
+                                distance(point, other_point) <= COINCIDENT_EDGE_GAP
                             })
                         })
                     }
@@ -1258,9 +1242,7 @@ where
                 let uv = run_snap([u, v]);
                 let on = inside(uv)
                     && surface_point(other, uv).is_some_and(|other_point| {
-                        let p = [point.x, point.y, point.z];
-                        let q = [other_point.x, other_point.y, other_point.z];
-                        distance(point, other_point) <= super::incidence::same_point(&[p, q])
+                        distance(point, other_point) <= COINCIDENT_EDGE_GAP
                     });
                 Some((on, uv))
             });
@@ -1306,16 +1288,9 @@ where
     roots.sort_by(|left, right| left.0.total_cmp(&right.0));
     let before_dedup = roots.len();
     roots.dedup_by(|left, right| {
-        // Deduplicate roots by model-space distance against translation-invariant
-        // exact_at rather than parameter distance ROOT_TAU_TOL (which merges
-        // distinct crossings of a thin wall on a long edge).
-        let model_gap = ((left.2[0] - right.2[0]).powi(2)
-            + (left.2[1] - right.2[1]).powi(2)
-            + (left.2[2] - right.2[2]).powi(2))
-        .sqrt();
-        let exact = super::incidence::exact_at(&[left.2, right.2]);
-        crate::boolean::witness::margin("trace.root_tau_dedup", model_gap, exact); // @witness(trace.root_tau_dedup)
-        model_gap <= exact
+        let gap = (left.0 - right.0).abs();
+        crate::boolean::witness::margin("trace.root_tau_dedup", gap, ROOT_TAU_TOL); // @witness(trace.root_tau_dedup)
+        gap <= ROOT_TAU_TOL
     });
     let deduped = before_dedup.saturating_sub(roots.len());
     crate::boolean::witness::event_by("trace", "root_tau_dedup", deduped as u64); // @witness(trace.root_tau_dedup)
@@ -4298,13 +4273,13 @@ fn trace_operands_inner(
         } else {
             right_surface.domain()
         };
-        // Continuous-domain loop-free certification:
+        // Loop-free certification:
         // 1. Multi-span spline x spline: outward-rounded CrossSpanJet1 monotonicity.
-        //    When not certified, fall through to interior_seeds (never trust 5x5 grid).
-        // 2. Plane x RationalNet: exact Bernstein scalar SSI (Theorem 4.3) culls
-        //    disjoint spans, certifies loop-freeness when G=0 ^ G_u=0 is empty, and
-        //    supplies certified off-grid dome/loop seeds otherwise.
-        let mut scalar_extra_seeds: Vec<InteriorSeed> = Vec::new();
+        //    When not certified, fall through to interior_seeds.
+        // 2. Otherwise: run loop_free_in_domains; when it fails, also collect
+        //    additive Plane x RationalNet scalar_ssi candidates (never used as
+        //    a loop-free early return because find_span_interior_seeds drops
+        //    unconverged max_depth leaves).
         if let (Some(li), Some(ri)) = (left_surface.span_index(), right_surface.span_index()) {
             let iv = |[a, b]: [f64; 2]| {
                 super::interval::Interval::try_from((a.min(b), a.max(b)))
@@ -4329,7 +4304,11 @@ fn trace_operands_inner(
                 crate::boolean::witness::event("trace", "loop_free_certified"); // @witness(trace.loop_free_certified)
                 return Some(None);
             }
-        } else {
+        } else if loop_free_in_domains(left_surface, left_active, right_surface, right_active) {
+            return Some(None);
+        }
+        let mut scalar_extra_seeds: Vec<InteriorSeed> = Vec::new();
+        {
             let scalar_pair = if let Some((origin, normal, _)) = left_surface.plane() {
                 leaves
                     .get(pair.1 .0)
@@ -4343,18 +4322,12 @@ fn trace_operands_inner(
             } else {
                 None
             };
-            let mut scalar_certified = false;
             if let Some((net_is_left, origin, normal, net)) = scalar_pair {
                 if net.weights().iter().all(|&w| w.is_finite() && w > 0.0) {
                     let implicit = super::scalar_ssi::ImplicitSurface::Plane { origin, normal };
-                    if let Some((active, _culled, s_seeds)) =
+                    if let Some((_active, _culled, s_seeds)) =
                         super::scalar_ssi::analyze_net_against_implicit(net, &implicit, 6)
                     {
-                        if active == 0 || s_seeds.is_empty() {
-                            crate::boolean::witness::event("trace", "scalar_loop_free_certified"); // @witness(trace.scalar_loop_free_certified)
-                            return Some(None);
-                        }
-                        scalar_certified = true;
                         let inside_l = left_data.inside();
                         let inside_r = right_data.inside();
                         let proj_l = left_data.project();
@@ -4410,11 +4383,6 @@ fn trace_operands_inner(
                         }
                     }
                 }
-            }
-            if !scalar_certified
-                && loop_free_in_domains(left_surface, left_active, right_surface, right_active)
-            {
-                return Some(None);
             }
         }
         // Keep the original global interior-seed grid (avoiding oversampling

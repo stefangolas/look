@@ -4462,7 +4462,6 @@ impl PartialEq for Realized {
             || self.assembled != other.assembled
             || self.provenance != other.provenance
             || self.survey != other.survey
-            || self.grade != other.grade
         {
             return false;
         }

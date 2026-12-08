@@ -259,12 +259,11 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
             if okey.0 == key.0 {
                 continue;
             }
-            let edge_band = super::incidence::same_point(&[*a, *b, oa, ob]);
             // An endpoint of this edge strictly inside the other, and parallel.
             let mut on = false;
             for p in [a, b] {
                 let (gap, t) = point_segment(*p, oa, ob);
-                if gap <= edge_band && t > 1.0e-9 && t < 1.0 - 1.0e-9 {
+                if gap <= SAME_POINT && t > 1.0e-9 && t < 1.0 - 1.0e-9 {
                     on = true;
                 }
             }
@@ -279,7 +278,7 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
             ];
             let sin = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
             // Parallel to rounding over the edge's length.
-            if sin * dist(*a, *b) <= edge_band * 4.0 {
+            if sin * dist(*a, *b) <= SAME_POINT * 4.0 {
                 out.collinear.insert(((*key).min(okey), (*key).max(okey)));
             }
         }

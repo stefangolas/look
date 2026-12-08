@@ -747,11 +747,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                                 no += 1;
                             }
                         }
-                        if yes > 0 && no == 0 {
-                            assigned.push((fragment, bit, true));
-                        } else if no > 0 && yes == 0 {
-                            assigned.push((fragment, bit, false));
-                        } else if yes > 0 && no > 0 {
+                        if yes > 0 && no > 0 {
                             crate::boolean::witness::event("r4", "vote_coboundary_conflict"); // @witness(r4.vote_coboundary_conflict)
                             super::dlog::record("R4", "vote_coboundary_conflict")
                                 .outcome("conflict")
@@ -761,6 +757,9 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                                     )
                                 })
                                 .emit();
+                        }
+                        if yes != no {
+                            assigned.push((fragment, bit, yes > no));
                         }
                     }
                 }
@@ -931,11 +930,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                                     no += 1;
                                 }
                             }
-                            if yes > 0 && no == 0 {
-                                assigned.push((fragment, bit, true));
-                            } else if no > 0 && yes == 0 {
-                                assigned.push((fragment, bit, false));
-                            } else if yes > 0 && no > 0 {
+                            if yes > 0 && no > 0 {
                                 crate::boolean::witness::event("r4", "vote_coboundary_conflict"); // @witness(r4.vote_coboundary_conflict)
                                 super::dlog::record("R4", "vote_coboundary_conflict")
                                     .outcome("conflict")
@@ -945,6 +940,9 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                                         )
                                     })
                                     .emit();
+                            }
+                            if yes != no {
+                                assigned.push((fragment, bit, yes > no));
                             }
                         }
                     }

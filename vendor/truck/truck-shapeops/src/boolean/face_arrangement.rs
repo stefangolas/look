@@ -3601,13 +3601,19 @@ fn build_dcel_with(
         // collinear arc crossings): its sign is noise, and dropping it would
         // leave its neighbours' 1-cells along it unpaired. A slit
         // (X -> Y -> X, repeated vertices) is not such a cycle.
+        let domain_area = ((domain[1][0] - domain[0][0]) * (domain[1][1] - domain[0][1]))
+            .abs()
+            .max(f64::MIN_POSITIVE);
         let distinct = {
             let mut sorted = cycle.clone();
             sorted.sort_unstable();
             sorted.dedup();
             sorted.len() == cycle.len()
         };
-        let degenerate_cell = area == 0.0 && cycle.len() >= 3 && distinct;
+        let degenerate_cell = !(area > 0.0)
+            && area.abs() <= 1.0e-12 * domain_area // H-3: dimensionless fraction of the domain area
+            && cycle.len() >= 3
+            && distinct;
         crate::boolean::witness::event_if("dcel", "degenerate_cell_kept", degenerate_cell); // @witness(dcel.degenerate_cell_kept)
         let mut bounded = area > 0.0 || degenerate_cell;
         let seed = if bounded {

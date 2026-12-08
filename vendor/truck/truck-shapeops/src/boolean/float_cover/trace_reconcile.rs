@@ -209,11 +209,7 @@ pub(super) fn seed_groups_agree(
                 + (model_x[1] - model_y[1]).powi(2)
                 + (model_x[2] - model_y[2]).powi(2))
             .sqrt();
-            let partner_bound = super::incidence::current_model_extent()
-                .map(|ext| (1.0e-3 * ext).min(PARTNER_REALIZATION_BOUND))
-                .unwrap_or(PARTNER_REALIZATION_BOUND)
-                .max(super::incidence::band_between(*model_x, *model_y));
-            if gap > partner_bound {
+            if gap > PARTNER_REALIZATION_BOUND {
                 if crate::boolean::diag::on("LOOK_AGREE_TRACE") {
                     eprintln!(
                         "BOUND refused a={:?} b={:?} face={face_x:?} gap={gap:e}",
@@ -237,15 +233,10 @@ pub(super) fn seed_groups_agree(
             // edge where duv > 1e-6): one crossing point, well below
             // PARTNER_REALIZATION_BOUND (10 um).
             if edge_a == edge_b {
-                let d = ((model_a[0] - model_b[0]).powi(2)
+                let d2 = (model_a[0] - model_b[0]).powi(2)
                     + (model_a[1] - model_b[1]).powi(2)
-                    + (model_a[2] - model_b[2]).powi(2))
-                .sqrt();
-                let same_edge_bound = super::incidence::current_model_extent()
-                    .map(|ext| (1.0e-4 * ext).min(1.0e-3))
-                    .unwrap_or(1.0e-3)
-                    .max(super::incidence::band_between(model_a, model_b));
-                return d <= same_edge_bound;
+                    + (model_a[2] - model_b[2]).powi(2);
+                return d2 <= 1.0e-6; // (1e-3 mm)^2
             }
             false
         })
@@ -1142,8 +1133,11 @@ pub(in crate::boolean) fn seed_identities_with(
                     }) else {
                         return false;
                     };
-                    // Exact vertex hit only (translation- and scale-invariant).
-                    let tol = super::incidence::exact_at(&[v_pt, a.model, b.model]);
+                    // Exact vertex hit only (rounding level, matching `at_corner`'s
+                    // 1e-9 UV tolerance): `same_point` scales with world coordinates
+                    // (~3.4e-3 mm at x=-3429) and would falsely merge planar edge
+                    // crossings 50 nm off a vertex (drivetrain__m032).
+                    let tol = 1.0e-8_f64;
                     let dist = |p: [f64; 3]| {
                         ((p[0] - v_pt[0]).powi(2)
                             + (p[1] - v_pt[1]).powi(2)
@@ -4839,8 +4833,7 @@ pub(super) fn trace_face_arcs(
             let foot = host_surface.subs(u, v);
             let normal = host_surface.normal(u, v);
             let offset = (point - foot).dot(normal);
-            let noise_floor = super::incidence::exact_at(&chord.arc.canonical);
-            if offset.is_finite() && offset.abs() > noise_floor {
+            if offset.is_finite() {
                 sides.push(offset);
             }
         }

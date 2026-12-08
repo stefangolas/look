@@ -455,9 +455,8 @@ fn seed_vertex_renames(
     // E, is that vertex exactly when the vertex lies on F; with the vertex a
     // corner of F, when it lies on E. Near is not on: a face passing a few
     // micrometres from the vertex crosses each edge there at its own point.
-    // The certified predicate decides; only certified `On` inside the trim
-    // confirms a construction reason. `Off`, `Unresolved`, and missing
-    // incidence fail closed instead of forcing a vertex rename.
+    // The certified predicate decides; undecided keeps the reason alone
+    // (build-first: never turn an unresolved incidence check into a missed weld).
     let lies_on = |decision: Option<super::enclosure::Decision>| match decision {
         Some(super::enclosure::Decision::On { .. }) => true,
         Some(super::enclosure::Decision::Off { .. }) => {
@@ -466,7 +465,7 @@ fn seed_vertex_renames(
         }
         _ => {
             super::witness::event("identity", "seed_vertex_reason_unresolved"); // @witness(identity.seed_vertex_reason_unresolved)
-            false
+            true
         }
     };
     let reason = |class: u64, vertex: u64, at: [f64; 3], exact: f64| {

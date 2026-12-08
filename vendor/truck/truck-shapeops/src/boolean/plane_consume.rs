@@ -391,17 +391,13 @@ impl Plan {
                 if !seeds.is_empty() || node.id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE {
                     continue;
                 }
-                let seed_join = super::incidence::current_model_extent()
-                    .map(|ext| (1.0e-3 * ext).min(SEED_JOIN))
-                    .unwrap_or(SEED_JOIN)
-                    .max(super::incidence::band_at(node.point));
-                let lo_j = models_by_x.partition_point(|m| m.0 < node.point[0] - seed_join);
+                let lo_j = models_by_x.partition_point(|m| m.0 < node.point[0] - SEED_JOIN);
                 let mut near: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
                 for &(mx, sid, mp) in &models_by_x[lo_j..] {
-                    if mx > node.point[0] + seed_join {
+                    if mx > node.point[0] + SEED_JOIN {
                         break;
                     }
-                    if gap(mp, node.point) <= seed_join {
+                    if gap(mp, node.point) <= SEED_JOIN {
                         near.insert(sid, mp);
                     }
                 }
