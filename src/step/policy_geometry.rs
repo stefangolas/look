@@ -106,15 +106,36 @@ pub struct PolicyCurve {
     inner: Curve3D,
     policy: MeshingPolicy,
     eligible: bool,
+    certified_radius: Option<f64>,
 }
 
 impl PolicyCurve {
     /// Wrap a STEP curve with a policy and an eligibility flag.
     pub fn new(inner: Curve3D, policy: MeshingPolicy, eligible: bool) -> Self {
+        let certified_radius = if eligible {
+            circular_radius(&inner)
+        } else {
+            None
+        };
         Self {
             inner,
             policy,
             eligible,
+            certified_radius,
+        }
+    }
+
+    fn with_precomputed_radius(
+        inner: Curve3D,
+        policy: MeshingPolicy,
+        eligible: bool,
+        certified_radius: Option<f64>,
+    ) -> Self {
+        Self {
+            inner,
+            policy,
+            eligible,
+            certified_radius: if eligible { certified_radius } else { None },
         }
     }
 
@@ -172,15 +193,9 @@ impl BoundedCurve for PolicyCurve {
 impl ParameterDivision1D for PolicyCurve {
     type Point = Point3;
     fn parameter_division(&self, range: (f64, f64), tol: f64) -> (Vec<f64>, Vec<Self::Point>) {
-        let eff = if self.eligible {
-            match circular_radius(&self.inner) {
-                Some(radius) => self.policy.effective_curve_tolerance(tol, radius),
-                None => tol,
-            }
-        } else {
-            // Ineligible: the linear tolerance is the only mechanism, and it is
-            // already world-space. Forward unchanged.
-            tol
+        let eff = match (self.eligible, self.certified_radius) {
+            (true, Some(radius)) => self.policy.effective_curve_tolerance(tol, radius),
+            _ => tol,
         };
         self.inner.parameter_division(range, eff)
     }
@@ -643,39 +658,36 @@ fn uniform_linspace(a: f64, b: f64, n: usize) -> Vec<f64> {
 /// circumferential interior floor never creates a dense-interior/coarse-boundary
 /// mismatch on a mixed neighborhood.
 struct Eligibility {
+    edge_radii: Vec<Option<f64>>,
     edge_eligible: Vec<bool>,
     face_interior_eligible: Vec<bool>,
 }
 
 impl Eligibility {
     fn compute(shell: &CompressedShell<Point3, Curve3D, Surface>) -> Self {
-        // Map each edge index to the faces that reference it. A face references
-        // an edge once per boundary loop occurrence; collecting duplicates is
-        // harmless for the all-targets check.
-        let mut edge_faces: Vec<Vec<usize>> = vec![Vec::new(); shell.edges.len()];
-        for (face_index, face) in shell.faces.iter().enumerate() {
-            for boundary in &face.boundaries {
-                for edge_index in boundary {
-                    edge_faces[edge_index.index].push(face_index);
+        // Track whether every incident face of each edge belongs to the stable
+        // target set without allocating per-edge face lists.
+        let mut edge_all_targets = vec![true; shell.edges.len()];
+        for face in &shell.faces {
+            if !is_target_surface(&face.surface) {
+                for boundary in &face.boundaries {
+                    for edge_index in boundary {
+                        edge_all_targets[edge_index.index] = false;
+                    }
                 }
             }
         }
 
-        let edge_eligible: Vec<bool> = shell
+        let edge_radii: Vec<Option<f64>> = shell
             .edges
             .iter()
-            .enumerate()
-            .map(|(e, edge)| {
-                // Must be a certified circle. `eligible` carrying a non-circle
-                // would be harmless (it forwards `tol` unchanged) but computing
-                // it here keeps the invariant that eligible ⟹ circle explicit.
-                if circular_radius(&edge.curve).is_none() {
-                    return false;
-                }
-                edge_faces[e]
-                    .iter()
-                    .all(|&f| is_target_surface(&shell.faces[f].surface))
-            })
+            .map(|edge| circular_radius(&edge.curve))
+            .collect();
+
+        let edge_eligible: Vec<bool> = edge_radii
+            .iter()
+            .zip(&edge_all_targets)
+            .map(|(radius, &all_targets)| radius.is_some() && all_targets)
             .collect();
 
         let face_interior_eligible: Vec<bool> = shell
@@ -694,7 +706,7 @@ impl Eligibility {
                 for boundary in &face.boundaries {
                     for edge_index in boundary {
                         let e = edge_index.index;
-                        if circular_radius(&shell.edges[e].curve).is_some() && !edge_eligible[e] {
+                        if edge_radii[e].is_some() && !edge_eligible[e] {
                             all_circular_eligible = false;
                         }
                     }
@@ -704,6 +716,7 @@ impl Eligibility {
             .collect();
 
         Self {
+            edge_radii,
             edge_eligible,
             face_interior_eligible,
         }
@@ -748,7 +761,12 @@ pub fn wrap_shell_with_closure(
             .enumerate()
             .map(|(e, edge)| CompressedEdge {
                 vertices: edge.vertices,
-                curve: PolicyCurve::new(edge.curve, policy, eligibility.edge_eligible[e]),
+                curve: PolicyCurve::with_precomputed_radius(
+                    edge.curve,
+                    policy,
+                    eligibility.edge_eligible[e],
+                    eligibility.edge_radii[e],
+                ),
             })
             .collect(),
         faces: shell
@@ -1124,5 +1142,92 @@ mod quotient_tests {
                 "analytic axes are not bounded by the inverse gate"
             );
         }
+    }
+
+    #[test]
+    fn policy_curve_precomputed_radius_matches_new_across_eligibility() {
+        use truck_meshalgo::prelude::{EuclideanSpace, Matrix4};
+        use truck_stepio::r#in::step_geometry::{
+            Plane, Processor, Sphere as StepSphere, TrimmedCurve, UnitCircle,
+        };
+        use truck_topology::compress::{CompressedEdgeIndex, FaceProvenance};
+
+        let circle = Curve3D::Conic(Conic3D::Circle(Processor::with_transform(
+            TrimmedCurve::new(UnitCircle::new(), (0.0, std::f64::consts::TAU)),
+            Matrix4::from_scale(2.5),
+        )));
+        let plane = Surface::ElementarySurface(ElementarySurface::Plane(Plane::new(
+            Point3::origin(),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        )));
+        let sphere = Surface::ElementarySurface(ElementarySurface::Sphere(Processor::new(
+            StepSphere(truck_geometry::prelude::Sphere::new(Point3::origin(), 2.5)),
+        )));
+
+        let shell = CompressedShell {
+            vertices: vec![Point3::new(2.5, 0.0, 0.0)],
+            edges: vec![
+                CompressedEdge {
+                    vertices: (0, 0),
+                    curve: circle.clone(),
+                },
+                CompressedEdge {
+                    vertices: (0, 0),
+                    curve: circle.clone(),
+                },
+            ],
+            faces: vec![
+                CompressedFace {
+                    boundaries: vec![vec![CompressedEdgeIndex {
+                        index: 0,
+                        orientation: true,
+                    }]],
+                    orientation: true,
+                    surface: plane,
+                    provenance: FaceProvenance::default(),
+                },
+                CompressedFace {
+                    boundaries: vec![vec![CompressedEdgeIndex {
+                        index: 1,
+                        orientation: true,
+                    }]],
+                    orientation: true,
+                    surface: sphere,
+                    provenance: FaceProvenance::default(),
+                },
+            ],
+            source_geometric_uncertainty: None,
+        };
+
+        let wrapped = wrap_shell(shell, MeshingPolicy::DEFAULT);
+        let range = (0.0, std::f64::consts::TAU);
+        let tol = 0.5;
+
+        let expected_eligible = PolicyCurve::new(circle.clone(), MeshingPolicy::DEFAULT, true)
+            .parameter_division(range, tol);
+        let expected_ineligible =
+            PolicyCurve::new(circle, MeshingPolicy::DEFAULT, false).parameter_division(range, tol);
+
+        assert_eq!(
+            wrapped.edges[0].curve.parameter_division(range, tol),
+            expected_eligible
+        );
+        assert_eq!(
+            wrapped.edges[1].curve.parameter_division(range, tol),
+            expected_ineligible
+        );
+        assert!(
+            wrapped.edges[0]
+                .curve
+                .parameter_division(range, tol)
+                .0
+                .len()
+                > wrapped.edges[1]
+                    .curve
+                    .parameter_division(range, tol)
+                    .0
+                    .len()
+        );
     }
 }

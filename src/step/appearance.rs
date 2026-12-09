@@ -87,7 +87,8 @@ pub fn resolve_face_appearances(table: &Table) -> (FaceAppearanceMap, Vec<Unreso
     let mut unresolved = Vec::new();
 
     // Colour leaves: COLOUR_RGB directly, named colours through the explicit
-    // mapping above.
+    // mapping above. Sort predefined colour ids so `unresolved` order is
+    // independent of HashMap randomization (N3).
     let mut colours: HashMap<u64, EffectiveAppearance> = HashMap::new();
     for (&id, holder) in &table.colour_rgb {
         colours.insert(
@@ -102,7 +103,7 @@ pub fn resolve_face_appearances(table: &Table) -> (FaceAppearanceMap, Vec<Unreso
             },
         );
     }
-    for (&id, holder) in &table.draughting_pre_defined_colour {
+    for (id, holder) in sorted_entries(&table.draughting_pre_defined_colour) {
         match PREDEFINED_COLOURS
             .iter()
             .find(|(name, _)| *name == holder.predefined_colour_name)
@@ -212,8 +213,10 @@ pub fn resolve_face_appearances(table: &Table) -> (FaceAppearanceMap, Vec<Unreso
     let mut overrides: HashMap<u64, EffectiveAppearance> = HashMap::new();
     let mut parents: Vec<(u64, EffectiveAppearance)> = Vec::new();
 
-    // STYLED_ITEM: the item it names is what it styles.
-    for (&id, styled) in &table.styled_item {
+    // STYLED_ITEM: the item it names is what it styles. Iterate in sorted
+    // entity-id order so duplicate face targets and `unresolved` stay N3
+    // deterministic across HashMap seeds.
+    for (id, styled) in sorted_entries(&table.styled_item) {
         let Some(target) = styled.item else { continue };
         let Some(resolved) = resolve_target_style(table, target, &styled.styles, &assignments)
         else {
@@ -238,7 +241,7 @@ pub fn resolve_face_appearances(table: &Table) -> (FaceAppearanceMap, Vec<Unreso
 
     // OVER_RIDING_STYLED_ITEM: the item is the styled target and the override
     // colour comes from its own styles.
-    for (&id, over) in &table.over_riding_styled_item {
+    for (id, over) in sorted_entries(&table.over_riding_styled_item) {
         let Some(target) = over.item else { continue };
         let Some(resolved) = resolve_target_style(table, target, &over.styles, &assignments) else {
             continue;
@@ -264,7 +267,7 @@ pub fn resolve_face_appearances(table: &Table) -> (FaceAppearanceMap, Vec<Unreso
     // where the assignment itself names what it styles. The corpus writes only
     // the styles list and leaves the association to the STYLED_ITEM, so this
     // is a support path rather than the demonstrated one.
-    for (&id, psa) in &table.presentation_style_assignment {
+    for (id, psa) in sorted_entries(&table.presentation_style_assignment) {
         let Some(target) = psa.assigned_item else {
             continue;
         };
@@ -307,6 +310,13 @@ pub fn resolve_face_appearances(table: &Table) -> (FaceAppearanceMap, Vec<Unreso
     }
 
     (map, unresolved)
+}
+
+/// Return entries from an entity-id map sorted ascending by entity id for N3 determinism.
+fn sorted_entries<V>(map: &HashMap<u64, V>) -> Vec<(u64, &V)> {
+    let mut entries: Vec<(u64, &V)> = map.iter().map(|(&id, v)| (id, v)).collect();
+    entries.sort_unstable_by_key(|(id, _)| *id);
+    entries
 }
 
 /// Resolve a styled item's style list to the first colour the chain produces.
@@ -655,5 +665,36 @@ mod tests {
         let table = table_of(&format!("DATA;\n{}\nENDSEC;", face(900, "bare")));
         let (map, _) = resolve_face_appearances(&table);
         assert_eq!(map.get(&900), None);
+    }
+
+    #[test]
+    fn duplicate_and_unresolved_styles_resolve_in_sorted_entity_order() {
+        let table = table_of(&format!(
+            "DATA;\n{}\n{}\n{}\n{}\n#88 = DRAUGHTING_PRE_DEFINED_COLOUR('', 'taupe');\n\
+             #89 = STYLED_ITEM('', (#90), #100);\n#90 = PRESENTATION_STYLE_ASSIGNMENT((#91));\n\
+             #91 = SURFACE_STYLE_USAGE(.BOTH., #92);\n#92 = SURFACE_SIDE_STYLE('', (#93));\n\
+             #93 = SURFACE_STYLE_FILL_AREA(#94);\n#94 = FILL_AREA_STYLE('', (#95));\n\
+             #95 = FILL_AREA_STYLE_COLOUR('', #88);\n{}\nENDSEC;",
+            styled_chain(1, 8, 100),
+            rgb(8, 1.0, 0.0, 0.0),
+            styled_chain(21, 28, 100),
+            rgb(28, 0.0, 0.0, 1.0),
+            face(100, "faceA")
+        ));
+        let (first_map, first_unresolved) = resolve_face_appearances(&table);
+        for _ in 0..5 {
+            let (map, unresolved) = resolve_face_appearances(&table);
+            assert_eq!(map, first_map);
+            assert_eq!(unresolved, first_unresolved);
+        }
+        // Higher entity id #21 wins over #1 deterministically.
+        assert_eq!(first_map.get(&100).expect("face #100").color, BLUE);
+        assert_eq!(
+            first_unresolved
+                .iter()
+                .map(|u| u.entity_id)
+                .collect::<Vec<_>>(),
+            vec![88, 89]
+        );
     }
 }

@@ -8507,6 +8507,7 @@ impl PolyBoundary {
         // unambiguous.
         vertex_sources: &mut HashMap<FixedVertexHandle, Vec<SourceEdgeUse>>,
     ) -> std::result::Result<(), TessellationFailureReason> {
+        let mut vertex_index = VertexSpatialIndex::from_cdt(triangulation);
         // The first refusal, kept typed. The loop continues after recording it
         // so the probe counters below still see the whole face.
         let mut failure: Option<TessellationFailureReason> = None;
@@ -8559,16 +8560,13 @@ impl PolyBoundary {
                 .iter()
                 .map(|pt| {
                     let sp = SPoint2::new(spade_round(pt.uv.x), spade_round(pt.uv.y));
-                    if let Some(idx) = triangulation
-                        .vertices()
-                        .find(|v| sp.distance_2(*v.as_ref()) < 1e-12)
-                        .map(|v| v.fix())
-                    {
+                    if let Some(idx) = vertex_index.find_near(triangulation, sp) {
                         boundary_map.insert(idx, pt.point);
                         Some(idx)
                     } else {
                         match triangulation.insert(sp) {
                             Ok(idx) => {
+                                vertex_index.insert(idx, sp);
                                 boundary_map.insert(idx, pt.point);
                                 Some(idx)
                             }
@@ -9394,56 +9392,55 @@ impl ConstraintRoles {
     /// collinear in real arithmetic but differ by rounding in an exact
     /// predicate, so an exact orientation test cannot recognize them.
     fn repair_unlabeled_constraint_edges(&mut self, cdt: &mut Cdt) {
-        // Iterate to fixpoint. One sweep cannot label a *chain* of split
-        // children: an unlabeled child whose own parent is also unlabeled (the
-        // same trim edge split at several grid/trim intersections) finds no
-        // labeled parent within the same pass, so it must wait for its parent
-        // to be labeled by the next pass. When a pass repairs nothing, the
-        // remainder has no legitimate parent and stays unlabeled — the flood
-        // will fail closed with `ConstraintRoleMissing` rather than invent a
-        // role.
-        loop {
-            let unlabeled: Vec<FixedUndirectedEdgeHandle> = cdt
-                .undirected_edges()
-                .filter(|edge| edge.is_constraint_edge())
-                .filter(|edge| edge.data().data().claims.is_empty())
-                .map(|edge| edge.fix())
-                .collect();
-            if unlabeled.is_empty() {
-                break;
-            }
+        // Iterate to fixpoint over only the still-unlabeled constraint edges,
+        // querying incident edges at each endpoint (`O(degree)`) instead of
+        // scanning all CDT edges per unlabeled edge, and picking the lowest
+        // handle deterministically to match `cdt.undirected_edges()` order.
+        let mut unlabeled: Vec<FixedUndirectedEdgeHandle> = cdt
+            .undirected_edges()
+            .filter(|edge| edge.is_constraint_edge())
+            .filter(|edge| edge.data().data().claims.is_empty())
+            .map(|edge| edge.fix())
+            .collect();
+        while !unlabeled.is_empty() {
+            let mut next_unlabeled = Vec::new();
             let mut repaired = false;
             for handle in unlabeled {
                 let candidate = edge_vertices(cdt, handle);
                 let candidate_positions = cdt.undirected_edge(handle).positions();
-                let mut parents: Vec<FixedUndirectedEdgeHandle> = Vec::new();
-                for edge in cdt.undirected_edges() {
-                    if !edge.is_constraint_edge() || edge.fix() == handle {
-                        continue;
-                    }
-                    if edge.data().data().claims.is_empty() {
-                        continue;
-                    }
-                    let parent = edge_vertices(cdt, edge.fix());
-                    if !shares_exactly_one_endpoint(parent, candidate) {
-                        continue;
-                    }
-                    if same_line(
-                        candidate_positions,
-                        cdt.undirected_edge(edge.fix()).positions(),
-                    ) {
-                        parents.push(edge.fix());
+                let mut best_parent: Option<FixedUndirectedEdgeHandle> = None;
+                for vertex in candidate {
+                    for out in cdt.vertex(vertex).out_edges() {
+                        let edge = out.as_undirected();
+                        let edge_handle = edge.fix();
+                        if edge_handle == handle || !edge.is_constraint_edge() {
+                            continue;
+                        }
+                        if edge.data().data().claims.is_empty() {
+                            continue;
+                        }
+                        let parent = edge_vertices(cdt, edge_handle);
+                        if !shares_exactly_one_endpoint(parent, candidate) {
+                            continue;
+                        }
+                        if same_line(candidate_positions, edge.positions())
+                            && best_parent.is_none_or(|b| edge_handle < b)
+                        {
+                            best_parent = Some(edge_handle);
+                        }
                     }
                 }
-                let Some(&parent) = parents.first() else {
-                    continue;
-                };
-                self.repair_split(cdt, parent, parent, handle);
-                repaired = true;
+                if let Some(parent) = best_parent {
+                    self.repair_split(cdt, parent, parent, handle);
+                    repaired = true;
+                } else {
+                    next_unlabeled.push(handle);
+                }
             }
             if !repaired {
                 break;
             }
+            unlabeled = next_unlabeled;
         }
     }
 }
@@ -10022,6 +10019,484 @@ where
     trimming_tessellation_result(surface, polyboundary, tol, lattice).unwrap_or_default()
 }
 
+/// A boundary segment flattened for BVH spatial indexing.
+#[derive(Clone, Copy)]
+struct BoundarySegment {
+    a: Point2,
+    b: Point2,
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    origin: SegmentOrigin,
+    has_source_uses: bool,
+    seq_id: usize,
+}
+
+#[derive(Clone, Copy)]
+struct BoundaryBvhNode {
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    first: u32,
+    len: u32,
+    second: u32,
+}
+
+/// Deterministic 2D BVH over a `PolyBoundary`'s segments.
+///
+/// Replaces `O(N)` linear scans across `locate`, `on_boundary`,
+/// `include_along_ray`, `on_source_trim`, and `grid_segment_trim_intersections`
+/// while preserving exact `PolyBoundary` predicates and deterministic segment
+/// order (`seq_id`).
+struct BoundarySpatialIndex {
+    segments: Vec<BoundarySegment>,
+    nodes: Vec<BoundaryBvhNode>,
+}
+
+impl BoundarySpatialIndex {
+    const LEAF_SIZE: usize = 8;
+
+    fn new(polyline: &PolyBoundary) -> Self {
+        let total: usize = polyline.0.iter().map(|loop_| loop_.points.len()).sum();
+        let mut segments = Vec::with_capacity(total);
+        let mut seq_id = 0usize;
+        for loop_ in &polyline.0 {
+            let n = loop_.points.len();
+            for i in 0..n {
+                let a = loop_.points[i].uv;
+                let b = loop_.points[(i + 1) % n].uv;
+                let origin = if i < loop_.origins.len() {
+                    loop_.origins[i]
+                } else {
+                    SegmentOrigin::Source
+                };
+                let has_source_uses = origin == SegmentOrigin::Source
+                    && loop_.source_uses.get(i).is_some_and(|u| !u.is_empty());
+                segments.push(BoundarySegment {
+                    a,
+                    b,
+                    min_x: a.x.min(b.x),
+                    max_x: a.x.max(b.x),
+                    min_y: a.y.min(b.y),
+                    max_y: a.y.max(b.y),
+                    origin,
+                    has_source_uses,
+                    seq_id,
+                });
+                seq_id += 1;
+            }
+        }
+        let mut nodes = Vec::new();
+        if !segments.is_empty() {
+            let len = segments.len();
+            nodes.reserve((len / Self::LEAF_SIZE).saturating_mul(2).max(1));
+            Self::build_node(&mut segments, &mut nodes, 0, len);
+        }
+        Self { segments, nodes }
+    }
+
+    fn build_node(
+        segments: &mut [BoundarySegment],
+        nodes: &mut Vec<BoundaryBvhNode>,
+        start: usize,
+        end: usize,
+    ) -> usize {
+        let mut min_x = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        let mut cx_min = f64::INFINITY;
+        let mut cx_max = f64::NEG_INFINITY;
+        let mut cy_min = f64::INFINITY;
+        let mut cy_max = f64::NEG_INFINITY;
+        for seg in &segments[start..end] {
+            min_x = min_x.min(seg.min_x);
+            max_x = max_x.max(seg.max_x);
+            min_y = min_y.min(seg.min_y);
+            max_y = max_y.max(seg.max_y);
+            let cx = 0.5 * (seg.min_x + seg.max_x);
+            let cy = 0.5 * (seg.min_y + seg.max_y);
+            cx_min = cx_min.min(cx);
+            cx_max = cx_max.max(cx);
+            cy_min = cy_min.min(cy);
+            cy_max = cy_max.max(cy);
+        }
+        let count = end - start;
+        let node_idx = nodes.len();
+        if count <= Self::LEAF_SIZE {
+            nodes.push(BoundaryBvhNode {
+                min_x,
+                max_x,
+                min_y,
+                max_y,
+                first: start as u32,
+                len: count as u32,
+                second: 0,
+            });
+            return node_idx;
+        }
+        let mid = start + count / 2;
+        let split_x = (cx_max - cx_min) >= (cy_max - cy_min);
+        segments[start..end].select_nth_unstable_by(mid - start, |lhs, rhs| {
+            let key = |s: &BoundarySegment| {
+                if split_x {
+                    0.5 * (s.min_x + s.max_x)
+                } else {
+                    0.5 * (s.min_y + s.max_y)
+                }
+            };
+            key(lhs)
+                .total_cmp(&key(rhs))
+                .then_with(|| lhs.seq_id.cmp(&rhs.seq_id))
+        });
+        nodes.push(BoundaryBvhNode {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+            first: 0,
+            len: 0,
+            second: 0,
+        });
+        let left = Self::build_node(segments, nodes, start, mid);
+        let right = Self::build_node(segments, nodes, mid, end);
+        nodes[node_idx].first = left as u32;
+        nodes[node_idx].second = right as u32;
+        node_idx
+    }
+
+    fn locate(&self, c: Point2) -> PointLocation {
+        if self.on_boundary(c) {
+            return PointLocation::Boundary;
+        }
+        match (0..INCLUSION_RAY_ATTEMPTS).find_map(|attempt| self.include_along_ray(c, attempt)) {
+            Some(true) => PointLocation::Inside,
+            Some(false) => PointLocation::Outside,
+            None => PointLocation::Indeterminate,
+        }
+    }
+
+    fn on_boundary(&self, c: Point2) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        let ctx = ToleranceCtx::unscaled_legacy();
+        let pad = ctx.ratio_margin() + 1.0e-12;
+        let mut stack = [0usize; 64];
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let node = self.nodes[stack[sp]];
+            if c.x < node.min_x - pad
+                || c.x > node.max_x + pad
+                || c.y < node.min_y - pad
+                || c.y > node.max_y + pad
+            {
+                continue;
+            }
+            if node.len > 0 {
+                let start = node.first as usize;
+                let end = start + node.len as usize;
+                for seg in &self.segments[start..end] {
+                    let ab = seg.b - seg.a;
+                    let len2 = ab.magnitude2();
+                    let t = match len2 <= f64::EPSILON {
+                        true => 0.0,
+                        false => ((c - seg.a).dot(ab) / len2).clamp(0.0, 1.0),
+                    };
+                    if ctx.is_small_ratio((seg.a + ab * t).distance(c)) {
+                        return true;
+                    }
+                }
+            } else {
+                stack[sp] = node.second as usize;
+                stack[sp + 1] = node.first as usize;
+                sp += 2;
+            }
+        }
+        false
+    }
+
+    fn include_along_ray(&self, c: Point2, attempt: u32) -> Option<bool> {
+        if self.nodes.is_empty() {
+            return Some(false);
+        }
+        let ctx = ToleranceCtx::unscaled_legacy();
+        let seed = HashGen::hash1(c) + f64::from(attempt) * std::f64::consts::FRAC_1_PI;
+        let t = 2.0 * std::f64::consts::PI * seed.fract();
+        let r = Vector2::new(f64::cos(t), f64::sin(t));
+        let mut crossings = 0_i32;
+        let mut stack = [0usize; 64];
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let node = self.nodes[stack[sp]];
+            let scale = (node.max_x - node.min_x)
+                .max(node.max_y - node.min_y)
+                .max(c.x.abs())
+                .max(c.y.abs())
+                .max(1.0);
+            let slack = ctx.ratio_margin() + 1.0e-11 * scale;
+            if !ray_hits_box(c, r, node.min_x, node.max_x, node.min_y, node.max_y, slack) {
+                continue;
+            }
+            if node.len > 0 {
+                let start = node.first as usize;
+                let end = start + node.len as usize;
+                for seg in &self.segments[start..end] {
+                    let a = seg.a - c;
+                    let b = seg.b - c;
+                    let s0 = r.x * a.y - r.y * a.x;
+                    let s1 = r.x * b.y - r.y * b.x;
+                    let s2 = a.x * b.y - a.y * b.x;
+                    let x = s2 / (s1 - s0);
+                    if ctx.is_small_ratio(x) && s0 * s1 < 0.0 {
+                        return None;
+                    } else if x > 0.0 && ((s0 <= 0.0 && s1 > 0.0) || (s0 >= 0.0 && s1 < 0.0)) {
+                        crossings += 1;
+                    }
+                }
+            } else {
+                stack[sp] = node.second as usize;
+                stack[sp + 1] = node.first as usize;
+                sp += 2;
+            }
+        }
+        Some(crossings % 2 == 1)
+    }
+
+    fn on_source_trim(&self, uv: Point2) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        let pad = 1.0e-6 + 1.0e-12;
+        let mut stack = [0usize; 64];
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let node = self.nodes[stack[sp]];
+            if uv.x < node.min_x - pad
+                || uv.x > node.max_x + pad
+                || uv.y < node.min_y - pad
+                || uv.y > node.max_y + pad
+            {
+                continue;
+            }
+            if node.len > 0 {
+                let start = node.first as usize;
+                let end = start + node.len as usize;
+                for seg in &self.segments[start..end] {
+                    if !seg.has_source_uses {
+                        continue;
+                    }
+                    let delta = seg.b - seg.a;
+                    let len2 = delta.magnitude2();
+                    let t = match len2 <= f64::EPSILON {
+                        true => 0.0,
+                        false => ((uv - seg.a).dot(delta) / len2).clamp(0.0, 1.0),
+                    };
+                    if (seg.a + delta * t).distance(uv) <= 1.0e-6 {
+                        return true;
+                    }
+                }
+            } else {
+                stack[sp] = node.second as usize;
+                stack[sp + 1] = node.first as usize;
+                sp += 2;
+            }
+        }
+        false
+    }
+
+    fn grid_segment_trim_intersections(&self, a: Point2, b: Point2) -> Vec<(f64, Point2)> {
+        if self.nodes.is_empty() {
+            return Vec::new();
+        }
+        let d = b - a;
+        let d2 = d.magnitude2();
+        let eps = T_EPS * d2.sqrt().max(1.0);
+        let q_min_x = a.x.min(b.x) - eps;
+        let q_max_x = a.x.max(b.x) + eps;
+        let q_min_y = a.y.min(b.y) - eps;
+        let q_max_y = a.y.max(b.y) + eps;
+        let root = self.nodes[0];
+        if q_max_x < root.min_x
+            || q_min_x > root.max_x
+            || q_max_y < root.min_y
+            || q_min_y > root.max_y
+        {
+            return Vec::new();
+        }
+        let mut hits: Vec<(usize, f64, Point2)> = Vec::new();
+        let mut stack = [0usize; 64];
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let node = self.nodes[stack[sp]];
+            if q_max_x < node.min_x
+                || q_min_x > node.max_x
+                || q_max_y < node.min_y
+                || q_min_y > node.max_y
+            {
+                continue;
+            }
+            if node.len > 0 {
+                let start = node.first as usize;
+                let end = start + node.len as usize;
+                for seg_item in &self.segments[start..end] {
+                    if seg_item.origin == SegmentOrigin::Seam {
+                        continue;
+                    }
+                    if q_max_x < seg_item.min_x
+                        || q_min_x > seg_item.max_x
+                        || q_max_y < seg_item.min_y
+                        || q_min_y > seg_item.max_y
+                    {
+                        continue;
+                    }
+                    let seg = seg_item.b - seg_item.a;
+                    let denom = cross2(d, seg);
+                    if denom.abs() <= 1e-12 {
+                        continue;
+                    }
+                    let r = seg_item.a - a;
+                    let t = cross2(r, seg) / denom;
+                    let s = cross2(r, d) / denom;
+                    if t >= -T_EPS && t <= 1.0 + T_EPS && s >= -T_EPS && s <= 1.0 + T_EPS {
+                        hits.push((seg_item.seq_id, t.clamp(0.0, 1.0), seg_item.a + seg * s));
+                    }
+                }
+            } else {
+                stack[sp] = node.second as usize;
+                stack[sp + 1] = node.first as usize;
+                sp += 2;
+            }
+        }
+        if hits.is_empty() {
+            return Vec::new();
+        }
+        hits.sort_unstable_by_key(|(seq_id, _, _)| *seq_id);
+        hits.into_iter().map(|(_, t, pt)| (t, pt)).collect()
+    }
+}
+
+fn ray_hits_box(
+    c: Point2,
+    r: Vector2,
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    slack: f64,
+) -> bool {
+    let bx0 = min_x - slack;
+    let bx1 = max_x + slack;
+    let by0 = min_y - slack;
+    let by1 = max_y + slack;
+    let (tx0, tx1) = if r.x.abs() <= 1.0e-15 {
+        if c.x < bx0 || c.x > bx1 {
+            return false;
+        }
+        (f64::NEG_INFINITY, f64::INFINITY)
+    } else {
+        let inv = 1.0 / r.x;
+        let a = (bx0 - c.x) * inv;
+        let b = (bx1 - c.x) * inv;
+        (a.min(b), a.max(b))
+    };
+    let (ty0, ty1) = if r.y.abs() <= 1.0e-15 {
+        if c.y < by0 || c.y > by1 {
+            return false;
+        }
+        (f64::NEG_INFINITY, f64::INFINITY)
+    } else {
+        let inv = 1.0 / r.y;
+        let a = (by0 - c.y) * inv;
+        let b = (by1 - c.y) * inv;
+        (a.min(b), a.max(b))
+    };
+    let enter = tx0.max(ty0);
+    let exit = tx1.min(ty1);
+    exit >= -slack && enter <= exit
+}
+
+const VERTEX_CELL_INV: f64 = 1.0e4;
+const VERTEX_CELL_COORD_LIMIT: f64 = 1.0e12;
+
+/// Deterministic `O(1)` spatial hash index for CDT vertex welding (`distance_2 < 1e-12`).
+///
+/// Matches `triangulation.vertices().find(...)` exactly by picking the minimum
+/// `FixedVertexHandle` across the `3x3` neighborhood cells without ever iterating
+/// the backing `FxHashMap`.
+struct VertexSpatialIndex {
+    buckets: HashMap<(i64, i64), Vec<(FixedVertexHandle, SPoint2)>>,
+    has_out_of_range: bool,
+}
+
+impl VertexSpatialIndex {
+    fn from_cdt(cdt: &Cdt) -> Self {
+        let mut index = Self {
+            buckets: HashMap::default(),
+            has_out_of_range: false,
+        };
+        index.buckets.reserve(cdt.num_vertices());
+        for v in cdt.vertices() {
+            index.insert(v.fix(), *v.as_ref());
+        }
+        index
+    }
+
+    fn cell_of(sp: SPoint2) -> Option<(i64, i64)> {
+        if sp.x.is_finite()
+            && sp.y.is_finite()
+            && sp.x.abs() <= VERTEX_CELL_COORD_LIMIT
+            && sp.y.abs() <= VERTEX_CELL_COORD_LIMIT
+        {
+            Some((
+                (sp.x * VERTEX_CELL_INV).floor() as i64,
+                (sp.y * VERTEX_CELL_INV).floor() as i64,
+            ))
+        } else {
+            None
+        }
+    }
+
+    fn insert(&mut self, handle: FixedVertexHandle, sp: SPoint2) {
+        if let Some(key) = Self::cell_of(sp) {
+            self.buckets.entry(key).or_default().push((handle, sp));
+        } else {
+            self.has_out_of_range = true;
+        }
+    }
+
+    fn find_near(&self, triangulation: &Cdt, sp: SPoint2) -> Option<FixedVertexHandle> {
+        let Some((cx, cy)) = (!self.has_out_of_range)
+            .then(|| Self::cell_of(sp))
+            .flatten()
+        else {
+            return triangulation
+                .vertices()
+                .find(|v| sp.distance_2(*v.as_ref()) < 1e-12)
+                .map(|v| v.fix());
+        };
+        let mut best: Option<FixedVertexHandle> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(entries) = self.buckets.get(&(cx + dx, cy + dy)) {
+                    for &(handle, pt) in entries {
+                        if sp.distance_2(pt) < 1e-12 && best.is_none_or(|b| handle < b) {
+                            best = Some(handle);
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
 /// Inserts parameter divisions into triangulation.
 ///
 /// Returns how many grid samples lay on the boundary, and how many had no
@@ -10039,6 +10514,7 @@ fn insert_surface(
     // Grid samples no method located. Not "outside", and not known to be on the
     // boundary either â€” simply unestablished.
     let mut location_unresolved = 0usize;
+    let boundary_index = BoundarySpatialIndex::new(polyline);
     // Audit A1: every constraint added below is an interior sampling edge. It
     // exists to control triangle shape and lies wholly inside the material
     // region â€” `polyline.include` gated the insertion of both its endpoints.
@@ -10081,7 +10557,7 @@ fn insert_surface(
                 // classified as outside. Both residual populations are now
                 // counted, and separately, because "on the boundary" and "not
                 // established" are different facts.
-                .map(|v| match polyline.locate(Point2::new(u, *v)) {
+                .map(|v| match boundary_index.locate(Point2::new(u, *v)) {
                     PointLocation::Inside => triangulation.insert(SPoint2::new(u, *v)).ok(),
                     PointLocation::Outside => None,
                     PointLocation::Boundary => {
@@ -10104,7 +10580,7 @@ fn insert_surface(
     // point that owns no parity role.
     let mut support_inserted = 0usize;
     for &sp in extra_supports {
-        match polyline.locate(sp) {
+        match boundary_index.locate(sp) {
             PointLocation::Inside => {
                 if triangulation.insert(SPoint2::new(sp.x, sp.y)).is_ok() {
                     support_inserted += 1;
@@ -10137,7 +10613,16 @@ fn insert_surface(
     if has_seam {
         wire_grid_constraints_windows(triangulation, roles, &insert_res);
     } else {
-        wire_grid_constraints(triangulation, roles, polyline, &udiv, &vdiv, &insert_res);
+        let mut vertex_index = VertexSpatialIndex::from_cdt(triangulation);
+        wire_grid_constraints_indexed(
+            triangulation,
+            roles,
+            &boundary_index,
+            &mut vertex_index,
+            &udiv,
+            &vdiv,
+            &insert_res,
+        );
     }
     // PLANAR-C backstop: a grid vertex inserted exactly on a planarized
     // boundary constraint splits it into an unclaimed child; repair those
@@ -10211,15 +10696,38 @@ fn wire_grid_constraints(
     vdiv: &[f64],
     insert_res: &[Vec<Option<FixedVertexHandle>>],
 ) {
+    let boundary_index = BoundarySpatialIndex::new(polyline);
+    let mut vertex_index = VertexSpatialIndex::from_cdt(triangulation);
+    wire_grid_constraints_indexed(
+        triangulation,
+        roles,
+        &boundary_index,
+        &mut vertex_index,
+        udiv,
+        vdiv,
+        insert_res,
+    );
+}
+
+fn wire_grid_constraints_indexed(
+    triangulation: &mut Cdt,
+    roles: &mut ConstraintRoles,
+    boundary_index: &BoundarySpatialIndex,
+    vertex_index: &mut VertexSpatialIndex,
+    udiv: &[f64],
+    vdiv: &[f64],
+    insert_res: &[Vec<Option<FixedVertexHandle>>],
+) {
     // v-direction links: within each u-column, between consecutive v-rows.
     for (i, u) in udiv.iter().enumerate() {
         for j in 0..vdiv.len() - 1 {
             let a = Point2::new(*u, vdiv[j]);
             let b = Point2::new(*u, vdiv[j + 1]);
-            wire_grid_segment(
+            wire_grid_segment_indexed(
                 triangulation,
                 roles,
-                polyline,
+                boundary_index,
+                vertex_index,
                 a,
                 b,
                 insert_res[i][j],
@@ -10232,10 +10740,11 @@ fn wire_grid_constraints(
         for i in 0..udiv.len() - 1 {
             let a = Point2::new(udiv[i], *v);
             let b = Point2::new(udiv[i + 1], *v);
-            wire_grid_segment(
+            wire_grid_segment_indexed(
                 triangulation,
                 roles,
-                polyline,
+                boundary_index,
+                vertex_index,
                 a,
                 b,
                 insert_res[i][j],
@@ -10247,16 +10756,53 @@ fn wire_grid_constraints(
 
 /// One grid segment, from `a` to `b` (endpoint vertices given or resolvable),
 /// cut into its material sub-segments and constrained.
-fn wire_grid_segment(
+#[allow(clippy::too_many_arguments)]
+fn wire_grid_segment_indexed(
     triangulation: &mut Cdt,
     roles: &mut ConstraintRoles,
-    polyline: &PolyBoundary,
+    boundary_index: &BoundarySpatialIndex,
+    vertex_index: &mut VertexSpatialIndex,
     a: Point2,
     b: Point2,
     a_handle: Option<FixedVertexHandle>,
     b_handle: Option<FixedVertexHandle>,
 ) {
-    let mut cuts = grid_segment_trim_intersections(polyline, a, b);
+    let mut cuts = boundary_index.grid_segment_trim_intersections(a, b);
+    if cuts.is_empty() {
+        let mid_uv = a + (b - a) * (0.5 * (0.0 + 1.0));
+        if !matches!(
+            boundary_index.locate(mid_uv),
+            PointLocation::Inside | PointLocation::Indeterminate
+        ) {
+            return;
+        }
+        let Some(x) = interval_endpoint_vertex_indexed(
+            triangulation,
+            boundary_index,
+            vertex_index,
+            a_handle,
+            b_handle,
+            0.0,
+            a,
+        ) else {
+            return;
+        };
+        let Some(y) = interval_endpoint_vertex_indexed(
+            triangulation,
+            boundary_index,
+            vertex_index,
+            a_handle,
+            b_handle,
+            1.0,
+            b,
+        ) else {
+            return;
+        };
+        if x != y {
+            constrain_grid_edge(triangulation, roles, x, y);
+        }
+        return;
+    }
     cuts.push((0.0, a));
     cuts.push((1.0, b));
     cuts.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -10272,19 +10818,31 @@ fn wire_grid_segment(
         // interval is bounded by real grid/trim geometry either way, so
         // constraining it is a bound, not a guess).
         if !matches!(
-            polyline.locate(mid_uv),
+            boundary_index.locate(mid_uv),
             PointLocation::Inside | PointLocation::Indeterminate
         ) {
             continue;
         }
-        let Some(x) =
-            interval_endpoint_vertex(triangulation, polyline, a, b, a_handle, b_handle, t0, uv0)
-        else {
+        let Some(x) = interval_endpoint_vertex_indexed(
+            triangulation,
+            boundary_index,
+            vertex_index,
+            a_handle,
+            b_handle,
+            t0,
+            uv0,
+        ) else {
             continue;
         };
-        let Some(y) =
-            interval_endpoint_vertex(triangulation, polyline, a, b, a_handle, b_handle, t1, uv1)
-        else {
+        let Some(y) = interval_endpoint_vertex_indexed(
+            triangulation,
+            boundary_index,
+            vertex_index,
+            a_handle,
+            b_handle,
+            t1,
+            uv1,
+        ) else {
             continue;
         };
         if x != y {
@@ -10296,11 +10854,10 @@ fn wire_grid_segment(
 /// The CDT vertex for the interval boundary at parameter `t`: the grid
 /// endpoint's own vertex when the boundary is a grid point that earned one,
 /// otherwise a vertex at the (trim-exact) boundary UV `uv`.
-fn interval_endpoint_vertex(
+fn interval_endpoint_vertex_indexed(
     triangulation: &mut Cdt,
-    polyline: &PolyBoundary,
-    a: Point2,
-    b: Point2,
+    boundary_index: &BoundarySpatialIndex,
+    vertex_index: &mut VertexSpatialIndex,
     a_handle: Option<FixedVertexHandle>,
     b_handle: Option<FixedVertexHandle>,
     t: f64,
@@ -10329,142 +10886,27 @@ fn interval_endpoint_vertex(
     // source edge describes (synthetic closures, chart seams, and the bare
     // untagged boundaries the unit tests drive) keep the exact-vertex wiring,
     // because there is no neighbour whose seam set could diverge.
-    if on_source_trim(polyline, uv) {
+    if boundary_index.on_source_trim(uv) {
         let sp = SPoint2::new(spade_round(uv.x), spade_round(uv.y));
-        return triangulation
-            .vertices()
-            .find(|v| sp.distance_2(*v.as_ref()) < 1e-12)
-            .map(|v| v.fix());
+        return vertex_index.find_near(triangulation, sp);
     }
-    resolve_vertex(triangulation, uv)
+    resolve_vertex_indexed(triangulation, vertex_index, uv)
 }
 
-/// Whether `uv` lies on a trim segment that a source edge use describes.
-///
-/// A source segment is a piece of the face's own boundary that is a real
-/// topological edge; a grid/trim intersection on it is a point the *shared*
-/// seam the neighbouring face also carries. Synthetic closure and chart-seam
-/// segments have no source use and are not shared geometry.
-fn on_source_trim(polyline: &PolyBoundary, uv: Point2) -> bool {
-    polyline.0.iter().any(|loop_| {
-        let n = loop_.points.len();
-        (0..n).any(|i| {
-            if loop_.origins[i] != SegmentOrigin::Source {
-                return false;
-            }
-            match loop_.source_uses.get(i) {
-                Some(uses) if !uses.is_empty() => {}
-                _ => return false,
-            }
-            let c = loop_.points[i].uv;
-            let e = loop_.points[(i + 1) % n].uv;
-            let seg = e - c;
-            let len2 = seg.magnitude2();
-            let t = match len2 <= f64::EPSILON {
-                true => 0.0,
-                false => ((uv - c).dot(seg) / len2).clamp(0.0, 1.0),
-            };
-            (c + seg * t).distance(uv) <= 1.0e-6
-        })
-    })
-}
-
-/// Intersection parameters of the grid segment `a -> b` with every **source**
-/// trim segment, as sorted candidate cut points in `[0, 1]`.
-///
-/// Proper crossings, trim vertices lying on the segment, and grid endpoints
-/// lying on a trim segment all contribute. A trim segment **parallel** to the
-/// grid segment contributes nothing: were it collinear and overlapping, the
-/// trim constraint already covers that line, and constraining the grid edge
-/// alongside it would give the split-child repair an ambiguous same-line
-/// parent to mislabel the trim half with. Such degenerate bands keep the
-/// pre-accuracy behaviour (the trim constrains them; the grid adds nothing).
-///
-/// The [`SegmentOrigin::Seam`] join bridges are deliberately excluded: they are
-/// artificial deck-join geometry, not source trim, and a degenerate (legacy)
-/// join can place them cutting across the material, where treating them as a
-/// material boundary would insert spurious grid/trim cut vertices. The seam is
-/// still a CDT constraint (added by [`PolyBoundary::insert_to`]), so the
-/// material stays bounded by it; the grid just does not cut there.
-fn grid_segment_trim_intersections(
-    polyline: &PolyBoundary,
-    a: Point2,
-    b: Point2,
-) -> Vec<(f64, Point2)> {
-    let d = b - a;
-    let d2 = d.magnitude2();
-    let mut ts = Vec::new();
-    // Safety margin for the bbox reject, scaled by the grid segment length
-    // (so a long segment gets a proportional margin) but never below a floor.
-    let eps = T_EPS * d2.sqrt().max(1.0);
-    for loop_ in &polyline.0 {
-        let n = loop_.points.len();
-        for i in 0..n {
-            if loop_.origins.get(i) == Some(SegmentOrigin::Seam) {
-                continue;
-            }
-            let (p, q) = (&loop_.points[i], &loop_.points[(i + 1) % n]);
-            let (c, e) = (**p, **q);
-            // Bounding-box prefilter: no overlap, no intersection.
-            if a.x.max(b.x) < c.x.min(e.x) - eps
-                || a.x.min(b.x) > c.x.max(e.x) + eps
-                || a.y.max(b.y) < c.y.min(e.y) - eps
-                || a.y.min(b.y) > c.y.max(e.y) + eps
-            {
-                continue;
-            }
-            let seg = e - c;
-            let denom = cross2(d, seg);
-            if denom.abs() <= 1e-12 {
-                // Parallel: no transverse crossing, and collinear overlap is
-                // deliberately ignored (see the doc comment).
-                continue;
-            }
-            let r = c - a;
-            let t = cross2(r, seg) / denom;
-            let s = cross2(r, d) / denom;
-            if t >= -T_EPS && t <= 1.0 + T_EPS && s >= -T_EPS && s <= 1.0 + T_EPS {
-                // The cut point is the projection onto the **trim** segment
-                // (`c + seg * s`), so it lies exactly on the trim line. A grid
-                // projection (`a + d * t`) carries fp error that can place the
-                // vertex a hair outside the material; the constraint to it
-                // would then cross the trim and be refused.
-                ts.push((t.clamp(0.0, 1.0), c + seg * s));
-            }
-        }
-    }
-    ts
-}
-
-/// Whether a parameter point lies in the material region, decided for the
-/// interior by the parity the flood will select and for the boundary exactly as
-/// [`PolyBoundary::locate`] decides it.
-///
-/// - A midpoint on the trim (within the raw locate's boundary tolerance) is
-///   **not** material: the trim already constrains there, and constraining the
-///   adjacent sliver would insert vertices on the boundary that can break the
-///   parity structure.
-/// - Otherwise the point is material iff the face it lies in carries odd
-///   parity under `early_parity`, computed on the boundary-only CDT before any
-///   grid vertex or [`ConstraintRole::SurfaceSampling`] constraint was added —
-///   exactly the material the final flood selects. This is what makes the
-///   classification agree with the flood on degenerate (self-crossing legacy
-///   join) boundaries, where the raw polyline ray-cast names a different
-///   material than the planarized boundary does.
-///
-/// `None` parity (early flood failed, so the face will fail later) and
-/// on-edge/on-vertex points classify conservatively as material.
 /// An existing vertex at `uv` (within the same UV weld radius the boundary
 /// uses), or a freshly inserted one.
-fn resolve_vertex(triangulation: &mut Cdt, uv: Point2) -> Option<FixedVertexHandle> {
+fn resolve_vertex_indexed(
+    triangulation: &mut Cdt,
+    vertex_index: &mut VertexSpatialIndex,
+    uv: Point2,
+) -> Option<FixedVertexHandle> {
     let sp = SPoint2::new(spade_round(uv.x), spade_round(uv.y));
-    if let Some(idx) = triangulation
-        .vertices()
-        .find(|v| sp.distance_2(*v.as_ref()) < 1e-12)
-    {
-        return Some(idx.fix());
+    if let Some(idx) = vertex_index.find_near(triangulation, sp) {
+        return Some(idx);
     }
-    triangulation.insert(sp).ok()
+    let idx = triangulation.insert(sp).ok()?;
+    vertex_index.insert(idx, sp);
+    Some(idx)
 }
 
 /// One interior sampling constraint, with its semantic label.
@@ -17347,5 +17789,169 @@ mod diag002_contract_tests {
         );
         std::env::remove_var("TRUCK_FACE_DIAG");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn boundary_spatial_index_matches_linear_polyboundary_queries() {
+        let mut pts = Vec::new();
+        let steps = 40;
+        for i in 0..steps {
+            let theta = std::f64::consts::TAU * (i as f64) / (steps as f64);
+            let uv = Point2::new(1.5 + 0.8 * theta.cos(), 2.0 + 0.8 * theta.sin());
+            pts.push(SurfacePoint {
+                uv,
+                point: Point3::new(uv.x, uv.y, 0.0),
+            });
+        }
+        let origins = vec![SegmentOrigin::Source; steps];
+        let mut source_uses = vec![Vec::new(); steps];
+        source_uses[0].push(SourceEdgeUse {
+            bound: BoundId(0),
+            index: 0,
+            orientation: true,
+        });
+        let boundary = PolyBoundary(vec![BoundaryLoop::new(pts, origins, source_uses)]);
+        let index = BoundarySpatialIndex::new(&boundary);
+
+        let probes = [
+            Point2::new(1.5, 2.0),        // interior
+            Point2::new(2.3, 2.0),        // on boundary vertex
+            Point2::new(0.0, 0.0),        // far outside
+            Point2::new(1.5, 2.8 + 1e-8), // near boundary within tol
+            Point2::new(1.5, 2.8 + 1e-4), // just outside
+            Point2::new(1.9, 2.4),        // interior off-center
+        ];
+        for p in probes {
+            assert_eq!(
+                index.on_boundary(p),
+                boundary.on_boundary(p),
+                "on_boundary {p:?}"
+            );
+            assert_eq!(index.locate(p), boundary.locate(p), "locate {p:?}");
+            for attempt in 0..INCLUSION_RAY_ATTEMPTS {
+                assert_eq!(
+                    index.include_along_ray(p, attempt),
+                    boundary.include_along_ray(p, attempt),
+                    "include_along_ray {p:?} attempt {attempt}"
+                );
+            }
+        }
+        assert!(index.on_source_trim(boundary.0[0].points[0].uv));
+        assert!(!index.on_source_trim(Point2::new(1.5, 2.0)));
+
+        let linear_intersections = |a: Point2, b: Point2| -> Vec<(f64, Point2)> {
+            let d = b - a;
+            let eps = T_EPS * d.magnitude2().sqrt().max(1.0);
+            let mut ts = Vec::new();
+            for loop_ in &boundary.0 {
+                let n = loop_.points.len();
+                for i in 0..n {
+                    if i < loop_.origins.len() && loop_.origins[i] == SegmentOrigin::Seam {
+                        continue;
+                    }
+                    let (c, e) = (loop_.points[i].uv, loop_.points[(i + 1) % n].uv);
+                    if a.x.max(b.x) < c.x.min(e.x) - eps
+                        || a.x.min(b.x) > c.x.max(e.x) + eps
+                        || a.y.max(b.y) < c.y.min(e.y) - eps
+                        || a.y.min(b.y) > c.y.max(e.y) + eps
+                    {
+                        continue;
+                    }
+                    let seg = e - c;
+                    let denom = cross2(d, seg);
+                    if denom.abs() <= 1e-12 {
+                        continue;
+                    }
+                    let r = c - a;
+                    let t = cross2(r, seg) / denom;
+                    let s = cross2(r, d) / denom;
+                    if t >= -T_EPS && t <= 1.0 + T_EPS && s >= -T_EPS && s <= 1.0 + T_EPS {
+                        ts.push((t.clamp(0.0, 1.0), c + seg * s));
+                    }
+                }
+            }
+            ts
+        };
+
+        let segs = [
+            (Point2::new(0.5, 2.0), Point2::new(2.5, 2.0)),
+            (Point2::new(1.5, 1.0), Point2::new(1.5, 3.0)),
+            (Point2::new(1.4, 1.9), Point2::new(1.6, 2.1)),
+            (Point2::new(5.0, 5.0), Point2::new(6.0, 6.0)),
+        ];
+        for (a, b) in segs {
+            let mut got = index.grid_segment_trim_intersections(a, b);
+            let expected = linear_intersections(a, b);
+            assert_eq!(
+                got, expected,
+                "BVH intersection list must match linear scan for ({a:?}, {b:?})"
+            );
+            got.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+            got.dedup_by(|x, y| (x.0 - y.0).abs() < T_EPS);
+            if a.x > 4.0 {
+                assert!(got.is_empty());
+            } else if a.x < 1.0 || a.y < 1.5 {
+                assert_eq!(
+                    got.len(),
+                    2,
+                    "chord ({a:?}, {b:?}) should have 2 deduped cuts"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vertex_spatial_index_matches_linear_search_with_ties() {
+        let mut cdt = Cdt::new();
+        let h0 = cdt.insert(SPoint2::new(1.0, 2.0)).unwrap();
+        let h1 = cdt.insert(SPoint2::new(1.0 + 1e-7, 2.0)).unwrap();
+        let h2 = cdt.insert(SPoint2::new(5.0, 5.0)).unwrap();
+        let index = VertexSpatialIndex::from_cdt(&cdt);
+
+        let query = SPoint2::new(1.0 + 5e-8, 2.0);
+        let expected = cdt
+            .vertices()
+            .find(|v| query.distance_2(*v.as_ref()) < 1e-12)
+            .map(|v| v.fix());
+        assert_eq!(expected, Some(h0));
+        assert_eq!(index.find_near(&cdt, query), expected);
+        assert_ne!(h0, h1);
+        assert_eq!(index.find_near(&cdt, SPoint2::new(5.0, 5.0)), Some(h2));
+        assert_eq!(index.find_near(&cdt, SPoint2::new(9.0, 9.0)), None);
+    }
+
+    #[test]
+    fn repair_unlabeled_constraint_edges_handles_chained_splits_via_incident_edges() {
+        let mut cdt = Cdt::new();
+        let v0 = cdt.insert(SPoint2::new(0.0, 0.0)).unwrap();
+        let v1 = cdt.insert(SPoint2::new(1.0, 0.0)).unwrap();
+        let v2 = cdt.insert(SPoint2::new(2.0, 0.0)).unwrap();
+        let v3 = cdt.insert(SPoint2::new(3.0, 0.0)).unwrap();
+        let mut roles = ConstraintRoles::default();
+        let sem = roles.mint_semantic_constraint_id();
+        let c0 = cdt.try_add_constraint(v0, v1);
+        roles.label_realized_chain(
+            &mut cdt,
+            &c0,
+            sem,
+            ConstraintRole::PhysicalBoundary,
+            &[],
+            None,
+        );
+        let _ = cdt.try_add_constraint(v1, v2);
+        let _ = cdt.try_add_constraint(v2, v3);
+
+        roles.repair_unlabeled_constraint_edges(&mut cdt);
+        for (a, b) in [(v0, v1), (v1, v2), (v2, v3)] {
+            let e = cdt
+                .get_edge_from_neighbors(a, b)
+                .unwrap()
+                .as_undirected()
+                .fix();
+            assert_eq!(
+                ConstraintRoles::role_of(&cdt, e),
+                Some(ConstraintRole::PhysicalBoundary)
+            );
+        }
     }
 }

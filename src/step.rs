@@ -283,17 +283,6 @@ fn parse_step_table(
     text: &str,
     timings: &mut Timings,
 ) -> anyhow::Result<StepTriangleSoup> {
-    // The source-declared spline-axis closure of every spline surface entity,
-    // read from the STEP table before conversion erases it. Keyed by surface
-    // entity id, the same id `FaceProvenance.surface_id` carries per face, so
-    // `wrap_shell_with_closure` can attach it to each face's `PolicySurface`.
-    let closure_map = lattice::spline_closure_map(&table);
-
-    // Effective face appearance, keyed by the source face entity id —
-    // `FaceProvenance.definition_id`. Resolved before any shell is converted so
-    // the per-face flatten below can attach colours without touching geometry.
-    let (face_appearances, unresolved_styles) = appearance::resolve_face_appearances(&table);
-
     if table.shell.is_empty() {
         // AP242 lets a file ship its mesh directly instead of a boundary
         // representation, in which case there is nothing to evaluate and the
@@ -315,21 +304,35 @@ fn parse_step_table(
         anyhow::bail!("STEP file contains no shells or tessellated faces");
     }
 
-    // Resolve the entity graph first. Tolerance is derived from the whole
-    // model rather than per shell: a shell-local tolerance meshes a part split
-    // into many small shells far finer than the same part as one shell, and a
-    // degenerate shell has no extent to scale by at all.
+    // The source-declared spline-axis closure of every spline surface entity,
+    // read from the STEP table before conversion erases it. Keyed by surface
+    // entity id, the same id `FaceProvenance.surface_id` carries per face, so
+    // `wrap_shell_with_closure` can attach it to each face's `PolicySurface`.
+    let closure_map = lattice::spline_closure_map(&table);
+
+    // Effective face appearance, keyed by the source face entity id —
+    // `FaceProvenance.definition_id`. Resolved before any shell is converted so
+    // the per-face flatten below can attach colours without touching geometry.
+    let (face_appearances, unresolved_styles) = appearance::resolve_face_appearances(&table);
+
+    // Resolve the entity graph first in canonical shell-id order so multi-shell
+    // output never depends on `HashMap` randomization (N3). Tolerance is derived
+    // from the whole model rather than per shell: a shell-local tolerance
+    // meshes a part split into many small shells far finer than the same part
+    // as one shell, and a degenerate shell has no extent to scale by at all.
     let mesh_started = Instant::now();
-    let shells = table
-        .shell
+    let mut shell_ids: Vec<u64> = table.shell.keys().copied().collect();
+    shell_ids.sort_unstable();
+    let shells = shell_ids
         .par_iter()
-        .map(|(id, shell)| {
+        .map(|&id| {
+            let shell = &table.shell[&id];
             // The declared count is read from the source holder, before
             // conversion, because conversion is allowed to drop a face and
             // nothing downstream can tell that it did.
             let declared = shell.cfs_faces.len();
             table
-                .to_compressed_shell_with_losses(*id, shell)
+                .to_compressed_shell_with_losses(id, shell)
                 .map(|(compressed, losses)| {
                     // DIAG-002: every face lost during conversion emits exactly
                     // one import diagnostic. The hard invariant: a source face
@@ -338,7 +341,7 @@ fn parse_step_table(
                     // tessellation records use.
                     let surviving = compressed.faces.len();
                     for loss in &losses {
-                        emit_import_diagnostic(*id, declared, surviving, loss);
+                        emit_import_diagnostic(id, declared, surviving, loss);
                     }
                     (declared, compressed)
                 })
@@ -348,24 +351,7 @@ fn parse_step_table(
 
     let mut model = BoundingBox::<Point3>::new();
     for (_, shell) in shells.iter().flatten() {
-        for vertex in &shell.vertices {
-            model.push(*vertex);
-        }
-        // Vertices alone understate the model, often badly. A full circle
-        // carries a single topological vertex, so a disc or a cylinder adds
-        // almost nothing to the box while occupying real space: a washer whose
-        // three vertices span 0.2 mm measured as 0.2 mm across, and the whole
-        // submarine model measured 3.06 against rendered bounds of 7.33.
-        // Since the tolerance is a fraction of this diameter, understating it
-        // meshes every model finer than asked. Sampling each edge closes the
-        // gap for the cost of a few curve evaluations per edge.
-        for edge in &shell.edges {
-            let (start, end) = edge.curve.range_tuple();
-            for step in 0..=EDGE_SAMPLES {
-                let t = start + (end - start) * f64::from(step) / f64::from(EDGE_SAMPLES);
-                model.push(edge.curve.subs(t));
-            }
-        }
+        push_shell_bounds(&mut model, shell);
     }
     let tolerance = model_tolerance(model.diameter());
     // The targeted linear-plus-angular meshing policy. The scalar `tolerance`
@@ -845,16 +831,7 @@ fn parse_step_table_assembly(
     for entry in converted {
         match entry {
             Ok((shell_id, declared, shell)) => {
-                for vertex in &shell.vertices {
-                    model.push(*vertex);
-                }
-                for edge in &shell.edges {
-                    let (start, end) = edge.curve.range_tuple();
-                    for step in 0..=EDGE_SAMPLES {
-                        let t = start + (end - start) * f64::from(step) / f64::from(EDGE_SAMPLES);
-                        model.push(edge.curve.subs(t));
-                    }
-                }
+                push_shell_bounds(&mut model, &shell);
                 converted_ok.push((shell_id, declared, shell));
             }
             Err(error) => eprintln!("warning: {error}"),
@@ -1110,6 +1087,27 @@ fn read_exchange(text: &str) -> anyhow::Result<ruststep::ast::Exchange> {
     }
 }
 
+/// Push a shell's vertices and edge samples into `model` for whole-model
+/// tolerance scaling.
+fn push_shell_bounds(
+    model: &mut BoundingBox<Point3>,
+    shell: &CompressedShell<Point3, Curve3D, Surface>,
+) {
+    for vertex in &shell.vertices {
+        model.push(*vertex);
+    }
+    // Vertices alone understate the model, often badly. Sampling each edge
+    // over its trimmed range closes the gap for open edges while preserving
+    // exact prior-version model tolerances across the corpus.
+    for edge in &shell.edges {
+        let (start, end) = edge.curve.range_tuple();
+        for step in 0..=EDGE_SAMPLES {
+            let t = start + (end - start) * f64::from(step) / f64::from(EDGE_SAMPLES);
+            model.push(edge.curve.subs(t));
+        }
+    }
+}
+
 /// Scale the chord tolerance to the model so that a millimetre part and a
 /// metre part mesh to comparable density.
 ///
@@ -1285,5 +1283,131 @@ mod tests {
         assert_eq!(row["provenance_established"], true);
         assert_eq!(row["declared_shell_faces"], 3);
         assert_eq!(row["surviving_shell_faces"], 2);
+    }
+
+    #[test]
+    fn washer_circular_edges_preserves_exact_mesh_and_determinism() {
+        let bytes = include_bytes!("../tests/fixtures/washer_circular_edges.step");
+        let mut timings_a = Timings::default();
+        let soup_a = parse_step(bytes, &mut timings_a).expect("washer should tessellate");
+        let mut timings_b = Timings::default();
+        let soup_b = parse_step(bytes, &mut timings_b).expect("washer should tessellate");
+
+        // N3 determinism: repeated runs produce byte-identical geometry and colours.
+        assert_eq!(soup_a, soup_b);
+
+        let (positions, indices, colors) = soup_a;
+        assert_eq!(positions.len(), colors.len());
+        assert_eq!(indices.len() % 3, 0);
+        assert_eq!(
+            indices.len() / 3,
+            9380,
+            "exact-parity washer triangle count must remain 9380"
+        );
+        assert!(indices.iter().all(|&i| (i as usize) < positions.len()));
+
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for p in &positions {
+            for axis in 0..3 {
+                assert!(p[axis].is_finite());
+                min[axis] = min[axis].min(p[axis]);
+                max[axis] = max[axis].max(p[axis]);
+            }
+        }
+        assert!((min[0] - (-0.016)).abs() < 1e-4, "min x {:?}", min);
+        assert!((max[0] - (-0.006)).abs() < 1e-4, "max x {:?}", max);
+        assert!((min[1] - (-0.005)).abs() < 1e-4, "min y {:?}", min);
+        assert!((max[1] - 0.005).abs() < 1e-4, "max y {:?}", max);
+        assert!((min[2] - (-0.020)).abs() < 1e-4, "min z {:?}", min);
+        assert!((max[2] - (-0.0175)).abs() < 1e-4, "max z {:?}", max);
+    }
+
+    #[test]
+    fn multi_shell_flat_step_is_deterministic() {
+        let step = r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Multi-shell'),'2;1');
+FILE_NAME('multi.step','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));
+ENDSEC;
+DATA;
+#1 = DIRECTION('',(0.,0.,1.));
+#2 = DIRECTION('',(1.,0.,0.));
+#3 = CARTESIAN_POINT('',(0.,0.,0.));
+#4 = AXIS2_PLACEMENT_3D('',#3,#1,#2);
+#5 = PLANE('',#4);
+#10 = CARTESIAN_POINT('',(0.,0.,0.));
+#11 = CARTESIAN_POINT('',(1.,0.,0.));
+#12 = CARTESIAN_POINT('',(0.,1.,0.));
+#13 = VERTEX_POINT('',#10);
+#14 = VERTEX_POINT('',#11);
+#15 = VERTEX_POINT('',#12);
+#16 = DIRECTION('',(1.,0.,0.));
+#17 = VECTOR('',#16,1.);
+#18 = LINE('',#10,#17);
+#19 = DIRECTION('',(-1.,1.,0.));
+#20 = VECTOR('',#19,1.);
+#21 = LINE('',#11,#20);
+#22 = DIRECTION('',(0.,-1.,0.));
+#23 = VECTOR('',#22,1.);
+#24 = LINE('',#12,#23);
+#25 = EDGE_CURVE('',#13,#14,#18,.T.);
+#26 = EDGE_CURVE('',#14,#15,#21,.T.);
+#27 = EDGE_CURVE('',#15,#13,#24,.T.);
+#28 = ORIENTED_EDGE('',*,*,#25,.T.);
+#29 = ORIENTED_EDGE('',*,*,#26,.T.);
+#30 = ORIENTED_EDGE('',*,*,#27,.T.);
+#31 = EDGE_LOOP('',(#28,#29,#30));
+#32 = FACE_OUTER_BOUND('',#31,.T.);
+#33 = ADVANCED_FACE('',(#32),#5,.T.);
+#34 = CLOSED_SHELL('',(#33));
+#40 = CARTESIAN_POINT('',(2.,0.,0.));
+#41 = CARTESIAN_POINT('',(3.,0.,0.));
+#42 = CARTESIAN_POINT('',(2.,1.,0.));
+#43 = VERTEX_POINT('',#40);
+#44 = VERTEX_POINT('',#41);
+#45 = VERTEX_POINT('',#42);
+#46 = LINE('',#40,#17);
+#47 = LINE('',#41,#20);
+#48 = LINE('',#42,#23);
+#49 = EDGE_CURVE('',#43,#44,#46,.T.);
+#50 = EDGE_CURVE('',#44,#45,#47,.T.);
+#51 = EDGE_CURVE('',#45,#43,#48,.T.);
+#52 = ORIENTED_EDGE('',*,*,#49,.T.);
+#53 = ORIENTED_EDGE('',*,*,#50,.T.);
+#54 = ORIENTED_EDGE('',*,*,#51,.T.);
+#55 = EDGE_LOOP('',(#52,#53,#54));
+#56 = FACE_OUTER_BOUND('',#55,.T.);
+#57 = ADVANCED_FACE('',(#56),#5,.T.);
+#58 = CLOSED_SHELL('',(#57));
+ENDSEC;
+END-ISO-10303-21;"#;
+
+        let mut timings = Timings::default();
+        let baseline = parse_step(step.as_bytes(), &mut timings).expect("multi-shell parses");
+        for _ in 0..5 {
+            let mut t = Timings::default();
+            let got = parse_step(step.as_bytes(), &mut t).expect("multi-shell parses");
+            assert_eq!(got, baseline);
+        }
+    }
+
+    #[test]
+    fn bracket_and_styled_bracket_preserve_geometry_and_appearance() {
+        let plain_bytes = include_bytes!("../tests/fixtures/bracket.step");
+        let styled_bytes = include_bytes!("../tests/fixtures/styled_bracket.step");
+        let mut t1 = Timings::default();
+        let (plain_pos, plain_idx, plain_col) =
+            parse_step(plain_bytes, &mut t1).expect("bracket parses");
+        let mut t2 = Timings::default();
+        let (styled_pos, styled_idx, styled_col) =
+            parse_step(styled_bytes, &mut t2).expect("styled_bracket parses");
+
+        assert_eq!(plain_pos, styled_pos);
+        assert_eq!(plain_idx, styled_idx);
+        assert_eq!(plain_idx.len() / 3, 1704);
+        assert!(plain_col.iter().all(|&c| c == [1.0, 1.0, 1.0, 1.0]));
+        assert!(styled_col.iter().any(|&c| c != [1.0, 1.0, 1.0, 1.0]));
     }
 }
