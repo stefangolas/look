@@ -27,8 +27,8 @@ use crate::bd_bridge::{FilletNode, PartSpec, SolidSpec, TreeNode};
 use crate::facade::ModeValue;
 
 use super::{
-    Affine3, AuthoredEdgeRef, BlendRewriteKind, Csg, NodeId, NotBuilt, Placement, Recipe,
-    ShellRewriteMode,
+    Affine3, AuthoredEdgeRef, BlendRewriteKind, CanonicalLeafKey, Csg, NodeId, NotBuilt, Placement,
+    Recipe, ShellRewriteMode,
 };
 
 /// The `realize.yaml` link that owns the input class an R0 refusal names.
@@ -697,6 +697,157 @@ fn node_id_of(csg: &Csg) -> &[u8; 32] {
     id.bytes()
 }
 
+/// Canonical leaf key (Authority A2): full canonical encoding of `recipe` and
+/// `place` (transform + mirror + scale + rewrite params) with `-0.0` normalized
+/// to `+0.0` and client metadata (`label`/`color`) omitted.
+pub(in crate::csg) fn canonical_leaf_key(recipe: &Recipe, place: &Placement) -> CanonicalLeafKey {
+    let mut out = Vec::new();
+    out.push(0u8);
+    encode_recipe_canonical(recipe, &mut out);
+    encode_placement_canonical(place, &mut out);
+    CanonicalLeafKey::from_bytes(out)
+}
+
+fn canonical_f64_bits(value: f64) -> u64 {
+    if value == 0.0 { 0.0_f64 } else { value }.to_bits()
+}
+
+fn encode_recipe_canonical(recipe: &Recipe, out: &mut Vec<u8>) {
+    match recipe {
+        Recipe::Solid(spec) => {
+            out.push(0u8);
+            match serde_json::to_value(spec) {
+                Ok(value) => encode_value_canonical(&value, out),
+                Err(error) => {
+                    out.push(9u8);
+                    encode_bytes(error.to_string().as_bytes(), out);
+                }
+            }
+        }
+        Recipe::Filleted { base, edges, r } => {
+            out.push(1u8);
+            encode_recipe_canonical(base, out);
+            encode_len(edges.len(), out);
+            for edge in edges {
+                out.extend_from_slice(&edge.face.to_le_bytes());
+                out.extend_from_slice(&edge.edge.to_le_bytes());
+            }
+            out.extend_from_slice(&canonical_f64_bits(*r).to_le_bytes());
+        }
+        Recipe::BlendRewrite {
+            base,
+            kind,
+            handles,
+        } => {
+            out.push(2u8);
+            match serde_json::to_value(base) {
+                Ok(value) => encode_value_canonical(&value, out),
+                Err(error) => {
+                    out.push(9u8);
+                    encode_bytes(error.to_string().as_bytes(), out);
+                }
+            }
+            match kind {
+                BlendRewriteKind::Fillet { radius } => {
+                    out.push(0u8);
+                    out.extend_from_slice(&canonical_f64_bits(*radius).to_le_bytes());
+                }
+                BlendRewriteKind::Chamfer { distance } => {
+                    out.push(1u8);
+                    out.extend_from_slice(&canonical_f64_bits(*distance).to_le_bytes());
+                }
+            }
+            encode_len(handles.len(), out);
+            for h in handles {
+                out.extend_from_slice(&h.face_a.to_le_bytes());
+                out.extend_from_slice(&h.face_b.to_le_bytes());
+                out.extend_from_slice(&h.restriction.to_le_bytes());
+                out.extend_from_slice(&h.id.to_le_bytes());
+            }
+        }
+        Recipe::ShellRewrite {
+            base,
+            thickness,
+            opening_faces,
+            mode,
+        } => {
+            out.push(3u8);
+            match serde_json::to_value(base) {
+                Ok(value) => encode_value_canonical(&value, out),
+                Err(error) => {
+                    out.push(9u8);
+                    encode_bytes(error.to_string().as_bytes(), out);
+                }
+            }
+            out.extend_from_slice(&canonical_f64_bits(*thickness).to_le_bytes());
+            let mode_tag: u8 = match mode {
+                ShellRewriteMode::Auto => 0,
+                ShellRewriteMode::Local => 1,
+                ShellRewriteMode::GlobalMiter => 2,
+                ShellRewriteMode::GlobalRound => 3,
+                ShellRewriteMode::MorphOpen => 4,
+                ShellRewriteMode::MorphClose => 5,
+            };
+            out.push(mode_tag);
+            encode_len(opening_faces.len(), out);
+            for f in opening_faces {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+    }
+}
+
+fn encode_value_canonical(value: &Value, out: &mut Vec<u8>) {
+    match value {
+        Value::Null => out.push(0u8),
+        Value::Bool(flag) => {
+            out.push(1u8);
+            out.push(u8::from(*flag));
+        }
+        Value::Number(number) => {
+            out.push(2u8);
+            let bits = match number.as_f64() {
+                Some(v) => canonical_f64_bits(v),
+                None => 0u64,
+            };
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
+        Value::String(text) => {
+            out.push(3u8);
+            encode_bytes(text.as_bytes(), out);
+        }
+        Value::Array(items) => {
+            out.push(4u8);
+            encode_len(items.len(), out);
+            for item in items {
+                encode_value_canonical(item, out);
+            }
+        }
+        Value::Object(fields) => {
+            out.push(5u8);
+            let mut entries: Vec<(&String, &Value)> = fields
+                .iter()
+                .filter(|(k, _)| k.as_str() != "label" && k.as_str() != "color")
+                .collect();
+            entries.sort_by(|(ka, _), (kb, _)| ka.cmp(kb));
+            encode_len(entries.len(), out);
+            for (key, field) in entries {
+                encode_bytes(key.as_bytes(), out);
+                encode_value_canonical(field, out);
+            }
+        }
+    }
+}
+
+fn encode_placement_canonical(placement: &Placement, out: &mut Vec<u8>) {
+    for row in placement.matrix().rows() {
+        for &entry in row {
+            out.extend_from_slice(&canonical_f64_bits(entry).to_le_bytes());
+        }
+    }
+    out.push(placement.det_sign() as u8);
+}
+
 /// Canonical encoding of a leaf recipe: tag byte, then the recorded `SolidSpec`
 /// (via its serde data model, keys sorted/recorded, `f64` by bit pattern) or the
 /// recursive fillet parts.
@@ -1126,5 +1277,141 @@ mod tests {
         match csg {
             Csg::Leaf { id, .. } | Csg::Op { id, .. } | Csg::Compound { id, .. } => *id,
         }
+    }
+
+    #[test]
+    fn canonical_leaf_key_distinguishes_rewrite_params_and_full_placement() {
+        use crate::bd_bridge::{BlendHandleRow, BlendRewriteNode, Placement, ShellRewriteNode};
+        use crate::csg::LeafIdentity;
+
+        let base = Box::new(part(
+            SolidSpec::Box {
+                length: 10.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            0.0,
+        ));
+        let handles = vec![BlendHandleRow {
+            face_a: 1,
+            face_b: 2,
+            restriction: 0,
+            id: 3,
+        }];
+        let place_with = |x: f64, mirror: Option<&str>, scale: Option<[f64; 3]>| Placement {
+            x,
+            y: 0.0,
+            z: 0.0,
+            rz: 0.0,
+            rotation: None,
+            mirror: mirror.map(str::to_string),
+            scale,
+        };
+        let leaf_id = |node: &TreeNode| -> LeafIdentity {
+            match normalize_tree(node).expect("normalizes") {
+                Csg::Leaf { recipe, place, .. } => LeafIdentity::from_leaf(&recipe, &place),
+                Csg::Op { .. } | Csg::Compound { .. } => panic!("expected leaf"),
+            }
+        };
+
+        let blend_a = TreeNode::BlendRewrite {
+            blend_rewrite: BlendRewriteNode {
+                base: base.clone(),
+                kind: "fillet".to_string(),
+                size: 1.0,
+                handles: handles.clone(),
+                placement: Some(place_with(-20.0, None, None)),
+                label: Some("copy_a".to_string()),
+                color: None,
+            },
+        };
+        let blend_b = TreeNode::BlendRewrite {
+            blend_rewrite: BlendRewriteNode {
+                base: base.clone(),
+                kind: "fillet".to_string(),
+                size: 1.0,
+                handles: handles.clone(),
+                placement: Some(place_with(20.0, None, None)),
+                label: Some("copy_b".to_string()),
+                color: None,
+            },
+        };
+        let blend_chamfer = TreeNode::BlendRewrite {
+            blend_rewrite: BlendRewriteNode {
+                base: base.clone(),
+                kind: "chamfer".to_string(),
+                size: 1.0,
+                handles: handles.clone(),
+                placement: Some(place_with(-20.0, None, None)),
+                label: None,
+                color: None,
+            },
+        };
+        let blend_mirrored = TreeNode::BlendRewrite {
+            blend_rewrite: BlendRewriteNode {
+                base: base.clone(),
+                kind: "fillet".to_string(),
+                size: 1.0,
+                handles: handles.clone(),
+                placement: Some(place_with(-20.0, Some("x"), None)),
+                label: None,
+                color: None,
+            },
+        };
+        let blend_scaled = TreeNode::BlendRewrite {
+            blend_rewrite: BlendRewriteNode {
+                base: base.clone(),
+                kind: "fillet".to_string(),
+                size: 1.0,
+                handles,
+                placement: Some(place_with(-20.0, None, Some([2.0, 1.0, 1.0]))),
+                label: None,
+                color: None,
+            },
+        };
+
+        let id_a = leaf_id(&blend_a);
+        let id_b = leaf_id(&blend_b);
+        assert_ne!(id_a, id_b);
+        assert_ne!(id_a, leaf_id(&blend_chamfer));
+        assert_ne!(id_a, leaf_id(&blend_mirrored));
+        assert_ne!(id_a, leaf_id(&blend_scaled));
+
+        let shell_a = TreeNode::ShellRewrite {
+            shell_rewrite: ShellRewriteNode {
+                base: base.clone(),
+                thickness: -1.0,
+                opening_faces: vec![5],
+                mode: Some("auto".to_string()),
+                placement: Some(place_with(-20.0, None, None)),
+                label: None,
+                color: None,
+            },
+        };
+        let shell_b = TreeNode::ShellRewrite {
+            shell_rewrite: ShellRewriteNode {
+                base: base.clone(),
+                thickness: -1.0,
+                opening_faces: vec![5],
+                mode: Some("local".to_string()),
+                placement: Some(place_with(-20.0, None, None)),
+                label: None,
+                color: None,
+            },
+        };
+        let shell_c = TreeNode::ShellRewrite {
+            shell_rewrite: ShellRewriteNode {
+                base,
+                thickness: -1.5,
+                opening_faces: vec![5],
+                mode: Some("auto".to_string()),
+                placement: Some(place_with(-20.0, None, None)),
+                label: None,
+                color: None,
+            },
+        };
+        assert_ne!(leaf_id(&shell_a), leaf_id(&shell_b));
+        assert_ne!(leaf_id(&shell_a), leaf_id(&shell_c));
+        assert_ne!(leaf_id(&shell_a), id_a);
     }
 }

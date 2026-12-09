@@ -22,7 +22,7 @@ pub mod ir;
 pub mod normalize;
 
 pub use eval::{eval, eval_tree};
-pub use id::NodeId;
+pub use id::{CanonicalLeafKey, LeafIdentity, NodeId};
 pub use ir::{
     Affine3, AuthoredEdgeRef, BlendRewriteKind, Csg, Placement, Recipe, ShellRewriteMode,
 };

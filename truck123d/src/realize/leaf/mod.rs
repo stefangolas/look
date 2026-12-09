@@ -2162,8 +2162,9 @@ pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid
         handles,
     } = recipe
     {
+        let identity = crate::csg::LeafIdentity::from_leaf(recipe, place);
         let table = super::eval_blend_rewrite(base, *kind, handles)?;
-        return place_result_table_as_leaf(&table, place);
+        return place_result_table_as_leaf(&table, place, identity.fingerprint);
     }
     if let Recipe::ShellRewrite {
         base,
@@ -2172,8 +2173,9 @@ pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid
         mode,
     } = recipe
     {
+        let identity = crate::csg::LeafIdentity::from_leaf(recipe, place);
         let table = super::eval_shell_rewrite(base, *thickness, opening_faces, *mode)?;
-        return place_result_table_as_leaf(&table, place);
+        return place_result_table_as_leaf(&table, place, identity.fingerprint);
     }
     let built = build_authored(recipe, place)?;
     built.k.validate().map_err(|detail| {
@@ -2197,6 +2199,7 @@ pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid
 fn place_result_table_as_leaf(
     table: &truck_shapeops::boolean::result_table::ResultTable,
     place: &Placement,
+    identity_fingerprint: u64,
 ) -> Result<LeafSolid, Cause> {
     let base_leaf = table.to_leaf_solid().ok_or_else(|| {
         refuse(
@@ -2204,8 +2207,11 @@ fn place_result_table_as_leaf(
             "rewritten boundary failed to convert into a LeafSolid",
         )
     })?;
-    if is_identity_placement(place) {
-        return Ok(base_leaf);
+    if is_exact_identity_placement(place) {
+        return Ok(LeafSolid::from_boundary(
+            placed_revision(table.revision(), place, identity_fingerprint),
+            base_leaf.boundary().clone(),
+        ));
     }
     let src = base_leaf.boundary();
     let flip = place.det_sign() < 0;
@@ -2248,10 +2254,16 @@ fn place_result_table_as_leaf(
                 let mut ne1 = [p1[0] - o[0], p1[1] - o[1], p1[2] - o[2]];
                 let mut ne2 = [p2[0] - o[0], p2[1] - o[1], p2[2] - o[2]];
                 let l1 = (ne1[0] * ne1[0] + ne1[1] * ne1[1] + ne1[2] * ne1[2]).sqrt();
-                let l2 = (ne2[0] * ne2[0] + ne2[1] * ne2[1] + ne2[2] * ne2[2]).sqrt();
                 if l1 > 0.0 {
                     ne1 = [ne1[0] / l1, ne1[1] / l1, ne1[2] / l1];
+                    let proj = ne2[0] * ne1[0] + ne2[1] * ne1[1] + ne2[2] * ne1[2];
+                    ne2 = [
+                        ne2[0] - proj * ne1[0],
+                        ne2[1] - proj * ne1[1],
+                        ne2[2] - proj * ne1[2],
+                    ];
                 }
+                let l2 = (ne2[0] * ne2[0] + ne2[1] * ne2[1] + ne2[2] * ne2[2]).sqrt();
                 if l2 > 0.0 {
                     ne2 = [ne2[0] / l2, ne2[1] / l2, ne2[2] / l2];
                 }
@@ -2285,7 +2297,7 @@ fn place_result_table_as_leaf(
         )
     })?;
     Ok(LeafSolid::from_boundary(
-        placed_revision(table.revision(), place),
+        placed_revision(table.revision(), place, identity_fingerprint),
         boundary,
     ))
 }
@@ -2300,10 +2312,10 @@ pub(crate) fn reversed_edge_labels<T: Copy>(labels: &[T]) -> Vec<T> {
 }
 
 /// The identity of a rewritten result placed by `place`: its content
-/// revision together with the exact placement. Two placements of one rewrite
-/// are different solids unless their matrices are bit-identical, so the
-/// placement must be part of the key that interning compares.
-fn placed_revision(revision: u64, place: &Placement) -> u64 {
+/// revision together with the leaf identity fingerprint and exact placement.
+/// Two placements of one rewrite are different solids unless their matrices are
+/// bit-identical (modulo `-0.0` == `+0.0`).
+fn placed_revision(revision: u64, place: &Placement, identity_fingerprint: u64) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |bytes: &[u8]| {
         for &b in bytes {
@@ -2312,13 +2324,29 @@ fn placed_revision(revision: u64, place: &Placement) -> u64 {
         }
     };
     mix(&revision.to_le_bytes());
+    mix(&identity_fingerprint.to_le_bytes());
     for row in place.matrix().rows() {
-        for c in row {
-            mix(&c.to_bits().to_le_bytes());
+        for &c in row {
+            let norm = if c == 0.0 { 0.0_f64 } else { c };
+            mix(&norm.to_bits().to_le_bytes());
         }
     }
     mix(&[place.det_sign() as u8]);
     h
+}
+
+fn is_exact_identity_placement(place: &Placement) -> bool {
+    if place.det_sign() != 1 {
+        return false;
+    }
+    let r = place.matrix().rows();
+    let id = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    (0..4).all(|i| (0..4).all(|j| r[i][j] == id[i][j]))
 }
 
 pub(crate) fn is_identity_placement(place: &Placement) -> bool {

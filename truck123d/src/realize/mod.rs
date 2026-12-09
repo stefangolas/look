@@ -885,14 +885,25 @@ fn collect_row_uninterned(
 }
 
 /// The ONE composed entry (map: `realize_csg`). Chains R1..R8 over a
-/// normalized [`Csg`] and memoizes the outcome by content [`NodeId`].
+/// normalized [`Csg`] and memoizes the outcome by content [`NodeId`] unless
+/// `LOOK_NO_REALIZE_CACHE` is set.
+pub(crate) fn realize_cache_enabled() -> bool {
+    std::env::var_os("LOOK_NO_REALIZE_CACHE").is_none()
+}
+
 pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {
     let node = node_of_csg(csg);
-    if let Some(cached) = memo_get(&node) {
-        return cached;
+    let cache_enabled = realize_cache_enabled();
+    LAST_MEMO_HIT.with(|flag| flag.set(false));
+    if cache_enabled {
+        if let Some(cached) = memo_get(&node) {
+            return cached;
+        }
     }
     let outcome = realize_csg_uncached(csg, &node);
-    memo_put(node, outcome.clone());
+    if cache_enabled {
+        memo_put(node, outcome.clone());
+    }
     outcome
 }
 
@@ -1390,14 +1401,14 @@ fn realize_stages(
 /// caller).
 fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
     let node = node_of_csg(members.first()?);
-    let mut leaves: Vec<leaf::LeafSolid> = Vec::new();
+    let mut leaves: Vec<(leaf::LeafSolid, csg::LeafIdentity)> = Vec::new();
     let mut exprs: Vec<Expr> = Vec::new();
     for member in members {
-        let (sub, f) = collect_uninterned(member, &node).ok()?;
+        let (sub, f) = collect_uninterned_identified(member, &node).ok()?;
         exprs.push(shift_member_expr(f.expr(), leaves.len()));
         leaves.extend(sub);
     }
-    let (leaves, remap) = intern_leaves_remap(leaves, &exprs);
+    let (leaves, remap) = intern_identified_leaves_remap(leaves);
     let fs: Vec<BoolFn> = exprs
         .iter()
         .map(|expr| BoolFn::new(remap_expr(expr, &remap)))
@@ -1502,13 +1513,12 @@ fn shift_member_expr(expr: &Expr, offset: usize) -> Expr {
     }
 }
 
-/// [`intern_leaves`] over several members' expressions at once, returning the
-/// position remap instead of one remapped function.
-fn intern_leaves_remap(
-    leaves: Vec<leaf::LeafSolid>,
-    _exprs: &[Expr],
+/// [`intern_identified_leaves`] over several members' leaves at once,
+/// returning the position remap instead of one remapped function.
+fn intern_identified_leaves_remap(
+    leaves: Vec<(leaf::LeafSolid, csg::LeafIdentity)>,
 ) -> (Vec<leaf::LeafSolid>, Vec<usize>) {
-    dedup_by_digest(leaves)
+    dedup_by_identity(leaves)
 }
 
 /// The leaf digests of one member (R1 builds; cached per digest).
@@ -1533,25 +1543,34 @@ pub(crate) fn collect_effective(member: &Csg) -> Option<(Vec<leaf::LeafSolid>, B
 }
 
 /// Collects the leaves (R1) and the operator's Boolean function from a
-/// normalized subtree, interning exact duplicate leaves by their content digest
-/// (RZ-74). A [`leaf::LeafSolid`] survives once per digest; every
-/// `BoolFn` variable that named a duplicate is remapped to the survivor's index,
-/// so evaluation equivalence (I1) and the recorded leaf order (I2) are preserved
-/// by construction. Interning ignores polarity: a leaf read both positive and
-/// negated is one variable, so `A - (A & B)` evaluates as `A & !B`.
+/// normalized subtree, interning duplicate leaves by full [`csg::LeafIdentity`]
+/// (Authority A2: indexed by fingerprint, confirmed by full [`csg::CanonicalLeafKey`]).
+/// Every `BoolFn` variable that named a duplicate is remapped to the survivor's
+/// index, so evaluation equivalence (I1) and the recorded leaf order (I2) are
+/// preserved by construction. Interning ignores polarity: a leaf read both
+/// positive and negated is one variable, so `A - (A & B)` evaluates as `A & !B`.
 fn collect(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), Refusal> {
-    let (leaves, f) = collect_uninterned(csg, node)?;
-    Ok(intern_leaves(leaves, f))
+    let (leaves, f) = collect_uninterned_identified(csg, node)?;
+    Ok(intern_identified_leaves(leaves, f))
 }
 
 /// Collects the leaves in recorded order without interning. Recursive calls use
 /// this builder so a parent's `BoolFn` keeps indexing the full recorded leaf
 /// list until [`intern_leaves`] remaps it once at the top.
 fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), Refusal> {
+    let (leaves, f) = collect_uninterned_identified(csg, node)?;
+    Ok((leaves.into_iter().map(|(leaf, _)| leaf).collect(), f))
+}
+
+fn collect_uninterned_identified(
+    csg: &Csg,
+    node: &NodeId,
+) -> Result<(Vec<(leaf::LeafSolid, csg::LeafIdentity)>, BoolFn), Refusal> {
     match csg {
         Csg::Leaf {
             id, recipe, place, ..
         } => {
+            let identity = csg::LeafIdentity::from_leaf(recipe, place);
             let leaf = stage_run(
                 Stage::R1,
                 node,
@@ -1561,12 +1580,12 @@ fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>,
                 },
                 |_, _| ClaimVerdict::Proven(()),
             )?;
-            Ok((vec![leaf], BoolFn::new(Expr::Var(0))))
+            Ok((vec![(leaf, identity)], BoolFn::new(Expr::Var(0))))
         }
         Csg::Op { f, args, .. } => {
             let mut leaves = Vec::new();
             for arg in args {
-                let (sub, _) = collect_uninterned(arg, node)?;
+                let (sub, _) = collect_uninterned_identified(arg, node)?;
                 leaves.extend(sub);
             }
             Ok((leaves, f.clone()))
@@ -1577,12 +1596,51 @@ fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>,
         // refuses; `realize_solid_set` owns the N-member path and peels the
         // members before this walk. No Boolean is ever formed across members.
         Csg::Compound { members, .. } => match members.as_slice() {
-            [member] => collect_uninterned(member, node),
+            [member] => collect_uninterned_identified(member, node),
             [] | [_, _, ..] => stage(Stage::R0, node, || {
-                Err::<(Vec<leaf::LeafSolid>, BoolFn), Cause>(not_built("R0-normalize"))
+                Err::<(Vec<(leaf::LeafSolid, csg::LeafIdentity)>, BoolFn), Cause>(not_built(
+                    "R0-normalize",
+                ))
             }),
         },
     }
+}
+
+fn intern_identified_leaves(
+    leaves: Vec<(leaf::LeafSolid, csg::LeafIdentity)>,
+    f: BoolFn,
+) -> (Vec<leaf::LeafSolid>, BoolFn) {
+    let (unique, remap) = dedup_by_identity(leaves);
+    (unique, BoolFn::new(remap_expr(f.expr(), &remap)))
+}
+
+fn dedup_by_identity(
+    leaves: Vec<(leaf::LeafSolid, csg::LeafIdentity)>,
+) -> (Vec<leaf::LeafSolid>, Vec<usize>) {
+    let mut unique: Vec<leaf::LeafSolid> = Vec::with_capacity(leaves.len());
+    let mut unique_ids: Vec<csg::LeafIdentity> = Vec::with_capacity(leaves.len());
+    let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut remap: Vec<usize> = Vec::with_capacity(leaves.len());
+    for (leaf, identity) in leaves {
+        let fp = identity.fingerprint;
+        let hit = buckets.get(&fp).and_then(|indices| {
+            indices
+                .iter()
+                .copied()
+                .find(|&index| unique_ids[index] == identity && unique[index] == leaf)
+        });
+        match hit {
+            Some(index) => remap.push(index),
+            None => {
+                let index = unique.len();
+                buckets.entry(fp).or_default().push(index);
+                remap.push(index);
+                unique.push(leaf);
+                unique_ids.push(identity);
+            }
+        }
+    }
+    (unique, remap)
 }
 
 /// Keeps the first `LeafSolid` of every digest and remaps the Boolean function's
@@ -1603,23 +1661,19 @@ fn intern_leaves(leaves: Vec<leaf::LeafSolid>, f: BoolFn) -> (Vec<leaf::LeafSoli
 /// position of each input leaf's survivor.
 fn dedup_by_digest(leaves: Vec<leaf::LeafSolid>) -> (Vec<leaf::LeafSolid>, Vec<usize>) {
     let mut unique: Vec<leaf::LeafSolid> = Vec::with_capacity(leaves.len());
-    let mut seen: HashMap<u64, usize> = HashMap::new();
+    let mut seen: HashMap<u64, Vec<usize>> = HashMap::new();
     let mut remap: Vec<usize> = Vec::with_capacity(leaves.len());
     for leaf in leaves {
         let witness = leaf.witness();
-        match seen.get(&witness).copied() {
-            // A digest is an index, not a proof: two leaves are one only when
-            // they are the same leaf (digest and whole boundary), the identity
-            // every other reader of leaf coincidence uses.
-            Some(index) if unique[index] == leaf => remap.push(index),
-            Some(_) => {
-                // Equal digests over different leaves: keep both.
-                remap.push(unique.len());
-                unique.push(leaf);
-            }
+        let hit = seen
+            .get(&witness)
+            .and_then(|indices| indices.iter().copied().find(|&idx| unique[idx] == leaf));
+        match hit {
+            Some(index) => remap.push(index),
             None => {
-                seen.insert(witness, unique.len());
-                remap.push(unique.len());
+                let index = unique.len();
+                seen.entry(witness).or_default().push(index);
+                remap.push(index);
                 unique.push(leaf);
             }
         }
@@ -1775,19 +1829,27 @@ fn node_of_tree() -> NodeId {
 /// force and every `LOOK_*` switch that does more than observe. Caches of
 /// realizations key on it, so a changed tolerance or switch is a miss.
 pub(crate) fn decision_context() -> u64 {
+    let policy = truck_epistemics::Policy::default_construction();
+    let vars = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())));
+    decision_context_from_policy_and_vars(&policy, vars)
+}
+
+fn decision_context_from_policy_and_vars(
+    policy: &truck_epistemics::Policy,
+    vars: impl Iterator<Item = (String, String)>,
+) -> u64 {
     let observe = |name: &str| {
-        name.contains("DIAG")
+        (name.contains("DIAG") && name != "LOOK_DIAG")
             || name.contains("TIMING")
             || name == "LOOK_MEMBER_THREADS"
             || name == "LOOK_NO_REALIZE_CACHE"
     };
-    let mut switches: Vec<(String, String)> = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
+    let mut switches: Vec<(String, String)> = vars
         .filter(|(k, _)| k.starts_with("LOOK_") && !observe(k))
         .collect();
     switches.sort();
-    let policy = serde_json::to_string(&truck_epistemics::Policy::default_construction())
-        .unwrap_or_default();
+    let policy = serde_json::to_string(policy).unwrap_or_default();
     let mut h = 0xcbf2_9ce4_8422_2325_u64;
     let mut eat = |bytes: &[u8]| {
         for &b in bytes {
@@ -1812,9 +1874,15 @@ fn memo() -> &'static Memo {
     MEMO.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+std::thread_local! {
+    static LAST_MEMO_HIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn memo_get(node: &NodeId) -> Option<Result<Realized, Refusal>> {
     let key = (*node, decision_context());
-    memo().lock().ok().and_then(|m| m.get(&key).cloned())
+    let hit = memo().lock().ok().and_then(|m| m.get(&key).cloned());
+    LAST_MEMO_HIT.with(|flag| flag.set(hit.is_some()));
+    hit
 }
 
 fn memo_put(node: NodeId, outcome: Result<Realized, Refusal>) {
@@ -1822,6 +1890,12 @@ fn memo_put(node: NodeId, outcome: Result<Realized, Refusal>) {
     if let Ok(mut m) = memo().lock() {
         m.insert(key, outcome);
     }
+}
+
+#[cfg(test)]
+fn memo_contains(node: &NodeId) -> bool {
+    let key = (*node, decision_context());
+    memo().lock().ok().is_some_and(|m| m.contains_key(&key))
 }
 
 #[cfg(test)]
@@ -2197,6 +2271,258 @@ mod tests {
                 ClaimVerdict::Disproven(Violation { .. })
             ),
             "an Op over an Op child must fail the R0 checker"
+        );
+    }
+
+    #[test]
+    fn placed_shelled_copies_of_one_rewrite_are_different_leaves() {
+        use crate::bd_bridge::{Placement, ShellRewriteNode};
+        let base_box = TreeNode::Part {
+            part: PartSpec {
+                scale: None,
+                solid: SolidSpec::Box {
+                    length: 10.0,
+                    width: 8.0,
+                    height: 6.0,
+                },
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                rz: 0.0,
+                rotation: None,
+                mirror: None,
+                label: None,
+                color: None,
+            },
+        };
+        let make_copy = |x: f64| TreeNode::ShellRewrite {
+            shell_rewrite: ShellRewriteNode {
+                base: Box::new(base_box.clone()),
+                thickness: -1.0,
+                opening_faces: Vec::new(),
+                mode: Some("global_miter".to_string()),
+                placement: Some(Placement {
+                    x,
+                    y: 0.0,
+                    z: 0.0,
+                    rz: 0.0,
+                    rotation: None,
+                    mirror: None,
+                    scale: None,
+                }),
+                label: None,
+                color: None,
+            },
+        };
+        let single = make_copy(-30.0);
+        let union = boolean(ModeValue::Add, make_copy(-30.0), make_copy(30.0));
+        let one = solid_set_facts(&realize_tree(&single).expect("single shelled copy realizes"));
+        let two = solid_set_facts(&realize_tree(&union).expect("disjoint shelled union realizes"));
+        assert!(one.exact_available);
+        assert!(two.exact_available);
+        assert!(
+            (two.volume - 2.0 * one.volume).abs() <= 1.0e-6 * one.volume,
+            "two shelled copies {} vs 2 * {}",
+            two.volume,
+            one.volume
+        );
+    }
+
+    #[test]
+    fn dedup_by_identity_does_not_merge_colliding_fingerprints() {
+        let b1 = leaf::build_leaf(
+            &csg::Recipe::Solid(SolidSpec::Box {
+                length: 2.0,
+                width: 2.0,
+                height: 2.0,
+            }),
+            &match csg::normalize_tree(&analytic_box_at(-5.0)).expect("normalizes") {
+                Csg::Leaf { place, .. } => place,
+                _ => panic!("expected leaf"),
+            },
+        )
+        .expect("leaf 1");
+        let b2 = leaf::build_leaf(
+            &csg::Recipe::Solid(SolidSpec::Box {
+                length: 2.0,
+                width: 2.0,
+                height: 2.0,
+            }),
+            &match csg::normalize_tree(&analytic_box_at(5.0)).expect("normalizes") {
+                Csg::Leaf { place, .. } => place,
+                _ => panic!("expected leaf"),
+            },
+        )
+        .expect("leaf 2");
+        let k1 = csg::CanonicalLeafKey::from_leaf(
+            &csg::Recipe::Solid(SolidSpec::Box {
+                length: 2.0,
+                width: 2.0,
+                height: 2.0,
+            }),
+            &match csg::normalize_tree(&analytic_box_at(-5.0)).expect("normalizes") {
+                Csg::Leaf { place, .. } => place,
+                _ => panic!("expected leaf"),
+            },
+        );
+        let k2 = csg::CanonicalLeafKey::from_leaf(
+            &csg::Recipe::Solid(SolidSpec::Box {
+                length: 2.0,
+                width: 2.0,
+                height: 2.0,
+            }),
+            &match csg::normalize_tree(&analytic_box_at(5.0)).expect("normalizes") {
+                Csg::Leaf { place, .. } => place,
+                _ => panic!("expected leaf"),
+            },
+        );
+        let id1 = csg::LeafIdentity::with_fingerprint_for_test(0x1122_3344_5566_7788, k1);
+        let id2 = csg::LeafIdentity::with_fingerprint_for_test(0x1122_3344_5566_7788, k2);
+        let (unique, remap) = dedup_by_identity(vec![(b1, id1), (b2, id2)]);
+        assert_eq!(unique.len(), 2, "colliding fingerprints must not merge");
+        assert_eq!(remap, vec![0, 1]);
+    }
+
+    #[test]
+    fn decision_context_covers_survey_diag_and_surface_tol() {
+        let default_policy = truck_epistemics::Policy::default_construction();
+        let base = decision_context_from_policy_and_vars(&default_policy, std::iter::empty());
+        let with_survey = decision_context_from_policy_and_vars(
+            &default_policy,
+            std::iter::once(("LOOK_SURVEY".to_string(), "1".to_string())),
+        );
+        let with_diag = decision_context_from_policy_and_vars(
+            &default_policy,
+            std::iter::once(("LOOK_DIAG".to_string(), "diag.jsonl".to_string())),
+        );
+        let with_probe = decision_context_from_policy_and_vars(
+            &default_policy,
+            std::iter::once(("LOOK_DIAG_CONTEXT_PROBE".to_string(), "1".to_string())),
+        );
+        let tight_policy = truck_epistemics::Policy::with_budget(0.002).expect("valid budget");
+        let with_tol = decision_context_from_policy_and_vars(&tight_policy, std::iter::empty());
+
+        assert_ne!(with_survey, base, "LOOK_SURVEY must move decision_context");
+        assert_ne!(with_diag, base, "LOOK_DIAG must move decision_context");
+        assert_ne!(with_survey, with_diag);
+        assert_eq!(
+            with_probe, base,
+            "LOOK_DIAG_CONTEXT_PROBE stays observe-only"
+        );
+        assert_ne!(
+            with_tol, base,
+            "surface_tol policy must move decision_context"
+        );
+    }
+
+    #[test]
+    fn look_no_realize_cache_skips_memo_and_realize_cache() {
+        static ENV_LOCK: Mutex<()> = Mutex::new(());
+        struct EnvGuard(Option<std::ffi::OsString>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match self.0.take() {
+                    Some(prev) => unsafe { std::env::set_var("LOOK_NO_REALIZE_CACHE", prev) },
+                    None => unsafe { std::env::remove_var("LOOK_NO_REALIZE_CACHE") },
+                }
+            }
+        }
+        let _guard = ENV_LOCK.lock().expect("env lock");
+        let prev = std::env::var_os("LOOK_NO_REALIZE_CACHE");
+        let _restore = EnvGuard(prev);
+
+        // Unique box dimensions so no other test shares this NodeId in MEMO.
+        let unique_tree = TreeNode::Part {
+            part: PartSpec {
+                scale: None,
+                solid: SolidSpec::Box {
+                    length: 2.125,
+                    width: 3.375,
+                    height: 4.625,
+                },
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                rz: 0.0,
+                rotation: None,
+                mirror: None,
+                label: None,
+                color: None,
+            },
+        };
+        let csg = csg::normalize_tree(&unique_tree).expect("normalizes");
+        let node = node_of_csg(&csg);
+
+        unsafe { std::env::set_var("LOOK_NO_REALIZE_CACHE", "1") };
+        let _first = realize_csg(&csg).expect("first realize_csg under no-cache");
+        assert!(
+            !LAST_MEMO_HIT.with(|flag| flag.get()),
+            "LOOK_NO_REALIZE_CACHE=1 must not read MEMO"
+        );
+        let _second = realize_csg(&csg).expect("second realize_csg under no-cache");
+        assert!(
+            !LAST_MEMO_HIT.with(|flag| flag.get()),
+            "LOOK_NO_REALIZE_CACHE=1 must not read MEMO on repeat call"
+        );
+        assert!(
+            !memo_contains(&node),
+            "LOOK_NO_REALIZE_CACHE=1 must not populate MEMO"
+        );
+
+        unsafe { std::env::remove_var("LOOK_NO_REALIZE_CACHE") };
+        let _populate = realize_csg(&csg).expect("populates MEMO");
+        assert!(
+            !LAST_MEMO_HIT.with(|flag| flag.get()),
+            "first enabled call must be a MEMO miss because no-cache did not populate MEMO"
+        );
+        assert!(memo_contains(&node), "MEMO populates when cache is enabled");
+        let _hit = realize_csg(&csg).expect("hits MEMO");
+        assert!(
+            LAST_MEMO_HIT.with(|flag| flag.get()),
+            "MEMO hits when cache is enabled"
+        );
+
+        unsafe { std::env::set_var("LOOK_NO_REALIZE_CACHE", "1") };
+        let _bypassed = realize_csg(&csg).expect("bypasses populated MEMO");
+        assert!(
+            !LAST_MEMO_HIT.with(|flag| flag.get()),
+            "LOOK_NO_REALIZE_CACHE=1 must skip populated MEMO entries"
+        );
+    }
+
+    #[test]
+    fn has_coincident_leaves_detects_same_geometry_with_distinct_witnesses() {
+        let leaf_a = leaf::build_leaf(
+            &csg::Recipe::Solid(SolidSpec::Box {
+                length: 2.0,
+                width: 2.0,
+                height: 2.0,
+            }),
+            &match csg::normalize_tree(&analytic_box()).expect("normalizes") {
+                Csg::Leaf { place, .. } => place,
+                _ => panic!("expected leaf"),
+            },
+        )
+        .expect("leaf_a");
+        let leaf_b = leaf::LeafSolid::from_boundary(
+            leaf_a.witness().wrapping_add(1),
+            leaf_a.boundary().clone(),
+        );
+        let contacts =
+            truck_shapeops::boolean::contact::nary_contact(&[leaf_a, leaf_b]).expect("R2 runs");
+        let coincident = contacts
+            .cover()
+            .excluded()
+            .iter()
+            .filter(|cell| {
+                cell.witness()
+                    .detail()
+                    .contains("coincides with another input leaf")
+            })
+            .count();
+        assert!(
+            coincident > 0,
+            "distinct witnesses with identical geometry must be detected as coincident"
         );
     }
 }

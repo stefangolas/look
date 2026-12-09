@@ -36,9 +36,72 @@ impl NodeId {
     }
 }
 
+/// Canonical construction key of a placed leaf (Authority A2): the full leaf
+/// recipe (including `BlendRewrite` / `ShellRewrite` parameters) and folded
+/// placement (`Affine3` matrix + `det_sign`), encoded deterministically.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct CanonicalLeafKey(Vec<u8>);
+
+impl CanonicalLeafKey {
+    pub(in crate::csg) fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// Canonical key bytes (read-only).
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Computes the canonical key of a placed leaf recipe.
+    pub fn from_leaf(recipe: &super::Recipe, place: &super::Placement) -> Self {
+        super::normalize::canonical_leaf_key(recipe, place)
+    }
+}
+
+/// Construction identity of a placed leaf (Authority A2): a 64-bit hash
+/// `fingerprint` used only for indexing, paired with the full `key`. Equality
+/// checks the full `key`, never just `fingerprint`.
+#[derive(Clone, Debug)]
+pub struct LeafIdentity {
+    pub fingerprint: u64,
+    pub key: CanonicalLeafKey,
+}
+
+impl LeafIdentity {
+    /// Computes the full construction identity of a placed leaf recipe.
+    pub fn from_leaf(recipe: &super::Recipe, place: &super::Placement) -> Self {
+        let key = CanonicalLeafKey::from_leaf(recipe, place);
+        let digest = blake3::hash(key.as_bytes());
+        let bytes = digest.as_bytes();
+        let fingerprint = u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]);
+        Self { fingerprint, key }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_fingerprint_for_test(fingerprint: u64, key: CanonicalLeafKey) -> Self {
+        Self { fingerprint, key }
+    }
+}
+
+impl PartialEq for LeafIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for LeafIdentity {}
+
+impl std::hash::Hash for LeafIdentity {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.fingerprint.hash(state);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::NodeId;
+    use super::{CanonicalLeafKey, LeafIdentity, NodeId};
 
     #[test]
     fn node_id_is_content_addressed_and_round_trips_through_serde() {
@@ -52,5 +115,24 @@ mod tests {
         let text = serde_json::to_string(&a).expect("a node id serializes");
         let again: NodeId = serde_json::from_str(&text).expect("a node id re-parses");
         assert_eq!(again, a);
+    }
+
+    #[test]
+    fn leaf_identity_equality_checks_full_key_not_just_fingerprint() {
+        let a = LeafIdentity::with_fingerprint_for_test(
+            0xdead_beef_cafe_babe,
+            CanonicalLeafKey::from_bytes(b"leaf-a".to_vec()),
+        );
+        let b = LeafIdentity::with_fingerprint_for_test(
+            0xdead_beef_cafe_babe,
+            CanonicalLeafKey::from_bytes(b"leaf-b".to_vec()),
+        );
+        assert_eq!(a.fingerprint, b.fingerprint);
+        assert_ne!(a, b);
+        let a2 = LeafIdentity::with_fingerprint_for_test(
+            0xdead_beef_cafe_babe,
+            CanonicalLeafKey::from_bytes(b"leaf-a".to_vec()),
+        );
+        assert_eq!(a, a2);
     }
 }

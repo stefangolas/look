@@ -46,6 +46,10 @@ pub struct RealizedFacts {
     pub pinch_vertices: usize,
     #[serde(default)]
     pub irregular_vertex_links: usize,
+    /// True only when volume and area came from `ResultTable::exact_volume_and_area`,
+    /// never from the faceted boundary mesh fallback when `result_table()` is `None`.
+    #[serde(default)]
+    pub exact_available: bool,
 }
 
 pub use crate::bd_bridge::BlendHandleRow as EdgeHandleRow;
@@ -69,7 +73,7 @@ static REALIZE_CACHE: std::sync::Mutex<std::collections::VecDeque<(String, Cache
 /// queries of one part share one realization instead of each rebuilding it.
 /// Refusals are cached too. `LOOK_NO_REALIZE_CACHE=1` turns the cache off.
 pub fn realize_tree_cached(key: &str, tree: &crate::bd_bridge::TreeNode) -> CachedRealization {
-    let enabled = std::env::var_os("LOOK_NO_REALIZE_CACHE").is_none();
+    let enabled = super::realize_cache_enabled();
     let key = &format!("{key}#ctx={:016x}", super::decision_context());
     if enabled {
         if let Ok(cache) = REALIZE_CACHE.lock() {
@@ -104,7 +108,7 @@ pub fn realize_facts_cached(
     key: &str,
     tree: &crate::bd_bridge::TreeNode,
 ) -> Result<RealizedFacts, truck_epistemics::realize::Refusal> {
-    let enabled = std::env::var_os("LOOK_NO_REALIZE_CACHE").is_none();
+    let enabled = super::realize_cache_enabled();
     let context_key = format!("{key}#ctx={:016x}", super::decision_context());
     if enabled {
         if let Ok(mut cache) = FACTS_CACHE.lock() {
@@ -213,9 +217,12 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
             nonmanifold_edges: topo.nonmanifold_edges,
             pinch_vertices: topo.pinch_vertices,
             irregular_vertex_links: topo.irregular_vertex_links,
+            exact_available: true,
         };
     }
-    // Fallback when a Realized has an assembled boundary without a ResultTable.
+    // Diagnostic fallback when a Realized has an assembled boundary without a
+    // ResultTable: `exact_available` is explicitly false so faceted mesh
+    // measurements are never mistaken for exact surface facts.
     if let Some(boundary) = realized.assembled() {
         let verts = boundary.vertices();
         let mut lo = [f64::INFINITY; 3];
@@ -266,6 +273,7 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
             nonmanifold_edges: 0,
             pinch_vertices: 0,
             irregular_vertex_links: 0,
+            exact_available: false,
         };
     }
     RealizedFacts {
@@ -286,6 +294,7 @@ pub fn realized_member_facts(realized: &Realized) -> RealizedFacts {
         nonmanifold_edges: 0,
         pinch_vertices: 0,
         irregular_vertex_links: 0,
+        exact_available: false,
     }
 }
 
@@ -307,6 +316,7 @@ pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
     let mut pinch_vertices = 0usize;
     let mut irregular_vertex_links = 0usize;
     let mut valid = !set.is_empty();
+    let mut exact_available = !set.is_empty();
     for member in set.members() {
         let f = realized_member_facts(member.realized());
         volume += f.volume;
@@ -323,6 +333,7 @@ pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
         pinch_vertices += f.pinch_vertices;
         irregular_vertex_links += f.irregular_vertex_links;
         valid &= f.valid;
+        exact_available &= f.exact_available;
         for k in 0..3 {
             lo[k] = lo[k].min(f.bbox[0][k]);
             hi[k] = hi[k].max(f.bbox[1][k]);
@@ -350,6 +361,7 @@ pub fn solid_set_facts(set: &SolidSet) -> RealizedFacts {
         nonmanifold_edges,
         pinch_vertices,
         irregular_vertex_links,
+        exact_available,
     }
 }
 
@@ -915,6 +927,37 @@ mod tests {
             (volume - exact).abs() <= 1.0e-3 * exact,
             "mesh volume {volume} against {exact}"
         );
+    }
+
+    #[test]
+    fn exact_available_distinguishes_result_table_from_faceted_fallback() {
+        let box_tree: TreeNode = serde_json::from_str(
+            r#"{"part": {"solid": {"kind": "box", "length": 2.0, "width": 3.0, "height": 4.0}, "x": 0, "y": 0, "z": 0}}"#,
+        )
+        .expect("tree");
+        let set = crate::realize::realize_tree(&box_tree).expect("box realizes");
+        let exact_facts = solid_set_facts(&set);
+        assert!(exact_facts.valid);
+        assert!(exact_facts.exact_available);
+        assert!((exact_facts.volume - 24.0).abs() <= 1.0e-9);
+        assert!((exact_facts.area - 52.0).abs() <= 1.0e-9);
+
+        let realized = set.members()[0].realized();
+        let boundary = realized.assembled().expect("assembled boundary").clone();
+        let assembly_only = Realized::from_assembly(77, boundary, Vec::new());
+        assert!(assembly_only.result_table().is_none());
+        let fallback_facts = realized_member_facts(&assembly_only);
+        assert!(fallback_facts.valid);
+        assert!(
+            !fallback_facts.exact_available,
+            "faceted fallback without ResultTable must set exact_available = false"
+        );
+        assert!((fallback_facts.volume - 24.0).abs() <= 1.0e-9);
+
+        let empty_realized = Realized::from_witness(88);
+        let empty_facts = realized_member_facts(&empty_realized);
+        assert!(!empty_facts.valid);
+        assert!(!empty_facts.exact_available);
     }
 }
 

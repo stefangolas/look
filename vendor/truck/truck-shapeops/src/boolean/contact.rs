@@ -986,16 +986,232 @@ fn contact_graph_connected(leaves: usize, pairs: &[FacePairContact]) -> bool {
 /// leaves make the per-pair traces ambiguous (every face pair is the same
 /// carrier), so their cells are not certified as distinct regular leaves.
 fn has_coincident_leaves(leaves: &[LeafSolid]) -> bool {
+    use super::nary::{LeafBoundary, LeafFace, RationalNet};
+
+    fn leaf_aabb(boundary: &LeafBoundary) -> Option<[[f64; 3]; 2]> {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for p in boundary.vertices() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        lo[0].is_finite().then_some([lo, hi])
+    }
+
+    fn face_aabb(vertices: &[[f64; 3]], face: &LeafFace) -> Option<[[f64; 3]; 2]> {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for lp in face.all_loops() {
+            for &v in lp {
+                let p = vertices.get(v)?;
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+        }
+        lo[0].is_finite().then_some([lo, hi])
+    }
+
+    fn boxes_close(a: [[f64; 3]; 2], b: [[f64; 3]; 2], tol: f64) -> bool {
+        (0..3).all(|k| (a[0][k] - b[0][k]).abs() <= tol && (a[1][k] - b[1][k]).abs() <= tol)
+    }
+
+    fn points_close(a: [f64; 3], b: [f64; 3], tol: f64) -> bool {
+        (a[0] - b[0]).abs() <= tol && (a[1] - b[1]).abs() <= tol && (a[2] - b[2]).abs() <= tol
+    }
+
+    fn same_cyclic_loop(
+        va: &[[f64; 3]],
+        la: &[usize],
+        ca: &[CarrierClass],
+        vb: &[[f64; 3]],
+        lb: &[usize],
+        cb: &[CarrierClass],
+        tol: f64,
+    ) -> bool {
+        let n = la.len();
+        if n != lb.len() || ca.len() != n || cb.len() != n || n == 0 {
+            return false;
+        }
+        let Some(&first_idx) = la.first() else {
+            return false;
+        };
+        let Some(&first_pt) = va.get(first_idx) else {
+            return false;
+        };
+        for shift in 0..n {
+            let Some(&b_first_idx) = lb.get(shift) else {
+                return false;
+            };
+            let Some(&b_first_pt) = vb.get(b_first_idx) else {
+                return false;
+            };
+            if !points_close(first_pt, b_first_pt, tol) {
+                continue;
+            }
+            let all_match = (0..n).all(|i| {
+                let j = (shift + i) % n;
+                let (Some(&ia), Some(&ib)) = (la.get(i), lb.get(j)) else {
+                    return false;
+                };
+                let (Some(&pa), Some(&pb)) = (va.get(ia), vb.get(ib)) else {
+                    return false;
+                };
+                ca.get(i) == cb.get(j) && points_close(pa, pb, tol)
+            });
+            if all_match {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn same_net(na: &RationalNet, nb: &RationalNet, tol: f64) -> bool {
+        if na.degrees() != nb.degrees()
+            || na.points().len() != nb.points().len()
+            || na.weights().len() != nb.weights().len()
+            || na.knots_u().len() != nb.knots_u().len()
+            || na.knots_v().len() != nb.knots_v().len()
+        {
+            return false;
+        }
+        let max_w = na
+            .weights()
+            .iter()
+            .chain(nb.weights().iter())
+            .fold(1.0_f64, |acc, w| acc.max(w.abs()));
+        let w_tol = 64.0 * f64::EPSILON * max_w;
+        na.points()
+            .iter()
+            .zip(nb.points().iter())
+            .all(|(&pa, &pb)| points_close(pa, pb, tol))
+            && na
+                .weights()
+                .iter()
+                .zip(nb.weights().iter())
+                .all(|(&wa, &wb)| (wa - wb).abs() <= w_tol)
+    }
+
+    fn same_face(va: &[[f64; 3]], fa: &LeafFace, vb: &[[f64; 3]], fb: &LeafFace, tol: f64) -> bool {
+        if fa.outer_loop().len() != fb.outer_loop().len() || fa.holes().len() != fb.holes().len() {
+            return false;
+        }
+        let (Some(ba), Some(bb)) = (face_aabb(va, fa), face_aabb(vb, fb)) else {
+            return false;
+        };
+        if !boxes_close(ba, bb, tol) {
+            return false;
+        }
+        match (fa.net(), fb.net()) {
+            (Some(na), Some(nb)) => {
+                if !same_net(na, nb, tol) {
+                    return false;
+                }
+            }
+            (None, None) => {}
+            (Some(_), None) | (None, Some(_)) => return false,
+        }
+        if !same_cyclic_loop(
+            va,
+            fa.outer_loop(),
+            fa.carriers(),
+            vb,
+            fb.outer_loop(),
+            fb.carriers(),
+            tol,
+        ) {
+            return false;
+        }
+        let mut used_holes = vec![false; fb.holes().len()];
+        for (ha, hca) in fa.holes().iter().zip(fa.hole_carriers().iter()) {
+            let mut matched = false;
+            for ((hb, hcb), used) in fb
+                .holes()
+                .iter()
+                .zip(fb.hole_carriers().iter())
+                .zip(used_holes.iter_mut())
+            {
+                if !*used && same_cyclic_loop(va, ha, hca, vb, hb, hcb, tol) {
+                    *used = true;
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn same_boundary_geometry(a: &LeafBoundary, b: &LeafBoundary, tol: f64) -> bool {
+        let fa = a.faces();
+        let fb = b.faces();
+        if fa.len() != fb.len() || fa.is_empty() {
+            return false;
+        }
+        let va = a.vertices();
+        let vb = b.vertices();
+        let mut used = vec![false; fb.len()];
+        for face_a in fa {
+            let mut matched = false;
+            for (face_b, is_used) in fb.iter().zip(used.iter_mut()) {
+                if !*is_used && same_face(va, face_a, vb, face_b, tol) {
+                    *is_used = true;
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                return false;
+            }
+        }
+        true
+    }
+
+    if leaves.len() < 2 {
+        return false;
+    }
+    let boxes: Vec<Option<[[f64; 3]; 2]>> =
+        leaves.iter().map(|l| leaf_aabb(l.boundary())).collect();
+
     // In a shared pass, copies of one leaf that no member reads together (kept
     // apart for their opposite polarities) never meet, so they are not an
     // ambiguity; outside a pass every pair interacts.
     leaves.iter().enumerate().any(|(index, leaf)| {
+        let b_faces = leaf.boundary().faces().len();
+        let b_box = boxes.get(index).and_then(|b| *b);
         leaves
             .iter()
             .take(index)
             .enumerate()
             .any(|(earlier_index, earlier)| {
-                earlier == leaf && super::interact::leaves_interact(earlier_index, index)
+                if !super::interact::leaves_interact(earlier_index, index) {
+                    return false;
+                }
+                if earlier == leaf {
+                    return true;
+                }
+                if earlier.boundary().faces().len() != b_faces {
+                    return false;
+                }
+                let (Some(a_box), Some(b_box)) = (boxes.get(earlier_index).and_then(|b| *b), b_box)
+                else {
+                    return false;
+                };
+                let extent = (a_box[1][0] - a_box[0][0])
+                    .max(a_box[1][1] - a_box[0][1])
+                    .max(a_box[1][2] - a_box[0][2])
+                    .max(b_box[1][0] - b_box[0][0])
+                    .max(b_box[1][1] - b_box[0][1])
+                    .max(b_box[1][2] - b_box[0][2])
+                    .max(1.0);
+                let tol = 64.0 * f64::EPSILON * extent;
+                boxes_close(a_box, b_box, tol)
+                    && same_boundary_geometry(earlier.boundary(), leaf.boundary(), tol)
             })
     })
 }
