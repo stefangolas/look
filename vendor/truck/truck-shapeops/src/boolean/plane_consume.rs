@@ -150,7 +150,6 @@ impl Plan {
                 .collect();
             let mut points = Vec::<Node>::new();
             let mut point_ids: FxHashSet<u64> = FxHashSet::default();
-            let mut max_coord = 1.0f64;
             // The table's group vertices are already in the shared namespace
             // (promote_group_vertices), so the plan and the whole-face cells
             // name one identity.
@@ -160,7 +159,6 @@ impl Plan {
                     let id = table.vertex_ids[&key];
                     if point_ids.insert(id) {
                         let pt = table.vertex_points[&key];
-                        max_coord = max_coord.max(pt[0].abs()).max(pt[1].abs()).max(pt[2].abs());
                         points.push(Node {
                             id,
                             point: pt,
@@ -175,7 +173,9 @@ impl Plan {
             // Spatial hash over `points` with cell >= max `on(&[p, q])` in the
             // group so any point within `on(&[node.point, p])` lies in the
             // 3x3x3 neighborhood.
-            let grid_cell = (on(&[[max_coord * 2.0, 0.0, 0.0]]) * 2.0).max(1.0e-5);
+            let grid_cell = (super::incidence::same_point_cell(points.iter().map(|n| &n.point))
+                * 2.0)
+                .max(1.0e-12);
             let cell_of = |p: Point| -> [i64; 3] {
                 [
                     (p[0] / grid_cell).floor() as i64,
@@ -364,7 +364,11 @@ impl Plan {
             let seed_join_trace = crate::boolean::diag::on("LOOK_SEED_JOIN_TRACE");
             let mut aliases = BTreeMap::new();
             for node in &mut points {
-                let tol_x = on(&[node.point]) * 2.0 + 1.0e-6;
+                let tol_x = super::incidence::BroadPhasePad::from_band_and_arith(
+                    on(&[node.point]) * 2.0,
+                    super::incidence::ArithmeticBound::of_coords(&[node.point]),
+                )
+                .as_f64();
                 let lo_i = models_by_x.partition_point(|m| m.0 < node.point[0] - tol_x);
                 let mut seeds: BTreeSet<u64> = BTreeSet::new();
                 for &(mx, sid, mp) in &models_by_x[lo_i..] {
@@ -391,13 +395,16 @@ impl Plan {
                 if !seeds.is_empty() || node.id & 0xff00_0000_0000_0000 != CROSSING_CLASS_BASE {
                     continue;
                 }
-                let lo_j = models_by_x.partition_point(|m| m.0 < node.point[0] - SEED_JOIN);
+                let seed_join = super::incidence::InputUncertainty::from_tau_in(SEED_JOIN)
+                    .capped_by_feature(SEED_JOIN, 1.0e-2)
+                    .max(on(&[node.point]));
+                let lo_j = models_by_x.partition_point(|m| m.0 < node.point[0] - seed_join);
                 let mut near: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
                 for &(mx, sid, mp) in &models_by_x[lo_j..] {
-                    if mx > node.point[0] + SEED_JOIN {
+                    if mx > node.point[0] + seed_join {
                         break;
                     }
-                    if gap(mp, node.point) <= SEED_JOIN {
+                    if gap(mp, node.point) <= seed_join {
                         near.insert(sid, mp);
                     }
                 }
@@ -544,13 +551,16 @@ impl Plan {
                 // X-sorted binary search; preserve original candidate order.
                 let edge_box: Option<([f64; 3], [f64; 3])> = if let Some(curve) = &curve {
                     curve.certified_box().map(|(lo3, hi3)| {
-                        let pad = 2.0 * on(&[lo3, hi3])
-                            + if curved {
-                                plane_overlay::CURVE_TOL
-                            } else {
-                                0.0
-                            }
-                            + 1.0e-5;
+                        let pad = super::incidence::BroadPhasePad::from_band_and_arith(
+                            2.0 * on(&[lo3, hi3])
+                                + if curved {
+                                    plane_overlay::CURVE_TOL
+                                } else {
+                                    0.0
+                                },
+                            super::incidence::ArithmeticBound::of_coords(&[lo3, hi3]),
+                        )
+                        .as_f64();
                         (
                             [lo3[0] - pad, lo3[1] - pad, lo3[2] - pad],
                             [hi3[0] + pad, hi3[1] + pad, hi3[2] + pad],
@@ -567,7 +577,11 @@ impl Plan {
                             }
                         }
                     }
-                    let pad = 2.0 * on(&[lo3, hi3]) + plane_overlay::CURVE_TOL + 1.0e-5;
+                    let pad = super::incidence::BroadPhasePad::from_band_and_arith(
+                        2.0 * on(&[lo3, hi3]) + plane_overlay::CURVE_TOL,
+                        super::incidence::ArithmeticBound::of_coords(&[lo3, hi3]),
+                    )
+                    .as_f64();
                     Some((
                         [lo3[0] - pad, lo3[1] - pad, lo3[2] - pad],
                         [hi3[0] + pad, hi3[1] + pad, hi3[2] + pad],
@@ -575,7 +589,11 @@ impl Plan {
                 } else {
                     let lo3 = [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])];
                     let hi3 = [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])];
-                    let pad = 2.0 * on(&[*a, *b]) + 1.0e-5;
+                    let pad = super::incidence::BroadPhasePad::from_band_and_arith(
+                        2.0 * on(&[*a, *b]),
+                        super::incidence::ArithmeticBound::of_coords(&[*a, *b]),
+                    )
+                    .as_f64();
                     Some((
                         [lo3[0] - pad, lo3[1] - pad, lo3[2] - pad],
                         [hi3[0] + pad, hi3[1] + pad, hi3[2] + pad],
@@ -814,7 +832,11 @@ impl Plan {
         point: Point,
     ) -> Option<(u64, [f64; 2], Point)> {
         let group = self.nodes.get(&host)?;
-        let tol_x = on(&[point]) * 2.0 + 1.0e-5;
+        let tol_x = super::incidence::BroadPhasePad::from_band_and_arith(
+            on(&[point]) * 2.0,
+            super::incidence::ArithmeticBound::of_coords(&[point]),
+        )
+        .as_f64();
         let lo = group.by_x.partition_point(|&(x, _)| x < point[0] - tol_x);
         let mut first: Option<&Node> = None;
         for &(x, idx) in &group.by_x[lo..] {
@@ -848,7 +870,11 @@ impl Plan {
         let dd: f64 = d.iter().map(|x| x * x).sum();
         if dd > 0.0 {
             if let Some(group) = self.nodes.get(&host) {
-                let pad = on(&[start.2, end.2]) * 2.0 + 1.0e-5;
+                let pad = super::incidence::BroadPhasePad::from_band_and_arith(
+                    on(&[start.2, end.2]) * 2.0,
+                    super::incidence::ArithmeticBound::of_coords(&[start.2, end.2]),
+                )
+                .as_f64();
                 let x_lo = start.2[0].min(end.2[0]) - pad;
                 let x_hi = start.2[0].max(end.2[0]) + pad;
                 let y_lo = start.2[1].min(end.2[1]) - pad;

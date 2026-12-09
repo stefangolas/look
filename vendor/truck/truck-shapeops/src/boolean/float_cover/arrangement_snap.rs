@@ -1052,6 +1052,7 @@ fn remap_float_cell_resolved(
         || loops.is_empty()
         || ids.len() != vertices.len()
         || loops.iter().any(|lp| lp.len() < 3)
+        || segments.len() != loops.iter().map(Vec::len).sum::<usize>()
         || !vertices
             .iter()
             .all(|v| v[0].is_finite() && v[1].is_finite() && v[2].is_finite());
@@ -2644,5 +2645,45 @@ mod tests {
             .unwrap_or(0);
         assert_eq!(count, 1);
         crate::boolean::witness::reset();
+    }
+
+    #[test]
+    fn t15_may_fail_catches_segment_loop_mismatch() {
+        // Verify #192 minor: `may_fail` includes `segments.len() != loops.iter().map(Vec::len).sum()`,
+        // matching `RegularLeaf::certified_with_cell`'s `well_formed_cell` precondition so a
+        // segment/loop count mismatch falls through to recovery cleanly.
+        let vertices = vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        let loops = vec![vec![0, 1, 2]];
+        let ids = vec![2000, 2001, 2002];
+        let chart = RegularChart::from_parts(
+            0,
+            (1.0, 2.0),
+            UniquenessWitness::certified([0.5, 0.5, 0.5], [0.1, 0.1, 0.1], 0.5).expect("witness"),
+            Vec::new(),
+        )
+        .expect("valid chart");
+        let mismatched_segments = vec![
+            CellSegment::new(2000, 2001, CellSegmentSource::FaceBoundary),
+            CellSegment::new(2001, 2002, CellSegmentSource::FaceBoundary),
+        ];
+        assert_ne!(
+            mismatched_segments.len(),
+            loops.iter().map(Vec::len).sum::<usize>()
+        );
+        assert!(
+            RegularLeaf::certified_with_cell(
+                0,
+                0,
+                0,
+                vertices,
+                loops,
+                ids,
+                chart,
+                CellSide::Minus,
+                mismatched_segments,
+            )
+            .is_none(),
+            "RegularLeaf must reject segment/loop count mismatch"
+        );
     }
 }

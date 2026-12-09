@@ -162,9 +162,6 @@ use super::nary::{FacePairContact, FaceRef, LeafSolid};
 /// The number of parameter samples used to bracket an edge–face root.
 pub const EDGE_SAMPLES: usize = 33;
 
-/// The largest model gap (mm) at which an edge sample counts as lying on the
-/// other face for coincident-run detection; far below tau_in on purpose.
-const COINCIDENT_EDGE_GAP: f64 = 1.0e-6;
 /// The normal grid per axis used by [`loop_free`].
 pub const LOOP_FREE_GRID: usize = 5;
 /// The parameter samples per axis used by [`interior_seeds`].
@@ -174,7 +171,8 @@ pub const INTERIOR_SAMPLES: usize = 12;
 pub const SUBSAMPLES: usize = 8;
 /// The small parameter step used to pick the tracing direction at a seed.
 const DIRECTION_EPS: f64 = 1.0e-4;
-/// The root dedup tolerance in the edge parameter `tau`.
+/// The root dedup parameter ceiling when checking whether two ultra-close
+/// tangent solves lie along the same surface touch (`exact_at` is primary).
 const ROOT_TAU_TOL: f64 = 1.0e-7;
 /// The Newton trials of one root solve.
 const ROOT_NEWTON_TRIALS: usize = 24;
@@ -635,7 +633,13 @@ where
 {
     const NEAR_SIDE: f64 = 1.0e-3;
     let dom = surface_domain_of(other);
-    let scale = 1.0 + point.x.abs().max(point.y.abs()).max(point.z.abs());
+    let pt_arr = [point.x, point.y, point.z];
+    let scale = super::incidence::current_model_extent()
+        .unwrap_or_else(|| 1.0 + point.x.abs().max(point.y.abs()).max(point.z.abs()))
+        .max(1.0e-12);
+    let residual_tol = super::incidence::exact_at(&[pt_arr]);
+    let move_tol = (ROOT_SIDE_MOVE * scale)
+        .max(super::incidence::ArithmeticBound::of_coords(&[pt_arr]).as_f64());
     let mut best: Option<(f64, EdgeFaceRoot)> = None;
     for axis in 0..2 {
         let axis_bounds = if axis == 0 { dom.u } else { dom.v };
@@ -690,7 +694,7 @@ where
             // moved == 0: the root already IS the side point in 3D and only
             // its uv differs (a degenerate chart near that side, airbox
             // m000 x = -1629); there is nothing to correct.
-            if residual > 1.0e-9 * scale || moved > ROOT_SIDE_MOVE * scale || !(moved > 0.0) {
+            if residual > residual_tol || moved > move_tol || !(moved > 0.0) {
                 continue;
             }
             if best.as_ref().is_none_or(|(m, _)| moved < *m) {
@@ -707,7 +711,7 @@ where
         );
     }
     crate::boolean::witness::event("trace", "root_onto_side"); // @witness(trace.root_onto_side)
-    crate::boolean::witness::margin("trace.root_onto_side", moved, ROOT_SIDE_MOVE * scale);
+    crate::boolean::witness::margin("trace.root_onto_side", moved, move_tol);
     Some(root)
 }
 
@@ -853,7 +857,9 @@ where
             if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
                 break;
             }
-            if truck_base::tolerance::Tolerance::near2(&next, &q) {
+            if (next - q).magnitude2() <= 1.0e-22
+                || (truck_base::tolerance::Tolerance::near2(&next, &q) && mag <= 1.0e-12)
+            {
                 converged = true;
                 break;
             }
@@ -1018,12 +1024,15 @@ where
             }
         }
     }
-    // Exact-band run threshold (audit claim 4): scale-relative `1e-9 * scale`
-    // rather than an absolute 1e-6 cutoff that straddles the 1e-6 stratum.
+    // Exact-band run threshold (audit claim 4): translation-invariant
+    // `exact_at` (with ArithmeticBound floor) rather than an absolute cutoff.
     let coincident_edge_gap = if p_lo[0].is_finite() {
         super::incidence::exact_at(&[p_lo, p_hi])
     } else {
-        COINCIDENT_EDGE_GAP
+        super::incidence::ExactBand::from_span(
+            super::incidence::current_model_extent().unwrap_or(1.0),
+        )
+        .as_f64()
     };
     // Two crossings between neighbouring samples leave the signed gap with
     // one sign at both, and Newton from either sample finds only the nearer
@@ -1312,9 +1321,35 @@ where
     roots.sort_by(|left, right| left.0.total_cmp(&right.0));
     let before_dedup = roots.len();
     roots.dedup_by(|left, right| {
-        let gap = (left.0 - right.0).abs();
-        crate::boolean::witness::margin("trace.root_tau_dedup", gap, ROOT_TAU_TOL); // @witness(trace.root_tau_dedup)
-        gap <= ROOT_TAU_TOL
+        let model_gap = ((left.2[0] - right.2[0]).powi(2)
+            + (left.2[1] - right.2[1]).powi(2)
+            + (left.2[2] - right.2[2]).powi(2))
+        .sqrt();
+        let exact = super::incidence::exact_at(&[left.2, right.2]);
+        if model_gap <= exact {
+            crate::boolean::witness::margin("trace.root_tau_dedup", model_gap, exact); // @witness(trace.root_tau_dedup)
+            return true;
+        }
+        // Only deduplicate a sub-ROOT_TAU_TOL pair when the midpoint between
+        // them stays within `exact` of `other` (a duplicate tangent/grazing
+        // solve, never two distinct crossings of a thin wall on a long edge).
+        let tau_gap = (left.0 - right.0).abs();
+        if tau_gap <= ROOT_TAU_TOL {
+            let tau_mid = 0.5 * (left.0 + right.0);
+            let stays_on_other = surface_point(edge, edge_point(tau_mid))
+                .and_then(|mid_pt| {
+                    let mid_arr = [mid_pt.x, mid_pt.y, mid_pt.z];
+                    let uv = project_hinted(mid_pt, None)?;
+                    let other_pt = surface_point(other, uv)?;
+                    Some(distance(mid_pt, other_pt) <= super::incidence::exact_at(&[mid_arr]))
+                })
+                .unwrap_or(false);
+            if stays_on_other {
+                crate::boolean::witness::margin("trace.root_tau_dedup", model_gap, exact); // @witness(trace.root_tau_dedup)
+                return true;
+            }
+        }
+        false
     });
     let deduped = before_dedup.saturating_sub(roots.len());
     crate::boolean::witness::event_by("trace", "root_tau_dedup", deduped as u64); // @witness(trace.root_tau_dedup)
@@ -2858,10 +2893,11 @@ fn face_on_one_side_near(face: &FaceData, uv: [f64; 2], other: &FaceData) -> boo
                 }
                 return false;
             };
-            let scale = 1.0 + p.x.abs().max(p.y.abs()).max(p.z.abs());
+            let p_arr = [p.x, p.y, p.z];
+            let centre_arr = [centre.x, centre.y, centre.z];
             // A collapsed side maps to the seed point itself (a loft apex):
             // that chart point is the contact, not a sample beside it.
-            if distance(p, centre) <= 1.0e-9 * scale {
+            if distance(p, centre) <= super::incidence::exact_at(&[p_arr, centre_arr]) {
                 continue;
             }
             let (foot, du, dv) = partner.eval_ders1(q[0], q[1]);
@@ -2872,7 +2908,8 @@ fn face_on_one_side_near(face: &FaceData, uv: [f64; 2], other: &FaceData) -> boo
             }
             let offset = p - foot;
             let side = offset.dot(normal) / length;
-            if side.abs() <= 1.0e-9 * scale {
+            let foot_arr = [foot.x, foot.y, foot.z];
+            if side.abs() <= super::incidence::exact_at(&[p_arr, foot_arr]) {
                 // A 1-D one-sided tangent curve (e.g. a concentric sphere
                 // inscribed in an equal-radius cylinder) hits `side == 0` where
                 // the ring crosses the tangent curve while staying strictly on
@@ -3240,11 +3277,7 @@ fn corrected_loop_uv(
                 return None;
             };
             let target = Point3::new(v[0], v[1], v[2]);
-            let scale = 1.0_f64
-                .max(target.x.abs())
-                .max(target.y.abs())
-                .max(target.z.abs());
-            if distance(p, target) > 1.0e-9 * scale {
+            if distance(p, target) > super::incidence::exact_at(&[*v]) {
                 exact_in_order = false;
             }
         }
@@ -7231,6 +7264,103 @@ mod tests {
             outcome.report
         );
         assert!(outcome.report.max_eta.is_finite() && outcome.report.max_eta >= 0.0);
+    }
+
+    #[test]
+    fn t15_root_dedup_preserves_thin_wall_on_long_edge() {
+        // 1000 mm planar edge x=(0..1000) dipped through a 5e-5 mm thin bump
+        // centered at tau=0.5 (dtau = 5e-8 < ROOT_TAU_TOL = 1e-7). Both
+        // crossings must stay distinct rather than collapsing under ROOT_TAU_TOL.
+        let edge = BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(0.0, 0.0, 0.0, 1.0),
+                    Vector4::new(0.0, 1.0, 0.0, 1.0),
+                ],
+                vec![
+                    Vector4::new(1000.0, 0.0, 0.0, 1.0),
+                    Vector4::new(1000.0, 1.0, 0.0, 1.0),
+                ],
+            ],
+        );
+        // Quadratic bump z(u) = 2.0e-4 * (u - 0.5)^2 - 1.25e-13? Wait:
+        // Wait: on x in [0, 1000], u = x/1000. At x = 500 +- 2.5e-5, u = 0.5 +- 2.5e-8.
+        // We want z(u) = 0 at u = 0.5 +- 2.5e-8 and non-zero outside/inside!
+        // Use scaled slab depth: z(u) = 1.0e11 * (u - 0.5)^2 - 1.0e11 * (2.5e-8)^2
+        //   = 1.0e11 * (u^2 - u + 0.25) - 6.25e-5.
+        // In Bezier on [0,1]: f(0) = 2.5e10 - 6.25e-5, f(0.5) = -6.25e-5, f(1) = 2.5e10 - 6.25e-5!
+        // Control points at u=0, 0.5, 1 for quadratic Bezier:
+        // b0 = f(0), b2 = f(1), f(0.5) = 0.25*b0 + 0.5*b1 + 0.25*b2 => b1 = 2*f(0.5) - 0.5*(b0+b2).
+        //Wait: 1e11 * (u-0.5)^2 has huge z at u=0 (2.5e10). Even cleaner: keep z small by
+        // placing the thin wall at z = 0 using a unit-extent plane? No, `edge` is 1000 mm,
+        // `exact_at` under scope(1000.0) is 1e-6, and thin wall midpoint excursion is
+        // 6.25e-5 > 1e-6 if z(0.5) = -6.25e-5! At b0 = 2.5e10, linear slope at root is
+        // 1e11 * 5e-8 = 5e3, so wall thickness 5e-5 has excursion 6.25e-5 > 1e-6!
+        // Wait: use smaller amplitude so Newton stays well-conditioned:
+        // z(u) = 1.0e9 * (u - 0.5)^2 - 6.25e-7 -> at u=0.5, z = -6.25e-7 < exact(1e-6)!
+        // Wait: if extent is 100.0 (not 1000.0), exact_at = 1e-7. At 1000 mm edge with
+        // excursion 1e-3 (e.g. z(u) = 4.0e11 * (u - 0.5)^2 - 2.5e-4, Wait: roots at
+        // |u - 0.5| = 2.5e-8 => dtau = 5e-8, midpoint excursion = 2.5e-4 >> exact_at = 1e-6!).
+        // Even simpler: evaluate `edge_face_roots` with `other` = plane z = 0, and `edge`
+        // having a gentle arch of height 1e-4 at mid? Wait: if edge is degree-2 Bezier with
+        // z_mid = -2.5e-4 and z_end = 2.5e11*(2.5e-8)^2? No, a degree-2 Bezier with
+        // z(u) = A*(u-0.5)^2 - H has z(0) = 0.25*A - H. For |u-0.5|=2.5e-8 and H = 5e-5,
+        // A = H / (6.25e-16) = 8e10. Instead, let `other` be the curved wall of radius/curvature
+        // 100 mm? Wait: `edge` = straight line along x=[0,1000], y=0.5, z=0; `other` = plane z=0
+        // vs `other` = curved cylinder of radius R = 50 centered at (500, 0.5, 50 - 1e-4)?
+        // On a cylinder of radius R = 50: z = 50 - 1e-4 - sqrt(50^2 - dx^2).
+        // Roots at dx^2 = 50^2 - (50 - 1e-4)^2 ≈ 1e-2 => dx = 0.1 mm (`dtau = 2e-4`).
+        // With R = 1.0 centered at (500, 0.5, 1.0 - 2e-5)? dx = sqrt(4e-5) = 6.3e-3 (`dtau=6e-6`).
+        // With a degree-2 Bezier surface `other` spanning u_o in [499.999, 500.001]:
+        // x_o(s) = 499.999 + 0.002 * s, z_o(s) = (s - 0.5)^2 - 6.25e-4? Wait:
+        // x_o in [499.999, 500.001] => 0.002*(s-0.5) = dx => at dx = +-2.5e-5, |s-0.5| = 0.0125!
+        // z_o(s) = (s - 0.5)^2 - 0.0125^2 => at s=0.5, z_o = -1.5625e-4 (156x > exact_at 1e-6!),
+        // at s=0 and s=1, z_o = +0.25 - 1.56e-4 ≈ +0.25, so b0=0.25-1.56e-4, b1=-0.25-1.56e-4, b2=0.25-1.56e-4!
+        let h = 0.0125_f64 * 0.0125_f64;
+        let b0 = 0.25 - h;
+        let b1 = -0.25 - h;
+        let b2 = 0.25 - h;
+        let other = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(2), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(499.999, 0.0, b0, 1.0),
+                    Vector4::new(499.999, 1.0, b0, 1.0),
+                ],
+                vec![
+                    Vector4::new(500.000, 0.0, b1, 1.0),
+                    Vector4::new(500.000, 1.0, b1, 1.0),
+                ],
+                vec![
+                    Vector4::new(500.001, 0.0, b2, 1.0),
+                    Vector4::new(500.001, 1.0, b2, 1.0),
+                ],
+            ],
+        ));
+        let edge_nurbs = NurbsSurface::new(edge);
+        let roots = super::super::incidence::with_optional_model_extent(Some(1000.0), || {
+            edge_face_roots(
+                &edge_nurbs,
+                [0.0, 0.5],
+                [1.0, 0.5],
+                &other,
+                |uv| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]),
+                |p| {
+                    other
+                        .search_nearest_parameter(p, None, 20)
+                        .map(|(u, v)| [u, v])
+                },
+                0.1,
+            )
+        });
+        assert_eq!(
+            roots.len(),
+            2,
+            "5e-5 mm crossing pair on 1000 mm edge (dtau=5e-8 < ROOT_TAU_TOL) must stay distinct: {roots:?}"
+        );
+        assert!((roots[0].0 - 0.499_999_975).abs() < 1.0e-10);
+        assert!((roots[1].0 - 0.500_000_025).abs() < 1.0e-10);
     }
 }
 

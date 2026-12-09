@@ -1214,13 +1214,10 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
     let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     // (leaf, face, unit normal, offset, bbox lo, bbox hi, vertices)
     let mut planes: Vec<(usize, u32, P, f64, P, P, Vec<P>)> = Vec::new();
-    let mut extent = 0.0f64;
+    let geom_extent = super::incidence::leaves_extent(leaves);
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         let boundary = leaf.boundary();
         let vertices = boundary.vertices();
-        for v in vertices {
-            extent = extent.max(v[0].abs()).max(v[1].abs()).max(v[2].abs());
-        }
         for (face_index, face) in boundary.faces().iter().enumerate() {
             let points: Vec<P> = face
                 .loop_()
@@ -1243,9 +1240,9 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
             }
             let n = [n[0] / len, n[1] / len, n[2] / len];
             let d = dot(n, points[0]);
-            let flat = points
-                .iter()
-                .all(|p| (dot(n, *p) - d).abs() <= 1.0e-9 * extent.max(1.0));
+            let flat_tol = super::incidence::ExactBand::from_span(geom_extent)
+                .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&points));
+            let flat = points.iter().all(|p| (dot(n, *p) - d).abs() <= flat_tol);
             if !flat {
                 continue;
             }
@@ -1390,13 +1387,10 @@ pub(super) fn compute_coplanar_face_pairs(
 ) -> BTreeSet<((usize, u32), (usize, u32))> {
     type P = [f64; 3];
     let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let mut extent = 1.0f64;
+    let geom_extent = super::incidence::leaves_extent(leaves);
     let mut planes: Vec<((usize, u32), P, f64, P, P, Vec<P>)> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         let vertices = leaf.boundary().vertices();
-        for v in vertices {
-            extent = extent.max(v[0].abs()).max(v[1].abs()).max(v[2].abs());
-        }
         for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
             let points: Vec<P> = face
                 .loop_()
@@ -1427,9 +1421,9 @@ pub(super) fn compute_coplanar_face_pairs(
                 n = [-n[0], -n[1], -n[2]];
             }
             let d = dot(n, points[0]);
-            if !points
-                .iter()
-                .all(|p| (dot(n, *p) - d).abs() <= 1.0e-9 * extent)
+            let flat_tol = super::incidence::ExactBand::from_span(geom_extent)
+                .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&points));
+            if !points.iter().all(|p| (dot(n, *p) - d).abs() <= flat_tol)
                 || !super::support_audit::net_on_plane(
                     leaves,
                     (leaf_index, face_index as u32),
@@ -1461,36 +1455,75 @@ pub(super) fn compute_coplanar_face_pairs(
             planes.push(((leaf_index, face_index as u32), n, d, lo, hi, points));
         }
     }
+    let max_offset = planes.iter().map(|p| p.2.abs()).fold(0.0f64, f64::max);
+    let offset_step = super::incidence::ExactBand::from_span(geom_extent)
+        .with_arithmetic(super::incidence::ArithmeticBound::of_magnitude(max_offset))
+        .max(1.0e-3);
     let mut buckets: BTreeMap<[i64; 4], Vec<usize>> = BTreeMap::new();
     for (index, plane) in planes.iter().enumerate() {
         let key = [
             (plane.1[0] * 1.0e6).round() as i64,
             (plane.1[1] * 1.0e6).round() as i64,
             (plane.1[2] * 1.0e6).round() as i64,
-            (plane.2 * 1.0e3).round() as i64,
+            (plane.2 / offset_step).round() as i64,
         ];
         buckets.entry(key).or_default().push(index);
     }
     let mut out = BTreeSet::new();
-    for members in buckets.values() {
-        for (position, &i) in members.iter().enumerate() {
-            for &j in &members[position + 1..] {
-                let (a, b) = (&planes[i], &planes[j]);
-                if a.0 .0 == b.0 .0
-                    || dot(a.1, b.1) < 1.0 - 1.0e-12
-                    || !super::interact::leaves_interact(a.0 .0, b.0 .0)
-                {
-                    continue;
-                }
-                let pad = 1.0e-6;
-                if !(0..3).all(|k| a.3[k] <= b.4[k] + pad && b.3[k] <= a.4[k] + pad) {
-                    continue;
-                }
-                if b.5
-                    .iter()
-                    .all(|p| (dot(a.1, *p) - a.2).abs() <= 1.0e-9 * extent)
-                {
-                    out.insert((a.0.min(b.0), a.0.max(b.0)));
+    for (index, a) in planes.iter().enumerate() {
+        let base = [
+            (a.1[0] * 1.0e6).round() as i64,
+            (a.1[1] * 1.0e6).round() as i64,
+            (a.1[2] * 1.0e6).round() as i64,
+            (a.2 / offset_step).round() as i64,
+        ];
+        for dn0 in -1..=1 {
+            for dn1 in -1..=1 {
+                for dn2 in -1..=1 {
+                    for doff in -1..=1 {
+                        let probe = [base[0] + dn0, base[1] + dn1, base[2] + dn2, base[3] + doff];
+                        let Some(members) = buckets.get(&probe) else {
+                            continue;
+                        };
+                        for &j in members {
+                            if j <= index {
+                                continue;
+                            }
+                            let b = &planes[j];
+                            if a.0 .0 == b.0 .0
+                                || dot(a.1, b.1) < 1.0 - 1.0e-12
+                                || !super::interact::leaves_interact(a.0 .0, b.0 .0)
+                            {
+                                continue;
+                            }
+                            let box_pts = [a.3, a.4, b.3, b.4];
+                            let pad = super::incidence::BroadPhasePad::from_band_and_arith(
+                                super::incidence::ExactBand::from_span(geom_extent)
+                                    .with_arithmetic(super::incidence::ArithmeticBound::of_coords(
+                                        &box_pts,
+                                    ))
+                                    .max(
+                                        super::incidence::InputUncertainty::from_tau_in(1.0e-6)
+                                            .capped_by_feature(1.0e-6, 1.0e-6),
+                                    ),
+                                super::incidence::ArithmeticBound::of_coords(&box_pts),
+                            )
+                            .as_f64();
+                            if !(0..3).all(|k| a.3[k] <= b.4[k] + pad && b.3[k] <= a.4[k] + pad) {
+                                continue;
+                            }
+                            let coplanar_tol = super::incidence::ExactBand::from_span(geom_extent)
+                                .with_arithmetic(super::incidence::ArithmeticBound::of_coords(
+                                    &b.5,
+                                ));
+                            if b.5
+                                .iter()
+                                .all(|p| (dot(a.1, *p) - a.2).abs() <= coplanar_tol)
+                            {
+                                out.insert((a.0.min(b.0), a.0.max(b.0)));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1880,8 +1913,14 @@ pub(super) fn insert_arc_t_junctions_with(
                                 _ => 0.0,
                             }
                         };
+                        let weld_gap =
+                            super::incidence::InputUncertainty::from_tau_in(ARC_POINT_WELD_GAP)
+                                .capped_by_feature(ARC_POINT_WELD_GAP, 1.0e-6)
+                                .max(
+                                    super::incidence::ArithmeticBound::of_coords(&[model]).as_f64(),
+                                );
                         let end_margin = if model_length > 0.0 {
-                            (ARC_POINT_WELD_GAP / model_length).min(1.0e-6)
+                            (weld_gap / model_length).min(1.0e-6)
                         } else {
                             1.0e-6
                         };
@@ -3278,7 +3317,16 @@ pub(super) fn identity_table_audit(
 pub(super) const ARC_POINT_WELD_GAP: f64 = 1.0e-6;
 
 pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
-    let gap_limit = ARC_POINT_WELD_GAP;
+    let max_abs = out
+        .values()
+        .flat_map(|arcs| arcs.iter())
+        .flat_map(|arc| arc.canonical.iter())
+        .flat_map(|p| p.iter())
+        .filter(|x| x.is_finite())
+        .fold(0.0f64, |m, x| m.max(x.abs()));
+    let gap_limit = super::incidence::InputUncertainty::from_tau_in(ARC_POINT_WELD_GAP)
+        .capped_by_feature(ARC_POINT_WELD_GAP, 1.0e-6)
+        .max(super::incidence::ArithmeticBound::of_magnitude(max_abs).as_f64());
     // Spike tips (arc ordinals 0x00d0_0000 and up) only split a border and
     // are dropped as slits; two tips a fraction of gap_limit from one border point
     // on two faces are different points and never weld.
@@ -3607,10 +3655,9 @@ fn solve_multi_surface_point(
     let mut lambda = 1.0e-12_f64;
 
     for _ in 0..30 {
-        let scale = 1.0_f64
-            .max(center[0].abs())
-            .max(center[1].abs())
-            .max(center[2].abs());
+        let scale = super::incidence::current_model_extent()
+            .unwrap_or(1.0)
+            .max(1.0e-12);
         let mut err2 = 0.0_f64;
         let mut max_res = 0.0_f64;
         for p in &pts {
@@ -3620,7 +3667,12 @@ fn solve_multi_surface_point(
             err2 += d2;
             max_res = max_res.max(d2.sqrt());
         }
-        if max_res <= 1.0e-12 * scale {
+        let converge_tol = (1.0e-12
+            * super::incidence::current_model_extent()
+                .unwrap_or(1.0)
+                .max(1.0e-12))
+        .max(super::incidence::ArithmeticBound::of_coords(&[center]).as_f64());
+        if max_res <= converge_tol {
             return Some((uvs, center, max_res));
         }
         // Per-surface 2x2 metric inverse and normal projector Q_i = I - J_i A_i^{-1} J_i^T.

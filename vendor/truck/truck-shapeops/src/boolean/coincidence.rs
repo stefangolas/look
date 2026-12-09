@@ -15,8 +15,9 @@
 use super::nary::LeafSolid;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Rounding-level coincidence (mm): the amended S9a rule.
-pub const SAME_POINT: f64 = 1.0e-6;
+/// Rounding-level coincidence (mm): the amended S9a rule (exported for
+/// legacy callers; `coincidence` uses `incidence` translation-invariant bands).
+pub const SAME_POINT: f64 = super::incidence::SAME_POINT;
 
 type P = [f64; 3];
 /// (leaf, face).
@@ -73,6 +74,10 @@ fn point_segment(p: P, a: P, b: P) -> (f64, f64) {
 /// Computes the classes from the leaves' authored geometry; `coplanar` is
 /// the coplanar face tag (`float_cover::coplanar_face_pairs`).
 pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>) -> Coincidence {
+    super::incidence::with_leaves_extent(leaves, || coincidence_inner(leaves, coplanar))
+}
+
+fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>) -> Coincidence {
     let mut out = Coincidence::default();
 
     // ---- vertex classes (spatial hash at 4x the rounding radius) ----
@@ -82,7 +87,7 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
             points.push(((leaf_index, vertex), *p));
         }
     }
-    let cell = 4.0 * SAME_POINT;
+    let cell = 4.0 * super::incidence::same_point_cell(points.iter().map(|(_, p)| p));
     let key = |p: P| -> [i64; 3] {
         [
             (p[0] / cell).floor() as i64,
@@ -108,7 +113,9 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
                             continue;
                         }
                         let ((other_leaf, _), q) = points[other];
-                        if other_leaf != *leaf && dist(*p, q) <= SAME_POINT {
+                        if other_leaf != *leaf
+                            && dist(*p, q) <= super::incidence::band_between(*p, q)
+                        {
                             union(&mut parent, index, other);
                         }
                     }
@@ -201,16 +208,19 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
             }
         }
     }
-    // Edge grid by bounding box.
-    let mut extent = 1.0f64;
+    // Edge grid by bounding box (translation-invariant span).
     let mut total = 0.0f64;
     for (_, a, b) in &edges {
         total += dist(*a, *b);
-        for p in [a, b] {
-            extent = extent.max(p[0].abs()).max(p[1].abs()).max(p[2].abs());
-        }
     }
-    let ecell = (total / edges.len().max(1) as f64).max(1.0e-3);
+    let ecell = (total / edges.len().max(1) as f64)
+        .max(
+            super::incidence::InputUncertainty::from_tau_in(1.0e-3)
+                .capped_by_feature(1.0e-3, 1.0e-3),
+        )
+        .max(super::incidence::same_point_cell(
+            edges.iter().map(|(_, a, _)| a),
+        ));
     let ekey = |p: P| -> [i64; 3] {
         [
             (p[0] / ecell).floor() as i64,
@@ -259,11 +269,12 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
             if okey.0 == key.0 {
                 continue;
             }
+            let edge_band = super::incidence::same_point(&[*a, *b, oa, ob]);
             // An endpoint of this edge strictly inside the other, and parallel.
             let mut on = false;
             for p in [a, b] {
                 let (gap, t) = point_segment(*p, oa, ob);
-                if gap <= SAME_POINT && t > 1.0e-9 && t < 1.0 - 1.0e-9 {
+                if gap <= edge_band && t > 1.0e-9 && t < 1.0 - 1.0e-9 {
                     on = true;
                 }
             }
@@ -278,7 +289,7 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
             ];
             let sin = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
             // Parallel to rounding over the edge's length.
-            if sin * dist(*a, *b) <= SAME_POINT * 4.0 {
+            if sin * dist(*a, *b) <= edge_band * 4.0 {
                 out.collinear.insert(((*key).min(okey), (*key).max(okey)));
             }
         }

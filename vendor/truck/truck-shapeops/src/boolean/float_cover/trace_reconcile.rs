@@ -209,7 +209,14 @@ pub(super) fn seed_groups_agree(
                 + (model_x[1] - model_y[1]).powi(2)
                 + (model_x[2] - model_y[2]).powi(2))
             .sqrt();
-            if gap > PARTNER_REALIZATION_BOUND {
+            let partner_bound =
+                super::incidence::InputUncertainty::from_tau_in(PARTNER_REALIZATION_BOUND)
+                    .capped_by_feature(PARTNER_REALIZATION_BOUND, 1.0e-2)
+                    .max(
+                        super::incidence::ArithmeticBound::of_coords(&[*model_x, *model_y])
+                            .as_f64(),
+                    );
+            if gap > partner_bound {
                 if crate::boolean::diag::on("LOOK_AGREE_TRACE") {
                     eprintln!(
                         "BOUND refused a={:?} b={:?} face={face_x:?} gap={gap:e}",
@@ -236,7 +243,12 @@ pub(super) fn seed_groups_agree(
                 let d2 = (model_a[0] - model_b[0]).powi(2)
                     + (model_a[1] - model_b[1]).powi(2)
                     + (model_a[2] - model_b[2]).powi(2);
-                return d2 <= 1.0e-6; // (1e-3 mm)^2
+                let same_edge_bound = super::incidence::InputUncertainty::from_tau_in(1.0e-3)
+                    .capped_by_feature(1.0e-3, 1.0e-3)
+                    .max(
+                        super::incidence::ArithmeticBound::of_coords(&[model_a, model_b]).as_f64(),
+                    );
+                return d2 <= same_edge_bound * same_edge_bound;
             }
             false
         })
@@ -1028,12 +1040,7 @@ pub(in crate::boolean) fn seed_identities_with(
                 // Seeds within tau_in whose edges do not meet there are two points.
                 super::witness::event("considered", "seed_corner_union"); // @witness(considered.seed_corner_union)
                 {
-                    let scale = 1.0
-                        + a.model
-                            .iter()
-                            .chain(b.model.iter())
-                            .fold(0.0f64, |m, x| m.max(x.abs()));
-                    let band = super::incidence::SAME_POINT * scale;
+                    let band = same_point(&[a.model, b.model]);
                     // straight edges by the chord (seed_gap_to_edge), curved
                     // ones on their exact curve (the incidence authority)
                     let mut exact_gap =
@@ -1133,11 +1140,24 @@ pub(in crate::boolean) fn seed_identities_with(
                     }) else {
                         return false;
                     };
-                    // Exact vertex hit only (rounding level, matching `at_corner`'s
-                    // 1e-9 UV tolerance): `same_point` scales with world coordinates
-                    // (~3.4e-3 mm at x=-3429) and would falsely merge planar edge
-                    // crossings 50 nm off a vertex (drivetrain__m032).
-                    let tol = 1.0e-8_f64;
+                    // Exact vertex hit only (local-edge span `1e-9`, matching
+                    // `at_corner`'s 1e-9 UV tolerance and floored by coordinate
+                    // ArithmeticBound): translation-invariant so far models
+                    // do not merge crossings 50 nm off a vertex (drivetrain__m032).
+                    let edge_endpoints =
+                        |seed: &super::float_trace::EdgeFaceSeed| -> Option<([f64; 3], [f64; 3])> {
+                            let verts = leaves?.get(seed.id.edge_leaf)?.boundary().vertices();
+                            Some((*verts.get(seed.id.edge_lo)?, *verts.get(seed.id.edge_hi)?))
+                        };
+                    let local_span = match (edge_endpoints(a), edge_endpoints(b)) {
+                        (Some((a0, a1)), Some((b0, b1))) => {
+                            super::incidence::local_span(&[a0, a1, b0, b1])
+                        }
+                        _ => 1.0,
+                    };
+                    let tol = super::incidence::ExactBand::from_span(local_span).with_arithmetic(
+                        super::incidence::ArithmeticBound::of_coords(&[v_pt, a.model, b.model]),
+                    );
                     let dist = |p: [f64; 3]| {
                         ((p[0] - v_pt[0]).powi(2)
                             + (p[1] - v_pt[1]).powi(2)
@@ -1299,7 +1319,7 @@ pub(in crate::boolean) fn seed_identities_with(
         // edges into one vertex, crossed near the vertex).
         if !separated {
             let mut diameter = 0.0f64;
-            let mut scale = 0.0f64;
+            let mut max_abs = 0.0f64;
             for &m in &class_members[root_a] {
                 for &o in &class_members[root_b] {
                     let (p, q) = (seeds[m].model, seeds[o].model);
@@ -1307,14 +1327,15 @@ pub(in crate::boolean) fn seed_identities_with(
                         ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
                             .sqrt(),
                     );
-                    scale = scale.max(
+                    max_abs = max_abs.max(
                         p.iter()
                             .chain(q.iter())
                             .fold(0.0f64, |acc, x| acc.max(x.abs())),
                     );
                 }
             }
-            if diameter > super::incidence::SAME_POINT * (1.0 + scale) {
+            let band = same_point(&[[max_abs, 0.0, 0.0]]);
+            if diameter > band {
                 super::witness::event("cover", "seed_union_refused_diameter"); // @witness(cover.seed_union_refused_diameter)
                 if union_trace {
                     eprintln!(
@@ -1914,7 +1935,10 @@ pub(super) fn split_edge_arc_at_corners(
                 + (img.y - model[1]).powi(2)
                 + (img.z - model[2]).powi(2))
             .sqrt();
-            if miss > same_point(&[model]).max(1.0e-4) {
+            let miss_tol = super::incidence::InputUncertainty::from_tau_in(1.0e-4)
+                .capped_by_feature(1.0e-4, 1.0e-4)
+                .max(same_point(&[model]));
+            if miss > miss_tol {
                 return None;
             }
             Some((identity, model, [u, v]))
@@ -2398,11 +2422,32 @@ pub(super) fn chunked_chord_ratio_up_to(
     bound: f64,
 ) -> Result<f64, ()> {
     const CHUNK: usize = 32;
-    let scale = candidate
+    let max_uv = candidate
         .iter()
         .chain(anchored.iter())
-        .fold(0.0_f64, |acc, p| acc.max(p[0].abs()).max(p[1].abs()));
-    let margin = 1.0e-9 * (1.0 + scale);
+        .flat_map(|p| p.iter())
+        .filter(|x| x.is_finite())
+        .fold(0.0_f64, |acc, x| acc.max(x.abs()));
+    let mut uv_lo = [f64::INFINITY; 2];
+    let mut uv_hi = [f64::NEG_INFINITY; 2];
+    for p in candidate.iter().chain(anchored.iter()) {
+        if p[0].is_finite() && p[1].is_finite() {
+            uv_lo[0] = uv_lo[0].min(p[0]);
+            uv_lo[1] = uv_lo[1].min(p[1]);
+            uv_hi[0] = uv_hi[0].max(p[0]);
+            uv_hi[1] = uv_hi[1].max(p[1]);
+        }
+    }
+    let uv_span = if uv_lo[0].is_finite() {
+        (uv_hi[0] - uv_lo[0]).max(uv_hi[1] - uv_lo[1]).max(1.0)
+    } else {
+        1.0
+    };
+    let margin = super::incidence::BroadPhasePad::from_band_and_arith(
+        1.0e-9 * uv_span,
+        super::incidence::ArithmeticBound::of_magnitude(max_uv),
+    )
+    .as_f64();
     let segments = anchored.len() - 1;
     let chunks: Vec<(usize, usize, [f64; 4])> = (0..segments)
         .step_by(CHUNK)
@@ -3351,7 +3396,9 @@ pub(super) fn shared_edge_flip(
 ) -> crate::boolean::nary::LeafSet {
     // The run predicate's chord tolerance (`incidence::SAMPLE_SAG`,
     // never tighter than the band at the ends), not a constant of its own.
-    let on_stretch = super::incidence::SAMPLE_SAG.max(super::incidence::band_between(a, b));
+    let on_stretch = super::incidence::InputUncertainty::from_tau_in(super::incidence::SAMPLE_SAG)
+        .capped_by_feature(super::incidence::SAMPLE_SAG, 1.0e-3)
+        .max(super::incidence::band_between(a, b));
     let mut crossing = crate::boolean::nary::LeafSet::new();
     let mut touching = crate::boolean::nary::LeafSet::new();
     for stretch in stretches {
@@ -3433,8 +3480,19 @@ fn collapsed_sides(leaves: &[LeafSolid], face: (usize, u32), domain: UvDomain) -
     let ([u0, u1], [v0, v1]) = (domain.u, domain.v);
     let (um, vm) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
     let side = |a: Point3, b: Point3, c: Point3| {
-        let scale = 1.0 + a.x.abs().max(a.y.abs()).max(a.z.abs());
-        (a - b).magnitude() <= 1.0e-12 * scale && (a - c).magnitude() <= 1.0e-12 * scale
+        let tol = (1.0e-12
+            * super::incidence::current_model_extent()
+                .unwrap_or(1.0)
+                .max(1.0e-12))
+        .max(
+            super::incidence::ArithmeticBound::of_coords(&[
+                [a.x, a.y, a.z],
+                [b.x, b.y, b.z],
+                [c.x, c.y, c.z],
+            ])
+            .as_f64(),
+        );
+        (a - b).magnitude() <= tol && (a - c).magnitude() <= tol
     };
     [
         side(at(u0, v0), at(u0, v1), at(u0, vm)),
@@ -3524,7 +3582,7 @@ fn chord_midpoint_on_both(
         let on_right = right.subs(hint_right.0, hint_right.1);
         let gap = (on_left - on_right).magnitude();
         let p = [on_left.x, on_left.y, on_left.z];
-        if gap <= super::incidence::same_point(&[p]) * 1.0e-3 {
+        if gap <= super::incidence::exact_at(&[p]) {
             return Some(([hint_left.0, hint_left.1], [hint_right.0, hint_right.1]));
         }
         target = Point3::new(
@@ -3798,6 +3856,7 @@ pub(super) fn trace_face_arcs(
             }
         }
     }
+    let geom_extent = super::incidence::leaves_extent(leaves);
     let planar_face = |face: (usize, u32)| -> bool {
         let Some(leaf) = leaves.get(face.0) else {
             return false;
@@ -3815,13 +3874,11 @@ pub(super) fn trace_face_arcs(
             return false;
         }
         let mut n = [0.0f64; 3];
-        let mut extent = 1.0f64;
         for i in 0..points.len() {
             let (a, b) = (points[i], points[(i + 1) % points.len()]);
             n[0] += (a[1] - b[1]) * (a[2] + b[2]);
             n[1] += (a[2] - b[2]) * (a[0] + b[0]);
             n[2] += (a[0] - b[0]) * (a[1] + b[1]);
-            extent = extent.max(a[0].abs()).max(a[1].abs()).max(a[2].abs());
         }
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         if !(len > 0.0) {
@@ -3829,9 +3886,11 @@ pub(super) fn trace_face_arcs(
         }
         let n = [n[0] / len, n[1] / len, n[2] / len];
         let d = n[0] * points[0][0] + n[1] * points[0][1] + n[2] * points[0][2];
+        let tol = super::incidence::ExactBand::from_span(geom_extent)
+            .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&points));
         points
             .iter()
-            .all(|p| (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d).abs() <= 1.0e-9 * extent)
+            .all(|p| (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d).abs() <= tol)
             && super::support_audit::net_on_plane(leaves, face, n, d)
     };
     let on_own_edge = |host: (usize, u32), partner: (usize, u32)| {
@@ -4646,8 +4705,7 @@ pub(super) fn trace_face_arcs(
                     continue;
                 };
                 let projection = region.project(model, Some(uv));
-                let band = super::incidence::SAME_POINT
-                    * (1.0 + model.iter().fold(0.0f64, |m, x| m.max(x.abs())));
+                let band = same_point(&[model]);
                 if projection.gap > band {
                     super::witness::event("cover", "end_uv_sync_unverified"); // @witness(cover.end_uv_sync_unverified)
                     continue;
@@ -5950,9 +6008,10 @@ pub(super) fn trace_face_arcs(
                 ((at.x - model[0]).powi(2) + (at.y - model[1]).powi(2) + (at.z - model[2]).powi(2))
                     .sqrt();
             // A real split point lies on the edge to rounding (S9a).
-            if !(miss
-                <= 1.0e-6_f64.max(1.0e-9 * (model[0].abs() + model[1].abs() + model[2].abs())))
-            {
+            let split_tol = super::incidence::InputUncertainty::from_tau_in(1.0e-6)
+                .capped_by_feature(1.0e-6, 1.0e-6)
+                .max(super::incidence::ArithmeticBound::of_coords(&[model]).as_f64());
+            if !(miss <= split_tol) {
                 super::witness::event("cover", "border_spike_off_face_skipped"); // @witness(cover.border_spike_off_face_skipped)
                 continue;
             }

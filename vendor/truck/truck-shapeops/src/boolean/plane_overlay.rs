@@ -19,10 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::identity_table::{CROSSING_CLASS_BASE, VERTEX_CLASS_BASE};
 use super::nary::{LeafSolid, RationalNet};
-use super::support_audit::{face_plane, model_extent};
-
-/// The rounding band shared with the identity policy (S9a).
-pub(super) const SAME_POINT: f64 = 1.0e-6;
+use super::support_audit::face_plane;
 
 /// One plane group's frame and contents.
 #[derive(Debug)]
@@ -249,22 +246,30 @@ pub(super) fn build(leaves: &[LeafSolid]) -> Overlay {
 
 /// Groups planar faces by coplanar plane and interaction components.
 fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)>)> {
-    let extent = model_extent(leaves);
+    let geom_extent = super::incidence::leaves_extent(leaves);
+    let arith_extent = super::incidence::ArithmeticBound::of_leaves(leaves).as_f64() / 1.0e-9;
+    let plane_extent = geom_extent.max(arith_extent);
     // Face -> plane, bucketed; a bucket is split by the exact-ish coplanarity
     // test against its representative (one decision type, one tolerance).
     let mut planes: Vec<((usize, u32), [f64; 3], f64)> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for face_index in 0..leaf.boundary().faces().len() {
             let key = (leaf_index, face_index as u32);
-            if let Some((normal, offset)) = face_plane(leaves, key, extent) {
+            if let Some((normal, offset)) = face_plane(leaves, key, plane_extent) {
                 planes.push((key, normal, offset));
             }
         }
     }
     // Quantize normals at 1e-5 (parallel >= 1 - 1e-12 implies |dn| <= 1.42e-6 < 1e-5)
-    // and offsets at max(1e-9 * extent, 1e-3), probing +/-1 neighbor buckets so
+    // and offsets at max(exact_tol, 1e-3), probing +/-1 neighbor buckets so
     // coplanar planes straddling a rounding boundary always land in one group.
-    let offset_step = (1.0e-9 * extent).max(1.0e-3);
+    let max_offset = planes
+        .iter()
+        .map(|(_, _, off)| off.abs())
+        .fold(0.0f64, f64::max);
+    let max_exact_tol = super::incidence::ExactBand::from_span(geom_extent)
+        .with_arithmetic(super::incidence::ArithmeticBound::of_magnitude(max_offset));
+    let offset_step = max_exact_tol.max(1.0e-3);
     let mut group_planes: Vec<([f64; 3], f64, Vec<(usize, u32)>)> = Vec::new();
     let mut bucket_groups: BTreeMap<[i64; 4], Vec<usize>> = BTreeMap::new();
     for (key, normal, offset) in planes {
@@ -288,8 +293,12 @@ fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)
                             let parallel = normal[0] * other_normal[0]
                                 + normal[1] * other_normal[1]
                                 + normal[2] * other_normal[2];
+                            let offset_tol = super::incidence::ExactBand::from_span(geom_extent)
+                                .with_arithmetic(super::incidence::ArithmeticBound::of_magnitude(
+                                    offset.abs().max(other_offset.abs()),
+                                ));
                             if parallel >= 1.0 - 1.0e-12
-                                && (offset - *other_offset).abs() <= 1.0e-9 * extent
+                                && (offset - *other_offset).abs() <= offset_tol
                             {
                                 matched = Some(gi);
                                 break 'search;
@@ -646,17 +655,24 @@ fn build_group(
         .iter()
         .map(|region| region.sides.len())
         .sum::<usize>();
-    // The group's "same point" is the identity band at the group's
-    // largest model coordinate (bounded by |origin| + the frame radius), not
-    // an absolute 1e-6, so the overlay and the table measure alike.
+    // The group's "same point" is the translation-invariant identity band
+    // over the group's span (or model extent), floored by the arithmetic bound
+    // at `origin`, never scaling with world-origin distance.
     let band = {
         let radius = regions
             .iter()
             .flat_map(|region| region.sides.iter())
             .flat_map(|side| [side.a, side.b])
             .fold(0.0f64, |m, p| m.max(p[0].hypot(p[1])));
-        let reach = origin.iter().fold(0.0f64, |m, x| m.max(x.abs())) + radius;
-        super::incidence::same_point(&[[reach, 0.0, 0.0]])
+        let span = super::incidence::current_model_extent()
+            .unwrap_or(radius)
+            .max(radius);
+        super::incidence::IdentityDisplacement::from_span(span).with_arithmetic(
+            super::incidence::ArithmeticBound::of_coords(&[
+                origin,
+                [origin[0] + radius, origin[1], origin[2]],
+            ]),
+        )
     };
     let mut events = Vec::new();
     if refused.is_none() {
@@ -989,6 +1005,12 @@ fn side_samples(
 pub(super) fn edge_curve_agreement(
     leaves: &[LeafSolid],
 ) -> (usize, usize, f64, Vec<(usize, usize, usize, f64)>) {
+    super::incidence::with_leaves_extent(leaves, || edge_curve_agreement_inner(leaves))
+}
+
+fn edge_curve_agreement_inner(
+    leaves: &[LeafSolid],
+) -> (usize, usize, f64, Vec<(usize, usize, usize, f64)>) {
     let mut checked = 0usize;
     let mut differ = 0usize;
     let mut worst = 0.0f64;
@@ -1051,11 +1073,7 @@ pub(super) fn edge_curve_agreement(
                 continue;
             }
             checked += 1;
-            let scale = 1.0
-                + pa.iter()
-                    .chain(pb.iter())
-                    .fold(0.0f64, |m, x| m.max(x.abs()));
-            if gap > SAME_POINT * scale {
+            if gap > super::incidence::same_point(&[*pa, *pb]) {
                 differ += 1;
                 worst = worst.max(gap);
                 if examples.len() < 6 {
@@ -1579,7 +1597,7 @@ fn resolve_names(
             .enumerate()
             .filter_map(|(index, name)| matches!(name, Name::Vertex { .. }).then_some(index))
             .collect();
-        let cell = band.max(1.0e-9);
+        let cell = band.max(1.0e-12);
         let mut grid: BTreeMap<[i64; 2], Vec<usize>> = BTreeMap::new();
         for &index in &vertices {
             let point = points[&names[index]];
@@ -2060,6 +2078,35 @@ mod tests {
         assert!(
             grouped,
             "coplanar faces 2e-11 apart across z=0.0005 must land in one plane group"
+        );
+    }
+
+    #[test]
+    fn t15_plane_overlay_separates_1e6_gap_at_far_translation() {
+        let far = [1234.5678, -2345.6789, 3456.7891];
+        let a = box_leaf(0, far, [far[0] + 10.0, far[1] + 10.0, far[2] + 10.0]);
+        let b_sep = box_leaf(
+            1,
+            [far[0] + 2.0, far[1] + 2.0, far[2] + 10.0 + 1.0e-6],
+            [far[0] + 8.0, far[1] + 8.0, far[2] + 14.0],
+        );
+        let overlay_sep = build(&[a.clone(), b_sep]);
+        assert!(
+            !overlay_sep.groups.iter().any(|g| g.regions.len() >= 2),
+            "1e-6 offset at FAR must NOT merge into one coplanar plane group"
+        );
+        let b_exact = box_leaf(
+            1,
+            [far[0] + 2.0, far[1] + 2.0, far[2] + 10.0],
+            [far[0] + 8.0, far[1] + 8.0, far[2] + 14.0],
+        );
+        let overlay_exact = build(&[a, b_exact]);
+        assert!(
+            overlay_exact
+                .groups
+                .iter()
+                .any(|g| g.regions.len() >= 2 && g.refused.is_none()),
+            "exact coplanar faces at FAR must still group together"
         );
     }
 }
