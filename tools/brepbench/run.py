@@ -261,19 +261,19 @@ def run_case(
             "refusal_class": "RefusalUnsupported",
             "reason": "STEP export is not implemented in truck123d BRepBench runner",
         }
-    if case.is_solid_grow_shrink:
-        return {
-            "status": "refused",
-            "case": case.case_id,
-            "stratum": case.stratum,
-            "refusal_class": "RefusalUnsupported",
-            "reason": "solid_grow_shrink_offset is refused_by_design on non-primitive solids",
-        }
-
     mod, door, bd = door_ctx if door_ctx is not None else _install_door(ext_path)
     params = resolve_params(case, overrides=params_overrides, env=env)
     try:
         obj = case.builder(bd, params)
+        if case.is_solid_grow_shrink:
+            return {
+                "status": "refused",
+                "case": case.case_id,
+                "stratum": case.stratum,
+                "params": params,
+                "refusal_class": "RefusalUnsupported",
+                "reason": "solid_grow_shrink_offset is refused_by_design (shell_rewrite computes hollow shell, not solid grow/shrink)",
+            }
         tree_json = json.dumps(door._kernel_node(obj._node()), sort_keys=True, separators=(",", ":"))
         facts = json.loads(mod.bd_realize_facts(tree_json))
         if not facts.get("ok", False):

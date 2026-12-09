@@ -45,6 +45,17 @@ def _eval_one_case_blackbox(case_id: str, params_json: str | None = None) -> dic
     params = resolve_params(case, overrides=overrides)
     try:
         shape = case.builder(bd, params)
+        if not hasattr(shape, "volume") and hasattr(shape, "__iter__"):
+            items = list(shape)
+            if not items:
+                return {
+                    "status": "refused",
+                    "case_id": case_id,
+                    "stratum": case.stratum,
+                    "error_type": "EmptyShapeList",
+                    "reason": "build123d returned empty ShapeList",
+                }
+            shape = items[0] if len(items) == 1 else bd.Compound(items)
     except Exception as exc:  # noqa: BLE001
         return {
             "status": "refused",
@@ -75,7 +86,8 @@ def _eval_one_case_blackbox(case_id: str, params_json: str | None = None) -> dic
     shells = len(list(shape.shells())) if hasattr(shape, "shells") else len(solids)
     components = len(solids)
     euler = int(vertices - edges + faces)
-    valid = bool(shape.is_valid()) if hasattr(shape, "is_valid") else True
+    raw_valid = getattr(shape, "is_valid", True)
+    valid = bool(raw_valid() if callable(raw_valid) else raw_valid)
     return {
         "status": "ok",
         "case_id": case_id,
@@ -138,6 +150,8 @@ def generate_sealed_dump(
         rec = _run_case_subprocess(case.case_id)
         per_case_records[case.case_id] = rec
         if rec.get("status") != "ok":
+            if case.expected_outcome == "ok":
+                raise RuntimeError(f"Session-3 oracle failed for expected-ok case {case.case_id}: {rec}")
             continue
         stratum_rows_cont.setdefault(case.stratum, []).append(rec["continuous"])
         stratum_case_order.setdefault(case.stratum, []).append(case.case_id)

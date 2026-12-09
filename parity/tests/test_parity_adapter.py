@@ -741,8 +741,8 @@ class _BRepBenchOfflineMock:
     def bd_realize_facts(self, tree_json: str) -> str:
         node = json.loads(tree_json)
         self._rev += 1
-        if "fillet" in node and float(node["fillet"].get("radius", 0.0)) >= 8.0:
-            raise self.RefusalNotBuilt("R6-assemble: fillet consumes face")
+        if "fillet" in node and float(node["fillet"].get("radius", 0.0)) > 8.0:
+            raise self.RefusalNotBuilt("R6-assemble: fillet exceeds half-width")
         if "shell_rewrite" in node and float(node["shell_rewrite"].get("thickness", 0.0)) <= -8.0:
             raise self.RefusalNotBuilt("R6-assemble: shell thickness empties solid")
         if "boolean" in node and node["boolean"]["mode"] == "subtract":
@@ -873,6 +873,10 @@ def test_brepbench_parameterized_probes_and_runner(tmp_path: Path) -> None:
     from tools.brepbench.cases import BREPBENCH_CASES, CASES_BY_ID, resolve_params
     from tools.brepbench.run import run_case
 
+    for c in BREPBENCH_CASES:
+        for pname, spec in c.param_specs.items():
+            assert spec.min_val <= spec.default <= spec.max_val, f"{c.case_id}.{pname}: {spec}"
+
     # Arbitrary BREP_BENCH_PARAMS and BREP_BENCH_SEED must drive parameterized cases dynamically.
     p_grown_a = resolve_params(
         CASES_BY_ID["offset/blind-bored-block-grown"],
@@ -929,7 +933,7 @@ def test_brepbench_parameterized_probes_and_runner(tmp_path: Path) -> None:
 
         # R6 degenerate refusal cases emit typed refusals, never untyped errors.
         for cid in (
-            "degenerate/fillet-consume-face-r6",
+            "degenerate/fillet-over-limit-r6",
             "degenerate/shell-zero-wall-r6",
             "degenerate/empty-self-cut-r6",
         ):

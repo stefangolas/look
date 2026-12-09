@@ -37,7 +37,7 @@
       "stratum": "brepbench_degenerate_exact"
     },
     {
-      "case_id": "degenerate/fillet-consume-face-r6",
+      "case_id": "degenerate/fillet-over-limit-r6",
       "expected_outcome": "refused_r6",
       "file": "brepbench_fillet_vertical_limit_r6.tree.json",
       "stratum": "brepbench_degenerate_r6_refusal"
