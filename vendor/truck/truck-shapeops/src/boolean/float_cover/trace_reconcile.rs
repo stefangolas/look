@@ -2414,32 +2414,11 @@ pub(super) fn chunked_chord_ratio_up_to(
     bound: f64,
 ) -> Result<f64, ()> {
     const CHUNK: usize = 32;
-    let max_uv = candidate
+    let scale = candidate
         .iter()
         .chain(anchored.iter())
-        .flat_map(|p| p.iter())
-        .filter(|x| x.is_finite())
-        .fold(0.0_f64, |acc, x| acc.max(x.abs()));
-    let mut uv_lo = [f64::INFINITY; 2];
-    let mut uv_hi = [f64::NEG_INFINITY; 2];
-    for p in candidate.iter().chain(anchored.iter()) {
-        if p[0].is_finite() && p[1].is_finite() {
-            uv_lo[0] = uv_lo[0].min(p[0]);
-            uv_lo[1] = uv_lo[1].min(p[1]);
-            uv_hi[0] = uv_hi[0].max(p[0]);
-            uv_hi[1] = uv_hi[1].max(p[1]);
-        }
-    }
-    let uv_span = if uv_lo[0].is_finite() {
-        (uv_hi[0] - uv_lo[0]).max(uv_hi[1] - uv_lo[1]).max(1.0)
-    } else {
-        1.0
-    };
-    let margin = super::incidence::BroadPhasePad::from_band_and_arith(
-        1.0e-9 * uv_span,
-        super::incidence::ArithmeticBound::of_magnitude(max_uv),
-    )
-    .as_f64();
+        .fold(0.0_f64, |acc, p| acc.max(p[0].abs()).max(p[1].abs()));
+    let margin = 1.0e-9 * (1.0 + scale);
     let segments = anchored.len() - 1;
     let chunks: Vec<(usize, usize, [f64; 4])> = (0..segments)
         .step_by(CHUNK)
