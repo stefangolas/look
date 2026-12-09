@@ -17,19 +17,11 @@ licence = "MIT"
 third_party = false
 
 [[reference]]
-id = "analytic-closed-form"
-role = "comparator"
-kind = "published_values"
-in_house = false
-identity = { doi = "10.5281/zenodo.14000001-look-exact-area", locator = "truck123d/tests/exact_area.rs#L1-L551; truck123d/tools/known_harness/known/cases.json", transcription_run_id = "look-exact-area-transcription-v1" }
-licence = "CC0-1.0"
-
-[[reference]]
 id = "exact-analytic-sealed-dump"
 role = "comparator"
 kind = "sealed_dump"
 in_house = false
-identity = { dump_sha256 = "3fb366e1e1a013fba837a75e6c89124ba64dfd0d0d73cf4ffdffcb25fec5a7ba", upstream_commit = "ee26aafbc748d8bc525ff8f0466ed2bd060102ef", producer_run_id = "look-sealed-analytic-ref-v1" }
+identity = { dump_sha256 = "621d057bb36e70fdefd5f871bfc2e98e743661105afa28c796f61547da9b520a", upstream_commit = "ee26aafbc748d8bc525ff8f0466ed2bd060102ef", producer_run_id = "look-sealed-analytic-ref-v1" }
 licence = "CC0-1.0"
 
 [[reference]]
@@ -348,16 +340,10 @@ pool_critical = [
   "python_version",
   "platform",
   "arch",
-  "kernel_release",
-  "cuda_version",
-  "cudnn_version",
-  "gpu_name",
-  "driver_version",
-  "jax_version",
-  "jaxlib_version",
-  "torch_version",
-  "numpy_version",
-  "xla_flags",
-  "float64_mode",
+  "build_profile",
+  "surface_tol",
+  "no_single_leaf_fast",
+  "truck123d_so_sha256",
+  "LOOK_NO_SINGLE_LEAF_FAST",
 ]
 frameworks = { ours = ["other"], reference = ["other"] }

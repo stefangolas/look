@@ -296,6 +296,13 @@ def test_manifests_validate_schema_1_0_0() -> None:
         _raw, parsed = load_parsed_declaration(path)
         issues = validate_declaration(parsed)
         assert not issues, f"{fname} failed validation: {issues}"
+        pool_keys = set(parsed["environment"]["pool_critical"])
+        assert "build_profile" in pool_keys
+        assert "LOOK_NO_SINGLE_LEAF_FAST" in pool_keys
+        assert "truck123d_so_sha256" in pool_keys
+        assert not (pool_keys & {"jax_version", "torch_version", "cuda_version"})
+        for ref in parsed.get("reference", ()):
+            assert "14000001" not in str(ref.get("identity", {}).get("doi", ""))
 
 
 def test_discrepancy_register_separates_cleanly_from_waivers(tmp_path: Path) -> None:
@@ -513,8 +520,44 @@ def test_g21_discrepancy_evidence_and_redaction_gate(tmp_path: Path) -> None:
     assert ok_ev is True
 
 
+def test_dirty_tree_refuses_without_pin_copy_forgery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import parity.look_bathos_adapter as adapter
+
+    monkeypatch.setattr(adapter, "_git_head_and_dirty", lambda _root: (PRIOR_BASELINE_COMMIT, True))
+    with pytest.raises(adapter.LookKernelRefusal, match="dirty"):
+        run_manifest_grading(
+            PARITY_DIR / "look_external_ref.parity.bth.toml",
+            parity_dir=PARITY_DIR,
+            parity_store=tmp_path / "dirty_store",
+            catalog_dir=tmp_path / "dirty_cat",
+            module=_MockTruck123d(),
+        )
+
+
+def test_code_key_hashes_native_extension(tmp_path: Path) -> None:
+    from bathos.parity.exit_shim import code_key_for
+    from parity.look_bathos_adapter import write_run_code_key
+
+    store = ParityStore(tmp_path / "ck_store")
+    so_rel = tmp_path / "rel.so"
+    so_qck = tmp_path / "qck.so"
+    so_rel.write_bytes(b"ELF-release-bytes")
+    so_qck.write_bytes(b"ELF-quick-bytes")
+
+    write_run_code_key(store, "run-rel", package="parity", extra_files=[("truck123d_native", so_rel)])
+    write_run_code_key(store, "run-qck", package="parity", extra_files=[("truck123d_native", so_qck)])
+    ck_rel = code_key_for(store.root, "run-rel", "parity")
+    ck_qck = code_key_for(store.root, "run-qck", "parity")
+    assert ck_rel["status"] == "ok" and ck_rel["files"] == 2
+    assert ck_qck["status"] == "ok" and ck_qck["files"] == 2
+    assert ck_rel["code_digest"] != ck_qck["code_digest"]
+
+
 def test_negative_controls_mc1_to_mc4() -> None:
     out = run_negative_controls(parity_dir=PARITY_DIR, module=_MockTruck123d())
     assert out["all_rejected"] is True
     for code in ("MC-1", "MC-2", "MC-3", "MC-4"):
         assert out["controls"][code]["rejected_as_expected"] is True
+    mc3 = out["controls"]["MC-3"]
+    assert "code_key_mismatch" in mc3["g06_flags"]
+    assert any(f in mc3["g07_flags"] for f in ("runtime_not_unanimous", "static_env_not_unanimous"))

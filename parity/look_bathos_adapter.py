@@ -38,7 +38,6 @@ from bathos.parity.grader_registry import waiver_matches_cell
 from bathos.parity.judgement import append_judgement, parse_judgement
 from bathos.parity.metrics import compare_bitwise, compare_within_tolerance
 from bathos.parity.npy_stdlib import RawArray, StringArray
-from bathos.parity.pin_copy import store_pin_copy
 from bathos.parity.report import build_parity_report, verify_parity_report
 from bathos.parity.schema import compute_cell_id
 from bathos.parity.sealed_dump import ingest_sealed_dump
@@ -117,10 +116,6 @@ JDG_IDS: dict[str, str] = {
     "b_auth_ref": "jdg_2d6f8b1a9e4c7305",
     "reg_knob_tol": "jdg_a83e5c1f7b4d9206",
 }
-
-TRANSCRIPTION_RUN_ID = "look-exact-area-transcription-v1"
-TRANSCRIPTION_SOURCE_LOCATOR = "truck123d/tests/exact_area.rs#L1-L551; truck123d/tools/known_harness/known/cases.json"
-TRANSCRIPTION_DOI = "10.5281/zenodo.14000001-look-exact-area"
 
 # Stable 16-hex dispatch IDs per authoring/review role for G16 auditability.
 DISPATCH_METRIC_AUTHOR = "dsp_7c4a9e1b2f8d3056"
@@ -675,24 +670,55 @@ def capture_look_env_fingerprint(
     surface_tol: str = "scale_aware",
     env_overrides: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Capture deterministic Look kernel environment metadata for parity env gating."""
+    """Capture ``env_blob/1``-compatible Look kernel environment metadata for G07 / T3.2a gating."""
     env = dict(os.environ)
     if env_overrides:
         env.update(env_overrides)
     look_vars = {k: env[k] for k in sorted(env) if k.startswith("LOOK_")}
+    look_no_fast = look_vars.get("LOOK_NO_SINGLE_LEAF_FAST", "0")
+    no_single_leaf_fast = look_no_fast == "1"
     so_sha = None
     if ext_path is not None and Path(ext_path).is_file():
         so_sha = _sha256_file(Path(ext_path))
+    py_ver = platform.python_version()
+    plat = platform.system().lower()
+    arch = platform.machine()
+    rust_kernel = {
+        "kernel": "look-truck123d",
+        "profile": build_profile,
+        "build_profile": build_profile,
+        "surface_tol": surface_tol,
+        "no_single_leaf_fast": no_single_leaf_fast,
+        "LOOK_NO_SINGLE_LEAF_FAST": look_no_fast,
+        "binary_sha256": so_sha,
+    }
     return {
+        "schema_version": "env_blob/1",
         "env_completeness": "complete",
         "kernel": "look-truck123d",
+        "python_version": py_ver,
+        "platform": plat,
+        "arch": arch,
+        "machine": arch,
         "build_profile": build_profile,
         "surface_tol": surface_tol,
         "look_env": look_vars,
-        "no_single_leaf_fast": look_vars.get("LOOK_NO_SINGLE_LEAF_FAST", "0") == "1",
+        "no_single_leaf_fast": no_single_leaf_fast,
+        "LOOK_NO_SINGLE_LEAF_FAST": look_no_fast,
         "truck123d_so_sha256": so_sha,
-        "python_version": platform.python_version(),
-        "machine": platform.machine(),
+        "groups": {
+            "python": {
+                "version": py_ver,
+                "implementation": platform.python_implementation(),
+            },
+            "plugins": {
+                "status": "ok",
+                "plugins": {
+                    "look_kernel": dict(rust_kernel),
+                },
+            },
+            "rust_kernel": rust_kernel,
+        },
     }
 
 
@@ -703,7 +729,7 @@ def write_run_code_key(
     package: str = "parity",
     extra_files: Sequence[tuple[str, Path]] = (),
 ) -> str:
-    """Persist G06 ``loaded/<run_id>.json`` file hashes covering ``parity`` and native modules."""
+    """Persist G06 ``loaded/<run_id>.json`` hashes covering ``parity`` and native ``truck123d.so``."""
     adapter_file = Path(__file__).resolve()
     rows: list[dict[str, Any]] = [
         {"module": package, "sha256": _sha256_file(adapter_file), "path": str(adapter_file)}
@@ -711,7 +737,13 @@ def write_run_code_key(
     for mod_name, fpath in extra_files:
         p = Path(fpath).resolve()
         if p.is_file():
-            rows.append({"module": mod_name, "sha256": _sha256_file(p), "path": str(p)})
+            # file_hash_code_keys filters by `mod == package or mod.startswith(package + ".")`.
+            scoped_name = (
+                mod_name
+                if (mod_name == package or mod_name.startswith(f"{package}."))
+                else f"{package}.{mod_name}"
+            )
+            rows.append({"module": scoped_name, "sha256": _sha256_file(p), "path": str(p)})
     code_keys = file_hash_code_keys(rows, [package])
     status = store_loaded_files(
         run_id=run_id,
@@ -722,30 +754,6 @@ def write_run_code_key(
     if status != "stored":
         raise RuntimeError(f"Failed to store loaded_files for run {run_id!r}: {status}")
     return status
-
-
-def store_git_pin_copy_if_dirty(store: ParityStore, run_id: str, *, git_hash: str, git_dirty: bool) -> None:
-    """Store G07 pin-record copy when evidence runs originate from a dirty tree."""
-    if not git_dirty:
-        return
-    fields = {
-        "dirty": True,
-        "snapshot_mode": "full",
-        "wip_commit": git_hash,
-        "wip_ref_ok": True,
-        "run_ref_ok": True,
-        "skipped_paths": [],
-        "ignored_declared_paths": [],
-        "unpinned_reason": "",
-    }
-    status = store_pin_copy(
-        run_id=run_id,
-        fields=fields,
-        cwd=store.root,
-        environ={"BTH_PARITY_STORE": str(store.root)},
-    )
-    if status != "stored":
-        raise RuntimeError(f"Failed to store pin_copy for dirty run {run_id!r}: {status}")
 
 
 @dataclass(frozen=True)
@@ -1434,7 +1442,7 @@ def seed_parity_store(
             waivers=(),
             not_covered=(),
             passed_nodeids=("semantics_refuse_no_single_leaf_fast", "semantics_inert_revision_excluded"),
-            bth_run_id=TRANSCRIPTION_RUN_ID,
+            bth_run_id="",
             host=platform.node() or "look-host",
             timestamp=ts_now_iso,
         )
@@ -1455,29 +1463,6 @@ def seed_parity_store(
         expected_sha256=meta["sealed_dump_b_sha256"],
         store=store,
     )
-
-    exact_area_rs = pdir.parent / "truck123d" / "tests" / "exact_area.rs"
-    src_sha = _sha256_file(exact_area_rs) if exact_area_rs.is_file() else hashlib.sha256(b"exact_area").hexdigest()
-    trun = Run(
-        id=TRANSCRIPTION_RUN_ID,
-        project_slug="look",
-        command="transcribe_exact_area",
-        argv=["look_bathos_adapter.py"],
-        git_hash=PRIOR_BASELINE_COMMIT,
-        git_branch="wave2/t0-3-bathos-parity",
-        git_dirty=False,
-        timestamp=ts_now,
-        status="completed",
-        epistemic_class="exploratory",
-        stage_name="exploration",
-        git_provenance_source="git",
-        metadata=json.dumps({"source_page_sha256": src_sha, "locator": TRANSCRIPTION_SOURCE_LOCATOR}),
-    )
-    from bathos.catalog import read_runs
-
-    existing_run_ids = {r.id for r in read_runs(cat_dir)}
-    if TRANSCRIPTION_RUN_ID not in existing_run_ids:
-        write_run(trun, cat_dir)
 
     discrep_file = pdir / "look_external_ref.discrepancies.bth.toml"
     if discrep_file.is_file():
@@ -1552,9 +1537,13 @@ def _record_confirmatory_run(
     env_blob_sha256: str,
     ext_path: Path | str | None,
 ) -> None:
-    extra = [("truck123d", Path(ext_path))] if ext_path is not None and Path(ext_path).is_file() else ()
+    if git_dirty:
+        raise LookKernelRefusal(
+            "Confirmatory parity grading refuses dirty git working tree; commit or clean changes first",
+            stage="provenance",
+        )
+    extra = [("truck123d_native", Path(ext_path))] if ext_path is not None and Path(ext_path).is_file() else ()
     write_run_code_key(store, run_id, package="parity", extra_files=extra)
-    store_git_pin_copy_if_dirty(store, run_id, git_hash=git_hash, git_dirty=git_dirty)
     run = Run(
         id=run_id,
         project_slug="look",
@@ -1562,7 +1551,7 @@ def _record_confirmatory_run(
         argv=["look_bathos_adapter.py"],
         git_hash=git_hash,
         git_branch="wave2/t0-3-bathos-parity",
-        git_dirty=git_dirty,
+        git_dirty=False,
         timestamp=datetime.now(UTC),
         status="completed",
         epistemic_class="confirmatory",
@@ -1618,8 +1607,13 @@ def _session_realize(
     return holder["rec"]
 
 
-def _session_records(sess: CompareCallSession, *, package: str = "parity") -> list[dict[str, Any]]:
-    """Return compared_call records, attaching deferred file_hash code_key outside ``bth run``."""
+def _session_records(
+    sess: CompareCallSession,
+    *,
+    package: str = "parity",
+    env_fp: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Return compared_call records with deferred code_key and captured Look runtime witness."""
     out: list[dict[str, Any]] = []
     for raw in sess.records:
         rec = dict(raw)
@@ -1630,6 +1624,24 @@ def _session_records(sess: CompareCallSession, *, package: str = "parity") -> li
                 "provider": "file_hash",
                 "source": "loaded_files",
                 "package": package,
+            }
+        if env_fp is not None:
+            rt = dict(rec.get("runtime") or {})
+            rt["other"] = {
+                "status": "captured",
+                "fields": {
+                    "build_profile": {"status": "ok", "value": env_fp.get("build_profile")},
+                    "surface_tol": {"status": "ok", "value": env_fp.get("surface_tol")},
+                    "LOOK_NO_SINGLE_LEAF_FAST": {"status": "ok", "value": env_fp.get("LOOK_NO_SINGLE_LEAF_FAST")},
+                    "truck123d_so_sha256": {"status": "ok", "value": env_fp.get("truck123d_so_sha256")},
+                },
+            }
+            rec["runtime"] = rt
+            rec["runtime_witness"] = {
+                "kernel": "look-truck123d",
+                "build_profile": env_fp.get("build_profile"),
+                "LOOK_NO_SINGLE_LEAF_FAST": env_fp.get("LOOK_NO_SINGLE_LEAF_FAST"),
+                "truck123d_so_sha256": env_fp.get("truck123d_so_sha256"),
             }
         out.append(rec)
     return out
@@ -1647,9 +1659,8 @@ def _evidence_for_manifest_a_cell(
     mod: Any,
     ext_path: Path | str | None,
     ref_env_sha: str,
+    env_fp: Mapping[str, Any] | None = None,
 ) -> None:
-    if any(w.get("reason_code") == "refused_by_design" for w in (cell.get("waiver"),) if w):
-        return
     axis = cell.get("axis_value", {})
     stratum = str(axis.get("stratum", ""))
     if stratum in UNIMPLEMENTED_WAIVED_STRATA:
@@ -1663,12 +1674,10 @@ def _evidence_for_manifest_a_cell(
 
     if use_id == "use-facts-continuous":
         ours_arr = RawArray.from_sequence([list(facts.continuous_f64)], dtype="<f8")
-        ref_arr = RawArray.from_sequence([list(case.continuous_f64)], dtype="<f8")
         arr_key = "facts_continuous"
     else:
         assert case.topology_i64 is not None
         ours_arr = RawArray.from_sequence([list(facts.topology_i64)], dtype="<i8")
-        ref_arr = RawArray.from_sequence([list(case.topology_i64)], dtype="<i8")
         arr_key = "facts_topology"
 
     digests, csha = _cell_digest_and_store(store, [{"stratum": stratum, "tree": case.tree}])
@@ -1686,7 +1695,7 @@ def _evidence_for_manifest_a_cell(
             "version": "1.0.0",
             "entrypoint": "parity.look_bathos_adapter:evaluate_case_facts",
         },
-        compared_calls=_session_records(sess),
+        compared_calls=_session_records(sess, env_fp=env_fp),
         ref_env_blob_sha256=ref_env_sha,
         corpus_sha256=csha,
         input_shapes=dict(case.input_shapes),
@@ -1712,6 +1721,7 @@ def _evidence_for_manifest_b_cell(
     ext_path: Path | str | None,
     ref_env_sha: str,
     git_hash: str,
+    env_fp: Mapping[str, Any] | None = None,
 ) -> None:
     axis = cell.get("axis_value", {})
     stratum = str(axis.get("stratum", ""))
@@ -1748,7 +1758,10 @@ def _evidence_for_manifest_b_cell(
                 "version": "1.0.0",
                 "entrypoint": "parity.look_bathos_adapter:evaluate_case_facts",
             },
-            compared_calls=[*_session_records(sess_ours), *_session_records(sess_ref)],
+            compared_calls=[
+                *_session_records(sess_ours, env_fp=env_fp),
+                *_session_records(sess_ref, env_fp=env_fp),
+            ],
             witnesses={"reference_checkout": {"commit": PRIOR_BASELINE_COMMIT, "dirty": False}},
             ref_env_blob_sha256=ref_env_sha,
             corpus_sha256=csha,
@@ -1865,7 +1878,10 @@ def _evidence_for_manifest_b_cell(
             "version": "1.0.0",
             "entrypoint": "parity.look_bathos_adapter:evaluate_case_facts",
         },
-        compared_calls=[*_session_records(sess_ours), *_session_records(sess_ref)],
+        compared_calls=[
+            *_session_records(sess_ours, env_fp=env_fp),
+            *_session_records(sess_ref, env_fp=env_fp),
+        ],
         witnesses={"reference_checkout": {"commit": git_hash, "dirty": False}},
         ref_env_blob_sha256=ref_env_sha,
         corpus_sha256=csha,
@@ -1947,6 +1963,7 @@ def run_manifest_grading(
                 mod=mod,
                 ext_path=ext_path,
                 ref_env_sha=env_blob_sha,
+                env_fp=env_fp,
             )
         else:
             _evidence_for_manifest_b_cell(
@@ -1962,6 +1979,7 @@ def run_manifest_grading(
                 ext_path=ext_path,
                 ref_env_sha=env_blob_sha,
                 git_hash=ref_kernel_commit,
+                env_fp=env_fp,
             )
 
     out_dir = store.root / "graded" / record_id
@@ -2115,70 +2133,82 @@ def _run_mc2(mod: Any, ext_path: Path | str | None) -> dict[str, Any]:
     }
 
 
-def _run_mc3(parity_dir: Path, base_tmp: Path) -> dict[str, Any]:
-    """MC-3: Mixing quick-profile / LOOK_NO_SINGLE_LEAF_FAST=1 env/runtime flags triggers G07 gate failure."""
-    from bathos.parity.grader_env import _g07
+def _run_mc3(mod: Any, parity_dir: Path, base_tmp: Path) -> dict[str, Any]:
+    """MC-3: Pooling two env_completeness='complete' runs (release vs quick + LOOK_NO_SINGLE_LEAF_FAST=1) fails G06/G07."""
+    from bathos.parity.grader_env import check_cell
 
     store_dir = base_tmp / "mc3_store"
     store = ParityStore(store_dir)
+    so_release = base_tmp / "release_truck123d.so"
+    so_quick = base_tmp / "quick_truck123d.so"
+    so_release.write_bytes(b"ELF-release-profile-truck123d-v1\n")
+    so_quick.write_bytes(b"ELF-quick-profile-truck123d-v1\n")
+
+    env_release = capture_look_env_fingerprint(
+        ext_path=so_release,
+        build_profile="release",
+        env_overrides={"LOOK_NO_SINGLE_LEAF_FAST": "0"},
+    )
     env_quick = capture_look_env_fingerprint(
+        ext_path=so_quick,
         build_profile="quick",
         env_overrides={"LOOK_NO_SINGLE_LEAF_FAST": "1"},
     )
-    env_release = capture_look_env_fingerprint(build_profile="release", env_overrides={})
-    # Demonstrate static runtime mismatch across runs / bad declared framework triggers G07 non-unanimity.
-    sha_quick = store.put_bytes(json.dumps(env_quick, sort_keys=True).encode("utf-8"))
     sha_release = store.put_bytes(json.dumps(env_release, sort_keys=True).encode("utf-8"))
+    sha_quick = store.put_bytes(json.dumps(env_quick, sort_keys=True).encode("utf-8"))
 
-    # Use G07 directly on a mismatched frameworks/runtime snapshot (declared numpy/other vs uncaptured runtime).
     decl = load_parsed_declaration(parity_dir / "look_external_ref.parity.bth.toml")[1]
-    bad_decl = dict(decl)
-    bad_decl["environment"] = {"pool_critical": list(decl["environment"]["pool_critical"]), "frameworks": {"ours": ["unknown_fw"], "reference": ["other"]}}
-    mismatched_manifest = {
-        "witnesses": {"ref_env_blob_sha256": sha_release},
-        "compared_calls": [
-            {
-                "side": "ours",
-                "frameworks": ["other"],
-                "runtime": {"env_completeness": "partial"},
-                "code_key": {"status": "deferred", "provider": "file_hash", "source": "loaded_files", "package": "parity"},
-            }
-        ],
-    }
-    bad_run = Run(
-        id="mc3-mixed-env-run",
-        project_slug="look",
-        command="look_bathos_adapter",
-        argv=["look_bathos_adapter.py"],
-        git_hash=PRIOR_BASELINE_COMMIT,
-        git_branch="wave2/t0-3-bathos-parity",
-        git_dirty=False,
-        timestamp=datetime.now(UTC),
-        status="completed",
-        epistemic_class="confirmatory",
-        stage_name="validation",
-        git_provenance_source="git",
-        env_completeness="partial",
-        env_blob_sha256=sha_quick,
-    )
-    g07_flags, _g07_details = _g07(
-        runs=[("mc3-mixed-env-run", mismatched_manifest["compared_calls"])],
-        runs_by_id={"mc3-mixed-env-run": bad_run},
+    box_tree = build_manifest_a_cases()["exact_area_box"].tree
+
+    def _mk_pooled_run(run_id: str, env_fp: Mapping[str, Any], env_sha: str, so_path: Path) -> tuple[Run, dict[str, Any]]:
+        write_run_code_key(store, run_id, package="parity", extra_files=[("truck123d_native", so_path)])
+        sess = CompareCallSession("ours", frameworks=("other",))
+        _session_realize(sess, evaluate_case_facts, box_tree, module=mod)
+        run = Run(
+            id=run_id,
+            project_slug="look",
+            command="look_bathos_adapter",
+            argv=["look_bathos_adapter.py"],
+            git_hash=PRIOR_BASELINE_COMMIT,
+            git_branch="wave2/t0-3-bathos-parity",
+            git_dirty=False,
+            timestamp=datetime.now(UTC),
+            status="completed",
+            epistemic_class="confirmatory",
+            stage_name="validation",
+            git_provenance_source="git",
+            env_completeness="complete",
+            env_blob_sha256=env_sha,
+        )
+        manifest = {
+            "run_id": run_id,
+            "compared_calls": _session_records(sess, env_fp=env_fp),
+        }
+        return run, manifest
+
+    run_rel, man_rel = _mk_pooled_run("mc3-run-release", env_release, sha_release, so_release)
+    run_qck, man_qck = _mk_pooled_run("mc3-run-quick-nofast", env_quick, sha_quick, so_quick)
+
+    findings = check_cell(
+        usable_manifests=[man_rel, man_qck],
+        runs_by_id={run_rel.id: run_rel, run_qck.id: run_qck},
         store_root=store.root,
-        declared={"ours": ["unknown_fw"], "reference": ["other"]},
-        reference_runs_code=False,
-        cache={},
-        declaration=bad_decl,
+        declaration=decl,
         ref_kind="sealed_dump",
-        usable_manifests=[mismatched_manifest],
+        pairing="fixture",
+        plan_cell=decl["cell_plan"][0],
+        declared_kind="within_tolerance",
     )
-    mismatch_detected = bool(g07_flags) and sha_quick != sha_release
+    has_g07_mismatch = "runtime_not_unanimous" in findings.g07_flags or "static_env_not_unanimous" in findings.g07_flags
+    has_g06_mismatch = "code_key_mismatch" in findings.g06_flags
     return {
         "control": "MC-3",
-        "description": "Mixed quick/LOOK_NO_SINGLE_LEAF_FAST=1 and partial env fail G07 env/runtime gate",
-        "g07_flags": list(g07_flags),
+        "description": "Pooling complete release vs quick/LOOK_NO_SINGLE_LEAF_FAST=1 runs fails G07 runtime/env unanimity and G06 code_key_mismatch",
+        "g06_flags": list(findings.g06_flags),
+        "g07_flags": list(findings.g07_flags),
+        "reasons": list(findings.reasons),
         "env_blobs_distinct": sha_quick != sha_release,
-        "rejected_as_expected": mismatch_detected,
+        "rejected_as_expected": has_g07_mismatch and has_g06_mismatch and (sha_quick != sha_release),
     }
 
 
@@ -2233,7 +2263,7 @@ def run_negative_controls(
         results = {
             "MC-1": _run_mc1(mod, ext_path, tmp_dir),
             "MC-2": _run_mc2(mod, ext_path),
-            "MC-3": _run_mc3(pdir, tmp_dir),
+            "MC-3": _run_mc3(mod, pdir, tmp_dir),
             "MC-4": _run_mc4(mod, ext_path),
         }
     finally:
