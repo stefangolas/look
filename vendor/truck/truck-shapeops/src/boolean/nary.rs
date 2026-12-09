@@ -41,8 +41,8 @@
 
 use std::fmt;
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
-use truck_epistemics::P2Grade;
+use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, Proposition, RefusalKind};
+use truck_epistemics::{P2Grade, P2GradeRequirement, Policy};
 
 use super::boolfn::BoolFn;
 use super::contact::nary_contact as contact_nary_contact;
@@ -4596,6 +4596,86 @@ impl ConstructionGrade {
     pub fn join_grade(&mut self, other: &Self) {
         self.join(&other.worst, other.max_eta);
     }
+
+    /// True only when every recorded decision was `Certified` with zero perturbation.
+    pub const fn is_certified(&self) -> bool {
+        matches!(self.worst, P2Grade::Certified) && self.max_eta == 0.0
+    }
+
+    /// True when the worst recorded grade is `Snapped`.
+    pub const fn is_snapped(&self) -> bool {
+        matches!(self.worst, P2Grade::Snapped { .. })
+    }
+
+    /// True when any decision fell back to `FloatDecided`.
+    pub const fn is_float_decided(&self) -> bool {
+        matches!(self.worst, P2Grade::FloatDecided)
+    }
+
+    /// Stable machine label for the worst recorded grade.
+    pub const fn label(&self) -> &'static str {
+        match self.worst {
+            P2Grade::Certified => "certified",
+            P2Grade::Snapped { .. } => "snapped",
+            P2Grade::FloatDecided => "float_decided",
+        }
+    }
+
+    /// Whether this grade satisfies the policy's [`P2GradeRequirement`].
+    pub const fn satisfies(&self, required: P2GradeRequirement) -> bool {
+        match required {
+            P2GradeRequirement::CertifiedMinimum => self.is_certified(),
+            P2GradeRequirement::SnappedAllowed => true,
+        }
+    }
+}
+
+/// Typed stage output pairing a constructed value with its cumulative
+/// [`ConstructionGrade`] and recorded witness residuals (A7 / §5.4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageOutput<T> {
+    /// The constructed stage value.
+    pub value: T,
+    /// Cumulative epistemic grade of `value`.
+    pub grade: ConstructionGrade,
+    /// Explicit witness residuals recorded during construction.
+    pub residuals: Vec<String>,
+}
+
+impl<T> StageOutput<T> {
+    /// Wraps `value` with [`ConstructionGrade::CERTIFIED`] and no residuals.
+    pub const fn certified(value: T) -> Self {
+        Self {
+            value,
+            grade: ConstructionGrade::CERTIFIED,
+            residuals: Vec::new(),
+        }
+    }
+
+    /// Wraps `value` with an explicit [`ConstructionGrade`] and residual list.
+    pub fn new(value: T, grade: ConstructionGrade, residuals: Vec<String>) -> Self {
+        Self {
+            value,
+            grade,
+            residuals,
+        }
+    }
+
+    /// Monotonically joins another [`ConstructionGrade`] into this output.
+    pub fn join_grade(&mut self, grade: &ConstructionGrade) {
+        self.grade.join_grade(grade);
+    }
+
+    /// Appends a witness residual record.
+    pub fn push_residual(&mut self, residual: impl Into<String>) {
+        self.residuals.push(residual.into());
+    }
+
+    /// True only when the grade is `Certified` with zero perturbation and no
+    /// residuals were recorded.
+    pub fn is_certified(&self) -> bool {
+        self.grade.is_certified() && self.residuals.is_empty()
+    }
 }
 
 /// the identity digest. Fields are private; the constructors are producer-only.
@@ -4614,6 +4694,8 @@ pub struct Realized {
     result_table: Option<ResultTableSlot>,
     /// Cumulative worst epistemic grade and construction perturbation (A7).
     grade: ConstructionGrade,
+    /// Explicit witness residuals carried from stage rewrites / fallbacks.
+    residuals: Vec<String>,
 }
 
 impl PartialEq for Realized {
@@ -4654,6 +4736,7 @@ impl Realized {
             survey: None,
             result_table: None,
             grade: ConstructionGrade::CERTIFIED,
+            residuals: Vec::new(),
         }
     }
 
@@ -4679,6 +4762,7 @@ impl Realized {
             survey: None,
             result_table: Some(ResultTableSlot::Ready(std::sync::Arc::new(table))),
             grade: ConstructionGrade::CERTIFIED,
+            residuals: Vec::new(),
         }
     }
 
@@ -4694,6 +4778,7 @@ impl Realized {
             survey: None,
             result_table: None,
             grade: ConstructionGrade::CERTIFIED,
+            residuals: Vec::new(),
         }
     }
 
@@ -4704,9 +4789,44 @@ impl Realized {
         self
     }
 
+    /// Appends stage witness residuals onto this realized solid.
+    #[doc(hidden)]
+    pub fn with_residuals(mut self, residuals: Vec<String>) -> Self {
+        self.residuals.extend(residuals);
+        self
+    }
+
     /// Cumulative worst epistemic grade and perturbation of this realized solid.
     pub fn construction_grade(&self) -> &ConstructionGrade {
         &self.grade
+    }
+
+    /// Explicit witness residuals recorded on this realized solid.
+    pub fn residuals(&self) -> &[String] {
+        &self.residuals
+    }
+
+    /// Structural equality (`PartialEq`) **plus** exact [`ConstructionGrade`]
+    /// and residual equality, so callers never mistake a downgraded
+    /// `FloatDecided`/`Snapped` realization for `Certified`.
+    pub fn same_geometry_and_grade(&self, other: &Self) -> bool {
+        self == other && self.grade == other.grade && self.residuals == other.residuals
+    }
+
+    /// True only when the cumulative construction grade is `Certified` with zero
+    /// recorded perturbation and no downgraded residuals.
+    pub fn is_certified(&self) -> bool {
+        self.grade.is_certified() && self.residuals.is_empty()
+    }
+
+    /// Stable machine label for the cumulative worst grade.
+    pub const fn construction_grade_label(&self) -> &'static str {
+        self.grade.label()
+    }
+
+    /// Whether this realized solid's grade satisfies the given [`Policy`].
+    pub const fn satisfies_grade_policy(&self, policy: &Policy) -> bool {
+        self.grade.satisfies(policy.required_p2_grade)
     }
 
     /// Attach the R3-R6 survey computed by the composed production entry.
@@ -4916,7 +5036,21 @@ pub fn realize_nary_from_contacts(
     let selected = nary_select(f, &fragments, &signatures);
     super::nassemble::dump_fragments(&fragments, &selected);
     super::nassemble::dump_signatures(&signatures);
-    let realized = nary_assemble(&fragments, &selected)?
+    let upstream_inconclusive = !signatures.construction_grade().is_certified()
+        || fragments
+            .iter()
+            .any(|frag| !matches!(frag.grade(), P2Grade::Certified));
+    let realized = nary_assemble(&fragments, &selected)
+        .map_err(|cause| {
+            if upstream_inconclusive
+                && cause.kind() == RefusalKind::AssemblyNonManifold
+                && cause.explicit_subject().is_none()
+            {
+                cause.with_subject(Proposition::SolidAdmissible)
+            } else {
+                cause
+            }
+        })?
         .with_construction_grade(signatures.construction_grade());
     // Read-only diagnostics with no production reader: built on request.
     if !crate::boolean::diag::on("LOOK_SURVEY") {
@@ -6032,5 +6166,42 @@ mod carrier_tests {
         let nested_boundary = nested.assembled().expect("nested assembled boundary");
         assert_eq!(direct_boundary.faces().len(), nested_boundary.faces().len());
         assert_eq!(direct_boundary.faces(), nested_boundary.faces());
+    }
+
+    #[test]
+    fn realized_eq_keeps_structural_compat_while_same_geometry_and_grade_distinguishes_grades() {
+        use super::{ConstructionGrade, P2Grade, P2GradeRequirement, Realized, StageOutput};
+
+        let certified = Realized::from_witness(0x1234);
+        let mut snapped_grade = ConstructionGrade::CERTIFIED;
+        snapped_grade.join(&P2Grade::Snapped { eta: 1.0e-4 }, 1.0e-4);
+        let snapped = Realized::from_witness(0x1234).with_construction_grade(&snapped_grade);
+        let mut float_grade = ConstructionGrade::CERTIFIED;
+        float_grade.join(&P2Grade::FloatDecided, 0.0);
+        let float_decided = Realized::from_witness(0x1234)
+            .with_construction_grade(&float_grade)
+            .with_residuals(vec!["shell.curved_wall_planar_fallback:face=0".to_string()]);
+
+        // Structural equality compatibility (ff28ace6): witness/boundary equal.
+        assert_eq!(certified, snapped);
+        assert_eq!(certified, float_decided);
+
+        // Honest grade-aware comparison never confuses downgraded results for Certified.
+        assert!(certified.is_certified());
+        assert!(!snapped.is_certified());
+        assert!(!float_decided.is_certified());
+        assert!(!certified.same_geometry_and_grade(&snapped));
+        assert!(!certified.same_geometry_and_grade(&float_decided));
+        assert!(!snapped.same_geometry_and_grade(&float_decided));
+        assert!(snapped_grade.satisfies(P2GradeRequirement::SnappedAllowed));
+        assert!(!snapped_grade.satisfies(P2GradeRequirement::CertifiedMinimum));
+
+        let mut stage_out = StageOutput::certified(7u32);
+        assert!(stage_out.is_certified());
+        stage_out.join_grade(&float_grade);
+        stage_out.push_residual("shell.uncertified_star:vertex=0");
+        assert!(!stage_out.is_certified());
+        assert_eq!(stage_out.grade.label(), "float_decided");
+        assert_eq!(stage_out.residuals.len(), 1);
     }
 }

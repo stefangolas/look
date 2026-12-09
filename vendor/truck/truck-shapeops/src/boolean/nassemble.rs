@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, Proposition, RefusalKind};
 use truck_epistemics::P2Grade;
 use truck_topology::{Edge, Face, Shell, Vertex, Wire};
 
@@ -924,21 +924,95 @@ fn nary_assemble_inner(
                 Vec::with_capacity(faces.len());
             let mut repaired_provenance = Vec::with_capacity(provenance.len());
             let mut repaired_flips = Vec::with_capacity(face_flips.len());
+            let mut collapsed_sliver_drops = 0u64;
             for (((outer, holes), source), &flip) in
                 faces.iter().zip(provenance.iter()).zip(face_flips.iter())
             {
+                let pre_outer = shifted_newell_area_norm(&vertices, outer);
                 let cleaned_outer = clean_remapped(outer);
                 if cleaned_outer.len() < 3 {
+                    collapsed_sliver_drops += 1;
                     continue;
+                }
+                let Some((post_area, post_perim)) =
+                    shifted_newell_area_norm(&vertices, &cleaned_outer)
+                else {
+                    return Err(assembly_error(format!(
+                        "R6 subtolerance repair produced invalid vertex index on face ({}, {})",
+                        source.source_leaf(),
+                        source.source_face(),
+                    ))
+                    .with_subject(Proposition::BoundaryManifold));
+                };
+                let pre_collapsed = pre_outer.is_some_and(|(pre_area, pre_perim)| {
+                    pre_perim > 0.0
+                        && pre_area > 1.0e-12 * pre_perim * pre_perim
+                        && post_area <= 1.0e-15 * post_perim * post_perim
+                });
+                if !post_area.is_finite()
+                    || !post_perim.is_finite()
+                    || post_perim == 0.0
+                    || post_area == 0.0
+                    || pre_collapsed
+                {
+                    super::dlog::record("R6", "post_repair_face_collapsed")
+                        .outcome("refused")
+                        .text(|| {
+                            format!(
+                                "repaired face ({}, {}) collapsed to area={post_area:.3e} perim={post_perim:.3e}",
+                                source.source_leaf(),
+                                source.source_face()
+                            )
+                        })
+                        .emit();
+                    return Err(assembly_error(format!(
+                        "R6 subtolerance repair collapsed face ({}, {}) to zero area",
+                        source.source_leaf(),
+                        source.source_face(),
+                    ))
+                    .with_subject(Proposition::BoundaryManifold));
                 }
                 let cleaned_holes: Vec<Vec<usize>> = holes
                     .iter()
                     .map(|h| clean_remapped(h))
                     .filter(|h| h.len() >= 3)
                     .collect();
+                if !cleaned_holes.is_empty() {
+                    let pre_hole_area: f64 = holes
+                        .iter()
+                        .filter_map(|h| shifted_newell_area_norm(&vertices, h).map(|(a, _)| a))
+                        .sum();
+                    let post_hole_area: f64 = cleaned_holes
+                        .iter()
+                        .filter_map(|h| shifted_newell_area_norm(&vertices, h).map(|(a, _)| a))
+                        .sum();
+                    if pre_outer.is_some_and(|(pre_area, _)| pre_area > pre_hole_area)
+                        && post_area <= post_hole_area
+                    {
+                        return Err(assembly_error(format!(
+                            "R6 subtolerance repair collapsed net face area ({}, {}) to non-positive",
+                            source.source_leaf(),
+                            source.source_face(),
+                        ))
+                        .with_subject(Proposition::BoundaryManifold));
+                    }
+                }
                 repaired_faces.push((cleaned_outer, cleaned_holes));
                 repaired_provenance.push(*source);
                 repaired_flips.push(flip);
+            }
+            if collapsed_sliver_drops > 0 {
+                super::witness::event_by(
+                    "r6",
+                    "post_repair_collapsed_sliver_dropped",
+                    collapsed_sliver_drops,
+                );
+            }
+            if repaired_faces.is_empty() {
+                return Err(
+                    assembly_error("R6 subtolerance repair collapsed all boundary faces")
+                        .with_subject(Proposition::BoundaryManifold),
+                );
             }
             provenance = repaired_provenance;
             face_flips = repaired_flips;
@@ -1574,6 +1648,31 @@ fn same_point(left: [f64; 3], right: [f64; 3]) -> bool {
     left.iter()
         .zip(right.iter())
         .all(|(a, b)| a.to_bits() == b.to_bits())
+}
+
+/// Translation-invariant polygon area and perimeter using Newell cross products
+/// shifted by the loop's first vertex.
+fn shifted_newell_area_norm(vertices: &[[f64; 3]], loop_: &[usize]) -> Option<(f64, f64)> {
+    let &first = loop_.first()?;
+    let p0 = *vertices.get(first)?;
+    let mut n = [0.0_f64; 3];
+    let mut perim = 0.0_f64;
+    let count = loop_.len();
+    for step in 0..count {
+        let a = *vertices.get(loop_[step])?;
+        let b = *vertices.get(loop_[(step + 1) % count])?;
+        let qa = [a[0] - p0[0], a[1] - p0[1], a[2] - p0[2]];
+        let qb = [b[0] - p0[0], b[1] - p0[1], b[2] - p0[2]];
+        n[0] += qa[1] * qb[2] - qa[2] * qb[1];
+        n[1] += qa[2] * qb[0] - qa[0] * qb[2];
+        n[2] += qa[0] * qb[1] - qa[1] * qb[0];
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let dz = b[2] - a[2];
+        perim += (dx * dx + dy * dy + dz * dz).sqrt();
+    }
+    let area = 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    Some((area, perim))
 }
 
 /// The typed assembly refusal (R6, §6.3 kind 6).
@@ -3191,6 +3290,86 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+/// Integration-test probe exercising `nary_assemble` subtolerance vertex-merge
+/// repair (`P2Grade::Snapped { eta }`) and post-repair zero-area face collapse
+/// (`Proposition::BoundaryManifold`).
+#[doc(hidden)]
+pub fn probe_repair_grade_and_collapse_honesty(
+) -> (Result<Realized, Cause>, Result<Realized, Cause>) {
+    use super::boolfn::Signature;
+    use super::nary::{CellSegmentSource, FaceRef, FragmentGeometry, LeafSet};
+    use super::select::{Fragment, Fragments};
+    use super::FragmentDecision;
+
+    let make_frag = |leaf: usize, face: u32, coords: &[[f64; 3]], lp: &[usize], ids: &[u64]| {
+        let sources = vec![CellSegmentSource::FaceBoundary; lp.len()];
+        let crossings = vec![LeafSet::new(); lp.len()];
+        let geom = FragmentGeometry::from_parts_with_crossings(
+            FaceRef::new(leaf, face),
+            0,
+            coords.to_vec(),
+            vec![lp.to_vec()],
+            ids.to_vec(),
+            sources,
+            crossings,
+        )
+        .expect("valid fragment geometry");
+        Fragment::certified(Signature::from_bits(&[true]), geom)
+    };
+    let s0 = SHARED_ID_BASE + 10;
+    let s1 = SHARED_ID_BASE + 11;
+    let s2 = SHARED_ID_BASE + 12;
+    let s3 = SHARED_ID_BASE + 13;
+
+    // 1. Valid repair: face 0 uses local vertex at [1.0 + 1e-3, 0, 0] within
+    //    tau_in of shared s1=[1,0,0]; repair merges it and records Snapped(1e-3).
+    let ok_coords_shared = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    let ok_coords_off = [
+        [0.0, 0.0, 0.0],
+        [1.001, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    let ok_frags = Fragments::new(vec![
+        make_frag(0, 0, &ok_coords_off, &[0, 2, 1], &[s0, 99, s2, s3]),
+        make_frag(0, 1, &ok_coords_shared, &[0, 1, 3], &[s0, s1, s2, s3]),
+        make_frag(0, 2, &ok_coords_shared, &[1, 2, 3], &[s0, s1, s2, s3]),
+        make_frag(0, 3, &ok_coords_shared, &[2, 0, 3], &[s0, s1, s2, s3]),
+    ]);
+    let kept4 = Selected::new(vec![FragmentDecision::Keep { flip: false }; 4]);
+    let ok_res = nary_assemble(&ok_frags, &kept4);
+
+    // 2. Zero-area collapse: face 0 is triangle [a=(0,0,0), d=(1, 1e-3, 0), c=(2,0,0)]
+    //    using local vertex d (id=99); partner edge uses shared b=(1,0,0) (id=s1).
+    //    Repair merges d -> b, collapsing face 0 to collinear [a, b, c] (zero area).
+    let col_coords_face0 = [
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0e-3, 0.0],
+        [2.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    let col_coords_shared = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    let col_frags = Fragments::new(vec![
+        make_frag(0, 0, &col_coords_face0, &[0, 1, 2], &[s0, 99, s2, s3]),
+        make_frag(0, 1, &col_coords_shared, &[2, 1, 0], &[s0, s1, s2, s3]),
+        make_frag(0, 2, &col_coords_shared, &[0, 1, 3], &[s0, s1, s2, s3]),
+        make_frag(0, 3, &col_coords_shared, &[1, 2, 3], &[s0, s1, s2, s3]),
+    ]);
+    let collapse_res = nary_assemble(&col_frags, &kept4);
+
+    (ok_res, collapse_res)
+}
+
 #[cfg(test)]
 mod tests {
     use truck_epistemics::realize::CauseInfo;
@@ -3717,6 +3896,36 @@ mod tests {
             "triangulated area {} vs expected {}",
             area,
             expected
+        );
+    }
+
+    #[test]
+    fn subtolerance_repair_records_snapped_grade_and_refuses_zero_area_collapse() {
+        let (ok_res, collapse_err) = super::probe_repair_grade_and_collapse_honesty();
+        let realized = ok_res.expect("valid subtolerance repair succeeds with Snapped grade");
+        match realized.construction_grade().worst() {
+            truck_epistemics::P2Grade::Snapped { eta } => {
+                assert!((*eta - 1.0e-3).abs() < 1.0e-12, "unexpected eta {eta}");
+            }
+            other => panic!("expected Snapped grade after repair, got {other:?}"),
+        }
+        assert!(
+            (realized.construction_grade().max_eta() - 1.0e-3).abs() < 1.0e-12,
+            "max_eta must record repair gap"
+        );
+
+        let cause = collapse_err.expect_err("zero-area post-repair face collapse must refuse");
+        assert_eq!(
+            cause.kind(),
+            truck_epistemics::realize::RefusalKind::AssemblyNonManifold
+        );
+        assert_eq!(
+            cause.backing(),
+            truck_epistemics::realize::Backing::Inconclusive
+        );
+        assert_eq!(
+            cause.explicit_subject(),
+            Some(truck_epistemics::realize::Proposition::BoundaryManifold)
         );
     }
 }

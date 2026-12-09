@@ -24,7 +24,7 @@
 //!    row census (`row_census::census_refusal_metadata_rows`).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 /// The absolute path of the corpus `ttc` directory.
@@ -35,10 +35,45 @@ fn corpus_ttc_dir() -> PathBuf {
         .join("ttc")
 }
 
+fn native_module_names() -> (&'static str, &'static str) {
+    if cfg!(target_os = "windows") {
+        ("truck123d.dll", "truck123d.pyd")
+    } else if cfg!(target_os = "macos") {
+        ("libtruck123d.dylib", "truck123d.so")
+    } else {
+        ("libtruck123d.so", "truck123d.so")
+    }
+}
+
+fn python_executable() -> &'static Path {
+    static PYTHON: OnceLock<PathBuf> = OnceLock::new();
+    PYTHON.get_or_init(|| {
+        if let Some(py) = std::env::var_os("PYO3_PYTHON").filter(|v| !v.is_empty()) {
+            return PathBuf::from(py);
+        }
+        for candidate in ["python3", "python"] {
+            if Command::new(candidate)
+                .args(["-c", "import sys"])
+                .stdin(Stdio::null())
+                .output()
+                .is_ok_and(|out| out.status.success())
+            {
+                return PathBuf::from(candidate);
+            }
+        }
+        PathBuf::from(if cfg!(target_os = "windows") {
+            "python"
+        } else {
+            "python3"
+        })
+    })
+}
+
 /// One-time preparation of the native-module staging directory (python
 /// subprocesses need `truck123d` importable from a real interpreter). Mirrors
 /// the sibling integration suites: the crate cdylib is copied as
-/// `truck123d.pyd` beside the interpreter runtime DLLs.
+/// `truck123d.pyd` (Windows) or `truck123d.so` (Linux/macOS), beside the
+/// Windows interpreter runtime DLLs when present.
 fn staged_native_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -47,18 +82,30 @@ fn staged_native_dir() -> &'static Path {
         let staging = std::env::temp_dir().join(format!("truck123d_fhc_g7_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir_all(&staging).expect("staging dir");
-        copy_if_present(deps, "truck123d.dll", &staging, "truck123d.pyd");
-        let prefix = python_prefix();
-        for dll in [
-            "python3.dll",
-            "python314.dll",
-            "vcruntime140.dll",
-            "vcruntime140_1.dll",
-        ] {
-            copy_from_dir(prefix, dll, &staging);
-        }
-        if let Some(libunwind) = find_on_path("libunwind.dll") {
-            let _ = std::fs::copy(libunwind, staging.join("libunwind.dll"));
+        let (src_name, dst_name) = native_module_names();
+        let search_dirs: Vec<&Path> = deps.ancestors().take(5).collect();
+        let staged = search_dirs
+            .iter()
+            .any(|dir| copy_if_present(dir, src_name, &staging, dst_name));
+        assert!(
+            staged && staging.join(dst_name).is_file(),
+            "missing compiled native extension `{src_name}` (searched {:?}; expected staged `{}`)",
+            search_dirs,
+            staging.join(dst_name).display()
+        );
+        if cfg!(target_os = "windows") {
+            let prefix = python_prefix();
+            for dll in [
+                "python3.dll",
+                "python314.dll",
+                "vcruntime140.dll",
+                "vcruntime140_1.dll",
+            ] {
+                copy_from_dir(prefix, dll, &staging);
+            }
+            if let Some(libunwind) = find_on_path("libunwind.dll") {
+                let _ = std::fs::copy(libunwind, staging.join("libunwind.dll"));
+            }
         }
         staging
     })
@@ -73,8 +120,9 @@ fn python_prefix() -> &'static Path {
         {
             return PathBuf::from(home);
         }
-        let output = Command::new("python")
+        let output = Command::new(python_executable())
             .args(["-c", "import sys; print(sys.prefix)"])
+            .stdin(Stdio::null())
             .output();
         if let Ok(output) = output
             && output.status.success()
@@ -103,19 +151,22 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-fn copy_if_present(from: &Path, name: &str, to: &Path, as_name: &str) {
+fn copy_if_present(from: &Path, name: &str, to: &Path, as_name: &str) -> bool {
     let src = from.join(name);
     if src.is_file() {
         let _ = std::fs::copy(&src, to.join(as_name));
+        true
+    } else {
+        false
     }
 }
 
 fn copy_from_dir(from: &Path, name: &str, to: &Path) {
-    copy_if_present(from, name, to, name);
+    let _ = copy_if_present(from, name, to, name);
 }
 
 /// The staged python environment: PATH is prepended with the staging dir and
-/// the python prefix so the pyd's runtime dependencies resolve.
+/// the python prefix so the native module's runtime dependencies resolve.
 fn python_command() -> Command {
     let staging = staged_native_dir();
     let prefix = python_prefix();
@@ -124,7 +175,7 @@ fn python_command() -> Command {
         path_parts.extend(std::env::split_paths(&current));
     }
     let path = std::env::join_paths(path_parts).expect("join child PATH");
-    let mut command = Command::new("python");
+    let mut command = Command::new(python_executable());
     command
         .env("PYTHONPATH", staging)
         .env("PATH", path)
@@ -321,4 +372,44 @@ print(json.dumps(record))
             "envelope": "non_canonical_carrier",
         })
     );
+}
+
+// ---------------------------------------------------------------------------
+// Test 5: kernel Refusal proposition subject propagates into refusal metadata.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn realize_refusal_proposition_subject_propagates_into_error_record() {
+    let script = format!(
+        r#"{PREAMBLE}
+# 1. R0 NotBuilt -> solid_constructed
+try:
+    truck123d.bd_realize(json.dumps({{"skip_marker": "cut"}}))
+    raise AssertionError("expected refusal")
+except BaseException as exc:
+    r0_rec = door._error_record(exc, module="lib.test", entry="build")
+
+# 2. R6 empty difference (A - A -> NotBuilt R6-assemble) -> solid_constructed
+box = {{"part": {{"solid": {{"kind": "box", "length": 2.0, "width": 2.0, "height": 2.0}}, "x": 0.0, "y": 0.0, "z": 0.0}}}}
+empty_diff = {{"boolean": {{"mode": "subtract", "a": box, "b": box}}}}
+try:
+    truck123d.bd_realize(json.dumps(empty_diff))
+    raise AssertionError("expected empty-set refusal")
+except BaseException as exc:
+    r6_rec = door._error_record(exc, module="lib.test", entry="build")
+
+print(json.dumps({{"r0": r0_rec, "r6": r6_rec}}))
+"#
+    );
+    let stdout = run_python(&script, &[corpus_ttc_dir().to_str().expect("corpus path")]);
+    let out: serde_json::Value = serde_json::from_str(stdout.trim()).expect("metadata json");
+
+    for key in ["r0", "r6"] {
+        assert_eq!(out[key]["kind"], "Refused", "{key}: {out}");
+        assert_eq!(out[key]["typed"], true, "{key}: {out}");
+        assert_eq!(
+            out[key]["payload"]["kernel"]["subject"], "solid_constructed",
+            "{key} must carry Proposition::SolidConstructed: {out}"
+        );
+    }
 }

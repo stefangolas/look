@@ -78,6 +78,67 @@ pub const fn property_of(stage: Stage) -> PropertyId {
     }
 }
 
+/// The proposition a refusal concerns (A7): distinguishes whether a failure
+/// establishes something about a candidate boundary (`P1`), solid admissibility
+/// (`P2`), or solid construction (`P3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proposition {
+    /// P1 — this candidate boundary is closed, manifold, and oriented.
+    BoundaryManifold,
+    /// P2 — the requested solid / interaction topology is admissible.
+    SolidAdmissible,
+    /// P3 — the kernel constructed the requested solid.
+    SolidConstructed,
+}
+
+impl Proposition {
+    /// The property P1..P3 this proposition concerns.
+    pub const fn property(self) -> PropertyId {
+        match self {
+            Proposition::BoundaryManifold => PropertyId::P1,
+            Proposition::SolidAdmissible => PropertyId::P2,
+            Proposition::SolidConstructed => PropertyId::P3,
+        }
+    }
+
+    /// Default proposition for a stage, kind, and backing when the cause did
+    /// not explicitly name one.
+    pub fn for_stage(stage: Stage, kind: &RefusalKind, backing: Backing) -> Self {
+        if backing == Backing::NotBuilt || matches!(kind, RefusalKind::NotBuilt { .. }) {
+            return Proposition::SolidConstructed;
+        }
+        match stage {
+            Stage::R1 => match kind {
+                RefusalKind::LeafComplexInvalid
+                | RefusalKind::LeafPatchIrregular
+                | RefusalKind::AssemblyNonManifold => Proposition::BoundaryManifold,
+                _ => Proposition::SolidConstructed,
+            },
+            Stage::R0 | Stage::R2 | Stage::R3 | Stage::R4 | Stage::R5 => {
+                Proposition::SolidAdmissible
+            }
+            Stage::R6 => match kind {
+                RefusalKind::ClassificationParity
+                | RefusalKind::SeedUncertified
+                | RefusalKind::IncompleteStartSet
+                | RefusalKind::TangentialCurve
+                | RefusalKind::HighOrderJet
+                | RefusalKind::Conditioning
+                | RefusalKind::DeckExhausted
+                | RefusalKind::R5EnclosureFailed
+                | RefusalKind::TrimClipFailed
+                | RefusalKind::NearOverlap
+                | RefusalKind::SliverOrNearOverlap
+                | RefusalKind::CornerUnsolved
+                | RefusalKind::ClaimRefuted => Proposition::SolidAdmissible,
+                _ => Proposition::BoundaryManifold,
+            },
+            Stage::R7 | Stage::R8 | Stage::R9 => Proposition::SolidConstructed,
+        }
+    }
+}
+
 /// The justification strength of a refusal (E-R1): the three backings are never
 /// unified. `Disproven` carries a witness; `Inconclusive` a failed certificate
 /// (retry/escalation may succeed); `NotBuilt` says nothing about the object.
@@ -289,6 +350,60 @@ pub trait CauseInfo: fmt::Debug {
     fn evidence(&self) -> Evidence;
     /// The partial result, when the wrapped cause stopped mid-build.
     fn partial(&self) -> Option<PartialResult>;
+    /// The explicit proposition this cause concerns, when overridden from the
+    /// stage's default.
+    fn subject(&self) -> Option<Proposition> {
+        None
+    }
+}
+
+impl Cause {
+    /// Attaches an explicit [`Proposition`] subject onto this cause so
+    /// [`stage_run`] attributes the resulting [`Refusal`] to that proposition
+    /// rather than the stage's default.
+    pub fn with_subject(self, subject: Proposition) -> Self {
+        Cause::Inner(Box::new(SubjectCause {
+            subject,
+            inner: self,
+        }))
+    }
+
+    /// The explicit proposition attached to this cause, if any.
+    pub fn explicit_subject(&self) -> Option<Proposition> {
+        CauseInfo::subject(self)
+    }
+}
+
+struct SubjectCause {
+    subject: Proposition,
+    inner: Cause,
+}
+
+impl fmt::Debug for SubjectCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}", self.inner)
+    }
+}
+
+impl CauseInfo for SubjectCause {
+    fn backing(&self) -> Backing {
+        self.inner.backing()
+    }
+    fn kind(&self) -> RefusalKind {
+        self.inner.kind()
+    }
+    fn leaves(&self) -> Vec<LeafRef> {
+        self.inner.leaves()
+    }
+    fn evidence(&self) -> Evidence {
+        self.inner.evidence()
+    }
+    fn partial(&self) -> Option<PartialResult> {
+        self.inner.partial()
+    }
+    fn subject(&self) -> Option<Proposition> {
+        Some(self.subject)
+    }
 }
 
 impl CauseInfo for Cause {
@@ -320,6 +435,12 @@ impl CauseInfo for Cause {
         match self {
             Cause::Local { partial, .. } => partial.clone(),
             Cause::Inner(inner) => inner.partial(),
+        }
+    }
+    fn subject(&self) -> Option<Proposition> {
+        match self {
+            Cause::Local { .. } => None,
+            Cause::Inner(inner) => inner.subject(),
         }
     }
 }
@@ -441,6 +562,7 @@ pub struct Refusal {
     backing: Backing,
     kind: RefusalKind,
     property: PropertyId,
+    subject: Proposition,
     evidence: Evidence,
     partial: Option<PartialResult>,
 }
@@ -449,13 +571,19 @@ impl Refusal {
     pub(in crate::realize) fn from_cause(stage: Stage, node: NodeId, cause: &Cause) -> Self {
         let mut evidence = cause.evidence();
         evidence.causes.insert(0, format!("{cause:?}"));
+        let backing = cause.backing();
+        let kind = cause.kind();
+        let subject = cause
+            .subject()
+            .unwrap_or_else(|| Proposition::for_stage(stage, &kind, backing));
         Self {
             stage,
             node,
             leaves: cause.leaves(),
-            backing: cause.backing(),
-            kind: cause.kind(),
+            backing,
+            kind,
             property: property_of(stage),
+            subject,
             evidence,
             partial: cause.partial(),
         }
@@ -468,6 +596,7 @@ impl Refusal {
         kind: RefusalKind,
         detail: String,
     ) -> Self {
+        let subject = Proposition::for_stage(stage, &kind, backing);
         Self {
             stage,
             node,
@@ -475,6 +604,7 @@ impl Refusal {
             backing,
             kind,
             property: property_of(stage),
+            subject,
             evidence: Evidence {
                 causes: vec![detail],
                 ..Evidence::default()
@@ -507,6 +637,22 @@ impl Refusal {
     pub fn property(&self) -> PropertyId {
         self.property
     }
+    /// The proposition this refusal concerns (`BoundaryManifold`,
+    /// `SolidAdmissible`, or `SolidConstructed`).
+    pub fn subject(&self) -> Proposition {
+        self.subject
+    }
+    /// Alias for [`Self::subject`].
+    pub fn proposition(&self) -> Proposition {
+        self.subject
+    }
+    /// Overrides the proposition subject attributed to this refusal (for
+    /// example, attributing an R6 failure caused by upstream inconclusive steps
+    /// to [`Proposition::SolidAdmissible`]).
+    pub fn with_subject(mut self, subject: Proposition) -> Self {
+        self.subject = subject;
+        self
+    }
     /// The grounding evidence, including the rendered cause chain.
     pub fn evidence(&self) -> &Evidence {
         &self.evidence
@@ -521,10 +667,11 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} refused: {:?} ({:?})",
+            "{} refused: {:?} ({:?}) [{:?}]",
             self.stage.id(),
             self.kind,
-            self.backing
+            self.backing,
+            self.subject
         )?;
         for cause in &self.evidence.causes {
             write!(f, " <- {cause}")?;
@@ -1042,5 +1189,70 @@ mod tests {
             serde_json::from_str::<Refusal>(&text).expect("re-parses"),
             refusal
         );
+    }
+
+    #[test]
+    fn proposition_serde_round_trips_and_distinguishes_r6_subjects() {
+        for prop in [
+            Proposition::BoundaryManifold,
+            Proposition::SolidAdmissible,
+            Proposition::SolidConstructed,
+        ] {
+            let text = serde_json::to_string(&prop).expect("proposition serializes");
+            assert_eq!(
+                serde_json::from_str::<Proposition>(&text).expect("re-parses"),
+                prop
+            );
+        }
+        assert_eq!(Proposition::BoundaryManifold.property(), PropertyId::P1);
+        assert_eq!(Proposition::SolidAdmissible.property(), PropertyId::P2);
+        assert_eq!(Proposition::SolidConstructed.property(), PropertyId::P3);
+
+        let r6_manifold = stage_run(
+            Stage::R6,
+            &node(),
+            &(),
+            |_| {
+                Err::<(), _>(local(
+                    Backing::Inconclusive,
+                    RefusalKind::AssemblyNonManifold,
+                ))
+            },
+            |_, _| ClaimVerdict::Proven(()),
+        )
+        .expect_err("r6 manifold refusal");
+        assert_eq!(r6_manifold.subject(), Proposition::BoundaryManifold);
+
+        let r6_upstream_p2 = stage_run(
+            Stage::R6,
+            &node(),
+            &(),
+            |_| {
+                Err::<(), _>(
+                    local(Backing::Inconclusive, RefusalKind::AssemblyNonManifold)
+                        .with_subject(Proposition::SolidAdmissible),
+                )
+            },
+            |_, _| ClaimVerdict::Proven(()),
+        )
+        .expect_err("r6 upstream p2 refusal");
+        assert_eq!(r6_upstream_p2.subject(), Proposition::SolidAdmissible);
+
+        let r6_not_built = stage_run(
+            Stage::R6,
+            &node(),
+            &(),
+            |_| {
+                Err::<(), _>(local(
+                    Backing::NotBuilt,
+                    RefusalKind::NotBuilt {
+                        link: "R6-assemble".to_string(),
+                    },
+                ))
+            },
+            |_, _| ClaimVerdict::Proven(()),
+        )
+        .expect_err("r6 not_built refusal");
+        assert_eq!(r6_not_built.subject(), Proposition::SolidConstructed);
     }
 }
