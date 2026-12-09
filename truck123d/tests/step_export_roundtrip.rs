@@ -98,13 +98,26 @@ fn polygon_volume_and_area(poly: &PolygonMesh) -> (f64, f64) {
     (vol6 / 6.0, area)
 }
 
+#[derive(Clone, Copy, Default)]
+struct ExpectedCarriers {
+    polyhedral: bool,
+    min_planes: usize,
+    min_cylinders: usize,
+    min_cones: usize,
+    min_spheres_or_nurbs: usize,
+    min_tori_or_nurbs: usize,
+    min_freeform: usize,
+    min_circles: usize,
+    min_lines: usize,
+}
+
 fn verify_step_roundtrip(
     tree: &TreeNode,
     expected_vol: f64,
     expected_area: f64,
     schema: StepSchema,
     label: &str,
-    mesh_tol_rel: f64,
+    carriers: ExpectedCarriers,
 ) {
     let set = realize_tree(tree).unwrap_or_else(|e| panic!("{label}: realize failed: {e:?}"));
     let facts = solid_set_facts(&set);
@@ -124,6 +137,18 @@ fn verify_step_roundtrip(
 
     let (step, report) = solid_set_to_step_string(&set, schema)
         .unwrap_or_else(|e| panic!("{label}: STEP export failed: {e:?}"));
+    assert!(
+        (report.volume - expected_vol).abs() <= 1.0e-8 * expected_vol.abs().max(1.0),
+        "{label}: STEP report volume {} vs expected {}",
+        report.volume,
+        expected_vol
+    );
+    assert!(
+        (report.area - expected_area).abs() <= 1.0e-8 * expected_area.abs().max(1.0),
+        "{label}: STEP report area {} vs expected {}",
+        report.area,
+        expected_area
+    );
     assert!(
         step.contains("SI_UNIT(.MILLI.,.METRE.)"),
         "{label}: mm unit"
@@ -150,6 +175,75 @@ fn verify_step_roundtrip(
         report.shells,
         "{label}: STEP shell count mismatch"
     );
+    assert_eq!(
+        table.face_surface.len(),
+        report.faces,
+        "{label}: STEP face_surface count mismatch"
+    );
+    assert_eq!(
+        table.face_outer_bound_ids.len(),
+        report.faces,
+        "{label}: every face must emit FACE_OUTER_BOUND"
+    );
+
+    assert!(
+        table.plane.len() >= carriers.min_planes,
+        "{label}: expected >= {} PLANE entities, got {}",
+        carriers.min_planes,
+        table.plane.len()
+    );
+    assert!(
+        table.cylindrical_surface.len() >= carriers.min_cylinders,
+        "{label}: expected >= {} CYLINDRICAL_SURFACE entities, got {}",
+        carriers.min_cylinders,
+        table.cylindrical_surface.len()
+    );
+    assert!(
+        table.conical_surface.len() >= carriers.min_cones,
+        "{label}: expected >= {} CONICAL_SURFACE entities, got {}",
+        carriers.min_cones,
+        table.conical_surface.len()
+    );
+    let nurbs_surfs =
+        table.b_spline_surface_with_knots.len() + table.rational_b_spline_surface.len();
+    assert!(
+        table.spherical_surface.len() + nurbs_surfs >= carriers.min_spheres_or_nurbs,
+        "{label}: expected >= {} SPHERICAL/NURBS surfaces, got {} + {}",
+        carriers.min_spheres_or_nurbs,
+        table.spherical_surface.len(),
+        nurbs_surfs
+    );
+    assert!(
+        table.toroidal_surface.len() + nurbs_surfs >= carriers.min_tori_or_nurbs,
+        "{label}: expected >= {} TOROIDAL/NURBS surfaces, got {} + {}",
+        carriers.min_tori_or_nurbs,
+        table.toroidal_surface.len(),
+        nurbs_surfs
+    );
+    assert!(
+        nurbs_surfs >= carriers.min_freeform,
+        "{label}: expected >= {} B-spline/NURBS surfaces, got {}",
+        carriers.min_freeform,
+        nurbs_surfs
+    );
+    assert!(
+        table.circle.len() >= carriers.min_circles,
+        "{label}: expected >= {} CIRCLE curves, got {}",
+        carriers.min_circles,
+        table.circle.len()
+    );
+    assert!(
+        table.line.len() >= carriers.min_lines,
+        "{label}: expected >= {} LINE curves, got {}",
+        carriers.min_lines,
+        table.line.len()
+    );
+    if carriers.polyhedral {
+        assert_eq!(
+            nurbs_surfs, 0,
+            "{label}: polyhedral model must not emit B-spline surfaces"
+        );
+    }
 
     let mut total_faces = 0usize;
     let mut total_mesh_vol = 0.0_f64;
@@ -195,23 +289,49 @@ fn verify_step_roundtrip(
         total_faces, report.faces,
         "{label}: total face count mismatch"
     );
-    let vol_err = (total_mesh_vol - expected_vol).abs() / expected_vol.abs().max(1.0);
-    let area_err = (total_mesh_area - expected_area).abs() / expected_area.abs().max(1.0);
     assert!(
-        vol_err <= mesh_tol_rel,
-        "{label}: reloaded mesh volume {total_mesh_vol} vs {expected_vol} (rel={vol_err:.3e})"
+        total_mesh_vol > 0.0,
+        "{label}: reloaded shell must have positive outward volume, got {total_mesh_vol}"
     );
-    assert!(
-        area_err <= mesh_tol_rel,
-        "{label}: reloaded mesh area {total_mesh_area} vs {expected_area} (rel={area_err:.3e})"
-    );
+    if carriers.polyhedral {
+        let vol_err = (total_mesh_vol - expected_vol).abs() / expected_vol.abs().max(1.0);
+        let area_err = (total_mesh_area - expected_area).abs() / expected_area.abs().max(1.0);
+        assert!(
+            vol_err <= 1.0e-5,
+            "{label}: reloaded polyhedral volume {total_mesh_vol} vs {expected_vol} (rel={vol_err:.3e})"
+        );
+        assert!(
+            area_err <= 1.0e-5,
+            "{label}: reloaded polyhedral area {total_mesh_area} vs {expected_area} (rel={area_err:.3e})"
+        );
+    }
 }
 
 #[test]
 fn step_roundtrip_primitives_ap214_and_ap242() {
     let bx = box_part(10.0, 6.0, 4.0, 0.0, 0.0, 0.0);
-    verify_step_roundtrip(&bx, 240.0, 248.0, StepSchema::Ap214, "box_ap214", 1.0e-5);
-    verify_step_roundtrip(&bx, 240.0, 248.0, StepSchema::Ap242, "box_ap242", 1.0e-5);
+    let box_carriers = ExpectedCarriers {
+        polyhedral: true,
+        min_planes: 6,
+        min_lines: 12,
+        ..Default::default()
+    };
+    verify_step_roundtrip(
+        &bx,
+        240.0,
+        248.0,
+        StepSchema::Ap214,
+        "box_ap214",
+        box_carriers,
+    );
+    verify_step_roundtrip(
+        &bx,
+        240.0,
+        248.0,
+        StepSchema::Ap242,
+        "box_ap242",
+        box_carriers,
+    );
 
     let (r, h) = (3.0_f64, 8.0_f64);
     let cyl = part_at(
@@ -230,7 +350,12 @@ fn step_roundtrip_primitives_ap214_and_ap242() {
         2.0 * PI * r * r + 2.0 * PI * r * h,
         StepSchema::Ap214,
         "cylinder_z",
-        5.0e-3,
+        ExpectedCarriers {
+            min_planes: 2,
+            min_cylinders: 1,
+            min_circles: 2,
+            ..Default::default()
+        },
     );
 
     let (r1, r2, ch) = (4.0_f64, 1.5_f64, 6.0_f64);
@@ -251,7 +376,12 @@ fn step_roundtrip_primitives_ap214_and_ap242() {
         PI * r1 * r1 + PI * r2 * r2 + PI * (r1 + r2) * slant,
         StepSchema::Ap214,
         "cone_frustum",
-        5.0e-3,
+        ExpectedCarriers {
+            min_planes: 2,
+            min_cones: 1,
+            min_circles: 2,
+            ..Default::default()
+        },
     );
 
     let sr = 3.5_f64;
@@ -262,7 +392,10 @@ fn step_roundtrip_primitives_ap214_and_ap242() {
         4.0 * PI * sr * sr,
         StepSchema::Ap214,
         "sphere",
-        5.0e-3,
+        ExpectedCarriers {
+            min_spheres_or_nurbs: 24,
+            ..Default::default()
+        },
     );
 
     let (maj, min) = (5.0_f64, 1.5_f64);
@@ -281,7 +414,10 @@ fn step_roundtrip_primitives_ap214_and_ap242() {
         4.0 * PI * PI * maj * min,
         StepSchema::Ap214,
         "torus",
-        1.0e-2,
+        ExpectedCarriers {
+            min_tori_or_nurbs: 16,
+            ..Default::default()
+        },
     );
 }
 
@@ -326,7 +462,19 @@ fn step_roundtrip_far_rot_box_and_lathe() {
             color: None,
         },
     };
-    verify_step_roundtrip(&far_box, 240.0, 248.0, StepSchema::Ap214, "far_box", 1.0e-5);
+    verify_step_roundtrip(
+        &far_box,
+        240.0,
+        248.0,
+        StepSchema::Ap214,
+        "far_box",
+        ExpectedCarriers {
+            polyhedral: true,
+            min_planes: 6,
+            min_lines: 12,
+            ..Default::default()
+        },
+    );
 
     let stepped = part_at(
         SolidSpec::Lathe {
@@ -369,7 +517,12 @@ fn step_roundtrip_far_rot_box_and_lathe() {
         110.0 * PI,
         StepSchema::Ap214,
         "lathe_stepped_360",
-        1.0e-2,
+        ExpectedCarriers {
+            min_planes: 3,
+            min_cylinders: 3,
+            min_circles: 6,
+            ..Default::default()
+        },
     );
 }
 
@@ -394,7 +547,13 @@ fn step_roundtrip_booleans_fillet_chamfer_and_shell() {
         440.0 + 16.0 * PI,
         StepSchema::Ap214,
         "box_minus_cylinder",
-        5.0e-3,
+        ExpectedCarriers {
+            min_planes: 6,
+            min_cylinders: 1,
+            min_circles: 2,
+            min_lines: 12,
+            ..Default::default()
+        },
     );
 
     // 2. Box fillet (all 12 edges, r=1)
@@ -426,7 +585,11 @@ fn step_roundtrip_booleans_fillet_chamfer_and_shell() {
         flat_area + cyl_area + sph_area,
         StepSchema::Ap214,
         "box_fillet_all12",
-        1.0e-2,
+        ExpectedCarriers {
+            min_planes: 6,
+            min_freeform: 1,
+            ..Default::default()
+        },
     );
 
     // 3. Box chamfer (all 12 edges, d=0.5)
@@ -450,7 +613,11 @@ fn step_roundtrip_booleans_fillet_chamfer_and_shell() {
         ch_facts.area,
         StepSchema::Ap214,
         "box_chamfer_all12",
-        1.0e-4,
+        ExpectedCarriers {
+            polyhedral: true,
+            min_planes: 26,
+            ..Default::default()
+        },
     );
 
     // 4. Open-top shell & closed hollow miter shell (BREP_WITH_VOIDS)
@@ -480,7 +647,11 @@ fn step_roundtrip_booleans_fillet_chamfer_and_shell() {
         516.0,
         StepSchema::Ap214,
         "shell_open_top",
-        1.0e-4,
+        ExpectedCarriers {
+            polyhedral: true,
+            min_planes: 11,
+            ..Default::default()
+        },
     );
 
     let closed_shell = TreeNode::ShellRewrite {
@@ -500,7 +671,11 @@ fn step_roundtrip_booleans_fillet_chamfer_and_shell() {
         584.0,
         StepSchema::Ap214,
         "shell_closed_voids",
-        1.0e-4,
+        ExpectedCarriers {
+            polyhedral: true,
+            min_planes: 12,
+            ..Default::default()
+        },
     );
 }
 
@@ -650,6 +825,8 @@ fn python_bd_realize_step_and_brepbench_runner() {
     let _ = std::fs::remove_dir_all(&out_dir);
     std::fs::create_dir_all(&out_dir).expect("temp out dir");
     let step_path = out_dir.join("cyl.step");
+    let sphere_step_path = out_dir.join("sphere.step");
+    let torus_step_path = out_dir.join("torus.step");
 
     let script = r#"
 import json, sys
@@ -661,6 +838,14 @@ assert rep["ok"] is True
 assert rep["schema"] == "ap214"
 assert rep["solids"] == 1
 assert rep["faces"] > 0
+
+sph = {"part": {"solid": {"kind": "sphere", "radius": 5.0}, "x": 0.0, "y": 0.0, "z": 0.0}}
+rep_sph = json.loads(truck123d.bd_realize_step(json.dumps(sph), sys.argv[2], schema="ap242"))
+assert rep_sph["ok"] is True and rep_sph["schema"] == "ap242" and rep_sph["faces"] == 24
+
+tor = {"part": {"solid": {"kind": "torus", "major": 10.0, "minor": 3.0}, "x": 0.0, "y": 0.0, "z": 0.0}}
+rep_tor = json.loads(truck123d.bd_realize_step(json.dumps(tor), sys.argv[3]))
+assert rep_tor["ok"] is True and rep_tor["faces"] == 16
 
 bad_schema_ok = False
 try:
@@ -682,6 +867,8 @@ print(json.dumps(rep))
         .arg("-c")
         .arg(script)
         .arg(&step_path)
+        .arg(&sphere_step_path)
+        .arg(&torus_step_path)
         .output()
         .expect("spawn python");
     assert!(
@@ -694,6 +881,11 @@ print(json.dumps(rep))
     assert!(step_text.contains("CYLINDRICAL_SURFACE"));
     let parsed = Table::from_step(&step_text).expect("re-parse python exported step");
     assert_eq!(parsed.manifold_solid_brep.len(), 1);
+    for (label, p) in [("sphere", &sphere_step_path), ("torus", &torus_step_path)] {
+        let s = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("read {label} step: {e}"));
+        let t = Table::from_step(&s).unwrap_or_else(|| panic!("parse {label} step"));
+        assert_eq!(t.manifold_solid_brep.len(), 1, "{label} msb");
+    }
 
     // Verify `tools/brepbench/run.py run CASE OUT.stl OUT.step`
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))

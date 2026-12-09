@@ -291,8 +291,18 @@ def run_case(
         mesh_info = _write_binary_stl(out_stl, tris)
         step_info: dict[str, Any] | None = None
         if out_step is not None:
+            bd_realize_step = getattr(mod, "bd_realize_step", None)
+            if bd_realize_step is None:
+                return {
+                    "status": "refused",
+                    "case": case.case_id,
+                    "stratum": case.stratum,
+                    "params": params,
+                    "refusal_class": "RefusalUnsupported",
+                    "reason": "truck123d module does not expose bd_realize_step",
+                }
             out_step.parent.mkdir(parents=True, exist_ok=True)
-            step_info = json.loads(mod.bd_realize_step(tree_json, str(out_step)))
+            step_info = json.loads(bd_realize_step(tree_json, str(out_step)))
         out_payload: dict[str, Any] = {
             "status": "ok",
             "case": case.case_id,

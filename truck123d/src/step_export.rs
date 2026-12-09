@@ -933,8 +933,8 @@ fn trim_homogeneous_curve_1d(
         knots.iter().rposition(|&k| k <= hi + 1.0e-13)?
     };
     let sub_ctrl_start = start_knot;
-    let sub_ctrl_end = end_knot.checked_sub(p)?;
-    if sub_ctrl_end <= sub_ctrl_start + p - 1 {
+    let sub_ctrl_end = end_knot.checked_sub(p + 1)?;
+    if sub_ctrl_end < sub_ctrl_start + p {
         return None;
     }
     let mut sub_knots: Vec<f64> = knots[start_knot..=end_knot].to_vec();
@@ -1415,6 +1415,47 @@ fn infer_seam_edge_curve(
                 }
             }
             Err(refusal_unsupported("unrecognized cone seam curve"))
+        }
+        (
+            FaceCarrier::Torus {
+                center,
+                axis,
+                major_radius,
+                minor_radius,
+                ..
+            },
+            FaceCarrier::Torus { .. },
+        ) => {
+            let ax = normalize(*axis)
+                .ok_or_else(|| refusal_unsupported("degenerate torus seam axis"))?;
+            let da = sub(p_a, *center);
+            let db = sub(p_b, *center);
+            // Constant-latitude parallel circle.
+            if (dot(da, ax) - dot(db, ax)).abs() <= tol {
+                let c = add(*center, scale(ax, dot(da, ax)));
+                let r = norm(sub(p_a, c));
+                if let Some(oriented_ax) = orient_circle_axis(c, ax, p_a, p_b, None) {
+                    if let Some(circle) = circle_curve(c, oriented_ax, r, p_a) {
+                        return Ok(circle);
+                    }
+                }
+            }
+            // Constant-longitude meridian circle.
+            let rad_a = sub(da, scale(ax, dot(da, ax)));
+            let rad_b = sub(db, scale(ax, dot(db, ax)));
+            if let Some(ra_dir) = normalize(rad_a) {
+                let is_coplanar = norm(cross(ra_dir, rad_b)) <= tol;
+                if is_coplanar {
+                    let c = add(*center, scale(ra_dir, *major_radius));
+                    let mer_ax = cross(ax, ra_dir);
+                    if let Some(oriented_ax) = orient_circle_axis(c, mer_ax, p_a, p_b, None) {
+                        if let Some(circle) = circle_curve(c, oriented_ax, *minor_radius, p_a) {
+                            return Ok(circle);
+                        }
+                    }
+                }
+            }
+            Err(refusal_unsupported("unrecognized torus seam curve"))
         }
         _ => {
             // Check if chord midpoint lies on both carriers (straight ruling).
