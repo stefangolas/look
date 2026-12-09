@@ -245,6 +245,34 @@ def _check_exact_available(facts: Mapping[str, Any], tree_json: str, mod: Any) -
     return True
 
 
+def _normalize_bbox(bbox: Any) -> tuple[float, float, float, float, float, float]:
+    """Normalize either ``[[minx, miny, minz], [maxx, maxy, maxz]]`` or flat 6-element bbox."""
+    if (
+        isinstance(bbox, Sequence)
+        and not isinstance(bbox, (str, bytes))
+        and len(bbox) == 2
+        and all(
+            isinstance(pt, Sequence) and not isinstance(pt, (str, bytes)) and len(pt) == 3
+            for pt in bbox
+        )
+    ):
+        flat = [bbox[0][0], bbox[0][1], bbox[0][2], bbox[1][0], bbox[1][1], bbox[1][2]]
+    elif isinstance(bbox, Sequence) and not isinstance(bbox, (str, bytes)) and len(bbox) == 6:
+        flat = list(bbox)
+    else:
+        raise RefusalInconclusive(f"Invalid bbox in realized facts: {bbox!r}", stage="facts")
+
+    vals: list[float] = []
+    for x in flat:
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            raise RefusalInconclusive(f"Non-numeric bbox coordinate in realized facts: {bbox!r}", stage="facts")
+        fx = float(x)
+        if not math.isfinite(fx):
+            raise RefusalInconclusive(f"Non-finite bbox coordinate in realized facts: {bbox!r}", stage="facts")
+        vals.append(fx)
+    return (vals[0], vals[1], vals[2], vals[3], vals[4], vals[5])
+
+
 def _validate_realized_payload(facts: Mapping[str, Any], tree_json: str, mod: Any) -> RealizedFactsRecord:
     if not isinstance(facts, Mapping):
         raise RefusalInconclusive("bd_realize_facts returned non-mapping JSON", stage="realize")
@@ -259,11 +287,9 @@ def _validate_realized_payload(facts: Mapping[str, Any], tree_json: str, mod: An
 
     vol = float(facts.get("volume", 0.0))
     area = float(facts.get("area", 0.0))
-    bbox = facts.get("bbox")
     if not (math.isfinite(vol) and math.isfinite(area)):
         raise RefusalInconclusive("Non-finite volume or area in realized facts", stage="facts")
-    if not isinstance(bbox, Sequence) or len(bbox) != 6 or any(not math.isfinite(float(x)) for x in bbox):
-        raise RefusalInconclusive(f"Invalid bbox in realized facts: {bbox!r}", stage="facts")
+    bbox_vals = _normalize_bbox(facts.get("bbox"))
 
     exact_ok = _check_exact_available(facts, tree_json, mod)
     if int(facts.get("member_count", 0)) == 0:
@@ -272,12 +298,7 @@ def _validate_realized_payload(facts: Mapping[str, Any], tree_json: str, mod: An
     continuous = (
         vol,
         area,
-        float(bbox[0]),
-        float(bbox[1]),
-        float(bbox[2]),
-        float(bbox[3]),
-        float(bbox[4]),
-        float(bbox[5]),
+        *bbox_vals,
     )
     topology = (
         1 if bool(facts.get("valid", False)) else 0,
@@ -322,7 +343,18 @@ def realize_exact_facts(
     """Realize *tree* through ``truck123d.bd_realize_facts`` and enforce exactness."""
     mod = module if module is not None else load_truck123d(ext_path)
     tree_json = tree if isinstance(tree, str) else json.dumps(tree, sort_keys=True, separators=(",", ":"))
-    raw_str = mod.bd_realize_facts(tree_json)
+    try:
+        raw_str = mod.bd_realize_facts(tree_json)
+    except LookKernelRefusal:
+        raise
+    except Exception as exc:
+        msg = str(exc)
+        low = msg.lower()
+        if "unsupported" in low or "refused_by_design" in low:
+            raise RefusalUnsupported(msg, stage="realize") from exc
+        if "empty" in low:
+            raise RefusalEmpty(msg, stage="realize") from exc
+        raise RefusalInconclusive(msg, stage="realize") from exc
     payload = json.loads(raw_str) if isinstance(raw_str, str) else raw_str
     return _validate_realized_payload(payload, tree_json, mod)
 
@@ -1494,6 +1526,21 @@ def _git_head_and_dirty(repo_root: Path) -> tuple[str, bool]:
         return PRIOR_BASELINE_COMMIT, False
 
 
+def _rust_kernel_commit(repo_root: Path) -> str:
+    """Return the commit SHA of the Rust kernel crates (``truck123d/``, ``vendor/``)."""
+    try:
+        sha = subprocess.check_output(
+            ["git", "log", "-n", "1", "--format=%H", "--", "truck123d/", "vendor/"],
+            cwd=str(repo_root),
+            text=True,
+        ).strip()
+        if len(sha) == 40:
+            return sha
+    except Exception:
+        pass
+    return PRIOR_BASELINE_COMMIT
+
+
 def _record_confirmatory_run(
     *,
     run_id: str,
@@ -1855,6 +1902,7 @@ def run_manifest_grading(
     env_blob_sha = store.put_bytes(env_bytes)
 
     git_hash, git_dirty = _git_head_and_dirty(pdir.parent)
+    ref_kernel_commit = _rust_kernel_commit(pdir.parent)
     ts_tag = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     run_id = f"look_{record_id.replace('-', '_')}_{ts_tag}"
     _record_confirmatory_run(
@@ -1913,7 +1961,7 @@ def run_manifest_grading(
                 mod=mod,
                 ext_path=ext_path,
                 ref_env_sha=env_blob_sha,
-                git_hash=git_hash,
+                git_hash=ref_kernel_commit,
             )
 
     out_dir = store.root / "graded" / record_id

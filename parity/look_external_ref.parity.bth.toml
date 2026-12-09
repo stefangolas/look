@@ -29,7 +29,7 @@ id = "exact-analytic-sealed-dump"
 role = "comparator"
 kind = "sealed_dump"
 in_house = false
-identity = { dump_sha256 = "069c65273f27e78c231985ab2e7646ba435c63bc845eda0c973b76b0f080c647", upstream_commit = "ee26aafbc748d8bc525ff8f0466ed2bd060102ef", producer_run_id = "look-sealed-analytic-ref-v1" }
+identity = { dump_sha256 = "3fb366e1e1a013fba837a75e6c89124ba64dfd0d0d73cf4ffdffcb25fec5a7ba", upstream_commit = "ee26aafbc748d8bc525ff8f0466ed2bd060102ef", producer_run_id = "look-sealed-analytic-ref-v1" }
 licence = "CC0-1.0"
 
 [[reference]]

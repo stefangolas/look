@@ -65,7 +65,7 @@ def _eval_offline_analytic_tree(node: Mapping[str, Any]) -> dict[str, Any]:
                 "exact_available": True,
                 "volume": c[0],
                 "area": c[1],
-                "bbox": list(c[2:]),
+                "bbox": [[c[2], c[3], c[4]], [c[5], c[6], c[7]]],
                 "valid": bool(t[0]),
                 "faces": t[1],
                 "logical_faces": t[2],
@@ -115,13 +115,13 @@ def _eval_offline_analytic_tree(node: Mapping[str, Any]) -> dict[str, Any]:
             lx, wy, hz = float(s["length"]), float(s["width"]), float(s["height"])
             vol = lx * wy * hz
             area = 2.0 * (lx * wy + lx * hz + wy * hz)
-            bbox = list(_box_bbox(p))
+            bx0, by0, bz0, bx1, by1, bz1 = _box_bbox(p)
             return {
                 "ok": True,
                 "exact_available": True,
                 "volume": vol,
                 "area": area,
-                "bbox": bbox,
+                "bbox": [[bx0, by0, bz0], [bx1, by1, bz1]],
                 "valid": True,
                 "faces": 6,
                 "logical_faces": 6,
@@ -144,7 +144,7 @@ def _eval_offline_analytic_tree(node: Mapping[str, Any]) -> dict[str, Any]:
                 "exact_available": True,
                 "volume": 4.0 / 3.0 * math.pi * r**3,
                 "area": 4.0 * math.pi * r**2,
-                "bbox": [x - r, y - r, z - r, x + r, y + r, z + r],
+                "bbox": [[x - r, y - r, z - r], [x + r, y + r, z + r]],
                 "valid": True,
                 "faces": 24,
                 "logical_faces": 1,
@@ -167,7 +167,7 @@ def _eval_offline_analytic_tree(node: Mapping[str, Any]) -> dict[str, Any]:
                 "exact_available": True,
                 "volume": math.pi * r * r * h,
                 "area": 2.0 * math.pi * r * r + 2.0 * math.pi * r * h,
-                "bbox": [x - r, y - r, z - h * 0.5, x + r, y + r, z + h * 0.5],
+                "bbox": [[x - r, y - r, z - h * 0.5], [x + r, y + r, z + h * 0.5]],
                 "valid": True,
                 "faces": 14,
                 "logical_faces": 3,
@@ -199,13 +199,18 @@ def _eval_offline_analytic_tree(node: Mapping[str, Any]) -> dict[str, Any]:
             iz = max(0.0, min(az1, bz1) - max(az0, bz0))
             v_int = ix * iy * iz
             a_int = 2.0 * (ix * iy + ix * iz + iy * iz) if v_int > 0.0 else 0.0
+            bbox_min = [ax0, ay0, az0]
+            bbox_max = [ax1, ay1, az1]
             if mode == "intersect":
                 return {
                     "ok": True,
                     "exact_available": True,
                     "volume": v_int,
                     "area": a_int,
-                    "bbox": [max(ax0, bx0), max(ay0, by0), max(az0, bz0), min(ax1, bx1), min(ay1, by1), min(az1, bz1)],
+                    "bbox": [
+                        [max(ax0, bx0), max(ay0, by0), max(az0, bz0)],
+                        [min(ax1, bx1), min(ay1, by1), min(az1, bz1)],
+                    ],
                     "valid": True,
                     "faces": 6,
                     "logical_faces": 6,
@@ -227,7 +232,10 @@ def _eval_offline_analytic_tree(node: Mapping[str, Any]) -> dict[str, Any]:
                     "exact_available": True,
                     "volume": va + vb - v_int,
                     "area": aa + ab - a_int,
-                    "bbox": [min(ax0, bx0), min(ay0, by0), min(az0, bz0), max(ax1, bx1), max(ay1, by1), max(az1, bz1)],
+                    "bbox": [
+                        [min(ax0, bx0), min(ay0, by0), min(az0, bz0)],
+                        [max(ax1, bx1), max(ay1, by1), max(az1, bz1)],
+                    ],
                     "valid": True,
                     "faces": 6,
                     "logical_faces": 6,
@@ -249,7 +257,7 @@ def _eval_offline_analytic_tree(node: Mapping[str, Any]) -> dict[str, Any]:
                     "exact_available": True,
                     "volume": va - v_int,
                     "area": aa - a_int + (2.0 * (ix * iy + ix * iz + iy * iz) if v_int > 0.0 else 0.0),
-                    "bbox": [ax0, ay0, az0, ax1, ay1, az1],
+                    "bbox": [bbox_min, bbox_max],
                     "valid": True,
                     "faces": 9,
                     "logical_faces": 9,
@@ -338,6 +346,15 @@ def test_exact_available_enforced_and_revision_excluded() -> None:
 
     with pytest.raises(RefusalFacetedFallback):
         realize_exact_facts(box_tree, module=_PreT17FallbackMod())
+
+    class _PyErrRefusalMod:
+        def bd_realize_facts(self, tree_json: str) -> str:
+            raise ValueError("R6-assemble: AssemblyNonManifold")
+
+    from parity.look_bathos_adapter import RefusalInconclusive
+
+    with pytest.raises(RefusalInconclusive):
+        realize_exact_facts(box_tree, module=_PyErrRefusalMod())
 
 
 def test_probe_record_non_jax_contract() -> None:
