@@ -5397,8 +5397,9 @@ mod tests {
     fn a8_cluster_exceeding_tau_in_or_violating_cyclic_embedding_stays_unmerged() {
         let _guard = crate::boolean::witness::test_lock();
         crate::boolean::witness::reset();
-        // Three faces nearly meeting, with one face displaced by 1e-2 > tau_in (1e-3),
-        // so the 3-surface solve has residual > tau_in and must stay unmerged.
+        // Three faces whose arcs cross cleanly on all 3 faces, with f2's surface
+        // displaced by 0.02 > tau_in (1e-3) so the solve exceeds tau_in and
+        // stays unmerged with cover.incidence_cluster_unmerged recorded.
         let (f0, f1, f2) = ((0usize, 0u32), (1usize, 0u32), (2usize, 0u32));
         let mut surfaces = BTreeMap::new();
         surfaces.insert(
@@ -5409,11 +5410,9 @@ mod tests {
             f1,
             planar_surface([0.0, 0.5, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
         );
-        // f2 is parallel to z=0.5 (Wait: 3 orthogonal planes always intersect at one point;
-        // make f2 parallel to f0 at x=0.52 so no 3-surface point exists within tau_in=1e-3!).
         surfaces.insert(
             f2,
-            planar_surface([0.52, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+            planar_surface([0.0, 0.0, 0.52], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
         );
         let mk = |ord: usize, other: FaceKey2, pts: Vec<[f64; 2]>, canon: Vec<[f64; 3]>| {
             let ids = (0..pts.len())
@@ -5442,14 +5441,24 @@ mod tests {
             .push(mk(2, f2, vec![[0.1, 0.5], [0.9, 0.5]], c2.clone()));
         out.entry(f2)
             .or_default()
-            .push(mk(2, f0, vec![[0.1, 0.5], [0.9, 0.5]], c2));
-        let c3 = vec![[0.52, 0.5, 0.1], [0.52, 0.5, 0.9]];
+            .push(mk(2, f0, vec![[0.5, 0.1], [0.5, 0.9]], c2));
+        let c3 = vec![[0.1, 0.5, 0.5], [0.9, 0.5, 0.5]];
         out.entry(f1)
             .or_default()
-            .push(mk(3, f2, vec![[0.52, 0.1], [0.52, 0.9]], c3.clone()));
+            .push(mk(3, f2, vec![[0.1, 0.5], [0.9, 0.5]], c3.clone()));
         out.entry(f2)
             .or_default()
-            .push(mk(3, f1, vec![[0.5, 0.1], [0.5, 0.9]], c3));
+            .push(mk(3, f1, vec![[0.1, 0.5], [0.9, 0.5]], c3));
+
+        // Verify least-squares solver also measures > tau_in residual on inconsistent 4-plane system.
+        let s3 = planar_surface([0.02, 0.0, 1.5], [1.0, 0.0, -1.0], [0.0, 1.0, -1.0]);
+        let s2_exact = planar_surface([0.0, 0.0, 0.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let (_, _, ls_res) = solve_multi_surface_point(
+            &[&surfaces[&f0], &surfaces[&f1], &s2_exact, &s3],
+            &[[0.5, 0.5]; 4],
+        )
+        .expect("LS solver converges on inconsistent 4-plane cluster");
+        assert!(ls_res > 1.0e-3);
 
         let tight = Policy::with_budget(1.0e-3).expect("valid budget");
         truck_epistemics::with_construction_policy(tight, || {

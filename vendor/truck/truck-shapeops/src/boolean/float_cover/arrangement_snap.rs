@@ -2557,20 +2557,12 @@ mod tests {
     fn rebuild_fallback_canonically_reindexes_and_downgrades_certified_cell() {
         let _guard = crate::boolean::witness::test_lock();
         crate::boolean::witness::reset();
-        // Outer triangle (vertices 0,1,2) + a hole triangle (3,4,5) where two
-        // hole vertices collapse onto the same authored identity (id=99),
-        // making the hole loop collapse below 3 distinct identities while the
-        // outer loop remains valid (!collapsed).
-        let vertices = vec![
-            [0.0, 0.0, 0.0],
-            [10.0, 0.0, 0.0],
-            [0.0, 10.0, 0.0],
-            [2.0, 2.0, 0.0],
-            [4.0, 2.0, 0.0],
-            [2.0, 4.0, 0.0],
-        ];
-        let loops = vec![vec![0, 1, 2], vec![3, 4, 5]];
-        let provisional_ids = vec![1000, 1001, 1002, 1003, 1004, 1005];
+        // Valid Certified triangle (param=0 matches chart axis 0) whose vertex 0
+        // resolves to a non-finite coordinate in `authored`, forcing the
+        // initial rebuild to fail while `!collapsed` holds (`distinct.len() == 3`).
+        let vertices = vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        let loops = vec![vec![0, 1, 2]];
+        let provisional_ids = vec![1000, 1001, 1002];
         let chart = RegularChart::from_parts(
             0,
             (1.0, 2.0),
@@ -2582,14 +2574,11 @@ mod tests {
             CellSegment::new(1000, 1001, CellSegmentSource::FaceBoundary),
             CellSegment::new(1001, 1002, CellSegmentSource::FaceBoundary),
             CellSegment::new(1002, 1000, CellSegmentSource::FaceBoundary),
-            CellSegment::new(1003, 1004, CellSegmentSource::FaceBoundary),
-            CellSegment::new(1004, 1005, CellSegmentSource::FaceBoundary),
-            CellSegment::new(1005, 1003, CellSegmentSource::FaceBoundary),
         ];
         let cell = RegularLeaf::certified_with_cell(
             0,
             0,
-            2,
+            0,
             vertices.clone(),
             loops,
             provisional_ids,
@@ -2600,14 +2589,9 @@ mod tests {
         .expect("valid certified cell");
 
         let mut authored = BTreeMap::new();
-        authored.insert(bits3(vertices[0]), (10, vertices[0]));
+        authored.insert(bits3(vertices[0]), (10, [f64::NAN, 0.0, 0.0]));
         authored.insert(bits3(vertices[1]), (11, vertices[1]));
         authored.insert(bits3(vertices[2]), (12, vertices[2]));
-        // Hole vertices 3 and 5 share canonical id 99 -> hole collapses to 2-gon,
-        // forcing initial rebuild to return None while outer triangle survives.
-        authored.insert(bits3(vertices[3]), (99, vertices[3]));
-        authored.insert(bits3(vertices[4]), (98, vertices[4]));
-        authored.insert(bits3(vertices[5]), (99, vertices[3]));
 
         let mut conformity = SeedConformity::default();
         let out = remap_float_cell(
