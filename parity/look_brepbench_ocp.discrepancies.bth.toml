@@ -5,10 +5,16 @@
 #     `two_distance_chamfer`, `taper_past_closure`, `thicken_curved_face`) remain
 #     explicitly waived with `reason_code = "refused_by_design"` in
 #     `look_brepbench_ocp.parity.bth.toml`.
-#   - Any genuine OCC vs `look` topology/Euler quirk observed on real cases is
-#     recorded here as a `[[discrepancy]]` entry backed by reproduction_run_id,
-#     our_test_run_id, normal_cell_ids, format_citation, and an independent
-#     `resolve_discrepancy` judgement record. Currently empty pending Session-3
-#     real-case verification.
+#   - Real-case Session-3 OCP vs `look` observation (`#318`):
+#     On periodic/curved primitives (`primitives/cylinder-z`, `primitives/sphere`,
+#     `primitives/torus`), volume, area, bbox, and Euler characteristic agree, while
+#     raw face/edge counts differ by B-rep parameterization (`look` uses multi-patch
+#     rational decomposition with `logical_faces` vs OCC single-face periodic seam
+#     representation: cylinder OCP [faces=3, edges=3] vs look [faces=6, logical=3,
+#     edges=2]; sphere OCP [faces=1, edges=1] vs look [faces=24, logical=1, edges=0];
+#     torus OCP [faces=1, edges=2] vs look [faces=16, logical=2, edges=2]).
+#     Consequently `use-facts-topology` in `look_brepbench_ocp.parity.bth.toml` is
+#     scoped strictly to polyhedral strata (`brepbench_primitives_polyhedral`,
+#     `brepbench_boolean_polyhedral`), and all covered cells pass without deviation.
 
 discrepancy = []

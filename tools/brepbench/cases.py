@@ -452,7 +452,7 @@ BREPBENCH_CASES: tuple[BRepBenchCase, ...] = (
     BRepBenchCase("degenerate/fillet-near-limit", "brepbench_degenerate_exact", _build_degen_fillet_near_limit, "Fillet radius at W/2 - 1e-3"),
     BRepBenchCase("degenerate/chamfer-near-limit", "brepbench_degenerate_exact", _build_degen_chamfer_near_limit, "Chamfer distance at W/2 - 1e-3"),
     BRepBenchCase("degenerate/loft-to-cylinder-limit", "brepbench_degenerate_exact", _build_degen_loft_to_cylinder, "Ruled circle loft at delta=1e-6 cylinder limit"),
-    BRepBenchCase("degenerate/fillet-half-width-exact", "brepbench_degenerate_exact", _build_degen_fillet_half_width_exact, "Fillet radius equal to W/2 collapsing side to exact stadium"),
+    BRepBenchCase("degenerate/fillet-half-width-exact", "brepbench_analytic_surpass", _build_degen_fillet_half_width_exact, "Fillet radius equal to W/2 collapsing side to exact stadium (OCP refuses, look constructs exact)", expected_outcome="analytic_only"),
     # Hard-45 degenerate-limit R6 typed refusal cases
     BRepBenchCase("degenerate/fillet-over-limit-r6", "brepbench_degenerate_r6_refusal", _build_degen_fillet_over_limit_r6, "Fillet radius exceeding W/2 consuming face", expected_outcome="refused_r6"),
     BRepBenchCase("degenerate/shell-zero-wall-r6", "brepbench_degenerate_r6_refusal", _build_degen_shell_zero_wall_r6, "Shell thickness equal to W/2 emptying solid", expected_outcome="refused_r6"),
