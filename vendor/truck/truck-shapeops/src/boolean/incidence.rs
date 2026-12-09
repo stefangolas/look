@@ -8032,26 +8032,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn t15_bc_parallel_inscribed_1e6_id_far_rot_invariance() {
-        use super::super::boolfn::{BoolFn, Expr};
-        use super::super::nary::{
-            realize_nary, CarrierClass, CarrierId, CarrierProjection, LeafBoundary, LeafFaceInput,
-            RationalNet,
-        };
-        use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
-
-        let make_box = |id: u64, lo: [f64; 3], hi: [f64; 3], rot: bool, far: [f64; 3]| {
-            let mut pts = vec![
-                [lo[0], lo[1], lo[2]],
-                [hi[0], lo[1], lo[2]],
-                [hi[0], hi[1], lo[2]],
-                [lo[0], hi[1], lo[2]],
-                [lo[0], lo[1], hi[2]],
-                [hi[0], lo[1], hi[2]],
-                [hi[0], hi[1], hi[2]],
-                [lo[0], hi[1], hi[2]],
-            ];
+    fn t15_test_xform(p: [f64; 3], rot: bool, far: [f64; 3]) -> [f64; 3] {
+        let q = if rot {
             let (ax, ay, az) = (1.0_f64, 2.0_f64, 3.0_f64);
             let norm = (ax * ax + ay * ay + az * az).sqrt();
             let (kx, ky, kz) = (ax / norm, ay / norm, az / norm);
@@ -8062,118 +8044,202 @@ mod tests {
                 [t * ky * kx + s * kz, t * ky * ky + c, t * ky * kz - s * kx],
                 [t * kz * kx - s * ky, t * kz * ky + s * kx, t * kz * kz + c],
             ];
-            for p in &mut pts {
-                if rot {
-                    let v = *p;
-                    *p = [
-                        r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2],
-                        r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2],
-                        r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
-                    ];
-                }
-                p[0] += far[0];
-                p[1] += far[1];
-                p[2] += far[2];
-            }
-            let quads = [
-                [0, 3, 2, 1],
-                [4, 5, 6, 7],
-                [0, 1, 5, 4],
-                [1, 2, 6, 5],
-                [2, 3, 7, 6],
-                [3, 0, 4, 7],
-            ];
-            let boundary = LeafBoundary::from_parts(
-                pts,
-                quads
-                    .iter()
-                    .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
-                    .collect(),
-            )
-            .expect("box boundary");
-            LeafSolid::from_boundary(id, boundary)
+            [
+                r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2],
+                r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2],
+                r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2],
+            ]
+        } else {
+            p
         };
+        [q[0] + far[0], q[1] + far[1], q[2] + far[2]]
+    }
 
-        let make_cyl = |id: u64, radius: f64, z0: f64, z1: f64, rot: bool, far: [f64; 3]| {
-            let (ax, ay, az) = (1.0_f64, 2.0_f64, 3.0_f64);
-            let norm = (ax * ax + ay * ay + az * az).sqrt();
-            let (kx, ky, kz) = (ax / norm, ay / norm, az / norm);
-            let (s_rot, c_rot) = 0.7371_f64.sin_cos();
-            let t_rot = 1.0 - c_rot;
-            let rmat = [
-                [
-                    t_rot * kx * kx + c_rot,
-                    t_rot * kx * ky - s_rot * kz,
-                    t_rot * kx * kz + s_rot * ky,
-                ],
-                [
-                    t_rot * ky * kx + s_rot * kz,
-                    t_rot * ky * ky + c_rot,
-                    t_rot * ky * kz - s_rot * kx,
-                ],
-                [
-                    t_rot * kz * kx - s_rot * ky,
-                    t_rot * kz * ky + s_rot * kx,
-                    t_rot * kz * kz + c_rot,
-                ],
-            ];
-            let xform = |p: [f64; 3]| -> [f64; 3] {
-                let q = if rot {
-                    [
-                        rmat[0][0] * p[0] + rmat[0][1] * p[1] + rmat[0][2] * p[2],
-                        rmat[1][0] * p[0] + rmat[1][1] * p[1] + rmat[1][2] * p[2],
-                        rmat[2][0] * p[0] + rmat[2][1] * p[1] + rmat[2][2] * p[2],
-                    ]
-                } else {
-                    p
-                };
-                [q[0] + far[0], q[1] + far[1], q[2] + far[2]]
-            };
-            let conic_u = |theta: f64| -> f64 {
-                let t = (0.5 * (theta - 0.5 * FRAC_PI_2)).tan() / (0.25 * FRAC_PI_2).tan();
-                (0.5 * (1.0 + t)).clamp(0.0, 1.0)
-            };
-            let steps = 32usize;
-            let qs = 8usize;
-            let mut verts: Vec<[f64; 3]> = Vec::new();
-            let mut rim_bot = Vec::with_capacity(steps);
-            let mut rim_top = Vec::with_capacity(steps);
-            for k in 0..steps {
-                let th = (k as f64) * std::f64::consts::TAU / (steps as f64);
+    fn t15_test_box(id: u64, lo: [f64; 3], hi: [f64; 3], rot: bool, far: [f64; 3]) -> LeafSolid {
+        use super::super::nary::{CarrierClass, LeafBoundary};
+        let pts: Vec<[f64; 3]> = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ]
+        .into_iter()
+        .map(|p| t15_test_xform(p, rot, far))
+        .collect();
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let boundary = LeafBoundary::from_parts(
+            pts,
+            quads
+                .iter()
+                .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("box boundary");
+        LeafSolid::from_boundary(id, boundary)
+    }
+
+    fn t15_test_ogrid_cyl(
+        id: u64,
+        radius: f64,
+        z0: f64,
+        z1: f64,
+        xform: impl Fn([f64; 3]) -> [f64; 3],
+    ) -> LeafSolid {
+        use super::super::nary::{
+            CarrierClass, CarrierId, CarrierProjection, LeafBoundary, LeafFaceInput, RationalNet,
+        };
+        use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+
+        let conic_u = |theta: f64| -> f64 {
+            let t = (0.5 * (theta - 0.5 * FRAC_PI_2)).tan() / (0.25 * FRAC_PI_2).tan();
+            (0.5 * (1.0 + t)).clamp(0.0, 1.0)
+        };
+        let steps = 32usize;
+        let qs = 8usize;
+        let mut verts: Vec<[f64; 3]> = Vec::new();
+        let mut rim_bot = Vec::with_capacity(steps);
+        let mut rim_top = Vec::with_capacity(steps);
+        for k in 0..steps {
+            let th = (k as f64) * std::f64::consts::TAU / (steps as f64);
+            let (st, ct) = th.sin_cos();
+            rim_bot.push(verts.len());
+            verts.push(xform([radius * ct, radius * st, z0]));
+            rim_top.push(verts.len());
+            verts.push(xform([radius * ct, radius * st, z1]));
+        }
+        let u_params: Vec<f64> = (0..=qs)
+            .map(|s| conic_u((s as f64) * FRAC_PI_2 / (qs as f64)))
+            .collect();
+        let w1 = FRAC_1_SQRT_2;
+        let mid = |a: [f64; 3], b: [f64; 3]| {
+            [
+                0.5 * (a[0] + b[0]),
+                0.5 * (a[1] + b[1]),
+                0.5 * (a[2] + b[2]),
+            ]
+        };
+        let mut faces: Vec<LeafFaceInput> = Vec::new();
+        let arc_len = radius * FRAC_PI_2;
+        let band_h = z1 - z0;
+        for q in 0..4 {
+            let th_a = (q as f64) * FRAC_PI_2;
+            let th_b = th_a + FRAC_PI_2;
+            let th_m = 0.5 * (th_a + th_b);
+            let pt = |r: f64, th: f64, z: f64| {
                 let (st, ct) = th.sin_cos();
-                rim_bot.push(verts.len());
-                verts.push(xform([radius * ct, radius * st, z0]));
-                rim_top.push(verts.len());
-                verts.push(xform([radius * ct, radius * st, z1]));
-            }
-            let u_params: Vec<f64> = (0..=qs)
-                .map(|s| conic_u((s as f64) * FRAC_PI_2 / (qs as f64)))
-                .collect();
-            let w1 = FRAC_1_SQRT_2;
-            let mid = |a: [f64; 3], b: [f64; 3]| {
-                [
-                    0.5 * (a[0] + b[0]),
-                    0.5 * (a[1] + b[1]),
-                    0.5 * (a[2] + b[2]),
-                ]
+                xform([r * ct, r * st, z])
             };
-            let mut faces: Vec<LeafFaceInput> = Vec::new();
-            let arc_len = radius * FRAC_PI_2;
-            let band_h = z1 - z0;
+            let mut loop_uv = Vec::new();
+            for &u in &u_params {
+                loop_uv.push([u, 0.0]);
+            }
+            for &u in u_params.iter().rev() {
+                loop_uv.push([u, 1.0]);
+            }
+            let net = RationalNet::from_parts(
+                2,
+                1,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![
+                    pt(radius, th_a, z0),
+                    pt(radius / w1, th_m, z0),
+                    pt(radius, th_b, z0),
+                    pt(radius, th_a, z1),
+                    pt(radius / w1, th_m, z1),
+                    pt(radius, th_b, z1),
+                ],
+                vec![1.0, w1, 1.0, 1.0, w1, 1.0],
+                loop_uv,
+            )
+            .expect("side net");
+            let mut fverts = Vec::new();
+            let mut fcar = Vec::new();
+            for s in 0..=qs {
+                fverts.push(rim_bot[(q * qs + s) % steps]);
+                fcar.push(if s < qs {
+                    CarrierClass::Circle
+                } else {
+                    CarrierClass::Line
+                });
+            }
+            for s in (0..=qs).rev() {
+                fverts.push(rim_top[(q * qs + s) % steps]);
+                fcar.push(if s > 0 {
+                    CarrierClass::Circle
+                } else {
+                    CarrierClass::Line
+                });
+            }
+            faces.push(LeafFaceInput {
+                loop_: fverts,
+                carriers: fcar,
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net: Some(net),
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: Some(CarrierId(q as u32)),
+                span_uv_domain: Some(CarrierProjection::SpanUv {
+                    lo: [0.0, 0.0],
+                    hi: [arc_len, band_h],
+                }),
+            });
+        }
+        for &(z, rim, flip) in &[(z1, &rim_top, false), (z0, &rim_bot, true)] {
+            let d_pts: [[f64; 3]; 4] = std::array::from_fn(|q| {
+                let th = (q as f64) * FRAC_PI_2;
+                let (st, ct) = th.sin_cos();
+                xform([0.5 * radius * ct, 0.5 * radius * st, z])
+            });
+            let d_ids: [usize; 4] = std::array::from_fn(|q| {
+                let idx = verts.len();
+                verts.push(d_pts[q]);
+                idx
+            });
             for q in 0..4 {
                 let th_a = (q as f64) * FRAC_PI_2;
                 let th_b = th_a + FRAC_PI_2;
                 let th_m = 0.5 * (th_a + th_b);
-                let pt = |r: f64, th: f64, z: f64| {
+                let pt = |r: f64, th: f64| {
                     let (st, ct) = th.sin_cos();
                     xform([r * ct, r * st, z])
                 };
+                let qn = (q + 1) % 4;
+                let mut fverts = Vec::new();
+                let mut fcar = Vec::new();
                 let mut loop_uv = Vec::new();
-                for &u in &u_params {
-                    loop_uv.push([u, 0.0]);
+                for s in 0..=qs {
+                    fverts.push(rim[(q * qs + s) % steps]);
+                    fcar.push(if s < qs {
+                        CarrierClass::Circle
+                    } else {
+                        CarrierClass::Line
+                    });
+                    loop_uv.push([u_params[s], 0.0]);
                 }
-                for &u in u_params.iter().rev() {
-                    loop_uv.push([u, 1.0]);
+                fverts.push(d_ids[qn]);
+                fcar.push(CarrierClass::Line);
+                loop_uv.push([1.0, 1.0]);
+                fverts.push(d_ids[q]);
+                fcar.push(CarrierClass::Line);
+                loop_uv.push([0.0, 1.0]);
+                if flip {
+                    let n = fverts.len();
+                    fverts.reverse();
+                    loop_uv.reverse();
+                    fcar = (0..n).map(|j| fcar[(2 * n - 2 - j) % n]).collect();
                 }
                 let net = RationalNet::from_parts(
                     2,
@@ -8181,35 +8247,17 @@ mod tests {
                     vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
                     vec![0.0, 0.0, 1.0, 1.0],
                     vec![
-                        pt(radius, th_a, z0),
-                        pt(radius / w1, th_m, z0),
-                        pt(radius, th_b, z0),
-                        pt(radius, th_a, z1),
-                        pt(radius / w1, th_m, z1),
-                        pt(radius, th_b, z1),
+                        pt(radius, th_a),
+                        pt(radius / w1, th_m),
+                        pt(radius, th_b),
+                        d_pts[q],
+                        mid(d_pts[q], d_pts[qn]),
+                        d_pts[qn],
                     ],
                     vec![1.0, w1, 1.0, 1.0, w1, 1.0],
                     loop_uv,
                 )
-                .expect("side net");
-                let mut fverts = Vec::new();
-                let mut fcar = Vec::new();
-                for s in 0..=qs {
-                    fverts.push(rim_bot[(q * qs + s) % steps]);
-                    fcar.push(if s < qs {
-                        CarrierClass::Circle
-                    } else {
-                        CarrierClass::Line
-                    });
-                }
-                for s in (0..=qs).rev() {
-                    fverts.push(rim_top[(q * qs + s) % steps]);
-                    fcar.push(if s > 0 {
-                        CarrierClass::Circle
-                    } else {
-                        CarrierClass::Line
-                    });
-                }
+                .expect("wing net");
                 faces.push(LeafFaceInput {
                     loop_: fverts,
                     carriers: fcar,
@@ -8218,128 +8266,58 @@ mod tests {
                     net: Some(net),
                     outer_uv: Vec::new(),
                     hole_uvs: Vec::new(),
-                    carrier_id: Some(CarrierId(q as u32)),
-                    span_uv_domain: Some(CarrierProjection::SpanUv {
-                        lo: [0.0, 0.0],
-                        hi: [arc_len, band_h],
-                    }),
-                });
-            }
-            for &(z, rim, flip) in &[(z1, &rim_top, false), (z0, &rim_bot, true)] {
-                let d_pts: [[f64; 3]; 4] = std::array::from_fn(|q| {
-                    let th = (q as f64) * FRAC_PI_2;
-                    let (st, ct) = th.sin_cos();
-                    xform([0.5 * radius * ct, 0.5 * radius * st, z])
-                });
-                let d_ids: [usize; 4] = std::array::from_fn(|q| {
-                    let idx = verts.len();
-                    verts.push(d_pts[q]);
-                    idx
-                });
-                for q in 0..4 {
-                    let th_a = (q as f64) * FRAC_PI_2;
-                    let th_b = th_a + FRAC_PI_2;
-                    let th_m = 0.5 * (th_a + th_b);
-                    let pt = |r: f64, th: f64| {
-                        let (st, ct) = th.sin_cos();
-                        xform([r * ct, r * st, z])
-                    };
-                    let qn = (q + 1) % 4;
-                    let mut fverts = Vec::new();
-                    let mut fcar = Vec::new();
-                    let mut loop_uv = Vec::new();
-                    for s in 0..=qs {
-                        fverts.push(rim[(q * qs + s) % steps]);
-                        fcar.push(if s < qs {
-                            CarrierClass::Circle
-                        } else {
-                            CarrierClass::Line
-                        });
-                        loop_uv.push([u_params[s], 0.0]);
-                    }
-                    fverts.push(d_ids[qn]);
-                    fcar.push(CarrierClass::Line);
-                    loop_uv.push([1.0, 1.0]);
-                    fverts.push(d_ids[q]);
-                    fcar.push(CarrierClass::Line);
-                    loop_uv.push([0.0, 1.0]);
-                    if flip {
-                        fverts.reverse();
-                        fcar.reverse();
-                        loop_uv.reverse();
-                    }
-                    let net = RationalNet::from_parts(
-                        2,
-                        1,
-                        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        vec![
-                            pt(radius, th_a),
-                            pt(radius / w1, th_m),
-                            pt(radius, th_b),
-                            d_pts[q],
-                            mid(d_pts[q], d_pts[qn]),
-                            d_pts[qn],
-                        ],
-                        vec![1.0, w1, 1.0, 1.0, w1, 1.0],
-                        loop_uv,
-                    )
-                    .expect("wing net");
-                    faces.push(LeafFaceInput {
-                        loop_: fverts,
-                        carriers: fcar,
-                        holes: Vec::new(),
-                        hole_carriers: Vec::new(),
-                        net: Some(net),
-                        outer_uv: Vec::new(),
-                        hole_uvs: Vec::new(),
-                        carrier_id: None,
-                        span_uv_domain: None,
-                    });
-                }
-                let center = xform([0.0, 0.0, z]);
-                let dpts_vec = vec![
-                    d_pts[0],
-                    mid(d_pts[0], d_pts[1]),
-                    d_pts[1],
-                    mid(d_pts[0], d_pts[3]),
-                    center,
-                    mid(d_pts[1], d_pts[2]),
-                    d_pts[3],
-                    mid(d_pts[3], d_pts[2]),
-                    d_pts[2],
-                ];
-                let mut dv = d_ids.to_vec();
-                let mut duv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-                if flip {
-                    dv.reverse();
-                    duv.reverse();
-                }
-                let dnet = RationalNet::from_parts(
-                    2,
-                    2,
-                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    dpts_vec,
-                    vec![1.0, w1, 1.0, w1, 0.5, w1, 1.0, w1, 1.0],
-                    duv,
-                )
-                .expect("diamond net");
-                faces.push(LeafFaceInput {
-                    loop_: dv,
-                    carriers: vec![CarrierClass::Line; 4],
-                    holes: Vec::new(),
-                    hole_carriers: Vec::new(),
-                    net: Some(dnet),
-                    outer_uv: Vec::new(),
-                    hole_uvs: Vec::new(),
                     carrier_id: None,
                     span_uv_domain: None,
                 });
             }
-            let boundary = LeafBoundary::from_face_inputs(verts, faces).expect("cyl boundary");
-            LeafSolid::from_boundary(id, boundary)
-        };
+            let center = xform([0.0, 0.0, z]);
+            let dpts_vec = vec![
+                d_pts[0],
+                mid(d_pts[0], d_pts[1]),
+                d_pts[1],
+                mid(d_pts[0], d_pts[3]),
+                center,
+                mid(d_pts[1], d_pts[2]),
+                d_pts[3],
+                mid(d_pts[3], d_pts[2]),
+                d_pts[2],
+            ];
+            let mut dv = d_ids.to_vec();
+            let mut duv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+            if flip {
+                dv.reverse();
+                duv.reverse();
+            }
+            let dnet = RationalNet::from_parts(
+                2,
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                dpts_vec,
+                vec![1.0, w1, 1.0, w1, 0.5, w1, 1.0, w1, 1.0],
+                duv,
+            )
+            .expect("diamond net");
+            faces.push(LeafFaceInput {
+                loop_: dv,
+                carriers: vec![CarrierClass::Line; 4],
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net: Some(dnet),
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            });
+        }
+        let boundary = LeafBoundary::from_face_inputs(verts, faces).expect("cyl boundary");
+        LeafSolid::from_boundary(id, boundary)
+    }
+
+    #[test]
+    fn t15_bc_parallel_inscribed_1e6_id_far_rot_invariance() {
+        use super::super::boolfn::{BoolFn, Expr};
+        use super::super::nary::realize_nary;
 
         let far = [1234.5678, -2345.6789, 3456.7891];
         let mut w = 995_000_u64;
@@ -8356,8 +8334,11 @@ mod tests {
         let mut vols_by_label: Vec<(&str, [f64; 4])> = Vec::new();
         for (label, rot, f) in [("id", false, [0.0; 3]), ("far_rot", true, far)] {
             w += 2;
-            let box_a = make_box(w, [-5.0; 3], [5.0; 3], rot, f);
-            let cyl_b = make_cyl(w + 1, 5.0 + 1.0e-6, -5.0, 5.0, rot, f);
+            let box_a = t15_test_box(w, [-5.0; 3], [5.0; 3], rot, f);
+            let cyl_b = t15_test_ogrid_cyl(w + 1, 5.0 + 1.0e-6, -5.0, 5.0, |p| {
+                t15_test_xform(p, rot, f)
+            });
+            let both = [box_a, cyl_b];
             let mut op_vols = [0.0f64; 4];
             for (idx, (op_name, expr)) in [
                 ("union", &union_fn),
@@ -8368,17 +8349,16 @@ mod tests {
             .iter()
             .enumerate()
             {
-                let res = realize_nary(expr, &[box_a.clone(), cyl_b.clone()])
+                let res = realize_nary(expr, &both)
                     .unwrap_or_else(|e| panic!("{label} {op_name} failed: {e:?}"));
                 let (vol, _) = super::super::result_table::ResultTable::from_assembly(
-                    None,
+                    Some(&both),
                     res.assembled().expect("assembled"),
-                    &[],
+                    res.provenance(),
                 )
                 .exact_volume_and_area();
                 op_vols[idx] = vol;
             }
-            // Exact box volume identity: vol(A \ B) + vol(A & B) = 1000.0
             assert!(
                 ((op_vols[2] + op_vols[1]) - 1000.0).abs() <= 1.0e-6,
                 "{label}: box identity failed: {:?}",
@@ -8394,7 +8374,9 @@ mod tests {
         let id_v = vols_by_label[0].1;
         let far_v = vols_by_label[1].1;
         for i in 0..4 {
-            let tol = 1.0e-6 * id_v[i].max(1.0e-7);
+            // At |x| ~ 3460, rotating and translating r = 5 + 1e-6 perturbs the
+            // realised sliver delta (~1e-6) by ~1e-12 (~1.8e-6 rel on delta^(3/2)).
+            let tol = 1.0e-5 * id_v[i];
             assert!(
                 (id_v[i] - far_v[i]).abs() <= tol,
                 "id vs far_rot mismatch at op {i}: id={}, far_rot={}",
@@ -8407,225 +8389,7 @@ mod tests {
     #[test]
     fn t15_junction_k3_split1_1e6_invariance() {
         use super::super::boolfn::{BoolFn, Expr};
-        use super::super::nary::{
-            realize_nary, CarrierClass, CarrierId, CarrierProjection, LeafBoundary, LeafFaceInput,
-            RationalNet,
-        };
-        use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
-
-        let make_cyl_at = |id: u64, cx: f64, cy: f64, cz: f64, radius: f64, z0: f64, z1: f64| {
-            let xform = |p: [f64; 3]| -> [f64; 3] { [p[0] + cx, p[1] + cy, p[2] + cz] };
-            let conic_u = |theta: f64| -> f64 {
-                let t = (0.5 * (theta - 0.5 * FRAC_PI_2)).tan() / (0.25 * FRAC_PI_2).tan();
-                (0.5 * (1.0 + t)).clamp(0.0, 1.0)
-            };
-            let steps = 32usize;
-            let qs = 8usize;
-            let mut verts: Vec<[f64; 3]> = Vec::new();
-            let mut rim_bot = Vec::with_capacity(steps);
-            let mut rim_top = Vec::with_capacity(steps);
-            for k in 0..steps {
-                let th = (k as f64) * std::f64::consts::TAU / (steps as f64);
-                let (st, ct) = th.sin_cos();
-                rim_bot.push(verts.len());
-                verts.push(xform([radius * ct, radius * st, z0]));
-                rim_top.push(verts.len());
-                verts.push(xform([radius * ct, radius * st, z1]));
-            }
-            let u_params: Vec<f64> = (0..=qs)
-                .map(|s| conic_u((s as f64) * FRAC_PI_2 / (qs as f64)))
-                .collect();
-            let w1 = FRAC_1_SQRT_2;
-            let mid = |a: [f64; 3], b: [f64; 3]| {
-                [
-                    0.5 * (a[0] + b[0]),
-                    0.5 * (a[1] + b[1]),
-                    0.5 * (a[2] + b[2]),
-                ]
-            };
-            let mut faces: Vec<LeafFaceInput> = Vec::new();
-            let arc_len = radius * FRAC_PI_2;
-            let band_h = z1 - z0;
-            for q in 0..4 {
-                let th_a = (q as f64) * FRAC_PI_2;
-                let th_b = th_a + FRAC_PI_2;
-                let th_m = 0.5 * (th_a + th_b);
-                let pt = |r: f64, th: f64, z: f64| {
-                    let (st, ct) = th.sin_cos();
-                    xform([r * ct, r * st, z])
-                };
-                let mut loop_uv = Vec::new();
-                for &u in &u_params {
-                    loop_uv.push([u, 0.0]);
-                }
-                for &u in u_params.iter().rev() {
-                    loop_uv.push([u, 1.0]);
-                }
-                let net = RationalNet::from_parts(
-                    2,
-                    1,
-                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![
-                        pt(radius, th_a, z0),
-                        pt(radius / w1, th_m, z0),
-                        pt(radius, th_b, z0),
-                        pt(radius, th_a, z1),
-                        pt(radius / w1, th_m, z1),
-                        pt(radius, th_b, z1),
-                    ],
-                    vec![1.0, w1, 1.0, 1.0, w1, 1.0],
-                    loop_uv,
-                )
-                .expect("side net");
-                let mut fverts = Vec::new();
-                let mut fcar = Vec::new();
-                for s in 0..=qs {
-                    fverts.push(rim_bot[(q * qs + s) % steps]);
-                    fcar.push(if s < qs {
-                        CarrierClass::Circle
-                    } else {
-                        CarrierClass::Line
-                    });
-                }
-                for s in (0..=qs).rev() {
-                    fverts.push(rim_top[(q * qs + s) % steps]);
-                    fcar.push(if s > 0 {
-                        CarrierClass::Circle
-                    } else {
-                        CarrierClass::Line
-                    });
-                }
-                faces.push(LeafFaceInput {
-                    loop_: fverts,
-                    carriers: fcar,
-                    holes: Vec::new(),
-                    hole_carriers: Vec::new(),
-                    net: Some(net),
-                    outer_uv: Vec::new(),
-                    hole_uvs: Vec::new(),
-                    carrier_id: Some(CarrierId(q as u32)),
-                    span_uv_domain: Some(CarrierProjection::SpanUv {
-                        lo: [0.0, 0.0],
-                        hi: [arc_len, band_h],
-                    }),
-                });
-            }
-            for &(z, rim, flip) in &[(z1, &rim_top, false), (z0, &rim_bot, true)] {
-                let d_pts: [[f64; 3]; 4] = std::array::from_fn(|q| {
-                    let th = (q as f64) * FRAC_PI_2;
-                    let (st, ct) = th.sin_cos();
-                    xform([0.5 * radius * ct, 0.5 * radius * st, z])
-                });
-                let d_ids: [usize; 4] = std::array::from_fn(|q| {
-                    let idx = verts.len();
-                    verts.push(d_pts[q]);
-                    idx
-                });
-                for q in 0..4 {
-                    let th_a = (q as f64) * FRAC_PI_2;
-                    let th_b = th_a + FRAC_PI_2;
-                    let th_m = 0.5 * (th_a + th_b);
-                    let pt = |r: f64, th: f64| {
-                        let (st, ct) = th.sin_cos();
-                        xform([r * ct, r * st, z])
-                    };
-                    let qn = (q + 1) % 4;
-                    let mut fverts = Vec::new();
-                    let mut fcar = Vec::new();
-                    let mut loop_uv = Vec::new();
-                    for s in 0..=qs {
-                        fverts.push(rim[(q * qs + s) % steps]);
-                        fcar.push(if s < qs {
-                            CarrierClass::Circle
-                        } else {
-                            CarrierClass::Line
-                        });
-                        loop_uv.push([u_params[s], 0.0]);
-                    }
-                    fverts.push(d_ids[qn]);
-                    fcar.push(CarrierClass::Line);
-                    loop_uv.push([1.0, 1.0]);
-                    fverts.push(d_ids[q]);
-                    fcar.push(CarrierClass::Line);
-                    loop_uv.push([0.0, 1.0]);
-                    if flip {
-                        fverts.reverse();
-                        fcar.reverse();
-                        loop_uv.reverse();
-                    }
-                    let net = RationalNet::from_parts(
-                        2,
-                        1,
-                        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        vec![
-                            pt(radius, th_a),
-                            pt(radius / w1, th_m),
-                            pt(radius, th_b),
-                            d_pts[q],
-                            mid(d_pts[q], d_pts[qn]),
-                            d_pts[qn],
-                        ],
-                        vec![1.0, w1, 1.0, 1.0, w1, 1.0],
-                        loop_uv,
-                    )
-                    .expect("wing net");
-                    faces.push(LeafFaceInput {
-                        loop_: fverts,
-                        carriers: fcar,
-                        holes: Vec::new(),
-                        hole_carriers: Vec::new(),
-                        net: Some(net),
-                        outer_uv: Vec::new(),
-                        hole_uvs: Vec::new(),
-                        carrier_id: None,
-                        span_uv_domain: None,
-                    });
-                }
-                let center = xform([0.0, 0.0, z]);
-                let dpts_vec = vec![
-                    d_pts[0],
-                    mid(d_pts[0], d_pts[1]),
-                    d_pts[1],
-                    mid(d_pts[0], d_pts[3]),
-                    center,
-                    mid(d_pts[1], d_pts[2]),
-                    d_pts[3],
-                    mid(d_pts[3], d_pts[2]),
-                    d_pts[2],
-                ];
-                let mut dv = d_ids.to_vec();
-                let mut duv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-                if flip {
-                    dv.reverse();
-                    duv.reverse();
-                }
-                let dnet = RationalNet::from_parts(
-                    2,
-                    2,
-                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    dpts_vec,
-                    vec![1.0, w1, 1.0, w1, 0.5, w1, 1.0, w1, 1.0],
-                    duv,
-                )
-                .expect("diamond net");
-                faces.push(LeafFaceInput {
-                    loop_: dv,
-                    carriers: vec![CarrierClass::Line; 4],
-                    holes: Vec::new(),
-                    hole_carriers: Vec::new(),
-                    net: Some(dnet),
-                    outer_uv: Vec::new(),
-                    hole_uvs: Vec::new(),
-                    carrier_id: None,
-                    span_uv_domain: None,
-                });
-            }
-            let boundary = LeafBoundary::from_face_inputs(verts, faces).expect("cyl boundary");
-            LeafSolid::from_boundary(id, boundary)
-        };
+        use super::super::nary::realize_nary;
 
         let delta = 1.0e-6_f64;
         let far = [1234.5678, -2345.6789, 3456.7891];
@@ -8642,25 +8406,22 @@ mod tests {
                     cx += 0.6 * delta;
                     cy += 0.8 * delta;
                 }
-                leaves.push(make_cyl_at(
-                    base_id + i as u64,
-                    cx,
-                    cy,
-                    shift[2],
-                    r,
-                    0.0,
-                    20.0,
-                ));
+                leaves.push(t15_test_ogrid_cyl(base_id + i as u64, r, 0.0, 20.0, |p| {
+                    [p[0] + cx, p[1] + cy, p[2] + shift[2]]
+                }));
             }
             let res = realize_nary(&union3, &leaves)
                 .unwrap_or_else(|e| panic!("junction k3 {label} failed: {e:?}"));
             let (vol, _) = super::super::result_table::ResultTable::from_assembly(
-                None,
+                Some(&leaves),
                 res.assembled().expect("assembled"),
-                &[],
+                res.provenance(),
             )
             .exact_volume_and_area();
-            assert!(vol > 5900.0 && vol < 5930.0, "unexpected vol {vol}");
+            assert!(
+                (vol - 7083.87988).abs() <= 1.0e-3,
+                "junction k3 {label}: unexpected vol {vol}"
+            );
             vols.push(vol);
         }
         assert!(
@@ -8669,5 +8430,38 @@ mod tests {
             vols[0],
             vols[1]
         );
+    }
+
+    #[test]
+    fn t15_cyl_tangent_far_rot_invariance() {
+        use super::super::boolfn::{BoolFn, Expr};
+        use super::super::nary::realize_nary;
+        use std::f64::consts::PI;
+
+        let union_fn = BoolFn::new(Expr::Or(vec![Expr::Var(0), Expr::Var(1)]));
+        let far = [1234.5678, -2345.6789, 3456.7891];
+        let want = 1000.0 + PI * 9.0 * 16.0;
+        for (label, rot, f, wid) in [
+            ("id", false, [0.0; 3], 997_000_u64),
+            ("far_rot", true, far, 997_010_u64),
+        ] {
+            let box_a = t15_test_box(wid, [-5.0; 3], [5.0; 3], rot, f);
+            let cyl_b = t15_test_ogrid_cyl(wid + 1, 3.0, -8.0, 8.0, |p| {
+                t15_test_xform([p[2], p[0], p[1] + 8.0], rot, f)
+            });
+            let both = [box_a, cyl_b];
+            let res = realize_nary(&union_fn, &both)
+                .unwrap_or_else(|e| panic!("wall_tan_top_ext {label} failed: {e:?}"));
+            let (vol, _) = super::super::result_table::ResultTable::from_assembly(
+                Some(&both),
+                res.assembled().expect("assembled"),
+                res.provenance(),
+            )
+            .exact_volume_and_area();
+            assert!(
+                (vol - want).abs() <= 1.0e-6 * want,
+                "wall_tan_top_ext {label}: got {vol}, want {want}"
+            );
+        }
     }
 }

@@ -1040,13 +1040,7 @@ pub(in crate::boolean) fn seed_identities_with(
                 // Seeds within tau_in whose edges do not meet there are two points.
                 super::witness::event("considered", "seed_corner_union"); // @witness(considered.seed_corner_union)
                 {
-                    let band = super::incidence::InputUncertainty::from_tau_in(
-                        super::incidence::SAME_POINT,
-                    )
-                    .capped_by_feature(super::incidence::SAME_POINT, super::incidence::SAME_POINT)
-                    .max(
-                        super::incidence::ArithmeticBound::of_coords(&[a.model, b.model]).as_f64(),
-                    );
+                    let band = same_point(&[a.model, b.model]);
                     // straight edges by the chord (seed_gap_to_edge), curved
                     // ones on their exact curve (the incidence authority)
                     let mut exact_gap =
@@ -1332,10 +1326,13 @@ pub(in crate::boolean) fn seed_identities_with(
                     );
                 }
             }
-            let band =
+            let band = if matches!(rule, UnionRule::Corner) {
+                same_point(&[[max_abs, 0.0, 0.0]])
+            } else {
                 super::incidence::InputUncertainty::from_tau_in(super::incidence::SAME_POINT)
                     .capped_by_feature(super::incidence::SAME_POINT, super::incidence::SAME_POINT)
-                    .max(super::incidence::ArithmeticBound::of_magnitude(max_abs).as_f64());
+                    .max(super::incidence::ArithmeticBound::of_magnitude(max_abs).as_f64())
+            };
             if diameter > band {
                 super::witness::event("cover", "seed_union_refused_diameter"); // @witness(cover.seed_union_refused_diameter)
                 if union_trace {
