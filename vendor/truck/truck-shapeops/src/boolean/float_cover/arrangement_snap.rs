@@ -1091,7 +1091,163 @@ fn remap_float_cell_resolved(
                 return None;
             }
             conformity.rebuild_rejected += 1;
-            Some(cell.clone())
+            super::witness::event("cover", "rebuild_fallback_inconclusive"); // @witness(cover.rebuild_fallback_inconclusive)
+            super::dlog::record("cover", "rebuild_fallback")
+                .outcome("inconclusive")
+                .face((leaf, face))
+                .text(|| {
+                    format!(
+                        "canonical re-index + FloatDecided downgrade (slits_dropped={slits_dropped_here})"
+                    )
+                })
+                .emit();
+            let downgrade_measure = if cell.measure().is_finite() {
+                cell.measure().max(0.0)
+            } else {
+                0.0
+            };
+            // First try filtering out any collapsed sub-loops (< 3 distinct
+            // vertices) while keeping all valid surviving loops and their
+            // canonical identities.
+            let mut surv_pos: rustc_hash::FxHashMap<u64, usize> = rustc_hash::FxHashMap::default();
+            let mut surv_ids: Vec<u64> = Vec::new();
+            let mut surv_vertices: Vec<[f64; 3]> = Vec::new();
+            let mut surv_uvs: Vec<[f64; 2]> = Vec::new();
+            let mut surv_loops: Vec<Vec<usize>> = Vec::new();
+            let mut surv_segments: Vec<CellSegment> = Vec::new();
+            for edges in &loop_edges {
+                if edges.len() < 3 {
+                    continue;
+                }
+                let mut loop_ = Vec::with_capacity(edges.len());
+                let mut loop_segments = Vec::with_capacity(edges.len());
+                for &(from, to, source, produced, arc_partner, _segment_index) in edges {
+                    let (Some(&id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
+                        continue;
+                    };
+                    let position = *surv_pos.entry(id).or_insert_with(|| {
+                        let idx = surv_ids.len();
+                        surv_ids.push(id);
+                        surv_vertices.push(vertices[from]);
+                        if keep_uvs {
+                            surv_uvs.push(cell_uvs[from]);
+                        }
+                        idx
+                    });
+                    loop_.push(position);
+                    let partner = if produced {
+                        let known = |key: &u64| {
+                            partners
+                                .get(key)
+                                .copied()
+                                .filter(|leaf| *leaf != usize::MAX)
+                        };
+                        arc_partner
+                            .or_else(|| known(&id).or_else(|| known(&to_id)).or(face_partner))
+                    } else {
+                        None
+                    };
+                    let also = if source == CellSegmentSource::Trace {
+                        also_by_pair
+                            .get(&(id.min(to_id), id.max(to_id)))
+                            .cloned()
+                            .unwrap_or_default()
+                    } else {
+                        crate::boolean::nary::LeafSet::new()
+                    };
+                    loop_segments.push(
+                        CellSegment::with_partner(id, to_id, source, partner).with_also(also),
+                    );
+                }
+                if loop_.len() >= 3 && loop_segments.len() == loop_.len() {
+                    surv_loops.push(loop_);
+                    surv_segments.extend(loop_segments);
+                }
+            }
+            if let Some(reindexed) = RegularLeaf::graded_with_cell(
+                leaf,
+                face,
+                cell.param(),
+                surv_vertices,
+                surv_loops,
+                surv_ids,
+                cell.chart().clone(),
+                cell.side(),
+                surv_segments,
+                P2Grade::FloatDecided,
+                downgrade_measure,
+            ) {
+                return Some(if keep_uvs {
+                    reindexed.with_uvs(surv_uvs)
+                } else {
+                    reindexed
+                });
+            }
+            // Last-resort canonical re-index over `cell`: ensure pairwise
+            // distinct canonical identities and downgrade grade to FloatDecided
+            // instead of returning raw provisional DCEL identities as Certified.
+            let mut used_ids: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
+            let mut reindexed_ids: Vec<u64> = Vec::with_capacity(cell.vertices().len());
+            for pos in 0..cell.vertices().len() {
+                let candidate = ids
+                    .get(pos)
+                    .copied()
+                    .filter(|id| used_ids.insert(*id))
+                    .unwrap_or_else(|| {
+                        let mut salt = pos as u32;
+                        loop {
+                            let fresh = super::nassemble::local_vertex_identity(leaf, face, salt);
+                            if used_ids.insert(fresh) {
+                                break fresh;
+                            }
+                            salt = salt.wrapping_add(1);
+                        }
+                    });
+                reindexed_ids.push(candidate);
+            }
+            let mut reindexed_segments: Vec<CellSegment> = Vec::new();
+            let mut seg_cursor = 0usize;
+            for lp in cell.loops() {
+                let n = lp.len();
+                for step in 0..n {
+                    let (Some(&a), Some(&b)) = (lp.get(step), lp.get((step + 1) % n)) else {
+                        seg_cursor += 1;
+                        continue;
+                    };
+                    let (Some(&ida), Some(&idb)) = (reindexed_ids.get(a), reindexed_ids.get(b))
+                    else {
+                        seg_cursor += 1;
+                        continue;
+                    };
+                    let orig = cell.segments().get(seg_cursor);
+                    let source = orig
+                        .map(|s| s.source())
+                        .unwrap_or(CellSegmentSource::FaceBoundary);
+                    let partner = orig.and_then(|s| s.partner());
+                    let also = orig.map(|s| s.also().clone()).unwrap_or_default();
+                    reindexed_segments
+                        .push(CellSegment::with_partner(ida, idb, source, partner).with_also(also));
+                    seg_cursor += 1;
+                }
+            }
+            let downgraded = RegularLeaf::graded_with_cell(
+                leaf,
+                face,
+                cell.param(),
+                cell.vertices().to_vec(),
+                cell.loops().to_vec(),
+                reindexed_ids,
+                cell.chart().clone(),
+                cell.side(),
+                reindexed_segments,
+                P2Grade::FloatDecided,
+                downgrade_measure,
+            )?;
+            Some(if keep_uvs {
+                downgraded.with_uvs(cell_uvs.to_vec())
+            } else {
+                downgraded
+            })
         }
     }
 }
@@ -2019,6 +2175,7 @@ fn float_cover_inner(
                             );
                         }
                     }
+                    let prev_rebuild_rejected = out_res.conformity.rebuild_rejected;
                     let cells = raw_cells
                         .iter()
                         .filter_map(|(cell, cell_dcel_vertices, seed_uv)| {
@@ -2044,6 +2201,17 @@ fn float_cover_inner(
                             .map(|cell| cell.with_seed(seed))
                         })
                         .collect::<Vec<_>>();
+                    if out_res.conformity.rebuild_rejected > prev_rebuild_rejected {
+                        face_residuals.push(FloatResidual::new(
+                            FloatResidualKind::Arrangement,
+                            None,
+                            None,
+                            format!(
+                                "inconclusive: cover.rebuild_fallback re-indexed {} cell(s) and downgraded to FloatDecided",
+                                out_res.conformity.rebuild_rejected - prev_rebuild_rejected
+                            ),
+                        ));
+                    }
                     if super::diag::face("LOOK_FACE_CELLS", leaf, face) {
                         for (index, cell) in cells.iter().enumerate() {
                             eprintln!(
@@ -2371,4 +2539,98 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
         base.face_incidence().to_vec(),
         tier,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boolean::nary::{CellSide, RegularChart};
+
+    #[test]
+    fn rebuild_fallback_canonically_reindexes_and_downgrades_certified_cell() {
+        let _guard = crate::boolean::witness::test_lock();
+        crate::boolean::witness::reset();
+        // Outer triangle (vertices 0,1,2) + a hole triangle (3,4,5) where two
+        // hole vertices collapse onto the same authored identity (id=99),
+        // making the hole loop collapse below 3 distinct identities while the
+        // outer loop remains valid (!collapsed).
+        let vertices = vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [2.0, 2.0, 0.0],
+            [4.0, 2.0, 0.0],
+            [2.0, 4.0, 0.0],
+        ];
+        let loops = vec![vec![0, 1, 2], vec![3, 4, 5]];
+        let provisional_ids = vec![1000, 1001, 1002, 1003, 1004, 1005];
+        let chart = RegularChart::from_axes([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+            .expect("valid chart");
+        let segments = vec![
+            CellSegment::new(1000, 1001, CellSegmentSource::FaceBoundary),
+            CellSegment::new(1001, 1002, CellSegmentSource::FaceBoundary),
+            CellSegment::new(1002, 1000, CellSegmentSource::FaceBoundary),
+            CellSegment::new(1003, 1004, CellSegmentSource::FaceBoundary),
+            CellSegment::new(1004, 1005, CellSegmentSource::FaceBoundary),
+            CellSegment::new(1005, 1003, CellSegmentSource::FaceBoundary),
+        ];
+        let cell = RegularLeaf::certified_with_cell(
+            0,
+            0,
+            2,
+            vertices.clone(),
+            loops,
+            provisional_ids,
+            chart,
+            CellSide::Minus,
+            segments,
+        )
+        .expect("valid certified cell");
+
+        let mut authored = BTreeMap::new();
+        authored.insert(bits3(vertices[0]), (10, vertices[0]));
+        authored.insert(bits3(vertices[1]), (11, vertices[1]));
+        authored.insert(bits3(vertices[2]), (12, vertices[2]));
+        // Hole vertices 3 and 5 share canonical id 99 -> hole collapses to 2-gon,
+        // forcing initial rebuild to return None while outer triangle survives.
+        authored.insert(bits3(vertices[3]), (99, vertices[3]));
+        authored.insert(bits3(vertices[4]), (98, vertices[4]));
+        authored.insert(bits3(vertices[5]), (99, vertices[3]));
+
+        let mut conformity = SeedConformity::default();
+        let out = remap_float_cell(
+            &cell,
+            &authored,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+            &[],
+            false,
+            0,
+            0,
+            &mut conformity,
+            None,
+            &BTreeMap::new(),
+            None,
+        )
+        .expect("non-collapsed outer loop survives with re-index + downgrade");
+
+        assert_eq!(conformity.rebuild_rejected, 1);
+        assert!(
+            matches!(out.grade(), P2Grade::FloatDecided),
+            "rebuild_fallback must downgrade Certified cell to FloatDecided, got {:?}",
+            out.grade()
+        );
+        assert_eq!(out.ids(), &[10, 11, 12]);
+        assert!(out.boundary_is_incident());
+        let snap = crate::boolean::witness::snapshot();
+        let count = snap
+            .events
+            .get(&("cover", "rebuild_fallback_inconclusive"))
+            .copied()
+            .unwrap_or(0);
+        assert_eq!(count, 1);
+        crate::boolean::witness::reset();
+    }
 }

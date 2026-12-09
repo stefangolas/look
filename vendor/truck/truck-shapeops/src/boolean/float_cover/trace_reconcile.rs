@@ -1589,11 +1589,22 @@ pub(super) const INTERIOR_RETRACE_RATIO: f64 = 5.0e-2;
 /// The geometry must agree too: every point of `arc` lies within
 /// [`INTERIOR_RETRACE_RATIO`] of the local segment length of the anchored arc
 /// on both faces. Returns the largest ratio seen when it drops.
+#[cfg(test)]
 pub(super) fn interior_retrace(
     ordinal: usize,
     arc: &super::float_trace::TraceArc,
     arcs: &[super::float_trace::TraceArc],
     anchors: &super::sliver_cell::Anchors,
+) -> Option<f64> {
+    interior_retrace_with(ordinal, arc, arcs, anchors, &mut |_| None)
+}
+
+pub(super) fn interior_retrace_with(
+    ordinal: usize,
+    arc: &super::float_trace::TraceArc,
+    arcs: &[super::float_trace::TraceArc],
+    anchors: &super::sliver_cell::Anchors,
+    mut surface_of: impl FnMut(FaceRef) -> Option<SharedSurface>,
 ) -> Option<f64> {
     if arc.start.is_some() || arc.closed || arc.unmatched {
         return None;
@@ -1613,13 +1624,26 @@ pub(super) fn interior_retrace(
         }
         let left = chord_ratio(&arc.left_points, &anchored.left_points);
         let right = chord_ratio(&arc.right_points, &anchored.right_points);
-        // One curve when the polylines coincide on either face (see
-        // `unmatched_retrace`).
-        if let (Some(left), Some(right)) = (left, right) {
-            let ratio = left.min(right);
-            if ratio <= INTERIOR_RETRACE_RATIO {
-                return Some(ratio);
+        match (left, right) {
+            (Some(l), Some(r)) if l <= INTERIOR_RETRACE_RATIO && r <= INTERIOR_RETRACE_RATIO => {
+                return Some(l.min(r));
             }
+            (Some(l), Some(r)) if l.min(r) <= INTERIOR_RETRACE_RATIO => {
+                if single_chart_retrace_3d_ok(
+                    arc.pair,
+                    &arc.left_points,
+                    &arc.right_points,
+                    &anchored.left_points,
+                    &anchored.right_points,
+                    INTERIOR_RETRACE_RATIO,
+                    true,
+                    &mut surface_of,
+                ) {
+                    return Some(l.min(r));
+                }
+                continue;
+            }
+            _ => {}
         }
         let ml = interior_retrace_mean_step_ratio(
             &arc.left_points,
@@ -1633,7 +1657,20 @@ pub(super) fn interior_retrace(
         );
         match (ml, mr) {
             (Some(a), Some(b)) => return Some(a.min(b)),
-            (Some(one), None) | (None, Some(one)) => return Some(one),
+            (Some(one), None) | (None, Some(one)) => {
+                if single_chart_retrace_3d_ok(
+                    arc.pair,
+                    &arc.left_points,
+                    &arc.right_points,
+                    &anchored.left_points,
+                    &anchored.right_points,
+                    INTERIOR_RETRACE_RATIO,
+                    true,
+                    &mut surface_of,
+                ) {
+                    return Some(one);
+                }
+            }
             (None, None) => {}
         }
     }
@@ -2107,11 +2144,22 @@ pub(super) fn segment_ratio(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Option
 /// Every point must lie within [`INTERIOR_RETRACE_RATIO`] of the local
 /// segment of the anchored arc, except a tail past the anchored arc's far end
 /// no longer than its last segment (one march step of overshoot).
+#[cfg(test)]
 pub(super) fn unmatched_retrace(
     ordinal: usize,
     arc: &super::float_trace::TraceArc,
     arcs: &[super::float_trace::TraceArc],
     anchors: &super::sliver_cell::Anchors,
+) -> Option<f64> {
+    unmatched_retrace_with(ordinal, arc, arcs, anchors, &mut |_| None)
+}
+
+pub(super) fn unmatched_retrace_with(
+    ordinal: usize,
+    arc: &super::float_trace::TraceArc,
+    arcs: &[super::float_trace::TraceArc],
+    anchors: &super::sliver_cell::Anchors,
+    mut surface_of: impl FnMut(FaceRef) -> Option<SharedSurface>,
 ) -> Option<f64> {
     if !arc.unmatched || arc.closed {
         return None;
@@ -2137,18 +2185,36 @@ pub(super) fn unmatched_retrace(
         } else {
             continue;
         };
-        let left = tail_chord_ratio(&arc.left_points, &anchored.left_points, far_is_first);
-        let right = tail_chord_ratio(&arc.right_points, &anchored.right_points, far_is_first);
-        // Both marches lie on the same pair's intersection, and a face's
-        // (u, v) is one model point: polylines that coincide on either face
-        // are one curve. The other face can disagree by more where the curve
-        // is ill-conditioned there (sidepod m000: leaf 1 face 1349 x leaf 15
-        // face 138, a hook on face 1349 with ratio 6e-2 while face 138 agrees
-        // to 7e-5). The overshoot tail must still pass on both faces.
-        if let (Some(left), Some(right)) = (left, right) {
-            let ratio = left.min(right);
+        let kept_left = trim_overshoot_tail(&arc.left_points, &anchored.left_points, far_is_first);
+        let kept_right =
+            trim_overshoot_tail(&arc.right_points, &anchored.right_points, far_is_first);
+        let left = kept_left
+            .as_deref()
+            .and_then(|k| chord_ratio(k, &anchored.left_points));
+        let right = kept_right
+            .as_deref()
+            .and_then(|k| chord_ratio(k, &anchored.right_points));
+        if let (Some(l), Some(r)) = (left, right) {
+            let ratio = l.min(r);
             if ratio <= INTERIOR_RETRACE_RATIO {
-                return Some(ratio);
+                if l.max(r) <= INTERIOR_RETRACE_RATIO {
+                    return Some(ratio);
+                }
+                let (Some(kl), Some(kr)) = (kept_left.as_deref(), kept_right.as_deref()) else {
+                    continue;
+                };
+                if single_chart_retrace_3d_ok(
+                    arc.pair,
+                    kl,
+                    kr,
+                    &anchored.left_points,
+                    &anchored.right_points,
+                    INTERIOR_RETRACE_RATIO,
+                    false,
+                    &mut surface_of,
+                ) {
+                    return Some(ratio);
+                }
             }
         }
     }
@@ -2592,6 +2658,159 @@ pub(super) fn interior_retrace_mean_step_ratio(
         }
     }
     Some(largest_inlier)
+}
+
+/// Evaluates whether two UV polylines on `surface` agree in 3D model space
+/// under a dimensionless chord/Hausdorff check (`<= bound`).
+/// Returns `None` if the surface collapses `anchored` to a single point (e.g.,
+/// at a pole) and `candidate` stays at that point, `Some(true)` if confirmed,
+/// `Some(false)` if refuted in 3D.
+fn model_3d_retrace_check(
+    surface: &SharedSurface,
+    cand_uv: &[[f64; 2]],
+    anch_uv: &[[f64; 2]],
+    bound: f64,
+    allow_outliers: bool,
+) -> Option<bool> {
+    if cand_uv.len() < 2 || anch_uv.len() < 2 {
+        return None;
+    }
+    let eval_3d = |uvs: &[[f64; 2]]| -> Option<Vec<[f64; 3]>> {
+        let mut pts = Vec::with_capacity(uvs.len());
+        for uv in uvs {
+            let p = surface.subs(uv[0], uv[1]);
+            if !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()) {
+                return None;
+            }
+            pts.push([p.x, p.y, p.z]);
+        }
+        Some(pts)
+    };
+    let cand = eval_3d(cand_uv)?;
+    let anch = eval_3d(anch_uv)?;
+    let dist3 = |a: [f64; 3], b: [f64; 3]| {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    };
+    let mut arc_len = 0.0_f64;
+    let mut pos_segs = 0usize;
+    for seg in anch.windows(2) {
+        let l = dist3(seg[0], seg[1]);
+        if l > 0.0 && l.is_finite() {
+            arc_len += l;
+            pos_segs += 1;
+        }
+    }
+    if !(arc_len > 0.0) || pos_segs == 0 {
+        let p0 = anch[0];
+        let band = same_point(&[p0]);
+        return if cand.iter().all(|&p| dist3(p, p0) <= band) {
+            None
+        } else {
+            Some(false)
+        };
+    }
+    let mean_seg = arc_len / pos_segs as f64;
+    let max_global = bound * arc_len;
+    let peak_bound = bound.max(0.5);
+    let max_outliers = if allow_outliers { cand.len() / 20 } else { 0 };
+    let mut outliers = 0usize;
+    let n = cand.len();
+    for (ci, &pt) in cand.iter().enumerate() {
+        let prev_l = if ci > 0 { dist3(pt, cand[ci - 1]) } else { 0.0 };
+        let next_l = if ci + 1 < n {
+            dist3(cand[ci + 1], pt)
+        } else {
+            0.0
+        };
+        let cand_step = prev_l.max(next_l);
+        let mut best: Option<(f64, f64)> = None;
+        for seg in anch.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let length = dist3(a, b);
+            if length <= 0.0 {
+                continue;
+            }
+            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let ap = [pt[0] - a[0], pt[1] - a[1], pt[2] - a[2]];
+            let t = ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / (length * length))
+                .clamp(0.0, 1.0);
+            let foot = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
+            let d = dist3(pt, foot);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, length));
+            }
+        }
+        let Some((d, length)) = best else {
+            return Some(false);
+        };
+        if d > max_global {
+            return Some(false);
+        }
+        let denom = length.max(cand_step).max(mean_seg);
+        let ratio = d / denom;
+        if ratio > bound {
+            if !allow_outliers || ratio > peak_bound {
+                return Some(false);
+            }
+            outliers += 1;
+            if outliers > max_outliers {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
+/// Guards an ambiguous single-chart retrace (where only one of the two UV
+/// charts passed) by checking 3D model-space chord/Hausdorff proximity on both
+/// faces' surfaces. Preserves `3f3f92d3` single-well-conditioned-chart drops
+/// while rejecting distinct 3D curves that project close on one bad UV chart.
+#[allow(clippy::too_many_arguments)]
+fn single_chart_retrace_3d_ok(
+    pair: (FaceRef, FaceRef),
+    cand_left: &[[f64; 2]],
+    cand_right: &[[f64; 2]],
+    anch_left: &[[f64; 2]],
+    anch_right: &[[f64; 2]],
+    bound: f64,
+    allow_outliers: bool,
+    mut surface_of: impl FnMut(FaceRef) -> Option<SharedSurface>,
+) -> bool {
+    let left_surf = surface_of(pair.0);
+    let right_surf = surface_of(pair.1);
+    let left_verdict = left_surf
+        .as_ref()
+        .and_then(|s| model_3d_retrace_check(s, cand_left, anch_left, bound, allow_outliers));
+    let right_verdict = right_surf
+        .as_ref()
+        .and_then(|s| model_3d_retrace_check(s, cand_right, anch_right, bound, allow_outliers));
+    let ok = match (left_verdict, right_verdict) {
+        (Some(false), _) | (_, Some(false)) => false,
+        (Some(true), _) | (_, Some(true)) => true,
+        (None, None) => true,
+    };
+    if left_verdict.is_some() || right_verdict.is_some() {
+        if ok {
+            super::witness::event("cover", "single_chart_retrace_3d_confirmed");
+        // @witness(cover.single_chart_retrace_3d_confirmed)
+        } else {
+            super::witness::event("cover", "single_chart_retrace_3d_rejected"); // @witness(cover.single_chart_retrace_3d_rejected)
+            super::dlog::record("cover", "single_chart_retrace")
+                .outcome("rejected_3d")
+                .face((pair.0.leaf(), pair.0.face()))
+                .text(|| {
+                    format!(
+                        "pair=({}:{}, {}:{}) left_3d={left_verdict:?} right_3d={right_verdict:?}",
+                        pair.0.leaf(),
+                        pair.0.face(),
+                        pair.1.leaf(),
+                        pair.1.face()
+                    )
+                })
+                .emit();
+        }
+    }
+    ok
 }
 
 /// The authored loop segment of `face` a uv point lies on (within 1e-9 in
@@ -3737,7 +3956,23 @@ pub(super) fn trace_face_arcs(
             arc_fate(ordinal, arc, "dropped:retrace");
             continue;
         }
-        if let Some(ratio) = unmatched_retrace(ordinal, arc, trace_arcs, &anchors) {
+        let lookup_surface = |surfaces: &mut BTreeMap<(usize, u32), SharedSurface>,
+                              face_ref: FaceRef|
+         -> Option<SharedSurface> {
+            let key = (face_ref.leaf(), face_ref.face());
+            if let Some(s) = surfaces.get(&key) {
+                return Some(s.clone());
+            }
+            let leaf = leaves.get(key.0)?;
+            let face = face_surface(leaf, face_ref).ok()?;
+            surfaces.insert(key, face.surface.clone());
+            Some(face.surface)
+        };
+        if let Some(ratio) =
+            unmatched_retrace_with(ordinal, arc, trace_arcs, &anchors, |face_ref| {
+                lookup_surface(&mut surfaces, face_ref)
+            })
+        {
             super::witness::event_by("cover", "unmatched_retrace_dropped", 1); // @witness(cover.unmatched_retrace_dropped)
             super::witness::margin(
                 "cover.unmatched_retrace_dropped",
@@ -3747,7 +3982,9 @@ pub(super) fn trace_face_arcs(
             arc_fate(ordinal, arc, "dropped:unmatched_retrace");
             continue;
         }
-        if let Some(ratio) = interior_retrace(ordinal, arc, trace_arcs, &anchors) {
+        if let Some(ratio) = interior_retrace_with(ordinal, arc, trace_arcs, &anchors, |face_ref| {
+            lookup_surface(&mut surfaces, face_ref)
+        }) {
             super::witness::event_by("cover", "interior_retrace_dropped", 1); // @witness(cover.interior_retrace_dropped)
             super::witness::margin(
                 "cover.interior_retrace_dropped",
@@ -3837,7 +4074,17 @@ pub(super) fn trace_face_arcs(
                         }
                         return match (left, right) {
                             (Ok(left), Ok(right)) => Some(left.min(right)),
-                            (Ok(one), Err(())) | (Err(()), Ok(one)) => Some(one),
+                            (Ok(one), Err(())) | (Err(()), Ok(one)) => single_chart_retrace_3d_ok(
+                                arc.pair,
+                                &arc.left_points,
+                                &arc.right_points,
+                                &anchored.left_points,
+                                &anchored.right_points,
+                                INTERIOR_RETRACE_RATIO,
+                                false,
+                                |face_ref| lookup_surface(&mut surfaces, face_ref),
+                            )
+                            .then_some(one),
                             (Err(()), Err(())) => {
                                 let ml = coincident_retrace_mean_step_ratio(
                                     &arc.left_points,
@@ -3851,7 +4098,19 @@ pub(super) fn trace_face_arcs(
                                 );
                                 match (ml, mr) {
                                     (Some(a), Some(b)) => Some(a.min(b)),
-                                    (Some(one), None) | (None, Some(one)) => Some(one),
+                                    (Some(one), None) | (None, Some(one)) => {
+                                        single_chart_retrace_3d_ok(
+                                            arc.pair,
+                                            &arc.left_points,
+                                            &arc.right_points,
+                                            &anchored.left_points,
+                                            &anchored.right_points,
+                                            INTERIOR_RETRACE_RATIO,
+                                            false,
+                                            |face_ref| lookup_surface(&mut surfaces, face_ref),
+                                        )
+                                        .then_some(one)
+                                    }
                                     (None, None) => None,
                                 }
                             }
@@ -3864,13 +4123,26 @@ pub(super) fn trace_face_arcs(
                     // marched steps tiny in uv, inflating it: gridshell
                     // capcut_bare band 1.3e-2 vs plane 2.0e-1). Two different
                     // curves between the same seeds (halves of a loop) differ
-                    // on BOTH charts, so one chart agreeing suffices.
+                    // on BOTH charts, so one chart agreeing suffices when 3D
+                    // model-space proximity confirms it.
                     let ratio = left.min(right);
                     if super::diag::number("LOOK_RETRACE_TRACE", ordinal as u64) {
                         eprintln!("RETRACE arc={ordinal} vs {index}: left={left:.3e} right={right:.3e} bound={INTERIOR_RETRACE_RATIO:e}");
                     }
-                    if ratio <= INTERIOR_RETRACE_RATIO {
+                    if left.max(right) <= INTERIOR_RETRACE_RATIO {
                         Some(ratio)
+                    } else if ratio <= INTERIOR_RETRACE_RATIO {
+                        single_chart_retrace_3d_ok(
+                            arc.pair,
+                            &arc.left_points,
+                            &arc.right_points,
+                            &anchored.left_points,
+                            &anchored.right_points,
+                            INTERIOR_RETRACE_RATIO,
+                            false,
+                            |face_ref| lookup_surface(&mut surfaces, face_ref),
+                        )
+                        .then_some(ratio)
                     } else {
                         let ml = coincident_retrace_mean_step_ratio(
                             &arc.left_points,
@@ -3884,7 +4156,17 @@ pub(super) fn trace_face_arcs(
                         );
                         match (ml, mr) {
                             (Some(a), Some(b)) => Some(a.min(b)),
-                            (Some(one), None) | (None, Some(one)) => Some(one),
+                            (Some(one), None) | (None, Some(one)) => single_chart_retrace_3d_ok(
+                                arc.pair,
+                                &arc.left_points,
+                                &arc.right_points,
+                                &anchored.left_points,
+                                &anchored.right_points,
+                                INTERIOR_RETRACE_RATIO,
+                                false,
+                                |face_ref| lookup_surface(&mut surfaces, face_ref),
+                            )
+                            .then_some(one),
                             (None, None) => None,
                         }
                     }
@@ -6730,4 +7012,69 @@ pub(super) fn trace_face_arcs(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit_plane(z_offset: f64, scale_v: f64) -> SharedSurface {
+        use truck_base::cgmath64::Vector4;
+        use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface};
+        let pt = |u: f64, v: f64| Vector4::new(u, v * scale_v, z_offset, 1.0);
+        SharedSurface::from_nurbs(NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            vec![
+                vec![pt(0.0, 0.0), pt(0.0, 1.0)],
+                vec![pt(1.0, 0.0), pt(1.0, 1.0)],
+            ],
+        )))
+    }
+
+    #[test]
+    fn single_chart_retrace_3d_guard_confirms_true_3d_and_rejects_ambiguous_uv() {
+        let pair = (FaceRef::new(0, 0), FaceRef::new(1, 0));
+        // Case 1: Same 3D curve where `left` chart agrees closely and `right` UV
+        // chart is badly stretched/noisy (> INTERIOR_RETRACE_RATIO) while still
+        // mapping to the same 3D line (via compressed v-scale on right).
+        let s_left = unit_plane(0.0, 1.0);
+        let s_right_compressed = unit_plane(0.0, 0.02);
+        let cand_l = vec![[0.1, 0.5], [0.5, 0.5], [0.9, 0.5]];
+        let anch_l = vec![[0.1, 0.5], [0.5, 0.5], [0.9, 0.5]];
+        let cand_r = vec![[0.1, 0.5], [0.5, 0.58], [0.9, 0.5]];
+        let anch_r = vec![[0.1, 0.5], [0.5, 0.5], [0.9, 0.5]];
+        assert!(single_chart_retrace_3d_ok(
+            pair,
+            &cand_l,
+            &cand_r,
+            &anch_l,
+            &anch_r,
+            INTERIOR_RETRACE_RATIO,
+            false,
+            |r| Some(if r == pair.0 {
+                s_left.clone()
+            } else {
+                s_right_compressed.clone()
+            }),
+        ));
+
+        // Case 2: Left UV chart agrees, but right chart is a normal 1:1 plane
+        // where the two curves bow apart by 0.25 mm in 3D -> MUST reject!
+        let s_right_1_to_1 = unit_plane(0.0, 1.0);
+        let cand_r_bowed = vec![[0.1, 0.5], [0.5, 0.75], [0.9, 0.5]];
+        assert!(!single_chart_retrace_3d_ok(
+            pair,
+            &cand_l,
+            &cand_r_bowed,
+            &anch_l,
+            &anch_r,
+            INTERIOR_RETRACE_RATIO,
+            false,
+            |r| Some(if r == pair.0 {
+                s_left.clone()
+            } else {
+                s_right_1_to_1.clone()
+            }),
+        ));
+    }
 }

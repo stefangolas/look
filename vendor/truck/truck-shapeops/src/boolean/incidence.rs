@@ -3571,7 +3571,12 @@ impl EdgeLists {
                 std::collections::HashMap::new()
             };
             let mut candidates: Vec<usize> = Vec::new();
+            let mut seen_ids: rustc_hash::FxHashSet<u64> =
+                rustc_hash::FxHashSet::with_capacity_and_hasher(points.len(), Default::default());
             for (rank, point) in points {
+                if seen_ids.contains(&point.id) {
+                    continue;
+                }
                 candidates.clear();
                 if use_grid {
                     let home = cell_of(point.point);
@@ -3597,9 +3602,12 @@ impl EdgeLists {
                     );
                 }
                 let near = band_match(&merged, &candidates, point, &merges);
-                let push = |merged: &mut Vec<EdgePoint>,
-                            grid: &mut std::collections::HashMap<[i64; 3], Vec<usize>>,
-                            point: EdgePoint| {
+                let mut push = |merged: &mut Vec<EdgePoint>,
+                                grid: &mut std::collections::HashMap<[i64; 3], Vec<usize>>,
+                                point: EdgePoint| {
+                    if !seen_ids.insert(point.id) {
+                        return;
+                    }
                     if use_grid {
                         grid.entry(cell_of(point.point))
                             .or_default()
@@ -3749,7 +3757,12 @@ impl EdgeLists {
         &mut self,
         vertex_ids: &BTreeMap<(usize, usize), u64>,
     ) -> usize {
-        if self.renames.is_empty() {
+        let has_dup_ids = |list: &Vec<EdgePoint>| -> bool {
+            let mut seen =
+                rustc_hash::FxHashSet::with_capacity_and_hasher(list.len(), Default::default());
+            list.iter().any(|p| !seen.insert(p.id))
+        };
+        if self.renames.is_empty() && !self.lists.values().any(has_dup_ids) {
             return 0;
         }
         let keys: Vec<EdgeKey> = self.lists.keys().copied().collect();
@@ -3760,14 +3773,16 @@ impl EdgeLists {
             let Some(old_list) = self.lists.get(&key) else {
                 continue;
             };
-            if !old_list.iter().any(|p| self.renamed(p.id).is_some()) {
+            if !old_list.iter().any(|p| self.renamed(p.id).is_some()) && !has_dup_ids(old_list) {
                 continue;
             }
             let mut new_list: Vec<EdgePoint> = Vec::with_capacity(old_list.len());
+            let mut slot_by_id: rustc_hash::FxHashMap<u64, (usize, bool)> =
+                rustc_hash::FxHashMap::with_capacity_and_hasher(old_list.len(), Default::default());
             let mut evidence_moves: Vec<(u64, u64)> = Vec::new();
             for &(mut pt) in old_list {
                 let orig_id = pt.id;
-                if let Some((winner_id, winner_pt)) = self.renamed(orig_id) {
+                let native = if let Some((winner_id, winner_pt)) = self.renamed(orig_id) {
                     updated += 1;
                     if lo_id == Some(winner_id) || hi_id == Some(winner_id) {
                         continue;
@@ -3775,11 +3790,27 @@ impl EdgeLists {
                     pt.id = winner_id;
                     pt.point = winner_pt;
                     evidence_moves.push((orig_id, winner_id));
-                }
-                if !new_list.iter().any(|q| q.id == pt.id) {
-                    new_list.push(pt);
+                    false
+                } else {
+                    true
+                };
+                match slot_by_id.get_mut(&pt.id) {
+                    Some((slot, was_native)) => {
+                        if native && !*was_native {
+                            if let Some(existing) = new_list.get_mut(*slot) {
+                                *existing = pt;
+                            }
+                            *was_native = true;
+                        }
+                    }
+                    None => {
+                        let idx = new_list.len();
+                        new_list.push(pt);
+                        slot_by_id.insert(pt.id, (idx, native));
+                    }
                 }
             }
+            new_list.sort_by(|a, b| a.t.total_cmp(&b.t));
             for (from_id, to_id) in evidence_moves {
                 if let Some(ev) = self.evidence.get(&(key, from_id)).copied() {
                     self.evidence.entry((key, to_id)).or_insert(ev);
@@ -3851,6 +3882,11 @@ impl EdgeLists {
         band: f64,
         evidence: Evidence,
     ) -> bool {
+        let mut point = point;
+        if let Some((winner_id, winner_pt)) = self.renamed(point.id) {
+            point.id = winner_id;
+            point.point = winner_pt;
+        }
         let same = band * 1.0e-3;
         let list = self.lists.entry(key).or_default();
         if list
@@ -7285,5 +7321,93 @@ mod tests {
             "CurveGrid::on_edges must still locate overflowing edges via `always`"
         );
         assert!(grid.on_foreign_edge_interior(&incidence.curves, edge_mid, 1));
+    }
+
+    #[test]
+    fn c3_edge_lists_dedup_full_class_across_band_and_renames() {
+        use super::super::float_trace::{EdgeFaceSeed, SeedId};
+        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
+        let incidence = Incidence::build(&leaves);
+        let key = EdgeKey::new(0, 4, 5);
+        let curve = incidence.edge(key).expect("edge 4-5 exists");
+        let p_mid = curve.eval(0.5);
+        let p_far = curve.eval(0.52);
+        assert!(dist(p_mid, p_far) > curve.band());
+
+        // Two seeds sharing the SAME class id separated by > band on one edge,
+        // plus a third seed under a second id exact-coincident with a fourth id.
+        let s1 = EdgeFaceSeed {
+            id: SeedId::new(0, 4, 5, 1, 0),
+            model: p_mid,
+            uv_on_other: [0.5, 0.5],
+        };
+        let s2 = EdgeFaceSeed {
+            id: SeedId::new(0, 4, 5, 1, 1),
+            model: p_far,
+            uv_on_other: [0.52, 0.5],
+        };
+        let mut seed_ids = BTreeMap::new();
+        seed_ids.insert(s1.id, 0x4000_0000_0000_0010);
+        seed_ids.insert(s2.id, 0x4000_0000_0000_0010);
+        let mut seed_models = BTreeMap::new();
+        seed_models.insert(s1.id, p_mid);
+        seed_models.insert(s2.id, p_far);
+
+        let mut lists = EdgeLists::build(
+            &incidence,
+            &leaves,
+            &[s1, s2],
+            &seed_ids,
+            &seed_models,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+            None,
+            None,
+        );
+        let pts = lists.points(key);
+        assert_eq!(
+            pts.len(),
+            1,
+            "same class id must never appear twice on one edge list: {pts:?}"
+        );
+
+        // Now test full-class rename deduplication in sync_lists_with_renames
+        // when a loser id sits BEFORE the native winner id on the edge list.
+        let loser = 0x4000_0000_0000_0099;
+        let winner = 0x4000_0000_0000_0020;
+        let q_loser = EdgePoint {
+            t: 0.25,
+            id: loser,
+            point: curve.eval(0.25),
+        };
+        let q_winner = EdgePoint {
+            t: 0.75,
+            id: winner,
+            point: curve.eval(0.75),
+        };
+        assert!(lists.add_point(key, q_loser, curve.band(), Evidence::Construction));
+        assert!(lists.add_point(key, q_winner, curve.band(), Evidence::Construction));
+        let mut origins = BTreeMap::new();
+        origins.insert(loser, q_winner.point);
+        lists.add_renames_with_origins(vec![(loser, (winner, q_winner.point))], &origins);
+        lists.sync_lists_with_renames(&BTreeMap::new());
+        let after = lists.points(key);
+        let winner_entries: Vec<_> = after.iter().filter(|p| p.id == winner).collect();
+        assert_eq!(
+            winner_entries.len(),
+            1,
+            "renamed class collapses to one entry"
+        );
+        assert!(
+            (winner_entries[0].t - 0.75).abs() < 1.0e-12,
+            "native winner parameter is preserved over earlier renamed loser"
+        );
+        // Adding the renamed loser id again via add_point must also deduplicate.
+        assert!(
+            !lists.add_point(key, q_loser, curve.band(), Evidence::Construction),
+            "add_point must reject a renamed id whose canonical winner is already listed"
+        );
     }
 }

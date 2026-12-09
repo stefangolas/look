@@ -53,8 +53,13 @@ pub(super) fn close(
     }
     // Largest parameter first: each insertion goes right after the segment's
     // start, so descending order leaves several points of one segment in
-    // order along it.
-    obligations.sort_by(|left, right| right.t.total_cmp(&left.t));
+    // order along it. Break ties deterministically by obligation id.
+    obligations.sort_by(|left, right| {
+        right
+            .t
+            .total_cmp(&left.t)
+            .then_with(|| left.id.cmp(&right.id))
+    });
     // Each arc visits, in the global order, only the obligations whose
     // segment names an id the arc carries at that moment; an id an
     // obligation adds brings in the later obligations that name it.
@@ -115,9 +120,20 @@ pub(super) fn close(
                         };
                         [a[0] + frac * (b[0] - a[0]), a[1] + frac * (b[1] - a[1])]
                     });
+                    let replaced_pairs: Vec<(u64, u64)> =
+                        arc.ids[lo..=hi].windows(2).map(|w| (w[0], w[1])).collect();
+                    let lo_id = arc.ids[lo];
+                    let hi_id = arc.ids[hi];
                     arc.points.splice(lo + 1..hi, [uv]);
                     arc.ids.splice(lo + 1..hi, [obligation.id]);
                     arc.canonical.splice(lo + 1..hi, [obligation.model]);
+                    for pair in replaced_pairs {
+                        super::arc_postpass::split_arc_also_pair(
+                            arc,
+                            pair,
+                            &[lo_id, obligation.id, hi_id],
+                        );
+                    }
                     super::witness::event("cover", "subdivision_replaced"); // @witness(cover.subdivision_replaced)
                     added.insert(obligation.id);
                     inserted += 1;
@@ -181,9 +197,15 @@ pub(super) fn close(
                 if hi > lo + 1 {
                     super::witness::event("cover", "subdivision_split_run"); // @witness(cover.subdivision_split_run)
                 }
+                let split_pair = (arc.ids[at - 1], arc.ids[at]);
                 arc.points.insert(at, uv);
                 arc.ids.insert(at, obligation.id);
                 arc.canonical.insert(at, obligation.model);
+                super::arc_postpass::split_arc_also_pair(
+                    arc,
+                    split_pair,
+                    &[split_pair.0, obligation.id, split_pair.1],
+                );
                 added.insert(obligation.id);
                 inserted += 1;
                 for &later in by_id.get(&obligation.id).into_iter().flatten() {
