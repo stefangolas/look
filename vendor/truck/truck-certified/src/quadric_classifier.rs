@@ -2054,6 +2054,9 @@ fn segre_symbol_for_pencil(
     f: &PolyQ,
     factors: &[PolyQ; 4],
 ) -> SegreSymbol {
+    if factors[0].deg() == 4 {
+        return SegreSymbol::Simple4;
+    }
     let m = pencil_poly_matrix(a, b);
     let d4 = f.monic();
 
@@ -2519,13 +2522,17 @@ pub fn classify_quadric_intersection(
         return classify_singular_pencil(&a.matrix, &b.matrix);
     }
 
-    // Step 2: Projective shift ensuring det(A') != 0.
+    // Step 2: Projective shift ensuring det(A') != 0, reusing `f_ab` when unshifted.
     let c4 = f_ab.coeffs.get(4).cloned().unwrap_or_else(ExactRat::zero);
     let c0 = f_ab.coeffs.first().cloned().unwrap_or_else(ExactRat::zero);
-    let (a_prime, b_prime) = if !c4.is_zero() {
-        (a.matrix.clone(), b.matrix.clone())
+    let (a_prime, b_prime, f_prime) = if !c4.is_zero() {
+        (a.matrix.clone(), b.matrix.clone(), f_ab)
     } else if !c0.is_zero() {
-        (b.matrix.clone(), a.matrix.clone())
+        let mut rev = vec![ExactRat::zero(); 5];
+        for (k, c) in f_ab.coeffs.iter().enumerate() {
+            rev[4 - k] = c.clone();
+        }
+        (b.matrix.clone(), a.matrix.clone(), PolyQ::from_coeffs(rev))
     } else {
         let mut chosen_alpha = ExactRat::one();
         for alpha_i in [1i64, -1, 2, -2, 3] {
@@ -2536,13 +2543,13 @@ pub fn classify_quadric_intersection(
             }
         }
         let shifted = eval_pencil(&a.matrix, &b.matrix, &chosen_alpha);
-        (shifted, a.matrix.clone())
+        let m_prime = pencil_poly_matrix(&shifted, &a.matrix);
+        let f_shifted = det4_poly(&m_prime);
+        (shifted, a.matrix.clone(), f_shifted)
     };
 
     // Step 3: Exact squarefree factorization & Sturm root isolation.
-    let char_coeffs = poly_char_coeffs_of_pencil(&a_prime, &b_prime);
-    let f_prime = &char_coeffs[0];
-    let factors = yun_squarefree(f_prime);
+    let factors = yun_squarefree(&f_prime);
     let mut roots = isolate_all_real_roots(&factors);
 
     // Build regular sample points q_0 < lambda_1 < q_1 < ... < lambda_r < q_r.
@@ -2565,13 +2572,44 @@ pub fn classify_quadric_intersection(
         .collect();
 
     // Step 5: Exact inertia at algebraic roots.
+    // Simple roots (multiplicity == 1) always have a single eigenvalue crossing zero,
+    // so inertia follows from the adjacent regular intervals without symbolic minors.
+    let need_symbolic = roots
+        .iter()
+        .any(|rt| rt.multiplicity > 1 && matches!(rt.kind, IsolatedRootKind::Irrational { .. }));
+    let char_coeffs = if need_symbolic {
+        Some(poly_char_coeffs_of_pencil(&a_prime, &b_prime))
+    } else {
+        None
+    };
     let root_inertias: Vec<Inertia> = roots
         .iter_mut()
-        .map(|rt| inertia_at_root(&a_prime, &b_prime, &char_coeffs, rt))
+        .enumerate()
+        .map(|(idx, rt)| {
+            if rt.multiplicity == 1 {
+                let left = interval_inertias[idx];
+                let right = interval_inertias[idx + 1];
+                Inertia {
+                    pos: left.pos.min(right.pos),
+                    neg: left.neg.min(right.neg),
+                    zero: 1,
+                }
+            } else if let IsolatedRootKind::Rational(r) = &rt.kind {
+                rational_inertia_4x4(eval_pencil(&a_prime, &b_prime, r))
+            } else if let Some(cc) = &char_coeffs {
+                inertia_at_root(&a_prime, &b_prime, cc, rt)
+            } else {
+                Inertia {
+                    pos: 0,
+                    neg: 0,
+                    zero: 4,
+                }
+            }
+        })
         .collect();
 
     // Step 6: Exact Segre symbol over Q[lambda].
-    let segre = segre_symbol_for_pencil(&a_prime, &b_prime, f_prime, &factors);
+    let segre = segre_symbol_for_pencil(&a_prime, &b_prime, &f_prime, &factors);
     let real_root_multiplicities: Vec<u8> = roots.iter().map(|rt| rt.multiplicity).collect();
 
     // Step 7: Complete morphological classification.
@@ -2591,6 +2629,68 @@ pub fn classify_quadric_intersection(
         root_inertias,
         morphology,
     }
+}
+
+/// Fast exact check whether two quadrics have an empty real intersection (`Empty`
+/// regular pencil or disjoint/contained parallel cylinders), skipping Segre-symbol
+/// minor GCDs and root-inertia evaluation when only disjointness is needed.
+pub fn is_quadric_pair_disjoint(a: &QuadricSurface, b: &QuadricSurface) -> bool {
+    if matrices_proportional(&a.matrix, &b.matrix) {
+        return matches!(
+            classify_parallel_cylinders(&a.matrix, &b.matrix),
+            Some(ParallelCircleRelation::ContainedDisjoint | ParallelCircleRelation::Disjoint)
+        );
+    }
+    let m_ab = pencil_poly_matrix(&a.matrix, &b.matrix);
+    let f_ab = det4_poly(&m_ab);
+    if f_ab.is_zero() {
+        return matches!(
+            classify_parallel_cylinders(&a.matrix, &b.matrix),
+            Some(ParallelCircleRelation::ContainedDisjoint | ParallelCircleRelation::Disjoint)
+        );
+    }
+    let c4 = f_ab.coeffs.get(4).cloned().unwrap_or_else(ExactRat::zero);
+    let c0 = f_ab.coeffs.first().cloned().unwrap_or_else(ExactRat::zero);
+    let (a_prime, b_prime, f_prime) = if !c4.is_zero() {
+        (a.matrix.clone(), b.matrix.clone(), f_ab)
+    } else if !c0.is_zero() {
+        let mut rev = vec![ExactRat::zero(); 5];
+        for (k, c) in f_ab.coeffs.iter().enumerate() {
+            rev[4 - k] = c.clone();
+        }
+        (b.matrix.clone(), a.matrix.clone(), PolyQ::from_coeffs(rev))
+    } else {
+        let mut chosen_alpha = ExactRat::one();
+        for alpha_i in [1i64, -1, 2, -2, 3] {
+            let alpha = ExactRat::from_i64(alpha_i);
+            if !f_ab.eval(&alpha).is_zero() {
+                chosen_alpha = alpha;
+                break;
+            }
+        }
+        let shifted = eval_pencil(&a.matrix, &b.matrix, &chosen_alpha);
+        let m_prime = pencil_poly_matrix(&shifted, &a.matrix);
+        let f_shifted = det4_poly(&m_prime);
+        (shifted, a.matrix.clone(), f_shifted)
+    };
+    let factors = yun_squarefree(&f_prime);
+    let roots = isolate_all_real_roots(&factors);
+    if roots.is_empty() {
+        return rational_inertia_4x4(eval_pencil(&a_prime, &b_prime, &ExactRat::zero())).index()
+            == 0;
+    }
+    let mut prev_bound = roots[0].left_bound().sub(&ExactRat::one());
+    if rational_inertia_4x4(eval_pencil(&a_prime, &b_prime, &prev_bound)).index() == 0 {
+        return true;
+    }
+    for i in 0..roots.len() - 1 {
+        let q = roots[i].right_bound().midpoint(roots[i + 1].left_bound());
+        if rational_inertia_4x4(eval_pencil(&a_prime, &b_prime, &q)).index() == 0 {
+            return true;
+        }
+    }
+    prev_bound = roots[roots.len() - 1].right_bound().add(&ExactRat::one());
+    rational_inertia_4x4(eval_pencil(&a_prime, &b_prime, &prev_bound)).index() == 0
 }
 
 /// Classifies the exact rational intersection of a plane `n_x*x + n_y*y + n_z*z + d = 0`
@@ -3181,5 +3281,20 @@ mod tests {
         assert!(QuadricSurface::cylinder([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 1.0).is_none());
         assert!(QuadricSurface::cone_with_slope([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0).is_none());
         assert!(classify_plane_quadric([0.0, 0.0, 0.0, 1.0], &s).is_none());
+
+        // Fast disjointness check agrees with full classifier on empty, tangent, and crossing pairs.
+        assert!(is_quadric_pair_disjoint(
+            &s,
+            &QuadricSurface::sphere([10.0, 0.0, 0.0], 2.0).expect("far")
+        ));
+        assert!(!is_quadric_pair_disjoint(
+            &s,
+            &QuadricSurface::sphere([9.0, -2.0, 3.0], 4.0).expect("tan")
+        ));
+        assert!(!is_quadric_pair_disjoint(&cyl_a, &cyl_b));
+        assert!(is_quadric_pair_disjoint(
+            &cyl_a,
+            &QuadricSurface::cylinder([10.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0).expect("par_disj")
+        ));
     }
 }
