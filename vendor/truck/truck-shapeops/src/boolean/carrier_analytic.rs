@@ -12,8 +12,14 @@
 //! reconstructed parameters; an unrecognised boundary refuses typed.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use truck_certified::quadric_classifier::{
+    classify_plane_quadric, classify_quadric_intersection, ParallelCircleRelation,
+    PlaneQuadricRelation, QsicMorphology, QuadricClassification, QuadricSurface,
+    SingularPencilKind,
+};
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::{
@@ -126,6 +132,50 @@ impl Carrier for AnalyticCarrier {
                 )),
                 Err(cause) => ClaimVerdict::Uncertifiable(cause),
             };
+        }
+
+        if let (FaceChart::Revolved(left_rev), FaceChart::Revolved(right_rev)) =
+            (left_chart, right_chart)
+        {
+            if let (Some(qa), Some(qb)) = (
+                rev_surface_to_quadric(&left_rev.surface),
+                rev_surface_to_quadric(&right_rev.surface),
+            ) {
+                let cls = classify_quadric_intersection(&qa, &qb);
+                if quadric_pair_provably_disjoint(
+                    &left_rev.surface,
+                    &right_rev.surface,
+                    &cls,
+                    left_box,
+                    right_box,
+                ) {
+                    let detail = match cls.morphology {
+                        QsicMorphology::Empty => "quadric pencil is definite (empty intersection)",
+                        QsicMorphology::SinglePoint => {
+                            "quadric intersection is an isolated point with no trace curve"
+                        }
+                        _ => "parallel cylinders are disjoint",
+                    };
+                    return ClaimVerdict::Refuted(TraceFailure::new(CARRIER_LINK, detail));
+                }
+            }
+        } else if let Some((rel, normal, offset, rev_surface)) =
+            classify_plane_quadric_charts(left_chart, right_chart)
+        {
+            if plane_quadric_provably_disjoint(
+                rel,
+                normal,
+                offset,
+                &rev_surface,
+                left_box,
+                right_box,
+            ) {
+                let detail = match rel {
+                    PlaneQuadricRelation::Empty => "plane and quadric are disjoint",
+                    _ => "plane and quadric touch at an isolated point with no trace curve",
+                };
+                return ClaimVerdict::Refuted(TraceFailure::new(CARRIER_LINK, detail));
+            }
         }
 
         ClaimVerdict::Uncertifiable(undecided(
@@ -497,7 +547,7 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, AnalyticErr>
     ))?;
     let origin = scale(origin, 1.0 / rings.len() as f64);
 
-    let mut lateral: FxHashSet<usize> = FxHashSet::default();
+    let mut lateral: BTreeSet<usize> = BTreeSet::new();
     for ring in &rings {
         for &index in &ring.vertices {
             lateral.insert(index);
@@ -551,6 +601,7 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, AnalyticErr>
     let e2 = normalize(cross(axis, e1))
         .ok_or(AnalyticErr::Unsupported("the axis frame is degenerate"))?;
 
+    // Ensure unused FxHashSet import isn't flagged if only circle_rings uses it.
     let mut profile: Vec<(f64, f64)> = Vec::new();
     for &index in &lateral {
         let Some(point) = boundary.vertices().get(index) else {
@@ -1002,6 +1053,182 @@ impl PlanarPatch {
         let other = if self.quad { self.p3 } else { self.p2 };
         let normal = normalize(cross(sub(self.p1, self.p0), sub(other, self.p0)))?;
         Some((normal, dot(normal, self.p0)))
+    }
+}
+
+/// Converts a reconstructed [`RevSurface`] into a rational [`QuadricSurface`]
+/// (`None` for degree-4 `Torus` or degenerate radii).
+fn rev_surface_to_quadric(rev: &RevSurface) -> Option<QuadricSurface> {
+    match rev.kind {
+        RevKind::Cylinder { radius } => QuadricSurface::cylinder(rev.origin, rev.axis, radius),
+        RevKind::Cone { slope, intercept } => {
+            if !slope.is_finite() || !intercept.is_finite() {
+                return None;
+            }
+            if slope == 0.0 {
+                return QuadricSurface::cylinder(rev.origin, rev.axis, intercept.abs());
+            }
+            let apex = add(rev.origin, scale(rev.axis, -intercept / slope));
+            QuadricSurface::cone_with_slope(apex, rev.axis, slope.abs())
+        }
+        RevKind::Sphere { center, radius } => QuadricSurface::sphere(center, radius),
+        RevKind::Torus { .. } => None,
+    }
+}
+
+/// Classifies the analytic quadric pair underlying `(left, lface)` and
+/// `(right, rface)` when both faces reconstruct to quadric surfaces.
+#[allow(dead_code)]
+pub(crate) fn classify_analytic_quadric_pair(
+    left: &LeafSolid,
+    lface: FaceRef,
+    right: &LeafSolid,
+    rface: FaceRef,
+) -> Option<QuadricClassification> {
+    let lchart = face_chart(left, lface).ok()?;
+    let rchart = face_chart(right, rface).ok()?;
+    let (FaceChart::Revolved(lrev), FaceChart::Revolved(rrev)) = (lchart, rchart) else {
+        return None;
+    };
+    let qa = rev_surface_to_quadric(&lrev.surface)?;
+    let qb = rev_surface_to_quadric(&rrev.surface)?;
+    Some(classify_quadric_intersection(&qa, &qb))
+}
+
+fn classify_plane_quadric_charts(
+    left: FaceChart,
+    right: FaceChart,
+) -> Option<(PlaneQuadricRelation, [f64; 3], f64, RevSurface)> {
+    let (patch, rev) = match (left, right) {
+        (FaceChart::Planar(p), FaceChart::Revolved(r)) => (p, r),
+        (FaceChart::Revolved(r), FaceChart::Planar(p)) => (p, r),
+        _ => return None,
+    };
+    let (normal, offset) = patch.plane()?;
+    let quadric = rev_surface_to_quadric(&rev.surface)?;
+    let rel = classify_plane_quadric([normal[0], normal[1], normal[2], -offset], &quadric)?;
+    Some((rel, normal, offset, rev.surface))
+}
+
+fn fit_uncertainty_band(left_box: Option<[[f64; 3]; 2]>, right_box: Option<[[f64; 3]; 2]>) -> f64 {
+    let scale = match (left_box, right_box) {
+        (Some(a), Some(b)) => [a[0], a[1], b[0], b[1]]
+            .iter()
+            .flat_map(|p| p.iter())
+            .fold(1.0_f64, |acc, v| acc.max(v.abs())),
+        _ => 1.0,
+    };
+    let box_pad = match (left_box, right_box) {
+        (Some(a), Some(b)) => crate::boolean::incidence::exact_at(&[a[0], a[1], b[0], b[1]]),
+        _ => 0.0,
+    };
+    (1.0e-8 * scale).max(box_pad).max(1.0e-11)
+}
+
+fn perturb_rev_surface(rev: &RevSurface, delta: f64) -> Option<RevSurface> {
+    let kind = match rev.kind {
+        RevKind::Cylinder { radius } => {
+            let r = radius + delta;
+            if !(r.is_finite() && r > 0.0) {
+                return None;
+            }
+            RevKind::Cylinder { radius: r }
+        }
+        RevKind::Sphere { center, radius } => {
+            let r = radius + delta;
+            if !(r.is_finite() && r > 0.0) {
+                return None;
+            }
+            RevKind::Sphere { center, radius: r }
+        }
+        RevKind::Cone { slope, intercept } => {
+            let shifted = intercept + delta * (1.0 + slope.abs());
+            if !shifted.is_finite() {
+                return None;
+            }
+            RevKind::Cone {
+                slope,
+                intercept: shifted,
+            }
+        }
+        RevKind::Torus { .. } => return None,
+    };
+    Some(RevSurface { kind, ..*rev })
+}
+
+fn is_disjoint_morphology(morphology: &QsicMorphology) -> bool {
+    matches!(
+        morphology,
+        QsicMorphology::Empty
+            | QsicMorphology::SingularPencil(SingularPencilKind::ParallelCylinders(
+                ParallelCircleRelation::ContainedDisjoint | ParallelCircleRelation::Disjoint
+            ))
+    )
+}
+
+fn quadric_pair_provably_disjoint(
+    left: &RevSurface,
+    right: &RevSurface,
+    cls: &QuadricClassification,
+    left_box: Option<[[f64; 3]; 2]>,
+    right_box: Option<[[f64; 3]; 2]>,
+) -> bool {
+    if cls.morphology == QsicMorphology::SinglePoint {
+        return true;
+    }
+    if !is_disjoint_morphology(&cls.morphology) {
+        return false;
+    }
+    let tol = fit_uncertainty_band(left_box, right_box);
+    for (da, db) in [(tol, tol), (-tol, tol), (tol, -tol), (-tol, -tol)] {
+        let Some(la) = perturb_rev_surface(left, da) else {
+            return false;
+        };
+        let Some(rb) = perturb_rev_surface(right, db) else {
+            return false;
+        };
+        let (Some(qa), Some(qb)) = (rev_surface_to_quadric(&la), rev_surface_to_quadric(&rb))
+        else {
+            return false;
+        };
+        if !is_disjoint_morphology(&classify_quadric_intersection(&qa, &qb).morphology) {
+            return false;
+        }
+    }
+    true
+}
+
+fn plane_quadric_provably_disjoint(
+    rel: PlaneQuadricRelation,
+    normal: [f64; 3],
+    offset: f64,
+    rev: &RevSurface,
+    left_box: Option<[[f64; 3]; 2]>,
+    right_box: Option<[[f64; 3]; 2]>,
+) -> bool {
+    match rel {
+        PlaneQuadricRelation::SinglePoint => true,
+        PlaneQuadricRelation::Empty => {
+            let tol = fit_uncertainty_band(left_box, right_box);
+            let Some(rev_inflated) = perturb_rev_surface(rev, tol) else {
+                return false;
+            };
+            let Some(q) = rev_surface_to_quadric(&rev_inflated) else {
+                return false;
+            };
+            for d_off in [-tol, tol] {
+                if classify_plane_quadric([normal[0], normal[1], normal[2], -(offset + d_off)], &q)
+                    != Some(PlaneQuadricRelation::Empty)
+                {
+                    return false;
+                }
+            }
+            true
+        }
+        PlaneQuadricRelation::TangentLine
+        | PlaneQuadricRelation::TwoLines
+        | PlaneQuadricRelation::Conic
+        | PlaneQuadricRelation::CoincidentPlane => false,
     }
 }
 
@@ -1855,5 +2082,110 @@ mod tests {
             }
             _ => panic!("an unrecognised leaf is a typed NotBuilt refusal"),
         }
+    }
+
+    fn cylinder_boundary(center: [f64; 3], radius: f64, height: f64) -> LeafBoundary {
+        let n = 8usize;
+        let hz = 0.5 * height;
+        let mut vertices = Vec::with_capacity(2 * n);
+        for &z in &[center[2] - hz, center[2] + hz] {
+            for i in 0..n {
+                let ang = 2.0 * PI * (i as f64) / (n as f64);
+                let (s, c) = ang.sin_cos();
+                vertices.push([center[0] + radius * c, center[1] + radius * s, z]);
+            }
+        }
+        let bot_loop: Vec<usize> = std::iter::once(0).chain((1..n).rev()).collect();
+        let top_loop: Vec<usize> = (n..(2 * n)).collect();
+        let mut faces = vec![
+            (bot_loop, vec![CarrierClass::Circle; n]),
+            (top_loop, vec![CarrierClass::Circle; n]),
+        ];
+        for i in 0..n {
+            let next = (i + 1) % n;
+            faces.push((
+                vec![i, next, n + next, n + i],
+                vec![
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                ],
+            ));
+        }
+        LeafBoundary::from_parts(vertices, faces).expect("valid cylinder boundary")
+    }
+
+    #[test]
+    fn quadric_classifier_wiring_refutes_disjoint_and_preserves_near_tangent() {
+        let c1 = LeafSolid::from_boundary(1, cylinder_boundary([0.0, 0.0, 0.0], 2.0, 4.0));
+        // Disjoint parallel cylinder (d = 3.5 > 2.0 + 1.0), shifted along Z so face boxes overlap in Z
+        // and we place it inside a common AABB by testing lateral face pair (face 2).
+        let c_disj = LeafSolid::from_boundary(2, cylinder_boundary([3.5, 0.0, 0.0], 1.0, 4.0));
+        let cls_disj =
+            classify_analytic_quadric_pair(&c1, FaceRef::new(0, 2), &c_disj, FaceRef::new(1, 2))
+                .expect("quadric pair classified");
+        assert_eq!(
+            cls_disj.morphology,
+            QsicMorphology::SingularPencil(SingularPencilKind::ParallelCylinders(
+                ParallelCircleRelation::Disjoint
+            ))
+        );
+        // Directly touching boxes vs disjoint cylinders:
+        let c_cont = LeafSolid::from_boundary(3, cylinder_boundary([0.4, 0.0, 0.0], 1.0, 4.0));
+        let pair_cont = FaceIncidencePair::new(FaceRef::new(0, 2), FaceRef::new(1, 2));
+        let leaves_cont = [c1.clone(), c_cont];
+        assert!(matches!(
+            AnalyticCarrier.invert(&leaves_cont, pair_cont, &IntersectionCover::default()),
+            ClaimVerdict::Refuted(_)
+        ));
+
+        // Near-tangent overlapping by 1e-12: face 2 of c1 (x~2, y>=0) vs face 5 of c_near
+        // (ang in [3pi/4, pi], x~2, y>=0) have touching bboxes and MUST NOT be falsely refuted!
+        let c_near =
+            LeafSolid::from_boundary(4, cylinder_boundary([3.0 - 1.0e-12, 0.0, 0.0], 1.0, 4.0));
+        let leaves_near = [c1.clone(), c_near];
+        let pair_near = FaceIncidencePair::new(FaceRef::new(0, 2), FaceRef::new(1, 5));
+        assert!(matches!(
+            AnalyticCarrier.invert(&leaves_near, pair_near, &IntersectionCover::default()),
+            ClaimVerdict::Uncertifiable(_)
+        ));
+
+        // Plane vs cylinder with overlapping face bboxes: oblique box face on plane x + y = 3.0
+        // (distance from origin 3/sqrt(2) ~ 2.121 > r=2.0, so plane & cylinder are disjoint
+        // despite overlapping world AABBs) -> Refuted by plane_quadric_provably_disjoint!
+        let oblique_box_verts = vec![
+            [3.0, 0.0, -2.0],
+            [0.0, 3.0, -2.0],
+            [1.0, 4.0, -2.0],
+            [4.0, 1.0, -2.0],
+            [3.0, 0.0, 2.0],
+            [0.0, 3.0, 2.0],
+            [1.0, 4.0, 2.0],
+            [4.0, 1.0, 2.0],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [3, 7, 6, 2],
+            [0, 4, 7, 3],
+            [1, 2, 6, 5],
+        ];
+        let oblique_faces = quads
+            .iter()
+            .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+            .collect();
+        let oblique_box = LeafSolid::from_boundary(
+            5,
+            LeafBoundary::from_parts(oblique_box_verts, oblique_faces).expect("oblique box"),
+        );
+        let leaves_pl = [c1, oblique_box];
+        // Face 2 of oblique_box is [0, 1, 5, 4], lying on x + y = 3.0.
+        let pair_pl = FaceIncidencePair::new(FaceRef::new(0, 2), FaceRef::new(1, 2));
+        assert!(matches!(
+            AnalyticCarrier.invert(&leaves_pl, pair_pl, &IntersectionCover::default()),
+            ClaimVerdict::Refuted(_)
+        ));
     }
 }

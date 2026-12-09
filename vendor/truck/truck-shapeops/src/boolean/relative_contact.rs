@@ -29,6 +29,11 @@
 //!   `UnresolvedContact` when unprovable), and reads sidedness directly from
 //!   `sgn(g_ww)`.
 
+use truck_certified::quadric_classifier::{
+    classify_plane_quadric, classify_quadric_intersection, has_tangency_singularity,
+    PlaneQuadricRelation, QsicMorphology, QuadricClassification, QuadricSurface,
+};
+
 use super::constrained_solve::{solve_linear_n, SolveError};
 use super::contact_witness::Sidedness;
 use super::proc_geom::{orthonormal_basis, ProcGeomRefusal, SurfaceDag, SurfaceId};
@@ -665,6 +670,105 @@ pub fn classify_rolling_ridge(
 }
 
 // ---------------------------------------------------------------------------
+// Quadric-pair & plane-quadric exact zero-relation witnesses (T2.7)
+// ---------------------------------------------------------------------------
+
+/// Derives an authoritative [`ZeroRelationWitness`] and full TWM quadric
+/// classification for two exact rational [`QuadricSurface`]s:
+/// - Exact algebraic tangency / singular contacts (`has_tangency_singularity`)
+///   produce [`ZeroRelationWitness::AlgebraicZero`].
+/// - Transverse (`SmoothQuartic`, `TwoConics { contact: Secant }`) and disjoint
+///   (`Empty`) configurations produce [`ZeroRelationWitness::None`] so numeric
+///   near-misses are never promoted to tangency.
+pub fn zero_witness_for_quadrics(
+    a: &QuadricSurface,
+    b: &QuadricSurface,
+) -> (ZeroRelationWitness, QuadricClassification) {
+    let cls = classify_quadric_intersection(a, b);
+    let witness = if has_tangency_singularity(&cls.morphology) {
+        ZeroRelationWitness::AlgebraicZero
+    } else {
+        ZeroRelationWitness::None
+    };
+    (witness, cls)
+}
+
+/// Derives an authoritative [`ZeroRelationWitness`] for a plane
+/// `n_x*x + n_y*y + n_z*z + d = 0` (`plane = [nx, ny, nz, d]`) against a
+/// [`QuadricSurface`].
+/// - Exact tangent point (`SinglePoint`), tangent ruling (`TangentLine`), or
+///   coincident plane (`CoincidentPlane`) yield [`ZeroRelationWitness::AlgebraicZero`].
+/// - Transverse (`Conic`, `TwoLines`) or disjoint (`Empty`) sections yield
+///   [`ZeroRelationWitness::None`].
+pub fn zero_witness_for_plane_quadric(
+    plane: [f64; 4],
+    quadric: &QuadricSurface,
+) -> (ZeroRelationWitness, Option<PlaneQuadricRelation>) {
+    let rel = classify_plane_quadric(plane, quadric);
+    let witness = match rel {
+        Some(
+            PlaneQuadricRelation::SinglePoint
+            | PlaneQuadricRelation::TangentLine
+            | PlaneQuadricRelation::CoincidentPlane,
+        ) => ZeroRelationWitness::AlgebraicZero,
+        Some(
+            PlaneQuadricRelation::Empty
+            | PlaneQuadricRelation::TwoLines
+            | PlaneQuadricRelation::Conic,
+        )
+        | None => ZeroRelationWitness::None,
+    };
+    (witness, rel)
+}
+
+/// Converts a sphere or circular cylinder [`AnalyticSurface`](super::proc_geom::AnalyticSurface)
+/// into an exact rational [`QuadricSurface`] without transcendental functions (`N4`).
+/// Returns `None` for `Plane`, `Cone`, or `Torus`.
+pub fn analytic_surface_to_quadric(
+    surface: &super::proc_geom::AnalyticSurface,
+) -> Option<QuadricSurface> {
+    match surface {
+        super::proc_geom::AnalyticSurface::Sphere { center, radius, .. } => {
+            QuadricSurface::sphere(*center, *radius)
+        }
+        super::proc_geom::AnalyticSurface::Cylinder {
+            origin,
+            axis,
+            radius,
+            ..
+        } => QuadricSurface::cylinder(*origin, *axis, *radius),
+        super::proc_geom::AnalyticSurface::Plane { .. }
+        | super::proc_geom::AnalyticSurface::Cone { .. }
+        | super::proc_geom::AnalyticSurface::Torus { .. } => None,
+    }
+}
+
+/// Classifies a Morse `A_1` contact between two [`QuadricSurface`]s, short-circuiting
+/// provably disjoint pencils (`Empty`) directly to [`RelativeContactOutcome::Disjoint`]
+/// and supplying an authoritative [`ZeroRelationWitness::AlgebraicZero`] only when
+/// TWM proves an exact tangency singularity.
+#[allow(clippy::too_many_arguments)]
+pub fn classify_quadric_morse_a1(
+    dag: &SurfaceDag,
+    s0: SurfaceId,
+    s1: SurfaceId,
+    qa: &QuadricSurface,
+    qb: &QuadricSurface,
+    seed_q: [f64; 4],
+    gap_tol: f64,
+    exit_step: f64,
+) -> Result<(RelativeContactOutcome, QuadricClassification), ContactOracleError> {
+    let (zero_witness, cls) = zero_witness_for_quadrics(qa, qb);
+    if cls.morphology == QsicMorphology::Empty {
+        let chart = CommonGraphChart::build(dag, s0, s1, seed_q, 0.95)?;
+        let jet = chart.eval_gap_jet2(dag, s0, s1, [0.0, 0.0], seed_q)?;
+        return Ok((RelativeContactOutcome::Disjoint { signed_gap: jet.g }, cls));
+    }
+    let outcome = classify_morse_a1(dag, s0, s1, seed_q, zero_witness, gap_tol, exit_step)?;
+    Ok((outcome, cls))
+}
+
+// ---------------------------------------------------------------------------
 // Unit Tests (C2 Relative Contact Oracle)
 // ---------------------------------------------------------------------------
 
@@ -861,5 +965,100 @@ mod tests {
             }
             other => panic!("expected RollingRidge, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn quadric_zero_witness_certifies_tangency_and_refuses_near_miss() {
+        // Externally tangent spheres: center (0,0,5) R=5 vs center (0,0,-3) R=3 -> SinglePoint.
+        let s_top = AnalyticSurface::Sphere {
+            center: [0.0, 0.0, 5.0],
+            axis: [1.0, 0.0, 0.0],
+            u_axis: [0.0, 1.0, 0.0],
+            v_axis: [0.0, 0.0, -1.0],
+            radius: 5.0,
+            outward_radial: true,
+        };
+        let s_bot = AnalyticSurface::Sphere {
+            center: [0.0, 0.0, -3.0],
+            axis: [1.0, 0.0, 0.0],
+            u_axis: [0.0, 1.0, 0.0],
+            v_axis: [0.0, 0.0, 1.0],
+            radius: 3.0,
+            outward_radial: true,
+        };
+        let q_top = analytic_surface_to_quadric(&s_top).expect("q_top");
+        let q_bot = analytic_surface_to_quadric(&s_bot).expect("q_bot");
+        let (w_tan, cls_tan) = zero_witness_for_quadrics(&q_top, &q_bot);
+        assert_eq!(w_tan, ZeroRelationWitness::AlgebraicZero);
+        assert_eq!(cls_tan.morphology, QsicMorphology::SinglePoint);
+
+        let mut dag = SurfaceDag::new();
+        let id_top = dag.add_analytic(s_top);
+        let id_bot = dag.add_analytic(s_bot);
+        let seed_q = [
+            std::f64::consts::FRAC_PI_2 + 0.01,
+            0.01,
+            std::f64::consts::FRAC_PI_2 - 0.01,
+            -0.01,
+        ];
+        let (outcome, _) =
+            classify_quadric_morse_a1(&dag, id_top, id_bot, &q_top, &q_bot, seed_q, 1.0e-9, 0.05)
+                .expect("tangent spheres");
+        assert!(matches!(
+            outcome,
+            RelativeContactOutcome::MorseTouch {
+                zero_witness: ZeroRelationWitness::AlgebraicZero,
+                ..
+            }
+        ));
+
+        // Near-miss spheres separated by 1e-12 -> Empty, ZeroRelationWitness::None -> Disjoint!
+        let s_near = AnalyticSurface::Sphere {
+            center: [0.0, 0.0, -3.0 - 1.0e-12],
+            axis: [1.0, 0.0, 0.0],
+            u_axis: [0.0, 1.0, 0.0],
+            v_axis: [0.0, 0.0, 1.0],
+            radius: 3.0,
+            outward_radial: true,
+        };
+        let q_near = analytic_surface_to_quadric(&s_near).expect("q_near");
+        let (w_near, cls_near) = zero_witness_for_quadrics(&q_top, &q_near);
+        assert_eq!(w_near, ZeroRelationWitness::None);
+        assert_eq!(cls_near.morphology, QsicMorphology::Empty);
+
+        let id_near = dag.add_analytic(s_near);
+        let (disj_out, _) = classify_quadric_morse_a1(
+            &dag,
+            id_top,
+            id_near,
+            &q_top,
+            &q_near,
+            [
+                std::f64::consts::FRAC_PI_2,
+                0.0,
+                std::f64::consts::FRAC_PI_2,
+                0.0,
+            ],
+            1.0e-9,
+            0.05,
+        )
+        .expect("disjoint near-miss");
+        assert!(matches!(disj_out, RelativeContactOutcome::Disjoint { .. }));
+
+        // Transverse Steinmetz cylinders -> TwoConics(Secant), never promoted to AlgebraicZero!
+        let cyl_z = QuadricSurface::cylinder([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0).expect("cz");
+        let cyl_x = QuadricSurface::cylinder([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 2.0).expect("cx");
+        let (w_sec, cls_sec) = zero_witness_for_quadrics(&cyl_z, &cyl_x);
+        assert_eq!(w_sec, ZeroRelationWitness::None);
+        assert!(!matches!(cls_sec.morphology, QsicMorphology::Empty));
+
+        // Plane-quadric tangent ruling -> AlgebraicZero, transverse -> None.
+        let (w_pl_tan, rel_tan) = zero_witness_for_plane_quadric([1.0, 0.0, 0.0, -2.0], &cyl_z);
+        assert_eq!(w_pl_tan, ZeroRelationWitness::AlgebraicZero);
+        assert_eq!(rel_tan, Some(PlaneQuadricRelation::TangentLine));
+
+        let (w_pl_sec, rel_sec) = zero_witness_for_plane_quadric([1.0, 0.0, 0.0, -1.0], &cyl_z);
+        assert_eq!(w_pl_sec, ZeroRelationWitness::None);
+        assert_eq!(rel_sec, Some(PlaneQuadricRelation::TwoLines));
     }
 }

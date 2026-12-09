@@ -38,4 +38,5 @@ pub mod domain;
 pub mod formal;
 pub mod indirect_geom;
 pub mod meshable;
+pub mod quadric_classifier;
 pub mod source_evidence;
