@@ -1631,10 +1631,12 @@ fn clip_chart(
     for axis in 0..3 {
         center[axis] /= count;
     }
+    let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]);
+    let floor = (1.0e-6 * span.min(1.0)).max(1.0e-12);
     let radius = [
-        ((hi[0] - lo[0]) * 0.5).max(1.0e-12),
-        ((hi[1] - lo[1]) * 0.5).max(1.0e-12),
-        ((hi[2] - lo[2]) * 0.5).max(1.0e-12),
+        ((hi[0] - lo[0]) * 0.5).max(floor),
+        ((hi[1] - lo[1]) * 0.5).max(floor),
+        ((hi[2] - lo[2]) * 0.5).max(floor),
     ];
     let witness = UniquenessWitness::certified(center, radius, 0.0)?;
     RegularChart::from_parts(projection, (determinant, determinant), witness, Vec::new())
@@ -2274,25 +2276,15 @@ fn arc_box(arc: &ArcCertificate) -> [f64; 4] {
     out
 }
 
-/// The pad of one UV box comparison from `BOX_PAD` and coordinate arithmetic roundoff.
-fn uv_box_pad_for_reach(max_abs: f64) -> f64 {
-    let mag = if max_abs.is_finite() {
-        max_abs.abs()
-    } else {
-        0.0
-    };
-    let arith = 128.0 * f64::EPSILON * mag;
-    BOX_PAD.max(arith) + arith
-}
-
-/// The pad of one box comparison, using `BOX_PAD` plus coordinate [`ArithmeticBound`].
+/// The pad of one box comparison, scaled to the coordinates.
 fn box_pad(left: [f64; 4], right: [f64; 4]) -> f64 {
-    let max_abs = left
-        .iter()
-        .chain(right.iter())
-        .filter(|value| value.is_finite())
-        .fold(0.0_f64, |acc, value| acc.max(value.abs()));
-    uv_box_pad_for_reach(max_abs)
+    let scale = 1.0
+        + left
+            .iter()
+            .chain(right.iter())
+            .filter(|value| value.is_finite())
+            .fold(0.0_f64, |acc, value| acc.max(value.abs()));
+    BOX_PAD * scale
 }
 
 /// Whether two boxes meet within the pad.
@@ -2351,7 +2343,7 @@ fn overlapping_pairs_grid(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
         })
         .collect();
     let largest = reach.iter().fold(0.0_f64, |acc, value| acc.max(*value));
-    let pad_of = |left: usize, right: usize| uv_box_pad_for_reach(reach[left].max(reach[right]));
+    let pad_of = |left: usize, right: usize| BOX_PAD * (1.0 + reach[left].max(reach[right]));
     let starts: Vec<f64> = order.iter().map(|&index| boxes[index][lo]).collect();
     // Where the sweep stops for each box (a position in `order`).
     let stop: Vec<usize> = order
@@ -2360,8 +2352,8 @@ fn overlapping_pairs_grid(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
         .map(|(at, &index)| {
             let end = boxes[index][hi];
             let (low_pad, high_pad) = (
-                uv_box_pad_for_reach(reach[index]),
-                uv_box_pad_for_reach(reach[index].max(largest)),
+                BOX_PAD * (1.0 + reach[index]),
+                BOX_PAD * (1.0 + reach[index].max(largest)),
             );
             let after =
                 |limit: f64| at + 1 + starts[at + 1..].partition_point(|start| *start <= limit);
@@ -2423,7 +2415,7 @@ fn overlapping_pairs_grid(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
     }
     sides.sort_by(f64::total_cmp);
     let span = (far[0] - origin[0]).max(far[1] - origin[1]);
-    let grow = uv_box_pad_for_reach(largest);
+    let grow = BOX_PAD * (1.0 + largest);
     // Cells far wider than any pad, and queries one cell wider on each side,
     // so rounding in the grown bounds can never hide a box that meets.
     let cell = sides[n / 2]
@@ -2576,7 +2568,7 @@ fn overlapping_pairs_sweep(boxes: &[[f64; 4]]) -> Vec<Vec<usize>> {
                 .fold(0.0_f64, |acc, value| acc.max(value.abs()))
         })
         .collect();
-    let pad_of = |left: usize, right: usize| uv_box_pad_for_reach(reach[left].max(reach[right]));
+    let pad_of = |left: usize, right: usize| BOX_PAD * (1.0 + reach[left].max(reach[right]));
     let mut partners: Vec<Vec<usize>> = vec![Vec::new(); boxes.len()];
     let mut compared = 0u64;
     for (position, &index) in order.iter().enumerate() {

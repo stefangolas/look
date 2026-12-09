@@ -1284,9 +1284,9 @@ impl FacetIndex {
 
 /// The other leaves a fragment lies flat on, with whether their outward
 /// normals point the same way (`true`) or opposite (`false`): the P3
-/// authority (`membership::coincident`), filtered against translation-invariant
-/// [`FacetIndex`] bands so world-origin coordinate magnitude never collapses
-/// distinct near-parallel faces.
+/// authority (`membership::coincident`), filtered on planar faces against
+/// translation-invariant [`FacetIndex`] bands so unowned `membership`'s
+/// `1 + |x|` floor never collapses `1e-6` gaps at large world coordinates.
 /// FloatDecided: the fragment's sample stands for the fragment.
 fn coincident_leaves(
     fragments: &Fragments,
@@ -1321,8 +1321,7 @@ fn coincident_leaves(
         return raw;
     }
     let own_band = facets.get(owner).map_or(0.0, |f| f.band);
-    let sample_on_owner = super::membership::on_surface(sample, &leaves[owner], own_band);
-    if !sample_on_owner {
+    if !super::membership::on_surface(sample, &leaves[owner], own_band) {
         return raw;
     }
     raw.into_iter()
@@ -3926,10 +3925,31 @@ mod tests {
         );
         let leaves = [a, b];
         let facets: Vec<super::FacetIndex> = leaves.iter().map(super::FacetIndex::of).collect();
+        let exact_diag = super::super::incidence::ExactBand::from_span((300.0_f64).sqrt())
+            .with_arithmetic(super::super::incidence::ArithmeticBound::of_coords(&[
+                far,
+                [far[0] + 10.0, far[1] + 10.0, far[2] + 10.0],
+            ]));
         assert!(
-            facets[0].band < 1.0e-6 && facets[1].band < 1.0e-6,
-            "translation-invariant FacetIndex bands at FAR must be < 1e-6: {:?}",
+            facets[0].band < 1.0e-6 && facets[1].band < 1.0e-6 && exact_diag < 1.0e-6,
+            "translation-invariant FacetIndex / ExactBand at FAR must be < 1e-6: {:?} ({exact_diag:e})",
             facets.iter().map(|f| f.band).collect::<Vec<_>>()
+        );
+        assert!(
+            (facets[0].band - exact_diag).abs() <= 1.0e-12,
+            "FacetIndex::of should agree with ExactBand at FAR: {} vs {exact_diag}",
+            facets[0].band
+        );
+        let probe = [far[0] + 5.0, far[1] + 5.0, far[2] + 10.0];
+        assert_eq!(
+            leaf_membership(probe, &leaves[1]),
+            Some(false),
+            "1e-6 gap at FAR must remain strictly outside B in leaf_membership"
+        );
+        assert_eq!(
+            leaf_membership(probe, &leaves[0]),
+            None,
+            "probe on A's top face at FAR must register on A's boundary"
         );
         // Face 1 on box_boundary is the top face z = z_hi.
         let top_coords = vec![

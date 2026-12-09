@@ -1028,17 +1028,14 @@ where
             }
         }
     }
-    // Translation-invariant coincident-run gap (`COINCIDENT_EDGE_GAP = 1e-6`
-    // via `InputUncertainty`, scaled down for sub-mm models and floored by
-    // coordinate `ArithmeticBound`).
-    let edge_arith = if p_lo[0].is_finite() {
-        super::incidence::ArithmeticBound::of_coords(&[p_lo, p_hi])
+    // Exact-band run threshold (audit claim 4): translation-invariant
+    // `exact_at` (with ArithmeticBound floor), falling back to `COINCIDENT_EDGE_GAP`
+    // if edge bounds are non-finite.
+    let coincident_edge_gap = if p_lo[0].is_finite() {
+        super::incidence::exact_at(&[p_lo, p_hi])
     } else {
-        super::incidence::ArithmeticBound(0.0)
+        COINCIDENT_EDGE_GAP
     };
-    let coincident_edge_gap = super::incidence::InputUncertainty::from_tau_in(COINCIDENT_EDGE_GAP)
-        .capped_by_feature(COINCIDENT_EDGE_GAP, COINCIDENT_EDGE_GAP)
-        .max(edge_arith.as_f64());
     // Two crossings between neighbouring samples leave the signed gap with
     // one sign at both, and Newton from either sample finds only the nearer
     // crossing. Where both samples lie within a chord of the other surface a
@@ -1336,9 +1333,8 @@ where
             return true;
         }
         // Only deduplicate a sub-ROOT_TAU_TOL pair when the midpoint between
-        // them stays within `COINCIDENT_EDGE_GAP` (InputUncertainty + ArithmeticBound)
-        // of `other`: dedups duplicate tangent/grazing solves while preserving
-        // distinct crossings of thin walls on long edges.
+        // them stays within `exact_at` of `other` (a duplicate tangent/grazing
+        // solve, never two distinct crossings of a thin wall on a long edge).
         let tau_gap = (left.0 - right.0).abs();
         if tau_gap <= ROOT_TAU_TOL {
             let tau_mid = 0.5 * (left.0 + right.0);
@@ -1347,11 +1343,7 @@ where
                     let mid_arr = [mid_pt.x, mid_pt.y, mid_pt.z];
                     let uv = project_hinted(mid_pt, None)?;
                     let other_pt = surface_point(other, uv)?;
-                    let mid_tol =
-                        super::incidence::InputUncertainty::from_tau_in(COINCIDENT_EDGE_GAP)
-                            .capped_by_feature(COINCIDENT_EDGE_GAP, COINCIDENT_EDGE_GAP)
-                            .max(super::incidence::ArithmeticBound::of_coords(&[mid_arr]).as_f64());
-                    Some(distance(mid_pt, other_pt) <= mid_tol)
+                    Some(distance(mid_pt, other_pt) <= super::incidence::exact_at(&[mid_arr]))
                 })
                 .unwrap_or(false);
             if stays_on_other {

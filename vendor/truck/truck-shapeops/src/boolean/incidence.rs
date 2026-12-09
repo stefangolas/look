@@ -238,9 +238,10 @@ fn with_optional_extent_pair<R>(pair: Option<(f64, f64)>, f: impl FnOnce() -> R)
     f()
 }
 
-/// Computes the translation-invariant feature half-extent (`0.5 * max_leaf_extent`,
-/// floored at `1e-12`) across a set of leaves, matching a centered leaf's radius
-/// without inflating when multiple leaves are placed side-by-side.
+/// Computes the translation-invariant feature scale (`1.0 + 0.5 * max_leaf_extent`
+/// for `>= 0.1 mm` models, scaling proportionally via `10 * max_leaf_extent` for
+/// micro-parts and floored at `1e-12`) across a set of leaves, matching baseline
+/// `1 + max|x|` at the origin without world-origin dependence.
 pub(crate) fn leaves_feature_scale(leaves: &[LeafSolid]) -> f64 {
     let mut max_ext = 0.0f64;
     for leaf in leaves {
@@ -260,7 +261,7 @@ pub(crate) fn leaves_feature_scale(leaves: &[LeafSolid]) -> f64 {
         }
     }
     if max_ext > 0.0 {
-        (0.5 * max_ext).max(1.0e-12)
+        (1.0 + 0.5 * max_ext).min(10.0 * max_ext).max(1.0e-12)
     } else {
         1.0
     }
