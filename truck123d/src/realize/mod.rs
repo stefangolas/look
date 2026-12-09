@@ -84,6 +84,63 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
     }
 }
 
+#[inline]
+pub(crate) fn stage_timing_enabled() -> bool {
+    std::env::var_os("LOOK_STAGE_TIMING").is_some_and(|v| v == "1")
+}
+
+/// Zero-overhead wall timer when `LOOK_STAGE_TIMING` is unset; emits
+/// `TIMING <label> <secs>s <detail>` via `witness::stage_time` when set to `1`.
+pub(crate) struct StageTimer {
+    label: &'static str,
+    started: Option<std::time::Instant>,
+}
+
+impl StageTimer {
+    #[inline]
+    pub(crate) fn start(label: &'static str) -> Self {
+        Self {
+            label,
+            started: stage_timing_enabled().then(std::time::Instant::now),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn finish(self, detail: &str) {
+        if let Some(started) = self.started {
+            truck_shapeops::boolean::witness::stage_time(self.label, started, detail);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn finish_with(self, detail: impl FnOnce() -> String) {
+        if let Some(started) = self.started {
+            let text = detail();
+            truck_shapeops::boolean::witness::stage_time(self.label, started, &text);
+        }
+    }
+}
+
+/// Demand-driven R7/R8 observation stages: validates boundary presence and
+/// `O(faces)` `< 3` loop-length meshability without paying eager polygon-flux
+/// or ear-clipping passes unless stage checkers (`LOOK_TRACE=1` / `cfg(test)`)
+/// force the underlying `Facts` / `Mesh`.
+fn observe_stages(node: &NodeId, realized: &Realized) -> Result<(), Refusal> {
+    let r7_timer = StageTimer::start("R7.facts");
+    let _facts = stage(Stage::R7, node, || {
+        observe::facts::observe_facts_demand(realized)
+    })?;
+    r7_timer.finish("");
+
+    let r8_timer = StageTimer::start("R8.mesh");
+    let _mesh = stage(Stage::R8, node, || {
+        observe::mesh::observe_mesh_demand(realized)
+    })?;
+    r8_timer.finish("");
+
+    Ok(())
+}
+
 /// The door entry: normalize (R0), then compose; the first `NotBuilt` is `R0-normalize`.
 ///
 /// A `Compound` row realizes as N independent certified members (RZ-76) in
@@ -93,7 +150,9 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
 /// V6 (RZ-45) is opt-in (`LOOK_V6_CHECK=1`): the funnel interval MUST contain `Facts.volume`.
 pub fn realize_tree(tree: &TreeNode) -> Result<SolidSet, Refusal> {
     truck_epistemics::realize::reset_stage_trace();
+    let fold_timer = StageTimer::start("R0.fold_circle_lofts");
     let folded = fold_circle_lofts(tree);
+    fold_timer.finish("");
     let tree = folded.as_ref().unwrap_or(tree);
     let mut set = if let Some(result) = realize_mirrored(tree) {
         result?
@@ -252,7 +311,9 @@ fn realize_mirrored(tree: &TreeNode) -> Option<Result<SolidSet, Refusal>> {
             let node = csg::normalize_tree(tree)
                 .map(|csg| node_of_csg(&csg))
                 .unwrap_or_else(|_| node_of_tree());
+            let mirror_timer = StageTimer::start("R6.mirror_transform");
             let reflected = solid_set::mirrored(set, axis, node)?;
+            mirror_timer.finish("");
             truck_shapeops::boolean::witness::event("realize", "mirror_after_realize"); // @witness(realize.mirror_after_realize)
             Some(Ok(reflected))
         }
@@ -321,9 +382,11 @@ fn realize_mirrored(tree: &TreeNode) -> Option<Result<SolidSet, Refusal>> {
             for (member, (mirror_spec, orig_tree)) in set.members().iter().zip(specs) {
                 match mirror_spec {
                     Some((axis, orig_node)) => {
-                        if let Some(reflected) =
-                            solid_set::mirrored_member(member.realized(), axis, orig_node)
-                        {
+                        let mirror_timer = StageTimer::start("R6.mirror_transform");
+                        let mirrored =
+                            solid_set::mirrored_member(member.realized(), axis, orig_node);
+                        mirror_timer.finish("");
+                        if let Some(reflected) = mirrored {
                             truck_shapeops::boolean::witness::event(
                                 "realize",
                                 "mirror_after_realize",
@@ -585,7 +648,9 @@ fn realize_in_local_frame(tree: &TreeNode) -> Option<Result<SolidSet, Refusal>> 
         Ok(set) => set,
         Err(refusal) => return Some(Err(refusal)),
     };
+    let frame_timer = StageTimer::start("R6.local_frame_transform");
     let back = solid_set::translated(set, shift);
+    frame_timer.finish("");
     truck_shapeops::boolean::witness::event_if("realize", "local_frame", back.is_some()); // @witness(realize.local_frame)
     // A result the transform cannot carry is realized where it was placed.
     back.map(Ok)
@@ -598,6 +663,7 @@ const LOCAL_FRAME_MIN: f64 = 100.0;
 /// [`realize_tree`] without the mirror rewrite.
 fn realize_tree_direct(tree: &TreeNode) -> Result<SolidSet, Refusal> {
     let node = node_of_tree();
+    let r0_timer = StageTimer::start("R0.normalize");
     let csg = stage_run(
         Stage::R0,
         &node,
@@ -608,7 +674,10 @@ fn realize_tree_direct(tree: &TreeNode) -> Result<SolidSet, Refusal> {
         },
         check_normalized,
     )?;
+    r0_timer.finish("");
+    let mat_ctx_timer = StageTimer::start("R1.materialize_ctx");
     let mat_ctx = materialize::build_ctx(tree, &csg);
+    mat_ctx_timer.finish("");
     let realized = materialize::with_ctx(mat_ctx, || realize_solid_set(&csg))?;
     if v6_enabled() {
         let report = v6_volume_check(tree)?;
@@ -921,16 +990,14 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
         if leaf::is_identity_placement(place) {
             let realized = stage(Stage::R6, node, || {
                 let out = eval_blend_rewrite_stage(base, *kind, handles)?;
-                Ok(Realized::from_result_table(out.value)
+                let from_rt = StageTimer::start("R6.from_result_table");
+                let r = Realized::from_result_table(out.value)
                     .with_construction_grade(&out.grade)
-                    .with_residuals(out.residuals))
+                    .with_residuals(out.residuals);
+                from_rt.finish("");
+                Ok(r)
             })?;
-            let _facts = stage(Stage::R7, node, || {
-                observe::facts::facts_of_realized(&realized)
-            })?;
-            let _mesh = stage(Stage::R8, node, || {
-                observe::mesh::tessellate_realized(&realized)
-            })?;
+            observe_stages(node, &realized)?;
             return Ok(realized);
         }
     }
@@ -949,20 +1016,20 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
         if leaf::is_identity_placement(place) {
             let realized = stage(Stage::R6, node, || {
                 let out = eval_shell_rewrite_stage(base, *thickness, opening_faces, *mode)?;
-                Ok(Realized::from_result_table(out.value)
+                let from_rt = StageTimer::start("R6.from_result_table");
+                let r = Realized::from_result_table(out.value)
                     .with_construction_grade(&out.grade)
-                    .with_residuals(out.residuals))
+                    .with_residuals(out.residuals);
+                from_rt.finish("");
+                Ok(r)
             })?;
-            let _facts = stage(Stage::R7, node, || {
-                observe::facts::facts_of_realized(&realized)
-            })?;
-            let _mesh = stage(Stage::R8, node, || {
-                observe::mesh::tessellate_realized(&realized)
-            })?;
+            observe_stages(node, &realized)?;
             return Ok(realized);
         }
     }
+    let mat_collect_timer = StageTimer::start("R1.materialize_collect");
     if let Some((mat_leaves, mat_f, count)) = materialize::collect_for_member(node) {
+        mat_collect_timer.finish_with(|| format!("leaves={}", mat_leaves.len()));
         match realize_with_roi(&mat_leaves, &mat_f, node) {
             Ok(realized) => return Ok(realized),
             Err(refusal) => {
@@ -973,7 +1040,9 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
             }
         }
     }
+    let r1_timer = StageTimer::start("R1.collect");
     let (leaves, f) = collect(csg, node)?;
+    r1_timer.finish_with(|| format!("leaves={}", leaves.len()));
     if std::env::var_os("LOOK_ROI_CENSUS").is_some() {
         truck_shapeops::boolean::nary::roi_census(&f, &leaves);
     }
@@ -992,12 +1061,14 @@ fn realize_with_roi(
     //    box (`compute`).
     // Any refusal under pruning falls back to the full run.
     if std::env::var_os("LOOK_NO_ROI").is_none() {
+        let roi_timer = StageTimer::start("R1.roi");
         let leaf_pruned = truck_shapeops::boolean::roi::prune_leaves(f, leaves);
         let (work_leaves, work_f, dropped_leaves) = match &leaf_pruned {
             Some(pruned) => (pruned.leaves.as_slice(), &pruned.f, pruned.dropped),
             None => (leaves, f, 0usize),
         };
         let mask = truck_shapeops::boolean::roi::compute(work_f, work_leaves);
+        roi_timer.finish_with(|| format!("dropped={dropped_leaves}"));
         if dropped_leaves > 0 || mask.is_some() {
             let pruned_faces = mask.as_ref().map_or(0, |m| m.len());
             let total_faces: usize = leaves
@@ -1053,28 +1124,37 @@ pub(crate) fn realize_as_leaf_solid(
         let contacts = stage(Stage::R2, node, || {
             truck_shapeops::boolean::nary::nary_contact(work_leaves)
         })?;
+        let upgrade_timer = StageTimer::start("R3.upgrade_contacts");
         let upgraded = truck_shapeops::boolean::nary::upgrade_contacts(work_leaves, &contacts);
+        upgrade_timer.finish("");
         if !upgraded.cover().excluded().is_empty() || !upgraded.cover().singular().is_empty() {
             return Ok(None);
         }
         let fragments = stage(Stage::R3, node, || {
             truck_shapeops::boolean::nsplit::nary_split(work_leaves, &upgraded)
         })?;
+        let r4_timer = StageTimer::start("R4.nclassify");
         let signatures = stage(Stage::R4, node, || {
             truck_shapeops::boolean::nclassify::nary_classify(&fragments, work_leaves)
         })?;
+        r4_timer.finish_with(|| format!("fragments={}", fragments.len()));
+        let r5_timer = StageTimer::start("R5.select");
         let selected = stage_r5(node, work_f, &fragments, &signatures)?;
+        r5_timer.finish("");
         let realized = stage(Stage::R6, node, || {
             assemble_with_upstream_attribution(&fragments, &signatures, || {
                 truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)
             })
         })?;
-        Ok(truck_shapeops::boolean::nassemble::realized_to_leaf_solid(
+        let to_leaf_timer = StageTimer::start("R6.to_leaf_solid");
+        let leaf_solid = truck_shapeops::boolean::nassemble::realized_to_leaf_solid(
             &realized,
             &fragments,
             &selected,
             work_leaves,
-        ))
+        );
+        to_leaf_timer.finish("");
+        Ok(leaf_solid)
     };
     if std::env::var_os("LOOK_NO_ROI").is_none() {
         let leaf_pruned = truck_shapeops::boolean::roi::prune_leaves(f, leaves);
@@ -1146,6 +1226,7 @@ fn eval_blend_rewrite_stage(
     let base_realized = base_set.members()[0].realized();
     let base_grade = base_realized.construction_grade().clone();
     let base_residuals = base_realized.residuals().to_vec();
+    let rt_timer = StageTimer::start("R6.result_table");
     let table = base_realized.result_table().ok_or_else(|| Cause::Local {
         backing: Backing::Inconclusive,
         kind: RefusalKind::AssemblyNonManifold,
@@ -1156,6 +1237,7 @@ fn eval_blend_rewrite_stage(
         },
         partial: None,
     })?;
+    rt_timer.finish("");
     let blend_kind = match kind {
         crate::csg::BlendRewriteKind::Fillet { radius } => {
             truck_shapeops::boolean::blend_rewrite::BlendKind::Fillet { radius }
@@ -1169,11 +1251,13 @@ fn eval_blend_rewrite_stage(
         .copied()
         .map(query::row_to_edge_handle)
         .collect();
+    let rewrite_timer = StageTimer::start("R6.blend_rewrite");
     let rewritten = truck_shapeops::boolean::blend_rewrite::rewrite_blend(
         table,
         &resolved_handles,
         blend_kind,
     )?;
+    rewrite_timer.finish("");
     Ok(truck_shapeops::boolean::nary::StageOutput::new(
         rewritten,
         base_grade,
@@ -1235,6 +1319,7 @@ fn eval_shell_rewrite_stage(
     let base_realized = base_set.members()[0].realized();
     let mut base_grade = base_realized.construction_grade().clone();
     let mut base_residuals = base_realized.residuals().to_vec();
+    let rt_timer = StageTimer::start("R6.result_table");
     let table = base_realized.result_table().ok_or_else(|| Cause::Local {
         backing: Backing::Inconclusive,
         kind: RefusalKind::AssemblyNonManifold,
@@ -1245,6 +1330,7 @@ fn eval_shell_rewrite_stage(
         },
         partial: None,
     })?;
+    rt_timer.finish("");
     let openings: Vec<FaceId> = opening_faces.iter().copied().map(FaceId).collect();
     let region_mode = if thickness < 0.0 {
         ShellRegionMode::InwardHollow
@@ -1261,13 +1347,14 @@ fn eval_shell_rewrite_stage(
         },
         partial: None,
     };
-    match mode {
+    let shell_timer = StageTimer::start("R6.shell_rewrite");
+    let out = match mode {
         crate::csg::ShellRewriteMode::Local => {
             let out = shell_result_table_stage(table, thickness, &openings)
                 .map_err(|e| map_shell_err(format!("shell_rewrite refused: {e:?}")))?;
             base_grade.join_grade(&out.grade);
             base_residuals.extend(out.residuals);
-            Ok(StageOutput::new(out.value.0, base_grade, base_residuals))
+            StageOutput::new(out.value.0, base_grade, base_residuals)
         }
         crate::csg::ShellRewriteMode::GlobalMiter => {
             if !openings.is_empty() {
@@ -1282,7 +1369,7 @@ fn eval_shell_rewrite_stage(
                 ShellJoinStyle::SharpMiter,
             )
             .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))?;
-            Ok(StageOutput::new(t, base_grade, base_residuals))
+            StageOutput::new(t, base_grade, base_residuals)
         }
         crate::csg::ShellRewriteMode::GlobalRound => {
             if !openings.is_empty() {
@@ -1297,7 +1384,7 @@ fn eval_shell_rewrite_stage(
                 ShellJoinStyle::RoundedEuclidean { arc_segments: 6 },
             )
             .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))?;
-            Ok(StageOutput::new(t, base_grade, base_residuals))
+            StageOutput::new(t, base_grade, base_residuals)
         }
         crate::csg::ShellRewriteMode::MorphOpen => {
             if !openings.is_empty() {
@@ -1307,7 +1394,7 @@ fn eval_shell_rewrite_stage(
             }
             let (t, _) = morph_open(table, thickness.abs(), ShellJoinStyle::SharpMiter)
                 .map_err(|e| map_shell_err(format!("morph_open refused: {e:?}")))?;
-            Ok(StageOutput::new(t, base_grade, base_residuals))
+            StageOutput::new(t, base_grade, base_residuals)
         }
         crate::csg::ShellRewriteMode::MorphClose => {
             if !openings.is_empty() {
@@ -1317,14 +1404,14 @@ fn eval_shell_rewrite_stage(
             }
             let (t, _) = morph_close(table, thickness.abs(), ShellJoinStyle::SharpMiter)
                 .map_err(|e| map_shell_err(format!("morph_close refused: {e:?}")))?;
-            Ok(StageOutput::new(t, base_grade, base_residuals))
+            StageOutput::new(t, base_grade, base_residuals)
         }
         crate::csg::ShellRewriteMode::Auto => {
             match shell_result_table_stage(table, thickness, &openings) {
                 Ok(out) => {
                     base_grade.join_grade(&out.grade);
                     base_residuals.extend(out.residuals);
-                    Ok(StageOutput::new(out.value.0, base_grade, base_residuals))
+                    StageOutput::new(out.value.0, base_grade, base_residuals)
                 }
                 Err(
                     ShellRefusal::NonLocalCollision { .. } | ShellRefusal::TopologyChange { .. },
@@ -1336,12 +1423,14 @@ fn eval_shell_rewrite_stage(
                         ShellJoinStyle::SharpMiter,
                     )
                     .map_err(|e| map_shell_err(format!("global_shell fallback refused: {e:?}")))?;
-                    Ok(StageOutput::new(t, base_grade, base_residuals))
+                    StageOutput::new(t, base_grade, base_residuals)
                 }
-                Err(e) => Err(map_shell_err(format!("shell_rewrite refused: {e:?}"))),
+                Err(e) => return Err(map_shell_err(format!("shell_rewrite refused: {e:?}"))),
             }
         }
-    }
+    };
+    shell_timer.finish("");
+    Ok(out)
 }
 
 /// R2-R8 of one node over its collected leaves and function.
@@ -1358,14 +1447,11 @@ fn realize_stages(
         && std::env::var_os("LOOK_SIGNATURE_DUMP").is_none()
         && std::env::var_os("LOOK_NO_SINGLE_LEAF_FAST").is_none()
     {
-        if let Some(realized) = truck_shapeops::boolean::nassemble::realize_single_leaf(&leaves[0])
-        {
-            let _facts = stage(Stage::R7, node, || {
-                observe::facts::facts_of_realized(&realized)
-            })?;
-            let _mesh = stage(Stage::R8, node, || {
-                observe::mesh::tessellate_realized(&realized)
-            })?;
+        let single_timer = StageTimer::start("R6.single_leaf");
+        let single = truck_shapeops::boolean::nassemble::realize_single_leaf(&leaves[0]);
+        single_timer.finish("");
+        if let Some(realized) = single {
+            observe_stages(node, &realized)?;
             return Ok(realized);
         }
     }
@@ -1373,7 +1459,9 @@ fn realize_stages(
         truck_shapeops::boolean::nary::nary_contact(&leaves)
     })?;
     let fragments = stage(Stage::R3, node, || {
+        let upgrade_timer = StageTimer::start("R3.upgrade_contacts");
         let upgraded = truck_shapeops::boolean::nary::upgrade_contacts(&leaves, &contacts);
+        upgrade_timer.finish("");
         let fragments = truck_shapeops::boolean::nsplit::nary_split(&leaves, &upgraded)?;
         let mut certified = 0usize;
         let mut float_decided = 0usize;
@@ -1392,10 +1480,14 @@ fn realize_stages(
         );
         Ok(fragments)
     })?;
+    let r4_timer = StageTimer::start("R4.nclassify");
     let signatures = stage(Stage::R4, node, || {
         truck_shapeops::boolean::nclassify::nary_classify(&fragments, &leaves)
     })?;
+    r4_timer.finish_with(|| format!("fragments={}", fragments.len()));
+    let r5_timer = StageTimer::start("R5.select");
     let selected = stage_r5(node, &f, &fragments, &signatures)?;
+    r5_timer.finish("");
     truck_shapeops::boolean::nassemble::dump_fragments(&fragments, &selected);
     truck_shapeops::boolean::nassemble::dump_signatures(&signatures);
     let realized = stage(Stage::R6, node, || {
@@ -1420,12 +1512,7 @@ fn realize_stages(
         Ok(realized.with_survey(survey))
     })?;
     // R7 and R8 observe the realized result on the composed path.
-    let _facts = stage(Stage::R7, node, || {
-        observe::facts::facts_of_realized(&realized)
-    })?;
-    let _mesh = stage(Stage::R8, node, || {
-        observe::mesh::tessellate_realized(&realized)
-    })?;
+    observe_stages(node, &realized)?;
     Ok(realized)
 }
 
@@ -1439,6 +1526,7 @@ fn realize_stages(
 /// caller).
 fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
     let node = node_of_csg(members.first()?);
+    let r1_timer = StageTimer::start("R1.collect");
     let mut leaves: Vec<(leaf::LeafSolid, csg::LeafIdentity)> = Vec::new();
     let mut exprs: Vec<Expr> = Vec::new();
     for member in members {
@@ -1451,6 +1539,7 @@ fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
         .iter()
         .map(|expr| BoolFn::new(remap_expr(expr, &remap)))
         .collect();
+    r1_timer.finish_with(|| format!("leaves={}", leaves.len()));
     // Leaves a and b interact when some member's function reads both: only
     // those pairs are intersected, overlaid and classified against each other.
     let mut mask = vec![vec![false; leaves.len()]; leaves.len()];
@@ -1476,12 +1565,16 @@ fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
             truck_shapeops::boolean::nary::nary_contact(&leaves)
         })?;
         let fragments = stage(Stage::R3, &node, || {
+            let upgrade_timer = StageTimer::start("R3.upgrade_contacts");
             let upgraded = truck_shapeops::boolean::nary::upgrade_contacts(&leaves, &contacts);
+            upgrade_timer.finish("");
             truck_shapeops::boolean::nsplit::nary_split(&leaves, &upgraded)
         })?;
+        let r4_timer = StageTimer::start("R4.nclassify");
         let signatures = stage(Stage::R4, &node, || {
             truck_shapeops::boolean::nclassify::nary_classify(&fragments, &leaves)
         })?;
+        r4_timer.finish_with(|| format!("fragments={}", fragments.len()));
         Ok::<_, Refusal>((fragments, signatures))
     });
     let (fragments, signatures) = match shared {
@@ -1494,7 +1587,10 @@ fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
     let mut out = Vec::with_capacity(members.len());
     for (member, f) in members.iter().zip(&fs) {
         let member_node = node_of_csg(member);
-        let realized = stage_r5(&member_node, f, &fragments, &signatures)
+        let r5_timer = StageTimer::start("R5.select");
+        let selected = stage_r5(&member_node, f, &fragments, &signatures);
+        r5_timer.finish("");
+        let realized = selected
             .and_then(|selected| {
                 stage(Stage::R6, &member_node, || {
                     assemble_with_upstream_attribution(&fragments, &signatures, || {
@@ -1505,12 +1601,7 @@ fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
                 })
             })
             .and_then(|realized| {
-                stage(Stage::R7, &member_node, || {
-                    observe::facts::facts_of_realized(&realized)
-                })?;
-                stage(Stage::R8, &member_node, || {
-                    observe::mesh::tessellate_realized(&realized)
-                })?;
+                observe_stages(&member_node, &realized)?;
                 Ok(realized)
             });
         out.push(realized.ok());
@@ -2097,6 +2188,42 @@ impl StageArtifact for Realized {
             }
         }
         ClaimVerdict::Proven(())
+    }
+}
+
+fn verdict_from_cause(cause: &Cause) -> ClaimVerdict<(), Violation, Reason> {
+    let ev = cause.evidence();
+    let detail = ev
+        .predicate
+        .or(ev.residual)
+        .unwrap_or_else(|| format!("{:?}", cause.kind()));
+    match cause.backing() {
+        Backing::Disproven => ClaimVerdict::Disproven(Violation {
+            kind: cause.kind(),
+            detail,
+        }),
+        Backing::Inconclusive | Backing::NotBuilt => ClaimVerdict::Inconclusive(Reason {
+            kind: cause.kind(),
+            detail,
+        }),
+    }
+}
+
+impl StageArtifact for observe::facts::DeferredFacts<'_> {
+    fn check_stage(&self, stage: Stage, policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        match self.force() {
+            Ok(facts) => facts.check_stage(stage, policy),
+            Err(cause) => verdict_from_cause(cause),
+        }
+    }
+}
+
+impl StageArtifact for observe::mesh::DeferredMesh<'_> {
+    fn check_stage(&self, stage: Stage, policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        match self.force() {
+            Ok(mesh) => mesh.check_stage(stage, policy),
+            Err(cause) => verdict_from_cause(cause),
+        }
     }
 }
 
@@ -3030,5 +3157,134 @@ mod tests {
             coincident > 0,
             "distinct witnesses with identical geometry must be detected as coincident"
         );
+    }
+
+    #[test]
+    fn unmeshable_face_refuses_identically_through_r8_demand_stage() {
+        use observe::facts::{CertifiedBoundary, FaceEnclosure, R6Postconditions, intern};
+
+        let post = R6Postconditions::new(true, true, true, true);
+        let degenerate = intern(CertifiedBoundary::new(
+            vec![FaceEnclosure::new(
+                4,
+                2,
+                [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                [0.0, 0.0],
+            )],
+            post,
+        ));
+        let node = node_of_tree();
+        let refusal = observe_stages(&node, &degenerate)
+            .expect_err("R8 demand check must refuse a <3-vertex face");
+        assert_eq!(refusal.stage(), Stage::R8);
+        assert_eq!(refusal.backing(), Backing::Disproven);
+        assert_eq!(refusal.kind(), RefusalKind::ClaimRefuted);
+        assert!(
+            refusal
+                .evidence()
+                .predicate
+                .as_deref()
+                .is_some_and(|p| p.contains("fewer than three boundary vertices")),
+            "unexpected predicate: {:?}",
+            refusal.evidence().predicate
+        );
+    }
+
+    #[test]
+    fn r7_and_r8_stage_checkers_refuse_invalid_realized_without_faking_proven() {
+        use observe::facts::{CertifiedBoundary, FaceEnclosure, R6Postconditions, intern};
+        use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary};
+
+        let node = node_of_tree();
+
+        // 1. Unregistered witness must refuse at R7 and R8 with NotBuilt.
+        let unbuilt = Realized::from_witness(0xfeed_dead_beef_0001);
+        let r7_nb = stage(Stage::R7, &node, || {
+            observe::facts::observe_facts_demand(&unbuilt)
+        })
+        .err()
+        .expect("unregistered witness must refuse at R7");
+        assert_eq!(r7_nb.stage(), Stage::R7);
+        assert_eq!(r7_nb.backing(), Backing::NotBuilt);
+
+        let r8_nb = stage(Stage::R8, &node, || {
+            observe::mesh::observe_mesh_demand(&unbuilt)
+        })
+        .err()
+        .expect("unregistered witness must refuse at R8");
+        assert_eq!(r8_nb.stage(), Stage::R8);
+        assert_eq!(r8_nb.backing(), Backing::NotBuilt);
+
+        // 2. Zero-face certified boundary must be disproven by both R7 and R8
+        //    checkers (never hardcoded Proven(())).
+        let post = R6Postconditions::new(true, true, true, true);
+        let empty = intern(CertifiedBoundary::new(Vec::new(), post));
+        let r7_empty = stage(Stage::R7, &node, || {
+            observe::facts::observe_facts_demand(&empty)
+        })
+        .err()
+        .expect("zero-face boundary must fail R7 check_stage");
+        assert_eq!(r7_empty.stage(), Stage::R7);
+        assert_eq!(r7_empty.backing(), Backing::Disproven);
+
+        let r8_empty = stage(Stage::R8, &node, || {
+            observe::mesh::observe_mesh_demand(&empty)
+        })
+        .err()
+        .expect("zero-face boundary must fail R8 check_stage");
+        assert_eq!(r8_empty.stage(), Stage::R8);
+        assert_eq!(r8_empty.backing(), Backing::Disproven);
+
+        // 3. Open (non-watertight) boundary passes R7 and is disproven at R8.
+        let open_post = R6Postconditions::new(false, true, true, true);
+        let open = intern(CertifiedBoundary::new(
+            vec![FaceEnclosure::new(
+                0,
+                4,
+                [[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]],
+                [4.0, 4.0],
+            )],
+            open_post,
+        ));
+        assert!(
+            stage(Stage::R7, &node, || {
+                observe::facts::observe_facts_demand(&open)
+            })
+            .is_ok()
+        );
+        let r8_open = stage(Stage::R8, &node, || {
+            observe::mesh::observe_mesh_demand(&open)
+        })
+        .err()
+        .expect("non-watertight boundary must fail R8 check_stage");
+        assert_eq!(r8_open.stage(), Stage::R8);
+        assert_eq!(r8_open.backing(), Backing::Disproven);
+
+        // 4. Non-finite vertex coordinate in an assembled LeafBoundary must be
+        //    disproven by R7 check_stage rather than faking Proven(()).
+        let nan_boundary = LeafBoundary::from_parts(
+            vec![
+                [f64::NAN, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            vec![
+                (vec![0, 2, 1], vec![CarrierClass::Line; 3]),
+                (vec![0, 1, 3], vec![CarrierClass::Line; 3]),
+                (vec![1, 2, 3], vec![CarrierClass::Line; 3]),
+                (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
+            ],
+        )
+        .expect("valid topology with NaN coord");
+        let nan_realized = Realized::from_assembly(0xdead_0001, nan_boundary, Vec::new());
+        let r7_nan = stage(Stage::R7, &node, || {
+            observe::facts::observe_facts_demand(&nan_realized)
+        })
+        .err()
+        .expect("NaN vertex boundary must fail R7 check_stage");
+        assert_eq!(r7_nan.stage(), Stage::R7);
+        assert_eq!(r7_nan.backing(), Backing::Disproven);
+        assert_eq!(r7_nan.kind(), RefusalKind::NonFinite);
     }
 }

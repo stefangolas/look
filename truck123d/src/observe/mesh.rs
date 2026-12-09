@@ -20,6 +20,8 @@
 //! triangle count and the watertightness from it. The independent checker
 //! [`check_mesh`] recomputes both from the same boundary.
 
+use std::cell::OnceCell;
+
 use truck_epistemics::realize::{Backing, Cause, ClaimVerdict, Evidence, Reason, Violation};
 
 use super::facts::boundary_of;
@@ -55,31 +57,100 @@ impl Mesh {
     }
 }
 
+/// Demand-driven R8 observation handle: enforces boundary presence and the
+/// cheap `O(faces)` `< 3` loop-length check up front without running
+/// ear-clipping or fan triangulation, deferring full [`Mesh`] construction
+/// until forced (for example by stage validation under `LOOK_TRACE=1` or
+/// `cfg(test)`).
+pub(crate) struct DeferredMesh<'a> {
+    realized: &'a Realized,
+    cached: OnceCell<Result<Mesh, Cause>>,
+}
+
+impl<'a> DeferredMesh<'a> {
+    fn new(realized: &'a Realized) -> Self {
+        Self {
+            realized,
+            cached: OnceCell::new(),
+        }
+    }
+
+    /// Materializes the R8 [`Mesh`] on demand, caching the outcome.
+    pub(crate) fn force(&self) -> Result<&Mesh, &Cause> {
+        self.cached
+            .get_or_init(|| tessellate_realized(self.realized))
+            .as_ref()
+    }
+}
+
+/// Cheap `O(faces)` R8 admissibility check: every face (outer loop and any hole
+/// loop) must carry at least three boundary vertices. Refuses with
+/// [`unmeshable_face`] without running ear-clipping or fan triangulation.
+pub(crate) fn check_meshable(realized: &Realized) -> Result<(), Cause> {
+    if let Some(boundary) = realized.assembled() {
+        for (index, face) in boundary.faces().iter().enumerate() {
+            if face.loop_().len() < 3 || face.holes().iter().any(|h| h.len() < 3) {
+                return Err(unmeshable_face(index, index as u32));
+            }
+        }
+        return Ok(());
+    }
+    match boundary_of(realized) {
+        Some(boundary) => {
+            for (index, face) in boundary.faces().iter().enumerate() {
+                if face.loop_len() < 3 {
+                    return Err(unmeshable_face(index, face.id()));
+                }
+            }
+            Ok(())
+        }
+        None => Err(crate::realize::not_built("R8-tessellate")),
+    }
+}
+
+/// Prepares a demand-driven R8 observation for `realized` while preserving
+/// identical `unmeshable_face` refusal semantics in `O(faces)`.
+pub(crate) fn observe_mesh_demand(realized: &Realized) -> Result<DeferredMesh<'_>, Cause> {
+    check_meshable(realized)?;
+    Ok(DeferredMesh::new(realized))
+}
+
 /// Tessellates a realized solid. Every certified face is fanned into triangles;
 /// a face with fewer than three boundary vertices refuses typed (it cannot be
 /// meshed). Watertightness is the boundary's closed-manifold-orientation
 /// conjunction.
 pub(crate) fn tessellate_realized(realized: &Realized) -> Result<Mesh, Cause> {
-    if let Some(boundary) = realized.assembled() {
-        let (triangles, watertight) = assembled_mesh(boundary)?;
-        return Ok(Mesh::from_witness(triangles, watertight));
-    }
-    match boundary_of(realized) {
-        Some(boundary) => {
-            let mut triangles = 0usize;
-            for (index, face) in boundary.faces().iter().enumerate() {
-                if face.loop_len() < 3 {
-                    return Err(unmeshable_face(index, face.id()));
+    let timer = crate::realize::StageTimer::start("R8.mesh.tessellate");
+    let out = if let Some(boundary) = realized.assembled() {
+        assembled_mesh(boundary)
+            .map(|(triangles, watertight)| Mesh::from_witness(triangles, watertight))
+    } else {
+        match boundary_of(realized) {
+            Some(boundary) => {
+                let mut triangles = 0usize;
+                let mut err = None;
+                for (index, face) in boundary.faces().iter().enumerate() {
+                    if face.loop_len() < 3 {
+                        err = Some(unmeshable_face(index, face.id()));
+                        break;
+                    }
+                    triangles += face.loop_len() - 2;
                 }
-                triangles += face.loop_len() - 2;
+                match err {
+                    Some(cause) => Err(cause),
+                    None => Ok(Mesh::from_witness(
+                        triangles,
+                        boundary.postconditions().watertight(),
+                    )),
+                }
             }
-            Ok(Mesh::from_witness(
-                triangles,
-                boundary.postconditions().watertight(),
-            ))
+            None => Err(crate::realize::not_built("R8-tessellate")),
         }
-        None => Err(crate::realize::not_built("R8-tessellate")),
+    };
+    if out.is_ok() {
+        timer.finish("");
     }
+    out
 }
 
 /// The triangle count and watertightness of the assembled R6 boundary carried
@@ -247,5 +318,52 @@ mod tests {
         let cause = tessellate_realized(&realized).expect_err("an uninterned witness cannot mesh");
         assert_eq!(cause.backing(), Backing::NotBuilt);
         assert_eq!(cause.evidence().residual.as_deref(), Some("R8-tessellate"));
+    }
+
+    #[test]
+    fn observe_mesh_demand_preserves_unmeshable_face_without_eager_triangulation() {
+        let valid = intern(CertifiedBoundary::new(quad_faces(), post()));
+        let deferred = observe_mesh_demand(&valid).expect("valid boundary passes loop check");
+        assert!(
+            deferred.cached.get().is_none(),
+            "demand preparation must not eagerly triangulate"
+        );
+        assert_eq!(
+            deferred.force().expect("forced mesh").triangles(),
+            12,
+            "forced mesh matches eager tessellation"
+        );
+
+        let degenerate = intern(CertifiedBoundary::new(
+            vec![FaceEnclosure::new(
+                7,
+                2,
+                [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                [0.0, 0.0],
+            )],
+            post(),
+        ));
+        let eager_err = tessellate_realized(&degenerate).expect_err("eager refuses");
+        let demand_err = match observe_mesh_demand(&degenerate) {
+            Ok(_) => panic!("demand must refuse <3-vertex face"),
+            Err(err) => err,
+        };
+        assert_eq!(demand_err.backing(), eager_err.backing());
+        assert_eq!(demand_err.kind(), eager_err.kind());
+        assert_eq!(
+            demand_err.evidence().predicate,
+            eager_err.evidence().predicate
+        );
+
+        let unbuilt = Realized::from_witness(0x1234_5678_9abc_def0);
+        let not_built_err = match observe_mesh_demand(&unbuilt) {
+            Ok(_) => panic!("unbuilt witness must refuse"),
+            Err(err) => err,
+        };
+        assert_eq!(not_built_err.backing(), Backing::NotBuilt);
+        assert_eq!(
+            not_built_err.evidence().residual.as_deref(),
+            Some("R8-tessellate")
+        );
     }
 }

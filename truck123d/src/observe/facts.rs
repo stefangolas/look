@@ -26,6 +26,7 @@
 //! checker [`check_facts`] compares the reported facts against the realized
 //! object's own certified boundary and never refuses on a volume value.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -286,18 +287,57 @@ impl Facts {
     }
 }
 
+/// Demand-driven R7 observation handle: validates boundary presence cheaply on
+/// construction and computes [`Facts`] only when forced (for example by stage
+/// postcondition checking under `LOOK_TRACE=1` or `cfg(test)`).
+pub(crate) struct DeferredFacts<'a> {
+    realized: &'a Realized,
+    cached: OnceCell<Result<Facts, Cause>>,
+}
+
+impl<'a> DeferredFacts<'a> {
+    fn new(realized: &'a Realized) -> Self {
+        Self {
+            realized,
+            cached: OnceCell::new(),
+        }
+    }
+
+    /// Materializes the R7 [`Facts`] on demand, caching the outcome.
+    pub(crate) fn force(&self) -> Result<&Facts, &Cause> {
+        self.cached
+            .get_or_init(|| facts_of_realized(self.realized))
+            .as_ref()
+    }
+}
+
+/// Prepares a demand-driven R7 observation for `realized` without eagerly
+/// running per-face bounding-box or polygon-flux sweeps.
+pub(crate) fn observe_facts_demand(realized: &Realized) -> Result<DeferredFacts<'_>, Cause> {
+    if realized.assembled().is_none() && boundary_of(realized).is_none() {
+        return Err(crate::realize::not_built("R7-observe"));
+    }
+    Ok(DeferredFacts::new(realized))
+}
+
 /// Measures a realized solid (T6). A pure function of the realized value's
 /// witness: it resolves the certified boundary R6 interned and folds the face
 /// enclosures into the volume bracket, bbox hull, face count and validity.
 // @theorem T6
 pub(crate) fn facts_of_realized(realized: &Realized) -> Result<Facts, Cause> {
-    if let Some(boundary) = realized.assembled() {
-        return Ok(measure_boundary(boundary));
+    let timer = crate::realize::StageTimer::start("R7.facts.measure");
+    let out = if let Some(boundary) = realized.assembled() {
+        Ok(measure_boundary(boundary))
+    } else {
+        match boundary_of(realized) {
+            Some(boundary) => Ok(measure(&boundary)),
+            None => Err(crate::realize::not_built("R7-observe")),
+        }
+    };
+    if out.is_ok() {
+        timer.finish("");
     }
-    match boundary_of(realized) {
-        Some(boundary) => Ok(measure(&boundary)),
-        None => Err(crate::realize::not_built("R7-observe")),
-    }
+    out
 }
 
 /// Measures the assembled R6 boundary carried by a realized value (RZ-45).
@@ -745,5 +785,29 @@ mod tests {
             }
             Err(refusal) => panic!("P4 must never gate on a bad volume: {refusal}"),
         }
+    }
+
+    #[test]
+    fn observe_facts_demand_defers_measurement_until_forced() {
+        let realized = intern(CertifiedBoundary::new(box_faces(1.0, 1.0, 1.0), post()));
+        let deferred = observe_facts_demand(&realized).expect("interned boundary is observable");
+        assert!(
+            deferred.cached.get().is_none(),
+            "demand preparation must not eagerly measure facts"
+        );
+        let forced = deferred.force().expect("forcing measures facts");
+        let direct = facts_of_realized(&realized).expect("direct facts");
+        assert_eq!(forced, &direct);
+    }
+
+    #[test]
+    fn observe_facts_demand_refuses_unregistered_witness() {
+        let realized = Realized::from_witness(0xfeed_face_cafe_babe);
+        let err = match observe_facts_demand(&realized) {
+            Ok(_) => panic!("unregistered witness must refuse"),
+            Err(err) => err,
+        };
+        assert_eq!(err.backing(), Backing::NotBuilt);
+        assert_eq!(err.evidence().residual.as_deref(), Some("R7-observe"));
     }
 }
