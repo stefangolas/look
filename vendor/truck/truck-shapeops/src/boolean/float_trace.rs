@@ -845,6 +845,11 @@ where
         // at vehicle-scale coordinates (~4,000 mm), `function(q)` has ~1e-12
         // evaluation jitter so `next.near2(&q)` can miss even when `q` sits
         // on the root to ~1e-14 mm.
+        let step_tol = 1.0e-6
+            * super::incidence::current_model_extent()
+                .unwrap_or(1.0)
+                .min(1.0)
+                .max(1.0e-6);
         let mut q = Vector3::new(hint_tau, hint_other[0], hint_other[1]);
         let mut best: Option<(f64, Vector3)> = None;
         let mut converged = false;
@@ -861,9 +866,7 @@ where
             if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
                 break;
             }
-            if (next - q).magnitude2() <= 1.0e-22
-                || (truck_base::tolerance::Tolerance::near2(&next, &q) && mag <= 1.0e-12)
-            {
+            if (next - q).magnitude2() <= step_tol * step_tol {
                 converged = true;
                 break;
             }
@@ -1333,17 +1336,20 @@ where
             return true;
         }
         // Only deduplicate a sub-ROOT_TAU_TOL pair when the midpoint between
-        // them stays within `exact_at` of `other` (a duplicate tangent/grazing
-        // solve, never two distinct crossings of a thin wall on a long edge).
+        // them stays within a tight tangent-Newton band (`150 * exact_at`,
+        // ~1.5e-7 * scale + arith) of `other`: covers `1e-8..1e-7` grazing
+        // Newton residuals without erasing real thin walls on 1000 mm edges
+        // where `same_point` reaches `1e-3`.
         let tau_gap = (left.0 - right.0).abs();
         if tau_gap <= ROOT_TAU_TOL {
             let tau_mid = 0.5 * (left.0 + right.0);
             let stays_on_other = surface_point(edge, edge_point(tau_mid))
                 .and_then(|mid_pt| {
                     let mid_arr = [mid_pt.x, mid_pt.y, mid_pt.z];
+                    let mid_tol = 150.0 * super::incidence::exact_at(&[mid_arr]);
                     let uv = project_hinted(mid_pt, None)?;
                     let other_pt = surface_point(other, uv)?;
-                    Some(distance(mid_pt, other_pt) <= super::incidence::exact_at(&[mid_arr]))
+                    Some(distance(mid_pt, other_pt) <= mid_tol)
                 })
                 .unwrap_or(false);
             if stays_on_other {
