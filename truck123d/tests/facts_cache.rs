@@ -119,7 +119,10 @@ fn staged_native_dir() -> &'static Path {
         let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir_all(&staging).expect("staging dir");
         let (src_name, dst_name) = native_module_names();
-        let search_dirs: Vec<&Path> = [Some(deps), deps.parent()].into_iter().flatten().collect();
+        // Search `deps`, `deps.parent()` (classic Cargo profile dir), and up to
+        // the profile target root under Cargo's `build-dir` layout
+        // (`<profile>/build/<pkg>/<hash>/out`).
+        let search_dirs: Vec<&Path> = deps.ancestors().take(5).collect();
         let staged = search_dirs
             .iter()
             .any(|dir| copy_if_present(dir, src_name, &staging, dst_name));
