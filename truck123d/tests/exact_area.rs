@@ -521,3 +521,31 @@ fn analytic_booleans_exact_volume_and_area() {
     let intersect = bool_op(ModeValue::Intersect, a, b);
     assert_exact_at_origin_and_far_rot(&intersect, 60.0, 94.0, "boolean_box_intersect");
 }
+
+#[test]
+fn box_minus_cylinder_hole_exact_volume_and_area() {
+    // Through-hole cylinder (r = 2.0, h = 10.0) subtracted from Box(10, 10, 6):
+    // V = 600 - pi*4*6 = 600 - 24*pi
+    // A = 2*(100 - pi*4) + 4*(10*6) + 2*pi*2*6 = 440 + 16*pi
+    let r = 2.0_f64;
+    let bx = box_part(10.0, 10.0, 6.0, 0.0, 0.0, 0.0);
+    let hole = part_at(
+        SolidSpec::Cylinder {
+            radius: r,
+            height: 10.0,
+            axis: "z".to_string(),
+        },
+        0.0,
+        0.0,
+        0.0,
+    );
+    let drilled = bool_op(ModeValue::Subtract, bx, hole);
+    let expected_vol = 600.0 - 24.0 * PI;
+    let expected_area = 440.0 + 16.0 * PI;
+    assert_exact_at_origin_and_far_rot(
+        &drilled,
+        expected_vol,
+        expected_area,
+        "box_minus_cylinder_hole",
+    );
+}

@@ -1450,6 +1450,16 @@ impl ResultTable {
             }
             // Planar or faceted face: exact signed vertex-fan flux + exact polygon area.
             total_area += face.area;
+            let planar_normal = match &face.carrier {
+                FaceCarrier::Plane { normal, .. } => {
+                    let newell = loop_newell(&pts, &face.outer);
+                    let n = normalize(*normal)
+                        .or_else(|| normalize(newell))
+                        .unwrap_or([0.0, 0.0, 1.0]);
+                    Some(if dot(n, newell) < 0.0 { neg(n) } else { n })
+                }
+                _ => None,
+            };
             for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
                 let Some(&p0) = lp.first().and_then(|&i| pts.get(i)) else {
                     continue;
@@ -1464,7 +1474,15 @@ impl ResultTable {
                     edge_images
                         .entry((from.min(to), from.max(to)))
                         .or_default()
-                        .push((from, to, EdgeStrip::Segment(a, b)));
+                        .push((
+                            from,
+                            to,
+                            EdgeStrip::Segment {
+                                a,
+                                b,
+                                planar_normal,
+                            },
+                        ));
                     // Cross the two shortest edges of triangle (p0, a, b) to avoid
                     // O(L^2 / w) cancellation on high-aspect thin strips (e.g. 10 x 1e-6).
                     let tri_area2 = {
@@ -1488,6 +1506,8 @@ impl ResultTable {
         }
 
         // Close chord-vs-curve strips between opposing faces sharing an edge.
+        // `edge_images` is a `BTreeMap` keyed by canonical `(min_v, max_v)` so
+        // iteration and accumulation order stay deterministic (N2/N3).
         for uses in edge_images.values() {
             if uses.len() != 2 {
                 continue;
@@ -1497,10 +1517,35 @@ impl ResultTable {
             if a0 != b1 || b0 != a1 {
                 continue;
             }
-            if matches!(img0, EdgeStrip::Segment(..)) && matches!(img1, EdgeStrip::Segment(..)) {
+            if matches!(img0, EdgeStrip::Segment { .. })
+                && matches!(img1, EdgeStrip::Segment { .. })
+            {
                 continue;
             }
             total_flux += strip_flux(img0, img1, ref_pt);
+            match (img0, img1) {
+                (
+                    EdgeStrip::Segment {
+                        a,
+                        planar_normal: Some(n_plane),
+                        ..
+                    },
+                    curved,
+                ) if !matches!(curved, EdgeStrip::Segment { .. }) => {
+                    total_area += planar_lune_area(*a, curved, *n_plane);
+                }
+                (
+                    curved,
+                    EdgeStrip::Segment {
+                        a,
+                        planar_normal: Some(n_plane),
+                        ..
+                    },
+                ) if !matches!(curved, EdgeStrip::Segment { .. }) => {
+                    total_area += planar_lune_area(*a, curved, *n_plane);
+                }
+                _ => {}
+            }
         }
 
         (total_flux / 3.0, total_area)
@@ -1508,7 +1553,11 @@ impl ResultTable {
 }
 
 enum EdgeStrip<'a> {
-    Segment([f64; 3], [f64; 3]),
+    Segment {
+        a: [f64; 3],
+        b: [f64; 3],
+        planar_normal: Option<[f64; 3]>,
+    },
     NetEdge {
         net: &'a RationalNet,
         ua: [f64; 2],
@@ -1526,7 +1575,7 @@ impl<'a> EdgeStrip<'a> {
     /// Point and derivative with respect to `t`.
     fn eval_d(&self, t: f64) -> ([f64; 3], [f64; 3]) {
         match self {
-            Self::Segment(a, b) => (self.eval(t), sub(*b, *a)),
+            Self::Segment { a, b, .. } => (self.eval(t), sub(*b, *a)),
             Self::NetEdge { net, ua, ub } => {
                 let uv = [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])];
                 match net.eval_jet_uv(uv) {
@@ -1546,7 +1595,7 @@ impl<'a> EdgeStrip<'a> {
 
     fn eval(&self, t: f64) -> [f64; 3] {
         match self {
-            Self::Segment(a, b) => [
+            Self::Segment { a, b, .. } => [
                 a[0] + t * (b[0] - a[0]),
                 a[1] + t * (b[1] - a[1]),
                 a[2] + t * (b[2] - a[2]),
@@ -1855,6 +1904,21 @@ impl AnalyticChart {
     }
 }
 
+/// Composite 8-piece 8-point Gauss-Legendre quadrature on `[0, 1]`.
+fn integrate_unit_interval_gl8(mut integrand: impl FnMut(f64) -> f64) -> f64 {
+    const PIECES: usize = 8;
+    let h = 1.0 / PIECES as f64;
+    let mut sum = 0.0;
+    for piece in 0..PIECES {
+        let a = piece as f64 * h;
+        for (x, w) in GL8 {
+            let t = a + 0.5 * h * (x + 1.0);
+            sum += 0.5 * h * w * integrand(t);
+        }
+    }
+    sum
+}
+
 /// Flux of the ruled strip between `img0(t)` (forward) and `img1(1 - t)` (reversed),
 /// scaled by 3 (matches `total_flux` before `/ 3.0`).
 ///
@@ -1864,35 +1928,25 @@ impl AnalyticChart {
 /// `-(p . (p' x d) + p . (d' x d) / 2)`; the edge direction is integrated by
 /// composite Gauss-Legendre.
 fn strip_flux(img0: &EdgeStrip<'_>, img1: &EdgeStrip<'_>, ref_pt: [f64; 3]) -> f64 {
-    const PIECES: usize = 8;
-    // 8-point Gauss-Legendre on [-1, 1].
-    const GL: [(f64, f64); 8] = [
-        (-0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
-        (-0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
-        (-0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
-        (-0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
-        (0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
-        (0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
-        (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
-        (0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
-    ];
-    let mut flux = 0.0;
-    for piece in 0..PIECES {
-        let a = piece as f64 / PIECES as f64;
-        let h = 1.0 / PIECES as f64;
-        for (x, w) in GL {
-            let t = a + 0.5 * h * (x + 1.0);
-            let (p, dp) = img0.eval_d(t);
-            let (q, dq_rev) = img1.eval_d(1.0 - t);
-            let dq = scale(dq_rev, -1.0);
-            let d = sub(q, p);
-            let dd = sub(dq, dp);
-            let ps = sub(p, ref_pt);
-            let integrand = -(det3(ps, dp, d) + 0.5 * det3(ps, dd, d));
-            flux += 0.5 * h * w * integrand;
-        }
-    }
-    flux
+    integrate_unit_interval_gl8(|t| {
+        let (p, dp) = img0.eval_d(t);
+        let (q, dq_rev) = img1.eval_d(1.0 - t);
+        let dq = scale(dq_rev, -1.0);
+        let d = sub(q, p);
+        let dd = sub(dq, dp);
+        let ps = sub(p, ref_pt);
+        -(det3(ps, dp, d) + 0.5 * det3(ps, dd, d))
+    })
+}
+
+/// Signed Green's-theorem lune area between a planar face's straight chord
+/// `a -> b` and its opposing curved half-edge `curved` (parameterized `b -> a`).
+fn planar_lune_area(a: [f64; 3], curved: &EdgeStrip<'_>, n_plane: [f64; 3]) -> f64 {
+    0.5 * integrate_unit_interval_gl8(|t| {
+        let (c, dc_rev) = curved.eval_d(1.0 - t);
+        let dc = scale(dc_rev, -1.0);
+        dot(cross(sub(c, a), dc), n_plane)
+    })
 }
 
 /// Adaptive degree-5 Dunavant quadrature of `(flux_x3, area)` over a [`RationalNet`]'s
