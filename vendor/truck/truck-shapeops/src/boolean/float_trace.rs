@@ -7216,7 +7216,7 @@ mod tests {
         let leaves = [dome_leaf, cutter];
         let pairs = vec![synthetic_pair(FaceRef::new(0, 1), FaceRef::new(1, 1))];
         let crossed = all_crossed(&leaves);
-        let outcome = trace_operands(&leaves, &pairs, &crossed, 0.1);
+        let outcome = trace_operands(&leaves, &pairs, &crossed);
         assert!(
             outcome.report.interior_seeds > 0,
             "interior loop must be seeded: {:?}",

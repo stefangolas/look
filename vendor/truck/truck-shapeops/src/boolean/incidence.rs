@@ -7259,7 +7259,7 @@ mod tests {
             .collect();
         tilted = LeafSolid::from_boundary(
             0,
-            LeafBoundary::from_parts(verts.clone(), faces).expect("tilted box"),
+            super::super::nary::LeafBoundary::from_parts(verts.clone(), faces).expect("tilted box"),
         );
         // Probe leaf 1 containing a point strictly inside one of leaf 0's diagonal edges.
         let edge_mid = [

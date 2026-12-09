@@ -43,7 +43,7 @@ use super::{
 };
 
 /// World-space AABB enclosure paired with its epistemic construction grade.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GradedEnclosure {
     pub(crate) bounds: [[f64; 3]; 2],
     pub(crate) grade: P2Grade,
@@ -584,8 +584,8 @@ impl RationalPatch {
             low[axis] = low[axis].next_down();
             high[axis] = high[axis].next_up();
         }
-        super::witness::event("r2", "enclosure_hull_fallback"); // @witness(r2.enclosure_hull_fallback)
-        super::dlog::record("R2", "enclosure_hull_fallback")
+        crate::boolean::witness::event("r2", "enclosure_hull_fallback"); // @witness(r2.enclosure_hull_fallback)
+        crate::boolean::dlog::record("R2", "enclosure_hull_fallback")
             .outcome("float_decided")
             .text(|| {
                 format!("interval positive-weight check failed over [{u0}, {u1}] x [{v0}, {v1}]")
@@ -3143,9 +3143,8 @@ mod tests {
         )
         .expect("positive rational denominator admits");
 
-        let (direct_bounds, scoped_grade) = super::with_enclosure_grade_scope(|| {
-            patch.enclose(0.0, 1.0, 0.0, 1.0).expect("bounds")
-        });
+        let (direct_bounds, scoped_grade) =
+            with_enclosure_grade_scope(|| patch.enclose(0.0, 1.0, 0.0, 1.0).expect("bounds"));
         let graded = patch
             .enclose_graded(0.0, 1.0, 0.0, 1.0)
             .expect("graded fallback");
@@ -3155,9 +3154,8 @@ mod tests {
 
         // Positive-weight patch over [0, 1]^2 stays Certified.
         let positive = sheet([0.0, 0.0, 0.0, 0.0]);
-        let (pos_bounds, pos_scope) = super::with_enclosure_grade_scope(|| {
-            positive.enclose(0.0, 1.0, 0.0, 1.0).expect("pos")
-        });
+        let (pos_bounds, pos_scope) =
+            with_enclosure_grade_scope(|| positive.enclose(0.0, 1.0, 0.0, 1.0).expect("pos"));
         let pos_graded = positive
             .enclose_graded(0.0, 1.0, 0.0, 1.0)
             .expect("pos graded");
