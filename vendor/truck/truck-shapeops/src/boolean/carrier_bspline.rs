@@ -32,14 +32,63 @@
 //! refused as [`RefusalKind::WeightDegenerate`].
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::P2Grade;
 
 use super::super::arrangement::exclusion::{ComponentWitness, ExclusionOracle, ResidueCause};
 use super::{
     not_built, Carrier, CarrierClass, CarrierFamily, CarrierJet, CertifiedTraceChain, ClaimVerdict,
-    FaceIncidencePair, FaceParam, FaceRef, GraphCell, IntersectionCover, LeafSolid,
-    ParameterizedRootWitness, RegularChart, TraceFailure, UniformKrawczykData, UniquenessWitness,
-    CARRIER_LINK,
+    ConstructionGrade, FaceIncidencePair, FaceParam, FaceRef, GraphCell, IntersectionCover,
+    LeafSolid, ParameterizedRootWitness, RegularChart, TraceFailure, UniformKrawczykData,
+    UniquenessWitness, CARRIER_LINK,
 };
+
+/// World-space AABB enclosure paired with its epistemic construction grade.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GradedEnclosure {
+    pub(crate) bounds: [[f64; 3]; 2],
+    pub(crate) grade: P2Grade,
+}
+
+std::thread_local! {
+    static ENCLOSURE_SCOPE_GRADES: std::cell::RefCell<Vec<ConstructionGrade>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn record_enclosure_grade(grade: &P2Grade) {
+    ENCLOSURE_SCOPE_GRADES.with(|stack| {
+        if let Some(top) = stack.borrow_mut().last_mut() {
+            top.join(grade, 0.0);
+        }
+    });
+}
+
+/// Runs `f` inside a scoped enclosure-grade tracker, returning `(result, grade)`
+/// where `grade` downgrades to `FloatDecided` if any `RationalPatch::enclose`
+/// fell back to the 1-ULP hull during `f`.
+#[allow(dead_code)]
+pub(crate) fn with_enclosure_grade_scope<R>(f: impl FnOnce() -> R) -> (R, ConstructionGrade) {
+    struct ScopeGuard;
+    impl Drop for ScopeGuard {
+        fn drop(&mut self) {
+            ENCLOSURE_SCOPE_GRADES.with(|stack| {
+                let _ = stack.borrow_mut().pop();
+            });
+        }
+    }
+    ENCLOSURE_SCOPE_GRADES.with(|stack| {
+        stack.borrow_mut().push(ConstructionGrade::CERTIFIED);
+    });
+    let _guard = ScopeGuard;
+    let out = f();
+    let grade = ENCLOSURE_SCOPE_GRADES.with(|stack| {
+        stack
+            .borrow()
+            .last()
+            .cloned()
+            .unwrap_or(ConstructionGrade::CERTIFIED)
+    });
+    (out, grade)
+}
 
 /// The subdivision depth used to certify the rational denominator's sign.
 const WEIGHT_SIGN_DEPTH: u32 = 6;
@@ -471,8 +520,17 @@ impl RationalPatch {
 
     /// A certified outward-rounded world enclosure of the patch over the
     /// parameter box `[u0, u1] x [v0, v1]`, verifying strictly positive
-    /// rational weights across the restricted sub-net.
-    pub fn enclose(&self, u0: f64, u1: f64, v0: f64, v1: f64) -> Result<[[f64; 3]; 2], Cause> {
+    /// rational weights across the restricted sub-net. When the interval
+    /// positive-weight check fails, falls back to the 1-ULP widened hull and
+    /// honestly grades the result `P2Grade::FloatDecided` (also recorded into
+    /// any active enclosure-grade scope and dlog/witness).
+    pub(crate) fn enclose_graded(
+        &self,
+        u0: f64,
+        u1: f64,
+        v0: f64,
+        v1: f64,
+    ) -> Result<GradedEnclosure, Cause> {
         if !u0.is_finite()
             || !u1.is_finite()
             || !v0.is_finite()
@@ -496,12 +554,16 @@ impl RationalPatch {
                         high[axis] = high[axis].max(point[axis][1]);
                     }
                 }
-                return Ok([low, high]);
+                return Ok(GradedEnclosure {
+                    bounds: [low, high],
+                    grade: P2Grade::Certified,
+                });
             }
         }
         // Build-first fallback when outward-rounded interval restriction
         // cannot certify positive weights: enclose the restricted net hull
-        // widened by 1 ULP rather than turning working curved patches into refusals.
+        // widened by 1 ULP rather than turning working curved patches into refusals,
+        // while honestly downgrading the enclosure grade to FloatDecided.
         let net = self.restrict([u0, u1], [v0, v1]);
         if net.is_empty() {
             return Err(uncertifiable(
@@ -522,7 +584,24 @@ impl RationalPatch {
             low[axis] = low[axis].next_down();
             high[axis] = high[axis].next_up();
         }
-        Ok([low, high])
+        super::witness::event("r2", "enclosure_hull_fallback"); // @witness(r2.enclosure_hull_fallback)
+        super::dlog::record("R2", "enclosure_hull_fallback")
+            .outcome("float_decided")
+            .text(|| {
+                format!("interval positive-weight check failed over [{u0}, {u1}] x [{v0}, {v1}]")
+            })
+            .emit();
+        record_enclosure_grade(&P2Grade::FloatDecided);
+        Ok(GradedEnclosure {
+            bounds: [low, high],
+            grade: P2Grade::FloatDecided,
+        })
+    }
+
+    /// World-space enclosure of the patch over `[u0, u1] x [v0, v1]`, forwarding
+    /// any fallback downgrade into the active scoped enclosure-grade tracker.
+    pub fn enclose(&self, u0: f64, u1: f64, v0: f64, v1: f64) -> Result<[[f64; 3]; 2], Cause> {
+        self.enclose_graded(u0, u1, v0, v1).map(|g| g.bounds)
     }
 
     /// The restricted homogeneous interval control net over `[u0, u1] x
@@ -1674,7 +1753,11 @@ fn verify_root(
         }
     }
     let point = left.eval(q[0], q[1]).ok()?;
-    let enclosure = left.enclose(q[0], q[0], q[1], q[1]).ok()?;
+    let graded_enclosure = left.enclose_graded(q[0], q[0], q[1], q[1]).ok()?;
+    if !matches!(graded_enclosure.grade, P2Grade::Certified) {
+        return None;
+    }
+    let enclosure = graded_enclosure.bounds;
     let mut world_radius: f64 = 0.0;
     for axis in 0..3 {
         world_radius = world_radius.max(0.5 * (enclosure[1][axis] - enclosure[0][axis]));
@@ -2102,8 +2185,10 @@ fn certify_intersection_with(
     full: bool,
     verify: bool,
 ) -> Result<CertifiedTraceChain, Cause> {
-    let left_box = left.enclose(0.0, 1.0, 0.0, 1.0)?;
-    let right_box = right.enclose(0.0, 1.0, 0.0, 1.0)?;
+    let left_enclosure = left.enclose_graded(0.0, 1.0, 0.0, 1.0)?;
+    let right_enclosure = right.enclose_graded(0.0, 1.0, 0.0, 1.0)?;
+    let left_box = left_enclosure.bounds;
+    let right_box = right_enclosure.bounds;
     // Pad whole-patch box separation by exact_at so patches inside the exact
     // contact band are never refuted by a zero-pad rounding gap (A6).
     let pad = crate::boolean::incidence::exact_at(&[
@@ -2116,6 +2201,15 @@ fn certify_intersection_with(
         left_box[1][axis] + pad < right_box[0][axis] || right_box[1][axis] + pad < left_box[0][axis]
     });
     if disjoint {
+        if !matches!(left_enclosure.grade, P2Grade::Certified)
+            || !matches!(right_enclosure.grade, P2Grade::Certified)
+        {
+            return Err(uncertifiable(
+                RefusalKind::WeightDegenerate,
+                Backing::Inconclusive,
+                "whole-patch hull separation used an uncertified 1-ULP fallback; deferred to R3",
+            ));
+        }
         return Ok(CertifiedTraceChain::from_charts(Vec::new()));
     }
     // Overlapping whole-patch boxes rarely mean contact: most such pairs on a
@@ -3025,5 +3119,50 @@ mod tests {
 
         let verdict = certify_intersection(&low, &high).expect("separated pair is decided");
         assert!(verdict.is_empty());
+    }
+
+    #[test]
+    fn rational_patch_enclose_hull_fallback_downgrades_grade_honestly() {
+        // Quadratic-in-u patch whose positive denominator is certified via
+        // Bernstein subdivision (minimum 0.255 > 0) despite a negative middle
+        // control weight (-0.49). Over [0, 1]^2 without restriction splits,
+        // `interval_euclidean_points` sees weight[0] <= 0 and triggers the
+        // 1-ULP hull fallback, which must downgrade to FloatDecided.
+        let patch = RationalPatch::new(
+            vec![
+                [0.0, 0.0, 0.0],
+                [0.5, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.5, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+            vec![1.0, -0.49, 1.0, 1.0, -0.49, 1.0],
+            2,
+            1,
+        )
+        .expect("positive rational denominator admits");
+
+        let (direct_bounds, scoped_grade) = super::with_enclosure_grade_scope(|| {
+            patch.enclose(0.0, 1.0, 0.0, 1.0).expect("bounds")
+        });
+        let graded = patch
+            .enclose_graded(0.0, 1.0, 0.0, 1.0)
+            .expect("graded fallback");
+        assert_eq!(graded.bounds, direct_bounds);
+        assert_eq!(graded.grade, P2Grade::FloatDecided);
+        assert_eq!(scoped_grade.worst(), &P2Grade::FloatDecided);
+
+        // Positive-weight patch over [0, 1]^2 stays Certified.
+        let positive = sheet([0.0, 0.0, 0.0, 0.0]);
+        let (pos_bounds, pos_scope) = super::with_enclosure_grade_scope(|| {
+            positive.enclose(0.0, 1.0, 0.0, 1.0).expect("pos")
+        });
+        let pos_graded = positive
+            .enclose_graded(0.0, 1.0, 0.0, 1.0)
+            .expect("pos graded");
+        assert_eq!(pos_graded.bounds, pos_bounds);
+        assert_eq!(pos_graded.grade, P2Grade::Certified);
+        assert_eq!(pos_scope.worst(), &P2Grade::Certified);
     }
 }

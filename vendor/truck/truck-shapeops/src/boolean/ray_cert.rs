@@ -60,7 +60,8 @@
 )]
 
 use super::interval::{Box3, Interval};
-use truck_base::cgmath64::{Point3, Vector3};
+use std::f64::consts::FRAC_PI_2;
+use truck_base::cgmath64::{InnerSpace, Point3, Vector3};
 use truck_base::evidence::{Budget, EnvelopeCase, Refusal, UnresolvedWitness};
 use truck_geometry::canonical::Surface;
 use truck_geometry::specifieds::{Cone, Cylinder, Plane, Sphere};
@@ -359,12 +360,8 @@ fn quadratic_roots(
     }
 }
 
-/// The certified plane solve. Mirrors the float linear solve
-/// `t = ((o − p)·n) / (d·n)` with outward rounding; a denominator enclosure
-/// containing 0 (a near-parallel ray) is the typed degeneracy verdict.
-fn solve_plane(plane: &Plane, p: Point3, d: Vector3) -> CrossingVerdict {
-    let o = plane.origin();
-    let n = plane.normal();
+/// The certified plane solve from explicit `origin` and `normal`.
+fn solve_plane_origin_normal(o: Point3, n: Vector3, p: Point3, d: Vector3) -> CrossingVerdict {
     let denom = pt(d.x) * pt(n.x) + pt(d.y) * pt(n.y) + pt(d.z) * pt(n.z);
     if denom.sign() == CertifiedSign::Zero {
         return CrossingVerdict::DegeneratePair;
@@ -376,6 +373,13 @@ fn solve_plane(plane: &Plane, p: Point3, d: Vector3) -> CrossingVerdict {
         Some(t) => CrossingVerdict::Crossings(vec![crossing_at(t, p, d)]),
         None => CrossingVerdict::DegeneratePair,
     }
+}
+
+/// The certified plane solve. Mirrors the float linear solve
+/// `t = ((o − p)·n) / (d·n)` with outward rounding; a denominator enclosure
+/// containing 0 (a near-parallel ray) is the typed degeneracy verdict.
+fn solve_plane(plane: &Plane, p: Point3, d: Vector3) -> CrossingVerdict {
+    solve_plane_origin_normal(plane.origin(), plane.normal(), p, d)
 }
 
 /// The certified cylinder solve (the xy-quadratic in the ray relative to the
@@ -451,6 +455,168 @@ fn crossings_from(roots: QuadraticRoots, p: Point3, d: Vector3) -> CrossingVerdi
         QuadraticRoots::Two(t0, t1) => {
             CrossingVerdict::Crossings(vec![crossing_at(t0, p, d), crossing_at(t1, p, d)])
         }
+    }
+}
+
+/// Canonical analytic ray carriers in arbitrary world-space orientation,
+/// plus `Unsupported` for B-splines and non-canonical surfaces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AnalyticRayCarrier {
+    Plane {
+        origin: Point3,
+        normal: Vector3,
+    },
+    Cylinder {
+        origin: Point3,
+        axis: Vector3,
+        radius: f64,
+    },
+    Cone {
+        apex: Point3,
+        axis: Vector3,
+        half_angle: f64,
+    },
+    Sphere {
+        center: Point3,
+        radius: f64,
+    },
+    Unsupported,
+}
+
+fn orthonormal_basis_from_axis(axis: Vector3) -> Option<(Vector3, Vector3, Vector3)> {
+    let len = axis.magnitude();
+    if !(len.is_finite() && len > 0.0) {
+        return None;
+    }
+    let a = axis / len;
+    let seed = if a.x.abs() < 0.9 {
+        Vector3::unit_x()
+    } else {
+        Vector3::unit_y()
+    };
+    let u = a.cross(seed);
+    let u_len = u.magnitude();
+    if !(u_len.is_finite() && u_len > 0.0) {
+        return None;
+    }
+    let u = u / u_len;
+    let v = a.cross(u);
+    Some((u, v, a))
+}
+
+fn interval_dot(a: [CertifiedInterval; 3], b: Vector3) -> CertifiedInterval {
+    a[0] * pt(b.x) + a[1] * pt(b.y) + a[2] * pt(b.z)
+}
+
+fn solve_oriented_cylinder(
+    origin: Point3,
+    axis: Vector3,
+    radius: f64,
+    p: Point3,
+    d: Vector3,
+) -> CrossingVerdict {
+    if !(radius.is_finite() && radius > 0.0) {
+        return CrossingVerdict::DegeneratePair;
+    }
+    if axis == Vector3::unit_z() {
+        return match Cylinder::new(origin, radius) {
+            Ok(cyl) => ray_crossings_verdict(&Surface::Cylinder(cyl.value), p, d),
+            Err(_) => CrossingVerdict::DegeneratePair,
+        };
+    }
+    let Some((u, v, _)) = orthonormal_basis_from_axis(axis) else {
+        return CrossingVerdict::DegeneratePair;
+    };
+    let e = [
+        pt(p.x) - pt(origin.x),
+        pt(p.y) - pt(origin.y),
+        pt(p.z) - pt(origin.z),
+    ];
+    let dv = [pt(d.x), pt(d.y), pt(d.z)];
+    let px = interval_dot(e, u);
+    let py = interval_dot(e, v);
+    let dx = interval_dot(dv, u);
+    let dy = interval_dot(dv, v);
+    let a = dx * dx + dy * dy;
+    if a.sign() == CertifiedSign::Zero {
+        return CrossingVerdict::DegeneratePair;
+    }
+    let b = pt(2.0) * (px * dx + py * dy);
+    let c = px * px + py * py - pt(radius) * pt(radius);
+    crossings_from(quadratic_roots(a, b, c), p, d)
+}
+
+fn solve_oriented_cone(
+    apex: Point3,
+    axis: Vector3,
+    half_angle: f64,
+    p: Point3,
+    d: Vector3,
+) -> CrossingVerdict {
+    if !(half_angle.is_finite() && half_angle > 0.0 && half_angle < FRAC_PI_2) {
+        return CrossingVerdict::DegeneratePair;
+    }
+    if axis == Vector3::unit_z() {
+        return match Cone::new(apex, half_angle) {
+            Ok(cone) => ray_crossings_verdict(&Surface::Cone(cone.value), p, d),
+            Err(_) => CrossingVerdict::DegeneratePair,
+        };
+    }
+    let Some((u, v, a_unit)) = orthonormal_basis_from_axis(axis) else {
+        return CrossingVerdict::DegeneratePair;
+    };
+    let k = half_angle.tan();
+    let k2 = pt(k) * pt(k);
+    let e = [
+        pt(p.x) - pt(apex.x),
+        pt(p.y) - pt(apex.y),
+        pt(p.z) - pt(apex.z),
+    ];
+    let dv = [pt(d.x), pt(d.y), pt(d.z)];
+    let ex = interval_dot(e, u);
+    let ey = interval_dot(e, v);
+    let ez = interval_dot(e, a_unit);
+    let dx = interval_dot(dv, u);
+    let dy = interval_dot(dv, v);
+    let dz = interval_dot(dv, a_unit);
+    let a = dx * dx + dy * dy - (k2 * dz) * dz;
+    if a.sign() == CertifiedSign::Zero {
+        return CrossingVerdict::DegeneratePair;
+    }
+    let b = pt(2.0) * ((ex * dx + ey * dy) - (k2 * ez) * dz);
+    let c = (ex * ex + ey * ey) - (k2 * ez) * ez;
+    crossings_from(quadratic_roots(a, b, c), p, d)
+}
+
+/// Dispatches certified ray crossings over an [`AnalyticRayCarrier`] in arbitrary
+/// world-space orientation, returning [`CrossingVerdict::UnsupportedCarrier`] for
+/// non-canonical / B-spline surfaces.
+pub(crate) fn analytic_ray_crossings_verdict(
+    carrier: &AnalyticRayCarrier,
+    p: Point3,
+    d: Vector3,
+) -> CrossingVerdict {
+    match *carrier {
+        AnalyticRayCarrier::Plane { origin, normal } => {
+            solve_plane_origin_normal(origin, normal, p, d)
+        }
+        AnalyticRayCarrier::Cylinder {
+            origin,
+            axis,
+            radius,
+        } => solve_oriented_cylinder(origin, axis, radius, p, d),
+        AnalyticRayCarrier::Cone {
+            apex,
+            axis,
+            half_angle,
+        } => solve_oriented_cone(apex, axis, half_angle, p, d),
+        AnalyticRayCarrier::Sphere { center, radius } => {
+            if !(radius.is_finite() && radius > 0.0) {
+                return CrossingVerdict::DegeneratePair;
+            }
+            ray_crossings_verdict(&Surface::Sphere(Sphere::new(center, radius)), p, d)
+        }
+        AnalyticRayCarrier::Unsupported => CrossingVerdict::UnsupportedCarrier,
     }
 }
 
@@ -1022,6 +1188,49 @@ mod tests {
         assert!(
             probe.z > 10.0,
             "past the certified exit the ray point must be outside the box"
+        );
+    }
+
+    #[test]
+    fn oriented_cylinder_and_cone_crossings_match_rotated_ray() {
+        // Cylinder along +X of radius 2 centered at (0, 1, 0), ray along +Y.
+        let cyl = AnalyticRayCarrier::Cylinder {
+            origin: Point3::new(0.0, 1.0, 0.0),
+            axis: Vector3::unit_x(),
+            radius: 2.0,
+        };
+        let CrossingVerdict::Crossings(hits) =
+            analytic_ray_crossings_verdict(&cyl, Point3::new(3.0, -5.0, 0.0), Vector3::unit_y())
+        else {
+            panic!("expected cylinder crossings");
+        };
+        assert_eq!(hits.len(), 2);
+        assert!(hits[0].t.contains(4.0));
+        assert!(hits[1].t.contains(8.0));
+
+        // Cone along +X with apex at origin and half-angle pi/4, ray from (1, 5, 0) along -Y.
+        let cone = AnalyticRayCarrier::Cone {
+            apex: Point3::origin(),
+            axis: Vector3::unit_x(),
+            half_angle: FRAC_PI_4,
+        };
+        let CrossingVerdict::Crossings(hits) =
+            analytic_ray_crossings_verdict(&cone, Point3::new(1.0, 5.0, 0.0), -Vector3::unit_y())
+        else {
+            panic!("expected cone crossings");
+        };
+        assert_eq!(hits.len(), 2);
+        assert!(hits[0].t.contains(4.0));
+        assert!(hits[1].t.contains(6.0));
+
+        // Unsupported carrier returns UnsupportedCarrier cleanly.
+        assert_eq!(
+            analytic_ray_crossings_verdict(
+                &AnalyticRayCarrier::Unsupported,
+                Point3::origin(),
+                Vector3::unit_z(),
+            ),
+            CrossingVerdict::UnsupportedCarrier
         );
     }
 }

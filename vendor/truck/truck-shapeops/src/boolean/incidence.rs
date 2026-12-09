@@ -2131,11 +2131,16 @@ impl CurveGrid {
                 grid.lo[k] = grid.lo[k].min(bounds.0[k]);
                 grid.hi[k] = grid.hi[k].max(bounds.1[k]);
             }
-            let finite = (0..3).all(|k| bounds.0[k].is_finite() && bounds.1[k].is_finite());
-            let (a, b) = (grid.key(bounds.0), grid.key(bounds.1));
+            let finite = (0..3).all(|k| {
+                bounds.0[k].is_finite() && bounds.1[k].is_finite() && bounds.0[k] <= bounds.1[k]
+            });
+            let (Some(a), Some(b)) = (grid.key(bounds.0), grid.key(bounds.1)) else {
+                grid.always.push(index);
+                continue;
+            };
             let span = |k: usize| b[k].saturating_sub(a[k]).saturating_add(1);
             let count = span(0).saturating_mul(span(1)).saturating_mul(span(2));
-            if !finite || !(1..=4096).contains(&count) {
+            if !finite || (0..3).any(|k| a[k] > b[k]) || !(1..=4096).contains(&count) {
                 grid.always.push(index);
                 continue;
             }
@@ -2158,20 +2163,25 @@ impl CurveGrid {
     /// Every curve that may pass near `p`: those binned in `p`'s cell and
     /// those too large to bin.
     fn candidates(&self, p: [f64; 3]) -> impl Iterator<Item = usize> + '_ {
-        self.cells
-            .get(&self.key(p))
+        self.key(p)
+            .and_then(|key| self.cells.get(&key))
             .into_iter()
             .flatten()
             .chain(self.always.iter())
             .copied()
     }
 
-    fn key(&self, p: [f64; 3]) -> [i64; 3] {
-        [
-            (p[0] / self.cell).floor() as i64,
-            (p[1] / self.cell).floor() as i64,
-            (p[2] / self.cell).floor() as i64,
-        ]
+    fn key(&self, p: [f64; 3]) -> Option<[i64; 3]> {
+        const MAX_GRID_COORD: f64 = 4.5e18;
+        let mut out = [0i64; 3];
+        for k in 0..3 {
+            let scaled = (p[k] / self.cell).floor();
+            if !scaled.is_finite() || scaled.abs() > MAX_GRID_COORD {
+                return None;
+            }
+            out[k] = scaled as i64;
+        }
+        Some(out)
     }
 
     /// Every edge `p` lies on (within the edge's band), with its parameter.
@@ -7221,5 +7231,59 @@ mod tests {
         };
         assert_eq!(curve.uv_on_side(0, 1, 0.5), Some([0.0, 0.5]));
         assert_eq!(curve.uv_on_side(0, 3, 0.5), Some([1.0, 0.5]));
+    }
+
+    #[test]
+    fn curve_grid_c2_overflow_routes_large_edges_to_always_list() {
+        // A rotated box whose diagonal edges span > 4096 cells of (extent / 64):
+        // every overflowing edge must route to `grid.always` instead of being
+        // dropped, and `on_edges` / `on_foreign_edge_interior` must find points
+        // along it.
+        let mut tilted = stacked_box(0, [0.0, 0.0, 0.0], [100.0, 100.0, 100.0]);
+        let mut verts = tilted.boundary().vertices().to_vec();
+        let angle = 0.6_f64;
+        let (s, c) = angle.sin_cos();
+        for p in &mut verts {
+            let [x, y, z] = *p;
+            let x1 = c * x - s * y;
+            let y1 = s * x + c * y;
+            let y2 = c * y1 - s * z;
+            let z2 = s * y1 + c * z;
+            *p = [x1, y2, z2];
+        }
+        let faces: Vec<_> = tilted
+            .boundary()
+            .faces()
+            .iter()
+            .map(|f| (f.loop_().to_vec(), f.carriers().to_vec()))
+            .collect();
+        tilted = LeafSolid::from_boundary(
+            0,
+            LeafBoundary::from_parts(verts.clone(), faces).expect("tilted box"),
+        );
+        // Probe leaf 1 containing a point strictly inside one of leaf 0's diagonal edges.
+        let edge_mid = [
+            0.5 * (verts[0][0] + verts[1][0]),
+            0.5 * (verts[0][1] + verts[1][1]),
+            0.5 * (verts[0][2] + verts[1][2]),
+        ];
+        let probe_box = stacked_box(
+            1,
+            [edge_mid[0] - 1.0, edge_mid[1] - 1.0, edge_mid[2] - 1.0],
+            [edge_mid[0] + 1.0, edge_mid[1] + 1.0, edge_mid[2] + 1.0],
+        );
+        let leaves = vec![tilted, probe_box];
+        let incidence = Incidence::build(&leaves);
+        let grid = incidence.curve_grid(&leaves);
+        assert!(
+            !grid.always.is_empty(),
+            "diagonal edges of rotated 100mm box must overflow 4096 cells into `always`"
+        );
+        let hits = grid.on_edges(&incidence.curves, edge_mid);
+        assert!(
+            !hits.is_empty(),
+            "CurveGrid::on_edges must still locate overflowing edges via `always`"
+        );
+        assert!(grid.on_foreign_edge_interior(&incidence.curves, edge_mid, 1));
     }
 }

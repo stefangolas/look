@@ -48,6 +48,12 @@ pub(super) struct IdentityTable {
     /// Grade of each reference's point identity: exact equality, or the
     /// largest displacement to the representative anywhere in its class.
     pub(super) vertex_grades: BTreeMap<(usize, usize), P2Grade>,
+    /// Monotonic construction grade across authored vertex snaps and seed-vertex
+    /// reason resolutions (F11).
+    pub(super) construction_grade: super::nary::ConstructionGrade,
+    /// Recorded `(seed_id, vertex_id, gap)` residuals whenever a seed-vertex
+    /// rename fell back via `seed_vertex_reason_unresolved`.
+    pub(super) unresolved_seed_residuals: Vec<(u64, u64, f64)>,
     /// One validated realization per seed identity and face: built once per
     /// evaluation, after the overlay's aliases resolve, and read by the trace
     /// and the overlay consumers alike (proposition D3/P1).
@@ -173,6 +179,10 @@ impl IdentityTable {
         let (vertex_ids, vertex_points) = authored_vertex_classes(leaves);
         lap("vertex_classes");
         let vertex_grades = authored_vertex_grades(leaves, &vertex_ids, &vertex_points);
+        let mut construction_grade = super::nary::ConstructionGrade::CERTIFIED;
+        for grade in vertex_grades.values() {
+            construction_grade.join(grade, 0.0);
+        }
         let mut table = IdentityTable {
             ids,
             models,
@@ -181,6 +191,8 @@ impl IdentityTable {
             vertex_ids,
             vertex_points,
             vertex_grades,
+            construction_grade,
+            unresolved_seed_residuals: Vec::new(),
             realizations: super::realization::Realizations::default(),
             overlay: None,
             shared_edges: BTreeMap::new(),
@@ -227,9 +239,16 @@ impl IdentityTable {
             &table.vertex_points,
             Some(&table.incidence),
         );
+        record_seed_vertex_renames(
+            &vertex_renames,
+            &table.vertex_ids,
+            &mut table.vertex_grades,
+            &mut table.construction_grade,
+            &mut table.unresolved_seed_residuals,
+        );
         let at_vertex: BTreeMap<u64, u64> = vertex_renames
             .iter()
-            .map(|(class, (vertex, _))| (*class, *vertex))
+            .map(|r| (r.seed_id, r.vertex_id))
             .collect();
         let (mut sampled, hints) = super::incidence::runs_and_hints(&table.incidence, &trace.arcs);
         // a coplanar face's sides are imprinted on its partner: the
@@ -280,7 +299,10 @@ impl IdentityTable {
         // One name per point (P2, I3): a trace seed class at a shared authored
         // vertex is that vertex.
         lap("edge_lists");
-        let renames = vertex_renames;
+        let renames: Vec<(u64, (u64, [f64; 3]))> = vertex_renames
+            .iter()
+            .map(|r| (r.seed_id, (r.vertex_id, r.point)))
+            .collect();
         super::witness::event_by("identity", "seed_at_vertex_renamed", renames.len() as u64); // @witness(identity.seed_at_vertex_renamed)
         let mut id_origins: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
         for (seed, &id) in &table.ids {
@@ -427,6 +449,37 @@ fn compute_authored_vertex_classes(
 /// [`SAME_POINT`] per unit of `1 + |coordinate|`), each renamed to that
 /// vertex's id and position. A seed within the band of two different vertex
 /// classes is ambiguous and keeps its name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SeedVertexRename {
+    seed_id: u64,
+    vertex_id: u64,
+    point: [f64; 3],
+    reason_certified: bool,
+    gap: f64,
+}
+
+fn record_seed_vertex_renames(
+    renames: &[SeedVertexRename],
+    vertex_ids: &BTreeMap<(usize, usize), u64>,
+    vertex_grades: &mut BTreeMap<(usize, usize), P2Grade>,
+    construction_grade: &mut super::nary::ConstructionGrade,
+    residuals: &mut Vec<(u64, u64, f64)>,
+) {
+    for rename in renames {
+        if !rename.reason_certified {
+            construction_grade.join(&P2Grade::FloatDecided, rename.gap);
+            residuals.push((rename.seed_id, rename.vertex_id, rename.gap));
+            for (key, &vid) in vertex_ids {
+                if vid == rename.vertex_id {
+                    if let Some(grade) = vertex_grades.get_mut(key) {
+                        *grade = P2Grade::FloatDecided;
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn seed_vertex_renames(
     leaves: &[LeafSolid],
     ids: &BTreeMap<SeedId, u64>,
@@ -434,7 +487,7 @@ fn seed_vertex_renames(
     vertex_ids: &BTreeMap<(usize, usize), u64>,
     vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
     incidence: Option<&super::incidence::Incidence>,
-) -> Vec<(u64, (u64, [f64; 3]))> {
+) -> Vec<SeedVertexRename> {
     // The references of each vertex class, and the seeds of each seed class:
     // a seed class is a vertex when one of its seeds has a construction
     // reason to be it (the vertex ends the seed's own edge, or is a corner of
@@ -460,49 +513,63 @@ fn seed_vertex_renames(
     // corner of F, when it lies on E. Near is not on: a face passing a few
     // micrometres from the vertex crosses each edge there at its own point.
     // The certified predicate decides; undecided keeps the reason alone
-    // (build-first: never turn an unresolved incidence check into a missed weld).
+    // (build-first: never turn an unresolved incidence check into a missed weld),
+    // while flagging `reason_certified = false` for grade downgrade + residual.
     let lies_on = |decision: Option<super::enclosure::Decision>| match decision {
-        Some(super::enclosure::Decision::On { .. }) => true,
+        Some(super::enclosure::Decision::On { .. }) => (true, true),
         Some(super::enclosure::Decision::Off { .. }) => {
             super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
-            false
+            (false, true)
         }
         _ => {
             super::witness::event("identity", "seed_vertex_reason_unresolved"); // @witness(identity.seed_vertex_reason_unresolved)
-            true
+            (true, false)
         }
     };
-    let reason = |class: u64, vertex: u64, at: [f64; 3], exact: f64| {
+    let reason = |class: u64, vertex: u64, at: [f64; 3], exact: f64| -> (bool, bool) {
         let (Some(keys), Some(seeds)) = (keys_of.get(&vertex), seeds_of.get(&class)) else {
-            return false;
+            return (false, true);
         };
-        seeds.iter().any(|s| {
-            keys.iter().any(|&(leaf, v)| {
+        let mut matched_unresolved = false;
+        for s in seeds {
+            for &(leaf, v) in keys {
                 if leaf == s.edge_leaf && (v == s.edge_lo || v == s.edge_hi) {
                     let Some(incidence) = incidence else {
-                        return true;
+                        return (true, false);
                     };
-                    return lies_on(
+                    let (matched, certified) = lies_on(
                         incidence
                             .region((s.other_leaf, s.other_face))
                             .and_then(|region| region.certified_on_surface(at, exact))
                             .and_then(|(decision, in_trim)| in_trim.then_some(decision)),
                     );
+                    if matched && certified {
+                        return (true, true);
+                    }
+                    if matched {
+                        matched_unresolved = true;
+                    }
                 }
                 if leaf == s.other_leaf && corner_of(leaf, s.other_face, v) {
                     let Some(incidence) = incidence else {
-                        return true;
+                        return (true, false);
                     };
                     let own = super::incidence::EdgeKey::new(s.edge_leaf, s.edge_lo, s.edge_hi);
-                    return lies_on(
+                    let (matched, certified) = lies_on(
                         incidence
                             .edge(own)
                             .map(|curve| curve.certified_on(at, exact)),
                     );
+                    if matched && certified {
+                        return (true, true);
+                    }
+                    if matched {
+                        matched_unresolved = true;
+                    }
                 }
-                false
-            })
-        })
+            }
+        }
+        (matched_unresolved, !matched_unresolved)
     };
     const CELL: f64 = 1.0e-3;
     let cell_of = |p: [f64; 3]| p.map(|x| (x / CELL).floor() as i64);
@@ -536,7 +603,7 @@ fn seed_vertex_renames(
         // 3.6e-3, three cells (corner m002: seed 0x8d 3.45e-3 from vertex
         // 0xa6 was never renamed with a one-cell reach)
         let reach = (band / CELL).ceil() as i64;
-        let mut near: Vec<(u64, [f64; 3])> = Vec::new();
+        let mut near: Vec<(u64, [f64; 3], bool, f64)> = Vec::new();
         for dx in -reach..=reach {
             for dy in -reach..=reach {
                 for dz in -reach..=reach {
@@ -546,8 +613,27 @@ fn seed_vertex_renames(
                         .flatten()
                     {
                         let gap = point_gap(point, q);
-                        let by_reason = gap <= band && gap > exact && reason(id, vertex, q, exact);
+                        let (by_reason, reason_certified) = if gap <= band && gap > exact {
+                            reason(id, vertex, q, exact)
+                        } else {
+                            (false, true)
+                        };
                         let is_vertex = gap <= exact || by_reason;
+                        let certified = gap <= exact || (by_reason && reason_certified);
+                        if gap <= band && gap > exact && by_reason && !reason_certified {
+                            super::witness::margin(
+                                "identity.seed_vertex_reason_unresolved",
+                                gap,
+                                band,
+                            ); // @margin(identity.seed_vertex_reason_unresolved)
+                            super::dlog::record("identity", "seed_vertex_reason_unresolved")
+                                .outcome("unresolved")
+                                .id(id)
+                                .id(vertex)
+                                .gap(gap, "band", band)
+                                .point(q)
+                                .emit();
+                        }
                         if gap <= 4.0 * band && gap > exact {
                             super::dlog::record("identity", "seed_vertex")
                                 .outcome(if is_vertex { "is_vertex" } else { "kept_apart" })
@@ -555,18 +641,29 @@ fn seed_vertex_renames(
                                 .id(vertex)
                                 .gap(gap, "band", band)
                                 .point(q)
-                                .text(|| format!("construction reason certified: {by_reason}"))
+                                .text(|| {
+                                    format!(
+                                        "construction reason certified: {certified} (unresolved: {})",
+                                        by_reason && !reason_certified
+                                    )
+                                })
                                 .emit();
                         }
                         if is_vertex && !near.iter().any(|n| n.0 == vertex) {
-                            near.push((vertex, q));
+                            near.push((vertex, q, certified, gap));
                         }
                     }
                 }
             }
         }
         match near.as_slice() {
-            [(vertex, q)] if *vertex != id => renames.push((id, (*vertex, *q))),
+            [(vertex, q, certified, gap)] if *vertex != id => renames.push(SeedVertexRename {
+                seed_id: id,
+                vertex_id: *vertex,
+                point: *q,
+                reason_certified: *certified,
+                gap: *gap,
+            }),
             [] | [_] => {}
             _ => super::witness::event("identity", "seed_at_two_vertices"), // @witness(identity.seed_at_two_vertices)
         }
@@ -1022,7 +1119,7 @@ mod tests {
         let models = BTreeMap::from([(seed, at)]);
         let renames = seed_vertex_renames(&[], &ids, &models, &vertex_ids, &vertex_points, None);
         assert_eq!(renames.len(), 1);
-        assert_eq!(renames[0].1 .0, 0x7600_0001_0000_00a6);
+        assert_eq!(renames[0].vertex_id, 0x7600_0001_0000_00a6);
         // within the band with a construction reason (the vertex ends the
         // seed's own edge): the seed IS the vertex
         let own = SeedId {
@@ -1041,5 +1138,70 @@ mod tests {
             1,
             "a root at its own edge's end is that vertex"
         );
+        assert!(!renames[0].reason_certified);
+        let mut grades = BTreeMap::from([((1usize, 7usize), P2Grade::Certified)]);
+        let mut cgrade = super::super::nary::ConstructionGrade::CERTIFIED;
+        let mut residuals = Vec::new();
+        record_seed_vertex_renames(
+            &renames,
+            &vertex_ids,
+            &mut grades,
+            &mut cgrade,
+            &mut residuals,
+        );
+        assert_eq!(grades[&(1, 7)], P2Grade::FloatDecided);
+        assert_eq!(cgrade.worst(), &P2Grade::FloatDecided);
+        assert!(cgrade.max_eta() > 3.0e-3);
+        assert_eq!(residuals.len(), 1);
+        assert_eq!(residuals[0].0, 0x4000_0000_0000_008d);
+        assert_eq!(residuals[0].1, 0x7600_0001_0000_00a6);
+    }
+
+    #[test]
+    fn seed_vertex_reason_unresolved_with_real_incidence_downgrades_honestly() {
+        use super::super::float_trace::SeedId;
+        let leaves = vec![
+            box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            box_leaf(1, [1.0 + 5.0e-7, 0.0, 0.0], [2.0, 1.0, 1.0]),
+        ];
+        let incidence = super::super::incidence::Incidence::build(&leaves);
+        let missing_face_seed = SeedId {
+            edge_leaf: 0,
+            edge_lo: 1,
+            edge_hi: 5,
+            other_leaf: 1,
+            other_face: 99,
+            root: 0,
+        };
+        let v_id = 0x7600_0000_0000_0001_u64;
+        let ids = BTreeMap::from([(missing_face_seed, 0x4000_0000_0000_0001_u64)]);
+        let models = BTreeMap::from([(missing_face_seed, [1.0 + 5.0e-7, 0.0, 0.0])]);
+        let vertex_ids = BTreeMap::from([((0usize, 1usize), v_id)]);
+        let vertex_points = BTreeMap::from([((0usize, 1usize), [1.0, 0.0, 0.0])]);
+        let renames = seed_vertex_renames(
+            &leaves,
+            &ids,
+            &models,
+            &vertex_ids,
+            &vertex_points,
+            Some(&incidence),
+        );
+        assert_eq!(renames.len(), 1);
+        assert_eq!(renames[0].vertex_id, v_id);
+        assert!(!renames[0].reason_certified);
+        let mut grades = BTreeMap::from([((0usize, 1usize), P2Grade::Certified)]);
+        let mut cgrade = super::super::nary::ConstructionGrade::CERTIFIED;
+        let mut residuals = Vec::new();
+        record_seed_vertex_renames(
+            &renames,
+            &vertex_ids,
+            &mut grades,
+            &mut cgrade,
+            &mut residuals,
+        );
+        assert_eq!(grades[&(0, 1)], P2Grade::FloatDecided);
+        assert_eq!(cgrade.worst(), &P2Grade::FloatDecided);
+        assert!((cgrade.max_eta() - 5.0e-7).abs() < 1.0e-15);
+        assert_eq!(residuals.len(), 1);
     }
 }

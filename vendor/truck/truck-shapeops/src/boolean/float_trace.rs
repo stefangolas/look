@@ -1528,6 +1528,15 @@ where
             };
             let residual = distance(point, other_point);
             if !residual.is_finite() || residual > tau_in {
+                if residual.is_finite() {
+                    crate::boolean::witness::event("trace", "interior_seed_residual_exceeded");
+                    // @witness(trace.interior_seed_residual_exceeded)
+                    super::dlog::record("R3", "interior_seed_residual_exceeded")
+                        .outcome("rejected")
+                        .gap(residual, "tau_in", tau_in)
+                        .point([point.x, point.y, point.z])
+                        .emit();
+                }
                 continue;
             }
             let duplicate = found.iter().any(|existing| {
@@ -2046,13 +2055,18 @@ fn refine_uv_projection(surface: &SharedSurface, pt: Point3, mut uv: [f64; 2]) -
 /// `-B / A - 2 t`. A leading coefficient within `16 * band` of zero leaves
 /// a quadratic whose double root is both of its roots.
 fn cubic_crosses_beyond_double_root(c: [f64; 4], t: f64, band: f64) -> bool {
+    // Opposite-sign endpoints beyond `band` prove a sign change inside (0, 1)
+    // regardless of leading coefficient size or proximity to `t`.
+    if (c[0] > band && c[3] < -band) || (c[0] < -band && c[3] > band) {
+        return true;
+    }
     let a = -c[0] + 3.0 * c[1] - 3.0 * c[2] + c[3];
     let b = 3.0 * c[0] - 6.0 * c[1] + 3.0 * c[2];
     if a.abs() <= 16.0 * band {
         return false;
     }
     let third = -b / a - 2.0 * t;
-    (-ROOT_UV_SNAP..=1.0 + ROOT_UV_SNAP).contains(&third) && (third - t).abs() > 1.0e-6
+    (-ROOT_UV_SNAP..=1.0 + ROOT_UV_SNAP).contains(&third) && (third - t).abs() > 1.0e-12
 }
 
 /// Find a common double root of the plane equation on every control line of
@@ -4750,6 +4764,20 @@ fn trace_operands_inner(
         report.interior_seeds += found.len();
         let group = groups.entry(*pair).or_default();
         for seed in found {
+            if seed.residual.is_finite() {
+                report.max_eta = report.max_eta.max(seed.residual);
+                crate::boolean::witness::margin(
+                    "trace.interior_seed_residual",
+                    seed.residual,
+                    tau_in,
+                ); // @margin(trace.interior_seed_residual)
+                super::dlog::record("R3", "interior_seed_residual")
+                    .outcome("accepted")
+                    .face(pair.0)
+                    .gap(seed.residual, "tau_in", tau_in)
+                    .point(seed.model)
+                    .emit();
+            }
             group.push(PairStart {
                 seed: None,
                 uv_left: seed.uv_left,
@@ -7087,6 +7115,119 @@ mod tests {
         assert!(cannot(&outer, &quarter_cylinder([1.0, 1.0], 2.0, 1.0)));
         // A section that is not a circle is not decided here.
         assert!(!cannot(&outer, &quarter_cylinder([0.0, 0.0], 1.0, 1.5)));
+    }
+
+    #[test]
+    fn c9_near_inflection_cubic_crossing_in_unit_span_is_detected() {
+        let bernstein =
+            |[a, b, c, d]: [f64; 4]| [d, d + c / 3.0, d + 2.0 * c / 3.0 + b / 3.0, a + b + c + d];
+        let touching = |t: f64, r: f64| {
+            bernstein([
+                100.0,
+                -100.0 * (2.0 * t + r),
+                100.0 * (t * t + 2.0 * t * r),
+                -100.0 * t * t * r,
+            ])
+        };
+        // Near-inflection cubic whose third root is 5e-7 from double root 0.5
+        // (formerly missed by the 1e-6 cutoff) crosses the plane inside [0, 1].
+        assert!(cubic_crosses_beyond_double_root(
+            touching(0.5, 0.5 + 5.0e-7),
+            0.5,
+            1.0e-12
+        ));
+        // Exact triple root (t - 0.5)^3 also crosses inside [0, 1].
+        assert!(cubic_crosses_beyond_double_root(
+            touching(0.5, 0.5),
+            0.5,
+            1.0e-12
+        ));
+        // Pure tangent cubic whose third root lies outside [0, 1] does not cross.
+        assert!(!cubic_crosses_beyond_double_root(
+            touching(0.5, 2.0),
+            0.5,
+            1.0e-12
+        ));
+    }
+
+    #[test]
+    fn closed_interior_loop_traces_and_records_seed_residuals() {
+        // Build a closed box whose top face carries the quadratic `bowl_surface`
+        // dome, intersected by a slab crossing the dome strictly inside its trim
+        // so all intersection curves are closed interior loops (zero boundary seeds).
+        use crate::boolean::nary::{LeafFaceInput, RationalNet};
+        let bowl_pts = vec![
+            [0.0, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.5, 0.0],
+            [0.5, 0.5, 4.0],
+            [1.0, 0.5, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.5, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ];
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let dome_net = RationalNet::from_parts(
+            2,
+            2,
+            knots.clone(),
+            knots,
+            bowl_pts,
+            vec![1.0; 9],
+            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+        .expect("dome net");
+        let verts = vec![
+            [0.0, 0.0, -1.0],
+            [1.0, 0.0, -1.0],
+            [1.0, 1.0, -1.0],
+            [0.0, 1.0, -1.0],
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let quad =
+            |lp: [usize; 4], net: Option<RationalNet>, carriers: [CarrierClass; 4]| LeafFaceInput {
+                loop_: lp.to_vec(),
+                holes: Vec::new(),
+                carriers: carriers.to_vec(),
+                hole_carriers: Vec::new(),
+                net,
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            };
+        let dome_faces = vec![
+            quad([0, 3, 2, 1], None, [CarrierClass::Line; 4]),
+            quad([4, 5, 6, 7], Some(dome_net), [CarrierClass::Spline; 4]),
+            quad([0, 1, 5, 4], None, [CarrierClass::Line; 4]),
+            quad([1, 2, 6, 5], None, [CarrierClass::Line; 4]),
+            quad([2, 3, 7, 6], None, [CarrierClass::Line; 4]),
+            quad([3, 0, 4, 7], None, [CarrierClass::Line; 4]),
+        ];
+        let dome_leaf = LeafSolid::from_boundary(
+            0,
+            LeafBoundary::from_face_inputs(verts, dome_faces).unwrap(),
+        );
+        let cutter = box_leaf([-0.5, -0.5, 0.5], [1.5, 1.5, 0.7]);
+        let leaves = [dome_leaf, cutter];
+        let pairs = vec![synthetic_pair(FaceRef::new(0, 1), FaceRef::new(1, 1))];
+        let crossed = all_crossed(&leaves);
+        let outcome = trace_operands(&leaves, &pairs, &crossed, 0.1);
+        assert!(
+            outcome.report.interior_seeds > 0,
+            "interior loop must be seeded: {:?}",
+            outcome.report
+        );
+        assert!(
+            outcome.report.closed_curves > 0,
+            "interior loop must trace as a closed curve: {:?}",
+            outcome.report
+        );
+        assert!(outcome.report.max_eta.is_finite() && outcome.report.max_eta >= 0.0);
     }
 }
 

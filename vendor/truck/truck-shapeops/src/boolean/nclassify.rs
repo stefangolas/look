@@ -588,6 +588,9 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     // three-ray test R4 seeds with), FloatDecided. A sample the rays cannot
     // decide (inside the boundary band) keeps its propagated bit; with none,
     // the conflict refuses as before.
+    let mut vote_conflicts = 0usize;
+    let mut post_fallback_mismatches = 0u64;
+    let had_propagation_conflict = propagation_conflict.is_some();
     if let Some((first, second, detail)) = propagation_conflict {
         crate::boolean::witness::event("r4", "direct_fallback"); // @witness(r4.direct_fallback)
         let mut undecided = 0usize;
@@ -703,7 +706,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
         // rays without being counted (hypercar body 1:713 fragment 3258).
         undecided = undecided.max(labels.iter().flatten().filter(|bit| bit.is_none()).count());
         if undecided > 0 {
-            vote_undecided_bits(
+            vote_conflicts += vote_undecided_bits(
                 &mut labels,
                 &owners,
                 &adjacency,
@@ -838,7 +841,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                 }
             }
             if escalated_any {
-                vote_undecided_bits(
+                vote_conflicts += vote_undecided_bits(
                     &mut labels,
                     &owners,
                     &adjacency,
@@ -923,11 +926,16 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
             }
         }
         if post_mismatches > 0 {
+            post_fallback_mismatches = post_mismatches;
             crate::boolean::witness::event_by(
                 "r4",
                 "post_fallback_coboundary_mismatch",
                 post_mismatches,
             ); // @witness(r4.post_fallback_coboundary_mismatch)
+            super::dlog::record("R4", "post_fallback_coboundary_mismatch")
+                .outcome("mismatch")
+                .text(|| format!("post_mismatches={post_mismatches}"))
+                .emit();
         }
         eprintln!(
             "G-3A R4 direct_fallback: {detail}; fragments of leaves {conflict_leaves:?} classified by their own samples"
@@ -1075,17 +1083,56 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     }
 
     let seeds_float = seeds.iter().filter(|seed| !seed.3).count();
-    let mut grade = super::nary::ConstructionGrade::CERTIFIED;
-    if seeds_float > 0 || cycle_mismatches > 0 || second_mismatches > 0 {
-        grade.join(&truck_epistemics::P2Grade::FloatDecided, 0.0);
+    if vote_conflicts > 0 {
+        crate::boolean::witness::event_by(
+            "r4",
+            "vote_coboundary_conflict_total",
+            vote_conflicts as u64,
+        ); // @witness(r4.vote_coboundary_conflict_total)
+        super::dlog::record("R4", "vote_coboundary_conflict_total")
+            .outcome("conflict")
+            .text(|| format!("vote_conflicts={vote_conflicts}"))
+            .emit();
     }
+    let grade = classify_grade(
+        seeds_float,
+        cycle_mismatches,
+        second_mismatches,
+        vote_conflicts,
+        post_fallback_mismatches,
+        direct_seeded,
+        had_propagation_conflict,
+    );
     eprintln!(
-        "G-3A R4: leaves={leaf_count} components={} seeds_certified={} seeds_float={} authored_edges={authored_edges} trace_edges={trace_edges} unpaired_cells={unpaired_cells} conflicts=0 cross_checks={cross_checks} cycle_mismatches={cycle_mismatches} second_checks={second_checked} second_mismatches={second_mismatches}",
+        "G-3A R4: leaves={leaf_count} components={} seeds_certified={} seeds_float={} authored_edges={authored_edges} trace_edges={trace_edges} unpaired_cells={unpaired_cells} conflicts={vote_conflicts} cross_checks={cross_checks} cycle_mismatches={cycle_mismatches} second_checks={second_checked} second_mismatches={second_mismatches}",
         components.len(),
         seeds.iter().filter(|seed| seed.3).count(),
         seeds_float
     );
     Ok(Signatures::new(sides).with_grade(grade))
+}
+
+fn classify_grade(
+    seeds_float: usize,
+    cycle_mismatches: usize,
+    second_mismatches: usize,
+    vote_conflicts: usize,
+    post_mismatches: u64,
+    direct_seeded: usize,
+    had_propagation_conflict: bool,
+) -> super::nary::ConstructionGrade {
+    let mut grade = super::nary::ConstructionGrade::CERTIFIED;
+    if seeds_float > 0
+        || cycle_mismatches > 0
+        || second_mismatches > 0
+        || vote_conflicts > 0
+        || post_mismatches > 0
+        || direct_seeded > 0
+        || had_propagation_conflict
+    {
+        grade.join(&truck_epistemics::P2Grade::FloatDecided, 0.0);
+    }
+    grade
 }
 
 /// The authored 1-cells (keyed `(owner, low id, high id)`, as the fragment
@@ -1380,7 +1427,8 @@ fn vote_undecided_bits(
     coincident_of: &[BTreeSet<usize>],
     leaf_count: usize,
     tier_label: &str,
-) {
+) -> usize {
+    let mut conflicts = 0usize;
     loop {
         let mut assigned: Vec<(usize, usize, bool)> = Vec::new();
         for fragment in 0..labels.len() {
@@ -1411,6 +1459,7 @@ fn vote_undecided_bits(
                     }
                 }
                 if yes > 0 && no > 0 {
+                    conflicts += 1;
                     crate::boolean::witness::event("r4", "vote_coboundary_conflict"); // @witness(r4.vote_coboundary_conflict)
                     super::dlog::record("R4", "vote_coboundary_conflict")
                         .outcome("conflict")
@@ -1433,6 +1482,7 @@ fn vote_undecided_bits(
             labels[fragment][bit] = Some(value);
         }
     }
+    conflicts
 }
 
 /// Authority A1 postcondition: linear-time spanning-forest cycle consistency
@@ -3577,7 +3627,7 @@ mod tests {
         let mut labels = vec![vec![Some(false); leaves], vec![None; leaves]];
         labels[1][0] = Some(true);
         labels[0][0] = Some(true);
-        super::vote_undecided_bits(
+        let vote_conflicts = super::vote_undecided_bits(
             &mut labels,
             &owners,
             &adjacency,
@@ -3587,6 +3637,7 @@ mod tests {
             leaves,
             "test",
         );
+        assert_eq!(vote_conflicts, 0);
         // Crossings 5 and 200 both flip; contact 160 does NOT flip.
         assert_eq!(labels[1][5], Some(true));
         assert_eq!(labels[1][200], Some(true));
@@ -3781,5 +3832,65 @@ mod tests {
         );
         assert_eq!(checked_ok, 1);
         assert_eq!(mismatches_ok, 0);
+    }
+
+    #[test]
+    fn vote_coboundary_conflict_downgrades_grade_and_counts_conflicts() {
+        use crate::boolean::nary::LeafSet;
+        use truck_epistemics::P2Grade;
+        // 3 neighbors around an undecided fragment (index 0): neighbors 1 and 2
+        // imply `true` for leaf 1, while neighbor 3 implies `false`.
+        let coords = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let make_frag = |ids: [u64; 4], bit1: bool| {
+            let geom = FragmentGeometry::from_parts_with_crossings(
+                FaceRef::new(0, 0),
+                0,
+                coords.to_vec(),
+                vec![vec![0, 1, 2, 3]],
+                ids.to_vec(),
+                vec![CellSegmentSource::FaceBoundary; 4],
+                vec![LeafSet::new(); 4],
+            )
+            .expect("valid cell");
+            Fragment::certified(Signature::from_bits(&[true, bit1]), geom)
+        };
+        let f0 = make_frag([10, 11, 12, 13], false);
+        let f1 = make_frag([10, 20, 21, 11], true);
+        let f2 = make_frag([11, 22, 23, 12], true);
+        let f3 = make_frag([12, 24, 25, 13], false);
+        let fragments = Fragments::new(vec![f0, f1, f2, f3]);
+        let owners = [0usize; 4];
+        let (adjacency, cochain, _, _, _) = super::fragment_graph_and_cochain(&fragments, &[], 2);
+        let on_surface = rustc_hash::FxHashMap::default();
+        let coincident_of = vec![std::collections::BTreeSet::new(); 4];
+        let mut labels = vec![
+            vec![Some(true), None],
+            vec![Some(true), Some(true)],
+            vec![Some(true), Some(true)],
+            vec![Some(true), Some(false)],
+        ];
+        let conflicts = super::vote_undecided_bits(
+            &mut labels,
+            &owners,
+            &adjacency,
+            &cochain,
+            &on_surface,
+            &coincident_of,
+            2,
+            "tier1",
+        );
+        assert_eq!(conflicts, 1);
+        // Build-first majority vote still assigns `true` (2 yes vs 1 no).
+        assert_eq!(labels[0][1], Some(true));
+        // Grade honestly downgrades to FloatDecided when vote_conflicts > 0.
+        let grade = super::classify_grade(0, 0, 0, conflicts, 0, 0, false);
+        assert_eq!(grade.worst(), &P2Grade::FloatDecided);
+        let clean = super::classify_grade(0, 0, 0, 0, 0, 0, false);
+        assert_eq!(clean.worst(), &P2Grade::Certified);
     }
 }

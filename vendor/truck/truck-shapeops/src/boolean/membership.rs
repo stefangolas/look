@@ -108,14 +108,33 @@ impl UvTrim {
     }
 }
 
+/// One cell of an adaptively refined surface chart.
+#[derive(Clone, Copy, Debug)]
+struct ChartCell {
+    uv_mid: [f64; 2],
+    mid_pt: Point,
+    lo: Point,
+    hi: Point,
+    sag: f64,
+}
+
+/// Cached surface chart: UV/3D point samples for `nearest_uv_lazy` plus
+/// curvature-adaptive bounding cells for generic `surface_ray_hits`.
+struct ChartData {
+    samples: Vec<([f64; 2], Point)>,
+    cells: Vec<ChartCell>,
+}
+
 /// What one face is, for membership.
 enum Shape {
     /// The exact surface and the loop's uv polygon.
     Surface {
         surface: super::fast_surface::SharedSurface,
-        /// Lazy 17x17 sample of the chart and its sag bound, populated only on
-        /// non-planar faces that are actually projected or hit by a ray.
-        chart: std::sync::OnceLock<(Vec<([f64; 2], Point)>, f64)>,
+        /// Lazy sample chart with curvature-adaptive refinement, populated only
+        /// on faces that need UV projection or generic ray intersection.
+        chart: std::sync::OnceLock<ChartData>,
+        /// Cached canonical analytic ray carrier (`Unsupported` for B-splines).
+        carrier: std::sync::OnceLock<super::ray_cert::AnalyticRayCarrier>,
         trim: UvTrim,
         /// `(outward unit normal, offset)` when every control point lies on
         /// one plane (to rounding). Outward is `sign(uv area) * (S_u x S_v)`:
@@ -269,6 +288,7 @@ impl Region {
                     shape: Shape::Surface {
                         surface,
                         chart: std::sync::OnceLock::new(),
+                        carrier: std::sync::OnceLock::new(),
                         trim: UvTrim {
                             outer: corners,
                             holes,
@@ -422,6 +442,7 @@ impl Region {
             Shape::Surface {
                 surface,
                 chart,
+                carrier,
                 trim,
                 plane: Some((normal, offset)),
                 scale: face_scale,
@@ -472,11 +493,12 @@ impl Region {
                 if norm(sub([r.x, r.y, r.z], q)) > 1.0e-9 * scale {
                     // the inverse did not land (outside the surface's own
                     // domain): the general search decides
-                    let (samples, sag) = get_chart(surface, chart, *face_scale);
-                    return surface_ray_hits(
+                    let ray_carrier = carrier.get_or_init(|| detect_ray_carrier(surface));
+                    return surface_ray_hits_with_carrier(
                         surface,
-                        samples,
-                        sag,
+                        ray_carrier,
+                        chart,
+                        *face_scale,
                         trim,
                         origin,
                         d,
@@ -494,15 +516,17 @@ impl Region {
             Shape::Surface {
                 surface,
                 chart,
+                carrier,
                 trim,
                 scale: face_scale,
                 ..
             } => {
-                let (samples, sag) = get_chart(surface, chart, *face_scale);
-                surface_ray_hits(
+                let ray_carrier = carrier.get_or_init(|| detect_ray_carrier(surface));
+                surface_ray_hits_with_carrier(
                     surface,
-                    samples,
-                    sag,
+                    ray_carrier,
+                    chart,
+                    *face_scale,
                     trim,
                     origin,
                     d,
@@ -515,69 +539,256 @@ impl Region {
     }
 }
 
-fn build_chart(
+fn eval_point_and_normal(
     surface: &super::fast_surface::SharedSurface,
+    u: f64,
+    v: f64,
+) -> (Point, Option<Point>) {
+    let (q, su, sv) = surface.eval_ders1(u, v);
+    let n = unit(cross([su.x, su.y, su.z], [sv.x, sv.y, sv.z]));
+    ([q.x, q.y, q.z], n)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_adaptive_chart_cell(
+    surface: &super::fast_surface::SharedSurface,
+    u_a: f64,
+    u_b: f64,
+    v_a: f64,
+    v_b: f64,
+    p00: Point,
+    p01: Point,
+    p10: Point,
+    p11: Point,
+    n00: Option<Point>,
+    n01: Option<Point>,
+    n10: Option<Point>,
+    n11: Option<Point>,
     scale: f64,
-) -> (Vec<([f64; 2], Point)>, f64) {
+    depth: usize,
+    planar: bool,
+    samples: &mut Vec<([f64; 2], Point)>,
+    cells: &mut Vec<ChartCell>,
+) {
+    const MAX_DEPTH: usize = 3;
+    const MAX_CELLS: usize = 4096;
+    let u_m = 0.5 * (u_a + u_b);
+    let v_m = 0.5 * (v_a + v_b);
+    let (mid_pt, n_m) = if planar {
+        let c = surface.subs(u_m, v_m);
+        ([c.x, c.y, c.z], None)
+    } else {
+        eval_point_and_normal(surface, u_m, v_m)
+    };
+    let mean = [
+        0.25 * (p00[0] + p01[0] + p10[0] + p11[0]),
+        0.25 * (p00[1] + p01[1] + p10[1] + p11[1]),
+        0.25 * (p00[2] + p01[2] + p10[2] + p11[2]),
+    ];
+    let mut sub_sag = norm(sub(mid_pt, mean));
+    let diag = norm(sub(p11, p00)).max(norm(sub(p10, p01)));
+    let mut need_refine = false;
+    if !planar && depth < MAX_DEPTH && cells.len() < MAX_CELLS {
+        let sag_thresh = 1.0e-3 * diag + 1.0e-7 * scale;
+        if sub_sag > sag_thresh {
+            need_refine = true;
+        } else if let Some(nm) = n_m {
+            let turned = [n00, n01, n10, n11]
+                .into_iter()
+                .flatten()
+                .any(|nc| dot(nc, nm) < 0.96);
+            if turned {
+                need_refine = true;
+            }
+        }
+        // Probe two asymmetric quarter points to catch odd-symmetric S-folds
+        // where corner and midpoint values happen to be colinear.
+        if !need_refine && diag > 1.0e-6 * scale {
+            for (su, sv) in [(0.25, 0.25), (0.75, 0.75)] {
+                let uq = u_a + su * (u_b - u_a);
+                let vq = v_a + sv * (v_b - v_a);
+                let q = surface.subs(uq, vq);
+                let interp = [
+                    (1.0 - su) * ((1.0 - sv) * p00[0] + sv * p01[0])
+                        + su * ((1.0 - sv) * p10[0] + sv * p11[0]),
+                    (1.0 - su) * ((1.0 - sv) * p00[1] + sv * p01[1])
+                        + su * ((1.0 - sv) * p10[1] + sv * p11[1]),
+                    (1.0 - su) * ((1.0 - sv) * p00[2] + sv * p01[2])
+                        + su * ((1.0 - sv) * p10[2] + sv * p11[2]),
+                ];
+                let q_dev = norm(sub([q.x, q.y, q.z], interp));
+                sub_sag = sub_sag.max(q_dev);
+                if q_dev > sag_thresh {
+                    need_refine = true;
+                    break;
+                }
+            }
+        }
+    }
+    if need_refine {
+        samples.push(([u_m, v_m], mid_pt));
+        let (p0m, n0m) = eval_point_and_normal(surface, u_a, v_m);
+        let (p1m, n1m) = eval_point_and_normal(surface, u_b, v_m);
+        let (pm0, nm0) = eval_point_and_normal(surface, u_m, v_a);
+        let (pm1, nm1) = eval_point_and_normal(surface, u_m, v_b);
+        samples.push(([u_a, v_m], p0m));
+        samples.push(([u_b, v_m], p1m));
+        samples.push(([u_m, v_a], pm0));
+        samples.push(([u_m, v_b], pm1));
+        for ((ua, ub, va, vb), (c00, c01, c10, c11), (k00, k01, k10, k11)) in [
+            (
+                (u_a, u_m, v_a, v_m),
+                (p00, p0m, pm0, mid_pt),
+                (n00, n0m, nm0, n_m),
+            ),
+            (
+                (u_a, u_m, v_m, v_b),
+                (p0m, p01, mid_pt, pm1),
+                (n0m, n01, n_m, nm1),
+            ),
+            (
+                (u_m, u_b, v_a, v_m),
+                (pm0, mid_pt, p10, p1m),
+                (nm0, n_m, n10, n1m),
+            ),
+            (
+                (u_m, u_b, v_m, v_b),
+                (mid_pt, pm1, p1m, p11),
+                (n_m, nm1, n1m, n11),
+            ),
+        ] {
+            push_adaptive_chart_cell(
+                surface,
+                ua,
+                ub,
+                va,
+                vb,
+                c00,
+                c01,
+                c10,
+                c11,
+                k00,
+                k01,
+                k10,
+                k11,
+                scale,
+                depth + 1,
+                planar,
+                samples,
+                cells,
+            );
+        }
+        return;
+    }
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in [p00, p01, p10, p11, mid_pt] {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    cells.push(ChartCell {
+        uv_mid: [u_m, v_m],
+        mid_pt,
+        lo,
+        hi,
+        sag: 2.0 * sub_sag + 1.0e-9 * scale,
+    });
+}
+
+fn build_chart(surface: &super::fast_surface::SharedSurface, scale: f64) -> ChartData {
     const N: usize = 16;
     let dom = surface.domain();
     let u0 = dom.u[0];
     let du = dom.u[1] - dom.u[0];
     let v0 = dom.v[0];
     let dv = dom.v[1] - dom.v[0];
-    let mut chart = Vec::with_capacity((N + 1) * (N + 1));
+    let planar = surface.is_planar_fast();
+    let mut samples = Vec::with_capacity((N + 1) * (N + 1));
+    let mut normals = if planar {
+        Vec::new()
+    } else {
+        Vec::with_capacity((N + 1) * (N + 1))
+    };
     for i in 0..=N {
         for j in 0..=N {
             let uv = [
                 u0 + du * (i as f64 / N as f64),
                 v0 + dv * (j as f64 / N as f64),
             ];
-            let q = surface.subs(uv[0], uv[1]);
-            chart.push((uv, [q.x, q.y, q.z]));
+            if planar {
+                let q = surface.subs(uv[0], uv[1]);
+                samples.push((uv, [q.x, q.y, q.z]));
+            } else {
+                let (pt, n) = eval_point_and_normal(surface, uv[0], uv[1]);
+                samples.push((uv, pt));
+                normals.push(n);
+            }
         }
     }
-    let mut sag = 0.0f64;
+    let mut cells = Vec::with_capacity(N * N);
     for i in 0..N {
+        let u_a = u0 + du * (i as f64 / N as f64);
+        let u_b = u0 + du * ((i + 1) as f64 / N as f64);
         for j in 0..N {
-            let corner = |a: usize, b: usize| chart[a * (N + 1) + b].1;
+            let v_a = v0 + dv * (j as f64 / N as f64);
+            let v_b = v0 + dv * ((j + 1) as f64 / N as f64);
+            let idx = |a: usize, b: usize| a * (N + 1) + b;
             let (p00, p01, p10, p11) = (
-                corner(i, j),
-                corner(i, j + 1),
-                corner(i + 1, j),
-                corner(i + 1, j + 1),
+                samples[idx(i, j)].1,
+                samples[idx(i, j + 1)].1,
+                samples[idx(i + 1, j)].1,
+                samples[idx(i + 1, j + 1)].1,
             );
-            let mean = [
-                (p00[0] + p01[0] + p10[0] + p11[0]) / 4.0,
-                (p00[1] + p01[1] + p10[1] + p11[1]) / 4.0,
-                (p00[2] + p01[2] + p10[2] + p11[2]) / 4.0,
-            ];
-            let c = surface.subs(
-                u0 + du * ((i as f64 + 0.5) / N as f64),
-                v0 + dv * ((j as f64 + 0.5) / N as f64),
+            let (n00, n01, n10, n11) = if planar {
+                (None, None, None, None)
+            } else {
+                (
+                    normals[idx(i, j)],
+                    normals[idx(i, j + 1)],
+                    normals[idx(i + 1, j)],
+                    normals[idx(i + 1, j + 1)],
+                )
+            };
+            push_adaptive_chart_cell(
+                surface,
+                u_a,
+                u_b,
+                v_a,
+                v_b,
+                p00,
+                p01,
+                p10,
+                p11,
+                n00,
+                n01,
+                n10,
+                n11,
+                scale,
+                0,
+                planar,
+                &mut samples,
+                &mut cells,
             );
-            sag = sag.max(norm(sub([c.x, c.y, c.z], mean)));
         }
     }
-    let sag = 2.0 * sag + 1.0e-9 * scale;
-    (chart, sag)
+    ChartData { samples, cells }
 }
 
 #[inline]
 fn get_chart<'a>(
     surface: &super::fast_surface::SharedSurface,
-    cell: &'a std::sync::OnceLock<(Vec<([f64; 2], Point)>, f64)>,
+    cell: &'a std::sync::OnceLock<ChartData>,
     scale: f64,
-) -> (&'a [([f64; 2], Point)], f64) {
-    let (samples, sag) = cell.get_or_init(|| build_chart(surface, scale));
-    (samples.as_slice(), *sag)
+) -> &'a ChartData {
+    cell.get_or_init(|| build_chart(surface, scale))
 }
 
-/// The chart point nearest `p`: closed-form O(1) on affine planar faces, else
-/// one Newton search from the lazily-built nearest chart sample.
-fn nearest_uv_lazy(
+/// Nearest UV search from an already-built slice of chart `(uv, point)` samples.
+fn nearest_uv_from_samples(
     surface: &super::fast_surface::SharedSurface,
-    chart_cell: &std::sync::OnceLock<(Vec<([f64; 2], Point)>, f64)>,
-    scale: f64,
+    samples: &[([f64; 2], Point)],
     p: Point,
 ) -> [f64; 2] {
     use truck_geometry::prelude::SearchNearestParameter;
@@ -599,8 +810,7 @@ fn nearest_uv_lazy(
             return [u.clamp(u_lo, u_hi), v.clamp(v_lo, v_hi)];
         }
     }
-    let (chart, _) = get_chart(surface, chart_cell, scale);
-    let start = chart
+    let start = samples
         .iter()
         .min_by(|a, b| norm(sub(a.1, p)).total_cmp(&norm(sub(b.1, p))))
         .map_or([0.5 * (u_lo + u_hi), 0.5 * (v_lo + v_hi)], |sample| {
@@ -612,6 +822,21 @@ fn nearest_uv_lazy(
             (u_lo - u_pad..=u_hi + u_pad).contains(&u) && (v_lo - v_pad..=v_hi + v_pad).contains(&v)
         })
         .map_or(start, |(u, v)| [u, v])
+}
+
+/// The chart point nearest `p`: closed-form O(1) on affine planar faces, else
+/// one Newton search from the lazily-built nearest chart sample.
+fn nearest_uv_lazy(
+    surface: &super::fast_surface::SharedSurface,
+    chart_cell: &std::sync::OnceLock<ChartData>,
+    scale: f64,
+    p: Point,
+) -> [f64; 2] {
+    if surface.is_planar_fast() {
+        return nearest_uv_from_samples(surface, &[], p);
+    }
+    let chart = get_chart(surface, chart_cell, scale);
+    nearest_uv_from_samples(surface, &chart.samples, p)
 }
 
 fn ray_box(origin: Point, d: Point, lo: Point, hi: Point, pad: f64) -> Option<(f64, f64)> {
@@ -685,15 +910,310 @@ fn polygon_contains(rings: &[Vec<Point>], normal: Point, q: Point, slack: f64) -
     inside
 }
 
-/// The exact-surface ray crossings inside the trim (the search of
-/// `incidence::exact_face_ray_hits`, on a cached surface): the ray is
-/// sampled over its span inside the face's box, each sample inverted onto
-/// the surface and refined by Newton on S(u, v) = o + t d.
+fn circumcircle_3d_mem(a: Point, b: Point, c: Point) -> Option<(Point, Point, f64)> {
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let n = cross(ab, ac);
+    let n2 = dot(n, n);
+    let ab2 = dot(ab, ab);
+    let ac2 = dot(ac, ac);
+    if !(n2 > 1.0e-24 * ab2 * ac2 && n2.is_finite()) {
+        return None;
+    }
+    let axis = unit(n)?;
+    let num = cross(n, sub(scale3(ab, ac2), scale3(ac, ab2)));
+    let center = [
+        a[0] + num[0] / (2.0 * n2),
+        a[1] + num[1] / (2.0 * n2),
+        a[2] + num[2] / (2.0 * n2),
+    ];
+    let radius = norm(sub(a, center));
+    (radius.is_finite() && radius > 0.0).then_some((center, axis, radius))
+}
+
+fn closest_points_on_lines_mem(
+    p0: Point,
+    n0: Point,
+    p1: Point,
+    n1: Point,
+) -> Option<(Point, Point)> {
+    let w = sub(p0, p1);
+    let a = dot(n0, n0);
+    let b = dot(n0, n1);
+    let c = dot(n1, n1);
+    let d = dot(n0, w);
+    let e = dot(n1, w);
+    let denom = a * c - b * b;
+    if !(denom.abs() > 1.0e-8 && denom.is_finite()) {
+        return None;
+    }
+    let s = (b * e - c * d) / denom;
+    let t = (a * e - b * d) / denom;
+    Some((
+        [p0[0] + s * n0[0], p0[1] + s * n0[1], p0[2] + s * n0[2]],
+        [p1[0] + t * n1[0], p1[1] + t * n1[1], p1[2] + t * n1[2]],
+    ))
+}
+
+fn is_single_span_knots(knots: &[f64], deg: usize) -> bool {
+    if knots.len() != 2 * (deg + 1) {
+        return false;
+    }
+    let lo = knots[0];
+    let hi = knots[knots.len() - 1];
+    lo.is_finite()
+        && hi.is_finite()
+        && hi > lo
+        && knots[..=deg].iter().all(|&k| k == lo)
+        && knots[deg + 1..].iter().all(|&k| k == hi)
+}
+
+fn detect_cylinder_or_cone(
+    surface: &super::fast_surface::SharedSurface,
+) -> Option<super::ray_cert::AnalyticRayCarrier> {
+    use std::f64::consts::FRAC_PI_2;
+    use truck_base::cgmath64::{Point3, Vector3};
+    use truck_geometry::prelude::ParametricSurface;
+
+    let nurbs = surface.nurbs();
+    let (du, dv) = nurbs.degrees();
+    let (ku, kv) = nurbs.knot_vecs();
+    if !is_single_span_knots(ku.as_slice(), du) || !is_single_span_knots(kv.as_slice(), dv) {
+        return None;
+    }
+    let swap = match (du, dv) {
+        (2, 1) => false,
+        (1, 2) => true,
+        _ => return None,
+    };
+    let dom = surface.domain();
+    let (t_range, s_range) = if swap { (dom.v, dom.u) } else { (dom.u, dom.v) };
+    let eval_ts = |t_norm: f64, s_norm: f64| -> Point {
+        let t = t_range[0] + t_norm * (t_range[1] - t_range[0]);
+        let s = s_range[0] + s_norm * (s_range[1] - s_range[0]);
+        let p = if swap {
+            surface.subs(s, t)
+        } else {
+            surface.subs(t, s)
+        };
+        [p.x, p.y, p.z]
+    };
+    let [b_lo, b_hi] = surface.bbox();
+    let scale = (0..3)
+        .map(|k| {
+            b_lo[k]
+                .abs()
+                .max(b_hi[k].abs())
+                .max((b_hi[k] - b_lo[k]).abs())
+        })
+        .fold(1.0_f64, f64::max);
+    let tol = 1.0e-9 * scale;
+
+    // Check if either s = 0 or s = 1 collapses to an apex.
+    let p0 = [eval_ts(0.0, 0.0), eval_ts(0.5, 0.0), eval_ts(1.0, 0.0)];
+    let p1 = [eval_ts(0.0, 1.0), eval_ts(0.5, 1.0), eval_ts(1.0, 1.0)];
+    let collapsed = |pts: &[Point; 3]| -> Option<Point> {
+        let d01 = norm(sub(pts[1], pts[0]));
+        let d02 = norm(sub(pts[2], pts[0]));
+        (d01 <= tol && d02 <= tol).then_some(pts[0])
+    };
+
+    if let Some(apex) = collapsed(&p0).or_else(|| collapsed(&p1)) {
+        let ring = if collapsed(&p0).is_some() { &p1 } else { &p0 };
+        let (c, axis, r) = circumcircle_3d_mem(ring[0], ring[1], ring[2])?;
+        if !(r > 1.0e-9 * scale) {
+            return None;
+        }
+        let dc = sub(c, apex);
+        let h = dot(dc, axis);
+        let radial_off = norm(sub(dc, scale3(axis, h)));
+        if radial_off > tol || h.abs() <= 1.0e-9 * scale {
+            return None;
+        }
+        let half_angle = (r / h.abs()).atan();
+        if !(half_angle > 0.0 && half_angle < FRAC_PI_2) {
+            return None;
+        }
+        let slope = half_angle.tan();
+        for s_norm in [0.0, 0.5, 1.0] {
+            for t_norm in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let q = eval_ts(t_norm, s_norm);
+                let rel = sub(q, apex);
+                let qh = dot(rel, axis).abs();
+                let qr = norm(sub(rel, scale3(axis, dot(rel, axis))));
+                if (qr - qh * slope).abs() > tol {
+                    return None;
+                }
+            }
+        }
+        return Some(super::ray_cert::AnalyticRayCarrier::Cone {
+            apex: Point3::new(apex[0], apex[1], apex[2]),
+            axis: Vector3::new(axis[0], axis[1], axis[2]),
+            half_angle,
+        });
+    }
+
+    let (c0, a0, r0) = circumcircle_3d_mem(p0[0], p0[1], p0[2])?;
+    let (c1, a1, r1) = circumcircle_3d_mem(p1[0], p1[1], p1[2])?;
+    if dot(a0, a1).abs() < 1.0 - 1.0e-10 || r0 <= 1.0e-9 * scale || r1 <= 1.0e-9 * scale {
+        return None;
+    }
+    let dc = sub(c1, c0);
+    let dh = dot(dc, a0);
+    if norm(sub(dc, scale3(a0, dh))) > tol || dh.abs() <= 1.0e-9 * scale {
+        return None;
+    }
+    if (r0 - r1).abs() <= tol {
+        let radius = 0.5 * (r0 + r1);
+        for s_norm in [0.0, 0.5, 1.0] {
+            for t_norm in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let q = eval_ts(t_norm, s_norm);
+                let rel = sub(q, c0);
+                let qr = norm(sub(rel, scale3(a0, dot(rel, a0))));
+                if (qr - radius).abs() > tol {
+                    return None;
+                }
+            }
+        }
+        return Some(super::ray_cert::AnalyticRayCarrier::Cylinder {
+            origin: Point3::new(c0[0], c0[1], c0[2]),
+            axis: Vector3::new(a0[0], a0[1], a0[2]),
+            radius,
+        });
+    }
+    let t_apex = -r0 / (r1 - r0);
+    let apex = [
+        c0[0] + dc[0] * t_apex,
+        c0[1] + dc[1] * t_apex,
+        c0[2] + dc[2] * t_apex,
+    ];
+    let slope = (r1 - r0).abs() / dh.abs();
+    let half_angle = slope.atan();
+    if !(half_angle > 0.0 && half_angle < FRAC_PI_2) {
+        return None;
+    }
+    for s_norm in [0.0, 0.5, 1.0] {
+        for t_norm in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let q = eval_ts(t_norm, s_norm);
+            let rel = sub(q, apex);
+            let qh = dot(rel, a0).abs();
+            let qr = norm(sub(rel, scale3(a0, dot(rel, a0))));
+            if (qr - qh * slope).abs() > tol {
+                return None;
+            }
+        }
+    }
+    Some(super::ray_cert::AnalyticRayCarrier::Cone {
+        apex: Point3::new(apex[0], apex[1], apex[2]),
+        axis: Vector3::new(a0[0], a0[1], a0[2]),
+        half_angle,
+    })
+}
+
+fn detect_sphere(
+    surface: &super::fast_surface::SharedSurface,
+) -> Option<super::ray_cert::AnalyticRayCarrier> {
+    use truck_base::cgmath64::Point3;
+    use truck_geometry::prelude::ParametricSurface;
+
+    let nurbs = surface.nurbs();
+    let (du, dv) = nurbs.degrees();
+    if !((du == 2 && dv == 2) || (du == 4 && dv == 4)) {
+        return None;
+    }
+    let (ku, kv) = nurbs.knot_vecs();
+    if !is_single_span_knots(ku.as_slice(), du) || !is_single_span_knots(kv.as_slice(), dv) {
+        return None;
+    }
+    // Unit-weight polynomial patches cannot represent an exact sphere.
+    if nurbs
+        .control_points()
+        .iter()
+        .flatten()
+        .all(|h| (h.w - 1.0).abs() <= 1.0e-12)
+    {
+        return None;
+    }
+    let dom = surface.domain();
+    let uv0 = dom.eval_normalized(0.25, 0.25);
+    let uv1 = dom.eval_normalized(0.75, 0.75);
+    let (p0, n0) = eval_point_and_normal(surface, uv0[0], uv0[1]);
+    let (p1, n1) = eval_point_and_normal(surface, uv1[0], uv1[1]);
+    let (n0, n1) = (n0?, n1?);
+    let (c0, c1) = closest_points_on_lines_mem(p0, n0, p1, n1)?;
+    let [b_lo, b_hi] = surface.bbox();
+    let scale = (0..3)
+        .map(|k| {
+            b_lo[k]
+                .abs()
+                .max(b_hi[k].abs())
+                .max((b_hi[k] - b_lo[k]).abs())
+        })
+        .fold(1.0_f64, f64::max);
+    let tol = 1.0e-9 * scale;
+    if norm(sub(c0, c1)) > tol * 10.0 {
+        return None;
+    }
+    let center = [
+        0.5 * (c0[0] + c1[0]),
+        0.5 * (c0[1] + c1[1]),
+        0.5 * (c0[2] + c1[2]),
+    ];
+    let radius = norm(sub(p0, center));
+    if !(radius > 1.0e-9 * scale && radius.is_finite()) {
+        return None;
+    }
+    // Verify over the (2*du + 1) x (2*dv + 1) uniqueness grid for the degree
+    // (2*du, 2*dv) spherical polynomial |N(u, v) - W(u, v)*C|^2 - R^2 W(u, v)^2 = 0.
+    let nu = 2 * du;
+    let nv = 2 * dv;
+    for iu in 0..=nu {
+        let su = iu as f64 / nu as f64;
+        for iv in 0..=nv {
+            let sv = iv as f64 / nv as f64;
+            let uv = dom.eval_normalized(su, sv);
+            let q = surface.subs(uv[0], uv[1]);
+            if (norm(sub([q.x, q.y, q.z], center)) - radius).abs() > tol {
+                return None;
+            }
+        }
+    }
+    Some(super::ray_cert::AnalyticRayCarrier::Sphere {
+        center: Point3::new(center[0], center[1], center[2]),
+        radius,
+    })
+}
+
+/// Identifies whether `surface` is one of the four canonical analytic carriers
+/// (`Plane`, `Cylinder`, `Cone`, `Sphere`) for `ray_cert`, returning
+/// `AnalyticRayCarrier::Unsupported` for B-splines and all other surfaces.
+fn detect_ray_carrier(
+    surface: &super::fast_surface::SharedSurface,
+) -> super::ray_cert::AnalyticRayCarrier {
+    use truck_base::cgmath64::{Point3, Vector3};
+    if let Some((origin, normal, _)) = surface.plane() {
+        return super::ray_cert::AnalyticRayCarrier::Plane {
+            origin: Point3::new(origin[0], origin[1], origin[2]),
+            normal: Vector3::new(normal[0], normal[1], normal[2]),
+        };
+    }
+    if let Some(cyl_or_cone) = detect_cylinder_or_cone(surface) {
+        return cyl_or_cone;
+    }
+    if let Some(sphere) = detect_sphere(surface) {
+        return sphere;
+    }
+    super::ray_cert::AnalyticRayCarrier::Unsupported
+}
+
+/// The exact-surface ray crossings inside the trim (`ray_cert` for canonical
+/// `Plane`/`Cylinder`/`Cone`/`Sphere`, falling back cleanly on
+/// `CrossingVerdict::UnsupportedCarrier` to the generic curvature-adaptive chart
+/// Newton solver for B-splines).
 #[allow(clippy::too_many_arguments)]
 fn surface_ray_hits(
     surface: &super::fast_surface::SharedSurface,
-    chart: &[([f64; 2], Point)],
-    sag: f64,
+    chart: &ChartData,
     trim: &UvTrim,
     origin: Point,
     d: Point,
@@ -701,9 +1221,129 @@ fn surface_ray_hits(
     t1: f64,
     scale: f64,
 ) -> Option<usize> {
+    let carrier = detect_ray_carrier(surface);
+    surface_ray_hits_with_samples(
+        surface,
+        &carrier,
+        Some(chart),
+        None,
+        0.0,
+        trim,
+        origin,
+        d,
+        t0,
+        t1,
+        scale,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn surface_ray_hits_with_carrier(
+    surface: &super::fast_surface::SharedSurface,
+    carrier: &super::ray_cert::AnalyticRayCarrier,
+    chart_cell: &std::sync::OnceLock<ChartData>,
+    face_scale: f64,
+    trim: &UvTrim,
+    origin: Point,
+    d: Point,
+    t0: f64,
+    t1: f64,
+    scale: f64,
+) -> Option<usize> {
+    surface_ray_hits_with_samples(
+        surface,
+        carrier,
+        None,
+        Some(chart_cell),
+        face_scale,
+        trim,
+        origin,
+        d,
+        t0,
+        t1,
+        scale,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn surface_ray_hits_with_samples(
+    surface: &super::fast_surface::SharedSurface,
+    carrier: &super::ray_cert::AnalyticRayCarrier,
+    pre_chart: Option<&ChartData>,
+    chart_cell: Option<&std::sync::OnceLock<ChartData>>,
+    face_scale: f64,
+    trim: &UvTrim,
+    origin: Point,
+    d: Point,
+    t0: f64,
+    t1: f64,
+    scale: f64,
+) -> Option<usize> {
+    use super::ray_cert::{analytic_ray_crossings_verdict, CrossingVerdict};
+    use truck_base::cgmath64::{Point3, Vector3};
+
     if !(t1 >= t0) {
         return Some(0);
     }
+    let get_or_ref_chart = || -> Option<&ChartData> {
+        if let Some(c) = pre_chart {
+            Some(c)
+        } else {
+            chart_cell.map(|cell| get_chart(surface, cell, face_scale))
+        }
+    };
+
+    match analytic_ray_crossings_verdict(
+        carrier,
+        Point3::new(origin[0], origin[1], origin[2]),
+        Vector3::new(d[0], d[1], d[2]),
+    ) {
+        CrossingVerdict::NoCrossing => return Some(0),
+        CrossingVerdict::DegeneratePair => return None,
+        CrossingVerdict::Crossings(crossings) => {
+            super::witness::event("r4.membership", "ray_cert_analytic_used"); // @witness(r4.membership.ray_cert_analytic_used)
+            let mut hits: Vec<Point> = Vec::new();
+            for crossing in crossings {
+                if crossing.t.sup() <= 0.0 {
+                    continue;
+                }
+                let q = [
+                    crossing.q[0].mid(),
+                    crossing.q[1].mid(),
+                    crossing.q[2].mid(),
+                ];
+                let uv = if let Some(c) = get_or_ref_chart() {
+                    nearest_uv_from_samples(surface, &c.samples, q)
+                } else {
+                    nearest_uv_from_samples(surface, &[], q)
+                };
+                let s = surface.subs(uv[0], uv[1]);
+                if norm(sub([s.x, s.y, s.z], q)) > 1.0e-6 * scale {
+                    // Crossing lies on another face/patch of the infinite carrier.
+                    continue;
+                }
+                if crossing.t.contains(0.0) {
+                    return None;
+                }
+                if trim.on_side(uv, UV_SLACK) {
+                    return None;
+                }
+                if !trim.inside(uv) {
+                    continue;
+                }
+                if !hits.iter().any(|h| norm(sub(*h, q)) <= 1.0e-7 * scale) {
+                    hits.push(q);
+                }
+            }
+            return Some(hits.len());
+        }
+        CrossingVerdict::UnsupportedCarrier => {
+            super::witness::event("r4.membership", "ray_cert_unsupported_fallback");
+            // @witness(r4.membership.ray_cert_unsupported_fallback)
+        }
+    }
+
+    let chart = get_or_ref_chart()?;
     let ray = |t: f64| {
         [
             origin[0] + t * d[0],
@@ -716,52 +1356,24 @@ fn surface_ray_hits(
             - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
             + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
     };
-    // Candidates: the chart cells whose corner box, padded by the chart's
-    // sag, the ray passes (t >= 0). Each starts one Newton solve at the
-    // cell centre and the ray parameter nearest it. (The 97 starts along the
-    // ray, each with its own inversion, cost corner m007's R4 minutes.)
-    const N: usize = 16;
-    if chart.len() != (N + 1) * (N + 1) {
-        return None;
-    }
-    let dom = surface.domain();
-    let u_lo = dom.u[0];
-    let du_span = dom.u[1] - dom.u[0];
-    let v_lo = dom.v[0];
-    let dv_span = dom.v[1] - dom.v[0];
     let dd = dot(d, d);
-    let mut starts: Vec<([f64; 2], f64)> = Vec::new();
-    for i in 0..N {
-        for j in 0..N {
-            let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-            for (a, b) in [(i, j), (i, j + 1), (i + 1, j), (i + 1, j + 1)] {
-                let p = chart[a * (N + 1) + b].1;
-                for k in 0..3 {
-                    lo[k] = lo[k].min(p[k]);
-                    hi[k] = hi[k].max(p[k]);
-                }
-            }
-            let Some((_, exit)) = ray_box(origin, d, lo, hi, sag) else {
-                continue;
-            };
-            if exit < 0.0 {
-                continue;
-            }
-            let uv = [
-                u_lo + du_span * ((i as f64 + 0.5) / N as f64),
-                v_lo + dv_span * ((j as f64 + 0.5) / N as f64),
-            ];
-            let c = surface.subs(uv[0], uv[1]);
-            let t = (dot(sub([c.x, c.y, c.z], origin), d) / dd).max(0.0);
-            starts.push((uv, t));
+    let mut starts: Vec<([f64; 2], f64, f64)> = Vec::new();
+    for cell in &chart.cells {
+        let Some((_, exit)) = ray_box(origin, d, cell.lo, cell.hi, cell.sag) else {
+            continue;
+        };
+        if exit < 0.0 {
+            continue;
         }
+        let t = (dot(sub(cell.mid_pt, origin), d) / dd).max(0.0);
+        starts.push((cell.uv_mid, t, cell.sag));
     }
     super::witness::event_by("r4.membership", "ray_newton_starts", starts.len() as u64); // @witness(r4.membership.ray_newton_starts)
     stats::bump(&stats::RAY_FACES, 1);
     stats::bump(&stats::RAY_STARTS, starts.len() as u64);
     let _ = (t0, t1);
     let mut hits: Vec<Point> = Vec::new();
-    for ([u0, v0], t_start) in starts {
+    for ([u0, v0], t_start, cell_sag) in starts {
         let (mut u, mut v, mut t) = (u0, v0, t_start);
         let mut converged = false;
         let mut singular_near = false;
@@ -788,7 +1400,7 @@ fn surface_ray_hits(
             let dm = det(m);
             if !(dm.abs() > 1.0e-14 * (1.0 + su.magnitude() * sv.magnitude())) {
                 if t > 0.0
-                    && res_norm <= sag.max(1.0e-6 * scale)
+                    && res_norm <= cell_sag.max(1.0e-6 * scale)
                     && (trim.inside([u, v]) || trim.on_side([u, v], UV_SLACK))
                 {
                     singular_near = true;
@@ -1900,5 +2512,207 @@ mod tests {
         assert_eq!(point_in_leaf([5.0, 5.0, 0.5], &leaf), Some(false));
         // Point in the solid rim must be Inside.
         assert_eq!(point_in_leaf([1.0, 5.0, 0.5], &leaf), Some(true));
+    }
+
+    #[test]
+    fn ray_cert_handles_canonical_analytic_carriers_and_falls_back_on_bspline() {
+        use super::super::fast_surface::SharedSurface;
+        use super::super::ray_cert::{
+            analytic_ray_crossings_verdict, AnalyticRayCarrier, CrossingVerdict,
+        };
+        use std::f64::consts::FRAC_1_SQRT_2;
+        use truck_base::cgmath64::{Point3, Vector3, Vector4};
+        use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface};
+
+        let unit_trim = UvTrim {
+            outer: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            holes: Vec::new(),
+        };
+
+        // 1. Canonical Cylinder quarter patch (radius 2 along +Z, first quadrant).
+        let cyl_surf = SharedSurface::from_nurbs(NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(2), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(2.0, 0.0, 0.0, 1.0),
+                    Vector4::new(2.0, 0.0, 4.0, 1.0),
+                ],
+                vec![
+                    Vector4::new(2.0 * FRAC_1_SQRT_2, 2.0 * FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2),
+                    Vector4::new(2.0 * FRAC_1_SQRT_2, 2.0 * FRAC_1_SQRT_2, 4.0, FRAC_1_SQRT_2),
+                ],
+                vec![
+                    Vector4::new(0.0, 2.0, 0.0, 1.0),
+                    Vector4::new(0.0, 2.0, 4.0, 1.0),
+                ],
+            ],
+        )));
+        let cyl_carrier = detect_ray_carrier(&cyl_surf);
+        assert!(
+            matches!(cyl_carrier, AnalyticRayCarrier::Cylinder { radius, .. } if (radius - 2.0).abs() < 1.0e-9),
+            "expected Cylinder carrier, got {cyl_carrier:?}"
+        );
+        let cyl_chart = build_chart(&cyl_surf, 5.0);
+        // Ray through the first quadrant hits once; ray missing cylinder hits 0.
+        assert_eq!(
+            surface_ray_hits(
+                &cyl_surf,
+                &cyl_chart,
+                &unit_trim,
+                [5.0, 0.5, 2.0],
+                [-1.0, 0.0, 0.0],
+                0.0,
+                20.0,
+                5.0,
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            surface_ray_hits(
+                &cyl_surf,
+                &cyl_chart,
+                &unit_trim,
+                [5.0, 3.0, 2.0],
+                [-1.0, 0.0, 0.0],
+                0.0,
+                20.0,
+                5.0,
+            ),
+            Some(0)
+        );
+
+        // 2. Canonical Cone frustum quarter patch (r0=2 at z=0, r1=1 at z=2, axis +Z).
+        let cone_surf = SharedSurface::from_nurbs(NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(2), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(2.0, 0.0, 0.0, 1.0),
+                    Vector4::new(1.0, 0.0, 2.0, 1.0),
+                ],
+                vec![
+                    Vector4::new(2.0 * FRAC_1_SQRT_2, 2.0 * FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2),
+                    Vector4::new(1.0 * FRAC_1_SQRT_2, 1.0 * FRAC_1_SQRT_2, 2.0, FRAC_1_SQRT_2),
+                ],
+                vec![
+                    Vector4::new(0.0, 2.0, 0.0, 1.0),
+                    Vector4::new(0.0, 1.0, 2.0, 1.0),
+                ],
+            ],
+        )));
+        let cone_carrier = detect_ray_carrier(&cone_surf);
+        assert!(
+            matches!(cone_carrier, AnalyticRayCarrier::Cone { .. }),
+            "expected Cone carrier, got {cone_carrier:?}"
+        );
+        let cone_chart = build_chart(&cone_surf, 5.0);
+        assert_eq!(
+            surface_ray_hits(
+                &cone_surf,
+                &cone_chart,
+                &unit_trim,
+                [4.0, 0.5, 1.0],
+                [-1.0, 0.0, 0.0],
+                0.0,
+                20.0,
+                5.0,
+            ),
+            Some(1)
+        );
+
+        // 3. Canonical Sphere octant patch (radius 2 centered at origin, unit-octant).
+        let w = FRAC_1_SQRT_2;
+        let sph_surf = SharedSurface::from_nurbs(NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(2), KnotVec::bezier_knot(2)),
+            vec![
+                vec![
+                    Vector4::new(2.0, 0.0, 0.0, 1.0),
+                    Vector4::new(2.0 * w, 0.0, 2.0 * w, w),
+                    Vector4::new(0.0, 0.0, 2.0, 1.0),
+                ],
+                vec![
+                    Vector4::new(2.0 * w, 2.0 * w, 0.0, w),
+                    Vector4::new(2.0 * 0.5, 2.0 * 0.5, 2.0 * 0.5, 0.5),
+                    Vector4::new(0.0, 0.0, 2.0 * w, w),
+                ],
+                vec![
+                    Vector4::new(0.0, 2.0, 0.0, 1.0),
+                    Vector4::new(0.0, 2.0 * w, 2.0 * w, w),
+                    Vector4::new(0.0, 0.0, 2.0, 1.0),
+                ],
+            ],
+        )));
+        let sph_carrier = detect_ray_carrier(&sph_surf);
+        assert!(
+            matches!(sph_carrier, AnalyticRayCarrier::Sphere { radius, .. } if (radius - 2.0).abs() < 1.0e-9),
+            "expected Sphere carrier, got {sph_carrier:?}"
+        );
+        let sph_chart = build_chart(&sph_surf, 5.0);
+        assert_eq!(
+            surface_ray_hits(
+                &sph_surf,
+                &sph_chart,
+                &unit_trim,
+                [5.0, 0.5, 0.5],
+                [-1.0, 0.0, 0.0],
+                0.0,
+                20.0,
+                5.0,
+            ),
+            Some(1)
+        );
+
+        // 4. Tightly folded B-spline patch: ray_cert returns UnsupportedCarrier,
+        // build_chart adaptively subdivides beyond 17x17, and generic path finds hits.
+        let mut ctrl = Vec::with_capacity(6);
+        for iu in 0..=5 {
+            let u = iu as f64 / 5.0;
+            let z = if iu == 2 {
+                2.5
+            } else if iu == 3 {
+                -2.5
+            } else {
+                0.0
+            };
+            let mut row = Vec::with_capacity(2);
+            for iv in 0..=1 {
+                let v = iv as f64;
+                row.push(Vector4::new(u, v, z, 1.0));
+            }
+            ctrl.push(row);
+        }
+        let folded_bspline = SharedSurface::from_nurbs(NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::uniform_knot(3, 3), KnotVec::bezier_knot(1)),
+            ctrl,
+        )));
+        let bspline_carrier = detect_ray_carrier(&folded_bspline);
+        assert_eq!(bspline_carrier, AnalyticRayCarrier::Unsupported);
+        assert_eq!(
+            analytic_ray_crossings_verdict(
+                &bspline_carrier,
+                Point3::new(0.5, 0.5, -1.0),
+                Vector3::unit_z(),
+            ),
+            CrossingVerdict::UnsupportedCarrier
+        );
+        let bspline_chart = build_chart(&folded_bspline, 3.0);
+        assert!(
+            bspline_chart.cells.len() > 256,
+            "curvature-adaptive chart must subdivide tight B-spline fold (got {} cells)",
+            bspline_chart.cells.len()
+        );
+        // Ray along +Z at (0.5, 0.5) from z = -1.0 crosses the S-fold once at z = 0.0.
+        assert_eq!(
+            surface_ray_hits(
+                &folded_bspline,
+                &bspline_chart,
+                &unit_trim,
+                [0.5, 0.5, -1.0],
+                [0.0, 0.0, 1.0],
+                0.0,
+                10.0,
+                3.0,
+            ),
+            Some(1)
+        );
     }
 }
