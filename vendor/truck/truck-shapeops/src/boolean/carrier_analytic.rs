@@ -15,8 +15,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use truck_certified::formal::exact::CertifiedInterval;
 use truck_certified::quadric_classifier::{
-    classify_plane_quadric, classify_quadric_intersection, is_quadric_pair_disjoint,
+    classify_plane_quadric, classify_quadric_intersection, is_quadric_pair_disjoint_with_hint,
     PlaneQuadricRelation, QuadricClassification, QuadricSurface,
 };
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
@@ -136,18 +137,21 @@ impl Carrier for AnalyticCarrier {
         if let (FaceChart::Revolved(left_rev), FaceChart::Revolved(right_rev)) =
             (left_chart, right_chart)
         {
-            if !fast_quadric_pair_clearly_intersects(&left_rev, &right_rev, left_box, right_box)
-                && quadric_pair_provably_disjoint(
+            if let Some(q_hint) =
+                could_be_provably_disjoint_f64(&left_rev, &right_rev, left_box, right_box)
+            {
+                if quadric_pair_provably_disjoint(
                     &left_rev.surface,
                     &right_rev.surface,
+                    q_hint,
                     left_box,
                     right_box,
-                )
-            {
-                return ClaimVerdict::Refuted(TraceFailure::new(
-                    CARRIER_LINK,
-                    "quadric pencil is definite (empty intersection)",
-                ));
+                ) {
+                    return ClaimVerdict::Refuted(TraceFailure::new(
+                        CARRIER_LINK,
+                        "quadric pencil is definite (empty intersection)",
+                    ));
+                }
             }
         } else if let Some((patch, rev_face)) = match (left_chart, right_chart) {
             (FaceChart::Planar(p), FaceChart::Revolved(r)) => Some((p, r)),
@@ -155,7 +159,7 @@ impl Carrier for AnalyticCarrier {
             _ => None,
         } {
             if let Some((normal, offset)) = patch.plane() {
-                if !fast_plane_quadric_clearly_intersects(
+                if could_plane_quadric_be_disjoint_f64(
                     &patch, normal, offset, &rev_face, left_box, right_box,
                 ) && plane_quadric_provably_disjoint(
                     normal,
@@ -1175,31 +1179,114 @@ fn straddles_zero_rev(rev_fn: &RevSurface, sample_face: &RevFace, tol: f64) -> b
     false
 }
 
-/// Fast Stage-1 `f64` filter: returns `true` only when the two infinite quadrics
-/// are provably transversely intersecting (cannot be `Empty` or `SinglePoint`),
-/// avoiding any `ExactRat` allocation or TWM classification on hot intersecting pairs.
-fn fast_quadric_pair_clearly_intersects(
+#[inline]
+fn iv_vec3_sub(a: [f64; 3], b: [f64; 3]) -> [CertifiedInterval; 3] {
+    [
+        CertifiedInterval::point(a[0]).sub(&CertifiedInterval::point(b[0])),
+        CertifiedInterval::point(a[1]).sub(&CertifiedInterval::point(b[1])),
+        CertifiedInterval::point(a[2]).sub(&CertifiedInterval::point(b[2])),
+    ]
+}
+
+#[inline]
+fn iv_vec3_dot(u: [CertifiedInterval; 3], v: [CertifiedInterval; 3]) -> CertifiedInterval {
+    u[0].mul(&v[0]).add(&u[1].mul(&v[1])).add(&u[2].mul(&v[2]))
+}
+
+#[inline]
+fn iv_vec3_cross(u: [CertifiedInterval; 3], v: [CertifiedInterval; 3]) -> [CertifiedInterval; 3] {
+    [
+        u[1].mul(&v[2]).sub(&u[2].mul(&v[1])),
+        u[2].mul(&v[0]).sub(&u[0].mul(&v[2])),
+        u[0].mul(&v[1]).sub(&u[1].mul(&v[0])),
+    ]
+}
+
+#[inline]
+fn iv_vec3_norm(v: [CertifiedInterval; 3]) -> Option<CertifiedInterval> {
+    let sq = iv_vec3_dot(v, v);
+    let clamped = CertifiedInterval {
+        lo: sq.lo.max(0.0),
+        hi: sq.hi.max(0.0),
+    };
+    clamped.sqrt()
+}
+
+/// Fast O(1) `CertifiedInterval` + `f64` Stage-1 gate:
+/// Returns `Some(q_hint)` ONLY when the two surfaces could plausibly be provably
+/// disjoint across `±fit_uncertainty_band` (where `q_hint` is an optional `D4`
+/// pencil proposal for `Empty`), and returns `None` immediately in O(1) when
+/// they cross, coincide, or lie within `0.5 * tol` of tangency.
+fn could_be_provably_disjoint_f64(
     left: &RevFace,
     right: &RevFace,
     left_box: Option<[[f64; 3]; 2]>,
     right_box: Option<[[f64; 3]; 2]>,
-) -> bool {
+) -> Option<Option<f64>> {
     let span = box_scale(left_box, right_box);
+    let tol = fit_uncertainty_band(left_box, right_box);
+    let half_tol = 0.5 * tol;
     match (left.surface.kind, right.surface.kind) {
         (RevKind::Cylinder { radius: r1 }, RevKind::Cylinder { radius: r2 }) => {
-            let margin = 1.0e-4 * (r1 + r2).max(span).max(1.0);
-            let c = cross(left.surface.axis, right.surface.axis);
-            let c_len = norm(c);
-            let diff = sub(right.surface.origin, left.surface.origin);
-            if c_len > 1.0e-5 {
-                let d_axes = dot(diff, scale(c, 1.0 / c_len)).abs();
-                d_axes < r1 + r2 - margin
+            let a1_iv = [
+                CertifiedInterval::point(left.surface.axis[0]),
+                CertifiedInterval::point(left.surface.axis[1]),
+                CertifiedInterval::point(left.surface.axis[2]),
+            ];
+            let a2_iv = [
+                CertifiedInterval::point(right.surface.axis[0]),
+                CertifiedInterval::point(right.surface.axis[1]),
+                CertifiedInterval::point(right.surface.axis[2]),
+            ];
+            let c_iv = iv_vec3_cross(a1_iv, a2_iv);
+            let c_len_iv = iv_vec3_norm(c_iv)?;
+            let parallel_thresh = 2.0 * tol / span.max(1.0);
+            let diff_iv = iv_vec3_sub(right.surface.origin, left.surface.origin);
+            let r_sum_hi = (r1 + r2 + half_tol).next_up();
+            let r_diff_lo = ((r1 - r2).abs() - half_tol).next_down();
+
+            if c_len_iv.lo > parallel_thresh {
+                let c_unit = [
+                    c_iv[0].div(&c_len_iv)?,
+                    c_iv[1].div(&c_len_iv)?,
+                    c_iv[2].div(&c_len_iv)?,
+                ];
+                let d_axes_raw = iv_vec3_dot(diff_iv, c_unit);
+                let d_axes_lo = if d_axes_raw.lo >= 0.0 {
+                    d_axes_raw.lo
+                } else if d_axes_raw.hi <= 0.0 {
+                    -d_axes_raw.hi
+                } else {
+                    0.0
+                };
+                let d_axes_hi = d_axes_raw.lo.abs().max(d_axes_raw.hi.abs());
+                let _ = d_axes_lo;
+                if d_axes_hi > r_sum_hi {
+                    Some(Some(-r2 / r1))
+                } else {
+                    None
+                }
             } else {
-                let axial = dot(diff, left.surface.axis);
-                let d_perp = norm(sub(diff, scale(left.surface.axis, axial)));
-                let lo = (r1 - r2).abs() + margin;
-                let hi = r1 + r2 - margin;
-                lo < d_perp && d_perp < hi
+                let axial = iv_vec3_dot(diff_iv, a1_iv);
+                let perp = [
+                    diff_iv[0].sub(&a1_iv[0].mul(&axial)),
+                    diff_iv[1].sub(&a1_iv[1].mul(&axial)),
+                    diff_iv[2].sub(&a1_iv[2].mul(&axial)),
+                ];
+                let d_perp_iv = iv_vec3_norm(perp)?;
+                if d_perp_iv.hi > r_sum_hi {
+                    Some(Some(-r2 / r1))
+                } else if d_perp_iv.lo < r_diff_lo {
+                    let c = cross(left.surface.axis, right.surface.axis);
+                    if c[0] == 0.0 && c[1] == 0.0 && c[2] == 0.0 {
+                        Some(None)
+                    } else {
+                        // Near-parallel tilted infinite cylinders cross at z ~ |r1-r2|/c_len.
+                        None
+                    }
+                } else {
+                    None
+                }
             }
         }
         (
@@ -1212,11 +1299,14 @@ fn fast_quadric_pair_clearly_intersects(
                 radius: r2,
             },
         ) => {
-            let margin = 1.0e-4 * (r1 + r2).max(span).max(1.0);
             let d = norm(sub(c2, c1));
-            let lo = (r1 - r2).abs() + margin;
-            let hi = r1 + r2 - margin;
-            lo < d && d < hi
+            if d > r1 + r2 + half_tol {
+                Some(Some(-r2 / r1))
+            } else if d < (r1 - r2).abs() - half_tol {
+                Some(Some(r2 / r1))
+            } else {
+                None
+            }
         }
         (
             RevKind::Sphere {
@@ -1225,13 +1315,16 @@ fn fast_quadric_pair_clearly_intersects(
             },
             RevKind::Cylinder { radius: rc },
         ) => {
-            let margin = 1.0e-4 * (rs + rc).max(span).max(1.0);
             let diff = sub(cs, right.surface.origin);
             let axial = dot(diff, right.surface.axis);
             let d_axis = norm(sub(diff, scale(right.surface.axis, axial)));
-            let lo = (rc - rs).abs() + margin;
-            let hi = rc + rs - margin;
-            lo < d_axis && d_axis < hi
+            if d_axis > rc + rs + half_tol {
+                Some(Some(-rs / rc))
+            } else if d_axis < rc - rs - half_tol {
+                Some(Some(rs / rc))
+            } else {
+                None
+            }
         }
         (
             RevKind::Cylinder { radius: rc },
@@ -1240,26 +1333,34 @@ fn fast_quadric_pair_clearly_intersects(
                 radius: rs,
             },
         ) => {
-            let margin = 1.0e-4 * (rs + rc).max(span).max(1.0);
             let diff = sub(cs, left.surface.origin);
             let axial = dot(diff, left.surface.axis);
             let d_axis = norm(sub(diff, scale(left.surface.axis, axial)));
-            let lo = (rc - rs).abs() + margin;
-            let hi = rc + rs - margin;
-            lo < d_axis && d_axis < hi
+            if d_axis > rc + rs + half_tol {
+                Some(Some(-rc / rs))
+            } else if d_axis < rc - rs - half_tol {
+                Some(Some(rc / rs))
+            } else {
+                None
+            }
         }
-        (RevKind::Torus { .. }, _) | (_, RevKind::Torus { .. }) => true,
+        (RevKind::Torus { .. }, _) | (_, RevKind::Torus { .. }) => None,
         _ => {
-            let tol = 1.0e-4 * span * span;
-            straddles_zero_rev(&left.surface, right, tol)
-                || straddles_zero_rev(&right.surface, left, tol)
+            let straddle_tol = 1.0e-4 * span * span;
+            if straddles_zero_rev(&left.surface, right, straddle_tol)
+                || straddles_zero_rev(&right.surface, left, straddle_tol)
+            {
+                None
+            } else {
+                Some(None)
+            }
         }
     }
 }
 
-/// Fast Stage-1 `f64` filter for plane-vs-quadric pairs: returns `true` when
-/// the infinite plane and infinite quadric provably intersect transversely.
-fn fast_plane_quadric_clearly_intersects(
+/// Fast Stage-1 `f64` filter for plane-vs-quadric pairs: returns `true` only when
+/// the pair could plausibly be provably disjoint beyond `±0.5 * fit_uncertainty_band`.
+fn could_plane_quadric_be_disjoint_f64(
     patch: &PlanarPatch,
     normal: [f64; 3],
     offset: f64,
@@ -1268,19 +1369,17 @@ fn fast_plane_quadric_clearly_intersects(
     right_box: Option<[[f64; 3]; 2]>,
 ) -> bool {
     let span = box_scale(left_box, right_box);
+    let tol = fit_uncertainty_band(left_box, right_box);
+    let half_tol = 0.5 * tol;
     match rev.surface.kind {
         RevKind::Sphere { center, radius } => {
-            let margin = 1.0e-4 * radius.max(span).max(1.0);
-            (dot(normal, center) - offset).abs() < radius - margin
+            (dot(normal, center) - offset).abs() > radius + half_tol
         }
         RevKind::Cylinder { radius } => {
-            if dot(normal, rev.surface.axis).abs() > 1.0e-4 {
-                return true;
-            }
-            let margin = 1.0e-4 * radius.max(span).max(1.0);
-            (dot(normal, rev.surface.origin) - offset).abs() < radius - margin
+            dot(normal, rev.surface.axis).abs() * span.max(1.0) <= 2.0 * tol
+                && (dot(normal, rev.surface.origin) - offset).abs() > radius + half_tol
         }
-        RevKind::Torus { .. } => true,
+        RevKind::Torus { .. } => false,
         RevKind::Cone { .. } => {
             let margin = 1.0e-4 * span;
             let mut has_pos = false;
@@ -1294,7 +1393,7 @@ fn fast_plane_quadric_clearly_intersects(
                         has_neg = true;
                     }
                     if has_pos && has_neg {
-                        return true;
+                        return false;
                     }
                 }
             }
@@ -1308,7 +1407,7 @@ fn fast_plane_quadric_clearly_intersects(
             let mut q_neg = false;
             for &pt in corners {
                 let Some(val) = rev_implicit_f64(&rev.surface, pt) else {
-                    return false;
+                    return true;
                 };
                 if val > qtol {
                     q_pos = true;
@@ -1316,10 +1415,10 @@ fn fast_plane_quadric_clearly_intersects(
                     q_neg = true;
                 }
                 if q_pos && q_neg {
-                    return true;
+                    return false;
                 }
             }
-            false
+            true
         }
     }
 }
@@ -1361,13 +1460,14 @@ fn perturb_rev_surface(rev: &RevSurface, delta: f64) -> Option<RevSurface> {
 fn quadric_pair_provably_disjoint(
     left: &RevSurface,
     right: &RevSurface,
+    q_hint: Option<f64>,
     left_box: Option<[[f64; 3]; 2]>,
     right_box: Option<[[f64; 3]; 2]>,
 ) -> bool {
     let (Some(qa), Some(qb)) = (rev_surface_to_quadric(left), rev_surface_to_quadric(right)) else {
         return false;
     };
-    if !is_quadric_pair_disjoint(&qa, &qb) {
+    if !is_quadric_pair_disjoint_with_hint(&qa, &qb, q_hint) {
         return false;
     }
     let tol = fit_uncertainty_band(left_box, right_box);
@@ -1382,7 +1482,7 @@ fn quadric_pair_provably_disjoint(
         else {
             return false;
         };
-        if !is_quadric_pair_disjoint(&qa_p, &qb_p) {
+        if !is_quadric_pair_disjoint_with_hint(&qa_p, &qb_p, q_hint) {
             return false;
         }
     }

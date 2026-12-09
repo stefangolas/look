@@ -2635,6 +2635,25 @@ pub fn classify_quadric_intersection(
 /// regular pencil or disjoint/contained parallel cylinders), skipping Segre-symbol
 /// minor GCDs and root-inertia evaluation when only disjointness is needed.
 pub fn is_quadric_pair_disjoint(a: &QuadricSurface, b: &QuadricSurface) -> bool {
+    is_quadric_pair_disjoint_with_hint(a, b, None)
+}
+
+/// Same as [`is_quadric_pair_disjoint`], accepting an optional `f64` pencil parameter
+/// proposal `q_hint` (`D4`: float proposes, exact `ExactRat` Sylvester inertia disposes)
+/// to certify definiteness (`(4,0,0)` or `(0,4,0)`) in a single 4x4 diagonalization
+/// without polynomial determinant or Sturm root isolation.
+pub fn is_quadric_pair_disjoint_with_hint(
+    a: &QuadricSurface,
+    b: &QuadricSurface,
+    q_hint: Option<f64>,
+) -> bool {
+    if let Some(qh) = q_hint {
+        if let Some(q) = ExactRat::from_f64(qh) {
+            if rational_inertia_4x4(eval_pencil(&a.matrix, &b.matrix, &q)).index() == 0 {
+                return true;
+            }
+        }
+    }
     if matrices_proportional(&a.matrix, &b.matrix) {
         return matches!(
             classify_parallel_cylinders(&a.matrix, &b.matrix),
