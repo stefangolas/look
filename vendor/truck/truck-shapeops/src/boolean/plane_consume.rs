@@ -363,9 +363,13 @@ impl Plan {
             models_by_x.sort_by(|a, b| a.0.total_cmp(&b.0));
             let seed_join_trace = crate::boolean::diag::on("LOOK_SEED_JOIN_TRACE");
             let mut aliases = BTreeMap::new();
+            let scale_cap = super::incidence::current_model_extent()
+                .unwrap_or(1.0)
+                .min(1.0)
+                .max(1.0e-6);
             for node in &mut points {
                 let tol_x = super::incidence::BroadPhasePad::from_band_and_arith(
-                    on(&[node.point]) * 2.0,
+                    on(&[node.point]) * 2.0 + 1.0e-6 * scale_cap,
                     super::incidence::ArithmeticBound::of_coords(&[node.point]),
                 )
                 .as_f64();
@@ -549,6 +553,10 @@ impl Plan {
                 };
                 // Filter candidates by padded 3D AABB of the edge/curve via
                 // X-sorted binary search; preserve original candidate order.
+                let scale_cap = super::incidence::current_model_extent()
+                    .unwrap_or(1.0)
+                    .min(1.0)
+                    .max(1.0e-6);
                 let edge_box: Option<([f64; 3], [f64; 3])> = if let Some(curve) = &curve {
                     curve.certified_box().map(|(lo3, hi3)| {
                         let pad = super::incidence::BroadPhasePad::from_band_and_arith(
@@ -557,7 +565,8 @@ impl Plan {
                                     plane_overlay::CURVE_TOL
                                 } else {
                                     0.0
-                                },
+                                }
+                                + 1.0e-5 * scale_cap,
                             super::incidence::ArithmeticBound::of_coords(&[lo3, hi3]),
                         )
                         .as_f64();
@@ -578,7 +587,7 @@ impl Plan {
                         }
                     }
                     let pad = super::incidence::BroadPhasePad::from_band_and_arith(
-                        2.0 * on(&[lo3, hi3]) + plane_overlay::CURVE_TOL,
+                        2.0 * on(&[lo3, hi3]) + plane_overlay::CURVE_TOL + 1.0e-5 * scale_cap,
                         super::incidence::ArithmeticBound::of_coords(&[lo3, hi3]),
                     )
                     .as_f64();
@@ -590,7 +599,7 @@ impl Plan {
                     let lo3 = [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])];
                     let hi3 = [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])];
                     let pad = super::incidence::BroadPhasePad::from_band_and_arith(
-                        2.0 * on(&[*a, *b]),
+                        2.0 * on(&[*a, *b]) + 1.0e-5 * scale_cap,
                         super::incidence::ArithmeticBound::of_coords(&[*a, *b]),
                     )
                     .as_f64();
