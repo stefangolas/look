@@ -2723,13 +2723,14 @@ pub struct FragmentGeometry {
     ids: Vec<u64>,
     /// The source of each flattened loop 1-cell, aligned with [`Self::edges`].
     sources: Vec<CellSegmentSource>,
-    /// The producing pair's other leaf per 1-cell (TRACE-1); aligned with `sources`.
-    partners: Vec<Option<usize>>,
+    /// Crossing transitions $\delta(e)$ per flattened loop 1-cell, aligned
+    /// with [`Self::edge_sources`].
+    crossings: Vec<LeafSet>,
     /// The R2 producer's interior seed point, when the cell carries one.
     seed: Option<[f64; 3]>,
-    /// Further leaves each 1-cell also crosses (aligned with `sources`;
-    /// empty means none).
-    also: Vec<LeafSet>,
+    /// Coincident/tangent contact leaves per 1-cell (empty when none); kept
+    /// separate from `crossings` so geometric contact never becomes a flip.
+    contacts: Vec<LeafSet>,
     /// Source-face parameter coordinates aligned with `vertices`, when carried
     /// by R3 for leaf-grade assembly.
     uvs: Vec<[f64; 2]>,
@@ -2744,18 +2745,54 @@ impl FragmentGeometry {
         loops: Vec<Vec<usize>>,
         ids: Vec<u64>,
     ) -> Option<Self> {
-        let sources = vec![CellSegmentSource::FaceBoundary; loop_edge_count(&loops)];
-        let partners = vec![None; sources.len()];
-        Self::from_parts_with_sources_and_partners(
-            provenance, param, vertices, loops, ids, sources, partners,
-        )
+        let edge_count = loop_edge_count(&loops);
+        let sources = vec![CellSegmentSource::FaceBoundary; edge_count];
+        let crossings = vec![LeafSet::new(); edge_count];
+        Self::from_parts_with_crossings(provenance, param, vertices, loops, ids, sources, crossings)
     }
 
-    /// The producer-only constructor (R3 `nary_split`) that also carries the
-    /// producing pair's other leaf for each 1-cell (TRACE-1). `partners` is
-    /// aligned with `sources`; a `None` is a bridge or relabel with no
-    /// producing pair. Returns `None` unless the same audit as
-    /// [`Self::from_parts_with_sources_and_partners`] holds and the lists align.
+    /// The producer-only constructor (R3 `nary_split`) carrying the unified
+    /// [`LeafSet`] crossing cochain per 1-cell, aligned with `sources`.
+    /// Non-`Trace` segments never carry crossings and are sanitized to empty.
+    pub(crate) fn from_parts_with_crossings(
+        provenance: FaceRef,
+        param: u8,
+        vertices: Vec<[f64; 3]>,
+        loops: Vec<Vec<usize>>,
+        ids: Vec<u64>,
+        sources: Vec<CellSegmentSource>,
+        mut crossings: Vec<LeafSet>,
+    ) -> Option<Self> {
+        if param < 3
+            && well_formed_cell(&vertices, &loops, &ids)
+            && sources.len() == loop_edge_count(&loops)
+            && crossings.len() == sources.len()
+        {
+            for (source, set) in sources.iter().zip(crossings.iter_mut()) {
+                if *source != CellSegmentSource::Trace && !set.is_empty() {
+                    *set = LeafSet::new();
+                }
+            }
+            Some(Self {
+                provenance,
+                param,
+                vertices,
+                loops,
+                ids,
+                sources,
+                seed: None,
+                crossings,
+                contacts: Vec::new(),
+                uvs: Vec::new(),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Compatibility constructor for callers that still provide a single
+    /// `Option<usize>` partner per 1-cell; delegates to
+    /// [`Self::from_parts_with_crossings`].
     pub(crate) fn from_parts_with_sources_and_partners(
         provenance: FaceRef,
         param: u8,
@@ -2765,26 +2802,14 @@ impl FragmentGeometry {
         sources: Vec<CellSegmentSource>,
         partners: Vec<Option<usize>>,
     ) -> Option<Self> {
-        if param < 3
-            && well_formed_cell(&vertices, &loops, &ids)
-            && sources.len() == loop_edge_count(&loops)
-            && partners.len() == sources.len()
-        {
-            Some(Self {
-                provenance,
-                param,
-                vertices,
-                loops,
-                ids,
-                sources,
-                partners,
-                seed: None,
-                also: Vec::new(),
-                uvs: Vec::new(),
-            })
-        } else {
-            None
+        if partners.len() != sources.len() {
+            return None;
         }
+        let crossings = partners
+            .into_iter()
+            .map(|partner| partner.map(LeafSet::singleton).unwrap_or_default())
+            .collect();
+        Self::from_parts_with_crossings(provenance, param, vertices, loops, ids, sources, crossings)
     }
 
     /// The R2 producer's interior seed point, when the cell carries one.
@@ -2828,21 +2853,30 @@ impl FragmentGeometry {
         &self.sources
     }
 
-    /// The producing pair's other leaf per 1-cell, aligned with `edge_sources`.
-    pub fn edge_partners(&self) -> &[Option<usize>] {
-        &self.partners
+    /// Unified crossing set per 1-cell, aligned with `edge_sources`.
+    pub fn edge_crossings(&self) -> &[LeafSet] {
+        &self.crossings
     }
 
-    /// Further leaves each 1-cell also crosses, aligned with `edge_sources`
-    /// (empty when none).
-    pub fn edge_also(&self) -> &[LeafSet] {
-        &self.also
+    /// Authority A1 crossing set $\delta(e)$ for flattened edge `edge_idx`.
+    pub fn crossing_set(&self, edge_idx: usize) -> Option<&LeafSet> {
+        self.crossings.get(edge_idx)
     }
 
-    /// Attach the per-1-cell further-crossed leaves (R3 `nary_split`).
-    pub(crate) fn with_edge_also(mut self, also: Vec<LeafSet>) -> Self {
-        if also.len() == self.sources.len() && also.iter().any(|set| !set.is_empty()) {
-            self.also = also;
+    /// Per-1-cell non-crossing contact/tangency sets (empty when none).
+    pub fn edge_contacts(&self) -> &[LeafSet] {
+        &self.contacts
+    }
+
+    /// Attach per-1-cell non-crossing contact/tangency sets (R3 `nary_split`).
+    pub(crate) fn with_edge_contacts(mut self, contacts: Vec<LeafSet>) -> Self {
+        if contacts.len() == self.sources.len() && contacts.iter().any(|set| !set.is_empty()) {
+            for (cross, contact) in self.crossings.iter_mut().zip(contacts.iter()) {
+                if !contact.is_empty() {
+                    cross.difference_with(contact);
+                }
+            }
+            self.contacts = contacts;
         }
         self
     }
@@ -2932,35 +2966,62 @@ pub struct CellSegment {
     from: u64,
     to: u64,
     source: CellSegmentSource,
-    /// The other leaf of the producing pair (TRACE-1); `None` is a bridge/relabel.
-    partner: Option<usize>,
-    /// Further leaves this 1-cell also crosses: coincident copies of the
-    /// curve against those leaves were merged.
-    also: LeafSet,
+    /// Authority A1: unified crossing set $\delta(e)$ of leaves whose side
+    /// changes across this 1-cell.
+    crossings: LeafSet,
+    /// Leaves whose boundary touches this 1-cell without crossing (tangency or
+    /// one-sided contact). Kept disjoint from `crossings`.
+    contacts: LeafSet,
 }
 
 impl CellSegment {
-    /// The producer-only constructor (R2). Carries no partner; use
-    /// [`Self::with_partner`] when the producing pair is known.
+    /// The producer-only constructor (R2). Carries no crossings; use
+    /// [`Self::with_crossings`] when the crossing set is known.
     #[doc(hidden)]
     pub const fn new(from: u64, to: u64, source: CellSegmentSource) -> Self {
-        Self::with_partner(from, to, source, None)
+        Self {
+            from,
+            to,
+            source,
+            crossings: LeafSet::new(),
+            contacts: LeafSet::new(),
+        }
     }
-    /// The producer-only constructor (R2) that names the other leaf.
+
+    /// The producer-only constructor carrying the unified crossing set
+    /// $\delta(e)$. Only `Trace` segments carry crossings.
     #[doc(hidden)]
-    pub const fn with_partner(
+    pub fn with_crossings(
+        from: u64,
+        to: u64,
+        source: CellSegmentSource,
+        crossings: LeafSet,
+    ) -> Self {
+        let crossings = if source == CellSegmentSource::Trace {
+            crossings
+        } else {
+            LeafSet::new()
+        };
+        Self {
+            from,
+            to,
+            source,
+            crossings,
+            contacts: LeafSet::new(),
+        }
+    }
+
+    /// Compatibility constructor for callers that still provide a single
+    /// `Option<usize>` partner.
+    #[doc(hidden)]
+    pub fn with_partner(
         from: u64,
         to: u64,
         source: CellSegmentSource,
         partner: Option<usize>,
     ) -> Self {
-        Self {
-            from,
-            to,
-            source,
-            partner,
-            also: LeafSet::new(),
-        }
+        let crossings = partner.map(LeafSet::singleton).unwrap_or_default();
+        Self::with_crossings(from, to, source, crossings)
     }
 
     /// The segment's start identity.
@@ -2978,20 +3039,44 @@ impl CellSegment {
         self.source
     }
 
-    /// The other leaf of the producing pair, when the producer knows it.
-    pub const fn partner(&self) -> Option<usize> {
-        self.partner
+    /// Authority A1: the unified crossing set $\delta(e)$ of leaves whose side
+    /// changes across this 1-cell.
+    pub fn crossing_set(&self) -> &LeafSet {
+        &self.crossings
     }
 
-    /// Further leaves this 1-cell also crosses.
+    /// Leaves touching this 1-cell without crossing (tangency/one-sided contact).
+    pub fn contact_set(&self) -> &LeafSet {
+        &self.contacts
+    }
+
+    /// Record non-crossing contact/tangency leaves on this 1-cell, keeping
+    /// `crossings` disjoint from `contacts`.
+    #[doc(hidden)]
+    pub fn with_contacts(mut self, contacts: LeafSet) -> Self {
+        self.crossings.difference_with(&contacts);
+        self.contacts = contacts;
+        self
+    }
+
+    /// Compatibility accessor returning the smallest crossed leaf, if any.
+    pub fn partner(&self) -> Option<usize> {
+        self.crossings.iter().next()
+    }
+
+    /// Compatibility accessor returning the unified crossing set.
     pub fn also(&self) -> &LeafSet {
-        &self.also
+        &self.crossings
     }
 
-    /// The same segment, also crossing the leaves in `also`.
+    /// Compatibility builder merging `also` into the unified crossing set
+    /// (excluding any recorded contact/tangency leaves).
     #[doc(hidden)]
     pub fn with_also(mut self, also: LeafSet) -> Self {
-        self.also = also;
+        if self.source == CellSegmentSource::Trace {
+            self.crossings.union_with(&also);
+            self.crossings.difference_with(&self.contacts);
+        }
         self
     }
 }
@@ -3007,6 +3092,19 @@ impl LeafSet {
         Self(Vec::new())
     }
 
+    /// A singleton set containing `leaf`.
+    pub fn singleton(leaf: usize) -> Self {
+        let mut set = Self::new();
+        set.insert(leaf);
+        set
+    }
+
+    fn trim_trailing_zeros(&mut self) {
+        while self.0.last() == Some(&0) {
+            self.0.pop();
+        }
+    }
+
     /// Adds `leaf`.
     pub fn insert(&mut self, leaf: usize) {
         let (word, bit) = (leaf / 64, leaf % 64);
@@ -3014,6 +3112,15 @@ impl LeafSet {
             self.0.resize(word + 1, 0);
         }
         self.0[word] |= 1u64 << bit;
+    }
+
+    /// Removes `leaf`.
+    pub fn remove(&mut self, leaf: usize) {
+        let (word, bit) = (leaf / 64, leaf % 64);
+        if let Some(slot) = self.0.get_mut(word) {
+            *slot &= !(1u64 << bit);
+            self.trim_trailing_zeros();
+        }
     }
 
     /// Whether `leaf` is in the set.
@@ -3028,14 +3135,67 @@ impl LeafSet {
         self.0.iter().all(|word| *word == 0)
     }
 
+    /// Number of leaves in the set.
+    pub fn len(&self) -> usize {
+        self.0.iter().map(|word| word.count_ones() as usize).sum()
+    }
+
+    /// Returns the sole leaf if `self.len() == 1`, otherwise `None`.
+    pub fn single(&self) -> Option<usize> {
+        let mut iter = self.iter();
+        let first = iter.next()?;
+        if iter.next().is_some() {
+            None
+        } else {
+            Some(first)
+        }
+    }
+
+    /// Whether `self` and `other` share at least one leaf.
+    pub fn intersects(&self, other: &LeafSet) -> bool {
+        self.0
+            .iter()
+            .zip(&other.0)
+            .any(|(mine, theirs)| (mine & theirs) != 0)
+    }
+
     /// Adds every leaf of `other`.
     pub fn union_with(&mut self, other: &LeafSet) {
-        if self.0.len() < other.0.len() {
-            self.0.resize(other.0.len(), 0);
+        let trimmed_other = other
+            .0
+            .iter()
+            .rposition(|&w| w != 0)
+            .map_or(0, |idx| idx + 1);
+        if self.0.len() < trimmed_other {
+            self.0.resize(trimmed_other, 0);
         }
-        for (mine, theirs) in self.0.iter_mut().zip(&other.0) {
+        for (mine, theirs) in self.0.iter_mut().zip(&other.0[..trimmed_other]) {
             *mine |= theirs;
         }
+    }
+
+    /// Removes every leaf of `other` from `self`.
+    pub fn difference_with(&mut self, other: &LeafSet) {
+        for (mine, theirs) in self.0.iter_mut().zip(&other.0) {
+            *mine &= !theirs;
+        }
+        self.trim_trailing_zeros();
+    }
+
+    /// Replaces `self` with the symmetric difference `self ^ other` ($\mathbb{F}_2^n$ addition).
+    pub fn xor_with(&mut self, other: &LeafSet) {
+        let trimmed_other = other
+            .0
+            .iter()
+            .rposition(|&w| w != 0)
+            .map_or(0, |idx| idx + 1);
+        if self.0.len() < trimmed_other {
+            self.0.resize(trimmed_other, 0);
+        }
+        for (mine, theirs) in self.0.iter_mut().zip(&other.0[..trimmed_other]) {
+            *mine ^= theirs;
+        }
+        self.trim_trailing_zeros();
     }
 
     /// The leaves in increasing order.
@@ -4785,6 +4945,34 @@ mod tests {
             other.iter().collect::<Vec<_>>(),
             vec![3, 5, 127, 128, 266, 1000]
         );
+        assert_eq!(other.len(), 6);
+        assert_eq!(other.single(), None);
+        assert_eq!(super::LeafSet::singleton(200).single(), Some(200));
+        let mut xor_left: super::LeafSet = [3, 128, 266].into_iter().collect();
+        let xor_right: super::LeafSet = [128, 266, 300].into_iter().collect();
+        xor_left.xor_with(&xor_right);
+        assert_eq!(xor_left.iter().collect::<Vec<_>>(), vec![3, 300]);
+        xor_left.xor_with(&xor_left.clone());
+        assert!(xor_left.is_empty());
+        assert_eq!(xor_left, super::LeafSet::new());
+    }
+
+    #[test]
+    fn cell_segment_unifies_crossings_and_separates_contacts() {
+        use super::{CellSegment, CellSegmentSource, LeafSet};
+        let seg = CellSegment::with_partner(1, 2, CellSegmentSource::Trace, Some(3))
+            .with_also([140, 266].into_iter().collect())
+            .with_contacts([140].into_iter().collect());
+        assert_eq!(seg.crossing_set().iter().collect::<Vec<_>>(), vec![3, 266]);
+        assert_eq!(seg.contact_set().iter().collect::<Vec<_>>(), vec![140]);
+        // Non-Trace segments never carry crossings.
+        let authored = CellSegment::with_crossings(
+            1,
+            2,
+            CellSegmentSource::FaceBoundary,
+            LeafSet::singleton(5),
+        );
+        assert!(authored.crossing_set().is_empty());
     }
 
     use super::{
@@ -5791,5 +5979,58 @@ mod carrier_tests {
         // Table refusal must report Inconclusive, never Disproven.
         let cause = super::super::result_table::table_refusal("missing face");
         assert_eq!(cause.backing(), Backing::Inconclusive);
+    }
+
+    #[test]
+    fn a_minus_a_intersect_b_matches_a_minus_b() {
+        use super::super::boolfn::Expr;
+        use super::{realize_nary, BoolFn, CarrierClass};
+        let box_leaf = |id: u64, lo: [f64; 3], hi: [f64; 3]| {
+            let corners = vec![
+                [lo[0], lo[1], lo[2]],
+                [hi[0], lo[1], lo[2]],
+                [hi[0], hi[1], lo[2]],
+                [lo[0], hi[1], lo[2]],
+                [lo[0], lo[1], hi[2]],
+                [hi[0], lo[1], hi[2]],
+                [hi[0], hi[1], hi[2]],
+                [lo[0], hi[1], hi[2]],
+            ];
+            let quads = [
+                [0, 3, 2, 1],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ];
+            let boundary = LeafBoundary::from_parts(
+                corners,
+                quads
+                    .iter()
+                    .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+                    .collect(),
+            )
+            .expect("closed box boundary");
+            LeafSolid::from_boundary(id, boundary)
+        };
+        let leaves = vec![
+            box_leaf(101, [0.0, 0.0, 0.0], [2.0, 2.0, 2.0]),
+            box_leaf(102, [1.0, 0.5, 0.5], [3.0, 1.5, 1.5]),
+        ];
+        let a_minus_b = BoolFn::new(Expr::And(vec![
+            Expr::Var(0),
+            Expr::Not(Box::new(Expr::Var(1))),
+        ]));
+        let a_minus_a_and_b = BoolFn::new(Expr::And(vec![
+            Expr::Var(0),
+            Expr::Not(Box::new(Expr::And(vec![Expr::Var(0), Expr::Var(1)]))),
+        ]));
+        let direct = realize_nary(&a_minus_b, &leaves).expect("A - B realizes");
+        let nested = realize_nary(&a_minus_a_and_b, &leaves).expect("A - (A & B) realizes");
+        let direct_boundary = direct.assembled().expect("direct assembled boundary");
+        let nested_boundary = nested.assembled().expect("nested assembled boundary");
+        assert_eq!(direct_boundary.faces().len(), nested_boundary.faces().len());
+        assert_eq!(direct_boundary.faces(), nested_boundary.faces());
     }
 }

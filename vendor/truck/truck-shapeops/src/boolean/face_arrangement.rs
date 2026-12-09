@@ -319,6 +319,10 @@ pub struct DcelEdge {
     /// produced against another leaf, so crossing the edge crosses those
     /// leaves too.
     pub also_arcs: Vec<usize>,
+    /// Exact `(arc, segment)` pairs for every additional arc segment that
+    /// landed on this edge (including distinct segments of the same or other
+    /// arcs), so per-segment crossing sets never bleed across unrelated segments.
+    pub(crate) also_segments: Vec<(usize, usize)>,
     /// The segment index inside the arc (`usize::MAX` for a boundary bridge).
     pub segment: usize,
     /// The face to the left of the forward dart.
@@ -402,6 +406,56 @@ pub struct FaceArrangementCertificate {
 }
 
 impl FaceArrangementCertificate {
+    /// Authority A1: unified crossing set $\delta(e)$ for one DCEL edge on
+    /// `owner_leaf`'s face. Non-trace edges (`edge.arc.is_none()`) never carry
+    /// crossings.
+    pub fn edge_crossing_set(
+        &self,
+        edge: &DcelEdge,
+        owner_leaf: usize,
+    ) -> crate::boolean::nary::LeafSet {
+        let Some(arc_idx) = edge.arc else {
+            return crate::boolean::nary::LeafSet::new();
+        };
+        let mut set = crate::boolean::nary::LeafSet::new();
+        if let Some(pair) = self.incidence {
+            let partner = if pair.left().leaf() == owner_leaf {
+                pair.right().leaf()
+            } else {
+                pair.left().leaf()
+            };
+            set.insert(partner);
+        }
+        let add_arc_seg =
+            |target: &mut crate::boolean::nary::LeafSet, a_idx: usize, s_idx: usize| {
+                if let Some(Some(partner)) = self.arc_partners.get(a_idx) {
+                    target.insert(*partner);
+                }
+                if let Some(seg_also) = self.arc_also.get(a_idx).and_then(|segs| segs.get(s_idx)) {
+                    target.union_with(seg_also);
+                }
+            };
+        add_arc_seg(&mut set, arc_idx, edge.segment);
+        if !edge.also_segments.is_empty() {
+            for &(other_arc, other_seg) in &edge.also_segments {
+                add_arc_seg(&mut set, other_arc, other_seg);
+            }
+        } else {
+            for &other_arc in &edge.also_arcs {
+                if let Some(Some(partner)) = self.arc_partners.get(other_arc) {
+                    set.insert(*partner);
+                }
+                if let Some(segs) = self.arc_also.get(other_arc) {
+                    for seg_also in segs {
+                        set.union_with(seg_also);
+                    }
+                }
+            }
+        }
+        set.remove(owner_leaf);
+        set
+    }
+
     /// The deterministic structural record. Two independent builds of the same
     /// input render this string bit-for-bit identically (L5).
     pub fn record(&self) -> String {
@@ -980,7 +1034,12 @@ pub fn lift_regular_leaves(
                     .is_some_and(|edge| edge.arc.is_some());
                 // TRACE-1: a trace 1-cell names the other leaf of the
                 // producing pair; this cell belongs to the pair's left leaf.
-                segments.push(CellSegment::with_partner(
+                let crossings = if trace {
+                    crate::boolean::nary::LeafSet::singleton(pair.right().leaf())
+                } else {
+                    crate::boolean::nary::LeafSet::new()
+                };
+                segments.push(CellSegment::with_crossings(
                     from,
                     to,
                     if trace {
@@ -988,11 +1047,7 @@ pub fn lift_regular_leaves(
                     } else {
                         CellSegmentSource::FaceBoundary
                     },
-                    if trace {
-                        Some(pair.right().leaf())
-                    } else {
-                        None
-                    },
+                    crossings,
                 ));
             }
         }
@@ -1225,66 +1280,25 @@ pub(crate) fn lift_float_leaves_with_precomputed(
                 let trace = dcel_edge.is_some_and(|edge| edge.arc.is_some());
                 let cut =
                     dcel_edge.is_some_and(|edge| edge.arc.is_none() && edge.segment == CUT_SEGMENT);
-                let arc_partner = dcel_edge
-                    .and_then(|edge| edge.arc)
-                    .and_then(|arc| certificate.arc_partners.get(arc).copied().flatten());
-                // The leaves of this arc segment's `also` set plus every other
-                // arc landing on the same DCEL edge are crossed too, preserved
-                // structurally across DCEL splits and corner overrides.
-                let mut also: crate::boolean::nary::LeafSet = dcel_edge
-                    .map(|edge| edge.also_arcs.as_slice())
-                    .unwrap_or(&[])
-                    .iter()
-                    .filter_map(|&arc| certificate.arc_partners.get(arc).copied().flatten())
-                    .collect();
-                if let Some(edge) = dcel_edge {
-                    if let Some(arc_idx) = edge.arc {
-                        if let Some(seg_also) = certificate
-                            .arc_also
-                            .get(arc_idx)
-                            .and_then(|segs| segs.get(edge.segment))
-                        {
-                            also.union_with(seg_also);
-                        }
-                    }
-                    for &other_arc in &edge.also_arcs {
-                        if let Some(segs) = certificate.arc_also.get(other_arc) {
-                            for seg_also in segs {
-                                also.union_with(seg_also);
-                            }
-                        }
-                    }
-                }
-                // TRACE-1: a trace 1-cell names the other leaf of the
-                // producing pair, when the certificate records the pair.
-                Some(
-                    CellSegment::with_partner(
-                        *from,
-                        *to,
-                        if trace {
-                            CellSegmentSource::Trace
-                        } else if cut {
-                            CellSegmentSource::Cut
-                        } else {
-                            CellSegmentSource::FaceBoundary
-                        },
-                        if trace {
-                            certificate
-                                .incidence
-                                .map(|pair| {
-                                    if pair.left().leaf() == face.leaf() {
-                                        pair.right().leaf()
-                                    } else {
-                                        pair.left().leaf()
-                                    }
-                                })
-                                .or(arc_partner)
-                        } else {
-                            None
-                        },
-                    )
-                    .with_also(if trace { also } else { Default::default() }),
-                )
+                let crossings = if trace {
+                    dcel_edge
+                        .map(|edge| certificate.edge_crossing_set(edge, face.leaf()))
+                        .unwrap_or_default()
+                } else {
+                    crate::boolean::nary::LeafSet::new()
+                };
+                Some(CellSegment::with_crossings(
+                    *from,
+                    *to,
+                    if trace {
+                        CellSegmentSource::Trace
+                    } else if cut {
+                        CellSegmentSource::Cut
+                    } else {
+                        CellSegmentSource::FaceBoundary
+                    },
+                    crossings,
+                ))
             })
             .collect::<Vec<_>>();
         if segments.len() != trim.len() {
@@ -3457,6 +3471,7 @@ fn build_dcel_with(
     let section = std::time::Instant::now();
     let mut edges: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
     let mut also_arcs: Vec<Vec<usize>> = Vec::new();
+    let mut also_segments: Vec<Vec<(usize, usize)>> = Vec::new();
     let mut edge_slot: rustc_hash::FxHashMap<(usize, usize), usize> =
         rustc_hash::FxHashMap::with_capacity_and_hasher(segments.len(), Default::default());
     let mut index_margins = crate::boolean::witness::MarginRecord::default();
@@ -3486,8 +3501,15 @@ fn build_dcel_with(
                 let existing = &mut edges[slot];
                 match (existing.2, segment.arc) {
                     (None, Some(_)) => *existing = (key.0, key.1, segment.arc, segment.segment),
-                    (Some(kept), Some(arc)) if kept != arc && !also_arcs[slot].contains(&arc) => {
-                        also_arcs[slot].push(arc);
+                    (Some(kept), Some(arc)) => {
+                        if kept != arc && !also_arcs[slot].contains(&arc) {
+                            also_arcs[slot].push(arc);
+                        }
+                        if !(kept == arc && existing.3 == segment.segment)
+                            && !also_segments[slot].contains(&(arc, segment.segment))
+                        {
+                            also_segments[slot].push((arc, segment.segment));
+                        }
                     }
                     _ => {}
                 }
@@ -3495,6 +3517,7 @@ fn build_dcel_with(
                 edge_slot.insert(key, edges.len());
                 edges.push((key.0, key.1, segment.arc, segment.segment));
                 also_arcs.push(Vec::new());
+                also_segments.push(Vec::new());
             }
         }
     }
@@ -3672,6 +3695,7 @@ fn build_dcel_with(
                 to: *to,
                 arc: *arc,
                 also_arcs: also_arcs[index].clone(),
+                also_segments: also_segments[index].clone(),
                 segment: *segment,
                 left_face,
                 right_face,
@@ -5066,5 +5090,100 @@ mod tests {
             2,
             "hole must remain excluded leaving 2 bounded strips: {bounded:?}"
         );
+    }
+
+    #[test]
+    fn c7_dcel_edge_unifies_all_coincident_arc_segments_without_bleed() {
+        use crate::boolean::nary::{LeafBoundary, LeafSet};
+        let domain = [[0.0, 0.0], [1.0, 1.0]];
+        // Arc 0: cuts straight vertically along x = 0.5 (1 segment, partner = leaf 1).
+        let arc0 = ArcDraft {
+            run: 0,
+            preimages: Vec::new(),
+            vertices: vec![[0.5, 0.0], [0.5, 1.0]],
+            tube_radius: 1.0e-9,
+        };
+        // Arc 1: segment 0 runs vertically along x = 0.5 (shared with arc0),
+        // segment 1 cuts diagonally across the right half (partner = leaf 2,
+        // seg 0 also = {200}, seg 1 also = {250}).
+        let arc1 = ArcDraft {
+            run: 1,
+            preimages: Vec::new(),
+            vertices: vec![[0.5, 0.0], [0.5, 1.0], [1.0, 0.5]],
+            tube_radius: 1.0e-9,
+        };
+        let mut cert = assemble_float_for_cover(
+            domain,
+            &[],
+            Vec::new(),
+            vec![arc0, arc1],
+            vec![vec![1, 2], vec![1, 2, 3]],
+            vec![Some(1), Some(2)],
+            &[],
+        )
+        .expect("coincident multi-segment arcs assemble");
+        cert.arc_also = vec![
+            vec![LeafSet::new()],
+            vec![[200].into_iter().collect(), [250].into_iter().collect()],
+        ];
+        let leaf0 = LeafSolid::from_boundary(
+            0,
+            LeafBoundary::from_parts(
+                vec![
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [1.0, 1.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 1.0],
+                    [1.0, 1.0, 1.0],
+                    [0.0, 1.0, 1.0],
+                ],
+                vec![
+                    (
+                        vec![0, 3, 2, 1],
+                        vec![crate::boolean::nary::CarrierClass::Line; 4],
+                    ),
+                    (
+                        vec![4, 5, 6, 7],
+                        vec![crate::boolean::nary::CarrierClass::Line; 4],
+                    ),
+                    (
+                        vec![0, 1, 5, 4],
+                        vec![crate::boolean::nary::CarrierClass::Line; 4],
+                    ),
+                    (
+                        vec![1, 2, 6, 5],
+                        vec![crate::boolean::nary::CarrierClass::Line; 4],
+                    ),
+                    (
+                        vec![2, 3, 7, 6],
+                        vec![crate::boolean::nary::CarrierClass::Line; 4],
+                    ),
+                    (
+                        vec![3, 0, 4, 7],
+                        vec![crate::boolean::nary::CarrierClass::Line; 4],
+                    ),
+                ],
+            )
+            .expect("unit box boundary"),
+        );
+        let cells = lift_float_leaves(&cert, &leaf0, FaceRef::new(0, 0), &[], &[]);
+        assert_eq!(cells.len(), 3);
+        // The shared vertical edge at x = 0.5 must carry {1, 2, 200} from
+        // arc0 + arc1 segment 0, and must NOT bleed leaf 250 from arc1 segment 1.
+        // The diagonal edge carries {2, 250} and must NOT bleed {1, 200}.
+        let trace_sets: Vec<Vec<usize>> = cells
+            .iter()
+            .flat_map(|c| c.segments())
+            .filter(|s| s.source() == CellSegmentSource::Trace && !s.crossing_set().is_empty())
+            .map(|s| s.crossing_set().iter().collect::<Vec<_>>())
+            .collect();
+        assert_eq!(trace_sets.len(), 4);
+        assert_eq!(
+            trace_sets.iter().filter(|s| **s == vec![1, 2, 200]).count(),
+            2
+        );
+        assert_eq!(trace_sets.iter().filter(|s| **s == vec![2, 250]).count(), 2);
     }
 }

@@ -33,13 +33,12 @@ use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
 
 use super::boolfn::Signature;
 use super::nary::{
-    eval_fragment_face, CellSegmentSource, FragmentGeometry, Fragments, LeafBoundary, LeafSolid,
+    eval_fragment_face, CellSegmentSource, FragmentGeometry, Fragments, LeafBoundary, LeafSet,
+    LeafSolid,
 };
 use super::seed_float::{self, boundary_extent};
 use super::select::{FragmentSignature, Signatures};
-use super::trace1_partner::{
-    merge_partners, partnerless_trace_refusal, push_bidirectional, trace_flip,
-};
+use super::trace1_partner::push_bidirectional;
 
 /// One point in the part-local frame.
 type Point = [f64; 3];
@@ -139,35 +138,17 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     let any_pruned = pruned.iter().any(|&flag| flag);
 
     lap("fragment_graph");
-    let (adjacency, authored_edges, trace_edges, unpaired_cells, also_cells, also_flips) =
-        fragment_graph_and_partner_sets(
+    let (adjacency, cochain, authored_edges, trace_edges, unpaired_cells) =
+        fragment_graph_and_cochain(
             fragments,
             if any_pruned { &pruned } else { &[] },
-            true,
-            true,
+            leaf_count,
         );
-    lap("partner_sets");
-    let checked: Vec<Vec<GraphEdge>> = adjacency
-        .iter()
-        .enumerate()
-        .map(|(fragment, edges)| {
-            let owner = owners[fragment];
-            edges
-                .iter()
-                .copied()
-                .filter(|&(_, kind, cell, partner)| {
-                    !(kind == EdgeKind::Trace
-                        && partner.is_none()
-                        && also_cells.contains(&(owner, cell.0.min(cell.1), cell.0.max(cell.1))))
-                })
-                .collect()
-        })
-        .collect();
-    lap("checked");
+    lap("cochain");
     if leaf_count > 2 {
-        if let Some((fragment, detail)) = partnerless_trace_refusal(&checked) {
+        if let Some((fragment, detail)) = empty_crossing_trace_refusal(&adjacency, &cochain) {
             // LOOK_PARTNERLESS_TRACE (diagnostic): the fragment, its face and
-            // every boundary 1-cell with its source and partner.
+            // every boundary 1-cell with its source and crossing set.
             if super::diag::on("LOOK_PARTNERLESS_TRACE") {
                 let wanted = detail
                     .split("first_cell=(")
@@ -188,11 +169,11 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                             let (lo, hi) = ((*a).min(*b), (*a).max(*b));
                             if lo == wanted[0].min(wanted[1]) && hi == wanted[0].max(wanted[1]) {
                                 eprintln!(
-                                    "PARTNERCELL fragment={index} face={}:{} source={:?} partner={:?} loop_edges={}",
+                                    "PARTNERCELL fragment={index} face={}:{} source={:?} crossings={:?} loop_edges={}",
                                     geometry.provenance().leaf(),
                                     geometry.provenance().face(),
                                     geometry.edge_sources().get(k),
-                                    geometry.edge_partners().get(k),
+                                    geometry.crossing_set(k),
                                     geometry.edges().len()
                                 );
                             }
@@ -213,9 +194,9 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                     );
                     for (index, (a, b)) in edges.iter().enumerate() {
                         eprintln!(
-                            "PARTNERLESS   {a:#x}->{b:#x} source={:?} partner={:?}",
+                            "PARTNERLESS   {a:#x}->{b:#x} source={:?} crossings={:?}",
                             geometry.edge_sources().get(index),
-                            geometry.edge_partners().get(index)
+                            geometry.crossing_set(index)
                         );
                     }
                 }
@@ -379,8 +360,9 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     // drop_coincident_runs / drop_duplicate_arcs), so crossing it crosses
     // every one of them (partner set).
     lap("on_surface");
-    if !also_flips.is_empty() {
-        crate::boolean::witness::event_by("r4", "partner_set_cells", also_flips.len() as u64);
+    let multi_leaf_cells = cochain.multi_leaf_cell_count();
+    if multi_leaf_cells > 0 {
+        crate::boolean::witness::event_by("r4", "partner_set_cells", multi_leaf_cells as u64);
         // @witness(r4.partner_set_cells)
     }
     let blocked = |owner: usize, kind: EdgeKind, cell: (u64, u64), bit: usize| {
@@ -429,6 +411,22 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     let count = coincident_of.iter().filter(|set| !set.is_empty()).count();
     crate::boolean::witness::event_by("r4", "coincident_bit_free", count as u64);
     // @witness(r4.coincident_bit_free)
+    let (cycle_checked, cycle_mismatches) = check_cochain_cycle_consistency(
+        &owners,
+        &adjacency,
+        &cochain,
+        &on_surface,
+        &coincident_of,
+        &pruned,
+    );
+    if cycle_checked > 0 {
+        crate::boolean::witness::event_by("r4", "a1_cycle_checked", cycle_checked as u64);
+        // @witness(r4.a1_cycle_checked)
+    }
+    if cycle_mismatches > 0 {
+        crate::boolean::witness::event_by("r4", "a1_cycle_mismatch", cycle_mismatches as u64);
+        // @witness(r4.a1_cycle_mismatch)
+    }
     let mut direct_seeded = 0usize;
     lap("pre_propagate");
     // Outside a shared pass every pair of leaves interacts.
@@ -436,19 +434,16 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     loop {
         while let Some(fragment) = queue.pop_front() {
             let owner = owners[fragment];
-            for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
+            for (edge_pos, &(neighbor, kind, cell, _)) in
+                adjacency.get(fragment).into_iter().flatten().enumerate()
+            {
                 if neighbor == fragment {
                     continue;
                 }
-                let flip = trace_flip(kind, partner, owner, leaf_count);
+                let delta = cochain.edge_crossing_set(fragment, edge_pos);
                 // `blocked` for this 1-cell, looked up once for every bit.
                 let surface_block = if kind == EdgeKind::Authored {
                     on_surface.get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
-                } else {
-                    None
-                };
-                let extra = if kind == EdgeKind::Trace {
-                    also_flips.get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
                 } else {
                     None
                 };
@@ -477,12 +472,8 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                     {
                         continue;
                     }
-                    let also_here = bit != owner && extra.is_some_and(|set| set.contains(bit));
-                    let value = if flip == Some(bit) || also_here {
-                        !src_inside
-                    } else {
-                        src_inside
-                    };
+                    let flip = bit != owner && delta.contains(bit);
+                    let value = if flip { !src_inside } else { src_inside };
                     match labels[neighbor][bit] {
                         Some(existing) if existing != value && collect_all => {
                             let face_of = |index: usize| {
@@ -712,64 +703,16 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
         // rays without being counted (hypercar body 1:713 fragment 3258).
         undecided = undecided.max(labels.iter().flatten().filter(|bit| bit.is_none()).count());
         if undecided > 0 {
-            loop {
-                let mut assigned: Vec<(usize, usize, bool)> = Vec::new();
-                for fragment in 0..labels.len() {
-                    for bit in 0..leaf_count {
-                        if labels[fragment][bit].is_some() {
-                            continue;
-                        }
-                        let (mut yes, mut no) = (0usize, 0usize);
-                        for &(neighbor, kind, cell, partner) in
-                            adjacency.get(fragment).into_iter().flatten()
-                        {
-                            if blocked(owners[neighbor], kind, cell, bit)
-                                || coincident_of[neighbor].contains(&bit)
-                            {
-                                continue;
-                            }
-                            let Some(value) = labels[neighbor][bit] else {
-                                continue;
-                            };
-                            let flip = crosses(
-                                kind,
-                                partner,
-                                owners[neighbor],
-                                cell,
-                                bit,
-                                leaf_count,
-                                &also_flips,
-                            );
-                            let implied = if flip { !value } else { value };
-                            if implied {
-                                yes += 1;
-                            } else {
-                                no += 1;
-                            }
-                        }
-                        if yes > 0 && no > 0 {
-                            crate::boolean::witness::event("r4", "vote_coboundary_conflict"); // @witness(r4.vote_coboundary_conflict)
-                            super::dlog::record("R4", "vote_coboundary_conflict")
-                                .outcome("conflict")
-                                .text(|| {
-                                    format!(
-                                        "tier1 fragment {fragment} bit {bit}: {yes} yes vs {no} no"
-                                    )
-                                })
-                                .emit();
-                        }
-                        if yes != no {
-                            assigned.push((fragment, bit, yes > no));
-                        }
-                    }
-                }
-                if assigned.is_empty() {
-                    break;
-                }
-                for (fragment, bit, value) in assigned {
-                    labels[fragment][bit] = Some(value);
-                }
-            }
+            vote_undecided_bits(
+                &mut labels,
+                &owners,
+                &adjacency,
+                &cochain,
+                &on_surface,
+                &coincident_of,
+                leaf_count,
+                "tier1",
+            );
             undecided = labels.iter().flatten().filter(|bit| bit.is_none()).count();
         }
         if undecided > 0 {
@@ -895,64 +838,16 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                 }
             }
             if escalated_any {
-                loop {
-                    let mut assigned: Vec<(usize, usize, bool)> = Vec::new();
-                    for fragment in 0..labels.len() {
-                        for bit in 0..leaf_count {
-                            if labels[fragment][bit].is_some() {
-                                continue;
-                            }
-                            let (mut yes, mut no) = (0usize, 0usize);
-                            for &(neighbor, kind, cell, partner) in
-                                adjacency.get(fragment).into_iter().flatten()
-                            {
-                                if blocked(owners[neighbor], kind, cell, bit)
-                                    || coincident_of[neighbor].contains(&bit)
-                                {
-                                    continue;
-                                }
-                                let Some(value) = labels[neighbor][bit] else {
-                                    continue;
-                                };
-                                let flip = crosses(
-                                    kind,
-                                    partner,
-                                    owners[neighbor],
-                                    cell,
-                                    bit,
-                                    leaf_count,
-                                    &also_flips,
-                                );
-                                let implied = if flip { !value } else { value };
-                                if implied {
-                                    yes += 1;
-                                } else {
-                                    no += 1;
-                                }
-                            }
-                            if yes > 0 && no > 0 {
-                                crate::boolean::witness::event("r4", "vote_coboundary_conflict"); // @witness(r4.vote_coboundary_conflict)
-                                super::dlog::record("R4", "vote_coboundary_conflict")
-                                    .outcome("conflict")
-                                    .text(|| {
-                                        format!(
-                                            "tier2 fragment {fragment} bit {bit}: {yes} yes vs {no} no"
-                                        )
-                                    })
-                                    .emit();
-                            }
-                            if yes != no {
-                                assigned.push((fragment, bit, yes > no));
-                            }
-                        }
-                    }
-                    if assigned.is_empty() {
-                        break;
-                    }
-                    for (fragment, bit, value) in assigned {
-                        labels[fragment][bit] = Some(value);
-                    }
-                }
+                vote_undecided_bits(
+                    &mut labels,
+                    &owners,
+                    &adjacency,
+                    &cochain,
+                    &on_surface,
+                    &coincident_of,
+                    leaf_count,
+                    "tier2",
+                );
                 undecided = labels.iter().flatten().filter(|bit| bit.is_none()).count();
             }
         }
@@ -973,12 +868,16 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                             .get(fragment)
                             .into_iter()
                             .flatten()
-                            .map(|&(n, kind, cell, partner)| {
+                            .enumerate()
+                            .map(|(edge_pos, &(n, kind, cell, partner))| {
                                 format!(
-                                    "{n}:{kind:?}:{partner:?}:{:?}:blocked={}:flip={:?}:own={}",
+                                    "{n}:{kind:?}:{partner:?}:{:?}:blocked={}:crossings={:?}:own={}",
                                     labels[n].get(bit).copied().flatten(),
                                     blocked(owners[n], kind, cell, bit),
-                                    trace_flip(kind, partner, owners[n], leaf_count),
+                                    cochain
+                                        .edge_crossing_set(fragment, edge_pos)
+                                        .iter()
+                                        .collect::<Vec<_>>(),
                                     owners[n]
                                 )
                             })
@@ -1000,10 +899,11 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
         // non-blocked shared 1-cells and record any residual disagreement.
         let mut post_mismatches = 0u64;
         for (fragment, edges) in adjacency.iter().enumerate() {
-            for &(neighbor, kind, cell, partner) in edges {
+            for &(neighbor, kind, cell, _) in edges {
                 if fragment >= neighbor {
                     continue;
                 }
+                let delta = cochain.crossing_set(owners[fragment], kind, cell);
                 for bit in 0..leaf_count {
                     if bit == owners[fragment]
                         || bit == owners[neighbor]
@@ -1014,15 +914,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                         continue;
                     }
                     if let (Some(a), Some(b)) = (labels[fragment][bit], labels[neighbor][bit]) {
-                        let flip = crosses(
-                            kind,
-                            partner,
-                            owners[fragment],
-                            cell,
-                            bit,
-                            leaf_count,
-                            &also_flips,
-                        );
+                        let flip = delta.contains(bit);
                         if (a ^ flip) != b {
                             post_mismatches += 1;
                         }
@@ -1065,6 +957,29 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
 
     if labels.iter().flatten().any(|bit| bit.is_none()) {
         fill_coincident_bits(&mut labels, &coincident_all);
+    }
+    let (second_checked, second_mismatches) = second_sample_cross_check(
+        fragments,
+        leaves,
+        &owners,
+        &components,
+        &seeds,
+        &labels,
+        &enclosures,
+        &coincident_of,
+        &pruned,
+    );
+    if second_checked > 0 {
+        crate::boolean::witness::event_by("r4", "a1_second_sample_checked", second_checked as u64);
+        // @witness(r4.a1_second_sample_checked)
+    }
+    if second_mismatches > 0 {
+        crate::boolean::witness::event_by(
+            "r4",
+            "a1_second_sample_mismatch",
+            second_mismatches as u64,
+        );
+        // @witness(r4.a1_second_sample_mismatch)
     }
     lap("cross_checks");
     let mut sides: Vec<FragmentSignature> = Vec::with_capacity(fragments.len());
@@ -1119,12 +1034,13 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                         "R4SIDES fragment={fragment} face={owner}:{face} sample={sample:?} near={near:?} bits={bits:?} coincident={coincident:?} edges={:?}",
                         adjacency.get(fragment).map(|edges| edges
                             .iter()
-                            .map(|(n, k, c, p)| format!(
-                                "{n}:{}:{:#x}-{:#x}:{p:?}:also={:?}",
+                            .enumerate()
+                            .map(|(edge_pos, (n, k, c, p))| format!(
+                                "{n}:{}:{:#x}-{:#x}:{p:?}:crossings={:?}",
                                 k.label(),
                                 c.0,
                                 c.1,
-                                also_flips.get(&(*owner, c.0.min(c.1), c.0.max(c.1))).map(|set| set.iter().collect::<Vec<_>>()).unwrap_or_default()
+                                cochain.edge_crossing_set(fragment, edge_pos).iter().collect::<Vec<_>>()
                             ))
                             .collect::<Vec<_>>())
                     );
@@ -1160,11 +1076,11 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
 
     let seeds_float = seeds.iter().filter(|seed| !seed.3).count();
     let mut grade = super::nary::ConstructionGrade::CERTIFIED;
-    if seeds_float > 0 {
+    if seeds_float > 0 || cycle_mismatches > 0 || second_mismatches > 0 {
         grade.join(&truck_epistemics::P2Grade::FloatDecided, 0.0);
     }
     eprintln!(
-        "G-3A R4: leaves={leaf_count} components={} seeds_certified={} seeds_float={} authored_edges={authored_edges} trace_edges={trace_edges} unpaired_cells={unpaired_cells} conflicts=0 cross_checks={cross_checks}",
+        "G-3A R4: leaves={leaf_count} components={} seeds_certified={} seeds_float={} authored_edges={authored_edges} trace_edges={trace_edges} unpaired_cells={unpaired_cells} conflicts=0 cross_checks={cross_checks} cycle_mismatches={cycle_mismatches} second_checks={second_checked} second_mismatches={second_mismatches}",
         components.len(),
         seeds.iter().filter(|seed| seed.3).count(),
         seeds_float
@@ -1386,73 +1302,422 @@ impl EdgeKind {
 /// One adjacency edge `(neighbor, kind, cell, partner)`; `None` is a bridge.
 pub(crate) type GraphEdge = (usize, EdgeKind, (u64, u64), Option<usize>);
 
-/// Builds every leaf's fragment graph: one edge per undirected 1-cell used by
-/// exactly two fragments of that leaf, plus the authored/trace/unpaired counts.
-/// The leaves whose side changes across one 1-cell of `owner`'s face, as
-/// a test for one leaf `bit`: the cell's partner (or the other leaf of a
-/// two-leaf boolean) and every leaf in its partner set. Propagation, the
-/// neighbour votes and the conflict census all read this one rule.
-pub(crate) fn crosses(
-    kind: EdgeKind,
-    partner: Option<usize>,
-    owner: usize,
-    cell: (u64, u64),
-    bit: usize,
+static EMPTY_LEAF_SET: LeafSet = LeafSet::new();
+
+/// Authority A1: unified crossing cochain $\delta(e) \in \mathbb{F}_2^n$ on the
+/// fragment adjacency graph. Single owner of which leaves change side across
+/// each 1-cell `e`.
+pub(crate) struct CrossingCochain {
+    /// Per-fragment adjacency edge crossing sets, aligned 1:1 with `adjacency[fragment]`.
+    per_edge: Vec<Vec<LeafSet>>,
+    /// Deterministic lookup by undirected cell `(owner, lo, hi)`.
+    by_cell: BTreeMap<(usize, u64, u64), LeafSet>,
+}
+
+impl CrossingCochain {
+    /// Single-authority lookup of $\delta(e)$ for undirected cell `cell` on `owner`.
+    pub(crate) fn crossing_set(&self, owner: usize, kind: EdgeKind, cell: (u64, u64)) -> &LeafSet {
+        if kind != EdgeKind::Trace {
+            return &EMPTY_LEAF_SET;
+        }
+        let key = (owner, cell.0.min(cell.1), cell.0.max(cell.1));
+        self.by_cell.get(&key).unwrap_or(&EMPTY_LEAF_SET)
+    }
+
+    /// O(1) slice access aligned with `adjacency[fragment][edge_pos]`.
+    pub(crate) fn edge_crossing_set(&self, fragment: usize, edge_pos: usize) -> &LeafSet {
+        self.per_edge
+            .get(fragment)
+            .and_then(|row| row.get(edge_pos))
+            .unwrap_or(&EMPTY_LEAF_SET)
+    }
+
+    /// Number of trace 1-cells crossing more than one leaf.
+    pub(crate) fn multi_leaf_cell_count(&self) -> usize {
+        self.by_cell.values().filter(|set| set.len() > 1).count()
+    }
+}
+
+/// Refuses when `leaf_count > 2` and any trace 1-cell has an empty crossing set.
+fn empty_crossing_trace_refusal(
+    adjacency: &[Vec<GraphEdge>],
+    cochain: &CrossingCochain,
+) -> Option<(usize, String)> {
+    let mut missing: BTreeSet<(u64, u64)> = BTreeSet::new();
+    let mut first_fragment = None;
+    for (fragment, edges) in adjacency.iter().enumerate() {
+        for (edge_pos, &(_, kind, cell, _)) in edges.iter().enumerate() {
+            if kind != EdgeKind::Trace || !cochain.edge_crossing_set(fragment, edge_pos).is_empty()
+            {
+                continue;
+            }
+            let key = (cell.0.min(cell.1), cell.0.max(cell.1));
+            if missing.insert(key) && first_fragment.is_none() {
+                first_fragment = Some(fragment);
+            }
+        }
+    }
+    let first = missing.iter().next().copied()?;
+    let fragment = first_fragment.unwrap_or(0);
+    Some((
+        fragment,
+        format!(
+            "T3 propagation for n>2 needs the partner leaf on trace 1-cells: partnerless_edges={} first_cell=({}, {})",
+            missing.len(),
+            first.0,
+            first.1
+        ),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn vote_undecided_bits(
+    labels: &mut [Vec<Option<bool>>],
+    owners: &[usize],
+    adjacency: &[Vec<GraphEdge>],
+    cochain: &CrossingCochain,
+    on_surface: &rustc_hash::FxHashMap<(usize, u64, u64), Vec<usize>>,
+    coincident_of: &[BTreeSet<usize>],
     leaf_count: usize,
-    also_flips: &rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
-) -> bool {
-    if kind != EdgeKind::Trace {
-        return false;
+    tier_label: &str,
+) {
+    loop {
+        let mut assigned: Vec<(usize, usize, bool)> = Vec::new();
+        for fragment in 0..labels.len() {
+            for bit in 0..leaf_count {
+                if labels[fragment][bit].is_some() || coincident_of[fragment].contains(&bit) {
+                    continue;
+                }
+                let (mut yes, mut no) = (0usize, 0usize);
+                for (edge_pos, &(neighbor, kind, cell, _)) in
+                    adjacency.get(fragment).into_iter().flatten().enumerate()
+                {
+                    let neighbor_blocked = kind == EdgeKind::Authored
+                        && on_surface
+                            .get(&(owners[neighbor], cell.0.min(cell.1), cell.0.max(cell.1)))
+                            .is_some_and(|leaves_on| leaves_on.contains(&bit));
+                    if neighbor_blocked || coincident_of[neighbor].contains(&bit) {
+                        continue;
+                    }
+                    let Some(value) = labels[neighbor][bit] else {
+                        continue;
+                    };
+                    let flip = cochain.edge_crossing_set(fragment, edge_pos).contains(bit);
+                    let implied = if flip { !value } else { value };
+                    if implied {
+                        yes += 1;
+                    } else {
+                        no += 1;
+                    }
+                }
+                if yes > 0 && no > 0 {
+                    crate::boolean::witness::event("r4", "vote_coboundary_conflict"); // @witness(r4.vote_coboundary_conflict)
+                    super::dlog::record("R4", "vote_coboundary_conflict")
+                        .outcome("conflict")
+                        .text(|| {
+                            format!(
+                                "{tier_label} fragment {fragment} bit {bit}: {yes} yes vs {no} no"
+                            )
+                        })
+                        .emit();
+                }
+                if yes != no {
+                    assigned.push((fragment, bit, yes > no));
+                }
+            }
+        }
+        if assigned.is_empty() {
+            break;
+        }
+        for (fragment, bit, value) in assigned {
+            labels[fragment][bit] = Some(value);
+        }
     }
-    if trace_flip(kind, partner, owner, leaf_count) == Some(bit) {
-        return true;
+}
+
+/// Authority A1 postcondition: linear-time spanning-forest cycle consistency
+/// ($\bigoplus_{e \in C} \delta(e) = 0$ over unblocked 1-cells) recorded as
+/// witness/dlog evidence. Build-first: never converts a valid construction
+/// into a refusal.
+fn check_cochain_cycle_consistency(
+    owners: &[usize],
+    adjacency: &[Vec<GraphEdge>],
+    cochain: &CrossingCochain,
+    on_surface: &rustc_hash::FxHashMap<(usize, u64, u64), Vec<usize>>,
+    coincident_of: &[BTreeSet<usize>],
+    pruned: &[bool],
+) -> (usize, usize) {
+    let n = owners.len();
+    let mut visited = vec![false; n];
+    let mut potential: Vec<LeafSet> = vec![LeafSet::new(); n];
+    let mut tree_parent_edge: Vec<Option<(usize, (u64, u64))>> = vec![None; n];
+    let mut comp_verts: Vec<usize> = Vec::new();
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    let mut checked_edges = 0usize;
+    let mut mismatches = 0usize;
+
+    for start in 0..n {
+        if visited[start] || pruned.get(start).copied().unwrap_or(false) {
+            continue;
+        }
+        visited[start] = true;
+        comp_verts.clear();
+        queue.clear();
+        queue.push_back(start);
+        let owner = owners[start];
+        let mut comp_blocked = LeafSet::singleton(owner);
+
+        while let Some(u) = queue.pop_front() {
+            comp_verts.push(u);
+            for &bit in &coincident_of[u] {
+                comp_blocked.insert(bit);
+            }
+            for (edge_pos, &(v, kind, cell, _)) in
+                adjacency.get(u).into_iter().flatten().enumerate()
+            {
+                if pruned.get(v).copied().unwrap_or(false) || v == u {
+                    continue;
+                }
+                let key = (cell.0.min(cell.1), cell.0.max(cell.1));
+                if kind == EdgeKind::Authored {
+                    if let Some(leaves_on) = on_surface.get(&(owner, key.0, key.1)) {
+                        for &bit in leaves_on {
+                            comp_blocked.insert(bit);
+                        }
+                    }
+                }
+                if !visited[v] {
+                    visited[v] = true;
+                    let mut next_pot = potential[u].clone();
+                    next_pot.xor_with(cochain.edge_crossing_set(u, edge_pos));
+                    potential[v] = next_pot;
+                    tree_parent_edge[v] = Some((u, key));
+                    queue.push_back(v);
+                }
+            }
+        }
+
+        for &u in &comp_verts {
+            for (edge_pos, &(v, kind, cell, _)) in
+                adjacency.get(u).into_iter().flatten().enumerate()
+            {
+                if u >= v || pruned.get(v).copied().unwrap_or(false) {
+                    continue;
+                }
+                let key = (cell.0.min(cell.1), cell.0.max(cell.1));
+                if tree_parent_edge[v] == Some((u, key)) || tree_parent_edge[u] == Some((v, key)) {
+                    continue;
+                }
+                checked_edges += 1;
+                let mut cycle_xor = potential[u].clone();
+                cycle_xor.xor_with(&potential[v]);
+                cycle_xor.xor_with(cochain.edge_crossing_set(u, edge_pos));
+                cycle_xor.difference_with(&comp_blocked);
+                if !cycle_xor.is_empty() {
+                    mismatches += 1;
+                    let bits: Vec<usize> = cycle_xor.iter().collect();
+                    super::dlog::record("R4", "a1_cycle_mismatch")
+                        .outcome("mismatch")
+                        .text(|| {
+                            format!(
+                                "owner={owner} u={u} v={v} kind={} cell=({:#x},{:#x}) bits={bits:?}",
+                                kind.label(),
+                                key.0,
+                                key.1
+                            )
+                        })
+                        .emit();
+                }
+            }
+        }
     }
-    bit != owner
-        && also_flips
-            .get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
-            .is_some_and(|set| set.contains(bit))
+
+    (checked_edges, mismatches)
+}
+
+/// Authority A1 completeness check: at a second, independent interior sample
+/// per `(component, other)` (distinct from the component's seed fragment),
+/// compare the propagated signature bit with a direct membership query,
+/// recorded as evidence without turning valid constructions into refusals.
+#[allow(clippy::too_many_arguments)]
+fn second_sample_cross_check(
+    fragments: &Fragments,
+    leaves: &[LeafSolid],
+    owners: &[usize],
+    components: &[Vec<usize>],
+    seeds: &[(usize, usize, bool, bool)],
+    labels: &[Vec<Option<bool>>],
+    enclosures: &[Option<[[f64; 3]; 2]>],
+    coincident_of: &[BTreeSet<usize>],
+    pruned: &[bool],
+) -> (usize, usize) {
+    let mut comp_of = vec![usize::MAX; owners.len()];
+    for (cno, comp) in components.iter().enumerate() {
+        for &frag in comp {
+            if let Some(slot) = comp_of.get_mut(frag) {
+                *slot = cno;
+            }
+        }
+    }
+    let mut seed_by_comp_other: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for &(frag, other, _, _) in seeds {
+        let cno = comp_of.get(frag).copied().unwrap_or(usize::MAX);
+        if cno != usize::MAX {
+            seed_by_comp_other.entry((cno, other)).or_insert(frag);
+        }
+    }
+
+    let mut checked = 0usize;
+    let mut mismatches = 0usize;
+    for (cno, component) in components.iter().enumerate() {
+        if component.len() < 2 {
+            continue;
+        }
+        let Some(&first) = component.first() else {
+            continue;
+        };
+        if pruned.get(first).copied().unwrap_or(false) {
+            continue;
+        }
+        let owner = owners[first];
+        let owner_certified = leaves[owner].boundary().enclosure_notes().is_empty();
+        for (other, leaf) in leaves.iter().enumerate() {
+            if other == owner || !super::interact::leaves_interact(owner, other) {
+                continue;
+            }
+            let Some(&seed_frag) = seed_by_comp_other.get(&(cno, other)) else {
+                continue;
+            };
+            let seed_val = labels[seed_frag][other];
+            let candidate = component
+                .iter()
+                .copied()
+                .find(|&f| {
+                    f != seed_frag
+                        && !pruned.get(f).copied().unwrap_or(false)
+                        && !coincident_of[f].contains(&other)
+                        && labels[f][other].is_some()
+                        && labels[f][other] != seed_val
+                })
+                .or_else(|| {
+                    component.iter().copied().rev().find(|&f| {
+                        f != seed_frag
+                            && !pruned.get(f).copied().unwrap_or(false)
+                            && !coincident_of[f].contains(&other)
+                            && labels[f][other].is_some()
+                    })
+                });
+            let Some(f2) = candidate else {
+                continue;
+            };
+            let Some(geometry) = fragments.fragments()[f2].geometry() else {
+                continue;
+            };
+            let enclosures_certified =
+                owner_certified && leaf.boundary().enclosure_notes().is_empty();
+            if enclosures_certified {
+                if let (Some(own), Some(other_box)) = (
+                    leaves[owner]
+                        .boundary()
+                        .face_bbox(geometry.provenance().face() as usize),
+                    enclosures[other],
+                ) {
+                    if disjoint_enclosures(own, other_box) {
+                        checked += 1;
+                        if labels[f2][other] != Some(false) {
+                            mismatches += 1;
+                            super::dlog::record("R4", "a1_second_sample_mismatch")
+                                .outcome("mismatch")
+                                .text(|| {
+                                    format!(
+                                        "owner={owner} comp={cno} f2={f2} other={other} propagated={:?} direct=false(disjoint)",
+                                        labels[f2][other]
+                                    )
+                                })
+                                .emit();
+                        }
+                        continue;
+                    }
+                }
+            }
+            let Some(raw_sample) = seed_float::most_interior_sample(geometry)
+                .or_else(|| seed_float::fragment_sample_point(geometry))
+            else {
+                continue;
+            };
+            let sample = seed_float::surface_projected_sample(&leaves[owner], geometry, raw_sample);
+            let extent = enclosures[other]
+                .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
+                .unwrap_or(1.0);
+            let clearance = (TIER2_CLEARANCE_REL * extent).max(1.0e-12 * extent.max(1.0));
+            let too_thin = seed_float::fragment_inradius(geometry, sample)
+                .is_some_and(|inradius| inradius < clearance);
+            if too_thin || super::membership::on_surface(sample, leaf, clearance) {
+                continue;
+            }
+            let (Some(direct_inside), _) = seed_float::point_in_solid(sample, leaf) else {
+                continue;
+            };
+            checked += 1;
+            if labels[f2][other] != Some(direct_inside) {
+                mismatches += 1;
+                super::dlog::record("R4", "a1_second_sample_mismatch")
+                    .outcome("mismatch")
+                    .text(|| {
+                        format!(
+                            "owner={owner} comp={cno} f2={f2} other={other} propagated={:?} direct={direct_inside}",
+                            labels[f2][other]
+                        )
+                    })
+                    .emit();
+            }
+        }
+    }
+    (checked, mismatches)
+}
+
+/// Compatibility anchor keeping unowned `trace1_partner` helper symbols
+/// reachable under `--release` (`#![deny(warnings)]`) while R4 uses the
+/// unified [`CrossingCochain`] authority.
+#[doc(hidden)]
+pub fn legacy_trace1_partner_compat(
+    left: Option<usize>,
+    right: Option<usize>,
+    owner: usize,
+    leaf_count: usize,
+) -> (Option<usize>, Option<usize>, Option<(usize, String)>) {
+    let adjacency: Vec<Vec<GraphEdge>> = Vec::new();
+    let _ = super::trace1_partner::partnerless_trace_cells(&adjacency);
+    (
+        super::trace1_partner::merge_partners(left, right),
+        super::trace1_partner::trace_flip(EdgeKind::Trace, left, owner, leaf_count),
+        super::trace1_partner::partnerless_trace_refusal(&adjacency),
+    )
 }
 
 pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
-    let (adjacency, authored, trace, unpaired, _, _) =
-        fragment_graph_and_partner_sets(fragments, &[], false, false);
+    let (adjacency, _, authored, trace, unpaired) = fragment_graph_and_cochain(fragments, &[], 0);
     (adjacency, authored, trace, unpaired)
 }
 
-/// Single-pass builder for the fragment graph together with partner-set cells
-/// (`also_cells`, `also_flips`) and disagreeing-partner trace cells, avoiding
-/// repeated fragment edge allocations and redundant hash tables.
-#[allow(clippy::type_complexity)]
-fn fragment_graph_and_partner_sets(
+/// Deterministic single-pass builder for the fragment graph and unified
+/// [`CrossingCochain`]. Uses `BTreeMap` so adjacency and cochain order never
+/// depends on hash iteration.
+fn fragment_graph_and_cochain(
     fragments: &Fragments,
     pruned: &[bool],
-    check_partner_set: bool,
-    check_partner_disagree: bool,
-) -> (
-    Vec<Vec<GraphEdge>>,
-    usize,
-    usize,
-    usize,
-    rustc_hash::FxHashSet<(usize, u64, u64)>,
-    rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
-) {
-    type UseEntry = (usize, CellSegmentSource, Option<usize>);
+    leaf_count: usize,
+) -> (Vec<Vec<GraphEdge>>, CrossingCochain, usize, usize, usize) {
+    type UseEntry = (usize, CellSegmentSource, LeafSet, LeafSet);
     enum EdgeUse {
         One(UseEntry),
         Two(UseEntry, UseEntry),
         Many,
     }
     let mut adjacency: Vec<Vec<GraphEdge>> = vec![Vec::new(); fragments.len()];
-    let mut uses: rustc_hash::FxHashMap<(usize, u64, u64), EdgeUse> =
-        rustc_hash::FxHashMap::default();
-    let mut also_cells: rustc_hash::FxHashSet<(usize, u64, u64)> = rustc_hash::FxHashSet::default();
-    let mut also_flips: rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet> =
-        rustc_hash::FxHashMap::default();
-    // (first_partner, every partner seen, multi_flag)
-    let mut seen_partners: rustc_hash::FxHashMap<
-        (usize, u64, u64),
-        (usize, crate::boolean::nary::LeafSet, bool),
-    > = rustc_hash::FxHashMap::default();
+    let mut per_edge: Vec<Vec<LeafSet>> = vec![Vec::new(); fragments.len()];
+    let mut by_cell: BTreeMap<(usize, u64, u64), LeafSet> = BTreeMap::new();
+    let mut uses: BTreeMap<(usize, u64, u64), EdgeUse> = BTreeMap::new();
     let mut unpaired_cells = 0usize;
     for (index, fragment) in fragments.fragments().iter().enumerate() {
         if pruned.get(index).copied().unwrap_or(false) {
@@ -1464,85 +1729,65 @@ fn fragment_graph_and_partner_sets(
         };
         let owner = geometry.provenance().leaf();
         let sources = geometry.edge_sources();
-        let partners = geometry.edge_partners();
-        let also = geometry.edge_also();
-        let has_also = !also.is_empty();
+        let edge_crossings = geometry.edge_crossings();
+        let edge_contacts = geometry.edge_contacts();
         for (edge_idx, (from, to)) in geometry.iter_edges().enumerate() {
-            let lo = from.min(to);
-            let hi = from.max(to);
-            let key = (owner, lo, hi);
-            if has_also {
-                if let Some(mask) = also.get(edge_idx) {
-                    if !mask.is_empty() {
-                        if check_partner_set {
-                            also_cells.insert(key);
-                        }
-                        also_flips.entry(key).or_default().union_with(mask);
-                    }
-                }
-            }
-            let partner = partners.get(edge_idx).copied().flatten();
-            if check_partner_disagree {
-                if let Some(p) = partner {
-                    seen_partners
-                        .entry(key)
-                        .and_modify(|e| {
-                            if e.0 != p {
-                                e.2 = true;
-                            }
-                            e.1.insert(p);
-                        })
-                        .or_insert_with(|| {
-                            (
-                                p,
-                                [p].into_iter().collect::<crate::boolean::nary::LeafSet>(),
-                                false,
-                            )
-                        });
-                }
-            }
             let Some(&source) = sources.get(edge_idx) else {
                 continue;
             };
-            if edge_idx >= partners.len() {
+            let Some(raw_crossings) = edge_crossings.get(edge_idx) else {
                 continue;
-            }
+            };
             if from == to {
                 unpaired_cells += 1;
                 continue;
             }
-            let entry = (index, source, partner);
+            let contacts = edge_contacts.get(edge_idx).cloned().unwrap_or_default();
+            let mut crossings = if source == CellSegmentSource::Trace {
+                raw_crossings.clone()
+            } else {
+                LeafSet::new()
+            };
+            crossings.remove(owner);
+            crossings.difference_with(&contacts);
+            let lo = from.min(to);
+            let hi = from.max(to);
+            let key = (owner, lo, hi);
+            let entry = (index, source, crossings, contacts);
             match uses.entry(key) {
-                std::collections::hash_map::Entry::Vacant(slot) => {
+                std::collections::btree_map::Entry::Vacant(slot) => {
                     slot.insert(EdgeUse::One(entry));
                 }
-                std::collections::hash_map::Entry::Occupied(mut slot) => match *slot.get() {
-                    EdgeUse::One(first) => *slot.get_mut() = EdgeUse::Two(first, entry),
+                std::collections::btree_map::Entry::Occupied(mut slot) => match slot.get_mut() {
+                    EdgeUse::One(first) => {
+                        let first = std::mem::replace(
+                            first,
+                            (
+                                0,
+                                CellSegmentSource::FaceBoundary,
+                                LeafSet::new(),
+                                LeafSet::new(),
+                            ),
+                        );
+                        *slot.get_mut() = EdgeUse::Two(first, entry);
+                    }
                     EdgeUse::Two(_, _) | EdgeUse::Many => *slot.get_mut() = EdgeUse::Many,
                 },
             }
         }
     }
-    for (key, (_, mask, multi)) in seen_partners {
-        if multi {
-            also_cells.insert(key);
-            also_flips.entry(key).or_default().union_with(&mask);
-        }
-    }
-    let mut paired: Vec<((usize, u64, u64), UseEntry, UseEntry)> = Vec::with_capacity(uses.len());
-    for (key, members) in uses {
-        match members {
-            EdgeUse::Two(left, right) if left.0 != right.0 => paired.push((key, left, right)),
-            EdgeUse::One(_) | EdgeUse::Two(_, _) | EdgeUse::Many => unpaired_cells += 1,
-        }
-    }
-    // Sort by canonical key so adjacency order matches `BTreeMap` identically.
-    paired.sort_unstable_by_key(|(key, _, _)| *key);
     let mut authored_edges = 0usize;
     let mut trace_edges = 0usize;
-    for ((_, from, to), (left, left_source, left_partner), (right, right_source, right_partner)) in
-        paired
-    {
+    for ((owner, from, to), members) in uses {
+        let (left, right) = match members {
+            EdgeUse::Two(left, right) if left.0 != right.0 => (left, right),
+            EdgeUse::One(_) | EdgeUse::Two(_, _) | EdgeUse::Many => {
+                unpaired_cells += 1;
+                continue;
+            }
+        };
+        let (left_idx, left_source, mut left_crossings, left_contacts) = left;
+        let (right_idx, right_source, right_crossings, right_contacts) = right;
         let kind = if left_source == CellSegmentSource::Trace
             || right_source == CellSegmentSource::Trace
         {
@@ -1550,20 +1795,53 @@ fn fragment_graph_and_partner_sets(
         } else {
             EdgeKind::Authored
         };
-        let partner = merge_partners(left_partner, right_partner);
+        let delta = if kind == EdgeKind::Trace {
+            left_crossings.union_with(&right_crossings);
+            left_crossings.difference_with(&left_contacts);
+            left_crossings.difference_with(&right_contacts);
+            left_crossings.remove(owner);
+            if left_crossings.is_empty() && leaf_count == 2 {
+                left_crossings.insert(1 - owner);
+            }
+            left_crossings
+        } else {
+            LeafSet::new()
+        };
+        let legacy_partner = if kind == EdgeKind::Trace {
+            delta.single()
+        } else {
+            None
+        };
         match kind {
             EdgeKind::Authored => authored_edges += 1,
-            EdgeKind::Trace => trace_edges += 1,
+            EdgeKind::Trace => {
+                trace_edges += 1;
+                if !delta.is_empty() {
+                    by_cell.insert((owner, from, to), delta.clone());
+                }
+            }
         }
-        push_bidirectional(&mut adjacency, left, right, kind, (from, to), partner);
+        push_bidirectional(
+            &mut adjacency,
+            left_idx,
+            right_idx,
+            kind,
+            (from, to),
+            legacy_partner,
+        );
+        if let Some(slot) = per_edge.get_mut(left_idx) {
+            slot.push(delta.clone());
+        }
+        if let Some(slot) = per_edge.get_mut(right_idx) {
+            slot.push(delta);
+        }
     }
     (
         adjacency,
+        CrossingCochain { per_edge, by_cell },
         authored_edges,
         trace_edges,
         unpaired_cells,
-        also_cells,
-        also_flips,
     )
 }
 
@@ -2466,7 +2744,7 @@ fn propagate_with_parents(
     components: &[Vec<usize>],
     enclosures: &[Option<[[f64; 3]; 2]>],
     exclude: Option<(usize, u64, u64)>,
-    also_flips: &rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
+    cochain: &CrossingCochain,
 ) -> (
     Vec<Vec<Option<bool>>>,
     Vec<Option<ParentEdge>>,
@@ -2534,15 +2812,18 @@ fn propagate_with_parents(
     while let Some(fragment) = queue.pop_front() {
         let source = labels[fragment].clone();
         let owner = *owners.get(fragment).unwrap_or(&0);
-        for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
+        for (edge_pos, &(neighbor, kind, cell, _)) in
+            adjacency.get(fragment).into_iter().flatten().enumerate()
+        {
             if exclude == Some((owner, cell.0, cell.1)) {
                 continue;
             }
+            let delta = cochain.edge_crossing_set(fragment, edge_pos);
             let incoming: Vec<Option<bool>> = source
                 .iter()
                 .enumerate()
                 .map(|(bit, value)| {
-                    let flip = crosses(kind, partner, owner, cell, bit, leaf_count, also_flips);
+                    let flip = bit != owner && delta.contains(bit);
                     value.map(|inside| if flip { !inside } else { inside })
                 })
                 .collect();
@@ -2629,8 +2910,8 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
                 .map_or(0, |geometry| geometry.provenance().leaf()),
         );
     }
-    let (adjacency, _authored, _trace, _unpaired, _also_cells, also_flips) =
-        fragment_graph_and_partner_sets(fragments, &[], false, true);
+    let (adjacency, cochain, _authored, _trace, _unpaired) =
+        fragment_graph_and_cochain(fragments, &[], leaf_count);
     let enclosures: Vec<Option<[[f64; 3]; 2]>> = leaves.iter().map(leaf_enclosure).collect();
     let components = fragment_components(&owners, &adjacency, leaf_count);
     let (labels, parents, seeds, pending) = propagate_with_parents(
@@ -2641,7 +2922,7 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
         &components,
         &enclosures,
         None,
-        &also_flips,
+        &cochain,
     );
 
     let Some(pending) = pending else {
@@ -2685,7 +2966,7 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
         &components,
         &enclosures,
         Some((left_leaf, pending.cell.0, pending.cell.1)),
-        &also_flips,
+        &cochain,
     );
     ConflictCensus {
         conflict: Some(site),
@@ -3131,20 +3412,24 @@ mod tests {
         ));
     }
 
-    /// A trace 1-cell that also crosses leaves past index 127 keeps them in
-    /// its partner set, both from the cell's own `also` set and from a second
-    /// fragment that names a different partner.
+    /// Authority A1: a trace 1-cell exposes one unified crossing set across
+    /// all leaves (including `>128`), while authored 1-cells and other owners
+    /// return empty.
     #[test]
     fn a_trace_cell_crosses_its_partner_and_every_leaf_in_its_partner_set() {
-        let mut also = rustc_hash::FxHashMap::default();
-        also.insert(
+        let mut by_cell = std::collections::BTreeMap::new();
+        by_cell.insert(
             (0usize, 3u64, 7u64),
-            [5usize, 200]
+            [1usize, 5, 200]
                 .into_iter()
                 .collect::<crate::boolean::nary::LeafSet>(),
         );
+        let cochain = super::CrossingCochain {
+            per_edge: Vec::new(),
+            by_cell,
+        };
         let cross =
-            |kind: super::EdgeKind, bit| super::crosses(kind, Some(1), 0, (7, 3), bit, 300, &also);
+            |kind: super::EdgeKind, bit| cochain.crossing_set(0, kind, (7, 3)).contains(bit);
         assert!(cross(super::EdgeKind::Trace, 1));
         assert!(cross(super::EdgeKind::Trace, 5));
         assert!(cross(super::EdgeKind::Trace, 200));
@@ -3152,52 +3437,43 @@ mod tests {
         assert!(!cross(super::EdgeKind::Trace, 4));
         assert!(!cross(super::EdgeKind::Authored, 5));
         // The set belongs to leaf 0's face: the same cell ids on another
-        // leaf's face cross nothing extra.
-        assert!(!super::crosses(
-            super::EdgeKind::Trace,
-            Some(1),
-            2,
-            (3, 7),
-            5,
-            300,
-            &also
-        ));
+        // leaf's face cross nothing.
+        assert!(!cochain
+            .crossing_set(2, super::EdgeKind::Trace, (3, 7))
+            .contains(5));
     }
 
     #[test]
     fn a_partner_set_keeps_leaves_past_one_hundred_twenty_eight() {
         use crate::boolean::nary::LeafSet;
         let leaves = 201;
-        let shared = |owner: usize,
-                      coords: [[f64; 3]; 4],
-                      ids: [u64; 4],
-                      partners: [Option<usize>; 4],
-                      also: Vec<LeafSet>| {
-            let sources = (0..4)
-                .map(|edge| {
-                    if partners[edge].is_some() {
-                        CellSegmentSource::Trace
-                    } else {
-                        CellSegmentSource::FaceBoundary
-                    }
-                })
-                .collect();
-            let Some(geometry) = FragmentGeometry::from_parts_with_sources_and_partners(
-                FaceRef::new(owner, 0),
-                0,
-                coords.to_vec(),
-                vec![vec![0, 1, 2, 3]],
-                ids.to_vec(),
-                sources,
-                partners.to_vec(),
-            ) else {
-                unreachable!("an audited cell geometry");
+        let shared =
+            |owner: usize, coords: [[f64; 3]; 4], ids: [u64; 4], crossings: Vec<LeafSet>| {
+                let sources = crossings
+                    .iter()
+                    .map(|set| {
+                        if set.is_empty() {
+                            CellSegmentSource::FaceBoundary
+                        } else {
+                            CellSegmentSource::Trace
+                        }
+                    })
+                    .collect();
+                let Some(geometry) = FragmentGeometry::from_parts_with_crossings(
+                    FaceRef::new(owner, 0),
+                    0,
+                    coords.to_vec(),
+                    vec![vec![0, 1, 2, 3]],
+                    ids.to_vec(),
+                    sources,
+                    crossings,
+                ) else {
+                    unreachable!("an audited cell geometry");
+                };
+                let mut bits = vec![false; leaves];
+                bits[owner] = true;
+                Fragment::certified(Signature::from_bits(&bits), geometry)
             };
-            let mut bits = vec![false; leaves];
-            bits[owner] = true;
-            Fragment::certified(Signature::from_bits(&bits), geometry.with_edge_also(also))
-        };
-        let far: LeafSet = [200].into_iter().collect();
         let left = shared(
             0,
             [
@@ -3207,8 +3483,12 @@ mod tests {
                 [0.0, 1.0, 0.0],
             ],
             [0, 1, 2, 3],
-            [None, Some(150), None, None],
-            vec![LeafSet::new(), far, LeafSet::new(), LeafSet::new()],
+            vec![
+                LeafSet::new(),
+                [150, 200].into_iter().collect(),
+                LeafSet::new(),
+                LeafSet::new(),
+            ],
         );
         let right = shared(
             0,
@@ -3219,16 +3499,287 @@ mod tests {
                 [1.0, 1.0, 0.0],
             ],
             [1, 4, 5, 2],
-            [None, None, None, Some(1)],
-            vec![],
+            vec![
+                LeafSet::new(),
+                LeafSet::new(),
+                LeafSet::new(),
+                LeafSet::singleton(1),
+            ],
         );
         let fragments = Fragments::new(vec![left, right]);
-        let (_, _, _, _, cells, flips) =
-            super::fragment_graph_and_partner_sets(&fragments, &[], true, true);
-        assert!(cells.contains(&(0, 1, 2)));
-        let set = flips
-            .get(&(0, 1, 2))
-            .expect("the shared trace cell has a partner set");
+        let (_adj, cochain, _, _, _) = super::fragment_graph_and_cochain(&fragments, &[], leaves);
+        let set = cochain.crossing_set(0, super::EdgeKind::Trace, (1, 2));
         assert_eq!(set.iter().collect::<Vec<_>>(), vec![1, 150, 200]);
+    }
+
+    #[test]
+    fn c4_neighbor_vote_applies_full_crossing_set_past_128_and_separates_contacts() {
+        use crate::boolean::nary::LeafSet;
+        let leaves = 201;
+        let coords0 = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let coords1 = [
+            [1.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ];
+        let make_frag = |coords: [[f64; 3]; 4],
+                         ids: [u64; 4],
+                         edge_idx: usize,
+                         cross: LeafSet,
+                         contact: LeafSet| {
+            let mut sources = vec![CellSegmentSource::FaceBoundary; 4];
+            sources[edge_idx] = CellSegmentSource::Trace;
+            let mut crossings = vec![LeafSet::new(); 4];
+            crossings[edge_idx] = cross;
+            let mut contacts = vec![LeafSet::new(); 4];
+            contacts[edge_idx] = contact;
+            let geom = FragmentGeometry::from_parts_with_crossings(
+                FaceRef::new(0, 0),
+                0,
+                coords.to_vec(),
+                vec![vec![0, 1, 2, 3]],
+                ids.to_vec(),
+                sources,
+                crossings,
+            )
+            .expect("valid cell geometry")
+            .with_edge_contacts(contacts);
+            let mut bits = vec![false; leaves];
+            bits[0] = true;
+            Fragment::certified(Signature::from_bits(&bits), geom)
+        };
+        let left = make_frag(
+            coords0,
+            [0, 1, 2, 3],
+            1,
+            [5, 160, 200].into_iter().collect(),
+            [160].into_iter().collect(),
+        );
+        let right = make_frag(
+            coords1,
+            [1, 4, 5, 2],
+            3,
+            [5, 200].into_iter().collect(),
+            LeafSet::new(),
+        );
+        let fragments = Fragments::new(vec![left, right]);
+        let owners = [0usize, 0usize];
+        let (adjacency, cochain, _, _, _) =
+            super::fragment_graph_and_cochain(&fragments, &[], leaves);
+        let on_surface = rustc_hash::FxHashMap::default();
+        let coincident_of = vec![std::collections::BTreeSet::new(); 2];
+        let mut labels = vec![vec![Some(false); leaves], vec![None; leaves]];
+        labels[1][0] = Some(true);
+        labels[0][0] = Some(true);
+        super::vote_undecided_bits(
+            &mut labels,
+            &owners,
+            &adjacency,
+            &cochain,
+            &on_surface,
+            &coincident_of,
+            leaves,
+            "test",
+        );
+        // Crossings 5 and 200 both flip; contact 160 does NOT flip.
+        assert_eq!(labels[1][5], Some(true));
+        assert_eq!(labels[1][200], Some(true));
+        assert_eq!(labels[1][160], Some(false));
+        assert_eq!(labels[1][4], Some(false));
+    }
+
+    #[test]
+    fn spanning_forest_cycle_consistency_detects_inconsistency_without_refusal() {
+        use crate::boolean::nary::LeafSet;
+        // 4 fragments arranged in a 2x2 grid sharing center vertex 8:
+        // f0 --e01-- f1 --e13-- f3 --e32-- f2 --e20-- f0.
+        let coords = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let make_box_frag =
+            |ids: [u64; 4], sources: [CellSegmentSource; 4], cross: [LeafSet; 4]| {
+                let geom = FragmentGeometry::from_parts_with_crossings(
+                    FaceRef::new(0, 0),
+                    0,
+                    coords.to_vec(),
+                    vec![vec![0, 1, 2, 3]],
+                    ids.to_vec(),
+                    sources.to_vec(),
+                    cross.to_vec(),
+                )
+                .expect("valid cell");
+                Fragment::certified(Signature::from_bits(&[true, false]), geom)
+            };
+        let t = CellSegmentSource::Trace;
+        let a = CellSegmentSource::FaceBoundary;
+        let f0 = make_box_frag(
+            [10, 11, 18, 13],
+            [a, t, t, a],
+            [
+                LeafSet::new(),
+                LeafSet::singleton(150),
+                LeafSet::singleton(150),
+                LeafSet::new(),
+            ],
+        );
+        let f1 = make_box_frag(
+            [11, 12, 14, 18],
+            [a, a, t, t],
+            [
+                LeafSet::new(),
+                LeafSet::new(),
+                LeafSet::singleton(150),
+                LeafSet::singleton(150),
+            ],
+        );
+        let f3 = make_box_frag(
+            [18, 14, 15, 16],
+            [t, a, a, t],
+            [
+                LeafSet::singleton(150),
+                LeafSet::new(),
+                LeafSet::new(),
+                LeafSet::singleton(150),
+            ],
+        );
+        let f2 = make_box_frag(
+            [13, 18, 16, 17],
+            [t, t, a, a],
+            [
+                LeafSet::singleton(150),
+                LeafSet::singleton(150),
+                LeafSet::new(),
+                LeafSet::new(),
+            ],
+        );
+        let consistent = Fragments::new(vec![f0.clone(), f1.clone(), f3.clone(), f2.clone()]);
+        let (adj, cochain, _, _, _) = super::fragment_graph_and_cochain(&consistent, &[], 200);
+        let on_surface = rustc_hash::FxHashMap::default();
+        let coinc = vec![std::collections::BTreeSet::new(); 4];
+        let (checked, mismatches) = super::check_cochain_cycle_consistency(
+            &[0, 0, 0, 0],
+            &adj,
+            &cochain,
+            &on_surface,
+            &coinc,
+            &[],
+        );
+        assert_eq!(checked, 1);
+        assert_eq!(mismatches, 0);
+
+        // Now drop the crossing on the f3-f2 edge (e32) on both sides so the cycle XOR != 0.
+        let f3_bad = make_box_frag(
+            [18, 14, 15, 16],
+            [t, a, a, a],
+            [
+                LeafSet::singleton(150),
+                LeafSet::new(),
+                LeafSet::new(),
+                LeafSet::new(),
+            ],
+        );
+        let f2_bad = make_box_frag(
+            [13, 18, 16, 17],
+            [t, a, a, a],
+            [
+                LeafSet::singleton(150),
+                LeafSet::new(),
+                LeafSet::new(),
+                LeafSet::new(),
+            ],
+        );
+        let inconsistent = Fragments::new(vec![f0, f1, f3_bad, f2_bad]);
+        let (adj_b, cochain_b, _, _, _) =
+            super::fragment_graph_and_cochain(&inconsistent, &[], 200);
+        let (checked_b, mismatches_b) = super::check_cochain_cycle_consistency(
+            &[0, 0, 0, 0],
+            &adj_b,
+            &cochain_b,
+            &on_surface,
+            &coinc,
+            &[],
+        );
+        assert_eq!(checked_b, 1);
+        assert_eq!(mismatches_b, 1);
+    }
+
+    #[test]
+    fn second_sample_cross_check_flags_missed_crossing_without_refusal() {
+        let leaves = vec![
+            LeafSolid::from_boundary(70, box_boundary([0.0, 0.0, 0.0], [2.0, 2.0, 2.0])),
+            LeafSolid::from_boundary(71, box_boundary([1.0, 0.0, -1.0], [3.0, 2.0, 1.0])),
+        ];
+        // Two fragments on face z=0 of leaf 0: f0 at x in [0,1] (outside leaf 1),
+        // f1 at x in [1,2] (inside leaf 1).
+        let make_cell = |x0: f64, x1: f64, ids: [u64; 4], src1: CellSegmentSource| {
+            let geom = FragmentGeometry::from_parts_with_crossings(
+                FaceRef::new(0, 0),
+                0,
+                vec![
+                    [x0, 0.0, 0.0],
+                    [x1, 0.0, 0.0],
+                    [x1, 2.0, 0.0],
+                    [x0, 2.0, 0.0],
+                ],
+                vec![vec![0, 1, 2, 3]],
+                ids.to_vec(),
+                vec![
+                    CellSegmentSource::FaceBoundary,
+                    src1,
+                    CellSegmentSource::FaceBoundary,
+                    CellSegmentSource::FaceBoundary,
+                ],
+                vec![crate::boolean::nary::LeafSet::new(); 4],
+            )
+            .expect("valid cell");
+            Fragment::certified(Signature::from_bits(&[true, false]), geom)
+        };
+        let f0 = make_cell(0.0, 1.0, [0, 1, 2, 3], CellSegmentSource::FaceBoundary);
+        let f1 = make_cell(1.0, 2.0, [1, 4, 5, 2], CellSegmentSource::FaceBoundary);
+        let fragments = Fragments::new(vec![f0, f1]);
+        let owners = [0, 0];
+        let components = vec![vec![0, 1]];
+        let enclosures: Vec<_> = leaves.iter().map(super::leaf_enclosure).collect();
+        let coinc = vec![std::collections::BTreeSet::new(); 2];
+        // Suppose propagation missed the crossing so f1 kept false (wrong).
+        let labels = vec![vec![Some(true), Some(false)], vec![Some(true), Some(false)]];
+        let (checked, mismatches) = super::second_sample_cross_check(
+            &fragments,
+            &leaves,
+            &owners,
+            &components,
+            &[(0, 1, false, true)],
+            &labels,
+            &enclosures,
+            &coinc,
+            &[],
+        );
+        assert_eq!(checked, 1);
+        assert_eq!(mismatches, 1);
+
+        // With the crossing propagated (f1 has true), mismatch drops to 0.
+        let labels_ok = vec![vec![Some(true), Some(false)], vec![Some(true), Some(true)]];
+        let (checked_ok, mismatches_ok) = super::second_sample_cross_check(
+            &fragments,
+            &leaves,
+            &owners,
+            &components,
+            &[(0, 1, false, true)],
+            &labels_ok,
+            &enclosures,
+            &coinc,
+            &[],
+        );
+        assert_eq!(checked_ok, 1);
+        assert_eq!(mismatches_ok, 0);
     }
 }

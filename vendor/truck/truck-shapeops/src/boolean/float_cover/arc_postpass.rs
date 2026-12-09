@@ -2,6 +2,80 @@
 
 use super::*;
 
+/// Authority A1 helper on `FaceArc`: unified crossing set for one 1-cell
+/// `pair` `(lo, hi)`, combining `arc.partner` and every entry in `arc.also`
+/// matching `pair`.
+pub(super) fn arc_pair_crossing_set(arc: &FaceArc, pair: (u64, u64)) -> nary::LeafSet {
+    let key = (pair.0.min(pair.1), pair.0.max(pair.1));
+    let mut set = nary::LeafSet::new();
+    if let Some(leaf) = arc.partner {
+        set.insert(leaf);
+    }
+    for &(entry_pair, leaf) in &arc.also {
+        if entry_pair == key {
+            set.insert(leaf);
+        }
+    }
+    set
+}
+
+/// Authority A1 helper on `FaceArc`: adds every leaf in `leaves` to `arc` on
+/// 1-cell `pair`, preserving `arc.partner` and deduplicating `arc.also`.
+/// Empty `leaves` (e.g. non-crossing contacts) adds nothing.
+pub(super) fn add_arc_pair_crossings(arc: &mut FaceArc, pair: (u64, u64), leaves: &nary::LeafSet) {
+    let key = (pair.0.min(pair.1), pair.0.max(pair.1));
+    for leaf in leaves.iter() {
+        if arc.partner != Some(leaf) && !arc.also.contains(&(key, leaf)) {
+            arc.also.push((key, leaf));
+        }
+    }
+}
+
+/// Remaps `arc.also` 1-cell keys through `map_id`, dropping collapsed
+/// zero-length pairs and deduplicating.
+fn remap_arc_also_pairs(
+    also: Vec<((u64, u64), usize)>,
+    mut map_id: impl FnMut(u64) -> u64,
+) -> Vec<((u64, u64), usize)> {
+    let mut remapped: Vec<((u64, u64), usize)> = Vec::with_capacity(also.len());
+    for ((a, b), leaf) in also {
+        let ra = map_id(a);
+        let rb = map_id(b);
+        if ra != rb {
+            let entry = ((ra.min(rb), ra.max(rb)), leaf);
+            if !remapped.contains(&entry) {
+                remapped.push(entry);
+            }
+        }
+    }
+    remapped
+}
+
+/// Propagates any `arc.also` entries on `old_pair` onto the subdivided chain
+/// segments `chain.windows(2)` when an edge is split in-place.
+fn split_arc_also_pair(arc: &mut FaceArc, old_pair: (u64, u64), chain: &[u64]) {
+    if arc.also.is_empty() || chain.len() < 2 {
+        return;
+    }
+    let key = (old_pair.0.min(old_pair.1), old_pair.0.max(old_pair.1));
+    let mut carried = nary::LeafSet::new();
+    arc.also.retain(|&(pair, leaf)| {
+        if pair == key {
+            carried.insert(leaf);
+            false
+        } else {
+            true
+        }
+    });
+    if !carried.is_empty() {
+        for w in chain.windows(2) {
+            if w[0] != w[1] {
+                add_arc_pair_crossings(arc, (w[0], w[1]), &carried);
+            }
+        }
+    }
+}
+
 /// The largest gap between a polyline's points and another polyline,
 /// both in face uv.
 pub(super) fn polyline_gap_uv(points: &[[f64; 2]], other: &[[f64; 2]]) -> f64 {
@@ -205,7 +279,7 @@ pub(super) fn drop_coincident_runs_with(
         while let Some(b) = work.pop() {
             let kept_len = kept.len();
             let mut replaced: Option<Vec<FaceArc>> = None;
-            let mut extra: Vec<(usize, Vec<(u64, u64)>, usize)> = Vec::new();
+            let mut extra: Vec<(usize, Vec<(u64, u64)>, nary::LeafSet)> = Vec::new();
             if hit_stamp.len() < kept_len {
                 hit_stamp.resize(kept_len, 0);
                 hit_count.resize(kept_len, 0);
@@ -332,31 +406,24 @@ pub(super) fn drop_coincident_runs_with(
                         .windows(2)
                         .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
                         .collect();
-                    let dropped_b_pairs: std::collections::BTreeSet<(u64, u64)> = b.ids
-                        [from_b..=to_b]
-                        .windows(2)
-                        .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
-                        .collect();
-                    if let Some(merged) = b.partner.filter(|leaf| Some(*leaf) != a.partner) {
-                        extra.push((earlier, run_pairs.clone(), merged));
+                    let mut dropped_crossings = nary::LeafSet::new();
+                    for pair in b.ids[from_b..=to_b].windows(2) {
+                        dropped_crossings.union_with(&arc_pair_crossing_set(
+                            &b,
+                            (pair[0].min(pair[1]), pair[0].max(pair[1])),
+                        ));
                     }
-                    // Carry every leaf already recorded in `b.also` along the
-                    // dropped span so 3+-way coplanar merges never lose leaves.
-                    for &(pair, leaf_also) in &b.also {
-                        if dropped_b_pairs.contains(&pair) && Some(leaf_also) != a.partner {
-                            extra.push((earlier, run_pairs.clone(), leaf_also));
-                        }
+                    if !dropped_crossings.is_empty() {
+                        extra.push((earlier, run_pairs, dropped_crossings));
                     }
                     replaced = Some(pieces);
                     break 'earlier;
                 }
             }
-            for (target, pairs, leaf) in extra {
+            for (target, pairs, leaves) in extra {
                 if let Some(kept_arc) = kept.get_mut(target) {
                     for pair in pairs {
-                        if !kept_arc.also.contains(&(pair, leaf)) {
-                            kept_arc.also.push((pair, leaf));
-                        }
+                        add_arc_pair_crossings(kept_arc, pair, &leaves);
                     }
                 }
             }
@@ -573,6 +640,11 @@ pub(super) fn unify_coincident_shared_points(
                         *slot = *model;
                     }
                 }
+            }
+            if !arc.also.is_empty() {
+                arc.also = remap_arc_also_pairs(std::mem::take(&mut arc.also), |id| {
+                    rename.get(&id).map_or(id, |&(rep, _)| rep)
+                });
             }
             // A rename can make two neighbours one point: keep one.
             let mut index = 1;
@@ -1613,10 +1685,13 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
     let mut dropped = 0u64;
     for arcs in out.values_mut() {
         let mut seen: Vec<(Vec<u64>, Option<[f64; 2]>)> = Vec::new();
-        // (kept index, a leaf the dropped arc crosses, the 1-cells it crosses it on)
-        let mut merged: Vec<(usize, usize, Vec<(u64, u64)>)> = Vec::new();
+        // (kept index, the 1-cell id pair, unified crossing set carried from dropped arc)
+        let mut merged: Vec<(usize, (u64, u64), nary::LeafSet)> = Vec::new();
         let mut keep = vec![true; arcs.len()];
         for (index, arc) in arcs.iter().enumerate() {
+            if arc.ids.is_empty() || (!arc.is_border_split() && arc.ids.len() < 2) {
+                continue;
+            }
             let forward = arc.ids.clone();
             let mut backward = forward.clone();
             backward.reverse();
@@ -1637,32 +1712,20 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
                 keep[index] = false;
                 // The first arc with these ids is the kept copy.
                 let kept = (0..index).filter(|&k| keep[k]).nth(first).unwrap_or(first);
-                if let Some(leaf) = arc.partner {
-                    let pairs = forward
-                        .windows(2)
-                        .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
-                        .collect();
-                    merged.push((kept, leaf, pairs));
-                }
-                // The dropped arc's own per-1-cell crossings carry over too:
-                // the kept arc has the same 1-cells, so each entry applies
-                // unchanged.
-                for &(pair, leaf) in &arc.also {
-                    merged.push((kept, leaf, vec![pair]));
+                for w in forward.windows(2) {
+                    let pair = (w[0].min(w[1]), w[0].max(w[1]));
+                    let set = arc_pair_crossing_set(arc, pair);
+                    if !set.is_empty() {
+                        merged.push((kept, pair, set));
+                    }
                 }
             } else {
                 seen.push((forward, split_uv));
             }
         }
-        for (kept, leaf, pairs) in merged {
+        for (kept, pair, set) in merged {
             if let Some(arc) = arcs.get_mut(kept) {
-                if arc.partner != Some(leaf) {
-                    for pair in pairs {
-                        if !arc.also.contains(&(pair, leaf)) {
-                            arc.also.push((pair, leaf));
-                        }
-                    }
-                }
+                add_arc_pair_crossings(arc, pair, &set);
             }
         }
         let mut position = 0;
@@ -2744,7 +2807,7 @@ pub(super) fn coplanar_imprint(
                 };
                 // A replaceable traced copy between the same ends gives way to
                 // the exact chord.
-                if let Some(arcs) = out.get_mut(&host) {
+                let replaced_crossings = if let Some(arcs) = out.get_mut(&host) {
                     let before = arcs.len();
                     // Along the chord: every model point within the coplanar
                     // run ratio of the chord's length from the segment, capped
@@ -2775,18 +2838,45 @@ pub(super) fn coplanar_imprint(
                                 dist(*point, foot) <= tol
                             })
                     };
+                    let mut replaced_crossings = nary::LeafSet::new();
                     arcs.retain(|arc| {
-                        !((same_ends(arc) || along(arc))
+                        let drop = (same_ends(arc) || along(arc))
                             && arc
                                 .origin
-                                .is_some_and(|origin| replaceable.contains(&(host, origin.0))))
+                                .is_some_and(|origin| replaceable.contains(&(host, origin.0)));
+                        if drop {
+                            for w in arc.ids.windows(2) {
+                                replaced_crossings
+                                    .union_with(&arc_pair_crossing_set(arc, (w[0], w[1])));
+                            }
+                            if arc.ids.len() < 2 {
+                                if let Some(leaf) = arc.partner {
+                                    replaced_crossings.insert(leaf);
+                                }
+                            }
+                        }
+                        !drop
                     });
                     super::witness::event_by(
                         "cover",
                         "coplanar_imprint_replaced",
                         (before - arcs.len()) as u64,
                     ); // @witness(cover.coplanar_imprint_replaced)
-                }
+                    if !replaced_crossings.is_empty() {
+                        for arc in arcs.iter_mut() {
+                            if same_ends(arc) {
+                                let pairs: Vec<(u64, u64)> =
+                                    arc.ids.windows(2).map(|w| (w[0], w[1])).collect();
+                                for pair in pairs {
+                                    add_arc_pair_crossings(arc, pair, &replaced_crossings);
+                                }
+                            }
+                        }
+                    }
+                    replaced_crossings
+                } else {
+                    nary::LeafSet::new()
+                };
                 let carried = out.get(&host).is_some_and(|arcs| {
                     arcs.iter().any(|arc| {
                         same_ends(arc)
@@ -2818,11 +2908,17 @@ pub(super) fn coplanar_imprint(
                             if !forward {
                                 chain.reverse();
                             }
+                            let mut chain_ids = Vec::with_capacity(chain.len() + 2);
+                            let end_id = arc.ids[k];
+                            chain_ids.push(arc.ids[k - 1]);
                             for (offset, point) in chain.into_iter().enumerate() {
+                                chain_ids.push(point.0);
                                 arc.ids.insert(k + offset, point.0);
                                 arc.points.insert(k + offset, point.1);
                                 arc.canonical.insert(k + offset, point.2);
                             }
+                            chain_ids.push(end_id);
+                            split_arc_also_pair(arc, (start.0, end.0), &chain_ids);
                             spliced += 1;
                         }
                         super::witness::event_by("cover", "imprint_bow_spliced", spliced);
@@ -2856,6 +2952,12 @@ pub(super) fn coplanar_imprint(
                 };
                 arc.partner = Some(guest.0);
                 arc.origin = Some((0x00c0_0000 + serial, guest));
+                if !replaced_crossings.is_empty() {
+                    let pairs: Vec<(u64, u64)> = arc.ids.windows(2).map(|w| (w[0], w[1])).collect();
+                    for pair in pairs {
+                        add_arc_pair_crossings(&mut arc, pair, &replaced_crossings);
+                    }
+                }
                 out.entry(host).or_default().push(arc);
             }
         }
@@ -3201,6 +3303,17 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
                 && is_arc_point(arc.ids[1])
                 && near(arc.canonical[0], arc.canonical[1])
             {
+                let dropped = arc.ids[1];
+                let kept_end = arc.ids[0];
+                if !arc.also.is_empty() {
+                    arc.also = remap_arc_also_pairs(std::mem::take(&mut arc.also), |id| {
+                        if id == dropped {
+                            kept_end
+                        } else {
+                            id
+                        }
+                    });
+                }
                 arc.ids.remove(1);
                 arc.points.remove(1);
                 arc.canonical.remove(1);
@@ -3216,6 +3329,17 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
                 )
             {
                 let index = arc.ids.len() - 2;
+                let dropped = arc.ids[index];
+                let kept_end = arc.ids[arc.ids.len() - 1];
+                if !arc.also.is_empty() {
+                    arc.also = remap_arc_also_pairs(std::mem::take(&mut arc.also), |id| {
+                        if id == dropped {
+                            kept_end
+                        } else {
+                            id
+                        }
+                    });
+                }
                 arc.ids.remove(index);
                 arc.points.remove(index);
                 arc.canonical.remove(index);
@@ -3365,19 +3489,9 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
                 }
             }
             if !arc.also.is_empty() {
-                let mut remapped_also: Vec<((u64, u64), usize)> =
-                    Vec::with_capacity(arc.also.len());
-                for ((a, b), leaf) in std::mem::take(&mut arc.also) {
-                    let ra = target.get(&a).map_or(a, |&(k, _)| k);
-                    let rb = target.get(&b).map_or(b, |&(k, _)| k);
-                    if ra != rb {
-                        let entry = ((ra.min(rb), ra.max(rb)), leaf);
-                        if !remapped_also.contains(&entry) {
-                            remapped_also.push(entry);
-                        }
-                    }
-                }
-                arc.also = remapped_also;
+                arc.also = remap_arc_also_pairs(std::mem::take(&mut arc.also), |id| {
+                    target.get(&id).map_or(id, |&(k, _)| k)
+                });
             }
             // Welding can collapse two adjacent stations into one identity.
             let mut k = 1;
@@ -4289,6 +4403,7 @@ pub(super) fn dedup_face_arc(arc: FaceArc) -> FaceArc {
     let mut points: Vec<[f64; 2]> = Vec::with_capacity(arc.points.len());
     let mut ids: Vec<u64> = Vec::with_capacity(arc.ids.len());
     let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(arc.canonical.len());
+    let mut id_remap: Vec<(u64, u64)> = Vec::new();
     let ordered = arc.ids.len() == arc.points.len() && arc.canonical.len() == arc.points.len();
     for index in 0..arc.points.len() {
         let point = arc.points[index];
@@ -4296,6 +4411,13 @@ pub(super) fn dedup_face_arc(arc: FaceArc) -> FaceArc {
             (last[0] - point[0]).abs() <= POINT_TOL && (last[1] - point[1]).abs() <= POINT_TOL
         });
         if duplicate {
+            if ordered {
+                if let (Some(&dropped), Some(&kept)) = (arc.ids.get(index), ids.last()) {
+                    if dropped != kept {
+                        id_remap.push((dropped, kept));
+                    }
+                }
+            }
             continue;
         }
         points.push(point);
@@ -4306,12 +4428,95 @@ pub(super) fn dedup_face_arc(arc: FaceArc) -> FaceArc {
             }
         }
     }
+    let also = if ordered && !id_remap.is_empty() && !arc.also.is_empty() {
+        remap_arc_also_pairs(arc.also, |id| {
+            id_remap
+                .iter()
+                .find_map(|&(from, to)| (from == id).then_some(to))
+                .unwrap_or(id)
+        })
+    } else {
+        arc.also
+    };
     FaceArc {
         points,
         ids: if ordered { ids } else { Vec::new() },
         canonical: if ordered { canonical } else { Vec::new() },
         partner: arc.partner,
         origin: arc.origin,
-        also: arc.also,
+        also,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c6_drop_duplicate_arcs_preserves_partner_and_also_across_128() {
+        let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+        let kept = FaceArc {
+            points: vec![[0.1, 0.1], [0.5, 0.5], [0.9, 0.9]],
+            ids: vec![10, 11, 12],
+            canonical: vec![[0.1, 0.1, 0.0], [0.5, 0.5, 0.0], [0.9, 0.9, 0.0]],
+            partner: Some(2),
+            origin: Some((1, (2, 0))),
+            also: vec![((10, 11), 3)],
+        };
+        let dropped = FaceArc {
+            points: vec![[0.9, 0.9], [0.5, 0.5], [0.1, 0.1]],
+            ids: vec![12, 11, 10],
+            canonical: vec![[0.9, 0.9, 0.0], [0.5, 0.5, 0.0], [0.1, 0.1, 0.0]],
+            partner: Some(6),
+            origin: Some((2, (6, 0))),
+            also: vec![((10, 11), 9), ((11, 12), 200)],
+        };
+        out.insert((0, 0), vec![kept, dropped]);
+        drop_duplicate_arcs(&mut out);
+        let surviving = &out[&(0, 0)];
+        assert_eq!(surviving.len(), 1);
+        assert_eq!(
+            arc_pair_crossing_set(&surviving[0], (10, 11))
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![2, 3, 6, 9]
+        );
+        assert_eq!(
+            arc_pair_crossing_set(&surviving[0], (11, 12))
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![2, 6, 200]
+        );
+    }
+
+    #[test]
+    fn unify_coincident_shared_points_remaps_also_keys() {
+        let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+        let first = FaceArc {
+            points: vec![[0.2, 0.2], [0.8, 0.8]],
+            ids: vec![0x5000_0000_0000_0001, 0x5000_0000_0000_0002],
+            canonical: vec![[0.2, 0.2, 0.0], [0.8, 0.8, 0.0]],
+            partner: Some(1),
+            origin: Some((1, (1, 0))),
+            also: Vec::new(),
+        };
+        let second = FaceArc {
+            points: vec![[0.2, 0.2], [0.5, 0.5]],
+            ids: vec![0x5000_0000_0000_0003, 0x5000_0000_0000_0004],
+            canonical: vec![[0.2, 0.2, 0.0], [0.5, 0.5, 0.0]],
+            partner: Some(2),
+            origin: Some((2, (2, 0))),
+            also: vec![((0x5000_0000_0000_0003, 0x5000_0000_0000_0004), 150)],
+        };
+        out.insert((0, 0), vec![first, second]);
+        let owned = rustc_hash::FxHashSet::default();
+        unify_coincident_shared_points(&owned, &mut out);
+        let arc2 = &out[&(0, 0)][1];
+        assert_eq!(
+            arc_pair_crossing_set(arc2, (arc2.ids[0], arc2.ids[1]))
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![2, 150]
+        );
     }
 }

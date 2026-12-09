@@ -107,12 +107,17 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
             .iter()
             .map(|segment| segment.source())
             .collect::<Vec<_>>();
-        let partners = cell
+        let crossings = cell
             .segments()
             .iter()
-            .map(|segment| segment.partner())
+            .map(|segment| segment.crossing_set().clone())
             .collect::<Vec<_>>();
-        let Some(geometry) = FragmentGeometry::from_parts_with_sources_and_partners(
+        let contacts = cell
+            .segments()
+            .iter()
+            .map(|segment| segment.contact_set().clone())
+            .collect::<Vec<_>>();
+        let Some(geometry) = FragmentGeometry::from_parts_with_crossings(
             // @allow(R2-silent-loss): the else arm returns the typed not_built refusal
             provenance,
             cell.param(),
@@ -120,18 +125,13 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
             cell.loops().to_vec(),
             cell.ids().to_vec(),
             sources,
-            partners,
+            crossings,
         ) else {
             return Err(not_built("R3-split"));
         };
         let geometry = geometry
             .with_seed(cell.seed())
-            .with_edge_also(
-                cell.segments()
-                    .iter()
-                    .map(|segment| segment.also().clone())
-                    .collect(),
-            )
+            .with_edge_contacts(contacts)
             .with_uvs(cell.uvs().to_vec());
         let incident = Signature::from_bits(&incidence_bits(leaves.len(), cell.leaf()));
         let fragment = match cell.grade() {
@@ -911,5 +911,47 @@ mod tests {
         let fragments = nary_split(&leaves, &contacts).expect("a paired plane-cut box splits");
         assert_eq!(fragments.len(), 12);
         assert!(check_r3_identities(&leaves, fragments.fragments()).is_ok());
+    }
+
+    #[test]
+    fn r3_carries_unified_crossing_set_past_128_and_keeps_contacts_separate() {
+        use crate::boolean::nary::LeafSet;
+        let charts = box_charts();
+        let mut regular = authored_box_cells(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], &charts);
+        let cell0 = regular[0].clone();
+        let mut segments = cell0.segments().to_vec();
+        let first = segments[0].clone();
+        let far_crossings: LeafSet = [1, 140, 266].into_iter().collect();
+        let contacts: LeafSet = [140].into_iter().collect();
+        segments[0] = CellSegment::with_crossings(
+            first.from(),
+            first.to(),
+            CellSegmentSource::Trace,
+            far_crossings,
+        )
+        .with_contacts(contacts);
+        regular[0] = RegularLeaf::certified_with_cell(
+            cell0.leaf(),
+            cell0.face(),
+            cell0.param(),
+            cell0.vertices().to_vec(),
+            cell0.loops().to_vec(),
+            cell0.ids().to_vec(),
+            cell0.chart().clone(),
+            cell0.side(),
+            segments,
+        )
+        .expect("rebuilt cell is valid");
+
+        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
+        let contacts = cover_with(regular);
+        let fragments = nary_split(&leaves, &contacts).expect("splits cleanly");
+        let geom0 = fragments.fragments()[0].geometry().expect("has geometry");
+        let cs = geom0.crossing_set(0).expect("edge 0 has crossing set");
+        assert_eq!(cs.iter().collect::<Vec<_>>(), vec![1, 266]);
+        assert_eq!(
+            geom0.edge_contacts()[0].iter().collect::<Vec<_>>(),
+            vec![140]
+        );
     }
 }
