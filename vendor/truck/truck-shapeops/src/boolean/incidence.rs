@@ -7337,14 +7337,38 @@ mod tests {
         // Two seeds sharing the SAME class id separated by > band on one edge,
         // plus a third seed under a second id exact-coincident with a fourth id.
         let s1 = EdgeFaceSeed {
-            id: SeedId::new(0, 4, 5, 1, 0),
+            id: SeedId {
+                edge_leaf: 0,
+                edge_lo: 4,
+                edge_hi: 5,
+                other_leaf: 1,
+                other_face: 0,
+                root: 0,
+            },
+            tau: 0.5,
             model: p_mid,
-            uv_on_other: [0.5, 0.5],
+            uv_incident: Vec::new(),
+            uv_other: [0.5, 0.5],
+            edge_side_gap: 0.0,
+            broadphase_miss: false,
+            other_crossed: true,
         };
         let s2 = EdgeFaceSeed {
-            id: SeedId::new(0, 4, 5, 1, 1),
+            id: SeedId {
+                edge_leaf: 0,
+                edge_lo: 4,
+                edge_hi: 5,
+                other_leaf: 1,
+                other_face: 0,
+                root: 1,
+            },
+            tau: 0.52,
             model: p_far,
-            uv_on_other: [0.52, 0.5],
+            uv_incident: Vec::new(),
+            uv_other: [0.52, 0.5],
+            edge_side_gap: 0.0,
+            broadphase_miss: false,
+            other_crossed: true,
         };
         let mut seed_ids = BTreeMap::new();
         seed_ids.insert(s1.id, 0x4000_0000_0000_0010);

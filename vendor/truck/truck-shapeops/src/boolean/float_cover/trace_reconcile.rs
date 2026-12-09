@@ -1604,7 +1604,7 @@ pub(super) fn interior_retrace_with(
     arc: &super::float_trace::TraceArc,
     arcs: &[super::float_trace::TraceArc],
     anchors: &super::sliver_cell::Anchors,
-    mut surface_of: impl FnMut(FaceRef) -> Option<SharedSurface>,
+    mut surface_of: impl FnMut((usize, u32)) -> Option<SharedSurface>,
 ) -> Option<f64> {
     if arc.start.is_some() || arc.closed || arc.unmatched {
         return None;
@@ -2144,7 +2144,6 @@ pub(super) fn segment_ratio(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Option
 /// Every point must lie within [`INTERIOR_RETRACE_RATIO`] of the local
 /// segment of the anchored arc, except a tail past the anchored arc's far end
 /// no longer than its last segment (one march step of overshoot).
-#[cfg(test)]
 pub(super) fn unmatched_retrace(
     ordinal: usize,
     arc: &super::float_trace::TraceArc,
@@ -2159,7 +2158,7 @@ pub(super) fn unmatched_retrace_with(
     arc: &super::float_trace::TraceArc,
     arcs: &[super::float_trace::TraceArc],
     anchors: &super::sliver_cell::Anchors,
-    mut surface_of: impl FnMut(FaceRef) -> Option<SharedSurface>,
+    mut surface_of: impl FnMut((usize, u32)) -> Option<SharedSurface>,
 ) -> Option<f64> {
     if !arc.unmatched || arc.closed {
         return None;
@@ -2767,14 +2766,14 @@ fn model_3d_retrace_check(
 /// while rejecting distinct 3D curves that project close on one bad UV chart.
 #[allow(clippy::too_many_arguments)]
 fn single_chart_retrace_3d_ok(
-    pair: (FaceRef, FaceRef),
+    pair: ((usize, u32), (usize, u32)),
     cand_left: &[[f64; 2]],
     cand_right: &[[f64; 2]],
     anch_left: &[[f64; 2]],
     anch_right: &[[f64; 2]],
     bound: f64,
     allow_outliers: bool,
-    mut surface_of: impl FnMut(FaceRef) -> Option<SharedSurface>,
+    mut surface_of: impl FnMut((usize, u32)) -> Option<SharedSurface>,
 ) -> bool {
     let left_surf = surface_of(pair.0);
     let right_surf = surface_of(pair.1);
@@ -2797,14 +2796,11 @@ fn single_chart_retrace_3d_ok(
             super::witness::event("cover", "single_chart_retrace_3d_rejected"); // @witness(cover.single_chart_retrace_3d_rejected)
             super::dlog::record("cover", "single_chart_retrace")
                 .outcome("rejected_3d")
-                .face((pair.0.leaf(), pair.0.face()))
+                .face(pair.0)
                 .text(|| {
                     format!(
                         "pair=({}:{}, {}:{}) left_3d={left_verdict:?} right_3d={right_verdict:?}",
-                        pair.0.leaf(),
-                        pair.0.face(),
-                        pair.1.leaf(),
-                        pair.1.face()
+                        pair.0 .0, pair.0 .1, pair.1 .0, pair.1 .1
                     )
                 })
                 .emit();
@@ -3957,14 +3953,13 @@ pub(super) fn trace_face_arcs(
             continue;
         }
         let lookup_surface = |surfaces: &mut BTreeMap<(usize, u32), SharedSurface>,
-                              face_ref: FaceRef|
+                              key: (usize, u32)|
          -> Option<SharedSurface> {
-            let key = (face_ref.leaf(), face_ref.face());
             if let Some(s) = surfaces.get(&key) {
                 return Some(s.clone());
             }
             let leaf = leaves.get(key.0)?;
-            let face = face_surface(leaf, face_ref).ok()?;
+            let face = face_surface(leaf, FaceRef::new(key.0, key.1)).ok()?;
             surfaces.insert(key, face.surface.clone());
             Some(face.surface)
         };
@@ -7033,7 +7028,7 @@ mod tests {
 
     #[test]
     fn single_chart_retrace_3d_guard_confirms_true_3d_and_rejects_ambiguous_uv() {
-        let pair = (FaceRef::new(0, 0), FaceRef::new(1, 0));
+        let pair = ((0usize, 0u32), (1usize, 0u32));
         // Case 1: Same 3D curve where `left` chart agrees closely and `right` UV
         // chart is badly stretched/noisy (> INTERIOR_RETRACE_RATIO) while still
         // mapping to the same 3D line (via compressed v-scale on right).

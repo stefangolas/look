@@ -1196,7 +1196,8 @@ fn remap_float_cell_resolved(
                     .unwrap_or_else(|| {
                         let mut salt = pos as u32;
                         loop {
-                            let fresh = super::nassemble::local_vertex_identity(leaf, face, salt);
+                            let fresh =
+                                super::nassemble::local_vertex_identity(leaf, face, salt as usize);
                             if used_ids.insert(fresh) {
                                 break fresh;
                             }
@@ -2544,7 +2545,7 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boolean::nary::{CellSide, RegularChart};
+    use crate::boolean::nary::{CellSide, RegularChart, UniquenessWitness};
 
     #[test]
     fn rebuild_fallback_canonically_reindexes_and_downgrades_certified_cell() {
@@ -2564,8 +2565,13 @@ mod tests {
         ];
         let loops = vec![vec![0, 1, 2], vec![3, 4, 5]];
         let provisional_ids = vec![1000, 1001, 1002, 1003, 1004, 1005];
-        let chart = RegularChart::from_axes([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
-            .expect("valid chart");
+        let chart = RegularChart::from_parts(
+            0,
+            (1.0, 2.0),
+            UniquenessWitness::certified([0.5, 0.5, 0.5], [0.1, 0.1, 0.1], 0.5).expect("witness"),
+            Vec::new(),
+        )
+        .expect("valid chart");
         let segments = vec![
             CellSegment::new(1000, 1001, CellSegmentSource::FaceBoundary),
             CellSegment::new(1001, 1002, CellSegmentSource::FaceBoundary),

@@ -3905,15 +3905,16 @@ fn try_weld_incidence_cluster(
         uv_init_by_face.insert(face, [sum[0] / count as f64, sum[1] / count as f64]);
     }
 
-    let log_unmerged = |outcome: &'static str, gap: f64, allow: f64, detail: String| {
-        super::witness::event("cover", "incidence_cluster_unmerged"); // @witness(cover.incidence_cluster_unmerged)
-        super::dlog::record("cover", "incidence_cluster_unmerged")
-            .outcome(outcome)
-            .gap(gap, "tau_in", allow)
-            .point(model)
-            .text(|| detail)
-            .emit();
-    };
+    let log_unmerged =
+        |outcome: &'static str, gap: f64, allow: f64, pt: [f64; 3], detail: String| {
+            super::witness::event("cover", "incidence_cluster_unmerged"); // @witness(cover.incidence_cluster_unmerged)
+            super::dlog::record("cover", "incidence_cluster_unmerged")
+                .outcome(outcome)
+                .gap(gap, "tau_in", allow)
+                .point(pt)
+                .text(|| detail)
+                .emit();
+        };
 
     let mut solved_uv: BTreeMap<FaceKey2, [f64; 2]> = BTreeMap::new();
     if let Some(surfaces_map) = surfaces {
@@ -3924,6 +3925,7 @@ fn try_weld_incidence_cluster(
                 "missing_surface",
                 f64::NAN,
                 tau_in,
+                model,
                 format!("k={k} missing surface in cluster"),
             );
             return false;
@@ -3955,6 +3957,7 @@ fn try_weld_incidence_cluster(
                 "solve_failed",
                 f64::INFINITY,
                 tau_in,
+                model,
                 format!("k={k} least-squares solve failed"),
             );
             return false;
@@ -3989,6 +3992,7 @@ fn try_weld_incidence_cluster(
                 "surface_residual_exceeded",
                 surface_residual,
                 residual_limit,
+                model,
                 format!(
                     "k={k} surface_residual={surface_residual:.3e} in_domains={in_domains} limit={residual_limit:.3e}"
                 ),
@@ -4001,6 +4005,7 @@ fn try_weld_incidence_cluster(
                 "crossing_shift_exceeded",
                 crossing_shift,
                 tau_in,
+                model,
                 format!("k={k} crossing_shift={crossing_shift:.3e} tau_in={tau_in:.3e}"),
             );
             return false;
@@ -4114,6 +4119,7 @@ fn try_weld_incidence_cluster(
                 "cyclic_embedding_collapsed",
                 f64::NAN,
                 tau_in,
+                model,
                 format!("k={k} ray collapsed at face {:?}", crossing.face),
             );
             return false;
@@ -4123,6 +4129,7 @@ fn try_weld_incidence_cluster(
                 "cyclic_embedding_flipped",
                 f64::NAN,
                 tau_in,
+                model,
                 format!("k={k} cyclic ray order changed at face {:?}", crossing.face),
             );
             return false;
@@ -4190,6 +4197,7 @@ fn try_weld_incidence_cluster(
                     "embedding_swallow_refused",
                     f64::NAN,
                     tau_in,
+                    model,
                     format!("k={k} arc={ordinal} span {lo}..{hi} contains shared vertex"),
                 );
                 return false;
