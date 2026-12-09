@@ -32,10 +32,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use truck_base::tolerance::ToleranceCtx;
 use truck_epistemics::realize::Cause;
 use truck_epistemics::P2Grade;
 
-use super::blend_rewrite::{blend_refusal, BlendKind};
+use super::blend_rewrite::{blend_refusal, blend_tol_ctx, BlendKind};
 use super::contact_witness::{
     ContactRestriction, ContactWitness, Sidedness, TangentRelation, WitnessProvenance,
 };
@@ -389,6 +390,9 @@ pub(crate) struct Station {
     pub residual: f64,
 }
 
+/// Minimum dihedral clearance from `pi` in radians for distance-angle chamfers.
+const DIHEDRAL_CLEARANCE_RAD: f64 = 1.0e-4; // H-3: dimensionless angle clearance in radians
+
 /// The cross-section a curved blend sweeps along its edge.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum BlendSection {
@@ -396,10 +400,20 @@ pub(crate) enum BlendSection {
     /// from both supports (`-r` on a convex edge, `r` on a concave one).
     Round { r: f64, d: f64 },
     /// A chamfer: the straight segment between the two points of the
-    /// supports at chord distance `dist` from the edge point in the section
-    /// plane. `side` is the sign of the in-face direction against the other
-    /// support's outward normal (`-1` on a convex edge, `+1` concave).
-    Flat { dist: f64, side: f64 },
+    /// supports at chord distances `dist_a` (on `fa`) and `dist_b` (on `fb`)
+    /// from the edge point in the section plane. `side` is the sign of the
+    /// in-face direction against the other support's outward normal (`-1` on a
+    /// convex edge, `+1` concave).
+    Flat { dist_a: f64, dist_b: f64, side: f64 },
+    /// A distance-angle chamfer: chord distance `dist` along the reference
+    /// support and bevel angle `angle_rad` measured from the reference support
+    /// (solving the wedge Law of Sines at each local station).
+    FlatAngle {
+        dist: f64,
+        angle_rad: f64,
+        ref_is_a: bool,
+        side: f64,
+    },
 }
 
 impl BlendSection {
@@ -407,7 +421,7 @@ impl BlendSection {
     fn round(self) -> Option<f64> {
         match self {
             Self::Round { d, .. } => Some(d),
-            Self::Flat { .. } => None,
+            Self::Flat { .. } | Self::FlatAngle { .. } => None,
         }
     }
 
@@ -419,12 +433,34 @@ impl BlendSection {
         v: [f64; 3],
         tangent: [f64; 3],
         scale_ref: f64,
+        ctx: &ToleranceCtx,
     ) -> Option<Station> {
         match self {
             Self::Round { d, .. } => solve_station(fa, fb, v, tangent, d, scale_ref),
-            Self::Flat { dist, side } => {
-                solve_chamfer_station(fa, fb, v, tangent, dist, side, scale_ref)
-            }
+            Self::Flat {
+                dist_a,
+                dist_b,
+                side,
+            } => solve_chamfer_station(
+                fa, fb, v, tangent, dist_a, dist_b, None, side, scale_ref, ctx,
+            ),
+            Self::FlatAngle {
+                dist,
+                angle_rad,
+                ref_is_a,
+                side,
+            } => solve_chamfer_station(
+                fa,
+                fb,
+                v,
+                tangent,
+                dist,
+                dist,
+                Some((angle_rad, ref_is_a)),
+                side,
+                scale_ref,
+                ctx,
+            ),
         }
     }
 
@@ -432,7 +468,7 @@ impl BlendSection {
     fn arc(self, st: &Station) -> Option<[[f64; 4]; 3]> {
         match self {
             Self::Round { r, .. } => station_arc(st, r),
-            Self::Flat { .. } => {
+            Self::Flat { .. } | Self::FlatAngle { .. } => {
                 let h = |p: [f64; 3]| [p[0], p[1], p[2], 1.0];
                 let mid = scale(add(st.spring_a, st.spring_b), 0.5);
                 Some([h(st.spring_a), h(mid), h(st.spring_b)])
@@ -453,7 +489,7 @@ impl BlendSection {
                 );
                 Some((p, arc_param(phi, theta)))
             }
-            Self::Flat { .. } => {
+            Self::Flat { .. } | Self::FlatAngle { .. } => {
                 let t = j as f64 / chords as f64;
                 let p = add(st.spring_a, scale(sub(st.spring_b, st.spring_a), t));
                 Some((p, t))
@@ -475,7 +511,7 @@ impl BlendSection {
     ) -> Option<f64> {
         match self {
             Self::Round { d, .. } => canal_distance(fa, fb, x, near, d, scale_ref),
-            Self::Flat { .. } => {
+            Self::Flat { .. } | Self::FlatAngle { .. } => {
                 if u <= 0.0 {
                     Some(fa.value_grad(x)?.0.abs())
                 } else if u >= 1.0 {
@@ -491,18 +527,24 @@ impl BlendSection {
 /// One chamfer station: the edge point `e` where both supports meet in the
 /// plane through `v` normal to `tangent` (`v` may lie on a chord, off the
 /// edge), then on each support the point of that plane at chord distance
-/// `dist` from `e`, on the side that leaves the edge into that face. Its
-/// centre is the midpoint of the two.
+/// `dist_a` / `dist_b` (or solved from `angle_mode`) from `e`, on the side
+/// that leaves the edge into that face. Its centre is the midpoint of the two.
+#[allow(clippy::too_many_arguments)]
 fn solve_chamfer_station(
     fa: &Field,
     fb: &Field,
     v: [f64; 3],
     tangent: [f64; 3],
-    dist: f64,
+    dist_a: f64,
+    dist_b: f64,
+    angle_mode: Option<(f64, bool)>,
     side: f64,
     scale_ref: f64,
+    ctx: &ToleranceCtx,
 ) -> Option<Station> {
-    let tol = 1.0e-14 * scale_ref.max(1.0);
+    let tol = 1.0e-14 * scale_ref.max(1.0); // H-3: Newton residual scaled by scale_ref
+    let step_tol = 1.0e-16 * scale_ref.max(1.0); // H-3: Newton step floor scaled by scale_ref
+    let accept_tol = 1.0e-9 * scale_ref.max(1.0); // H-3: station acceptance scaled by scale_ref
     let mut e = v;
     for _ in 0..40 {
         let (va, ga) = fa.value_grad(e)?;
@@ -513,45 +555,72 @@ fn solve_chamfer_station(
         }
         let step = solve3([ga, gb, tangent], res)?;
         e = sub(e, step);
-        if norm(step) <= 1.0e-16 * scale_ref.max(1.0) {
+        if norm(step) <= step_tol {
             break;
         }
     }
     let (va, ga) = fa.value_grad(e)?;
     let (vb, gb) = fb.value_grad(e)?;
-    if va.abs().max(vb.abs()) > 1.0e-9 * scale_ref.max(1.0) {
+    if va.abs().max(vb.abs()) > accept_tol {
         return None;
     }
     let v = e;
-    let spring = |f: &Field, own: [f64; 3], other: [f64; 3]| -> Option<([f64; 3], f64)> {
+    let in_face_dir = |own: [f64; 3], other: [f64; 3]| -> Option<[f64; 3]> {
         let mut dir = normalize(cross(tangent, own))?;
         if dot(dir, other) * side < 0.0 {
             dir = scale(dir, -1.0);
         }
-        let mut x = add(v, scale(dir, dist));
-        let mut residual = f64::INFINITY;
-        for _ in 0..40 {
-            let (fv, g) = f.value_grad(x)?;
-            let rel = sub(x, v);
-            let res = [
-                fv,
-                dot(tangent, rel),
-                (dot(rel, rel) - dist * dist) / (2.0 * dist),
-            ];
-            residual = res.iter().fold(0.0_f64, |m, r| m.max(r.abs()));
-            if residual <= tol {
-                break;
-            }
-            let step = solve3([g, tangent, scale(rel, 1.0 / dist)], res)?;
-            x = sub(x, step);
-            if norm(step) <= 1.0e-16 * scale_ref.max(1.0) {
-                break;
-            }
-        }
-        (residual.is_finite() && residual <= 1.0e-9 * scale_ref.max(1.0)).then_some((x, residual))
+        Some(dir)
     };
-    let (spring_a, ra) = spring(fa, ga, gb)?;
-    let (spring_b, rb) = spring(fb, gb, ga)?;
+    let (da, db) = if let Some((angle_rad, ref_is_a)) = angle_mode {
+        let dir_a = in_face_dir(ga, gb)?;
+        let dir_b = in_face_dir(gb, ga)?;
+        let beta = dot(dir_a, dir_b).clamp(-1.0, 1.0).acos();
+        if !(angle_rad > ctx.sin_margin()
+            && beta + angle_rad < std::f64::consts::PI - DIHEDRAL_CLEARANCE_RAD)
+        {
+            return None;
+        }
+        let d_ref = if ref_is_a { dist_a } else { dist_b };
+        let d_other = d_ref * angle_rad.sin() / (beta + angle_rad).sin();
+        if !(d_other.is_finite() && d_other > ctx.length_margin()) {
+            return None;
+        }
+        if ref_is_a {
+            (d_ref, d_other)
+        } else {
+            (d_other, d_ref)
+        }
+    } else {
+        (dist_a, dist_b)
+    };
+    let spring =
+        |f: &Field, own: [f64; 3], other: [f64; 3], dist: f64| -> Option<([f64; 3], f64)> {
+            let dir = in_face_dir(own, other)?;
+            let mut x = add(v, scale(dir, dist));
+            let mut residual = f64::INFINITY;
+            for _ in 0..40 {
+                let (fv, g) = f.value_grad(x)?;
+                let rel = sub(x, v);
+                let res = [
+                    fv,
+                    dot(tangent, rel),
+                    (dot(rel, rel) - dist * dist) / (2.0 * dist),
+                ];
+                residual = res.iter().fold(0.0_f64, |m, r| m.max(r.abs()));
+                if residual <= tol {
+                    break;
+                }
+                let step = solve3([g, tangent, scale(rel, 1.0 / dist)], res)?;
+                x = sub(x, step);
+                if norm(step) <= step_tol {
+                    break;
+                }
+            }
+            (residual.is_finite() && residual <= accept_tol).then_some((x, residual))
+        };
+    let (spring_a, ra) = spring(fa, ga, gb, da)?;
+    let (spring_b, rb) = spring(fb, gb, ga, db)?;
     Some(Station {
         center: scale(add(spring_a, spring_b), 0.5),
         spring_a,
@@ -1173,13 +1242,9 @@ pub fn rewrite_curved_edge(
     handle: EdgeHandle,
     kind: BlendKind,
 ) -> Result<(ResultTable, CurvedBlendReport), Cause> {
-    let r = match kind {
-        BlendKind::Fillet { radius } => radius,
-        BlendKind::Chamfer { distance } => distance,
-    };
-    if !(r.is_finite() && r > 0.0) {
-        return Err(blend_refusal("blend size must be finite and positive"));
-    }
+    let ctx = blend_tol_ctx(table)?;
+    kind.validate(&ctx)?;
+    let r = kind.size();
     let idx = table.resolve_edge(handle)?;
     let edge = &table.all_edges()[idx];
     let closed = edge.periodic && edge.chain.first() == edge.chain.last();
@@ -1192,16 +1257,6 @@ pub fn rewrite_curved_edge(
         EdgeConvexity::Smooth | EdgeConvexity::Unknown => {
             return Err(blend_refusal("edge must be strictly convex or concave"))
         }
-    };
-    let section = match kind {
-        BlendKind::Fillet { radius } => BlendSection::Round {
-            r: radius,
-            d: if convex { -radius } else { radius },
-        },
-        BlendKind::Chamfer { distance } => BlendSection::Flat {
-            dist: distance,
-            side: if convex { -1.0 } else { 1.0 },
-        },
     };
     let faces = table.faces();
     let verts = table.vertices();
@@ -1237,6 +1292,76 @@ pub fn rewrite_curved_edge(
         return Err(blend_refusal("edge has no support faces"));
     };
     let (group_a, group_b) = (faces[a0].group_id, faces[b0].group_id);
+    let side = if convex { -1.0 } else { 1.0 };
+    let section = match &kind {
+        BlendKind::Fillet { radius } => BlendSection::Round {
+            r: *radius,
+            d: if convex { -*radius } else { *radius },
+        },
+        BlendKind::Chamfer { distance } => BlendSection::Flat {
+            dist_a: *distance,
+            dist_b: *distance,
+            side,
+        },
+        BlendKind::ChamferTwoDistance {
+            distance1,
+            distance2,
+            ..
+        } => {
+            let is_plane_a = matches!(faces[a0].carrier, FaceCarrier::Plane { .. });
+            let is_plane_b = matches!(faces[b0].carrier, FaceCarrier::Plane { .. });
+            let area_a: f64 = faces
+                .iter()
+                .filter(|f| f.group_id == group_a)
+                .map(|f| f.area)
+                .sum();
+            let area_b: f64 = faces
+                .iter()
+                .filter(|f| f.group_id == group_b)
+                .map(|f| f.area)
+                .sum();
+            let ref_is_a = kind.resolve_chamfer_ref_is_a(
+                group_a.0, group_b.0, is_plane_a, is_plane_b, area_a, area_b, &ctx,
+            )?;
+            let (dist_a, dist_b) = if ref_is_a {
+                (*distance1, *distance2)
+            } else {
+                (*distance2, *distance1)
+            };
+            BlendSection::Flat {
+                dist_a,
+                dist_b,
+                side,
+            }
+        }
+        BlendKind::ChamferDistanceAngle {
+            distance,
+            angle_deg,
+            ..
+        } => {
+            let is_plane_a = matches!(faces[a0].carrier, FaceCarrier::Plane { .. });
+            let is_plane_b = matches!(faces[b0].carrier, FaceCarrier::Plane { .. });
+            let area_a: f64 = faces
+                .iter()
+                .filter(|f| f.group_id == group_a)
+                .map(|f| f.area)
+                .sum();
+            let area_b: f64 = faces
+                .iter()
+                .filter(|f| f.group_id == group_b)
+                .map(|f| f.area)
+                .sum();
+            let ref_is_a = kind.resolve_chamfer_ref_is_a(
+                group_a.0, group_b.0, is_plane_a, is_plane_b, area_a, area_b, &ctx,
+            )?;
+            BlendSection::FlatAngle {
+                dist: *distance,
+                angle_rad: angle_deg.to_radians(),
+                ref_is_a,
+                side,
+            }
+        }
+    };
     let group_field = |set: &BTreeSet<usize>, first: usize| -> Option<Field> {
         if matches!(faces[first].carrier, FaceCarrier::Rational { .. }) {
             let nets: Vec<&RationalNet> = set
@@ -1317,7 +1442,7 @@ pub fn rewrite_curved_edge(
         tangents.push(t);
         stations.push(
             section
-                .solve(&fa, &fb, pt(k), t, scale_ref)
+                .solve(&fa, &fb, pt(k), t, scale_ref, &ctx)
                 .ok_or_else(|| blend_refusal("no blend section at an edge station"))?,
         );
     }
@@ -1338,7 +1463,7 @@ pub fn rewrite_curved_edge(
                 let t = normalize(add(scale(t0, 1.0 - f), scale(t1, f)))
                     .ok_or_else(|| blend_refusal("edge turns back within a segment"))?;
                 let st = section
-                    .solve(&fa, &fb, at, t, scale_ref)
+                    .solve(&fa, &fb, at, t, scale_ref, &ctx)
                     .ok_or_else(|| blend_refusal("no blend section between stations"))?;
                 if dot(sub(st.center, prev), t) <= 0.0 {
                     return Err(blend_refusal("spine sections out of order"));
@@ -1380,10 +1505,14 @@ pub fn rewrite_curved_edge(
     }
 
     // Continuity of the centre run: one branch, no jumps.
+    let reach_bound = stations
+        .iter()
+        .map(|s| norm(sub(s.spring_a, s.center)).max(norm(sub(s.spring_b, s.center))))
+        .fold(r, f64::max);
     for k in 0..segs {
         let step = norm(sub(stations[next(k)].center, stations[k].center));
         let edge_step = norm(sub(pt(k + 1), pt(k)));
-        if step > 4.0 * edge_step + 2.0 * r {
+        if step > 4.0 * edge_step + 2.0 * reach_bound {
             return Err(blend_refusal("rolling-ball centres jump between stations"));
         }
     }
@@ -2026,6 +2155,26 @@ pub fn rewrite_curved_edge(
                 holes: f.holes.iter().map(|h| splice(h)).collect(),
                 provenance: f.provenance,
             });
+        }
+    }
+
+    for face in &new_faces {
+        if let FaceCarrier::Plane {
+            origin,
+            normal,
+            u_axis,
+            v_axis,
+        } = face.carrier
+        {
+            super::blend_rewrite::validate_trimmed_planar_face(
+                &pool,
+                &face.outer,
+                &face.holes,
+                origin,
+                normal,
+                u_axis,
+                v_axis,
+            )?;
         }
     }
 

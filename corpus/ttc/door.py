@@ -8416,19 +8416,55 @@ def fillet(edges, radius, **kwargs):
     return _FilletResult(node)
 
 
+def _resolve_chamfer_reference_faces(base, edge_list, reference):
+    """Resolves ``reference`` (Face, FaceSelection/iterable of Faces, or Edge)
+    to sorted logical FaceIds for ``BlendRewriteNode``."""
+    if reference is None:
+        return []
+    if isinstance(reference, _FaceRef):
+        if not isinstance(reference.key, int):
+            _blend_refuse("chamfer", "non-realized reference face")
+        return [int(reference.key)]
+    if isinstance(reference, _RealizedEdgeRef):
+        selected_ids = {int(e._id) for e in edge_list if isinstance(e, _RealizedEdgeRef)}
+        matched = []
+        for f in base.faces():
+            if not isinstance(f.key, int):
+                continue
+            f_edges = set(f._edge_ids or ())
+            if int(reference._id) in f_edges and (f_edges & selected_ids):
+                matched.append(int(f.key))
+        if len(matched) != 1:
+            _blend_refuse("chamfer", "reference edge does not uniquely identify a support face")
+        return matched
+    if isinstance(reference, _EdgeRef):
+        _blend_refuse("chamfer", "reference edge on non-realized base")
+    try:
+        items = list(reference)
+    except TypeError:
+        _blend_refuse("chamfer", "unsupported chamfer reference")
+    ids = []
+    for item in items:
+        if not isinstance(item, _FaceRef) or not isinstance(item.key, int):
+            _blend_refuse("chamfer", "unsupported chamfer reference element")
+        ids.append(int(item.key))
+    if not ids:
+        _blend_refuse("chamfer", "empty chamfer reference selection")
+    return sorted(set(ids))
+
+
 def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
-    """build123d ``chamfer(edges, length)``: an equal-distance chamfer of box,
-    line-loop prism, cylinder-rim, or realized Step 3 solid edges."""
+    """build123d ``chamfer(edges, length, length2=None, angle=None, reference=None)``:
+    equal-distance, asymmetric two-distance, or distance-angle chamfer over
+    box, line-loop prism, cylinder-rim, or realized Step 3 solid edges."""
     _trace_op("chamfer", (edges,))
     if _dry_trace_active():
         return _SkipMarker("chamfer")
     if kwargs:
         _blend_refuse("chamfer", sorted(kwargs)[0])
-    if angle is not None or reference is not None:
-        _blend_refuse("chamfer", "an angle or reference chamfer")
+    if length2 is not None and angle is not None:
+        _blend_refuse("chamfer", "both length2 and angle")
     d1 = _num(length)
-    if length2 is not None and _num(length2) != d1:
-        _blend_refuse("chamfer", "unequal chamfer lengths")
     if isinstance(edges, (_EdgeRef, _RealizedEdgeRef)):
         edges = [edges]
     edge_list = list(edges)
@@ -8437,8 +8473,31 @@ def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
     else:
         base = getattr(edges, "_owner", None)
     if isinstance(base, _Shape) and edge_list and all(isinstance(e, _RealizedEdgeRef) for e in edge_list):
-        return _submit_blend_rewrite(base, edge_list, "chamfer", d1)
-    out = _blend_by_cutters(base, edge_list, "chamfer", d1, force=True) if isinstance(base, _Shape) else None
+        ref_faces = _resolve_chamfer_reference_faces(base, edge_list, reference)
+        ref_suffix = (";ref=" + ",".join(str(x) for x in ref_faces)) if ref_faces else ""
+        if length2 is not None:
+            d2 = _num(length2)
+            if d2 == d1 and not ref_faces:
+                kind = "chamfer"
+            else:
+                kind = "chamfer_two_distance:" + repr(float(d2)) + ref_suffix
+        elif angle is not None:
+            ang = _num(angle)
+            kind = "chamfer_distance_angle:" + repr(float(ang)) + ref_suffix
+        else:
+            kind = "chamfer"
+        return _submit_blend_rewrite(base, edge_list, kind, d1)
+    if reference is not None:
+        _blend_refuse("chamfer", "a reference chamfer on non-realized edges")
+    ang = _num(angle) if angle is not None else None
+    if ang is not None and not (0.0 < ang < 180.0):
+        _blend_refuse("chamfer", "chamfer angle outside (0, 180) degrees")
+    d2 = _num(length2) if length2 is not None else d1
+    out = (
+        _blend_by_cutters(base, edge_list, "chamfer", d1, size2=d2, angle_deg=ang, force=True)
+        if isinstance(base, _Shape)
+        else None
+    )
     if out is None:
         _refuse("chamfer is not a kernel-engine row")
     return out
@@ -9161,7 +9220,7 @@ def _planar_edge_specs(base, solid, edge_list, verb, size):
     return specs
 
 
-def _cutter_profile(spec, verb, size):
+def _cutter_profile(spec, verb, size, size2=None, angle_deg=None):
     """The local cross-section of the material a blend removes along one edge,
     as an ordered ring of line/arc pieces in the plane through the cutter's
     start point, plus the cutter's start point and length."""
@@ -9171,21 +9230,30 @@ def _cutter_profile(spec, verb, size):
     if not (1.0e-6 < phi < math.pi - 1.0e-6):
         _blend_refuse(verb, "a flat or degenerate edge")
     if verb == "fillet":
-        width = size / math.tan(0.5 * phi)
+        w1 = size / math.tan(0.5 * phi)
+        w2 = w1
     else:
-        width = size
-    if width > spec["limit1"] + 1.0e-12 or width > spec["limit2"] + 1.0e-12:
+        w1 = size
+        if angle_deg is not None:
+            ang_rad = math.radians(angle_deg)
+            if not (ang_rad > 1.0e-6 and phi + ang_rad < math.pi - 1.0e-4):
+                _blend_refuse(verb, "chamfer angle exceeds dihedral wedge limit")
+            w2 = size * math.sin(ang_rad) / math.sin(phi + ang_rad)
+        else:
+            w2 = size if size2 is None else size2
+    if w1 > spec["limit1"] + 1.0e-12 or w2 > spec["limit2"] + 1.0e-12:
         raise ValueError(verb + ": the size exceeds an adjacent face")
     ext0 = spec.get("ext0")
     ext1 = spec.get("ext1")
     if ext0 is None:
-        ext0 = _end_extension(width, spec["theta0"])
-        ext1 = _end_extension(width, spec["theta1"])
+        w_max = max(w1, w2)
+        ext0 = _end_extension(w_max, spec["theta0"])
+        ext1 = _end_extension(w_max, spec["theta1"])
     e = spec["dir"]
     p = _vsub(spec["start"], _vscaled(e, ext0))
     length = spec["length"] + ext0 + ext1
-    t1 = _vadd(p, _vscaled(s1, width))
-    t2 = _vadd(p, _vscaled(s2, width))
+    t1 = _vadd(p, _vscaled(s1, w1))
+    t2 = _vadd(p, _vscaled(s2, w2))
     if _vdot(_vcross(_vsub(t1, p), _vsub(t2, p)), e) < 0.0:
         t1, t2 = t2, t1
     pieces = [("line", p, t1)]
@@ -9228,16 +9296,18 @@ def _cutter_part(frame, pieces, length):
     return _Part({"kind": "prism", "profile": profile, "amount": float(length), "both": False})
 
 
-def _rim_cutter(base, frame, edge, verb, size):
+def _rim_cutter(base, frame, edge, verb, size, size2=None):
     """The lathe ring a fillet or chamfer of one cylinder rim removes."""
     solid = base._solid
     radius = float(solid["radius"])
     height = float(solid["height"])
-    if size >= radius or 2.0 * size > height + 1.0e-12:
+    d_plane = size
+    d_cyl = size if size2 is None else size2
+    if d_plane >= radius or 2.0 * d_cyl > height + 1.0e-12:
         raise ValueError(verb + ": the size exceeds the cylinder")
     sign = edge._data["sign"]
     zr = 0.5 * height * sign
-    za = zr - size * sign
+    za = zr - d_cyl * sign
     rows = [{"kind": "line", "a": [radius, zr], "b": [radius, za]}]
     if verb == "fillet":
         rows.append({
@@ -9248,8 +9318,8 @@ def _rim_cutter(base, frame, edge, verb, size):
             "end_angle": 90.0 * sign,
         })
     else:
-        rows.append({"kind": "line", "a": [radius, za], "b": [radius - size, zr]})
-    rows.append({"kind": "line", "a": [radius - size, zr], "b": [radius, zr]})
+        rows.append({"kind": "line", "a": [radius, za], "b": [radius - d_plane, zr]})
+    rows.append({"kind": "line", "a": [radius - d_plane, zr], "b": [radius, zr]})
     axis = solid.get("axis", "z")
     z_dir = _vnormalize(_fwd(frame, _cyl_axis_local(axis, (0.0, 0.0, 1.0))))
     x_dir = _vnormalize(_fwd(frame, _cyl_axis_local(axis, (1.0, 0.0, 0.0))))
@@ -9728,7 +9798,7 @@ def _author_cell(cx, cell, junctions):
             cx.face([e_ids[0], e_ids[k], e_ids[k + 1]], d)
 
 
-def _blend_by_cutters(base, edge_list, verb, size, force=False):
+def _blend_by_cutters(base, edge_list, verb, size, size2=None, angle_deg=None, force=False):
     """A fillet or chamfer of a box, a line-loop prism or a cylinder, lowered
     to the base minus one exact cutter per selected edge: a prism over the
     edge's cross-section (a triangle for a chamfer; for a fillet the region
@@ -9755,7 +9825,14 @@ def _blend_by_cutters(base, edge_list, verb, size, force=False):
         endpoints = [tuple(p) for edge in edge_list for p in (edge.a, edge.b)]
         if len(edge_list) == 12 or len(set(endpoints)) == len(endpoints):
             return None
-    if not (size > 0.0 and math.isfinite(size)):
+    d2 = (
+        size * math.tan(math.radians(angle_deg))
+        if (angle_deg is not None and 0.0 < angle_deg < 90.0)
+        else (size if size2 is None else size2)
+    )
+    if angle_deg is not None and kind in ("box", "cylinder") and not (0.0 < angle_deg < 90.0):
+        _blend_refuse(verb, "chamfer angle outside (0, 90) degrees")
+    if not (size > 0.0 and math.isfinite(size) and d2 > 0.0 and math.isfinite(d2)):
         raise ValueError(verb + ": the size must be positive")
     frame = _placed_frame(base)
     if frame is None:
@@ -9765,7 +9842,7 @@ def _blend_by_cutters(base, edge_list, verb, size, force=False):
         for edge in edge_list:
             if edge._kind != "circle":
                 _blend_refuse(verb, "an edge outside the cylinder's rims")
-            cutters.append(_rim_cutter(base, frame, edge, verb, size))
+            cutters.append(_rim_cutter(base, frame, edge, verb, size, size2=d2))
     else:
         if verb == "fillet":
             # Edges that meet at a corner become one composite cutter (cells
@@ -9776,7 +9853,7 @@ def _blend_by_cutters(base, edge_list, verb, size, force=False):
             edge_list = [edge_list[i] for i in singles]
         if edge_list:
             for spec in _planar_edge_specs(base, solid, edge_list, verb, size):
-                pieces, length = _cutter_profile(spec, verb, size)
+                pieces, length = _cutter_profile(spec, verb, size, size2=d2, angle_deg=angle_deg)
                 cutters.append(_cutter_part(frame, pieces, length))
     out = base
     for cutter in cutters:
