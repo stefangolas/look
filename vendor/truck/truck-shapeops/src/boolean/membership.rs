@@ -20,6 +20,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 
 use truck_base::cgmath64::InnerSpace;
+use truck_certified::indirect_geom::{point_in_polygon_explicit_edges, PointInPolygon};
 use truck_geometry::prelude::ParametricSurface;
 
 use super::float_cover::{authored_loop_uv, face_surface, face_trim, point_segment_gap_uv};
@@ -30,18 +31,12 @@ type Point = [f64; 3];
 /// The boundary band of M1, per unit of the leaf's extent (the band the old
 /// ray membership used, now measured on the true surface).
 const BOUNDARY_BAND: f64 = super::geomap::BOUNDARY_BAND;
-/// M2's distance band, relative to the extent, floored by
-/// [`coincident_floor`].
-const COINCIDENT_BAND: f64 = 1.0e-9;
 
-/// The absolute floor of the coincidence band: the exact band of the
-/// coordinates (1e-9 per unit of `scale` = 1 + the largest coordinate), the
-/// band identity and splitting decide coincidence with. Classification must
-/// call two faces one surface exactly when those stages do: a wider band
-/// here reads faces they keep apart as coincident, and the cells do not
-/// stitch.
-pub(super) fn coincident_floor(scale: f64) -> f64 {
-    1.0e-9 * scale
+/// The arithmetic floor of the coincidence band: delegates to
+/// [`super::incidence::ArithmeticBound`] so classification shares the exact
+/// coordinate roundoff bound used by identity and splitting (A6).
+pub(super) fn coincident_floor(max_abs: f64) -> f64 {
+    super::incidence::ArithmeticBound::of_magnitude(max_abs).as_f64()
 }
 /// The largest sine between two normals still called parallel.
 const COINCIDENT_SINE: f64 = 1.0e-6;
@@ -914,21 +909,19 @@ fn polygon_contains(rings: &[Vec<Point>], normal: Point, q: Point, slack: f64) -
         return true;
     }
     let (u, v) = flat(normal);
-    let (x, y) = (q[u], q[v]);
-    let mut inside = false;
-    for points in rings {
-        for k in 0..points.len() {
-            let (a, b) = (points[k], points[(k + 1) % points.len()]);
-            let (ay, by) = (a[v], b[v]);
-            if (ay > y) != (by > y) {
-                let cross_x = a[u] + (y - ay) / (by - ay) * (b[u] - a[u]);
-                if x < cross_x {
-                    inside = !inside;
-                }
-            }
-        }
-    }
-    inside
+    let target = [q[u], q[v]];
+    let edges = rings.iter().flat_map(|points| {
+        let n = points.len();
+        (0..n).map(move |k| {
+            let a = points[k];
+            let b = points[(k + 1) % n];
+            ([a[u], a[v]], [b[u], b[v]])
+        })
+    });
+    matches!(
+        point_in_polygon_explicit_edges(target, edges),
+        PointInPolygon::Inside | PointInPolygon::OnBoundary
+    )
 }
 
 fn circumcircle_3d_mem(a: Point, b: Point, c: Point) -> Option<(Point, Point, f64)> {
@@ -1485,6 +1478,7 @@ struct LeafRegions {
     hi: Point,
     extent: f64,
     scale: f64,
+    max_abs: f64,
 }
 
 impl LeafRegions {
@@ -1497,11 +1491,12 @@ impl LeafRegions {
                 hi[k] = hi[k].max(p[k]);
             }
         }
-        let scale = 1.0
-            + vertices
-                .iter()
-                .flat_map(|p| p.iter())
-                .fold(0.0f64, |m, x| m.max(x.abs()));
+        let max_abs = vertices
+            .iter()
+            .flat_map(|p| p.iter())
+            .filter(|x| x.is_finite())
+            .fold(0.0f64, |m, x| m.max(x.abs()));
+        let scale = 1.0 + max_abs;
         let faces: Vec<Option<Region>> = (0..leaf.boundary().faces().len())
             .map(|index| Region::build(leaf, index, scale))
             .collect();
@@ -1535,6 +1530,7 @@ impl LeafRegions {
             hi,
             extent,
             scale,
+            max_abs,
         }
     }
 
@@ -1543,7 +1539,9 @@ impl LeafRegions {
     }
 
     fn coincident_band(&self) -> f64 {
-        (COINCIDENT_BAND * self.extent).max(coincident_floor(self.scale))
+        super::incidence::ExactBand::from_span(self.extent)
+            .as_f64()
+            .max(coincident_floor(self.max_abs))
     }
 }
 

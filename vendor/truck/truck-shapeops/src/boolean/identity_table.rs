@@ -16,6 +16,8 @@
 
 use std::collections::BTreeMap;
 
+use truck_certified::formal::exact::CertifiedSign;
+use truck_certified::indirect_geom::{orient3d_direct, same_point_3d, IndirectPoint3};
 use truck_epistemics::P2Grade;
 
 use super::coincidence::SAME_POINT;
@@ -526,6 +528,53 @@ fn seed_vertex_renames(
             (true, false)
         }
     };
+    let exact_planar_face_tri =
+        |leaf: usize, face: u32| -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+            let incidence = incidence?;
+            incidence.region((leaf, face))?.plane()?;
+            let solid = leaves.get(leaf)?;
+            let f = solid.boundary().faces().get(face as usize)?;
+            let verts = solid.boundary().vertices();
+            let ring = f.loop_();
+            if ring.len() < 3 {
+                return None;
+            }
+            let r = *verts.get(ring[0])?;
+            let s_pt = *verts.get(ring[1])?;
+            let ab = [s_pt[0] - r[0], s_pt[1] - r[1], s_pt[2] - r[2]];
+            let mut best_t: Option<(f64, [f64; 3])> = None;
+            for &idx in &ring[2..] {
+                let cand = *verts.get(idx)?;
+                let ac = [cand[0] - r[0], cand[1] - r[1], cand[2] - r[2]];
+                let cx = ab[1] * ac[2] - ab[2] * ac[1];
+                let cy = ab[2] * ac[0] - ab[0] * ac[2];
+                let cz = ab[0] * ac[1] - ab[1] * ac[0];
+                let area2 = cx * cx + cy * cy + cz * cz;
+                if area2 > 0.0 && best_t.is_none_or(|(b, _)| area2 > b) {
+                    best_t = Some((area2, cand));
+                }
+            }
+            let (_, t_pt) = best_t?;
+            for &idx in ring {
+                let v_pt = *verts.get(idx)?;
+                if orient3d_direct(r, s_pt, t_pt, v_pt) != CertifiedSign::Zero {
+                    return None;
+                }
+            }
+            Some((r, s_pt, t_pt))
+        };
+    let seed_lpi = |s: &SeedId| -> Option<IndirectPoint3> {
+        let incidence = incidence?;
+        let own = super::incidence::EdgeKey::new(s.edge_leaf, s.edge_lo, s.edge_hi);
+        if !incidence.edge(own).is_some_and(|e| e.is_straight()) {
+            return None;
+        }
+        let verts = leaves.get(s.edge_leaf)?.boundary().vertices();
+        let p = *verts.get(s.edge_lo)?;
+        let q = *verts.get(s.edge_hi)?;
+        let (r, s_pt, t_pt) = exact_planar_face_tri(s.other_leaf, s.other_face)?;
+        IndirectPoint3::lpi(p, q, r, s_pt, t_pt).filter(|pt| pt.is_defined())
+    };
     let reason = |class: u64, vertex: u64, at: [f64; 3], exact: f64| -> (bool, bool) {
         let (Some(keys), Some(seeds)) = (keys_of.get(&vertex), seeds_of.get(&class)) else {
             return (false, true);
@@ -537,6 +586,16 @@ fn seed_vertex_renames(
                     let Some(incidence) = incidence else {
                         return (true, false);
                     };
+                    if let Some((r, s_pt, t_pt)) = exact_planar_face_tri(s.other_leaf, s.other_face)
+                    {
+                        if orient3d_direct(r, s_pt, t_pt, at) == CertifiedSign::Zero {
+                            if let Some(region) = incidence.region((s.other_leaf, s.other_face)) {
+                                if region.project(at, None).in_trim {
+                                    return (true, true);
+                                }
+                            }
+                        }
+                    }
                     let (matched, certified) = lies_on(
                         incidence
                             .region((s.other_leaf, s.other_face))
@@ -554,6 +613,11 @@ fn seed_vertex_renames(
                     let Some(incidence) = incidence else {
                         return (true, false);
                     };
+                    if let Some(lpi) = seed_lpi(s) {
+                        if same_point_3d(&lpi, &IndirectPoint3::Explicit(at)) == Some(true) {
+                            return (true, true);
+                        }
+                    }
                     let own = super::incidence::EdgeKey::new(s.edge_leaf, s.edge_lo, s.edge_hi);
                     let (matched, certified) = lies_on(
                         incidence

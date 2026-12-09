@@ -18,6 +18,11 @@
 use std::cmp::Ordering;
 
 use truck_base::evidence::Budget;
+use truck_certified::formal::exact::CertifiedSign;
+use truck_certified::indirect_geom::{
+    compare_coord_2d, dot_sign_2d, orient2d_direct, point_in_polygon_explicit,
+    point_on_segment_explicit, IndirectPoint2, PointInPolygon,
+};
 use truck_epistemics::P2Grade;
 
 use crate::boolean::arrangement::exclusion::{
@@ -2178,6 +2183,13 @@ fn detect_crossings(
                     else {
                         continue;
                     };
+                    let exact_cross = (left.from != right.from
+                        && left.from != right.to
+                        && left.to != right.from
+                        && left.to != right.to)
+                        .then(|| IndirectPoint2::ssi(left.from, left.to, right.from, right.to))
+                        .flatten()
+                        .filter(|pt| pt.is_defined());
                     if crossings[pair_start..].iter().any(|existing| {
                         existing.arcs == [first, second] && close_points(existing.point, point)
                     }) {
@@ -2186,10 +2198,12 @@ fn detect_crossings(
                     let mut meeting = Vec::new();
                     for arc in [first, second] {
                         for &preimage in &arcs[arc].preimages {
-                            if preimages
-                                .get(preimage)
-                                .is_some_and(|row| point_in_box(point, row.projected))
-                                && !meeting.contains(&preimage)
+                            if preimages.get(preimage).is_some_and(|row| {
+                                exact_cross.as_ref().map_or_else(
+                                    || point_in_box(point, row.projected),
+                                    |pt| point_in_box_indirect(pt, row.projected),
+                                )
+                            }) && !meeting.contains(&preimage)
                             {
                                 meeting.push(preimage);
                             }
@@ -3059,9 +3073,6 @@ fn hole_cuts_against(
     let mut ring: Vec<usize> = hole.to_vec();
     ring.sort_unstable();
     ring.dedup();
-    let orient = |a: Point2, b: Point2, c: Point2| {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    };
     // True when `p` lies on or within `eps` of the closed segment `a -> b`.
     let on_segment = |p: Point2, a: Point2, b: Point2| -> bool {
         let abx = b[0] - a[0];
@@ -3098,12 +3109,18 @@ fn hole_cuts_against(
             return on_segment(other_e, a, b) || on_segment(other_s, c, d);
         }
         let (o1, o2, o3, o4) = (
-            orient(a, b, c),
-            orient(a, b, d),
-            orient(c, d, a),
-            orient(c, d, b),
+            orient2d_direct(a, b, c),
+            orient2d_direct(a, b, d),
+            orient2d_direct(c, d, a),
+            orient2d_direct(c, d, b),
         );
-        if o1 * o2 < 0.0 && o3 * o4 < 0.0 {
+        if o1 != CertifiedSign::Zero
+            && o2 != CertifiedSign::Zero
+            && o1 != o2
+            && o3 != CertifiedSign::Zero
+            && o4 != CertifiedSign::Zero
+            && o3 != o4
+        {
             return true;
         }
         on_segment(c, a, b) || on_segment(d, a, b) || on_segment(a, c, d) || on_segment(b, c, d)
@@ -3435,7 +3452,11 @@ fn build_dcel_with(
         let Some(list) = splits.get_mut(index) else {
             continue;
         };
-        list.sort_by(|left, right| left.0.total_cmp(&right.0));
+        list.sort_by(|left, right| {
+            left.0
+                .total_cmp(&right.0)
+                .then_with(|| compare_points(left.1, right.1))
+        });
         let mut merged: Vec<(f64, Point2)> = Vec::with_capacity(list.len());
         for &(parameter, point) in list.iter() {
             if let Some((last_parameter, last_point)) = merged.last().copied() {
@@ -4330,8 +4351,14 @@ fn intersect_segments(a: Point2, b: Point2, c: Point2, d: Point2) -> Hit {
         None
     };
     if let Some((p, x, y)) = shared {
-        let (u, w) = (sub(x, p), sub(y, p));
-        if cross2(u, w) == 0.0 && dot2(u, w) > 0.0 {
+        if orient2d_direct(p, x, y) == CertifiedSign::Zero
+            && dot_sign_2d(
+                &IndirectPoint2::Explicit(x),
+                &IndirectPoint2::Explicit(p),
+                &IndirectPoint2::Explicit(y),
+                &IndirectPoint2::Explicit(p),
+            ) == Some(CertifiedSign::Positive)
+        {
             return Hit::Overlap;
         }
         return Hit::Point(p);
@@ -4349,32 +4376,76 @@ fn intersect_segments(a: Point2, b: Point2, c: Point2, d: Point2) -> Hit {
         crate::boolean::witness::event("dcel", "near_collinear_overlap"); // @witness(dcel.near_collinear_overlap)
         return Hit::Overlap;
     }
-    let da = sub(b, a);
-    let db = sub(d, c);
-    let denominator = cross2(da, db);
-    let offset = sub(c, a);
-    if denominator == 0.0 {
-        if cross2(offset, da) == 0.0 {
-            let length_squared = dot2(da, da);
-            if length_squared == 0.0 {
-                return Hit::None;
-            }
-            let t0 = dot2(sub(c, a), da) / length_squared;
-            let t1 = dot2(sub(d, a), da) / length_squared;
-            let (low, high) = (t0.min(t1), t0.max(t1));
-            if high < 0.0 || low > 1.0 {
-                return Hit::None;
-            }
+    let (o_abc, o_abd, o_cda, o_cdb) = (
+        orient2d_direct(a, b, c),
+        orient2d_direct(a, b, d),
+        orient2d_direct(c, d, a),
+        orient2d_direct(c, d, b),
+    );
+    if o_abc == CertifiedSign::Zero
+        && o_abd == CertifiedSign::Zero
+        && o_cda == CertifiedSign::Zero
+        && o_cdb == CertifiedSign::Zero
+    {
+        if a == b || c == d {
+            return Hit::None;
+        }
+        if point_on_segment_explicit(c, a, b)
+            || point_on_segment_explicit(d, a, b)
+            || point_on_segment_explicit(a, c, d)
+            || point_on_segment_explicit(b, c, d)
+        {
             return Hit::Overlap;
         }
         return Hit::None;
     }
-    let t = cross2(offset, db) / denominator;
-    let s = cross2(offset, da) / denominator;
-    if !(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&s) {
+    if (o_abc != CertifiedSign::Zero && o_abc == o_abd)
+        || (o_cda != CertifiedSign::Zero && o_cda == o_cdb)
+    {
         return Hit::None;
     }
-    Hit::Point(add(a, scale(da, t)))
+    if o_abc == CertifiedSign::Zero {
+        return if point_on_segment_explicit(c, a, b) {
+            Hit::Point(c)
+        } else {
+            Hit::None
+        };
+    }
+    if o_abd == CertifiedSign::Zero {
+        return if point_on_segment_explicit(d, a, b) {
+            Hit::Point(d)
+        } else {
+            Hit::None
+        };
+    }
+    if o_cda == CertifiedSign::Zero {
+        return if point_on_segment_explicit(a, c, d) {
+            Hit::Point(a)
+        } else {
+            Hit::None
+        };
+    }
+    if o_cdb == CertifiedSign::Zero {
+        return if point_on_segment_explicit(b, c, d) {
+            Hit::Point(b)
+        } else {
+            Hit::None
+        };
+    }
+    let da = sub(b, a);
+    let db = sub(d, c);
+    let denominator = cross2(da, db);
+    let offset = sub(c, a);
+    if denominator != 0.0 {
+        let t = (cross2(offset, db) / denominator).clamp(0.0, 1.0);
+        let pt = add(a, scale(da, t));
+        if pt[0].is_finite() && pt[1].is_finite() {
+            return Hit::Point(pt);
+        }
+    }
+    IndirectPoint2::ssi(a, b, c, d)
+        .and_then(|pt| pt.approx())
+        .map_or(Hit::None, Hit::Point)
 }
 
 fn segment_parameter(a: Point2, b: Point2, point: Point2) -> Option<f64> {
@@ -4408,21 +4479,20 @@ fn point_in_box(point: Point2, box_: [[f64; 2]; 2]) -> bool {
         && point[1] <= box_[1][1]
 }
 
+fn point_in_box_indirect(point: &IndirectPoint2, box_: [[f64; 2]; 2]) -> bool {
+    let x0 = IndirectPoint2::Explicit([box_[0][0], box_[1][0]]);
+    let x1 = IndirectPoint2::Explicit([box_[0][1], box_[1][1]]);
+    compare_coord_2d(point, &x0, 0).is_some_and(|ord| ord != Ordering::Less)
+        && compare_coord_2d(point, &x1, 0).is_some_and(|ord| ord != Ordering::Greater)
+        && compare_coord_2d(point, &x0, 1).is_some_and(|ord| ord != Ordering::Less)
+        && compare_coord_2d(point, &x1, 1).is_some_and(|ord| ord != Ordering::Greater)
+}
+
 fn point_in_polygon(point: Point2, polygon: &[Point2]) -> bool {
-    let mut inside = false;
-    let count = polygon.len();
-    for index in 0..count {
-        let current = polygon[index];
-        let next = polygon[(index + 1) % count];
-        if (current[1] > point[1]) != (next[1] > point[1]) {
-            let intersection = current[0]
-                + (point[1] - current[1]) * (next[0] - current[0]) / (next[1] - current[1]);
-            if point[0] < intersection {
-                inside = !inside;
-            }
-        }
-    }
-    inside
+    matches!(
+        point_in_polygon_explicit(point, polygon),
+        PointInPolygon::Inside
+    )
 }
 
 fn close_points(left: Point2, right: Point2) -> bool {

@@ -14,9 +14,12 @@
 //! first so a sample sits away from edges. Membership is the P3 authority
 //! (`membership::point_in_leaf`); an undecided sample moves on.
 
+use truck_certified::indirect_geom::{
+    point_in_polygon_explicit, point_in_polygon_explicit_edges, PointInPolygon,
+};
+
 use super::geomap::{leaf_extent, point_segment_distance};
 use super::nary::{FragmentGeometry, LeafBoundary, LeafSolid};
-use super::nclassify::point_in_fragment;
 use super::select::Fragments;
 use super::witness;
 
@@ -292,7 +295,7 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
     // than the exact band.
     let band = super::incidence::exact_at(geometry.vertices());
     let point_in_fragment = |p: Point, vertices: &[[f64; 3]], loops: &[Vec<usize>]| -> bool {
-        if !point_in_fragment(p, vertices, loops) {
+        if !point_in_fragment_exact(p, vertices, loops) {
             return false;
         }
         loops.iter().all(|lp| {
@@ -406,7 +409,7 @@ fn on_surface_sample(
         ((q[0] - sample[0]).powi(2) + (q[1] - sample[1]).powi(2) + (q[2] - sample[2]).powi(2))
             .sqrt();
     let _ = verified; // the inverse is a projection, not a membership test
-    if moved < 0.5 * inradius && point_in_fragment(q, geometry.vertices(), geometry.loops()) {
+    if moved < 0.5 * inradius && point_in_fragment_exact(q, geometry.vertices(), geometry.loops()) {
         witness::event("r4.membership", "sample_on_surface"); // @witness(r4.membership)
         return Some(q);
     }
@@ -470,13 +473,15 @@ fn uv_interior_sample(
     let uv_tol = 1.0e-12_f64;
     let uv_in_loops = |loops_uv: &[Vec<[f64; 2]>], pt: [f64; 2]| -> Option<f64> {
         let outer = loops_uv.first()?;
-        if !super::incidence::uv_in_polygon(outer, pt) {
+        if !matches!(point_in_polygon_explicit(pt, outer), PointInPolygon::Inside) {
             return None;
         }
-        if loops_uv[1..]
-            .iter()
-            .any(|hole| super::incidence::uv_in_polygon(hole, pt))
-        {
+        if loops_uv[1..].iter().any(|hole| {
+            matches!(
+                point_in_polygon_explicit(pt, hole),
+                PointInPolygon::Inside | PointInPolygon::OnBoundary
+            )
+        }) {
             return None;
         }
         let mut min_d = f64::INFINITY;
@@ -632,7 +637,7 @@ pub(crate) fn most_interior_sample(geometry: &FragmentGeometry) -> Option<Point>
         if pruned || !min_d.is_finite() {
             continue;
         }
-        if point_in_fragment(p, vertices, geometry.loops()) {
+        if point_in_fragment_exact(p, vertices, geometry.loops()) {
             // Match `Iterator::max_by` tie-breaking: keep the last candidate on equal inradius.
             if best.is_none_or(|(r, _)| min_d.total_cmp(&r).is_ge()) {
                 best = Some((min_d, p));
@@ -640,6 +645,62 @@ pub(crate) fn most_interior_sample(geometry: &FragmentGeometry) -> Option<Point>
         }
     }
     best.map(|(_, p)| p)
+}
+
+fn point_in_fragment_exact(seed: Point, vertices: &[[f64; 3]], loops: &[Vec<usize>]) -> bool {
+    let Some(outer) = loops.first() else {
+        return false;
+    };
+    if !point_in_loop_exact(seed, vertices, outer) {
+        return false;
+    }
+    for hole in loops.iter().skip(1) {
+        if point_in_loop_exact(seed, vertices, hole) {
+            return false;
+        }
+    }
+    true
+}
+
+fn point_in_loop_exact(seed: Point, vertices: &[[f64; 3]], loop_: &[usize]) -> bool {
+    let n = loop_.len();
+    if n < 3 {
+        return false;
+    }
+    let mut normal = [0.0_f64; 3];
+    for i in 0..n {
+        let (Some(a), Some(b)) = (vertices.get(loop_[i]), vertices.get(loop_[(i + 1) % n])) else {
+            return false;
+        };
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let drop_axis = if normal[0].abs() >= normal[1].abs() && normal[0].abs() >= normal[2].abs() {
+        0usize
+    } else if normal[1].abs() >= normal[2].abs() {
+        1usize
+    } else {
+        2usize
+    };
+    let project = |p: Point| -> [f64; 2] {
+        match drop_axis {
+            0 => [p[1], p[2]],
+            1 => [p[0], p[2]],
+            _ => [p[0], p[1]],
+        }
+    };
+    let seed2 = project(seed);
+    let edges = (0..n).map(|i| {
+        (
+            project(vertices[loop_[i]]),
+            project(vertices[loop_[(i + 1) % n]]),
+        )
+    });
+    matches!(
+        point_in_polygon_explicit_edges(seed2, edges),
+        PointInPolygon::Inside
+    )
 }
 
 /// The distance from `point` to the fragment's outer sub-loop, used to order

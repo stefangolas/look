@@ -1,5 +1,10 @@
 //! Post-trace arc passes: coincident-run merging, placement unification, coplanar imprinting, T-junctions, and triple-point welding.
 
+use truck_certified::formal::exact::CertifiedSign;
+use truck_certified::indirect_geom::{
+    orient2d_direct, point_in_polygon_explicit, point_on_segment_explicit, PointInPolygon,
+};
+
 use super::*;
 
 /// Authority A1 helper on `FaceArc`: unified crossing set for one 1-cell
@@ -2346,19 +2351,8 @@ fn segment_inside_polygon(
             (c[0] * c[0] + c[1] * c[1]).sqrt() > on
         })
     };
-    let inside = |x: [f64; 2]| {
-        let mut odd = false;
-        for j in 0..m {
-            let (p, q) = (poly[j], poly[(j + 1) % m]);
-            if (p[1] > x[1]) != (q[1] > x[1]) {
-                let at = p[0] + (x[1] - p[1]) / (q[1] - p[1]) * (q[0] - p[0]);
-                if x[0] < at {
-                    odd = !odd;
-                }
-            }
-        }
-        odd
-    };
+    let inside =
+        |x: [f64; 2]| matches!(point_in_polygon_explicit(x, &poly), PointInPolygon::Inside);
     let mut out: Vec<(f64, f64)> = Vec::new();
     for w in cuts.windows(2) {
         let (t0, t1) = (w[0], w[1]);
@@ -5290,6 +5284,23 @@ pub(super) fn segment_crossing(
     q0: [f64; 2],
     q1: [f64; 2],
 ) -> Option<(f64, f64)> {
+    let o1 = orient2d_direct(p0, p1, q0);
+    let o2 = orient2d_direct(p0, p1, q1);
+    let o3 = orient2d_direct(q0, q1, p0);
+    let o4 = orient2d_direct(q0, q1, p1);
+    if (o1 != CertifiedSign::Zero && o1 == o2) || (o3 != CertifiedSign::Zero && o3 == o4) {
+        return None;
+    }
+    if o1 == CertifiedSign::Zero && o2 == CertifiedSign::Zero {
+        return None;
+    }
+    if (o1 == CertifiedSign::Zero && !point_on_segment_explicit(q0, p0, p1))
+        || (o2 == CertifiedSign::Zero && !point_on_segment_explicit(q1, p0, p1))
+        || (o3 == CertifiedSign::Zero && !point_on_segment_explicit(p0, q0, q1))
+        || (o4 == CertifiedSign::Zero && !point_on_segment_explicit(p1, q0, q1))
+    {
+        return None;
+    }
     let r = [p1[0] - p0[0], p1[1] - p0[1]];
     let s = [q1[0] - q0[0], q1[1] - q0[1]];
     let denominator = r[0] * s[1] - r[1] * s[0];
@@ -5297,9 +5308,9 @@ pub(super) fn segment_crossing(
         return None;
     }
     let w = [q0[0] - p0[0], q0[1] - p0[1]];
-    let t = (w[0] * s[1] - w[1] * s[0]) / denominator;
-    let u = (w[0] * r[1] - w[1] * r[0]) / denominator;
-    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((t, u))
+    let t = ((w[0] * s[1] - w[1] * s[0]) / denominator).clamp(0.0, 1.0);
+    let u = ((w[0] * r[1] - w[1] * r[0]) / denominator).clamp(0.0, 1.0);
+    (t.is_finite() && u.is_finite()).then_some((t, u))
 }
 
 /// Dedups consecutive points and, when identity and coordinate are present in
@@ -5357,6 +5368,11 @@ pub(super) fn dedup_face_arc(arc: FaceArc) -> FaceArc {
 
 #[cfg(test)]
 mod tests {
+    use truck_certified::formal::exact::CertifiedSign;
+    use truck_certified::indirect_geom::{
+        orient2d_direct, point_in_polygon_explicit, point_on_segment_explicit, PointInPolygon,
+    };
+
     use super::*;
 
     #[test]
