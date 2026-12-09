@@ -172,7 +172,7 @@ tolerance_id = "tol-metamorphic-tight"
 use_id = "use-differential-continuous"
 component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
-axis_value = { law = "far_rot", stratum = "exact_area_sphere" }
+axis_value = { law = "far", stratum = "exact_area_sphere" }
 data_tier = "production_shape"
 pairing = "live"
 pooling_rule = "all_runs"
@@ -187,6 +187,16 @@ data_tier = "production_shape"
 pairing = "live"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-bitwise"
+
+[[cell_plan]]
+use_id = "use-metamorphic-scalar-laws"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "far_rot", stratum = "exact_area_sphere" }
+data_tier = "production_shape"
+pairing = "live"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
 
 [[cell_plan]]
 use_id = "use-metamorphic-scalar-laws"
