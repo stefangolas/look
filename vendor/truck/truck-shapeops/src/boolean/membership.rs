@@ -2539,7 +2539,12 @@ mod tests {
                 ],
                 vec![
                     Vector4::new(2.0 * FRAC_1_SQRT_2, 2.0 * FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2),
-                    Vector4::new(2.0 * FRAC_1_SQRT_2, 2.0 * FRAC_1_SQRT_2, 4.0, FRAC_1_SQRT_2),
+                    Vector4::new(
+                        2.0 * FRAC_1_SQRT_2,
+                        2.0 * FRAC_1_SQRT_2,
+                        4.0 * FRAC_1_SQRT_2,
+                        FRAC_1_SQRT_2,
+                    ),
                 ],
                 vec![
                     Vector4::new(0.0, 2.0, 0.0, 1.0),
@@ -2591,7 +2596,12 @@ mod tests {
                 ],
                 vec![
                     Vector4::new(2.0 * FRAC_1_SQRT_2, 2.0 * FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2),
-                    Vector4::new(1.0 * FRAC_1_SQRT_2, 1.0 * FRAC_1_SQRT_2, 2.0, FRAC_1_SQRT_2),
+                    Vector4::new(
+                        1.0 * FRAC_1_SQRT_2,
+                        1.0 * FRAC_1_SQRT_2,
+                        2.0 * FRAC_1_SQRT_2,
+                        FRAC_1_SQRT_2,
+                    ),
                 ],
                 vec![
                     Vector4::new(0.0, 2.0, 0.0, 1.0),
