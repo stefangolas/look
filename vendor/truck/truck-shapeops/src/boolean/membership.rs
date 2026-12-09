@@ -123,6 +123,7 @@ struct ChartCell {
 struct ChartData {
     samples: Vec<([f64; 2], Point)>,
     cells: Vec<ChartCell>,
+    global_sag: f64,
 }
 
 /// What one face is, for membership.
@@ -567,6 +568,7 @@ fn push_adaptive_chart_cell(
     scale: f64,
     depth: usize,
     planar: bool,
+    max_sag: &mut f64,
     samples: &mut Vec<([f64; 2], Point)>,
     cells: &mut Vec<ChartCell>,
 ) {
@@ -587,9 +589,10 @@ fn push_adaptive_chart_cell(
     ];
     let mut sub_sag = norm(sub(mid_pt, mean));
     let diag = norm(sub(p11, p00)).max(norm(sub(p10, p01)));
+    let can_refine = !planar && depth < MAX_DEPTH && cells.len() < MAX_CELLS;
+    let sag_thresh = 1.0e-3 * diag + 1.0e-7 * scale;
     let mut need_refine = false;
-    if !planar && depth < MAX_DEPTH && cells.len() < MAX_CELLS {
-        let sag_thresh = 1.0e-3 * diag + 1.0e-7 * scale;
+    if can_refine {
         if sub_sag > sag_thresh {
             need_refine = true;
         } else if let Some(nm) = n_m {
@@ -601,30 +604,32 @@ fn push_adaptive_chart_cell(
                 need_refine = true;
             }
         }
-        // Probe two asymmetric quarter points to catch odd-symmetric S-folds
-        // where corner and midpoint values happen to be colinear.
-        if !need_refine && diag > 1.0e-6 * scale {
-            for (su, sv) in [(0.25, 0.25), (0.75, 0.75)] {
-                let uq = u_a + su * (u_b - u_a);
-                let vq = v_a + sv * (v_b - v_a);
-                let q = surface.subs(uq, vq);
-                let interp = [
-                    (1.0 - su) * ((1.0 - sv) * p00[0] + sv * p01[0])
-                        + su * ((1.0 - sv) * p10[0] + sv * p11[0]),
-                    (1.0 - su) * ((1.0 - sv) * p00[1] + sv * p01[1])
-                        + su * ((1.0 - sv) * p10[1] + sv * p11[1]),
-                    (1.0 - su) * ((1.0 - sv) * p00[2] + sv * p01[2])
-                        + su * ((1.0 - sv) * p10[2] + sv * p11[2]),
-                ];
-                let q_dev = norm(sub([q.x, q.y, q.z], interp));
-                sub_sag = sub_sag.max(q_dev);
-                if q_dev > sag_thresh {
-                    need_refine = true;
-                    break;
-                }
+    }
+    // Probe two asymmetric quarter points to catch odd-symmetric S-folds
+    // where corner and midpoint values happen to be colinear (and include
+    // their deviation in leaf `sub_sag` even at `MAX_DEPTH`).
+    if !planar && diag > 1.0e-6 * scale && (!can_refine || !need_refine) {
+        for (su, sv) in [(0.25, 0.25), (0.75, 0.75)] {
+            let uq = u_a + su * (u_b - u_a);
+            let vq = v_a + sv * (v_b - v_a);
+            let q = surface.subs(uq, vq);
+            let interp = [
+                (1.0 - su) * ((1.0 - sv) * p00[0] + sv * p01[0])
+                    + su * ((1.0 - sv) * p10[0] + sv * p11[0]),
+                (1.0 - su) * ((1.0 - sv) * p00[1] + sv * p01[1])
+                    + su * ((1.0 - sv) * p10[1] + sv * p11[1]),
+                (1.0 - su) * ((1.0 - sv) * p00[2] + sv * p01[2])
+                    + su * ((1.0 - sv) * p10[2] + sv * p11[2]),
+            ];
+            let q_dev = norm(sub([q.x, q.y, q.z], interp));
+            sub_sag = sub_sag.max(q_dev);
+            if can_refine && q_dev > sag_thresh {
+                need_refine = true;
+                break;
             }
         }
     }
+    *max_sag = (*max_sag).max(sub_sag);
     if need_refine {
         samples.push(([u_m, v_m], mid_pt));
         let (p0m, n0m) = eval_point_and_normal(surface, u_a, v_m);
@@ -674,6 +679,7 @@ fn push_adaptive_chart_cell(
                 scale,
                 depth + 1,
                 planar,
+                max_sag,
                 samples,
                 cells,
             );
@@ -728,6 +734,7 @@ fn build_chart(surface: &super::fast_surface::SharedSurface, scale: f64) -> Char
         }
     }
     let mut cells = Vec::with_capacity(N * N);
+    let mut max_sag = 0.0_f64;
     for i in 0..N {
         let u_a = u0 + du * (i as f64 / N as f64);
         let u_b = u0 + du * ((i + 1) as f64 / N as f64);
@@ -768,12 +775,17 @@ fn build_chart(surface: &super::fast_surface::SharedSurface, scale: f64) -> Char
                 scale,
                 0,
                 planar,
+                &mut max_sag,
                 &mut samples,
                 &mut cells,
             );
         }
     }
-    ChartData { samples, cells }
+    ChartData {
+        samples,
+        cells,
+        global_sag: 2.0 * max_sag + 1.0e-9 * scale,
+    }
 }
 
 #[inline]
@@ -1360,14 +1372,15 @@ fn surface_ray_hits_with_samples(
     let dd = dot(d, d);
     let mut starts: Vec<([f64; 2], f64, f64)> = Vec::new();
     for cell in &chart.cells {
-        let Some((_, exit)) = ray_box(origin, d, cell.lo, cell.hi, cell.sag) else {
+        let pad_sag = cell.sag.max(chart.global_sag);
+        let Some((_, exit)) = ray_box(origin, d, cell.lo, cell.hi, pad_sag) else {
             continue;
         };
         if exit < 0.0 {
             continue;
         }
         let t = (dot(sub(cell.mid_pt, origin), d) / dd).max(0.0);
-        starts.push((cell.uv_mid, t, cell.sag));
+        starts.push((cell.uv_mid, t, pad_sag));
     }
     super::witness::event_by("r4.membership", "ray_newton_starts", starts.len() as u64); // @witness(r4.membership.ray_newton_starts)
     stats::bump(&stats::RAY_FACES, 1);
