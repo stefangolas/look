@@ -711,6 +711,45 @@ pub fn bd_realize_glb(
     }
 }
 
+/// Exports a realized construction tree to an exact AP214/AP242 STEP B-rep file
+/// directly from its `ResultTable` carriers (no lossy tessellation).
+#[cfg(not(test))]
+#[pyfunction(signature=(tree_json, step_path, schema=Some("ap214")), text_signature="(tree_json, step_path, schema='ap214')")]
+pub fn bd_realize_step(
+    py: Python<'_>,
+    tree_json: &str,
+    step_path: &str,
+    schema: Option<&str>,
+) -> PyResult<String> {
+    let schema = crate::step_export::parse_step_schema(schema).map_err(PyValueError::new_err)?;
+    let tree = parse_tree(tree_json)?;
+    let key = tree_json.to_string();
+    let owned_path = step_path.to_string();
+    let outcome = gil::with_kernel_gil_released(py, move || {
+        on_tree_stack(move || {
+            let set = crate::realize::query::realize_tree_cached(&key, &tree)?;
+            crate::step_export::write_solid_set_step(&set, &owned_path, schema)
+        })
+    });
+    match outcome {
+        Ok(Ok(report)) => serde_json::to_string(&serde_json::json!({
+            "ok": true,
+            "schema": report.schema,
+            "solids": report.solids,
+            "shells": report.shells,
+            "faces": report.faces,
+            "edges": report.edges,
+            "vertices": report.vertices,
+            "volume": report.volume,
+            "area": report.area,
+            "bytes": report.bytes,
+        }))
+        .map_err(|e| PyRuntimeError::new_err(format!("step report serialization failed: {e}"))),
+        Ok(Err(msg)) => Err(PyRuntimeError::new_err(msg)),
+        Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
+    }
+}
+
 /// Evaluates adaptive curved-surface tessellation and returns an end-to-end
 /// surface-accuracy report (`fit`, `construction`, `tessellation`, `grade`)
 /// without writing a GLB file.
