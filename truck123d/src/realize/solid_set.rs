@@ -583,11 +583,7 @@ fn transform_projection(
     match proj {
         CarrierProjection::PlanarFrame { origin, e1, e2 } => {
             let o = transform_point(origin, op);
-            let axis = |e: [f64; 3]| {
-                let p = transform_point([origin[0] + e[0], origin[1] + e[1], origin[2] + e[2]], op);
-                [p[0] - o[0], p[1] - o[1], p[2] - o[2]]
-            };
-            let (mut e1, mut e2) = (axis(e1), axis(e2));
+            let (mut e1, mut e2) = (transform_dir(e1, op), transform_dir(e2, op));
             if op.is_improper() {
                 std::mem::swap(&mut e1, &mut e2);
             }
@@ -598,9 +594,14 @@ fn transform_projection(
 }
 
 fn transform_dir(v: [f64; 3], op: SymmetryOp) -> [f64; 3] {
-    let o = transform_point([0.0, 0.0, 0.0], op);
-    let p = transform_point(v, op);
-    [p[0] - o[0], p[1] - o[1], p[2] - o[2]]
+    if let Some(signs) = op.axis_signed {
+        return [signs[0] * v[0], signs[1] * v[1], signs[2] * v[2]];
+    }
+    [
+        op.mat[0][0] * v[0] + op.mat[0][1] * v[1] + op.mat[0][2] * v[2],
+        op.mat[1][0] * v[0] + op.mat[1][1] * v[1] + op.mat[1][2] * v[2],
+        op.mat[2][0] * v[0] + op.mat[2][1] * v[1] + op.mat[2][2] * v[2],
+    ]
 }
 
 fn transform_net(

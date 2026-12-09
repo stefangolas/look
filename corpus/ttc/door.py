@@ -4897,11 +4897,11 @@ class _Shape:
         return result
 
     def intersect(self, *tools):
-        """build123d ``intersect(*tools)``: grouped ``Common`` semantics.
+        """build123d ``intersect(*tools)``: grouped all-common semantics.
 
         With one tool, computes ``self ∩ tool``. With multiple tools, computes
-        ``self ∩ (tool_0 ∪ tool_1 ∪ ...)`` (matching ``BRepAlgoAPI_Common``
-        over a tool compound)."""
+        ``self ∩ tool_0 ∩ tool_1 ∩ ...`` (left-associated intersection over all
+        flattened tools, admitted once at the root)."""
         tools = _flatten_boolean_tools(tools)
         if not tools:
             return self
@@ -5797,15 +5797,9 @@ def _flatten_boolean_tools(tools):
 
 
 def _grouped_boolean_node(base, tools, mode):
-    """The recorded grouped n-ary row (BC-070).
-
-    For ``union`` and ``subtract``, left-associated same-mode nodes over
-    ``base`` plus ``tools`` denote ``base ∪ (⋃ tools)`` and
-    ``base \\ (⋃ tools)``. For ``intersect``, grouped ``Common`` semantics
-    denotes ``base ∩ (⋃ tools)``."""
-    if mode == "intersect" and len(tools) >= 2:
-        tools_node = _grouped_boolean_node(tools[0], tools[1:], "union")
-        return {"boolean": {"mode": "intersect", "a": base._node(), "b": tools_node}}
+    """The recorded grouped n-ary row (BC-070): left-associated same-mode
+    boolean nodes over ``base`` plus ``tools`` (all-common for ``intersect``,
+    union for ``union``, cumulative difference for ``subtract``)."""
     node = base._node()
     for tool in tools:
         node = {"boolean": {"mode": mode, "a": node, "b": tool._node()}}
