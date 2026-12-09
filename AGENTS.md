@@ -154,11 +154,22 @@ f32 mesh rounding creep in.
   write STEP yet. A case with no implementation raises `Refused`.
 - **Held-out cases:** parameterized cases (currently
   `offset/blind-bored-block-grown` and `chamfer/sector-rim-distance-angle`)
-  run at their public numbers, at boundary probes, and on a **secret set**
-  drawn from `BREP_BENCH_SEED`. Implementations read their numbers from
-  `BREP_BENCH_PARAMS` and must be correct over the whole stated range.
-  Never special-case the public values; more cases may become
-  parameterized, so treat every case's numbers as arbitrary.
+  declare their numbers in the header's `[params]`: names, public values,
+  ranges, boundaries, and volume/area formulas. Use those names; don't
+  invent parameters. The harness runs each at its public numbers, then
+  automatically at its probes (range ends, boundaries ±1e-6), and with
+  `BREP_BENCH_SEED` set at a 16-instance secret set.
+  `python harness/params.py CASE [--seed S]` lists every instance and its
+  expected measures. Implementations read numbers through
+  `param(name, public)` from `BREP_BENCH_PARAMS` (see
+  `kernels/occt/params.py`). Test with local seeds (`look-local-<n>`),
+  recorded and varied, never tuned against. Never special-case or clamp
+  the public values; read every number of every case through `param`, since
+  more cases may become parameterized.
+- **Plan:** `docs/BREPBENCH_PLAN.md` covers running all 612 public cases,
+  the parameterized holdouts, transform holdouts (scale 1e-3/1e3, far
+  translation, rotation) on every case, and our own parameterizations of
+  closed-form cases.
 - **Working subset:** the 45 hardest cases (lowest pass rate on the board,
   at least one kernel passing). They are implemented under
   `kernels/truck/cases/` alongside a few primitives and booleans; the list
