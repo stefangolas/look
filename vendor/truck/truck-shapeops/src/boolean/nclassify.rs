@@ -241,6 +241,17 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     // (seeds by a disjoint box, seeds by choose_seed's own search, ns in
     // the disjoint scan, ns in choose_seed) - LOOK_TABLE_TIMING only.
     let mut seed_cost = (0usize, 0usize, 0u128, 0u128);
+    enum SeedSlot {
+        Certified(usize, usize),
+        Float {
+            component_no: usize,
+            owner: usize,
+            other: usize,
+            first: usize,
+        },
+    }
+    let mut seed_plan: Vec<SeedSlot> = Vec::new();
+    let mut float_inputs: Vec<(usize, usize, usize, usize)> = Vec::new();
     for (component_no, component) in components.iter().enumerate() {
         let Some(&first) = component.first() else {
             continue;
@@ -281,42 +292,97 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                 }
             }
             seed_cost.2 += scan_started.elapsed().as_nanos();
-            if chosen.is_some() {
+            if let Some(fragment) = chosen {
                 seed_cost.0 += 1;
+                seed_plan.push(SeedSlot::Certified(fragment, other));
             } else {
                 seed_cost.1 += 1;
+                let idx = float_inputs.len();
+                float_inputs.push((component_no, owner, other, first));
+                seed_plan.push(SeedSlot::Float {
+                    component_no,
+                    owner,
+                    other,
+                    first: idx,
+                });
             }
-            let choose_started = std::time::Instant::now();
-            let Some((fragment, inside, certified)) = seed_float::choose_seed(
-                chosen,
-                component,
-                fragments,
-                leaves.get(other),
-                owner,
-                component_no,
-                leaves.get(owner),
-                other,
-            ) else {
-                return Err(seed_uncertified(
-                    first,
-                    &format!(
-                        "no seed of leaf {owner} component {component_no} classifies against leaf {other}"
-                    ),
-                ));
-            };
-            seed_cost.3 += choose_started.elapsed().as_nanos();
-            if let Some(bit) = labels[fragment].get_mut(other) {
-                if bit.is_some_and(|existing| existing != inside) {
-                    return Err(parity(
-                        fragment,
-                        fragment,
-                        "a seed contradicts another seed",
-                    ));
-                }
-                *bit = Some(inside);
-            }
-            seeds.push((fragment, other, inside, certified));
         }
+    }
+    let choose_started = std::time::Instant::now();
+    let float_results: Vec<(Option<(usize, bool, bool)>, Vec<super::witness::Captured>)> =
+        if float_inputs.len() >= 2 {
+            super::contact::par_map(&float_inputs, |&(component_no, owner, other, _)| {
+                super::witness::capture(|| {
+                    seed_float::choose_seed(
+                        None,
+                        &components[component_no],
+                        fragments,
+                        leaves.get(other),
+                        owner,
+                        component_no,
+                        leaves.get(owner),
+                        other,
+                    )
+                })
+            })
+        } else {
+            float_inputs
+                .iter()
+                .map(|&(component_no, owner, other, _)| {
+                    (
+                        seed_float::choose_seed(
+                            None,
+                            &components[component_no],
+                            fragments,
+                            leaves.get(other),
+                            owner,
+                            component_no,
+                            leaves.get(owner),
+                            other,
+                        ),
+                        Vec::new(),
+                    )
+                })
+                .collect()
+        };
+    seed_cost.3 += choose_started.elapsed().as_nanos();
+
+    for slot in seed_plan {
+        let (fragment, other, inside, certified) = match slot {
+            SeedSlot::Certified(fragment, other) => (fragment, other, false, true),
+            SeedSlot::Float {
+                component_no,
+                owner,
+                other,
+                first,
+            } => {
+                let (res, captured) = &float_results[first];
+                if !captured.is_empty() {
+                    super::witness::replay(captured);
+                }
+                let Some((fragment, inside, certified)) = *res else {
+                    let orig_first = float_inputs[first].3;
+                    return Err(seed_uncertified(
+                        orig_first,
+                        &format!(
+                            "no seed of leaf {owner} component {component_no} classifies against leaf {other}"
+                        ),
+                    ));
+                };
+                (fragment, other, inside, certified)
+            }
+        };
+        if let Some(bit) = labels[fragment].get_mut(other) {
+            if bit.is_some_and(|existing| existing != inside) {
+                return Err(parity(
+                    fragment,
+                    fragment,
+                    "a seed contradicts another seed",
+                ));
+            }
+            *bit = Some(inside);
+        }
+        seeds.push((fragment, other, inside, certified));
     }
 
     if super::diag::on("LOOK_TABLE_TIMING") {
@@ -376,34 +442,43 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     // Each fragment's coincident leaves, decided once: four readers below
     // asked membership the same question per fragment (10,782 calls on the
     // monocoque); one answer per fragment, read everywhere.
-    let mut coincident_all: Vec<Vec<(usize, bool)>> = owners
-        .iter()
-        .enumerate()
-        .map(|(fragment, owner)| {
-            if pruned[fragment] {
-                Vec::new()
-            } else {
-                coincident_leaves(fragments, fragment, *owner, leaves, &facets)
+    let mut coincident_all: Vec<Vec<(usize, bool)>> = if owners.len() >= 8 {
+        let _ = super::membership::surface_index(leaves);
+        let items: Vec<(usize, usize)> = owners.iter().copied().enumerate().collect();
+        let raw = super::contact::par_map(&items, |&(fragment, owner)| {
+            super::witness::capture(|| {
+                if pruned[fragment] {
+                    Vec::new()
+                } else {
+                    coincident_leaves(fragments, fragment, owner, leaves, &facets)
+                }
+            })
+        });
+        let mut out = Vec::with_capacity(raw.len());
+        for (list, captured) in raw {
+            if !captured.is_empty() {
+                super::witness::replay(&captured);
             }
-        })
-        .collect();
+            out.push(list);
+        }
+        out
+    } else {
+        owners
+            .iter()
+            .enumerate()
+            .map(|(fragment, owner)| {
+                if pruned[fragment] {
+                    Vec::new()
+                } else {
+                    coincident_leaves(fragments, fragment, *owner, leaves, &facets)
+                }
+            })
+            .collect()
+    };
     let mut coincident_of: Vec<BTreeSet<usize>> = coincident_all
         .iter()
         .map(|list| list.iter().map(|(other, _)| *other).collect())
         .collect();
-    let coincident_mask: Vec<u128> = if leaf_count <= 128 {
-        coincident_all
-            .iter()
-            .map(|list| {
-                list.iter()
-                    .filter(|(other, _)| *other < 128)
-                    .fold(0u128, |m, (other, _)| m | (1u128 << *other))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let use_coinc_mask = !coincident_mask.is_empty();
     let count = coincident_of.iter().filter(|set| !set.is_empty()).count();
     crate::boolean::witness::event_by("r4", "coincident_bit_free", count as u64);
     // @witness(r4.coincident_bit_free)
@@ -427,9 +502,67 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     lap("pre_propagate");
     // Outside a shared pass every pair of leaves interacts.
     let masked = super::interact::masked();
+    let words = leaf_count.max(1).div_ceil(64);
+    let frag_count = labels.len();
+    let mut decided_words = vec![0u64; frag_count * words];
+    let mut val_words = vec![0u64; frag_count * words];
+    for (fragment, row) in labels.iter().enumerate() {
+        let base = fragment * words;
+        for (bit, &val) in row.iter().enumerate() {
+            if let Some(inside) = val {
+                decided_words[base + bit / 64] |= 1u64 << (bit % 64);
+                if inside {
+                    val_words[base + bit / 64] |= 1u64 << (bit % 64);
+                }
+            }
+        }
+    }
+    let mut coinc_words = vec![0u64; frag_count * words];
+    for (fragment, list) in coincident_all.iter().enumerate() {
+        let base = fragment * words;
+        for &(other, _) in list {
+            if other < leaf_count {
+                coinc_words[base + other / 64] |= 1u64 << (other % 64);
+            }
+        }
+    }
+    let interact_words: Vec<u64> = if masked {
+        let mut table = vec![0u64; leaf_count * words];
+        for owner in 0..leaf_count {
+            let base = owner * words;
+            for bit in 0..leaf_count {
+                if super::interact::leaves_interact(owner, bit) {
+                    table[base + bit / 64] |= 1u64 << (bit % 64);
+                }
+            }
+        }
+        table
+    } else {
+        Vec::new()
+    };
+    let tail_mask = if leaf_count == 0 {
+        0u64
+    } else if leaf_count % 64 == 0 {
+        u64::MAX
+    } else {
+        (1u64 << (leaf_count % 64)) - 1
+    };
+    let word_valid_mask = |w: usize| -> u64 {
+        if leaf_count == 0 {
+            0
+        } else if w + 1 == words {
+            tail_mask
+        } else {
+            u64::MAX
+        }
+    };
+    let mut scratch_delta = vec![0u64; words];
+    let mut scratch_block = vec![0u64; words];
+    let mut scratch_delta_bits: Vec<usize> = Vec::new();
     loop {
         while let Some(fragment) = queue.pop_front() {
             let owner = owners[fragment];
+            let f_base = fragment * words;
             for (edge_pos, &(neighbor, kind, cell, _)) in
                 adjacency.get(fragment).into_iter().flatten().enumerate()
             {
@@ -437,41 +570,50 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                     continue;
                 }
                 let delta = cochain.edge_crossing_set(fragment, edge_pos);
-                // `blocked` for this 1-cell, looked up once for every bit.
                 let surface_block = if kind == EdgeKind::Authored {
                     on_surface.get(&(owner, cell.0.min(cell.1), cell.0.max(cell.1)))
                 } else {
                     None
                 };
                 let neighbor_owner = owners[neighbor];
-                let coinc_union = if use_coinc_mask {
-                    coincident_mask[fragment] | coincident_mask[neighbor]
-                } else {
-                    0
-                };
-                let mut changed = false;
-                for bit in 0..leaf_count {
-                    let Some(src_inside) = labels[fragment][bit] else {
-                        continue;
-                    };
-                    let is_coinc = if use_coinc_mask {
-                        (coinc_union & (1u128 << bit)) != 0
-                    } else {
-                        coincident_of[fragment].contains(&bit)
-                            || coincident_of[neighbor].contains(&bit)
-                    };
-                    if is_coinc
-                        || surface_block.is_some_and(|leaves_on| leaves_on.contains(&bit))
-                        || (masked
-                            && (!super::interact::leaves_interact(owner, bit)
-                                || !super::interact::leaves_interact(neighbor_owner, bit)))
-                    {
-                        continue;
+                let n_base = neighbor * words;
+
+                scratch_delta_bits.clear();
+                for bit in delta.iter() {
+                    if bit != owner && bit < leaf_count {
+                        scratch_delta[bit / 64] |= 1u64 << (bit % 64);
+                        scratch_delta_bits.push(bit);
                     }
-                    let flip = bit != owner && delta.contains(bit);
-                    let value = if flip { !src_inside } else { src_inside };
-                    match labels[neighbor][bit] {
-                        Some(existing) if existing != value && collect_all => {
+                }
+                for w in 0..words {
+                    let mut blk = coinc_words[f_base + w] | coinc_words[n_base + w];
+                    if masked {
+                        blk |= !interact_words[owner * words + w]
+                            | !interact_words[neighbor_owner * words + w];
+                    }
+                    scratch_block[w] = blk;
+                }
+                if let Some(leaves_on) = surface_block {
+                    for &bit in leaves_on {
+                        if bit < leaf_count {
+                            scratch_block[bit / 64] |= 1u64 << (bit % 64);
+                        }
+                    }
+                }
+
+                let mut changed = false;
+                for w in 0..words {
+                    let transferable =
+                        decided_words[f_base + w] & !scratch_block[w] & word_valid_mask(w);
+                    let implied = val_words[f_base + w] ^ scratch_delta[w];
+                    let nd = decided_words[n_base + w];
+                    let nv = val_words[n_base + w];
+                    let mut conf = transferable & nd & (nv ^ implied);
+                    while conf != 0 {
+                        let tz = conf.trailing_zeros() as usize;
+                        conf &= conf - 1;
+                        let bit = w * 64 + tz;
+                        if collect_all {
                             let face_of = |index: usize| {
                                 fragments.fragments()[index].geometry().map(|geometry| {
                                     (geometry.provenance().leaf(), geometry.provenance().face())
@@ -485,8 +627,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                                 cell.0,
                                 cell.1
                             ));
-                        }
-                        Some(existing) if existing != value => {
+                        } else {
                             if propagation_conflict.is_none() {
                                 propagation_conflict = Some((
                                     fragment,
@@ -503,14 +644,17 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                             conflict_leaves.insert(neighbor_owner);
                             conflict_bits.insert((owner, bit));
                             conflict_bits.insert((neighbor_owner, bit));
-                            continue;
                         }
-                        None => {
-                            labels[neighbor][bit] = Some(value);
-                            changed = true;
-                        }
-                        Some(_) => {}
                     }
+                    let new_bits = transferable & !nd;
+                    if new_bits != 0 {
+                        decided_words[n_base + w] = nd | new_bits;
+                        val_words[n_base + w] = (nv & !new_bits) | (implied & new_bits);
+                        changed = true;
+                    }
+                }
+                for &bit in &scratch_delta_bits {
+                    scratch_delta[bit / 64] &= !(1u64 << (bit % 64));
                 }
                 if changed {
                     queue.push_back(neighbor);
@@ -521,34 +665,51 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
         // one of its fragments is classified by its own interior sample
         // (FloatDecided) and propagation resumes from it.
         let mut reseeded = false;
-        'find: for fragment in 0..labels.len() {
-            for bit in 0..leaf_count {
-                if labels[fragment][bit].is_some() || coincident_of[fragment].contains(&bit) {
-                    continue;
-                }
-                let Some(geometry) = fragments.fragments()[fragment].geometry() else {
-                    continue;
-                };
-                let Some(raw_sample) = seed_float::fragment_sample_point(geometry) else {
-                    continue;
-                };
-                let sample = seed_float::surface_projected_sample(
-                    &leaves[owners[fragment]],
-                    geometry,
-                    raw_sample,
-                );
-                let (answer, _) = seed_float::point_in_solid(sample, &leaves[bit]);
-                if let Some(inside) = answer {
-                    labels[fragment][bit] = Some(inside);
-                    queue.push_back(fragment);
-                    direct_seeded += 1;
-                    reseeded = true;
-                    break 'find;
+        'find: for fragment in 0..frag_count {
+            let f_base = fragment * words;
+            for w in 0..words {
+                let mut missing =
+                    !(decided_words[f_base + w] | coinc_words[f_base + w]) & word_valid_mask(w);
+                while missing != 0 {
+                    let tz = missing.trailing_zeros() as usize;
+                    missing &= missing - 1;
+                    let bit = w * 64 + tz;
+                    let Some(geometry) = fragments.fragments()[fragment].geometry() else {
+                        continue;
+                    };
+                    let Some(raw_sample) = seed_float::fragment_sample_point(geometry) else {
+                        continue;
+                    };
+                    let sample = seed_float::surface_projected_sample(
+                        &leaves[owners[fragment]],
+                        geometry,
+                        raw_sample,
+                    );
+                    let (answer, _) = seed_float::point_in_solid(sample, &leaves[bit]);
+                    if let Some(inside) = answer {
+                        decided_words[f_base + w] |= 1u64 << tz;
+                        if inside {
+                            val_words[f_base + w] |= 1u64 << tz;
+                        }
+                        queue.push_back(fragment);
+                        direct_seeded += 1;
+                        reseeded = true;
+                        break 'find;
+                    }
                 }
             }
         }
         if !reseeded {
             break;
+        }
+    }
+    for (fragment, row) in labels.iter_mut().enumerate() {
+        let base = fragment * words;
+        for (bit, slot) in row.iter_mut().enumerate() {
+            let (w, b) = (bit / 64, bit % 64);
+            if ((decided_words[base + w] >> b) & 1) != 0 {
+                *slot = Some(((val_words[base + w] >> b) & 1) != 0);
+            }
         }
     }
     lap("propagate");
@@ -1163,6 +1324,7 @@ fn authored_cells_on_other_leaves(
     // Discovery once for all leaves (reusing the cached face spatial index).
     let surfaces = super::membership::surface_index(leaves);
     let max_band = facets.iter().map(|f| f.band).fold(0.0f64, f64::max);
+    let mut tasks: Vec<((usize, u64, u64), [f64; 3], [f64; 3], [f64; 3])> = Vec::new();
     for (fragment, owner) in owners.iter().enumerate() {
         let Some(geometry) = fragments.fragments()[fragment].geometry() else {
             continue;
@@ -1227,13 +1389,25 @@ fn authored_cells_on_other_leaves(
                         }
                     })
                     .unwrap_or(chord_mid);
-                // P3: the cell is on `other` when its ends and midpoint are
-                // on other's TRUE surface, inside a trim.
-                let hit = surfaces
-                    .leaves_on_segment(a, b, mid, *owner, max_band, |leaf| facets[leaf].band);
-                if !hit.is_empty() {
-                    found.insert(key, hit);
-                }
+                tasks.push((key, a, b, mid));
+            }
+        }
+    }
+    if tasks.len() >= 16 {
+        let hits = super::contact::par_map(&tasks, |&(key, a, b, mid)| {
+            surfaces.leaves_on_segment(a, b, mid, key.0, max_band, |leaf| facets[leaf].band)
+        });
+        for ((key, _, _, _), hit) in tasks.into_iter().zip(hits) {
+            if !hit.is_empty() {
+                found.insert(key, hit);
+            }
+        }
+    } else {
+        for (key, a, b, mid) in tasks {
+            let hit =
+                surfaces.leaves_on_segment(a, b, mid, key.0, max_band, |leaf| facets[leaf].band);
+            if !hit.is_empty() {
+                found.insert(key, hit);
             }
         }
     }
@@ -1442,9 +1616,21 @@ fn vote_undecided_bits(
     tier_label: &str,
 ) -> usize {
     let mut conflicts = 0usize;
+    let mut active_frags: Vec<usize> = (0..labels.len())
+        .filter(|&fragment| {
+            (0..leaf_count).any(|bit| {
+                labels[fragment][bit].is_none() && !coincident_of[fragment].contains(&bit)
+            })
+        })
+        .collect();
     loop {
+        if active_frags.is_empty() {
+            break;
+        }
         let mut assigned: Vec<(usize, usize, bool)> = Vec::new();
-        for fragment in 0..labels.len() {
+        let mut next_active: Vec<usize> = Vec::with_capacity(active_frags.len());
+        for &fragment in &active_frags {
+            let mut still_has_undecided = false;
             for bit in 0..leaf_count {
                 if labels[fragment][bit].is_some() || coincident_of[fragment].contains(&bit) {
                     continue;
@@ -1485,7 +1671,12 @@ fn vote_undecided_bits(
                 }
                 if yes != no {
                     assigned.push((fragment, bit, yes > no));
+                } else {
+                    still_has_undecided = true;
                 }
+            }
+            if still_has_undecided {
+                next_active.push(fragment);
             }
         }
         if assigned.is_empty() {
@@ -1494,6 +1685,7 @@ fn vote_undecided_bits(
         for (fragment, bit, value) in assigned {
             labels[fragment][bit] = Some(value);
         }
+        active_frags = next_active;
     }
     conflicts
 }
@@ -1632,6 +1824,7 @@ fn second_sample_cross_check(
 
     let mut checked = 0usize;
     let mut mismatches = 0usize;
+    let mut tasks: Vec<(usize, usize, usize, usize)> = Vec::new();
     for (cno, component) in components.iter().enumerate() {
         if component.len() < 2 {
             continue;
@@ -1703,10 +1896,19 @@ fn second_sample_cross_check(
                     }
                 }
             }
+            tasks.push((cno, owner, f2, other));
+        }
+    }
+    let eval_task =
+        |&(cno, owner, f2, other): &(usize, usize, usize, usize)| -> (bool, Option<String>) {
+            let Some(geometry) = fragments.fragments()[f2].geometry() else {
+                return (false, None);
+            };
+            let leaf = &leaves[other];
             let Some(raw_sample) = seed_float::most_interior_sample(geometry)
                 .or_else(|| seed_float::fragment_sample_point(geometry))
             else {
-                continue;
+                return (false, None);
             };
             let sample = seed_float::surface_projected_sample(&leaves[owner], geometry, raw_sample);
             let extent = enclosures[other]
@@ -1718,24 +1920,36 @@ fn second_sample_cross_check(
             let too_thin = seed_float::fragment_inradius(geometry, sample)
                 .is_some_and(|inradius| inradius < clearance);
             if too_thin || super::membership::on_surface(sample, leaf, clearance) {
-                continue;
+                return (false, None);
             }
             let (Some(direct_inside), _) = seed_float::point_in_solid(sample, leaf) else {
-                continue;
+                return (false, None);
             };
+            let mismatch = if labels[f2][other] != Some(direct_inside) {
+                Some(format!(
+                "owner={owner} comp={cno} f2={f2} other={other} propagated={:?} direct={direct_inside}",
+                labels[f2][other]
+            ))
+            } else {
+                None
+            };
+            (true, mismatch)
+        };
+    let results: Vec<(bool, Option<String>)> = if tasks.len() >= 8 {
+        super::contact::par_map(&tasks, eval_task)
+    } else {
+        tasks.iter().map(eval_task).collect()
+    };
+    for (was_checked, mismatch) in results {
+        if was_checked {
             checked += 1;
-            if labels[f2][other] != Some(direct_inside) {
-                mismatches += 1;
-                super::dlog::record("R4", "a1_second_sample_mismatch")
-                    .outcome("mismatch")
-                    .text(|| {
-                        format!(
-                            "owner={owner} comp={cno} f2={f2} other={other} propagated={:?} direct={direct_inside}",
-                            labels[f2][other]
-                        )
-                    })
-                    .emit();
-            }
+        }
+        if let Some(msg) = mismatch {
+            mismatches += 1;
+            super::dlog::record("R4", "a1_second_sample_mismatch")
+                .outcome("mismatch")
+                .text(|| msg)
+                .emit();
         }
     }
     (checked, mismatches)
@@ -1782,7 +1996,8 @@ fn fragment_graph_and_cochain(
     let mut adjacency: Vec<Vec<GraphEdge>> = vec![Vec::new(); fragments.len()];
     let mut per_edge: Vec<Vec<LeafSet>> = vec![Vec::new(); fragments.len()];
     let mut by_cell: BTreeMap<(usize, u64, u64), LeafSet> = BTreeMap::new();
-    let mut uses: BTreeMap<(usize, u64, u64), EdgeUse> = BTreeMap::new();
+    let mut uses: rustc_hash::FxHashMap<(usize, u64, u64), EdgeUse> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(fragments.len() * 4, Default::default());
     let mut unpaired_cells = 0usize;
     for (index, fragment) in fragments.fragments().iter().enumerate() {
         if pruned.get(index).copied().unwrap_or(false) {
@@ -1820,10 +2035,10 @@ fn fragment_graph_and_cochain(
             let key = (owner, lo, hi);
             let entry = (index, source, crossings, contacts);
             match uses.entry(key) {
-                std::collections::btree_map::Entry::Vacant(slot) => {
+                std::collections::hash_map::Entry::Vacant(slot) => {
                     slot.insert(EdgeUse::One(entry));
                 }
-                std::collections::btree_map::Entry::Occupied(mut slot) => match slot.get_mut() {
+                std::collections::hash_map::Entry::Occupied(mut slot) => match slot.get_mut() {
                     EdgeUse::One(first) => {
                         let first = std::mem::replace(
                             first,
@@ -1841,9 +2056,11 @@ fn fragment_graph_and_cochain(
             }
         }
     }
+    let mut ordered_uses: Vec<((usize, u64, u64), EdgeUse)> = uses.into_iter().collect();
+    ordered_uses.sort_unstable_by_key(|(key, _)| *key);
     let mut authored_edges = 0usize;
     let mut trace_edges = 0usize;
-    for ((owner, from, to), members) in uses {
+    for ((owner, from, to), members) in ordered_uses {
         let (left, right) = match members {
             EdgeUse::Two(left, right) if left.0 != right.0 => (left, right),
             EdgeUse::One(_) | EdgeUse::Two(_, _) | EdgeUse::Many => {

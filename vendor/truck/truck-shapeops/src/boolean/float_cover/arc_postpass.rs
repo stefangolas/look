@@ -514,7 +514,7 @@ pub(super) fn unify_coincident_shared_points(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
 ) {
     super::witness::event("ran", "unify_coincident_shared_points"); // @witness(ran.unify_coincident_shared_points)
-    let mut places: rustc_hash::FxHashMap<u64, [f64; 3]> = rustc_hash::FxHashMap::default();
+    let mut places: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
     for arcs in out.values() {
         for arc in arcs {
             for (id, model) in arc.ids.iter().zip(&arc.canonical) {
@@ -551,7 +551,7 @@ pub(super) fn unify_coincident_shared_points(
             )
         })
         .collect();
-    swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     for a_idx in 0..swept.len() {
         let (ti, i) = swept[a_idx];
         let p = coords[i];
@@ -610,7 +610,7 @@ pub(super) fn unify_coincident_shared_points(
             rep_idx[r] = i;
         }
     }
-    let mut rename: rustc_hash::FxHashMap<u64, (u64, [f64; 3])> = rustc_hash::FxHashMap::default();
+    let mut rename: BTreeMap<u64, (u64, [f64; 3])> = BTreeMap::new();
     for (i, &key) in keys.iter().enumerate() {
         let r = census_root(&mut parent, i);
         let ri = rep_idx[r];
@@ -1020,7 +1020,10 @@ pub(super) fn unify_face_placements(
             }
         }
         updates.clear();
-        for (&id, slot) in &places {
+        let mut ordered_places: Vec<(u64, &PlaceSlot)> =
+            places.iter().map(|(&id, slot)| (id, slot)).collect();
+        ordered_places.sort_unstable_by_key(|&(id, _)| id);
+        for (id, slot) in ordered_places {
             let PlaceSlot::Many(list) = slot else {
                 continue;
             };
@@ -3415,7 +3418,13 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             }
         }
     }
-    points.sort_by(|left, right| left.1[0].total_cmp(&right.1[0]));
+    points.sort_by(|left, right| {
+        left.1[0]
+            .total_cmp(&right.1[0])
+            .then_with(|| left.1[1].total_cmp(&right.1[1]))
+            .then_with(|| left.1[2].total_cmp(&right.1[2]))
+            .then_with(|| left.0.cmp(&right.0))
+    });
     // Tilted-axis 1D sort-and-sweep: unit direction with irrational ratios so
     // no axis-aligned plane piles up at one coordinate. By Cauchy-Schwarz,
     // |p.d - q.d| <= ||p - q||, so scanning proj_j - proj_i <= sweep_tol has
@@ -3432,7 +3441,7 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             )
         })
         .collect();
-    swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     for i in 0..swept.len() {
         let (ti, idx_i) = swept[i];

@@ -25,7 +25,7 @@
 //! 6. **Independent postconditions:** Shell-wide `LeafBoundary::audit` and
 //!    `nassemble::homology_passes` (`mod2_homology` + `chi_homology_gate`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use truck_certified::formal::planar_holes::{
@@ -147,7 +147,7 @@ pub(crate) fn apply_seam_quotient(
 
         // Identify candidate opposite half-edge pairs between distinct spans of this carrier.
         // Map directed half-edge `(a, b)` -> owning assembled face index `fi`.
-        let mut dir_owner: FxHashMap<(usize, usize), usize> = FxHashMap::default();
+        let mut dir_owner: BTreeMap<(usize, usize), usize> = BTreeMap::new();
         for &fi in &group_faces {
             for lp in faces[fi].all_loops() {
                 let n = lp.len();
@@ -160,8 +160,8 @@ pub(crate) fn apply_seam_quotient(
         // Build adjacency over eligible virtual seam pairs so we process each
         // edge-connected merge cluster independently (an obstacle in one cluster
         // never blocks clean merges in another).
-        let mut eligible_pairs: FxHashSet<(usize, usize)> = FxHashSet::default();
-        let mut adj: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+        let mut eligible_pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut adj: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (&(a, b), &fi) in &dir_owner {
             if a >= b {
                 continue;
@@ -258,8 +258,7 @@ pub(crate) fn apply_seam_quotient(
     // Attach flat 2D carrier UV polygons to unmerged native multi-span curved
     // faces (`SpanUv`) so `triangulate_leaf_face` runs certified 2D `spade` CDT
     // instead of 3D Newell-plane projection (which folds curved C-shaped strips).
-    let mut attached_uvs: FxHashMap<usize, (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>)> =
-        FxHashMap::default();
+    let mut attached_uvs: BTreeMap<usize, (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>)> = BTreeMap::new();
     for fi in needs_uv_attach {
         if replaced[fi] {
             continue;
@@ -407,14 +406,14 @@ fn run_cluster_transaction(
     faces: &[super::nary::LeafFace],
     provenance: &[FaceProvenance],
     face_uvs: &FxHashMap<(usize, usize), [f64; 2]>,
-    eligible_pairs: &FxHashSet<(usize, usize)>,
+    eligible_pairs: &BTreeSet<(usize, usize)>,
     global_vertex_face_count: &[usize],
 ) -> Option<(Vec<(LeafFaceInput, FaceProvenance)>, usize)> {
     let cluster_set: FxHashSet<usize> = cluster.iter().copied().collect();
 
     // Canonical vertex UV inside this cluster (verified consistent across canceled edges).
-    let mut vertex_uv: FxHashMap<usize, [f64; 2]> = FxHashMap::default();
-    let mut cluster_vertex_face_count: FxHashMap<usize, usize> = FxHashMap::default();
+    let mut vertex_uv: BTreeMap<usize, [f64; 2]> = BTreeMap::new();
+    let mut cluster_vertex_face_count: BTreeMap<usize, usize> = BTreeMap::new();
     let mut input_signed_area = 0.0_f64;
     let mut input_holes = 0usize;
 
@@ -476,8 +475,8 @@ fn run_cluster_transaction(
 
     // Build surviving directed half-edge graph and enforce local manifoldness
     // (pinch-vertex guard: every surviving vertex must have out_deg == in_deg == 1).
-    let mut next_edge: FxHashMap<usize, usize> = FxHashMap::default();
-    let mut in_deg: FxHashMap<usize, usize> = FxHashMap::default();
+    let mut next_edge: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut in_deg: BTreeMap<usize, usize> = BTreeMap::new();
     for &(a, b) in &all_dir_edges {
         if canceled.contains(&(a, b)) {
             continue;

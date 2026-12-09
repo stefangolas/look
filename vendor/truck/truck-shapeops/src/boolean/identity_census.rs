@@ -276,8 +276,11 @@ pub(super) fn geometric_census(
     }
     counts.ids = copies.len();
     // G1: the span of one id's copies (only needed when an id has >1 distinct point).
-    let mut reps: Vec<(u64, [f64; 3])> = Vec::with_capacity(copies.len());
-    for (&id, slot) in &copies {
+    let mut copy_entries: Vec<(u64, &CopySlot)> =
+        copies.iter().map(|(&id, slot)| (id, slot)).collect();
+    copy_entries.sort_unstable_by_key(|&(id, _)| id);
+    let mut reps: Vec<(u64, [f64; 3])> = Vec::with_capacity(copy_entries.len());
+    for (id, slot) in copy_entries {
         match slot {
             CopySlot::One(point) => {
                 reps.push((id, *point));

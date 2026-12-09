@@ -660,8 +660,210 @@ pub struct BoundaryComponentMap {
 pub fn triangulate_with_holes(
     certificate: &PlanarRegionWithHolesCertificate,
 ) -> SliceResult<(TriangulatedRegion, BoundaryComponentMap)> {
-    use spade::{ConstrainedDelaunayTriangulation, Point2 as SPoint2, Triangulation};
+    run_triangulation_with_holes_cdt(certificate)
+}
 
+#[inline]
+fn run_spade_cdt_shielded<T>(f: impl FnOnce() -> SliceResult<T>) -> SliceResult<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(res) => res,
+        Err(_) => Err(SliceExit::TriangulationDidNotComplete),
+    }
+}
+
+#[inline]
+fn canonical_ccw_tri([a, b, c]: [usize; 3]) -> [usize; 3] {
+    if b < a && b < c {
+        [b, c, a]
+    } else if c < a && c < b {
+        [c, a, b]
+    } else {
+        [a, b, c]
+    }
+}
+
+#[inline]
+fn coord_cmp_2d(a: Point2, b: Point2) -> std::cmp::Ordering {
+    a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y))
+}
+
+#[allow(clippy::type_complexity)]
+fn run_canonical_spade_cdt(
+    vertices: &mut Vec<Point2>,
+    ranges: &[(usize, usize)],
+    loops: &[&BoundaryLoop],
+    interior: &[[f64; 2]],
+    strict_errors: bool,
+) -> SliceResult<(
+    Vec<[usize; 3]>,
+    std::collections::BTreeSet<(usize, usize)>,
+    std::collections::BTreeSet<(usize, usize)>,
+)> {
+    use spade::{
+        handles::FixedVertexHandle, ConstrainedDelaunayTriangulation, Point2 as SPoint2,
+        PositionInTriangulation, Triangulation,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let boundary_len = vertices.len();
+    let mut material_dir: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut nonmaterial_dir: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut constraints: Vec<(usize, usize)> = Vec::new();
+    for (comp_idx, &(start, end)) in ranges.iter().enumerate() {
+        let count = end - start;
+        let area = loops[comp_idx].signed_area;
+        let forward_is_material = if comp_idx == 0 {
+            area > 0.0
+        } else {
+            area < 0.0
+        };
+        for k in 0..count {
+            let u = start + k;
+            let v = start + (k + 1) % count;
+            constraints.push((u, v));
+            if forward_is_material {
+                material_dir.insert((u, v));
+                nonmaterial_dir.insert((v, u));
+            } else {
+                material_dir.insert((v, u));
+                nonmaterial_dir.insert((u, v));
+            }
+        }
+    }
+
+    // Canonicalize N3 vertex, constraint, and interior point insertion order by
+    // coordinate value so CDT output is invariant to loop rotation and hash seeds.
+    let mut boundary_order: Vec<usize> = (0..boundary_len).collect();
+    boundary_order.sort_by(|&a, &b| coord_cmp_2d(vertices[a], vertices[b]).then_with(|| a.cmp(&b)));
+
+    let canonical_edge = |u: usize, v: usize| -> (usize, usize) {
+        match coord_cmp_2d(vertices[u], vertices[v]) {
+            std::cmp::Ordering::Less => (u, v),
+            std::cmp::Ordering::Greater => (v, u),
+            std::cmp::Ordering::Equal => (u.min(v), u.max(v)),
+        }
+    };
+    constraints.sort_by(|&(u1, v1), &(u2, v2)| {
+        let (a1, b1) = canonical_edge(u1, v1);
+        let (a2, b2) = canonical_edge(u2, v2);
+        coord_cmp_2d(vertices[a1], vertices[a2])
+            .then_with(|| coord_cmp_2d(vertices[b1], vertices[b2]))
+            .then_with(|| a1.cmp(&a2))
+            .then_with(|| b1.cmp(&b2))
+    });
+
+    let mut interior_order: Vec<usize> = (0..interior.len()).collect();
+    interior_order.sort_by(|&a, &b| {
+        interior[a][0]
+            .total_cmp(&interior[b][0])
+            .then_with(|| interior[a][1].total_cmp(&interior[b][1]))
+            .then_with(|| a.cmp(&b))
+    });
+
+    let inner_tris = run_spade_cdt_shielded(|| {
+        let mut cdt: ConstrainedDelaunayTriangulation<SPoint2<f64>> =
+            ConstrainedDelaunayTriangulation::new();
+        let mut handles: Vec<Option<FixedVertexHandle>> = vec![None; boundary_len];
+        let mut index_of: BTreeMap<usize, usize> = BTreeMap::new();
+        for &orig_idx in &boundary_order {
+            let point = vertices[orig_idx];
+            // No `spade_round` and no proximity search: the formal path does not
+            // move a coordinate to make a library accept it, and does not weld two
+            // vertices it proved distinct. A coordinate the triangulator cannot
+            // represent is a statement about the machine.
+            let handle = cdt
+                .insert(SPoint2::new(point.x, point.y))
+                .map_err(|_| SliceExit::ExecutionBudgetExhausted)?;
+            if index_of.insert(handle.index(), orig_idx).is_some() {
+                return Err(SliceExit::MeshTopologyInvalid);
+            }
+            handles[orig_idx] = Some(handle);
+        }
+
+        for &(from, to) in &constraints {
+            let (Some(ha), Some(hb)) = (handles[from], handles[to]) else {
+                return Err(SliceExit::MeshTopologyInvalid);
+            };
+            if !cdt.can_add_constraint(ha, hb) {
+                // The constraints were proved pairwise non-crossing and
+                // non-overlapping, so a refusal contradicts a discharged
+                // obligation.
+                return Err(SliceExit::TriangulationDidNotComplete);
+            }
+            cdt.add_constraint(ha, hb);
+        }
+
+        for &orig_i in &interior_order {
+            let [x, y] = interior[orig_i];
+            if !(x.is_finite() && y.is_finite()) {
+                continue;
+            }
+            let sp = SPoint2::new(x, y);
+            let allowed = match cdt.locate(sp) {
+                PositionInTriangulation::OnFace(_) => true,
+                PositionInTriangulation::OnEdge(e) => !cdt.directed_edge(e).is_constraint_edge(),
+                _ => false,
+            };
+            if !allowed {
+                continue;
+            }
+            if let Ok(handle) = cdt.insert(sp) {
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    index_of.entry(handle.index())
+                {
+                    let idx = boundary_len + orig_i;
+                    if vertices.len() <= idx {
+                        vertices.resize(idx + 1, Point2::new(0.0, 0.0));
+                    }
+                    vertices[idx] = Point2::new(x, y);
+                    slot.insert(idx);
+                }
+            }
+        }
+
+        // Collect all inner CDT faces in strict CCW order with canonical rotation
+        // and sorted triangle order.
+        let mut inner_tris: Vec<[usize; 3]> = Vec::new();
+        for face in cdt.inner_faces() {
+            let corners = face.vertices();
+            let mut indices = [0usize; 3];
+            for (slot, corner) in corners.iter().enumerate() {
+                indices[slot] = *index_of
+                    .get(&corner.fix().index())
+                    .ok_or(SliceExit::MeshTopologyInvalid)?;
+            }
+            let [a, b, c] = indices;
+            if a == b || b == c || a == c {
+                if strict_errors {
+                    return Err(SliceExit::MeshTopologyInvalid);
+                }
+                continue;
+            }
+            let (pa, pb, pc) = (vertices[a], vertices[b], vertices[c]);
+            let orient = robust::orient2d(
+                robust::Coord { x: pa.x, y: pa.y },
+                robust::Coord { x: pb.x, y: pb.y },
+                robust::Coord { x: pc.x, y: pc.y },
+            );
+            if orient == 0.0 || !orient.is_finite() {
+                if strict_errors {
+                    return Err(SliceExit::MeshGeometryInvalid);
+                }
+                continue;
+            }
+            let ccw = if orient > 0.0 { [a, b, c] } else { [a, c, b] };
+            inner_tris.push(canonical_ccw_tri(ccw));
+        }
+        inner_tris.sort_unstable();
+        Ok(inner_tris)
+    })?;
+
+    Ok((inner_tris, material_dir, nonmaterial_dir))
+}
+
+fn run_triangulation_with_holes_cdt(
+    certificate: &PlanarRegionWithHolesCertificate,
+) -> SliceResult<(TriangulatedRegion, BoundaryComponentMap)> {
     // Flatten every component's cycle into one vertex table. Indices are never
     // merged by proximity: pairwise disjointness and per-loop simplicity have
     // already proved every vertex distinct.
@@ -680,106 +882,12 @@ pub fn triangulate_with_holes(
         ranges.push((start, vertices.len()));
     }
 
-    // The constraint set: every component's closed cycle.
-    let mut constraints: Vec<(usize, usize)> = Vec::new();
-    for (start, end) in &ranges {
-        let count = end - start;
-        for k in 0..count {
-            constraints.push((start + k, start + (k + 1) % count));
-        }
-    }
-
-    let mut cdt: ConstrainedDelaunayTriangulation<SPoint2<f64>> =
-        ConstrainedDelaunayTriangulation::new();
-    let mut handles = Vec::with_capacity(vertices.len());
-    for point in &vertices {
-        // No `spade_round` and no proximity search: the formal path does not
-        // move a coordinate to make a library accept it, and does not weld two
-        // vertices it proved distinct. A coordinate the triangulator cannot
-        // represent is a statement about the machine.
-        let handle = cdt
-            .insert(SPoint2::new(point.x, point.y))
-            .map_err(|_| SliceExit::ExecutionBudgetExhausted)?;
-        handles.push(handle);
-    }
-    // Two distinct source vertices landing on one handle means they are the
-    // same point, which pairwise disjointness and per-loop simplicity already
-    // refuted. Reaching here is a defect above, not a verdict about the face.
-    let mut index_of = std::collections::HashMap::with_capacity(handles.len());
-    for (index, handle) in handles.iter().enumerate() {
-        if index_of.insert(*handle, index).is_some() {
-            return Err(SliceExit::MeshTopologyInvalid);
-        }
-    }
-    for (from, to) in &constraints {
-        if !cdt.can_add_constraint(handles[*from], handles[*to]) {
-            // The constraints were proved pairwise non-crossing and
-            // non-overlapping, so a refusal contradicts a discharged
-            // obligation.
-            return Err(SliceExit::TriangulationDidNotComplete);
-        }
-        cdt.add_constraint(handles[*from], handles[*to]);
-    }
-
-    // Orient every constraint edge so material lies strictly to its LEFT.
-    let mut material_dir: std::collections::HashSet<(usize, usize)> =
-        std::collections::HashSet::new();
-    let mut nonmaterial_dir: std::collections::HashSet<(usize, usize)> =
-        std::collections::HashSet::new();
-    for (comp_idx, &(start, end)) in ranges.iter().enumerate() {
-        let count = end - start;
-        let area = loops[comp_idx].signed_area;
-        let forward_is_material = if comp_idx == 0 {
-            area > 0.0
-        } else {
-            area < 0.0
-        };
-        for k in 0..count {
-            let u = start + k;
-            let v = start + (k + 1) % count;
-            if forward_is_material {
-                material_dir.insert((u, v));
-                nonmaterial_dir.insert((v, u));
-            } else {
-                material_dir.insert((v, u));
-                nonmaterial_dir.insert((u, v));
-            }
-        }
-    }
-
-    // Collect all inner CDT faces in strict CCW order and classify material vs
-    // exterior combinatorially from constrained half-edges + dual-graph BFS
-    // across unconstrained edges. This uses exact `robust::orient2d` only and
-    // never suffers from floating-point centroid rounding on near-collinear slivers.
-    let mut inner_tris: Vec<[usize; 3]> = Vec::new();
-    for face in cdt.inner_faces() {
-        let corners = face.vertices();
-        let mut indices = [0usize; 3];
-        for (slot, corner) in corners.iter().enumerate() {
-            indices[slot] = *index_of
-                .get(&corner.fix())
-                .ok_or(SliceExit::MeshTopologyInvalid)?;
-        }
-        let [a, b, c] = indices;
-        if a == b || b == c || a == c {
-            return Err(SliceExit::MeshTopologyInvalid);
-        }
-        let (pa, pb, pc) = (vertices[a], vertices[b], vertices[c]);
-        let orient = robust::orient2d(
-            robust::Coord { x: pa.x, y: pa.y },
-            robust::Coord { x: pb.x, y: pb.y },
-            robust::Coord { x: pc.x, y: pc.y },
-        );
-        if orient == 0.0 || !orient.is_finite() {
-            return Err(SliceExit::MeshGeometryInvalid);
-        }
-        let ccw = if orient > 0.0 { [a, b, c] } else { [a, c, b] };
-        inner_tris.push(ccw);
-    }
+    let (inner_tris, material_dir, nonmaterial_dir) =
+        run_canonical_spade_cdt(&mut vertices, &ranges, &loops, &[], true)?;
 
     let mut label: Vec<Option<bool>> = vec![None; inner_tris.len()];
-    let mut unconstrained: std::collections::HashMap<(usize, usize), Vec<usize>> =
-        std::collections::HashMap::new();
+    let mut unconstrained: std::collections::BTreeMap<(usize, usize), Vec<usize>> =
+        std::collections::BTreeMap::new();
     let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
 
     for (fi, &[a, b, c]) in inner_tris.iter().enumerate() {
@@ -911,7 +1019,7 @@ pub fn final_validity_with_holes(
     map: &BoundaryComponentMap,
     certificate: &PlanarRegionWithHolesCertificate,
 ) -> SliceResult<HoleFinalValidityReport> {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::{BTreeMap, BTreeSet};
 
     let n = mesh.vertices.len();
     let holes = certificate.holes.len();
@@ -965,7 +1073,7 @@ pub fn final_validity_with_holes(
     }
 
     // 3. Edge incidence. Three incident triangles is a nonmanifold complex.
-    let mut incidence: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut incidence: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     for [a, b, c] in &mesh.triangles {
         for (p, q) in [(*a, *b), (*b, *c), (*c, *a)] {
             *incidence.entry((p.min(q), p.max(q))).or_insert(0) += 1;
@@ -974,7 +1082,7 @@ pub fn final_validity_with_holes(
     if incidence.values().any(|count| *count > 2) {
         return Err(SliceExit::MeshTopologyInvalid);
     }
-    let boundary_edges: HashSet<(usize, usize)> = incidence
+    let boundary_edges: BTreeSet<(usize, usize)> = incidence
         .iter()
         .filter(|(_, count)| **count == 1)
         .map(|(edge, _)| *edge)
@@ -984,7 +1092,7 @@ pub fn final_validity_with_holes(
     // 4. The mesh boundary is exactly the union of the component cycles. This
     //    is what establishes both "every boundary segment is represented" and
     //    "no boundary segment the source did not declare was invented".
-    let mut expected: HashSet<(usize, usize)> = HashSet::new();
+    let mut expected: BTreeSet<(usize, usize)> = BTreeSet::new();
     for (start, end) in &map.ranges {
         let count = end - start;
         for k in 0..count {
@@ -1189,10 +1297,10 @@ pub fn final_validity_with_holes(
 /// else is a pinched or branching boundary and is refused rather than walked
 /// past.
 fn boundary_cycle_partition(
-    boundary_edges: &std::collections::HashSet<(usize, usize)>,
+    boundary_edges: &std::collections::BTreeSet<(usize, usize)>,
 ) -> SliceResult<Vec<Vec<usize>>> {
-    use std::collections::HashMap;
-    let mut adjacency: HashMap<usize, Vec<usize>> = HashMap::new();
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut adjacency: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (a, b) in boundary_edges {
         adjacency.entry(*a).or_default().push(*b);
         adjacency.entry(*b).or_default().push(*a);
@@ -1200,10 +1308,9 @@ fn boundary_cycle_partition(
     if adjacency.values().any(|neighbours| neighbours.len() != 2) {
         return Err(SliceExit::BoundaryCycleCountMismatch);
     }
-    let mut visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut visited: BTreeSet<usize> = BTreeSet::new();
     let mut cycles = Vec::new();
-    let mut starts: Vec<usize> = adjacency.keys().copied().collect();
-    starts.sort_unstable();
+    let starts: Vec<usize> = adjacency.keys().copied().collect();
     for start in starts {
         if visited.contains(&start) {
             continue;
@@ -1232,13 +1339,13 @@ fn boundary_cycle_partition(
 
 fn dual_graph_is_connected(
     mesh: &TriangulatedRegion,
-    incidence: &std::collections::HashMap<(usize, usize), usize>,
+    incidence: &std::collections::BTreeMap<(usize, usize), usize>,
 ) -> bool {
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
     if mesh.triangles.is_empty() {
         return false;
     }
-    let mut by_edge: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut by_edge: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
     for (index, [a, b, c]) in mesh.triangles.iter().enumerate() {
         for (p, q) in [(*a, *b), (*b, *c), (*c, *a)] {
             by_edge.entry((p.min(q), p.max(q))).or_default().push(index);
@@ -1740,10 +1847,6 @@ pub fn triangulate_polygon_with_holes_and_points_2d(
     holes: &[&[[f64; 2]]],
     interior: &[[f64; 2]],
 ) -> SliceResult<Vec<[usize; 3]>> {
-    use spade::{
-        ConstrainedDelaunayTriangulation, Point2 as SPoint2, PositionInTriangulation, Triangulation,
-    };
-
     if interior.is_empty() {
         return triangulate_polygon_with_holes_2d(outer, holes).map(|r| r.triangles);
     }
@@ -1769,105 +1872,12 @@ pub fn triangulate_polygon_with_holes_and_points_2d(
         ranges.push((start, vertices.len()));
     }
 
-    let mut cdt: ConstrainedDelaunayTriangulation<SPoint2<f64>> =
-        ConstrainedDelaunayTriangulation::new();
-    let mut handles = Vec::with_capacity(vertices.len());
-    for point in &vertices {
-        let handle = cdt
-            .insert(SPoint2::new(point.x, point.y))
-            .map_err(|_| SliceExit::ExecutionBudgetExhausted)?;
-        handles.push(handle);
-    }
-    let mut index_of = std::collections::HashMap::with_capacity(handles.len() + interior.len());
-    for (index, handle) in handles.iter().enumerate() {
-        if index_of.insert(*handle, index).is_some() {
-            return Err(SliceExit::MeshTopologyInvalid);
-        }
-    }
-    let mut material_dir: std::collections::HashSet<(usize, usize)> =
-        std::collections::HashSet::new();
-    let mut nonmaterial_dir: std::collections::HashSet<(usize, usize)> =
-        std::collections::HashSet::new();
-    for (comp_idx, &(start, end)) in ranges.iter().enumerate() {
-        let count = end - start;
-        let area = loops[comp_idx].signed_area;
-        let forward_is_material = if comp_idx == 0 {
-            area > 0.0
-        } else {
-            area < 0.0
-        };
-        for k in 0..count {
-            let u = start + k;
-            let v = start + (k + 1) % count;
-            if !cdt.can_add_constraint(handles[u], handles[v]) {
-                return Err(SliceExit::TriangulationDidNotComplete);
-            }
-            cdt.add_constraint(handles[u], handles[v]);
-            if forward_is_material {
-                material_dir.insert((u, v));
-                nonmaterial_dir.insert((v, u));
-            } else {
-                material_dir.insert((v, u));
-                nonmaterial_dir.insert((u, v));
-            }
-        }
-    }
-
-    let boundary_len = vertices.len();
-    for (i, &[x, y]) in interior.iter().enumerate() {
-        if !(x.is_finite() && y.is_finite()) {
-            continue;
-        }
-        let sp = SPoint2::new(x, y);
-        let allowed = match cdt.locate(sp) {
-            PositionInTriangulation::OnFace(_) => true,
-            PositionInTriangulation::OnEdge(e) => !cdt.directed_edge(e).is_constraint_edge(),
-            _ => false,
-        };
-        if !allowed {
-            continue;
-        }
-        if let Ok(handle) = cdt.insert(sp) {
-            if let std::collections::hash_map::Entry::Vacant(slot) = index_of.entry(handle) {
-                let idx = boundary_len + i;
-                if vertices.len() <= idx {
-                    vertices.resize(idx + 1, Point2::new(0.0, 0.0));
-                }
-                vertices[idx] = Point2::new(x, y);
-                slot.insert(idx);
-            }
-        }
-    }
-
-    let mut inner_tris: Vec<[usize; 3]> = Vec::new();
-    for face in cdt.inner_faces() {
-        let corners = face.vertices();
-        let mut indices = [0usize; 3];
-        for (slot, corner) in corners.iter().enumerate() {
-            indices[slot] = *index_of
-                .get(&corner.fix())
-                .ok_or(SliceExit::MeshTopologyInvalid)?;
-        }
-        let [a, b, c] = indices;
-        if a == b || b == c || a == c {
-            continue;
-        }
-        let (pa, pb, pc) = (vertices[a], vertices[b], vertices[c]);
-        let orient = robust::orient2d(
-            robust::Coord { x: pa.x, y: pa.y },
-            robust::Coord { x: pb.x, y: pb.y },
-            robust::Coord { x: pc.x, y: pc.y },
-        );
-        if orient == 0.0 || !orient.is_finite() {
-            continue;
-        }
-        let ccw = if orient > 0.0 { [a, b, c] } else { [a, c, b] };
-        inner_tris.push(ccw);
-    }
+    let (inner_tris, material_dir, nonmaterial_dir) =
+        run_canonical_spade_cdt(&mut vertices, &ranges, &loops, interior, false)?;
 
     let mut label: Vec<Option<bool>> = vec![None; inner_tris.len()];
-    let mut unconstrained: std::collections::HashMap<(usize, usize), Vec<usize>> =
-        std::collections::HashMap::new();
+    let mut unconstrained: std::collections::BTreeMap<(usize, usize), Vec<usize>> =
+        std::collections::BTreeMap::new();
     let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
 
     for (fi, &[a, b, c]) in inner_tris.iter().enumerate() {
@@ -1927,3 +1937,102 @@ pub fn triangulate_polygon_with_holes_and_points_2d(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod n3_spade_tests {
+    use super::*;
+
+    fn canonical_triangle_coords(pts: &[[f64; 2]], tris: &[[usize; 3]]) -> Vec<[[u64; 2]; 3]> {
+        let mut out: Vec<[[u64; 2]; 3]> = tris
+            .iter()
+            .map(|&[a, b, c]| {
+                let tri = [
+                    [pts[a][0].to_bits(), pts[a][1].to_bits()],
+                    [pts[b][0].to_bits(), pts[b][1].to_bits()],
+                    [pts[c][0].to_bits(), pts[c][1].to_bits()],
+                ];
+                let min_pos = if tri[1] < tri[0] && tri[1] < tri[2] {
+                    1
+                } else if tri[2] < tri[0] && tri[2] < tri[1] {
+                    2
+                } else {
+                    0
+                };
+                [tri[min_pos], tri[(min_pos + 1) % 3], tri[(min_pos + 2) % 3]]
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn spade_panic_shield_returns_typed_error_instead_of_unwinding() {
+        let res: SliceResult<Vec<[usize; 3]>> = run_spade_cdt_shielded(|| {
+            panic!("simulated spade CDT panic");
+        });
+        assert_eq!(res, Err(SliceExit::TriangulationDidNotComplete));
+    }
+
+    #[test]
+    fn n3_canonical_spade_cdt_is_invariant_under_loop_rotation_and_permutation() {
+        let outer = [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [5.0, 10.0],
+            [0.0, 10.0],
+        ];
+        let hole_a = [[2.0, 2.0], [2.0, 4.0], [4.0, 4.0], [4.0, 2.0]];
+        let hole_b = [[6.0, 6.0], [6.0, 8.0], [8.0, 8.0], [8.0, 6.0]];
+        let interior = [[1.0, 5.0], [5.0, 5.0], [9.0, 2.0], [3.0, 7.0]];
+
+        let base_holes =
+            triangulate_polygon_with_holes_2d(&outer, &[&hole_a, &hole_b]).expect("base holes");
+        let base_pts: Vec<[f64; 2]> = outer
+            .iter()
+            .chain(hole_a.iter())
+            .chain(hole_b.iter())
+            .copied()
+            .collect();
+        let base_tris = canonical_triangle_coords(&base_pts, &base_holes.triangles);
+
+        let mut rot_outer = outer.to_vec();
+        rot_outer.rotate_left(2);
+        let mut rot_a = hole_a.to_vec();
+        rot_a.rotate_left(1);
+        let mut rot_b = hole_b.to_vec();
+        rot_b.rotate_left(3);
+        let perm_holes = triangulate_polygon_with_holes_2d(&rot_outer, &[&rot_b, &rot_a])
+            .expect("permuted holes");
+        let perm_pts: Vec<[f64; 2]> = rot_outer
+            .iter()
+            .chain(rot_b.iter())
+            .chain(rot_a.iter())
+            .copied()
+            .collect();
+        let perm_tris = canonical_triangle_coords(&perm_pts, &perm_holes.triangles);
+        assert_eq!(base_tris, perm_tris);
+
+        let base_steiner =
+            triangulate_polygon_with_holes_and_points_2d(&outer, &[&hole_a, &hole_b], &interior)
+                .expect("base steiner");
+        let base_steiner_pts: Vec<[f64; 2]> =
+            base_pts.iter().chain(interior.iter()).copied().collect();
+        let base_steiner_tris = canonical_triangle_coords(&base_steiner_pts, &base_steiner);
+
+        let rev_interior = [interior[3], interior[1], interior[2], interior[0]];
+        let perm_steiner = triangulate_polygon_with_holes_and_points_2d(
+            &rot_outer,
+            &[&rot_b, &rot_a],
+            &rev_interior,
+        )
+        .expect("permuted steiner");
+        let perm_steiner_pts: Vec<[f64; 2]> = perm_pts
+            .iter()
+            .chain(rev_interior.iter())
+            .copied()
+            .collect();
+        let perm_steiner_tris = canonical_triangle_coords(&perm_steiner_pts, &perm_steiner);
+        assert_eq!(base_steiner_tris, perm_steiner_tris);
+    }
+}

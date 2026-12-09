@@ -1678,10 +1678,8 @@ fn float_cover_inner(
     // The authored vertex identity by exact coordinate depends only on the
     // leaf: built once per leaf up front so per-face arrangements run in
     // parallel without sharing mutable state.
-    let mut authored_by_leaf: std::collections::HashMap<
-        usize,
-        rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])>,
-    > = std::collections::HashMap::new();
+    let mut authored_by_leaf: BTreeMap<usize, rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])>> =
+        BTreeMap::new();
     for &(leaf, _) in &crossed {
         if let Some(leaf_solid) = leaves.get(leaf) {
             authored_by_leaf

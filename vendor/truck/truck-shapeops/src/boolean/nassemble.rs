@@ -286,8 +286,8 @@ fn nary_assemble_inner(
     }
 
     let weld_started = std::time::Instant::now();
-    let mut indices: std::collections::HashMap<(Option<usize>, u64), usize> =
-        std::collections::HashMap::new();
+    let mut indices: rustc_hash::FxHashMap<(Option<usize>, u64), usize> =
+        rustc_hash::FxHashMap::default();
     let mut vertices: Vec<[f64; 3]> = Vec::new();
     let mut faces: Vec<(Vec<usize>, Vec<Vec<usize>>)> = Vec::new();
     let mut provenance: Vec<FaceProvenance> = Vec::new();
