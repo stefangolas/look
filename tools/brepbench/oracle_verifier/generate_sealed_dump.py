@@ -171,11 +171,15 @@ def generate_sealed_dump(
         safe_cid = cid.replace("/", "__")
         dump_cases[safe_cid] = {
             "facts_continuous": RawArray.from_sequence([rec["continuous"]], dtype="<f8"),
+            "facts_scalar": RawArray.from_sequence([rec["continuous"][:2]], dtype="<f8"),
+            "facts_bbox": RawArray.from_sequence([rec["continuous"][2:]], dtype="<f8"),
             "facts_topology": RawArray.from_sequence([rec["topology"]], dtype="<i8"),
         }
     for s_name, rows in sorted(stratum_rows_cont.items()):
         dump_cases[s_name] = {
             "facts_continuous": RawArray.from_sequence(rows, dtype="<f8"),
+            "facts_scalar": RawArray.from_sequence([r[:2] for r in rows], dtype="<f8"),
+            "facts_bbox": RawArray.from_sequence([r[2:] for r in rows], dtype="<f8"),
         }
     for s_name, rows in sorted(stratum_rows_topo.items()):
         dump_cases[s_name] = {

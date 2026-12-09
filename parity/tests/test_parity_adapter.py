@@ -800,7 +800,11 @@ def test_brepbench_capability_partitioned_grading_and_waivers(tmp_path: Path) ->
             json.dumps({"stratum": stratum, "case_ids": cids, "use_id": "use-facts-continuous"}),
             module=mock,
         )
-        dump_cases[stratum] = {"facts_continuous": RawArray.from_sequence(out["continuous"], dtype="<f8")}
+        dump_cases[stratum] = {
+            "facts_continuous": RawArray.from_sequence(out["continuous"], dtype="<f8"),
+            "facts_scalar": RawArray.from_sequence([r[:2] for r in out["continuous"]], dtype="<f8"),
+            "facts_bbox": RawArray.from_sequence([r[2:] for r in out["continuous"]], dtype="<f8"),
+        }
     for stratum in BREPBENCH_POLYHEDRAL_STRATA:
         cids = _brepbench_case_ids_for_stratum(stratum)
         out = evaluate_brepbench_stratum(
@@ -856,8 +860,8 @@ def test_brepbench_capability_partitioned_grading_and_waivers(tmp_path: Path) ->
     )
     assert res["overall"] == "pass", f"BRepBench clauses={res['clauses']}"
     assert res["report_verified"] is True
-    assert res["clauses"][0]["passing"] == 7
-    assert res["clauses"][0]["required"] == 7
+    assert res["clauses"][0]["passing"] == 9
+    assert res["clauses"][0]["required"] == 9
     assert res["clauses"][0]["waived"] == len(UNIMPLEMENTED_WAIVED_STRATA)
 
     result_obj = json.loads(Path(res["result_path"]).read_text(encoding="utf-8"))

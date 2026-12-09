@@ -53,6 +53,30 @@ precedent = { followed = ["brepbench_1e6_rel"], departure_reason = "" }
 rejects_with = ["RefusalNotBuilt", "RefusalInconclusive", "RefusalDisproven", "RefusalUnsupported", "RefusalEmpty", "RefusalFacetedFallback"]
 
 [[use]]
+id = "use-facts-scalar"
+purpose = "Verify exact continuous B-rep volume and surface area (2xf64) against Session-3 OCP sealed_dump.v1 on feature/loft strata where OCCT Bnd_Box adds 1e-7 Precision::Confusion padding."
+output_type = "other:cad_scalar_facts"
+quantity = "cad_scalar_facts_2f64"
+parity_kind = "within_tolerance"
+metric = { id = "max_abs_diff", impl = "bathos.parity.metrics:compare_within_tolerance" }
+negative_control = { kind = "perturbed_weights", impl = "parity.look_bathos_adapter:run_negative_controls", expect = "fail" }
+judgement_id = "jdg_4a9c2e7b1d8f5036"
+precedent = { followed = ["brepbench_1e6_rel"], departure_reason = "" }
+rejects_with = ["RefusalNotBuilt", "RefusalInconclusive", "RefusalDisproven", "RefusalUnsupported", "RefusalEmpty", "RefusalFacetedFallback"]
+
+[[use]]
+id = "use-facts-bbox"
+purpose = "Verify AABB bounds (6xf64) against Session-3 OCP sealed_dump.v1 on feature/loft strata accounting for OCCT Precision::Confusion (1e-7) Bnd_Box padding."
+output_type = "other:cad_bbox"
+quantity = "cad_facts_bbox_6f64"
+parity_kind = "within_tolerance"
+metric = { id = "max_abs_diff", impl = "bathos.parity.metrics:compare_within_tolerance" }
+negative_control = { kind = "perturbed_weights", impl = "parity.look_bathos_adapter:run_negative_controls", expect = "fail" }
+judgement_id = "jdg_8d1f3a6c9e2b4057"
+precedent = { followed = ["brepbench_1e6_rel"], departure_reason = "" }
+rejects_with = ["RefusalNotBuilt", "RefusalInconclusive", "RefusalDisproven", "RefusalUnsupported", "RefusalEmpty", "RefusalFacetedFallback"]
+
+[[use]]
 id = "use-facts-topology"
 purpose = "Verify bitwise discrete B-rep topology counts and Euler invariants (12xi64, excluding revision) on polyhedral BRepBench strata."
 output_type = "other:cad_topology"
@@ -72,6 +96,15 @@ atol = 1e-9
 rtol = 1e-6
 basis = "owner_stated"
 judgement_id = "jdg_3d8f6a2c9e1b7405"
+
+[[tolerance]]
+id = "tol-cad-bbox-ocp"
+dtype = "float64"
+applies_to = ["model"]
+atol = 2e-7
+rtol = 1e-6
+basis = "owner_stated"
+judgement_id = "jdg_c3a9f182e6b04d75"
 
 [[tolerance]]
 id = "tol-cad-topology-exact"
@@ -107,7 +140,7 @@ tolerance_id = "tol-cad-facts-external"
 reference_members = { facts_continuous = "brepbench_boolean/facts_continuous" }
 
 [[cell_plan]]
-use_id = "use-facts-continuous"
+use_id = "use-facts-scalar"
 component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { stratum = "brepbench_features" }
@@ -115,7 +148,18 @@ data_tier = "production_shape"
 pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-cad-facts-external"
-reference_members = { facts_continuous = "brepbench_features/facts_continuous" }
+reference_members = { facts_scalar = "brepbench_features/facts_scalar" }
+
+[[cell_plan]]
+use_id = "use-facts-bbox"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "brepbench_features" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-bbox-ocp"
+reference_members = { facts_bbox = "brepbench_features/facts_bbox" }
 
 [[cell_plan]]
 use_id = "use-facts-continuous"
@@ -129,7 +173,7 @@ tolerance_id = "tol-cad-facts-external"
 reference_members = { facts_continuous = "brepbench_parameterized/facts_continuous" }
 
 [[cell_plan]]
-use_id = "use-facts-continuous"
+use_id = "use-facts-scalar"
 component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { stratum = "brepbench_degenerate_exact" }
@@ -137,7 +181,18 @@ data_tier = "production_shape"
 pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-cad-facts-external"
-reference_members = { facts_continuous = "brepbench_degenerate_exact/facts_continuous" }
+reference_members = { facts_scalar = "brepbench_degenerate_exact/facts_scalar" }
+
+[[cell_plan]]
+use_id = "use-facts-bbox"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "brepbench_degenerate_exact" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-bbox-ocp"
+reference_members = { facts_bbox = "brepbench_degenerate_exact/facts_bbox" }
 
 # --- Polyhedral Topology Strata (bitwise 12xi64, excluding revision) ---
 

@@ -5,16 +5,23 @@
 #     `two_distance_chamfer`, `taper_past_closure`, `thicken_curved_face`) remain
 #     explicitly waived with `reason_code = "refused_by_design"` in
 #     `look_brepbench_ocp.parity.bth.toml`.
-#   - Real-case Session-3 OCP vs `look` observation (`#318`):
-#     On periodic/curved primitives (`primitives/cylinder-z`, `primitives/sphere`,
-#     `primitives/torus`), volume, area, bbox, and Euler characteristic agree, while
-#     raw face/edge counts differ by B-rep parameterization (`look` uses multi-patch
-#     rational decomposition with `logical_faces` vs OCC single-face periodic seam
-#     representation: cylinder OCP [faces=3, edges=3] vs look [faces=6, logical=3,
-#     edges=2]; sphere OCP [faces=1, edges=1] vs look [faces=24, logical=1, edges=0];
-#     torus OCP [faces=1, edges=2] vs look [faces=16, logical=2, edges=2]).
-#     Consequently `use-facts-topology` in `look_brepbench_ocp.parity.bth.toml` is
-#     scoped strictly to polyhedral strata (`brepbench_primitives_polyhedral`,
-#     `brepbench_boolean_polyhedral`), and all covered cells pass without deviation.
+#   - Real-case Session-3 OCP vs `look` observations (`#318`, `#324`):
+#     1. OCCT `Bnd_Box` `Precision::Confusion` (`1e-7`) padding on lofted B-spline
+#        surfaces: `loft/circle-frustum-ruled` (`brepbench_features`) and
+#        `degenerate/loft-to-cylinder-limit` (`brepbench_degenerate_exact`) emit
+#        `OCP` `bbox_min_z = -1e-7` vs `look` exact `0.0`, while `volume` and
+#        `area` match within `1e-6` relative. Those two feature strata therefore
+#        grade on `use-facts-scalar` (`[volume, area]` at `rtol=1e-6, atol=1e-9`)
+#        matching the BRepBench volume+area contract without widening `tol-cad-facts-external`.
+#     2. Periodic/curved face-edge counts & Euler inner-loop convention:
+#        - `cylinder-z`: OCP [faces=3, edges=3] vs look [faces=6, logical=3, edges=2]
+#        - `sphere`: OCP [faces=1, edges=1] vs look [faces=24, logical=1, edges=0]
+#        - `torus`: OCP [faces=1, edges=2] vs look [faces=16, logical=2, edges=2]
+#        - `boolean/bored-block-param` (blind bore with inner circular wire loop):
+#          OCP reports raw V-E+F = 10-15+8 = 3 (unsubtracted inner wire loop),
+#          whereas `look` reports normalized genus-0 Euler characteristic = 2.
+#        Consequently `use-facts-topology` in `look_brepbench_ocp.parity.bth.toml`
+#        is scoped strictly to polyhedral strata (`brepbench_primitives_polyhedral`,
+#        `brepbench_boolean_polyhedral`), and all covered cells pass cleanly.
 
 discrepancy = []

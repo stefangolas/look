@@ -126,6 +126,9 @@ JDG_IDS: dict[str, str] = {
     "a_auth_ref": "jdg_f28d4a6e1c9b3508",
     "a_waive_unimpl": "jdg_4e9a7c2f8b1d6034",
     "bb_auth_ref": "jdg_b71e4c9a2f083d51",
+    "bb_use_scalar": "jdg_4a9c2e7b1d8f5036",
+    "bb_use_bbox": "jdg_8d1f3a6c9e2b4057",
+    "bb_tol_bbox": "jdg_c3a9f182e6b04d75",
     "b_use_diff": "jdg_6a2e8c4f1d9b3702",
     "b_use_topo": "jdg_8c5d1f3a7e2b9406",
     "b_use_scalar": "jdg_1f7a9c4e2d8b6503",
@@ -1378,6 +1381,36 @@ def _judgement_records() -> list[dict[str, Any]]:
             DISPATCH_AUTHORITY_DECIDER,
         ),
         (
+            JDG_IDS["bb_use_scalar"],
+            "choose_metric",
+            "look-brepbench-ocp-v1/use:use-facts-scalar",
+            "max_abs_diff within rtol=1e-6, atol=1e-9 on 2-elem f64 [volume, area]",
+            "Matches BRepBench volume/area 1e-6 spec for lofted/curved feature strata while separating OCCT Bnd_Box 1e-7 padding onto use-facts-bbox.",
+            "Volume or surface area differs > 1e-6 relative or accepts faceted fallback.",
+            "metric-author",
+            DISPATCH_METRIC_AUTHOR,
+        ),
+        (
+            JDG_IDS["bb_use_bbox"],
+            "choose_metric",
+            "look-brepbench-ocp-v1/use:use-facts-bbox",
+            "max_abs_diff within rtol=1e-6, atol=2e-7 on 6-elem f64 [bbox_min.., bbox_max..]",
+            "Verifies AABB bounds on feature/loft strata against Session-3 OCP where OCCT Bnd_Box pads faces by Precision::Confusion (1e-7).",
+            "AABB deviates beyond OCCT Precision::Confusion padding.",
+            "metric-author",
+            DISPATCH_METRIC_AUTHOR,
+        ),
+        (
+            JDG_IDS["bb_tol_bbox"],
+            "set_tolerance",
+            "look-brepbench-ocp-v1/tolerance:tol-cad-bbox-ocp",
+            "rtol=1e-6, atol=2e-7",
+            "Bounded strictly by OCCT Precision::Confusion (1e-7) Bnd_Box padding on B-spline loft caps; volume and area remain at atol=1e-9.",
+            "Loft/feature bbox differs beyond 2e-7.",
+            "tol-author",
+            DISPATCH_TOL_AUTHOR,
+        ),
+        (
             JDG_IDS["b_use_diff"],
             "choose_metric",
             "look-metamorphic-opt-v1/use:use-differential-continuous",
@@ -2089,6 +2122,12 @@ def _evidence_for_brepbench_cell(
     if use_id == "use-facts-continuous":
         ours_arr = RawArray.from_sequence(out["continuous"], dtype="<f8")
         arr_key = "facts_continuous"
+    elif use_id == "use-facts-scalar":
+        ours_arr = RawArray.from_sequence([row[:2] for row in out["continuous"]], dtype="<f8")
+        arr_key = "facts_scalar"
+    elif use_id == "use-facts-bbox":
+        ours_arr = RawArray.from_sequence([row[2:] for row in out["continuous"]], dtype="<f8")
+        arr_key = "facts_bbox"
     else:
         ours_arr = RawArray.from_sequence(out["topology"], dtype="<i8")
         arr_key = "facts_topology"
