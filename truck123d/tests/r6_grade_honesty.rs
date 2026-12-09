@@ -286,26 +286,11 @@ fn realized_eq_compat_and_same_geometry_and_grade_never_mistake_downgrades() {
 
 #[test]
 fn shell_rewrite_preserves_build_first_while_downgrading_grade_and_recording_residuals() {
-    // 1. Curved carrier shelling via TreeNode::ShellRewrite on a Sphere:
-    //    Every patch is FaceCarrier::Sphere, so shelling emits planar fallback
-    //    nets while preserving build-first, downgrading Realized to FloatDecided,
-    //    and recording explicit curved_wall_planar_fallback residuals.
-    let sphere_shell = TreeNode::ShellRewrite {
+    // 1. Planar box shelling through TreeNode::ShellRewrite stays Certified and
+    //    reports `exact_planar` with zero fallback residuals.
+    let box_shell = TreeNode::ShellRewrite {
         shell_rewrite: ShellRewriteNode {
-            base: Box::new(TreeNode::Part {
-                part: PartSpec {
-                    scale: None,
-                    solid: SolidSpec::Sphere { radius: 4.0 },
-                    x: 0.0,
-                    y: 0.0,
-                    z: 0.0,
-                    rz: 0.0,
-                    rotation: None,
-                    mirror: None,
-                    label: None,
-                    color: None,
-                },
-            }),
+            base: Box::new(box_part(6.0, 6.0, 6.0, 0.0, 0.0, 0.0)),
             thickness: -0.5,
             opening_faces: Vec::new(),
             mode: Some("local".to_string()),
@@ -314,29 +299,134 @@ fn shell_rewrite_preserves_build_first_while_downgrading_grade_and_recording_res
             color: None,
         },
     };
-    let set = realize_tree(&sphere_shell).expect("sphere local shell preserves build-first");
-    let realized = set.members()[0].realized();
+    let box_set = realize_tree(&box_shell).expect("planar box local shell builds");
+    let box_realized = box_set.members()[0].realized();
+    assert!(box_realized.is_certified());
+    assert!(box_realized.residuals().is_empty());
+    let box_report = solid_set_accuracy(&box_set, Some(&box_shell), 0.05, None).expect("accuracy");
+    assert_eq!(box_report.grade, "exact_planar");
+
+    // 2. Curved carrier shelling on a closed 4-quarter cylinder ResultTable:
+    //    every barrel patch is FaceCarrier::Cylinder, so local shelling emits
+    //    planar fallback nets while preserving build-first, downgrading
+    //    ConstructionGrade to FloatDecided, and recording explicit residuals.
+    let r = 3.0_f64;
+    let h = 4.0_f64;
+    let hz = 0.5 * h;
+    let mut cyl_verts = Vec::new();
+    for z in [-hz, hz] {
+        for k in 0..8 {
+            let th = (k as f64) * std::f64::consts::FRAC_PI_4;
+            cyl_verts.push([r * th.cos(), r * th.sin(), z]);
+        }
+    }
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let mut cyl_faces = Vec::new();
+    cyl_faces.push(LeafFaceInput {
+        loop_: (0..8).rev().collect(),
+        carriers: vec![CarrierClass::Line; 8],
+        holes: Vec::new(),
+        hole_carriers: Vec::new(),
+        net: None,
+        outer_uv: Vec::new(),
+        hole_uvs: Vec::new(),
+        carrier_id: None,
+        span_uv_domain: None,
+    });
+    cyl_faces.push(LeafFaceInput {
+        loop_: (8..16).collect(),
+        carriers: vec![CarrierClass::Line; 8],
+        holes: Vec::new(),
+        hole_carriers: Vec::new(),
+        net: None,
+        outer_uv: Vec::new(),
+        hole_uvs: Vec::new(),
+        carrier_id: None,
+        span_uv_domain: None,
+    });
+    for q in 0..4 {
+        let a0 = (q as f64) * std::f64::consts::FRAC_PI_2;
+        let a2 = ((q + 1) as f64) * std::f64::consts::FRAC_PI_2;
+        let am = 0.5 * (a0 + a2);
+        let p0 = [r * a0.cos(), r * a0.sin()];
+        let p2 = [r * a2.cos(), r * a2.sin()];
+        let rm = r * std::f64::consts::SQRT_2;
+        let p1 = [rm * am.cos(), rm * am.sin()];
+        let net = RationalNet::from_parts(
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                [p0[0], p0[1], -hz],
+                [p1[0], p1[1], -hz],
+                [p2[0], p2[1], -hz],
+                [p0[0], p0[1], hz],
+                [p1[0], p1[1], hz],
+                [p2[0], p2[1], hz],
+            ],
+            vec![1.0, w, 1.0, 1.0, w, 1.0],
+            vec![
+                [0.0, 0.0],
+                [0.5, 0.0],
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.5, 1.0],
+                [0.0, 1.0],
+            ],
+        );
+        let b0 = 2 * q;
+        let b1 = 2 * q + 1;
+        let b2 = (2 * q + 2) % 8;
+        cyl_faces.push(LeafFaceInput {
+            loop_: vec![b0, b1, b2, 8 + b2, 8 + b1, 8 + b0],
+            carriers: vec![CarrierClass::Circle; 6],
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        });
+    }
+    let cyl_boundary =
+        LeafBoundary::from_face_inputs(cyl_verts, cyl_faces).expect("cylinder boundary");
+    let cyl_table = ResultTable::from_assembly(None, &cyl_boundary, &[]);
+    let cyl_top_id = cyl_table
+        .faces()
+        .iter()
+        .find(|f| f.centroid[2] > hz - 1.0e-3)
+        .expect("top cap")
+        .id;
+    let cyl_stage = shell_result_table_stage(&cyl_table, -0.25, &[cyl_top_id])
+        .expect("curved cylinder local shell preserves build-first");
+    assert!(cyl_stage.grade.is_float_decided());
+    assert!(!cyl_stage.is_certified());
     assert!(
-        realized.construction_grade().is_float_decided(),
-        "curved_wall_planar_fallback must downgrade grade to FloatDecided, got {:?}",
-        realized.construction_grade()
-    );
-    assert!(!realized.is_certified());
-    assert!(
-        realized
-            .residuals()
+        cyl_stage
+            .residuals
             .iter()
-            .any(|r| r.contains("curved_wall_planar_fallback")),
+            .any(|res| res.contains("curved_wall_planar_fallback")),
         "residuals must record curved_wall_planar_fallback: {:?}",
-        realized.residuals()
+        cyl_stage.residuals
     );
-    let report = solid_set_accuracy(&set, Some(&sphere_shell), 0.05, None).expect("accuracy");
-    assert_ne!(
-        report.grade, "exact_planar",
-        "downgraded shell must never report exact_planar"
+    let (cyl_out_table, cyl_rep) = cyl_stage.value;
+    assert_eq!(cyl_rep.curved_wall_fallbacks, 4);
+    let cyl_realized = Realized::from_result_table(cyl_out_table)
+        .with_construction_grade(&cyl_stage.grade)
+        .with_residuals(cyl_stage.residuals);
+    let node = NodeId::new([7u8; 32]);
+    assert!(verify_realized_through_stage(&node, cyl_realized.clone()).is_ok());
+    assert!(
+        with_construction_policy(certified_minimum_policy(), || {
+            verify_realized_through_stage(&node, cyl_realized)
+        })
+        .is_err(),
+        "CertifiedMinimum must refuse downgraded curved-wall shell"
     );
 
-    // 2. Uncertified vertex star on a valid 3-plane tetrahedron whose outward
+    // 3. Uncertified vertex star on a valid 3-plane tetrahedron whose outward
     //    normals at vertex 0 are n0 ~ (+0.99, +0.10, -0.05), n1 ~ (-0.99, +0.10, -0.05),
     //    n2 ~ (0, -0.08, +0.997): `find_star_projection` fails on all candidates,
     //    while exact 3x3 plane intersection solves cleanly. Shelling builds

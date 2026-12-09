@@ -3344,9 +3344,12 @@ pub fn probe_repair_grade_and_collapse_honesty(
     let kept4 = Selected::new(vec![FragmentDecision::Keep { flip: false }; 4]);
     let ok_res = nary_assemble(&ok_frags, &kept4);
 
-    // 2. Zero-area collapse: face 0 is triangle [a=(0,0,0), d=(1, 1e-3, 0), c=(2,0,0)]
-    //    using local vertex d (id=99); partner edge uses shared b=(1,0,0) (id=s1).
-    //    Repair merges d -> b, collapsing face 0 to collinear [a, b, c] (zero area).
+    // 2. Zero-area collapse: closed tetrahedron [s0, s1, s2, s3] where face 0
+    //    is triangle [a=(0,0,0), d=(1, 1e-3, 0), c=(2,0,0)] using local vertex
+    //    d (id=99), while faces 2 and 3 use shared b=(1,0,0) (id=s1).
+    //    Edges s0-s2, s0-s3, s2-s3, s1-s3 are all paired; bad={99, s0, s1, s2}.
+    //    Repair merges 99 -> s1 (gap=1e-3 <= tau_in), collapsing face 0 to
+    //    collinear [a, b, c] (zero area).
     let col_coords_face0 = [
         [0.0, 0.0, 0.0],
         [1.0, 1.0e-3, 0.0],
@@ -3361,9 +3364,9 @@ pub fn probe_repair_grade_and_collapse_honesty(
     ];
     let col_frags = Fragments::new(vec![
         make_frag(0, 0, &col_coords_face0, &[0, 1, 2], &[s0, 99, s2, s3]),
-        make_frag(0, 1, &col_coords_shared, &[2, 1, 0], &[s0, s1, s2, s3]),
-        make_frag(0, 2, &col_coords_shared, &[0, 1, 3], &[s0, s1, s2, s3]),
-        make_frag(0, 3, &col_coords_shared, &[1, 2, 3], &[s0, s1, s2, s3]),
+        make_frag(0, 1, &col_coords_shared, &[0, 2, 3], &[s0, s1, s2, s3]),
+        make_frag(0, 2, &col_coords_shared, &[0, 3, 1], &[s0, s1, s2, s3]),
+        make_frag(0, 3, &col_coords_shared, &[2, 1, 3], &[s0, s1, s2, s3]),
     ]);
     let collapse_res = nary_assemble(&col_frags, &kept4);
 
