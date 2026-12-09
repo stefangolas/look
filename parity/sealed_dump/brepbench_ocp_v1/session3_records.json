@@ -1,0 +1,824 @@
+{
+  "boolean/bored-block-param": {
+    "case_id": "boolean/bored-block-param",
+    "continuous": [
+      4882.40710525538,
+      2022.79644737231,
+      0.0,
+      0.0,
+      0.0,
+      24.0,
+      18.0,
+      12.0
+    ],
+    "params": {
+      "bore_depth": 6.0,
+      "bore_radius": 4.0,
+      "height": 12.0,
+      "length": 24.0,
+      "width": 18.0
+    },
+    "status": "ok",
+    "stratum": "brepbench_parameterized",
+    "topology": [
+      1,
+      8,
+      8,
+      15,
+      1,
+      1,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 10
+  },
+  "boolean/box-corner-cut": {
+    "case_id": "boolean/box-corner-cut",
+    "continuous": [
+      972.9999999999999,
+      599.9999999999999,
+      -5.0,
+      -5.0,
+      -5.0,
+      5.0,
+      5.0,
+      5.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_boolean",
+    "topology": [
+      1,
+      9,
+      9,
+      21,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 14
+  },
+  "boolean/box-cut-through-hole": {
+    "case_id": "boolean/box-cut-through-hole",
+    "continuous": [
+      840.0,
+      728.0,
+      -5.0,
+      -5.0,
+      -5.0,
+      5.0,
+      5.0,
+      5.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_boolean",
+    "topology": [
+      1,
+      10,
+      10,
+      24,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  },
+  "boolean/box-cylinder-intersect": {
+    "case_id": "boolean/box-cylinder-intersect",
+    "continuous": [
+      502.6548245743668,
+      351.85837720205683,
+      -4.0,
+      -4.0,
+      -5.0,
+      4.0,
+      4.0,
+      5.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_boolean",
+    "topology": [
+      1,
+      3,
+      3,
+      3,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 2
+  },
+  "boolean/box-union-overlap": {
+    "case_id": "boolean/box-union-overlap",
+    "continuous": [
+      1188.9999999999995,
+      761.9999999999999,
+      -5.0,
+      -5.0,
+      -5.0,
+      8.0,
+      8.0,
+      8.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_boolean",
+    "topology": [
+      1,
+      12,
+      12,
+      30,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 20
+  },
+  "boolean/disjoint-boxes-union": {
+    "case_id": "boolean/disjoint-boxes-union",
+    "continuous": [
+      127.99999999999997,
+      192.0,
+      -12.0,
+      -2.0,
+      -2.0,
+      12.0,
+      2.0,
+      2.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_boolean",
+    "topology": [
+      1,
+      12,
+      12,
+      24,
+      2,
+      2,
+      4,
+      4,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  },
+  "boolean/hollow-cylinder-cut": {
+    "case_id": "boolean/hollow-cylinder-cut",
+    "continuous": [
+      848.230016469244,
+      735.1326809400116,
+      -6.0,
+      -6.0,
+      -5.0,
+      6.0,
+      6.0,
+      5.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_boolean",
+    "topology": [
+      1,
+      4,
+      4,
+      6,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 4
+  },
+  "boolean/multi-tool-intersect": {
+    "case_id": "boolean/multi-tool-intersect",
+    "continuous": [
+      323.50819894853316,
+      270.34396213250193,
+      -2.0000000000000004,
+      -4.0,
+      -4.0,
+      4.0,
+      4.0,
+      4.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_boolean",
+    "topology": [
+      1,
+      4,
+      4,
+      6,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 4
+  },
+  "chamfer/box-vertical-edges": {
+    "case_id": "chamfer/box-vertical-edges",
+    "continuous": [
+      3119.9999999999995,
+      1297.1370849898474,
+      -3.3306690738754696e-16,
+      -3.3306690738754696e-16,
+      0.0,
+      20.0,
+      16.0,
+      10.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_features",
+    "topology": [
+      1,
+      10,
+      10,
+      24,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  },
+  "chamfer/cylinder-top-rim": {
+    "case_id": "chamfer/cylinder-top-rim",
+    "continuous": [
+      6216.0337642091035,
+      1826.8186179429601,
+      -10.0,
+      -10.0,
+      0.0,
+      10.0,
+      10.0,
+      20.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_features",
+    "topology": [
+      1,
+      4,
+      4,
+      5,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 3
+  },
+  "degenerate/chamfer-near-limit": {
+    "case_id": "degenerate/chamfer-near-limit",
+    "continuous": [
+      1920.3199800000002,
+      916.6357674168955,
+      -8.881784197001252e-16,
+      -1.3322676295501878e-15,
+      0.0,
+      20.000000000000004,
+      16.000000000000004,
+      10.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_degenerate_exact",
+    "topology": [
+      1,
+      10,
+      10,
+      24,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  },
+  "degenerate/fillet-near-limit": {
+    "case_id": "degenerate/fillet-near-limit",
+    "continuous": [
+      2650.75663488882,
+      1112.8233196990593,
+      -1.7763568394002505e-15,
+      -1.7763568394002505e-15,
+      0.0,
+      20.0,
+      16.0,
+      10.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_degenerate_exact",
+    "topology": [
+      1,
+      10,
+      10,
+      24,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  },
+  "degenerate/loft-to-cylinder-limit": {
+    "case_id": "degenerate/loft-to-cylinder-limit",
+    "continuous": [
+      6283.191590366988,
+      1884.9568487914087,
+      -10.000010099999999,
+      -10.000010099999999,
+      -1e-07,
+      10.000010099999999,
+      10.000010099999999,
+      20.0000001
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_degenerate_exact",
+    "topology": [
+      1,
+      3,
+      3,
+      3,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 2
+  },
+  "degenerate/tangent-plane-cut": {
+    "case_id": "degenerate/tangent-plane-cut",
+    "continuous": [
+      12.56637061435917,
+      31.41592653589793,
+      2.0,
+      1.9999999999999991,
+      0.0,
+      4.0,
+      4.0,
+      4.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_degenerate_exact",
+    "topology": [
+      1,
+      3,
+      3,
+      3,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 2
+  },
+  "fillet/box-all-edges": {
+    "case_id": "fillet/box-all-edges",
+    "continuous": [
+      3115.6747553525042,
+      1238.9911184307748,
+      -2.220446049250313e-16,
+      -2.220446049250313e-16,
+      -2.220446049250313e-16,
+      20.0,
+      16.0,
+      10.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_features",
+    "topology": [
+      1,
+      26,
+      26,
+      48,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 24
+  },
+  "fillet/box-edge-param": {
+    "case_id": "fillet/box-edge-param",
+    "continuous": [
+      3165.663706143591,
+      1318.7964473723098,
+      -4.440892098500626e-16,
+      -4.440892098500626e-16,
+      0.0,
+      20.0,
+      16.0,
+      10.0
+    ],
+    "params": {
+      "height": 10.0,
+      "length": 20.0,
+      "radius": 2.0,
+      "width": 16.0
+    },
+    "status": "ok",
+    "stratum": "brepbench_parameterized",
+    "topology": [
+      1,
+      10,
+      10,
+      24,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  },
+  "fillet/box-vertical-edges": {
+    "case_id": "fillet/box-vertical-edges",
+    "continuous": [
+      3165.663706143591,
+      1318.7964473723098,
+      -4.440892098500626e-16,
+      -4.440892098500626e-16,
+      0.0,
+      20.0,
+      16.0,
+      10.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_features",
+    "topology": [
+      1,
+      10,
+      10,
+      24,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  },
+  "loft/circle-frustum-ruled": {
+    "case_id": "loft/circle-frustum-ruled",
+    "continuous": [
+      4105.014400690663,
+      1452.475304530714,
+      -10.0000001,
+      -10.0000001,
+      -1e-07,
+      10.0000001,
+      10.0000001,
+      20.0000001
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_features",
+    "topology": [
+      1,
+      3,
+      3,
+      3,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 2
+  },
+  "primitives/box-centered": {
+    "case_id": "primitives/box-centered",
+    "continuous": [
+      6000.0,
+      2200.0,
+      -5.0,
+      -10.0,
+      -15.0,
+      5.0,
+      10.0,
+      15.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_primitives",
+    "topology": [
+      1,
+      6,
+      6,
+      12,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 8
+  },
+  "primitives/cone-frustum": {
+    "case_id": "primitives/cone-frustum",
+    "continuous": [
+      544.5427266222308,
+      396.35161328701656,
+      -6.0,
+      -6.0,
+      -5.0,
+      6.0,
+      6.0,
+      5.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_primitives",
+    "topology": [
+      1,
+      3,
+      3,
+      3,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 2
+  },
+  "primitives/cylinder-z": {
+    "case_id": "primitives/cylinder-z",
+    "continuous": [
+      942.4777960769378,
+      534.0707511102648,
+      -5.0,
+      -5.0,
+      -6.0,
+      5.0,
+      5.0,
+      6.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_primitives",
+    "topology": [
+      1,
+      3,
+      3,
+      3,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 2
+  },
+  "primitives/sphere": {
+    "case_id": "primitives/sphere",
+    "continuous": [
+      523.5987755982989,
+      314.1592653589792,
+      -5.0,
+      -5.0,
+      -5.0,
+      5.0,
+      5.0,
+      5.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_primitives",
+    "topology": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 2
+  },
+  "primitives/torus": {
+    "case_id": "primitives/torus",
+    "continuous": [
+      1776.5287921960844,
+      1184.352528130723,
+      -13.0000001,
+      -13.0000001,
+      -3.0000001,
+      13.0000001,
+      13.0000001,
+      3.0000001
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_primitives",
+    "topology": [
+      1,
+      1,
+      1,
+      2,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 1
+  },
+  "primitives/unit-cube-min": {
+    "case_id": "primitives/unit-cube-min",
+    "continuous": [
+      0.9999999999999998,
+      6.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_primitives",
+    "topology": [
+      1,
+      6,
+      6,
+      12,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 8
+  },
+  "shell/box-open-param": {
+    "case_id": "shell/box-open-param",
+    "continuous": [
+      1321.4999999999995,
+      1869.9999999999998,
+      0.0,
+      0.0,
+      0.0,
+      20.0,
+      16.0,
+      10.0
+    ],
+    "params": {
+      "height": 10.0,
+      "length": 20.0,
+      "thickness": 1.5,
+      "width": 16.0
+    },
+    "status": "ok",
+    "stratum": "brepbench_parameterized",
+    "topology": [
+      1,
+      11,
+      11,
+      24,
+      1,
+      1,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  },
+  "shell/box-top-open": {
+    "case_id": "shell/box-top-open",
+    "continuous": [
+      1321.4999999999995,
+      1869.9999999999998,
+      0.0,
+      0.0,
+      0.0,
+      20.0,
+      16.0,
+      10.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "brepbench_features",
+    "topology": [
+      1,
+      11,
+      11,
+      24,
+      1,
+      1,
+      3,
+      3,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  }
+}
