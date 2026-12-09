@@ -253,14 +253,6 @@ def run_case(
             "reason": f"No BRepBench case implementation for {case_id!r}",
         }
     case = CASES_BY_ID[case_id]
-    if out_step is not None:
-        return {
-            "status": "refused",
-            "case": case.case_id,
-            "stratum": case.stratum,
-            "refusal_class": "RefusalUnsupported",
-            "reason": "STEP export is not implemented in truck123d BRepBench runner",
-        }
     mod, door, bd = door_ctx if door_ctx is not None else _install_door(ext_path)
     params = resolve_params(case, overrides=params_overrides, env=env)
     try:
@@ -297,7 +289,11 @@ def run_case(
             mod.bd_realize_glb(tree_json, str(glb_path))
             tris = _read_glb_triangles(glb_path)
         mesh_info = _write_binary_stl(out_stl, tris)
-        return {
+        step_info: dict[str, Any] | None = None
+        if out_step is not None:
+            out_step.parent.mkdir(parents=True, exist_ok=True)
+            step_info = json.loads(mod.bd_realize_step(tree_json, str(out_step)))
+        out_payload: dict[str, Any] = {
             "status": "ok",
             "case": case.case_id,
             "stratum": case.stratum,
@@ -322,6 +318,10 @@ def run_case(
             },
             **mesh_info,
         }
+        if step_info is not None and out_step is not None:
+            out_payload["step_path"] = str(out_step)
+            out_payload["step"] = step_info
+        return out_payload
     except Exception as exc:  # noqa: BLE001
         status, cls_name = _classify_exception(mod, exc)
         return {

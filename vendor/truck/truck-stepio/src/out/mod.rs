@@ -385,6 +385,31 @@ pub struct StepDesign<Model, Models, Matrix = Matrix4> {
     _model_ty: std::marker::PhantomData<Model>,
 }
 
+/// STEP application protocol schema for `FILE_SCHEMA`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum StepSchema {
+    /// ISO 10303-203 (default for legacy callers).
+    #[default]
+    Ap203,
+    /// ISO 10303-214 (`AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }`).
+    Ap214,
+    /// ISO 10303-242 (`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }`).
+    Ap242,
+}
+
+impl StepSchema {
+    /// Returns the STEP `FILE_SCHEMA` string.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ap203 => "ISO-10303-203",
+            Self::Ap214 => "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+            Self::Ap242 => {
+                "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }"
+            }
+        }
+    }
+}
+
 /// Display struct for outputting STEP file format with header.
 #[derive(Clone, Debug)]
 pub struct StepDisplay<T> {
@@ -405,6 +430,12 @@ impl<T> StepDisplay<T> {
     /// constructor
     #[inline]
     pub fn new(header: StepHeaderDescriptor, data: T) -> Self {
+        Self::with_schema(header, StepSchema::Ap203, data)
+    }
+
+    /// constructor with explicit STEP application protocol schema.
+    #[inline]
+    pub fn with_schema(header: StepHeaderDescriptor, schema: StepSchema, data: T) -> Self {
         StepDisplay {
             header: StepHeader {
                 file_name: header.file_name,
@@ -413,7 +444,7 @@ impl<T> StepDisplay<T> {
                 organization: header.organization,
                 origination_system: header.organization_system,
                 authorization: header.authorization,
-                schema: "ISO-10303-203".to_string(),
+                schema: schema.as_str().to_string(),
             },
             data,
         }

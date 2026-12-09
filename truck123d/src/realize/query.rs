@@ -551,6 +551,22 @@ pub fn write_solid_set_glb(set: &SolidSet, path: &str) -> Result<(usize, usize),
     write_render_glb(set, path, None)
 }
 
+/// Emits a [`SolidSet`] directly to an ISO 10303-21 AP214/AP242 STEP file
+/// from its [`ResultTable`] carriers, refusing typed on unbuilt or faceted
+/// faces.
+pub fn write_solid_set_step(
+    set: &SolidSet,
+    path: &str,
+    schema: Option<&str>,
+) -> Result<Result<crate::step_export::StepExportReport, String>, truck_epistemics::realize::Refusal>
+{
+    let schema = match crate::step_export::parse_step_schema(schema) {
+        Ok(s) => s,
+        Err(msg) => return Ok(Err(msg)),
+    };
+    crate::step_export::write_solid_set_step(set, path, schema)
+}
+
 fn render_members<'a>(tree: &'a TreeNode, rows: &mut Vec<&'a TreeNode>) {
     if let TreeNode::Group { group, .. } = tree {
         for member in group {

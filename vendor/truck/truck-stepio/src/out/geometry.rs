@@ -418,7 +418,7 @@ where
         ))?;
         self.leader().fmt(curve_idx, f)?;
         self.surface0().fmt(surface0_idx, f)?;
-        self.surface1().fmt(surface0_idx, f)
+        self.surface1().fmt(surface1_idx, f)
     }
 }
 
@@ -670,14 +670,9 @@ impl DisplayByStep for Cone {
         let location = self.apex();
         let axis = VectorAsDirection(Vector3::unit_z());
         let ref_direction = VectorAsDirection(Vector3::unit_x());
-        // `CONICAL_SURFACE`'s point set is the complete cone for any positive
-        // reference radius; the reference radius only fixes the u=0 circle.
-        // Emit `tan(half_angle)` at the apex placement so the u=0 circle sits
-        // one unit above the apex. It is positive unless the cone itself is
-        // degenerate, which `Cone`'s constructor already refuses.
-        let r = FloatDisplay(self.half_angle().tan());
+        let semi_angle = FloatDisplay(self.half_angle());
         f.write_fmt(format_args!(
-            "#{idx} = CONICAL_SURFACE('', #{position_idx}, {r});
+            "#{idx} = CONICAL_SURFACE('', #{position_idx}, 0.0, {semi_angle});
 #{position_idx} = AXIS2_PLACEMENT_3D('', #{location_idx}, #{axis_idx}, #{ref_direction_idx});\n",
         ))?;
         DisplayByStep::fmt(&location, location_idx, f)?;
@@ -960,7 +955,7 @@ impl DisplayByStep for ModelingSurface {
                         idx,
                         f,
                         "CONICAL_SURFACE",
-                        &FloatDisplay(entity.half_angle().tan()),
+                        &format!("0.0, {}", FloatDisplay(entity.half_angle())),
                         matrix.transform_point(entity.apex()),
                         matrix,
                     ),
