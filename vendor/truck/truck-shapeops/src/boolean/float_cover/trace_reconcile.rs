@@ -3965,7 +3965,7 @@ pub(super) fn trace_face_arcs(
         };
         if let Some(ratio) =
             unmatched_retrace_with(ordinal, arc, trace_arcs, &anchors, |face_ref| {
-                lookup_surface(&mut surfaces, face_ref)
+                lookup_surface(surfaces, face_ref)
             })
         {
             super::witness::event_by("cover", "unmatched_retrace_dropped", 1); // @witness(cover.unmatched_retrace_dropped)
@@ -3978,7 +3978,7 @@ pub(super) fn trace_face_arcs(
             continue;
         }
         if let Some(ratio) = interior_retrace_with(ordinal, arc, trace_arcs, &anchors, |face_ref| {
-            lookup_surface(&mut surfaces, face_ref)
+            lookup_surface(surfaces, face_ref)
         }) {
             super::witness::event_by("cover", "interior_retrace_dropped", 1); // @witness(cover.interior_retrace_dropped)
             super::witness::margin(
@@ -4077,7 +4077,7 @@ pub(super) fn trace_face_arcs(
                                 &anchored.right_points,
                                 INTERIOR_RETRACE_RATIO,
                                 false,
-                                |face_ref| lookup_surface(&mut surfaces, face_ref),
+                                |face_ref| lookup_surface(surfaces, face_ref),
                             )
                             .then_some(one),
                             (Err(()), Err(())) => {
@@ -4102,7 +4102,7 @@ pub(super) fn trace_face_arcs(
                                             &anchored.right_points,
                                             INTERIOR_RETRACE_RATIO,
                                             false,
-                                            |face_ref| lookup_surface(&mut surfaces, face_ref),
+                                            |face_ref| lookup_surface(surfaces, face_ref),
                                         )
                                         .then_some(one)
                                     }
@@ -4135,7 +4135,7 @@ pub(super) fn trace_face_arcs(
                             &anchored.right_points,
                             INTERIOR_RETRACE_RATIO,
                             false,
-                            |face_ref| lookup_surface(&mut surfaces, face_ref),
+                            |face_ref| lookup_surface(surfaces, face_ref),
                         )
                         .then_some(ratio)
                     } else {
@@ -4159,7 +4159,7 @@ pub(super) fn trace_face_arcs(
                                 &anchored.right_points,
                                 INTERIOR_RETRACE_RATIO,
                                 false,
-                                |face_ref| lookup_surface(&mut surfaces, face_ref),
+                                |face_ref| lookup_surface(surfaces, face_ref),
                             )
                             .then_some(one),
                             (None, None) => None,

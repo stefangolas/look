@@ -1045,6 +1045,8 @@ fn remap_float_cell_resolved(
     });
     let rebuild_trace = crate::boolean::diag::on("LOOK_REBUILD_TRACE")
         .then(|| (loops.clone(), ids.clone(), vertices.clone()));
+    let fallback_ids = ids.clone();
+    let fallback_vertices = vertices.clone();
     let rebuilt = match cell.grade() {
         P2Grade::Certified => RegularLeaf::certified_with_cell(
             leaf,
@@ -1122,13 +1124,17 @@ fn remap_float_cell_resolved(
                 let mut loop_ = Vec::with_capacity(edges.len());
                 let mut loop_segments = Vec::with_capacity(edges.len());
                 for &(from, to, source, produced, arc_partner, _segment_index) in edges {
-                    let (Some(&id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
+                    let (Some(&id), Some(&to_id)) = (fallback_ids.get(from), fallback_ids.get(to))
+                    else {
+                        continue;
+                    };
+                    let Some(&vertex) = fallback_vertices.get(from) else {
                         continue;
                     };
                     let position = *surv_pos.entry(id).or_insert_with(|| {
                         let idx = surv_ids.len();
                         surv_ids.push(id);
-                        surv_vertices.push(vertices[from]);
+                        surv_vertices.push(vertex);
                         if keep_uvs {
                             surv_uvs.push(cell_uvs[from]);
                         }
@@ -1189,7 +1195,7 @@ fn remap_float_cell_resolved(
             let mut used_ids: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
             let mut reindexed_ids: Vec<u64> = Vec::with_capacity(cell.vertices().len());
             for pos in 0..cell.vertices().len() {
-                let candidate = ids
+                let candidate = fallback_ids
                     .get(pos)
                     .copied()
                     .filter(|id| used_ids.insert(*id))
