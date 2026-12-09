@@ -3972,7 +3972,6 @@ fn try_weld_incidence_cluster(
         } else {
             solve_multi_surface_point(&surf_refs, &uvs_init)
         };
-        let mut accepted_solve = false;
         if let Some((uvs_out, point, surface_residual)) = solved {
             let in_domains = surf_refs.iter().zip(uvs_out.iter()).all(|(s, uv)| {
                 let dom = s.domain();
@@ -4053,7 +4052,6 @@ fn try_weld_incidence_cluster(
                 for (face, uv) in face_list.iter().zip(uvs_out) {
                     solved_uv.insert(*face, uv);
                 }
-                accepted_solve = true;
             } else {
                 super::witness::event("cover", "triple_point_solve_rejected"); // @witness(cover.triple_point_solve_rejected)
                                                                                // If k == 3 and the chord crossings themselves already lie on
@@ -4065,7 +4063,7 @@ fn try_weld_incidence_cluster(
                     && init_cluster_spread.is_finite()
                     && init_cluster_spread <= tau_in
                 {
-                    accepted_solve = true;
+                    // Keep chord mean on shallow grazing k == 3 intersections.
                 } else {
                     log_unmerged(
                         if surface_residual > residual_limit || !in_domains {
@@ -4091,7 +4089,7 @@ fn try_weld_incidence_cluster(
                 && init_cluster_spread.is_finite()
                 && init_cluster_spread <= tau_in
             {
-                accepted_solve = true;
+                // Keep chord mean when k == 3 chord crossings already lie within tau_in.
             } else {
                 log_unmerged(
                     "solve_failed",
@@ -4105,7 +4103,6 @@ fn try_weld_incidence_cluster(
                 return false;
             }
         }
-        let _ = accepted_solve;
     }
 
     // Per arc: collect entries grouped by the two incident faces.
