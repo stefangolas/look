@@ -1,0 +1,132 @@
+{
+ "px_per_in": 33.584,
+ "centreline_px": 1465.1,
+ "tip_residual_px": [
+  -0.4,
+  0.9,
+  0.6,
+  -3.9,
+  4.1,
+  -1.2,
+  -1.1,
+  1.0,
+  1.0,
+  1.1,
+  0.9,
+  -2.0,
+  0.0,
+  -0.4,
+  -0.4,
+  -0.3
+ ],
+ "rotor_station_in": [
+  0.0,
+  4.26,
+  8.66,
+  12.03,
+  15.39,
+  18.07,
+  20.69,
+  23.14,
+  26.41,
+  28.67,
+  30.7,
+  32.6,
+  34.33,
+  36.15,
+  38.02,
+  39.75
+ ],
+ "stators": [
+  {
+   "stage": 1,
+   "station_in": 2.13,
+   "tip_in": 14.15,
+   "hub_in": 7.89
+  },
+  {
+   "stage": 2,
+   "station_in": 6.46,
+   "tip_in": 13.88,
+   "hub_in": 8.49
+  },
+  {
+   "stage": 3,
+   "station_in": 10.35,
+   "tip_in": 13.76,
+   "hub_in": 9.23
+  },
+  {
+   "stage": 4,
+   "station_in": 13.71,
+   "tip_in": 13.55,
+   "hub_in": 9.77
+  },
+  {
+   "stage": 5,
+   "station_in": 16.73,
+   "tip_in": 13.4,
+   "hub_in": 10.19
+  },
+  {
+   "stage": 6,
+   "station_in": 19.38,
+   "tip_in": 13.25,
+   "hub_in": 10.45
+  },
+  {
+   "stage": 7,
+   "station_in": 21.92,
+   "tip_in": 13.16,
+   "hub_in": 10.72
+  },
+  {
+   "stage": 8,
+   "station_in": 24.77,
+   "tip_in": 13.04,
+   "hub_in": 11.02
+  },
+  {
+   "stage": 9,
+   "station_in": 27.54,
+   "tip_in": 13.19,
+   "hub_in": 11.26
+  },
+  {
+   "stage": 10,
+   "station_in": 29.69,
+   "tip_in": 13.19,
+   "hub_in": 11.5
+  },
+  {
+   "stage": 11,
+   "station_in": 31.65,
+   "tip_in": 13.19,
+   "hub_in": 11.67
+  },
+  {
+   "stage": 12,
+   "station_in": 33.47,
+   "tip_in": 13.19,
+   "hub_in": 11.85
+  },
+  {
+   "stage": 13,
+   "station_in": 35.24,
+   "tip_in": 13.19,
+   "hub_in": 12.03
+  },
+  {
+   "stage": 14,
+   "station_in": 37.09,
+   "tip_in": 13.19,
+   "hub_in": 12.06
+  },
+  {
+   "stage": 15,
+   "station_in": 38.89,
+   "tip_in": 13.07,
+   "hub_in": 12.09
+  }
+ ]
+}
