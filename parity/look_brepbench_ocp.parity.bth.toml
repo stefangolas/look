@@ -21,7 +21,7 @@ id = "ocp-session3-sealed-dump"
 role = "comparator"
 kind = "sealed_dump"
 in_house = false
-identity = { dump_sha256 = "e3fd3a97ffcb148b963454aae6cca00fedf705b2edba0d36e9e87aa9b08aa7ac", upstream_commit = "session3-ocp-0.1.9", producer_run_id = "look-sealed-brepbench-ocp-v1" }
+identity = { dump_sha256 = "8058ce3fa58b195a6a51ec1abf26c1883470fbb472d663307fa5c2e3cf247f9a", upstream_commit = "session3-ocp-0.1.9", producer_run_id = "look-sealed-brepbench-ocp-v1" }
 licence = "LGPL-2.1-only"
 
 [[reference]]

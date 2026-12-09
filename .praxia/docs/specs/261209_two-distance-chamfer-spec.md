@@ -33,7 +33,7 @@ At an edge station with unit tangent `t`, outward support normals `(n_ref, n_oth
   - If `G_R in reference_faces` and `G_L not in reference_faces`, `G_R` receives `d1` and `G_L` receives `d2`.
   - If `reference_faces` is non-empty and matches 0 or both supports of an edge, the kernel emits a typed R6 refusal.
 - **Implicit (`reference = None`):** Must be deterministic and **rigid-transform invariant** (never dependent on coordinate-hashed `FaceId` ordering):
-  1. If one support is planar (`FaceCarrier::Plane`) and the other is curved, select the planar face as reference.
+  1. If one support is curved and the other is planar (`FaceCarrier::Plane`), select the curved face as reference.
   2. Otherwise, if the two logical face groups differ in exact surface area beyond `1e-9 * max(A_L, A_R, 1)`, select the larger-area logical face (or deterministic orientation fallback when areas are equal, e.g. a cube).
 
 ---

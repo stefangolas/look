@@ -287,6 +287,32 @@ fn sector_rim_distance_angle_arbitrary_params_and_reference_flip() {
                 (facts_top.volume - facts_cyl.volume).abs() > 1e-3,
                 "reference flip must change geometry when angle != 45 deg"
             );
+
+            // 3. Implicit reference (empty reference_faces) selects curved outer wall before planar top cap.
+            let node_implicit = TreeNode::BlendRewrite {
+                blend_rewrite: BlendRewriteNode::chamfer_distance_angle(
+                    base.clone(),
+                    dist,
+                    angle_deg,
+                    Vec::new(),
+                    vec![handle_row(outer_arc.handle)],
+                ),
+            };
+            let out_implicit =
+                realize_tree(&node_implicit).expect("sector rim implicit-ref chamfer");
+            let facts_implicit = solid_set_facts(&out_implicit);
+            assert_rel(
+                facts_implicit.volume,
+                facts_cyl.volume,
+                1e-11,
+                "sector implicit-ref matches cyl-ref vol",
+            );
+            assert_rel(
+                facts_implicit.area,
+                facts_cyl.area,
+                1e-11,
+                "sector implicit-ref matches cyl-ref area",
+            );
         }
     }
 }
@@ -338,14 +364,29 @@ fn box_degree2_and_degree3_asymmetric_corners_and_non_orthogonal_angle() {
     assert_eq!(deg2.topology_summary().euler_characteristic, 2);
 
     // 3-way degree-3 asymmetric chamfer corner at (10, 8, 6).
+    // Implicit disambiguation selects the larger-area support on each edge
+    // (top=80 > back=60 > right=48). Passing `reference_faces: vec![top_id]`
+    // on all 3 edges refuses because edge (back, right) does not border top.
     let deg3_handles: Vec<_> = corner_edges.iter().map(|e| e.handle).collect();
-    let deg3 = rewrite_blend(
+    let deg3_bad_ref = rewrite_blend(
         tbl,
         &deg3_handles,
         BlendKind::ChamferTwoDistance {
             distance1: 1.0,
             distance2: 2.0,
             reference_faces: vec![top_id],
+        },
+    )
+    .expect_err("non-adjacent reference_faces on degree-3 edge must refuse");
+    assert_eq!(deg3_bad_ref.kind(), RefusalKind::AssemblyNonManifold);
+
+    let deg3 = rewrite_blend(
+        tbl,
+        &deg3_handles,
+        BlendKind::ChamferTwoDistance {
+            distance1: 1.0,
+            distance2: 2.0,
+            reference_faces: Vec::new(),
         },
     )
     .expect("degree-3 asymmetric corner succeeds");

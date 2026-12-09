@@ -171,7 +171,7 @@ impl BlendKind {
             };
         }
         if is_plane_a != is_plane_b {
-            return Ok(is_plane_a);
+            return Ok(!is_plane_a);
         }
         let area_tol = 1.0e-9 * area_a.max(area_b).max(1.0);
         if (area_a - area_b).abs() > area_tol {

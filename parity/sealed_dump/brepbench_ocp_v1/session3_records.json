@@ -253,6 +253,37 @@
     ],
     "vertices": 4
   },
+  "chamfer/box-two-distance": {
+    "case_id": "chamfer/box-two-distance",
+    "continuous": [
+      3039.9999999999995,
+      1266.8854381999834,
+      -4.440892098500626e-16,
+      -8.881784197001252e-16,
+      0.0,
+      20.000000000000004,
+      16.000000000000004,
+      10.0
+    ],
+    "params": {},
+    "status": "ok",
+    "stratum": "two_distance_chamfer",
+    "topology": [
+      1,
+      10,
+      10,
+      24,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 16
+  },
   "chamfer/box-vertical-edges": {
     "case_id": "chamfer/box-vertical-edges",
     "continuous": [
@@ -314,6 +345,44 @@
       0
     ],
     "vertices": 3
+  },
+  "chamfer/sector-rim-distance-angle": {
+    "case_id": "chamfer/sector-rim-distance-angle",
+    "continuous": [
+      666.6353917780884,
+      478.0024480198889,
+      3.6739403974420594e-16,
+      0.0,
+      0.0,
+      12.0,
+      12.0,
+      8.000000000000007
+    ],
+    "params": {
+      "angle_deg": 30.0,
+      "distance": 1.5,
+      "height": 8.0,
+      "inner_radius": 6.0,
+      "outer_radius": 12.0,
+      "sweep_deg": 90.0
+    },
+    "status": "ok",
+    "stratum": "two_distance_chamfer",
+    "topology": [
+      1,
+      7,
+      7,
+      15,
+      1,
+      1,
+      2,
+      2,
+      0,
+      0,
+      0,
+      0
+    ],
+    "vertices": 10
   },
   "degenerate/chamfer-near-limit": {
     "case_id": "degenerate/chamfer-near-limit",
