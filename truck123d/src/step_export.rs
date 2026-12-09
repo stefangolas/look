@@ -685,10 +685,10 @@ fn convert_face_carrier(face: &ResultFace, verts: &[[f64; 3]]) -> Result<ExportS
             {
                 return Err(refusal_unsupported("degenerate torus carrier"));
             }
+            if let Some(rnet) = net {
+                return convert_rational_net_surface(rnet, verts, &face.outer);
+            }
             if *major_radius <= *minor_radius {
-                if let Some(rnet) = net {
-                    return convert_rational_net_surface(rnet, verts, &face.outer);
-                }
                 return Err(refusal_unsupported(
                     "self-intersecting spindle torus without rational net",
                 ));

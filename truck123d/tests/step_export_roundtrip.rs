@@ -416,6 +416,7 @@ fn step_roundtrip_primitives_ap214_and_ap242() {
         "torus",
         ExpectedCarriers {
             min_tori_or_nurbs: 16,
+            min_freeform: 16,
             ..Default::default()
         },
     );
@@ -587,7 +588,8 @@ fn step_roundtrip_booleans_fillet_chamfer_and_shell() {
         "box_fillet_all12",
         ExpectedCarriers {
             min_planes: 6,
-            min_freeform: 1,
+            min_cylinders: 12,
+            min_spheres_or_nurbs: 8,
             ..Default::default()
         },
     );
