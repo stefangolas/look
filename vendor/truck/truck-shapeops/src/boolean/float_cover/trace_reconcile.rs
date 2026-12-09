@@ -1155,9 +1155,15 @@ pub(in crate::boolean) fn seed_identities_with(
                         }
                         _ => 1.0,
                     };
-                    let tol = super::incidence::ExactBand::from_span(local_span).with_arithmetic(
-                        super::incidence::ArithmeticBound::of_coords(&[v_pt, a.model, b.model]),
-                    );
+                    let tol = super::incidence::InputUncertainty::from_tau_in(1.0e-8)
+                        .capped_by_feature(1.0e-8, 1.0e-8)
+                        .max(
+                            super::incidence::ExactBand::from_span(local_span).with_arithmetic(
+                                super::incidence::ArithmeticBound::of_coords(&[
+                                    v_pt, a.model, b.model,
+                                ]),
+                            ),
+                        );
                     let dist = |p: [f64; 3]| {
                         ((p[0] - v_pt[0]).powi(2)
                             + (p[1] - v_pt[1]).powi(2)

@@ -1315,6 +1315,11 @@ fn coincident_leaves(
     if raw.is_empty() {
         return raw;
     }
+    let is_planar = super::float_cover::face_surface(&leaves[owner], geometry.provenance())
+        .is_ok_and(|fs| fs.surface.is_planar());
+    if !is_planar {
+        return raw;
+    }
     let own_band = facets.get(owner).map_or(0.0, |f| f.band);
     let sample_on_owner = super::membership::on_surface(sample, &leaves[owner], own_band);
     if !sample_on_owner {

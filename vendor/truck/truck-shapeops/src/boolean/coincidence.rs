@@ -77,6 +77,12 @@ pub fn coincidence(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>
     super::incidence::with_leaves_extent(leaves, || coincidence_inner(leaves, coplanar))
 }
 
+fn coincidence_band(points: &[[f64; 3]]) -> f64 {
+    super::incidence::InputUncertainty::from_tau_in(SAME_POINT)
+        .capped_by_feature(SAME_POINT, SAME_POINT)
+        .max(super::incidence::ArithmeticBound::of_coords(points).as_f64())
+}
+
 fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey)>) -> Coincidence {
     let mut out = Coincidence::default();
 
@@ -87,7 +93,16 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
             points.push(((leaf_index, vertex), *p));
         }
     }
-    let cell = 4.0 * super::incidence::same_point_cell(points.iter().map(|(_, p)| p));
+    let max_abs = points
+        .iter()
+        .flat_map(|(_, p)| p.iter())
+        .filter(|x| x.is_finite())
+        .fold(0.0f64, |m, x| m.max(x.abs()));
+    let cell = 4.0
+        * super::incidence::InputUncertainty::from_tau_in(SAME_POINT)
+            .capped_by_feature(SAME_POINT, SAME_POINT)
+            .max(super::incidence::ArithmeticBound::of_magnitude(max_abs).as_f64())
+            .max(1.0e-12);
     let key = |p: P| -> [i64; 3] {
         [
             (p[0] / cell).floor() as i64,
@@ -113,9 +128,7 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
                             continue;
                         }
                         let ((other_leaf, _), q) = points[other];
-                        if other_leaf != *leaf
-                            && dist(*p, q) <= super::incidence::band_between(*p, q)
-                        {
+                        if other_leaf != *leaf && dist(*p, q) <= coincidence_band(&[*p, q]) {
                             union(&mut parent, index, other);
                         }
                     }
@@ -213,14 +226,17 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
     for (_, a, b) in &edges {
         total += dist(*a, *b);
     }
+    let edge_max_abs = edges
+        .iter()
+        .flat_map(|(_, a, b)| a.iter().chain(b.iter()))
+        .filter(|x| x.is_finite())
+        .fold(0.0f64, |m, x| m.max(x.abs()));
     let ecell = (total / edges.len().max(1) as f64)
         .max(
             super::incidence::InputUncertainty::from_tau_in(1.0e-3)
                 .capped_by_feature(1.0e-3, 1.0e-3),
         )
-        .max(super::incidence::same_point_cell(
-            edges.iter().map(|(_, a, _)| a),
-        ));
+        .max(super::incidence::ArithmeticBound::of_magnitude(edge_max_abs).as_f64());
     let ekey = |p: P| -> [i64; 3] {
         [
             (p[0] / ecell).floor() as i64,
@@ -269,7 +285,7 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
             if okey.0 == key.0 {
                 continue;
             }
-            let edge_band = super::incidence::same_point(&[*a, *b, oa, ob]);
+            let edge_band = coincidence_band(&[*a, *b, oa, ob]);
             // An endpoint of this edge strictly inside the other, and parallel.
             let mut on = false;
             for p in [a, b] {

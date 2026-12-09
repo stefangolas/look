@@ -179,15 +179,21 @@ impl BroadPhasePad {
 }
 
 std::thread_local! {
-    /// Active model bounding-box extent (translation-invariant) for the current
-    /// Boolean pipeline scope.
-    static MODEL_EXTENT: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    /// Active `(assembly_extent, feature_scale)` (translation-invariant) for
+    /// the current Boolean pipeline scope.
+    static MODEL_EXTENT: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
 }
 
-/// Returns the active scoped model extent, if any.
+/// Returns the active scoped assembly bounding-box extent, if any.
 #[allow(dead_code)]
 pub(crate) fn current_model_extent() -> Option<f64> {
-    MODEL_EXTENT.with(|cell| cell.get())
+    MODEL_EXTENT.with(|cell| cell.get().map(|(assembly, _)| assembly))
+}
+
+/// Returns the active scoped feature scale (`0.5 * max_leaf_extent` for multi-leaf
+/// scopes), if any.
+pub(crate) fn current_feature_scale() -> Option<f64> {
+    MODEL_EXTENT.with(|cell| cell.get().map(|(_, feature)| feature))
 }
 
 /// Computes the translation-invariant bounding-box extent `max_k (hi[k] - lo[k])`
@@ -213,23 +219,60 @@ pub(crate) fn leaves_extent(leaves: &[LeafSolid]) -> f64 {
     }
 }
 
-/// Runs `f` with the scoped translation-invariant model extent set to `extent`
-/// (preserving and restoring any outer scope even across panics).
+/// Runs `f` with the scoped translation-invariant `(assembly_extent, feature_scale)`
+/// set to `(extent, extent)` (preserving and restoring any outer scope even across panics).
 pub(crate) fn with_optional_model_extent<R>(extent: Option<f64>, f: impl FnOnce() -> R) -> R {
-    struct Guard(Option<f64>);
+    with_optional_extent_pair(extent.map(|e| (e, e)), f)
+}
+
+fn with_optional_extent_pair<R>(pair: Option<(f64, f64)>, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<(f64, f64)>);
     impl Drop for Guard {
         fn drop(&mut self) {
             MODEL_EXTENT.with(|cell| cell.set(self.0));
         }
     }
-    let prev = MODEL_EXTENT.with(|cell| cell.replace(extent.filter(|e| e.is_finite() && *e > 0.0)));
+    let filtered = pair.filter(|(a, s)| a.is_finite() && *a > 0.0 && s.is_finite() && *s > 0.0);
+    let prev = MODEL_EXTENT.with(|cell| cell.replace(filtered));
     let _guard = Guard(prev);
     f()
 }
 
-/// Runs `f` with the scoped translation-invariant model extent derived from `leaves`.
+/// Computes the translation-invariant feature half-extent (`0.5 * max_leaf_extent`,
+/// floored at `1e-12`) across a set of leaves, matching a centered leaf's radius
+/// without inflating when multiple leaves are placed side-by-side.
+pub(crate) fn leaves_feature_scale(leaves: &[LeafSolid]) -> f64 {
+    let mut max_ext = 0.0f64;
+    for leaf in leaves {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for &p in leaf.boundary().vertices() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        if lo[0].is_finite() {
+            let ext = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]);
+            if ext.is_finite() {
+                max_ext = max_ext.max(ext);
+            }
+        }
+    }
+    if max_ext > 0.0 {
+        (0.5 * max_ext).max(1.0e-12)
+    } else {
+        1.0
+    }
+}
+
+/// Runs `f` with the scoped translation-invariant model extent and feature scale
+/// derived from `leaves`.
 pub(crate) fn with_leaves_extent<R>(leaves: &[LeafSolid], f: impl FnOnce() -> R) -> R {
-    with_optional_model_extent(Some(leaves_extent(leaves)), f)
+    with_optional_extent_pair(
+        Some((leaves_extent(leaves), leaves_feature_scale(leaves))),
+        f,
+    )
 }
 
 /// How close (per unit of scale) an edge's curve must be to its chord, with
@@ -239,12 +282,12 @@ const STRAIGHT_ROUNDING: f64 = 1.0e-12;
 /// Samples of the coarse scan before refinement (curve projection).
 const SCAN: usize = 64;
 
-/// Translation-invariant geometric scale for `points`: active scoped model
-/// extent when inside a pipeline scope, else `1 + max|x|` for unscoped legacy
+/// Translation-invariant geometric scale for `points`: active scoped feature
+/// scale when inside a pipeline scope, else `1 + max|x|` for unscoped legacy
 /// unit-test callers.
 fn scale_of(points: &[[f64; 3]]) -> f64 {
-    if let Some(extent) = current_model_extent() {
-        return extent.max(1.0e-12);
+    if let Some(scale) = current_feature_scale() {
+        return scale.max(1.0e-12);
     }
     1.0 + points
         .iter()
@@ -309,8 +352,8 @@ pub(super) fn same_point_cell<'a>(points: impl Iterator<Item = &'a [f64; 3]>) ->
         .filter(|x| x.is_finite())
         .fold(0.0f64, |m, x| m.max(x.abs()));
     let arith = ArithmeticBound::of_magnitude(max_coord);
-    if let Some(extent) = current_model_extent() {
-        return IdentityDisplacement::from_span(extent)
+    if let Some(scale) = current_feature_scale() {
+        return IdentityDisplacement::from_span(scale)
             .with_arithmetic(arith)
             .max(1.0e-12);
     }
@@ -7894,6 +7937,90 @@ mod tests {
                 (vol - want).abs() <= 1.0e-6 * want,
                 "thin feature intersect at {far_x:e}: got {vol:e}, want {want:e}"
             );
+        }
+    }
+
+    #[test]
+    fn t15_grid_ef_ve_1e5_invariance() {
+        use super::super::boolfn::{BoolFn, Expr};
+        use super::super::nary::{realize_nary, CarrierClass, LeafBoundary};
+        let make_grid_box = |id: u64, x: f64, y: f64, z: f64, rz_deg: f64, far: [f64; 3]| {
+            let (s, c) = rz_deg.to_radians().sin_cos();
+            let raw = [
+                [-5.0, -5.0, -5.0],
+                [5.0, -5.0, -5.0],
+                [5.0, 5.0, -5.0],
+                [-5.0, 5.0, -5.0],
+                [-5.0, -5.0, 5.0],
+                [5.0, -5.0, 5.0],
+                [5.0, 5.0, 5.0],
+                [-5.0, 5.0, 5.0],
+            ];
+            let pts: Vec<[f64; 3]> = raw
+                .iter()
+                .map(|p| {
+                    [
+                        far[0] + x + c * p[0] - s * p[1],
+                        far[1] + y + s * p[0] + c * p[1],
+                        far[2] + z + p[2],
+                    ]
+                })
+                .collect();
+            let quads = [
+                [0, 3, 2, 1],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ];
+            let boundary = LeafBoundary::from_parts(
+                pts,
+                quads
+                    .iter()
+                    .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+                    .collect(),
+            )
+            .unwrap();
+            LeafSolid::from_boundary(id, boundary)
+        };
+        let union_fn = BoolFn::new(Expr::Or(vec![Expr::Var(0), Expr::Var(1)]));
+        let diff_fn = BoolFn::new(Expr::And(vec![
+            Expr::Var(0),
+            Expr::Not(Box::new(Expr::Var(1))),
+        ]));
+        let r45 = 10.0 / std::f64::consts::SQRT_2;
+        let d = -1.0e-5;
+        let mut next_w = 990_000_u64;
+        let mut w = || {
+            next_w += 1;
+            next_w
+        };
+        for (label, far) in [
+            ("id", [0.0; 3]),
+            ("far", [1234.5678, -2345.6789, 3456.7891]),
+        ] {
+            let a = make_grid_box(w(), 0.0, 0.0, 0.0, 0.0, far);
+            let b_ef = make_grid_box(w(), 5.0 + r45 + d, 1.0, 2.0, 45.0, far);
+            let b_ve = make_grid_box(w(), 5.0 + r45 + d, 5.0, 2.0, 45.0, far);
+            for (name, b, op, expr, want) in [
+                ("ef", &b_ef, "union", &union_fn, 1999.9999999992),
+                ("ve", &b_ve, "union", &union_fn, 1999.9999999996),
+                ("ve", &b_ve, "subtract", &diff_fn, 999.9999999996),
+            ] {
+                let realized = realize_nary(expr, &[a.clone(), b.clone()])
+                    .unwrap_or_else(|e| panic!("{label} {name} {op} failed: {e:?}"));
+                let (vol, _) = super::super::result_table::ResultTable::from_assembly(
+                    None,
+                    realized.assembled().expect("assembled"),
+                    &[],
+                )
+                .exact_volume_and_area();
+                assert!(
+                    (vol - want).abs() <= 1.0e-9 * want,
+                    "{label} {name} {op}: got {vol:.12}, want {want:.12}"
+                );
+            }
         }
     }
 }
