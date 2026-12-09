@@ -3196,6 +3196,7 @@ mod tests {
         use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary};
 
         let node = node_of_tree();
+        let policy = Policy::default_construction();
 
         // 1. Unregistered witness must refuse at R7 and R8 with NotBuilt.
         let unbuilt = Realized::from_witness(0xfeed_dead_beef_0001);
@@ -3216,24 +3217,36 @@ mod tests {
         assert_eq!(r8_nb.backing(), Backing::NotBuilt);
 
         // 2. Zero-face certified boundary must be disproven by both R7 and R8
-        //    checkers (never hardcoded Proven(())).
+        //    StageArtifact::check_stage (never hardcoded Proven(())).
         let post = R6Postconditions::new(true, true, true, true);
         let empty = intern(CertifiedBoundary::new(Vec::new(), post));
-        let r7_empty = stage(Stage::R7, &node, || {
-            observe::facts::observe_facts_demand(&empty)
-        })
-        .err()
-        .expect("zero-face boundary must fail R7 check_stage");
-        assert_eq!(r7_empty.stage(), Stage::R7);
-        assert_eq!(r7_empty.backing(), Backing::Disproven);
+        let r7_empty = observe::facts::observe_facts_demand(&empty)
+            .ok()
+            .expect("empty boundary defers until check_stage");
+        match r7_empty.check_stage(Stage::R7, &policy) {
+            ClaimVerdict::Disproven(v) => {
+                assert_eq!(v.kind, RefusalKind::ClaimRefuted);
+                let refusal =
+                    refusal_from_verdict(Stage::R7, &node, Backing::Disproven, v.kind, v.detail);
+                assert_eq!(refusal.stage(), Stage::R7);
+                assert_eq!(refusal.backing(), Backing::Disproven);
+            }
+            other => panic!("zero-face boundary must fail R7 check_stage, got {other:?}"),
+        }
 
-        let r8_empty = stage(Stage::R8, &node, || {
-            observe::mesh::observe_mesh_demand(&empty)
-        })
-        .err()
-        .expect("zero-face boundary must fail R8 check_stage");
-        assert_eq!(r8_empty.stage(), Stage::R8);
-        assert_eq!(r8_empty.backing(), Backing::Disproven);
+        let r8_empty = observe::mesh::observe_mesh_demand(&empty)
+            .ok()
+            .expect("empty boundary defers until check_stage");
+        match r8_empty.check_stage(Stage::R8, &policy) {
+            ClaimVerdict::Disproven(v) => {
+                assert_eq!(v.kind, RefusalKind::ClaimRefuted);
+                let refusal =
+                    refusal_from_verdict(Stage::R8, &node, Backing::Disproven, v.kind, v.detail);
+                assert_eq!(refusal.stage(), Stage::R8);
+                assert_eq!(refusal.backing(), Backing::Disproven);
+            }
+            other => panic!("zero-face boundary must fail R8 check_stage, got {other:?}"),
+        }
 
         // 3. Open (non-watertight) boundary passes R7 and is disproven at R8.
         let open_post = R6Postconditions::new(false, true, true, true);
@@ -3246,19 +3259,26 @@ mod tests {
             )],
             open_post,
         ));
+        let r7_open = observe::facts::observe_facts_demand(&open)
+            .ok()
+            .expect("open boundary defers");
+        assert!(matches!(
+            r7_open.check_stage(Stage::R7, &policy),
+            ClaimVerdict::Proven(())
+        ));
+        let r8_open = observe::mesh::observe_mesh_demand(&open)
+            .ok()
+            .expect("open boundary defers until check_stage");
         assert!(
-            stage(Stage::R7, &node, || {
-                observe::facts::observe_facts_demand(&open)
-            })
-            .is_ok()
+            matches!(
+                r8_open.check_stage(Stage::R8, &policy),
+                ClaimVerdict::Disproven(Violation {
+                    kind: RefusalKind::ClaimRefuted,
+                    ..
+                })
+            ),
+            "non-watertight boundary must fail R8 check_stage"
         );
-        let r8_open = stage(Stage::R8, &node, || {
-            observe::mesh::observe_mesh_demand(&open)
-        })
-        .err()
-        .expect("non-watertight boundary must fail R8 check_stage");
-        assert_eq!(r8_open.stage(), Stage::R8);
-        assert_eq!(r8_open.backing(), Backing::Disproven);
 
         // 4. Non-finite vertex coordinate in an assembled LeafBoundary must be
         //    disproven by R7 check_stage rather than faking Proven(()).
@@ -3278,13 +3298,18 @@ mod tests {
         )
         .expect("valid topology with NaN coord");
         let nan_realized = Realized::from_assembly(0xdead_0001, nan_boundary, Vec::new());
-        let r7_nan = stage(Stage::R7, &node, || {
-            observe::facts::observe_facts_demand(&nan_realized)
-        })
-        .err()
-        .expect("NaN vertex boundary must fail R7 check_stage");
-        assert_eq!(r7_nan.stage(), Stage::R7);
-        assert_eq!(r7_nan.backing(), Backing::Disproven);
-        assert_eq!(r7_nan.kind(), RefusalKind::NonFinite);
+        let r7_nan = observe::facts::observe_facts_demand(&nan_realized)
+            .ok()
+            .expect("NaN boundary defers until check_stage");
+        assert!(
+            matches!(
+                r7_nan.check_stage(Stage::R7, &policy),
+                ClaimVerdict::Disproven(Violation {
+                    kind: RefusalKind::NonFinite,
+                    ..
+                })
+            ),
+            "NaN vertex boundary must fail R7 check_stage"
+        );
     }
 }
