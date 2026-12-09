@@ -29,9 +29,11 @@ from bathos.schema import Run
 from parity.look_bathos_adapter import (
     CONTINUOUS_KEYS,
     FAR_SHIFT,
+    KNOWN_BASELINE_COMMIT,
     PRIOR_BASELINE_COMMIT,
     TOPOLOGY_KEYS,
     RefusalFacetedFallback,
+    _rust_kernel_commit,
     build_manifest_a_cases,
     build_probe_record,
     make_cutter_129_leaves_tree,
@@ -303,6 +305,11 @@ def test_manifests_validate_schema_1_0_0() -> None:
         assert not (pool_keys & {"jax_version", "torch_version", "cuda_version"})
         for ref in parsed.get("reference", ()):
             assert "14000001" not in str(ref.get("identity", {}).get("doi", ""))
+        if fname == "look_metamorphic_opt.parity.bth.toml":
+            refs_by_id = {r["id"]: r for r in parsed["reference"]}
+            assert refs_by_id["look-prior-version"]["kind"] == "own_prior_version"
+            assert refs_by_id["look-prior-version"]["identity"]["commit"] == PRIOR_BASELINE_COMMIT
+            assert parsed["reference_set"]["authoritative"] == "look-prior-version"
 
 
 def test_discrepancy_register_separates_cleanly_from_waivers(tmp_path: Path) -> None:
@@ -396,7 +403,11 @@ def test_probe_record_non_jax_contract() -> None:
         )
 
 
-def test_end_to_end_manifest_a_and_b_grading_and_report_verify(tmp_path: Path) -> None:
+def test_end_to_end_manifest_a_and_b_grading_and_report_verify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import parity.look_bathos_adapter as adapter
+
     store_dir = tmp_path / "parity_store"
     cat_dir = tmp_path / "catalog"
     mock = _MockTruck123d()
@@ -419,6 +430,9 @@ def test_end_to_end_manifest_a_and_b_grading_and_report_verify(tmp_path: Path) -
     assert verdicts_by_stratum["exact_area_box"] == "pass"
     assert result_a_obj["clauses"][0]["axes"]["coverage"]["knobs_uncovered"] == 0
 
+    kernel_commit = _rust_kernel_commit(PARITY_DIR.parent)
+    assert kernel_commit not in (PRIOR_BASELINE_COMMIT, KNOWN_BASELINE_COMMIT)
+
     res_b = run_manifest_grading(
         PARITY_DIR / "look_metamorphic_opt.parity.bth.toml",
         parity_dir=PARITY_DIR,
@@ -429,6 +443,35 @@ def test_end_to_end_manifest_a_and_b_grading_and_report_verify(tmp_path: Path) -
     )
     assert res_b["overall"] == "pass", f"Manifest B clauses={res_b['clauses']}"
     assert res_b["report_verified"] is True
+    assert res_b["clauses"][0]["passing"] == 13
+    assert res_b["clauses"][0]["required"] == 13
+
+    result_b_obj = json.loads(Path(res_b["result_path"]).read_text(encoding="utf-8"))
+    assert all(c["verdict"] == "pass" and not c["flags"] for c in result_b_obj["cells"])
+
+    store = ParityStore(store_dir)
+    self_cells = [c for c in result_b_obj["cells"] if c["axis_value"]["law"] != "prior"]
+    assert len(self_cells) == 8
+    for c in self_cells:
+        manifest = json.loads(store.get_bytes(c["cell_evidence_sha256"]).decode("utf-8"))
+        assert manifest["witnesses"] == {"metamorphic_self": {"commit": kernel_commit, "dirty": False}}
+
+    # Verify future kernel commits distinct from both PRIOR_BASELINE_COMMIT and KNOWN_BASELINE_COMMIT also pass.
+    future_commit = "0123456789abcdef" * 2 + "01234567"
+    assert future_commit not in (PRIOR_BASELINE_COMMIT, KNOWN_BASELINE_COMMIT, kernel_commit)
+    monkeypatch.setattr(adapter, "_git_head_and_dirty", lambda _root: (future_commit, False))
+    monkeypatch.setattr(adapter, "_rust_kernel_commit", lambda _root: future_commit)
+    res_b_future = run_manifest_grading(
+        PARITY_DIR / "look_metamorphic_opt.parity.bth.toml",
+        parity_dir=PARITY_DIR,
+        parity_store=tmp_path / "future_store",
+        catalog_dir=tmp_path / "future_catalog",
+        module=mock,
+        build_profile="release",
+    )
+    assert res_b_future["overall"] == "pass", f"Future commit Manifest B clauses={res_b_future['clauses']}"
+    assert res_b_future["report_verified"] is True
+    assert res_b_future["clauses"][0]["passing"] == 13
 
 
 def test_g21_discrepancy_evidence_and_redaction_gate(tmp_path: Path) -> None:

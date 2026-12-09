@@ -24,14 +24,6 @@ in_house = false
 identity = { repo = "https://github.com/stefangolas/look.git", commit = "a93dc64a8b626088418bcc4f8fcd0580611d0f1b" }
 licence = "MIT"
 
-[[reference]]
-id = "look-metamorphic-self"
-role = "comparator"
-kind = "reference_implementation"
-in_house = true
-identity = { repo = "https://github.com/stefangolas/look.git", commit = "ee26aafbc748d8bc525ff8f0466ed2bd060102ef", entrypoint = "parity.look_bathos_adapter:evaluate_metamorphic_far" }
-licence = "MIT"
-
 [reference_set]
 authoritative = "look-prior-version"
 authority_judgement = "jdg_2d6f8b1a9e4c7305"
@@ -156,7 +148,9 @@ pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-bitwise"
 
-# --- Live Rigid-Motion & Known-Law Self-Consistency Cells (pairing = live) ---
+# --- In-Process Rigid-Motion & Known-Law Self-Consistency Cells (pairing = fixture) ---
+# Self-metamorphic cells evaluate ours(T(x)) vs ours(x) on the current kernel under test
+# (no external a93dc64a checkout runs), while full ours G06/G07 gates remain enforced.
 
 [[cell_plan]]
 use_id = "use-differential-continuous"
@@ -164,7 +158,7 @@ component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { law = "far", stratum = "exact_area_box" }
 data_tier = "production_shape"
-pairing = "live"
+pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-tight"
 
@@ -174,7 +168,7 @@ component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { law = "far", stratum = "exact_area_sphere" }
 data_tier = "production_shape"
-pairing = "live"
+pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-tight"
 
@@ -184,7 +178,7 @@ component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { law = "far_rot", stratum = "exact_area_box" }
 data_tier = "production_shape"
-pairing = "live"
+pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-bitwise"
 
@@ -194,7 +188,7 @@ component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { law = "far_rot", stratum = "exact_area_sphere" }
 data_tier = "production_shape"
-pairing = "live"
+pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-tight"
 
@@ -204,7 +198,7 @@ component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { law = "far_rot", stratum = "exact_area_cylinder" }
 data_tier = "production_shape"
-pairing = "live"
+pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-tight"
 
@@ -214,7 +208,7 @@ component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { law = "law_equals", stratum = "law_equals" }
 data_tier = "production_shape"
-pairing = "live"
+pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-tight"
 
@@ -224,7 +218,7 @@ component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { law = "law_ie", stratum = "law_ie" }
 data_tier = "production_shape"
-pairing = "live"
+pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-tight"
 
@@ -234,7 +228,7 @@ component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { law = "law_sub_ie", stratum = "law_sub_ie" }
 data_tier = "production_shape"
-pairing = "live"
+pairing = "fixture"
 pooling_rule = "all_runs"
 tolerance_id = "tol-metamorphic-tight"
 
@@ -242,7 +236,7 @@ tolerance_id = "tol-metamorphic-tight"
 
 [[assumption]]
 id = "asm-in-house-metamorphic"
-text = "Self-consistency laws ('equals', 'ie', subtraction partition) and rigid transforms (far, far_rot) verify internal consistency against own prior baseline a93dc64a but do not establish external reference parity (anti-F1)."
+text = "law = 'prior' cells compare against the frozen own_prior_version baseline at a93dc64a, while self-consistency laws ('equals', 'ie', subtraction partition) and rigid transforms (far, far_rot) compare ours(T(x)) vs ours(x) in-process on the current kernel (pairing = 'fixture', full ours G06/G07 enforced, zero external reference claim; anti-F1)."
 load_bearing = true
 status = "probed"
 evidence = "MC-1 confirms a planted 1.05x volume defect passes Manifest B self-consistency while failing Manifest A external parity."

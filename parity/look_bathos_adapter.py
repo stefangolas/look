@@ -1769,7 +1769,7 @@ def _evidence_for_manifest_b_cell(
         )
         return
 
-    # Live pairing: far, far_rot, law_equals, law_ie, law_sub_ie, law_commute
+    # In-process metamorphic self-consistency (pairing = "fixture"): far, far_rot, law_equals, law_ie, law_sub_ie
     input_shapes = {"leaves": 2, "primitives": 2}
     if law == "far":
         case = cases[stratum]
@@ -1882,7 +1882,7 @@ def _evidence_for_manifest_b_cell(
             *_session_records(sess_ours, env_fp=env_fp),
             *_session_records(sess_ref, env_fp=env_fp),
         ],
-        witnesses={"reference_checkout": {"commit": git_hash, "dirty": False}},
+        witnesses={"metamorphic_self": {"commit": git_hash, "dirty": False}},
         ref_env_blob_sha256=ref_env_sha,
         corpus_sha256=csha,
         input_shapes=input_shapes,
