@@ -28,7 +28,7 @@
 //!    coordinate carrier is outside the admitted form and refuses typed.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 /// The absolute path of the corpus `ttc` directory.
@@ -37,6 +37,40 @@ fn corpus_ttc_dir() -> PathBuf {
         .join("..")
         .join("corpus")
         .join("ttc")
+}
+
+fn native_module_names() -> (&'static str, &'static str) {
+    if cfg!(target_os = "windows") {
+        ("truck123d.dll", "truck123d.pyd")
+    } else if cfg!(target_os = "macos") {
+        ("libtruck123d.dylib", "truck123d.so")
+    } else {
+        ("libtruck123d.so", "truck123d.so")
+    }
+}
+
+fn python_executable() -> &'static Path {
+    static PYTHON: OnceLock<PathBuf> = OnceLock::new();
+    PYTHON.get_or_init(|| {
+        if let Some(py) = std::env::var_os("PYO3_PYTHON").filter(|v| !v.is_empty()) {
+            return PathBuf::from(py);
+        }
+        for candidate in ["python3", "python"] {
+            if Command::new(candidate)
+                .args(["-c", "import sys"])
+                .stdin(Stdio::null())
+                .output()
+                .is_ok_and(|out| out.status.success())
+            {
+                return PathBuf::from(candidate);
+            }
+        }
+        PathBuf::from(if cfg!(target_os = "windows") {
+            "python"
+        } else {
+            "python3"
+        })
+    })
 }
 
 /// The `python` interpreter prefix (mirrors the sibling integration suites).
@@ -48,8 +82,9 @@ fn python_prefix() -> &'static Path {
         {
             return PathBuf::from(home);
         }
-        let output = Command::new("python")
+        let output = Command::new(python_executable())
             .args(["-c", "import sys; print(sys.prefix)"])
+            .stdin(Stdio::null())
             .output();
         if let Ok(output) = output
             && output.status.success()
@@ -77,17 +112,27 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-fn copy_if_present(from: &Path, name: &str, to: &Path, as_name: &str) {
+fn copy_if_present(from: &Path, name: &str, to: &Path, as_name: &str) -> bool {
     let src = from.join(name);
     if src.is_file() {
-        let _ = std::fs::copy(&src, to.join(as_name));
+        std::fs::copy(&src, to.join(as_name)).unwrap_or_else(|err| {
+            panic!(
+                "failed to stage {} to {}: {err}",
+                src.display(),
+                to.join(as_name).display()
+            )
+        });
+        true
+    } else {
+        false
     }
 }
 
 /// One-time preparation of the native-module staging directory (python
 /// subprocesses need `truck123d` importable from a real interpreter). Mirrors
 /// door_circle_flip's staging: the crate cdylib is copied as `truck123d.pyd`
-/// beside the interpreter runtime DLLs.
+/// (Windows) or `truck123d.so` (Linux/macOS), beside the Windows interpreter
+/// runtime DLLs when present.
 fn staged_native_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -97,25 +142,37 @@ fn staged_native_dir() -> &'static Path {
             std::env::temp_dir().join(format!("truck123d_mirror_form_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir_all(&staging).expect("staging dir");
-        copy_if_present(deps, "truck123d.dll", &staging, "truck123d.pyd");
-        let prefix = python_prefix();
-        for dll in [
-            "python3.dll",
-            "python314.dll",
-            "vcruntime140.dll",
-            "vcruntime140_1.dll",
-        ] {
-            copy_if_present(prefix, dll, &staging, dll);
-        }
-        if let Some(libunwind) = find_on_path("libunwind.dll") {
-            let _ = std::fs::copy(libunwind, staging.join("libunwind.dll"));
+        let (src_name, dst_name) = native_module_names();
+        let search_dirs: Vec<&Path> = [Some(deps), deps.parent()].into_iter().flatten().collect();
+        let staged = search_dirs
+            .iter()
+            .any(|dir| copy_if_present(dir, src_name, &staging, dst_name));
+        assert!(
+            staged && staging.join(dst_name).is_file(),
+            "missing compiled native extension `{src_name}` (searched {:?}; expected staged `{}`)",
+            search_dirs,
+            staging.join(dst_name).display()
+        );
+        if cfg!(target_os = "windows") {
+            let prefix = python_prefix();
+            for dll in [
+                "python3.dll",
+                "python314.dll",
+                "vcruntime140.dll",
+                "vcruntime140_1.dll",
+            ] {
+                let _ = copy_if_present(prefix, dll, &staging, dll);
+            }
+            if let Some(libunwind) = find_on_path("libunwind.dll") {
+                let _ = std::fs::copy(libunwind, staging.join("libunwind.dll"));
+            }
         }
         staging
     })
 }
 
 /// The staged python environment: PATH is prepended with the staging dir and
-/// the python prefix so the pyd's runtime dependencies resolve.
+/// the python prefix so the native module's runtime dependencies resolve.
 fn python_command() -> Command {
     let staging = staged_native_dir();
     let prefix = python_prefix();
@@ -124,7 +181,7 @@ fn python_command() -> Command {
         path_parts.extend(std::env::split_paths(&current));
     }
     let path = std::env::join_paths(path_parts).expect("join child PATH");
-    let mut command = Command::new("python");
+    let mut command = Command::new(python_executable());
     command
         .env("PYTHONPATH", staging)
         .env("PATH", path)
