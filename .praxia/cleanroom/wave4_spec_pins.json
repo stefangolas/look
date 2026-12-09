@@ -1,0 +1,172 @@
+{
+  "schema_version": "1.0.0",
+  "track": "wave4-contemplex-specs",
+  "base_commit": "61ce26ea",
+  "cleanroom_level": "L1 declared",
+  "session_role": "Session 1 spec_author (isolated from Session 2 Wave 5 implementers)",
+  "cleanroom_gate": {
+    "script": "scripts/check_cleanroom_leaks.py",
+    "leaks": 0,
+    "license_violations": 0,
+    "praxia_scan_leaks": 0
+  },
+  "specs": [
+    {
+      "epic": "#7121",
+      "title": "R6 AssemblyNonManifold at Degenerate Limits",
+      "contemplex_spec": {
+        "path": ".praxia/docs/specs/261209_r6-degenerate-limits-spec.md",
+        "sha256": "27c75bbc67b32c67bd19053d302044c4fe48eb691ba012051cdd48361a98ada8",
+        "bytes": 18119
+      },
+      "cleanroom_blueprint": {
+        "path": ".praxia/cleanroom/t4-r6-degenerate-spec.md",
+        "sha256": "a8244ac958dc9f051fa1ed900d4420e8f157b4ffdd1ee5035d96f4ff3c577290",
+        "bytes": 13377
+      },
+      "wave5_packets": [
+        {
+          "packet": "W5-1A",
+          "role": "r6-blend-degenerate",
+          "depends_on": [],
+          "files": [
+            "vendor/truck/truck-shapeops/src/boolean/blend_rewrite.rs",
+            "vendor/truck/truck-shapeops/src/boolean/blend_curved.rs",
+            "truck123d/tests/r6_degenerate_limits.rs"
+          ]
+        },
+        {
+          "packet": "W5-1B",
+          "role": "r6-arrangement-sos",
+          "depends_on": [],
+          "files": [
+            "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
+            "vendor/truck/truck-shapeops/src/boolean/seam_quotient.rs",
+            "vendor/truck/truck-shapeops/src/boolean/shell_contact.rs",
+            "vendor/truck/truck-shapeops/src/boolean/result_table.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "epic": "#7122+#7123",
+      "title": "Curved SSI Acceleration, Cone Apex/Pole Hangs & Cylinder Euler Chi",
+      "contemplex_spec": {
+        "path": ".praxia/docs/specs/261209_curved-ssi-apex-spec.md",
+        "sha256": "589a67f3c6a6aa077bcf92849087d064f5108c9a590c8445fe008b6d4a3196dd",
+        "bytes": 18002
+      },
+      "cleanroom_blueprint": {
+        "path": ".praxia/cleanroom/t4-curved-ssi-spec.md",
+        "sha256": "4f010fb0bdfe751518749a455413d3827378a8f1242923555abe1ff1d25ccddd",
+        "bytes": 13757
+      },
+      "wave5_packets": [
+        {
+          "packet": "W5-2A",
+          "role": "ssi-bezier-clip",
+          "depends_on": [],
+          "files": [
+            "vendor/truck/truck-shapeops/src/boolean/scalar_ssi.rs",
+            "vendor/truck/truck-shapeops/src/boolean/carrier_ssi.rs",
+            "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs"
+          ]
+        },
+        {
+          "packet": "W5-2B",
+          "role": "trace-apex-rayon",
+          "depends_on": [],
+          "files": [
+            "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
+            "vendor/truck/truck-shapeops/src/boolean/float_march.rs",
+            "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
+            "vendor/truck/truck-shapeops/src/boolean/float_cover/arrangement_snap.rs",
+            "vendor/truck/truck-shapeops/src/boolean/float_cover/trim_domain.rs"
+          ]
+        },
+        {
+          "packet": "W5-2C",
+          "role": "cyl-euler-chi",
+          "depends_on": ["W5-1B", "W5-2A", "W5-2B"],
+          "files": [
+            "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+            "vendor/truck/truck-shapeops/src/boolean/identity_table.rs",
+            "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+            "truck123d/tests/curved_ssi_apex_regression.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "epic": "#7126-#7129",
+      "title": "Clean-Room Missing Operations (face_delete, solid_grow_shrink_offset, taper_past_closure, thicken_curved_face)",
+      "contemplex_spec": {
+        "path": ".praxia/docs/specs/261209_missing-ops-cleanroom-spec.md",
+        "sha256": "46205b02819eb1edc905cbc0f31e845f2851d6d2ed339b25f66fbc5fe5933c2a",
+        "bytes": 18291
+      },
+      "cleanroom_blueprint": {
+        "path": ".praxia/cleanroom/t4-missing-ops-spec.md",
+        "sha256": "0a4300914e8c00bbd3bdbd2a2a1a190a109dd0f2725fe6c5b6959cee43ba8ef7",
+        "bytes": 14445
+      },
+      "wave5_packets": [
+        {
+          "packet": "W5-3A",
+          "role": "op-face-delete",
+          "depends_on": [],
+          "files": [
+            "vendor/truck/truck-shapeops/src/boolean/face_delete.rs",
+            "truck123d/tests/op_face_delete.rs"
+          ]
+        },
+        {
+          "packet": "W5-3B",
+          "role": "op-solid-offset",
+          "depends_on": [],
+          "files": [
+            "vendor/truck/truck-shapeops/src/boolean/shell_rewrite.rs",
+            "truck123d/tests/op_solid_offset.rs"
+          ]
+        },
+        {
+          "packet": "W5-3C",
+          "role": "op-taper-closure",
+          "depends_on": [],
+          "files": [
+            "truck123d/src/realize/leaf/taper_prism.rs",
+            "truck123d/tests/op_taper_closure.rs"
+          ]
+        },
+        {
+          "packet": "W5-3D",
+          "role": "op-thicken-curved",
+          "depends_on": [],
+          "files": [
+            "vendor/truck/truck-shapeops/src/boolean/thicken_curved.rs",
+            "truck123d/tests/op_thicken_curved.rs"
+          ]
+        },
+        {
+          "packet": "W5-3E",
+          "role": "missing-ops-bridge-parity",
+          "depends_on": ["W5-3A", "W5-3B", "W5-3C", "W5-3D"],
+          "files": [
+            "vendor/truck/truck-shapeops/src/boolean/mod.rs",
+            "truck123d/src/bd_bridge.rs",
+            "truck123d/src/csg/ir.rs",
+            "truck123d/src/csg/eval.rs",
+            "truck123d/src/csg/mod.rs",
+            "truck123d/src/realize/mod.rs",
+            "truck123d/src/realize/leaf/mod.rs",
+            "truck123d/src/realize/leaf/prism.rs",
+            "corpus/ttc/door.py",
+            "tools/brepbench/cases.py",
+            "parity/look_brepbench_ocp.parity.bth.toml",
+            "parity/sealed_dump/brepbench_ocp_v1/*"
+          ]
+        }
+      ]
+    }
+  ]
+}
