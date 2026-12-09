@@ -127,10 +127,29 @@ f32 mesh rounding creep in.
 - **Grading:** volume and area within **1e-6 relative**. The mesh must be
   closed, with mesh volume within 2e-2. Without a STEP file, the
   runner-reported volume and area are graded.
+- **Getting the cases:** clone `github.com/bmander/brep-bench`. Every case
+  is one file, `cases/<category>/<name>.md`, and its **id is that path
+  without `.md`** (`cases/chamfer/sector-rim-distance-angle.md` is
+  `chamfer/sector-rim-distance-angle`). List them with `ls cases/*/`. An id
+  with no file under `cases/` is not a BRepBench case: never invent ids or
+  name a local test set after BRepBench.
+- **References:** the harness grades against its own references. Results
+  graded against references you generated yourself (OCP, build123d, a
+  closed form) are not BRepBench results; report them under another name.
 - **Running:** `python harness/run.py --kernel truck123d --case boolean/`
-  (`--case` is a prefix match).
-- **Our runner:** `kernels/truck/run.py` in a brep-bench checkout (not yet
-  published). It aliases door.py as `build123d`; facts come from
+  (`--case` is a prefix match). `LOOK_REPO` points the runner at a look
+  checkout (its `corpus/ttc/door.py`), `TRUCK123D_EXT` at the directory
+  holding `truck123d.pyd`. A full run writes `results/truck123d.json`; each
+  case prints one line `truck123d STATUS CASE ...` with STATUS one of
+  `pass`, `wrong`, `refused`, `crashed`, `missing`, `locked`. Report
+  changes per case (before → after), from two runs that differ only in the
+  build.
+- **Our runner:** `kernels/truck/run.py` plus `kernels/truck/cases/` (one
+  implementation per case) in a brep-bench checkout. It is not published
+  yet: ask the owner for it rather than writing a parallel runner. It
+  aliases door.py as `build123d` and uses door internals (`_kernel_node`,
+  `_TRUCK_NAMES`, face references), so door.py API changes can break it;
+  run it before and after any door.py change. Facts come from
   `bd_realize_facts`, the mesh from `bd_realize_glb` → STL. It does not
   write STEP yet. A case with no implementation raises `Refused`.
 - **Held-out cases:** parameterized cases (currently
@@ -141,7 +160,9 @@ f32 mesh rounding creep in.
   Never special-case the public values; more cases may become
   parameterized, so treat every case's numbers as arbitrary.
 - **Working subset:** the 45 hardest cases (lowest pass rate on the board,
-  at least one kernel passing).
+  at least one kernel passing). They are implemented under
+  `kernels/truck/cases/` alongside a few primitives and booleans; the list
+  itself is not yet in this repository.
 
 ## Where failures concentrate
 
