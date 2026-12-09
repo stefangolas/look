@@ -1,0 +1,14 @@
+# G21 Discrepancy Register for look_external_ref.parity.bth.toml
+#
+# Separation invariant (§3 T0.3 / G21):
+#   - Unimplemented CAD operations (`face_delete`, `solid_grow_shrink_offset`,
+#     `two_distance_chamfer`, `taper_past_closure`, `thicken_curved_face`) remain
+#     explicitly waived with `reason_code = "refused_by_design"` in
+#     `look_external_ref.parity.bth.toml`.
+#   - Any real deviation on covered analytic/closed-form strata is recorded here
+#     as a `[[discrepancy]]` entry backed by reproduction_run_id,
+#     our_test_run_id, normal_cell_ids, format_citation, and an independent
+#     `resolve_discrepancy` judgement record. Currently empty because all covered
+#     exact_area / known.py analytic strata match reference within tolerance.
+
+discrepancy = []

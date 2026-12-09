@@ -1,0 +1,245 @@
+{
+  "alias_map": [
+    {
+      "equivalence": "divergence",
+      "kind": "refused",
+      "note": "",
+      "parity_test_ids": [
+        "semantics_refuse_no_single_leaf_fast"
+      ],
+      "reason": "Bypassing fast single-leaf path must be refused in parity runs (MC-3 env gate).",
+      "ref": "look.boolean.no_single_leaf_fast",
+      "targets": [
+        "LOOK_NO_SINGLE_LEAF_FAST"
+      ],
+      "upstream": true
+    },
+    {
+      "equivalence": "identical",
+      "kind": "semantics",
+      "note": "",
+      "parity_test_ids": [
+        "exact_area_unit_cube"
+      ],
+      "reason": "Adapter refuses any realization with exact_available=false (MC-2 / Anti-F2).",
+      "ref": "look.facts.exact_available_required",
+      "targets": [
+        "exact_available"
+      ],
+      "upstream": true
+    },
+    {
+      "equivalence": "identical",
+      "kind": "semantics",
+      "note": "",
+      "parity_test_ids": [
+        "exact_area_box"
+      ],
+      "reason": "Authoritative release build enforces LTO and matches sealed reference precision.",
+      "ref": "look.kernel.build_profile",
+      "targets": [
+        "build_profile"
+      ],
+      "upstream": true
+    },
+    {
+      "equivalence": "identical",
+      "kind": "semantics",
+      "note": "",
+      "parity_test_ids": [
+        "exact_area_box",
+        "exact_area_cylinder"
+      ],
+      "reason": "Verified model-scale tolerance matches exact_area closed forms.",
+      "ref": "look.tolerance.surface_tol",
+      "targets": [
+        "surface_tol"
+      ],
+      "upstream": true
+    },
+    {
+      "equivalence": "semantic",
+      "kind": "inert",
+      "note": "",
+      "parity_test_ids": [
+        "semantics_inert_revision_excluded"
+      ],
+      "reason": "Process-local revision counter is excluded from deterministic topology equality.",
+      "ref": "look.topology.exclude_revision",
+      "targets": [
+        "revision"
+      ],
+      "upstream": true
+    }
+  ],
+  "axes": [
+    {
+      "bounds": {
+        "batch_sizes": [],
+        "dataset_sha256": "",
+        "padding_bins": [],
+        "shapes": {
+          "leaves": [
+            1,
+            130
+          ],
+          "primitives": [
+            1,
+            130
+          ]
+        }
+      },
+      "judgement_id": "jdg_a83e5c1f7b4d9206",
+      "kind": "custom",
+      "name": "data_tier",
+      "note": "Toy single-primitive cases and production_shape CSG boolean assemblies.",
+      "tier": "production_shape",
+      "values": [
+        "toy",
+        "production_shape"
+      ]
+    },
+    {
+      "bounds": {
+        "batch_sizes": [],
+        "dataset_sha256": "",
+        "padding_bins": [],
+        "shapes": {
+          "leaves": [
+            1,
+            130
+          ],
+          "primitives": [
+            1,
+            130
+          ]
+        }
+      },
+      "judgement_id": "jdg_a83e5c1f7b4d9206",
+      "kind": "structure_class",
+      "name": "stratum",
+      "note": "Covers analytic closed forms, boolean strata, rigid-motion laws, and waived ops.",
+      "tier": "production_shape",
+      "values": [
+        "exact_area_box",
+        "exact_area_box_corner_cut",
+        "exact_area_box_through_hole",
+        "exact_area_cone_frustum",
+        "exact_area_cylinder",
+        "exact_area_disjoint_boxes",
+        "exact_area_hollow_cylinder",
+        "exact_area_sphere",
+        "exact_area_torus",
+        "exact_area_unit_cube",
+        "face_delete",
+        "solid_grow_shrink_offset",
+        "two_distance_chamfer",
+        "taper_past_closure",
+        "thicken_curved_face",
+        "far",
+        "far_rot",
+        "law_equals",
+        "law_ie",
+        "law_sub_ie",
+        "law_commute",
+        "cutter_129_leaves"
+      ]
+    }
+  ],
+  "created_at": "2026-12-08T18:00:00+00:00",
+  "family": "look_cad_kernel",
+  "registry_id": "5a196c2fcb07e183b7145fb06534c5f9a4eb9f434aa2e8814988a08406c59849",
+  "schema_version": "1.0.0",
+  "surface": {
+    "commits": {
+      "look_baseline": "a93dc64a8b626088418bcc4f8fcd0580611d0f1b",
+      "look_known_harness": "ee26aafbc748d8bc525ff8f0466ed2bd060102ef"
+    },
+    "extractor": "look_registry_static",
+    "extractor_sha256": "",
+    "knobs": [
+      {
+        "class_name": "",
+        "default_repr": "False",
+        "dest": "",
+        "help_text": "Diagnostic bypass env LOOK_NO_SINGLE_LEAF_FAST; parity runs forbid setting 1.",
+        "is_manual": false,
+        "line": 1,
+        "ref": "look.boolean.no_single_leaf_fast",
+        "repo": "https://github.com/stefangolas/look.git",
+        "resolved": true,
+        "slug": "no_single_leaf_fast",
+        "source": "vendor/truck/truck-shapeops/src/boolean/mod.rs",
+        "type": "bool",
+        "type_comment": "",
+        "unresolved_reason": ""
+      },
+      {
+        "class_name": "",
+        "default_repr": "True",
+        "dest": "",
+        "help_text": "Fail closed if ResultTable is absent and only faceted fallback exists.",
+        "is_manual": false,
+        "line": 52,
+        "ref": "look.facts.exact_available_required",
+        "repo": "https://github.com/stefangolas/look.git",
+        "resolved": true,
+        "slug": "exact_available_required",
+        "source": "truck123d/src/realize/query.rs",
+        "type": "bool",
+        "type_comment": "",
+        "unresolved_reason": ""
+      },
+      {
+        "class_name": "",
+        "default_repr": "'release'",
+        "dest": "",
+        "help_text": "Authoritative compilation profile ('release' required for parity grading).",
+        "is_manual": false,
+        "line": 1,
+        "ref": "look.kernel.build_profile",
+        "repo": "https://github.com/stefangolas/look.git",
+        "resolved": true,
+        "slug": "build_profile",
+        "source": "Cargo.toml",
+        "type": "str",
+        "type_comment": "",
+        "unresolved_reason": ""
+      },
+      {
+        "class_name": "",
+        "default_repr": "'scale_aware'",
+        "dest": "",
+        "help_text": "Model-scale geometric coincidence band selector (exact_at).",
+        "is_manual": false,
+        "line": 195,
+        "ref": "look.tolerance.surface_tol",
+        "repo": "https://github.com/stefangolas/look.git",
+        "resolved": true,
+        "slug": "surface_tol",
+        "source": "truck123d/src/realize/query.rs",
+        "type": "str",
+        "type_comment": "",
+        "unresolved_reason": ""
+      },
+      {
+        "class_name": "",
+        "default_repr": "True",
+        "dest": "",
+        "help_text": "Exclude monotonic revision counter from bitwise topology parity.",
+        "is_manual": false,
+        "line": 47,
+        "ref": "look.topology.exclude_revision",
+        "repo": "https://github.com/stefangolas/look.git",
+        "resolved": true,
+        "slug": "exclude_revision",
+        "source": "truck123d/src/realize/query.rs",
+        "type": "bool",
+        "type_comment": "",
+        "unresolved_reason": ""
+      }
+    ],
+    "schema_version": "1.0.0",
+    "unresolved": []
+  }
+}

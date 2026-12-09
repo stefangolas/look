@@ -1,0 +1,74 @@
+[
+  {
+    "bounds": {
+      "batch_sizes": [],
+      "dataset_sha256": "",
+      "padding_bins": [],
+      "shapes": {
+        "leaves": [
+          1,
+          130
+        ],
+        "primitives": [
+          1,
+          130
+        ]
+      }
+    },
+    "judgement_id": "jdg_a83e5c1f7b4d9206",
+    "kind": "custom",
+    "name": "data_tier",
+    "note": "Toy single-primitive cases and production_shape CSG boolean assemblies.",
+    "tier": "production_shape",
+    "values": [
+      "toy",
+      "production_shape"
+    ]
+  },
+  {
+    "bounds": {
+      "batch_sizes": [],
+      "dataset_sha256": "",
+      "padding_bins": [],
+      "shapes": {
+        "leaves": [
+          1,
+          130
+        ],
+        "primitives": [
+          1,
+          130
+        ]
+      }
+    },
+    "judgement_id": "jdg_a83e5c1f7b4d9206",
+    "kind": "structure_class",
+    "name": "stratum",
+    "note": "Covers analytic closed forms, boolean strata, rigid-motion laws, and waived ops.",
+    "tier": "production_shape",
+    "values": [
+      "exact_area_box",
+      "exact_area_box_corner_cut",
+      "exact_area_box_through_hole",
+      "exact_area_cone_frustum",
+      "exact_area_cylinder",
+      "exact_area_disjoint_boxes",
+      "exact_area_hollow_cylinder",
+      "exact_area_sphere",
+      "exact_area_torus",
+      "exact_area_unit_cube",
+      "face_delete",
+      "solid_grow_shrink_offset",
+      "two_distance_chamfer",
+      "taper_past_closure",
+      "thicken_curved_face",
+      "far",
+      "far_rot",
+      "law_equals",
+      "law_ie",
+      "law_sub_ie",
+      "law_commute",
+      "cutter_129_leaves"
+    ]
+  }
+]

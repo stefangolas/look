@@ -1,0 +1,73 @@
+[
+  {
+    "equivalence": "divergence",
+    "kind": "refused",
+    "note": "",
+    "parity_test_ids": [
+      "semantics_refuse_no_single_leaf_fast"
+    ],
+    "reason": "Bypassing fast single-leaf path must be refused in parity runs (MC-3 env gate).",
+    "ref": "look.boolean.no_single_leaf_fast",
+    "targets": [
+      "LOOK_NO_SINGLE_LEAF_FAST"
+    ],
+    "upstream": true
+  },
+  {
+    "equivalence": "identical",
+    "kind": "semantics",
+    "note": "",
+    "parity_test_ids": [
+      "exact_area_unit_cube"
+    ],
+    "reason": "Adapter refuses any realization with exact_available=false (MC-2 / Anti-F2).",
+    "ref": "look.facts.exact_available_required",
+    "targets": [
+      "exact_available"
+    ],
+    "upstream": true
+  },
+  {
+    "equivalence": "identical",
+    "kind": "semantics",
+    "note": "",
+    "parity_test_ids": [
+      "exact_area_box"
+    ],
+    "reason": "Authoritative release build enforces LTO and matches sealed reference precision.",
+    "ref": "look.kernel.build_profile",
+    "targets": [
+      "build_profile"
+    ],
+    "upstream": true
+  },
+  {
+    "equivalence": "identical",
+    "kind": "semantics",
+    "note": "",
+    "parity_test_ids": [
+      "exact_area_box",
+      "exact_area_cylinder"
+    ],
+    "reason": "Verified model-scale tolerance matches exact_area closed forms.",
+    "ref": "look.tolerance.surface_tol",
+    "targets": [
+      "surface_tol"
+    ],
+    "upstream": true
+  },
+  {
+    "equivalence": "semantic",
+    "kind": "inert",
+    "note": "",
+    "parity_test_ids": [
+      "semantics_inert_revision_excluded"
+    ],
+    "reason": "Process-local revision counter is excluded from deterministic topology equality.",
+    "ref": "look.topology.exclude_revision",
+    "targets": [
+      "revision"
+    ],
+    "upstream": true
+  }
+]

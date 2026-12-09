@@ -1,0 +1,265 @@
+[parity]
+schema_version = "1.0.0"
+record_id = "look-metamorphic-opt-v1"
+prong = "optimisation"
+layer_under_test = "model"
+instrumentation = "instrumented"
+mode = "confirmatory"
+strictness = "inconclusive_blocks"
+badge_min_tier = "production_shape"
+prior_runs = []
+control = false
+
+[implementation]
+name = "look-truck123d"
+repo = "https://github.com/stefangolas/look.git"
+licence = "MIT"
+third_party = false
+
+[[reference]]
+id = "look-prior-version"
+role = "comparator"
+kind = "own_prior_version"
+in_house = false
+identity = { repo = "https://github.com/stefangolas/look.git", commit = "a93dc64a8b626088418bcc4f8fcd0580611d0f1b" }
+licence = "MIT"
+
+[[reference]]
+id = "look-metamorphic-self"
+role = "comparator"
+kind = "reference_implementation"
+in_house = true
+identity = { repo = "https://github.com/stefangolas/look.git", commit = "ee26aafbc748d8bc525ff8f0466ed2bd060102ef", entrypoint = "parity.look_bathos_adapter:evaluate_metamorphic_far" }
+licence = "MIT"
+
+[reference_set]
+authoritative = "look-prior-version"
+authority_judgement = "jdg_2d6f8b1a9e4c7305"
+
+[registry]
+registry_id = "5a196c2fcb07e183b7145fb06534c5f9a4eb9f434aa2e8814988a08406c59849"
+drift_status_max_age_days = 30
+
+[[use]]
+id = "use-differential-continuous"
+purpose = "Verify 1e-12 continuous differential parity against own prior baseline (a93dc64a) and rigid-translation invariance (far)."
+output_type = "other:cad_facts"
+quantity = "cad_facts_continuous_8f64"
+parity_kind = "within_tolerance"
+metric = { id = "max_abs_diff", impl = "bathos.parity.metrics:compare_within_tolerance" }
+negative_control = { kind = "perturbed_weights", impl = "parity.look_bathos_adapter:run_negative_controls", expect = "fail" }
+judgement_id = "jdg_6a2e8c4f1d9b3702"
+precedent = { followed = ["look_differential_1e12"], departure_reason = "" }
+rejects_with = ["RefusalNotBuilt", "RefusalInconclusive", "RefusalDisproven", "RefusalUnsupported", "RefusalEmpty", "RefusalFacetedFallback"]
+
+[[use]]
+id = "use-differential-topology"
+purpose = "Verify bitwise topology invariance (12xi64, excluding revision) across prior baseline, rigid translation (far), and irrational rotation (far_rot)."
+output_type = "other:cad_topology"
+quantity = "cad_facts_topology_12i64"
+parity_kind = "bitwise"
+metric = { id = "bitwise_equal", impl = "bathos.parity.metrics:compare_bitwise" }
+negative_control = { kind = "perturbed_weights", impl = "parity.look_bathos_adapter:run_negative_controls", expect = "fail" }
+judgement_id = "jdg_8c5d1f3a7e2b9406"
+precedent = { followed = ["brep_euler_exact"], departure_reason = "" }
+rejects_with = ["RefusalNotBuilt", "RefusalInconclusive", "RefusalDisproven", "RefusalUnsupported", "RefusalEmpty", "RefusalFacetedFallback"]
+
+[[use]]
+id = "use-metamorphic-scalar-laws"
+purpose = "Verify rigid far_rot [volume, area] invariance and known.py self-consistency ('equals', 'ie', subtraction partition) at rtol=1e-12, atol=1e-12."
+output_type = "other:cad_scalar_facts"
+quantity = "cad_scalar_facts_2f64"
+parity_kind = "within_tolerance"
+metric = { id = "max_abs_diff", impl = "bathos.parity.metrics:compare_within_tolerance" }
+negative_control = { kind = "perturbed_weights", impl = "parity.look_bathos_adapter:run_negative_controls", expect = "fail" }
+judgement_id = "jdg_1f7a9c4e2d8b6503"
+precedent = { followed = ["known_self_consistency_laws"], departure_reason = "" }
+rejects_with = ["RefusalNotBuilt", "RefusalInconclusive", "RefusalDisproven", "RefusalUnsupported", "RefusalEmpty", "RefusalFacetedFallback"]
+
+[[tolerance]]
+id = "tol-metamorphic-tight"
+dtype = "float64"
+applies_to = ["model"]
+atol = 1e-12
+rtol = 1e-12
+basis = "owner_stated"
+judgement_id = "jdg_5b9e3a7c1f4d8209"
+
+[[tolerance]]
+id = "tol-metamorphic-bitwise"
+dtype = "int64"
+applies_to = ["model"]
+atol = 0.0
+rtol = 0.0
+basis = "owner_stated"
+judgement_id = "jdg_e47c2a9f5b1d8604"
+
+# --- Prior Version Baseline Comparisons (pairing = fixture) ---
+
+[[cell_plan]]
+use_id = "use-differential-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "prior", stratum = "exact_area_unit_cube" }
+data_tier = "toy"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+[[cell_plan]]
+use_id = "use-differential-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "prior", stratum = "exact_area_box" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+[[cell_plan]]
+use_id = "use-differential-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "prior", stratum = "exact_area_cylinder" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+[[cell_plan]]
+use_id = "use-differential-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "prior", stratum = "exact_area_sphere" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+[[cell_plan]]
+use_id = "use-differential-topology"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "prior", stratum = "exact_area_box" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-bitwise"
+
+[[cell_plan]]
+use_id = "use-differential-topology"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "prior", stratum = "exact_area_disjoint_boxes" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-bitwise"
+
+# --- Live Rigid-Motion & Known-Law Self-Consistency Cells (pairing = live) ---
+
+[[cell_plan]]
+use_id = "use-differential-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "far", stratum = "exact_area_box" }
+data_tier = "production_shape"
+pairing = "live"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+[[cell_plan]]
+use_id = "use-differential-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "far_rot", stratum = "exact_area_sphere" }
+data_tier = "production_shape"
+pairing = "live"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+[[cell_plan]]
+use_id = "use-differential-topology"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "far_rot", stratum = "exact_area_box" }
+data_tier = "production_shape"
+pairing = "live"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-bitwise"
+
+[[cell_plan]]
+use_id = "use-metamorphic-scalar-laws"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "far_rot", stratum = "exact_area_cylinder" }
+data_tier = "production_shape"
+pairing = "live"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+[[cell_plan]]
+use_id = "use-metamorphic-scalar-laws"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "law_equals", stratum = "law_equals" }
+data_tier = "production_shape"
+pairing = "live"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+[[cell_plan]]
+use_id = "use-metamorphic-scalar-laws"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "law_ie", stratum = "law_ie" }
+data_tier = "production_shape"
+pairing = "live"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+[[cell_plan]]
+use_id = "use-metamorphic-scalar-laws"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { law = "law_sub_ie", stratum = "law_sub_ie" }
+data_tier = "production_shape"
+pairing = "live"
+pooling_rule = "all_runs"
+tolerance_id = "tol-metamorphic-tight"
+
+# --- Ring 2 Probed Assumptions (§3.16) ---
+
+[[assumption]]
+id = "asm-in-house-metamorphic"
+text = "Self-consistency laws ('equals', 'ie', subtraction partition) and rigid transforms (far, far_rot) verify internal consistency against own prior baseline a93dc64a but do not establish external reference parity (anti-F1)."
+load_bearing = true
+status = "probed"
+evidence = "MC-1 confirms a planted 1.05x volume defect passes Manifest B self-consistency while failing Manifest A external parity."
+
+[[assumption]]
+id = "asm-far-rot-frame"
+text = "far_rot uses Rodrigues irrational rotation + FAR_SHIFT translation matching exact_area.rs; volume, area, and B-rep topology remain invariant to 1e-12."
+load_bearing = true
+status = "probed"
+evidence = "evaluate_metamorphic_far_rot and exact_area.rs verify transform invariance at 1e-12."
+
+[environment]
+pool_critical = [
+  "schema_version",
+  "python_version",
+  "platform",
+  "arch",
+  "kernel_release",
+  "cuda_version",
+  "cudnn_version",
+  "gpu_name",
+  "driver_version",
+  "jax_version",
+  "jaxlib_version",
+  "torch_version",
+  "numpy_version",
+  "xla_flags",
+  "float64_mode",
+]
+frameworks = { ours = ["other"], reference = ["other"] }
