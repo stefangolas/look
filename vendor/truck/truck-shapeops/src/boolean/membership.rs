@@ -822,6 +822,15 @@ fn nearest_uv_from_samples(
             return [u.clamp(u_lo, u_hi), v.clamp(v_lo, v_hi)];
         }
     }
+    if samples.is_empty() {
+        return surface
+            .search_nearest_parameter(target, None, 30)
+            .filter(|&(u, v)| {
+                (u_lo - u_pad..=u_hi + u_pad).contains(&u)
+                    && (v_lo - v_pad..=v_hi + v_pad).contains(&v)
+            })
+            .map_or([0.5 * (u_lo + u_hi), 0.5 * (v_lo + v_hi)], |(u, v)| [u, v]);
+    }
     let start = samples
         .iter()
         .min_by(|a, b| norm(sub(a.1, p)).total_cmp(&norm(sub(b.1, p))))
@@ -983,7 +992,6 @@ fn is_single_span_knots(knots: &[f64], deg: usize) -> bool {
 fn detect_cylinder_or_cone(
     surface: &super::fast_surface::SharedSurface,
 ) -> Option<super::ray_cert::AnalyticRayCarrier> {
-    use std::f64::consts::FRAC_PI_2;
     use truck_base::cgmath64::{Point3, Vector3};
     use truck_geometry::prelude::ParametricSurface;
 
@@ -1042,11 +1050,10 @@ fn detect_cylinder_or_cone(
         if radial_off > tol || h.abs() <= 1.0e-9 * scale {
             return None;
         }
-        let half_angle = (r / h.abs()).atan();
-        if !(half_angle > 0.0 && half_angle < FRAC_PI_2) {
+        let slope = r / h.abs();
+        if !(slope.is_finite() && slope > 0.0) {
             return None;
         }
-        let slope = half_angle.tan();
         for s_norm in [0.0, 0.5, 1.0] {
             for t_norm in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let q = eval_ts(t_norm, s_norm);
@@ -1061,7 +1068,7 @@ fn detect_cylinder_or_cone(
         return Some(super::ray_cert::AnalyticRayCarrier::Cone {
             apex: Point3::new(apex[0], apex[1], apex[2]),
             axis: Vector3::new(axis[0], axis[1], axis[2]),
-            half_angle,
+            slope,
         });
     }
 
@@ -1100,8 +1107,7 @@ fn detect_cylinder_or_cone(
         c0[2] + dc[2] * t_apex,
     ];
     let slope = (r1 - r0).abs() / dh.abs();
-    let half_angle = slope.atan();
-    if !(half_angle > 0.0 && half_angle < FRAC_PI_2) {
+    if !(slope.is_finite() && slope > 0.0) {
         return None;
     }
     for s_norm in [0.0, 0.5, 1.0] {
@@ -1118,7 +1124,7 @@ fn detect_cylinder_or_cone(
     Some(super::ray_cert::AnalyticRayCarrier::Cone {
         apex: Point3::new(apex[0], apex[1], apex[2]),
         axis: Vector3::new(a0[0], a0[1], a0[2]),
-        half_angle,
+        slope,
     })
 }
 
@@ -1315,6 +1321,9 @@ fn surface_ray_hits_with_samples(
         CrossingVerdict::DegeneratePair => return None,
         CrossingVerdict::Crossings(crossings) => {
             super::witness::event("r4.membership", "ray_cert_analytic_used"); // @witness(r4.membership.ray_cert_analytic_used)
+            let cached_samples = pre_chart
+                .or_else(|| chart_cell.and_then(|cell| cell.get()))
+                .map_or(&[][..], |c| c.samples.as_slice());
             let mut hits: Vec<Point> = Vec::new();
             for crossing in crossings {
                 if crossing.t.sup() <= 0.0 {
@@ -1325,11 +1334,7 @@ fn surface_ray_hits_with_samples(
                     crossing.q[1].mid(),
                     crossing.q[2].mid(),
                 ];
-                let uv = if let Some(c) = get_or_ref_chart() {
-                    nearest_uv_from_samples(surface, &c.samples, q)
-                } else {
-                    nearest_uv_from_samples(surface, &[], q)
-                };
+                let uv = nearest_uv_from_samples(surface, cached_samples, q);
                 let s = surface.subs(uv[0], uv[1]);
                 if norm(sub([s.x, s.y, s.z], q)) > 1.0e-6 * scale {
                     // Crossing lies on another face/patch of the infinite carrier.
@@ -2571,12 +2576,14 @@ mod tests {
             matches!(cyl_carrier, AnalyticRayCarrier::Cylinder { radius, .. } if (radius - 2.0).abs() < 1.0e-9),
             "expected Cylinder carrier, got {cyl_carrier:?}"
         );
-        let cyl_chart = build_chart(&cyl_surf, 5.0);
-        // Ray through the first quadrant hits once; ray missing cylinder hits 0.
+        let cyl_cell = std::sync::OnceLock::new();
+        // Ray through the first quadrant hits once without building ChartData; ray missing cylinder hits 0.
         assert_eq!(
-            surface_ray_hits(
+            surface_ray_hits_with_carrier(
                 &cyl_surf,
-                &cyl_chart,
+                &cyl_carrier,
+                &cyl_cell,
+                5.0,
                 &unit_trim,
                 [5.0, 0.5, 2.0],
                 [-1.0, 0.0, 0.0],
@@ -2587,9 +2594,11 @@ mod tests {
             Some(1)
         );
         assert_eq!(
-            surface_ray_hits(
+            surface_ray_hits_with_carrier(
                 &cyl_surf,
-                &cyl_chart,
+                &cyl_carrier,
+                &cyl_cell,
+                5.0,
                 &unit_trim,
                 [5.0, 3.0, 2.0],
                 [-1.0, 0.0, 0.0],
@@ -2598,6 +2607,10 @@ mod tests {
                 5.0,
             ),
             Some(0)
+        );
+        assert!(
+            cyl_cell.get().is_none(),
+            "canonical Cylinder hits must not eagerly build ChartData"
         );
 
         // 2. Canonical Cone frustum quarter patch (r0=2 at z=0, r1=1 at z=2, axis +Z).
@@ -2628,11 +2641,13 @@ mod tests {
             matches!(cone_carrier, AnalyticRayCarrier::Cone { .. }),
             "expected Cone carrier, got {cone_carrier:?}"
         );
-        let cone_chart = build_chart(&cone_surf, 5.0);
+        let cone_cell = std::sync::OnceLock::new();
         assert_eq!(
-            surface_ray_hits(
+            surface_ray_hits_with_carrier(
                 &cone_surf,
-                &cone_chart,
+                &cone_carrier,
+                &cone_cell,
+                5.0,
                 &unit_trim,
                 [4.0, 0.5, 1.0],
                 [-1.0, 0.0, 0.0],
@@ -2641,6 +2656,10 @@ mod tests {
                 5.0,
             ),
             Some(1)
+        );
+        assert!(
+            cone_cell.get().is_none(),
+            "canonical Cone hits must not eagerly build ChartData"
         );
 
         // 3. Canonical Sphere octant patch (radius 2 centered at origin, unit-octant).
@@ -2670,11 +2689,13 @@ mod tests {
             matches!(sph_carrier, AnalyticRayCarrier::Sphere { radius, .. } if (radius - 2.0).abs() < 1.0e-9),
             "expected Sphere carrier, got {sph_carrier:?}"
         );
-        let sph_chart = build_chart(&sph_surf, 5.0);
+        let sph_cell = std::sync::OnceLock::new();
         assert_eq!(
-            surface_ray_hits(
+            surface_ray_hits_with_carrier(
                 &sph_surf,
-                &sph_chart,
+                &sph_carrier,
+                &sph_cell,
+                5.0,
                 &unit_trim,
                 [5.0, 0.5, 0.5],
                 [-1.0, 0.0, 0.0],
@@ -2683,6 +2704,10 @@ mod tests {
                 5.0,
             ),
             Some(1)
+        );
+        assert!(
+            sph_cell.get().is_none(),
+            "canonical Sphere hits must not eagerly build ChartData"
         );
 
         // 4. Tightly folded B-spline patch: ray_cert returns UnsupportedCarrier,

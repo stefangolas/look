@@ -60,7 +60,6 @@
 )]
 
 use super::interval::{Box3, Interval};
-use std::f64::consts::FRAC_PI_2;
 use truck_base::cgmath64::{InnerSpace, Point3, Vector3};
 use truck_base::evidence::{Budget, EnvelopeCase, Refusal, UnresolvedWitness};
 use truck_geometry::canonical::Surface;
@@ -425,10 +424,11 @@ fn solve_sphere(sphere: &Sphere, p: Point3, d: Vector3) -> CrossingVerdict {
 /// emitted, exactly as the float form does — the nappe filter belongs to the
 /// region stage). A leading coefficient enclosing 0 is the
 /// ray-along-a-generator degeneracy verdict.
-fn solve_cone(cone: &Cone, p: Point3, d: Vector3) -> CrossingVerdict {
-    let apex = cone.apex();
-    let k = cone.half_angle().tan();
-    let k2 = pt(k) * pt(k);
+fn solve_cone_with_slope(apex: Point3, slope: f64, p: Point3, d: Vector3) -> CrossingVerdict {
+    if !(slope.is_finite() && slope > 0.0) {
+        return CrossingVerdict::DegeneratePair;
+    }
+    let k2 = pt(slope) * pt(slope);
     let ex = pt(p.x) - pt(apex.x);
     let ey = pt(p.y) - pt(apex.y);
     let ez = pt(p.z) - pt(apex.z);
@@ -444,6 +444,10 @@ fn solve_cone(cone: &Cone, p: Point3, d: Vector3) -> CrossingVerdict {
     let b = pt(2.0) * ((ex * dx + ey * dy) - (k2 * ez) * dz);
     let c = (ex * ex + ey * ey) - (k2 * ez) * ez;
     crossings_from(quadratic_roots(a, b, c), p, d)
+}
+
+fn solve_cone(cone: &Cone, p: Point3, d: Vector3) -> CrossingVerdict {
+    solve_cone_with_slope(cone.apex(), cone.half_angle().tan(), p, d)
 }
 
 /// Turn a certified quadratic outcome into the crossing verdict (the point
@@ -474,7 +478,8 @@ pub(crate) enum AnalyticRayCarrier {
     Cone {
         apex: Point3,
         axis: Vector3,
-        half_angle: f64,
+        /// Algebraic `tan(half_angle) = r / |h| > 0` (avoids transcendental `atan`/`tan`).
+        slope: f64,
     },
     Sphere {
         center: Point3,
@@ -549,24 +554,20 @@ fn solve_oriented_cylinder(
 fn solve_oriented_cone(
     apex: Point3,
     axis: Vector3,
-    half_angle: f64,
+    slope: f64,
     p: Point3,
     d: Vector3,
 ) -> CrossingVerdict {
-    if !(half_angle.is_finite() && half_angle > 0.0 && half_angle < FRAC_PI_2) {
+    if !(slope.is_finite() && slope > 0.0) {
         return CrossingVerdict::DegeneratePair;
     }
     if axis == Vector3::unit_z() {
-        return match Cone::new(apex, half_angle) {
-            Ok(cone) => ray_crossings_verdict(&Surface::Cone(cone.value), p, d),
-            Err(_) => CrossingVerdict::DegeneratePair,
-        };
+        return solve_cone_with_slope(apex, slope, p, d);
     }
     let Some((u, v, a_unit)) = orthonormal_basis_from_axis(axis) else {
         return CrossingVerdict::DegeneratePair;
     };
-    let k = half_angle.tan();
-    let k2 = pt(k) * pt(k);
+    let k2 = pt(slope) * pt(slope);
     let e = [
         pt(p.x) - pt(apex.x),
         pt(p.y) - pt(apex.y),
@@ -605,11 +606,9 @@ pub(crate) fn analytic_ray_crossings_verdict(
             axis,
             radius,
         } => solve_oriented_cylinder(origin, axis, radius, p, d),
-        AnalyticRayCarrier::Cone {
-            apex,
-            axis,
-            half_angle,
-        } => solve_oriented_cone(apex, axis, half_angle, p, d),
+        AnalyticRayCarrier::Cone { apex, axis, slope } => {
+            solve_oriented_cone(apex, axis, slope, p, d)
+        }
         AnalyticRayCarrier::Sphere { center, radius } => {
             if !(radius.is_finite() && radius > 0.0) {
                 return CrossingVerdict::DegeneratePair;
@@ -1208,11 +1207,11 @@ mod tests {
         assert!(hits[0].t.contains(4.0));
         assert!(hits[1].t.contains(8.0));
 
-        // Cone along +X with apex at origin and half-angle pi/4, ray from (1, 5, 0) along -Y.
+        // Cone along +X with apex at origin and slope = 1.0 (half-angle pi/4), ray from (1, 5, 0) along -Y.
         let cone = AnalyticRayCarrier::Cone {
             apex: Point3::origin(),
             axis: Vector3::unit_x(),
-            half_angle: FRAC_PI_4,
+            slope: 1.0,
         };
         let CrossingVerdict::Crossings(hits) =
             analytic_ray_crossings_verdict(&cone, Point3::new(1.0, 5.0, 0.0), -Vector3::unit_y())

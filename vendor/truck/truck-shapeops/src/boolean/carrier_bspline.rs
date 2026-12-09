@@ -37,9 +37,9 @@ use truck_epistemics::P2Grade;
 use super::super::arrangement::exclusion::{ComponentWitness, ExclusionOracle, ResidueCause};
 use super::{
     not_built, Carrier, CarrierClass, CarrierFamily, CarrierJet, CertifiedTraceChain, ClaimVerdict,
-    ConstructionGrade, FaceIncidencePair, FaceParam, FaceRef, GraphCell, IntersectionCover,
-    LeafSolid, ParameterizedRootWitness, RegularChart, TraceFailure, UniformKrawczykData,
-    UniquenessWitness, CARRIER_LINK,
+    FaceIncidencePair, FaceParam, FaceRef, GraphCell, IntersectionCover, LeafSolid,
+    ParameterizedRootWitness, RegularChart, TraceFailure, UniformKrawczykData, UniquenessWitness,
+    CARRIER_LINK,
 };
 
 /// World-space AABB enclosure paired with its epistemic construction grade.
@@ -47,47 +47,6 @@ use super::{
 pub(crate) struct GradedEnclosure {
     pub(crate) bounds: [[f64; 3]; 2],
     pub(crate) grade: P2Grade,
-}
-
-std::thread_local! {
-    static ENCLOSURE_SCOPE_GRADES: std::cell::RefCell<Vec<ConstructionGrade>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-fn record_enclosure_grade(grade: &P2Grade) {
-    ENCLOSURE_SCOPE_GRADES.with(|stack| {
-        if let Some(top) = stack.borrow_mut().last_mut() {
-            top.join(grade, 0.0);
-        }
-    });
-}
-
-/// Runs `f` inside a scoped enclosure-grade tracker, returning `(result, grade)`
-/// where `grade` downgrades to `FloatDecided` if any `RationalPatch::enclose`
-/// fell back to the 1-ULP hull during `f`.
-#[allow(dead_code)]
-pub(crate) fn with_enclosure_grade_scope<R>(f: impl FnOnce() -> R) -> (R, ConstructionGrade) {
-    struct ScopeGuard;
-    impl Drop for ScopeGuard {
-        fn drop(&mut self) {
-            ENCLOSURE_SCOPE_GRADES.with(|stack| {
-                let _ = stack.borrow_mut().pop();
-            });
-        }
-    }
-    ENCLOSURE_SCOPE_GRADES.with(|stack| {
-        stack.borrow_mut().push(ConstructionGrade::CERTIFIED);
-    });
-    let _guard = ScopeGuard;
-    let out = f();
-    let grade = ENCLOSURE_SCOPE_GRADES.with(|stack| {
-        stack
-            .borrow()
-            .last()
-            .cloned()
-            .unwrap_or(ConstructionGrade::CERTIFIED)
-    });
-    (out, grade)
 }
 
 /// The subdivision depth used to certify the rational denominator's sign.
@@ -591,15 +550,15 @@ impl RationalPatch {
                 format!("interval positive-weight check failed over [{u0}, {u1}] x [{v0}, {v1}]")
             })
             .emit();
-        record_enclosure_grade(&P2Grade::FloatDecided);
         Ok(GradedEnclosure {
             bounds: [low, high],
             grade: P2Grade::FloatDecided,
         })
     }
 
-    /// World-space enclosure of the patch over `[u0, u1] x [v0, v1]`, forwarding
-    /// any fallback downgrade into the active scoped enclosure-grade tracker.
+    /// World-space enclosure of the patch over `[u0, u1] x [v0, v1]`. Callers
+    /// that require the epistemic grade (`Certified` vs `FloatDecided` on 1-ULP
+    /// hull fallback) should call [`Self::enclose_graded`] directly.
     pub fn enclose(&self, u0: f64, u1: f64, v0: f64, v1: f64) -> Result<[[f64; 3]; 2], Cause> {
         self.enclose_graded(u0, u1, v0, v1).map(|g| g.bounds)
     }
@@ -2365,7 +2324,13 @@ impl Carrier for BSplineCarrier {
         domain: [FaceParam; 2],
     ) -> Result<[[f64; 3]; 2], Cause> {
         let patch = seam_patch(leaf, face)?;
-        patch.enclose(domain[0][0], domain[1][0], domain[0][1], domain[1][1])
+        let graded =
+            patch.enclose_graded(domain[0][0], domain[1][0], domain[0][1], domain[1][1])?;
+        if matches!(graded.grade, P2Grade::FloatDecided) {
+            crate::boolean::witness::event("r2", "carrier_enclose_float_decided");
+            // @witness(r2.carrier_enclose_float_decided)
+        }
+        Ok(graded.bounds)
     }
 
     fn invert(
@@ -3143,24 +3108,20 @@ mod tests {
         )
         .expect("positive rational denominator admits");
 
-        let (direct_bounds, scoped_grade) =
-            with_enclosure_grade_scope(|| patch.enclose(0.0, 1.0, 0.0, 1.0).expect("bounds"));
+        let direct_bounds = patch.enclose(0.0, 1.0, 0.0, 1.0).expect("bounds");
         let graded = patch
             .enclose_graded(0.0, 1.0, 0.0, 1.0)
             .expect("graded fallback");
         assert_eq!(graded.bounds, direct_bounds);
         assert_eq!(graded.grade, P2Grade::FloatDecided);
-        assert_eq!(scoped_grade.worst(), &P2Grade::FloatDecided);
 
         // Positive-weight patch over [0, 1]^2 stays Certified.
         let positive = sheet([0.0, 0.0, 0.0, 0.0]);
-        let (pos_bounds, pos_scope) =
-            with_enclosure_grade_scope(|| positive.enclose(0.0, 1.0, 0.0, 1.0).expect("pos"));
+        let pos_bounds = positive.enclose(0.0, 1.0, 0.0, 1.0).expect("pos");
         let pos_graded = positive
             .enclose_graded(0.0, 1.0, 0.0, 1.0)
             .expect("pos graded");
         assert_eq!(pos_graded.bounds, pos_bounds);
         assert_eq!(pos_graded.grade, P2Grade::Certified);
-        assert_eq!(pos_scope.worst(), &P2Grade::Certified);
     }
 }
