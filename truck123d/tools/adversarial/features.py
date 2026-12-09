@@ -52,21 +52,26 @@ def rim_fillet_removed(r, radius):
 # recipe(bd, delta, variant) -> (part, exact volume or None)
 
 
+def make_box(bd, length=L, width=W, height=H):
+    """Box matching Solid.make_box corner placement [0..L] x [0..W] x [0..H]."""
+    return bd.Box(length, width, height, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+
+
 def fillet_vertical(bd, d, v):
     r = W / 2 - d if v == 0 else 2.0 + d
-    box = bd.Solid.make_box(L, W, H)
+    box = make_box(bd)
     return bd.fillet(box.edges().filter_by(bd.Axis.Z), r), L * W * H - (4 - math.pi) * r * r * H
 
 
 def fillet_all(bd, d, v):
     r = H / 2 - d if v == 0 else 1.0 + d
-    box = bd.Solid.make_box(L, W, H)
+    box = make_box(bd)
     return bd.fillet(box.edges(), r), rounded_box(r)
 
 
 def chamfer_vertical(bd, d, v):
     c = W / 2 - d if v == 0 else 2.0 + d
-    box = bd.Solid.make_box(L, W, H)
+    box = make_box(bd)
     return bd.chamfer(box.edges().filter_by(bd.Axis.Z), c), L * W * H - 2 * c * c * H
 
 
@@ -86,7 +91,7 @@ def shell_box(bd, d, v):
     t = W / 2 - d if v == 0 else d
     if t <= 0:
         return None, None
-    box = bd.Solid.make_box(L, W, H)
+    box = make_box(bd)
     part = bd.offset(box, -t, openings=box.faces().sort_by(bd.Axis.Z)[-1:])
     return part, L * W * H - (L - 2 * t) * (W - 2 * t) * (H - t)
 
@@ -98,7 +103,7 @@ def loft_frustum(bd, d, v):
 
 
 def filleted(bd):
-    return bd.fillet(bd.Solid.make_box(L, W, H).edges().filter_by(bd.Axis.Z), 2.0)
+    return bd.fillet(make_box(bd).edges().filter_by(bd.Axis.Z), 2.0)
 
 
 ONE = L * W * H - (4 - math.pi) * 4.0 * H
@@ -118,7 +123,7 @@ def pattern_touch(bd, d, v):
 
 
 def fillet_after_cut(bd, d, v):
-    box = bd.Solid.make_box(L, W, H)
+    box = make_box(bd)
     hole = bd.Solid.make_cylinder(3.0, H + 2 * d).moved(bd.Location((L / 2, W / 2, -d)))
     cut = box.cut(hole)
     r = 2.0 if v == 0 else W / 2 - 3.0 - d
@@ -153,6 +158,18 @@ def transformed(bd, part, name):
 TRANSFORMS = ["id", "far", "rot", "far_rot"]
 
 
+def _is_typed_refusal(exc):
+    if getattr(exc, "typed", False):
+        return True
+    try:
+        import truck123d
+        if isinstance(exc, (truck123d.Refused, truck123d.Unresolved)):
+            return True
+    except ImportError:
+        pass
+    return False
+
+
 def worker(ext, cases_path, out_path, skip):
     """Same protocol as worker.py, with recipes in place of trees."""
     bd = door_api(ext)
@@ -173,7 +190,11 @@ def worker(ext, cases_path, out_path, skip):
                 part = transformed(bd, part, case["transform"])
                 record = {"id": case["id"], "ok": True, "volume": part.volume}
             except Exception as exc:
-                record = {"id": case["id"], "ok": False, "refusal": f"{type(exc).__name__}: {exc}"[:600]}
+                msg = f"{type(exc).__name__}: {exc}"[:600]
+                if _is_typed_refusal(exc):
+                    record = {"id": case["id"], "ok": False, "refusal": msg}
+                else:
+                    record = {"id": case["id"], "ok": False, "error": msg, "refusal": msg}
             record["seconds"] = round(time.time() - t0, 3)
             if diag:
                 record["diag"] = [d0, os.path.getsize(diag) if os.path.exists(diag) else d0]
@@ -255,6 +276,42 @@ def run(ext, cases, out_dir, timeout):
     return {r["id"]: r for r in adv.read_jsonl(res_path) if "ok" in r}
 
 
+_HARNESS_ERROR_PREFIXES = (
+    "AttributeError:",
+    "TypeError:",
+    "NameError:",
+    "KeyError:",
+    "IndexError:",
+    "ValueError:",
+    "ImportError:",
+    "SyntaxError:",
+    "ZeroDivisionError:",
+    "NotImplementedError:",
+)
+
+
+def _is_harness_error(record):
+    if record.get("error"):
+        return True
+    refusal = record.get("refusal") or ""
+    return refusal.startswith(_HARNESS_ERROR_PREFIXES)
+
+
+def judge_features(cases, results):
+    """Judge feature results while never masking raw Python exceptions as passes."""
+    verdicts = adv.judge(cases, results, {})
+    for v in verdicts:
+        r = results.get(v["id"], {"ok": False, "error": "no result"})
+        if not r.get("ok") and _is_harness_error(r):
+            msg = (r.get("error") or r.get("refusal") or "unknown error")[:90]
+            v["error"] = msg
+            v["fails"] = [
+                (c, d) for c, d in v["fails"] if c not in ("refused", "refusal_not_invariant")
+            ]
+            v["fails"].append(("error", msg))
+    return verdicts
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "_worker":
         worker(sys.argv[2], sys.argv[3], sys.argv[4], set(sys.argv[5:]))
@@ -271,13 +328,18 @@ def main():
     cases = build_cases(args.recipes.split(","), [float(d) for d in args.deltas.split(",")])
     out = Path(args.out)
     results = run(os.path.abspath(args.ext), cases, out, args.timeout)
-    verdicts = adv.judge(cases, results, {})
+    verdicts = judge_features(cases, results)
     with open(out / "verdicts.jsonl", "w", encoding="utf-8") as f:
         for v in verdicts:
             f.write(json.dumps(v) + "\n")
     text = adv.summary(verdicts) + "\n" + adv.signature_summary(verdicts, adv.signatures(out, results))
+    error_count = sum(1 for v in verdicts if any(c == "error" for c, _ in v["fails"]))
+    if error_count:
+        text += f"\nERROR: {error_count} cases hit raw harness/recipe exceptions\n"
     (out / "summary.txt").write_text(text, encoding="utf-8")
     print(text)
+    if error_count:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ z-prisms), so union = VA + VB - overlap, subtract = VA - overlap.
 """
 import json
 import math
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,7 @@ from pathlib import Path
 S = Path(__file__).resolve().parent
 GRID = S / "grid"
 GRID.mkdir(exist_ok=True)
+VOLUME_FIELD = os.environ.get("KNOWN_VOLUME_FIELD", "exact_volume")
 
 
 def box(l, w, h, x, y, z, rz=0.0):
@@ -124,12 +126,22 @@ def main():
                 p = subprocess.run([sys.executable, str(S / "mem.py"), exe, str(path)],
                                    capture_output=True, text=True, timeout=600)
                 r = json.loads((S / "work" / f"{tag}.{Path(exe).stem}.json").read_text())
-                got = (r.get("result") or {}).get(__import__("os").environ.get("KNOWN_VOLUME_FIELD", "faceted_volume"))
+                res = r.get("result") or {}
+                got = res.get(VOLUME_FIELD)
+                faceted = res.get("faceted_volume")
                 refusal = str(r.get("refusal") or "")
                 stage = refusal[refusal.find("stage"):][:14] if refusal else ""
                 rel = abs(got - exp) / max(exp, 1e-12) if got is not None else None
-                rows.append((name, d, mode, r.get("outcome"), stage, exp, got, rel))
-                print(f"{name:13s} {d:+.0e} {mode:9s} {r.get('outcome'):11s} {stage:14s} exp={exp:.9g} got={got if got is None else f'{got:.9g}'} rel={rel if rel is None else f'{rel:.1e}'}", flush=True)
+                rows.append((name, d, mode, r.get("outcome"), stage, exp, got, rel, faceted))
+                outcome_s = str(r.get("outcome") or "unknown")
+                got_s = str(got) if got is None else f"{got:.9g}"
+                rel_s = str(rel) if rel is None else f"{rel:.1e}"
+                fac_s = str(faceted) if faceted is None else f"{faceted:.9g}"
+                print(
+                    f"{name:13s} {d:+.0e} {mode:9s} {outcome_s:11s} {stage:14s} "
+                    f"exp={exp:.9g} got={got_s} rel={rel_s} faceted={fac_s}",
+                    flush=True,
+                )
     if out:
         with open(out, "w") as f:
             for row in rows:

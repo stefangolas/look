@@ -834,15 +834,33 @@ fn sweep_one_row_inner() -> Result<(), String> {
                 Some(boundary) => measure(boundary)?,
                 None => json!({"assembled": false}),
             };
-            // LOOK_SURVEY=1 LOOK_SURFACE_VOLUME=1: the surface-aware volume
-            // (each face integrated on its source surface) and its evidence.
+            // Exact surface volume and area from the persistent ResultTable
+            // (no LOOK_SURVEY=1 needed). Keep faceted_volume separate and emit
+            // null when no ResultTable is present rather than substituting
+            // faceted mesh volume.
             if let [member] = set.members() {
+                if let Some(table) = member.realized().result_table() {
+                    let (exact_volume, exact_area) = table.exact_volume_and_area();
+                    record["result"]["exact_volume"] = json!(exact_volume);
+                    record["result"]["exact_area"] = json!(exact_area);
+                    record["result"]["exact_available"] = json!(true);
+                } else {
+                    record["result"]["exact_volume"] = Value::Null;
+                    record["result"]["exact_area"] = Value::Null;
+                    record["result"]["exact_available"] = json!(false);
+                }
+                // LOOK_SURVEY=1 LOOK_SURFACE_VOLUME=1: the surface-aware volume
+                // (each face integrated on its source surface) and its evidence.
                 if let Some(surface) = member.realized().survey().and_then(|s| s.surface) {
                     record["result"]["surface_volume"] = json!(surface.volume);
                     record["result"]["surface_unverified"] = json!(surface.unverified);
                     record["result"]["surface_unmapped"] = json!(surface.unmapped);
                     record["result"]["surface_open_edges"] = json!(surface.open_edges);
                 }
+            } else if set.is_empty() {
+                record["result"]["exact_volume"] = Value::Null;
+                record["result"]["exact_area"] = Value::Null;
+                record["result"]["exact_available"] = json!(false);
             }
             // A grouped row realizes as independent members: measure each, so
             // the row's total volume can be compared with a reference.
@@ -851,10 +869,24 @@ fn sweep_one_row_inner() -> Result<(), String> {
                 let (mut volume, mut faces, mut components, mut unmeasured) = (0.0, 0, 0, 0);
                 let (mut triangles, mut invalid_boundary_edges, mut tessellation_seconds) =
                     (0, 0, 0.0);
+                let (mut exact_volume_sum, mut exact_area_sum, mut all_exact) = (0.0, 0.0, true);
                 for member in set.members() {
+                    let exact = member
+                        .realized()
+                        .result_table()
+                        .map(|table| table.exact_volume_and_area());
+                    match exact {
+                        Some((ev, ea)) => {
+                            exact_volume_sum += ev;
+                            exact_area_sum += ea;
+                        }
+                        None => {
+                            all_exact = false;
+                        }
+                    }
                     match member.realized().assembled() {
                         Some(boundary) => {
-                            let measured = measure(boundary)?;
+                            let mut measured = measure(boundary)?;
                             volume += measured["faceted_volume"].as_f64().unwrap_or(0.0);
                             faces += measured["faces"].as_u64().unwrap_or(0);
                             components += measured["components"].as_u64().unwrap_or(0);
@@ -863,19 +895,46 @@ fn sweep_one_row_inner() -> Result<(), String> {
                                 measured["invalid_boundary_edges"].as_u64().unwrap_or(0);
                             tessellation_seconds +=
                                 measured["tessellation_seconds"].as_f64().unwrap_or(0.0);
+                            if let Some((ev, ea)) = exact {
+                                measured["exact_volume"] = json!(ev);
+                                measured["exact_area"] = json!(ea);
+                                measured["exact_available"] = json!(true);
+                            } else {
+                                measured["exact_volume"] = Value::Null;
+                                measured["exact_area"] = Value::Null;
+                                measured["exact_available"] = json!(false);
+                            }
                             members.push(measured);
                         }
                         None => {
                             unmeasured += 1;
-                            members.push(json!({"assembled": false}));
+                            let mut entry = json!({"assembled": false});
+                            if let Some((ev, ea)) = exact {
+                                entry["exact_volume"] = json!(ev);
+                                entry["exact_area"] = json!(ea);
+                                entry["exact_available"] = json!(true);
+                            } else {
+                                entry["exact_volume"] = Value::Null;
+                                entry["exact_area"] = Value::Null;
+                                entry["exact_available"] = json!(false);
+                            }
+                            members.push(entry);
                         }
                     }
                 }
+                let (exact_volume, exact_area) = if all_exact {
+                    (json!(exact_volume_sum), json!(exact_area_sum))
+                } else {
+                    (Value::Null, Value::Null)
+                };
                 record["result"] = json!({
                     "assembled": false,
                     "members": set.len(),
                     "members_unmeasured": unmeasured,
                     "faceted_volume": volume,
+                    "exact_volume": exact_volume,
+                    "exact_area": exact_area,
+                    "exact_available": all_exact,
                     "faces": faces,
                     "components": components,
                     "triangles": triangles,

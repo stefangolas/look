@@ -4,9 +4,10 @@ Reference volume: the same pair built far apart (V(A) + V(B)); for d = 0
 union must equal it and subtract must equal V(A).
 usage: python gridcurved.py EXE [OUT_TSV]
 """
-import copy, json, subprocess, sys
+import copy, json, os, subprocess, sys
 from pathlib import Path
 S = Path(__file__).resolve().parent
+VOLUME_FIELD = os.environ.get("KNOWN_VOLUME_FIELD", "exact_volume")
 tree = json.load(open(S / "memall_prb" / "power_unit__m002.tree.json"))
 def first(n):
     if isinstance(n, dict):
@@ -37,7 +38,8 @@ def run(exe, name, t):
     path = S / "grid" / f"{name}.tree.json"; path.write_text(json.dumps(t))
     subprocess.run([sys.executable, str(S / "mem.py"), exe, str(path)], capture_output=True, timeout=1200)
     r = json.loads((S / "work" / f"{name}.{Path(exe).stem}.json").read_text())
-    return r.get("outcome"), (r.get("result") or {}).get(__import__("os").environ.get("KNOWN_VOLUME_FIELD", "faceted_volume")), str(r.get("refusal") or "")[:0]
+    res = r.get("result") or {}
+    return r.get("outcome"), res.get(VOLUME_FIELD), res.get("faceted_volume")
 
 exe = sys.argv[1]
 rows = []
@@ -45,7 +47,8 @@ for bname, (scale, dy, dz) in [("same", (1.0, 0.0, 0.0)), ("shift", (0.8, 30.0, 
     ref = run(exe, f"cv_{bname}_ref", {"boolean": {"mode": "union", "a": loft(0, 10, 1.0, 0, 0), "b": loft(1000, 1010, scale, dy, dz)}})
     va = run(exe, f"cv_{bname}_A", {"boolean": {"mode": "subtract", "a": loft(0, 10, 1.0, 0, 0), "b": loft(1000, 1010, scale, dy, dz)}})
     for mode in ("union", "subtract"):
-        o, v, _ = run(exe, f"cv_{bname}_{mode}", {"boolean": {"mode": mode, "a": loft(0, 10, 1.0, 0, 0), "b": loft(10, 20, scale, dy, dz)}})
+        o, v, fac = run(exe, f"cv_{bname}_{mode}", {"boolean": {"mode": mode, "a": loft(0, 10, 1.0, 0, 0), "b": loft(10, 20, scale, dy, dz)}})
         exp = ref[1] if mode == "union" else va[1]
         rel = abs(v - exp) / exp if (v is not None and exp) else None
-        print(f"{bname:6s} {mode:9s} {o:11s} exp={exp} got={v} rel={rel}", flush=True)
+        outcome_s = str(o or "unknown")
+        print(f"{bname:6s} {mode:9s} {outcome_s:11s} exp={exp} got={v} rel={rel} faceted={fac}", flush=True)

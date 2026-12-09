@@ -6,12 +6,13 @@ Prism P(x0, x1, cy, cz, r, n, phase): regular n-gon of circumradius r in the
 plane x = const, centred (cy, cz), extruded x0..x1. Volumes: polygon area x
 length; the overlap is the clipped (convex) polygon area x the x-overlap.
 """
-import json, math, subprocess, sys
+import json, math, os, subprocess, sys
 from pathlib import Path
 from grid import clip, area
 
 S = Path(__file__).resolve().parent
 GRID = S / "grid"; GRID.mkdir(exist_ok=True)
+VOLUME_FIELD = os.environ.get("KNOWN_VOLUME_FIELD", "exact_volume")
 
 
 def poly(cy, cz, r, n, phase):
@@ -59,12 +60,19 @@ def main():
                 path.write_text(json.dumps({"boolean": {"mode": mode, "a": a, "b": b}}))
                 subprocess.run([sys.executable, str(S / "mem.py"), exe, str(path)], capture_output=True, timeout=900)
                 r_ = json.loads((S / "work" / f"{tag}.{Path(exe).stem}.json").read_text())
-                got = (r_.get("result") or {}).get(__import__("os").environ.get("KNOWN_VOLUME_FIELD", "faceted_volume"))
+                res = r_.get("result") or {}
+                got = res.get(VOLUME_FIELD)
+                faceted = res.get("faceted_volume")
                 ref = str(r_.get("refusal") or "")
                 stage = ref[ref.find("stage"):][:14] if ref else ""
                 rel = abs(got - exp) / exp if got is not None else None
-                rows.append((name, d, mode, r_.get("outcome"), stage, exp, got, rel))
-                print(f"{name:10s} {d:+.0e} {mode:9s} {r_.get('outcome'):11s} {stage:14s} exp={exp:.9g} got={got} rel={rel}", flush=True)
+                rows.append((name, d, mode, r_.get("outcome"), stage, exp, got, rel, faceted))
+                outcome_s = str(r_.get("outcome") or "unknown")
+                print(
+                    f"{name:10s} {d:+.0e} {mode:9s} {outcome_s:11s} {stage:14s} "
+                    f"exp={exp:.9g} got={got} rel={rel} faceted={faceted}",
+                    flush=True,
+                )
     if out:
         with open(out, "w") as f:
             for row in rows:

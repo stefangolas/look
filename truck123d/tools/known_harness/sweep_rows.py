@@ -67,7 +67,8 @@ def run_row(row: dict, exe: str, out_dir: Path, timeout: float) -> dict:
     spec.write_text(json.dumps(row), encoding="utf-8")
     env = dict(os.environ)
     env.update(
-        SWEEP_ROW_SPEC=str(spec), SWEEP_OUT=str(out), TEMP=str(private), TMP=str(private),
+        SWEEP_ROW_SPEC=str(spec), SWEEP_OUT=str(out),
+        TEMP=str(private), TMP=str(private), TMPDIR=str(private),
         RUST_BACKTRACE="0",
     )
     env.pop("LOOK_V6_CHECK", None)
@@ -129,6 +130,7 @@ def summarize(tag_dir: Path, machine_note: str) -> None:
         "machine_note": machine_note, "groups": dict(ordered),
     }
     (tag_dir / "summary.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+    volume_field = os.environ.get("KNOWN_VOLUME_FIELD", "exact_volume")
     lines = [
         f"# Sweep {tag_dir.name}", "",
         f"{constructed} of {len(records)} rows construct. Grade: FloatDecided at best. "
@@ -136,14 +138,15 @@ def summarize(tag_dir: Path, machine_note: str) -> None:
         f"Machine: {machine_note}", "", "| rows | result |", "|---|---|",
     ]
     lines += [f"| {len(rows)} | {key} |" for key, rows in ordered]
-    lines += ["", "| row | outcome | wall s | faces | pieces | volume |", "|---|---|---|---|---|---|"]
+    lines += ["", f"| row | outcome | wall s | faces | pieces | {volume_field} | faceted_volume |", "|---|---|---|---|---|---|---|"]
     for record in records:
         result = record.get("result") or {}
         wall = record.get("wall_seconds", record.get("process_wall_s"))
+        wall_s = f"{wall:.1f}" if wall is not None else ""
         lines.append(
-            f"| {record['row']} | {record['outcome']} | {wall:.1f} | "
+            f"| {record['row']} | {record['outcome']} | {wall_s} | "
             f"{result.get('faces', '')} | {result.get('components', '')} | "
-            f"{result.get('faceted_volume', '')} |"
+            f"{result.get(volume_field, '')} | {result.get('faceted_volume', '')} |"
         )
     # A result whose piece count differs from the expectation is flagged:
     # the R6 gate accepts several closed pieces, so an extra one (a stray
