@@ -29,7 +29,7 @@ authoritative = "look-prior-version"
 authority_judgement = "jdg_2d6f8b1a9e4c7305"
 
 [registry]
-registry_id = "5a196c2fcb07e183b7145fb06534c5f9a4eb9f434aa2e8814988a08406c59849"
+registry_id = "abf9308d88257301ffbf2f7b406b297bdf6b0b3c4c09e22ed6157b3465597b15"
 drift_status_max_age_days = 30
 
 [[use]]

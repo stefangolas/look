@@ -293,7 +293,11 @@ class _MockTruck123d:
 
 
 def test_manifests_validate_schema_1_0_0() -> None:
-    for fname in ("look_external_ref.parity.bth.toml", "look_metamorphic_opt.parity.bth.toml"):
+    for fname in (
+        "look_external_ref.parity.bth.toml",
+        "look_metamorphic_opt.parity.bth.toml",
+        "look_brepbench_ocp.parity.bth.toml",
+    ):
         path = PARITY_DIR / fname
         _raw, parsed = load_parsed_declaration(path)
         issues = validate_declaration(parsed)
@@ -313,17 +317,21 @@ def test_manifests_validate_schema_1_0_0() -> None:
 
 
 def test_discrepancy_register_separates_cleanly_from_waivers(tmp_path: Path) -> None:
-    dfile = PARITY_DIR / "look_external_ref.discrepancies.bth.toml"
-    parsed = parse_discrepancies_toml(dfile.read_text(encoding="utf-8"))
-    assert parsed["discrepancy"] == []
-    reg_res = register_discrepancies(
-        dfile,
-        record_id="look-external-ref-v1",
-        parity_store=tmp_path / "store",
-        decl_path=PARITY_DIR / "look_external_ref.parity.bth.toml",
-        write_toml=False,
-    )
-    assert reg_res.entries_registered == 0
+    for dfname, rec_id, decl_name in (
+        ("look_external_ref.discrepancies.bth.toml", "look-external-ref-v1", "look_external_ref.parity.bth.toml"),
+        ("look_brepbench_ocp.discrepancies.bth.toml", "look-brepbench-ocp-v1", "look_brepbench_ocp.parity.bth.toml"),
+    ):
+        dfile = PARITY_DIR / dfname
+        parsed = parse_discrepancies_toml(dfile.read_text(encoding="utf-8"))
+        assert parsed["discrepancy"] == []
+        reg_res = register_discrepancies(
+            dfile,
+            record_id=rec_id,
+            parity_store=tmp_path / "store" / rec_id,
+            decl_path=PARITY_DIR / decl_name,
+            write_toml=False,
+        )
+        assert reg_res.entries_registered == 0
 
 
 def test_exact_available_enforced_and_revision_excluded() -> None:
@@ -604,3 +612,352 @@ def test_negative_controls_mc1_to_mc4() -> None:
     mc3 = out["controls"]["MC-3"]
     assert "code_key_mismatch" in mc3["g06_flags"]
     assert any(f in mc3["g07_flags"] for f in ("runtime_not_unanimous", "static_env_not_unanimous"))
+
+
+def _write_unit_box_glb(path: Path) -> None:
+    """Write a minimal valid closed unit-cube GLB for offline runner STL tests."""
+    import struct
+
+    verts = [
+        (0.0, 0.0, 0.0),
+        (1.0, 0.0, 0.0),
+        (1.0, 1.0, 0.0),
+        (0.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0),
+        (1.0, 0.0, 1.0),
+        (1.0, 1.0, 1.0),
+        (0.0, 1.0, 1.0),
+    ]
+    tris = [
+        (0, 2, 1), (0, 3, 2),
+        (4, 5, 6), (4, 6, 7),
+        (0, 1, 5), (0, 5, 4),
+        (1, 2, 6), (1, 6, 5),
+        (2, 3, 7), (2, 7, 6),
+        (3, 0, 4), (3, 4, 7),
+    ]
+    pos_bytes = b"".join(struct.pack("<3f", *v) for v in verts)
+    idx_bytes = b"".join(struct.pack("<3I", *t) for t in tris)
+    bin_blob = pos_bytes + idx_bytes
+    while len(bin_blob) % 4 != 0:
+        bin_blob += b"\x00"
+    gltf = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "buffers": [{"byteLength": len(bin_blob)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_bytes), "target": 34962},
+            {"buffer": 0, "byteOffset": len(pos_bytes), "byteLength": len(idx_bytes), "target": 34963},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": len(verts), "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5125, "count": len(tris) * 3, "type": "SCALAR"},
+        ],
+    }
+    json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    while len(json_bytes) % 4 != 0:
+        json_bytes += b" "
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_blob)
+    glb = (
+        struct.pack("<III", 0x46546C67, 2, total_len)
+        + struct.pack("<II", len(json_bytes), 0x4E4F534A)
+        + json_bytes
+        + struct.pack("<II", len(bin_blob), 0x004E4942)
+        + bin_blob
+    )
+    path.write_bytes(glb)
+
+
+class _BRepBenchOfflineMock:
+    """Deterministic offline mock covering all BRepBench cases, GLB export, and typed refusals."""
+
+    class Refused(RuntimeError):
+        pass
+
+    class RefusalNotBuilt(Refused):
+        pass
+
+    class RefusalInconclusive(Refused):
+        pass
+
+    class RefusalDisproven(Refused):
+        pass
+
+    class RefusalUnsupported(Refused):
+        pass
+
+    class RefusalEmpty(Refused):
+        pass
+
+    class Unresolved(RuntimeError):
+        pass
+
+    def __init__(self, *, force_exact_available: bool = True) -> None:
+        self.force_exact_available = force_exact_available
+        self._rev = 0
+
+    def set_flux_arm_enabled(self, _flag: bool) -> None:
+        return None
+
+    def bd_realize(self, _tree_json: str) -> str:
+        return json.dumps({"ok": True, "witness": 1})
+
+    def bd_realize_edges(self, _tree_json: str) -> str:
+        return json.dumps({"ok": True, "revision": 1, "edges": []})
+
+    def bd_realize_faces(self, _tree_json: str) -> str:
+        return json.dumps({
+            "ok": True,
+            "revision": 1,
+            "faces": [
+                {
+                    "member": 0,
+                    "id": 1,
+                    "geom_type": "PLANE",
+                    "center": [10.0, 8.0, 0.0],
+                    "normal": [0.0, 0.0, -1.0],
+                    "area": 320.0,
+                    "edge_ids": [1, 2, 3, 4],
+                },
+                {
+                    "member": 0,
+                    "id": 2,
+                    "geom_type": "PLANE",
+                    "center": [10.0, 8.0, 10.0],
+                    "normal": [0.0, 0.0, 1.0],
+                    "area": 320.0,
+                    "edge_ids": [5, 6, 7, 8],
+                },
+            ],
+        })
+
+    def bd_realize_glb(self, _tree_json: str, path: str, **_kwargs: Any) -> str:
+        _write_unit_box_glb(Path(path))
+        return json.dumps({"ok": True, "parts": 1, "triangles": 12, "accuracy": {}})
+
+    def bd_realize_facts(self, tree_json: str) -> str:
+        node = json.loads(tree_json)
+        self._rev += 1
+        if "fillet" in node and float(node["fillet"].get("radius", 0.0)) >= 8.0:
+            raise self.RefusalNotBuilt("R6-assemble: fillet consumes face")
+        if "shell_rewrite" in node and float(node["shell_rewrite"].get("thickness", 0.0)) <= -8.0:
+            raise self.RefusalNotBuilt("R6-assemble: shell thickness empties solid")
+        if "boolean" in node and node["boolean"]["mode"] == "subtract":
+            b = node["boolean"]
+            if b["a"] == b["b"]:
+                raise self.RefusalEmpty("R6-assemble: empty set")
+        try:
+            res = _eval_offline_analytic_tree(node)
+        except AssertionError:
+            h = int(hashlib.sha256(tree_json.encode("utf-8")).hexdigest()[:8], 16)
+            vol = 100.0 + float(h % 500)
+            area = 120.0 + float(h % 300)
+            res = {
+                "ok": True,
+                "exact_available": self.force_exact_available,
+                "volume": vol,
+                "area": area,
+                "bbox": [[-5.0, -5.0, -5.0], [5.0, 5.0, 5.0]],
+                "valid": True,
+                "faces": 6,
+                "logical_faces": 6,
+                "edges": 12,
+                "shells": 1,
+                "components": 1,
+                "euler_characteristic": 2,
+                "normalized_euler_characteristic": 2,
+                "open_edges": 0,
+                "nonmanifold_edges": 0,
+                "pinch_vertices": 0,
+                "irregular_vertex_links": 0,
+                "revision": self._rev,
+                "member_count": 1,
+            }
+        res["exact_available"] = self.force_exact_available
+        res["revision"] = self._rev
+        return json.dumps(res)
+
+
+def test_brepbench_capability_partitioned_grading_and_waivers(tmp_path: Path) -> None:
+    from bathos.parity.npy_stdlib import RawArray
+    from bathos.parity.sealed_dump_writer import sealed_dump_arm, write_sealed_dump
+    from parity.look_bathos_adapter import (
+        BREPBENCH_IMPLEMENTED_STRATA,
+        BREPBENCH_POLYHEDRAL_STRATA,
+        UNIMPLEMENTED_WAIVED_STRATA,
+        _brepbench_case_ids_for_stratum,
+        evaluate_brepbench_stratum,
+    )
+
+    mock = _BRepBenchOfflineMock()
+    dump_cases: dict[str, dict[str, Any]] = {}
+    for stratum in BREPBENCH_IMPLEMENTED_STRATA:
+        cids = _brepbench_case_ids_for_stratum(stratum)
+        out = evaluate_brepbench_stratum(
+            json.dumps({"stratum": stratum, "case_ids": cids, "use_id": "use-facts-continuous"}),
+            module=mock,
+        )
+        dump_cases[stratum] = {"facts_continuous": RawArray.from_sequence(out["continuous"], dtype="<f8")}
+    for stratum in BREPBENCH_POLYHEDRAL_STRATA:
+        cids = _brepbench_case_ids_for_stratum(stratum)
+        out = evaluate_brepbench_stratum(
+            json.dumps({"stratum": stratum, "case_ids": cids, "use_id": "use-facts-topology"}),
+            module=mock,
+        )
+        dump_cases[stratum] = {"facts_topology": RawArray.from_sequence(out["topology"], dtype="<i8")}
+
+    dump_dir = tmp_path / "brepbench_ocp_v1"
+    tmp_dump_store = ParityStore(tmp_path / "dump_store")
+    with sealed_dump_arm("reference", frameworks=("other",)) as arm:
+        pass
+    sd_res = write_sealed_dump(
+        store=tmp_dump_store,
+        upstream_repo="https://github.com/bmander/brep-bench",
+        upstream_commit="session3-ocp-0.1.9",
+        producer_script=PARITY_DIR / "look_bathos_adapter.py",
+        cases=dump_cases,
+        producer_run_id="look-sealed-brepbench-ocp-v1",
+        frameworks=("other",),
+        arm_runtimes={"reference": arm},
+        out_dir=dump_dir,
+    )
+
+    import subprocess
+
+    orig_toml = (PARITY_DIR / "look_brepbench_ocp.parity.bth.toml").read_text(encoding="utf-8")
+    orig_sha = tomllib.loads(orig_toml)["reference"][0]["identity"]["dump_sha256"]
+    decl_repo = tmp_path / "decl_repo"
+    decl_repo.mkdir(parents=True, exist_ok=True)
+    decl_copy = decl_repo / "look_brepbench_ocp.parity.bth.toml"
+    decl_copy.write_text(orig_toml.replace(orig_sha, sd_res.dump_sha256), encoding="utf-8")
+    (decl_repo / ".bth.toml").write_text((PARITY_DIR / ".bth.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    subprocess.run(["git", "init"], cwd=decl_repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=decl_repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=decl_repo, check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=decl_repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "commit", "-m", "test"],
+        cwd=decl_repo,
+        check=True,
+        capture_output=True,
+    )
+
+    res = run_manifest_grading(
+        decl_copy,
+        parity_dir=PARITY_DIR,
+        parity_store=tmp_path / "parity_store",
+        catalog_dir=tmp_path / "catalog",
+        module=mock,
+        build_profile="release",
+        brepbench_dump_dir=dump_dir,
+    )
+    assert res["overall"] == "pass", f"BRepBench clauses={res['clauses']}"
+    assert res["report_verified"] is True
+    assert res["clauses"][0]["passing"] == 7
+    assert res["clauses"][0]["required"] == 7
+    assert res["clauses"][0]["waived"] == len(UNIMPLEMENTED_WAIVED_STRATA)
+
+    result_obj = json.loads(Path(res["result_path"]).read_text(encoding="utf-8"))
+    verdicts = {c["axis_value"]["stratum"]: c["verdict"] for c in result_obj["cells"]}
+    for s in (*BREPBENCH_IMPLEMENTED_STRATA, *BREPBENCH_POLYHEDRAL_STRATA):
+        assert verdicts[s] == "pass"
+    for s in UNIMPLEMENTED_WAIVED_STRATA:
+        assert verdicts[s] == "waived"
+
+
+def test_brepbench_parameterized_probes_and_runner(tmp_path: Path) -> None:
+    import sys
+    from tools.brepbench.cases import BREPBENCH_CASES, CASES_BY_ID, resolve_params
+    from tools.brepbench.run import run_case
+
+    # Arbitrary BREP_BENCH_PARAMS and BREP_BENCH_SEED must drive parameterized cases dynamically.
+    p_grown_a = resolve_params(
+        CASES_BY_ID["offset/blind-bored-block-grown"],
+        env={"BREP_BENCH_PARAMS": json.dumps({"length": 44.0, "offset_amount": 2.75})},
+    )
+    assert p_grown_a["length"] == 44.0
+    assert p_grown_a["offset_amount"] == 2.75
+
+    p_grown_b = resolve_params(
+        CASES_BY_ID["offset/blind-bored-block-grown"],
+        env={"BREP_BENCH_PARAMS": json.dumps({"offset/blind-bored-block-grown": {"offset_amount": 3.25}})},
+    )
+    assert p_grown_b["offset_amount"] == 3.25
+
+    p_seed_1 = resolve_params(CASES_BY_ID["chamfer/sector-rim-distance-angle"], env={"BREP_BENCH_SEED": "seed-alpha"})
+    p_seed_2 = resolve_params(CASES_BY_ID["chamfer/sector-rim-distance-angle"], env={"BREP_BENCH_SEED": "seed-beta"})
+    assert p_seed_1 != p_seed_2
+
+    mock = _BRepBenchOfflineMock()
+    saved_t123d = sys.modules.get("truck123d")
+    saved_bd = sys.modules.get("build123d")
+    sys.modules["truck123d"] = mock  # type: ignore[assignment]
+    try:
+        import door  # type: ignore[import-not-found]
+
+        door.ENGINE = "truck"
+        bd = door.install_truck_alias()
+        sys.modules["build123d"] = bd
+        ctx = (mock, door, bd)
+
+        stl_ok = tmp_path / "box.stl"
+        r_ok = run_case("primitives/box-centered", stl_ok, door_ctx=ctx)
+        assert r_ok["status"] == "ok"
+        assert r_ok["exact_available"] is True
+        assert r_ok["mesh_closed"] is True
+        assert r_ok["mesh_triangles"] == 12
+        assert stl_ok.is_file()
+
+        # STEP request refuses cleanly rather than inventing unsupported output.
+        r_step = run_case("primitives/box-centered", stl_ok, out_step=tmp_path / "box.step", door_ctx=ctx)
+        assert r_step["status"] == "refused"
+
+        # Unimplemented NotBuilt cases refuse typed rather than silently emitting wrong geometry.
+        for cid in (
+            "edit/face-delete-boss",
+            "offset/blind-bored-block-grown",
+            "chamfer/sector-rim-distance-angle",
+            "chamfer/box-two-distance",
+            "draft/taper-past-closure",
+            "offset/thicken-curved-face",
+        ):
+            r_ref = run_case(cid, tmp_path / "ref.stl", door_ctx=ctx)
+            assert r_ref["status"] == "refused", f"{cid} should refuse: {r_ref}"
+
+        # R6 degenerate refusal cases emit typed refusals, never untyped errors.
+        for cid in (
+            "degenerate/fillet-consume-face-r6",
+            "degenerate/shell-zero-wall-r6",
+            "degenerate/empty-self-cut-r6",
+        ):
+            r_r6 = run_case(cid, tmp_path / "r6.stl", door_ctx=ctx)
+            assert r_r6["status"] == "refused", f"{cid} expected typed R6 refusal, got {r_r6}"
+
+        # Anti-F2: exact_available=False must refuse with RefusalFacetedFallback.
+        bad_mock = _BRepBenchOfflineMock(force_exact_available=False)
+        r_fac = run_case("primitives/box-centered", tmp_path / "fac.stl", door_ctx=(bad_mock, door, bd))
+        assert r_fac["status"] == "refused"
+        assert r_fac["refusal_class"] == "RefusalFacetedFallback"
+    finally:
+        if saved_t123d is not None:
+            sys.modules["truck123d"] = saved_t123d
+        else:
+            sys.modules.pop("truck123d", None)
+        if saved_bd is not None:
+            sys.modules["build123d"] = saved_bd
+        else:
+            sys.modules.pop("build123d", None)
+
+    # Verify committed BRepBench fixtures manifest & JSON files exist and are valid JSON.
+    fix_dir = PARITY_DIR.parent / "truck123d" / "tests" / "fixtures"
+    fix_man = json.loads((fix_dir / "brepbench_cases.manifest.json").read_text(encoding="utf-8"))
+    assert fix_man["schema_version"] == "brepbench_fixtures.v1"
+    assert len(fix_man["fixtures"]) >= 8
+    for row in fix_man["fixtures"]:
+        assert row["case_id"] in CASES_BY_ID
+        assert (fix_dir / row["file"]).is_file()
+        assert isinstance(json.loads((fix_dir / row["file"]).read_text(encoding="utf-8")), dict)
+    assert len(BREPBENCH_CASES) >= 35

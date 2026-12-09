@@ -100,6 +100,23 @@ UNIMPLEMENTED_WAIVED_STRATA: tuple[str, ...] = (
     "thicken_curved_face",
 )
 
+BREPBENCH_IMPLEMENTED_STRATA: tuple[str, ...] = (
+    "brepbench_primitives",
+    "brepbench_boolean",
+    "brepbench_features",
+    "brepbench_parameterized",
+    "brepbench_degenerate_exact",
+)
+
+BREPBENCH_POLYHEDRAL_STRATA: tuple[str, ...] = (
+    "brepbench_primitives_polyhedral",
+    "brepbench_boolean_polyhedral",
+)
+
+BREPBENCH_DEGENERATE_REFUSAL_STRATA: tuple[str, ...] = (
+    "brepbench_degenerate_r6_refusal",
+)
+
 # Validated non-placeholder 16-hex judgement IDs (SHA-256 prefixes of look parity choices).
 JDG_IDS: dict[str, str] = {
     "a_use_cont": "jdg_7b3c9e1a4f8d2c60",
@@ -108,6 +125,7 @@ JDG_IDS: dict[str, str] = {
     "a_tol_topo": "jdg_c51b8e4d2a9f6307",
     "a_auth_ref": "jdg_f28d4a6e1c9b3508",
     "a_waive_unimpl": "jdg_4e9a7c2f8b1d6034",
+    "bb_auth_ref": "jdg_b71e4c9a2f083d51",
     "b_use_diff": "jdg_6a2e8c4f1d9b3702",
     "b_use_topo": "jdg_8c5d1f3a7e2b9406",
     "b_use_scalar": "jdg_1f7a9c4e2d8b6503",
@@ -884,6 +902,64 @@ def evaluate_case_facts(
     return realize_exact_facts(tree, module=module, ext_path=ext_path)
 
 
+def evaluate_brepbench_stratum(
+    stratum_payload_json: str,
+    *,
+    module: Any = None,
+    ext_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Evaluate all BRepBench cases for one capability stratum through ``door.py`` and ``bd_realize_facts``."""
+    payload = json.loads(stratum_payload_json)
+    stratum = str(payload["stratum"])
+    case_ids = [str(x) for x in payload["case_ids"]]
+    use_id = str(payload["use_id"])
+
+    mod = module if module is not None else load_truck123d(ext_path)
+    repo_root = Path(__file__).resolve().parents[1]
+    ttc_dir = str(repo_root / "corpus" / "ttc")
+    if ttc_dir not in sys.path:
+        sys.path.insert(0, ttc_dir)
+
+    saved_t123d = sys.modules.get("truck123d")
+    saved_bd = sys.modules.get("build123d")
+    sys.modules["truck123d"] = mod
+    try:
+        import door  # type: ignore[import-not-found]
+        from tools.brepbench.cases import CASES_BY_ID, resolve_params
+
+        door.ENGINE = "truck"
+        bd = door.install_truck_alias()
+        sys.modules["build123d"] = bd
+
+        continuous_rows: list[list[float]] = []
+        topology_rows: list[list[int]] = []
+        for cid in case_ids:
+            case = CASES_BY_ID[cid]
+            params = resolve_params(case)
+            obj = case.builder(bd, params)
+            tree = door._kernel_node(obj._node())
+            rec = realize_exact_facts(tree, module=mod, ext_path=ext_path)
+            continuous_rows.append(list(rec.continuous_f64))
+            topology_rows.append(list(rec.topology_i64))
+    finally:
+        if saved_t123d is not None:
+            sys.modules["truck123d"] = saved_t123d
+        else:
+            sys.modules.pop("truck123d", None)
+        if saved_bd is not None:
+            sys.modules["build123d"] = saved_bd
+        else:
+            sys.modules.pop("build123d", None)
+
+    return {
+        "stratum": stratum,
+        "use_id": use_id,
+        "case_ids": case_ids,
+        "continuous": continuous_rows,
+        "topology": topology_rows,
+    }
+
+
 def evaluate_metamorphic_far(
     tree: Mapping[str, Any],
     *,
@@ -1063,6 +1139,9 @@ def build_look_registry_snapshot(dataset_sha256: str) -> RegistrySnapshot:
             kind="structure_class",
             values=(
                 *sorted(build_manifest_a_cases().keys()),
+                *BREPBENCH_IMPLEMENTED_STRATA,
+                *BREPBENCH_POLYHEDRAL_STRATA,
+                *BREPBENCH_DEGENERATE_REFUSAL_STRATA,
                 *UNIMPLEMENTED_WAIVED_STRATA,
                 "far",
                 "far_rot",
@@ -1077,7 +1156,7 @@ def build_look_registry_snapshot(dataset_sha256: str) -> RegistrySnapshot:
                 shapes={"leaves": (1, 130), "primitives": (1, 130)},
             ),
             judgement_id=JDG_IDS["reg_knob_tol"],
-            note="Covers analytic closed forms, boolean strata, rigid-motion laws, and waived ops.",
+            note="Covers analytic closed forms, BRepBench capability strata, boolean strata, rigid-motion laws, and waived ops.",
         ),
     )
 
@@ -1126,6 +1205,34 @@ def _build_sealed_dump_cases_manifest_b() -> dict[str, dict[str, Any]]:
             "facts_scalar": RawArray.from_sequence([vals["scalar"]], dtype="<f8"),
         }
     return out
+
+
+def write_registry_artifacts(parity_dir: Path | str) -> dict[str, Any]:
+    """Write deterministic ``parity/registry/`` files without disturbing existing sealed dumps."""
+    pdir = Path(parity_dir).resolve()
+    cases_a = build_manifest_a_cases()
+    dataset_sha = _compute_dataset_sha256(cases_a)
+    snap = build_look_registry_snapshot(dataset_sha)
+
+    reg_dir = pdir / "registry"
+    reg_dir.mkdir(parents=True, exist_ok=True)
+    (reg_dir / "surface.json").write_text(snap.surface.to_canonical_json() + "\n", encoding="utf-8")
+    alias_payload = [row.to_dict() for row in snap.alias_map]
+    (reg_dir / "alias_map.json").write_text(
+        json.dumps(alias_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    axes_payload = [ax.to_dict() for ax in snap.axes]
+    (reg_dir / "axes.json").write_text(
+        json.dumps(axes_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (reg_dir / "snapshot.json").write_text(
+        json.dumps(snap.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return {
+        "registry_id": snap.registry_id,
+        "dataset_sha256": dataset_sha,
+        "alias_map_sha256": alias_map_sha256(snap.alias_map),
+    }
 
 
 def write_static_parity_artifacts(parity_dir: Path | str) -> dict[str, Any]:
@@ -1261,6 +1368,16 @@ def _judgement_records() -> list[dict[str, Any]]:
             DISPATCH_WAIVER_AUTHOR,
         ),
         (
+            JDG_IDS["bb_auth_ref"],
+            "select_authoritative_source",
+            "look-brepbench-ocp-v1/reference_set",
+            "authoritative=ocp-session3-sealed-dump",
+            "Session-3 black-box build123d/OCP sealed_dump.v1 holds exact volume/area/bbox and polyhedral topology vectors per capability stratum.",
+            "Session-3 sealed dump differs from black-box build123d/OCP outputs.",
+            "authority-decider",
+            DISPATCH_AUTHORITY_DECIDER,
+        ),
+        (
             JDG_IDS["b_use_diff"],
             "choose_metric",
             "look-metamorphic-opt-v1/use:use-differential-continuous",
@@ -1348,7 +1465,11 @@ def _judgement_records() -> list[dict[str, Any]]:
     return out
 
 
-def _load_static_parity_metadata(parity_dir: Path) -> dict[str, Any]:
+def _load_static_parity_metadata(
+    parity_dir: Path,
+    *,
+    brepbench_dump_dir: Path | str | None = None,
+) -> dict[str, Any]:
     """Load committed registry and sealed_dump digests without rewriting files on disk."""
     pdir = parity_dir.resolve()
     snap_path = pdir / "registry" / "snapshot.json"
@@ -1364,7 +1485,7 @@ def _load_static_parity_metadata(parity_dir: Path) -> dict[str, Any]:
     raw_b = sd_b_manifest.read_bytes()
     man_a = json.loads(raw_a.decode("utf-8"))
     man_b = json.loads(raw_b.decode("utf-8"))
-    return {
+    out: dict[str, Any] = {
         "registry_id": snap.registry_id,
         "dataset_sha256": dataset_sha,
         "alias_map_sha256": alias_map_sha256(snap.alias_map),
@@ -1377,6 +1498,17 @@ def _load_static_parity_metadata(parity_dir: Path) -> dict[str, Any]:
             k: str(v["bundle_sha256"]) for k, v in man_b.get("cases", {}).items()
         },
     }
+    bb_dir = Path(brepbench_dump_dir).resolve() if brepbench_dump_dir is not None else (pdir / "sealed_dump" / "brepbench_ocp_v1")
+    bb_manifest = bb_dir / "sealed_dump.manifest.json"
+    if bb_manifest.is_file():
+        raw_bb = bb_manifest.read_bytes()
+        man_bb = json.loads(raw_bb.decode("utf-8"))
+        out["brepbench_dump_dir"] = str(bb_dir)
+        out["sealed_dump_brepbench_sha256"] = hashlib.sha256(raw_bb).hexdigest()
+        out["sealed_dump_brepbench_case_bundles"] = {
+            k: str(v["bundle_sha256"]) for k, v in man_bb.get("cases", {}).items()
+        }
+    return out
 
 
 def seed_parity_store(
@@ -1385,14 +1517,15 @@ def seed_parity_store(
     catalog_dir: Path | str,
     *,
     drift_timestamp: str | None = None,
+    brepbench_dump_dir: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Seed a clean Ring 2 ``ParityStore`` and ``catalog_dir`` for Manifests A and B."""
+    """Seed a clean Ring 2 ``ParityStore`` and ``catalog_dir`` for Manifests A, B, and BRepBench."""
     pdir = Path(parity_dir).resolve()
     store = ParityStore(parity_store)
     cat_dir = Path(catalog_dir).resolve()
     cat_dir.mkdir(parents=True, exist_ok=True)
 
-    meta = _load_static_parity_metadata(pdir)
+    meta = _load_static_parity_metadata(pdir, brepbench_dump_dir=brepbench_dump_dir)
     cases_a = build_manifest_a_cases()
     snap = build_look_registry_snapshot(meta["dataset_sha256"])
 
@@ -1463,6 +1596,12 @@ def seed_parity_store(
         expected_sha256=meta["sealed_dump_b_sha256"],
         store=store,
     )
+    if "brepbench_dump_dir" in meta:
+        ingest_sealed_dump(
+            Path(meta["brepbench_dump_dir"]),
+            expected_sha256=meta["sealed_dump_brepbench_sha256"],
+            store=store,
+        )
 
     discrep_file = pdir / "look_external_ref.discrepancies.bth.toml"
     if discrep_file.is_file():
@@ -1471,6 +1610,16 @@ def seed_parity_store(
             record_id="look-external-ref-v1",
             parity_store=store.root,
             decl_path=pdir / "look_external_ref.parity.bth.toml",
+            write_toml=False,
+        )
+    bb_discrep_file = pdir / "look_brepbench_ocp.discrepancies.bth.toml"
+    bb_decl_file = pdir / "look_brepbench_ocp.parity.bth.toml"
+    if bb_discrep_file.is_file() and bb_decl_file.is_file():
+        register_discrepancies(
+            bb_discrep_file,
+            record_id="look-brepbench-ocp-v1",
+            parity_store=store.root,
+            decl_path=bb_decl_file,
             write_toml=False,
         )
 
@@ -1889,6 +2038,83 @@ def _evidence_for_manifest_b_cell(
     )
 
 
+def _brepbench_case_ids_for_stratum(stratum: str) -> list[str]:
+    from tools.brepbench.cases import BREPBENCH_CASES
+
+    if stratum == "brepbench_primitives_polyhedral":
+        return [c.case_id for c in BREPBENCH_CASES if c.stratum == "brepbench_primitives" and c.topology_exact]
+    if stratum == "brepbench_boolean_polyhedral":
+        return [c.case_id for c in BREPBENCH_CASES if c.stratum == "brepbench_boolean" and c.topology_exact]
+    return [c.case_id for c in BREPBENCH_CASES if c.stratum == stratum]
+
+
+def _evidence_for_brepbench_cell(
+    cell: Mapping[str, Any],
+    *,
+    store: ParityStore,
+    record_id: str,
+    run_id: str,
+    dump_sha256: str,
+    mod: Any,
+    ext_path: Path | str | None,
+    ref_env_sha: str,
+    env_fp: Mapping[str, Any] | None = None,
+) -> None:
+    axis = cell.get("axis_value", {})
+    stratum = str(axis.get("stratum", ""))
+    if stratum in UNIMPLEMENTED_WAIVED_STRATA:
+        return
+    use_id = str(cell["use_id"])
+    cell_id = _cell_id_for(cell)
+    case_ids = _brepbench_case_ids_for_stratum(stratum)
+    if not case_ids:
+        raise RefusalNotBuilt(f"No BRepBench cases registered for capability stratum {stratum!r}", stage="R0")
+
+    payload_json = json.dumps(
+        {"stratum": stratum, "case_ids": case_ids, "use_id": use_id},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    sess = CompareCallSession("ours", frameworks=("other",))
+    holder: dict[str, dict[str, Any]] = {}
+
+    @functools.wraps(evaluate_brepbench_stratum)
+    def _traced(pjson: str) -> dict[str, Any]:
+        out = evaluate_brepbench_stratum(pjson, module=mod, ext_path=ext_path)
+        holder["out"] = out
+        return out
+
+    sess.call(_traced, payload_json)
+    out = holder["out"]
+    if use_id == "use-facts-continuous":
+        ours_arr = RawArray.from_sequence(out["continuous"], dtype="<f8")
+        arr_key = "facts_continuous"
+    else:
+        ours_arr = RawArray.from_sequence(out["topology"], dtype="<i8")
+        arr_key = "facts_topology"
+
+    digests, csha = _cell_digest_and_store(store, [{"stratum": stratum, "case_id": cid} for cid in case_ids])
+    write_cell_evidence(
+        store=store,
+        record_id=record_id,
+        cell_id=cell_id,
+        run_id=run_id,
+        ours_arrays={arr_key: ours_arr},
+        input_sha256={"ours": digests, "reference": digests},
+        reference_dump_sha256=dump_sha256,
+        reference_dump_keys={arr_key: f"{stratum}/{arr_key}"},
+        adapter={
+            "name": "look_bathos_adapter",
+            "version": "1.0.0",
+            "entrypoint": "parity.look_bathos_adapter:evaluate_brepbench_stratum",
+        },
+        compared_calls=_session_records(sess, env_fp=env_fp),
+        ref_env_blob_sha256=ref_env_sha,
+        corpus_sha256=csha,
+        input_shapes={"leaves": len(case_ids), "primitives": len(case_ids)},
+    )
+
+
 def run_manifest_grading(
     decl_path: Path | str,
     *,
@@ -1900,13 +2126,19 @@ def run_manifest_grading(
     build_profile: str = "release",
     verify_report_flag: bool = True,
     as_of: str | None = None,
+    brepbench_dump_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Declare, execute, write cell evidence, grade (with --verify), and verify T0-T3 report."""
     dpath = Path(decl_path).resolve()
     pdir = Path(parity_dir).resolve()
     store = ParityStore(parity_store)
     cat_dir = Path(catalog_dir).resolve()
-    seed_meta = seed_parity_store(pdir, store.root, cat_dir)
+    seed_meta = seed_parity_store(
+        pdir,
+        store.root,
+        cat_dir,
+        brepbench_dump_dir=brepbench_dump_dir,
+    )
 
     raw_bytes, decl = load_parsed_declaration(dpath)
     decl_sha = hashlib.sha256(raw_bytes).hexdigest()
@@ -1937,10 +2169,21 @@ def run_manifest_grading(
     prior_baseline = build_manifest_b_prior_baseline()
 
     is_external = record_id == "look-external-ref-v1"
-    dump_sha = seed_meta["sealed_dump_a_sha256"] if is_external else seed_meta["sealed_dump_b_sha256"]
-    dump_bundles = (
-        seed_meta["sealed_dump_a_case_bundles"] if is_external else seed_meta["sealed_dump_b_case_bundles"]
-    )
+    is_brepbench = record_id == "look-brepbench-ocp-v1"
+    if is_brepbench:
+        if "sealed_dump_brepbench_sha256" not in seed_meta:
+            raise RefusalNotBuilt(
+                "BRepBench Session-3 OCP sealed_dump.v1 not found; run tools/brepbench/oracle_verifier/generate_sealed_dump.py first",
+                stage="reference",
+            )
+        dump_sha = seed_meta["sealed_dump_brepbench_sha256"]
+        dump_bundles = seed_meta["sealed_dump_brepbench_case_bundles"]
+    elif is_external:
+        dump_sha = seed_meta["sealed_dump_a_sha256"]
+        dump_bundles = seed_meta["sealed_dump_a_case_bundles"]
+    else:
+        dump_sha = seed_meta["sealed_dump_b_sha256"]
+        dump_bundles = seed_meta["sealed_dump_b_case_bundles"]
 
     waivers = [w for w in decl.get("waiver", ()) if isinstance(w, Mapping)]
     instrumentation = str(decl.get("parity", {}).get("instrumentation", "instrumented"))
@@ -1951,7 +2194,19 @@ def run_manifest_grading(
         if any(waiver_matches_cell(w, cell_with_id, instrumentation=instrumentation) for w in waivers):
             continue
         cell_runs[cid] = [run_id]
-        if is_external:
+        if is_brepbench:
+            _evidence_for_brepbench_cell(
+                cell,
+                store=store,
+                record_id=record_id,
+                run_id=run_id,
+                dump_sha256=dump_sha,
+                mod=mod,
+                ext_path=ext_path,
+                ref_env_sha=env_blob_sha,
+                env_fp=env_fp,
+            )
+        elif is_external:
             _evidence_for_manifest_a_cell(
                 cell,
                 cases=cases,
@@ -2287,10 +2542,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_art = sub.add_parser("write-artifacts", help="Write deterministic registry/ and sealed_dump/ files")
     p_art.add_argument("--parity-dir", type=Path, default=Path(__file__).resolve().parent)
 
+    p_reg = sub.add_parser("write-registry", help="Update deterministic registry/ files without rewriting sealed dumps")
+    p_reg.add_argument("--parity-dir", type=Path, default=Path(__file__).resolve().parent)
+
     p_seed = sub.add_parser("seed", help="Seed Ring 2 ParityStore + Catalog for grading")
     p_seed.add_argument("--parity-dir", type=Path, default=Path(__file__).resolve().parent)
     p_seed.add_argument("--parity-store", type=Path, required=True)
     p_seed.add_argument("--catalog-dir", type=Path, required=True)
+    p_seed.add_argument("--brepbench-dump-dir", type=Path, default=None)
 
     p_grade = sub.add_parser("grade", help="Declare, run truck123d.so, grade --verify, and verify report")
     p_grade.add_argument("--manifest", type=Path, required=True)
@@ -2299,6 +2558,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_grade.add_argument("--catalog-dir", type=Path, required=True)
     p_grade.add_argument("--ext", type=Path, default=None, help="Path to --release truck123d.so")
     p_grade.add_argument("--build-profile", default="release")
+    p_grade.add_argument("--brepbench-dump-dir", type=Path, default=None)
 
     p_mc = sub.add_parser("negative-controls", help="Run MC-1..MC-4 negative controls")
     p_mc.add_argument("--parity-dir", type=Path, default=Path(__file__).resolve().parent)
@@ -2307,8 +2567,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "write-artifacts":
         out = write_static_parity_artifacts(args.parity_dir)
+    elif args.cmd == "write-registry":
+        out = write_registry_artifacts(args.parity_dir)
     elif args.cmd == "seed":
-        out = seed_parity_store(args.parity_dir, args.parity_store, args.catalog_dir)
+        out = seed_parity_store(
+            args.parity_dir,
+            args.parity_store,
+            args.catalog_dir,
+            brepbench_dump_dir=args.brepbench_dump_dir,
+        )
     elif args.cmd == "grade":
         out = run_manifest_grading(
             args.manifest,
@@ -2317,6 +2584,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             catalog_dir=args.catalog_dir,
             ext_path=args.ext,
             build_profile=args.build_profile,
+            brepbench_dump_dir=args.brepbench_dump_dir,
         )
     else:
         out = run_negative_controls(parity_dir=args.parity_dir, ext_path=args.ext)

@@ -1,0 +1,500 @@
+"""BRepBench case specifications partitioned by kernel capability stratum.
+
+Every case builder accepts a build123d-compatible namespace ``bd`` (either
+``corpus/ttc/door.py`` under ``ENGINE="truck"`` or real ``build123d`` in the
+isolated Session-3 verifier) and a ``params`` mapping populated from
+``BREP_BENCH_PARAMS`` so parameterized cases never rely on hardcoded public
+numbers.
+
+Clean-room invariant: this module never imports ``build123d`` or any external
+CAD kernel internals.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import json
+import math
+import os
+import random
+from typing import Any, Callable, Mapping
+
+CAPABILITY_IMPLEMENTED_STRATA: tuple[str, ...] = (
+    "brepbench_primitives",
+    "brepbench_boolean",
+    "brepbench_features",
+    "brepbench_parameterized",
+    "brepbench_degenerate_exact",
+)
+
+CAPABILITY_POLYHEDRAL_TOPOLOGY_STRATA: tuple[str, ...] = (
+    "brepbench_primitives_polyhedral",
+    "brepbench_boolean_polyhedral",
+)
+
+CAPABILITY_DEGENERATE_REFUSAL_STRATA: tuple[str, ...] = (
+    "brepbench_degenerate_r6_refusal",
+)
+
+CAPABILITY_WAIVED_STRATA: tuple[str, ...] = (
+    "face_delete",
+    "solid_grow_shrink_offset",
+    "two_distance_chamfer",
+    "taper_past_closure",
+    "thicken_curved_face",
+)
+
+ALL_BREPBENCH_STRATA: tuple[str, ...] = (
+    *CAPABILITY_IMPLEMENTED_STRATA,
+    *CAPABILITY_POLYHEDRAL_TOPOLOGY_STRATA,
+    *CAPABILITY_DEGENERATE_REFUSAL_STRATA,
+    *CAPABILITY_WAIVED_STRATA,
+)
+
+
+@dataclass(frozen=True)
+class ParamSpec:
+    default: float
+    min_val: float
+    max_val: float
+
+
+@dataclass(frozen=True)
+class BRepBenchCase:
+    case_id: str
+    stratum: str
+    builder: Callable[[Any, Mapping[str, float]], Any]
+    description: str
+    param_specs: Mapping[str, ParamSpec] = field(default_factory=dict)
+    expected_outcome: str = "ok"  # "ok" | "refused_r6" | "refused_by_design"
+    topology_exact: bool = False
+    is_solid_grow_shrink: bool = False
+
+
+def resolve_params(
+    case: BRepBenchCase,
+    *,
+    overrides: Mapping[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, float]:
+    """Resolve case parameters from defaults, ``BREP_BENCH_PARAMS``, ``BREP_BENCH_SEED``, and overrides.
+
+    Supports both flat ``{"length": 30.0, ...}`` and case-keyed
+    ``{"offset/blind-bored-block-grown": {"offset_amount": 2.0}}`` payloads
+    in ``BREP_BENCH_PARAMS``. Never hardcodes public probe values as fixed
+    branch conditions.
+    """
+    resolved: dict[str, float] = {k: float(spec.default) for k, spec in case.param_specs.items()}
+
+    source_env = os.environ if env is None else env
+    seed_raw = source_env.get("BREP_BENCH_SEED")
+    if seed_raw is not None and seed_raw.strip() and case.param_specs:
+        rng = random.Random(f"{case.case_id}:{seed_raw.strip()}")
+        for name, spec in sorted(case.param_specs.items()):
+            resolved[name] = rng.uniform(spec.min_val, spec.max_val)
+
+    raw_env = source_env.get("BREP_BENCH_PARAMS")
+    if raw_env is not None and raw_env.strip():
+        parsed = json.loads(raw_env)
+        if not isinstance(parsed, Mapping):
+            raise ValueError(f"BREP_BENCH_PARAMS must be a JSON object, got {type(parsed).__name__}")
+        case_block = parsed.get(case.case_id)
+        if isinstance(case_block, Mapping):
+            for k, v in case_block.items():
+                if k in resolved or not case.param_specs:
+                    resolved[str(k)] = float(v)
+        for k, v in parsed.items():
+            if not isinstance(v, Mapping) and (k in resolved or not case.param_specs):
+                resolved[str(k)] = float(v)
+
+    if overrides:
+        for k, v in overrides.items():
+            resolved[str(k)] = float(v)
+    return resolved
+
+
+# ---------------------------------------------------------------------------
+# Implemented Primitives
+# ---------------------------------------------------------------------------
+
+
+def _build_box_centered(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Box(10.0, 20.0, 30.0)
+
+
+def _build_unit_cube_min(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Box(1.0, 1.0, 1.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+
+
+def _build_cylinder_z(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Cylinder(5.0, 12.0)
+
+
+def _build_cone_frustum(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Cone(6.0, 2.0, 10.0)
+
+
+def _build_sphere(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Sphere(5.0)
+
+
+def _build_torus(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Torus(10.0, 3.0)
+
+
+# ---------------------------------------------------------------------------
+# Implemented Booleans
+# ---------------------------------------------------------------------------
+
+
+def _build_box_union_overlap(bd: Any, _p: Mapping[str, float]) -> Any:
+    a = bd.Box(10.0, 10.0, 10.0)
+    b = bd.Box(6.0, 6.0, 6.0).moved(bd.Location((5.0, 5.0, 5.0)))
+    return a + b
+
+
+def _build_box_cut_through_hole(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Box(10.0, 10.0, 10.0) - bd.Box(4.0, 4.0, 14.0)
+
+
+def _build_box_corner_cut(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Box(10.0, 10.0, 10.0) - bd.Box(6.0, 6.0, 6.0).moved(bd.Location((5.0, 5.0, 5.0)))
+
+
+def _build_disjoint_boxes_union(bd: Any, _p: Mapping[str, float]) -> Any:
+    a = bd.Box(4.0, 4.0, 4.0).moved(bd.Location((-10.0, 0.0, 0.0)))
+    b = bd.Box(4.0, 4.0, 4.0).moved(bd.Location((10.0, 0.0, 0.0)))
+    return a + b
+
+
+def _build_hollow_cylinder_cut(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Cylinder(6.0, 10.0) - bd.Cylinder(3.0, 14.0)
+
+
+def _build_box_cylinder_intersect(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.Box(10.0, 10.0, 10.0) & bd.Cylinder(4.0, 14.0)
+
+
+def _build_multi_tool_intersect(bd: Any, _p: Mapping[str, float]) -> Any:
+    base = bd.Box(10.0, 10.0, 10.0)
+    t1 = bd.Box(8.0, 8.0, 8.0).moved(bd.Location((2.0, 0.0, 0.0)))
+    t2 = bd.Cylinder(4.0, 14.0)
+    return base.intersect(t1, t2)
+
+
+# ---------------------------------------------------------------------------
+# Implemented Features (Fillet, Chamfer, Shell, Loft)
+# ---------------------------------------------------------------------------
+
+
+def _build_fillet_box_vertical(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    return bd.fillet(box.edges().filter_by(bd.Axis.Z), 2.0)
+
+
+def _build_fillet_box_all(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    return bd.fillet(box.edges(), 1.5)
+
+
+def _build_chamfer_box_vertical(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    return bd.chamfer(box.edges().filter_by(bd.Axis.Z), 2.0)
+
+
+def _build_chamfer_cylinder_rim(bd: Any, _p: Mapping[str, float]) -> Any:
+    cyl = bd.Cylinder(10.0, 20.0, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN))
+    top = cyl.edges().sort_by(bd.Axis.Z)[-1:]
+    return bd.chamfer(top, 1.5)
+
+
+def _build_shell_box_top_open(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    top = box.faces().sort_by(bd.Axis.Z)[-1:]
+    return bd.offset(box, -1.5, openings=top)
+
+
+def _build_loft_circle_frustum(bd: Any, _p: Mapping[str, float]) -> Any:
+    faces = [
+        bd.Plane.XY.offset(0.0) * bd.Circle(10.0),
+        bd.Plane.XY.offset(20.0) * bd.Circle(6.0),
+    ]
+    return bd.loft(faces, ruled=True)
+
+
+# ---------------------------------------------------------------------------
+# Implemented Parameterized Probes (BREP_BENCH_PARAMS)
+# ---------------------------------------------------------------------------
+
+
+def _build_bored_block_param(bd: Any, p: Mapping[str, float]) -> Any:
+    length = p["length"]
+    width = p["width"]
+    height = p["height"]
+    bore_r = min(p["bore_radius"], 0.4 * min(length, width))
+    bore_depth = min(p["bore_depth"], 0.85 * height)
+    block = bd.Box(length, width, height, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    bore = bd.Cylinder(
+        bore_r,
+        bore_depth + 2.0,
+        align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+    ).moved(bd.Location((0.5 * length, 0.5 * width, height - bore_depth)))
+    return block - bore
+
+
+def _build_fillet_box_edge_param(bd: Any, p: Mapping[str, float]) -> Any:
+    length = p["length"]
+    width = p["width"]
+    height = p["height"]
+    radius = min(p["radius"], 0.4 * min(length, width))
+    box = bd.Box(length, width, height, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    return bd.fillet(box.edges().filter_by(bd.Axis.Z), radius)
+
+
+def _build_shell_box_open_param(bd: Any, p: Mapping[str, float]) -> Any:
+    length = p["length"]
+    width = p["width"]
+    height = p["height"]
+    thickness = min(p["thickness"], 0.35 * min(length, width, height))
+    box = bd.Box(length, width, height, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    top = box.faces().sort_by(bd.Axis.Z)[-1:]
+    return bd.offset(box, -thickness, openings=top)
+
+
+# ---------------------------------------------------------------------------
+# Hard-45 Degenerate-Limit & R6 Cases
+# ---------------------------------------------------------------------------
+
+
+def _build_degen_tangent_plane_cut(bd: Any, _p: Mapping[str, float]) -> Any:
+    cyl = bd.Cylinder(1.0, 4.0).moved(bd.Location((3.0, 3.0, 2.0)))
+    shift = 3.0 + 11.0 * math.sqrt(0.5)
+    box = bd.Box(20.0, 20.0, 20.0).rotate(bd.Axis.Z, 45.0).moved(bd.Location((shift, shift, 2.0)))
+    return cyl - box
+
+
+def _build_degen_fillet_near_limit(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    return bd.fillet(box.edges().filter_by(bd.Axis.Z), 8.0 - 1.0e-3)
+
+
+def _build_degen_chamfer_near_limit(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    return bd.chamfer(box.edges().filter_by(bd.Axis.Z), 8.0 - 1.0e-3)
+
+
+def _build_degen_loft_to_cylinder(bd: Any, _p: Mapping[str, float]) -> Any:
+    faces = [
+        bd.Plane.XY.offset(0.0) * bd.Circle(10.0),
+        bd.Plane.XY.offset(20.0) * bd.Circle(10.0 * (1.0 + 1.0e-6)),
+    ]
+    return bd.loft(faces, ruled=True)
+
+
+def _build_degen_fillet_consume_face_r6(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    return bd.fillet(box.edges().filter_by(bd.Axis.Z), 8.0)
+
+
+def _build_degen_shell_zero_wall_r6(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    top = box.faces().sort_by(bd.Axis.Z)[-1:]
+    return bd.offset(box, -8.0, openings=top)
+
+
+def _build_degen_empty_self_cut_r6(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(10.0, 10.0, 10.0)
+    return box - box
+
+
+# ---------------------------------------------------------------------------
+# Unimplemented Capability Strata (refused_by_design)
+# ---------------------------------------------------------------------------
+
+
+def _build_unimpl_face_delete(bd: Any, _p: Mapping[str, float]) -> Any:
+    base = bd.Box(20.0, 20.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    boss = bd.Cylinder(4.0, 6.0, align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN)).moved(
+        bd.Location((10.0, 10.0, 10.0))
+    )
+    part = base + boss
+    delete_fn = getattr(bd, "delete_faces", None) or getattr(part, "remove_faces", None)
+    if not callable(delete_fn):
+        raise NotImplementedError("face_delete is unimplemented (refused_by_design)")
+    faces = part.faces().sort_by(bd.Axis.Z)
+    top_boss_face = faces[-1]
+    return delete_fn(part, [top_boss_face]) if delete_fn is getattr(bd, "delete_faces", None) else delete_fn([top_boss_face])
+
+
+def _build_unimpl_blind_bored_block_grown(bd: Any, p: Mapping[str, float]) -> Any:
+    """BRepBench ``offset/blind-bored-block-grown`` reading ``BREP_BENCH_PARAMS``."""
+    length = p["length"]
+    width = p["width"]
+    height = p["height"]
+    bore_r = min(p["bore_radius"], 0.4 * min(length, width))
+    bore_depth = min(p["bore_depth"], 0.85 * height)
+    offset_amount = p["offset_amount"]
+    block = bd.Box(length, width, height, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    bore = bd.Cylinder(
+        bore_r,
+        bore_depth + 2.0,
+        align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+    ).moved(bd.Location((0.5 * length, 0.5 * width, height - bore_depth)))
+    bored = block - bore
+    return bd.offset(bored, offset_amount, kind=bd.Kind.INTERSECTION)
+
+
+def _build_unimpl_sector_rim_distance_angle(bd: Any, p: Mapping[str, float]) -> Any:
+    """BRepBench ``chamfer/sector-rim-distance-angle`` reading ``BREP_BENCH_PARAMS``."""
+    r_out = p["outer_radius"]
+    r_in = min(p["inner_radius"], 0.8 * r_out)
+    height = p["height"]
+    sweep_deg = max(10.0, min(350.0, p["sweep_deg"]))
+    dist = p["distance"]
+    angle_deg = p["angle_deg"]
+    # Build annular sector by revolving a shifted rectangle around Z on Plane.XZ.
+    width = r_out - r_in
+    prof = bd.Plane.XZ * bd.Pos(r_in + 0.5 * width, 0.5 * height, 0.0) * bd.Rectangle(width, height)
+    sector = bd.revolve(prof, axis=bd.Axis.Z, revolution_arc=sweep_deg)
+    top_edges = sector.edges().sort_by(bd.Axis.Z)[-1:]
+    return bd.chamfer(top_edges, dist, angle=angle_deg)
+
+
+def _build_unimpl_two_distance_chamfer(bd: Any, _p: Mapping[str, float]) -> Any:
+    box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
+    return bd.chamfer(box.edges().filter_by(bd.Axis.Z), 2.0, length2=4.0)
+
+
+def _build_unimpl_taper_past_closure(bd: Any, _p: Mapping[str, float]) -> Any:
+    return bd.extrude(bd.Circle(5.0), 20.0, taper=30.0)
+
+
+def _build_unimpl_thicken_curved_face(bd: Any, _p: Mapping[str, float]) -> Any:
+    cyl = bd.Cylinder(5.0, 10.0)
+    curved = [f for f in cyl.faces() if str(getattr(f, "geom_type", "")).upper() != "PLANE"]
+    target = curved[0] if curved else cyl.faces()[0]
+    return bd.thicken(target, 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Registry
+# ---------------------------------------------------------------------------
+
+
+BREPBENCH_CASES: tuple[BRepBenchCase, ...] = (
+    # Implemented primitives
+    BRepBenchCase("primitives/box-centered", "brepbench_primitives", _build_box_centered, "Centered 10x20x30 box", topology_exact=True),
+    BRepBenchCase("primitives/unit-cube-min", "brepbench_primitives", _build_unit_cube_min, "Min-aligned 1x1x1 cube", topology_exact=True),
+    BRepBenchCase("primitives/cylinder-z", "brepbench_primitives", _build_cylinder_z, "Centered Z cylinder r=5 h=12"),
+    BRepBenchCase("primitives/cone-frustum", "brepbench_primitives", _build_cone_frustum, "Cone frustum r1=6 r2=2 h=10"),
+    BRepBenchCase("primitives/sphere", "brepbench_primitives", _build_sphere, "Sphere r=5"),
+    BRepBenchCase("primitives/torus", "brepbench_primitives", _build_torus, "Torus R=10 r=3"),
+    # Implemented booleans
+    BRepBenchCase("boolean/box-union-overlap", "brepbench_boolean", _build_box_union_overlap, "Overlapping two-box union"),
+    BRepBenchCase("boolean/box-cut-through-hole", "brepbench_boolean", _build_box_cut_through_hole, "Box with rectangular through hole"),
+    BRepBenchCase("boolean/box-corner-cut", "brepbench_boolean", _build_box_corner_cut, "Box with corner notch cut"),
+    BRepBenchCase("boolean/disjoint-boxes-union", "brepbench_boolean", _build_disjoint_boxes_union, "Two disjoint boxes union", topology_exact=True),
+    BRepBenchCase("boolean/hollow-cylinder-cut", "brepbench_boolean", _build_hollow_cylinder_cut, "Hollow cylindrical tube cut"),
+    BRepBenchCase("boolean/box-cylinder-intersect", "brepbench_boolean", _build_box_cylinder_intersect, "Box intersected with Z cylinder"),
+    BRepBenchCase("boolean/multi-tool-intersect", "brepbench_boolean", _build_multi_tool_intersect, "Multi-tool grouped intersect"),
+    # Implemented features
+    BRepBenchCase("fillet/box-vertical-edges", "brepbench_features", _build_fillet_box_vertical, "Fillet 4 vertical edges of box"),
+    BRepBenchCase("fillet/box-all-edges", "brepbench_features", _build_fillet_box_all, "Fillet all 12 edges of box"),
+    BRepBenchCase("chamfer/box-vertical-edges", "brepbench_features", _build_chamfer_box_vertical, "Chamfer 4 vertical edges of box"),
+    BRepBenchCase("chamfer/cylinder-top-rim", "brepbench_features", _build_chamfer_cylinder_rim, "Chamfer top rim of cylinder"),
+    BRepBenchCase("shell/box-top-open", "brepbench_features", _build_shell_box_top_open, "Inward shell of box with open top"),
+    BRepBenchCase("loft/circle-frustum-ruled", "brepbench_features", _build_loft_circle_frustum, "Ruled loft between two circles"),
+    # Implemented parameterized probes
+    BRepBenchCase(
+        "boolean/bored-block-param",
+        "brepbench_parameterized",
+        _build_bored_block_param,
+        "Parameterized blind-bored block driven by BREP_BENCH_PARAMS",
+        param_specs={
+            "length": ParamSpec(24.0, 12.0, 80.0),
+            "width": ParamSpec(18.0, 12.0, 80.0),
+            "height": ParamSpec(12.0, 8.0, 50.0),
+            "bore_radius": ParamSpec(4.0, 1.0, 4.5),
+            "bore_depth": ParamSpec(7.0, 1.5, 6.5),
+        },
+    ),
+    BRepBenchCase(
+        "fillet/box-edge-param",
+        "brepbench_parameterized",
+        _build_fillet_box_edge_param,
+        "Parameterized vertical-edge box fillet driven by BREP_BENCH_PARAMS",
+        param_specs={
+            "length": ParamSpec(20.0, 10.0, 80.0),
+            "width": ParamSpec(16.0, 10.0, 80.0),
+            "height": ParamSpec(10.0, 4.0, 50.0),
+            "radius": ParamSpec(2.0, 0.25, 3.5),
+        },
+    ),
+    BRepBenchCase(
+        "shell/box-open-param",
+        "brepbench_parameterized",
+        _build_shell_box_open_param,
+        "Parameterized top-open shell driven by BREP_BENCH_PARAMS",
+        param_specs={
+            "length": ParamSpec(20.0, 10.0, 80.0),
+            "width": ParamSpec(16.0, 10.0, 80.0),
+            "height": ParamSpec(10.0, 6.0, 50.0),
+            "thickness": ParamSpec(1.5, 0.25, 2.0),
+        },
+    ),
+    # Hard-45 degenerate-limit exact cases
+    BRepBenchCase("degenerate/tangent-plane-cut", "brepbench_degenerate_exact", _build_degen_tangent_plane_cut, "Cylinder cut by tangent rotated box plane"),
+    BRepBenchCase("degenerate/fillet-near-limit", "brepbench_degenerate_exact", _build_degen_fillet_near_limit, "Fillet radius at W/2 - 1e-3"),
+    BRepBenchCase("degenerate/chamfer-near-limit", "brepbench_degenerate_exact", _build_degen_chamfer_near_limit, "Chamfer distance at W/2 - 1e-3"),
+    BRepBenchCase("degenerate/loft-to-cylinder-limit", "brepbench_degenerate_exact", _build_degen_loft_to_cylinder, "Ruled circle loft at delta=1e-6 cylinder limit"),
+    # Hard-45 degenerate-limit R6 typed refusal cases
+    BRepBenchCase("degenerate/fillet-consume-face-r6", "brepbench_degenerate_r6_refusal", _build_degen_fillet_consume_face_r6, "Fillet radius equal to W/2 consuming face", expected_outcome="refused_r6"),
+    BRepBenchCase("degenerate/shell-zero-wall-r6", "brepbench_degenerate_r6_refusal", _build_degen_shell_zero_wall_r6, "Shell thickness equal to W/2 emptying solid", expected_outcome="refused_r6"),
+    BRepBenchCase("degenerate/empty-self-cut-r6", "brepbench_degenerate_r6_refusal", _build_degen_empty_self_cut_r6, "Regularized self-difference A - A empty refusal", expected_outcome="refused_r6"),
+    # Unimplemented NotBuilt capability strata (refused_by_design)
+    BRepBenchCase("edit/face-delete-boss", "face_delete", _build_unimpl_face_delete, "Delete top face of bossed block", expected_outcome="refused_by_design"),
+    BRepBenchCase(
+        "offset/blind-bored-block-grown",
+        "solid_grow_shrink_offset",
+        _build_unimpl_blind_bored_block_grown,
+        "Outward intersection solid offset of blind-bored block (BREP_BENCH_PARAMS)",
+        param_specs={
+            "length": ParamSpec(24.0, 12.0, 80.0),
+            "width": ParamSpec(18.0, 12.0, 80.0),
+            "height": ParamSpec(12.0, 8.0, 50.0),
+            "bore_radius": ParamSpec(4.0, 1.0, 4.5),
+            "bore_depth": ParamSpec(7.0, 1.5, 6.5),
+            "offset_amount": ParamSpec(1.5, 0.25, 4.0),
+        },
+        expected_outcome="refused_by_design",
+        is_solid_grow_shrink=True,
+    ),
+    BRepBenchCase(
+        "chamfer/sector-rim-distance-angle",
+        "two_distance_chamfer",
+        _build_unimpl_sector_rim_distance_angle,
+        "Distance-angle chamfer on annular sector rim (BREP_BENCH_PARAMS)",
+        param_specs={
+            "outer_radius": ParamSpec(12.0, 8.0, 50.0),
+            "inner_radius": ParamSpec(6.0, 2.0, 7.0),
+            "height": ParamSpec(8.0, 4.0, 30.0),
+            "sweep_deg": ParamSpec(90.0, 20.0, 270.0),
+            "distance": ParamSpec(1.5, 0.2, 3.0),
+            "angle_deg": ParamSpec(30.0, 10.0, 75.0),
+        },
+        expected_outcome="refused_by_design",
+    ),
+    BRepBenchCase("chamfer/box-two-distance", "two_distance_chamfer", _build_unimpl_two_distance_chamfer, "Two-distance asymmetric chamfer on box", expected_outcome="refused_by_design"),
+    BRepBenchCase("draft/taper-past-closure", "taper_past_closure", _build_unimpl_taper_past_closure, "Tapered extrude past apex closure", expected_outcome="refused_by_design"),
+    BRepBenchCase("offset/thicken-curved-face", "thicken_curved_face", _build_unimpl_thicken_curved_face, "Thicken cylindrical curved face", expected_outcome="refused_by_design"),
+)
+
+CASES_BY_ID: dict[str, BRepBenchCase] = {c.case_id: c for c in BREPBENCH_CASES}
+
+
+def cases_for_stratum(stratum: str) -> list[BRepBenchCase]:
+    return [c for c in BREPBENCH_CASES if c.stratum == stratum]
+
+
+def cases_for_prefix(prefix: str) -> list[BRepBenchCase]:
+    return [c for c in BREPBENCH_CASES if c.case_id.startswith(prefix)]

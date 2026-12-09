@@ -1,0 +1,33 @@
+{
+  "boolean": {
+    "a": {
+      "part": {
+        "rz": 0.0,
+        "solid": {
+          "height": 10.0,
+          "kind": "box",
+          "length": 10.0,
+          "width": 10.0
+        },
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      }
+    },
+    "b": {
+      "part": {
+        "rz": 0.0,
+        "solid": {
+          "height": 14.0,
+          "kind": "box",
+          "length": 4.0,
+          "width": 4.0
+        },
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      }
+    },
+    "mode": "subtract"
+  }
+}

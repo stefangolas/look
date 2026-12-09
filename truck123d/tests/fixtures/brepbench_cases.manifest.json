@@ -1,0 +1,53 @@
+{
+  "fixtures": [
+    {
+      "case_id": "boolean/box-cut-through-hole",
+      "expected_outcome": "ok",
+      "file": "brepbench_box_through_hole.tree.json",
+      "stratum": "brepbench_boolean"
+    },
+    {
+      "case_id": "boolean/box-cylinder-intersect",
+      "expected_outcome": "ok",
+      "file": "brepbench_box_cylinder_intersect.tree.json",
+      "stratum": "brepbench_boolean"
+    },
+    {
+      "case_id": "boolean/multi-tool-intersect",
+      "expected_outcome": "ok",
+      "file": "brepbench_multi_tool_intersect.tree.json",
+      "stratum": "brepbench_boolean"
+    },
+    {
+      "case_id": "chamfer/box-vertical-edges",
+      "expected_outcome": "ok",
+      "file": "brepbench_chamfer_box_vertical.tree.json",
+      "stratum": "brepbench_features"
+    },
+    {
+      "case_id": "shell/box-top-open",
+      "expected_outcome": "ok",
+      "file": "brepbench_shell_box_top_open.tree.json",
+      "stratum": "brepbench_features"
+    },
+    {
+      "case_id": "degenerate/tangent-plane-cut",
+      "expected_outcome": "ok",
+      "file": "brepbench_grazing_cylinder_cut_r6.tree.json",
+      "stratum": "brepbench_degenerate_exact"
+    },
+    {
+      "case_id": "degenerate/fillet-consume-face-r6",
+      "expected_outcome": "refused_r6",
+      "file": "brepbench_fillet_vertical_limit_r6.tree.json",
+      "stratum": "brepbench_degenerate_r6_refusal"
+    },
+    {
+      "case_id": "degenerate/empty-self-cut-r6",
+      "expected_outcome": "refused_r6",
+      "file": "brepbench_empty_self_cut_r6.tree.json",
+      "stratum": "brepbench_degenerate_r6_refusal"
+    }
+  ],
+  "schema_version": "brepbench_fixtures.v1"
+}

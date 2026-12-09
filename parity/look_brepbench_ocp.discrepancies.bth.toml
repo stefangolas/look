@@ -1,0 +1,14 @@
+# G21 Discrepancy Register for look_brepbench_ocp.parity.bth.toml
+#
+# Separation invariant (§4 T1.8 / G21):
+#   - Unimplemented CAD operations (`face_delete`, `solid_grow_shrink_offset`,
+#     `two_distance_chamfer`, `taper_past_closure`, `thicken_curved_face`) remain
+#     explicitly waived with `reason_code = "refused_by_design"` in
+#     `look_brepbench_ocp.parity.bth.toml`.
+#   - Any genuine OCC vs `look` topology/Euler quirk observed on real cases is
+#     recorded here as a `[[discrepancy]]` entry backed by reproduction_run_id,
+#     our_test_run_id, normal_cell_ids, format_citation, and an independent
+#     `resolve_discrepancy` judgement record. Currently empty pending Session-3
+#     real-case verification.
+
+discrepancy = []

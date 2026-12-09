@@ -1,0 +1,69 @@
+{
+  "boolean": {
+    "a": {
+      "boolean": {
+        "a": {
+          "part": {
+            "rz": 0.0,
+            "solid": {
+              "height": 10.0,
+              "kind": "box",
+              "length": 10.0,
+              "width": 10.0
+            },
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        "b": {
+          "part": {
+            "rotation": {
+              "x_dir": [
+                1.0,
+                0.0,
+                0.0
+              ],
+              "y_dir": [
+                0.0,
+                1.0,
+                0.0
+              ],
+              "z_dir": [
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            "rz": 0.0,
+            "solid": {
+              "height": 8.0,
+              "kind": "box",
+              "length": 8.0,
+              "width": 8.0
+            },
+            "x": 2.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        "mode": "intersect"
+      }
+    },
+    "b": {
+      "part": {
+        "rz": 0.0,
+        "solid": {
+          "axis": "z",
+          "height": 14.0,
+          "kind": "cylinder",
+          "radius": 4.0
+        },
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      }
+    },
+    "mode": "intersect"
+  }
+}

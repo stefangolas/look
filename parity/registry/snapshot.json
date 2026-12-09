@@ -118,7 +118,7 @@
       "judgement_id": "jdg_a83e5c1f7b4d9206",
       "kind": "structure_class",
       "name": "stratum",
-      "note": "Covers analytic closed forms, boolean strata, rigid-motion laws, and waived ops.",
+      "note": "Covers analytic closed forms, BRepBench capability strata, boolean strata, rigid-motion laws, and waived ops.",
       "tier": "production_shape",
       "values": [
         "exact_area_box",
@@ -131,6 +131,14 @@
         "exact_area_sphere",
         "exact_area_torus",
         "exact_area_unit_cube",
+        "brepbench_primitives",
+        "brepbench_boolean",
+        "brepbench_features",
+        "brepbench_parameterized",
+        "brepbench_degenerate_exact",
+        "brepbench_primitives_polyhedral",
+        "brepbench_boolean_polyhedral",
+        "brepbench_degenerate_r6_refusal",
         "face_delete",
         "solid_grow_shrink_offset",
         "two_distance_chamfer",
@@ -148,7 +156,7 @@
   ],
   "created_at": "2026-12-08T18:00:00+00:00",
   "family": "look_cad_kernel",
-  "registry_id": "5a196c2fcb07e183b7145fb06534c5f9a4eb9f434aa2e8814988a08406c59849",
+  "registry_id": "abf9308d88257301ffbf2f7b406b297bdf6b0b3c4c09e22ed6157b3465597b15",
   "schema_version": "1.0.0",
   "surface": {
     "commits": {

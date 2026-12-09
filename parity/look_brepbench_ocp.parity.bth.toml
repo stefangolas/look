@@ -1,0 +1,283 @@
+[parity]
+schema_version = "1.0.0"
+record_id = "look-brepbench-ocp-v1"
+prong = "reimplementation"
+layer_under_test = "model"
+instrumentation = "instrumented"
+mode = "confirmatory"
+strictness = "inconclusive_blocks"
+badge_min_tier = "production_shape"
+prior_runs = []
+control = false
+
+[implementation]
+name = "look-truck123d"
+repo = "https://github.com/stefangolas/look.git"
+licence = "MIT"
+third_party = false
+
+[[reference]]
+id = "ocp-session3-sealed-dump"
+role = "comparator"
+kind = "sealed_dump"
+in_house = false
+identity = { dump_sha256 = "e6a41b7c3d9f20581a6e4c8b90d3f72a5e1c84b6d0f9a37c2e5b81d4a6f0c932", upstream_commit = "session3-ocp-0.1.9", producer_run_id = "look-sealed-brepbench-ocp-v1" }
+licence = "LGPL-2.1-only"
+
+[[reference]]
+id = "cad-kernel-dag-spec"
+role = "specification"
+kind = "functional_spec"
+in_house = false
+identity = { path = ".praxia/docs/specs/261208_cad-kernel-operational-dag-spec.md", section = "section-4-t1-8", version = "261208", sha256 = "1eb67a69d3ef101a23cff25292830bac03b6f40eedea159906f5069f2bf02d6b" }
+licence = "MIT"
+
+[reference_set]
+authoritative = "ocp-session3-sealed-dump"
+authority_judgement = "jdg_b71e4c9a2f083d51"
+
+[registry]
+registry_id = "abf9308d88257301ffbf2f7b406b297bdf6b0b3c4c09e22ed6157b3465597b15"
+drift_status_max_age_days = 30
+
+[[use]]
+id = "use-facts-continuous"
+purpose = "Verify exact continuous B-rep volume, surface area, and AABB bounds (8xf64) across capability-partitioned BRepBench strata against Session-3 OCP sealed_dump.v1."
+output_type = "other:cad_facts"
+quantity = "cad_facts_continuous_8f64"
+parity_kind = "within_tolerance"
+metric = { id = "max_abs_diff", impl = "bathos.parity.metrics:compare_within_tolerance" }
+negative_control = { kind = "perturbed_weights", impl = "parity.look_bathos_adapter:run_negative_controls", expect = "fail" }
+judgement_id = "jdg_7b3c9e1a4f8d2c60"
+precedent = { followed = ["brepbench_1e6_rel"], departure_reason = "" }
+rejects_with = ["RefusalNotBuilt", "RefusalInconclusive", "RefusalDisproven", "RefusalUnsupported", "RefusalEmpty", "RefusalFacetedFallback"]
+
+[[use]]
+id = "use-facts-topology"
+purpose = "Verify bitwise discrete B-rep topology counts and Euler invariants (12xi64, excluding revision) on polyhedral BRepBench strata."
+output_type = "other:cad_topology"
+quantity = "cad_facts_topology_12i64"
+parity_kind = "bitwise"
+metric = { id = "bitwise_equal", impl = "bathos.parity.metrics:compare_bitwise" }
+negative_control = { kind = "perturbed_weights", impl = "parity.look_bathos_adapter:run_negative_controls", expect = "fail" }
+judgement_id = "jdg_9a4e2d8f1b7c503a"
+precedent = { followed = ["brep_euler_exact"], departure_reason = "" }
+rejects_with = ["RefusalNotBuilt", "RefusalInconclusive", "RefusalDisproven", "RefusalUnsupported", "RefusalEmpty", "RefusalFacetedFallback"]
+
+[[tolerance]]
+id = "tol-cad-facts-external"
+dtype = "float64"
+applies_to = ["model"]
+atol = 1e-9
+rtol = 1e-6
+basis = "owner_stated"
+judgement_id = "jdg_3d8f6a2c9e1b7405"
+
+[[tolerance]]
+id = "tol-cad-topology-exact"
+dtype = "int64"
+applies_to = ["model"]
+atol = 0.0
+rtol = 0.0
+basis = "owner_stated"
+judgement_id = "jdg_c51b8e4d2a9f6307"
+
+# --- Implemented BRepBench Capability Strata (100% pass bar, 1e-6 rel tol) ---
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "brepbench_primitives" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+reference_members = { facts_continuous = "brepbench_primitives/facts_continuous" }
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "brepbench_boolean" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+reference_members = { facts_continuous = "brepbench_boolean/facts_continuous" }
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "brepbench_features" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+reference_members = { facts_continuous = "brepbench_features/facts_continuous" }
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "brepbench_parameterized" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+reference_members = { facts_continuous = "brepbench_parameterized/facts_continuous" }
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "brepbench_degenerate_exact" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+reference_members = { facts_continuous = "brepbench_degenerate_exact/facts_continuous" }
+
+# --- Polyhedral Topology Strata (bitwise 12xi64, excluding revision) ---
+
+[[cell_plan]]
+use_id = "use-facts-topology"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "brepbench_primitives_polyhedral" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-topology-exact"
+reference_members = { facts_topology = "brepbench_primitives_polyhedral/facts_topology" }
+
+[[cell_plan]]
+use_id = "use-facts-topology"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "brepbench_boolean_polyhedral" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-topology-exact"
+reference_members = { facts_topology = "brepbench_boolean_polyhedral/facts_topology" }
+
+# --- Waived Unimplemented BRepBench Capability Strata (refused_by_design) ---
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "face_delete" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "solid_grow_shrink_offset" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "two_distance_chamfer" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "taper_past_closure" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+
+[[cell_plan]]
+use_id = "use-facts-continuous"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "thicken_curved_face" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+
+[[waiver]]
+cell_selector = { use_id = "use-facts-continuous", data_tier = "production_shape", axis_value = { stratum = "face_delete" } }
+reason_code = "refused_by_design"
+reason_text = "face_delete operation is unimplemented and emits typed refusal RefusalUnsupported."
+judgement_id = "jdg_4e9a7c2f8b1d6034"
+
+[[waiver]]
+cell_selector = { use_id = "use-facts-continuous", data_tier = "production_shape", axis_value = { stratum = "solid_grow_shrink_offset" } }
+reason_code = "refused_by_design"
+reason_text = "solid_grow_shrink_offset (incl. offset/blind-bored-block-grown) is unimplemented and emits typed refusal RefusalUnsupported."
+judgement_id = "jdg_4e9a7c2f8b1d6034"
+
+[[waiver]]
+cell_selector = { use_id = "use-facts-continuous", data_tier = "production_shape", axis_value = { stratum = "two_distance_chamfer" } }
+reason_code = "refused_by_design"
+reason_text = "two_distance_chamfer (incl. chamfer/sector-rim-distance-angle) is unimplemented and emits typed refusal RefusalUnsupported."
+judgement_id = "jdg_4e9a7c2f8b1d6034"
+
+[[waiver]]
+cell_selector = { use_id = "use-facts-continuous", data_tier = "production_shape", axis_value = { stratum = "taper_past_closure" } }
+reason_code = "refused_by_design"
+reason_text = "taper_past_closure is singular past closure and emits typed refusal RefusalUnsupported."
+judgement_id = "jdg_4e9a7c2f8b1d6034"
+
+[[waiver]]
+cell_selector = { use_id = "use-facts-continuous", data_tier = "production_shape", axis_value = { stratum = "thicken_curved_face" } }
+reason_code = "refused_by_design"
+reason_text = "thicken_curved_face is unimplemented on curved shells and emits typed refusal RefusalUnsupported."
+judgement_id = "jdg_4e9a7c2f8b1d6034"
+
+# --- Ring 2 Probed Assumptions (§3.16) ---
+
+[[assumption]]
+id = "asm-exact-result-table"
+text = "Continuous facts parity strictly requires ResultTable exact surface quadrature (exact_available == true) and rejects faceted mesh fallback (MC-2 / Anti-F2)."
+load_bearing = true
+status = "probed"
+evidence = "parity/look_bathos_adapter.py:_check_exact_available raises RefusalFacetedFallback on exact_available != True."
+
+[[assumption]]
+id = "asm-revision-excluded"
+text = "The monotonic RealizedFacts.revision field is excluded from bitwise topology vectors because it counts process-local constructions rather than geometric equivalence."
+load_bearing = true
+status = "probed"
+evidence = "TOPOLOGY_KEYS (12xi64) excludes revision and proves inert under alias look.topology.exclude_revision."
+
+[[assumption]]
+id = "asm-release-profile"
+text = "Authoritative grading requires release-profile truck123d.so with single-leaf fast path enabled; quick builds or LOOK_NO_SINGLE_LEAF_FAST=1 fail G07 / MC-3."
+load_bearing = true
+status = "probed"
+evidence = "capture_look_env_fingerprint + MC-3 control verify environment unanimity and flag exclusion."
+
+[environment]
+pool_critical = [
+  "schema_version",
+  "python_version",
+  "platform",
+  "arch",
+  "build_profile",
+  "surface_tol",
+  "no_single_leaf_fast",
+  "truck123d_so_sha256",
+  "LOOK_NO_SINGLE_LEAF_FAST",
+]
+frameworks = { ours = ["other"], reference = ["other"] }
