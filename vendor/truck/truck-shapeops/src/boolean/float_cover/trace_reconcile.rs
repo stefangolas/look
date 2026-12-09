@@ -1140,29 +1140,15 @@ pub(in crate::boolean) fn seed_identities_with(
                     }) else {
                         return false;
                     };
-                    // Exact vertex hit only (local-edge span `1e-9`, matching
-                    // `at_corner`'s 1e-9 UV tolerance and floored by coordinate
-                    // ArithmeticBound): translation-invariant so far models
-                    // do not merge crossings 50 nm off a vertex (drivetrain__m032).
-                    let edge_endpoints =
-                        |seed: &super::float_trace::EdgeFaceSeed| -> Option<([f64; 3], [f64; 3])> {
-                            let verts = leaves?.get(seed.id.edge_leaf)?.boundary().vertices();
-                            Some((*verts.get(seed.id.edge_lo)?, *verts.get(seed.id.edge_hi)?))
-                        };
-                    let local_span = match (edge_endpoints(a), edge_endpoints(b)) {
-                        (Some((a0, a1)), Some((b0, b1))) => {
-                            super::incidence::local_span(&[a0, a1, b0, b1])
-                        }
-                        _ => 1.0,
-                    };
+                    // Exact vertex hit only (matching `at_corner`'s 1e-9 UV
+                    // tolerance and floored by coordinate ArithmeticBound):
+                    // translation-invariant so far models do not merge crossings
+                    // 50 nm off a vertex (drivetrain__m032).
                     let tol = super::incidence::InputUncertainty::from_tau_in(1.0e-8)
                         .capped_by_feature(1.0e-8, 1.0e-8)
                         .max(
-                            super::incidence::ExactBand::from_span(local_span).with_arithmetic(
-                                super::incidence::ArithmeticBound::of_coords(&[
-                                    v_pt, a.model, b.model,
-                                ]),
-                            ),
+                            super::incidence::ArithmeticBound::of_coords(&[v_pt, a.model, b.model])
+                                .as_f64(),
                         );
                     let dist = |p: [f64; 3]| {
                         ((p[0] - v_pt[0]).powi(2)

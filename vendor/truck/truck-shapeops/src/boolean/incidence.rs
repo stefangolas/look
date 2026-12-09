@@ -1350,8 +1350,11 @@ pub(super) struct Incidence {
 impl Incidence {
     /// Builds every curve and region once.
     pub(super) fn build(leaves: &[LeafSolid]) -> Self {
-        let scope = current_model_extent().unwrap_or_else(|| leaves_extent(leaves));
-        with_optional_model_extent(Some(scope), || Self::build_inner(leaves))
+        if current_model_extent().is_some() {
+            Self::build_inner(leaves)
+        } else {
+            with_leaves_extent(leaves, || Self::build_inner(leaves))
+        }
     }
 
     fn build_inner(leaves: &[LeafSolid]) -> Self {

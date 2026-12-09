@@ -649,7 +649,9 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                 // Measure on the exact surface (`membership::on_surface`), not
                 // the corner-to-corner polygon fan, whose chord on a 90-degree
                 // conic face cuts deep into the solid's interior.
-                let clearance = input_unc.capped_by_feature(10.0 * input_unc.as_f64(), 0.1);
+                let clearance_max = 10.0 * input_unc.as_f64();
+                let clearance = super::incidence::InputUncertainty::from_tau_in(clearance_max)
+                    .capped_by_feature(clearance_max, 0.1);
                 let near_leaf_box = enclosures[other].is_none_or(|[lo, hi]| {
                     sample[0] >= lo[0] - clearance
                         && sample[0] <= hi[0] + clearance
