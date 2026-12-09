@@ -427,7 +427,11 @@ pub(crate) fn mirrored(set: SolidSet, axis: usize, node: NodeId) -> Option<Solid
     let mut members = Vec::with_capacity(set.members.len());
     for member in set.members {
         let realized = transform_realized(&member.realized, SymmetryOp::mirror(axis))?;
-        members.push(SolidMember::new(node, realized));
+        members.push(SolidMember {
+            node,
+            realized,
+            ..member
+        });
     }
     Some(SolidSet::new(members))
 }
@@ -593,113 +597,163 @@ fn transform_projection(
     }
 }
 
-fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
-    if op.is_identity() {
-        return Some(realized.clone());
+fn transform_dir(v: [f64; 3], op: SymmetryOp) -> [f64; 3] {
+    let o = transform_point([0.0, 0.0, 0.0], op);
+    let p = transform_point(v, op);
+    [p[0] - o[0], p[1] - o[1], p[2] - o[2]]
+}
+
+fn transform_net(
+    net: &truck_shapeops::boolean::nary::RationalNet,
+    op: SymmetryOp,
+) -> Option<truck_shapeops::boolean::nary::RationalNet> {
+    let mapped = net.map_points(|p| transform_point(p, op))?;
+    if op.is_improper() {
+        mapped.reversed_loop(false)
+    } else {
+        Some(mapped)
     }
-    let boundary = realized.assembled()?;
-    let vertices: Vec<[f64; 3]> = boundary
+}
+
+fn transform_face_carrier(
+    carrier: &truck_shapeops::boolean::result_table::FaceCarrier,
+    op: SymmetryOp,
+) -> Option<truck_shapeops::boolean::result_table::FaceCarrier> {
+    use truck_shapeops::boolean::result_table::FaceCarrier;
+    Some(match carrier {
+        FaceCarrier::Plane {
+            origin,
+            normal,
+            u_axis,
+            v_axis,
+        } => {
+            let (mut u, mut v) = (transform_dir(*u_axis, op), transform_dir(*v_axis, op));
+            if op.is_improper() {
+                std::mem::swap(&mut u, &mut v);
+            }
+            FaceCarrier::Plane {
+                origin: transform_point(*origin, op),
+                normal: transform_dir(*normal, op),
+                u_axis: u,
+                v_axis: v,
+            }
+        }
+        FaceCarrier::Cylinder {
+            origin,
+            axis,
+            radius,
+            outward_radial,
+            net,
+        } => FaceCarrier::Cylinder {
+            origin: transform_point(*origin, op),
+            axis: transform_dir(*axis, op),
+            radius: *radius,
+            outward_radial: *outward_radial,
+            net: match net {
+                Some(n) => Some(transform_net(n, op)?),
+                None => None,
+            },
+        },
+        FaceCarrier::Cone {
+            apex,
+            axis,
+            half_angle,
+            outward_radial,
+            net,
+        } => FaceCarrier::Cone {
+            apex: transform_point(*apex, op),
+            axis: transform_dir(*axis, op),
+            half_angle: *half_angle,
+            outward_radial: *outward_radial,
+            net: match net {
+                Some(n) => Some(transform_net(n, op)?),
+                None => None,
+            },
+        },
+        FaceCarrier::Sphere {
+            center,
+            radius,
+            outward_radial,
+            net,
+        } => FaceCarrier::Sphere {
+            center: transform_point(*center, op),
+            radius: *radius,
+            outward_radial: *outward_radial,
+            net: match net {
+                Some(n) => Some(transform_net(n, op)?),
+                None => None,
+            },
+        },
+        FaceCarrier::Torus {
+            center,
+            axis,
+            major_radius,
+            minor_radius,
+            outward_radial,
+            net,
+        } => FaceCarrier::Torus {
+            center: transform_point(*center, op),
+            axis: transform_dir(*axis, op),
+            major_radius: *major_radius,
+            minor_radius: *minor_radius,
+            outward_radial: *outward_radial,
+            net: match net {
+                Some(n) => Some(transform_net(n, op)?),
+                None => None,
+            },
+        },
+        FaceCarrier::Rational { net } => FaceCarrier::Rational {
+            net: transform_net(net, op)?,
+        },
+        FaceCarrier::Faceted => FaceCarrier::Faceted,
+    })
+}
+
+fn transform_ready_result_table(
+    table: &truck_shapeops::boolean::result_table::ResultTable,
+    op: SymmetryOp,
+) -> Option<truck_shapeops::boolean::result_table::ResultTable> {
+    use std::collections::BTreeSet;
+    use truck_shapeops::boolean::result_table::FacePatchSpec;
+
+    let new_vertices: Vec<[f64; 3]> = table
         .vertices()
         .iter()
-        .map(|&v| transform_point(v, op))
+        .map(|v| transform_point(v.point, op))
         .collect();
     let improper = op.is_improper();
-    // The result table of a transformed solid is built from the source's
-    // per-face hints (exact nets and planar frames that the assembled faces
-    // do not carry themselves), moved by the same transform, so the
-    // transformed solid keeps exact facts.
-    let table = realized.result_table();
-    let source_hints = realized.source_hints();
-    let mut hints = Vec::with_capacity(boundary.faces().len());
-    let mut faces = Vec::with_capacity(boundary.faces().len());
-    for (fi, face) in boundary.faces().iter().enumerate() {
-        let (net, proj, leaf_witness) = match source_hints.and_then(|h| h.get(fi)) {
-            Some(hint) => (hint.net.as_ref(), hint.proj, hint.leaf_witness),
-            None => (
-                match face.net() {
-                    Some(_) => None,
-                    None => table
-                        .and_then(|t| t.faces().get(fi))
-                        .and_then(|f| f.carrier.rational_net()),
-                },
-                None,
-                0,
-            ),
-        };
-        let net = match net {
-            Some(net) => {
-                let mapped = net.map_points(|p| transform_point(p, op))?;
-                Some(if improper {
-                    mapped.reversed_loop(false)?
-                } else {
-                    mapped
-                })
-            }
-            None => None,
-        };
-        hints.push(truck_shapeops::boolean::result_table::SourceFaceHint {
-            leaf_witness,
-            net,
-            proj: proj.map(|proj| transform_projection(proj, op)),
-        });
-        let loop_ = face.loop_();
-        let carriers = face.carriers();
-        if improper {
-            let reversed: Vec<usize> = loop_.iter().rev().copied().collect();
-            let reversed_carriers = super::leaf::reversed_edge_labels(carriers);
-            let mut holes = Vec::with_capacity(face.holes().len());
-            let mut hole_carriers = Vec::with_capacity(face.hole_carriers().len());
-            for (hole, hc) in face.holes().iter().zip(face.hole_carriers().iter()) {
-                holes.push(hole.iter().rev().copied().collect());
-                hole_carriers.push(super::leaf::reversed_edge_labels(hc));
-            }
-            let hole_uvs: Vec<Vec<[f64; 2]>> = face
-                .hole_uvs()
-                .iter()
-                .map(|huv| huv.iter().rev().copied().collect())
-                .collect();
-            let net = match face.net() {
-                Some(net) => {
-                    let mapped = net.map_points(|p| transform_point(p, op))?;
-                    Some(mapped.reversed_loop(false)?)
-                }
-                None => None,
-            };
-            faces.push(truck_shapeops::boolean::nary::LeafFaceInput {
-                loop_: reversed,
-                carriers: reversed_carriers,
-                holes,
-                hole_carriers,
-                net,
-                outer_uv: face.outer_uv().iter().rev().copied().collect(),
-                hole_uvs,
-                carrier_id: face.carrier_id(),
-                span_uv_domain: face
-                    .span_uv_domain()
-                    .map(|proj| transform_projection(proj, op)),
-            });
+    let mut removed = BTreeSet::new();
+    let mut new_faces = Vec::with_capacity(table.faces().len());
+    for (fi, face) in table.faces().iter().enumerate() {
+        removed.insert(fi);
+        let carrier = transform_face_carrier(&face.carrier, op)?;
+        let outer = if improper {
+            face.outer.iter().rev().copied().collect()
         } else {
-            let net = match face.net() {
-                Some(net) => Some(net.map_points(|p| transform_point(p, op))?),
-                None => None,
-            };
-            faces.push(truck_shapeops::boolean::nary::LeafFaceInput {
-                loop_: loop_.to_vec(),
-                carriers: carriers.to_vec(),
-                holes: face.holes().to_vec(),
-                hole_carriers: face.hole_carriers().to_vec(),
-                net,
-                outer_uv: face.outer_uv().to_vec(),
-                hole_uvs: face.hole_uvs().to_vec(),
-                carrier_id: face.carrier_id(),
-                span_uv_domain: face
-                    .span_uv_domain()
-                    .map(|proj| transform_projection(proj, op)),
-            });
-        }
+            face.outer.clone()
+        };
+        let holes = if improper {
+            face.holes
+                .iter()
+                .map(|h| h.iter().rev().copied().collect())
+                .collect()
+        } else {
+            face.holes.clone()
+        };
+        new_faces.push(FacePatchSpec {
+            id: face.id,
+            group_id: face.group_id,
+            carrier,
+            outer,
+            holes,
+            provenance: face.provenance,
+        });
     }
-    let transformed = LeafBoundary::from_face_inputs(vertices, faces)?;
-    let mix = if let Some(axis) = op.pure_mirror_axis() {
+    table.replace_faces(new_vertices, &removed, new_faces).ok()
+}
+
+fn symmetry_mix(op: SymmetryOp) -> u64 {
+    if let Some(axis) = op.pure_mirror_axis() {
         0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(axis as u64 + 1)
     } else if op.is_pure_translation() {
         let mut h = 0x517c_c1b7_2722_0a95_u64;
@@ -732,13 +786,145 @@ fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
             h = h.wrapping_mul(0x0000_0100_0000_01b3);
         }
         h
+    }
+}
+
+fn transform_realized(realized: &Realized, op: SymmetryOp) -> Option<Realized> {
+    if op.is_identity() {
+        return Some(realized.clone());
+    }
+    let mix = symmetry_mix(op);
+    let source_hints = realized.source_hints();
+    // Ready ResultTables (e.g. BlendRewrite / ShellRewrite) may hold analytic
+    // carriers with `net: None` (such as ShellRewrite cylinders/spheres/cones/tori);
+    // transforming the ResultTable directly preserves every carrier without
+    // falling back to `FaceCarrier::Faceted`.
+    if source_hints.is_none()
+        && let Some(ready_table) = realized.result_table()
+        && let Some(transformed_table) = transform_ready_result_table(ready_table, op)
+    {
+        let prov: Vec<truck_shapeops::boolean::nary::FaceProvenance> = transformed_table
+            .faces()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                f.provenance.map(|p| {
+                    truck_shapeops::boolean::nary::FaceProvenance::new(
+                        i as u32,
+                        p.source_leaf(),
+                        p.source_face(),
+                    )
+                })
+            })
+            .collect();
+        let boundary = transformed_table.boundary().clone();
+        return Some(
+            Realized::from_assembly(realized.witness() ^ mix, boundary, prov)
+                .with_result_table(transformed_table)
+                .with_construction_grade(realized.construction_grade())
+                .with_residuals(realized.residuals().to_vec()),
+        );
+    }
+    let boundary = realized.assembled()?;
+    let vertices: Vec<[f64; 3]> = boundary
+        .vertices()
+        .iter()
+        .map(|&v| transform_point(v, op))
+        .collect();
+    let improper = op.is_improper();
+    // The result table of a transformed solid is built from the source's
+    // per-face hints (exact nets and planar frames that the assembled faces
+    // do not carry themselves), moved by the same transform, so the
+    // transformed solid keeps exact facts.
+    let table = if source_hints.is_some() {
+        None
+    } else {
+        realized.result_table()
     };
+    let has_table = source_hints.is_some() || table.is_some();
+    let mut hints = Vec::with_capacity(boundary.faces().len());
+    let mut faces = Vec::with_capacity(boundary.faces().len());
+    for (fi, face) in boundary.faces().iter().enumerate() {
+        let (net, proj, leaf_witness) = match source_hints.and_then(|h| h.get(fi)) {
+            Some(hint) => (hint.net.as_ref(), hint.proj, hint.leaf_witness),
+            None => (
+                match face.net() {
+                    Some(_) => None,
+                    None => table
+                        .and_then(|t| t.faces().get(fi))
+                        .and_then(|f| f.carrier.rational_net()),
+                },
+                None,
+                0,
+            ),
+        };
+        let net = match net {
+            Some(net) => Some(transform_net(net, op)?),
+            None => None,
+        };
+        hints.push(truck_shapeops::boolean::result_table::SourceFaceHint {
+            leaf_witness,
+            net,
+            proj: proj.map(|proj| transform_projection(proj, op)),
+        });
+        let loop_ = face.loop_();
+        let carriers = face.carriers();
+        let net = match face.net() {
+            Some(net) => Some(transform_net(net, op)?),
+            None => None,
+        };
+        if improper {
+            let reversed: Vec<usize> = loop_.iter().rev().copied().collect();
+            let reversed_carriers = super::leaf::reversed_edge_labels(carriers);
+            let mut holes = Vec::with_capacity(face.holes().len());
+            let mut hole_carriers = Vec::with_capacity(face.hole_carriers().len());
+            for (hole, hc) in face.holes().iter().zip(face.hole_carriers().iter()) {
+                holes.push(hole.iter().rev().copied().collect());
+                hole_carriers.push(super::leaf::reversed_edge_labels(hc));
+            }
+            let hole_uvs: Vec<Vec<[f64; 2]>> = face
+                .hole_uvs()
+                .iter()
+                .map(|huv| huv.iter().rev().copied().collect())
+                .collect();
+            faces.push(truck_shapeops::boolean::nary::LeafFaceInput {
+                loop_: reversed,
+                carriers: reversed_carriers,
+                holes,
+                hole_carriers,
+                net,
+                outer_uv: face.outer_uv().iter().rev().copied().collect(),
+                hole_uvs,
+                carrier_id: face.carrier_id(),
+                span_uv_domain: face
+                    .span_uv_domain()
+                    .map(|proj| transform_projection(proj, op)),
+            });
+        } else {
+            faces.push(truck_shapeops::boolean::nary::LeafFaceInput {
+                loop_: loop_.to_vec(),
+                carriers: carriers.to_vec(),
+                holes: face.holes().to_vec(),
+                hole_carriers: face.hole_carriers().to_vec(),
+                net,
+                outer_uv: face.outer_uv().to_vec(),
+                hole_uvs: face.hole_uvs().to_vec(),
+                carrier_id: face.carrier_id(),
+                span_uv_domain: face
+                    .span_uv_domain()
+                    .map(|proj| transform_projection(proj, op)),
+            });
+        }
+    }
+    let transformed = LeafBoundary::from_face_inputs(vertices, faces)?;
     let placed = Realized::from_assembly(
         realized.witness() ^ mix,
         transformed,
         realized.provenance().to_vec(),
-    );
-    Some(if table.is_some() {
+    )
+    .with_construction_grade(realized.construction_grade())
+    .with_residuals(realized.residuals().to_vec());
+    Some(if has_table {
         placed.with_lazy_result_table(hints)
     } else {
         placed
@@ -1637,7 +1823,15 @@ mod tests {
         for axis in 0..3 {
             let mirrored = transform_realized(realized, SymmetryOp::mirror(axis))
                 .expect("the mirror transforms");
+            assert!(
+                mirrored.result_table().is_some(),
+                "axis {axis}: mirrored member must retain ResultTable"
+            );
             let facts = crate::realize::realized_member_facts(&mirrored);
+            assert!(
+                facts.exact_available,
+                "axis {axis}: mirrored member must keep exact_available=true (no F2 fallback)"
+            );
             assert_eq!(facts.edges, original.edges, "axis {axis}");
             assert!(
                 (facts.volume - original.volume).abs() <= 1.0e-9 * original.volume,
@@ -1645,7 +1839,130 @@ mod tests {
                 facts.volume,
                 original.volume
             );
+            assert!(
+                (facts.area - original.area).abs() <= 1.0e-9 * original.area,
+                "axis {axis}: mirrored area {} vs original {}",
+                facts.area,
+                original.area
+            );
         }
+    }
+
+    #[test]
+    fn mirrored_and_symmetry_cloned_group_preserves_exact_result_table() {
+        let cyl = TreeNode::Part {
+            part: PartSpec {
+                scale: None,
+                solid: SolidSpec::Cylinder {
+                    radius: 3.0,
+                    height: 6.0,
+                    axis: "z".to_string(),
+                },
+                x: 10.0,
+                y: 0.0,
+                z: 0.0,
+                rz: 0.0,
+                rotation: None,
+                mirror: None,
+                label: None,
+                color: None,
+            },
+        };
+        let cutter = TreeNode::Part {
+            part: PartSpec {
+                scale: None,
+                solid: SolidSpec::Box {
+                    length: 2.0,
+                    width: 2.0,
+                    height: 8.0,
+                },
+                x: 10.0,
+                y: 0.0,
+                z: 0.0,
+                rz: 0.0,
+                rotation: None,
+                mirror: None,
+                label: None,
+                color: None,
+            },
+        };
+        let member_a = TreeNode::Boolean {
+            boolean: crate::bd_bridge::BooleanNode {
+                mode: crate::facade::ModeValue::Subtract,
+                a: Box::new(cyl.clone()),
+                b: Box::new(cutter.clone()),
+                label: None,
+                color: None,
+            },
+            placement: None,
+        };
+        // Mirrored copy across X = 0 (exercises find_symmetry_clones mirror path)
+        // and translated copy (exercises find_symmetry_clones translate path).
+        let member_mirrored = TreeNode::Boolean {
+            boolean: crate::bd_bridge::BooleanNode {
+                mode: crate::facade::ModeValue::Subtract,
+                a: Box::new(cyl),
+                b: Box::new(cutter),
+                label: None,
+                color: None,
+            },
+            placement: Some(crate::bd_bridge::Placement {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                rz: 0.0,
+                rotation: None,
+                mirror: Some("x".to_string()),
+                scale: None,
+            }),
+        };
+        let compound = group(vec![member_a, member_mirrored]);
+        let set = realize_tree(&compound).expect("mirrored symmetry compound realizes");
+        assert_eq!(set.len(), 2);
+        let facts0 = crate::realize::realized_member_facts(set.members()[0].realized());
+        let facts1 = crate::realize::realized_member_facts(set.members()[1].realized());
+        assert!(facts0.exact_available && facts1.exact_available);
+        assert!(set.members()[1].realized().result_table().is_some());
+        assert!((facts0.volume - facts1.volume).abs() <= 1.0e-9 * facts0.volume);
+        assert!((facts0.area - facts1.area).abs() <= 1.0e-9 * facts0.area);
+    }
+
+    #[test]
+    fn ready_result_table_mirror_retains_analytic_carriers_and_exact_facts() {
+        // Ready ResultTable with netless Cylinder carrier (mirrors ShellRewrite output).
+        let cyl_tree = TreeNode::Part {
+            part: PartSpec {
+                scale: None,
+                solid: SolidSpec::Cylinder {
+                    radius: 4.0,
+                    height: 5.0,
+                    axis: "z".to_string(),
+                },
+                x: 10.0,
+                y: 2.0,
+                z: 0.0,
+                rz: 0.0,
+                rotation: None,
+                mirror: None,
+                label: None,
+                color: None,
+            },
+        };
+        let base_set = realize_tree(&cyl_tree).expect("cylinder realizes");
+        let base_table = base_set.members()[0]
+            .realized()
+            .result_table()
+            .expect("base table")
+            .clone();
+        let ready = Realized::from_result_table(base_table);
+        let orig = crate::realize::realized_member_facts(&ready);
+        let mirrored =
+            transform_realized(&ready, SymmetryOp::mirror(0)).expect("ready ResultTable mirrors");
+        assert!(mirrored.result_table().is_some());
+        let mfacts = crate::realize::realized_member_facts(&mirrored);
+        assert!(mfacts.exact_available);
+        assert!((mfacts.volume - orig.volume).abs() <= 1.0e-9 * orig.volume);
+        assert!((mfacts.area - orig.area).abs() <= 1.0e-9 * orig.area);
     }
 
     fn box_at(x: f64) -> TreeNode {

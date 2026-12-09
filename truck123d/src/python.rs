@@ -11,7 +11,10 @@ use pyo3::types::{PyAny, PyDict};
 
 use crate::gil::{self, ModulusSpec};
 use crate::marshal::{ExceptionClass, Marshaled, RefusedPayload, UnresolvedPayload};
-use crate::{Refused, Unresolved};
+use crate::{
+    RefusalDisproven, RefusalEmpty, RefusalInconclusive, RefusalNotBuilt, RefusalUnsupported,
+    Refused, Unresolved,
+};
 use truck_base::evidence::{Modulus, ModulusShape, Refusal};
 
 // CG-BINDING: the certified-funnel binding module (the pyo3 translation over
@@ -130,6 +133,67 @@ pub fn kernel_evidence_compose(py: Python<'_>, a_json: &str, b_json: &str) -> Py
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefusalSubclass {
+    NotBuilt,
+    Inconclusive,
+    Disproven,
+    Unsupported,
+    Empty,
+    Unresolved,
+}
+
+impl RefusalSubclass {
+    fn py_type<'py>(self, py: Python<'py>) -> Bound<'py, PyAny> {
+        match self {
+            Self::NotBuilt => py.get_type::<RefusalNotBuilt>().into_any(),
+            Self::Inconclusive => py.get_type::<RefusalInconclusive>().into_any(),
+            Self::Disproven => py.get_type::<RefusalDisproven>().into_any(),
+            Self::Unsupported => py.get_type::<RefusalUnsupported>().into_any(),
+            Self::Empty => py.get_type::<RefusalEmpty>().into_any(),
+            Self::Unresolved => py.get_type::<Unresolved>().into_any(),
+        }
+    }
+}
+
+fn classify_evidence_refusal(refusal: &Refusal) -> RefusalSubclass {
+    match refusal {
+        Refusal::NumericallyUnresolved { .. } => RefusalSubclass::Unresolved,
+        Refusal::Empty => RefusalSubclass::Empty,
+        Refusal::UnsupportedEnvelope(_) => RefusalSubclass::Unsupported,
+        Refusal::CompositionMarginExhausted(_) => RefusalSubclass::Inconclusive,
+        Refusal::InputOutsideBackwardBudget(_)
+        | Refusal::Contradictory(_)
+        | Refusal::Collapsed(_, _)
+        | Refusal::ForwardToleranceExceeded { .. } => RefusalSubclass::Disproven,
+    }
+}
+
+fn classify_realize_refusal(refusal: &truck_epistemics::realize::Refusal) -> RefusalSubclass {
+    use truck_epistemics::realize::{Backing, RefusalKind};
+    let ev = refusal.evidence();
+    let is_empty = ev.predicate.as_deref().is_some_and(|p| p.contains("empty"))
+        || ev
+            .causes
+            .iter()
+            .any(|c| c.contains("the result is the empty set"));
+    if is_empty {
+        return RefusalSubclass::Empty;
+    }
+    match refusal.kind() {
+        RefusalKind::NonDyadicSharedRequest | RefusalKind::TranscendentalCarrier => {
+            return RefusalSubclass::Unsupported;
+        }
+        RefusalKind::NotBuilt { .. } => return RefusalSubclass::NotBuilt,
+        _ => {}
+    }
+    match refusal.backing() {
+        Backing::NotBuilt => RefusalSubclass::NotBuilt,
+        Backing::Inconclusive => RefusalSubclass::Inconclusive,
+        Backing::Disproven => RefusalSubclass::Disproven,
+    }
+}
+
 /// Converts a landed `Refusal` into the typed Python exception, payload and
 /// all. The conversion itself cannot fail; every failure mode here falls back
 /// to a runtime error carrying the marshaled message (H-1: no unwinding).
@@ -137,8 +201,9 @@ fn refusal_to_pyerr(py: Python<'_>, refusal: &Refusal) -> PyErr {
     let marshaled = Marshaled::from_refusal(refusal);
     let payload = serde_json::to_value(&marshaled.payload).unwrap_or(serde_json::Value::Null);
     let class = match marshaled.class {
-        ExceptionClass::Refused => py.get_type::<Refused>().into_any(),
-        ExceptionClass::Unresolved => py.get_type::<Unresolved>().into_any(),
+        ExceptionClass::Refused | ExceptionClass::Unresolved => {
+            classify_evidence_refusal(refusal).py_type(py)
+        }
     };
     match exception_instance(py, class, &marshaled.message, &payload) {
         Ok(instance) => PyErr::from_value(instance),
@@ -325,6 +390,7 @@ pub fn bd_realize_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
             "nonmanifold_edges": facts.nonmanifold_edges,
             "pinch_vertices": facts.pinch_vertices,
             "irregular_vertex_links": facts.irregular_vertex_links,
+            "exact_available": facts.exact_available,
         }))
         .map_err(|e| PyRuntimeError::new_err(format!("facts serialization failed: {e}"))),
         Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
@@ -749,7 +815,7 @@ pub fn bd_realize_accuracy(py: Python<'_>, tree_json: &str, surface_tol: f64) ->
     }
 }
 
-/// Maps the realize `Refusal` to the typed `Refused` exception, payload and
+/// Maps the realize `Refusal` to the typed `Refused` subclass, payload and
 /// all. The payload is the E-R5 two-namespace shape; Python writes only
 /// `client`, never `kernel.*`.
 #[cfg(not(test))]
@@ -761,7 +827,8 @@ fn realize_refusal_to_pyerr(py: Python<'_>, refusal: &truck_epistemics::realize:
         "extensions": serde_json::Value::Object(serde_json::Map::new()),
     });
     let message = format!("kernel refusal: {refusal}");
-    match exception_instance(py, py.get_type::<Refused>().into_any(), &message, &payload) {
+    let class = classify_realize_refusal(refusal).py_type(py);
+    match exception_instance(py, class, &message, &payload) {
         Ok(instance) => PyErr::from_value(instance),
         Err(e) => e,
     }
@@ -837,5 +904,131 @@ print(json.dumps(err))
         assert_eq!(err["phase"], serde_json::json!("client_guard"));
         assert_eq!(err["payload"]["tool_count"], serde_json::json!(14));
         assert_eq!(err["payload"]["expected_min_faces"], serde_json::json!(20));
+    }
+
+    #[test]
+    fn refusal_classification_maps_evidence_and_realize_backings_to_subclasses() {
+        use super::{RefusalSubclass, classify_evidence_refusal, classify_realize_refusal};
+        use truck_base::evidence::{
+            Budget, ContradictionWitness, EnvelopeCase, MarginWitness, Prop, Refusal,
+            RepairWitness, Truth, UnresolvedWitness,
+        };
+        use truck_epistemics::realize::{
+            Backing, Cause, Evidence, NodeId, RefusalKind, Stage, stage_run,
+        };
+
+        assert_eq!(
+            classify_evidence_refusal(&Refusal::Empty),
+            RefusalSubclass::Empty
+        );
+        assert_eq!(
+            classify_evidence_refusal(&Refusal::UnsupportedEnvelope(
+                EnvelopeCase::NonCanonicalCarrier
+            )),
+            RefusalSubclass::Unsupported
+        );
+        assert_eq!(
+            classify_evidence_refusal(&Refusal::CompositionMarginExhausted(MarginWitness {
+                stage: "R3"
+            })),
+            RefusalSubclass::Inconclusive
+        );
+        assert_eq!(
+            classify_evidence_refusal(&Refusal::InputOutsideBackwardBudget(RepairWitness {
+                stage: "R2"
+            })),
+            RefusalSubclass::Disproven
+        );
+        assert_eq!(
+            classify_evidence_refusal(&Refusal::Contradictory(ContradictionWitness {
+                prop: Prop::AnalyticCarrier,
+                left: Truth::True,
+                right: Truth::False,
+            })),
+            RefusalSubclass::Disproven
+        );
+        assert_eq!(
+            classify_evidence_refusal(&Refusal::NumericallyUnresolved {
+                spent: Budget::new(1, 1, 1),
+                witness: UnresolvedWitness::RootNotIsolated,
+            }),
+            RefusalSubclass::Unresolved
+        );
+
+        let node = NodeId::new([0u8; 32]);
+        let run_cause = |cause: Cause| -> truck_epistemics::realize::Refusal {
+            stage_run(
+                Stage::R6,
+                &node,
+                &(),
+                |_| Err::<(), Cause>(cause),
+                |_, _| truck_epistemics::realize::ClaimVerdict::Proven(()),
+            )
+            .expect_err("must refuse")
+        };
+
+        let not_built = run_cause(Cause::Local {
+            backing: Backing::NotBuilt,
+            kind: RefusalKind::NotBuilt {
+                link: "R0-normalize".to_string(),
+            },
+            leaves: Vec::new(),
+            evidence: Evidence::default(),
+            partial: None,
+        });
+        assert_eq!(
+            classify_realize_refusal(&not_built),
+            RefusalSubclass::NotBuilt
+        );
+
+        let empty = run_cause(Cause::Local {
+            backing: Backing::NotBuilt,
+            kind: RefusalKind::NotBuilt {
+                link: "R6-assemble".to_string(),
+            },
+            leaves: Vec::new(),
+            evidence: Evidence {
+                predicate: Some("the kept set is empty: the result is the empty set".to_string()),
+                ..Evidence::default()
+            },
+            partial: None,
+        });
+        assert_eq!(classify_realize_refusal(&empty), RefusalSubclass::Empty);
+
+        let inconclusive = run_cause(Cause::Local {
+            backing: Backing::Inconclusive,
+            kind: RefusalKind::AssemblyNonManifold,
+            leaves: Vec::new(),
+            evidence: Evidence::default(),
+            partial: None,
+        });
+        assert_eq!(
+            classify_realize_refusal(&inconclusive),
+            RefusalSubclass::Inconclusive
+        );
+
+        let disproven = run_cause(Cause::Local {
+            backing: Backing::Disproven,
+            kind: RefusalKind::LeafComplexInvalid,
+            leaves: Vec::new(),
+            evidence: Evidence::default(),
+            partial: None,
+        });
+        assert_eq!(
+            classify_realize_refusal(&disproven),
+            RefusalSubclass::Disproven
+        );
+
+        let unsupported = run_cause(Cause::Local {
+            backing: Backing::Disproven,
+            kind: RefusalKind::TranscendentalCarrier,
+            leaves: Vec::new(),
+            evidence: Evidence::default(),
+            partial: None,
+        });
+        assert_eq!(
+            classify_realize_refusal(&unsupported),
+            RefusalSubclass::Unsupported
+        );
     }
 }

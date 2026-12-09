@@ -113,7 +113,10 @@ pub use assembly_emit::{
     AssemblyContactIntent, AssemblyNode, AssemblyPart, AssemblyReport, EvidenceRowKind,
     SolidHandle, assembly_occurrence_labels, emit_step_assembly, read_step_assembly,
 };
-pub use exceptions::{Refused, TruckError, Unresolved};
+pub use exceptions::{
+    RefusalDisproven, RefusalEmpty, RefusalInconclusive, RefusalNotBuilt, RefusalUnsupported,
+    Refused, TruckError, Unresolved,
+};
 pub use facade::{AxisValue, FacadeOp, FacadeReport, FacadeTable, ModeValue, run_facade};
 pub use gil::ModulusSpec;
 pub use glb_emit::{GlbMesh, GlbNodePayload, SrgbColor, emit_glb};
@@ -144,6 +147,17 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTruckSolid>()?;
     m.add("TruckError", m.py().get_type::<TruckError>())?;
     m.add("Refused", m.py().get_type::<Refused>())?;
+    m.add("RefusalNotBuilt", m.py().get_type::<RefusalNotBuilt>())?;
+    m.add(
+        "RefusalInconclusive",
+        m.py().get_type::<RefusalInconclusive>(),
+    )?;
+    m.add("RefusalDisproven", m.py().get_type::<RefusalDisproven>())?;
+    m.add(
+        "RefusalUnsupported",
+        m.py().get_type::<RefusalUnsupported>(),
+    )?;
+    m.add("RefusalEmpty", m.py().get_type::<RefusalEmpty>())?;
     m.add("Unresolved", m.py().get_type::<Unresolved>())?;
     m.add_function(wrap_pyfunction!(python::marshal_refused, m)?)?;
     m.add_function(wrap_pyfunction!(python::marshal_unresolved, m)?)?;

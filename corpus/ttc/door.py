@@ -317,6 +317,38 @@ def _kernel_node(node):
     return node
 
 
+_REFUSED_CLASS_NAMES = frozenset((
+    "Refused",
+    "RefusalNotBuilt",
+    "RefusalInconclusive",
+    "RefusalDisproven",
+    "RefusalUnsupported",
+    "RefusalEmpty",
+))
+
+
+def _is_refused_exc(exc):
+    """True when ``exc`` is ``truck123d.Refused`` or any typed subclass."""
+    if _T123D is not None:
+        refused_cls = getattr(_T123D, "Refused", None)
+        if isinstance(refused_cls, type) and isinstance(exc, refused_cls):
+            return True
+    return type(exc).__name__ in _REFUSED_CLASS_NAMES
+
+
+def _is_unresolved_exc(exc):
+    """True when ``exc`` is ``truck123d.Unresolved`` or any subclass."""
+    if _T123D is not None:
+        unresolved_cls = getattr(_T123D, "Unresolved", None)
+        if isinstance(unresolved_cls, type) and isinstance(exc, unresolved_cls):
+            return True
+    return type(exc).__name__ == "Unresolved"
+
+
+def _is_kernel_refusal_exc(exc):
+    return _is_refused_exc(exc) or _is_unresolved_exc(exc)
+
+
 def _kernel_realize(node, verb=None, carrier=None, phase=None, via=None):
     """Calls the realize entry (`truck123d.bd_realize`) and threads the refusal
     metadata onto a typed refusal before re-raising. Reached only under
@@ -324,8 +356,20 @@ def _kernel_realize(node, verb=None, carrier=None, phase=None, via=None):
     try:
         return _T123D.bd_realize(json.dumps(_kernel_node(node)))
     except BaseException as exc:
-        if type(exc).__name__ in ("Refused", "Unresolved"):
+        if _is_kernel_refusal_exc(exc):
             _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
+        raise
+
+
+def _kernel_realize_facts(node, verb=None, carrier=None, phase=None, via=None):
+    """Calls ``truck123d.bd_realize_facts`` with typed refusal augmentation and
+    swallowed-refusal tracking."""
+    try:
+        return json.loads(_T123D.bd_realize_facts(json.dumps(_kernel_node(node))))
+    except BaseException as exc:
+        if _is_kernel_refusal_exc(exc):
+            _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
+        _record_swallowed_refusal(exc)
         raise
 
 
@@ -344,12 +388,7 @@ def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
     missing may refuse only when no kernel refusal is in flight."""
     if _REALIZE:
         if hasattr(_T123D, "bd_realize_facts"):
-            try:
-                raw = json.loads(_T123D.bd_realize_facts(json.dumps(_kernel_node(node))))
-            except BaseException as exc:
-                if type(exc).__name__ in ("Refused", "Unresolved"):
-                    _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
-                raise
+            raw = _kernel_realize_facts(node, verb=verb, carrier=carrier, phase=phase, via=via)
             vol = float(raw["volume"])
             return json.dumps({
                 "volume": vol,
@@ -365,13 +404,13 @@ def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
         try:
             return _T123D.bd_facts(json.dumps(_kernel_node(node)))
         except BaseException as exc:
-            if type(exc).__name__ in ("Refused", "Unresolved"):
+            if _is_kernel_refusal_exc(exc):
                 _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
             raise
     try:
         return _T123D.bd_facts(json.dumps(_kernel_node(node)))
     except BaseException as exc:
-        if type(exc).__name__ in ("Refused", "Unresolved"):
+        if _is_kernel_refusal_exc(exc):
             _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
         raise
 
@@ -545,7 +584,7 @@ def _record_op_trace(exc, verb=None, carrier=None, phase=None, code=None):
 def _record_swallowed_refusal(exc):
     """Remember the first typed refusal a door-side probe swallowed (FHC-G5)."""
     global _SWALLOWED_REFUSAL
-    if _SWALLOWED_REFUSAL is None and type(exc).__name__ in ("Refused", "Unresolved"):
+    if _SWALLOWED_REFUSAL is None and _is_kernel_refusal_exc(exc):
         _SWALLOWED_REFUSAL = exc
     return exc
 
@@ -1060,7 +1099,7 @@ class _Frame:
             return [self.__mul__(item) for item in other]
         if isinstance(other, _Part):
             return _place_part(self, other)
-        if isinstance(other, (_BlendRewriteResult, _ShellRewriteResult)):
+        if isinstance(other, (_BlendRewriteResult, _ShellRewriteResult, _FilletResult)):
             return other._placed(self)
         if isinstance(other, _BooleanResult):
             return other._placed(self)
@@ -3388,7 +3427,24 @@ class _EmptySelection:
     def __len__(self):
         return 0
 
-    def filter_by(self, axis):
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return self
+        raise IndexError("empty selection")
+
+    def filter_by(self, axis, reverse=False, tolerance=1e-5):
+        return self
+
+    def filter_by_position(self, axis, minimum, maximum, inclusive=(True, True)):
+        return self
+
+    def sort_by(self, axis=None, reverse=False):
+        return self
+
+    def group_by(self, axis=None, tol_digits=6):
+        return []
+
+    def edges(self):
         return self
 
     def take(self, count):
@@ -4025,7 +4081,13 @@ def offset(objects, amount, openings=None, kind=None, **kwargs):
                 "mode": mode,
             }
         }
-        _T123D.bd_realize_facts(json.dumps(node))
+        _kernel_realize_facts(
+            node,
+            verb="offset",
+            carrier="shell_rewrite",
+            phase="admission",
+            via="offset",
+        )
         return _ShellRewriteResult(node)
     if type(part) is not _Part or not _primitive_faces(part):
         refuse("only a placed, unmirrored, unscaled box or cylinder")
@@ -4703,14 +4765,7 @@ class _Shape:
         the trims recompute at every step.
         """
         if isinstance(other, (list, tuple)):
-            tools = []
-            def _collect_tools(seq):
-                for item in seq:
-                    if isinstance(item, (list, tuple)):
-                        _collect_tools(item)
-                    else:
-                        tools.append(item)
-            _collect_tools(other)
+            tools = _flatten_boolean_tools(other)
             if not tools:
                 return self
             _trace_op(verb or mode, (self,) + tuple(tools))
@@ -4736,7 +4791,8 @@ class _Shape:
                     via="boolean",
                 )
             result = _BooleanResult(node)
-            result._chain_steps = _extend_chain(self, mode)
+            result._chain_steps = _extend_chain(self, mode, grouped=len(tools) > 1)
+            result.tool_count = len(tools) + 1
             return result
         _trace_op(verb or mode, (self, other))
         if _dry_trace_active():
@@ -4799,6 +4855,7 @@ class _Shape:
         ``bd_bridge::fuse_nary``. The depth-1 two-tool case stays the landed
         binary path. The 2A.7 ledger records the composition order and the
         per-group budget."""
+        tools = _flatten_boolean_tools(tools)
         if not tools:
             return self
         _trace_op("fuse", (self,) + tuple(tools))
@@ -4833,15 +4890,48 @@ class _Shape:
         # The chain is admitted once, at its last step: that node holds every
         # tool and the kernel flattens it into one n-ary operation, so an
         # intermediate admission would only re-measure a growing prefix.
+        tools = _flatten_boolean_tools(tools)
         result = self
         for k, tool in enumerate(tools):
             result = result._boolean(tool, "subtract", verb="cut", admit=k + 1 == len(tools))
         return result
 
     def intersect(self, *tools):
-        result = self
-        for k, tool in enumerate(tools):
-            result = result._boolean(tool, "intersect", verb="intersect", admit=k + 1 == len(tools))
+        """build123d ``intersect(*tools)``: grouped ``Common`` semantics.
+
+        With one tool, computes ``self ∩ tool``. With multiple tools, computes
+        ``self ∩ (tool_0 ∪ tool_1 ∪ ...)`` (matching ``BRepAlgoAPI_Common``
+        over a tool compound)."""
+        tools = _flatten_boolean_tools(tools)
+        if not tools:
+            return self
+        if len(tools) == 1:
+            return self._boolean(tools[0], "intersect", verb="intersect", admit=True)
+        _trace_op("intersect", (self,) + tuple(tools))
+        if _dry_trace_active():
+            base_count = getattr(self, "tool_count", 0)
+            return _SkipMarker("intersect", tool_count=base_count + len(tools))
+        for tool in tools:
+            if not isinstance(tool, _Shape):
+                _refuse(
+                    "a boolean operand outside a kernel-engine row is not a kernel-engine row",
+                    code="E_NOT_A_KERNEL_ROW",
+                    verb="intersect",
+                    carrier="boolean_operand",
+                    phase="admission",
+                )
+        node = _grouped_boolean_node(self, tools, "intersect")
+        if _T123D is not None:
+            _kernel_facts(
+                node,
+                verb="intersect",
+                carrier="grouped_intersect",
+                phase="admission",
+                via="intersect_grouped",
+            )
+        result = _BooleanResult(node)
+        result._chain_steps = _extend_chain(self, "intersect", grouped=True)
+        result.tool_count = len(tools) + 1
         return result
 
 
@@ -5689,11 +5779,33 @@ def _boolean_node(a, b, mode):
     return {"boolean": {"mode": mode, "a": a._node(), "b": b._node()}}
 
 
+def _flatten_boolean_tools(tools):
+    """Flatten nested lists/tuples of boolean tool operands, ignoring None."""
+    flat = []
+
+    def _collect(seq):
+        for item in seq:
+            if item is None:
+                continue
+            if isinstance(item, (list, tuple)):
+                _collect(item)
+            else:
+                flat.append(item)
+
+    _collect(tools)
+    return flat
+
+
 def _grouped_boolean_node(base, tools, mode):
-    """The recorded grouped n-ary row (BC-070): left-associated same-mode
-    boolean nodes over ``base`` plus ``tools``. The native executor flattens
-    the same-mode tree into ONE compound-indicator operation, so the grouped
-    fuse is recorded as one grouped execution rather than a binary chain."""
+    """The recorded grouped n-ary row (BC-070).
+
+    For ``union`` and ``subtract``, left-associated same-mode nodes over
+    ``base`` plus ``tools`` denote ``base ∪ (⋃ tools)`` and
+    ``base \\ (⋃ tools)``. For ``intersect``, grouped ``Common`` semantics
+    denotes ``base ∩ (⋃ tools)``."""
+    if mode == "intersect" and len(tools) >= 2:
+        tools_node = _grouped_boolean_node(tools[0], tools[1:], "union")
+        return {"boolean": {"mode": "intersect", "a": base._node(), "b": tools_node}}
     node = base._node()
     for tool in tools:
         node = {"boolean": {"mode": mode, "a": node, "b": tool._node()}}
@@ -8189,8 +8301,10 @@ class _FilletResult(_Shape):
     the depth-1 rule (a group or another op node) refuses typed naming the
     carrier."""
 
-    def __init__(self, node):
+    def __init__(self, node, base=None, edges=()):
         self._node_data = node
+        self._base = base
+        self._edges = list(edges)
         self.label = ""
         self.color = None
         self._type_name = "FilletResult"
@@ -8201,8 +8315,71 @@ class _FilletResult(_Shape):
     def solids(self):
         return [self]
 
+    def _leaves(self):
+        return [self]
+
+    def _copy(self):
+        out = _FilletResult(dict(self._node_data), base=self._base, edges=self._edges)
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def moved(self, loc):
+        return loc * self
+
+    def locate(self, loc):
+        return loc * self
+
+    def _placed(self, frame):
+        if not isinstance(self._base, _Part):
+            _refuse("placing a fillet over a non-part base is not a kernel-engine row")
+        placed_base = _apply_frame_to_part(self._base, frame)
+        fillet_data = dict(self._node_data["fillet"])
+        fillet_data["base"] = placed_base._node()
+        out = _FilletResult({"fillet": fillet_data}, base=placed_base, edges=self._edges)
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def _mirrored(self, axis):
+        if not isinstance(self._base, _Part):
+            _refuse("mirroring a fillet over a non-part base is not a kernel-engine row")
+        mirrored_base = _mirror_row(self._base, axis)
+        fillet_data = dict(self._node_data["fillet"])
+        fillet_data["base"] = mirrored_base._node()
+        out = _FilletResult({"fillet": fillet_data}, base=mirrored_base, edges=self._edges)
+        out.label = self.label
+        out.color = self.color
+        return out
+
     def __repr__(self):
         return "FilletResult(radius={})".format(self._node_data["fillet"]["radius"])
+
+
+def _rewrite_facts(shape, verb, carrier, via):
+    """Shared facts path for realized boundary rewrites (blend / shell)."""
+    if _dry_trace_active():
+        return _declared_shape_facts(shape)
+    if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
+        raw = _kernel_realize_facts(
+            shape._node_data,
+            verb=verb,
+            carrier=carrier,
+            phase="facts",
+            via=via,
+        )
+        vol = float(raw["volume"])
+        return {
+            "volume": vol,
+            "volume_bracket": [vol, vol],
+            "area": float(raw["area"]),
+            "bbox": raw["bbox"],
+            "solid_count": int(raw.get("member_count", 1)),
+            "faces": int(raw.get("faces", 0)),
+            "edges": int(raw.get("edges", 0)),
+            "valid": bool(raw.get("valid", True)),
+        }
+    return _Shape._facts(shape)
 
 
 class _BlendRewriteResult(_Shape):
@@ -8225,20 +8402,7 @@ class _BlendRewriteResult(_Shape):
         return {"blend_rewrite": inner}
 
     def _facts(self):
-        if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
-            raw = json.loads(_T123D.bd_realize_facts(json.dumps(self._node_data)))
-            vol = float(raw["volume"])
-            return {
-                "volume": vol,
-                "volume_bracket": [vol, vol],
-                "area": float(raw["area"]),
-                "bbox": raw["bbox"],
-                "solid_count": int(raw.get("member_count", 1)),
-                "faces": int(raw.get("faces", 0)),
-                "edges": int(raw.get("edges", 0)),
-                "valid": bool(raw.get("valid", True)),
-            }
-        return super()._facts()
+        return _rewrite_facts(self, "fillet", "blend_rewrite", "_BlendRewriteResult._facts")
 
     def solids(self):
         return [self]
@@ -8298,20 +8462,7 @@ class _ShellRewriteResult(_Shape):
         return {"shell_rewrite": inner}
 
     def _facts(self):
-        if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
-            raw = json.loads(_T123D.bd_realize_facts(json.dumps(self._node_data)))
-            vol = float(raw["volume"])
-            return {
-                "volume": vol,
-                "volume_bracket": [vol, vol],
-                "area": float(raw["area"]),
-                "bbox": raw["bbox"],
-                "solid_count": int(raw.get("member_count", 1)),
-                "faces": int(raw.get("faces", 0)),
-                "edges": int(raw.get("edges", 0)),
-                "valid": bool(raw.get("valid", True)),
-            }
-        return super()._facts()
+        return _rewrite_facts(self, "offset", "shell_rewrite", "_ShellRewriteResult._facts")
 
     def solids(self):
         return [self]
@@ -8366,7 +8517,13 @@ def _submit_blend_rewrite(base, edge_list, kind, size):
         }
     }
     if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
-        _T123D.bd_realize_facts(json.dumps(node))
+        _kernel_realize_facts(
+            node,
+            verb=str(kind),
+            carrier="blend_rewrite",
+            phase="admission",
+            via="_submit_blend_rewrite",
+        )
     return _BlendRewriteResult(node)
 
 
@@ -8413,7 +8570,7 @@ def fillet(edges, radius, **kwargs):
             phase="admission",
             via="fillet",
         )
-    return _FilletResult(node)
+    return _FilletResult(node, base=base, edges=edge_list)
 
 
 def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
@@ -8617,7 +8774,7 @@ def mirror(shape, about=None, mode=None, **kwargs):
         return _mirror_row(shape, axis)
     if isinstance(shape, _BooleanResult):
         return _mirror_boolean_row(shape, axis)
-    if isinstance(shape, (_BlendRewriteResult, _ShellRewriteResult)):
+    if isinstance(shape, (_BlendRewriteResult, _ShellRewriteResult, _FilletResult)):
         return shape._mirrored(axis)
     if isinstance(shape, Compound):
         return Compound(children=[mirror(child, about=about) for child in shape._children])
@@ -9974,6 +10131,17 @@ Edge.make_bezier = staticmethod(lambda *points, weights=None: Bezier(*points, we
 Plane.ZX = Plane(origin=(0.0, 0.0, 0.0), x_dir=(0.0, 0.0, 1.0), z_dir=(0.0, 1.0, 0.0))
 
 
+def _solid_make_box(length, width, height, plane=None, **kwargs):
+    """build123d ``Solid.make_box(length, width, height, plane)``: the corner
+    sits at the plane origin and the box extends along +x, +y, +z."""
+    if kwargs:
+        _refuse("a Solid.make_box option is not a kernel-engine row: " + sorted(kwargs)[0])
+    part = Box(length, width, height, align=(Align.MIN, Align.MIN, Align.MIN))
+    if plane is not None and isinstance(plane, Plane):
+        return plane * part
+    return part
+
+
 def _solid_make_cylinder(radius, height, plane=None, angle=360.0, **kwargs):
     """build123d ``Solid.make_cylinder(radius, height, plane)``: the base disc
     sits on the plane origin and the cylinder runs along +z of the plane."""
@@ -10037,6 +10205,7 @@ def _solid_revolve(section, angle, axis, **kwargs):
     return revolve(section, axis=axis, revolution_arc=angle, **kwargs)
 
 
+Solid.make_box = staticmethod(_solid_make_box)
 Solid.make_cylinder = staticmethod(_solid_make_cylinder)
 Solid.make_cone = staticmethod(_solid_make_cone)
 Solid.extrude = staticmethod(_solid_extrude)
@@ -11029,7 +11198,13 @@ def _submit_morph_rewrite(part, radius, mode):
         }
     }
     if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
-        _T123D.bd_realize_facts(json.dumps(node))
+        _kernel_realize_facts(
+            node,
+            verb=mode,
+            carrier="morphology",
+            phase="admission",
+            via="_submit_morph_rewrite",
+        )
     return _ShellRewriteResult(node)
 
 
@@ -11681,7 +11856,7 @@ def _truck_export_glb(obj, glb_path: str, deflection=None, surface_tol=None) -> 
             raw = _T123D.bd_realize_glb(tree, str(glb_path), **options)
             return json.loads(raw) if raw else None
         except BaseException as exc:
-            if type(exc).__name__ in ("Refused", "Unresolved"):
+            if _is_kernel_refusal_exc(exc):
                 _augment_refusal(exc, verb="export_glb")
             raise
     else:
@@ -11708,18 +11883,32 @@ def _error_record(exc, module=None, entry=None):
     preserved -- the client-side complement of the kernel's
     ``refusal_to_pyerr`` typing. Other exception types keep today's behavior.
     """
-    kind = type(exc).__name__
     is_client_guard = isinstance(exc, ClientGuardError)
-    typed = kind in ("Refused", "Unresolved") or is_client_guard
+    if is_client_guard:
+        kind = "ClientGuard"
+    elif _is_refused_exc(exc):
+        kind = "Refused"
+    elif _is_unresolved_exc(exc):
+        kind = "Unresolved"
+    else:
+        kind = type(exc).__name__
+    typed = kind in ("Refused", "Unresolved", "ClientGuard")
     swallowed_wrapper = None
     if not typed and kind == "RuntimeError" and _SWALLOWED_REFUSAL is not None:
         swallowed_wrapper = {"kind": kind, "message": str(exc)}
         exc = _SWALLOWED_REFUSAL
-        kind = type(exc).__name__
         is_client_guard = isinstance(exc, ClientGuardError)
-        typed = kind in ("Refused", "Unresolved") or is_client_guard
+        if is_client_guard:
+            kind = "ClientGuard"
+        elif _is_refused_exc(exc):
+            kind = "Refused"
+        elif _is_unresolved_exc(exc):
+            kind = "Unresolved"
+        else:
+            kind = type(exc).__name__
+        typed = kind in ("Refused", "Unresolved", "ClientGuard")
     payload = getattr(exc, "payload", None)
-    error = {"kind": "ClientGuard" if is_client_guard else kind}
+    error = {"kind": kind}
     if is_client_guard:
         error["typed"] = True
         guard = getattr(exc, "guard", None)
