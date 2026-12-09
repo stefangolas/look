@@ -1210,6 +1210,7 @@ fn detect_ray_carrier(
 /// `Plane`/`Cylinder`/`Cone`/`Sphere`, falling back cleanly on
 /// `CrossingVerdict::UnsupportedCarrier` to the generic curvature-adaptive chart
 /// Newton solver for B-splines).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn surface_ray_hits(
     surface: &super::fast_surface::SharedSurface,
