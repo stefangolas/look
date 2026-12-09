@@ -12,10 +12,7 @@ use std::cmp::Ordering;
 
 use crate::formal::exact::{CertifiedInterval, CertifiedSign, Expansion};
 
-/// Upper threshold on coordinate magnitudes before pre-scaling in Stage 3.
-const PRE_SCALE_THRESHOLD: f64 = 1.0e270; // < 2^900 (~8.45e270)
-/// Maximum dynamic range ratio `2^900` supported in a single Stage-3 evaluation.
-const MAX_DYNAMIC_RANGE_EXP: i32 = 900;
+/// Maximum dynamic range `f64` window helpers for direct `robust` dispatch.
 
 /// Safe difference magnitude window for direct `robust::orient2d` dispatch.
 const ROBUST_O2D_MIN: f64 = 1.0e-140;
@@ -32,7 +29,7 @@ const ROBUST_INC_MAX: f64 = 1.0e65;
 pub enum PredicateError {
     /// One or more input indirect points has homogeneous denominator `d == 0`.
     UndefinedPoint,
-    /// Input coordinates are non-finite or dynamic range exceeds `2^900`.
+    /// Input coordinates contain non-finite (`NaN` or `Inf`) values.
     OutOfEnvelope,
 }
 
@@ -411,7 +408,7 @@ impl IndirectPoint2 {
                 if let Some(s) = ssi_denom_interval(data) {
                     return s;
                 }
-                ssi_denom_exact(data).unwrap_or(CertifiedSign::Zero)
+                ssi_denom_dyadic(data).unwrap_or(CertifiedSign::Zero)
             }
         }
     }
@@ -595,7 +592,7 @@ impl IndirectPoint3 {
                 if let Some(s) = lpi_denom_interval(data) {
                     return s;
                 }
-                lpi_denom_exact(data).unwrap_or(CertifiedSign::Zero)
+                lpi_denom_dyadic(data).unwrap_or(CertifiedSign::Zero)
             }
             Self::Tpi3D(data) => {
                 if let Some(s) = data.filter.d.decide() {
@@ -604,7 +601,7 @@ impl IndirectPoint3 {
                 if let Some(s) = tpi_denom_interval(data) {
                     return s;
                 }
-                tpi_denom_exact(data).unwrap_or(CertifiedSign::Zero)
+                tpi_denom_dyadic(data).unwrap_or(CertifiedSign::Zero)
             }
         }
     }
@@ -1087,7 +1084,436 @@ fn shifted_diff_iv_3(
     }
 }
 
-// --- Stage 3: Exact Expansion helpers with uniform 2^k exponent normalization ---
+// --- Stage 3: Exact arbitrary-exponent Dyadic arithmetic & Expansion helpers ---
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Dyadic {
+    neg: bool,
+    exp: i64,
+    mag: Vec<u64>,
+}
+
+impl Dyadic {
+    #[inline]
+    fn zero() -> Self {
+        Self {
+            neg: false,
+            exp: 0,
+            mag: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn one() -> Self {
+        Self {
+            neg: false,
+            exp: 0,
+            mag: vec![1],
+        }
+    }
+
+    #[inline]
+    fn from_f64(x: f64) -> Result<Self, PredicateError> {
+        if !x.is_finite() {
+            return Err(PredicateError::OutOfEnvelope);
+        }
+        if x == 0.0 {
+            return Ok(Self::zero());
+        }
+        let bits = x.to_bits();
+        let neg = (bits >> 63) != 0;
+        let biased = ((bits >> 52) & 0x7ff) as i64;
+        let frac = bits & ((1u64 << 52) - 1);
+        let (mant, exp) = if biased == 0 {
+            (frac, 1 - 1023 - 52)
+        } else {
+            ((1u64 << 52) | frac, biased - 1023 - 52)
+        };
+        let tz = mant.trailing_zeros() as i64;
+        Ok(Self {
+            neg,
+            exp: exp + tz,
+            mag: vec![mant >> tz],
+        })
+    }
+
+    #[inline]
+    fn diff_f64(a: f64, b: f64) -> Result<Self, PredicateError> {
+        Ok(Self::from_f64(a)?.sub(&Self::from_f64(b)?))
+    }
+
+    fn normalize(&mut self) {
+        while self.mag.last() == Some(&0) {
+            self.mag.pop();
+        }
+        if self.mag.is_empty() {
+            self.neg = false;
+            self.exp = 0;
+            return;
+        }
+        let zero_words = self.mag.iter().take_while(|&&w| w == 0).count();
+        if zero_words > 0 {
+            self.mag.drain(0..zero_words);
+            self.exp += (zero_words as i64) * 64;
+        }
+        let tz = self.mag[0].trailing_zeros();
+        if tz > 0 {
+            let r = 64 - tz;
+            let len = self.mag.len();
+            for i in 0..len {
+                let hi = if i + 1 < len { self.mag[i + 1] << r } else { 0 };
+                self.mag[i] = (self.mag[i] >> tz) | hi;
+            }
+            if self.mag.last() == Some(&0) {
+                self.mag.pop();
+            }
+            self.exp += tz as i64;
+        }
+    }
+
+    #[inline]
+    fn sign(&self) -> CertifiedSign {
+        if self.mag.is_empty() {
+            CertifiedSign::Zero
+        } else if self.neg {
+            CertifiedSign::Negative
+        } else {
+            CertifiedSign::Positive
+        }
+    }
+
+    #[inline]
+    fn is_zero(&self) -> bool {
+        self.mag.is_empty()
+    }
+
+    fn cmp_limbs(a: &[u64], b: &[u64]) -> Ordering {
+        a.len().cmp(&b.len()).then_with(|| {
+            for i in (0..a.len()).rev() {
+                let ord = a[i].cmp(&b[i]);
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            Ordering::Equal
+        })
+    }
+
+    fn add_limbs(a: &[u64], b: &[u64]) -> Vec<u64> {
+        let n = a.len().max(b.len());
+        let mut out = Vec::with_capacity(n + 1);
+        let mut carry: u128 = 0;
+        for i in 0..n {
+            let av = a.get(i).copied().unwrap_or(0) as u128;
+            let bv = b.get(i).copied().unwrap_or(0) as u128;
+            let s = av + bv + carry;
+            out.push(s as u64);
+            carry = s >> 64;
+        }
+        if carry != 0 {
+            out.push(carry as u64);
+        }
+        out
+    }
+
+    fn sub_limbs(hi: &[u64], lo: &[u64]) -> Vec<u64> {
+        let mut out = Vec::with_capacity(hi.len());
+        let mut borrow: i128 = 0;
+        for i in 0..hi.len() {
+            let hv = hi[i] as i128;
+            let lv = lo.get(i).copied().unwrap_or(0) as i128;
+            let mut diff = hv - lv - borrow;
+            if diff < 0 {
+                diff += 1i128 << 64;
+                borrow = 1;
+            } else {
+                borrow = 0;
+            }
+            out.push(diff as u64);
+        }
+        out
+    }
+
+    fn shifted_limbs(&self, min_exp: i64) -> Vec<u64> {
+        let shift = (self.exp - min_exp) as usize;
+        let words = shift / 64;
+        let bits = (shift % 64) as u32;
+        if bits == 0 {
+            let mut out = Vec::with_capacity(words + self.mag.len());
+            out.resize(words, 0);
+            out.extend_from_slice(&self.mag);
+            out
+        } else {
+            let mut out = vec![0u64; words + self.mag.len() + 1];
+            let mut carry = 0u64;
+            for (i, &w) in self.mag.iter().enumerate() {
+                out[words + i] = (w << bits) | carry;
+                carry = w >> (64 - bits);
+            }
+            out[words + self.mag.len()] = carry;
+            if out.last() == Some(&0) {
+                out.pop();
+            }
+            out
+        }
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        if self.mag.is_empty() {
+            return other.clone();
+        }
+        if other.mag.is_empty() {
+            return self.clone();
+        }
+        let min_exp = self.exp.min(other.exp);
+        let a = self.shifted_limbs(min_exp);
+        let b = other.shifted_limbs(min_exp);
+        let (neg, mag) = if self.neg == other.neg {
+            (self.neg, Self::add_limbs(&a, &b))
+        } else {
+            match Self::cmp_limbs(&a, &b) {
+                Ordering::Greater => (self.neg, Self::sub_limbs(&a, &b)),
+                Ordering::Less => (other.neg, Self::sub_limbs(&b, &a)),
+                Ordering::Equal => return Self::zero(),
+            }
+        };
+        let mut out = Self {
+            neg,
+            exp: min_exp,
+            mag,
+        };
+        out.normalize();
+        out
+    }
+
+    fn sub(&self, other: &Self) -> Self {
+        if other.mag.is_empty() {
+            return self.clone();
+        }
+        let flipped = Self {
+            neg: !other.neg,
+            exp: other.exp,
+            mag: other.mag.clone(),
+        };
+        self.add(&flipped)
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        if self.mag.is_empty() || other.mag.is_empty() {
+            return Self::zero();
+        }
+        let mut prod = vec![0u64; self.mag.len() + other.mag.len()];
+        for i in 0..self.mag.len() {
+            let av = self.mag[i] as u128;
+            let mut carry: u128 = 0;
+            for j in 0..other.mag.len() {
+                let cur = prod[i + j] as u128 + av * (other.mag[j] as u128) + carry;
+                prod[i + j] = cur as u64;
+                carry = cur >> 64;
+            }
+            prod[i + other.mag.len()] = carry as u64;
+        }
+        let mut out = Self {
+            neg: self.neg ^ other.neg,
+            exp: self.exp + other.exp,
+            mag: prod,
+        };
+        out.normalize();
+        out
+    }
+}
+
+#[inline]
+fn dvec3_diff(a: [f64; 3], b: [f64; 3]) -> Result<[Dyadic; 3], PredicateError> {
+    Ok([
+        Dyadic::diff_f64(a[0], b[0])?,
+        Dyadic::diff_f64(a[1], b[1])?,
+        Dyadic::diff_f64(a[2], b[2])?,
+    ])
+}
+
+#[inline]
+fn dvec3_cross(u: &[Dyadic; 3], v: &[Dyadic; 3]) -> [Dyadic; 3] {
+    [
+        u[1].mul(&v[2]).sub(&u[2].mul(&v[1])),
+        u[2].mul(&v[0]).sub(&u[0].mul(&v[2])),
+        u[0].mul(&v[1]).sub(&u[1].mul(&v[0])),
+    ]
+}
+
+#[inline]
+fn dvec3_dot(u: &[Dyadic; 3], v: &[Dyadic; 3]) -> Dyadic {
+    u[0].mul(&v[0]).add(&u[1].mul(&v[1])).add(&u[2].mul(&v[2]))
+}
+
+fn ssi_dyadic(data: &Ssi2DData) -> Result<([Dyadic; 2], Dyadic), PredicateError> {
+    let ux = Dyadic::diff_f64(data.p2[0], data.p1[0])?;
+    let uy = Dyadic::diff_f64(data.p2[1], data.p1[1])?;
+    let vx = Dyadic::diff_f64(data.q2[0], data.q1[0])?;
+    let vy = Dyadic::diff_f64(data.q2[1], data.q1[1])?;
+    let wx = Dyadic::diff_f64(data.q1[0], data.p1[0])?;
+    let wy = Dyadic::diff_f64(data.q1[1], data.p1[1])?;
+    let d = ux.mul(&vy).sub(&uy.mul(&vx));
+    let nt = wx.mul(&vy).sub(&wy.mul(&vx));
+    Ok(([ux.mul(&nt), uy.mul(&nt)], d))
+}
+
+fn lpi_dyadic(data: &Lpi3DData) -> Result<([Dyadic; 3], Dyadic), PredicateError> {
+    let u = dvec3_diff(data.q, data.p)?;
+    let e1 = dvec3_diff(data.s, data.r)?;
+    let e2 = dvec3_diff(data.t, data.r)?;
+    let w = dvec3_diff(data.r, data.p)?;
+    let n = dvec3_cross(&e1, &e2);
+    let d = dvec3_dot(&u, &n);
+    let k = dvec3_dot(&w, &n);
+    Ok(([u[0].mul(&k), u[1].mul(&k), u[2].mul(&k)], d))
+}
+
+fn tpi_dyadic(data: &Tpi3DData) -> Result<([Dyadic; 3], Dyadic), PredicateError> {
+    let p = &data.planes;
+    let n0 = dvec3_cross(
+        &dvec3_diff(p[0][1], p[0][0])?,
+        &dvec3_diff(p[0][2], p[0][0])?,
+    );
+    let n1 = dvec3_cross(
+        &dvec3_diff(p[1][1], p[1][0])?,
+        &dvec3_diff(p[1][2], p[1][0])?,
+    );
+    let n2 = dvec3_cross(
+        &dvec3_diff(p[2][1], p[2][0])?,
+        &dvec3_diff(p[2][2], p[2][0])?,
+    );
+    let o1 = dvec3_dot(&n1, &dvec3_diff(p[1][0], p[0][0])?);
+    let o2 = dvec3_dot(&n2, &dvec3_diff(p[2][0], p[0][0])?);
+    let m1 = dvec3_cross(&n2, &n0);
+    let m2 = dvec3_cross(&n0, &n1);
+    let d = dvec3_dot(&n0, &dvec3_cross(&n1, &n2));
+    let lx = o1.mul(&m1[0]).add(&o2.mul(&m2[0]));
+    let ly = o1.mul(&m1[1]).add(&o2.mul(&m2[1]));
+    let lz = o1.mul(&m1[2]).add(&o2.mul(&m2[2]));
+    Ok(([lx, ly, lz], d))
+}
+
+fn ssi_denom_dyadic(data: &Ssi2DData) -> Result<CertifiedSign, PredicateError> {
+    let (_, d) = ssi_dyadic(data)?;
+    Ok(d.sign())
+}
+
+fn lpi_denom_dyadic(data: &Lpi3DData) -> Result<CertifiedSign, PredicateError> {
+    let (_, d) = lpi_dyadic(data)?;
+    Ok(d.sign())
+}
+
+fn tpi_denom_dyadic(data: &Tpi3DData) -> Result<CertifiedSign, PredicateError> {
+    let (_, d) = tpi_dyadic(data)?;
+    Ok(d.sign())
+}
+
+fn pt2_dyadic(pt: &IndirectPoint2) -> Result<([Dyadic; 2], Dyadic, bool), PredicateError> {
+    match pt {
+        IndirectPoint2::Explicit(p) => {
+            if !all_finite_2(*p) {
+                return Err(PredicateError::OutOfEnvelope);
+            }
+            Ok(([Dyadic::zero(), Dyadic::zero()], Dyadic::one(), true))
+        }
+        IndirectPoint2::Ssi2D(data) => {
+            let (s, d) = ssi_dyadic(data)?;
+            Ok((s, d, false))
+        }
+    }
+}
+
+fn pt3_dyadic(pt: &IndirectPoint3) -> Result<([Dyadic; 3], Dyadic, bool), PredicateError> {
+    match pt {
+        IndirectPoint3::Explicit(p) => {
+            if !all_finite_3(*p) {
+                return Err(PredicateError::OutOfEnvelope);
+            }
+            Ok((
+                [Dyadic::zero(), Dyadic::zero(), Dyadic::zero()],
+                Dyadic::one(),
+                true,
+            ))
+        }
+        IndirectPoint3::Lpi3D(data) => {
+            let (s, d) = lpi_dyadic(data)?;
+            Ok((s, d, false))
+        }
+        IndirectPoint3::Tpi3D(data) => {
+            let (s, d) = tpi_dyadic(data)?;
+            Ok((s, d, false))
+        }
+    }
+}
+
+fn shifted_diff_dyadic_2(
+    a: &IndirectPoint2,
+    sa: &[Dyadic; 2],
+    da: &Dyadic,
+    a_exp: bool,
+    b: &IndirectPoint2,
+    sb: &[Dyadic; 2],
+    db: &Dyadic,
+    b_exp: bool,
+) -> Result<[Dyadic; 2], PredicateError> {
+    let oa = a.origin();
+    let ob = b.origin();
+    let do0 = Dyadic::diff_f64(oa[0], ob[0])?;
+    let do1 = Dyadic::diff_f64(oa[1], ob[1])?;
+    if a_exp && b_exp {
+        Ok([do0, do1])
+    } else if b_exp {
+        Ok([do0.mul(da).add(&sa[0]), do1.mul(da).add(&sa[1])])
+    } else if a_exp {
+        Ok([do0.mul(db).sub(&sb[0]), do1.mul(db).sub(&sb[1])])
+    } else {
+        let dd = da.mul(db);
+        Ok([
+            do0.mul(&dd).add(&sa[0].mul(db).sub(&sb[0].mul(da))),
+            do1.mul(&dd).add(&sa[1].mul(db).sub(&sb[1].mul(da))),
+        ])
+    }
+}
+
+fn shifted_diff_dyadic_3(
+    a: &IndirectPoint3,
+    sa: &[Dyadic; 3],
+    da: &Dyadic,
+    a_exp: bool,
+    b: &IndirectPoint3,
+    sb: &[Dyadic; 3],
+    db: &Dyadic,
+    b_exp: bool,
+) -> Result<[Dyadic; 3], PredicateError> {
+    let oa = a.origin();
+    let ob = b.origin();
+    let do0 = Dyadic::diff_f64(oa[0], ob[0])?;
+    let do1 = Dyadic::diff_f64(oa[1], ob[1])?;
+    let do2 = Dyadic::diff_f64(oa[2], ob[2])?;
+    if a_exp && b_exp {
+        Ok([do0, do1, do2])
+    } else if b_exp {
+        Ok([
+            do0.mul(da).add(&sa[0]),
+            do1.mul(da).add(&sa[1]),
+            do2.mul(da).add(&sa[2]),
+        ])
+    } else if a_exp {
+        Ok([
+            do0.mul(db).sub(&sb[0]),
+            do1.mul(db).sub(&sb[1]),
+            do2.mul(db).sub(&sb[2]),
+        ])
+    } else {
+        let dd = da.mul(db);
+        Ok([
+            do0.mul(&dd).add(&sa[0].mul(db).sub(&sb[0].mul(da))),
+            do1.mul(&dd).add(&sa[1].mul(db).sub(&sb[1].mul(da))),
+            do2.mul(&dd).add(&sa[2].mul(db).sub(&sb[2].mul(da))),
+        ])
+    }
+}
 
 #[inline]
 fn exp_diff(a: f64, b: f64) -> Expansion {
@@ -1135,11 +1561,9 @@ fn check_exp_finite(e: &Expansion) -> Result<(), PredicateError> {
 
 #[inline]
 fn binary_exponent(x: f64) -> i32 {
-    // Extract unbiased IEEE-754 exponent for positive finite x.
     let bits = x.abs().to_bits();
     let biased = ((bits >> 52) & 0x7ff) as i32;
     if biased == 0 {
-        // Subnormal: normalize by multiplying by 2^54.
         let norm_bits = (x.abs() * 2.0_f64.powi(54)).to_bits();
         let norm_biased = ((norm_bits >> 52) & 0x7ff) as i32;
         norm_biased - 1023 - 54
@@ -1168,7 +1592,6 @@ fn scale_pow2_safe(e: &Expansion, k: i32) -> Result<Expansion, PredicateError> {
 
 fn coord_prescale_factor(coords: &[f64]) -> Result<f64, PredicateError> {
     let mut max_abs = 0.0_f64;
-    let mut min_nonzero = f64::INFINITY;
     for &c in coords {
         if !c.is_finite() {
             return Err(PredicateError::OutOfEnvelope);
@@ -1177,27 +1600,16 @@ fn coord_prescale_factor(coords: &[f64]) -> Result<f64, PredicateError> {
         if a > max_abs {
             max_abs = a;
         }
-        if a > 0.0 && a < min_nonzero {
-            min_nonzero = a;
-        }
     }
-    if max_abs <= PRE_SCALE_THRESHOLD {
+    if max_abs <= 1.0e270 {
         return Ok(1.0);
     }
     let exp_max = binary_exponent(max_abs);
-    if min_nonzero.is_finite() {
-        let exp_min = binary_exponent(min_nonzero);
-        if exp_max - exp_min > MAX_DYNAMIC_RANGE_EXP {
-            return Err(PredicateError::OutOfEnvelope);
-        }
-    }
-    let k = -exp_max;
-    Ok(2.0_f64.powi(k))
+    Ok(2.0_f64.powi(-exp_max))
 }
 
 fn normalize_diff_expansions(diffs: &mut [Expansion]) -> Result<(), PredicateError> {
     let mut max_mag = 0.0_f64;
-    let mut min_nonzero = f64::INFINITY;
     for e in diffs.iter() {
         let iv = CertifiedInterval::from_expansion(e);
         if !iv.is_finite() {
@@ -1210,21 +1622,11 @@ fn normalize_diff_expansions(diffs: &mut [Expansion]) -> Result<(), PredicateErr
         if mag > max_mag {
             max_mag = mag;
         }
-        if mag > 0.0 && mag < min_nonzero {
-            min_nonzero = mag;
-        }
     }
     if max_mag == 0.0 {
         return Ok(());
     }
-    let exp_max = binary_exponent(max_mag);
-    if min_nonzero.is_finite() {
-        let exp_min = binary_exponent(min_nonzero);
-        if exp_max - exp_min > MAX_DYNAMIC_RANGE_EXP {
-            return Err(PredicateError::OutOfEnvelope);
-        }
-    }
-    let k = -exp_max;
+    let k = -binary_exponent(max_mag);
     for e in diffs.iter_mut() {
         *e = scale_pow2_safe(e, k)?;
     }
@@ -1255,11 +1657,6 @@ fn ssi_normalized_exact(data: &Ssi2DData) -> Result<([Expansion; 2], Expansion),
     check_exp_finite(&lx)?;
     check_exp_finite(&ly)?;
     Ok(([lx, ly], d))
-}
-
-fn ssi_denom_exact(data: &Ssi2DData) -> Result<CertifiedSign, PredicateError> {
-    let (_, d) = ssi_normalized_exact(data)?;
-    Ok(d.sign())
 }
 
 fn lpi_normalized_exact(data: &Lpi3DData) -> Result<([Expansion; 3], Expansion), PredicateError> {
@@ -1303,11 +1700,6 @@ fn lpi_normalized_exact(data: &Lpi3DData) -> Result<([Expansion; 3], Expansion),
     check_exp_finite(&ly)?;
     check_exp_finite(&lz)?;
     Ok(([lx, ly, lz], d))
-}
-
-fn lpi_denom_exact(data: &Lpi3DData) -> Result<CertifiedSign, PredicateError> {
-    let (_, d) = lpi_normalized_exact(data)?;
-    Ok(d.sign())
 }
 
 fn tpi_normalized_exact(data: &Tpi3DData) -> Result<([Expansion; 3], Expansion), PredicateError> {
@@ -1365,11 +1757,6 @@ fn tpi_normalized_exact(data: &Tpi3DData) -> Result<([Expansion; 3], Expansion),
     check_exp_finite(&ly)?;
     check_exp_finite(&lz)?;
     Ok(([lx, ly, lz], d))
-}
-
-fn tpi_denom_exact(data: &Tpi3DData) -> Result<CertifiedSign, PredicateError> {
-    let (_, d) = tpi_normalized_exact(data)?;
-    Ok(d.sign())
 }
 
 // ---------------------------------------------------------------------------
@@ -1515,273 +1902,8 @@ pub fn incircle_direct(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> Ce
 }
 
 // ---------------------------------------------------------------------------
-// Unified Stage-3 coordinate collection for multi-point indirect predicates
+// Stage 3: Exact Dyadic Indirect Evaluation (zero underflow/overflow at any degree)
 // ---------------------------------------------------------------------------
-
-fn collect_coords_2(pt: &IndirectPoint2, out: &mut Vec<f64>) {
-    match pt {
-        IndirectPoint2::Explicit(p) => out.extend_from_slice(p),
-        IndirectPoint2::Ssi2D(d) => {
-            out.extend_from_slice(&d.p1);
-            out.extend_from_slice(&d.p2);
-            out.extend_from_slice(&d.q1);
-            out.extend_from_slice(&d.q2);
-        }
-    }
-}
-
-fn collect_coords_3(pt: &IndirectPoint3, out: &mut Vec<f64>) {
-    match pt {
-        IndirectPoint3::Explicit(p) => out.extend_from_slice(p),
-        IndirectPoint3::Lpi3D(d) => {
-            out.extend_from_slice(&d.p);
-            out.extend_from_slice(&d.q);
-            out.extend_from_slice(&d.r);
-            out.extend_from_slice(&d.s);
-            out.extend_from_slice(&d.t);
-        }
-        IndirectPoint3::Tpi3D(d) => {
-            for plane in &d.planes {
-                for v in plane {
-                    out.extend_from_slice(v);
-                }
-            }
-        }
-    }
-}
-
-/// Builds normalized internal difference `Expansion`s for a 2D point together with
-/// its origin difference `(origin - pivot_origin)` at scale `s`.
-/// Layout in `diffs`:
-/// - `Explicit`: `[dx_o, dy_o]`
-/// - `Ssi2D`: `[dx_o, dy_o, ux, uy, vx, vy, wx, wy]`
-fn push_diffs_2(pt: &IndirectPoint2, pivot_origin: [f64; 2], s: f64, diffs: &mut Vec<Expansion>) {
-    let o = pt.origin();
-    diffs.push(exp_diff(o[0] * s, pivot_origin[0] * s));
-    diffs.push(exp_diff(o[1] * s, pivot_origin[1] * s));
-    if let IndirectPoint2::Ssi2D(d) = pt {
-        diffs.push(exp_diff(d.p2[0] * s, d.p1[0] * s));
-        diffs.push(exp_diff(d.p2[1] * s, d.p1[1] * s));
-        diffs.push(exp_diff(d.q2[0] * s, d.q1[0] * s));
-        diffs.push(exp_diff(d.q2[1] * s, d.q1[1] * s));
-        diffs.push(exp_diff(d.q1[0] * s, d.p1[0] * s));
-        diffs.push(exp_diff(d.q1[1] * s, d.p1[1] * s));
-    }
-}
-
-fn consume_pt2_from_diffs(
-    pt: &IndirectPoint2,
-    diffs: &[Expansion],
-    offset: &mut usize,
-) -> Result<([Expansion; 2], [Expansion; 2], Expansion, bool), PredicateError> {
-    let o_diff = [diffs[*offset].clone(), diffs[*offset + 1].clone()];
-    *offset += 2;
-    match pt {
-        IndirectPoint2::Explicit(_) => Ok((
-            o_diff,
-            [Expansion::zero(), Expansion::zero()],
-            Expansion::zero().grow(1.0),
-            true,
-        )),
-        IndirectPoint2::Ssi2D(_) => {
-            let ux = &diffs[*offset];
-            let uy = &diffs[*offset + 1];
-            let vx = &diffs[*offset + 2];
-            let vy = &diffs[*offset + 3];
-            let wx = &diffs[*offset + 4];
-            let wy = &diffs[*offset + 5];
-            *offset += 6;
-            let d = exp_sub(&ux.mul_expansion(vy), &uy.mul_expansion(vx));
-            let nt = exp_sub(&wx.mul_expansion(vy), &wy.mul_expansion(vx));
-            let lx = ux.mul_expansion(&nt);
-            let ly = uy.mul_expansion(&nt);
-            check_exp_finite(&d)?;
-            check_exp_finite(&lx)?;
-            check_exp_finite(&ly)?;
-            Ok((o_diff, [lx, ly], d, false))
-        }
-    }
-}
-
-fn shifted_diff_exp_2(
-    o_a: &[Expansion; 2],
-    s_a: &[Expansion; 2],
-    d_a: &Expansion,
-    a_exp: bool,
-    o_b: &[Expansion; 2],
-    s_b: &[Expansion; 2],
-    d_b: &Expansion,
-    b_exp: bool,
-) -> [Expansion; 2] {
-    let do0 = exp_sub(&o_a[0], &o_b[0]);
-    let do1 = exp_sub(&o_a[1], &o_b[1]);
-    if a_exp && b_exp {
-        [do0, do1]
-    } else if b_exp {
-        [
-            do0.mul_expansion(d_a).merge(&s_a[0]),
-            do1.mul_expansion(d_a).merge(&s_a[1]),
-        ]
-    } else if a_exp {
-        [
-            exp_sub(&do0.mul_expansion(d_b), &s_b[0]),
-            exp_sub(&do1.mul_expansion(d_b), &s_b[1]),
-        ]
-    } else {
-        let dd = d_a.mul_expansion(d_b);
-        [
-            do0.mul_expansion(&dd).merge(&exp_sub(
-                &s_a[0].mul_expansion(d_b),
-                &s_b[0].mul_expansion(d_a),
-            )),
-            do1.mul_expansion(&dd).merge(&exp_sub(
-                &s_a[1].mul_expansion(d_b),
-                &s_b[1].mul_expansion(d_a),
-            )),
-        ]
-    }
-}
-
-fn push_diffs_3(pt: &IndirectPoint3, pivot_origin: [f64; 3], s: f64, diffs: &mut Vec<Expansion>) {
-    let o = pt.origin();
-    for k in 0..3 {
-        diffs.push(exp_diff(o[k] * s, pivot_origin[k] * s));
-    }
-    match pt {
-        IndirectPoint3::Explicit(_) => {}
-        IndirectPoint3::Lpi3D(d) => {
-            for (a, b) in [(d.q, d.p), (d.s, d.r), (d.t, d.r), (d.r, d.p)] {
-                for k in 0..3 {
-                    diffs.push(exp_diff(a[k] * s, b[k] * s));
-                }
-            }
-        }
-        IndirectPoint3::Tpi3D(d) => {
-            let p = &d.planes;
-            for plane in p {
-                for k in 0..3 {
-                    diffs.push(exp_diff(plane[1][k] * s, plane[0][k] * s));
-                }
-                for k in 0..3 {
-                    diffs.push(exp_diff(plane[2][k] * s, plane[0][k] * s));
-                }
-            }
-            for k in 0..3 {
-                diffs.push(exp_diff(p[1][0][k] * s, p[0][0][k] * s));
-            }
-            for k in 0..3 {
-                diffs.push(exp_diff(p[2][0][k] * s, p[0][0][k] * s));
-            }
-        }
-    }
-}
-
-fn consume_pt3_from_diffs(
-    pt: &IndirectPoint3,
-    diffs: &[Expansion],
-    offset: &mut usize,
-) -> Result<([Expansion; 3], [Expansion; 3], Expansion, bool), PredicateError> {
-    let o_diff = [
-        diffs[*offset].clone(),
-        diffs[*offset + 1].clone(),
-        diffs[*offset + 2].clone(),
-    ];
-    *offset += 3;
-    match pt {
-        IndirectPoint3::Explicit(_) => Ok((
-            o_diff,
-            [Expansion::zero(), Expansion::zero(), Expansion::zero()],
-            Expansion::zero().grow(1.0),
-            true,
-        )),
-        IndirectPoint3::Lpi3D(_) => {
-            let take3 = |i: usize| [diffs[i].clone(), diffs[i + 1].clone(), diffs[i + 2].clone()];
-            let u = take3(*offset);
-            let e1 = take3(*offset + 3);
-            let e2 = take3(*offset + 6);
-            let w = take3(*offset + 9);
-            *offset += 12;
-            let n = evec3_cross(&e1, &e2);
-            let d = evec3_dot(&u, &n);
-            let k = evec3_dot(&w, &n);
-            let l_shift = [
-                u[0].mul_expansion(&k),
-                u[1].mul_expansion(&k),
-                u[2].mul_expansion(&k),
-            ];
-            check_exp_finite(&d)?;
-            for comp in &l_shift {
-                check_exp_finite(comp)?;
-            }
-            Ok((o_diff, l_shift, d, false))
-        }
-        IndirectPoint3::Tpi3D(_) => {
-            let take3 = |i: usize| [diffs[i].clone(), diffs[i + 1].clone(), diffs[i + 2].clone()];
-            let b = *offset;
-            *offset += 24;
-            let n0 = evec3_cross(&take3(b), &take3(b + 3));
-            let n1 = evec3_cross(&take3(b + 6), &take3(b + 9));
-            let n2 = evec3_cross(&take3(b + 12), &take3(b + 15));
-            let o1 = evec3_dot(&n1, &take3(b + 18));
-            let o2 = evec3_dot(&n2, &take3(b + 21));
-            let m1 = evec3_cross(&n2, &n0);
-            let m2 = evec3_cross(&n0, &n1);
-            let d = evec3_dot(&n0, &evec3_cross(&n1, &n2));
-            let l_shift = [
-                o1.mul_expansion(&m1[0]).merge(&o2.mul_expansion(&m2[0])),
-                o1.mul_expansion(&m1[1]).merge(&o2.mul_expansion(&m2[1])),
-                o1.mul_expansion(&m1[2]).merge(&o2.mul_expansion(&m2[2])),
-            ];
-            check_exp_finite(&d)?;
-            for comp in &l_shift {
-                check_exp_finite(comp)?;
-            }
-            Ok((o_diff, l_shift, d, false))
-        }
-    }
-}
-
-fn shifted_diff_exp_3_against_pivot(
-    o_a: &[Expansion; 3],
-    s_a: &[Expansion; 3],
-    d_a: &Expansion,
-    a_exp: bool,
-    s_p: &[Expansion; 3],
-    d_p: &Expansion,
-    p_exp: bool,
-) -> [Expansion; 3] {
-    if a_exp && p_exp {
-        o_a.clone()
-    } else if p_exp {
-        [
-            o_a[0].mul_expansion(d_a).merge(&s_a[0]),
-            o_a[1].mul_expansion(d_a).merge(&s_a[1]),
-            o_a[2].mul_expansion(d_a).merge(&s_a[2]),
-        ]
-    } else if a_exp {
-        [
-            exp_sub(&o_a[0].mul_expansion(d_p), &s_p[0]),
-            exp_sub(&o_a[1].mul_expansion(d_p), &s_p[1]),
-            exp_sub(&o_a[2].mul_expansion(d_p), &s_p[2]),
-        ]
-    } else {
-        let dd = d_a.mul_expansion(d_p);
-        [
-            o_a[0].mul_expansion(&dd).merge(&exp_sub(
-                &s_a[0].mul_expansion(d_p),
-                &s_p[0].mul_expansion(d_a),
-            )),
-            o_a[1].mul_expansion(&dd).merge(&exp_sub(
-                &s_a[1].mul_expansion(d_p),
-                &s_p[1].mul_expansion(d_a),
-            )),
-            o_a[2].mul_expansion(&dd).merge(&exp_sub(
-                &s_a[2].mul_expansion(d_p),
-                &s_p[2].mul_expansion(d_a),
-            )),
-        ]
-    }
-}
 
 // ---------------------------------------------------------------------------
 // 2D Orientation: orient2d_indirect
@@ -1850,39 +1972,34 @@ pub fn orient2d_indirect_checked(
         }
     }
 
-    // Stage 3: Exponent-normalized exact Expansion fallback.
+    // Stage 3: Exact Dyadic fallback.
     orient2d_indirect_exact(p0, p1, p2)
 }
 
 fn orient2d_indirect_exact(
-    p0: &IndirectPoint2,
-    p1: &IndirectPoint2,
-    p2: &IndirectPoint2,
+    a: &IndirectPoint2,
+    b: &IndirectPoint2,
+    c: &IndirectPoint2,
 ) -> Result<CertifiedSign, PredicateError> {
-    let mut coords = Vec::with_capacity(24);
-    collect_coords_2(p0, &mut coords);
-    collect_coords_2(p1, &mut coords);
-    collect_coords_2(p2, &mut coords);
-    let s = coord_prescale_factor(&coords)?;
-    let piv = p2.origin();
-    let mut diffs = Vec::with_capacity(24);
-    push_diffs_2(p0, piv, s, &mut diffs);
-    push_diffs_2(p1, piv, s, &mut diffs);
-    push_diffs_2(p2, piv, s, &mut diffs);
-    normalize_diff_expansions(&mut diffs)?;
-
-    let mut off = 0;
-    let (o0, s0, d0, e0) = consume_pt2_from_diffs(p0, &diffs, &mut off)?;
-    let (o1, s1, d1, e1) = consume_pt2_from_diffs(p1, &diffs, &mut off)?;
-    let (o2, s2, d2, e2) = consume_pt2_from_diffs(p2, &diffs, &mut off)?;
+    let (p0, p1, p2) = if matches!(c, IndirectPoint2::Explicit(_)) {
+        (a, b, c)
+    } else if matches!(a, IndirectPoint2::Explicit(_)) {
+        (b, c, a)
+    } else if matches!(b, IndirectPoint2::Explicit(_)) {
+        (c, a, b)
+    } else {
+        (a, b, c)
+    };
+    let (s0, d0, e0) = pt2_dyadic(p0)?;
+    let (s1, d1, e1) = pt2_dyadic(p1)?;
+    let (s2, d2, e2) = pt2_dyadic(p2)?;
     let (sd0, sd1, sd2) = (d0.sign(), d1.sign(), d2.sign());
     if sd0 == CertifiedSign::Zero || sd1 == CertifiedSign::Zero || sd2 == CertifiedSign::Zero {
         return Err(PredicateError::UndefinedPoint);
     }
-    let u0 = shifted_diff_exp_2(&o0, &s0, &d0, e0, &o2, &s2, &d2, e2);
-    let u1 = shifted_diff_exp_2(&o1, &s1, &d1, e1, &o2, &s2, &d2, e2);
-    let poly = exp_sub(&u0[0].mul_expansion(&u1[1]), &u0[1].mul_expansion(&u1[0]));
-    check_exp_finite(&poly)?;
+    let u0 = shifted_diff_dyadic_2(p0, &s0, &d0, e0, p2, &s2, &d2, e2)?;
+    let u1 = shifted_diff_dyadic_2(p1, &s1, &d1, e1, p2, &s2, &d2, e2)?;
+    let poly = u0[0].mul(&u1[1]).sub(&u0[1].mul(&u1[0]));
     Ok(mul_sign(poly.sign(), mul_sign(sd0, sd1)))
 }
 
@@ -1898,6 +2015,37 @@ pub fn orient2d_indirect(
 // ---------------------------------------------------------------------------
 // 3D Orientation: orient3d_indirect
 // ---------------------------------------------------------------------------
+
+#[inline]
+fn pivot_orient3d_points<'a>(
+    a: &'a IndirectPoint3,
+    b: &'a IndirectPoint3,
+    c: &'a IndirectPoint3,
+    d: &'a IndirectPoint3,
+) -> (
+    &'a IndirectPoint3,
+    &'a IndirectPoint3,
+    &'a IndirectPoint3,
+    &'a IndirectPoint3,
+    CertifiedSign,
+) {
+    let pts = [a, b, c, d];
+    let mut best_idx = 3usize;
+    let mut best_rank = pts[3].degree_rank();
+    for (idx, pt) in pts.iter().enumerate().take(3) {
+        let r = pt.degree_rank();
+        if r < best_rank {
+            best_rank = r;
+            best_idx = idx;
+        }
+    }
+    match best_idx {
+        0 => (d, b, c, a, CertifiedSign::Negative),
+        1 => (a, d, c, b, CertifiedSign::Negative),
+        2 => (a, b, d, c, CertifiedSign::Negative),
+        _ => (a, b, c, d, CertifiedSign::Positive),
+    }
+}
 
 /// Exact 3D orientation of `d` against plane `(a, b, c)` (`Err(UndefinedPoint)`
 /// or `Err(OutOfEnvelope)`). `Positive` iff `((b - a) x (c - a)) . (d - a) > 0`.
@@ -1920,23 +2068,7 @@ pub fn orient3d_indirect_checked(
         return Ok(orient3d_direct(*pa, *pb, *pc, *pd));
     }
 
-    // Pivot optimization: place lowest-degree point in slot p3, tracking swap parity.
-    let pts = [a, b, c, d];
-    let mut best_idx = 3usize;
-    let mut best_rank = pts[3].degree_rank();
-    for (idx, pt) in pts.iter().enumerate().take(3) {
-        let r = pt.degree_rank();
-        if r < best_rank {
-            best_rank = r;
-            best_idx = idx;
-        }
-    }
-    let (p0, p1, p2, p3, pi) = match best_idx {
-        0 => (d, b, c, a, CertifiedSign::Negative),
-        1 => (a, d, c, b, CertifiedSign::Negative),
-        2 => (a, b, d, c, CertifiedSign::Negative),
-        _ => (a, b, c, d, CertifiedSign::Positive),
-    };
+    let (p0, p1, p2, p3, pi) = pivot_orient3d_points(a, b, c, d);
 
     // Stage 1: Semi-static floating-point filter.
     let (_, d0, _) = p0.filter_shift_and_d();
@@ -1980,36 +2112,20 @@ pub fn orient3d_indirect_checked(
         }
     }
 
-    // Stage 3: Exponent-normalized exact Expansion fallback.
-    let sp = orient3d_indirect_exact(p0, p1, p2, p3)?;
-    Ok(mul_sign(pi, sp))
+    // Stage 3: Exact Dyadic fallback.
+    orient3d_indirect_exact(p0, p1, p2, p3).map(|sp| mul_sign(pi, sp))
 }
 
-fn orient3d_indirect_exact(
+fn orient3d_indirect_exact_unpivoted(
     p0: &IndirectPoint3,
     p1: &IndirectPoint3,
     p2: &IndirectPoint3,
     p3: &IndirectPoint3,
 ) -> Result<CertifiedSign, PredicateError> {
-    let mut coords = Vec::with_capacity(64);
-    collect_coords_3(p0, &mut coords);
-    collect_coords_3(p1, &mut coords);
-    collect_coords_3(p2, &mut coords);
-    collect_coords_3(p3, &mut coords);
-    let s = coord_prescale_factor(&coords)?;
-    let piv = p3.origin();
-    let mut diffs = Vec::with_capacity(64);
-    push_diffs_3(p0, piv, s, &mut diffs);
-    push_diffs_3(p1, piv, s, &mut diffs);
-    push_diffs_3(p2, piv, s, &mut diffs);
-    push_diffs_3(p3, piv, s, &mut diffs);
-    normalize_diff_expansions(&mut diffs)?;
-
-    let mut off = 0;
-    let (o0, s0, d0, e0) = consume_pt3_from_diffs(p0, &diffs, &mut off)?;
-    let (o1, s1, d1, e1) = consume_pt3_from_diffs(p1, &diffs, &mut off)?;
-    let (o2, s2, d2, e2) = consume_pt3_from_diffs(p2, &diffs, &mut off)?;
-    let (_, s3, d3, e3) = consume_pt3_from_diffs(p3, &diffs, &mut off)?;
+    let (s0, d0, e0) = pt3_dyadic(p0)?;
+    let (s1, d1, e1) = pt3_dyadic(p1)?;
+    let (s2, d2, e2) = pt3_dyadic(p2)?;
+    let (s3, d3, e3) = pt3_dyadic(p3)?;
     let (sd0, sd1, sd2, sd3) = (d0.sign(), d1.sign(), d2.sign(), d3.sign());
     if sd0 == CertifiedSign::Zero
         || sd1 == CertifiedSign::Zero
@@ -2018,13 +2134,22 @@ fn orient3d_indirect_exact(
     {
         return Err(PredicateError::UndefinedPoint);
     }
-    let u0 = shifted_diff_exp_3_against_pivot(&o0, &s0, &d0, e0, &s3, &d3, e3);
-    let u1 = shifted_diff_exp_3_against_pivot(&o1, &s1, &d1, e1, &s3, &d3, e3);
-    let u2 = shifted_diff_exp_3_against_pivot(&o2, &s2, &d2, e2, &s3, &d3, e3);
-    let poly = evec3_dot(&u0, &evec3_cross(&u1, &u2));
-    check_exp_finite(&poly)?;
+    let u0 = shifted_diff_dyadic_3(p0, &s0, &d0, e0, p3, &s3, &d3, e3)?;
+    let u1 = shifted_diff_dyadic_3(p1, &s1, &d1, e1, p3, &s3, &d3, e3)?;
+    let u2 = shifted_diff_dyadic_3(p2, &s2, &d2, e2, p3, &s3, &d3, e3)?;
+    let poly = dvec3_dot(&u0, &dvec3_cross(&u1, &u2));
     let d_sign = mul_sign(mul_sign(sd0, sd1), mul_sign(sd2, sd3));
     Ok(neg_sign(mul_sign(poly.sign(), d_sign)))
+}
+
+fn orient3d_indirect_exact(
+    a: &IndirectPoint3,
+    b: &IndirectPoint3,
+    c: &IndirectPoint3,
+    d: &IndirectPoint3,
+) -> Result<CertifiedSign, PredicateError> {
+    let (p0, p1, p2, p3, pi) = pivot_orient3d_points(a, b, c, d);
+    orient3d_indirect_exact_unpivoted(p0, p1, p2, p3).map(|sp| mul_sign(pi, sp))
 }
 
 /// Exact 3D orientation of `d` against plane `(a, b, c)` (`None` if undefined
@@ -2041,6 +2166,32 @@ pub fn orient3d_indirect(
 // ---------------------------------------------------------------------------
 // 2D In-Circle: incircle_indirect
 // ---------------------------------------------------------------------------
+
+#[inline]
+fn pivot_incircle_points<'a>(
+    a: &'a IndirectPoint2,
+    b: &'a IndirectPoint2,
+    c: &'a IndirectPoint2,
+    d: &'a IndirectPoint2,
+) -> (
+    &'a IndirectPoint2,
+    &'a IndirectPoint2,
+    &'a IndirectPoint2,
+    &'a IndirectPoint2,
+    CertifiedSign,
+) {
+    if matches!(d, IndirectPoint2::Explicit(_)) {
+        (a, b, c, d, CertifiedSign::Positive)
+    } else if matches!(a, IndirectPoint2::Explicit(_)) {
+        (d, b, c, a, CertifiedSign::Negative)
+    } else if matches!(b, IndirectPoint2::Explicit(_)) {
+        (a, d, c, b, CertifiedSign::Negative)
+    } else if matches!(c, IndirectPoint2::Explicit(_)) {
+        (a, b, d, c, CertifiedSign::Negative)
+    } else {
+        (a, b, c, d, CertifiedSign::Positive)
+    }
+}
 
 /// Exact 2D incircle test (`Positive` iff `d` lies inside CCW circle `(a, b, c)`).
 pub fn incircle_indirect(
@@ -2062,18 +2213,7 @@ pub fn incircle_indirect(
         return Some(incircle_direct(*pa, *pb, *pc, *pd));
     }
 
-    // Swap an Explicit point into pivot slot p3 when available (row swap flips sign).
-    let (p0, p1, p2, p3, pi) = if matches!(d, IndirectPoint2::Explicit(_)) {
-        (a, b, c, d, CertifiedSign::Positive)
-    } else if matches!(a, IndirectPoint2::Explicit(_)) {
-        (d, b, c, a, CertifiedSign::Negative)
-    } else if matches!(b, IndirectPoint2::Explicit(_)) {
-        (a, d, c, b, CertifiedSign::Negative)
-    } else if matches!(c, IndirectPoint2::Explicit(_)) {
-        (a, b, d, c, CertifiedSign::Negative)
-    } else {
-        (a, b, c, d, CertifiedSign::Positive)
-    };
+    let (p0, p1, p2, p3, pi) = pivot_incircle_points(a, b, c, d);
 
     // Stage 1: Semi-static floating-point filter.
     let (_, d0, _) = p0.filter_shift_and_d();
@@ -2131,68 +2271,41 @@ pub fn incircle_indirect(
         }
     }
 
-    // Stage 3: Exact Expansion fallback.
+    // Stage 3: Exact Dyadic fallback.
     incircle_indirect_exact(p0, p1, p2, p3)
         .ok()
         .map(|s| mul_sign(pi, s))
 }
 
 fn incircle_indirect_exact(
-    p0: &IndirectPoint2,
-    p1: &IndirectPoint2,
-    p2: &IndirectPoint2,
-    p3: &IndirectPoint2,
+    a: &IndirectPoint2,
+    b: &IndirectPoint2,
+    c: &IndirectPoint2,
+    d: &IndirectPoint2,
 ) -> Result<CertifiedSign, PredicateError> {
-    let mut coords = Vec::with_capacity(32);
-    collect_coords_2(p0, &mut coords);
-    collect_coords_2(p1, &mut coords);
-    collect_coords_2(p2, &mut coords);
-    collect_coords_2(p3, &mut coords);
-    let s = coord_prescale_factor(&coords)?;
-    let piv = p3.origin();
-    let mut diffs = Vec::with_capacity(32);
-    push_diffs_2(p0, piv, s, &mut diffs);
-    push_diffs_2(p1, piv, s, &mut diffs);
-    push_diffs_2(p2, piv, s, &mut diffs);
-    push_diffs_2(p3, piv, s, &mut diffs);
-    normalize_diff_expansions(&mut diffs)?;
-
-    let mut off = 0;
-    let (o0, s0, d0, e0) = consume_pt2_from_diffs(p0, &diffs, &mut off)?;
-    let (o1, s1, d1, e1) = consume_pt2_from_diffs(p1, &diffs, &mut off)?;
-    let (o2, s2, d2, e2) = consume_pt2_from_diffs(p2, &diffs, &mut off)?;
-    let (o3, s3, d3, e3) = consume_pt2_from_diffs(p3, &diffs, &mut off)?;
+    let (p0, p1, p2, p3, pi) = pivot_incircle_points(a, b, c, d);
+    let (s0, d0, e0) = pt2_dyadic(p0)?;
+    let (s1, d1, e1) = pt2_dyadic(p1)?;
+    let (s2, d2, e2) = pt2_dyadic(p2)?;
+    let (s3, d3, e3) = pt2_dyadic(p3)?;
     if d0.is_zero() || d1.is_zero() || d2.is_zero() || d3.is_zero() {
         return Err(PredicateError::UndefinedPoint);
     }
-    let u0 = shifted_diff_exp_2(&o0, &s0, &d0, e0, &o3, &s3, &d3, e3);
-    let u1 = shifted_diff_exp_2(&o1, &s1, &d1, e1, &o3, &s3, &d3, e3);
-    let u2 = shifted_diff_exp_2(&o2, &s2, &d2, e2, &o3, &s3, &d3, e3);
+    let u0 = shifted_diff_dyadic_2(p0, &s0, &d0, e0, p3, &s3, &d3, e3)?;
+    let u1 = shifted_diff_dyadic_2(p1, &s1, &d1, e1, p3, &s3, &d3, e3)?;
+    let u2 = shifted_diff_dyadic_2(p2, &s2, &d2, e2, p3, &s3, &d3, e3)?;
 
-    let sq0 = u0[0]
-        .mul_expansion(&u0[0])
-        .merge(&u0[1].mul_expansion(&u0[1]));
-    let sq1 = u1[0]
-        .mul_expansion(&u1[0])
-        .merge(&u1[1].mul_expansion(&u1[1]));
-    let sq2 = u2[0]
-        .mul_expansion(&u2[0])
-        .merge(&u2[1].mul_expansion(&u2[1]));
-    let c12 = exp_sub(&u1[0].mul_expansion(&u2[1]), &u1[1].mul_expansion(&u2[0]));
-    let c02 = exp_sub(&u0[0].mul_expansion(&u2[1]), &u0[1].mul_expansion(&u2[0]));
-    let c01 = exp_sub(&u0[0].mul_expansion(&u1[1]), &u0[1].mul_expansion(&u1[0]));
-    let t0 = sq0
-        .mul_expansion(&d1.mul_expansion(&d2))
-        .mul_expansion(&c12);
-    let t1 = sq1
-        .mul_expansion(&d0.mul_expansion(&d2))
-        .mul_expansion(&c02);
-    let t2 = sq2
-        .mul_expansion(&d0.mul_expansion(&d1))
-        .mul_expansion(&c01);
-    let poly = exp_sub(&t0, &t1).merge(&t2);
-    check_exp_finite(&poly)?;
-    Ok(poly.sign())
+    let sq0 = u0[0].mul(&u0[0]).add(&u0[1].mul(&u0[1]));
+    let sq1 = u1[0].mul(&u1[0]).add(&u1[1].mul(&u1[1]));
+    let sq2 = u2[0].mul(&u2[0]).add(&u2[1].mul(&u2[1]));
+    let c12 = u1[0].mul(&u2[1]).sub(&u1[1].mul(&u2[0]));
+    let c02 = u0[0].mul(&u2[1]).sub(&u0[1].mul(&u2[0]));
+    let c01 = u0[0].mul(&u1[1]).sub(&u0[1].mul(&u1[0]));
+    let t0 = sq0.mul(&d1.mul(&d2)).mul(&c12);
+    let t1 = sq1.mul(&d0.mul(&d2)).mul(&c02);
+    let t2 = sq2.mul(&d0.mul(&d1)).mul(&c01);
+    let poly = t0.sub(&t1).add(&t2);
+    Ok(mul_sign(pi, poly.sign()))
 }
 
 // ---------------------------------------------------------------------------
@@ -2246,25 +2359,14 @@ pub fn compare_coord_2d(a: &IndirectPoint2, b: &IndirectPoint2, axis: usize) -> 
         }
     }
 
-    // Stage 3: Normalized Expansion fallback.
-    let mut coords = Vec::with_capacity(16);
-    collect_coords_2(a, &mut coords);
-    collect_coords_2(b, &mut coords);
-    let s = coord_prescale_factor(&coords).ok()?;
-    let piv = b.origin();
-    let mut diffs = Vec::with_capacity(16);
-    push_diffs_2(a, piv, s, &mut diffs);
-    push_diffs_2(b, piv, s, &mut diffs);
-    normalize_diff_expansions(&mut diffs).ok()?;
-    let mut off = 0;
-    let (oa, sa, da, ea) = consume_pt2_from_diffs(a, &diffs, &mut off).ok()?;
-    let (ob, sb, db, eb) = consume_pt2_from_diffs(b, &diffs, &mut off).ok()?;
+    // Stage 3: Exact Dyadic fallback.
+    let (sa, da, ea) = pt2_dyadic(a).ok()?;
+    let (sb, db, eb) = pt2_dyadic(b).ok()?;
     let (sda, sdb) = (da.sign(), db.sign());
     if sda == CertifiedSign::Zero || sdb == CertifiedSign::Zero {
         return None;
     }
-    let diff = shifted_diff_exp_2(&oa, &sa, &da, ea, &ob, &sb, &db, eb);
-    check_exp_finite(&diff[axis]).ok()?;
+    let diff = shifted_diff_dyadic_2(a, &sa, &da, ea, b, &sb, &db, eb).ok()?;
     Some(ordering_from_sign(mul_sign(
         diff[axis].sign(),
         mul_sign(sda, sdb),
@@ -2309,25 +2411,14 @@ pub fn compare_coord_3d(a: &IndirectPoint3, b: &IndirectPoint3, axis: usize) -> 
         }
     }
 
-    // Stage 3: Normalized Expansion fallback.
-    let mut coords = Vec::with_capacity(48);
-    collect_coords_3(a, &mut coords);
-    collect_coords_3(b, &mut coords);
-    let s = coord_prescale_factor(&coords).ok()?;
-    let piv = b.origin();
-    let mut diffs = Vec::with_capacity(48);
-    push_diffs_3(a, piv, s, &mut diffs);
-    push_diffs_3(b, piv, s, &mut diffs);
-    normalize_diff_expansions(&mut diffs).ok()?;
-    let mut off = 0;
-    let (oa, sa, da, ea) = consume_pt3_from_diffs(a, &diffs, &mut off).ok()?;
-    let (_, sb, db, eb) = consume_pt3_from_diffs(b, &diffs, &mut off).ok()?;
+    // Stage 3: Exact Dyadic fallback.
+    let (sa, da, ea) = pt3_dyadic(a).ok()?;
+    let (sb, db, eb) = pt3_dyadic(b).ok()?;
     let (sda, sdb) = (da.sign(), db.sign());
     if sda == CertifiedSign::Zero || sdb == CertifiedSign::Zero {
         return None;
     }
-    let diff = shifted_diff_exp_3_against_pivot(&oa, &sa, &da, ea, &sb, &db, eb);
-    check_exp_finite(&diff[axis]).ok()?;
+    let diff = shifted_diff_dyadic_3(a, &sa, &da, ea, b, &sb, &db, eb).ok()?;
     Some(ordering_from_sign(mul_sign(
         diff[axis].sign(),
         mul_sign(sda, sdb),
@@ -2413,25 +2504,11 @@ pub fn dot_sign_2d(
         }
     }
 
-    // Stage 3: Normalized Expansion fallback.
-    let mut coords = Vec::with_capacity(32);
-    collect_coords_2(a, &mut coords);
-    collect_coords_2(b, &mut coords);
-    collect_coords_2(c, &mut coords);
-    collect_coords_2(d, &mut coords);
-    let s = coord_prescale_factor(&coords).ok()?;
-    let piv = b.origin();
-    let mut diffs = Vec::with_capacity(32);
-    push_diffs_2(a, piv, s, &mut diffs);
-    push_diffs_2(b, piv, s, &mut diffs);
-    push_diffs_2(c, piv, s, &mut diffs);
-    push_diffs_2(d, piv, s, &mut diffs);
-    normalize_diff_expansions(&mut diffs).ok()?;
-    let mut off = 0;
-    let (oa, sa, da, ea) = consume_pt2_from_diffs(a, &diffs, &mut off).ok()?;
-    let (ob, sb, db, eb) = consume_pt2_from_diffs(b, &diffs, &mut off).ok()?;
-    let (oc, sc, dc, ec) = consume_pt2_from_diffs(c, &diffs, &mut off).ok()?;
-    let (od, sd, dd, ed) = consume_pt2_from_diffs(d, &diffs, &mut off).ok()?;
+    // Stage 3: Exact Dyadic fallback.
+    let (sa, da, ea) = pt2_dyadic(a).ok()?;
+    let (sb, db, eb) = pt2_dyadic(b).ok()?;
+    let (sc, dc, ec) = pt2_dyadic(c).ok()?;
+    let (sd, dd, ed) = pt2_dyadic(d).ok()?;
     let (sda, sdb, sdc, sdd) = (da.sign(), db.sign(), dc.sign(), dd.sign());
     if sda == CertifiedSign::Zero
         || sdb == CertifiedSign::Zero
@@ -2440,12 +2517,9 @@ pub fn dot_sign_2d(
     {
         return None;
     }
-    let uab = shifted_diff_exp_2(&oa, &sa, &da, ea, &ob, &sb, &db, eb);
-    let ucd = shifted_diff_exp_2(&oc, &sc, &dc, ec, &od, &sd, &dd, ed);
-    let dot = uab[0]
-        .mul_expansion(&ucd[0])
-        .merge(&uab[1].mul_expansion(&ucd[1]));
-    check_exp_finite(&dot).ok()?;
+    let uab = shifted_diff_dyadic_2(a, &sa, &da, ea, b, &sb, &db, eb).ok()?;
+    let ucd = shifted_diff_dyadic_2(c, &sc, &dc, ec, d, &sd, &dd, ed).ok()?;
+    let dot = uab[0].mul(&ucd[0]).add(&uab[1].mul(&ucd[1]));
     let d_sign = mul_sign(mul_sign(sda, sdb), mul_sign(sdc, sdd));
     Some(mul_sign(dot.sign(), d_sign))
 }
@@ -2822,9 +2896,14 @@ mod tests {
             let o2_exact = orient2d_indirect_exact(&ssi_a, &exp_c, &IndirectPoint2::Explicit(p1));
             assert_eq!(o2_filtered, o2_exact);
 
-            assert_eq!(same_point_2d(&ssi_a, &ssi_b), Some(true));
-            let dot_filtered = dot_sign_2d(&ssi_a, &exp_c, &ssi_b, &IndirectPoint2::Explicit(p1));
-            assert!(dot_filtered.is_some());
+            if ssi_a.is_defined() {
+                assert_eq!(same_point_2d(&ssi_a, &ssi_b), Some(true));
+                let dot_filtered =
+                    dot_sign_2d(&ssi_a, &exp_c, &ssi_b, &IndirectPoint2::Explicit(p1));
+                assert!(dot_filtered.is_some());
+            } else {
+                assert_eq!(same_point_2d(&ssi_a, &ssi_b), None);
+            }
 
             let inc_filtered = incircle_indirect(
                 &IndirectPoint2::Explicit(p1),
@@ -2892,7 +2971,9 @@ mod tests {
                 let tpi = exp_tpi(planes);
                 let o3_tpi_f = orient3d_indirect_checked(&e_r, &e_s, &e_t, &tpi);
                 let o3_tpi_e = orient3d_indirect_exact(&e_r, &e_s, &e_t, &tpi);
+                let o3_tpi_unpiv = orient3d_indirect_exact_unpivoted(&e_r, &e_s, &e_t, &tpi);
                 assert_eq!(o3_tpi_f, o3_tpi_e);
+                assert_eq!(o3_tpi_f, o3_tpi_unpiv);
                 if let Ok(sign) = o3_tpi_f {
                     assert_eq!(sign, CertifiedSign::Zero, "TPI must lie on plane 0");
                 }
@@ -3120,14 +3201,82 @@ mod tests {
             );
         }
 
-        // Dynamic range > 2^900 fails closed with OutOfEnvelope, never NaN/Inf panic.
+        // Large dynamic range (1e290 vs 1e-20) resolves cleanly via Dyadic Stage 3;
+        // non-finite inputs fail closed with OutOfEnvelope.
         let huge = exp_ssi([0.0, 0.0], [1.0e290, 0.0], [0.0, 1.0e-20], [1.0, 1.0]);
-        let res = orient2d_indirect_checked(
+        let res_collinear = orient2d_indirect_checked(
             &huge,
             &IndirectPoint2::Explicit([0.0, 0.0]),
             &IndirectPoint2::Explicit([1.0, 0.0]),
         );
-        assert_eq!(res, Err(PredicateError::OutOfEnvelope));
+        assert_eq!(res_collinear, Ok(CertifiedSign::Zero));
+        let res_above = orient2d_indirect_checked(
+            &huge,
+            &IndirectPoint2::Explicit([0.0, 0.0]),
+            &IndirectPoint2::Explicit([0.0, 1.0]),
+        );
+        assert_eq!(res_above, Ok(CertifiedSign::Positive));
+        assert_eq!(
+            orient2d_indirect_checked(
+                &IndirectPoint2::Explicit([f64::NAN, 0.0]),
+                &IndirectPoint2::Explicit([0.0, 0.0]),
+                &IndirectPoint2::Explicit([1.0, 0.0]),
+            ),
+            Err(PredicateError::OutOfEnvelope)
+        );
+        assert_eq!(
+            orient3d_indirect_checked(
+                &IndirectPoint3::Explicit([f64::INFINITY, 0.0, 0.0]),
+                &IndirectPoint3::Explicit([0.0, 0.0, 0.0]),
+                &IndirectPoint3::Explicit([1.0, 0.0, 0.0]),
+                &IndirectPoint3::Explicit([0.0, 1.0, 0.0]),
+            ),
+            Err(PredicateError::OutOfEnvelope)
+        );
+    }
+
+    #[test]
+    fn high_degree_four_tpi_and_four_ssi_exactness() {
+        // Four Tpi3Ds (degree 39) forming a coplanar quad on z = 1 (with one perturbed by 1 ULP).
+        let pz1 = [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]];
+        let px0 = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let px1 = [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 1.0]];
+        let py0 = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let py1 = [[0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 1.0]];
+        let t0 = exp_tpi([pz1, px0, py0]);
+        let t1 = exp_tpi([pz1, px1, py0]);
+        let t2 = exp_tpi([pz1, px0, py1]);
+        let t3 = exp_tpi([pz1, px1, py1]);
+        assert_eq!(
+            orient3d_indirect_checked(&t0, &t1, &t2, &t3),
+            Ok(CertifiedSign::Zero)
+        );
+
+        let z_up = f64::from_bits(1.0_f64.to_bits() + 1);
+        let pz_up = [[0.0, 0.0, z_up], [1.0, 0.0, z_up], [0.0, 1.0, z_up]];
+        let t3_up = exp_tpi([pz_up, px1, py1]);
+        assert_eq!(
+            orient3d_indirect_checked(&t0, &t1, &t2, &t3_up),
+            Ok(CertifiedSign::Positive)
+        );
+
+        // Four Ssi2Ds (degree 24) on the unit circle: (1,0), (0,1), (-1,0), (0,-1).
+        let s0 = exp_ssi([1.0, -1.0], [1.0, 1.0], [0.0, 0.0], [2.0, 0.0]);
+        let s1 = exp_ssi([-1.0, 1.0], [1.0, 1.0], [0.0, 0.0], [0.0, 2.0]);
+        let s2 = exp_ssi([-1.0, -1.0], [-1.0, 1.0], [-2.0, 0.0], [0.0, 0.0]);
+        let s3 = exp_ssi([-1.0, -1.0], [1.0, -1.0], [0.0, -2.0], [0.0, 0.0]);
+        assert_eq!(
+            incircle_indirect(&s0, &s1, &s2, &s3),
+            Some(CertifiedSign::Zero)
+        );
+
+        // Perturb s3 inward by 1 ULP -> Positive (inside).
+        let y_in = f64::from_bits((-1.0_f64).to_bits() - 1);
+        let s3_in = exp_ssi([-1.0, y_in], [1.0, y_in], [0.0, -2.0], [0.0, 0.0]);
+        assert_eq!(
+            incircle_indirect(&s0, &s1, &s2, &s3_in),
+            Some(CertifiedSign::Positive)
+        );
     }
 
     #[test]

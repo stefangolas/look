@@ -2,7 +2,8 @@
 
 use truck_certified::formal::exact::CertifiedSign;
 use truck_certified::indirect_geom::{
-    orient2d_direct, point_in_polygon_explicit, point_on_segment_explicit, PointInPolygon,
+    orient2d_direct, point_in_polygon_explicit, point_on_segment_explicit, IndirectPoint2,
+    PointInPolygon,
 };
 
 use super::*;
@@ -5304,12 +5305,22 @@ pub(super) fn segment_crossing(
     let r = [p1[0] - p0[0], p1[1] - p0[1]];
     let s = [q1[0] - q0[0], q1[1] - q0[1]];
     let denominator = r[0] * s[1] - r[1] * s[0];
-    if denominator == 0.0 {
+    if denominator != 0.0 {
+        let w = [q0[0] - p0[0], q0[1] - p0[1]];
+        let t = ((w[0] * s[1] - w[1] * s[0]) / denominator).clamp(0.0, 1.0);
+        let u = ((w[0] * r[1] - w[1] * r[0]) / denominator).clamp(0.0, 1.0);
+        if t.is_finite() && u.is_finite() {
+            return Some((t, u));
+        }
+    }
+    let pt = IndirectPoint2::ssi(p0, p1, q0, q1)?.approx()?;
+    let r2 = r[0] * r[0] + r[1] * r[1];
+    let s2 = s[0] * s[0] + s[1] * s[1];
+    if r2 <= 0.0 || s2 <= 0.0 {
         return None;
     }
-    let w = [q0[0] - p0[0], q0[1] - p0[1]];
-    let t = ((w[0] * s[1] - w[1] * s[0]) / denominator).clamp(0.0, 1.0);
-    let u = ((w[0] * r[1] - w[1] * r[0]) / denominator).clamp(0.0, 1.0);
+    let t = (((pt[0] - p0[0]) * r[0] + (pt[1] - p0[1]) * r[1]) / r2).clamp(0.0, 1.0);
+    let u = (((pt[0] - q0[0]) * s[0] + (pt[1] - q0[1]) * s[1]) / s2).clamp(0.0, 1.0);
     (t.is_finite() && u.is_finite()).then_some((t, u))
 }
 
