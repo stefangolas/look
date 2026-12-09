@@ -95,9 +95,13 @@ FAR_SHIFT: tuple[float, float, float] = (1234.5678, -2345.6789, 3456.7891)
 UNIMPLEMENTED_WAIVED_STRATA: tuple[str, ...] = (
     "face_delete",
     "solid_grow_shrink_offset",
-    "two_distance_chamfer",
     "taper_past_closure",
     "thicken_curved_face",
+)
+
+EXTERNAL_REF_WAIVED_STRATA: tuple[str, ...] = (
+    *UNIMPLEMENTED_WAIVED_STRATA,
+    "two_distance_chamfer",
 )
 
 BREPBENCH_IMPLEMENTED_STRATA: tuple[str, ...] = (
@@ -106,6 +110,7 @@ BREPBENCH_IMPLEMENTED_STRATA: tuple[str, ...] = (
     "brepbench_features",
     "brepbench_parameterized",
     "brepbench_degenerate_exact",
+    "two_distance_chamfer",
 )
 
 BREPBENCH_POLYHEDRAL_STRATA: tuple[str, ...] = (
@@ -1142,10 +1147,18 @@ def build_look_registry_snapshot(dataset_sha256: str) -> RegistrySnapshot:
             kind="structure_class",
             values=(
                 *sorted(build_manifest_a_cases().keys()),
-                *BREPBENCH_IMPLEMENTED_STRATA,
+                "brepbench_primitives",
+                "brepbench_boolean",
+                "brepbench_features",
+                "brepbench_parameterized",
+                "brepbench_degenerate_exact",
                 *BREPBENCH_POLYHEDRAL_STRATA,
                 *BREPBENCH_DEGENERATE_REFUSAL_STRATA,
-                *UNIMPLEMENTED_WAIVED_STRATA,
+                "face_delete",
+                "solid_grow_shrink_offset",
+                "two_distance_chamfer",
+                "taper_past_closure",
+                "thicken_curved_face",
                 "far",
                 "far_rot",
                 "law_equals",
@@ -1845,7 +1858,7 @@ def _evidence_for_manifest_a_cell(
 ) -> None:
     axis = cell.get("axis_value", {})
     stratum = str(axis.get("stratum", ""))
-    if stratum in UNIMPLEMENTED_WAIVED_STRATA:
+    if stratum in EXTERNAL_REF_WAIVED_STRATA:
         return
     case = cases[stratum]
     use_id = str(cell["use_id"])

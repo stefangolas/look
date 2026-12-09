@@ -25,6 +25,7 @@ CAPABILITY_IMPLEMENTED_STRATA: tuple[str, ...] = (
     "brepbench_features",
     "brepbench_parameterized",
     "brepbench_degenerate_exact",
+    "two_distance_chamfer",
 )
 
 CAPABILITY_POLYHEDRAL_TOPOLOGY_STRATA: tuple[str, ...] = (
@@ -39,7 +40,6 @@ CAPABILITY_DEGENERATE_REFUSAL_STRATA: tuple[str, ...] = (
 CAPABILITY_WAIVED_STRATA: tuple[str, ...] = (
     "face_delete",
     "solid_grow_shrink_offset",
-    "two_distance_chamfer",
     "taper_past_closure",
     "thicken_curved_face",
 )
@@ -349,7 +349,7 @@ def _build_unimpl_blind_bored_block_grown(bd: Any, p: Mapping[str, float]) -> An
     return bd.offset(bored, offset_amount, kind=bd.Kind.INTERSECTION)
 
 
-def _build_unimpl_sector_rim_distance_angle(bd: Any, p: Mapping[str, float]) -> Any:
+def _build_sector_rim_distance_angle(bd: Any, p: Mapping[str, float]) -> Any:
     """BRepBench ``chamfer/sector-rim-distance-angle`` reading ``BREP_BENCH_PARAMS``."""
     r_out = p["outer_radius"]
     r_in = min(p["inner_radius"], 0.8 * r_out)
@@ -361,11 +361,16 @@ def _build_unimpl_sector_rim_distance_angle(bd: Any, p: Mapping[str, float]) -> 
     width = r_out - r_in
     prof = bd.Plane.XZ * bd.Pos(r_in + 0.5 * width, 0.5 * height, 0.0) * bd.Rectangle(width, height)
     sector = bd.revolve(prof, axis=bd.Axis.Z, revolution_arc=sweep_deg)
-    top_edges = sector.edges().sort_by(bd.Axis.Z)[-1:]
+    top_edges = (
+        sector.edges()
+        .filter_by(bd.GeomType.CIRCLE)
+        .sort_by(bd.Axis.Z)[-2:]
+        .sort_by(bd.SortBy.RADIUS)[-1:]
+    )
     return bd.chamfer(top_edges, dist, angle=angle_deg)
 
 
-def _build_unimpl_two_distance_chamfer(bd: Any, _p: Mapping[str, float]) -> Any:
+def _build_two_distance_chamfer(bd: Any, _p: Mapping[str, float]) -> Any:
     box = bd.Box(20.0, 16.0, 10.0, align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN))
     return bd.chamfer(box.edges().filter_by(bd.Axis.Z), 2.0, length2=4.0)
 
@@ -478,7 +483,7 @@ BREPBENCH_CASES: tuple[BRepBenchCase, ...] = (
     BRepBenchCase(
         "chamfer/sector-rim-distance-angle",
         "two_distance_chamfer",
-        _build_unimpl_sector_rim_distance_angle,
+        _build_sector_rim_distance_angle,
         "Distance-angle chamfer on annular sector rim (BREP_BENCH_PARAMS)",
         param_specs={
             "outer_radius": ParamSpec(12.0, 8.0, 50.0),
@@ -488,9 +493,9 @@ BREPBENCH_CASES: tuple[BRepBenchCase, ...] = (
             "distance": ParamSpec(1.5, 0.2, 3.0),
             "angle_deg": ParamSpec(30.0, 10.0, 75.0),
         },
-        expected_outcome="refused_by_design",
+        expected_outcome="ok",
     ),
-    BRepBenchCase("chamfer/box-two-distance", "two_distance_chamfer", _build_unimpl_two_distance_chamfer, "Two-distance asymmetric chamfer on box", expected_outcome="refused_by_design"),
+    BRepBenchCase("chamfer/box-two-distance", "two_distance_chamfer", _build_two_distance_chamfer, "Two-distance asymmetric chamfer on box", expected_outcome="ok"),
     BRepBenchCase("draft/taper-past-closure", "taper_past_closure", _build_unimpl_taper_past_closure, "Tapered extrude past apex closure", expected_outcome="refused_by_design"),
     BRepBenchCase("offset/thicken-curved-face", "thicken_curved_face", _build_unimpl_thicken_curved_face, "Thicken cylindrical curved face", expected_outcome="refused_by_design"),
 )

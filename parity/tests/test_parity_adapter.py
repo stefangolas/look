@@ -705,7 +705,33 @@ class _BRepBenchOfflineMock:
     def bd_realize(self, _tree_json: str) -> str:
         return json.dumps({"ok": True, "witness": 1})
 
-    def bd_realize_edges(self, _tree_json: str) -> str:
+    def bd_realize_edges(self, tree_json: str) -> str:
+        node = json.loads(tree_json)
+        part = node.get("part") if isinstance(node, dict) else None
+        solid = part.get("solid") if isinstance(part, dict) else None
+        if isinstance(solid, dict) and solid.get("kind") == "lathe":
+            return json.dumps({
+                "ok": True,
+                "revision": 1,
+                "edges": [
+                    {
+                        "member": 0,
+                        "id": 101,
+                        "handle": {"face_a": 1, "face_b": 2, "restriction": 0, "id": 101},
+                        "geom_type": "CIRCLE",
+                        "start": [12.0, 0.0, 8.0],
+                        "end": [0.0, 12.0, 8.0],
+                        "center": [0.0, 0.0, 8.0],
+                        "length": 18.8495559,
+                        "radius": 12.0,
+                        "axis": [0.0, 0.0, 1.0],
+                        "periodic": False,
+                        "convexity": "convex",
+                        "dihedral": 1.57079632679,
+                        "face_ids": [1, 2],
+                    }
+                ],
+            })
         return json.dumps({"ok": True, "revision": 1, "edges": []})
 
     def bd_realize_faces(self, _tree_json: str) -> str:
@@ -860,8 +886,8 @@ def test_brepbench_capability_partitioned_grading_and_waivers(tmp_path: Path) ->
     )
     assert res["overall"] == "pass", f"BRepBench clauses={res['clauses']}"
     assert res["report_verified"] is True
-    assert res["clauses"][0]["passing"] == 9
-    assert res["clauses"][0]["required"] == 9
+    assert res["clauses"][0]["passing"] == 11
+    assert res["clauses"][0]["required"] == 11
     assert res["clauses"][0]["waived"] == len(UNIMPLEMENTED_WAIVED_STRATA)
 
     result_obj = json.loads(Path(res["result_path"]).read_text(encoding="utf-8"))
@@ -923,12 +949,16 @@ def test_brepbench_parameterized_probes_and_runner(tmp_path: Path) -> None:
         r_step = run_case("primitives/box-centered", stl_ok, out_step=tmp_path / "box.step", door_ctx=ctx)
         assert r_step["status"] == "refused"
 
+        # Implemented asymmetric two-distance / distance-angle chamfer cases succeed.
+        for cid in ("chamfer/sector-rim-distance-angle", "chamfer/box-two-distance"):
+            r_chm = run_case(cid, tmp_path / "chm.stl", door_ctx=ctx)
+            assert r_chm["status"] == "ok", f"{cid} should succeed: {r_chm}"
+            assert r_chm["exact_available"] is True
+
         # Unimplemented NotBuilt cases refuse typed rather than silently emitting wrong geometry.
         for cid in (
             "edit/face-delete-boss",
             "offset/blind-bored-block-grown",
-            "chamfer/sector-rim-distance-angle",
-            "chamfer/box-two-distance",
             "draft/taper-past-closure",
             "offset/thicken-curved-face",
         ):

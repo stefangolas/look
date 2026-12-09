@@ -1151,9 +1151,9 @@ pub struct BlendRewriteNode {
     /// The base solid subtree (may be a primitive, boolean, loft, revolve or
     /// earlier rewrite).
     pub base: Box<TreeNode>,
-    /// `"fillet"` or `"chamfer"`.
+    /// `"fillet"`, `"chamfer"`, or encoded asymmetric chamfer specification.
     pub kind: String,
-    /// Blend radius (fillet) or setback distance (chamfer).
+    /// Blend radius (fillet) or primary setback distance (chamfer).
     pub size: f64,
     /// Replayable edge handles selected on `base`.
     pub handles: Vec<BlendHandleRow>,
@@ -1166,6 +1166,71 @@ pub struct BlendRewriteNode {
     /// Optional client sRGB color metadata (never read by geometry or hashing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+fn format_asymmetric_chamfer_kind(
+    prefix: &str,
+    value: f64,
+    mut reference_faces: Vec<u64>,
+) -> String {
+    reference_faces.sort_unstable();
+    reference_faces.dedup();
+    if reference_faces.is_empty() {
+        format!("{prefix}:{value:?}")
+    } else {
+        let refs: Vec<String> = reference_faces.iter().map(|id| id.to_string()).collect();
+        format!("{prefix}:{value:?};ref={}", refs.join(","))
+    }
+}
+
+impl BlendRewriteNode {
+    /// Constructs a `BlendRewriteNode` for an asymmetric two-distance chamfer.
+    #[must_use]
+    pub fn chamfer_two_distance(
+        base: TreeNode,
+        distance1: f64,
+        distance2: f64,
+        reference_faces: Vec<u64>,
+        handles: Vec<BlendHandleRow>,
+    ) -> Self {
+        Self {
+            base: Box::new(base),
+            kind: format_asymmetric_chamfer_kind(
+                "chamfer_two_distance",
+                distance2,
+                reference_faces,
+            ),
+            size: distance1,
+            handles,
+            placement: None,
+            label: None,
+            color: None,
+        }
+    }
+
+    /// Constructs a `BlendRewriteNode` for a distance-angle chamfer.
+    #[must_use]
+    pub fn chamfer_distance_angle(
+        base: TreeNode,
+        distance: f64,
+        angle_deg: f64,
+        reference_faces: Vec<u64>,
+        handles: Vec<BlendHandleRow>,
+    ) -> Self {
+        Self {
+            base: Box::new(base),
+            kind: format_asymmetric_chamfer_kind(
+                "chamfer_distance_angle",
+                angle_deg,
+                reference_faces,
+            ),
+            size: distance,
+            handles,
+            placement: None,
+            label: None,
+            color: None,
+        }
+    }
 }
 
 /// One M5/M7 analytic shelling rewrite node (`offset(solid, thickness, openings=...)`)

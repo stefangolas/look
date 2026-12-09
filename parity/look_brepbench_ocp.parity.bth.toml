@@ -194,6 +194,28 @@ pooling_rule = "all_runs"
 tolerance_id = "tol-cad-bbox-ocp"
 reference_members = { facts_bbox = "brepbench_degenerate_exact/facts_bbox" }
 
+[[cell_plan]]
+use_id = "use-facts-scalar"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "two_distance_chamfer" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-facts-external"
+reference_members = { facts_scalar = "two_distance_chamfer/facts_scalar" }
+
+[[cell_plan]]
+use_id = "use-facts-bbox"
+component_id = "model"
+knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
+axis_value = { stratum = "two_distance_chamfer" }
+data_tier = "production_shape"
+pairing = "fixture"
+pooling_rule = "all_runs"
+tolerance_id = "tol-cad-bbox-ocp"
+reference_members = { facts_bbox = "two_distance_chamfer/facts_bbox" }
+
 # --- Polyhedral Topology Strata (bitwise 12xi64, excluding revision) ---
 
 [[cell_plan]]
@@ -244,16 +266,6 @@ tolerance_id = "tol-cad-facts-external"
 use_id = "use-facts-continuous"
 component_id = "model"
 knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
-axis_value = { stratum = "two_distance_chamfer" }
-data_tier = "production_shape"
-pairing = "fixture"
-pooling_rule = "all_runs"
-tolerance_id = "tol-cad-facts-external"
-
-[[cell_plan]]
-use_id = "use-facts-continuous"
-component_id = "model"
-knob_setting = { surface_tol = "scale_aware", build_profile = "release", exact_available = true }
 axis_value = { stratum = "taper_past_closure" }
 data_tier = "production_shape"
 pairing = "fixture"
@@ -280,12 +292,6 @@ judgement_id = "jdg_4e9a7c2f8b1d6034"
 cell_selector = { use_id = "use-facts-continuous", data_tier = "production_shape", axis_value = { stratum = "solid_grow_shrink_offset" } }
 reason_code = "refused_by_design"
 reason_text = "solid_grow_shrink_offset (incl. offset/blind-bored-block-grown) is unimplemented and emits typed refusal RefusalUnsupported."
-judgement_id = "jdg_4e9a7c2f8b1d6034"
-
-[[waiver]]
-cell_selector = { use_id = "use-facts-continuous", data_tier = "production_shape", axis_value = { stratum = "two_distance_chamfer" } }
-reason_code = "refused_by_design"
-reason_text = "two_distance_chamfer (incl. chamfer/sector-rim-distance-angle) is unimplemented and emits typed refusal RefusalUnsupported."
 judgement_id = "jdg_4e9a7c2f8b1d6034"
 
 [[waiver]]

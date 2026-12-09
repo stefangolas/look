@@ -2,9 +2,9 @@
 #
 # Separation invariant (§4 T1.8 / G21):
 #   - Unimplemented CAD operations (`face_delete`, `solid_grow_shrink_offset`,
-#     `two_distance_chamfer`, `taper_past_closure`, `thicken_curved_face`) remain
+#     `taper_past_closure`, `thicken_curved_face`) remain
 #     explicitly waived with `reason_code = "refused_by_design"` in
-#     `look_brepbench_ocp.parity.bth.toml`.
+#     `look_brepbench_ocp.parity.bth.toml` (`two_distance_chamfer` un-waived).
 #   - Real-case Session-3 OCP vs `look` observations (`#318`, `#324`):
 #     1. OCCT `Bnd_Box` `Precision::Confusion` (`1e-7`) padding on lofted B-spline
 #        surfaces: `loft/circle-frustum-ruled` (`brepbench_features`) and

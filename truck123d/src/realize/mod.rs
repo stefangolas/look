@@ -1245,6 +1245,32 @@ fn eval_blend_rewrite_stage(
         crate::csg::BlendRewriteKind::Chamfer { distance } => {
             truck_shapeops::boolean::blend_rewrite::BlendKind::Chamfer { distance }
         }
+        crate::csg::BlendRewriteKind::ChamferTwoDistance {
+            distance1,
+            distance2,
+            reference_faces,
+            ref_len,
+        } => {
+            let n = (ref_len as usize).min(reference_faces.len());
+            truck_shapeops::boolean::blend_rewrite::BlendKind::ChamferTwoDistance {
+                distance1,
+                distance2,
+                reference_faces: reference_faces[..n].to_vec(),
+            }
+        }
+        crate::csg::BlendRewriteKind::ChamferDistanceAngle {
+            distance,
+            angle_deg,
+            reference_faces,
+            ref_len,
+        } => {
+            let n = (ref_len as usize).min(reference_faces.len());
+            truck_shapeops::boolean::blend_rewrite::BlendKind::ChamferDistanceAngle {
+                distance,
+                angle_deg,
+                reference_faces: reference_faces[..n].to_vec(),
+            }
+        }
     };
     let resolved_handles: Vec<truck_shapeops::boolean::result_table::EdgeHandle> = handles
         .iter()
