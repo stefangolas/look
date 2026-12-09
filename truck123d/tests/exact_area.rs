@@ -232,12 +232,15 @@ fn assert_exact_at_origin_and_far_rot(
 }
 
 #[test]
-fn primitives_exact_volume_and_area() {
+fn box_exact_volume_and_area() {
     // Box (10 x 6 x 4)
     let bx = box_part(10.0, 6.0, 4.0, 0.0, 0.0, 0.0);
     assert_exact_at_origin_and_far_rot(&bx, 240.0, 248.0, "box");
+}
 
-    // Cylinder (r = 3, h = 8) along z and x
+#[test]
+fn cylinder_exact_volume_and_area() {
+    // Cylinder (r = 3, h = 8) along z, x, y
     let (r, h) = (3.0_f64, 8.0_f64);
     let cyl_vol = PI * r * r * h;
     let cyl_area = 2.0 * PI * r * r + 2.0 * PI * r * h;
@@ -254,7 +257,10 @@ fn primitives_exact_volume_and_area() {
         );
         assert_exact_at_origin_and_far_rot(&cyl, cyl_vol, cyl_area, &format!("cylinder_{axis}"));
     }
+}
 
+#[test]
+fn cone_frustum_exact_volume_and_area() {
     // Cone frustum (r1 = 4.0, r2 = 1.5, h = 6.0 -> slant = 6.5)
     let (r1, r2, ch) = (4.0_f64, 1.5_f64, 6.0_f64);
     let slant = ch.hypot(r1 - r2);
@@ -271,14 +277,20 @@ fn primitives_exact_volume_and_area() {
         0.0,
     );
     assert_exact_at_origin_and_far_rot(&cone, cone_vol, cone_area, "cone_frustum");
+}
 
+#[test]
+fn sphere_exact_volume_and_area() {
     // Sphere (r = 3.5)
     let sr = 3.5_f64;
     let sph_vol = (4.0 / 3.0) * PI * sr * sr * sr;
     let sph_area = 4.0 * PI * sr * sr;
     let sphere = part_at(SolidSpec::Sphere { radius: sr }, 0.0, 0.0, 0.0);
     assert_exact_at_origin_and_far_rot(&sphere, sph_vol, sph_area, "sphere");
+}
 
+#[test]
+fn torus_exact_volume_and_area() {
     // Torus (R = 5.0, r = 1.5)
     let (maj, min) = (5.0_f64, 1.5_f64);
     let tor_vol = 2.0 * PI * PI * maj * min * min;
@@ -296,7 +308,7 @@ fn primitives_exact_volume_and_area() {
 }
 
 #[test]
-fn lathe_revolve_exact_volume_and_area() {
+fn lathe_stepped_exact_volume_and_area() {
     // Full 360-degree stepped annular bushing:
     // outer r=5 on z in [0,2], r=3 on z in [2,6], inner bore r=2 on z in [0,6].
     let stepped = part_at(
@@ -335,7 +347,10 @@ fn lathe_revolve_exact_volume_and_area() {
         0.0,
     );
     assert_exact_at_origin_and_far_rot(&stepped, 62.0 * PI, 110.0 * PI, "lathe_stepped_360");
+}
 
+#[test]
+fn lathe_wedge_exact_volume_and_area() {
     // Partial 90-degree annular sector: r in [2, 5], z in [0, 4], arc = 90 deg.
     let wedge = part_at(
         SolidSpec::Lathe {
@@ -365,25 +380,32 @@ fn lathe_revolve_exact_volume_and_area() {
         0.0,
     );
     assert_exact_at_origin_and_far_rot(&wedge, 21.0 * PI, 24.5 * PI + 24.0, "lathe_wedge_90");
+}
 
-    // Full 360-degree conical-bevel ring: (2,0)->(5,0)->(3,4)->(2,4)->(2,0).
-    let bevel = part_at(
+#[test]
+fn lathe_diamond_conical_exact_volume_and_area() {
+    // Full 360-degree diamond cross-section (pure conical bands, no planar caps):
+    // (2,0) -> (4,-1) -> (6,0) -> (4,1) -> (2,0).
+    // Cross-section area = 4, centroid radius = 4 -> V = 2*pi*4*4 = 32*pi.
+    // Slant of each side = sqrt(5); inner centroid r = 3, outer centroid r = 5:
+    // A = 2*pi*(3 + 3 + 5 + 5)*sqrt(5) = 32*sqrt(5)*pi.
+    let diamond_pure = part_at(
         SolidSpec::Lathe {
             profile: vec![
                 LatheEdge::Line {
                     a: [2.0, 0.0],
-                    b: [5.0, 0.0],
+                    b: [4.0, -1.0],
                 },
                 LatheEdge::Line {
-                    a: [5.0, 0.0],
-                    b: [3.0, 4.0],
+                    a: [4.0, -1.0],
+                    b: [6.0, 0.0],
                 },
                 LatheEdge::Line {
-                    a: [3.0, 4.0],
-                    b: [2.0, 4.0],
+                    a: [6.0, 0.0],
+                    b: [4.0, 1.0],
                 },
                 LatheEdge::Line {
-                    a: [2.0, 4.0],
+                    a: [4.0, 1.0],
                     b: [2.0, 0.0],
                 },
             ],
@@ -394,9 +416,14 @@ fn lathe_revolve_exact_volume_and_area() {
         0.0,
         0.0,
     );
-    let bevel_vol = (148.0 / 3.0) * PI;
-    let bevel_area = (42.0 + 16.0 * 5.0_f64.sqrt()) * PI;
-    assert_exact_at_origin_and_far_rot(&bevel, bevel_vol, bevel_area, "lathe_conical_360");
+    let diamond_vol = 32.0 * PI;
+    let diamond_area = 32.0 * 5.0_f64.sqrt() * PI;
+    assert_exact_at_origin_and_far_rot(
+        &diamond_pure,
+        diamond_vol,
+        diamond_area,
+        "lathe_diamond_360",
+    );
 }
 
 #[test]
