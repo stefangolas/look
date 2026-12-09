@@ -3571,10 +3571,18 @@ impl EdgeLists {
                 std::collections::HashMap::new()
             };
             let mut candidates: Vec<usize> = Vec::new();
-            let mut seen_ids: rustc_hash::FxHashSet<u64> =
-                rustc_hash::FxHashSet::with_capacity_and_hasher(points.len(), Default::default());
+            let mut seen_ids: rustc_hash::FxHashSet<u64> = if points.len() > 16 {
+                rustc_hash::FxHashSet::with_capacity_and_hasher(points.len(), Default::default())
+            } else {
+                rustc_hash::FxHashSet::default()
+            };
             for (rank, point) in points {
-                if seen_ids.contains(&point.id) {
+                let already_seen = if use_grid || !seen_ids.is_empty() {
+                    seen_ids.contains(&point.id)
+                } else {
+                    merged.iter().any(|q| q.id == point.id)
+                };
+                if already_seen {
                     continue;
                 }
                 candidates.clear();
@@ -3605,13 +3613,15 @@ impl EdgeLists {
                 let mut push = |merged: &mut Vec<EdgePoint>,
                                 grid: &mut std::collections::HashMap<[i64; 3], Vec<usize>>,
                                 point: EdgePoint| {
-                    if !seen_ids.insert(point.id) {
-                        return;
-                    }
                     if use_grid {
+                        if !seen_ids.insert(point.id) {
+                            return;
+                        }
                         grid.entry(cell_of(point.point))
                             .or_default()
                             .push(merged.len());
+                    } else if merged.iter().any(|q| q.id == point.id) {
+                        return;
                     }
                     merged.push(point);
                 };
@@ -3758,6 +3768,19 @@ impl EdgeLists {
         vertex_ids: &BTreeMap<(usize, usize), u64>,
     ) -> usize {
         let has_dup_ids = |list: &Vec<EdgePoint>| -> bool {
+            if list.len() < 2 {
+                return false;
+            }
+            if list.len() <= 16 {
+                for i in 0..list.len() {
+                    for j in (i + 1)..list.len() {
+                        if list[i].id == list[j].id {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
             let mut seen =
                 rustc_hash::FxHashSet::with_capacity_and_hasher(list.len(), Default::default());
             list.iter().any(|p| !seen.insert(p.id))

@@ -1045,33 +1045,46 @@ fn remap_float_cell_resolved(
     });
     let rebuild_trace = crate::boolean::diag::on("LOOK_REBUILD_TRACE")
         .then(|| (loops.clone(), ids.clone(), vertices.clone()));
-    let fallback_ids = ids.clone();
-    let fallback_vertices = vertices.clone();
-    let rebuilt = match cell.grade() {
-        P2Grade::Certified => RegularLeaf::certified_with_cell(
-            leaf,
-            face,
-            cell.param(),
-            vertices,
-            loops,
-            ids,
-            cell.chart().clone(),
-            cell.side(),
-            segments,
-        ),
-        _ => RegularLeaf::graded_with_cell(
-            leaf,
-            face,
-            cell.param(),
-            vertices,
-            loops,
-            ids,
-            cell.chart().clone(),
-            cell.side(),
-            segments,
-            cell.grade().clone(),
-            cell.measure(),
-        ),
+    // Avoid cloning `ids`/`vertices` on the fast path when `well_formed_cell`
+    // is satisfied; only keep a fallback copy when pre-checks indicate
+    // `RegularLeaf` construction may reject.
+    let may_fail = vertices.is_empty()
+        || loops.is_empty()
+        || ids.len() != vertices.len()
+        || loops.iter().any(|lp| lp.len() < 3)
+        || !vertices
+            .iter()
+            .all(|v| v[0].is_finite() && v[1].is_finite() && v[2].is_finite());
+    let fallback_pair = may_fail.then(|| (ids.clone(), vertices.clone()));
+    let rebuilt = if may_fail {
+        None
+    } else {
+        match cell.grade() {
+            P2Grade::Certified => RegularLeaf::certified_with_cell(
+                leaf,
+                face,
+                cell.param(),
+                vertices,
+                loops,
+                ids,
+                cell.chart().clone(),
+                cell.side(),
+                segments,
+            ),
+            _ => RegularLeaf::graded_with_cell(
+                leaf,
+                face,
+                cell.param(),
+                vertices,
+                loops,
+                ids,
+                cell.chart().clone(),
+                cell.side(),
+                segments,
+                cell.grade().clone(),
+                cell.measure(),
+            ),
+        }
     };
     match rebuilt {
         Some(cell) => Some(if keep_uvs {
@@ -1117,77 +1130,80 @@ fn remap_float_cell_resolved(
             let mut surv_uvs: Vec<[f64; 2]> = Vec::new();
             let mut surv_loops: Vec<Vec<usize>> = Vec::new();
             let mut surv_segments: Vec<CellSegment> = Vec::new();
-            for edges in &loop_edges {
-                if edges.len() < 3 {
-                    continue;
-                }
-                let mut loop_ = Vec::with_capacity(edges.len());
-                let mut loop_segments = Vec::with_capacity(edges.len());
-                for &(from, to, source, produced, arc_partner, _segment_index) in edges {
-                    let (Some(&id), Some(&to_id)) = (fallback_ids.get(from), fallback_ids.get(to))
-                    else {
+            if let Some((fallback_ids, fallback_vertices)) = &fallback_pair {
+                for edges in &loop_edges {
+                    if edges.len() < 3 {
                         continue;
-                    };
-                    let Some(&vertex) = fallback_vertices.get(from) else {
-                        continue;
-                    };
-                    let position = *surv_pos.entry(id).or_insert_with(|| {
-                        let idx = surv_ids.len();
-                        surv_ids.push(id);
-                        surv_vertices.push(vertex);
-                        if keep_uvs {
-                            surv_uvs.push(cell_uvs[from]);
-                        }
-                        idx
-                    });
-                    loop_.push(position);
-                    let partner = if produced {
-                        let known = |key: &u64| {
-                            partners
-                                .get(key)
-                                .copied()
-                                .filter(|leaf| *leaf != usize::MAX)
+                    }
+                    let mut loop_ = Vec::with_capacity(edges.len());
+                    let mut loop_segments = Vec::with_capacity(edges.len());
+                    for &(from, to, source, produced, arc_partner, _segment_index) in edges {
+                        let (Some(&id), Some(&to_id)) =
+                            (fallback_ids.get(from), fallback_ids.get(to))
+                        else {
+                            continue;
                         };
-                        arc_partner
-                            .or_else(|| known(&id).or_else(|| known(&to_id)).or(face_partner))
-                    } else {
-                        None
-                    };
-                    let also = if source == CellSegmentSource::Trace {
-                        also_by_pair
-                            .get(&(id.min(to_id), id.max(to_id)))
-                            .cloned()
-                            .unwrap_or_default()
-                    } else {
-                        crate::boolean::nary::LeafSet::new()
-                    };
-                    loop_segments.push(
-                        CellSegment::with_partner(id, to_id, source, partner).with_also(also),
-                    );
+                        let Some(&vertex) = fallback_vertices.get(from) else {
+                            continue;
+                        };
+                        let position = *surv_pos.entry(id).or_insert_with(|| {
+                            let idx = surv_ids.len();
+                            surv_ids.push(id);
+                            surv_vertices.push(vertex);
+                            if keep_uvs {
+                                surv_uvs.push(cell_uvs[from]);
+                            }
+                            idx
+                        });
+                        loop_.push(position);
+                        let partner = if produced {
+                            let known = |key: &u64| {
+                                partners
+                                    .get(key)
+                                    .copied()
+                                    .filter(|leaf| *leaf != usize::MAX)
+                            };
+                            arc_partner
+                                .or_else(|| known(&id).or_else(|| known(&to_id)).or(face_partner))
+                        } else {
+                            None
+                        };
+                        let also = if source == CellSegmentSource::Trace {
+                            also_by_pair
+                                .get(&(id.min(to_id), id.max(to_id)))
+                                .cloned()
+                                .unwrap_or_default()
+                        } else {
+                            crate::boolean::nary::LeafSet::new()
+                        };
+                        loop_segments.push(
+                            CellSegment::with_partner(id, to_id, source, partner).with_also(also),
+                        );
+                    }
+                    if loop_.len() >= 3 && loop_segments.len() == loop_.len() {
+                        surv_loops.push(loop_);
+                        surv_segments.extend(loop_segments);
+                    }
                 }
-                if loop_.len() >= 3 && loop_segments.len() == loop_.len() {
-                    surv_loops.push(loop_);
-                    surv_segments.extend(loop_segments);
+                if let Some(reindexed) = RegularLeaf::graded_with_cell(
+                    leaf,
+                    face,
+                    cell.param(),
+                    surv_vertices,
+                    surv_loops,
+                    surv_ids,
+                    cell.chart().clone(),
+                    cell.side(),
+                    surv_segments,
+                    P2Grade::FloatDecided,
+                    downgrade_measure,
+                ) {
+                    return Some(if keep_uvs {
+                        reindexed.with_uvs(surv_uvs)
+                    } else {
+                        reindexed
+                    });
                 }
-            }
-            if let Some(reindexed) = RegularLeaf::graded_with_cell(
-                leaf,
-                face,
-                cell.param(),
-                surv_vertices,
-                surv_loops,
-                surv_ids,
-                cell.chart().clone(),
-                cell.side(),
-                surv_segments,
-                P2Grade::FloatDecided,
-                downgrade_measure,
-            ) {
-                return Some(if keep_uvs {
-                    reindexed.with_uvs(surv_uvs)
-                } else {
-                    reindexed
-                });
             }
             // Last-resort canonical re-index over `cell`: ensure pairwise
             // distinct canonical identities and downgrade grade to FloatDecided
@@ -1195,9 +1211,9 @@ fn remap_float_cell_resolved(
             let mut used_ids: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
             let mut reindexed_ids: Vec<u64> = Vec::with_capacity(cell.vertices().len());
             for pos in 0..cell.vertices().len() {
-                let candidate = fallback_ids
-                    .get(pos)
-                    .copied()
+                let candidate = fallback_pair
+                    .as_ref()
+                    .and_then(|(fids, _)| fids.get(pos).copied())
                     .filter(|id| used_ids.insert(*id))
                     .unwrap_or_else(|| {
                         let mut salt = pos as u32;

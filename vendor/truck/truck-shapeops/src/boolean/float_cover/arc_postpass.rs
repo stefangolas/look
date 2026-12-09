@@ -3810,7 +3810,7 @@ fn cyclic_order_4(center: [f64; 2], rays: [[f64; 2]; 4]) -> Option<[usize; 4]> {
         let dx = pt[0] - center[0];
         let dy = pt[1] - center[1];
         let len = dx.hypot(dy);
-        if !(len > 1.0e-12 && len.is_finite()) {
+        if !(len > 1.0e-14 && len.is_finite()) {
             return None;
         }
         items.push((dy.atan2(dx), [dx / len, dy / len], idx));
@@ -3821,7 +3821,7 @@ fn cyclic_order_4(center: [f64; 2], rays: [[f64; 2]; 4]) -> Option<[usize; 4]> {
         let v = items[(i + 1) % 4].1;
         let cross = u[0] * v[1] - u[1] * v[0];
         let dot = u[0] * v[0] + u[1] * v[1];
-        if cross < 1.0e-12 && (cross <= -1.0e-12 || dot > 0.0) {
+        if cross.abs() <= 1.0e-14 && dot > 0.0 {
             return None;
         }
     }
@@ -3931,6 +3931,27 @@ fn try_weld_incidence_cluster(
             return false;
         };
         let uvs_init: Vec<[f64; 2]> = face_list.iter().map(|f| uv_init_by_face[f]).collect();
+        // Check initial model agreement on the surfaces before deciding whether
+        // a large Newton step along a grazing curve can fall back to `model`.
+        let init_surface_residual = face_list
+            .iter()
+            .zip(surf_refs.iter())
+            .map(|(f, s)| {
+                let uv = uv_init_by_face[f];
+                let q = s.subs(uv[0], uv[1]);
+                ((q.x - model[0]).powi(2) + (q.y - model[1]).powi(2) + (q.z - model[2]).powi(2))
+                    .sqrt()
+            })
+            .fold(0.0_f64, f64::max);
+        let init_cluster_spread = group
+            .iter()
+            .map(|c| {
+                ((c.model[0] - model[0]).powi(2)
+                    + (c.model[1] - model[1]).powi(2)
+                    + (c.model[2] - model[2]).powi(2))
+                .sqrt()
+            })
+            .fold(0.0_f64, f64::max);
         let solved = if k == 3 {
             super::realization::solve_triple_point(
                 [surf_refs[0], surf_refs[1], surf_refs[2]],
@@ -3951,114 +3972,140 @@ fn try_weld_incidence_cluster(
         } else {
             solve_multi_surface_point(&surf_refs, &uvs_init)
         };
-        let Some((uvs_out, point, surface_residual)) = solved else {
-            super::witness::event("cover", "triple_point_solve_failed"); // @witness(cover.triple_point_solve_failed)
-            log_unmerged(
-                "solve_failed",
-                f64::INFINITY,
-                tau_in,
-                model,
-                format!("k={k} least-squares solve failed"),
-            );
-            return false;
-        };
-        let in_domains = surf_refs.iter().zip(uvs_out.iter()).all(|(s, uv)| {
-            let dom = s.domain();
-            uv[0] >= dom.u[0] - 1.0e-9
-                && uv[0] <= dom.u[1] + 1.0e-9
-                && uv[1] >= dom.v[0] - 1.0e-9
-                && uv[1] <= dom.v[1] + 1.0e-9
-        });
-        let crossing_shift = group
-            .iter()
-            .map(|c| {
-                ((point[0] - c.model[0]).powi(2)
-                    + (point[1] - c.model[1]).powi(2)
-                    + (point[2] - c.model[2]).powi(2))
-                .sqrt()
-            })
-            .fold(0.0_f64, f64::max);
-        // For k >= 4 multi-surface merges, require the exact surface residual
-        // to stay within the coincidence scale (bounded by tau_in) so nearby
-        // thin-feature triple points cannot collapse into one vertex.
-        let residual_limit = if k >= 4 {
-            tau_in.min(super::incidence::same_point(&[point]))
-        } else {
-            tau_in
-        };
-        if !in_domains || !surface_residual.is_finite() || surface_residual > residual_limit {
-            super::witness::event("cover", "triple_point_solve_rejected"); // @witness(cover.triple_point_solve_rejected)
-            log_unmerged(
-                "surface_residual_exceeded",
-                surface_residual,
-                residual_limit,
-                model,
-                format!(
-                    "k={k} surface_residual={surface_residual:.3e} in_domains={in_domains} limit={residual_limit:.3e}"
-                ),
-            );
-            return false;
-        }
-        if !crossing_shift.is_finite() || crossing_shift > tau_in {
-            super::witness::event("cover", "triple_point_solve_rejected"); // @witness(cover.triple_point_solve_rejected)
-            log_unmerged(
-                "crossing_shift_exceeded",
-                crossing_shift,
-                tau_in,
-                model,
-                format!("k={k} crossing_shift={crossing_shift:.3e} tau_in={tau_in:.3e}"),
-            );
-            return false;
-        }
-        super::witness::event("cover", "triple_point_solved"); // @witness(cover.triple_point_solved)
-        if k == 3 {
-            if let (Some(i0), Some(i1), Some(i2)) = (
-                surf_refs[0].span_index(),
-                surf_refs[1].span_index(),
-                surf_refs[2].span_index(),
-            ) {
-                let h = 1.0e-6;
-                if let (Ok(b0), Ok(b1), Ok(b2), Ok(b3), Ok(b4), Ok(b5)) = (
-                    crate::boolean::interval::Interval::try_from((
-                        uvs_out[0][0] - h,
-                        uvs_out[0][0] + h,
-                    )),
-                    crate::boolean::interval::Interval::try_from((
-                        uvs_out[0][1] - h,
-                        uvs_out[0][1] + h,
-                    )),
-                    crate::boolean::interval::Interval::try_from((
-                        uvs_out[1][0] - h,
-                        uvs_out[1][0] + h,
-                    )),
-                    crate::boolean::interval::Interval::try_from((
-                        uvs_out[1][1] - h,
-                        uvs_out[1][1] + h,
-                    )),
-                    crate::boolean::interval::Interval::try_from((
-                        uvs_out[2][0] - h,
-                        uvs_out[2][0] + h,
-                    )),
-                    crate::boolean::interval::Interval::try_from((
-                        uvs_out[2][1] - h,
-                        uvs_out[2][1] + h,
-                    )),
-                ) {
-                    let mut budget = truck_base::evidence::Budget::new(4, 0, 0);
-                    let _ = crate::boolean::carrier_ssi::certify_triple_carrier_root(
-                        i0,
-                        i1,
-                        i2,
-                        &[b0, b1, b2, b3, b4, b5],
-                        &mut budget,
+        let mut accepted_solve = false;
+        if let Some((uvs_out, point, surface_residual)) = solved {
+            let in_domains = surf_refs.iter().zip(uvs_out.iter()).all(|(s, uv)| {
+                let dom = s.domain();
+                uv[0] >= dom.u[0] - 1.0e-9
+                    && uv[0] <= dom.u[1] + 1.0e-9
+                    && uv[1] >= dom.v[0] - 1.0e-9
+                    && uv[1] <= dom.v[1] + 1.0e-9
+            });
+            let crossing_shift = group
+                .iter()
+                .map(|c| {
+                    ((point[0] - c.model[0]).powi(2)
+                        + (point[1] - c.model[1]).powi(2)
+                        + (point[2] - c.model[2]).powi(2))
+                    .sqrt()
+                })
+                .fold(0.0_f64, f64::max);
+            // For k >= 4 multi-surface merges, require the exact surface residual
+            // to stay within the coincidence scale (bounded by tau_in) so nearby
+            // thin-feature triple points cannot collapse into one vertex.
+            let residual_limit = if k >= 4 {
+                tau_in.min(super::incidence::same_point(&[point]))
+            } else {
+                tau_in
+            };
+            if in_domains
+                && surface_residual.is_finite()
+                && surface_residual <= residual_limit
+                && crossing_shift.is_finite()
+                && crossing_shift <= tau_in
+            {
+                super::witness::event("cover", "triple_point_solved"); // @witness(cover.triple_point_solved)
+                if k == 3 {
+                    if let (Some(i0), Some(i1), Some(i2)) = (
+                        surf_refs[0].span_index(),
+                        surf_refs[1].span_index(),
+                        surf_refs[2].span_index(),
+                    ) {
+                        let h = 1.0e-6;
+                        if let (Ok(b0), Ok(b1), Ok(b2), Ok(b3), Ok(b4), Ok(b5)) = (
+                            crate::boolean::interval::Interval::try_from((
+                                uvs_out[0][0] - h,
+                                uvs_out[0][0] + h,
+                            )),
+                            crate::boolean::interval::Interval::try_from((
+                                uvs_out[0][1] - h,
+                                uvs_out[0][1] + h,
+                            )),
+                            crate::boolean::interval::Interval::try_from((
+                                uvs_out[1][0] - h,
+                                uvs_out[1][0] + h,
+                            )),
+                            crate::boolean::interval::Interval::try_from((
+                                uvs_out[1][1] - h,
+                                uvs_out[1][1] + h,
+                            )),
+                            crate::boolean::interval::Interval::try_from((
+                                uvs_out[2][0] - h,
+                                uvs_out[2][0] + h,
+                            )),
+                            crate::boolean::interval::Interval::try_from((
+                                uvs_out[2][1] - h,
+                                uvs_out[2][1] + h,
+                            )),
+                        ) {
+                            let mut budget = truck_base::evidence::Budget::new(4, 0, 0);
+                            let _ = crate::boolean::carrier_ssi::certify_triple_carrier_root(
+                                i0,
+                                i1,
+                                i2,
+                                &[b0, b1, b2, b3, b4, b5],
+                                &mut budget,
+                            );
+                        }
+                    }
+                }
+                model = point;
+                for (face, uv) in face_list.iter().zip(uvs_out) {
+                    solved_uv.insert(*face, uv);
+                }
+                accepted_solve = true;
+            } else {
+                super::witness::event("cover", "triple_point_solve_rejected"); // @witness(cover.triple_point_solve_rejected)
+                                                                               // If k == 3 and the chord crossings themselves already lie on
+                                                                               // all 3 surfaces within tau_in (shallow grazing intersection where
+                                                                               // Newton slid > tau_in along the tangent), keep the chord mean.
+                if k == 3
+                    && init_surface_residual.is_finite()
+                    && init_surface_residual <= tau_in
+                    && init_cluster_spread.is_finite()
+                    && init_cluster_spread <= tau_in
+                {
+                    accepted_solve = true;
+                } else {
+                    log_unmerged(
+                        if surface_residual > residual_limit || !in_domains {
+                            "surface_residual_exceeded"
+                        } else {
+                            "crossing_shift_exceeded"
+                        },
+                        surface_residual.max(crossing_shift),
+                        residual_limit,
+                        model,
+                        format!(
+                            "k={k} surface_residual={surface_residual:.3e} crossing_shift={crossing_shift:.3e} init_res={init_surface_residual:.3e} in_domains={in_domains} limit={residual_limit:.3e}"
+                        ),
                     );
+                    return false;
                 }
             }
+        } else {
+            super::witness::event("cover", "triple_point_solve_failed"); // @witness(cover.triple_point_solve_failed)
+            if k == 3
+                && init_surface_residual.is_finite()
+                && init_surface_residual <= tau_in
+                && init_cluster_spread.is_finite()
+                && init_cluster_spread <= tau_in
+            {
+                accepted_solve = true;
+            } else {
+                log_unmerged(
+                    "solve_failed",
+                    init_surface_residual,
+                    tau_in,
+                    model,
+                    format!(
+                        "k={k} least-squares solve failed (init_res={init_surface_residual:.3e})"
+                    ),
+                );
+                return false;
+            }
         }
-        model = point;
-        for (face, uv) in face_list.iter().zip(uvs_out) {
-            solved_uv.insert(*face, uv);
-        }
+        let _ = accepted_solve;
     }
 
     // Per arc: collect entries grouped by the two incident faces.
@@ -4079,60 +4126,60 @@ fn try_weld_incidence_cluster(
     }
 
     // Local cyclic embedding postcondition:
-    // (1) Every crossing's 4-ray cyclic order around `new_uv` on its face matches
-    //     the original 4-ray cyclic order around `crossing.uv`.
-    for crossing in group {
-        let new_uv = solved_uv
-            .get(&crossing.face)
-            .copied()
-            .unwrap_or_else(|| uv_init_by_face[&crossing.face]);
-        let Some(face_arcs) = out.get(&crossing.face) else {
-            return false;
-        };
-        let ((oa, sa, _), (ob, sb, _)) = (crossing.arcs[0], crossing.arcs[1]);
-        let Some(arc_a) = face_arcs
-            .iter()
-            .find(|a| a.origin.is_some_and(|o| o.0 == oa))
-        else {
-            return false;
-        };
-        let Some(arc_b) = face_arcs
-            .iter()
-            .find(|a| a.origin.is_some_and(|o| o.0 == ob))
-        else {
-            return false;
-        };
-        let (Some(&pa0), Some(&pa1), Some(&pb0), Some(&pb1)) = (
-            arc_a.points.get(sa),
-            arc_a.points.get(sa + 1),
-            arc_b.points.get(sb),
-            arc_b.points.get(sb + 1),
-        ) else {
-            return false;
-        };
-        let rays = [pa0, pb0, pa1, pb1];
-        let (Some(ord_before), Some(ord_after)) = (
-            cyclic_order_4(crossing.uv, rays),
-            cyclic_order_4(new_uv, rays),
-        ) else {
-            log_unmerged(
-                "cyclic_embedding_collapsed",
-                f64::NAN,
-                tau_in,
-                model,
-                format!("k={k} ray collapsed at face {:?}", crossing.face),
-            );
-            return false;
-        };
-        if ord_before != ord_after {
-            log_unmerged(
-                "cyclic_embedding_flipped",
-                f64::NAN,
-                tau_in,
-                model,
-                format!("k={k} cyclic ray order changed at face {:?}", crossing.face),
-            );
-            return false;
+    // Every crossing whose initial UV rays have a well-defined cyclic order
+    // must preserve that cyclic order around `new_uv` without collapsing rays.
+    if !solved_uv.is_empty() {
+        for crossing in group {
+            let Some(&new_uv) = solved_uv.get(&crossing.face) else {
+                continue;
+            };
+            let Some(face_arcs) = out.get(&crossing.face) else {
+                return false;
+            };
+            let ((oa, sa, _), (ob, sb, _)) = (crossing.arcs[0], crossing.arcs[1]);
+            let Some(arc_a) = face_arcs
+                .iter()
+                .find(|a| a.origin.is_some_and(|o| o.0 == oa))
+            else {
+                return false;
+            };
+            let Some(arc_b) = face_arcs
+                .iter()
+                .find(|a| a.origin.is_some_and(|o| o.0 == ob))
+            else {
+                return false;
+            };
+            let (Some(&pa0), Some(&pa1), Some(&pb0), Some(&pb1)) = (
+                arc_a.points.get(sa),
+                arc_a.points.get(sa + 1),
+                arc_b.points.get(sb),
+                arc_b.points.get(sb + 1),
+            ) else {
+                return false;
+            };
+            let rays = [pa0, pb0, pa1, pb1];
+            if let Some(ord_before) = cyclic_order_4(crossing.uv, rays) {
+                let Some(ord_after) = cyclic_order_4(new_uv, rays) else {
+                    log_unmerged(
+                        "cyclic_embedding_collapsed",
+                        f64::NAN,
+                        tau_in,
+                        model,
+                        format!("k={k} ray collapsed at face {:?}", crossing.face),
+                    );
+                    return false;
+                };
+                if ord_before != ord_after {
+                    log_unmerged(
+                        "cyclic_embedding_flipped",
+                        f64::NAN,
+                        tau_in,
+                        model,
+                        format!("k={k} cyclic ray order changed at face {:?}", crossing.face),
+                    );
+                    return false;
+                }
+            }
         }
     }
 

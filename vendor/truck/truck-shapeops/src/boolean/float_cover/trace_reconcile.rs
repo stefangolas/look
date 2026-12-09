@@ -1629,8 +1629,12 @@ pub(super) fn interior_retrace_with(
                 return Some(l.min(r));
             }
             (Some(l), Some(r)) if l.min(r) <= INTERIOR_RETRACE_RATIO => {
+                let left_ok = l <= INTERIOR_RETRACE_RATIO;
+                let right_ok = r <= INTERIOR_RETRACE_RATIO;
                 if single_chart_retrace_3d_ok(
                     arc.pair,
+                    left_ok,
+                    right_ok,
                     &arc.left_points,
                     &arc.right_points,
                     &anchored.left_points,
@@ -1657,9 +1661,27 @@ pub(super) fn interior_retrace_with(
         );
         match (ml, mr) {
             (Some(a), Some(b)) => return Some(a.min(b)),
-            (Some(one), None) | (None, Some(one)) => {
+            (Some(one), None) => {
                 if single_chart_retrace_3d_ok(
                     arc.pair,
+                    true,
+                    false,
+                    &arc.left_points,
+                    &arc.right_points,
+                    &anchored.left_points,
+                    &anchored.right_points,
+                    INTERIOR_RETRACE_RATIO,
+                    true,
+                    &mut surface_of,
+                ) {
+                    return Some(one);
+                }
+            }
+            (None, Some(one)) => {
+                if single_chart_retrace_3d_ok(
+                    arc.pair,
+                    false,
+                    true,
                     &arc.left_points,
                     &arc.right_points,
                     &anchored.left_points,
@@ -2204,6 +2226,8 @@ pub(super) fn unmatched_retrace_with(
                 };
                 if single_chart_retrace_3d_ok(
                     arc.pair,
+                    l <= INTERIOR_RETRACE_RATIO,
+                    r <= INTERIOR_RETRACE_RATIO,
                     kl,
                     kr,
                     &anchored.left_points,
@@ -2714,6 +2738,21 @@ fn model_3d_retrace_check(
     let max_outliers = if allow_outliers { cand.len() / 20 } else { 0 };
     let mut outliers = 0usize;
     let n = cand.len();
+    let seg_count = anch.len() - 1;
+    let mut hint: usize = 0;
+    let seg_dist = |idx: usize, pt: [f64; 3]| -> Option<(f64, f64)> {
+        let (a, b) = (anch[idx], anch[idx + 1]);
+        let length = dist3(a, b);
+        if length <= 0.0 {
+            return None;
+        }
+        let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let ap = [pt[0] - a[0], pt[1] - a[1], pt[2] - a[2]];
+        let t =
+            ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / (length * length)).clamp(0.0, 1.0);
+        let foot = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
+        Some((dist3(pt, foot), length))
+    };
     for (ci, &pt) in cand.iter().enumerate() {
         let prev_l = if ci > 0 { dist3(pt, cand[ci - 1]) } else { 0.0 };
         let next_l = if ci + 1 < n {
@@ -2722,26 +2761,39 @@ fn model_3d_retrace_check(
             0.0
         };
         let cand_step = prev_l.max(next_l);
-        let mut best: Option<(f64, f64)> = None;
-        for seg in anch.windows(2) {
-            let (a, b) = (seg[0], seg[1]);
-            let length = dist3(a, b);
-            if length <= 0.0 {
-                continue;
-            }
-            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-            let ap = [pt[0] - a[0], pt[1] - a[1], pt[2] - a[2]];
-            let t = ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / (length * length))
-                .clamp(0.0, 1.0);
-            let foot = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
-            let d = dist3(pt, foot);
-            if best.is_none_or(|(bd, _)| d < bd) {
-                best = Some((d, length));
+        let mut best: Option<(f64, f64, usize)> = None;
+        let lo = hint.saturating_sub(4);
+        let hi = (hint + 5).min(seg_count);
+        for idx in lo..hi {
+            if let Some((d, length)) = seg_dist(idx, pt) {
+                if best.is_none_or(|(bd, _, _)| d < bd) {
+                    best = Some((d, length, idx));
+                }
             }
         }
-        let Some((d, length)) = best else {
+        let need_full = match best {
+            Some((d, length, _)) => {
+                let denom = length.max(cand_step).max(mean_seg);
+                d > max_global || d / denom > bound
+            }
+            None => true,
+        };
+        if need_full {
+            for idx in 0..seg_count {
+                if idx >= lo && idx < hi {
+                    continue;
+                }
+                if let Some((d, length)) = seg_dist(idx, pt) {
+                    if best.is_none_or(|(bd, _, _)| d < bd) {
+                        best = Some((d, length, idx));
+                    }
+                }
+            }
+        }
+        let Some((d, length, idx)) = best else {
             return Some(false);
         };
+        hint = idx;
         if d > max_global {
             return Some(false);
         }
@@ -2761,12 +2813,16 @@ fn model_3d_retrace_check(
 }
 
 /// Guards an ambiguous single-chart retrace (where only one of the two UV
-/// charts passed) by checking 3D model-space chord/Hausdorff proximity on both
-/// faces' surfaces. Preserves `3f3f92d3` single-well-conditioned-chart drops
-/// while rejecting distinct 3D curves that project close on one bad UV chart.
+/// charts passed) by checking 3D model-space chord/Hausdorff proximity on the
+/// agreeing face's surface (falling back to the other surface only if the
+/// agreeing surface collapses the curve to a point). Preserves `3f3f92d3`
+/// single-well-conditioned-chart drops while rejecting false matches caused by
+/// badly scaled/degenerate UV charts.
 #[allow(clippy::too_many_arguments)]
 fn single_chart_retrace_3d_ok(
     pair: ((usize, u32), (usize, u32)),
+    left_ok: bool,
+    right_ok: bool,
     cand_left: &[[f64; 2]],
     cand_right: &[[f64; 2]],
     anch_left: &[[f64; 2]],
@@ -2775,36 +2831,45 @@ fn single_chart_retrace_3d_ok(
     allow_outliers: bool,
     mut surface_of: impl FnMut((usize, u32)) -> Option<SharedSurface>,
 ) -> bool {
-    let left_surf = surface_of(pair.0);
-    let right_surf = surface_of(pair.1);
-    let left_verdict = left_surf
-        .as_ref()
-        .and_then(|s| model_3d_retrace_check(s, cand_left, anch_left, bound, allow_outliers));
-    let right_verdict = right_surf
-        .as_ref()
-        .and_then(|s| model_3d_retrace_check(s, cand_right, anch_right, bound, allow_outliers));
-    let ok = match (left_verdict, right_verdict) {
-        (Some(false), _) | (_, Some(false)) => false,
-        (Some(true), _) | (_, Some(true)) => true,
-        (None, None) => true,
+    let check_left = |surface_of: &mut dyn FnMut((usize, u32)) -> Option<SharedSurface>| {
+        surface_of(pair.0)
+            .and_then(|s| model_3d_retrace_check(&s, cand_left, anch_left, bound, allow_outliers))
     };
-    if left_verdict.is_some() || right_verdict.is_some() {
-        if ok {
-            super::witness::event("cover", "single_chart_retrace_3d_confirmed");
+    let check_right = |surface_of: &mut dyn FnMut((usize, u32)) -> Option<SharedSurface>| {
+        surface_of(pair.1)
+            .and_then(|s| model_3d_retrace_check(&s, cand_right, anch_right, bound, allow_outliers))
+    };
+    let (primary, fallback) = match (left_ok, right_ok) {
+        (true, false) => (check_left(&mut surface_of), None),
+        (false, true) => (check_right(&mut surface_of), None),
+        _ => (check_left(&mut surface_of), check_right(&mut surface_of)),
+    };
+    let verdict = match primary {
+        Some(v) => Some(v),
+        None => match (left_ok, right_ok) {
+            (true, false) => check_right(&mut surface_of),
+            (false, true) => check_left(&mut surface_of),
+            _ => fallback,
+        },
+    };
+    let Some(ok) = verdict else {
+        return true;
+    };
+    if ok {
+        super::witness::event("cover", "single_chart_retrace_3d_confirmed");
         // @witness(cover.single_chart_retrace_3d_confirmed)
-        } else {
-            super::witness::event("cover", "single_chart_retrace_3d_rejected"); // @witness(cover.single_chart_retrace_3d_rejected)
-            super::dlog::record("cover", "single_chart_retrace")
-                .outcome("rejected_3d")
-                .face(pair.0)
-                .text(|| {
-                    format!(
-                        "pair=({}:{}, {}:{}) left_3d={left_verdict:?} right_3d={right_verdict:?}",
-                        pair.0 .0, pair.0 .1, pair.1 .0, pair.1 .1
-                    )
-                })
-                .emit();
-        }
+    } else {
+        super::witness::event("cover", "single_chart_retrace_3d_rejected"); // @witness(cover.single_chart_retrace_3d_rejected)
+        super::dlog::record("cover", "single_chart_retrace")
+            .outcome("rejected_3d")
+            .face(pair.0)
+            .text(|| {
+                format!(
+                    "pair=({}:{}, {}:{}) left_ok={left_ok} right_ok={right_ok}",
+                    pair.0 .0, pair.0 .1, pair.1 .0, pair.1 .1
+                )
+            })
+            .emit();
     }
     ok
 }
@@ -4069,8 +4134,23 @@ pub(super) fn trace_face_arcs(
                         }
                         return match (left, right) {
                             (Ok(left), Ok(right)) => Some(left.min(right)),
-                            (Ok(one), Err(())) | (Err(()), Ok(one)) => single_chart_retrace_3d_ok(
+                            (Ok(one), Err(())) => single_chart_retrace_3d_ok(
                                 arc.pair,
+                                true,
+                                false,
+                                &arc.left_points,
+                                &arc.right_points,
+                                &anchored.left_points,
+                                &anchored.right_points,
+                                INTERIOR_RETRACE_RATIO,
+                                false,
+                                |face_ref| lookup_surface(surfaces, face_ref),
+                            )
+                            .then_some(one),
+                            (Err(()), Ok(one)) => single_chart_retrace_3d_ok(
+                                arc.pair,
+                                false,
+                                true,
                                 &arc.left_points,
                                 &arc.right_points,
                                 &anchored.left_points,
@@ -4093,19 +4173,32 @@ pub(super) fn trace_face_arcs(
                                 );
                                 match (ml, mr) {
                                     (Some(a), Some(b)) => Some(a.min(b)),
-                                    (Some(one), None) | (None, Some(one)) => {
-                                        single_chart_retrace_3d_ok(
-                                            arc.pair,
-                                            &arc.left_points,
-                                            &arc.right_points,
-                                            &anchored.left_points,
-                                            &anchored.right_points,
-                                            INTERIOR_RETRACE_RATIO,
-                                            false,
-                                            |face_ref| lookup_surface(surfaces, face_ref),
-                                        )
-                                        .then_some(one)
-                                    }
+                                    (Some(one), None) => single_chart_retrace_3d_ok(
+                                        arc.pair,
+                                        true,
+                                        false,
+                                        &arc.left_points,
+                                        &arc.right_points,
+                                        &anchored.left_points,
+                                        &anchored.right_points,
+                                        INTERIOR_RETRACE_RATIO,
+                                        false,
+                                        |face_ref| lookup_surface(surfaces, face_ref),
+                                    )
+                                    .then_some(one),
+                                    (None, Some(one)) => single_chart_retrace_3d_ok(
+                                        arc.pair,
+                                        false,
+                                        true,
+                                        &arc.left_points,
+                                        &arc.right_points,
+                                        &anchored.left_points,
+                                        &anchored.right_points,
+                                        INTERIOR_RETRACE_RATIO,
+                                        false,
+                                        |face_ref| lookup_surface(surfaces, face_ref),
+                                    )
+                                    .then_some(one),
                                     (None, None) => None,
                                 }
                             }
@@ -4129,6 +4222,8 @@ pub(super) fn trace_face_arcs(
                     } else if ratio <= INTERIOR_RETRACE_RATIO {
                         single_chart_retrace_3d_ok(
                             arc.pair,
+                            left <= INTERIOR_RETRACE_RATIO,
+                            right <= INTERIOR_RETRACE_RATIO,
                             &arc.left_points,
                             &arc.right_points,
                             &anchored.left_points,
@@ -4151,8 +4246,23 @@ pub(super) fn trace_face_arcs(
                         );
                         match (ml, mr) {
                             (Some(a), Some(b)) => Some(a.min(b)),
-                            (Some(one), None) | (None, Some(one)) => single_chart_retrace_3d_ok(
+                            (Some(one), None) => single_chart_retrace_3d_ok(
                                 arc.pair,
+                                true,
+                                false,
+                                &arc.left_points,
+                                &arc.right_points,
+                                &anchored.left_points,
+                                &anchored.right_points,
+                                INTERIOR_RETRACE_RATIO,
+                                false,
+                                |face_ref| lookup_surface(surfaces, face_ref),
+                            )
+                            .then_some(one),
+                            (None, Some(one)) => single_chart_retrace_3d_ok(
+                                arc.pair,
+                                false,
+                                true,
                                 &arc.left_points,
                                 &arc.right_points,
                                 &anchored.left_points,
@@ -7030,8 +7140,8 @@ mod tests {
     fn single_chart_retrace_3d_guard_confirms_true_3d_and_rejects_ambiguous_uv() {
         let pair = ((0usize, 0u32), (1usize, 0u32));
         // Case 1: Same 3D curve where `left` chart agrees closely and `right` UV
-        // chart is badly stretched/noisy (> INTERIOR_RETRACE_RATIO) while still
-        // mapping to the same 3D line (via compressed v-scale on right).
+        // chart is badly stretched/noisy (> INTERIOR_RETRACE_RATIO) while `left`
+        // confirms 3D proximity -> MUST confirm.
         let s_left = unit_plane(0.0, 1.0);
         let s_right_compressed = unit_plane(0.0, 0.02);
         let cand_l = vec![[0.1, 0.5], [0.5, 0.5], [0.9, 0.5]];
@@ -7040,6 +7150,8 @@ mod tests {
         let anch_r = vec![[0.1, 0.5], [0.5, 0.5], [0.9, 0.5]];
         assert!(single_chart_retrace_3d_ok(
             pair,
+            true,
+            false,
             &cand_l,
             &cand_r,
             &anch_l,
@@ -7053,22 +7165,25 @@ mod tests {
             }),
         ));
 
-        // Case 2: Left UV chart agrees, but right chart is a normal 1:1 plane
-        // where the two curves bow apart by 0.25 mm in 3D -> MUST reject!
-        let s_right_1_to_1 = unit_plane(0.0, 1.0);
-        let cand_r_bowed = vec![[0.1, 0.5], [0.5, 0.75], [0.9, 0.5]];
+        // Case 2: Left UV chart is within INTERIOR_RETRACE_RATIO only because
+        // `s_left` is massively stretched in v (scale_v = 100.0 -> 0.01 UV = 1.0 mm),
+        // so in 3D the curves diverge far beyond INTERIOR_RETRACE_RATIO -> MUST reject!
+        let s_left_stretched = unit_plane(0.0, 100.0);
+        let cand_l_bowed = vec![[0.1, 0.5], [0.5, 0.51], [0.9, 0.5]];
         assert!(!single_chart_retrace_3d_ok(
             pair,
-            &cand_l,
-            &cand_r_bowed,
+            true,
+            false,
+            &cand_l_bowed,
+            &cand_r,
             &anch_l,
             &anch_r,
             INTERIOR_RETRACE_RATIO,
             false,
             |r| Some(if r == pair.0 {
-                s_left.clone()
+                s_left_stretched.clone()
             } else {
-                s_right_1_to_1.clone()
+                s_right_compressed.clone()
             }),
         ));
     }
