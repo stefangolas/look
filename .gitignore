@@ -24,3 +24,6 @@ no_odd_parity_census.csv
 /RESULT.json
 /CONTEXT.md
 /PACKET.md
+/.praxia/
+/praxia.toml
+/myxcel.toml

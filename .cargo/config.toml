@@ -27,3 +27,6 @@ rustflags = ["-Ctarget-feature=+avx,+fma"]
 qcheck = "check --profile quick --locked"
 qbuild = "build --profile quick --locked"
 qtest = "test --profile quick --tests --locked"
+kcheck = "check --profile quick --locked -p truck123d -p truck-shapeops -p truck-geometry -p truck-topology -p truck-modeling"
+ktest = "nextest run --profile token-saver --cargo-profile quick --locked -p truck-shapeops --lib"
+t = "nextest run --profile token-saver"

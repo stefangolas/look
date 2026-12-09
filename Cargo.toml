@@ -104,6 +104,17 @@ strip = "symbols"
 # work. A contained face failure is strictly safer than a process abort.
 panic = "unwind"
 
+[profile.dev]
+incremental = false # Required for sccache to cache workspace crates across worktrees
+debug = "line-tables-only"
+
+[profile.dev.build-override]
+opt-level = 3
+
+# Strip third-party dependency debug symbols to curb target/ size and link RAM.
+[profile.dev.package."*"]
+debug = false
+
 # Quick: the development loop profile. Optimized for edit-rebuild-run wall
 # time, not authoritative runtime. `target/quick/look.exe` is a
 # development/debugging/focused-validation artifact and must never be used for
@@ -113,13 +124,13 @@ panic = "unwind"
 # behavior PLANAR-C relies on. `opt-level = 2` keeps per-model runtime within
 # ~2.5x of release so focused validation stays usable. `lto = "off"` and
 # `codegen-units = 256` trade final-binary speed for high codegen parallelism;
-# `incremental = true` caches per-file codegen between edits.
+# `incremental = false` enables cross-worktree sccache caching.
 [profile.quick]
 inherits = "dev"
 opt-level = 2
 debug = false
 lto = "off"
-incremental = true
+incremental = false
 codegen-units = 256
 
 # Test profile: line-tables-only debug info. The full test battery compiles
@@ -132,6 +143,9 @@ codegen-units = 256
 # debug_assertions are UNTOUCHED (they remain on for dev/test semantics).
 [profile.test]
 debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = false
 
 # TEMPORARY diagnostic profile (LP-NETSHAPE-1 follow-up / section 11 profiling):
 # release semantics + line tables + unstripped, for native RIP symbolization.

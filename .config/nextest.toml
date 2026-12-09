@@ -1,0 +1,15 @@
+[profile.default]
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+[profile.token-saver]
+fail-fast = true
+status-level = "fail"
+final-status-level = "fail"
+success-output = "never"
+failure-output = "immediate"
+slow-timeout = { period = "30s", terminate-after = 2 }
+
+[profile.ci]
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 5 }
