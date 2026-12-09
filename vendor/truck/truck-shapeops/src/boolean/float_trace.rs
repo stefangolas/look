@@ -7209,10 +7209,13 @@ mod tests {
             quad([3, 0, 4, 7], None, [CarrierClass::Line; 4]),
         ];
         let dome_leaf = LeafSolid::from_boundary(
-            0,
+            0x7154_0001,
             LeafBoundary::from_face_inputs(verts, dome_faces).unwrap(),
         );
-        let cutter = box_leaf([-0.5, -0.5, 0.5], [1.5, 1.5, 0.7]);
+        let cutter = LeafSolid::from_boundary(
+            0x7154_0002,
+            box_boundary([-0.5, -0.5, 0.5], [1.5, 1.5, 0.7]),
+        );
         let leaves = [dome_leaf, cutter];
         let pairs = vec![synthetic_pair(FaceRef::new(0, 1), FaceRef::new(1, 1))];
         let crossed = all_crossed(&leaves);
