@@ -1624,6 +1624,7 @@ pub(super) fn interior_retrace_with(
         }
         let left = chord_ratio(&arc.left_points, &anchored.left_points);
         let right = chord_ratio(&arc.right_points, &anchored.right_points);
+        let mut rejected_3d: Option<(bool, bool)> = None;
         match (left, right) {
             (Some(l), Some(r)) if l <= INTERIOR_RETRACE_RATIO && r <= INTERIOR_RETRACE_RATIO => {
                 return Some(l.min(r));
@@ -1645,7 +1646,7 @@ pub(super) fn interior_retrace_with(
                 ) {
                     return Some(l.min(r));
                 }
-                continue;
+                rejected_3d = Some((left_ok, right_ok));
             }
             _ => {}
         }
@@ -1662,34 +1663,38 @@ pub(super) fn interior_retrace_with(
         match (ml, mr) {
             (Some(a), Some(b)) => return Some(a.min(b)),
             (Some(one), None) => {
-                if single_chart_retrace_3d_ok(
-                    arc.pair,
-                    true,
-                    false,
-                    &arc.left_points,
-                    &arc.right_points,
-                    &anchored.left_points,
-                    &anchored.right_points,
-                    INTERIOR_RETRACE_RATIO,
-                    true,
-                    &mut surface_of,
-                ) {
+                if rejected_3d != Some((true, false))
+                    && single_chart_retrace_3d_ok(
+                        arc.pair,
+                        true,
+                        false,
+                        &arc.left_points,
+                        &arc.right_points,
+                        &anchored.left_points,
+                        &anchored.right_points,
+                        INTERIOR_RETRACE_RATIO,
+                        true,
+                        &mut surface_of,
+                    )
+                {
                     return Some(one);
                 }
             }
             (None, Some(one)) => {
-                if single_chart_retrace_3d_ok(
-                    arc.pair,
-                    false,
-                    true,
-                    &arc.left_points,
-                    &arc.right_points,
-                    &anchored.left_points,
-                    &anchored.right_points,
-                    INTERIOR_RETRACE_RATIO,
-                    true,
-                    &mut surface_of,
-                ) {
+                if rejected_3d != Some((false, true))
+                    && single_chart_retrace_3d_ok(
+                        arc.pair,
+                        false,
+                        true,
+                        &arc.left_points,
+                        &arc.right_points,
+                        &anchored.left_points,
+                        &anchored.right_points,
+                        INTERIOR_RETRACE_RATIO,
+                        true,
+                        &mut surface_of,
+                    )
+                {
                     return Some(one);
                 }
             }
