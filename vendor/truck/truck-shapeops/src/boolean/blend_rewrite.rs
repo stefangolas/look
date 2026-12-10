@@ -28,6 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use truck_base::tolerance::{ToleranceCtx, TOLERANCE};
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::nary::RationalNet;
@@ -36,8 +37,32 @@ use super::result_table::{
     EdgeCarrier, EdgeConvexity, EdgeHandle, FaceCarrier, FacePatchSpec, ResultTable,
 };
 
+/// Minimum dihedral clearance from `pi` in radians for distance-angle chamfers.
+pub(crate) const DIHEDRAL_CLEARANCE_RAD: f64 = 1.0e-4; // H-3: dimensionless angle clearance in radians
+
+/// Builds a translation-invariant tolerance context from the bounding-box span of `table`.
+pub(crate) fn blend_tol_ctx(table: &ResultTable) -> Result<ToleranceCtx, Cause> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for v in table.vertices() {
+        for k in 0..3 {
+            lo[k] = lo[k].min(v.point[k]);
+            hi[k] = hi[k].max(v.point[k]);
+        }
+    }
+    let span = (0..3).fold(0.0_f64, |acc, k| acc.max(hi[k] - lo[k]));
+    let scale = if span.is_finite() && span > 0.0 {
+        span
+    } else {
+        1.0
+    };
+    ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+        .map(|c| c.value)
+        .map_err(|_| blend_refusal("degenerate model scale for blend tolerance context"))
+}
+
 /// Blend operation kind for [`rewrite_blend`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum BlendKind {
     /// Constant-radius rolling-ball fillet.
     Fillet {
@@ -49,18 +74,219 @@ pub enum BlendKind {
         /// Setback distance along each support face (`> 0`).
         distance: f64,
     },
+    /// Asymmetric two-distance linear chamfer.
+    ChamferTwoDistance {
+        /// Setback distance along the reference support face (`> 0`).
+        distance1: f64,
+        /// Setback distance along the opposite support face (`> 0`).
+        distance2: f64,
+        /// Logical face group ids identifying the reference support face (empty = symmetric equal-setback only).
+        reference_faces: Vec<u64>,
+    },
+    /// Asymmetric distance-angle linear chamfer.
+    ChamferDistanceAngle {
+        /// Setback distance along the reference support face (`> 0`).
+        distance: f64,
+        /// Bevel angle in degrees (`0 < angle_deg < 180`, constrained by dihedral).
+        angle_deg: f64,
+        /// Logical face group ids identifying the reference support face (empty = symmetric equal-setback only).
+        reference_faces: Vec<u64>,
+    },
 }
 
 impl BlendKind {
-    fn size(self) -> f64 {
+    pub(crate) fn size(&self) -> f64 {
         match self {
-            Self::Fillet { radius } => radius,
-            Self::Chamfer { distance } => distance,
+            Self::Fillet { radius } => *radius,
+            Self::Chamfer { distance } => *distance,
+            Self::ChamferTwoDistance {
+                distance1,
+                distance2,
+                ..
+            } => distance1.max(*distance2),
+            Self::ChamferDistanceAngle { distance, .. } => *distance,
         }
     }
 
-    fn is_fillet(self) -> bool {
+    pub(crate) fn is_fillet(&self) -> bool {
         matches!(self, Self::Fillet { .. })
+    }
+
+    pub(crate) fn validate(&self, ctx: &ToleranceCtx) -> Result<(), Cause> {
+        let min_len = ctx.length_margin();
+        let pos = |x: f64| x.is_finite() && x > min_len;
+        match self {
+            Self::Fillet { radius } => {
+                if !pos(*radius) {
+                    return Err(blend_refusal("blend size must be finite and positive"));
+                }
+            }
+            Self::Chamfer { distance } => {
+                if !pos(*distance) {
+                    return Err(blend_refusal("blend size must be finite and positive"));
+                }
+            }
+            Self::ChamferTwoDistance {
+                distance1,
+                distance2,
+                ..
+            } => {
+                if !pos(*distance1) || !pos(*distance2) {
+                    return Err(blend_refusal(
+                        "two-distance chamfer lengths must be finite and positive",
+                    ));
+                }
+            }
+            Self::ChamferDistanceAngle {
+                distance,
+                angle_deg,
+                ..
+            } => {
+                if !pos(*distance) {
+                    return Err(blend_refusal(
+                        "chamfer distance must be finite and positive",
+                    ));
+                }
+                let theta = angle_deg.to_radians();
+                if !(angle_deg.is_finite()
+                    && theta > ctx.sin_margin()
+                    && theta < std::f64::consts::PI - ctx.sin_margin())
+                {
+                    return Err(blend_refusal(
+                        "chamfer angle must be finite and strictly within (0, 180) degrees",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn reference_faces(&self) -> &[u64] {
+        match self {
+            Self::ChamferTwoDistance {
+                reference_faces, ..
+            }
+            | Self::ChamferDistanceAngle {
+                reference_faces, ..
+            } => reference_faces,
+            Self::Fillet { .. } | Self::Chamfer { .. } => &[],
+        }
+    }
+
+    fn distance_angle_other(
+        distance: f64,
+        angle_deg: f64,
+        wedge_angle_rad: f64,
+        ctx: &ToleranceCtx,
+    ) -> Result<f64, Cause> {
+        let theta = angle_deg.to_radians();
+        if !(theta > ctx.sin_margin()
+            && wedge_angle_rad + theta < std::f64::consts::PI - DIHEDRAL_CLEARANCE_RAD)
+        {
+            return Err(blend_refusal("chamfer angle exceeds dihedral wedge limit"));
+        }
+        let d_other = distance * theta.sin() / (wedge_angle_rad + theta).sin();
+        if !(d_other.is_finite() && d_other > ctx.length_margin()) {
+            return Err(blend_refusal("degenerate distance-angle chamfer setback"));
+        }
+        Ok(d_other)
+    }
+
+    /// Resolves whether support `a` is the reference face for an edge between
+    /// logical face groups `group_a` and `group_b`.
+    ///
+    /// When `reference_faces` is empty, only symmetric chamfers whose two
+    /// setbacks agree within `ctx.length_margin()` are admitted; asymmetric
+    /// chamfers refuse typed.
+    pub(crate) fn resolve_chamfer_ref_is_a(
+        &self,
+        group_a: u64,
+        group_b: u64,
+        wedge_angle_rad: f64,
+        ctx: &ToleranceCtx,
+    ) -> Result<bool, Cause> {
+        let refs = self.reference_faces();
+        if !refs.is_empty() {
+            let a_hit = refs.contains(&group_a);
+            let b_hit = refs.contains(&group_b);
+            return match (a_hit, b_hit) {
+                (true, false) => Ok(true),
+                (false, true) => Ok(false),
+                (true, true) => Err(blend_refusal(
+                    "chamfer reference matches both support faces of an edge",
+                )),
+                (false, false) => Err(blend_refusal(
+                    "chamfer reference matches neither support face of an edge",
+                )),
+            };
+        }
+        let symmetric = match self {
+            Self::Fillet { .. } | Self::Chamfer { .. } => true,
+            Self::ChamferTwoDistance {
+                distance1,
+                distance2,
+                ..
+            } => (*distance1 - *distance2).abs() <= ctx.length_margin(),
+            Self::ChamferDistanceAngle {
+                distance,
+                angle_deg,
+                ..
+            } => {
+                let d_other =
+                    Self::distance_angle_other(*distance, *angle_deg, wedge_angle_rad, ctx)?;
+                (*distance - d_other).abs() <= ctx.length_margin()
+            }
+        };
+        if symmetric {
+            Ok(true)
+        } else {
+            Err(blend_refusal(
+                "asymmetric chamfer requires an explicit reference face",
+            ))
+        }
+    }
+
+    /// Resolves `(setback_a, setback_b)` for a chamfer edge given support group ids
+    /// and the wedge angle `wedge_angle_rad in (0, pi)` between the two support half-planes.
+    pub(crate) fn resolve_chamfer_distances(
+        &self,
+        group_a: u64,
+        group_b: u64,
+        wedge_angle_rad: f64,
+        ctx: &ToleranceCtx,
+    ) -> Result<(f64, f64), Cause> {
+        match self {
+            Self::Chamfer { distance } => Ok((*distance, *distance)),
+            Self::ChamferTwoDistance {
+                distance1,
+                distance2,
+                ..
+            } => {
+                let ref_is_a =
+                    self.resolve_chamfer_ref_is_a(group_a, group_b, wedge_angle_rad, ctx)?;
+                Ok(if ref_is_a {
+                    (*distance1, *distance2)
+                } else {
+                    (*distance2, *distance1)
+                })
+            }
+            Self::ChamferDistanceAngle {
+                distance,
+                angle_deg,
+                ..
+            } => {
+                let ref_is_a =
+                    self.resolve_chamfer_ref_is_a(group_a, group_b, wedge_angle_rad, ctx)?;
+                let d_other =
+                    Self::distance_angle_other(*distance, *angle_deg, wedge_angle_rad, ctx)?;
+                Ok(if ref_is_a {
+                    (*distance, d_other)
+                } else {
+                    (d_other, *distance)
+                })
+            }
+            Self::Fillet { radius } => Ok((*radius, *radius)),
+        }
     }
 }
 
@@ -109,10 +335,8 @@ pub fn rewrite_blend(
     handles: &[EdgeHandle],
     kind: BlendKind,
 ) -> Result<ResultTable, Cause> {
-    let size = kind.size();
-    if !(size.is_finite() && size > 1.0e-9) {
-        return Err(blend_refusal("blend size must be finite and positive"));
-    }
+    let ctx = blend_tol_ctx(table)?;
+    kind.validate(&ctx)?;
     if handles.is_empty() {
         return Err(blend_refusal("no edges selected for blend rewrite"));
     }
@@ -174,11 +398,11 @@ pub fn rewrite_blend(
 
     let mut current = table.clone();
     if !straight_handles.is_empty() {
-        current = rewrite_planar_network(&current, &straight_handles, kind)?;
+        current = rewrite_planar_network(&current, &straight_handles, &kind, &ctx)?;
     }
     if !rim_handles.is_empty() {
         for rim_h in rim_handles {
-            current = rewrite_circular_rim(&current, rim_h, kind)?;
+            current = rewrite_circular_rim(&current, rim_h, &kind, &ctx)?;
         }
     }
     // Each curved edge is rewritten on the revision the previous one
@@ -202,7 +426,7 @@ pub fn rewrite_blend(
             })
             .map(|e| e.handle)
             .unwrap_or(h);
-        current = super::blend_curved::rewrite_curved_edge(&current, found, kind)?.0;
+        current = super::blend_curved::rewrite_curved_edge(&current, found, kind.clone())?.0;
     }
     Ok(current)
 }
@@ -248,9 +472,11 @@ struct PlanarEdgeSpec {
     sigma: f64,
     /// Exterior turn angle `acos(n_left . n_right)` in `(0, pi)`.
     alpha: f64,
-    /// Perpendicular setback distance along each support face.
-    setback: f64,
-    /// Fillet radius (or chamfer distance).
+    /// Perpendicular setback distance along `f_left`.
+    setback_left: f64,
+    /// Perpendicular setback distance along `f_right`.
+    setback_right: f64,
+    /// Fillet radius (or primary chamfer distance).
     size: f64,
 }
 
@@ -259,7 +485,7 @@ impl PlanarEdgeSpec {
     fn q_left_at(&self, p_v0: [f64; 3], s: f64) -> [f64; 3] {
         add(
             add(p_v0, scale(self.tangent, s)),
-            scale(self.u_left, self.setback),
+            scale(self.u_left, self.setback_left),
         )
     }
 
@@ -267,7 +493,7 @@ impl PlanarEdgeSpec {
     fn q_right_at(&self, p_v0: [f64; 3], s: f64) -> [f64; 3] {
         add(
             add(p_v0, scale(self.tangent, s)),
-            scale(self.u_right, self.setback),
+            scale(self.u_right, self.setback_right),
         )
     }
 
@@ -325,14 +551,11 @@ struct EndCurve {
 fn rewrite_planar_network(
     table: &ResultTable,
     handles: &[EdgeHandle],
-    kind: BlendKind,
+    kind: &BlendKind,
+    ctx: &ToleranceCtx,
 ) -> Result<ResultTable, Cause> {
     let verts = table.vertices();
     let faces = table.faces();
-    let scale_ref = verts
-        .iter()
-        .flat_map(|v| v.point.iter())
-        .fold(1.0_f64, |acc, c| acc.max(c.abs()));
 
     // 1. Build PlanarEdgeSpec for every selected straight edge.
     let mut specs: Vec<PlanarEdgeSpec> = Vec::with_capacity(handles.len());
@@ -387,11 +610,23 @@ fn rewrite_planar_network(
             return Err(blend_refusal("nearly flat or knife-edge dihedral angle"));
         }
         let size = kind.size();
-        let setback = match kind {
-            BlendKind::Fillet { radius } => radius * (0.5 * alpha).tan(),
-            BlendKind::Chamfer { distance } => distance,
+        let (setback_left, setback_right) = match kind {
+            BlendKind::Fillet { radius } => {
+                let s = radius * (0.5 * alpha).tan();
+                (s, s)
+            }
+            _ => {
+                let beta = dot(u_left, u_right).clamp(-1.0, 1.0).acos();
+                let gl = faces[fl].group_id.0;
+                let gr = faces[fr].group_id.0;
+                kind.resolve_chamfer_distances(gl, gr, beta, ctx)?
+            }
         };
-        if !(setback.is_finite() && setback > 1.0e-9) {
+        if !(setback_left.is_finite()
+            && setback_right.is_finite()
+            && setback_left > ctx.length_margin()
+            && setback_right > ctx.length_margin())
+        {
             return Err(blend_refusal("degenerate blend setback"));
         }
         specs.push(PlanarEdgeSpec {
@@ -408,7 +643,8 @@ fn rewrite_planar_network(
             u_right,
             sigma,
             alpha,
-            setback,
+            setback_left,
+            setback_right,
             size,
         });
     }
@@ -595,22 +831,25 @@ fn rewrite_planar_network(
                 let FaceCarrier::Plane { normal: n_o2, .. } = faces[f_o2].carrier else {
                     return Err(blend_refusal("miter adjacent face is not planar"));
                 };
-                let d_other = normalize(cross(n_o1, n_o2))
+                let mut d_other = normalize(cross(n_o1, n_o2))
                     .ok_or_else(|| blend_refusal("degenerate 3rd edge at miter corner"))?;
 
                 // Intersect the two contact lines on `F_shared` to get `Q_s`.
-                let u1_shared = if s1_shared_is_left {
-                    sp1.u_left
+                let (u1_shared, s1_shared_setback, u1_other) = if s1_shared_is_left {
+                    (sp1.u_left, sp1.setback_left, sp1.u_right)
                 } else {
-                    sp1.u_right
+                    (sp1.u_right, sp1.setback_right, sp1.u_left)
                 };
-                let u2_shared = if s2_shared_is_left {
-                    sp2.u_left
+                let (u2_shared, s2_shared_setback, _u2_other) = if s2_shared_is_left {
+                    (sp2.u_left, sp2.setback_left, sp2.u_right)
                 } else {
-                    sp2.u_right
+                    (sp2.u_right, sp2.setback_right, sp2.u_left)
                 };
-                let p1_line = add(p_v, scale(u1_shared, sp1.setback));
-                let p2_line = add(p_v, scale(u2_shared, sp2.setback));
+                if dot(d_other, u1_other) < 0.0 {
+                    d_other = neg(d_other);
+                }
+                let p1_line = add(p_v, scale(u1_shared, s1_shared_setback));
+                let p2_line = add(p_v, scale(u2_shared, s2_shared_setback));
                 let q_s = intersect_coplanar_lines(p1_line, sp1.tangent, p2_line, sp2.tangent)
                     .ok_or_else(|| {
                         blend_refusal("miter contact lines on shared face are parallel")
@@ -620,10 +859,11 @@ fn rewrite_planar_network(
                 let n_miter = normalize(cross(sub(q_s, p_v), d_other))
                     .ok_or_else(|| blend_refusal("degenerate miter plane"))?;
 
-                // Project both edges' arcs/segments onto the miter plane and verify they match!
+                // Project both edges' arcs/segments onto the miter plane and verify they match,
+                // or construct an exact asymmetric chamfer step miter when setbacks differ.
                 let p1_v0 = verts[sp1.v0].point;
                 let p2_v0 = verts[sp2.v0].point;
-                let (verts_s_to_o, ctrl1_l_to_r, ctrl2_l_to_r) = if kind.is_fillet() {
+                if kind.is_fillet() {
                     let (raw1, wm1) = sp1
                         .section_arc_ctrl(p1_v0)
                         .ok_or_else(|| blend_refusal("sharp miter arc"))?;
@@ -654,7 +894,7 @@ fn rewrite_planar_network(
                     } else {
                         [c2[2], c2[1], c2[0]]
                     };
-                    let tol = 1.0e-5 * scale_ref.max(1.0);
+                    let tol = 10.0 * ctx.length_margin();
                     let mid1 = eval_rational_quad(c1_so[0], c1_so[1], c1_so[2], wm1, 0.5);
                     let mid2 = eval_rational_quad(c2_so[0], c2_so[1], c2_so[2], wm2, 0.5);
                     if norm(sub(c1_so[0], c2_so[0])) > tol
@@ -694,72 +934,203 @@ fn rewrite_planar_network(
                         };
                         vs.push(push_vertex(pt));
                     }
-                    (vs, Some((c1, wm)), Some((c2, wm)))
+                    let v_s = vs[0];
+                    let v_o = *vs.last().ok_or_else(|| blend_refusal("empty miter"))?;
+                    let mut verts_o_to_s = vs.clone();
+                    verts_o_to_s.reverse();
+                    let c1_verts = if s1_shared_is_left {
+                        vs.clone()
+                    } else {
+                        verts_o_to_s.clone()
+                    };
+                    let c2_verts = if s2_shared_is_left { vs } else { verts_o_to_s };
+                    insert_unique_replacement(&mut face_vert_replacements, f_shared, v, vec![v_s])?;
+                    insert_unique_replacement(&mut face_vert_replacements, f_o1, v, vec![v_o])?;
+                    insert_unique_replacement(&mut face_vert_replacements, f_o2, v, vec![v_o])?;
+                    end_curves[s1][usize::from(end1)] = Some(EndCurve {
+                        verts: c1_verts,
+                        ctrl: Some((c1, wm)),
+                    });
+                    end_curves[s2][usize::from(end2)] = Some(EndCurve {
+                        verts: c2_verts,
+                        ctrl: Some((c2, wm)),
+                    });
                 } else {
+                    let q1_other_raw = if s1_shared_is_left {
+                        sp1.q_right_at(p1_v0, 0.0)
+                    } else {
+                        sp1.q_left_at(p1_v0, 0.0)
+                    };
+                    let q2_other_raw = if s2_shared_is_left {
+                        sp2.q_right_at(p2_v0, 0.0)
+                    } else {
+                        sp2.q_left_at(p2_v0, 0.0)
+                    };
                     let q1_o = sp1
-                        .project_onto_plane(
-                            if s1_shared_is_left {
-                                sp1.q_right_at(p1_v0, 0.0)
-                            } else {
-                                sp1.q_left_at(p1_v0, 0.0)
-                            },
-                            p_v,
-                            n_miter,
-                        )
+                        .project_onto_plane(q1_other_raw, p_v, n_o2)
                         .ok_or_else(|| blend_refusal("chamfer miter projection singular"))?;
                     let q2_o = sp2
-                        .project_onto_plane(
-                            if s2_shared_is_left {
-                                sp2.q_right_at(p2_v0, 0.0)
-                            } else {
-                                sp2.q_left_at(p2_v0, 0.0)
-                            },
-                            p_v,
-                            n_miter,
-                        )
+                        .project_onto_plane(q2_other_raw, p_v, n_o1)
                         .ok_or_else(|| blend_refusal("chamfer miter projection singular"))?;
-                    let tol = 1.0e-5 * scale_ref.max(1.0);
-                    if norm(sub(q1_o, q2_o)) > tol {
-                        return Err(blend_refusal(
-                            "unequal-dihedral chamfer miter lines do not meet at a common point",
-                        ));
+                    let tol = 10.0 * ctx.length_margin();
+                    let v_s = push_vertex(q_s);
+                    insert_unique_replacement(&mut face_vert_replacements, f_shared, v, vec![v_s])?;
+
+                    if norm(sub(q1_o, q2_o)) <= tol {
+                        let q_o = scale(add(q1_o, q2_o), 0.5);
+                        let v_o = push_vertex(q_o);
+                        let c1_verts = if s1_shared_is_left {
+                            vec![v_s, v_o]
+                        } else {
+                            vec![v_o, v_s]
+                        };
+                        let c2_verts = if s2_shared_is_left {
+                            vec![v_s, v_o]
+                        } else {
+                            vec![v_o, v_s]
+                        };
+                        insert_unique_replacement(&mut face_vert_replacements, f_o1, v, vec![v_o])?;
+                        insert_unique_replacement(&mut face_vert_replacements, f_o2, v, vec![v_o])?;
+                        end_curves[s1][usize::from(end1)] = Some(EndCurve {
+                            verts: c1_verts,
+                            ctrl: None,
+                        });
+                        end_curves[s2][usize::from(end2)] = Some(EndCurve {
+                            verts: c2_verts,
+                            ctrl: None,
+                        });
+                    } else {
+                        if sp1.sigma < 0.0 {
+                            return Err(blend_refusal(
+                                "unequal-depth concave degree-2 chamfer miter is outside admitted class",
+                            ));
+                        }
+                        let lam1 = dot(sub(q1_o, p_v), d_other);
+                        let lam2 = dot(sub(q2_o, p_v), d_other);
+                        if lam1 <= tol || lam2 <= tol {
+                            return Err(blend_refusal(
+                                "asymmetric degree-2 chamfer miter misses 3rd corner edge",
+                            ));
+                        }
+                        let s1_away = if end1 { neg(sp1.tangent) } else { sp1.tangent };
+                        let s2_away = if end2 { neg(sp2.tangent) } else { sp2.tangent };
+                        let (
+                            deep_s,
+                            deep_end,
+                            deep_shared_left,
+                            deep_away,
+                            f_o_deep,
+                            q_deep_o,
+                            shallow_s,
+                            shallow_end,
+                            shallow_shared_left,
+                            shallow_away,
+                            f_o_shallow,
+                            q_shallow_o,
+                        ) = if lam1 >= lam2 {
+                            (
+                                s1,
+                                end1,
+                                s1_shared_is_left,
+                                s1_away,
+                                f_o1,
+                                q1_o,
+                                s2,
+                                end2,
+                                s2_shared_is_left,
+                                s2_away,
+                                f_o2,
+                                q2_o,
+                            )
+                        } else {
+                            (
+                                s2,
+                                end2,
+                                s2_shared_is_left,
+                                s2_away,
+                                f_o2,
+                                q2_o,
+                                s1,
+                                end1,
+                                s1_shared_is_left,
+                                s1_away,
+                                f_o1,
+                                q1_o,
+                            )
+                        };
+                        let n_p_deep =
+                            normalize(cross(sub(q_deep_o, q_s), deep_away)).ok_or_else(|| {
+                                blend_refusal("degenerate deeper chamfer bevel plane")
+                            })?;
+                        let denom = dot(shallow_away, n_p_deep);
+                        if denom.abs() < ctx.sin_margin() {
+                            return Err(blend_refusal(
+                                "asymmetric chamfer bevel and shallow contact line are parallel",
+                            ));
+                        }
+                        let t_m = dot(sub(q_s, q_shallow_o), n_p_deep) / denom;
+                        if t_m <= tol {
+                            return Err(blend_refusal(
+                                "asymmetric chamfer miter intersection reversed along shallow edge",
+                            ));
+                        }
+                        let q_m = add(q_shallow_o, scale(shallow_away, t_m));
+                        let v_deep_o = push_vertex(q_deep_o);
+                        let v_m = push_vertex(q_m);
+
+                        // Order `[v_deep_o, v_m]` in `f_o_shallow`'s CCW boundary direction.
+                        let lp = std::iter::once(&faces[f_o_shallow].outer)
+                            .chain(faces[f_o_shallow].holes.iter())
+                            .find(|lp| lp.contains(&v))
+                            .ok_or_else(|| {
+                                blend_refusal("miter vertex missing from shallow face loop")
+                            })?;
+                        let m = lp.len();
+                        let pos = lp
+                            .iter()
+                            .position(|&x| x == v)
+                            .ok_or_else(|| blend_refusal("miter vertex missing"))?;
+                        let prev_dir = normalize(sub(verts[lp[(pos + m - 1) % m]].point, p_v))
+                            .ok_or_else(|| blend_refusal("degenerate shallow face edge"))?;
+                        let shallow_seq = if dot(prev_dir, d_other) >= dot(prev_dir, shallow_away) {
+                            vec![v_deep_o, v_m]
+                        } else {
+                            vec![v_m, v_deep_o]
+                        };
+
+                        insert_unique_replacement(
+                            &mut face_vert_replacements,
+                            f_o_deep,
+                            v,
+                            vec![v_deep_o],
+                        )?;
+                        insert_unique_replacement(
+                            &mut face_vert_replacements,
+                            f_o_shallow,
+                            v,
+                            shallow_seq,
+                        )?;
+
+                        let deep_verts = if deep_shared_left {
+                            vec![v_s, v_m, v_deep_o]
+                        } else {
+                            vec![v_deep_o, v_m, v_s]
+                        };
+                        let shallow_verts = if shallow_shared_left {
+                            vec![v_s, v_m]
+                        } else {
+                            vec![v_m, v_s]
+                        };
+                        end_curves[deep_s][usize::from(deep_end)] = Some(EndCurve {
+                            verts: deep_verts,
+                            ctrl: None,
+                        });
+                        end_curves[shallow_s][usize::from(shallow_end)] = Some(EndCurve {
+                            verts: shallow_verts,
+                            ctrl: None,
+                        });
                     }
-                    let q_o = scale(add(q1_o, q2_o), 0.5);
-                    let vs = vec![push_vertex(q_s), push_vertex(q_o)];
-                    (vs, None, None)
-                };
-
-                let v_s = verts_s_to_o[0];
-                let v_o = *verts_s_to_o
-                    .last()
-                    .ok_or_else(|| blend_refusal("empty miter"))?;
-
-                let mut verts_o_to_s = verts_s_to_o.clone();
-                verts_o_to_s.reverse();
-
-                let c1_verts = if s1_shared_is_left {
-                    verts_s_to_o.clone()
-                } else {
-                    verts_o_to_s.clone()
-                };
-                let c2_verts = if s2_shared_is_left {
-                    verts_s_to_o
-                } else {
-                    verts_o_to_s
-                };
-
-                insert_unique_replacement(&mut face_vert_replacements, f_shared, v, vec![v_s])?;
-                insert_unique_replacement(&mut face_vert_replacements, f_o1, v, vec![v_o])?;
-                insert_unique_replacement(&mut face_vert_replacements, f_o2, v, vec![v_o])?;
-
-                end_curves[s1][usize::from(end1)] = Some(EndCurve {
-                    verts: c1_verts,
-                    ctrl: ctrl1_l_to_r,
-                });
-                end_curves[s2][usize::from(end2)] = Some(EndCurve {
-                    verts: c2_verts,
-                    ctrl: ctrl2_l_to_r,
-                });
+                }
             }
 
             3 => {
@@ -918,9 +1289,15 @@ fn rewrite_planar_network(
                         for &(si, _) in incident {
                             let sp = &specs[si];
                             if sp.f_left == fk {
-                                lines.push((add(p_v, scale(sp.u_left, sp.setback)), sp.tangent));
+                                lines.push((
+                                    add(p_v, scale(sp.u_left, sp.setback_left)),
+                                    sp.tangent,
+                                ));
                             } else if sp.f_right == fk {
-                                lines.push((add(p_v, scale(sp.u_right, sp.setback)), sp.tangent));
+                                lines.push((
+                                    add(p_v, scale(sp.u_right, sp.setback_right)),
+                                    sp.tangent,
+                                ));
                             }
                         }
                         if lines.len() != 2 {
@@ -963,6 +1340,11 @@ fn rewrite_planar_network(
                     }
                     let cn = normalize(cross(sub(t_pts[1], t_pts[0]), sub(t_pts[2], t_pts[0])))
                         .ok_or_else(|| blend_refusal("degenerate 3-way chamfer corner triangle"))?;
+                    if dot(cn, add(add(n_ord[0], n_ord[1]), n_ord[2])) <= 0.0 {
+                        return Err(blend_refusal(
+                            "3-way chamfer corner triangle inverted (overrun)",
+                        ));
+                    }
                     let (cu, cv) = plane_basis(cn);
                     let fid = hash_authored_face(table.revision(), b"chm_corner", v as u64);
                     extra_corner_faces.push(FacePatchSpec {
@@ -1012,9 +1394,9 @@ fn rewrite_planar_network(
                 let spring_line = |k: usize, f: usize| -> Option<[f64; 3]> {
                     let sp = &specs[incident[k].0];
                     if sp.f_left == f {
-                        Some(add(p_v, scale(sp.u_left, sp.setback)))
+                        Some(add(p_v, scale(sp.u_left, sp.setback_left)))
                     } else if sp.f_right == f {
-                        Some(add(p_v, scale(sp.u_right, sp.setback)))
+                        Some(add(p_v, scale(sp.u_right, sp.setback_right)))
                     } else {
                         None
                     }
@@ -1030,8 +1412,10 @@ fn rewrite_planar_network(
                 };
                 // The cut of each fillet lies past the point where its springs
                 // meet its neighbours' on either support face.
-                let mut reach: Vec<f64> =
-                    incident.iter().map(|&(si, _)| specs[si].setback).collect();
+                let mut reach: Vec<f64> = incident
+                    .iter()
+                    .map(|&(si, _)| specs[si].setback_left.max(specs[si].setback_right))
+                    .collect();
                 for &f in all_inc {
                     let (a, b) = pair_on(f)?;
                     let pa = spring_line(a, f).ok_or_else(|| blend_refusal("no spring line"))?;
@@ -1216,7 +1600,7 @@ fn rewrite_planar_network(
                         })?;
                 let outward = normalize(normal_sum)
                     .ok_or_else(|| blend_refusal("setback corner faces cancel"))?;
-                let pieces = setback_pieces(&rim, &mut push_vertex, outward, scale_ref)?;
+                let pieces = setback_pieces(&rim, &mut push_vertex, outward, ctx)?;
                 for (piece, (net, outer)) in pieces.into_iter().enumerate() {
                     let fid = hash_authored_face(
                         table.revision(),
@@ -1256,7 +1640,7 @@ fn rewrite_planar_network(
         let ql_end = pool[end_c.verts[0]];
         let qr_start = pool[*start_c.verts.last().ok_or_else(|| blend_refusal("empty"))?];
         let qr_end = pool[*end_c.verts.last().ok_or_else(|| blend_refusal("empty"))?];
-        let min_len = 1.0e-6 * scale_ref.max(1.0);
+        let min_len = ctx.length_margin();
         if dot(sub(ql_end, ql_start), sp.tangent) <= min_len
             || dot(sub(qr_end, qr_start), sp.tangent) <= min_len
         {
@@ -1407,14 +1791,16 @@ fn rewrite_planar_network(
                 net: Some(net),
             }
         } else {
-            let p0 = pool[blend_loop[0]];
-            let p1 = pool[blend_loop[1]];
-            let p2 = pool[blend_loop[2]];
-            let cn = normalize(cross(sub(p1, p0), sub(p2, p0)))
+            let ql_s = pool[start_c.verts[0]];
+            let qr_s = pool[*start_c
+                .verts
+                .last()
+                .ok_or_else(|| blend_refusal("empty chamfer start curve"))?];
+            let cn = normalize(cross(sub(qr_s, ql_s), sp.tangent))
                 .ok_or_else(|| blend_refusal("degenerate chamfer face"))?;
             let (cu, cv) = plane_basis(cn);
             FaceCarrier::Plane {
-                origin: p0,
+                origin: ql_s,
                 normal: cn,
                 u_axis: cu,
                 v_axis: cv,
@@ -1498,7 +1884,7 @@ fn setback_pieces(
     rim: &[SetbackArc],
     push_vertex: &mut impl FnMut([f64; 3]) -> usize,
     outward: [f64; 3],
-    scale_ref: f64,
+    ctx: &ToleranceCtx,
 ) -> Result<Vec<(RationalNet, Vec<usize>)>, Cause> {
     let m = rim.len();
     if m < 8 || m % 2 != 0 {
@@ -1623,7 +2009,7 @@ fn setback_pieces(
     }
     // Regular and outward at every sample (FloatDecided; the pieces' interval
     // certificates are not ported).
-    let floor = 1.0e-12 * scale_ref.max(1.0) * scale_ref.max(1.0);
+    let floor = ctx.length2_margin();
     for (net, _) in &out {
         for i in 0..=6 {
             for j in 0..=6 {
@@ -1776,7 +2162,8 @@ fn build_spherical_corner_net(
 fn rewrite_circular_rim(
     table: &ResultTable,
     handle: EdgeHandle,
-    kind: BlendKind,
+    kind: &BlendKind,
+    ctx: &ToleranceCtx,
 ) -> Result<ResultTable, Cause> {
     let idx = table.resolve_edge(handle)?;
     let edge = &table.all_edges()[idx];
@@ -1795,10 +2182,6 @@ fn rewrite_circular_rim(
 
     let faces = table.faces();
     let verts = table.vertices();
-    let scale_ref = verts
-        .iter()
-        .flat_map(|v| v.point.iter())
-        .fold(1.0_f64, |acc, c| acc.max(c.abs()));
 
     // Identify the planar face and the cylinder face group.
     let (plane_fi, plane_is_left, cyl_gid) = match (
@@ -1876,26 +2259,36 @@ fn rewrite_circular_rim(
     let cyl_extent = if cyl_side > 0.0 { h_max } else { -h_min };
 
     let size = kind.size();
-    let tol = 1.0e-6 * scale_ref.max(1.0);
-    if cyl_extent <= size + tol {
+    let (d_plane, d_cyl) = if kind.is_fillet() {
+        (size, size)
+    } else {
+        kind.resolve_chamfer_distances(
+            faces[plane_fi].group_id.0,
+            cyl_gid.0,
+            std::f64::consts::FRAC_PI_2,
+            ctx,
+        )?
+    };
+    let tol = ctx.length_margin();
+    if cyl_extent <= d_cyl + tol {
         return Err(blend_refusal(
             "rim blend size exceeds available cylinder length",
         ));
     }
 
     // Unified signed offset formulas for all 4 plane-perpendicular-to-cylinder rim cases:
-    //   outward_radial=true,  cyl_side=-1 -> -1 (convex boss rim: R - s)
-    //   outward_radial=false, cyl_side=-1 -> +1 (convex hole lip: R + s)
-    //   outward_radial=true,  cyl_side=+1 -> +1 (concave boss root: R + s)
-    //   outward_radial=false, cyl_side=+1 -> -1 (concave blind-hole pocket floor: R - s)
+    //   outward_radial=true,  cyl_side=-1 -> -1 (convex boss rim: R - d_plane)
+    //   outward_radial=false, cyl_side=-1 -> +1 (convex hole lip: R + d_plane)
+    //   outward_radial=true,  cyl_side=+1 -> +1 (concave boss root: R + d_plane)
+    //   outward_radial=false, cyl_side=+1 -> -1 (concave blind-hole pocket floor: R - d_plane)
     let radial_sign: f64 = if outward_radial { cyl_side } else { -cyl_side };
-    let r_plane = big_r + radial_sign * size;
+    let r_plane = big_r + radial_sign * d_plane;
     if r_plane <= tol {
         return Err(blend_refusal(
             "rim blend size exceeds cylinder radius (plane contact collapsed)",
         ));
     }
-    let z_cyl = cyl_side * size;
+    let z_cyl = cyl_side * d_cyl;
     let r_center = big_r + radial_sign * size;
     let z_center = cyl_side * size;
     // Torus outward radial: away from torus center circle for convex (boss or hole lip),
@@ -2251,6 +2644,7 @@ fn rewrite_circular_rim(
         // `h_apex = z_cyl * r_plane / (r_plane - big_r)`.
         let h_apex = z_cyl * r_plane / (r_plane - big_r);
         let apex = add(center, scale(plane_n, h_apex));
+        let half_angle = d_plane.atan2(d_cyl);
 
         for ci in 0..num_chunks {
             let i_start = chunk_bounds[ci];
@@ -2289,7 +2683,7 @@ fn rewrite_circular_rim(
                 carrier: FaceCarrier::Cone {
                     apex,
                     axis: plane_n,
-                    half_angle: std::f64::consts::FRAC_PI_4,
+                    half_angle,
                     outward_radial: torus_outward,
                     net,
                 },
@@ -2554,7 +2948,7 @@ fn rebuild_trimmed_cylinder_net(
 /// 3. Every vertex of every interior hole lies strictly inside the outer polygon,
 ///    and no hole edge intersects the outer loop (catches fillet/chamfer colliding
 ///    with a drilled hole!).
-fn validate_trimmed_planar_face(
+pub(crate) fn validate_trimmed_planar_face(
     pool: &[[f64; 3]],
     outer: &[usize],
     holes: &[Vec<usize>],

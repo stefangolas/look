@@ -26,6 +26,7 @@ use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 use crate::bd_bridge::{FilletNode, PartSpec, SolidSpec, TreeNode};
 use crate::facade::ModeValue;
 
+use super::ir::MAX_BLEND_REF_FACES;
 use super::{
     Affine3, AuthoredEdgeRef, BlendRewriteKind, Csg, NodeId, NotBuilt, Placement, Recipe,
     ShellRewriteMode,
@@ -38,6 +39,71 @@ pub(crate) const NORMALIZE_LINK: &str = "R0-normalize";
 pub(crate) fn not_built() -> NotBuilt {
     NotBuilt {
         link: NORMALIZE_LINK,
+    }
+}
+
+fn parse_blend_ref_tail(tail: Option<&str>) -> Result<([u64; MAX_BLEND_REF_FACES], u8), NotBuilt> {
+    let mut arr = [0u64; MAX_BLEND_REF_FACES];
+    let Some(s) = tail else {
+        return Ok((arr, 0));
+    };
+    let Some(list) = s.strip_prefix("ref=") else {
+        return Err(not_built());
+    };
+    if list.is_empty() {
+        return Ok((arr, 0));
+    }
+    let mut ids: Vec<u64> = Vec::new();
+    for part in list.split(',') {
+        let id = part.trim().parse::<u64>().map_err(|_| not_built())?;
+        ids.push(id);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.len() > MAX_BLEND_REF_FACES {
+        return Err(not_built());
+    }
+    for (i, &id) in ids.iter().enumerate() {
+        arr[i] = id;
+    }
+    Ok((arr, ids.len() as u8))
+}
+
+fn parse_blend_rewrite_kind(kind: &str, size: f64) -> Result<BlendRewriteKind, NotBuilt> {
+    match kind {
+        "fillet" => Ok(BlendRewriteKind::Fillet { radius: size }),
+        "chamfer" => Ok(BlendRewriteKind::Chamfer { distance: size }),
+        _ => {
+            if let Some(rest) = kind.strip_prefix("chamfer_two_distance:") {
+                let (val_str, tail) = match rest.split_once(';') {
+                    Some((v, t)) => (v, Some(t)),
+                    None => (rest, None),
+                };
+                let distance2 = val_str.trim().parse::<f64>().map_err(|_| not_built())?;
+                let (reference_faces, ref_len) = parse_blend_ref_tail(tail)?;
+                return Ok(BlendRewriteKind::ChamferTwoDistance {
+                    distance1: size,
+                    distance2,
+                    reference_faces,
+                    ref_len,
+                });
+            }
+            if let Some(rest) = kind.strip_prefix("chamfer_distance_angle:") {
+                let (val_str, tail) = match rest.split_once(';') {
+                    Some((v, t)) => (v, Some(t)),
+                    None => (rest, None),
+                };
+                let angle_deg = val_str.trim().parse::<f64>().map_err(|_| not_built())?;
+                let (reference_faces, ref_len) = parse_blend_ref_tail(tail)?;
+                return Ok(BlendRewriteKind::ChamferDistanceAngle {
+                    distance: size,
+                    angle_deg,
+                    reference_faces,
+                    ref_len,
+                });
+            }
+            Err(not_built())
+        }
     }
 }
 
@@ -139,15 +205,7 @@ fn norm_node(tree: &TreeNode) -> Result<Norm, NotBuilt> {
             }))
         }
         TreeNode::BlendRewrite { blend_rewrite } => {
-            let kind = match blend_rewrite.kind.as_str() {
-                "fillet" => BlendRewriteKind::Fillet {
-                    radius: blend_rewrite.size,
-                },
-                "chamfer" => BlendRewriteKind::Chamfer {
-                    distance: blend_rewrite.size,
-                },
-                _ => return Err(not_built()),
-            };
+            let kind = parse_blend_rewrite_kind(&blend_rewrite.kind, blend_rewrite.size)?;
             let recipe = Recipe::BlendRewrite {
                 base: blend_rewrite.base.clone(),
                 kind,
@@ -743,6 +801,36 @@ fn encode_recipe(recipe: &Recipe, out: &mut Vec<u8>) {
                 BlendRewriteKind::Chamfer { distance } => {
                     out.push(1u8);
                     out.extend_from_slice(&distance.to_bits().to_le_bytes());
+                }
+                BlendRewriteKind::ChamferTwoDistance {
+                    distance1,
+                    distance2,
+                    reference_faces,
+                    ref_len,
+                } => {
+                    out.push(2u8);
+                    out.extend_from_slice(&distance1.to_bits().to_le_bytes());
+                    out.extend_from_slice(&distance2.to_bits().to_le_bytes());
+                    let n = (*ref_len as usize).min(reference_faces.len());
+                    encode_len(n, out);
+                    for &fid in &reference_faces[..n] {
+                        out.extend_from_slice(&fid.to_le_bytes());
+                    }
+                }
+                BlendRewriteKind::ChamferDistanceAngle {
+                    distance,
+                    angle_deg,
+                    reference_faces,
+                    ref_len,
+                } => {
+                    out.push(3u8);
+                    out.extend_from_slice(&distance.to_bits().to_le_bytes());
+                    out.extend_from_slice(&angle_deg.to_bits().to_le_bytes());
+                    let n = (*ref_len as usize).min(reference_faces.len());
+                    encode_len(n, out);
+                    for &fid in &reference_faces[..n] {
+                        out.extend_from_slice(&fid.to_le_bytes());
+                    }
                 }
             }
             encode_len(handles.len(), out);

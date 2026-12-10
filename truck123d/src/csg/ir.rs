@@ -108,6 +108,9 @@ pub enum ShellRewriteMode {
     MorphClose,
 }
 
+/// Maximum explicit reference face ids carried inline on [`BlendRewriteKind`].
+pub const MAX_BLEND_REF_FACES: usize = 32;
+
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum BlendRewriteKind {
     /// Constant-radius rolling-ball fillet.
@@ -119,6 +122,28 @@ pub enum BlendRewriteKind {
     Chamfer {
         /// Setback distance.
         distance: f64,
+    },
+    /// Asymmetric two-distance linear chamfer.
+    ChamferTwoDistance {
+        /// Setback distance along the reference face.
+        distance1: f64,
+        /// Setback distance along the opposite face.
+        distance2: f64,
+        /// Sorted logical reference face ids (`[..ref_len]`).
+        reference_faces: [u64; MAX_BLEND_REF_FACES],
+        /// Number of active entries in `reference_faces`.
+        ref_len: u8,
+    },
+    /// Asymmetric distance-angle linear chamfer.
+    ChamferDistanceAngle {
+        /// Setback distance along the reference face.
+        distance: f64,
+        /// Bevel angle in degrees.
+        angle_deg: f64,
+        /// Sorted logical reference face ids (`[..ref_len]`).
+        reference_faces: [u64; MAX_BLEND_REF_FACES],
+        /// Number of active entries in `reference_faces`.
+        ref_len: u8,
     },
 }
 
