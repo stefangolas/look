@@ -20,6 +20,93 @@ use super::nary::{
 };
 use super::nassemble::homology_passes;
 
+const CARRIER_FIT_RATIO: f64 = 1.0e-5; // H-3: dimensionless surface/edge carrier fit ratio
+const PLANAR_FIT_RATIO: f64 = 1.0e-7; // H-3: dimensionless face planarity deviation ratio
+const UV_INVERT_RATIO: f64 = 1.0e-4; // H-3: dimensionless net UV inversion residual ratio
+const NET_RESIDUAL_RATIO: f64 = 1.0e-12; // H-3: dimensionless Gauss-Newton convergence ratio
+const MIN_EXTENT: f64 = 1.0e-12; // H-3: minimum non-zero extent floor
+const ARITH_ULP_FACTOR: f64 = 128.0 * f64::EPSILON;
+
+fn coord_arith_bound(points: &[[f64; 3]]) -> f64 {
+    let max_abs = points
+        .iter()
+        .flat_map(|p| p.iter())
+        .filter(|x| x.is_finite())
+        .fold(0.0f64, |m, x| m.max(x.abs()));
+    ARITH_ULP_FACTOR * max_abs
+}
+
+fn centroid_diameter<'a>(points: impl Iterator<Item = &'a [f64; 3]> + Clone) -> Option<f64> {
+    let mut count = 0usize;
+    let mut sum = [0.0f64; 3];
+    for &p in points.clone() {
+        if p[0].is_finite() && p[1].is_finite() && p[2].is_finite() {
+            sum[0] += p[0];
+            sum[1] += p[1];
+            sum[2] += p[2];
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let inv = 1.0 / count as f64;
+    let centroid = [sum[0] * inv, sum[1] * inv, sum[2] * inv];
+    let mut r_max = 0.0f64;
+    for &p in points {
+        if p[0].is_finite() && p[1].is_finite() && p[2].is_finite() {
+            let dx = p[0] - centroid[0];
+            let dy = p[1] - centroid[1];
+            let dz = p[2] - centroid[2];
+            let r = (dx * dx + dy * dy + dz * dz).sqrt();
+            if r.is_finite() {
+                r_max = r_max.max(r);
+            }
+        }
+    }
+    let span = 2.0 * r_max / 3.0_f64.sqrt();
+    span.is_finite().then_some(span)
+}
+
+fn local_span(points: &[[f64; 3]]) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in points {
+        if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+            continue;
+        }
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if lo[0].is_finite() {
+        (hi[0] - lo[0])
+            .max(hi[1] - lo[1])
+            .max(hi[2] - lo[2])
+            .max(MIN_EXTENT)
+    } else {
+        1.0
+    }
+}
+
+fn table_scale_ref(verts: &[[f64; 3]]) -> f64 {
+    let extent = centroid_diameter(verts.iter())
+        .filter(|e| *e > 0.0)
+        .unwrap_or(1.0);
+    let arith = coord_arith_bound(verts);
+    extent.max(arith)
+}
+
+fn net_span_and_arith(net: &RationalNet) -> (f64, f64) {
+    let pts = net.points();
+    let span = centroid_diameter(pts.iter())
+        .filter(|s| *s > 0.0)
+        .unwrap_or_else(|| local_span(pts));
+    let arith = coord_arith_bound(pts);
+    (span, arith)
+}
+
 /// Stable identity of a vertex in a [`ResultTable`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VertexId(pub u64);
@@ -248,10 +335,23 @@ impl FaceCarrier {
         }
     }
 
+    fn anchor_point(&self) -> Option<[f64; 3]> {
+        match self {
+            Self::Plane { origin, .. } | Self::Cylinder { origin, .. } => Some(*origin),
+            Self::Sphere { center, .. } | Self::Torus { center, .. } => Some(*center),
+            Self::Cone { apex, .. } => Some(*apex),
+            Self::Rational { .. } | Self::Faceted => None,
+        }
+    }
+
     /// Whether two carriers describe the exact same smooth analytic surface
     /// (with matching orientation) so an internal seam between them is artificial.
     pub fn same_smooth_surface(&self, other: &Self, scale_ref: f64) -> bool {
-        let tol = 1.0e-5 * scale_ref.max(1.0);
+        let arith = match (self.anchor_point(), other.anchor_point()) {
+            (Some(a), Some(b)) => coord_arith_bound(&[a, b]),
+            _ => 0.0,
+        };
+        let tol = (CARRIER_FIT_RATIO * scale_ref.max(MIN_EXTENT)).max(arith);
         match (self, other) {
             (
                 Self::Plane {
@@ -620,10 +720,7 @@ impl ResultTable {
         hints: &[SourceFaceHint],
     ) -> Self {
         let raw_verts = boundary.vertices();
-        let scale_ref = raw_verts
-            .iter()
-            .flat_map(|p| p.iter())
-            .fold(1.0_f64, |acc, c| acc.max(c.abs()));
+        let scale_ref = table_scale_ref(raw_verts);
 
         let vertices: Vec<ResultVertex> = raw_verts
             .iter()
@@ -894,11 +991,6 @@ impl ResultTable {
 
         let (new_faces, weld_parent) = collapse_vanishing_faces(&new_vertices, new_faces);
 
-        let scale_ref = new_vertices
-            .iter()
-            .flat_map(|p| p.iter())
-            .fold(1.0_f64, |acc, c| acc.max(c.abs()));
-
         let mut assembled_specs: Vec<FacePatchSpec> = Vec::with_capacity(
             self.faces.len().saturating_sub(removed_faces.len()) + new_faces.len(),
         );
@@ -993,6 +1085,8 @@ impl ResultTable {
                 "replacement boundary failed mod-2 homology / Euler gate",
             ));
         }
+
+        let scale_ref = table_scale_ref(boundary.vertices());
 
         let vertices: Vec<ResultVertex> = compact_pts
             .iter()
@@ -1450,6 +1544,19 @@ impl ResultTable {
             }
             // Planar or faceted face: exact signed vertex-fan flux + exact polygon area.
             total_area += face.area;
+            let planar_normal = match &face.carrier {
+                FaceCarrier::Plane { normal, .. } => {
+                    let newell = loop_newell(&pts, &face.outer);
+                    normalize(*normal).or_else(|| normalize(newell)).map(|n| {
+                        if dot(n, newell) < 0.0 {
+                            neg(n)
+                        } else {
+                            n
+                        }
+                    })
+                }
+                _ => None,
+            };
             for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
                 let Some(&p0) = lp.first().and_then(|&i| pts.get(i)) else {
                     continue;
@@ -1464,7 +1571,15 @@ impl ResultTable {
                     edge_images
                         .entry((from.min(to), from.max(to)))
                         .or_default()
-                        .push((from, to, EdgeStrip::Segment(a, b)));
+                        .push((
+                            from,
+                            to,
+                            EdgeStrip::Segment {
+                                a,
+                                b,
+                                planar_normal,
+                            },
+                        ));
                     // Cross the two shortest edges of triangle (p0, a, b) to avoid
                     // O(L^2 / w) cancellation on high-aspect thin strips (e.g. 10 x 1e-6).
                     let tri_area2 = {
@@ -1488,6 +1603,8 @@ impl ResultTable {
         }
 
         // Close chord-vs-curve strips between opposing faces sharing an edge.
+        // `edge_images` is a `BTreeMap` keyed by canonical `(min_v, max_v)` so
+        // iteration and accumulation order stay deterministic.
         for uses in edge_images.values() {
             if uses.len() != 2 {
                 continue;
@@ -1497,10 +1614,35 @@ impl ResultTable {
             if a0 != b1 || b0 != a1 {
                 continue;
             }
-            if matches!(img0, EdgeStrip::Segment(..)) && matches!(img1, EdgeStrip::Segment(..)) {
+            if matches!(img0, EdgeStrip::Segment { .. })
+                && matches!(img1, EdgeStrip::Segment { .. })
+            {
                 continue;
             }
             total_flux += strip_flux(img0, img1, ref_pt);
+            match (img0, img1) {
+                (
+                    EdgeStrip::Segment {
+                        a,
+                        planar_normal: Some(n_plane),
+                        ..
+                    },
+                    curved,
+                ) if !matches!(curved, EdgeStrip::Segment { .. }) => {
+                    total_area += planar_lune_area(*a, curved, *n_plane);
+                }
+                (
+                    curved,
+                    EdgeStrip::Segment {
+                        a,
+                        planar_normal: Some(n_plane),
+                        ..
+                    },
+                ) if !matches!(curved, EdgeStrip::Segment { .. }) => {
+                    total_area += planar_lune_area(*a, curved, *n_plane);
+                }
+                _ => {}
+            }
         }
 
         (total_flux / 3.0, total_area)
@@ -1508,7 +1650,11 @@ impl ResultTable {
 }
 
 enum EdgeStrip<'a> {
-    Segment([f64; 3], [f64; 3]),
+    Segment {
+        a: [f64; 3],
+        b: [f64; 3],
+        planar_normal: Option<[f64; 3]>,
+    },
     NetEdge {
         net: &'a RationalNet,
         ua: [f64; 2],
@@ -1526,7 +1672,7 @@ impl<'a> EdgeStrip<'a> {
     /// Point and derivative with respect to `t`.
     fn eval_d(&self, t: f64) -> ([f64; 3], [f64; 3]) {
         match self {
-            Self::Segment(a, b) => (self.eval(t), sub(*b, *a)),
+            Self::Segment { a, b, .. } => (self.eval(t), sub(*b, *a)),
             Self::NetEdge { net, ua, ub } => {
                 let uv = [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])];
                 match net.eval_jet_uv(uv) {
@@ -1546,7 +1692,7 @@ impl<'a> EdgeStrip<'a> {
 
     fn eval(&self, t: f64) -> [f64; 3] {
         match self {
-            Self::Segment(a, b) => [
+            Self::Segment { a, b, .. } => [
                 a[0] + t * (b[0] - a[0]),
                 a[1] + t * (b[1] - a[1]),
                 a[2] + t * (b[2] - a[2]),
@@ -1734,7 +1880,8 @@ impl AnalyticChart {
                     ChartKind::Cylinder { .. } => along,
                     ChartKind::Cone { .. } => {
                         let slant = norm(d);
-                        if !(slant > 1.0e-9 * (1.0 + norm(self.origin))) || along <= 0.0 {
+                        let min_slant = coord_arith_bound(&[self.origin]).max(MIN_EXTENT);
+                        if !(slant > min_slant) || along <= 0.0 {
                             return None;
                         }
                         slant
@@ -1855,6 +2002,21 @@ impl AnalyticChart {
     }
 }
 
+/// Composite 8-piece 8-point Gauss-Legendre quadrature on `[0, 1]`.
+fn integrate_unit_interval_gl8(mut integrand: impl FnMut(f64) -> f64) -> f64 {
+    const PIECES: usize = 8;
+    let h = 1.0 / PIECES as f64;
+    let mut sum = 0.0;
+    for piece in 0..PIECES {
+        let a = piece as f64 * h;
+        for (x, w) in GL8 {
+            let t = a + 0.5 * h * (x + 1.0);
+            sum += 0.5 * h * w * integrand(t);
+        }
+    }
+    sum
+}
+
 /// Flux of the ruled strip between `img0(t)` (forward) and `img1(1 - t)` (reversed),
 /// scaled by 3 (matches `total_flux` before `/ 3.0`).
 ///
@@ -1864,35 +2026,25 @@ impl AnalyticChart {
 /// `-(p . (p' x d) + p . (d' x d) / 2)`; the edge direction is integrated by
 /// composite Gauss-Legendre.
 fn strip_flux(img0: &EdgeStrip<'_>, img1: &EdgeStrip<'_>, ref_pt: [f64; 3]) -> f64 {
-    const PIECES: usize = 8;
-    // 8-point Gauss-Legendre on [-1, 1].
-    const GL: [(f64, f64); 8] = [
-        (-0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
-        (-0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
-        (-0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
-        (-0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
-        (0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
-        (0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
-        (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
-        (0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
-    ];
-    let mut flux = 0.0;
-    for piece in 0..PIECES {
-        let a = piece as f64 / PIECES as f64;
-        let h = 1.0 / PIECES as f64;
-        for (x, w) in GL {
-            let t = a + 0.5 * h * (x + 1.0);
-            let (p, dp) = img0.eval_d(t);
-            let (q, dq_rev) = img1.eval_d(1.0 - t);
-            let dq = scale(dq_rev, -1.0);
-            let d = sub(q, p);
-            let dd = sub(dq, dp);
-            let ps = sub(p, ref_pt);
-            let integrand = -(det3(ps, dp, d) + 0.5 * det3(ps, dd, d));
-            flux += 0.5 * h * w * integrand;
-        }
-    }
-    flux
+    integrate_unit_interval_gl8(|t| {
+        let (p, dp) = img0.eval_d(t);
+        let (q, dq_rev) = img1.eval_d(1.0 - t);
+        let dq = scale(dq_rev, -1.0);
+        let d = sub(q, p);
+        let dd = sub(dq, dp);
+        let ps = sub(p, ref_pt);
+        -(det3(ps, dp, d) + 0.5 * det3(ps, dd, d))
+    })
+}
+
+/// Signed Green's-theorem lune area between a planar face's straight chord
+/// `a -> b` and its opposing curved half-edge `curved` (parameterized `b -> a`).
+fn planar_lune_area(a: [f64; 3], curved: &EdgeStrip<'_>, n_plane: [f64; 3]) -> f64 {
+    0.5 * integrate_unit_interval_gl8(|t| {
+        let (c, dc_rev) = curved.eval_d(1.0 - t);
+        let dc = scale(dc_rev, -1.0);
+        dot(cross(sub(c, a), dc), n_plane)
+    })
 }
 
 /// Adaptive degree-5 Dunavant quadrature of `(flux_x3, area)` over a [`RationalNet`]'s
@@ -2170,8 +2322,8 @@ fn integrate_net_tri(
     let s2 = net_tri_rule(net, ca, bc, c, ref_pt);
     let s3 = net_tri_rule(net, ab, bc, ca, ref_pt);
     let fine = (s0.0 + s1.0 + s2.0 + s3.0, s0.1 + s1.1 + s2.1 + s3.1);
-    let tol_f = 1.0e-11 * (1.0 + fine.0.abs());
-    let tol_a = 1.0e-11 * (1.0 + fine.1.abs());
+    let tol_f = 1.0e-11 * fine.0.abs().max(fine.1.abs() * fine.1.abs().sqrt()); // H-3: dimensionless quadrature ratio
+    let tol_a = 1.0e-11 * fine.1.abs(); // H-3: dimensionless quadrature ratio
     if (fine.0 - coarse.0).abs() <= tol_f && (fine.1 - coarse.1).abs() <= tol_a {
         return fine;
     }
@@ -2472,7 +2624,7 @@ fn emit_planar_disk_ogrid(
     else {
         return false;
     };
-    if !(radius > 1.0e-6) {
+    if !(radius > MIN_EXTENT) {
         return false;
     }
     for k in 0..n {
@@ -2481,7 +2633,7 @@ fn emit_planar_disk_ogrid(
         }
     }
     let c_plane = sub(center, scale(normal, dot(sub(center, origin), normal)));
-    let r_tol = 1.0e-4 * radius.max(1.0);
+    let r_tol = 1.0e-4 * radius + coord_arith_bound(&[center]); // H-3: dimensionless radius ratio
     let mut ring: Vec<usize> = outer.to_vec();
     let mut rad_hats: Vec<[f64; 3]> = Vec::with_capacity(n);
     let mut opps: Vec<Option<usize>> = Vec::with_capacity(n);
@@ -2731,9 +2883,9 @@ fn emit_planar_open_arc_wings(
         }
         if end - k >= 2 {
             if let EdgeCarrier::Circle { center, radius, .. } = edges[ei].carrier {
-                if radius > 1.0e-6 {
+                if radius > MIN_EXTENT {
                     let c_plane = sub(center, scale(normal, dot(sub(center, origin), normal)));
-                    let r_tol = 1.0e-4 * radius.max(1.0);
+                    let r_tol = 1.0e-4 * radius + coord_arith_bound(&[center]); // H-3: dimensionless radius ratio
                     let mut hats = Vec::with_capacity(end - k + 1);
                     let mut ok = true;
                     for idx in k..=end {
@@ -3238,7 +3390,7 @@ fn emit_holed_planar_circular_collars(
             else {
                 return None;
             };
-            if !(radius > 1.0e-6) {
+            if !(radius > MIN_EXTENT) {
                 return None;
             }
             for k in 0..n {
@@ -3247,7 +3399,7 @@ fn emit_holed_planar_circular_collars(
                 }
             }
             let c_plane = sub(center, scale(normal, dot(sub(center, origin), normal)));
-            let r_tol = 1.0e-4 * radius.max(1.0);
+            let r_tol = 1.0e-4 * radius + coord_arith_bound(&[center]); // H-3: dimensionless radius ratio
             let mut ring = ring_in.to_vec();
             let mut rad_hats = Vec::with_capacity(n);
             let mut opps = Vec::with_capacity(n);
@@ -3363,7 +3515,7 @@ fn emit_holed_planar_circular_collars(
                 } else {
                     radius * (1.0 - frac)
                 };
-                if r_in <= 1.0e-5 {
+                if r_in <= MIN_EXTENT {
                     continue;
                 }
                 let inner_pts: Vec<[f64; 3]> = (0..m)
@@ -3607,7 +3759,7 @@ fn classify_face_carrier(
     face: &super::nary::LeafFace,
     src_net: Option<&RationalNet>,
     src_proj: Option<CarrierProjection>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> FaceCarrier {
     let outer = face.outer_loop();
     let newell = loop_newell(vertices, outer);
@@ -3619,25 +3771,52 @@ fn classify_face_carrier(
     // 1. Check planarity: authored PlanarFrame OR all vertices + net control points coplanar.
     let authored_planar = face.span_uv_domain().or(src_proj);
     if let Some(CarrierProjection::PlanarFrame { origin, e1, e2 }) = authored_planar {
-        let mut n =
-            normalize(cross(e1, e2)).unwrap_or_else(|| loop_normal.unwrap_or([0.0, 0.0, 1.0]));
-        if let Some(ln) = loop_normal {
-            if dot(n, ln) < 0.0 {
-                n = neg(n);
+        if let Some(mut n) = normalize(cross(e1, e2)).or(loop_normal) {
+            if let Some(ln) = loop_normal {
+                if dot(n, ln) < 0.0 {
+                    n = neg(n);
+                }
             }
+            let (u_axis, v_axis) = plane_basis(n);
+            return FaceCarrier::Plane {
+                origin,
+                normal: n,
+                u_axis,
+                v_axis,
+            };
         }
-        let (u_axis, v_axis) = plane_basis(n);
-        return FaceCarrier::Plane {
-            origin,
-            normal: n,
-            u_axis,
-            v_axis,
-        };
     }
 
     if let Some(n) = loop_normal {
         let p0 = vertices[outer[0]];
-        let tol = 1.0e-7 * scale_ref.max(1.0);
+        let mut patch_span = 0.0_f64;
+        let mut coord_mag = 0.0_f64;
+        for &vi in face.all_loops().flatten() {
+            let p = vertices[vi];
+            for c in p {
+                if c.is_finite() {
+                    coord_mag = coord_mag.max(c.abs());
+                }
+            }
+            let d = norm(sub(p, p0));
+            if d.is_finite() {
+                patch_span = patch_span.max(d);
+            }
+        }
+        if let Some(net) = net_opt {
+            for &cp in net.points() {
+                for c in cp {
+                    if c.is_finite() {
+                        coord_mag = coord_mag.max(c.abs());
+                    }
+                }
+                let d = norm(sub(cp, p0));
+                if d.is_finite() {
+                    patch_span = patch_span.max(d);
+                }
+            }
+        }
+        let tol = PLANAR_FIT_RATIO * patch_span + 64.0 * f64::EPSILON * coord_mag;
         let verts_planar = face
             .all_loops()
             .flatten()
@@ -3668,22 +3847,22 @@ fn classify_face_carrier(
         let clipped_net = recover_face_net(vertices, face, net);
         if is_quadric_candidate {
             if let Some(cyl) =
-                recognize_cylinder_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+                recognize_cylinder_from_net(vertices, outer, net, clipped_net.clone(), _scale_ref)
             {
                 return cyl;
             }
             if let Some(sph) =
-                recognize_sphere_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+                recognize_sphere_from_net(vertices, outer, net, clipped_net.clone(), _scale_ref)
             {
                 return sph;
             }
             if let Some(tor) =
-                recognize_torus_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+                recognize_torus_from_net(vertices, outer, net, clipped_net.clone(), _scale_ref)
             {
                 return tor;
             }
             if let Some(cone) =
-                recognize_cone_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+                recognize_cone_from_net(vertices, outer, net, clipped_net.clone(), _scale_ref)
             {
                 return cone;
             }
@@ -3694,6 +3873,8 @@ fn classify_face_carrier(
         // Only fall back to the unclipped source net if its loop actually
         // matches this face's vertices (otherwise exact_volume_and_area would
         // integrate the entire untrimmed source patch).
+        let (patch_span, arith) = net_span_and_arith(net);
+        let net_tol = CARRIER_FIT_RATIO * patch_span + arith;
         let net_matches_outer = net.loop_uv().len() == outer.len()
             && net.loop_uv().iter().zip(outer.iter()).all(|(&uv, &vi)| {
                 let Some(v) = vertices.get(vi) else {
@@ -3704,7 +3885,7 @@ fn classify_face_carrier(
                 };
                 let d =
                     ((q[0] - v[0]).powi(2) + (q[1] - v[1]).powi(2) + (q[2] - v[2]).powi(2)).sqrt();
-                d <= 1.0e-5 * scale_ref.max(1.0)
+                d <= net_tol
             });
         if net_matches_outer {
             return FaceCarrier::Rational { net: net.clone() };
@@ -3766,6 +3947,8 @@ fn recover_face_net(
 ) -> Option<RationalNet> {
     let outer = face.outer_loop();
     // Fast check: if the source net's own loop_uv already evaluates to `outer`, keep it.
+    let (net_span, arith) = net_span_and_arith(src_net);
+    let fast_tol = CARRIER_FIT_RATIO * net_span + arith;
     if src_net.loop_uv().len() == outer.len() {
         let mut exact = true;
         for (&vi, &uv) in outer.iter().zip(src_net.loop_uv().iter()) {
@@ -3774,8 +3957,7 @@ fn recover_face_net(
                 break;
             };
             let p = vertices[vi];
-            let tol = 1.0e-5 * (1.0 + norm(p));
-            if norm(sub(ep, p)) > tol {
+            if norm(sub(ep, p)) > fast_tol {
                 exact = false;
                 break;
             }
@@ -3809,9 +3991,10 @@ pub(crate) fn loop_uv_on_net(
     let mut loop_uv = Vec::with_capacity(loop_.len());
     let mut cached_grid: Option<Vec<([f64; 2], [f64; 3])>> = None;
     let mut prev_uv: Option<[f64; 2]> = None;
+    let (net_span, arith) = net_span_and_arith(net);
+    let tol = UV_INVERT_RATIO * net_span + arith;
     for &vi in loop_ {
         let p = vertices[vi];
-        let tol = 1.0e-4 * (1.0 + norm(p));
         let mut found: Option<[f64; 2]> = None;
         if let Some(seed) = prev_uv {
             if let Some(uv) = gauss_newton_uv_on_net(net, p, seed) {
@@ -3875,7 +4058,8 @@ fn gauss_newton_uv_on_net(
     seed_uv: [f64; 2],
 ) -> Option<[f64; 2]> {
     let mut uv = seed_uv;
-    let eps = 1.0e-12 * (1.0 + norm(target));
+    let (net_span, arith) = net_span_and_arith(net);
+    let eps = (NET_RESIDUAL_RATIO * net_span).max(arith * 0.01);
     for _ in 0..12 {
         let (p, du, dv) = net.eval_jet_uv(uv)?;
         let r = sub(p, target);
@@ -3886,7 +4070,8 @@ fn gauss_newton_uv_on_net(
         let j01 = dot(du, dv);
         let j11 = dot(dv, dv);
         let det = j00 * j11 - j01 * j01;
-        if det.abs() < 1.0e-24 {
+        let det_tol = NET_RESIDUAL_RATIO * (j00 * j11).max(1.0e-30); // H-3: dimensionless Jacobian rank check
+        if det.abs() <= det_tol {
             break;
         }
         let b0 = -dot(du, r);
@@ -3902,7 +4087,8 @@ fn gauss_newton_uv_on_net(
 fn invert_point_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
     let uv = closest_uv_on_net(net, target)?;
     let p = net.eval_uv(uv)?;
-    let tol = 1.0e-4 * (1.0 + norm(target));
+    let (net_span, arith) = net_span_and_arith(net);
+    let tol = UV_INVERT_RATIO * net_span + arith;
     (norm(sub(p, target)) <= tol).then_some(uv)
 }
 
@@ -3921,10 +4107,12 @@ fn recognize_cylinder_from_net(
     outer: &[usize],
     net: &RationalNet,
     clipped_net: Option<RationalNet>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> Option<FaceCarrier> {
-    let tol = 1.0e-5 * scale_ref.max(1.0);
-    // Try both orientations: circular along u (ruling along v) and circular along v (ruling along u).
+    let (patch_span, arith) = net_span_and_arith(net);
+    let tol = CARRIER_FIT_RATIO * patch_span + arith;
+    let min_radius = (1.0e-9 * patch_span).max(MIN_EXTENT); // H-3: relative non-degenerate radius floor
+                                                            // Try both orientations: circular along u (ruling along v) and circular along v (ruling along u).
     for swap in [false, true] {
         let eval = |s: f64, t: f64| {
             if swap {
@@ -3940,7 +4128,7 @@ fn recognize_cylinder_from_net(
         let q1 = eval(0.5, 1.0)?;
         let q2 = eval(1.0, 1.0)?;
         let (center0, axis, radius) = circumcircle_3d(p0, p1, p2)?;
-        if !(radius > 1.0e-9 && radius.is_finite()) {
+        if !(radius > min_radius && radius.is_finite()) {
             continue;
         }
         // Check rulings are parallel to `axis`.
@@ -4025,10 +4213,12 @@ fn recognize_sphere_from_net(
     outer: &[usize],
     net: &RationalNet,
     clipped_net: Option<RationalNet>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> Option<FaceCarrier> {
-    let tol = 1.0e-5 * scale_ref.max(1.0);
-    // Estimate center from normal lines at two distinct interior points.
+    let (patch_span, arith) = net_span_and_arith(net);
+    let tol = CARRIER_FIT_RATIO * patch_span + arith;
+    let min_radius = (1.0e-9 * patch_span).max(MIN_EXTENT); // H-3: relative non-degenerate radius floor
+                                                            // Estimate center from normal lines at two distinct interior points.
     let (p0, du0, dv0) = net.eval_jet_uv([0.25, 0.25])?;
     let (p1, du1, dv1) = net.eval_jet_uv([0.75, 0.75])?;
     let n0 = normalize(cross(du0, dv0))?;
@@ -4042,7 +4232,7 @@ fn recognize_sphere_from_net(
     }
     let center = scale(add(c0, c1), 0.5);
     let radius = norm(sub(p0, center));
-    if !(radius > 1.0e-9 && radius.is_finite()) {
+    if !(radius > min_radius && radius.is_finite()) {
         return None;
     }
     for iu in 0..=4 {
@@ -4078,14 +4268,16 @@ fn recognize_torus_from_net(
     outer: &[usize],
     net: &RationalNet,
     clipped_net: Option<RationalNet>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> Option<FaceCarrier> {
     let (du, dv) = net.degrees();
     if du < 2 || dv < 2 {
         return None;
     }
-    let tol = 1.0e-5 * scale_ref.max(1.0);
-    // Try u = tube section circle, v = revolution circle (and vice versa).
+    let (patch_span, arith) = net_span_and_arith(net);
+    let tol = CARRIER_FIT_RATIO * patch_span + arith;
+    let min_radius = (1.0e-9 * patch_span).max(MIN_EXTENT); // H-3: relative non-degenerate radius floor
+                                                            // Try u = tube section circle, v = revolution circle (and vice versa).
     for swap in [false, true] {
         let eval = |s: f64, t: f64| {
             if swap {
@@ -4097,11 +4289,11 @@ fn recognize_torus_from_net(
         let (c0, _, minor0) = circumcircle_3d(eval(0.0, 0.0)?, eval(0.5, 0.0)?, eval(1.0, 0.0)?)?;
         let (c1, _, minor1) = circumcircle_3d(eval(0.0, 0.5)?, eval(0.5, 0.5)?, eval(1.0, 0.5)?)?;
         let (c2, _, minor2) = circumcircle_3d(eval(0.0, 1.0)?, eval(0.5, 1.0)?, eval(1.0, 1.0)?)?;
-        if (minor0 - minor1).abs() > tol || (minor0 - minor2).abs() > tol || minor0 < 1.0e-9 {
+        if (minor0 - minor1).abs() > tol || (minor0 - minor2).abs() > tol || minor0 < min_radius {
             continue;
         }
         let (center, axis, major) = circumcircle_3d(c0, c1, c2)?;
-        if major < 1.0e-9 {
+        if major < min_radius {
             continue;
         }
         let mut ok = true;
@@ -4164,9 +4356,10 @@ fn recognize_cone_from_net(
     outer: &[usize],
     net: &RationalNet,
     clipped_net: Option<RationalNet>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> Option<FaceCarrier> {
-    let tol = 1.0e-5 * scale_ref.max(1.0);
+    let (patch_span, arith) = net_span_and_arith(net);
+    let tol = CARRIER_FIT_RATIO * patch_span + arith;
     for swap in [false, true] {
         let eval = |s: f64, t: f64| {
             if swap {
@@ -4297,7 +4490,7 @@ fn merge_coplanar_planar_faces(
             continue;
         }
         comp.sort_unstable();
-        if let Some(out_faces) = merge_planar_component(&pts, faces, &comp) {
+        if let Some(out_faces) = merge_planar_component(&pts, faces, &comp, scale_ref) {
             for &fi in &comp {
                 replaced[fi] = true;
             }
@@ -4378,6 +4571,7 @@ fn merge_planar_component(
     pts: &[[f64; 3]],
     faces: &[ResultFace],
     comp: &[usize],
+    scale_ref: f64,
 ) -> Option<Vec<ResultFace>> {
     let rep = &faces[comp[0]];
     let FaceCarrier::Plane {
@@ -4466,14 +4660,15 @@ fn merge_planar_component(
         0.5 * s
     };
 
+    let min_area = (1.0e-10 * scale_ref * scale_ref).max(1.0e-24); // H-3: dimensionless area threshold
     let mut outers: Vec<(Vec<usize>, Vec<[f64; 2]>, f64)> = Vec::new();
     let mut holes: Vec<(Vec<usize>, Vec<[f64; 2]>, f64)> = Vec::new();
     for cyc in cycles {
         let p2 = proj2(&cyc);
         let a = area2(&p2);
-        if a > 1.0e-10 {
+        if a > min_area {
             outers.push((cyc, p2, a));
-        } else if a < -1.0e-10 {
+        } else if a < -min_area {
             holes.push((cyc, p2, a));
         } else {
             return None;
@@ -4498,7 +4693,8 @@ fn merge_planar_component(
         assigned_holes[host].push(h_cyc);
     }
 
-    if (total_out_area - input_area).abs() > 1.0e-4 * input_area.max(1.0) {
+    let area_tol = 1.0e-4 * input_area.abs().max(1.0e-24); // H-3: dimensionless area conservation
+    if (total_out_area - input_area).abs() > area_tol {
         return None;
     }
 
@@ -5014,10 +5210,12 @@ fn classify_edge_carrier(
     periodic: bool,
     f_left: &FaceCarrier,
     f_right: &FaceCarrier,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> EdgeCarrier {
     let pts: Vec<[f64; 3]> = chain.iter().map(|&v| vertices[v].point).collect();
-    let tol = 1.0e-5 * scale_ref.max(1.0);
+    let edge_span = local_span(&pts);
+    let arith = coord_arith_bound(&pts);
+    let tol = (CARRIER_FIT_RATIO * edge_span).max(arith);
 
     // 1. Plane x Cylinder (or Plane x Cone / Torus) with plane perpendicular to axis -> exact Circle!
     let plane_cyl = match (f_left, f_right) {
@@ -5205,16 +5403,20 @@ fn face_area_and_centroid(
         }
     }
     let outer_n = loop_newell(vertices, outer);
-    let n_hat = normalize(outer_n).unwrap_or([0.0, 0.0, 1.0]);
-    let mut area = 0.5 * dot(outer_n, n_hat);
-    for h in holes {
-        area += 0.5 * dot(loop_newell(vertices, h), n_hat);
-    }
+    let area = if let Some(n_hat) = normalize(outer_n) {
+        let mut a = 0.5 * dot(outer_n, n_hat);
+        for h in holes {
+            a += 0.5 * dot(loop_newell(vertices, h), n_hat);
+        }
+        a.abs()
+    } else {
+        0.0
+    };
     let centroid = carrier
         .rational_net()
         .and_then(|net| net.eval_uv([0.5, 0.5]))
         .unwrap_or_else(|| loop_centroid(vertices, outer));
-    (area.abs(), centroid)
+    (area, centroid)
 }
 
 fn loop_centroid(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
@@ -5226,11 +5428,14 @@ fn loop_centroid(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
 }
 
 fn loop_newell(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
+    let Some(&p0) = lp.first().and_then(|&vi| vertices.get(vi)) else {
+        return [0.0; 3];
+    };
     let mut n = [0.0; 3];
     let m = lp.len();
     for i in 0..m {
-        let a = vertices[lp[i]];
-        let b = vertices[lp[(i + 1) % m]];
+        let a = sub(vertices[lp[i]], p0);
+        let b = sub(vertices[lp[(i + 1) % m]], p0);
         n[0] += (a[1] - b[1]) * (a[2] + b[2]);
         n[1] += (a[2] - b[2]) * (a[0] + b[0]);
         n[2] += (a[0] - b[0]) * (a[1] + b[1]);
@@ -5421,11 +5626,12 @@ fn circumcircle_3d(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<([f64; 3], [
     let ac = sub(c, a);
     let cr = cross(ab, ac);
     let cr2 = dot(cr, cr);
-    if cr2 < 1.0e-22 {
-        return None;
-    }
     let ab2 = dot(ab, ab);
     let ac2 = dot(ac, ac);
+    let sin2_tol = 1.0e-16 * ab2 * ac2; // H-3: dimensionless sin^2 collinearity guard
+    if !(ab2 > 0.0 && ac2 > 0.0) || cr2 <= sin2_tol {
+        return None;
+    }
     let num = add(scale(cross(cr, ab), ac2), scale(cross(ac, cr), ab2));
     let offset = scale(num, 1.0 / (2.0 * cr2));
     let center = add(a, offset);
