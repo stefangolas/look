@@ -299,4 +299,26 @@ impl<Model> StepDesign<Model, Option<Model>, Matrix4> {
         });
         Self::new(assy)
     }
+
+    /// generate representation from one model with explicit product attributes
+    pub fn from_model_with_attrs(model: Model, attrs: PartAttrs) -> Self {
+        let mut assy = Assembly::new();
+        assy.create_node(NodeEntity {
+            shape: Some(model),
+            attrs,
+        });
+        Self::new(assy)
+    }
+}
+
+impl<Model> StepDesign<Model, Vec<Model>, Matrix4> {
+    /// generate representation from multiple models under a single product
+    pub fn from_models(models: Vec<Model>, attrs: PartAttrs) -> Self {
+        let mut assy = Assembly::new();
+        assy.create_node(NodeEntity {
+            shape: models,
+            attrs,
+        });
+        Self::new(assy)
+    }
 }

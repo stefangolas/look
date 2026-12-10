@@ -17,6 +17,7 @@ pub struct StepShell<'a, P, C, S> {
     entity: &'a CompressedShell<P, C, S>,
     indices: StepShellIndices,
     is_open: bool,
+    use_outer_bound: bool,
 }
 
 impl<'a, P, C, S> StepShell<'a, P, C, S>
@@ -72,6 +73,7 @@ where
                 ep_points,
             },
             is_open,
+            use_outer_bound: false,
         }
     }
 }
@@ -107,6 +109,7 @@ where
             entity,
             indices,
             is_open,
+            use_outer_bound,
         } = self;
         let StepShellIndices {
             face_indices,
@@ -160,13 +163,18 @@ where
 #{vertex_geometry} = POINT_ON_SURFACE('', #{face_geometry}, 0.0, 0.0);\n"
                 ))?;
             }
-            f.boundaries.iter().try_for_each(|b| {
+            f.boundaries.iter().enumerate().try_for_each(|(bi, b)| {
                 let face_bound_idx = cursor;
                 let edge_loop_idx = cursor + 1;
                 let ep_oriented_edges = cursor + 2;
                 cursor += 2 + b.len();
+                let bound_entity = if *use_outer_bound && bi == 0 {
+                    "FACE_OUTER_BOUND"
+                } else {
+                    "FACE_BOUND"
+                };
                 formatter.write_fmt(format_args!(
-                    "#{face_bound_idx} = FACE_BOUND('', #{edge_loop_idx}, {orientation});
+                    "#{face_bound_idx} = {bound_entity}('', #{edge_loop_idx}, {orientation});
 #{edge_loop_idx} = EDGE_LOOP('', {oriented_edge_indices});\n",
                     orientation = BooleanDisplay(f.orientation),
                     oriented_edge_indices =
@@ -303,6 +311,26 @@ impl<P, C, S> StepLength for StepSolid<'_, P, C, S> {
             1 => 1 + b[0].step_length(),
             _ => b.len() + b.iter().map(StepLength::step_length).sum::<usize>(),
         }
+    }
+}
+
+impl<'a, P, C, S> StepModel<'a, P, C, S> {
+    /// Emit `FACE_OUTER_BOUND` for each face's outer boundary loop (`boundaries[0]`)
+    /// and `FACE_BOUND` for interior hole loops (`boundaries[1..]`).
+    pub fn with_outer_bound(mut self, use_outer_bound: bool) -> Self {
+        match &mut self {
+            Self::Shells(shells) => {
+                for shell in shells {
+                    shell.use_outer_bound = use_outer_bound;
+                }
+            }
+            Self::Solid(solid) => {
+                for shell in &mut solid.boundaries {
+                    shell.use_outer_bound = use_outer_bound;
+                }
+            }
+        }
+        self
     }
 }
 

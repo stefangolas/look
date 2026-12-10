@@ -63,6 +63,7 @@ truck-base = { path = "../vendor/truck/truck-base" }
 # without a direct edge.
 truck-epistemics = { path = "../vendor/truck/truck-epistemics" }
 truck-shapeops = { path = "../vendor/truck/truck-shapeops" }
+truck-stepio = { path = "../vendor/truck/truck-stepio" }
 truck-topology = { path = "../vendor/truck/truck-topology" }
 truck-geometry = { path = "../vendor/truck/truck-geometry" }
 truck-modeling = { path = "../vendor/truck/truck-modeling" }
