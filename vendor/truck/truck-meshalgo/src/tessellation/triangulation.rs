@@ -8149,13 +8149,18 @@ impl PolyBoundary {
                 path.append_path(loop1_path, PartJoin::Bridge(SegmentOrigin::Seam));
                 closed.push(path.close(PartJoin::Bridge(SegmentOrigin::Seam)));
             }
-        } else if let Some(pair) = CollapsedPeriodicBoundaryPair::try_classify(
-            surface,
-            &closed.iter().map(|l| l.points.clone()).collect::<Vec<_>>(),
-            &open.iter().map(|(pts, _)| pts.clone()).collect::<Vec<_>>(),
-            range,
-            lattice,
-        ) {
+        } else if let Some(pair) = match closed_displacements.as_slice() {
+            // A loop may span a full period and still close in the chart,
+            // as a cone band does. Only a net turn leaves a cap to close.
+            [[-1 | 1, 0] | [0, -1 | 1]] => CollapsedPeriodicBoundaryPair::try_classify(
+                surface,
+                &closed.iter().map(|l| l.points.clone()).collect::<Vec<_>>(),
+                &open.iter().map(|(pts, _)| pts.clone()).collect::<Vec<_>>(),
+                range,
+                lattice,
+            ),
+            _ => None,
+        } {
             let closed_loop0 = closed.remove(0);
             let mut loop0 = closed_loop0.points;
             let mut loop0_sources = closed_loop0.source_uses;
