@@ -430,6 +430,53 @@ ENDSEC;"#;
 }
 
 #[test]
+fn step_edge_endpoints_can_use_their_shells_declared_uncertainty() {
+    use truck_stepio::r#in::Table;
+
+    let input = include_str!("fixtures/step-edge-import/case-06-closure.stepdata");
+    let mut table = Table::from_step(input).unwrap();
+    let shell_id = 999999;
+    assert_eq!(table.source_geometric_uncertainty(shell_id), Some(1e-3));
+    let (shell, losses) = table
+        .to_compressed_shell_with_losses(shell_id, &table.shell[&shell_id])
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(shell.faces.len(), 1);
+
+    let (_, indices, _) = look::step::parse_step(input.as_bytes(), &mut Timings::default())
+        .expect("the bottom face should tessellate");
+    assert!(!indices.is_empty());
+
+    table.uncertainty_measure_units.insert(18251, 18243);
+    let shell = table
+        .to_compressed_shell(shell_id, &table.shell[&shell_id])
+        .unwrap();
+    assert!(
+        shell.faces.is_empty(),
+        "a millimetre tolerance cannot be used directly on inch geometry"
+    );
+    table.uncertainty_measure_units.insert(18251, 18245);
+
+    table.uncertainty_measures.insert(18251, 1e-5);
+    let shell = table
+        .to_compressed_shell(shell_id, &table.shell[&shell_id])
+        .unwrap();
+    assert!(
+        shell.faces.is_empty(),
+        "the edge exceeds the smaller tolerance"
+    );
+
+    table.global_uncertainty_assigned_contexts.clear();
+    let shell = table
+        .to_compressed_shell(shell_id, &table.shell[&shell_id])
+        .unwrap();
+    assert!(
+        shell.faces.is_empty(),
+        "a shell without a declaration uses the default tolerance"
+    );
+}
+
+#[test]
 fn step_hyperbola_edges_use_the_declared_vertex_parameters() {
     use truck_stepio::r#in::{EdgeCurveHolder, Table, ruststep::tables::EntityTable};
 

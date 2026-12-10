@@ -114,6 +114,7 @@ impl Table {
         &self,
         shell: &ShellHolder,
         vertices: &Arena<VertexKind, Point3>,
+        source_uncertainty: Option<f64>,
     ) -> Arena<EdgeKind, CompressedEdge<Curve3D>> {
         use PlaceHolder::Ref;
         let mut arena = Arena::new();
@@ -136,7 +137,7 @@ impl Table {
                     .map_err(|e| eprintln!("{e}"))
                     .ok()?;
                 let curve = edge_curve
-                    .parse_curve3d()
+                    .parse_curve3d_with_uncertainty(source_uncertainty)
                     .map_err(|e| eprintln!("{e}"))
                     .ok()?;
                 let Ref(Name::Entity(front_idx)) = edge.edge_start else {
@@ -601,9 +602,8 @@ impl Table {
         shell_id: u64,
         shell: &impl StepShell,
     ) -> Result<CompressedShell<Point3, Curve3D, Surface>, StepConvertingError> {
-        let mut cshell = shell.to_compressed_shell(self)?;
-        cshell.source_geometric_uncertainty = self.source_geometric_uncertainty(shell_id);
-        Ok(cshell)
+        self.to_compressed_shell_with_losses(shell_id, shell)
+            .map(|(shell, _)| shell)
     }
 
     /// As [`Self::to_compressed_shell`], and also why each lost face was lost.
@@ -613,8 +613,17 @@ impl Table {
         shell: &impl StepShell,
     ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
     {
-        let (mut cshell, losses) = shell.to_compressed_shell_with_losses(self)?;
-        cshell.source_geometric_uncertainty = self.source_geometric_uncertainty(shell_id);
+        let declaration = self.source_uncertainty_record(shell_id);
+        let endpoint_uncertainty = declaration.and_then(|(context, measure, value)| {
+            // Endpoints are evaluated in the representation's own units.
+            let unit = self.uncertainty_measure_units.get(&measure)?;
+            self.global_unit_assigned_contexts
+                .get(&context)?
+                .contains(unit)
+                .then_some(value)
+        });
+        let (mut cshell, losses) = shell.convert_with_uncertainty(self, endpoint_uncertainty)?;
+        cshell.source_geometric_uncertainty = declaration.map(|(_, _, value)| value);
         Ok((cshell, losses))
     }
 
@@ -991,6 +1000,16 @@ pub trait StepShell {
         &self,
         table: &Table,
     ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>;
+
+    #[doc(hidden)]
+    fn convert_with_uncertainty(
+        &self,
+        table: &Table,
+        _source_uncertainty: Option<f64>,
+    ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
+    {
+        self.to_compressed_shell_with_losses(table)
+    }
 }
 
 impl StepShell for ShellHolder {
@@ -999,8 +1018,17 @@ impl StepShell for ShellHolder {
         table: &Table,
     ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
     {
+        self.convert_with_uncertainty(table, None)
+    }
+
+    fn convert_with_uncertainty(
+        &self,
+        table: &Table,
+        source_uncertainty: Option<f64>,
+    ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
+    {
         let vertices = table.shell_vertices(self);
-        let edges = table.shell_edges(self, &vertices);
+        let edges = table.shell_edges(self, &vertices, source_uncertainty);
         // Faces are resolved while the arenas are still arenas, so a face can
         // only name an edge that converted. Only then are they flattened to the
         // bare vectors `CompressedShell` requires.
@@ -1034,13 +1062,22 @@ impl StepShell for OrientedShellHolder {
         table: &Table,
     ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
     {
+        self.convert_with_uncertainty(table, None)
+    }
+
+    fn convert_with_uncertainty(
+        &self,
+        table: &Table,
+        source_uncertainty: Option<f64>,
+    ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
+    {
         let PlaceHolder::Ref(Name::Entity(idx)) = &self.shell_element else {
             return Err("failed to reference shell".into());
         };
         let Some(shell) = table.shell.get(idx) else {
             return Err("failed to reference shell".into());
         };
-        let (mut res, losses) = shell.to_compressed_shell_with_losses(table)?;
+        let (mut res, losses) = shell.convert_with_uncertainty(table, source_uncertainty)?;
         if !self.orientation {
             for face in &mut res.faces {
                 face.orientation = !face.orientation;
@@ -1056,9 +1093,22 @@ impl StepShell for ShellAnyHolder {
         table: &Table,
     ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
     {
+        self.convert_with_uncertainty(table, None)
+    }
+
+    fn convert_with_uncertainty(
+        &self,
+        table: &Table,
+        source_uncertainty: Option<f64>,
+    ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
+    {
         match self {
-            ShellAnyHolder::OrientedShell(shell) => shell.to_compressed_shell_with_losses(table),
-            ShellAnyHolder::Shell(shell) => shell.to_compressed_shell_with_losses(table),
+            ShellAnyHolder::OrientedShell(shell) => {
+                shell.convert_with_uncertainty(table, source_uncertainty)
+            }
+            ShellAnyHolder::Shell(shell) => {
+                shell.convert_with_uncertainty(table, source_uncertainty)
+            }
         }
     }
 }

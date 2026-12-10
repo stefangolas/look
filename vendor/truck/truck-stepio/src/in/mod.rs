@@ -179,6 +179,10 @@ pub struct Table {
     /// to millimetres while the geometry stays in inches would be wrong by the
     /// same scale factor the rest of the importer deliberately ignores.
     pub uncertainty_measures: HashMap<u64, f64>,
+    /// Length unit reference carried by each uncertainty measure.
+    pub uncertainty_measure_units: HashMap<u64, u64>,
+    /// Unit references assigned to each representation context.
+    pub global_unit_assigned_contexts: HashMap<u64, Vec<u64>>,
     /// `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` complex entities, by context
     /// entity id.
     ///
@@ -1220,6 +1224,9 @@ impl Table {
                         });
                         if let Some(value) = value {
                             self.uncertainty_measures.insert(*id, value);
+                            if let Some(Parameter::Ref(Name::Entity(unit))) = params.get(1) {
+                                self.uncertainty_measure_units.insert(*id, *unit);
+                            }
                         }
                     }
                 }
@@ -1236,24 +1243,28 @@ impl Table {
                 // the two are joined by reference because entity order in the
                 // file is not a guarantee of anything.
                 for record in records {
-                    if record.name != "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT" {
-                        continue;
-                    }
-                    let mut measures = Vec::new();
-                    if let Parameter::List(params) = &record.parameter {
-                        for set in params {
-                            if let Parameter::List(members) = set {
-                                for member in members {
-                                    if let Parameter::Ref(Name::Entity(measure)) = member {
-                                        measures.push(*measure);
-                                    }
-                                }
-                            }
+                    let assignment = match record.name.as_str() {
+                        "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT" => {
+                            &mut self.global_uncertainty_assigned_contexts
                         }
-                    }
-                    if !measures.is_empty() {
-                        self.global_uncertainty_assigned_contexts
-                            .insert(*id, measures);
+                        "GLOBAL_UNIT_ASSIGNED_CONTEXT" => &mut self.global_unit_assigned_contexts,
+                        _ => continue,
+                    };
+                    let Parameter::List(params) = &record.parameter else {
+                        continue;
+                    };
+                    let Some(Parameter::List(members)) = params.first() else {
+                        continue;
+                    };
+                    let ids: Vec<_> = members
+                        .iter()
+                        .filter_map(|member| match member {
+                            Parameter::Ref(Name::Entity(entity)) => Some(*entity),
+                            _ => None,
+                        })
+                        .collect();
+                    if !ids.is_empty() {
+                        assignment.insert(*id, ids);
                     }
                 }
             }
@@ -1277,6 +1288,11 @@ impl Table {
     /// answer to "the source supplies no usable uncertainty" -- the caller then
     /// falls back to its own numerical tolerance rather than inventing one.
     pub fn source_geometric_uncertainty(&self, shell_id: u64) -> Option<f64> {
+        self.source_uncertainty_record(shell_id)
+            .map(|(_, _, value)| value)
+    }
+
+    fn source_uncertainty_record(&self, shell_id: u64) -> Option<(u64, u64, f64)> {
         use PlaceHolder::Ref;
         // The shell id is what the owning solid's `outer` (or a shell model's
         // boundary) names. Find a solid or shell model that references it.
@@ -1320,7 +1336,7 @@ impl Table {
         let measures = self.global_uncertainty_assigned_contexts.get(context_id)?;
         measures.iter().find_map(|measure_id| {
             let value = self.uncertainty_measures.get(measure_id)?;
-            value.is_finite().then_some(*value).filter(|v| *v > 0.0)
+            (value.is_finite() && *value > 0.0).then_some((*context_id, *measure_id, *value))
         })
     }
 
@@ -3929,6 +3945,13 @@ impl EdgeCurve {
         Ok(curve)
     }
     pub fn parse_curve3d(&self) -> Result<Curve3D, StepConvertingError> {
+        self.parse_curve3d_with_uncertainty(None)
+    }
+
+    fn parse_curve3d_with_uncertainty(
+        &self,
+        source_uncertainty: Option<f64>,
+    ) -> Result<Curve3D, StepConvertingError> {
         let start = Point3::from(&self.edge_start.vertex_geometry);
         let end = Point3::from(&self.edge_end.vertex_geometry);
         let (p, q) = match self.same_sense {
@@ -3957,6 +3980,13 @@ impl EdgeCurve {
                     return Ok(fallback);
                 }
                 let (front_residual, back_residual) = Self::best_endpoint_residuals(&curve, p, q);
+                // Source uncertainty applies to the asserted vertex incidence.
+                // Keep it out of curve construction and spline trim recovery.
+                if source_uncertainty
+                    .is_some_and(|margin| front_residual <= margin && back_residual <= margin)
+                {
+                    return Ok(curve);
+                }
                 Err(format!(
                     "edge curve does not reconcile with its vertex positions: the declared 3D \
                      curve leaves endpoint residuals ({front_residual:.3e}, {back_residual:.3e}) \
