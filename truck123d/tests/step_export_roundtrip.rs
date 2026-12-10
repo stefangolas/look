@@ -19,10 +19,14 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use truck_epistemics::realize::{Backing, NodeId, RefusalKind};
+use truck_geometry::prelude::{
+    BoundedCurve, ParametricCurve, ParametricSurface, SearchNearestParameter,
+};
 use truck_meshalgo::prelude::*;
 use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary, Realized};
 use truck_shapeops::boolean::result_table::{FaceCarrier, ResultTable};
 use truck_stepio::r#in::Table;
+use truck_stepio::r#in::step_geometry::Curve3D;
 use truck_stepio::out::StepSchema;
 use truck_topology::Solid;
 use truck_topology::shell::ShellCondition;
@@ -79,16 +83,19 @@ fn bool_op(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
 
 fn polygon_volume_and_area(poly: &PolygonMesh) -> (f64, f64) {
     let pts = poly.positions();
+    let Some(&origin) = pts.first() else {
+        return (0.0, 0.0);
+    };
     let mut vol6 = 0.0;
     let mut area = 0.0;
     for f in poly.face_iter() {
         if f.len() < 3 {
             continue;
         }
-        let p0 = pts[f[0].pos];
+        let p0 = pts[f[0].pos] - origin;
         for k in 1..f.len() - 1 {
-            let a = pts[f[k].pos];
-            let b = pts[f[k + 1].pos];
+            let a = pts[f[k].pos] - origin;
+            let b = pts[f[k + 1].pos] - origin;
             vol6 += p0.x * (a.y * b.z - a.z * b.y)
                 + p0.y * (a.z * b.x - a.x * b.z)
                 + p0.z * (a.x * b.y - a.y * b.x);
@@ -112,18 +119,18 @@ struct ExpectedCarriers {
     min_lines: usize,
 }
 
-fn verify_step_roundtrip(
+fn verify_step_roundtrip_table(
     tree: &TreeNode,
     expected_vol: f64,
     expected_area: f64,
     schema: StepSchema,
     label: &str,
     carriers: ExpectedCarriers,
-) {
+) -> (String, truck123d::StepExportReport, Table) {
     let set = realize_tree(tree).unwrap_or_else(|e| panic!("{label}: realize failed: {e:?}"));
     let facts = solid_set_facts(&set);
     assert!(facts.valid, "{label}: valid facts required");
-    let vol_tol = 1.0e-8 * expected_vol.abs().max(1.0); // H-3: relative volume test tolerance
+    let vol_tol = 1.0e-8 * expected_vol.abs().max(1.0e-24); // H-3: relative volume test tolerance
     assert!(
         (facts.volume - expected_vol).abs() <= vol_tol,
         "{label}: facts volume {} vs expected {}",
@@ -131,7 +138,7 @@ fn verify_step_roundtrip(
         expected_vol
     );
     if !carriers.circular_planar_cap_on_base {
-        let area_tol = 1.0e-8 * expected_area.abs().max(1.0); // H-3: exact surface area test tolerance
+        let area_tol = 1.0e-8 * expected_area.abs().max(1.0e-18); // H-3: exact surface area test tolerance
         assert!(
             (facts.area - expected_area).abs() <= area_tol,
             "{label}: facts area {} vs expected {}",
@@ -142,7 +149,7 @@ fn verify_step_roundtrip(
 
     let (step, report) = solid_set_to_step_string(&set, schema)
         .unwrap_or_else(|e| panic!("{label}: STEP export failed: {e:?}"));
-    let rep_vol_tol = 1.0e-12 * facts.volume.abs().max(1.0); // H-3: report-vs-facts parity
+    let rep_vol_tol = 1.0e-12 * facts.volume.abs().max(1.0e-24); // H-3: report-vs-facts parity
     assert!(
         (report.volume - expected_vol).abs() <= vol_tol,
         "{label}: STEP report volume {} vs expected {}",
@@ -155,7 +162,7 @@ fn verify_step_roundtrip(
         report.volume,
         facts.volume
     );
-    let rep_area_tol = 1.0e-12 * facts.area.abs().max(1.0); // H-3: report-vs-facts parity
+    let rep_area_tol = 1.0e-12 * facts.area.abs().max(1.0e-18); // H-3: report-vs-facts parity
     assert!(
         (report.area - facts.area).abs() <= rep_area_tol,
         "{label}: STEP report area {} vs facts {}",
@@ -277,9 +284,9 @@ fn verify_step_roundtrip(
         total_faces += cshell.faces.len();
 
         let bdb = cshell.triangulation(0.01).to_polygon().bounding_box();
-        let diag = (bdb.max() - bdb.min()).magnitude().max(1.0);
+        let diag = (bdb.max() - bdb.min()).magnitude().max(1.0e-12); // H-3: non-zero bbox diagonal floor
         let mut poly = cshell.triangulation(0.002 * diag).to_polygon();
-        poly.put_together_same_attrs(TOLERANCE * 50.0)
+        poly.put_together_same_attrs((TOLERANCE * 50.0).min(2.0e-4 * diag))
             .remove_degenerate_faces();
         assert_eq!(
             poly.shell_condition(),
@@ -307,8 +314,8 @@ fn verify_step_roundtrip(
         "{label}: reloaded shell must have positive outward volume, got {total_mesh_vol}"
     );
     if carriers.polyhedral {
-        let vol_err = (total_mesh_vol - expected_vol).abs() / expected_vol.abs().max(1.0);
-        let area_err = (total_mesh_area - expected_area).abs() / expected_area.abs().max(1.0);
+        let vol_err = (total_mesh_vol - expected_vol).abs() / expected_vol.abs().max(1.0e-24); // H-3: zero-volume guard
+        let area_err = (total_mesh_area - expected_area).abs() / expected_area.abs().max(1.0e-18); // H-3: zero-area guard
         assert!(
             vol_err <= 1.0e-5, // H-3: relative polyhedral volume test tolerance
             "{label}: reloaded polyhedral volume {total_mesh_vol} vs {expected_vol} (rel={vol_err:.3e})"
@@ -318,6 +325,83 @@ fn verify_step_roundtrip(
             "{label}: reloaded polyhedral area {total_mesh_area} vs {expected_area} (rel={area_err:.3e})"
         );
     }
+    (step, report, table)
+}
+
+fn verify_step_roundtrip(
+    tree: &TreeNode,
+    expected_vol: f64,
+    expected_area: f64,
+    schema: StepSchema,
+    label: &str,
+    carriers: ExpectedCarriers,
+) {
+    let _ = verify_step_roundtrip_table(tree, expected_vol, expected_area, schema, label, carriers);
+}
+
+fn assert_max_edge_to_surface_residual(table: &Table, max_residual: f64, label: &str) {
+    let mut worst = 0.0_f64;
+    for (&sid, step_shell) in &table.shell {
+        let (cshell, losses) = table
+            .to_compressed_shell_with_losses(sid, step_shell)
+            .unwrap_or_else(|e| panic!("{label}: shell #{sid} convert failed: {e}"));
+        assert!(losses.is_empty(), "{label}: shell #{sid} lost faces");
+        for face in &cshell.faces {
+            for wire in &face.boundaries {
+                for ei in wire {
+                    let edge = &cshell.edges[ei.index];
+                    let p_start = cshell.vertices[edge.vertices.0];
+                    let p_end = cshell.vertices[edge.vertices.1];
+                    let mut pts = vec![p_start, p_end];
+                    match &edge.curve {
+                        Curve3D::BSplineCurve(_) | Curve3D::NurbsCurve(_) | Curve3D::Line(_) => {
+                            let (t0, t1) = edge.curve.range_tuple();
+                            for k in 1..8 {
+                                let t = t0 + (t1 - t0) * (k as f64 / 8.0);
+                                pts.push(edge.curve.subs(t));
+                            }
+                        }
+                        Curve3D::Conic(_) | Curve3D::Polyline(_) | Curve3D::PCurve(_) => {
+                            if let (Some(t0), Some(t1)) = (
+                                edge.curve.search_nearest_parameter(p_start, None, 20),
+                                edge.curve.search_nearest_parameter(p_end, None, 20),
+                            ) {
+                                let (r0, r1) = edge.curve.range_tuple();
+                                let span = r1 - r0;
+                                if span > 0.0 && span.is_finite() {
+                                    let mid_t = if (t1 - t0).abs() <= 0.5 * span {
+                                        0.5 * (t0 + t1)
+                                    } else {
+                                        let wrapped = if t0 < t1 {
+                                            0.5 * (t0 + span + t1)
+                                        } else {
+                                            0.5 * (t0 + t1 + span)
+                                        };
+                                        r0 + (wrapped - r0).rem_euclid(span)
+                                    };
+                                    pts.push(edge.curve.subs(mid_t));
+                                }
+                            }
+                        }
+                    }
+                    for pt in pts {
+                        let (u, v) = face
+                            .surface
+                            .search_nearest_parameter(pt, None, 100)
+                            .unwrap_or_else(|| {
+                                panic!("{label}: failed to project edge sample {pt:?} onto surface")
+                            });
+                        let q = face.surface.subs(u, v);
+                        worst = worst.max((q - pt).magnitude());
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        worst <= max_residual,
+        "{label}: edge-to-surface residual {worst:.3e} exceeded {max_residual:.3e}"
+    );
 }
 
 #[test]
@@ -906,4 +990,285 @@ print(json.dumps(rep))
         assert_eq!(t.manifold_solid_brep.len(), 1, "{label} msb");
     }
     let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+fn rotated_y90_cylinder(radius: f64, height: f64) -> TreeNode {
+    TreeNode::Part {
+        part: PartSpec {
+            solid: SolidSpec::Cylinder {
+                radius,
+                height,
+                axis: "z".to_string(),
+            },
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            rz: 0.0,
+            rotation: Some(RotationFrame {
+                x_dir: [0.0, 0.0, -1.0],
+                y_dir: [0.0, 1.0, 0.0],
+                z_dir: [1.0, 0.0, 0.0],
+            }),
+            mirror: None,
+            scale: None,
+            label: None,
+            color: None,
+        },
+    }
+}
+
+#[test]
+fn step_roundtrip_disjoint_torus_plus_hollow_sphere_voids() {
+    let torus = part_at(
+        SolidSpec::Torus {
+            major: 10.0,
+            minor: 1.0,
+        },
+        0.0,
+        0.0,
+        0.0,
+    );
+    let sph_outer = part_at(SolidSpec::Sphere { radius: 4.0 }, 0.0, 0.0, 0.0);
+    let sph_inner = part_at(SolidSpec::Sphere { radius: 1.0 }, 0.0, 0.0, 0.0);
+    let hollow_sph = bool_op(ModeValue::Subtract, sph_outer, sph_inner);
+    let combo = bool_op(ModeValue::Add, torus, hollow_sph);
+
+    let torus_vol = 2.0 * PI * PI * 10.0 * 1.0 * 1.0;
+    let hollow_vol = (4.0 / 3.0) * PI * (64.0 - 1.0);
+    let expected_vol = torus_vol + hollow_vol;
+    let expected_area = 4.0 * PI * PI * 10.0 * 1.0 + 4.0 * PI * (16.0 + 1.0);
+
+    let (step, report, table) = verify_step_roundtrip_table(
+        &combo,
+        expected_vol,
+        expected_area,
+        StepSchema::Ap214,
+        "torus_plus_hollow_sphere",
+        ExpectedCarriers {
+            min_spheres_or_nurbs: 48,
+            min_tori_or_nurbs: 16,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        report.solids, 2,
+        "expected torus + hollow sphere = 2 solids"
+    );
+    assert_eq!(report.shells, 3, "expected 1 torus + 2 sphere shells");
+    assert_eq!(table.manifold_solid_brep.len(), 2);
+    assert!(
+        step.contains("MANIFOLD_SOLID_BREP("),
+        "torus must serialize as MANIFOLD_SOLID_BREP"
+    );
+    assert!(
+        step.contains("BREP_WITH_VOIDS("),
+        "hollow sphere must serialize as BREP_WITH_VOIDS"
+    );
+
+    let mut zero_void_vols = Vec::new();
+    let mut one_void_outer_vols = Vec::new();
+    let mut one_void_inner_vols = Vec::new();
+    for msb in table.manifold_solid_brep.values() {
+        let csolid = table
+            .to_compressed_solid(msb)
+            .expect("convert manifold_solid_brep");
+        match msb.voids.len() {
+            0 => {
+                assert_eq!(csolid.boundaries.len(), 1);
+                let poly = csolid.boundaries[0].triangulation(0.005).to_polygon();
+                let (v, _) = polygon_volume_and_area(&poly);
+                zero_void_vols.push(v);
+            }
+            1 => {
+                assert_eq!(csolid.boundaries.len(), 2);
+                let poly_out = csolid.boundaries[0].triangulation(0.005).to_polygon();
+                let (v_out, _) = polygon_volume_and_area(&poly_out);
+                let poly_in = csolid.boundaries[1].triangulation(0.005).to_polygon();
+                let (v_in, _) = polygon_volume_and_area(&poly_in);
+                one_void_outer_vols.push(v_out);
+                one_void_inner_vols.push(v_in);
+            }
+            other => panic!("unexpected void count {other}"),
+        }
+    }
+    assert_eq!(zero_void_vols.len(), 1, "exactly 1 solid with 0 voids");
+    assert_eq!(one_void_outer_vols.len(), 1, "exactly 1 solid with 1 void");
+    assert!(
+        (zero_void_vols[0] - torus_vol).abs() / torus_vol < 0.05,
+        "0-void solid must be the torus (got {}, expected {torus_vol})",
+        zero_void_vols[0]
+    );
+    let sph4_vol = (4.0 / 3.0) * PI * 64.0;
+    let sph1_vol = (4.0 / 3.0) * PI;
+    assert!(
+        (one_void_outer_vols[0] - sph4_vol).abs() / sph4_vol < 0.05,
+        "BREP_WITH_VOIDS outer shell must be Sphere(4) (got {}, expected {sph4_vol})",
+        one_void_outer_vols[0]
+    );
+    assert!(
+        (one_void_inner_vols[0] + sph1_vol).abs() / sph1_vol < 0.05,
+        "BREP_WITH_VOIDS inner shell must be -Sphere(1) (got {}, expected -{sph1_vol})",
+        one_void_inner_vols[0]
+    );
+}
+
+#[test]
+fn step_roundtrip_curved_curved_booleans() {
+    // 1. Sphere(10) - Pos(4, 0, 0) * Cylinder(3, 40)
+    let sph = part_at(SolidSpec::Sphere { radius: 10.0 }, 0.0, 0.0, 0.0);
+    let off_cyl = part_at(
+        SolidSpec::Cylinder {
+            radius: 3.0,
+            height: 40.0,
+            axis: "z".to_string(),
+        },
+        4.0,
+        0.0,
+        0.0,
+    );
+    let sph_minus_cyl = bool_op(ModeValue::Subtract, sph, off_cyl);
+    let sc_set = realize_tree(&sph_minus_cyl).expect("sphere minus offset cylinder realizes");
+    let sc_facts = solid_set_facts(&sc_set);
+    assert!(sc_facts.valid);
+    let (_, _, sc_table) = verify_step_roundtrip_table(
+        &sph_minus_cyl,
+        sc_facts.volume,
+        sc_facts.area,
+        StepSchema::Ap214,
+        "sphere_minus_offset_cylinder",
+        ExpectedCarriers {
+            min_cylinders: 1,
+            min_spheres_or_nurbs: 1,
+            ..Default::default()
+        },
+    );
+    assert_max_edge_to_surface_residual(&sc_table, 1.0e-5, "sphere_minus_offset_cylinder"); // H-3: model-scale test assertion (R=10)
+
+    // 2. Cylinder(5, 30) + Rot(0, 90, 0) * Cylinder(3, 30)
+    let cyl_z = part_at(
+        SolidSpec::Cylinder {
+            radius: 5.0,
+            height: 30.0,
+            axis: "z".to_string(),
+        },
+        0.0,
+        0.0,
+        0.0,
+    );
+    let cyl_x = rotated_y90_cylinder(3.0, 30.0);
+    let cross_cyls = bool_op(ModeValue::Add, cyl_z, cyl_x);
+    let cc_set = realize_tree(&cross_cyls).expect("crossing cylinders realize");
+    let cc_facts = solid_set_facts(&cc_set);
+    assert!(cc_facts.valid);
+    let (cc_step, cc_report, cc_table) = verify_step_roundtrip_table(
+        &cross_cyls,
+        cc_facts.volume,
+        cc_facts.area,
+        StepSchema::Ap214,
+        "crossing_cylinders",
+        ExpectedCarriers {
+            min_planes: 4,
+            min_cylinders: 2,
+            min_circles: 4,
+            ..Default::default()
+        },
+    );
+    assert_eq!(cc_report.solids, 1);
+    assert_eq!(cc_report.shells, 1);
+    assert!(
+        !cc_table.b_spline_curve_with_knots.is_empty(),
+        "crossing cylinders intersection edges must emit B-spline curves"
+    );
+    assert!(
+        cc_step.contains("B_SPLINE_CURVE_WITH_KNOTS"),
+        "STEP output must contain B_SPLINE_CURVE_WITH_KNOTS for trace edges"
+    );
+    assert_max_edge_to_surface_residual(&cc_table, 1.0e-5, "crossing_cylinders"); // H-3: model-scale test assertion (R=5)
+}
+
+#[test]
+fn step_roundtrip_sub_unit_1e3_scale() {
+    let small_box = box_part(2.0e-3, 3.0e-3, 4.0e-3, 0.0, 0.0, 0.0);
+    verify_step_roundtrip(
+        &small_box,
+        24.0e-9,
+        52.0e-6,
+        StepSchema::Ap214,
+        "box_1e3",
+        ExpectedCarriers {
+            polyhedral: true,
+            min_planes: 6,
+            min_lines: 12,
+            ..Default::default()
+        },
+    );
+
+    let sph_out = part_at(SolidSpec::Sphere { radius: 4.0e-3 }, 0.0, 0.0, 0.0); // H-3: sub-unit test fixture
+    let sph_in = part_at(SolidSpec::Sphere { radius: 1.0e-3 }, 0.0, 0.0, 0.0); // H-3: sub-unit test fixture
+    let hollow = bool_op(ModeValue::Subtract, sph_out, sph_in);
+    let (h_step, h_rep, _) = verify_step_roundtrip_table(
+        &hollow,
+        (4.0 / 3.0) * PI * (64.0e-9 - 1.0e-9), // H-3: exact sub-unit sphere volume
+        4.0 * PI * (16.0e-6 + 1.0e-6),         // H-3: exact sub-unit sphere area
+        StepSchema::Ap214,
+        "hollow_sphere_1e3",
+        ExpectedCarriers {
+            min_spheres_or_nurbs: 48,
+            ..Default::default()
+        },
+    );
+    assert_eq!(h_rep.solids, 1);
+    assert_eq!(h_rep.shells, 2);
+    assert!(h_step.contains("BREP_WITH_VOIDS("));
+
+    // Also verify sub-unit hollow box far from the world origin (BREP_WITH_VOIDS + centered scale_ref).
+    let box_far_out = box_part(8.0e-3, 8.0e-3, 8.0e-3, 100.0, -200.0, 300.0); // H-3: sub-unit test fixture
+    let box_far_in = box_part(2.0e-3, 2.0e-3, 2.0e-3, 100.0, -200.0, 300.0); // H-3: sub-unit test fixture
+    let hollow_far = bool_op(ModeValue::Subtract, box_far_out, box_far_in);
+    let (hf_step, hf_rep, _) = verify_step_roundtrip_table(
+        &hollow_far,
+        504.0e-9, // H-3: exact sub-unit hollow box volume (8e-3)^3 - (2e-3)^3
+        408.0e-6, // H-3: exact sub-unit hollow box area 6*((8e-3)^2 + (2e-3)^2)
+        StepSchema::Ap214,
+        "hollow_box_1e3_far",
+        ExpectedCarriers {
+            polyhedral: true,
+            min_planes: 12,
+            min_lines: 24,
+            ..Default::default()
+        },
+    );
+    assert_eq!(hf_rep.solids, 1);
+    assert_eq!(hf_rep.shells, 2);
+    assert!(hf_step.contains("BREP_WITH_VOIDS("));
+
+    let cyl_z = part_at(
+        SolidSpec::Cylinder {
+            radius: 5.0e-3,
+            height: 30.0e-3,
+            axis: "z".to_string(),
+        },
+        0.0,
+        0.0,
+        0.0,
+    );
+    let cyl_x = rotated_y90_cylinder(3.0e-3, 30.0e-3);
+    let cross_small = bool_op(ModeValue::Add, cyl_z, cyl_x);
+    let cs_set = realize_tree(&cross_small).expect("sub-unit crossing cylinders realize");
+    let cs_facts = solid_set_facts(&cs_set);
+    assert!(cs_facts.valid);
+    let (_, _, cs_table) = verify_step_roundtrip_table(
+        &cross_small,
+        cs_facts.volume,
+        cs_facts.area,
+        StepSchema::Ap214,
+        "crossing_cylinders_1e3",
+        ExpectedCarriers {
+            min_planes: 4,
+            min_cylinders: 2,
+            min_circles: 4,
+            ..Default::default()
+        },
+    );
+    assert_max_edge_to_surface_residual(&cs_table, 1.0e-8, "crossing_cylinders_1e3"); // H-3: model-scale test assertion (R=5e-3)
 }

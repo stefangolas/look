@@ -3,15 +3,18 @@
 #![deny(clippy::panic)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
-//! Exact STEP AP214 / AP242 B-rep export from realized [`SolidSet`]s.
+//! STEP AP214 / AP242 B-rep export from realized [`SolidSet`]s.
 //!
-//! Serializes every realized member's [`ResultTable`] directly onto
+//! Serializes every realized member's [`ResultTable`] onto
 //! `truck-stepio::out` (`MANIFOLD_SOLID_BREP` / `BREP_WITH_VOIDS`,
 //! `CLOSED_SHELL`, `FACE_SURFACE`, `FACE_OUTER_BOUND` / `FACE_BOUND`,
-//! `EDGE_CURVE`, `VERTEX_POINT`) using exact analytic carriers (`PLANE`,
+//! `EDGE_CURVE`, `VERTEX_POINT`). Analytic surface carriers (`PLANE`,
 //! `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`,
-//! `TOROIDAL_SURFACE`) and exact rational B-spline patches (`RationalNet`),
-//! without lossy tessellation or faceted fallback.
+//! `TOROIDAL_SURFACE`), `RationalNet` patches, and analytic/rational edge
+//! curves (`LINE`, `CIRCLE`, `RationalNet` iso-curves) are serialized directly
+//! without tessellation. Curved-curved intersection trace edges without an
+//! exact analytic or rational curve carrier are interpolated as cubic B-splines
+//! through the trace points (typically within `~10^-9` of model size).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Formatter, Result as FmtResult};
@@ -75,11 +78,83 @@ fn norm(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
 }
 
+/// Model-scaled and dimensionless tolerances for STEP B-rep export.
+///
+/// All length tolerances scale homogeneously with `scale_ref` (no `.max(1.0)`
+/// clamping) so sub-unit (e.g. `10^-3`) and large-scale models behave uniformly.
+#[derive(Clone, Copy, Debug)]
+struct StepExportTol {
+    apex_offset: f64,
+    newton_residual: f64,
+    ray_converge: f64,
+    proj_residual: f64,
+    max_proj_step: f64,
+    carrier_parity: f64,
+    dedup: f64,
+    collinear: f64,
+    refine_mid: f64,
+    ruling: f64,
+    box_slack: f64,
+    boundary_band: f64,
+    ray_hit_dedup: f64,
+    net_invert: f64,
+}
+
+impl StepExportTol {
+    const MIN_SCALE: f64 = 1.0e-12; // H-3: non-zero model scale floor
+    const MIN_NORM: f64 = 1.0e-15; // H-3: dimensionless unit-vector norm guard
+    const MIN_UV_AREA: f64 = 1.0e-15; // H-3: dimensionless [0,1]^2 UV chart area guard
+    const WEIGHT_UNIFORM_REL: f64 = 1.0e-12; // H-3: dimensionless weight uniformity ratio
+    const DET_MIN: f64 = 1.0e-10; // H-3: unit-normal Gram determinant singularity guard
+    const KNOT_SPAN: f64 = 1.0e-12; // H-3: dimensionless knot-domain boundary tolerance
+    const KNOT_MATCH: f64 = 1.0e-13; // H-3: dimensionless knot multiplicity match
+    const UV_ISO: f64 = 1.0e-9; // H-3: normalized [0,1]^2 iso-curve constant coord tol
+    const UV_SPAN_MIN: f64 = 1.0e-11; // H-3: normalized [0,1]^2 iso-curve minimum span
+    const SIN_ORIENT_MIN: f64 = 1.0e-12; // H-3: dimensionless sine orientation threshold
+    const MIN_PIVOT: f64 = 1.0e-14; // H-3: dimensionless basis matrix pivot guard
+    const SIN_COLLINEAR: f64 = 1.0e-6; // H-3: dimensionless unit-vector sine collinearity
+    const COS_PARALLEL_MIN: f64 = 1.0 - 1.0e-7; // H-3: dimensionless unit-normal cosine check
+    const HALF_ANGLE_TOL: f64 = 1.0e-9; // H-3: dimensionless cone half-angle parity (rad)
+    const GRAZING_SIN: f64 = 1.0e-5; // H-3: dimensionless grazing-ray sine threshold
+    const UV_TRIM_SLACK: f64 = 1.0e-9; // H-3: normalized [0,1]^2 UV trim edge slack
+    const UV_CONTAIN_MARGIN: f64 = 1.0e-6; // H-3: normalized [0,1]^2 Newton bound margin
+    const SCANLINE_MIN_FRAC: f64 = 1.0e-12; // H-3: dimensionless scanline span fraction
+    const STEREO_POLE_MIN: f64 = 1.0e-6; // H-3: dimensionless stereographic antipode guard
+
+    fn from_scale(scale_ref: f64) -> Self {
+        let s = if scale_ref.is_finite() && scale_ref > Self::MIN_SCALE {
+            scale_ref
+        } else {
+            Self::MIN_SCALE
+        };
+        Self {
+            apex_offset: 1.0e-6 * s,      // H-3: model-scaled cone apex offset threshold
+            newton_residual: 1.0e-12 * s, // H-3: model-scaled Newton residual
+            ray_converge: 1.0e-10 * s,    // H-3: model-scaled ray-surface convergence
+            proj_residual: 1.0e-9 * s,    // H-3: model-scaled intersection projection residual
+            max_proj_step: 0.5 * s,
+            carrier_parity: 1.0e-5 * s, // H-3: model-scaled carrier/endpoint parity
+            dedup: 1.0e-12 * s,         // H-3: model-scaled vertex deduplication
+            collinear: 1.0e-8 * s,      // H-3: model-scaled collinearity threshold
+            refine_mid: 1.0e-9 * s,     // H-3: model-scaled chord sag refinement
+            ruling: 1.0e-8 * s,         // H-3: model-scaled straight-ruling check
+            box_slack: 1.0e-6 * s,      // H-3: model-scaled AABB enclosure slack
+            boundary_band: 1.0e-7 * s,  // H-3: model-scaled shell boundary band
+            ray_hit_dedup: 1.0e-7 * s,  // H-3: model-scaled ray-hit deduplication
+            net_invert: 1.0e-4 * s,     // H-3: model-scaled RationalNet UV inversion
+        }
+    }
+
+    #[inline]
+    fn weight_uniform_tol(w0: f64) -> f64 {
+        Self::WEIGHT_UNIFORM_REL * w0.abs().max(1.0)
+    }
+}
+
 #[inline]
 fn normalize(a: [f64; 3]) -> Option<[f64; 3]> {
     let n = norm(a);
-    let min_norm = 1.0e-15; // H-3: non-zero vector norm guard for division
-    (n > min_norm && n.is_finite()).then(|| scale(a, 1.0 / n))
+    (n > StepExportTol::MIN_NORM && n.is_finite()).then(|| scale(a, 1.0 / n))
 }
 
 /// Summary report returned after exporting a [`SolidSet`] to STEP.
@@ -156,7 +231,7 @@ fn refusal_nonmanifold(detail: impl Into<String>) -> Cause {
     }
 }
 
-/// Exact STEP surface representation emitted for a realized [`ResultFace`].
+/// STEP surface representation emitted for a realized [`ResultFace`].
 #[derive(Clone, Debug)]
 enum ExportSurface {
     Plane {
@@ -343,7 +418,7 @@ impl StepSurface for ExportSurface {
     }
 }
 
-/// Exact STEP 3D curve representation emitted for an edge.
+/// STEP 3D curve representation emitted for an edge.
 #[derive(Clone, Debug)]
 enum ExportCurve {
     Line(Line<Point3>),
@@ -474,8 +549,7 @@ fn convert_rational_net_surface(
         0.0
     };
     let mut same_sense = uv_area >= 0.0;
-    let min_uv_area = 1.0e-15; // H-3: dimensionless [0,1]^2 UV chart area guard
-    if uv_area.abs() <= min_uv_area {
+    if uv_area.abs() <= StepExportTol::MIN_UV_AREA {
         // Fallback: compare surface S_u x S_v at patch center against Newell normal.
         if let Some((_, su, sv)) = net.eval_jet_uv([0.5, 0.5]) {
             let n_surf = cross(su, sv);
@@ -490,7 +564,7 @@ fn convert_rational_net_surface(
     let w0 = *weights
         .first()
         .ok_or_else(|| refusal_unsupported("empty rational net weights"))?;
-    let w_tol = 1.0e-12 * w0.abs().max(1.0); // H-3: dimensionless weight uniformity
+    let w_tol = StepExportTol::weight_uniform_tol(w0);
     let is_polynomial =
         w0.is_finite() && w0 > 0.0 && weights.iter().all(|&w| (w - w0).abs() <= w_tol);
 
@@ -542,7 +616,7 @@ fn convert_rational_net_surface(
 fn convert_face_carrier(
     face: &ResultFace,
     verts: &[[f64; 3]],
-    scale_ref: f64,
+    tol: &StepExportTol,
 ) -> Result<ExportSurface, Cause> {
     match &face.carrier {
         FaceCarrier::Plane {
@@ -633,8 +707,7 @@ fn convert_face_carrier(
                     h_max = h_max.max(h);
                 }
             }
-            let apex_tol = 1.0e-6 * scale_ref.max(1.0); // H-3: model-scaled apex offset threshold
-            let (origin, ref_radius) = if h_min.is_finite() && h_min > apex_tol {
+            let (origin, ref_radius) = if h_min.is_finite() && h_min > tol.apex_offset {
                 (add(*apex, scale(ax, h_min)), h_min * half_angle.tan())
             } else {
                 (*apex, 0.0)
@@ -725,7 +798,7 @@ fn convert_face_carrier(
         }
         FaceCarrier::Rational { net } => convert_rational_net_surface(net, verts, &face.outer),
         FaceCarrier::Faceted => Err(refusal_unsupported(
-            "faceted face carrier cannot be exported as exact STEP B-rep",
+            "faceted face carrier cannot be exported as STEP B-rep",
         )),
     }
 }
@@ -797,36 +870,94 @@ fn analytic_implicit(carrier: &FaceCarrier, p: [f64; 3]) -> Option<(f64, [f64; 3
     }
 }
 
+fn closest_uv_on_net(net: &RationalNet, target: [f64; 3], tol: &StepExportTol) -> Option<[f64; 2]> {
+    const GRID: usize = 6;
+    let mut best_uv = [0.5, 0.5];
+    let mut best_d2 = f64::INFINITY;
+    for iu in 0..=GRID {
+        let u = iu as f64 / GRID as f64;
+        for iv in 0..=GRID {
+            let v = iv as f64 / GRID as f64;
+            if let Some(p) = net.eval_uv([u, v]) {
+                let d = sub(p, target);
+                let d2 = dot(d, d);
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_uv = [u, v];
+                }
+            }
+        }
+    }
+    let mut uv = best_uv;
+    let eps = tol.newton_residual;
+    for _ in 0..12 {
+        let (p, du, dv) = net.eval_jet_uv(uv)?;
+        let r = sub(p, target);
+        if norm(r) <= eps {
+            break;
+        }
+        let j00 = dot(du, du);
+        let j01 = dot(du, dv);
+        let j11 = dot(dv, dv);
+        let det = j00 * j11 - j01 * j01;
+        if !det.is_finite() || det.abs() <= StepExportTol::MIN_NORM * j00 * j11 {
+            break;
+        }
+        let b0 = -dot(du, r);
+        let b1 = -dot(dv, r);
+        let step_u = (j11 * b0 - j01 * b1) / det;
+        let step_v = (-j01 * b0 + j00 * b1) / det;
+        uv[0] = (uv[0] + step_u).clamp(0.0, 1.0);
+        uv[1] = (uv[1] + step_v).clamp(0.0, 1.0);
+    }
+    Some(uv)
+}
+
+fn surface_implicit(
+    carrier: &FaceCarrier,
+    p: [f64; 3],
+    tol: &StepExportTol,
+) -> Option<(f64, [f64; 3])> {
+    if let Some(analytic) = analytic_implicit(carrier, p) {
+        return Some(analytic);
+    }
+    let net = carrier.rational_net()?;
+    let uv = closest_uv_on_net(net, p, tol)?;
+    let (q, su, sv) = net.eval_jet_uv(uv)?;
+    let n = normalize(cross(su, sv))?;
+    Some((dot(sub(p, q), n), n))
+}
+
 fn project_onto_intersection(
     mut p: [f64; 3],
     c1: &FaceCarrier,
     c2: &FaceCarrier,
-    scale_ref: f64,
+    tol: &StepExportTol,
 ) -> Option<[f64; 3]> {
     let orig = p;
-    let newton_tol = 1.0e-12 * scale_ref; // H-3: model-scaled Newton residual
-    let det_min = 1.0e-10; // H-3: unit-normal Gram determinant singularity guard
     for _ in 0..8 {
-        let (g1, n1) = analytic_implicit(c1, p)?;
-        let (g2, n2) = analytic_implicit(c2, p)?;
-        if g1.abs() <= newton_tol && g2.abs() <= newton_tol {
+        let (g1, n1) = surface_implicit(c1, p, tol)?;
+        let (g2, n2) = surface_implicit(c2, p, tol)?;
+        if g1.abs() <= tol.newton_residual && g2.abs() <= tol.newton_residual {
             return Some(p);
         }
         let a11 = dot(n1, n1);
         let a12 = dot(n1, n2);
         let a22 = dot(n2, n2);
         let det = a11 * a22 - a12 * a12;
-        if det <= det_min {
+        if det <= StepExportTol::DET_MIN {
             return None;
         }
         let l1 = (a22 * g1 - a12 * g2) / det;
         let l2 = (-a12 * g1 + a11 * g2) / det;
         p = sub(p, add(scale(n1, l1), scale(n2, l2)));
     }
-    let (g1, _) = analytic_implicit(c1, p)?;
-    let (g2, _) = analytic_implicit(c2, p)?;
-    let proj_tol = 1.0e-9 * scale_ref; // H-3: model-scaled projection residual
-    if g1.abs() <= proj_tol && g2.abs() <= proj_tol && norm(sub(p, orig)) <= 0.5 * scale_ref {
+    let (g1, _) = surface_implicit(c1, p, tol)?;
+    let (g2, _) = surface_implicit(c2, p, tol)?;
+    if g1.abs() <= tol.proj_residual
+        && g2.abs() <= tol.proj_residual
+        && norm(sub(p, orig)) <= tol.max_proj_step
+    {
         Some(p)
     } else {
         None
@@ -918,25 +1049,23 @@ fn trim_homogeneous_curve_1d(
     let t_max = *knots.get(ctrl.len())?;
     let lo = t0.min(t1).clamp(t_min, t_max);
     let hi = t0.max(t1).clamp(t_min, t_max);
-    let knot_span_tol = 1.0e-12; // H-3: dimensionless knot-domain boundary tolerance
-    let knot_match_tol = 1.0e-13; // H-3: dimensionless knot multiplicity match
-    if hi - lo <= knot_span_tol {
+    if hi - lo <= StepExportTol::KNOT_SPAN {
         return None;
     }
 
-    if lo > t_min + knot_span_tol {
+    if lo > t_min + StepExportTol::KNOT_SPAN {
         let mult = knots
             .iter()
-            .filter(|&&k| (k - lo).abs() <= knot_match_tol)
+            .filter(|&&k| (k - lo).abs() <= StepExportTol::KNOT_MATCH)
             .count();
         for _ in mult..=p {
             boehm_insert_1d(&mut knots, &mut ctrl, p, lo);
         }
     }
-    if hi < t_max - knot_span_tol {
+    if hi < t_max - StepExportTol::KNOT_SPAN {
         let mult = knots
             .iter()
-            .filter(|&&k| (k - hi).abs() <= knot_match_tol)
+            .filter(|&&k| (k - hi).abs() <= StepExportTol::KNOT_MATCH)
             .count();
         for _ in mult..=p {
             boehm_insert_1d(&mut knots, &mut ctrl, p, hi);
@@ -944,15 +1073,19 @@ fn trim_homogeneous_curve_1d(
     }
 
     let n = ctrl.len();
-    let start_knot = if lo <= t_min + knot_span_tol {
+    let start_knot = if lo <= t_min + StepExportTol::KNOT_SPAN {
         0
     } else {
-        knots.iter().position(|&k| k >= lo - knot_match_tol)?
+        knots
+            .iter()
+            .position(|&k| k >= lo - StepExportTol::KNOT_MATCH)?
     };
-    let end_knot = if hi >= t_max - knot_span_tol {
+    let end_knot = if hi >= t_max - StepExportTol::KNOT_SPAN {
         knots.len() - 1
     } else {
-        knots.iter().rposition(|&k| k <= hi + knot_match_tol)?
+        knots
+            .iter()
+            .rposition(|&k| k <= hi + StepExportTol::KNOT_MATCH)?
     };
     let sub_ctrl_start = start_knot;
     let sub_ctrl_end = end_knot.checked_sub(p + 1)?;
@@ -978,7 +1111,7 @@ fn trim_homogeneous_curve_1d(
     }
     let _ = n;
     let w0 = sub_ctrl.first()?[3];
-    let w_tol = 1.0e-12 * w0.abs().max(1.0); // H-3: dimensionless weight uniformity
+    let w_tol = StepExportTol::weight_uniform_tol(w0);
     let is_poly = w0 > 0.0 && sub_ctrl.iter().all(|h| (h[3] - w0).abs() <= w_tol);
     let kv = KnotVec::try_from(sub_knots).ok()?;
     if is_poly {
@@ -1004,7 +1137,7 @@ fn try_extract_net_iso_curve(
     ub: [f64; 2],
     p_a: [f64; 3],
     p_b: [f64; 3],
-    scale_ref: f64,
+    tol: &StepExportTol,
 ) -> Option<ExportCurve> {
     let (du, dv) = net.degrees();
     let ku = net.knots_u();
@@ -1017,9 +1150,9 @@ fn try_extract_net_iso_curve(
         return None;
     }
 
-    let uv_iso_tol = 1.0e-9; // H-3: normalized [0,1]^2 iso-curve constant coord tolerance
-    let uv_span_min = 1.0e-11; // H-3: normalized [0,1]^2 iso-curve minimum span
-    let curve = if (ua[0] - ub[0]).abs() <= uv_iso_tol && (ua[1] - ub[1]).abs() > uv_span_min {
+    let curve = if (ua[0] - ub[0]).abs() <= StepExportTol::UV_ISO
+        && (ua[1] - ub[1]).abs() > StepExportTol::UV_SPAN_MIN
+    {
         let u0 = 0.5 * (ua[0] + ub[0]);
         let nu = bspline_basis_1d(ku, du, cu, u0);
         let mut ctrl = Vec::with_capacity(cv);
@@ -1037,7 +1170,9 @@ fn try_extract_net_iso_curve(
             ctrl.push(acc);
         }
         trim_homogeneous_curve_1d(kv.to_vec(), ctrl, dv, ua[1], ub[1])?
-    } else if (ua[1] - ub[1]).abs() <= uv_iso_tol && (ua[0] - ub[0]).abs() > uv_span_min {
+    } else if (ua[1] - ub[1]).abs() <= StepExportTol::UV_ISO
+        && (ua[0] - ub[0]).abs() > StepExportTol::UV_SPAN_MIN
+    {
         let v0 = 0.5 * (ua[1] + ub[1]);
         let nv = bspline_basis_1d(kv, dv, cv, v0);
         let mut ctrl = Vec::with_capacity(cu);
@@ -1065,8 +1200,9 @@ fn try_extract_net_iso_curve(
         ExportCurve::Line(l) => (l.0, l.1),
         ExportCurve::Circle { .. } => return Some(curve),
     };
-    let tol = 1.0e-5 * scale_ref.max(1.0); // H-3: model-scaled carrier/endpoint parity tolerance
-    if (front - pt3(p_a)).magnitude() <= tol && (back - pt3(p_b)).magnitude() <= tol {
+    if (front - pt3(p_a)).magnitude() <= tol.carrier_parity
+        && (back - pt3(p_b)).magnitude() <= tol.carrier_parity
+    {
         Some(curve)
     } else {
         None
@@ -1125,18 +1261,17 @@ fn orient_circle_axis(
     p_mid_hint: Option<[f64; 3]>,
 ) -> Option<[f64; 3]> {
     let ax = normalize(axis)?;
-    let sin_eps = 1.0e-12; // H-3: dimensionless sine threshold
     let ra = sub(p_a, center);
     if let Some(pm) = p_mid_hint {
         let rm = sub(pm, center);
         let c = dot(cross(ra, rm), ax);
-        if c.abs() > sin_eps * norm(ra) * norm(rm) {
+        if c.abs() > StepExportTol::SIN_ORIENT_MIN * norm(ra) * norm(rm) {
             return Some(if c < 0.0 { neg(ax) } else { ax });
         }
     }
     let rb = sub(p_b, center);
     let c = dot(cross(ra, rb), ax);
-    if c.abs() > sin_eps * norm(ra) * norm(rb) {
+    if c.abs() > StepExportTol::SIN_ORIENT_MIN * norm(ra) * norm(rb) {
         return Some(if c < 0.0 { neg(ax) } else { ax });
     }
     Some(ax)
@@ -1171,8 +1306,7 @@ fn solve_linear_system(mut a: Vec<Vec<f64>>, mut b: Vec<[f64; 3]>) -> Option<Vec
                 piv = row;
             }
         }
-        let min_piv = 1.0e-14; // H-3: dimensionless basis matrix pivot guard
-        if !max_val.is_finite() || max_val <= min_piv {
+        if !max_val.is_finite() || max_val <= StepExportTol::MIN_PIVOT {
             return None;
         }
         if piv != col {
@@ -1209,14 +1343,13 @@ fn interpolate_bspline_curve(
     raw_pts: &[[f64; 3]],
     c_left: &FaceCarrier,
     c_right: &FaceCarrier,
-    scale_ref: f64,
+    tol: &StepExportTol,
 ) -> Result<ExportCurve, Cause> {
-    let dedup_tol = 1.0e-12 * scale_ref.max(1.0); // H-3: model-scaled dedup tolerance
     let mut pts: Vec<[f64; 3]> = Vec::with_capacity(raw_pts.len());
     for &p in raw_pts {
         if pts
             .last()
-            .is_none_or(|&prev| norm(sub(p, prev)) > dedup_tol)
+            .is_none_or(|&prev| norm(sub(p, prev)) > tol.dedup)
         {
             pts.push(p);
         }
@@ -1224,27 +1357,25 @@ fn interpolate_bspline_curve(
     if pts.len() < 2 {
         return Err(refusal_unsupported("degenerate edge curve with < 2 points"));
     }
-    if pts.len() == 2 {
-        return Ok(ExportCurve::Line(Line(pt3(pts[0]), pt3(pts[1]))));
-    }
-    let col_tol = 1.0e-8 * scale_ref.max(1.0); // H-3: model-scaled collinearity tolerance
-    if points_collinear(&pts, col_tol) {
-        return Ok(ExportCurve::Line(Line(
-            pt3(pts[0]),
-            pt3(pts[pts.len() - 1]),
-        )));
-    }
 
-    // Refine coarse trace chords onto analytic surface intersections when needed.
-    if pts.len() < 24 {
-        let mid_tol = 1.0e-9 * scale_ref.max(1.0); // H-3: model-scaled refinement threshold
+    // Refine coarse trace chords (including 2-point curved sub-chains) onto the
+    // exact surface intersection before testing linearity/collinearity.
+    for _ in 0..4 {
+        if pts.len() >= 24 {
+            break;
+        }
+        let mut added = false;
         let mut refined = Vec::with_capacity(pts.len() * 2);
         for w in pts.windows(2) {
             refined.push(w[0]);
             let mid = scale(add(w[0], w[1]), 0.5);
-            if let Some(proj) = project_onto_intersection(mid, c_left, c_right, scale_ref) {
-                if norm(sub(proj, mid)) > mid_tol {
+            if let Some(proj) = project_onto_intersection(mid, c_left, c_right, tol) {
+                if norm(sub(proj, mid)) > tol.refine_mid
+                    && norm(sub(proj, w[0])) > tol.dedup
+                    && norm(sub(proj, w[1])) > tol.dedup
+                {
                     refined.push(proj);
+                    added = true;
                 }
             }
         }
@@ -1252,6 +1383,19 @@ fn interpolate_bspline_curve(
             refined.push(last);
         }
         pts = refined;
+        if !added {
+            break;
+        }
+    }
+
+    if pts.len() == 2 {
+        return Ok(ExportCurve::Line(Line(pt3(pts[0]), pt3(pts[1]))));
+    }
+    if points_collinear(&pts, tol.collinear) {
+        return Ok(ExportCurve::Line(Line(
+            pt3(pts[0]),
+            pt3(pts[pts.len() - 1]),
+        )));
     }
 
     if pts.len() == 3 {
@@ -1317,7 +1461,7 @@ fn infer_seam_edge_curve(
     fi: &ResultFace,
     fj: &ResultFace,
     verts: &[[f64; 3]],
-    scale_ref: f64,
+    tol: &StepExportTol,
 ) -> Result<ExportCurve, Cause> {
     let p_a = *verts
         .get(u)
@@ -1325,7 +1469,6 @@ fn infer_seam_edge_curve(
     let p_b = *verts
         .get(v)
         .ok_or_else(|| refusal_unsupported("missing edge end vertex"))?;
-    let tol = 1.0e-5 * scale_ref.max(1.0); // H-3: model-scaled carrier/endpoint parity tolerance
 
     // 1. Sphere-sphere seam -> exact great-circle arc if vertices lie on same sphere.
     if let (
@@ -1341,7 +1484,7 @@ fn infer_seam_edge_curve(
         },
     ) = (&fi.carrier, &fj.carrier)
     {
-        if norm(sub(*c1, *c2)) <= tol && (r1 - r2).abs() <= tol {
+        if norm(sub(*c1, *c2)) <= tol.carrier_parity && (r1 - r2).abs() <= tol.carrier_parity {
             let ra = sub(p_a, *c1);
             let rb = sub(p_b, *c1);
             if let Some(gc_axis) = normalize(cross(ra, rb)) {
@@ -1354,7 +1497,7 @@ fn infer_seam_edge_curve(
                             let (ua, ub) = find_net_edge_uv(fi, net, u, v)?;
                             let mid =
                                 net.eval_uv([0.5 * (ua[0] + ub[0]), 0.5 * (ua[1] + ub[1])])?;
-                            Some(norm(sub(mid, gc_mid)) <= tol)
+                            Some(norm(sub(mid, gc_mid)) <= tol.carrier_parity)
                         })
                         .unwrap_or(true);
                     if net_matches {
@@ -1380,12 +1523,11 @@ fn infer_seam_edge_curve(
                 if let Some(mid) =
                     net.eval_uv([0.5 * (s_uv[0] + e_uv[0]), 0.5 * (s_uv[1] + e_uv[1])])
                 {
-                    let ruling_tol = 1.0e-8 * scale_ref.max(1.0); // H-3: model-scaled ruling check
-                    if points_collinear(&[p_a, mid, p_b], ruling_tol) {
+                    if points_collinear(&[p_a, mid, p_b], tol.ruling) {
                         return Ok(ExportCurve::Line(Line(pt3(p_a), pt3(p_b))));
                     }
                 }
-                if let Some(curve) = try_extract_net_iso_curve(net, s_uv, e_uv, pa, pb, scale_ref) {
+                if let Some(curve) = try_extract_net_iso_curve(net, s_uv, e_uv, pa, pb, tol) {
                     return Ok(if a_uv_dir {
                         curve
                     } else {
@@ -1403,47 +1545,80 @@ fn infer_seam_edge_curve(
         }
         (
             FaceCarrier::Cylinder {
-                origin,
-                axis,
-                radius,
+                origin: o1,
+                axis: a1,
+                radius: r1,
                 ..
             },
-            FaceCarrier::Cylinder { .. },
+            FaceCarrier::Cylinder {
+                origin: o2,
+                axis: a2,
+                radius: r2,
+                ..
+            },
         ) => {
-            let ax = normalize(*axis)
+            let ax = normalize(*a1)
                 .ok_or_else(|| refusal_unsupported("degenerate cylinder seam axis"))?;
-            let sin_col = 1.0e-6; // H-3: dimensionless unit-vector sine collinearity check
-            if let Some(d) = normalize(sub(p_b, p_a)) {
-                if norm(cross(d, ax)) <= sin_col {
-                    return Ok(ExportCurve::Line(Line(pt3(p_a), pt3(p_b))));
+            let ax2 = normalize(*a2)
+                .ok_or_else(|| refusal_unsupported("degenerate cylinder seam axis"))?;
+            let rel = sub(*o2, *o1);
+            let perp = sub(rel, scale(ax, dot(rel, ax)));
+            let same_cyl = dot(ax, ax2).abs() >= StepExportTol::COS_PARALLEL_MIN
+                && (r1 - r2).abs() <= tol.carrier_parity
+                && norm(perp) <= tol.carrier_parity;
+            if same_cyl {
+                if let Some(d) = normalize(sub(p_b, p_a)) {
+                    if norm(cross(d, ax)) <= StepExportTol::SIN_COLLINEAR {
+                        return Ok(ExportCurve::Line(Line(pt3(p_a), pt3(p_b))));
+                    }
                 }
-            }
-            if dot(sub(p_b, p_a), ax).abs() <= tol {
-                let c = add(*origin, scale(ax, dot(sub(p_a, *origin), ax)));
-                if let Some(oriented_ax) = orient_circle_axis(c, ax, p_a, p_b, None) {
-                    if let Some(circle) = circle_curve(c, oriented_ax, *radius, p_a) {
-                        return Ok(circle);
+                if dot(sub(p_b, p_a), ax).abs() <= tol.carrier_parity {
+                    let c = add(*o1, scale(ax, dot(sub(p_a, *o1), ax)));
+                    if let Some(oriented_ax) = orient_circle_axis(c, ax, p_a, p_b, None) {
+                        if let Some(circle) = circle_curve(c, oriented_ax, *r1, p_a) {
+                            return Ok(circle);
+                        }
                     }
                 }
             }
             Err(refusal_unsupported("unrecognized cylinder seam curve"))
         }
-        (FaceCarrier::Cone { apex, axis, .. }, FaceCarrier::Cone { .. }) => {
+        (
+            FaceCarrier::Cone {
+                apex: ap1,
+                axis: a1,
+                half_angle: h1,
+                ..
+            },
+            FaceCarrier::Cone {
+                apex: ap2,
+                axis: a2,
+                half_angle: h2,
+                ..
+            },
+        ) => {
             let ax =
-                normalize(*axis).ok_or_else(|| refusal_unsupported("degenerate cone seam axis"))?;
-            let sin_col = 1.0e-6; // H-3: dimensionless unit-vector sine collinearity check
-            if let (Some(da), Some(db)) = (normalize(sub(p_a, *apex)), normalize(sub(p_b, *apex))) {
-                if norm(cross(da, db)) <= sin_col {
-                    return Ok(ExportCurve::Line(Line(pt3(p_a), pt3(p_b))));
+                normalize(*a1).ok_or_else(|| refusal_unsupported("degenerate cone seam axis"))?;
+            let ax2 =
+                normalize(*a2).ok_or_else(|| refusal_unsupported("degenerate cone seam axis"))?;
+            let same_cone = (h1 - h2).abs() <= StepExportTol::HALF_ANGLE_TOL
+                && dot(ax, ax2).abs() >= StepExportTol::COS_PARALLEL_MIN
+                && norm(sub(*ap2, *ap1)) <= tol.carrier_parity;
+            if same_cone {
+                if let (Some(da), Some(db)) = (normalize(sub(p_a, *ap1)), normalize(sub(p_b, *ap1)))
+                {
+                    if norm(cross(da, db)) <= StepExportTol::SIN_COLLINEAR {
+                        return Ok(ExportCurve::Line(Line(pt3(p_a), pt3(p_b))));
+                    }
                 }
-            }
-            if dot(sub(p_b, p_a), ax).abs() <= tol {
-                let h = dot(sub(p_a, *apex), ax);
-                let c = add(*apex, scale(ax, h));
-                let r = norm(sub(p_a, c));
-                if let Some(oriented_ax) = orient_circle_axis(c, ax, p_a, p_b, None) {
-                    if let Some(circle) = circle_curve(c, oriented_ax, r, p_a) {
-                        return Ok(circle);
+                if dot(sub(p_b, p_a), ax).abs() <= tol.carrier_parity {
+                    let h = dot(sub(p_a, *ap1), ax);
+                    let c = add(*ap1, scale(ax, h));
+                    let r = norm(sub(p_a, c));
+                    if let Some(oriented_ax) = orient_circle_axis(c, ax, p_a, p_b, None) {
+                        if let Some(circle) = circle_curve(c, oriented_ax, r, p_a) {
+                            return Ok(circle);
+                        }
                     }
                 }
             }
@@ -1451,39 +1626,53 @@ fn infer_seam_edge_curve(
         }
         (
             FaceCarrier::Torus {
-                center,
-                axis,
-                major_radius,
-                minor_radius,
+                center: c1,
+                axis: a1,
+                major_radius: maj1,
+                minor_radius: min1,
                 ..
             },
-            FaceCarrier::Torus { .. },
+            FaceCarrier::Torus {
+                center: c2,
+                axis: a2,
+                major_radius: maj2,
+                minor_radius: min2,
+                ..
+            },
         ) => {
-            let ax = normalize(*axis)
-                .ok_or_else(|| refusal_unsupported("degenerate torus seam axis"))?;
-            let da = sub(p_a, *center);
-            let db = sub(p_b, *center);
-            // Constant-latitude parallel circle.
-            if (dot(da, ax) - dot(db, ax)).abs() <= tol {
-                let c = add(*center, scale(ax, dot(da, ax)));
-                let r = norm(sub(p_a, c));
-                if let Some(oriented_ax) = orient_circle_axis(c, ax, p_a, p_b, None) {
-                    if let Some(circle) = circle_curve(c, oriented_ax, r, p_a) {
-                        return Ok(circle);
+            let ax =
+                normalize(*a1).ok_or_else(|| refusal_unsupported("degenerate torus seam axis"))?;
+            let ax2 =
+                normalize(*a2).ok_or_else(|| refusal_unsupported("degenerate torus seam axis"))?;
+            let same_torus = (maj1 - maj2).abs() <= tol.carrier_parity
+                && (min1 - min2).abs() <= tol.carrier_parity
+                && dot(ax, ax2).abs() >= StepExportTol::COS_PARALLEL_MIN
+                && norm(sub(*c2, *c1)) <= tol.carrier_parity;
+            if same_torus {
+                let da = sub(p_a, *c1);
+                let db = sub(p_b, *c1);
+                // Constant-latitude parallel circle.
+                if (dot(da, ax) - dot(db, ax)).abs() <= tol.carrier_parity {
+                    let c = add(*c1, scale(ax, dot(da, ax)));
+                    let r = norm(sub(p_a, c));
+                    if let Some(oriented_ax) = orient_circle_axis(c, ax, p_a, p_b, None) {
+                        if let Some(circle) = circle_curve(c, oriented_ax, r, p_a) {
+                            return Ok(circle);
+                        }
                     }
                 }
-            }
-            // Constant-longitude meridian circle.
-            let rad_a = sub(da, scale(ax, dot(da, ax)));
-            let rad_b = sub(db, scale(ax, dot(db, ax)));
-            if let Some(ra_dir) = normalize(rad_a) {
-                let is_coplanar = norm(cross(ra_dir, rad_b)) <= tol;
-                if is_coplanar {
-                    let c = add(*center, scale(ra_dir, *major_radius));
-                    let mer_ax = cross(ax, ra_dir);
-                    if let Some(oriented_ax) = orient_circle_axis(c, mer_ax, p_a, p_b, None) {
-                        if let Some(circle) = circle_curve(c, oriented_ax, *minor_radius, p_a) {
-                            return Ok(circle);
+                // Constant-longitude meridian circle.
+                let rad_a = sub(da, scale(ax, dot(da, ax)));
+                let rad_b = sub(db, scale(ax, dot(db, ax)));
+                if let Some(ra_dir) = normalize(rad_a) {
+                    let is_coplanar = norm(cross(ra_dir, rad_b)) <= tol.carrier_parity;
+                    if is_coplanar {
+                        let c = add(*c1, scale(ra_dir, *maj1));
+                        let mer_ax = cross(ax, ra_dir);
+                        if let Some(oriented_ax) = orient_circle_axis(c, mer_ax, p_a, p_b, None) {
+                            if let Some(circle) = circle_curve(c, oriented_ax, *min1, p_a) {
+                                return Ok(circle);
+                            }
                         }
                     }
                 }
@@ -1494,11 +1683,10 @@ fn infer_seam_edge_curve(
             // Check if chord midpoint lies on both carriers (straight ruling).
             let mid = scale(add(p_a, p_b), 0.5);
             if let (Some((g1, _)), Some((g2, _))) = (
-                analytic_implicit(&fi.carrier, mid),
-                analytic_implicit(&fj.carrier, mid),
+                surface_implicit(&fi.carrier, mid, tol),
+                surface_implicit(&fj.carrier, mid, tol),
             ) {
-                let ruling_tol = 1.0e-8 * scale_ref.max(1.0); // H-3: model-scaled ruling check
-                if g1.abs() <= ruling_tol && g2.abs() <= ruling_tol {
+                if g1.abs() <= tol.ruling && g2.abs() <= tol.ruling {
                     return Ok(ExportCurve::Line(Line(pt3(p_a), pt3(p_b))));
                 }
             }
@@ -1567,6 +1755,865 @@ fn collapse_chain_in_loop(lp: &mut Vec<usize>, sub_chain: &[usize]) {
     }
 }
 
+struct PlaneTrim {
+    origin: [f64; 3],
+    normal: [f64; 3],
+    u_axis: [f64; 3],
+    v_axis: [f64; 3],
+    outer: Vec<[f64; 2]>,
+    holes: Vec<Vec<[f64; 2]>>,
+}
+
+struct NetChart {
+    samples: Vec<([f64; 2], [f64; 3])>,
+    sag: f64,
+    outer_uv: Vec<[f64; 2]>,
+    hole_uvs: Vec<Vec<[f64; 2]>>,
+}
+
+struct ShellFaceData {
+    face_idx: usize,
+    bbox: Option<([f64; 3], [f64; 3])>,
+    plane: Option<PlaneTrim>,
+    chart: Option<NetChart>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShellPointClass {
+    Inside,
+    Outside,
+    OnBoundary,
+    Indeterminate,
+}
+
+const CONTAINMENT_RAYS: [[f64; 3]; 5] = [
+    [0.9213, 0.3374, 0.1931],
+    [0.2517, 0.8869, 0.3874],
+    [0.3592, 0.1491, 0.9213],
+    [0.618_033_988_7, 0.5312, 0.5794],
+    [0.414_213_562_4, 0.732_050_807_6, 0.5409],
+];
+
+fn ray_box_hits(
+    origin: [f64; 3],
+    d: [f64; 3],
+    lo: [f64; 3],
+    hi: [f64; 3],
+    pad: f64,
+) -> Option<f64> {
+    let mut t0 = 0.0_f64;
+    let mut t1 = f64::INFINITY;
+    for k in 0..3 {
+        let a = lo[k] - pad;
+        let b = hi[k] + pad;
+        if d[k].abs() < f64::MIN_POSITIVE {
+            if origin[k] < a || origin[k] > b {
+                return None;
+            }
+            continue;
+        }
+        let mut ta = (a - origin[k]) / d[k];
+        let mut tb = (b - origin[k]) / d[k];
+        if ta > tb {
+            std::mem::swap(&mut ta, &mut tb);
+        }
+        t0 = t0.max(ta);
+        t1 = t1.min(tb);
+    }
+    (t0 <= t1).then_some(t1)
+}
+
+fn point_segment_dist_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let ap = [p[0] - a[0], p[1] - a[1]];
+    let denom = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if denom > 0.0 {
+        ((ap[0] * ab[0] + ap[1] * ab[1]) / denom).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dx = ap[0] - t * ab[0];
+    let dy = ap[1] - t * ab[1];
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn min_edge_dist_2d_rings(p: [f64; 2], outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) -> f64 {
+    let mut best = f64::INFINITY;
+    for ring in std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)) {
+        let n = ring.len();
+        for k in 0..n {
+            best = best.min(point_segment_dist_2d(p, ring[k], ring[(k + 1) % n]));
+        }
+    }
+    best
+}
+
+fn point_in_2d_rings(p: [f64; 2], outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) -> bool {
+    let mut inside = false;
+    for ring in std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)) {
+        let n = ring.len();
+        for k in 0..n {
+            let a = ring[k];
+            let b = ring[(k + 1) % n];
+            if (a[1] > p[1]) != (b[1] > p[1]) {
+                let x_int = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+                if p[0] < x_int {
+                    inside = !inside;
+                }
+            }
+        }
+    }
+    inside
+}
+
+fn interior_point_in_2d_rings(outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) -> Option<[f64; 2]> {
+    let mut vs: Vec<f64> = Vec::new();
+    for ring in std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)) {
+        for p in ring {
+            if p[1].is_finite() {
+                vs.push(p[1]);
+            }
+        }
+    }
+    if vs.len() < 3 {
+        return None;
+    }
+    vs.sort_by(f64::total_cmp);
+    let v_span = vs.last().copied()? - vs.first().copied()?;
+    if !(v_span > 0.0 && v_span.is_finite()) {
+        return None;
+    }
+    let mut best_score = 0.0_f64;
+    let mut best_pt: Option<[f64; 2]> = None;
+    for w in vs.windows(2) {
+        let dv = w[1] - w[0];
+        if dv <= StepExportTol::SCANLINE_MIN_FRAC * v_span {
+            continue;
+        }
+        let v_mid = 0.5 * (w[0] + w[1]);
+        let mut xs: Vec<f64> = Vec::new();
+        for ring in std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)) {
+            let n = ring.len();
+            for k in 0..n {
+                let a = ring[k];
+                let b = ring[(k + 1) % n];
+                if (a[1] > v_mid) != (b[1] > v_mid) {
+                    xs.push(a[0] + (v_mid - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+                }
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        for pair in xs.chunks_exact(2) {
+            let du = pair[1] - pair[0];
+            let score = du.min(dv);
+            if score > best_score {
+                best_score = score;
+                best_pt = Some([0.5 * (pair[0] + pair[1]), v_mid]);
+            }
+        }
+    }
+    best_pt
+}
+
+fn resolve_hole_uvs(
+    net: &RationalNet,
+    holes_3d: &[Vec<usize>],
+    hole_uvs_hint: &[Vec<[f64; 2]>],
+    raw_verts: &[[f64; 3]],
+    tol: &StepExportTol,
+) -> Vec<Vec<[f64; 2]>> {
+    if hole_uvs_hint.len() == holes_3d.len() {
+        return hole_uvs_hint.to_vec();
+    }
+    holes_3d
+        .iter()
+        .filter_map(|ring| {
+            let mut uv_ring = Vec::with_capacity(ring.len());
+            for &vi in ring {
+                let p = *raw_verts.get(vi)?;
+                let uv = closest_uv_on_net(net, p, tol)?;
+                let q = net.eval_uv(uv)?;
+                if norm(sub(q, p)) > tol.net_invert {
+                    return None;
+                }
+                uv_ring.push(uv);
+            }
+            Some(uv_ring)
+        })
+        .collect()
+}
+
+fn build_net_chart(
+    net: &RationalNet,
+    holes_3d: &[Vec<usize>],
+    hole_uvs_hint: &[Vec<[f64; 2]>],
+    raw_verts: &[[f64; 3]],
+    tol: &StepExportTol,
+) -> NetChart {
+    const N: usize = 16;
+    let mut samples = Vec::with_capacity((N + 1) * (N + 1));
+    for i in 0..=N {
+        let u = i as f64 / N as f64;
+        for j in 0..=N {
+            let v = j as f64 / N as f64;
+            let p = net.eval_uv([u, v]).unwrap_or([0.0; 3]);
+            samples.push(([u, v], p));
+        }
+    }
+    let mut sag = 0.0_f64;
+    for i in 0..N {
+        for j in 0..N {
+            let corner = |a: usize, b: usize| samples[a * (N + 1) + b].1;
+            let (p00, p01, p10, p11) = (
+                corner(i, j),
+                corner(i, j + 1),
+                corner(i + 1, j),
+                corner(i + 1, j + 1),
+            );
+            let mean = [
+                0.25 * (p00[0] + p01[0] + p10[0] + p11[0]),
+                0.25 * (p00[1] + p01[1] + p10[1] + p11[1]),
+                0.25 * (p00[2] + p01[2] + p10[2] + p11[2]),
+            ];
+            if let Some(c) = net.eval_uv([(i as f64 + 0.5) / N as f64, (j as f64 + 0.5) / N as f64])
+            {
+                sag = sag.max(norm(sub(c, mean)));
+            }
+        }
+    }
+    let hole_uvs = resolve_hole_uvs(net, holes_3d, hole_uvs_hint, raw_verts, tol);
+    NetChart {
+        samples,
+        sag: 2.0 * sag + tol.proj_residual,
+        outer_uv: net.trim_uv(),
+        hole_uvs,
+    }
+}
+
+fn build_shell_face_data(
+    f_list: &[usize],
+    faces: &[ResultFace],
+    boundary_faces: &[truck_shapeops::boolean::nary::LeafFace],
+    raw_verts: &[[f64; 3]],
+    tol: &StepExportTol,
+) -> Vec<ShellFaceData> {
+    f_list
+        .iter()
+        .map(|&fi| {
+            let face = &faces[fi];
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            let mut grow = |p: [f64; 3]| {
+                for c in 0..3 {
+                    lo[c] = lo[c].min(p[c]);
+                    hi[c] = hi[c].max(p[c]);
+                }
+            };
+            for &vi in face.outer.iter().chain(face.holes.iter().flatten()) {
+                if let Some(&p) = raw_verts.get(vi) {
+                    grow(p);
+                }
+            }
+            let net_opt = face.carrier.rational_net();
+            if let Some(net) = net_opt {
+                for &cp in net.points() {
+                    grow(cp);
+                }
+            } else if let FaceCarrier::Sphere { center, radius, .. } = &face.carrier {
+                grow([center[0] - radius, center[1] - radius, center[2] - radius]);
+                grow([center[0] + radius, center[1] + radius, center[2] + radius]);
+            }
+            let has_finite_bbox = matches!(
+                face.carrier,
+                FaceCarrier::Plane { .. } | FaceCarrier::Sphere { .. }
+            ) || net_opt.is_some();
+            let bbox = (has_finite_bbox && lo[0].is_finite()).then_some((lo, hi));
+
+            let plane = if let FaceCarrier::Plane {
+                origin,
+                normal,
+                u_axis,
+                ..
+            } = &face.carrier
+            {
+                normalize(*normal).and_then(|n| {
+                    let u_ax = orthogonal_x_dir(n, Some(*u_axis))?;
+                    let v_ax = cross(n, u_ax);
+                    let proj = |ring: &[usize]| -> Vec<[f64; 2]> {
+                        ring.iter()
+                            .filter_map(|&vi| raw_verts.get(vi))
+                            .map(|&p| {
+                                let d = sub(p, *origin);
+                                [dot(d, u_ax), dot(d, v_ax)]
+                            })
+                            .collect()
+                    };
+                    Some(PlaneTrim {
+                        origin: *origin,
+                        normal: n,
+                        u_axis: u_ax,
+                        v_axis: v_ax,
+                        outer: proj(&face.outer),
+                        holes: face.holes.iter().map(|h| proj(h)).collect(),
+                    })
+                })
+            } else {
+                None
+            };
+
+            let hole_uvs_hint = boundary_faces
+                .get(fi)
+                .map(|lf| lf.hole_uvs())
+                .unwrap_or(&[]);
+            let chart =
+                net_opt.map(|net| build_net_chart(net, &face.holes, hole_uvs_hint, raw_verts, tol));
+
+            ShellFaceData {
+                face_idx: fi,
+                bbox,
+                plane,
+                chart,
+            }
+        })
+        .collect()
+}
+
+fn void_sample_points(
+    f_list: &[usize],
+    faces: &[ResultFace],
+    boundary_faces: &[truck_shapeops::boolean::nary::LeafFace],
+    raw_verts: &[[f64; 3]],
+    tol: &StepExportTol,
+) -> Vec<[f64; 3]> {
+    let mut ranked: Vec<(f64, usize)> = f_list
+        .iter()
+        .map(|&fi| (faces[fi].area.abs(), fi))
+        .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut samples = Vec::new();
+    for (_, fi) in ranked {
+        if samples.len() >= 6 {
+            break;
+        }
+        let face = &faces[fi];
+        let pt_opt = match &face.carrier {
+            FaceCarrier::Plane {
+                origin,
+                normal,
+                u_axis,
+                ..
+            } => normalize(*normal).and_then(|n| {
+                let u_ax = orthogonal_x_dir(n, Some(*u_axis))?;
+                let v_ax = cross(n, u_ax);
+                let proj = |ring: &[usize]| -> Vec<[f64; 2]> {
+                    ring.iter()
+                        .filter_map(|&vi| raw_verts.get(vi))
+                        .map(|&p| {
+                            let d = sub(p, *origin);
+                            [dot(d, u_ax), dot(d, v_ax)]
+                        })
+                        .collect()
+                };
+                let outer_2d = proj(&face.outer);
+                let holes_2d: Vec<Vec<[f64; 2]>> = face.holes.iter().map(|h| proj(h)).collect();
+                let uv = interior_point_in_2d_rings(&outer_2d, &holes_2d)?;
+                Some(add(*origin, add(scale(u_ax, uv[0]), scale(v_ax, uv[1]))))
+            }),
+            FaceCarrier::Cylinder { .. }
+            | FaceCarrier::Cone { .. }
+            | FaceCarrier::Sphere { .. }
+            | FaceCarrier::Torus { .. }
+            | FaceCarrier::Rational { .. }
+            | FaceCarrier::Faceted => {
+                if let Some(net) = face.carrier.rational_net() {
+                    let hole_uvs_hint = boundary_faces
+                        .get(fi)
+                        .map(|lf| lf.hole_uvs())
+                        .unwrap_or(&[]);
+                    let hole_uvs =
+                        resolve_hole_uvs(net, &face.holes, hole_uvs_hint, raw_verts, tol);
+                    interior_point_in_2d_rings(&net.trim_uv(), &hole_uvs)
+                        .and_then(|uv| net.eval_uv(uv))
+                } else {
+                    let mut p = face.centroid;
+                    for _ in 0..4 {
+                        if let Some((g, n)) = analytic_implicit(&face.carrier, p) {
+                            p = sub(p, scale(n, g));
+                        }
+                    }
+                    all_finite3(p).then_some(p)
+                }
+            }
+        };
+        if let Some(p) = pt_opt {
+            if all_finite3(p)
+                && !samples
+                    .iter()
+                    .any(|&prev| norm(sub(prev, p)) <= tol.boundary_band)
+            {
+                samples.push(p);
+            }
+        }
+    }
+    samples
+}
+
+fn point_on_shell_boundary(
+    p: [f64; 3],
+    shell_faces: &[ShellFaceData],
+    faces: &[ResultFace],
+    tol: &StepExportTol,
+) -> bool {
+    let band = tol.boundary_band;
+    for sfd in shell_faces {
+        if let Some((lo, hi)) = sfd.bbox {
+            if (0..3).any(|c| p[c] < lo[c] - band || p[c] > hi[c] + band) {
+                continue;
+            }
+        }
+        let face = &faces[sfd.face_idx];
+        if let Some(pt) = &sfd.plane {
+            let d = (dot(sub(p, pt.origin), pt.normal)).abs();
+            if d <= band {
+                let rel = sub(p, pt.origin);
+                let uv = [dot(rel, pt.u_axis), dot(rel, pt.v_axis)];
+                if point_in_2d_rings(uv, &pt.outer, &pt.holes)
+                    || min_edge_dist_2d_rings(uv, &pt.outer, &pt.holes) <= band
+                {
+                    return true;
+                }
+            }
+        } else if let (Some(nc), Some(net)) = (&sfd.chart, face.carrier.rational_net()) {
+            if let Some(uv) = closest_uv_on_net(net, p, tol) {
+                if let Some(q) = net.eval_uv(uv) {
+                    if norm(sub(q, p)) <= band
+                        && (point_in_2d_rings(uv, &nc.outer_uv, &nc.hole_uvs)
+                            || min_edge_dist_2d_rings(uv, &nc.outer_uv, &nc.hole_uvs)
+                                <= StepExportTol::UV_TRIM_SLACK)
+                    {
+                        return true;
+                    }
+                }
+            }
+        } else if let Some((g, _)) = analytic_implicit(&face.carrier, p) {
+            if g.abs() <= band {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn det3(m: [[f64; 3]; 3]) -> f64 {
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
+fn ray_net_hits(
+    net: &RationalNet,
+    nc: &NetChart,
+    carrier: &FaceCarrier,
+    origin: [f64; 3],
+    d: [f64; 3],
+    tol: &StepExportTol,
+) -> Option<usize> {
+    const N: usize = 16;
+    if nc.samples.len() != (N + 1) * (N + 1) {
+        return None;
+    }
+    let dd = dot(d, d);
+    let mut starts: Vec<([f64; 2], f64)> = Vec::new();
+    for i in 0..N {
+        for j in 0..N {
+            let mut clo = [f64::INFINITY; 3];
+            let mut chi = [f64::NEG_INFINITY; 3];
+            for (a, b) in [(i, j), (i, j + 1), (i + 1, j), (i + 1, j + 1)] {
+                let p = nc.samples[a * (N + 1) + b].1;
+                for k in 0..3 {
+                    clo[k] = clo[k].min(p[k]);
+                    chi[k] = chi[k].max(p[k]);
+                }
+            }
+            let Some(exit) = ray_box_hits(origin, d, clo, chi, nc.sag) else {
+                continue;
+            };
+            if exit < 0.0 {
+                continue;
+            }
+            let uv = [(i as f64 + 0.5) / N as f64, (j as f64 + 0.5) / N as f64];
+            if let Some(c) = net.eval_uv(uv) {
+                let t = (dot(sub(c, origin), d) / dd).max(0.0);
+                starts.push((uv, t));
+            }
+        }
+    }
+
+    let conv_tol = tol.ray_converge;
+    let mut hits: Vec<[f64; 3]> = Vec::new();
+    for ([u0, v0], t_start) in starts {
+        let (mut u, mut v, mut t) = (u0, v0, t_start);
+        let mut converged = false;
+        let mut singular_near = false;
+        let mut best_res = f64::INFINITY;
+        let mut best_in_trim = false;
+        for _ in 0..40 {
+            let (s, su, sv) = net.eval_jet_uv([u, v])?;
+            let r = add(origin, scale(d, t));
+            let res = sub(s, r);
+            let res_norm = norm(res);
+            if res_norm < best_res {
+                best_res = res_norm;
+                best_in_trim = t > 0.0
+                    && (point_in_2d_rings([u, v], &nc.outer_uv, &nc.hole_uvs)
+                        || min_edge_dist_2d_rings([u, v], &nc.outer_uv, &nc.hole_uvs)
+                            <= StepExportTol::UV_TRIM_SLACK);
+            }
+            if res_norm <= conv_tol {
+                converged = true;
+                break;
+            }
+            let m = [
+                [su[0], sv[0], -d[0]],
+                [su[1], sv[1], -d[1]],
+                [su[2], sv[2], -d[2]],
+            ];
+            let dm = det3(m);
+            let deriv_scale = norm(su) * norm(sv);
+            if !(deriv_scale > 0.0 && dm.abs() > StepExportTol::MIN_PIVOT * deriv_scale) {
+                if t > 0.0
+                    && res_norm <= nc.sag.max(tol.box_slack)
+                    && (point_in_2d_rings([u, v], &nc.outer_uv, &nc.hole_uvs)
+                        || min_edge_dist_2d_rings([u, v], &nc.outer_uv, &nc.hole_uvs)
+                            <= StepExportTol::UV_TRIM_SLACK)
+                {
+                    singular_near = true;
+                }
+                break;
+            }
+            let rhs = neg(res);
+            let col = |c: usize| {
+                let mut copy = m;
+                for row in 0..3 {
+                    copy[row][c] = rhs[row];
+                }
+                det3(copy) / dm
+            };
+            u += col(0);
+            v += col(1);
+            t += col(2);
+            if !(u.is_finite() && v.is_finite() && t.is_finite()) {
+                break;
+            }
+            if !(-0.05..=1.05).contains(&u) || !(-0.05..=1.05).contains(&v) {
+                break;
+            }
+        }
+        if singular_near {
+            return None;
+        }
+        if !converged {
+            if best_in_trim && best_res <= tol.box_slack {
+                return None;
+            }
+            continue;
+        }
+        if t <= 0.0 {
+            continue;
+        }
+        let uv = [u, v];
+        if !(0.0 - StepExportTol::UV_CONTAIN_MARGIN..=1.0 + StepExportTol::UV_CONTAIN_MARGIN)
+            .contains(&u)
+            || !(0.0 - StepExportTol::UV_CONTAIN_MARGIN..=1.0 + StepExportTol::UV_CONTAIN_MARGIN)
+                .contains(&v)
+        {
+            continue;
+        }
+        if min_edge_dist_2d_rings(uv, &nc.outer_uv, &nc.hole_uvs) <= StepExportTol::UV_TRIM_SLACK {
+            return None;
+        }
+        if !point_in_2d_rings(uv, &nc.outer_uv, &nc.hole_uvs) {
+            continue;
+        }
+        let q = add(origin, scale(d, t));
+        if let Some((_, su, sv)) = net.eval_jet_uv(uv) {
+            let Some(n_surf) = normalize(cross(su, sv)) else {
+                return None;
+            };
+            if dot(n_surf, d).abs() <= StepExportTol::GRAZING_SIN {
+                return None;
+            }
+        }
+        if let Some((g, n_ana)) = analytic_implicit(carrier, q) {
+            if dot(n_ana, d).abs() <= StepExportTol::GRAZING_SIN || g.abs() > tol.carrier_parity {
+                return None;
+            }
+        }
+        if !hits.iter().any(|&h| norm(sub(h, q)) <= tol.ray_hit_dedup) {
+            hits.push(q);
+        }
+    }
+    Some(hits.len())
+}
+
+fn ray_netless_analytic_hits(
+    face: &ResultFace,
+    raw_verts: &[[f64; 3]],
+    origin: [f64; 3],
+    d: [f64; 3],
+    tol: &StepExportTol,
+) -> Option<usize> {
+    match &face.carrier {
+        FaceCarrier::Sphere { center, radius, .. } => {
+            let oc = sub(origin, *center);
+            let b = dot(oc, d);
+            let c = dot(oc, oc) - radius * radius;
+            let disc = b * b - c;
+            let grazing_disc = (StepExportTol::GRAZING_SIN * radius).powi(2);
+            if disc.abs() <= grazing_disc {
+                return None;
+            }
+            if disc < 0.0 {
+                return Some(0);
+            }
+            let s = disc.sqrt();
+            let rad_cen = normalize(sub(face.centroid, *center))?;
+            let x_ax = orthogonal_x_dir(rad_cen, None)?;
+            let y_ax = cross(rad_cen, x_ax);
+            let proj_sphere = |p: [f64; 3]| -> Option<[f64; 2]> {
+                let u = normalize(sub(p, *center))?;
+                let denom = 1.0 + dot(u, rad_cen);
+                if denom <= StepExportTol::STEREO_POLE_MIN {
+                    return None;
+                }
+                Some([dot(u, x_ax) / denom, dot(u, y_ax) / denom])
+            };
+            let outer_2d: Vec<[f64; 2]> = face
+                .outer
+                .iter()
+                .filter_map(|&vi| raw_verts.get(vi).and_then(|&p| proj_sphere(p)))
+                .collect();
+            if outer_2d.len() != face.outer.len() {
+                return None;
+            }
+            let holes_2d: Vec<Vec<[f64; 2]>> = face
+                .holes
+                .iter()
+                .map(|ring| {
+                    ring.iter()
+                        .filter_map(|&vi| raw_verts.get(vi).and_then(|&p| proj_sphere(p)))
+                        .collect()
+                })
+                .collect();
+            let mut count = 0usize;
+            for t in [-b - s, -b + s] {
+                if t <= 0.0 {
+                    continue;
+                }
+                let q = add(origin, scale(d, t));
+                if let Some(n) = normalize(sub(q, *center)) {
+                    if dot(n, d).abs() <= StepExportTol::GRAZING_SIN {
+                        return None;
+                    }
+                }
+                let Some(uv) = proj_sphere(q) else {
+                    continue;
+                };
+                if min_edge_dist_2d_rings(uv, &outer_2d, &holes_2d) <= StepExportTol::UV_TRIM_SLACK
+                {
+                    return None;
+                }
+                if point_in_2d_rings(uv, &outer_2d, &holes_2d) {
+                    count += 1;
+                }
+            }
+            Some(count)
+        }
+        FaceCarrier::Cylinder {
+            origin: co,
+            axis,
+            radius,
+            ..
+        } => {
+            let ax = normalize(*axis)?;
+            let d_perp = sub(d, scale(ax, dot(d, ax)));
+            let a = dot(d_perp, d_perp);
+            let oc = sub(origin, *co);
+            let oc_perp = sub(oc, scale(ax, dot(oc, ax)));
+            if a <= StepExportTol::GRAZING_SIN * StepExportTol::GRAZING_SIN {
+                if (norm(oc_perp) - radius).abs() <= tol.boundary_band {
+                    return None;
+                }
+                return Some(0);
+            }
+            let b = dot(oc_perp, d_perp);
+            let c = dot(oc_perp, oc_perp) - radius * radius;
+            let disc = b * b - a * c;
+            let grazing_disc = (StepExportTol::GRAZING_SIN * radius).powi(2) * a;
+            if disc.abs() <= grazing_disc {
+                return None;
+            }
+            if disc < 0.0 {
+                return Some(0);
+            }
+            let s = disc.sqrt();
+            let x_ax = orthogonal_x_dir(ax, Some(sub(face.centroid, *co)))?;
+            let y_ax = cross(ax, x_ax);
+            let theta_ref = {
+                let rel = sub(face.centroid, *co);
+                dot(rel, y_ax).atan2(dot(rel, x_ax))
+            };
+            let unwrap_pt = |p: [f64; 3]| -> [f64; 2] {
+                let rel = sub(p, *co);
+                let z = dot(rel, ax);
+                let th = dot(rel, y_ax).atan2(dot(rel, x_ax));
+                let mut dth = th - theta_ref;
+                while dth > std::f64::consts::PI {
+                    dth -= std::f64::consts::TAU;
+                }
+                while dth < -std::f64::consts::PI {
+                    dth += std::f64::consts::TAU;
+                }
+                [dth, z]
+            };
+            let outer_2d: Vec<[f64; 2]> = face
+                .outer
+                .iter()
+                .filter_map(|&vi| raw_verts.get(vi).map(|&p| unwrap_pt(p)))
+                .collect();
+            let holes_2d: Vec<Vec<[f64; 2]>> = face
+                .holes
+                .iter()
+                .map(|ring| {
+                    ring.iter()
+                        .filter_map(|&vi| raw_verts.get(vi).map(|&p| unwrap_pt(p)))
+                        .collect()
+                })
+                .collect();
+            let mut count = 0usize;
+            for t in [(-b - s) / a, (-b + s) / a] {
+                if t <= 0.0 {
+                    continue;
+                }
+                let q = add(origin, scale(d, t));
+                if let Some((_, n)) = analytic_implicit(&face.carrier, q) {
+                    if dot(n, d).abs() <= StepExportTol::GRAZING_SIN {
+                        return None;
+                    }
+                }
+                let uv = unwrap_pt(q);
+                if min_edge_dist_2d_rings(uv, &outer_2d, &holes_2d) <= tol.boundary_band {
+                    return None;
+                }
+                if point_in_2d_rings(uv, &outer_2d, &holes_2d) {
+                    count += 1;
+                }
+            }
+            Some(count)
+        }
+        FaceCarrier::Plane { .. }
+        | FaceCarrier::Cone { .. }
+        | FaceCarrier::Torus { .. }
+        | FaceCarrier::Rational { .. }
+        | FaceCarrier::Faceted => None,
+    }
+}
+
+fn ray_face_hits(
+    sfd: &ShellFaceData,
+    face: &ResultFace,
+    raw_verts: &[[f64; 3]],
+    origin: [f64; 3],
+    d: [f64; 3],
+    tol: &StepExportTol,
+) -> Option<usize> {
+    if let Some((lo, hi)) = sfd.bbox {
+        let Some(exit) = ray_box_hits(origin, d, lo, hi, tol.box_slack) else {
+            return Some(0);
+        };
+        if exit < 0.0 {
+            return Some(0);
+        }
+    }
+    if let Some(pt) = &sfd.plane {
+        let along = dot(pt.normal, d);
+        let off = dot(pt.normal, origin) - dot(pt.normal, pt.origin);
+        if along.abs() <= StepExportTol::GRAZING_SIN {
+            return if off.abs() <= tol.boundary_band {
+                None
+            } else {
+                Some(0)
+            };
+        }
+        let t = -off / along;
+        if t <= 0.0 {
+            return Some(0);
+        }
+        let q = add(origin, scale(d, t));
+        let rel = sub(q, pt.origin);
+        let uv = [dot(rel, pt.u_axis), dot(rel, pt.v_axis)];
+        if min_edge_dist_2d_rings(uv, &pt.outer, &pt.holes) <= tol.boundary_band {
+            return None;
+        }
+        return Some(usize::from(point_in_2d_rings(uv, &pt.outer, &pt.holes)));
+    }
+    if let (Some(nc), Some(net)) = (&sfd.chart, face.carrier.rational_net()) {
+        return ray_net_hits(net, nc, &face.carrier, origin, d, tol);
+    }
+    ray_netless_analytic_hits(face, raw_verts, origin, d, tol)
+}
+
+fn classify_point_in_shell(
+    p: [f64; 3],
+    shell_faces: &[ShellFaceData],
+    faces: &[ResultFace],
+    raw_verts: &[[f64; 3]],
+    tol: &StepExportTol,
+) -> ShellPointClass {
+    if point_on_shell_boundary(p, shell_faces, faces, tol) {
+        return ShellPointClass::OnBoundary;
+    }
+    let mut in_votes = 0usize;
+    let mut out_votes = 0usize;
+    for raw_dir in CONTAINMENT_RAYS {
+        let Some(d) = normalize(raw_dir) else {
+            continue;
+        };
+        let mut hits = 0usize;
+        let mut ok = true;
+        for sfd in shell_faces {
+            let Some(h) = ray_face_hits(sfd, &faces[sfd.face_idx], raw_verts, p, d, tol) else {
+                ok = false;
+                break;
+            };
+            hits += h;
+        }
+        if !ok {
+            continue;
+        }
+        if hits % 2 == 1 {
+            in_votes += 1;
+        } else {
+            out_votes += 1;
+        }
+        if (in_votes >= 2 && out_votes == 0) || (out_votes >= 2 && in_votes == 0) {
+            break;
+        }
+    }
+    if in_votes >= 2 && in_votes >= out_votes + 2 {
+        ShellPointClass::Inside
+    } else if out_votes >= 2 && out_votes >= in_votes + 2 {
+        ShellPointClass::Outside
+    } else if in_votes + out_votes >= 3 && in_votes > out_votes {
+        ShellPointClass::Inside
+    } else if in_votes + out_votes >= 3 && out_votes > in_votes {
+        ShellPointClass::Outside
+    } else {
+        ShellPointClass::Indeterminate
+    }
+}
+
 struct BuiltSolid {
     solid: CompressedSolid<Point3, ExportCurve, ExportSurface>,
     shells: usize,
@@ -1582,10 +2629,22 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
     if faces.is_empty() {
         return Err(refusal_not_built("ResultTable contains no faces"));
     }
-    let scale_ref = raw_verts
-        .iter()
-        .flat_map(|p| p.iter())
-        .fold(1.0_f64, |acc, c| acc.max(c.abs()));
+    let (mut bb_lo, mut bb_hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in &raw_verts {
+        for c in 0..3 {
+            bb_lo[c] = bb_lo[c].min(p[c]);
+            bb_hi[c] = bb_hi[c].max(p[c]);
+        }
+    }
+    let scale_ref = if bb_lo[0].is_finite() {
+        (0..3)
+            .map(|c| bb_hi[c] - bb_lo[c])
+            .fold(0.0_f64, f64::max)
+            .max(StepExportTol::MIN_SCALE)
+    } else {
+        StepExportTol::MIN_SCALE
+    };
+    let tol = StepExportTol::from_scale(scale_ref);
 
     // 1. Validate loops and verify closed 2-manifold half-edge pairing.
     let mut half_edge_face: BTreeMap<(usize, usize), usize> = BTreeMap::new();
@@ -1684,9 +2743,6 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
                 let mut is_keep = vec![false; m];
                 is_keep[0] = true;
                 is_keep[m - 1] = true;
-                if is_closed && m >= 4 {
-                    is_keep[m / 2] = true;
-                }
                 for idx in 1..m - 1 {
                     let v = chain[idx];
                     let deg = adj_edges.get(&v).map_or(0, BTreeSet::len);
@@ -1695,12 +2751,26 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
                         is_keep[idx] = true;
                     }
                 }
-                // Walk sub-chains between kept vertices.
+                if is_closed && m == 3 {
+                    is_keep[1] = true;
+                } else if is_closed && m >= 4 {
+                    let kept_interior = is_keep[1..m - 1].iter().filter(|&&k| k).count();
+                    if kept_interior < 2 {
+                        is_keep[m / 3] = true;
+                        is_keep[(2 * m) / 3] = true;
+                    }
+                }
+                // Walk sub-chains between kept vertices (including 2-point runs across patch seams).
                 let mut start_idx = 0usize;
                 while start_idx + 1 < m {
                     let mut end_idx = start_idx + 1;
                     while end_idx < m && !is_keep[end_idx] {
                         end_idx += 1;
+                    }
+                    // Guard against an unexpected closed sub-loop with identical endpoints.
+                    if chain[start_idx] == chain[end_idx] && end_idx - start_idx >= 2 {
+                        end_idx = (start_idx + end_idx) / 2;
+                        is_keep[end_idx] = true;
                     }
                     let sub_chain = &chain[start_idx..=end_idx];
                     let (fl, fr) = edge
@@ -1708,9 +2778,9 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
                         .get(start_idx)
                         .copied()
                         .unwrap_or((edge.face_left, edge.face_right));
-                    if sub_chain.len() >= 3 {
-                        let a = sub_chain[0];
-                        let b = sub_chain[sub_chain.len() - 1];
+                    let a = sub_chain[0];
+                    let b = sub_chain[sub_chain.len() - 1];
+                    if a != b {
                         let mut pts: Vec<[f64; 3]> =
                             sub_chain.iter().map(|&vi| raw_verts[vi]).collect();
                         let (key, dir_fl, dir_fr) = if a < b {
@@ -1719,13 +2789,15 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
                             pts.reverse();
                             ((b, a), fr, fl)
                         };
-                        collapse_chain_in_loop(&mut work_outer[fl], sub_chain);
-                        for h in &mut work_holes[fl] {
-                            collapse_chain_in_loop(h, sub_chain);
-                        }
-                        collapse_chain_in_loop(&mut work_outer[fr], sub_chain);
-                        for h in &mut work_holes[fr] {
-                            collapse_chain_in_loop(h, sub_chain);
+                        if sub_chain.len() >= 3 {
+                            collapse_chain_in_loop(&mut work_outer[fl], sub_chain);
+                            for h in &mut work_holes[fl] {
+                                collapse_chain_in_loop(h, sub_chain);
+                            }
+                            collapse_chain_in_loop(&mut work_outer[fr], sub_chain);
+                            for h in &mut work_holes[fr] {
+                                collapse_chain_in_loop(h, sub_chain);
+                            }
                         }
                         polyline_runs.insert(key, (pts, dir_fl, dir_fr));
                     }
@@ -1738,7 +2810,7 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
     // 3. Convert each ResultFace's carrier to ExportSurface.
     let mut export_surfaces: Vec<ExportSurface> = Vec::with_capacity(faces.len());
     for face in faces {
-        export_surfaces.push(convert_face_carrier(face, &raw_verts, scale_ref)?);
+        export_surfaces.push(convert_face_carrier(face, &raw_verts, &tol)?);
     }
 
     // 4. Partition faces into edge-connected closed shells using the post-collapse loops.
@@ -1798,19 +2870,26 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
         let mut vol6 = 0.0_f64;
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
+        let mut origin: Option<[f64; 3]> = None;
         for &fi in &f_list {
             for lp in std::iter::once(&work_outer[fi]).chain(work_holes[fi].iter()) {
                 for &vi in lp {
                     let p = raw_verts[vi];
+                    if origin.is_none() {
+                        origin = Some(p);
+                    }
                     for c in 0..3 {
                         lo[c] = lo[c].min(p[c]);
                         hi[c] = hi[c].max(p[c]);
                     }
                 }
-                if let Some(&p0) = lp.first().and_then(|&vi| raw_verts.get(vi)) {
+                if let (Some(orig), Some(&p0_raw)) =
+                    (origin, lp.first().and_then(|&vi| raw_verts.get(vi)))
+                {
+                    let p0 = sub(p0_raw, orig);
                     for k in 1..lp.len().saturating_sub(1) {
-                        let a = raw_verts[lp[k]];
-                        let b = raw_verts[lp[k + 1]];
+                        let a = sub(raw_verts[lp[k]], orig);
+                        let b = sub(raw_verts[lp[k + 1]], orig);
                         vol6 += p0[0] * (a[1] * b[2] - a[2] * b[1])
                             + p0[1] * (a[2] * b[0] - a[0] * b[2])
                             + p0[2] * (a[0] * b[1] - a[1] * b[0]);
@@ -1826,97 +2905,96 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
     }
 
     // Build CompressedShell for each shell group.
-    let build_compressed_shell =
-        |f_list: &[usize]| -> Result<CompressedShell<Point3, ExportCurve, ExportSurface>, Cause> {
-            let mut vert_remap: BTreeMap<usize, usize> = BTreeMap::new();
-            let mut shell_verts: Vec<Point3> = Vec::new();
-            let mut get_v = |raw_v: usize| -> usize {
-                if let Some(&idx) = vert_remap.get(&raw_v) {
-                    return idx;
-                }
-                let idx = shell_verts.len();
-                shell_verts.push(pt3(raw_verts[raw_v]));
-                vert_remap.insert(raw_v, idx);
-                idx
-            };
-
-            let mut edge_map: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-            let mut shell_edges: Vec<CompressedEdge<ExportCurve>> = Vec::new();
-            let mut shell_faces: Vec<CompressedFace<ExportSurface>> =
-                Vec::with_capacity(f_list.len());
-
-            for &fi in f_list {
-                let mut boundaries = Vec::with_capacity(1 + work_holes[fi].len());
-                for lp in std::iter::once(&work_outer[fi]).chain(work_holes[fi].iter()) {
-                    let n = lp.len();
-                    let mut wire = Vec::with_capacity(n);
-                    for k in 0..n {
-                        let a = lp[k];
-                        let b = lp[(k + 1) % n];
-                        let (u, v, forward) = if a < b { (a, b, true) } else { (b, a, false) };
-                        let ei = if let Some(&existing) = edge_map.get(&(u, v)) {
-                            existing
-                        } else {
-                            let fj = *work_he_face
-                                .get(&(b, a))
-                                .ok_or_else(|| refusal_nonmanifold("missing twin face for edge"))?;
-                            let (fl, fr) = if a < b { (fi, fj) } else { (fj, fi) };
-                            let curve = if let Some((pts, dfl, dfr)) = polyline_runs.get(&(u, v)) {
-                                interpolate_bspline_curve(
-                                    pts,
-                                    &faces[*dfl].carrier,
-                                    &faces[*dfr].carrier,
-                                    scale_ref,
-                                )?
-                            } else if let Some(&(center, axis, radius, start_v, _)) =
-                                circle_seg_map.get(&(u, v))
-                            {
-                                let mut ax = axis;
-                                if start_v != u {
-                                    ax = neg(ax);
-                                }
-                                circle_curve(center, ax, radius, raw_verts[u]).ok_or_else(|| {
-                                    refusal_unsupported("degenerate circle edge carrier")
-                                })?
-                            } else if line_seg_set.contains(&(u, v)) {
-                                ExportCurve::Line(Line(pt3(raw_verts[u]), pt3(raw_verts[v])))
-                            } else {
-                                infer_seam_edge_curve(
-                                    u, v, &faces[fl], &faces[fr], &raw_verts, scale_ref,
-                                )?
-                            };
-                            let idx = shell_edges.len();
-                            let vu = get_v(u);
-                            let vv = get_v(v);
-                            shell_edges.push(CompressedEdge {
-                                vertices: (vu, vv),
-                                curve,
-                            });
-                            edge_map.insert((u, v), idx);
-                            idx
-                        };
-                        wire.push(CompressedEdgeIndex {
-                            index: ei,
-                            orientation: forward,
-                        });
-                    }
-                    boundaries.push(wire);
-                }
-                shell_faces.push(CompressedFace {
-                    surface: export_surfaces[fi].clone(),
-                    boundaries,
-                    orientation: true,
-                    provenance: Default::default(),
-                });
+    let build_compressed_shell = |f_list: &[usize]| -> Result<
+        CompressedShell<Point3, ExportCurve, ExportSurface>,
+        Cause,
+    > {
+        let mut vert_remap: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut shell_verts: Vec<Point3> = Vec::new();
+        let mut get_v = |raw_v: usize| -> usize {
+            if let Some(&idx) = vert_remap.get(&raw_v) {
+                return idx;
             }
-
-            Ok(CompressedShell {
-                vertices: shell_verts,
-                edges: shell_edges,
-                faces: shell_faces,
-                source_geometric_uncertainty: None,
-            })
+            let idx = shell_verts.len();
+            shell_verts.push(pt3(raw_verts[raw_v]));
+            vert_remap.insert(raw_v, idx);
+            idx
         };
+
+        let mut edge_map: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut shell_edges: Vec<CompressedEdge<ExportCurve>> = Vec::new();
+        let mut shell_faces: Vec<CompressedFace<ExportSurface>> = Vec::with_capacity(f_list.len());
+
+        for &fi in f_list {
+            let mut boundaries = Vec::with_capacity(1 + work_holes[fi].len());
+            for lp in std::iter::once(&work_outer[fi]).chain(work_holes[fi].iter()) {
+                let n = lp.len();
+                let mut wire = Vec::with_capacity(n);
+                for k in 0..n {
+                    let a = lp[k];
+                    let b = lp[(k + 1) % n];
+                    let (u, v, forward) = if a < b { (a, b, true) } else { (b, a, false) };
+                    let ei = if let Some(&existing) = edge_map.get(&(u, v)) {
+                        existing
+                    } else {
+                        let fj = *work_he_face
+                            .get(&(b, a))
+                            .ok_or_else(|| refusal_nonmanifold("missing twin face for edge"))?;
+                        let (fl, fr) = if a < b { (fi, fj) } else { (fj, fi) };
+                        let curve = if let Some((pts, dfl, dfr)) = polyline_runs.get(&(u, v)) {
+                            interpolate_bspline_curve(
+                                pts,
+                                &faces[*dfl].carrier,
+                                &faces[*dfr].carrier,
+                                &tol,
+                            )?
+                        } else if let Some(&(center, axis, radius, start_v, _)) =
+                            circle_seg_map.get(&(u, v))
+                        {
+                            let mut ax = axis;
+                            if start_v != u {
+                                ax = neg(ax);
+                            }
+                            circle_curve(center, ax, radius, raw_verts[u]).ok_or_else(|| {
+                                refusal_unsupported("degenerate circle edge carrier")
+                            })?
+                        } else if line_seg_set.contains(&(u, v)) {
+                            ExportCurve::Line(Line(pt3(raw_verts[u]), pt3(raw_verts[v])))
+                        } else {
+                            infer_seam_edge_curve(u, v, &faces[fl], &faces[fr], &raw_verts, &tol)?
+                        };
+                        let idx = shell_edges.len();
+                        let vu = get_v(u);
+                        let vv = get_v(v);
+                        shell_edges.push(CompressedEdge {
+                            vertices: (vu, vv),
+                            curve,
+                        });
+                        edge_map.insert((u, v), idx);
+                        idx
+                    };
+                    wire.push(CompressedEdgeIndex {
+                        index: ei,
+                        orientation: forward,
+                    });
+                }
+                boundaries.push(wire);
+            }
+            shell_faces.push(CompressedFace {
+                surface: export_surfaces[fi].clone(),
+                boundaries,
+                orientation: true,
+                provenance: Default::default(),
+            });
+        }
+
+        Ok(CompressedShell {
+            vertices: shell_verts,
+            edges: shell_edges,
+            faces: shell_faces,
+            source_geometric_uncertainty: None,
+        })
+    };
 
     // Group negative-volume void shells with their smallest enclosing positive-volume outer shell.
     let mut pos_indices: Vec<usize> = Vec::new();
@@ -1935,27 +3013,90 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
     }
 
     let mut solid_shells: Vec<Vec<usize>> = pos_indices.iter().map(|&idx| vec![idx]).collect();
-    let box_tol = 1.0e-6 * scale_ref.max(1.0); // H-3: model-scaled void-enclosure bbox slack
-    for neg_idx in neg_indices {
-        let nb = shell_infos[neg_idx].bbox;
-        let host = pos_indices
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|&(_, pi)| {
-                let pb = shell_infos[pi].bbox;
-                (0..3).all(|c| pb[0][c] <= nb[0][c] + box_tol && pb[1][c] >= nb[1][c] - box_tol)
-            })
-            .min_by(|&(_, a), &(_, b)| {
-                shell_infos[a]
-                    .signed_vol
-                    .total_cmp(&shell_infos[b].signed_vol)
-            })
-            .map(|(pos_slot, _)| pos_slot)
-            .ok_or_else(|| {
-                refusal_nonmanifold("void shell is not enclosed by any positive-volume outer shell")
-            })?;
-        solid_shells[host].push(neg_idx);
+    if !neg_indices.is_empty() {
+        let boundary_faces = table.boundary().faces();
+        let mut pos_shell_cache: Vec<Option<Vec<ShellFaceData>>> =
+            (0..pos_indices.len()).map(|_| None).collect();
+        for neg_idx in neg_indices {
+            let nb = shell_infos[neg_idx].bbox;
+            let bbox_candidates: Vec<(usize, usize)> = pos_indices
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(_, pi)| {
+                    let pb = shell_infos[pi].bbox;
+                    (0..3).all(|c| {
+                        pb[0][c] <= nb[0][c] + tol.box_slack && pb[1][c] >= nb[1][c] - tol.box_slack
+                    })
+                })
+                .collect();
+            if bbox_candidates.is_empty() {
+                return Err(refusal_nonmanifold(
+                    "void shell is not enclosed by any positive-volume outer shell",
+                ));
+            }
+            let samples = void_sample_points(
+                &shell_infos[neg_idx].face_indices,
+                faces,
+                boundary_faces,
+                &raw_verts,
+                &tol,
+            );
+            if samples.is_empty() {
+                return Err(refusal_nonmanifold(
+                    "void shell has no valid interior sample point for containment check",
+                ));
+            }
+            let mut containing: Vec<(usize, f64)> = Vec::new();
+            for (pos_slot, pi) in bbox_candidates {
+                let shell_data = pos_shell_cache[pos_slot].get_or_insert_with(|| {
+                    build_shell_face_data(
+                        &shell_infos[pi].face_indices,
+                        faces,
+                        boundary_faces,
+                        &raw_verts,
+                        &tol,
+                    )
+                });
+                let mut decided: Option<bool> = None;
+                for &pt in &samples {
+                    match classify_point_in_shell(pt, shell_data, faces, &raw_verts, &tol) {
+                        ShellPointClass::Inside => {
+                            decided = Some(true);
+                            break;
+                        }
+                        ShellPointClass::Outside => {
+                            decided = Some(false);
+                            break;
+                        }
+                        ShellPointClass::OnBoundary => continue,
+                        ShellPointClass::Indeterminate => {
+                            return Err(refusal_nonmanifold(
+                                "ambiguous point-in-shell containment parity for void shell",
+                            ));
+                        }
+                    }
+                }
+                match decided {
+                    Some(true) => containing.push((pos_slot, shell_infos[pi].signed_vol)),
+                    Some(false) => {}
+                    None => {
+                        return Err(refusal_nonmanifold(
+                            "void shell sample points lie on candidate outer shell boundary",
+                        ));
+                    }
+                }
+            }
+            let (host, _) = containing
+                .into_iter()
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .ok_or_else(|| {
+                    refusal_nonmanifold(
+                        "void shell is not enclosed by any positive-volume outer shell",
+                    )
+                })?;
+            solid_shells[host].push(neg_idx);
+        }
     }
 
     let mut out = Vec::with_capacity(solid_shells.len());
@@ -1985,6 +3126,10 @@ fn result_table_to_compressed_solids(table: &ResultTable) -> Result<Vec<BuiltSol
 }
 
 /// Serializes a slice of realized `(node, realized, label)` tuples into an ISO 10303-21 AP214/AP242 STEP string.
+///
+/// Analytic surface carriers, `RationalNet` patches, and analytic/rational edge curves
+/// are written directly without tessellation; curved-curved intersection trace edges
+/// without an exact analytic/rational curve carrier are interpolated as cubic B-splines.
 fn members_to_step_string<'a>(
     root_node: NodeId,
     members: &[(
@@ -2014,7 +3159,7 @@ fn members_to_step_string<'a>(
                 }
                 let table = realized.result_table().ok_or_else(|| {
                     refusal_not_built(
-                        "realized member carries no ResultTable for exact STEP export",
+                        "realized member carries no ResultTable for STEP B-rep export",
                     )
                 })?;
                 let (vol, area) = table.exact_volume_and_area();
@@ -2042,7 +3187,7 @@ fn members_to_step_string<'a>(
             let attrs = PartAttrs {
                 id: product_name.clone(),
                 name: product_name,
-                description: "truck123d exact B-rep export".to_string(),
+                description: "truck123d B-rep export".to_string(),
             };
             let design = StepDesign::from_models(models, attrs);
             let header = StepHeaderDescriptor {
@@ -2080,6 +3225,11 @@ pub fn realized_to_step_string(
 }
 
 /// Serializes a realized [`SolidSet`] into an ISO 10303-21 AP214/AP242 STEP string.
+///
+/// Analytic surface carriers, `RationalNet` patches, and analytic/rational edge curves
+/// are serialized directly without tessellation; curved-curved intersection trace edges
+/// without an exact analytic/rational curve carrier are interpolated as cubic B-splines
+/// through the trace points (typically within `~10^-9` of model size).
 pub fn solid_set_to_step_string(
     set: &SolidSet,
     schema: StepSchema,
@@ -2098,6 +3248,11 @@ pub fn solid_set_to_step_string(
 }
 
 /// Writes a realized [`SolidSet`] as an AP214/AP242 STEP file to `path`.
+///
+/// Analytic surface carriers, `RationalNet` patches, and analytic/rational edge curves
+/// are serialized directly without tessellation; curved-curved intersection trace edges
+/// without an exact analytic/rational curve carrier are interpolated as cubic B-splines
+/// through the trace points (typically within `~10^-9` of model size).
 pub fn write_solid_set_step(
     set: &SolidSet,
     path: &str,

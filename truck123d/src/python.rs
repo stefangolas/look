@@ -711,8 +711,9 @@ pub fn bd_realize_glb(
     }
 }
 
-/// Exports a realized construction tree to an exact AP214/AP242 STEP B-rep file
-/// directly from its `ResultTable` carriers (no lossy tessellation).
+/// Exports a realized construction tree to an AP214/AP242 STEP B-rep file
+/// directly from its `ResultTable` carriers (analytic/rational carriers serialized
+/// directly without tessellation; curved-curved trace edges interpolated as cubic B-splines).
 #[cfg(not(test))]
 #[pyfunction(signature=(tree_json, step_path, schema=Some("ap214")), text_signature="(tree_json, step_path, schema='ap214')")]
 pub fn bd_realize_step(
