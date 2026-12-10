@@ -175,6 +175,23 @@ fn translation(world: &glam::Mat4) -> [f32; 3] {
     [world.w_axis.x, world.w_axis.y, world.w_axis.z]
 }
 
+#[test]
+fn manifold_surface_representation_keeps_occurrence_placements() {
+    let fixture = include_bytes!("../failures/assembly-placement/surface-assembly.step");
+    let scene = parse_step_scene(fixture, &mut Timings::default()).unwrap();
+    let StepScene::Assembly(scene) = scene else {
+        panic!("the surface assembly must retain its occurrence placements");
+    };
+    assert_eq!(scene.definitions.len(), 1);
+    let mut placements: Vec<_> = scene
+        .occurrences
+        .iter()
+        .map(|occurrence| translation(&occurrence.world)[0])
+        .collect();
+    placements.sort_by(f32::total_cmp);
+    assert_eq!(placements, [1.0, 5.0]);
+}
+
 /// The assembly scene keeps definition geometry and occurrences separate:
 /// three geometry-bearing definitions, five renderable occurrences (the two
 /// geometry-less nodes' occurrences carry no instance), six product nodes.

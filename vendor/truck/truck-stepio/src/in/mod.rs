@@ -780,11 +780,9 @@ impl Table {
                         self.shape_definition_representation
                             .insert(*id, Deserialize::deserialize(&record.parameter)?);
                     }
-                    "SHAPE_REPRESENTATION" => {
-                        self.shape_representation
-                            .insert(*id, Deserialize::deserialize(&record.parameter)?);
-                    }
-                    "ADVANCED_BREP_SHAPE_REPRESENTATION" => {
+                    "SHAPE_REPRESENTATION"
+                    | "ADVANCED_BREP_SHAPE_REPRESENTATION"
+                    | "MANIFOLD_SURFACE_SHAPE_REPRESENTATION" => {
                         self.shape_representation
                             .insert(*id, Deserialize::deserialize(&record.parameter)?);
                     }
