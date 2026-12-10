@@ -102,8 +102,10 @@ fn assert_bounds_near(f: &Fingerprint, min: [f32; 3], max: [f32; 3], what: &str)
 #[test]
 fn bracket_tessellates_to_a_known_mesh() {
     let f = fingerprint("bracket.step");
-    assert_eq!(f.triangles, 1704, "bracket triangle count moved");
-    assert_eq!(f.vertices, 5112, "bracket vertex count moved");
+    // Connecting the periodic grid to existing trim samples restores 26
+    // triangles. The model extents remain the same.
+    assert_eq!(f.triangles, 1730, "bracket triangle count moved");
+    assert_eq!(f.vertices, 5190, "bracket vertex count moved");
     assert_bounds_near(&f, [-9.0, -9.0, 0.0], [60.0, 40.0, 22.0], "bracket");
 }
 
