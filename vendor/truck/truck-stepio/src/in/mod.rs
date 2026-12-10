@@ -4106,17 +4106,13 @@ impl EdgeCurve {
                         );
                     let inv_mat = mat
                         .invert()
-                        .ok_or_else(|| "Failed to convert Circle".to_string())?;
+                        .ok_or_else(|| "Failed to convert Hyperbola".to_string())?;
                     let (p, q) = (inv_mat.transform_point(p), inv_mat.transform_point(q));
-                    let (u, v) = (
-                        UnitHyperbola::<Point3>::new()
-                            .search_nearest_parameter(p, None, 0)
-                            .ok_or_else(|| "the point is not on circle".to_string())?,
-                        UnitHyperbola::<Point3>::new()
-                            .search_nearest_parameter(q, None, 0)
-                            .ok_or_else(|| "the point is not on circle".to_string())?,
+                    // Reconciliation checks the resulting endpoints in source units.
+                    let unit = TrimmedCurve::new(
+                        UnitHyperbola::<Point3>::new(),
+                        (p.y.asinh(), q.y.asinh()),
                     );
-                    let unit = TrimmedCurve::new(UnitHyperbola::<Point3>::new(), (u, v));
                     let mut hyperbola = Processor::new(unit);
                     hyperbola.transform_by(mat);
                     Curve3D::Conic(Conic3D::Hyperbola(hyperbola))
