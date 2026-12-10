@@ -3619,20 +3619,20 @@ fn classify_face_carrier(
     // 1. Check planarity: authored PlanarFrame OR all vertices + net control points coplanar.
     let authored_planar = face.span_uv_domain().or(src_proj);
     if let Some(CarrierProjection::PlanarFrame { origin, e1, e2 }) = authored_planar {
-        let mut n =
-            normalize(cross(e1, e2)).unwrap_or_else(|| loop_normal.unwrap_or([0.0, 0.0, 1.0]));
-        if let Some(ln) = loop_normal {
-            if dot(n, ln) < 0.0 {
-                n = neg(n);
+        if let Some(mut n) = normalize(cross(e1, e2)).or(loop_normal) {
+            if let Some(ln) = loop_normal {
+                if dot(n, ln) < 0.0 {
+                    n = neg(n);
+                }
             }
+            let (u_axis, v_axis) = plane_basis(n);
+            return FaceCarrier::Plane {
+                origin,
+                normal: n,
+                u_axis,
+                v_axis,
+            };
         }
-        let (u_axis, v_axis) = plane_basis(n);
-        return FaceCarrier::Plane {
-            origin,
-            normal: n,
-            u_axis,
-            v_axis,
-        };
     }
 
     if let Some(n) = loop_normal {
@@ -5205,11 +5205,25 @@ fn face_area_and_centroid(
         }
     }
     let outer_n = loop_newell(vertices, outer);
-    let n_hat = normalize(outer_n).unwrap_or([0.0, 0.0, 1.0]);
-    let mut area = 0.5 * dot(outer_n, n_hat);
-    for h in holes {
-        area += 0.5 * dot(loop_newell(vertices, h), n_hat);
-    }
+    let area = if holes.is_empty() {
+        let l = norm(outer_n);
+        if l.is_finite() {
+            0.5 * l
+        } else {
+            0.0
+        }
+    } else if let Some(n_hat) = {
+        let l = norm(outer_n);
+        (l > 0.0 && l.is_finite() && (1.0 / l).is_finite()).then(|| scale(outer_n, 1.0 / l))
+    } {
+        let mut a = 0.5 * dot(outer_n, n_hat);
+        for h in holes {
+            a += 0.5 * dot(loop_newell(vertices, h), n_hat);
+        }
+        a.abs()
+    } else {
+        0.0
+    };
     let centroid = carrier
         .rational_net()
         .and_then(|net| net.eval_uv([0.5, 0.5]))
