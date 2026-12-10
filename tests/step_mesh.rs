@@ -1,6 +1,59 @@
 use look::{step::parse_step, timing::Timings};
 
 #[test]
+fn rational_rim_preserves_the_planar_hole_at_assembly_scale() {
+    let (positions, indices, _) = parse_step(
+        include_bytes!("fixtures/step-mesh/planar-trim.stepdata"),
+        &mut Timings::default(),
+    )
+    .unwrap();
+    let area: f32 = indices
+        .chunks_exact(3)
+        .map(|tri| {
+            let a = glam::Vec3::from_array(positions[tri[0] as usize]);
+            let b = glam::Vec3::from_array(positions[tri[1] as usize]);
+            let c = glam::Vec3::from_array(positions[tri[2] as usize]);
+            if a.x > 0.0 {
+                return 0.0;
+            }
+            let center = (a + b + c) / 3.0;
+            assert!((center.x + 5.25).abs() >= 0.4 || (center.z - 3.0).abs() >= 0.4);
+            (b - a).cross(c - a).length() * 0.5
+        })
+        .sum();
+    let expected = std::f32::consts::PI * 0.75_f32.powi(2) - 0.64;
+    assert!((area - expected).abs() < 0.08 * expected, "area {area}");
+}
+
+#[test]
+fn closed_spline_corner_meshes_at_assembly_scale() {
+    let (positions, indices, _) = parse_step(
+        include_bytes!("fixtures/step-mesh/spline-corner.stepdata"),
+        &mut Timings::default(),
+    )
+    .unwrap();
+    let area: f32 = indices
+        .chunks_exact(3)
+        .map(|tri| {
+            let a = glam::Vec3::from_array(positions[tri[0] as usize]);
+            let b = glam::Vec3::from_array(positions[tri[1] as usize]);
+            let c = glam::Vec3::from_array(positions[tri[2] as usize]);
+            // The other face is far away and only sets the chord tolerance.
+            if a.x > 0.0 {
+                return 0.0;
+            }
+            assert!(
+                a.x >= -1.95001 && a.x <= -1.89999,
+                "corner escaped its trim"
+            );
+            (b - a).cross(c - a).length() * 0.5
+        })
+        .sum();
+    let expected = std::f32::consts::FRAC_PI_2 * 0.05_f32.powi(2);
+    assert!((area - expected).abs() < 0.12 * expected, "area {area}");
+}
+
+#[test]
 fn reversed_nurbs_face_keeps_closure_on_the_swapped_axis() {
     use look::step::{lattice, meshing_policy::MeshingPolicy, policy_geometry};
     use truck_stepio::r#in::Table;

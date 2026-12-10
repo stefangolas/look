@@ -98,14 +98,15 @@ fn circular_radius(curve: &Curve3D) -> Option<f64> {
 /// Forwards [`ParametricCurve`] / [`BoundedCurve`] unchanged and overrides
 /// [`ParameterDivision1D`] to apply the angular floor — but only when
 /// [`eligible`](Self::new) is set, i.e. the edge is a certified circle whose
-/// every incident face is in the target set. Ineligible edges (non-circles,
-/// or circles shared with a sphere/spline/torus/etc.) divide at the baseline
-/// linear tolerance, exactly as before.
+/// every incident face is in the target set. Quadratic rational edges of a
+/// multiply trimmed plane also receive a local chord tolerance to keep coarse
+/// chords from crossing nearby trim wires.
 #[derive(Clone, Debug)]
 pub struct PolicyCurve {
     inner: Curve3D,
     policy: MeshingPolicy,
     eligible: bool,
+    bounds_planar_hole_face: bool,
 }
 
 impl PolicyCurve {
@@ -115,6 +116,7 @@ impl PolicyCurve {
             inner,
             policy,
             eligible,
+            bounds_planar_hole_face: false,
         }
     }
 
@@ -177,6 +179,19 @@ impl ParameterDivision1D for PolicyCurve {
                 Some(radius) => self.policy.effective_curve_tolerance(tol, radius),
                 None => tol,
             }
+        } else if self.bounds_planar_hole_face {
+            use truck_meshalgo::prelude::MetricSpace;
+            // A coarse rational arc chord can cross another trim even when
+            // the source wires are disjoint. Give quadratic rational edges
+            // on a multiply trimmed plane a local feature scale. Use the
+            // span between endpoints to set the sampling budget only; the
+            // subdivision still evaluates the source spline.
+            let chord = self.inner.subs(range.0).distance(self.inner.subs(range.1));
+            if chord > truck_meshalgo::prelude::TOLERANCE {
+                self.policy.effective_curve_tolerance(tol, chord * 0.5)
+            } else {
+                tol
+            }
         } else {
             // Ineligible: the linear tolerance is the only mechanism, and it is
             // already world-space. Forward unchanged.
@@ -222,8 +237,12 @@ impl QuotientAxis {
     /// The native evaluator representative of a cover coordinate on this axis.
     #[inline]
     pub fn map(&self, cover: f64) -> f64 {
-        let (a, _) = self.interval;
-        a + (cover - a).rem_euclid(self.period)
+        let (a, b) = self.interval;
+        if cover >= a && cover < b {
+            cover
+        } else {
+            a + (cover - a).rem_euclid(self.period)
+        }
     }
 }
 
@@ -344,6 +363,13 @@ impl PolicySurface {
         )
     }
 
+    fn native_inverse_hint(&self, hint: impl Into<SPHint2D>) -> SPHint2D {
+        match hint.into() {
+            SPHint2D::Parameter(u, v) => self.native_uv(u, v).into(),
+            hint => hint,
+        }
+    }
+
     /// Whether a final parameter-inverse result is a valid representative.
     ///
     /// The strict final-range rule exists to keep a *source-certified periodic
@@ -385,6 +411,23 @@ impl PolicySurface {
             uv.1 >= v0 - t && uv.1 <= v1 + t
         };
         u_ok && v_ok
+    }
+
+    /// The inner inverse uses the native spline evaluator, which extrapolates
+    /// past the knot ends. An exterior root may evaluate to a different point
+    /// after wrapping. Verify the inverse in the same chart as tessellation.
+    fn accept_native_inverse(&self, uv: (f64, f64)) -> bool {
+        use truck_meshalgo::prelude::{MetricSpace, TOLERANCE};
+        if !self.accept_inverse_result(uv) {
+            return false;
+        }
+        let native = self.native_uv(uv.0, uv.1);
+        native == uv
+            || self
+                .inner
+                .subs(native.0, native.1)
+                .distance2(self.inner.subs(uv.0, uv.1))
+                <= TOLERANCE * TOLERANCE
     }
 }
 
@@ -591,15 +634,13 @@ impl SearchParameter<D2> for PolicySurface {
         hint: H,
         trials: usize,
     ) -> Option<(f64, f64)> {
-        // On a source-certified periodic policy surface the inverse can converge
-        // to a spurious root outside the native domain of the ordinary companion
-        // axis (e.g. `u = 3.63` for a true `u = 0.765` on `[0,1]`). Rejecting the
-        // final result here lets the existing fallback chain (hintless /
-        // structural seeds) find the in-domain root; it never clamps an exterior
-        // value onto the boundary. Ordinary splines with no certified quotient
-        // pass straight through (`accept_inverse_result` applies no bound).
-        let uv = self.inner.search_parameter(point, hint, trials)?;
-        self.accept_inverse_result(uv).then_some(uv)
+        // The inverse solves on the native spline. Normalize the hint and
+        // decline exterior roots that do not survive the quotient so the
+        // existing fallback chain can find an in-domain root.
+        let uv = self
+            .inner
+            .search_parameter(point, self.native_inverse_hint(hint), trials)?;
+        self.accept_native_inverse(uv).then_some(uv)
     }
     // Forward the structure-derived seeds (e.g. a B-spline's knot-span starts)
     // rather than inheriting the empty default. The default drops the piecewise
@@ -621,8 +662,10 @@ impl SearchNearestParameter<D2> for PolicySurface {
         hint: H,
         trials: usize,
     ) -> Option<(f64, f64)> {
-        let uv = self.inner.search_nearest_parameter(point, hint, trials)?;
-        self.accept_inverse_result(uv).then_some(uv)
+        let uv =
+            self.inner
+                .search_nearest_parameter(point, self.native_inverse_hint(hint), trials)?;
+        self.accept_native_inverse(uv).then_some(uv)
     }
 }
 
@@ -644,6 +687,7 @@ fn uniform_linspace(a: f64, b: f64, n: usize) -> Vec<f64> {
 /// mismatch on a mixed neighborhood.
 struct Eligibility {
     edge_eligible: Vec<bool>,
+    bounds_planar_hole_face: Vec<bool>,
     face_interior_eligible: Vec<bool>,
 }
 
@@ -703,8 +747,25 @@ impl Eligibility {
             })
             .collect();
 
+        let bounds_planar_hole_face = edge_faces
+            .iter()
+            .zip(&shell.edges)
+            .map(|(faces, edge)| {
+                matches!(&edge.curve, Curve3D::NurbsCurve(curve) if curve.degree() == 2)
+                    && faces.iter().any(|&f| {
+                        let face = &shell.faces[f];
+                        face.boundaries.len() > 1
+                            && matches!(
+                                face.surface,
+                                Surface::ElementarySurface(ElementarySurface::Plane(_))
+                            )
+                    })
+            })
+            .collect();
+
         Self {
             edge_eligible,
+            bounds_planar_hole_face,
             face_interior_eligible,
         }
     }
@@ -748,7 +809,10 @@ pub fn wrap_shell_with_closure(
             .enumerate()
             .map(|(e, edge)| CompressedEdge {
                 vertices: edge.vertices,
-                curve: PolicyCurve::new(edge.curve, policy, eligibility.edge_eligible[e]),
+                curve: PolicyCurve {
+                    bounds_planar_hole_face: eligibility.bounds_planar_hole_face[e],
+                    ..PolicyCurve::new(edge.curve, policy, eligibility.edge_eligible[e])
+                },
             })
             .collect(),
         faces: shell
