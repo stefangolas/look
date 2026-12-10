@@ -8456,7 +8456,9 @@ def _resolve_chamfer_reference_faces(base, edge_list, reference):
 def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
     """build123d ``chamfer(edges, length, length2=None, angle=None, reference=None)``:
     equal-distance, asymmetric two-distance, or distance-angle chamfer over
-    box, line-loop prism, cylinder-rim, or realized Step 3 solid edges."""
+    box, line-loop prism, cylinder-rim, or realized Step 3 solid edges.
+    Asymmetric chamfers require an explicit ``reference``; omitting
+    ``reference`` is admitted only when both setbacks are equal."""
     _trace_op("chamfer", (edges,))
     if _dry_trace_active():
         return _SkipMarker("chamfer")
@@ -8493,8 +8495,19 @@ def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
     if ang is not None and not (0.0 < ang < 180.0):
         _blend_refuse("chamfer", "chamfer angle outside (0, 180) degrees")
     d2 = _num(length2) if length2 is not None else d1
+    if length2 is not None and abs(d2 - d1) > 1.0e-6 * max(abs(d1), abs(d2), 1.0e-12):
+        _blend_refuse("chamfer", "asymmetric chamfer requires an explicit reference face")
     out = (
-        _blend_by_cutters(base, edge_list, "chamfer", d1, size2=d2, angle_deg=ang, force=True)
+        _blend_by_cutters(
+            base,
+            edge_list,
+            "chamfer",
+            d1,
+            size2=d2,
+            angle_deg=ang,
+            require_symmetric=True,
+            force=True,
+        )
         if isinstance(base, _Shape)
         else None
     )
@@ -9220,7 +9233,7 @@ def _planar_edge_specs(base, solid, edge_list, verb, size):
     return specs
 
 
-def _cutter_profile(spec, verb, size, size2=None, angle_deg=None):
+def _cutter_profile(spec, verb, size, size2=None, angle_deg=None, require_symmetric=False):
     """The local cross-section of the material a blend removes along one edge,
     as an ordered ring of line/arc pieces in the plane through the cutter's
     start point, plus the cutter's start point and length."""
@@ -9241,6 +9254,8 @@ def _cutter_profile(spec, verb, size, size2=None, angle_deg=None):
             w2 = size * math.sin(ang_rad) / math.sin(phi + ang_rad)
         else:
             w2 = size if size2 is None else size2
+        if require_symmetric and abs(w2 - w1) > 1.0e-6 * max(abs(w1), abs(w2), 1.0e-12):
+            _blend_refuse(verb, "asymmetric chamfer requires an explicit reference face")
     if w1 > spec["limit1"] + 1.0e-12 or w2 > spec["limit2"] + 1.0e-12:
         raise ValueError(verb + ": the size exceeds an adjacent face")
     ext0 = spec.get("ext0")
@@ -9798,7 +9813,9 @@ def _author_cell(cx, cell, junctions):
             cx.face([e_ids[0], e_ids[k], e_ids[k + 1]], d)
 
 
-def _blend_by_cutters(base, edge_list, verb, size, size2=None, angle_deg=None, force=False):
+def _blend_by_cutters(
+    base, edge_list, verb, size, size2=None, angle_deg=None, require_symmetric=False, force=False
+):
     """A fillet or chamfer of a box, a line-loop prism or a cylinder, lowered
     to the base minus one exact cutter per selected edge: a prism over the
     edge's cross-section (a triangle for a chamfer; for a fillet the region
@@ -9839,6 +9856,13 @@ def _blend_by_cutters(base, edge_list, verb, size, size2=None, angle_deg=None, f
         _blend_refuse(verb, "a mirrored or scaled base")
     cutters = []
     if kind == "cylinder":
+        if (
+            verb == "chamfer"
+            and require_symmetric
+            and angle_deg is not None
+            and abs(angle_deg - 45.0) > 1.0e-6
+        ):
+            _blend_refuse(verb, "asymmetric chamfer requires an explicit reference face")
         for edge in edge_list:
             if edge._kind != "circle":
                 _blend_refuse(verb, "an edge outside the cylinder's rims")
@@ -9853,7 +9877,14 @@ def _blend_by_cutters(base, edge_list, verb, size, size2=None, angle_deg=None, f
             edge_list = [edge_list[i] for i in singles]
         if edge_list:
             for spec in _planar_edge_specs(base, solid, edge_list, verb, size):
-                pieces, length = _cutter_profile(spec, verb, size, size2=d2, angle_deg=angle_deg)
+                pieces, length = _cutter_profile(
+                    spec,
+                    verb,
+                    size,
+                    size2=d2,
+                    angle_deg=angle_deg,
+                    require_symmetric=require_symmetric,
+                )
                 cutters.append(_cutter_part(frame, pieces, length))
     out = base
     for cutter in cutters:

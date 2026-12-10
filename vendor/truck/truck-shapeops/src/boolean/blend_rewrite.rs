@@ -38,7 +38,7 @@ use super::result_table::{
 };
 
 /// Minimum dihedral clearance from `pi` in radians for distance-angle chamfers.
-const DIHEDRAL_CLEARANCE_RAD: f64 = 1.0e-4; // H-3: dimensionless angle clearance in radians
+pub(crate) const DIHEDRAL_CLEARANCE_RAD: f64 = 1.0e-4; // H-3: dimensionless angle clearance in radians
 
 /// Builds a translation-invariant tolerance context from the bounding-box span of `table`.
 pub(crate) fn blend_tol_ctx(table: &ResultTable) -> Result<ToleranceCtx, Cause> {
@@ -80,7 +80,7 @@ pub enum BlendKind {
         distance1: f64,
         /// Setback distance along the opposite support face (`> 0`).
         distance2: f64,
-        /// Logical face group ids identifying the reference support face (empty = auto).
+        /// Logical face group ids identifying the reference support face (empty = symmetric equal-setback only).
         reference_faces: Vec<u64>,
     },
     /// Asymmetric distance-angle linear chamfer.
@@ -89,7 +89,7 @@ pub enum BlendKind {
         distance: f64,
         /// Bevel angle in degrees (`0 < angle_deg < 180`, constrained by dihedral).
         angle_deg: f64,
-        /// Logical face group ids identifying the reference support face (empty = auto).
+        /// Logical face group ids identifying the reference support face (empty = symmetric equal-setback only).
         reference_faces: Vec<u64>,
     },
 }
@@ -173,17 +173,36 @@ impl BlendKind {
         }
     }
 
+    fn distance_angle_other(
+        distance: f64,
+        angle_deg: f64,
+        wedge_angle_rad: f64,
+        ctx: &ToleranceCtx,
+    ) -> Result<f64, Cause> {
+        let theta = angle_deg.to_radians();
+        if !(theta > ctx.sin_margin()
+            && wedge_angle_rad + theta < std::f64::consts::PI - DIHEDRAL_CLEARANCE_RAD)
+        {
+            return Err(blend_refusal("chamfer angle exceeds dihedral wedge limit"));
+        }
+        let d_other = distance * theta.sin() / (wedge_angle_rad + theta).sin();
+        if !(d_other.is_finite() && d_other > ctx.length_margin()) {
+            return Err(blend_refusal("degenerate distance-angle chamfer setback"));
+        }
+        Ok(d_other)
+    }
+
     /// Resolves whether support `a` is the reference face for an edge between
-    /// logical face groups `group_a` and `group_b` in a rigid-transform-invariant way.
-    #[allow(clippy::too_many_arguments)]
+    /// logical face groups `group_a` and `group_b`.
+    ///
+    /// When `reference_faces` is empty, only symmetric chamfers whose two
+    /// setbacks agree within `ctx.length_margin()` are admitted; asymmetric
+    /// chamfers refuse typed.
     pub(crate) fn resolve_chamfer_ref_is_a(
         &self,
         group_a: u64,
         group_b: u64,
-        is_plane_a: bool,
-        is_plane_b: bool,
-        area_a: f64,
-        area_b: f64,
+        wedge_angle_rad: f64,
         ctx: &ToleranceCtx,
     ) -> Result<bool, Cause> {
         let refs = self.reference_faces();
@@ -201,27 +220,38 @@ impl BlendKind {
                 )),
             };
         }
-        if is_plane_a != is_plane_b {
-            return Ok(!is_plane_a);
+        let symmetric = match self {
+            Self::Fillet { .. } | Self::Chamfer { .. } => true,
+            Self::ChamferTwoDistance {
+                distance1,
+                distance2,
+                ..
+            } => (*distance1 - *distance2).abs() <= ctx.length_margin(),
+            Self::ChamferDistanceAngle {
+                distance,
+                angle_deg,
+                ..
+            } => {
+                let d_other =
+                    Self::distance_angle_other(*distance, *angle_deg, wedge_angle_rad, ctx)?;
+                (*distance - d_other).abs() <= ctx.length_margin()
+            }
+        };
+        if symmetric {
+            Ok(true)
+        } else {
+            Err(blend_refusal(
+                "asymmetric chamfer requires an explicit reference face",
+            ))
         }
-        let area_tol = area_a.max(area_b) * ctx.sin_margin();
-        if (area_a - area_b).abs() > area_tol {
-            return Ok(area_a > area_b);
-        }
-        Ok(true)
     }
 
-    /// Resolves `(setback_a, setback_b)` for a chamfer edge given support metadata
-    /// and the wedge angle `beta in (0, pi)` between the two support half-planes.
-    #[allow(clippy::too_many_arguments)]
+    /// Resolves `(setback_a, setback_b)` for a chamfer edge given support group ids
+    /// and the wedge angle `wedge_angle_rad in (0, pi)` between the two support half-planes.
     pub(crate) fn resolve_chamfer_distances(
         &self,
         group_a: u64,
         group_b: u64,
-        is_plane_a: bool,
-        is_plane_b: bool,
-        area_a: f64,
-        area_b: f64,
         wedge_angle_rad: f64,
         ctx: &ToleranceCtx,
     ) -> Result<(f64, f64), Cause> {
@@ -232,9 +262,8 @@ impl BlendKind {
                 distance2,
                 ..
             } => {
-                let ref_is_a = self.resolve_chamfer_ref_is_a(
-                    group_a, group_b, is_plane_a, is_plane_b, area_a, area_b, ctx,
-                )?;
+                let ref_is_a =
+                    self.resolve_chamfer_ref_is_a(group_a, group_b, wedge_angle_rad, ctx)?;
                 Ok(if ref_is_a {
                     (*distance1, *distance2)
                 } else {
@@ -246,19 +275,10 @@ impl BlendKind {
                 angle_deg,
                 ..
             } => {
-                let ref_is_a = self.resolve_chamfer_ref_is_a(
-                    group_a, group_b, is_plane_a, is_plane_b, area_a, area_b, ctx,
-                )?;
-                let theta = angle_deg.to_radians();
-                if !(theta > ctx.sin_margin()
-                    && wedge_angle_rad + theta < std::f64::consts::PI - DIHEDRAL_CLEARANCE_RAD)
-                {
-                    return Err(blend_refusal("chamfer angle exceeds dihedral wedge limit"));
-                }
-                let d_other = *distance * theta.sin() / (wedge_angle_rad + theta).sin();
-                if !(d_other.is_finite() && d_other > ctx.length_margin()) {
-                    return Err(blend_refusal("degenerate distance-angle chamfer setback"));
-                }
+                let ref_is_a =
+                    self.resolve_chamfer_ref_is_a(group_a, group_b, wedge_angle_rad, ctx)?;
+                let d_other =
+                    Self::distance_angle_other(*distance, *angle_deg, wedge_angle_rad, ctx)?;
                 Ok(if ref_is_a {
                     (*distance, d_other)
                 } else {
@@ -536,14 +556,6 @@ fn rewrite_planar_network(
 ) -> Result<ResultTable, Cause> {
     let verts = table.vertices();
     let faces = table.faces();
-    let scale_ref = verts
-        .iter()
-        .flat_map(|v| v.point.iter())
-        .fold(1.0_f64, |acc, c| acc.max(c.abs()));
-    let mut group_areas: HashMap<u64, f64> = HashMap::new();
-    for f in faces {
-        *group_areas.entry(f.group_id.0).or_insert(0.0) += f.area;
-    }
 
     // 1. Build PlanarEdgeSpec for every selected straight edge.
     let mut specs: Vec<PlanarEdgeSpec> = Vec::with_capacity(handles.len());
@@ -607,9 +619,7 @@ fn rewrite_planar_network(
                 let beta = dot(u_left, u_right).clamp(-1.0, 1.0).acos();
                 let gl = faces[fl].group_id.0;
                 let gr = faces[fr].group_id.0;
-                let al = group_areas.get(&gl).copied().unwrap_or(faces[fl].area);
-                let ar = group_areas.get(&gr).copied().unwrap_or(faces[fr].area);
-                kind.resolve_chamfer_distances(gl, gr, true, true, al, ar, beta, ctx)?
+                kind.resolve_chamfer_distances(gl, gr, beta, ctx)?
             }
         };
         if !(setback_left.is_finite()
@@ -884,7 +894,7 @@ fn rewrite_planar_network(
                     } else {
                         [c2[2], c2[1], c2[0]]
                     };
-                    let tol = 1.0e-5 * scale_ref.max(1.0); // H-3: miter tolerance scaled by scale_ref
+                    let tol = 10.0 * ctx.length_margin();
                     let mid1 = eval_rational_quad(c1_so[0], c1_so[1], c1_so[2], wm1, 0.5);
                     let mid2 = eval_rational_quad(c2_so[0], c2_so[1], c2_so[2], wm2, 0.5);
                     if norm(sub(c1_so[0], c2_so[0])) > tol
@@ -962,7 +972,7 @@ fn rewrite_planar_network(
                     let q2_o = sp2
                         .project_onto_plane(q2_other_raw, p_v, n_o1)
                         .ok_or_else(|| blend_refusal("chamfer miter projection singular"))?;
-                    let tol = 1.0e-5 * scale_ref.max(1.0); // H-3: miter tolerance scaled by scale_ref
+                    let tol = 10.0 * ctx.length_margin();
                     let v_s = push_vertex(q_s);
                     insert_unique_replacement(&mut face_vert_replacements, f_shared, v, vec![v_s])?;
 
@@ -1590,7 +1600,7 @@ fn rewrite_planar_network(
                         })?;
                 let outward = normalize(normal_sum)
                     .ok_or_else(|| blend_refusal("setback corner faces cancel"))?;
-                let pieces = setback_pieces(&rim, &mut push_vertex, outward, scale_ref)?;
+                let pieces = setback_pieces(&rim, &mut push_vertex, outward, ctx)?;
                 for (piece, (net, outer)) in pieces.into_iter().enumerate() {
                     let fid = hash_authored_face(
                         table.revision(),
@@ -1630,7 +1640,7 @@ fn rewrite_planar_network(
         let ql_end = pool[end_c.verts[0]];
         let qr_start = pool[*start_c.verts.last().ok_or_else(|| blend_refusal("empty"))?];
         let qr_end = pool[*end_c.verts.last().ok_or_else(|| blend_refusal("empty"))?];
-        let min_len = 1.0e-6 * scale_ref.max(1.0);
+        let min_len = ctx.length_margin();
         if dot(sub(ql_end, ql_start), sp.tangent) <= min_len
             || dot(sub(qr_end, qr_start), sp.tangent) <= min_len
         {
@@ -1874,7 +1884,7 @@ fn setback_pieces(
     rim: &[SetbackArc],
     push_vertex: &mut impl FnMut([f64; 3]) -> usize,
     outward: [f64; 3],
-    scale_ref: f64,
+    ctx: &ToleranceCtx,
 ) -> Result<Vec<(RationalNet, Vec<usize>)>, Cause> {
     let m = rim.len();
     if m < 8 || m % 2 != 0 {
@@ -1999,7 +2009,7 @@ fn setback_pieces(
     }
     // Regular and outward at every sample (FloatDecided; the pieces' interval
     // certificates are not ported).
-    let floor = 1.0e-12 * scale_ref.max(1.0) * scale_ref.max(1.0);
+    let floor = ctx.length2_margin();
     for (net, _) in &out {
         for i in 0..=6 {
             for j in 0..=6 {
@@ -2172,10 +2182,6 @@ fn rewrite_circular_rim(
 
     let faces = table.faces();
     let verts = table.vertices();
-    let scale_ref = verts
-        .iter()
-        .flat_map(|v| v.point.iter())
-        .fold(1.0_f64, |acc, c| acc.max(c.abs()));
 
     // Identify the planar face and the cylinder face group.
     let (plane_fi, plane_is_left, cyl_gid) = match (
@@ -2256,23 +2262,14 @@ fn rewrite_circular_rim(
     let (d_plane, d_cyl) = if kind.is_fillet() {
         (size, size)
     } else {
-        let cyl_area: f64 = faces
-            .iter()
-            .filter(|f| f.group_id == cyl_gid)
-            .map(|f| f.area)
-            .sum();
         kind.resolve_chamfer_distances(
             faces[plane_fi].group_id.0,
             cyl_gid.0,
-            true,
-            false,
-            faces[plane_fi].area,
-            cyl_area,
             std::f64::consts::FRAC_PI_2,
             ctx,
         )?
     };
-    let tol = 1.0e-6 * scale_ref.max(1.0); // H-3: rim clearance scaled by scale_ref
+    let tol = ctx.length_margin();
     if cyl_extent <= d_cyl + tol {
         return Err(blend_refusal(
             "rim blend size exceeds available cylinder length",
