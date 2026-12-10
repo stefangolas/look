@@ -3976,16 +3976,16 @@ impl EdgeCurve {
     /// assignments, each within the context tolerance (the `near_pt`
     /// semantics: Euclidean distance against `tau_rep * model_scale`).
     fn reconciles_edge_curve(ctx: &ToleranceCtx, curve: &Curve3D, p: Point3, q: Point3) -> bool {
-        let front = curve.front();
-        let back = curve.back();
+        let (start, end) = curve.evaluation_range();
+        let (front, back) = (curve.subs(start), curve.subs(end));
         let within = |a: Point3, b: Point3| (a - b).magnitude() <= ctx.length_margin();
         (within(front, p) && within(back, q)) || (within(front, q) && within(back, p))
     }
 
     /// Both endpoint residuals under the better of the two assignments.
     fn best_endpoint_residuals(curve: &Curve3D, p: Point3, q: Point3) -> (f64, f64) {
-        let front = curve.front();
-        let back = curve.back();
+        let (start, end) = curve.evaluation_range();
+        let (front, back) = (curve.subs(start), curve.subs(end));
         let front_p = (front - p).magnitude();
         let back_q = (back - q).magnitude();
         let front_q = (front - q).magnitude();

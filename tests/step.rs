@@ -322,3 +322,24 @@ fn step_colours_do_not_change_the_geometry() {
         "triangle count must not change with appearance"
     );
 }
+
+#[test]
+fn step_edge_endpoints_on_spline_support_survive_conversion() {
+    use truck_stepio::r#in::{EdgeCurveHolder, Table, ruststep::tables::EntityTable};
+
+    for (fixture, edge_id) in [
+        (
+            include_str!("fixtures/step-edge-import/case-01.stepdata"),
+            815,
+        ),
+        (
+            include_str!("fixtures/step-edge-import/case-02.stepdata"),
+            333,
+        ),
+    ] {
+        let data = fixture.parse().unwrap();
+        let table = Table::from_owned_data_section(data);
+        let edge = EntityTable::<EdgeCurveHolder>::get_owned(&table, edge_id).unwrap();
+        edge.parse_curve3d().unwrap();
+    }
+}
