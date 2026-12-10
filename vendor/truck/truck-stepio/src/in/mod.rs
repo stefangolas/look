@@ -3929,11 +3929,11 @@ impl EdgeCurve {
         Ok(curve)
     }
     pub fn parse_curve3d(&self) -> Result<Curve3D, StepConvertingError> {
-        let p = Point3::from(&self.edge_start.vertex_geometry);
-        let q = Point3::from(&self.edge_end.vertex_geometry);
+        let start = Point3::from(&self.edge_start.vertex_geometry);
+        let end = Point3::from(&self.edge_end.vertex_geometry);
         let (p, q) = match self.same_sense {
-            true => (p, q),
-            false => (q, p),
+            true => (start, end),
+            false => (end, start),
         };
         let ctx = ToleranceCtx::unscaled_legacy();
         // OCCT-HIGH-ROI-CLUSTER-001 C2: the converted curve must reconcile with
@@ -3946,6 +3946,9 @@ impl EdgeCurve {
         match primary {
             Ok(curve) if Self::reconciles_edge_curve(&ctx, &curve, p, q) => Ok(curve),
             Ok(curve) => {
+                if let Some(trimmed) = Self::trim_spline_to_vertices(&ctx, &curve, start, end) {
+                    return Ok(trimmed);
+                }
                 // The declared 3D curve parses but does not cover its vertices.
                 // The controlled rescue is the pcurve fallback (C2), gated by
                 // the same reconciliation predicate; it never fires for an
@@ -3969,6 +3972,123 @@ impl EdgeCurve {
                 Err(original)
             }
         }
+    }
+
+    /// A topological edge can use a subinterval of its spline carrier.
+    fn trim_spline_to_vertices(
+        ctx: &ToleranceCtx,
+        curve: &Curve3D,
+        start: Point3,
+        end: Point3,
+    ) -> Option<Curve3D> {
+        let margin = ctx.length_margin();
+        if start.distance(end) <= margin {
+            return None;
+        }
+        let axis = match curve {
+            Curve3D::BSplineCurve(spline) => {
+                Self::monotone_spline_axis(spline.control_points().iter().copied())
+            }
+            Curve3D::NurbsCurve(spline)
+                if spline
+                    .control_points()
+                    .iter()
+                    .all(|p| p.w.is_finite() && p.w > 0.0) =>
+            {
+                Self::monotone_spline_axis(
+                    spline
+                        .control_points()
+                        .iter()
+                        .map(|p| Point3::new(p.x / p.w, p.y / p.w, p.z / p.w)),
+                )
+            }
+            _ => None,
+        }?;
+        let (lo, hi) = curve.evaluation_range();
+        if !(lo.is_finite() && hi.is_finite() && lo < hi) {
+            return None;
+        }
+        let endpoints = (curve.subs(lo), curve.subs(hi));
+        let parameter = |vertex| {
+            Self::monotone_spline_vertex_parameter(curve, (lo, hi), endpoints, vertex, axis, margin)
+        };
+        let (a, b) = (parameter(start)?, parameter(end)?);
+        if a >= b {
+            return None;
+        }
+
+        let mut trimmed = curve.clone();
+        if a > lo {
+            trimmed = trimmed.cut(a);
+        }
+        if b < hi {
+            trimmed.cut(b);
+        }
+        let (lo, hi) = trimmed.evaluation_range();
+        (lo < hi
+            && trimmed.subs(lo).distance(start) <= margin
+            && trimmed.subs(hi).distance(end) <= margin)
+            .then_some(trimmed)
+    }
+
+    /// A coordinate on which the spline is strictly monotone, when the control
+    /// points establish one. For a rational spline, supply the projected control
+    /// points only after verifying that all weights are finite and positive.
+    /// An ordered control polygon stays ordered under knot insertion with
+    /// positive weights, giving each coordinate in its range one parameter.
+    fn monotone_spline_axis(points: impl IntoIterator<Item = Point3>) -> Option<usize> {
+        let mut points = points.into_iter();
+        let first = points.next()?;
+        let mut previous = first;
+        let mut increasing = [true; 3];
+        let mut decreasing = [true; 3];
+        for point in points {
+            for axis in 0..3 {
+                increasing[axis] &= point[axis] > previous[axis];
+                decreasing[axis] &= point[axis] < previous[axis];
+            }
+            previous = point;
+        }
+        (0..3)
+            .filter(|&axis| increasing[axis] || decreasing[axis])
+            .map(|axis| (axis, (previous[axis] - first[axis]).abs()))
+            .filter(|&(_, span)| span.is_finite() && span > 0.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(axis, _)| axis)
+    }
+
+    /// Resolve one vertex on a spline with a strictly monotone coordinate.
+    fn monotone_spline_vertex_parameter(
+        curve: &Curve3D,
+        (mut lo, mut hi): (f64, f64),
+        (from, to): (Point3, Point3),
+        vertex: Point3,
+        axis: usize,
+        tolerance: f64,
+    ) -> Option<f64> {
+        if from.distance(vertex) <= tolerance {
+            return Some(lo);
+        }
+        if to.distance(vertex) <= tolerance {
+            return Some(hi);
+        }
+        let (a, b, target) = (from[axis], to[axis], vertex[axis]);
+        if !(a.min(b)..a.max(b)).contains(&target) {
+            return None;
+        }
+        for _ in 0..64 {
+            let mid = lo.midpoint(hi);
+            if mid == lo || mid == hi {
+                break;
+            }
+            if (curve.subs(mid)[axis] < target) == (a < b) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let parameter = lo.midpoint(hi);
+        (curve.subs(parameter).distance(vertex) <= tolerance).then_some(parameter)
     }
 
     /// The C2 reconciliation predicate: the curve's two range endpoints must
@@ -4160,16 +4280,12 @@ impl EdgeCurve {
                 Curve3D::PCurve(truck::PCurve::new(Box::new(curve2d), Box::new(surface)))
             }
             CurveAny::SurfaceCurve(c) => {
-                if ctx.near_pt(p, q) {
-                    // BG-TOL-001: model
-                    return Self::sub_parse_curve3d(&c.curve_3d, p, q, same_sense);
-                }
                 // OCCT-HIGH-ROI-CLUSTER-001 C1: the declared 3D curve is
                 // mandatory for a `SURFACE_CURVE` and is honored over any
                 // `master_representation` preference. A pcurve realization is
                 // only ever reached through the gated fallback in
                 // `parse_curve3d`, never branched to here.
-                Self::sub_parse_curve3d(&c.curve_3d, p, q, same_sense)?
+                return Self::sub_parse_curve3d(&c.curve_3d, p, q, same_sense);
             }
         };
         if !same_sense {
