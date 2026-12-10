@@ -756,10 +756,15 @@ pub fn wrap_shell_with_closure(
             .into_iter()
             .enumerate()
             .map(|(f, face)| {
-                let closure = face
+                let mut closure = face
                     .provenance
                     .surface_id
                     .and_then(|id| closure_map.get(&id.get()).copied());
+                if face.provenance.surface_axes_swapped {
+                    if let Some(closure) = &mut closure {
+                        std::mem::swap(&mut closure.u_closed, &mut closure.v_closed);
+                    }
+                }
                 CompressedFace {
                     boundaries: face.boundaries,
                     orientation: face.orientation,

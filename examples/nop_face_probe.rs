@@ -18,7 +18,7 @@ use truck_stepio::r#in::{
     Table,
     step_geometry::{Curve3D, Surface},
 };
-use truck_topology::compress::{CompressedShell, FaceProvenance};
+use truck_topology::compress::CompressedShell;
 
 type Cshell = CompressedShell<Point3, Curve3D, Surface>;
 
@@ -122,12 +122,7 @@ fn main() -> anyhow::Result<()> {
                     boundaries: face.boundaries.clone(),
                     orientation: face.orientation,
                     surface: face.surface.clone(),
-                    provenance: FaceProvenance {
-                        definition_id: face.provenance.definition_id,
-                        use_id: face.provenance.use_id,
-                        surface_id: face.provenance.surface_id,
-                        outer_bound: face.provenance.outer_bound,
-                    },
+                    provenance: face.provenance,
                 }],
                 source_geometric_uncertainty: cshell.source_geometric_uncertainty,
             };

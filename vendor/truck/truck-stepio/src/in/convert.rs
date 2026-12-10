@@ -468,6 +468,7 @@ impl Table {
                 use_id: use_id.map(SourceEntityId::new),
                 definition_id: definition_id.map(SourceEntityId::new),
                 surface_id: None,
+                surface_axes_swapped: false,
                 // Established below, once the bounds have been read.
                 outer_bound: OuterBoundStanding::NotRetained,
             };
@@ -478,11 +479,17 @@ impl Table {
                 });
                 continue;
             };
+            let invert = !face.same_sense && std::env::var_os("TRUCK_NO_INVERT").is_none();
             let provenance = FaceProvenance {
                 surface_id: surface_id.map(SourceEntityId::new),
+                surface_axes_swapped: invert
+                    && matches!(
+                        surface,
+                        Surface::BSplineSurface(_) | Surface::NurbsSurface(_)
+                    ),
                 ..partial
             };
-            if !face.same_sense && std::env::var_os("TRUCK_NO_INVERT").is_none() {
+            if invert {
                 surface.invert()
             }
             // Same rule one level up: a face missing a bound is a broken face,
@@ -1208,6 +1215,7 @@ mod provenance_tests {
             use_id: Some(SourceEntityId::new(811)),
             definition_id: Some(SourceEntityId::new(402)),
             surface_id: Some(SourceEntityId::new(91)),
+            surface_axes_swapped: false,
             // This test predates the field and stopped compiling when it
             // landed. What it is about is the three *identities*; the
             // outer-bound standing is not one of them.
