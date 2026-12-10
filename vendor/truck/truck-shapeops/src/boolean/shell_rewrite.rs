@@ -34,7 +34,9 @@ use std::collections::BTreeSet;
 use super::distance_oracle::{
     aabb_of_points, BallCellDecision, DistanceOracle, DistancePiece, PieceGeom,
 };
-use super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, RationalNet};
+use super::nary::{
+    CarrierClass, ConstructionGrade, LeafBoundary, LeafFaceInput, RationalNet, StageOutput,
+};
 use super::result_table::{
     add, cross, dot, neg, norm, normalize, scale, sub, FaceCarrier, FaceId, ResultTable,
 };
@@ -510,8 +512,30 @@ pub struct ShellReport {
     pub min_focal_factor: f64,
     /// Number of local vertex stars certified embedded via positive projection.
     pub stars_certified: usize,
+    /// Number of local vertex stars lacking a certified positive projection.
+    pub stars_uncertified: usize,
+    /// Number of curved wall faces emitted via planar fallback nets.
+    pub curved_wall_fallbacks: usize,
     /// Minimum edge-length ratio `len(offset_edge) / len(source_edge)` across all edges.
     pub min_edge_ratio: f64,
+    /// Cumulative epistemic grade of the constructed shell.
+    pub grade: ConstructionGrade,
+    /// Explicit witness residuals recorded when shelling fell back or left
+    /// local stars uncertified.
+    pub residuals: Vec<String>,
+}
+
+/// Runs [`shell_result_table`] and packages the result into a [`StageOutput`]
+/// carrying its [`ConstructionGrade`] and recorded witness residuals.
+pub fn shell_result_table_stage(
+    table: &ResultTable,
+    thickness: f64,
+    open_faces: &[FaceId],
+) -> Result<StageOutput<(ResultTable, ShellReport)>, ShellRefusal> {
+    let (out_table, report) = shell_result_table(table, thickness, open_faces)?;
+    let grade = report.grade.clone();
+    let residuals = report.residuals.clone();
+    Ok(StageOutput::new((out_table, report), grade, residuals))
 }
 
 /// Track D-A Local Analytic Shelling on a [`ResultTable`] (§I.6).
@@ -605,6 +629,9 @@ pub fn shell_result_table(
 
     let mut offset_pts: Vec<[f64; 3]> = Vec::with_capacity(src_verts.len());
     let mut stars_certified = 0usize;
+    let mut stars_uncertified = 0usize;
+    let mut grade = ConstructionGrade::CERTIFIED;
+    let mut residuals: Vec<String> = Vec::new();
     for (vi, v) in src_verts.iter().enumerate() {
         let inc = &vert_faces[vi];
         if inc.is_empty() {
@@ -613,14 +640,30 @@ pub fn shell_result_table(
         }
         // Check local star embeddedness (stars.rs / graphdisk.rs).
         // Non-convex/saddle vertices may lack a single projection direction
-        // while still shelling validly; record certification coverage rather
-        // than refusing build-first.
+        // while still shelling validly; record certification coverage,
+        // downgrade the grade, and attach a residual rather than refusing
+        // build-first.
         let normals: Vec<[f64; 3]> = inc
             .iter()
             .filter_map(|&fi| src_faces[fi].carrier.outward_normal_at(v.point))
             .collect();
         if !normals.is_empty() && find_star_projection(&normals).is_some() {
             stars_certified += 1;
+        } else {
+            stars_uncertified += 1;
+            super::witness::event("shell", "uncertified_star"); // @witness(shell.uncertified_star)
+            super::dlog::record("R6", "shell_uncertified_star")
+                .outcome("downgraded")
+                .point(v.point)
+                .text(|| {
+                    format!(
+                        "shell vertex {vi} star lacks positive projection direction (normals={})",
+                        normals.len()
+                    )
+                })
+                .emit();
+            grade.join(&truck_epistemics::P2Grade::FloatDecided, 0.0);
+            residuals.push(format!("shell.uncertified_star:vertex={vi}"));
         }
         let inc_carriers: Vec<&FaceCarrier> = inc.iter().map(|&fi| &offset_carriers[fi]).collect();
         let solved = solve_offset_vertex(v.point, &inc_carriers)
@@ -841,11 +884,19 @@ pub fn shell_result_table(
                 .collect()
         };
 
+    let mut curved_wall_fallbacks = 0usize;
     for (fi, f) in src_faces.iter().enumerate() {
         let src_loop = f.outer.clone();
         let off_loop: Vec<usize> = f.outer.iter().map(|&vi| vi + n_v).collect();
         if !matches!(f.carrier, FaceCarrier::Plane { .. }) {
+            curved_wall_fallbacks += 1;
             super::witness::event("shell", "curved_wall_planar_fallback"); // @witness(shell.curved_wall_planar_fallback)
+            super::dlog::record("R6", "shell_curved_wall_planar_fallback")
+                .outcome("downgraded")
+                .text(|| format!("shell face {:?} curved carrier emitted as planar net", f.id))
+                .emit();
+            grade.join(&truck_epistemics::P2Grade::FloatDecided, 0.0);
+            residuals.push(format!("shell.curved_wall_planar_fallback:face={}", f.id.0));
         }
         let src_holes: Vec<Vec<usize>> = f.holes.clone();
         let off_holes: Vec<Vec<usize>> = f
@@ -967,7 +1018,11 @@ pub fn shell_result_table(
             opening_count: open_set.len(),
             min_focal_factor,
             stars_certified,
+            stars_uncertified,
+            curved_wall_fallbacks,
             min_edge_ratio,
+            grade,
+            residuals,
         },
     ))
 }
@@ -1789,6 +1844,10 @@ mod tests {
         let (vol, _) = hollow.exact_volume_and_area();
         assert!((vol - 37.0).abs() < 1.0e-9, "expected vol 37.0, got {vol}");
         assert_eq!(rep.stars_certified, 8);
+        assert_eq!(rep.stars_uncertified, 0);
+        assert_eq!(rep.curved_wall_fallbacks, 0);
+        assert!(rep.grade.is_certified());
+        assert!(rep.residuals.is_empty());
 
         // Closed outward wall t = +0.5: V = 5^3 - 4^3 = 125 - 64 = 61.0.
         let (out_wall, _) = shell_result_table(&box4, 0.5, &[]).expect("outward wall");
@@ -2001,5 +2060,122 @@ mod tests {
         // 2. Non-positive radius refuses cleanly.
         assert!(morph_open(&cube, 0.0, ShellJoinStyle::SharpMiter).is_err());
         assert!(morph_close(&cube, -0.5, ShellJoinStyle::SharpMiter).is_err());
+    }
+
+    #[test]
+    fn curved_wall_fallback_and_uncertified_star_downgrade_grade_and_record_stage_output() {
+        // Build a closed 4-quarter cylinder ResultTable (4 FaceCarrier::Cylinder
+        // walls + 2 planar caps). Local shelling preserves build-first while
+        // downgrading ConstructionGrade to FloatDecided and recording
+        // curved_wall_planar_fallback residuals in StageOutput.
+        let r = 3.0_f64;
+        let h = 4.0_f64;
+        let hz = 0.5 * h;
+        let mut verts = Vec::new();
+        for z in [-hz, hz] {
+            for k in 0..8 {
+                let th = (k as f64) * std::f64::consts::FRAC_PI_4;
+                verts.push([r * th.cos(), r * th.sin(), z]);
+            }
+        }
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let mut face_inputs = Vec::new();
+        // Bottom cap (-Z) and top cap (+Z).
+        face_inputs.push(LeafFaceInput {
+            loop_: (0..8).rev().collect(),
+            carriers: vec![CarrierClass::Line; 8],
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net: None,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        });
+        face_inputs.push(LeafFaceInput {
+            loop_: (8..16).collect(),
+            carriers: vec![CarrierClass::Line; 8],
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net: None,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        });
+        // 4 quarter-cylinder barrel faces, each with an exact degree-(2,1) rational net.
+        for q in 0..4 {
+            let a0 = (q as f64) * std::f64::consts::FRAC_PI_2;
+            let a2 = ((q + 1) as f64) * std::f64::consts::FRAC_PI_2;
+            let am = 0.5 * (a0 + a2);
+            let p0 = [r * a0.cos(), r * a0.sin()];
+            let p2 = [r * a2.cos(), r * a2.sin()];
+            let rm = r * std::f64::consts::SQRT_2;
+            let p1 = [rm * am.cos(), rm * am.sin()];
+            let net = RationalNet::from_parts(
+                2,
+                1,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![
+                    [p0[0], p0[1], -hz],
+                    [p1[0], p1[1], -hz],
+                    [p2[0], p2[1], -hz],
+                    [p0[0], p0[1], hz],
+                    [p1[0], p1[1], hz],
+                    [p2[0], p2[1], hz],
+                ],
+                vec![1.0, w, 1.0, 1.0, w, 1.0],
+                vec![
+                    [0.0, 0.0],
+                    [0.5, 0.0],
+                    [1.0, 0.0],
+                    [1.0, 1.0],
+                    [0.5, 1.0],
+                    [0.0, 1.0],
+                ],
+            );
+            let b0 = 2 * q;
+            let b1 = 2 * q + 1;
+            let b2 = (2 * q + 2) % 8;
+            face_inputs.push(LeafFaceInput {
+                loop_: vec![b0, b1, b2, 8 + b2, 8 + b1, 8 + b0],
+                carriers: vec![CarrierClass::Circle; 6],
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net,
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            });
+        }
+        let boundary =
+            LeafBoundary::from_face_inputs(verts, face_inputs).expect("cylinder boundary");
+        let table = ResultTable::from_assembly(None, &boundary, &[]);
+        let top_id = table
+            .faces()
+            .iter()
+            .find(|f| f.centroid[2] > hz - 0.001)
+            .expect("top cap")
+            .id;
+
+        let stage_out = shell_result_table_stage(&table, -0.25, &[top_id])
+            .expect("build-first shelling succeeds on curved cylinder walls");
+        let (_, ref rep) = stage_out.value;
+        assert_eq!(rep.curved_wall_fallbacks, 4);
+        assert!(
+            stage_out.grade.is_float_decided(),
+            "curved_wall_planar_fallback must downgrade grade to FloatDecided"
+        );
+        assert!(!stage_out.is_certified());
+        assert!(
+            stage_out
+                .residuals
+                .iter()
+                .any(|r| r.contains("curved_wall_planar_fallback")),
+            "residuals must record curved_wall_planar_fallback: {:?}",
+            stage_out.residuals
+        );
     }
 }

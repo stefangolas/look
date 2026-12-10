@@ -34,8 +34,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
-    Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation, stage_run,
+    Cause, CauseInfo, ClaimVerdict, Evidence, NodeId, Proposition, Reason, RefusalKind, Violation,
+    stage_run,
 };
+use truck_epistemics::{P2Grade, P2GradeRequirement, Policy};
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 
 use crate::bd_bridge::TreeNode;
@@ -859,13 +861,7 @@ fn collect_row_uninterned(
 ) -> Result<(), Refusal> {
     match csg {
         Csg::Leaf { recipe, place, .. } => {
-            let leaf = stage_run(
-                Stage::R1,
-                node,
-                &(recipe, place),
-                |(recipe, place)| leaf::build_leaf(recipe, place),
-                |_, _| ClaimVerdict::Proven(()),
-            )?;
+            let leaf = stage(Stage::R1, node, || leaf::build_leaf(recipe, place))?;
             out.push(leaf);
             Ok(())
         }
@@ -913,8 +909,10 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
     {
         if leaf::is_identity_placement(place) {
             let realized = stage(Stage::R6, node, || {
-                let table = eval_blend_rewrite(base, *kind, handles)?;
-                Ok(Realized::from_result_table(table))
+                let out = eval_blend_rewrite_stage(base, *kind, handles)?;
+                Ok(Realized::from_result_table(out.value)
+                    .with_construction_grade(&out.grade)
+                    .with_residuals(out.residuals))
             })?;
             let _facts = stage(Stage::R7, node, || {
                 observe::facts::facts_of_realized(&realized)
@@ -939,8 +937,10 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
     {
         if leaf::is_identity_placement(place) {
             let realized = stage(Stage::R6, node, || {
-                let table = eval_shell_rewrite(base, *thickness, opening_faces, *mode)?;
-                Ok(Realized::from_result_table(table))
+                let out = eval_shell_rewrite_stage(base, *thickness, opening_faces, *mode)?;
+                Ok(Realized::from_result_table(out.value)
+                    .with_construction_grade(&out.grade)
+                    .with_residuals(out.residuals))
             })?;
             let _facts = stage(Stage::R7, node, || {
                 observe::facts::facts_of_realized(&realized)
@@ -1052,16 +1052,11 @@ pub(crate) fn realize_as_leaf_solid(
         let signatures = stage(Stage::R4, node, || {
             truck_shapeops::boolean::nclassify::nary_classify(&fragments, work_leaves)
         })?;
-        let selected = stage(Stage::R5, node, || {
-            Ok(truck_shapeops::boolean::select::nary_select(
-                work_f,
-                &fragments,
-                &signatures,
-            ))
-        })?;
+        let selected = stage_r5(node, work_f, &fragments, &signatures)?;
         let realized = stage(Stage::R6, node, || {
-            truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)
-                .map(|r| r.with_construction_grade(signatures.construction_grade()))
+            assemble_with_upstream_attribution(&fragments, &signatures, || {
+                truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)
+            })
         })?;
         Ok(truck_shapeops::boolean::nassemble::realized_to_leaf_solid(
             &realized,
@@ -1105,6 +1100,17 @@ pub(crate) fn eval_blend_rewrite(
     kind: crate::csg::BlendRewriteKind,
     handles: &[crate::bd_bridge::BlendHandleRow],
 ) -> Result<truck_shapeops::boolean::result_table::ResultTable, Cause> {
+    eval_blend_rewrite_stage(base, kind, handles).map(|out| out.value)
+}
+
+fn eval_blend_rewrite_stage(
+    base: &TreeNode,
+    kind: crate::csg::BlendRewriteKind,
+    handles: &[crate::bd_bridge::BlendHandleRow],
+) -> Result<
+    truck_shapeops::boolean::nary::StageOutput<truck_shapeops::boolean::result_table::ResultTable>,
+    Cause,
+> {
     let base_set = realize_tree(base).map_err(|refusal| Cause::Local {
         backing: refusal.backing(),
         kind: refusal.kind(),
@@ -1126,19 +1132,19 @@ pub(crate) fn eval_blend_rewrite(
             partial: None,
         });
     }
-    let table = base_set.members()[0]
-        .realized()
-        .result_table()
-        .ok_or_else(|| Cause::Local {
-            backing: Backing::Inconclusive,
-            kind: RefusalKind::AssemblyNonManifold,
-            leaves: Vec::new(),
-            evidence: Evidence {
-                residual: Some("realized base carries no ResultTable".to_string()),
-                ..Evidence::default()
-            },
-            partial: None,
-        })?;
+    let base_realized = base_set.members()[0].realized();
+    let base_grade = base_realized.construction_grade().clone();
+    let base_residuals = base_realized.residuals().to_vec();
+    let table = base_realized.result_table().ok_or_else(|| Cause::Local {
+        backing: Backing::Inconclusive,
+        kind: RefusalKind::AssemblyNonManifold,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            residual: Some("realized base carries no ResultTable".to_string()),
+            ..Evidence::default()
+        },
+        partial: None,
+    })?;
     let blend_kind = match kind {
         crate::csg::BlendRewriteKind::Fillet { radius } => {
             truck_shapeops::boolean::blend_rewrite::BlendKind::Fillet { radius }
@@ -1152,7 +1158,16 @@ pub(crate) fn eval_blend_rewrite(
         .copied()
         .map(query::row_to_edge_handle)
         .collect();
-    truck_shapeops::boolean::blend_rewrite::rewrite_blend(table, &resolved_handles, blend_kind)
+    let rewritten = truck_shapeops::boolean::blend_rewrite::rewrite_blend(
+        table,
+        &resolved_handles,
+        blend_kind,
+    )?;
+    Ok(truck_shapeops::boolean::nary::StageOutput::new(
+        rewritten,
+        base_grade,
+        base_residuals,
+    ))
 }
 
 /// Evaluates an M5/M7 analytic shelling rewrite (`ShellRewrite`) by realizing
@@ -1164,12 +1179,25 @@ pub(crate) fn eval_shell_rewrite(
     opening_faces: &[u64],
     mode: crate::csg::ShellRewriteMode,
 ) -> Result<truck_shapeops::boolean::result_table::ResultTable, Cause> {
+    eval_shell_rewrite_stage(base, thickness, opening_faces, mode).map(|out| out.value)
+}
+
+fn eval_shell_rewrite_stage(
+    base: &TreeNode,
+    thickness: f64,
+    opening_faces: &[u64],
+    mode: crate::csg::ShellRewriteMode,
+) -> Result<
+    truck_shapeops::boolean::nary::StageOutput<truck_shapeops::boolean::result_table::ResultTable>,
+    Cause,
+> {
     use truck_shapeops::boolean::candidate_arrange::{
         ShellJoinStyle, ShellRegionMode, global_shell_solid_with_join,
     };
+    use truck_shapeops::boolean::nary::StageOutput;
     use truck_shapeops::boolean::result_table::FaceId;
     use truck_shapeops::boolean::shell_rewrite::{
-        ShellRefusal, morph_close, morph_open, shell_result_table,
+        ShellRefusal, morph_close, morph_open, shell_result_table_stage,
     };
 
     let base_set = realize_tree(base).map_err(|refusal| Cause::Local {
@@ -1193,19 +1221,19 @@ pub(crate) fn eval_shell_rewrite(
             partial: None,
         });
     }
-    let table = base_set.members()[0]
-        .realized()
-        .result_table()
-        .ok_or_else(|| Cause::Local {
-            backing: Backing::Inconclusive,
-            kind: RefusalKind::AssemblyNonManifold,
-            leaves: Vec::new(),
-            evidence: Evidence {
-                residual: Some("realized base carries no ResultTable".to_string()),
-                ..Evidence::default()
-            },
-            partial: None,
-        })?;
+    let base_realized = base_set.members()[0].realized();
+    let mut base_grade = base_realized.construction_grade().clone();
+    let mut base_residuals = base_realized.residuals().to_vec();
+    let table = base_realized.result_table().ok_or_else(|| Cause::Local {
+        backing: Backing::Inconclusive,
+        kind: RefusalKind::AssemblyNonManifold,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            residual: Some("realized base carries no ResultTable".to_string()),
+            ..Evidence::default()
+        },
+        partial: None,
+    })?;
     let openings: Vec<FaceId> = opening_faces.iter().copied().map(FaceId).collect();
     let region_mode = if thickness < 0.0 {
         ShellRegionMode::InwardHollow
@@ -1223,18 +1251,27 @@ pub(crate) fn eval_shell_rewrite(
         partial: None,
     };
     match mode {
-        crate::csg::ShellRewriteMode::Local => shell_result_table(table, thickness, &openings)
-            .map(|(t, _)| t)
-            .map_err(|e| map_shell_err(format!("shell_rewrite refused: {e:?}"))),
+        crate::csg::ShellRewriteMode::Local => {
+            let out = shell_result_table_stage(table, thickness, &openings)
+                .map_err(|e| map_shell_err(format!("shell_rewrite refused: {e:?}")))?;
+            base_grade.join_grade(&out.grade);
+            base_residuals.extend(out.residuals);
+            Ok(StageOutput::new(out.value.0, base_grade, base_residuals))
+        }
         crate::csg::ShellRewriteMode::GlobalMiter => {
             if !openings.is_empty() {
                 return Err(map_shell_err(
                     "global_miter shelling supports closed shells only".to_string(),
                 ));
             }
-            global_shell_solid_with_join(table, thickness, region_mode, ShellJoinStyle::SharpMiter)
-                .map(|(t, _)| t)
-                .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))
+            let (t, _) = global_shell_solid_with_join(
+                table,
+                thickness,
+                region_mode,
+                ShellJoinStyle::SharpMiter,
+            )
+            .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))?;
+            Ok(StageOutput::new(t, base_grade, base_residuals))
         }
         crate::csg::ShellRewriteMode::GlobalRound => {
             if !openings.is_empty() {
@@ -1242,14 +1279,14 @@ pub(crate) fn eval_shell_rewrite(
                     "global_round shelling supports closed shells only".to_string(),
                 ));
             }
-            global_shell_solid_with_join(
+            let (t, _) = global_shell_solid_with_join(
                 table,
                 thickness,
                 region_mode,
                 ShellJoinStyle::RoundedEuclidean { arc_segments: 6 },
             )
-            .map(|(t, _)| t)
-            .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))
+            .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))?;
+            Ok(StageOutput::new(t, base_grade, base_residuals))
         }
         crate::csg::ShellRewriteMode::MorphOpen => {
             if !openings.is_empty() {
@@ -1257,9 +1294,9 @@ pub(crate) fn eval_shell_rewrite(
                     "morph_open does not accept opening faces".to_string(),
                 ));
             }
-            morph_open(table, thickness.abs(), ShellJoinStyle::SharpMiter)
-                .map(|(t, _)| t)
-                .map_err(|e| map_shell_err(format!("morph_open refused: {e:?}")))
+            let (t, _) = morph_open(table, thickness.abs(), ShellJoinStyle::SharpMiter)
+                .map_err(|e| map_shell_err(format!("morph_open refused: {e:?}")))?;
+            Ok(StageOutput::new(t, base_grade, base_residuals))
         }
         crate::csg::ShellRewriteMode::MorphClose => {
             if !openings.is_empty() {
@@ -1267,23 +1304,29 @@ pub(crate) fn eval_shell_rewrite(
                     "morph_close does not accept opening faces".to_string(),
                 ));
             }
-            morph_close(table, thickness.abs(), ShellJoinStyle::SharpMiter)
-                .map(|(t, _)| t)
-                .map_err(|e| map_shell_err(format!("morph_close refused: {e:?}")))
+            let (t, _) = morph_close(table, thickness.abs(), ShellJoinStyle::SharpMiter)
+                .map_err(|e| map_shell_err(format!("morph_close refused: {e:?}")))?;
+            Ok(StageOutput::new(t, base_grade, base_residuals))
         }
         crate::csg::ShellRewriteMode::Auto => {
-            match shell_result_table(table, thickness, &openings) {
-                Ok((t, _)) => Ok(t),
+            match shell_result_table_stage(table, thickness, &openings) {
+                Ok(out) => {
+                    base_grade.join_grade(&out.grade);
+                    base_residuals.extend(out.residuals);
+                    Ok(StageOutput::new(out.value.0, base_grade, base_residuals))
+                }
                 Err(
                     ShellRefusal::NonLocalCollision { .. } | ShellRefusal::TopologyChange { .. },
-                ) if openings.is_empty() => global_shell_solid_with_join(
-                    table,
-                    thickness,
-                    region_mode,
-                    ShellJoinStyle::SharpMiter,
-                )
-                .map(|(t, _)| t)
-                .map_err(|e| map_shell_err(format!("global_shell fallback refused: {e:?}"))),
+                ) if openings.is_empty() => {
+                    let (t, _) = global_shell_solid_with_join(
+                        table,
+                        thickness,
+                        region_mode,
+                        ShellJoinStyle::SharpMiter,
+                    )
+                    .map_err(|e| map_shell_err(format!("global_shell fallback refused: {e:?}")))?;
+                    Ok(StageOutput::new(t, base_grade, base_residuals))
+                }
                 Err(e) => Err(map_shell_err(format!("shell_rewrite refused: {e:?}"))),
             }
         }
@@ -1341,20 +1384,15 @@ fn realize_stages(
     let signatures = stage(Stage::R4, node, || {
         truck_shapeops::boolean::nclassify::nary_classify(&fragments, &leaves)
     })?;
-    let selected = stage(Stage::R5, node, || {
-        Ok(truck_shapeops::boolean::select::nary_select(
-            &f,
-            &fragments,
-            &signatures,
-        ))
-    })?;
+    let selected = stage_r5(node, &f, &fragments, &signatures)?;
     truck_shapeops::boolean::nassemble::dump_fragments(&fragments, &selected);
     truck_shapeops::boolean::nassemble::dump_signatures(&signatures);
     let realized = stage(Stage::R6, node, || {
-        let realized = truck_shapeops::boolean::nassemble::nary_assemble_with_leaves(
-            leaves, &fragments, &selected,
-        )?
-        .with_construction_grade(signatures.construction_grade());
+        let realized = assemble_with_upstream_attribution(&fragments, &signatures, || {
+            truck_shapeops::boolean::nassemble::nary_assemble_with_leaves(
+                leaves, &fragments, &selected,
+            )
+        })?;
         // The R3-R6 survey is read-only diagnostics with no production
         // reader; it re-runs the classification census (a third of a large
         // row's wall time), so it is built only on request.
@@ -1445,30 +1483,25 @@ fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
     let mut out = Vec::with_capacity(members.len());
     for (member, f) in members.iter().zip(&fs) {
         let member_node = node_of_csg(member);
-        let realized = stage(Stage::R5, &member_node, || {
-            Ok(truck_shapeops::boolean::select::nary_select(
-                f,
-                &fragments,
-                &signatures,
-            ))
-        })
-        .and_then(|selected| {
-            stage(Stage::R6, &member_node, || {
-                truck_shapeops::boolean::nassemble::nary_assemble_with_leaves(
-                    &leaves, &fragments, &selected,
-                )
-                .map(|r| r.with_construction_grade(signatures.construction_grade()))
+        let realized = stage_r5(&member_node, f, &fragments, &signatures)
+            .and_then(|selected| {
+                stage(Stage::R6, &member_node, || {
+                    assemble_with_upstream_attribution(&fragments, &signatures, || {
+                        truck_shapeops::boolean::nassemble::nary_assemble_with_leaves(
+                            &leaves, &fragments, &selected,
+                        )
+                    })
+                })
             })
-        })
-        .and_then(|realized| {
-            stage(Stage::R7, &member_node, || {
-                observe::facts::facts_of_realized(&realized)
-            })?;
-            stage(Stage::R8, &member_node, || {
-                observe::mesh::tessellate_realized(&realized)
-            })?;
-            Ok(realized)
-        });
+            .and_then(|realized| {
+                stage(Stage::R7, &member_node, || {
+                    observe::facts::facts_of_realized(&realized)
+                })?;
+                stage(Stage::R8, &member_node, || {
+                    observe::mesh::tessellate_realized(&realized)
+                })?;
+                Ok(realized)
+            });
         out.push(realized.ok());
     }
     Some(out)
@@ -1552,15 +1585,9 @@ fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>,
         Csg::Leaf {
             id, recipe, place, ..
         } => {
-            let leaf = stage_run(
-                Stage::R1,
-                node,
-                &(recipe, place),
-                |(recipe, place)| {
-                    materialize::get_or_build_leaf(*id, || leaf::build_leaf(recipe, place))
-                },
-                |_, _| ClaimVerdict::Proven(()),
-            )?;
+            let leaf = stage(Stage::R1, node, || {
+                materialize::get_or_build_leaf(*id, || leaf::build_leaf(recipe, place))
+            })?;
             Ok((vec![leaf], BoolFn::new(Expr::Var(0))))
         }
         Csg::Op { f, args, .. } => {
@@ -1642,10 +1669,489 @@ fn remap_expr(expr: &Expr, remap: &[usize]) -> Expr {
     }
 }
 
-/// Runs one stage with an independent checker and turns any [`Cause`] into the
-/// one typed [`Refusal`] (E-R4).
-fn stage<O>(s: Stage, node: &NodeId, f: impl FnOnce() -> Result<O, Cause>) -> Result<O, Refusal> {
-    stage_run(s, node, &(), |_| f(), |_, _| ClaimVerdict::Proven(()))
+/// Runs one stage with an independent proposition/grade/obligation checker
+/// and turns any [`Cause`] into the one typed [`Refusal`] (E-R4).
+fn stage<O: StageArtifact>(
+    s: Stage,
+    node: &NodeId,
+    f: impl FnOnce() -> Result<O, Cause>,
+) -> Result<O, Refusal> {
+    let policy = Policy::default_construction();
+    let out = stage_run(
+        s,
+        node,
+        &policy,
+        |_| f(),
+        |out, pol| out.check_stage(s, pol),
+    )?;
+    if policy.required_p2_grade == P2GradeRequirement::CertifiedMinimum {
+        if let ClaimVerdict::Inconclusive(reason) = out.check_stage(s, &policy) {
+            return Err(refusal_from_verdict(
+                s,
+                node,
+                Backing::Inconclusive,
+                reason.kind,
+                reason.detail,
+            ));
+        }
+        if let ClaimVerdict::Disproven(violation) = out.check_stage(s, &policy) {
+            return Err(refusal_from_verdict(
+                s,
+                node,
+                Backing::Disproven,
+                violation.kind,
+                violation.detail,
+            ));
+        }
+    }
+    Ok(out)
+}
+
+fn refusal_from_verdict(
+    stage: Stage,
+    node: &NodeId,
+    backing: Backing,
+    kind: RefusalKind,
+    detail: String,
+) -> Refusal {
+    let cause = Cause::Local {
+        backing,
+        kind,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            residual: Some(stage.id().to_string()),
+            predicate: Some(detail),
+            ..Evidence::default()
+        },
+        partial: None,
+    };
+    match stage_run(
+        stage,
+        node,
+        &(),
+        |_| Err::<(), Cause>(cause),
+        |_, _| ClaimVerdict::Proven(()),
+    ) {
+        Err(refusal) => refusal,
+        Ok(()) => unreachable!("Err cause always turns into Refusal"),
+    }
+}
+
+fn stage_r5(
+    node: &NodeId,
+    f: &BoolFn,
+    fragments: &truck_shapeops::boolean::nary::Fragments,
+    signatures: &truck_shapeops::boolean::nary::Signatures,
+) -> Result<truck_shapeops::boolean::nary::Selected, Refusal> {
+    let policy = Policy::default_construction();
+    stage_run(
+        Stage::R5,
+        node,
+        &(f, fragments, signatures),
+        |(f, fragments, signatures)| {
+            Ok(truck_shapeops::boolean::select::nary_select(
+                f, fragments, signatures,
+            ))
+        },
+        |selected, (f, fragments, signatures)| {
+            if signatures.len() == fragments.len() {
+                if let Err(err) = truck_shapeops::boolean::checks::check_selected(
+                    f, fragments, signatures, selected,
+                ) {
+                    return ClaimVerdict::Disproven(Violation {
+                        kind: RefusalKind::ClaimRefuted,
+                        detail: format!("R5 selection violated T2 postcondition: {err:?}"),
+                    });
+                }
+            }
+            selected.check_stage(Stage::R5, &policy)
+        },
+    )
+}
+
+fn assemble_with_upstream_attribution(
+    fragments: &truck_shapeops::boolean::nary::Fragments,
+    signatures: &truck_shapeops::boolean::nary::Signatures,
+    f: impl FnOnce() -> Result<Realized, Cause>,
+) -> Result<Realized, Cause> {
+    let upstream_inconclusive = !signatures.construction_grade().is_certified()
+        || fragments
+            .iter()
+            .any(|frag| !matches!(frag.grade(), P2Grade::Certified));
+    f().map(|r| r.with_construction_grade(signatures.construction_grade()))
+        .map_err(|cause| {
+            if upstream_inconclusive
+                && cause.kind() == RefusalKind::AssemblyNonManifold
+                && cause.explicit_subject().is_none()
+            {
+                cause.with_subject(Proposition::SolidAdmissible)
+            } else {
+                cause
+            }
+        })
+}
+
+trait StageArtifact {
+    fn check_stage(&self, stage: Stage, policy: &Policy) -> ClaimVerdict<(), Violation, Reason>;
+}
+
+fn check_construction_grade(
+    grade: &truck_shapeops::boolean::nary::ConstructionGrade,
+    policy: &Policy,
+    stage: Stage,
+) -> ClaimVerdict<(), Violation, Reason> {
+    if !grade.max_eta().is_finite() || grade.max_eta() < 0.0 {
+        return ClaimVerdict::Disproven(Violation {
+            kind: RefusalKind::NonFinite,
+            detail: format!(
+                "{} produced invalid construction max_eta {}",
+                stage.id(),
+                grade.max_eta()
+            ),
+        });
+    }
+    if let P2Grade::Snapped { eta } = grade.worst() {
+        if !eta.is_finite() || *eta < 0.0 {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::NonFinite,
+                detail: format!("{} produced non-finite snapped eta {eta}", stage.id()),
+            });
+        }
+        if grade.max_eta() < *eta {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::ClaimRefuted,
+                detail: format!(
+                    "{} ConstructionGrade inconsistent: snapped eta {eta} > max_eta {}",
+                    stage.id(),
+                    grade.max_eta()
+                ),
+            });
+        }
+    }
+    if !grade.satisfies(policy.required_p2_grade) {
+        return ClaimVerdict::Inconclusive(Reason {
+            kind: RefusalKind::Conditioning,
+            detail: format!(
+                "{} grade {:?} (max_eta={:.3e}) violates {:?} policy",
+                stage.id(),
+                grade.worst(),
+                grade.max_eta(),
+                policy.required_p2_grade
+            ),
+        });
+    }
+    ClaimVerdict::Proven(())
+}
+
+fn check_cover_residuals(
+    cover: &truck_shapeops::boolean::nary::IntersectionCover,
+    stage: Stage,
+) -> ClaimVerdict<(), Violation, Reason> {
+    for (idx, cell) in cover.excluded().iter().enumerate() {
+        if cell.witness().stage().is_empty() || cell.witness().detail().is_empty() {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::ClaimRefuted,
+                detail: format!("{} excluded cell {idx} missing witness", stage.id()),
+            });
+        }
+    }
+    for (idx, cell) in cover.singular().iter().enumerate() {
+        if cell.witness().stage().is_empty() || cell.witness().detail().is_empty() {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::ClaimRefuted,
+                detail: format!("{} singular cell {idx} missing witness", stage.id()),
+            });
+        }
+    }
+    ClaimVerdict::Proven(())
+}
+
+impl StageArtifact for truck_shapeops::boolean::nary::Contacts {
+    fn check_stage(&self, stage: Stage, _policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        use truck_shapeops::boolean::nary::PairOutcome;
+        for (pair_idx, pair) in self.pairs().iter().enumerate() {
+            match pair.outcome() {
+                PairOutcome::Certified(chain) => {
+                    if chain.is_empty() {
+                        return ClaimVerdict::Disproven(Violation {
+                            kind: RefusalKind::ClaimRefuted,
+                            detail: format!(
+                                "R2 pair {pair_idx} marked Certified with empty charts"
+                            ),
+                        });
+                    }
+                    for (chart_idx, chart) in chain.charts().iter().enumerate() {
+                        let (lo, hi) = chart.jacobian_interval();
+                        let nonsingular = lo.is_finite()
+                            && hi.is_finite()
+                            && ((lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0));
+                        if !nonsingular || !(chart.existence().contraction() < 1.0) {
+                            return ClaimVerdict::Inconclusive(Reason {
+                                kind: RefusalKind::Conditioning,
+                                detail: format!(
+                                    "R2 pair {pair_idx} chart {chart_idx} lacks certified regular witness"
+                                ),
+                            });
+                        }
+                    }
+                }
+                PairOutcome::Unresolved(w) | PairOutcome::Refused(w) => {
+                    if w.stage().is_empty() || w.detail().is_empty() {
+                        return ClaimVerdict::Disproven(Violation {
+                            kind: RefusalKind::ClaimRefuted,
+                            detail: format!(
+                                "R2 non-certified pair {pair_idx} missing residual witness"
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        check_cover_residuals(self.cover(), stage)
+    }
+}
+
+impl StageArtifact for truck_shapeops::boolean::nary::Fragments {
+    fn check_stage(&self, stage: Stage, policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        for (idx, frag) in self.fragments().iter().enumerate() {
+            if let Some(geom) = frag.geometry() {
+                if !geom
+                    .vertices()
+                    .iter()
+                    .all(|p| p.iter().all(|c| c.is_finite()))
+                {
+                    return ClaimVerdict::Disproven(Violation {
+                        kind: RefusalKind::NonFinite,
+                        detail: format!("R3 fragment {idx} has non-finite vertex coordinates"),
+                    });
+                }
+                if geom.loops().is_empty()
+                    || geom
+                        .loops()
+                        .iter()
+                        .any(|lp| lp.len() < 3 || lp.iter().any(|&vi| vi >= geom.vertices().len()))
+                {
+                    return ClaimVerdict::Disproven(Violation {
+                        kind: RefusalKind::ClaimRefuted,
+                        detail: format!("R3 fragment {idx} has degenerate or out-of-range loop"),
+                    });
+                }
+            }
+            match frag.grade() {
+                P2Grade::Certified => {}
+                P2Grade::Snapped { eta } => {
+                    if !eta.is_finite() || *eta < 0.0 {
+                        return ClaimVerdict::Disproven(Violation {
+                            kind: RefusalKind::NonFinite,
+                            detail: format!("R3 fragment {idx} has invalid snapped eta {eta}"),
+                        });
+                    }
+                    if policy.required_p2_grade == P2GradeRequirement::CertifiedMinimum {
+                        return ClaimVerdict::Inconclusive(Reason {
+                            kind: RefusalKind::Conditioning,
+                            detail: format!(
+                                "R3 fragment {idx} grade Snapped({eta:.3e}) violates CertifiedMinimum"
+                            ),
+                        });
+                    }
+                }
+                P2Grade::FloatDecided => {
+                    if policy.required_p2_grade == P2GradeRequirement::CertifiedMinimum {
+                        return ClaimVerdict::Inconclusive(Reason {
+                            kind: RefusalKind::Conditioning,
+                            detail: format!(
+                                "R3 fragment {idx} grade FloatDecided violates CertifiedMinimum"
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        if let Some(cover) = self.cover() {
+            let verdict = check_cover_residuals(cover, stage);
+            if !matches!(verdict, ClaimVerdict::Proven(())) {
+                return verdict;
+            }
+        }
+        ClaimVerdict::Proven(())
+    }
+}
+
+impl StageArtifact for truck_shapeops::boolean::nary::Signatures {
+    fn check_stage(&self, stage: Stage, policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        check_construction_grade(self.construction_grade(), policy, stage)
+    }
+}
+
+impl StageArtifact for truck_shapeops::boolean::nary::Selected {
+    fn check_stage(&self, _stage: Stage, _policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        ClaimVerdict::Proven(())
+    }
+}
+
+impl StageArtifact for Realized {
+    fn check_stage(&self, stage: Stage, policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        let grade_verdict = check_construction_grade(self.construction_grade(), policy, stage);
+        if !matches!(grade_verdict, ClaimVerdict::Proven(())) {
+            return grade_verdict;
+        }
+        if !self.residuals().is_empty()
+            && policy.required_p2_grade == P2GradeRequirement::CertifiedMinimum
+        {
+            return ClaimVerdict::Inconclusive(Reason {
+                kind: RefusalKind::Conditioning,
+                detail: format!(
+                    "{} carries {} unresolved residual(s) under CertifiedMinimum policy",
+                    stage.id(),
+                    self.residuals().len()
+                ),
+            });
+        }
+        let Some(boundary) = self.assembled() else {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::AssemblyNonManifold,
+                detail: "R6 realized solid carries no assembled boundary".to_string(),
+            });
+        };
+        if boundary.faces().is_empty() {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::AssemblyNonManifold,
+                detail: "R6 assembled boundary has zero faces".to_string(),
+            });
+        }
+        if !boundary
+            .vertices()
+            .iter()
+            .all(|v| v.iter().all(|c| c.is_finite()))
+        {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::NonFinite,
+                detail: "R6 assembled boundary contains non-finite vertex coordinates".to_string(),
+            });
+        }
+        let n_verts = boundary.vertices().len();
+        for (fi, face) in boundary.faces().iter().enumerate() {
+            for lp in face.all_loops() {
+                if lp.len() < 3 || lp.iter().any(|&vi| vi >= n_verts) {
+                    return ClaimVerdict::Disproven(Violation {
+                        kind: RefusalKind::AssemblyNonManifold,
+                        detail: format!(
+                            "R6 face {fi} carries degenerate or out-of-range vertex loop"
+                        ),
+                    });
+                }
+            }
+        }
+        ClaimVerdict::Proven(())
+    }
+}
+
+impl StageArtifact for observe::facts::Facts {
+    fn check_stage(&self, _stage: Stage, _policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        if self.faces() == 0 {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::ClaimRefuted,
+                detail: "R7 measured zero faces on realized boundary".to_string(),
+            });
+        }
+        if !self.volume().is_finite() {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::NonFinite,
+                detail: "R7 measured non-finite volume".to_string(),
+            });
+        }
+        let bbox = self.bbox();
+        for axis in 0..3 {
+            if !(bbox[0][axis].is_finite()
+                && bbox[1][axis].is_finite()
+                && bbox[0][axis] <= bbox[1][axis])
+            {
+                return ClaimVerdict::Disproven(Violation {
+                    kind: RefusalKind::ClaimRefuted,
+                    detail: "R7 measured invalid bounding box".to_string(),
+                });
+            }
+        }
+        ClaimVerdict::Proven(())
+    }
+}
+
+impl StageArtifact for observe::mesh::Mesh {
+    fn check_stage(&self, _stage: Stage, _policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        if self.triangles() == 0 {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::ClaimRefuted,
+                detail: "R8 tessellation produced zero triangles".to_string(),
+            });
+        }
+        if !self.watertight() {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::ClaimRefuted,
+                detail: "R8 tessellation is not watertight".to_string(),
+            });
+        }
+        ClaimVerdict::Proven(())
+    }
+}
+
+impl StageArtifact for leaf::LeafSolid {
+    fn check_stage(&self, _stage: Stage, _policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        let boundary = self.boundary();
+        if boundary.faces().is_empty() {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::LeafComplexInvalid,
+                detail: "R1 leaf solid has zero faces".to_string(),
+            });
+        }
+        if !boundary
+            .vertices()
+            .iter()
+            .all(|v| v.iter().all(|c| c.is_finite()))
+        {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::NonFinite,
+                detail: "R1 leaf solid contains non-finite vertex coordinates".to_string(),
+            });
+        }
+        ClaimVerdict::Proven(())
+    }
+}
+
+impl StageArtifact for () {
+    fn check_stage(&self, _stage: Stage, _policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        ClaimVerdict::Proven(())
+    }
+}
+
+impl StageArtifact for (Vec<leaf::LeafSolid>, BoolFn) {
+    fn check_stage(&self, _stage: Stage, _policy: &Policy) -> ClaimVerdict<(), Violation, Reason> {
+        ClaimVerdict::Proven(())
+    }
+}
+
+/// Integration-test seam to run [`stage`] directly on a [`Realized`] output
+/// under the ambient [`Policy`] so tests can verify `stage()` is not a dummy
+/// `ClaimVerdict::Proven(())` stub.
+#[doc(hidden)]
+pub fn verify_realized_through_stage(
+    node: &NodeId,
+    realized: Realized,
+) -> Result<Realized, Refusal> {
+    stage(Stage::R6, node, || Ok(realized))
+}
+
+/// Integration-test seam to run [`stage`] directly on [`observe::facts::Facts`]
+/// or [`observe::mesh::Mesh`] checks via `realize_tree` / `stage`.
+#[doc(hidden)]
+pub fn verify_r6_assembly_attribution(
+    node: &NodeId,
+    fragments: &truck_shapeops::boolean::nary::Fragments,
+    signatures: &truck_shapeops::boolean::nary::Signatures,
+    cause: Cause,
+) -> Result<Realized, Refusal> {
+    stage(Stage::R6, node, || {
+        assemble_with_upstream_attribution(fragments, signatures, || Err(cause))
+    })
 }
 
 /// The R0 postcondition (T4/T1): `eval(normalize(t), p) == eval_tree(t, p)` and
